@@ -179,6 +179,12 @@ pub fn hermite(x: f64, x0: f64, x1: f64, y0: f64, d0: f64, y1: f64, d1: f64) -> 
 /// Used for the terms tabulated over Mach when the model is built.
 /// cite: n/a numerical interpolation (cubic Hermite on a uniform grid)
 pub fn table_hermite(v: &[f64], m0: f64, dm: f64, mach: f64) -> (f64, f64) {
+    if v.is_empty() {
+        return (0.0, 0.0);
+    }
+    if v.len() == 1 || dm <= 0.0 || dm.is_nan() {
+        return (v[0], 0.0);
+    }
     let last = v.len() - 1;
     let slope = |i: usize| {
         if last < 2 {
@@ -195,12 +201,15 @@ pub fn table_hermite(v: &[f64], m0: f64, dm: f64, mach: f64) -> (f64, f64) {
     let i = (t.floor() as usize).min(last - 1);
     let (x0, x1) = (m0 + dm * i as f64, m0 + dm * (i + 1) as f64);
     let m = mach.clamp(x0, x1);
-    let value = hermite(m, x0, x1, v[i], slope(i), v[i + 1], slope(i + 1));
-    let h = 1e-6 * dm;
-    let (ma, mb) = ((m - h).max(x0), (m + h).min(x1));
-    let d = (hermite(mb, x0, x1, v[i], slope(i), v[i + 1], slope(i + 1))
-        - hermite(ma, x0, x1, v[i], slope(i), v[i + 1], slope(i + 1)))
-        / (mb - ma);
+    let (s0, s1) = (slope(i), slope(i + 1));
+    let value = hermite(m, x0, x1, v[i], s0, v[i + 1], s1);
+    let u = (m - x0) / dm;
+    let u2 = u * u;
+    let d = ((6.0 * u2 - 6.0 * u) * v[i]
+        + (3.0 * u2 - 4.0 * u + 1.0) * dm * s0
+        + (-6.0 * u2 + 6.0 * u) * v[i + 1]
+        + (3.0 * u2 - 2.0 * u) * dm * s1)
+        / dm;
     (value, d)
 }
 
@@ -383,6 +392,30 @@ mod tests {
             let lo = transonic_blend(m - 1e-9, sub, sup);
             let hi = transonic_blend(m + 1e-9, sub, sup);
             assert!((lo - hi).abs() < 1e-6, "{m}: {lo} vs {hi}");
+        }
+    }
+
+    #[test]
+    fn table_hermite_exact_derivative_and_guards() {
+        assert_eq!(table_hermite(&[], 1.0, 0.5, 1.2), (0.0, 0.0));
+        assert_eq!(table_hermite(&[3.5], 1.0, 0.5, 1.2), (3.5, 0.0));
+        assert_eq!(table_hermite(&[1.0, 2.0], 1.0, 0.0, 1.2), (1.0, 0.0));
+        // 2-node linear grid.
+        let (v, d) = table_hermite(&[2.0, 5.0], 1.0, 0.5, 1.25);
+        assert!((v - 3.5).abs() < 1e-14 && (d - 6.0).abs() < 1e-14);
+        // Quadratic f(x) = x^2 - 2x + 3: central & 3-point one-sided slopes are exact.
+        let m0 = 1.5;
+        let dm = 0.25;
+        let vals: Vec<f64> = (0..6)
+            .map(|i| {
+                let x = m0 + dm * i as f64;
+                x * x - 2.0 * x + 3.0
+            })
+            .collect();
+        for x in [1.5, 1.63, 2.0, 2.41, 2.75] {
+            let (v, d) = table_hermite(&vals, m0, dm, x);
+            assert!((v - (x * x - 2.0 * x + 3.0)).abs() < 1e-13, "x={x}: v={v}");
+            assert!((d - (2.0 * x - 2.0)).abs() < 1e-13, "x={x}: d={d}");
         }
     }
 }

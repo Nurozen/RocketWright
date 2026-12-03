@@ -78,9 +78,24 @@ fn gauss_legendre(n: usize) -> Vec<(f64, f64)> {
 fn pressure(beta: f64, tan_le: f64, xi: f64, eta: f64) -> f64 {
     if beta > tan_le {
         // (23): (4/(β π)) (β m/√(β² m² − 1)) cos⁻¹((ξ/β + β m η)/(η + m ξ)),
-        // written in tan Γ_L = 1/m so an unswept edge needs no limit.
-        let arg = (xi * tan_le / beta + beta * eta) / (eta * tan_le + xi);
-        4.0 / (PI * (beta * beta - tan_le * tan_le).sqrt()) * arg.clamp(-1.0, 1.0).acos()
+        // written in tan Γ_L = 1/m so an unswept edge needs no limit. Using
+        // 1 − arg = (β − tan Γ_L)(ξ/β − η)/(η tan Γ_L + ξ) and
+        // cos⁻¹(arg) = 2 sin⁻¹(√((1 − arg)/2)) cancels √(β − tan Γ_L) cleanly
+        // at the sonic leading edge β → tan Γ_L+ instead of rounding arg to 1.
+        let d = beta - tan_le;
+        let denom = eta * tan_le + xi;
+        if denom <= 0.0 {
+            return 0.0;
+        }
+        let r = ((xi / beta - eta).max(0.0) / (2.0 * denom)).sqrt();
+        let u = (d.sqrt() * r).min(1.0);
+        let ratio = if u < 1e-4 {
+            let u2 = u * u;
+            r * (1.0 + u2 * (1.0 / 6.0 + 3.0 / 40.0 * u2))
+        } else {
+            u.asin() / d.sqrt()
+        };
+        8.0 / (PI * (beta + tan_le).sqrt()) * ratio
     } else {
         // (25): (8 (β m)^{3/2}/(π β (β m + 1))) √((ξ/β − η)/(m ξ + η)).
         let bm = beta / tan_le;
@@ -217,7 +232,22 @@ impl Carryover {
             0.0
         };
         let beta_c = criterion_beta(p.aspect_ratio(), taper, tan_le);
-        let m_lo = (1.0 + beta_c * beta_c).sqrt().min(GRID_MACH_MAX);
+        let m_lo = if beta_c.is_finite() {
+            (1.0 + beta_c * beta_c).sqrt()
+        } else {
+            f64::INFINITY
+        };
+        if !m_lo.is_finite() {
+            return Self {
+                slender,
+                m_lo: f64::INFINITY,
+                m_hi: f64::INFINITY,
+                m0: GRID_MACH_MAX,
+                dm: GRID_STEP,
+                k: vec![slender, slender],
+                x_cp: vec![0.0, 0.0],
+            };
+        }
         let m_hi = (m_lo + BLEND_WIDTH).max(SUPERSONIC_LIMIT);
         let g = CarryGeometry {
             root_chord: p.root_chord,
@@ -225,7 +255,7 @@ impl Carryover {
             body_diameter: 2.0 * p.r_t,
             afterbody,
         };
-        let n = (((GRID_MACH_MAX - m_hi) / GRID_STEP).ceil() as usize).max(1) + 1;
+        let n = (((GRID_MACH_MAX - m_hi).max(0.0) / GRID_STEP).ceil() as usize).max(1) + 1;
         let dm = (GRID_MACH_MAX - m_hi).max(GRID_STEP) / (n - 1) as f64;
         let nodes = gauss_legendre(QUAD_N);
         let (mut k, mut x_cp) = (Vec::with_capacity(n), Vec::with_capacity(n));
@@ -609,5 +639,78 @@ mod tests {
         assert!((criterion_beta(2.0, 1.0, 0.4) - 0.6).abs() < 1e-15);
         assert_eq!(criterion_beta(6.0, 1.0, 0.0), 1.0 / 3.0);
         assert_eq!(criterion_beta(2.0, 1.0, 1.5), 0.0);
+    }
+
+    #[test]
+    fn sonic_leading_edge_has_no_cancellation_at_60_deg_mach_2() {
+        // 60 deg sweep has tan_le = sqrt(3) == beta(2.0) to 1 ULP; before the
+        // half-angle rewrite, acos(arg) rounded to 0 and dropped K_B(T) to 0.
+        let gamma = 60f64.to_radians();
+        let tan_le = gamma.tan();
+        let b2 = beta(2.0);
+        let p_sonic = pressure(tan_le, tan_le, 0.5, 0.1);
+        assert!(p_sonic > 0.4);
+        for eps in [-1e-15, 0.0, 1e-15, 1e-14, 1e-12] {
+            let p = pressure(tan_le * (1.0 + eps), tan_le, 0.5, 0.1);
+            assert!(
+                (p - p_sonic).abs() / p_sonic < 1e-10,
+                "eps={eps}: p={p} vs {p_sonic}"
+            );
+        }
+        let p_m2 = pressure(b2, tan_le, 0.5, 0.1);
+        assert!((p_m2 - p_sonic).abs() / p_sonic < 1e-10);
+        // Full table at M = 2.0 must be smooth (no zero spike at the grid node).
+        let pf = planform(0.10, 0.04, 0.06, gamma, 0.02);
+        let c = Carryover::new(&pf, 0.05);
+        let (k_lo, k_at, k_hi) = (c.kb_t(1.95), c.kb_t(2.0), c.kb_t(2.05));
+        let mid = 0.5 * (k_lo + k_hi);
+        assert!(
+            k_at > 0.0 && (k_at - mid).abs() / mid < 0.05,
+            "k_lo={k_lo} k_at={k_at} k_hi={k_hi}"
+        );
+    }
+
+    #[test]
+    fn populated_strips_apply_tip_relief_divisor() {
+        // Basic Finner rectangular 1x1 cal panels with populated strips:
+        // K_B(T) = 1 / (2 pi beta F) where F = 1 - 1 / (4 beta).
+        let d = 0.03;
+        let r_t = 0.5 * d;
+        let strips: Vec<crate::fins::Strip> = (0..20)
+            .map(|i| {
+                let w = d / 20.0;
+                crate::fins::Strip {
+                    xi: r_t + (i as f64 + 0.5) * w,
+                    chord: d,
+                    width: w,
+                }
+            })
+            .collect();
+        let mut pf = planform(d, d, d, 0.0, r_t);
+        pf.strips = strips;
+        let c = Carryover::new(&pf, 0.0);
+        let m = 2.375;
+        let b = beta(m);
+        let f = 1.0 - 1.0 / (4.0 * b);
+        let want = 1.0 / (2.0 * PI * b * f);
+        let got = c.kb_t_supersonic(m);
+        assert!(
+            (got - want).abs() / want < 1e-3,
+            "got={got} want={want} (without relief would be {})",
+            1.0 / (2.0 * PI * b)
+        );
+    }
+
+    #[test]
+    fn low_aspect_ratio_strake_stays_slender_below_mc() {
+        // Long narrow strake: AR = 2*0.025/0.175 = 0.2857, M_c > 8.
+        let pf = planform(0.20, 0.15, 0.025, 0.0, 0.05);
+        let c = Carryover::new(&pf, 0.0);
+        assert!(c.window().0 > 6.0, "window={:?}", c.window());
+        assert_eq!(c.kb_t(6.5), c.kb_t(0.5));
+        // Degenerate zero-span fin stays finite and slender.
+        let zero = planform(0.10, 0.10, 0.0, 0.0, 0.05);
+        let cz = Carryover::new(&zero, 0.0);
+        assert!(cz.kb_t(2.0).is_finite());
     }
 }

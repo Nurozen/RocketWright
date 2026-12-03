@@ -24,10 +24,10 @@ cells at M 1.5 for 27.5° and 30° are blank in the report and empty here.
 
 Method: the page was rendered from the PDF and read by eye; the scan has no
 usable text layer. The same standard as the NACA TR 1307 chart 16 ordinates:
-our own reading, with a screen for misread digits. The screen is the fourth
-difference of each column in Mach-row index and of each row in angle, which
-shows no spike (`table_2_is_smooth` in `crates/rw-aero/src/supersonic/cone.rs`
-holds it below 0.006).
+our own reading, with a screen for misread digits. The screen compares each
+row's fourth difference in angle against the average of its neighbouring Mach
+rows, which shows no spike (`table_2_is_smooth` in
+`crates/rw-aero/src/supersonic/cone.rs` holds it below 0.006).
 
 Five cells have a digit that is overstruck or faint in the scan. The second
 reader checked these five against the report and then spot-checked the rest of

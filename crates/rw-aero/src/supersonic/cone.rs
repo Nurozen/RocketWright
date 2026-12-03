@@ -83,8 +83,11 @@ fn free_stream(delta: f64, surface_mach: f64) -> (f64, f64) {
     let (mut g, mut rate) = (f64::INFINITY, 0.0);
     let mut h = theta * RAY_STEP;
     loop {
-        if theta + h > RAY_MAX {
+        if theta >= RAY_MAX - 1e-12 {
             return (1.0, RAY_MAX);
+        }
+        if theta + h > RAY_MAX {
+            h = RAY_MAX - theta;
         }
         let next = rk4(theta, u, v, h);
         let a2 = 0.5 * (GAMMA - 1.0) * (1.0 - next.0 * next.0 - next.1 * next.1);
@@ -127,7 +130,7 @@ fn free_stream(delta: f64, surface_mach: f64) -> (f64, f64) {
 /// cite: nasa-sp-3004 eq 5 p 9
 /// cite: nasa-sp-3004 eq 6 p 9
 pub fn cone_surface(mach: f64, delta: f64) -> Option<ConeFlow> {
-    if !(mach > 1.0 && (0.0..1.0).contains(&delta)) {
+    if !(mach.is_finite() && mach > 1.0 && (0.0..1.0).contains(&delta)) {
         return None;
     }
     if delta <= SLENDER {
@@ -140,11 +143,17 @@ pub fn cone_surface(mach: f64, delta: f64) -> Option<ConeFlow> {
     // The free-stream Mach number rises with the surface Mach number, from
     // the lowest attached-shock value at a sonic surface.
     let (mut lo, mut hi) = (1.0 + 1e-6, mach);
+    if lo >= hi {
+        return None;
+    }
     let mut f_lo = free_stream(delta, lo).0 - mach;
     if f_lo >= 0.0 {
         return None;
     }
     let mut f_hi = free_stream(delta, hi).0 - mach;
+    if f_hi < 0.0 {
+        return None;
+    }
     let (mut x, mut shock, mut side) = (hi, 0.0, 0);
     for _ in 0..200 {
         x = if f_hi.is_finite() {
@@ -447,5 +456,14 @@ mod tests {
             kink_m.abs() < 1e-4 && kink_d.abs() < 1e-4,
             "{kink_m} {kink_d}"
         );
+    }
+
+    #[test]
+    fn cone_surface_rejects_unbracketed_near_sonic_and_non_finite() {
+        let d = 10f64.to_radians();
+        assert!(cone_surface(1.001, d).is_none());
+        assert!(cone_surface(1.0 + 1e-7, d).is_none());
+        assert!(cone_surface(f64::INFINITY, d).is_none());
+        assert!(cone_surface(f64::NAN, d).is_none());
     }
 }

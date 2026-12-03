@@ -105,6 +105,10 @@ fn phi(z: f64) -> [f64; 3] {
             term *= -z / (j + 1) as f64;
         }
         out
+    } else if z > 700.0 {
+        // e^{−z} underflows to 0; avoid 0 * ∞ = NaN for huge or infinite z.
+        let inv = 1.0 / z;
+        [inv, inv * inv, 2.0 * inv * inv * inv]
     } else {
         let e = (-z).exp();
         [
@@ -143,7 +147,11 @@ pub struct Frustum {
 
 impl Frustum {
     fn decay(&self, x: f64) -> f64 {
-        (-self.rate * (x - self.x2).max(0.0)).exp()
+        let dx = (x - self.x2).max(0.0);
+        if dx == 0.0 {
+            return 1.0;
+        }
+        (-self.rate * dx).exp()
     }
 
     /// Zero-lift surface pressure p/p_∞ at station `x` on this frustum:
@@ -177,7 +185,11 @@ impl Frustum {
         ];
         let [f0, f1, f2] = phi(self.rate * len);
         let (j0, j1, j2) = (len * f0, len * len * f1, len.powi(3) * f2);
-        let ea = (-self.rate * ua).exp();
+        let ea = if ua <= 0.0 {
+            1.0
+        } else {
+            (-self.rate * ua).exp()
+        };
         let e = [
             ea * j0,
             ea * (ua * j0 + j1),
@@ -325,6 +337,8 @@ pub fn shock_expansion(mach: f64, corners: &[(f64, f64)]) -> Option<Vec<Frustum>
         let gap = cone.pressure - p2;
         let rate = if gap.abs() > 1e-12 {
             (gradient / (gap * delta.cos())).abs()
+        } else if gradient.abs() > 1e-12 {
+            f64::INFINITY
         } else {
             0.0
         };
@@ -349,7 +363,11 @@ pub fn shock_expansion(mach: f64, corners: &[(f64, f64)]) -> Option<Vec<Frustum>
             return None;
         }
         // (10) for the pressure law in use: ∂p/∂s = η' cos δ (p_c − p).
-        let dp3 = rate * delta.cos() * (cone.pressure - p3);
+        let dp3 = if rate.is_finite() {
+            rate * delta.cos() * (cone.pressure - p3)
+        } else {
+            0.0
+        };
         prev = Some((p3, m3, dp3, delta, f.loading(x3)));
         out.push(f);
     }
@@ -363,6 +381,9 @@ pub fn shock_expansion(mach: f64, corners: &[(f64, f64)]) -> Option<Vec<Frustum>
 /// cite: naca-tr-1328 eq 14 p 9
 /// cite: naca-tr-1328 eq 21 p 10
 pub fn normal_force(frustums: &[Frustum], xa: f64, xb: f64, base_radius: f64) -> (f64, f64) {
+    if base_radius <= 0.0 || !base_radius.is_finite() {
+        return (0.0, 0.0);
+    }
     let k = 2.0 / (base_radius * base_radius);
     frustums.iter().fold((0.0, 0.0), |acc, f| {
         let (force, moment) = f.load_integrals(xa, xb);
@@ -385,6 +406,8 @@ pub struct BodyLift {
     m_hi: f64,
     /// Grid origin (= `m_hi`) and spacing.
     dm: f64,
+    /// Axial span `(xa, xb)` from the vertex for each part.
+    ranges: Vec<(f64, f64)>,
     /// Per part: node values of dC_N/dα on the base area and of x̄ dC_N/dα.
     parts: Vec<(Vec<f64>, Vec<f64>)>,
     base_area: f64,
@@ -416,12 +439,19 @@ impl BodyLift {
         let corners = tangent_body(radius, length, base_radius, afterbody)?;
         let solve =
             |mach: f64| shock_expansion(mach, &corners).filter(|f| f[0].m2 >= MIN_VERTEX_MACH);
-        let mut m_hi = crate::mach::SUPERSONIC_LIMIT;
-        while solve(m_hi).is_none() {
-            m_hi += SEARCH_STEP;
-            if m_hi > GRID_MACH_MAX - GRID_STEP {
+        let mut step = 0usize;
+        let m_hi = loop {
+            let m = crate::mach::SUPERSONIC_LIMIT + step as f64 * SEARCH_STEP;
+            if m > GRID_MACH_MAX - GRID_STEP {
                 return None;
             }
+            if solve(m).is_some() {
+                break m;
+            }
+            step += 1;
+        };
+        if m_lo >= m_hi || !m_lo.is_finite() {
+            return None;
         }
         let n = (((GRID_MACH_MAX - m_hi) / GRID_STEP).ceil() as usize).max(1) + 1;
         let dm = (GRID_MACH_MAX - m_hi) / (n - 1) as f64;
@@ -447,6 +477,7 @@ impl BodyLift {
             m_lo,
             m_hi,
             dm,
+            ranges,
             parts,
             base_area: std::f64::consts::PI * base_radius * base_radius,
         })
@@ -471,6 +502,9 @@ impl BodyLift {
     /// cite: naca-tr-1328 eq 14 p 9
     /// cite: naca-tr-1328 eq 21 p 10
     pub fn supersonic(&self, i: usize, mach: f64, a_ref: f64) -> (f64, f64) {
+        if a_ref <= 0.0 || !a_ref.is_finite() {
+            return (0.0, 0.0);
+        }
         let k = self.base_area / a_ref;
         let (force, moment) = &self.parts[i];
         (
@@ -483,14 +517,40 @@ impl BodyLift {
     /// above the lower end of the window: the shock-expansion values from
     /// M_hi, and below it the cubic that matches the slender-body pair
     /// `slender` (C_Nα and x̄ C_Nα, constant in Mach) at the lower end and the
-    /// shock-expansion value and slope at M_hi.
+    /// shock-expansion value and slope at M_hi. For a flush cylinder
+    /// (`slender == (0, 0)`), the right-end slope of C_Nα is capped at the
+    /// Fritsch–Carlson non-negativity limit `3 y_1 / (M_hi − M_lo)` and the
+    /// centre of pressure is blended within the part's span so C_Nα never
+    /// crosses zero with a finite moment.
     /// cite: naca-tr-1328 eq 14 p 9
     /// cite: niskanen-2009 eq 3.19 p 32
     pub fn blended(&self, i: usize, mach: f64, a_ref: f64, slender: (f64, f64)) -> (f64, f64) {
+        if a_ref <= 0.0 || !a_ref.is_finite() {
+            return (0.0, 0.0);
+        }
+        if mach <= self.m_lo {
+            return slender;
+        }
         if mach >= self.m_hi {
             return self.supersonic(i, mach, a_ref);
         }
         let k = self.base_area / a_ref;
+        if slender.0 == 0.0 && slender.1 == 0.0 {
+            let (f1, df1) = table_hermite(&self.parts[i].0, self.m_hi, self.dm, self.m_hi);
+            let (m1, dm1) = table_hermite(&self.parts[i].1, self.m_hi, self.dm, self.m_hi);
+            let (f1, df1, m1, dm1) = (k * f1, k * df1, k * m1, k * dm1);
+            if f1 <= 0.0 {
+                return (0.0, 0.0);
+            }
+            let h = self.m_hi - self.m_lo;
+            let df1_eff = df1.min(3.0 * f1 / h);
+            let cna = hermite(mach, self.m_lo, self.m_hi, 0.0, 0.0, f1, df1_eff).max(0.0);
+            let x1 = m1 / f1;
+            let dx1 = (dm1 * f1 - m1 * df1) / (f1 * f1);
+            let (xa, xb) = self.ranges[i];
+            let x_cp = hermite(mach, self.m_lo, self.m_hi, x1, 0.0, x1, dx1).clamp(xa, xb);
+            return (cna, cna * x_cp);
+        }
         let join = |v: &[f64], y0: f64| {
             let (y1, d1) = table_hermite(v, self.m_hi, self.dm, self.m_hi);
             hermite(mach, self.m_lo, self.m_hi, y0, 0.0, k * y1, k * d1)
@@ -886,5 +946,48 @@ mod tests {
         assert!(cone(35.0).is_none());
         // Blunt: no tangent body.
         assert!(BodyLift::new(|x| 0.5 * (x / 2.0).sqrt(), 2.0, 0.5, &[], 0.9).is_none());
+    }
+
+    #[test]
+    fn aft_tube_blend_stays_non_negative_with_bounded_cp() {
+        // 7-cal cone followed by fore and aft flush tubes; the aft tube [14, 17]
+        // has h * d1 / y1 > 3 at M = 1.5, which previously dipped cna0 negative
+        // and caused a CP pole.
+        let (l_n, r) = (7.0, 0.5);
+        let tubes = [(7.0, 14.0), (14.0, 17.0)];
+        let b = BodyLift::new(|x| r * x / l_n, l_n, r, &tubes, 0.9).expect("applies");
+        let a_ref = PI * r * r;
+        for step in 0..=600 {
+            let m = 0.9 + 0.6 * step as f64 / 600.0;
+            let (cna, mom) = b.blended(2, m, a_ref, (0.0, 0.0));
+            assert!(cna >= 0.0 && cna.is_finite(), "M={m}: cna={cna}");
+            if cna > 1e-12 {
+                let x_cp = mom / cna;
+                assert!(
+                    (14.0 - 1e-9..=17.0 + 1e-9).contains(&x_cp),
+                    "M={m}: x_cp={x_cp} outside [14, 17]"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn phi_and_ogive_pc_equals_p2_are_finite() {
+        assert_eq!(phi(f64::INFINITY), [0.0, 0.0, 0.0]);
+        assert!(phi(1e200).iter().all(|v| v.is_finite() && *v >= 0.0));
+        // Fineness-2 tangent ogive crosses p_c = p_2 near M = 4.9..5.1.
+        let (l, r) = (2.0, 0.5);
+        let rho = (r * r + l * l) / (2.0 * r);
+        let ogive = |x: f64| (rho * rho - (l - x).powi(2)).sqrt() + r - rho;
+        let corners = tangent_body(ogive, l, r, 4.0).expect("tangent body");
+        for step in 0..=40 {
+            let m = 4.8 + 0.01 * step as f64;
+            let f = shock_expansion(m, &corners).expect("attached");
+            let (cna, mom) = normal_force(&f, 0.0, 6.0, r);
+            assert!(
+                cna.is_finite() && mom.is_finite() && cna > 0.0,
+                "M={m}: cna={cna} mom={mom}"
+            );
+        }
     }
 }
