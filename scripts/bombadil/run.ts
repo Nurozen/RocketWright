@@ -32,12 +32,12 @@ interface DebugTarget {
 }
 
 function limitMs(raw: string): number {
-  const match = /^(\d+)(s|m|h)$/.exec(raw);
-  if (match === null) throw new Error(`TIME_LIMIT must look like 45s or 1m, got ${JSON.stringify(raw)}`);
+  const match = /^(\d+)(s|m|h|d)$/.exec(raw);
+  if (match === null) throw new Error(`TIME_LIMIT must look like 45s, 1m, or 2h, got ${JSON.stringify(raw)}`);
   const n = Number(match[1]);
   const unit = match[2];
   if (n === 0) throw new Error("TIME_LIMIT must be at least 1s");
-  return n * (unit === "s" ? 1000 : unit === "m" ? 60_000 : 3_600_000);
+  return n * (unit === "s" ? 1000 : unit === "m" ? 60_000 : unit === "h" ? 3_600_000 : 86_400_000);
 }
 
 function freePort(): Promise<number> {
@@ -66,12 +66,21 @@ async function listTargets(port: number): Promise<DebugTarget[]> {
   return (await response.json()) as DebugTarget[];
 }
 
+function isAlive(child: ChildProcess): boolean {
+  return child.exitCode === null && child.signalCode === null;
+}
+
 /** Bombadil attaches to the first page. Refuse to start on any other one. */
-async function waitForAppPage(port: number, child: ChildProcess): Promise<string> {
+async function waitForAppPage(port: number, child: ChildProcess, spawnError: () => Error | null): Promise<string> {
   const deadline = Date.now() + 90_000;
   let last = "no targets yet";
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`Electron exited (${child.exitCode}) before the page was ready`);
+    const err = spawnError();
+    if (err !== null) throw new Error(`Electron failed to start: ${err.message}`);
+    if (!isAlive(child)) {
+      const reason = child.exitCode !== null ? String(child.exitCode) : `signal ${child.signalCode ?? "unknown"}`;
+      throw new Error(`Electron exited (${reason}) before the page was ready`);
+    }
     try {
       const targets = await listTargets(port);
       const pages = targets.filter(isHttpPage);
@@ -90,14 +99,14 @@ async function waitForAppPage(port: number, child: ChildProcess): Promise<string
   throw new Error(`RocketWright was not the first page target within 90s (${last})`);
 }
 
-function stop(child: ChildProcess): void {
+function stop(child: ChildProcess, signal: NodeJS.Signals = "SIGTERM"): void {
   const pid = child.pid;
-  if (pid === undefined) return;
+  if (pid === undefined || !isAlive(child)) return;
   try {
-    process.kill(-pid, "SIGTERM");
+    process.kill(-pid, signal);
   } catch {
     try {
-      child.kill("SIGTERM");
+      child.kill(signal);
     } catch {
       // Already gone.
     }
@@ -161,17 +170,23 @@ async function main(): Promise<number> {
     DESKTOP_DIR,
     env,
   );
+  let electronSpawnError: Error | null = null;
+  electron.once("error", (err) => {
+    electronSpawnError = err;
+  });
 
   let bombadil: ChildProcess | null = null;
-  const shutdown = (): void => {
-    if (bombadil !== null) stop(bombadil);
-    stop(electron);
+  const shutdown = (signal: NodeJS.Signals = "SIGTERM"): void => {
+    if (bombadil !== null) stop(bombadil, signal);
+    stop(electron, signal);
   };
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
+  const onSignal = (): void => shutdown("SIGTERM");
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
 
+  let budgetTimer: ReturnType<typeof setTimeout> | null = null;
   try {
-    const origin = await waitForAppPage(port, electron);
+    const origin = await waitForAppPage(port, electron, () => electronSpawnError);
     bombadil = runChild(
       BOMBADIL,
       [
@@ -196,7 +211,9 @@ async function main(): Promise<number> {
     );
     const code = await Promise.race([
       exited(bombadil),
-      new Promise<number>((resolveTimeout) => setTimeout(() => resolveTimeout(-1), budget + 60_000)),
+      new Promise<number>((resolveTimeout) => {
+        budgetTimer = setTimeout(() => resolveTimeout(-1), budget + 60_000);
+      }),
     ]);
     if (code === -1) {
       process.stderr.write("bombadil: timed out past TIME_LIMIT\n");
@@ -205,9 +222,15 @@ async function main(): Promise<number> {
     if (code === 2) process.stdout.write(`bombadil: property violation; inspect with: bombadil browser inspect ${trace}\n`);
     return code;
   } finally {
-    shutdown();
-    await Promise.race([exited(electron), new Promise((resolveWait) => setTimeout(resolveWait, 5_000))]);
-    stop(electron);
+    if (budgetTimer !== null) clearTimeout(budgetTimer);
+    shutdown("SIGTERM");
+    const waiters: Promise<number>[] = [];
+    if (electronSpawnError === null) waiters.push(exited(electron).catch(() => 1));
+    if (bombadil !== null) waiters.push(exited(bombadil).catch(() => 1));
+    if (waiters.length > 0) {
+      await Promise.race([Promise.all(waiters), new Promise((resolveWait) => setTimeout(resolveWait, 5_000))]);
+    }
+    shutdown("SIGKILL");
   }
 }
 

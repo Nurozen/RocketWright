@@ -20,13 +20,16 @@ const workspaceMounted = extract((state) => state.document.querySelector("[data-
 /** The dev project opens straight into the design workspace. */
 export const shellMounted = eventually(() => workspaceMounted.current).within(30, "seconds");
 
-/** `[left, top, right, bottom]`. A tuple type is not Bombadil's `JSON`. */
-const viewport = extract((state): number[] | null => {
-  const canvas = state.document.querySelector("[data-testid=viewport-canvas]");
-  if (canvas === null) return null;
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
-  return [rect.left, rect.top, rect.right, rect.bottom];
+/** `[left, top, right, bottom]` per visible canvas. A tuple type is not Bombadil's `JSON`. */
+const viewports = extract((state): number[][] => {
+  const boxes: number[][] = [];
+  for (const canvas of state.document.querySelectorAll("[data-testid=viewport-canvas]")) {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      boxes.push([rect.left, rect.top, rect.right, rect.bottom]);
+    }
+  }
+  return boxes;
 });
 
 type Coord = number | [number, number];
@@ -41,14 +44,16 @@ function overlaps(value: Coord, min: number, max: number): boolean {
 }
 
 function hitsViewport(point: { x: Coord; y: Coord }): boolean {
-  const box = viewport.current;
-  if (box === null || box.length !== 4) return false;
-  const left = box[0];
-  const top = box[1];
-  const right = box[2];
-  const bottom = box[3];
-  if (left === undefined || top === undefined || right === undefined || bottom === undefined) return false;
-  return overlaps(point.x, left, right) && overlaps(point.y, top, bottom);
+  for (const box of viewports.current) {
+    if (box.length !== 4) continue;
+    const left = box[0];
+    const top = box[1];
+    const right = box[2];
+    const bottom = box[3];
+    if (left === undefined || top === undefined || right === undefined || bottom === undefined) continue;
+    if (overlaps(point.x, left, right) && overlaps(point.y, top, bottom)) return true;
+  }
+  return false;
 }
 
 const shellClicks = clicks.filter((action) => {
