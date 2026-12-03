@@ -57,6 +57,8 @@ Put rustup's cargo first (`export PATH="$HOME/.cargo/bin:$PATH"`); Homebrew's
   the tables in `docs/agents/`; `make docs-check` runs every fenced `rw` block.
 - `make dev` runs the desktop app on a temp copy of
   `fixtures/research-vehicle`.
+- `make bombadil` runs one Bombadil pass against that Electron app
+  (`TIME_LIMIT=1m` by default). It is not part of `make check`.
 
 ## Invariants
 

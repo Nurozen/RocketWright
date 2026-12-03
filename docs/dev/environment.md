@@ -508,3 +508,26 @@ the URL from the server, the preload, or `rpc=` plus `#token=`.
   (`node:module` `stripTypeScriptTypes`): sandboxed preloads must be CommonJS
   and Electron does not strip preload types. An ESM main must not use
   top-level `await` before `app.whenReady()` (it deadlocks).
+
+## Bombadil (`make bombadil`)
+
+`make bombadil` builds the same plain sidecar, rw-wasm, and web bundle as
+`make dev`, then runs one [Bombadil](https://github.com/antithesishq/bombadil)
+0.8 pass against the Electron window. `TIME_LIMIT=1m` (also `45s`, `5m`) is
+the run length. Exit 0 means the limit finished clean. Exit 2 means a property
+in `app/bombadil/specification.ts` failed; the trace path is printed.
+`make check` does not run it.
+
+The runner (`scripts/bombadil/run.ts`) launches the normal window with
+`--remote-debugging-port` and `--dev-project`, on a temp Electron profile and
+a temp Lecturn home. Bombadil uses `browser test-external` and does not pass
+`--create-target`, so it drives the open window and attaches to the first page
+target. The runner waits until that target is the RocketWright page. The
+hidden measure path is the wrong launch: it calls `webContents.debugger.attach`
+and holds the only debugger client Electron allows.
+
+The specification checks uncaught exceptions, unhandled rejections, and that
+the design workspace mounts. It does not check console errors or HTTP status
+codes. Clicks that can land on `[data-testid=viewport-canvas]` are not
+generated. `@antithesishq/bombadil` is an app devDependency; the `bombadil`
+binary on `PATH` is that package's wrapper.

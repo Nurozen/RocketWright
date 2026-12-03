@@ -68,11 +68,11 @@ $(if $(or $(RW_LECTURN_TMP),$(and $(LECTURN_HOME),$(RW_LECTURN_BASE_DIR))),,$(ev
 endef
 
 .PHONY: help env-check check check-fast check-rust check-ts check-cea schema schema-check merge-gate audit docs-check test-gpu \
-	e2e wasm dev parity cea-tables cea-data seed-fixture \
+	e2e wasm dev bombadil parity cea-tables cea-data seed-fixture \
 	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles vendor-lecturn
 
 help:
-	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev parity"
+	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity"
 	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package vendor-lecturn"
 
 env-check:
@@ -117,6 +117,7 @@ check-ts: vendor-lecturn bin-doubles
 	$(PNPM) run lint:self-test
 	RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_DOUBLES_BIN)}" $(PNPM_TEST) test
 	$(PNPM) run bar:typecheck
+	$(PNPM) exec tsc -p bombadil/tsconfig.json
 	$(PNPM) run bar:test
 	$(PNPM) run bar:lint-checklists
 
@@ -243,6 +244,12 @@ dev: vendor-lecturn wasm bin-plain
 	cd app/apps/desktop && $(lecturn_env) RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" env -u ELECTRON_RUN_AS_NODE \
 	  $(if $(BROWSER),node src/backend.ts --browser $(if $(OPEN),--open,),./node_modules/.bin/electron src/main.ts -ApplePersistenceIgnoreState YES) \
 	  $(DEV_PROJECT_ARGS) $(if $(SMOKE),--smoke,)
+# One Bombadil run against that same Electron app (docs/dev/environment.md).
+# Not part of `make check`. TIME_LIMIT is Bombadil's --time-limit (default 1m).
+TIME_LIMIT ?= 1m
+bombadil: vendor-lecturn wasm bin-plain
+	$(PNPM) --filter @rw/web build
+	TIME_LIMIT="$(TIME_LIMIT)" $(lecturn_env) RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" node scripts/bombadil/run.ts
 # M2.5 (maintainer-only input): `rw import ork` on OpenRocket's examples 1-7
 # (read as data from an openrocket/ checkout above the repo or
 # $$RW_ORK_EXAMPLES; never committed; docs/dev/environment.md), then
