@@ -1697,11 +1697,9 @@ max(bracket, 0)·|ω| d/(2V) + the Niskanen terms. It is still a magnitude, so
 5. **Crossflow term kept.** Niskanen (3.59)/(3.60) stays as an additive term:
    negligible at flight rates (2.8e-6 of the linear term at 1e-3 rad/s on
    case 1, proportional to ω), it matters only when tumbling.
-6. **Fin CP at the flight α.** The fin rows take the same CP as the static
-   path, `fin_set_cp` at the current α, not at zero α. So C_mq moves a
-   little with α where that CP moves (the 10–20° fade); C_Nα is the zero-α
-   slope. Kept shared with the static path rather than evaluating the fin
-   CP twice.
+6. **Zero-α fin CP.** `fin_set_cp` returns both the zero-α and flight-α fin
+   CPs from the same Mach shift, so the damping rows use the true zero-α CP
+   (no kink across the 10–20° fade) and `C_mq` is independent of α.
 7. **No tuning.** The model is 9 to 22% low from M 2.7 up. DREV is not
    monotonic there (−306.5, −335.5, −260.1), so part of that is scatter.
 
@@ -1734,11 +1732,9 @@ Finner C_mq + C_mα̇ for a later check.
   on and off; 22,932 evaluations) is identical before and after at zero
   pitch rate, and identical everywhere with `cm_damping` masked at nonzero
   pitch rate. Only `cm_damping` at a nonzero pitch rate moves.
-- `make bar-parity`: unchanged (case 1 pass 6, fail 0, report 8). Case 1
-  flies vertically with no wind, so its pitch rate is zero and its series
-  is identical to the last bit. Cases 2–7 are not run without the
-  maintainer oracle cache, so the subsonic flights where the stronger
-  damping shows were not exercised here.
+- `make bar-parity` and `import_parity` across cases 1–7: unchanged (all 7
+  oracle cases fly with zero wind and zero launch-rod angle, so pitch rate
+  stays zero).
 - `cm_damping` is finite and positive for cases 1–7 over M 0.01–4 and
   α 0–15° at 0.5 rad/s, and C¹ across M 0.9 and 1.5 for case 1 (value ratio
   6.7e-5 and 2.8e-4, slope ratio 5.8e-4 and 2.3e-4 at h = 1e-4).
@@ -1749,10 +1745,11 @@ Finner C_mq + C_mα̇ for a later check.
   to 1e-6). Flipping the sign of the volume term fails it.
 - Mach scan at 1e-3 steps, M 0.005–4, the same three CGs, cases 1–7: no
   floor hits (lowest C_mq 204, case 3 aft) and no jumps (worst second
-  difference 1.6e-4 of the value, case 4 at M 2.84). The supersonic tube
-  rows' CP is moment/C_Nα, which would spike if a row's C_Nα crossed zero
-  with a finite moment; none does in these cases.
+  difference 1.6e-4 of the value, case 4 at M 2.84). `supersonic::body`
+  blends flush-tube CPs directly inside each tube's axial extent, preventing
+  any 1/C_Nα pole in transonic pitch damping (verified by the multi-tube
+  sweep in `supersonic_sweep`).
 - 6DOF (`rw-sim` frames test, `LinearAero` now with a linear term): with
   only the damping moment acting, ω̇ = −ρ V S d² C/(4 I) · ω at one state to
-  1e-10, and RK4 at dt 0.05 s follows exp(−λ t) to 1% over 1 s
-  (C = 400, λ dt ≈ 0.18).
+  1e-10, and RK4 at dt 0.05 s follows exp(−λ t) to 1% over 1 s for both
+  pure pitch and combined pitch+yaw (C = 400, λ dt ≈ 0.18).

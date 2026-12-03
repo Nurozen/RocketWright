@@ -420,6 +420,111 @@ fn blend_boundaries_are_c1() {
     }
 }
 
+/// Multi-tube vehicle (pointed cone + fore flush tube + aft flush tube + fins)
+/// swept across M 0.85..1.6 with a small pitch rate: verifies the supersonic
+/// body-lift blend (PR #18) and linear pitch damping (PR #19) stay finite and
+/// smooth with no 1/C_Nα pole on flush tubes.
+#[test]
+fn multi_tube_transonic_pitch_damping_is_smooth_and_finite() {
+    let d = 0.03;
+    let fixture: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/contracts/evaluated-model.json"
+    )))
+    .expect("fixture json");
+    let mut model: EvaluatedModel =
+        serde_json::from_value(fixture["payload"].clone()).expect("fixture model");
+    model.reference.diameter = d;
+    model.reference.area = std::f64::consts::PI * d * d / 4.0;
+    model.components = serde_json::from_value(json!([
+        {
+            "id": "nose", "name": "Nose", "parent": null, "children": [],
+            "containment": "axial", "aero": true, "cut": false,
+            "x_fore": 0.0, "x_aft": 7.0 * d, "radial": 0.0, "roll": 0.0,
+            "instances": [{ "index": 0, "offset": [0.0, 0.0, 0.0], "roll": 0.0 }],
+            "anchors": [], "roughness": 6e-5,
+            "shape": {
+                "type": "nose_cone", "shape": "conical", "shape_param": 0.0,
+                "length": 7.0 * d, "od": d, "thickness": 0.002,
+                "shoulder": { "length": 0.0, "od": 0.0, "thickness": 0.0, "capped": false }
+            }
+        },
+        {
+            "id": "fore", "name": "Fore tube", "parent": null, "children": [],
+            "containment": "axial", "aero": true, "cut": false,
+            "x_fore": 7.0 * d, "x_aft": 13.0 * d, "radial": 0.0, "roll": 0.0,
+            "instances": [{ "index": 0, "offset": [0.0, 0.0, 0.0], "roll": 0.0 }],
+            "anchors": [], "roughness": 6e-5,
+            "shape": { "type": "body_tube", "length": 6.0 * d, "od": d, "id": d - 0.002 }
+        },
+        {
+            "id": "aft", "name": "Aft tube", "parent": null, "children": ["fins"],
+            "containment": "axial", "aero": true, "cut": false,
+            "x_fore": 13.0 * d, "x_aft": 19.0 * d, "radial": 0.0, "roll": 0.0,
+            "instances": [{ "index": 0, "offset": [0.0, 0.0, 0.0], "roll": 0.0 }],
+            "anchors": [], "roughness": 6e-5,
+            "shape": { "type": "body_tube", "length": 6.0 * d, "od": d, "id": d - 0.002 }
+        },
+        {
+            "id": "fins", "name": "Fins", "parent": "aft", "children": [],
+            "containment": "surface", "aero": true, "cut": false,
+            "x_fore": 17.5 * d, "x_aft": 19.0 * d, "radial": 0.0, "roll": 0.0,
+            "instances": [{ "index": 0, "offset": [0.0, 0.0, 0.0], "roll": 0.0 }],
+            "anchors": [], "roughness": 6e-5,
+            "shape": {
+                "type": "trapezoidal_fin_set", "count": 4, "thickness": 0.002,
+                "cross_section": "wedge", "cant": 0.0, "fillet_radius": 0.0,
+                "root_chord": 1.5 * d, "tip_chord": 0.75 * d, "span": d, "sweep": 0.5 * d
+            }
+        }
+    ]))
+    .expect("multi-tube components");
+    let am = AeroModel::new(&model, &rw_geom::build(&model), &AeroOptions::default());
+    let x_cg = 10.0 * d;
+    let mut prev: Option<f64> = None;
+    for k in 0..=150 {
+        let mach = 0.85 + 0.005 * k as f64;
+        let speed = mach * A0;
+        let q = 1e-3;
+        let c = am.eval_with_cg(
+            &AeroState {
+                mach,
+                speed,
+                alpha: 0.0,
+                roll_rate: 0.0,
+                pitch_rate: q,
+                kinematic_viscosity: NU0,
+                thrusting: false,
+            },
+            x_cg,
+        );
+        assert_finite(&c, 0, mach, 0.0);
+        // Every flush tube CP must stay within the tube's own axial extent.
+        let fore = c.components.iter().find(|k| k.id == "fore").unwrap();
+        let aft = c.components.iter().find(|k| k.id == "aft").unwrap();
+        assert!(
+            fore.cp >= 7.0 * d - 1e-9 && fore.cp <= 13.0 * d + 1e-9,
+            "M={mach:.3} fore cp={}",
+            fore.cp
+        );
+        assert!(
+            aft.cp >= 13.0 * d - 1e-9 && aft.cp <= 19.0 * d + 1e-9,
+            "M={mach:.3} aft cp={}",
+            aft.cp
+        );
+        let cmq = c.cm_damping / (q * d / (2.0 * speed));
+        assert!(cmq > 0.0 && cmq.is_finite(), "M={mach:.3} cmq={cmq}");
+        if let Some(p) = prev {
+            let rel_step = (cmq - p).abs() / p.max(1.0);
+            assert!(
+                rel_step < 0.03,
+                "M={mach:.3} cmq jump {p:.2} -> {cmq:.2} ({rel_step:.3e})"
+            );
+        }
+        prev = Some(cmq);
+    }
+}
+
 fn state(mach: f64, roll_rate: f64) -> AeroState {
     AeroState {
         mach,

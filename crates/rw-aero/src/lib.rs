@@ -482,8 +482,8 @@ impl AeroModel {
             .fold(0.0, f64::max)
             .max(geometry.max_diameter);
         let fineness = if max_d > 0.0 { length / max_d } else { 0.0 };
-        let x_cg_ref = volume_centroid(&bodies).unwrap_or(0.5 * length);
-        let body_volume = body_volume(&bodies);
+        let (body_volume, centroid) = body_volume_and_centroid(&bodies);
+        let x_cg_ref = centroid.unwrap_or(0.5 * length);
         let cd_overrides = cd_overrides(model, geometry);
         Self {
             ref_area,
@@ -635,10 +635,10 @@ impl AeroModel {
                     tube_fins::tube_set_cna(mach, a, p.count, od, id, p.root_chord, p.r_t, a_ref)
                 }
             };
-            let x = fin_set_cp(f, mach, alpha);
+            let (x0, x) = fin_set_cp(f, mach, alpha);
             let cna0 = set(0.0);
             let cna = set(alpha);
-            slope0.push((cna0, x));
+            slope0.push((cna0, x0));
             force.push((cna * alpha, x));
             components.push(ComponentAero {
                 id: f.id.clone(),
@@ -1083,9 +1083,10 @@ fn on_constant_tube(bodies: &[BodyTerm], x0: f64, x1: f64, r: f64) -> bool {
     covered >= x1 - tol
 }
 
-/// CP station of a fin set with the body-carried load at its own CP (NACA TR
-/// 1307 eqs 71-73): x = x_F + w_α S(M), where S = (K_B/(K_F + K_B))(x_B − x_F)
-/// is the shift from the fin CP x_F.
+/// Zero-α and flight-α CP stations `(x0, x)` of a fin set with the
+/// body-carried load at its own CP (NACA TR 1307 eqs 71-73):
+/// `x0 = x_F + S(M)` and `x = x_F + w_α S(M)`, where
+/// `S = (K_B/(K_F + K_B))(x_B − x_F)` is the shift from the fin CP `x_F`.
 /// - Up to M 0.9: the subsonic shift of [`fin_body_cp`] (chart 16), where the
 ///   chart covers the planform, else none.
 /// - Up to the eq 22 Mach number M_c: the same subsonic shift with β frozen
@@ -1095,8 +1096,9 @@ fn on_constant_tube(bodies: &[BodyTerm], x0: f64, x1: f64, r: f64) -> bool {
 /// - Between: a cubic matching value and slope at both ends, the same window
 ///   as K_B(T).
 ///
-/// w_α fades the shift from full at 10° to none at 20°, as before.
-fn fin_set_cp(f: &FinTerm, mach: f64, alpha: f64) -> f64 {
+/// `w_α` fades the shift from full at 10° to none at 20° for the flight-α
+/// force CP, while `x0` keeps the zero-α shift for linear pitch damping.
+fn fin_set_cp(f: &FinTerm, mach: f64, alpha: f64) -> (f64, f64) {
     let p = &f.fins;
     let x_fin = fin_cp(f, mach);
     let carry = match &f.carry {
@@ -1106,7 +1108,7 @@ fn fin_set_cp(f: &FinTerm, mach: f64, alpha: f64) -> f64 {
         _ => {
             return match &f.body_load {
                 Some(t) => fin_body_cp(t, x_fin, p.x_root_le, mach, alpha),
-                None => x_fin,
+                None => (x_fin, x_fin),
             };
         }
     };
@@ -1138,16 +1140,16 @@ fn fin_set_cp(f: &FinTerm, mach: f64, alpha: f64) -> f64 {
     };
     let (a0, a1) = (10f64.to_radians(), 20f64.to_radians());
     let w_alpha = ((a1 - alpha) / (a1 - a0)).clamp(0.0, 1.0);
-    x_fin + w_alpha * shift
+    (x_fin + shift, x_fin + w_alpha * shift)
 }
 
-/// Subsonic fin-set CP with the body-carried load at its own CP (NACA TR
-/// 1307): x = x_F + (K_B(F)/(K_F(B) + K_B(F))) (x_B − x_F), where K_F(B) is
-/// eq 14, K_F(B) + K_B(F) = (1 + τ)² (eq 21), x_F the fin CP, and x_B the
-/// chart 16 body-load CP. Used up to M 0.9 (`fin_set_cp`), where the Mach
-/// weight below is 1. The shift fades with α from full at 10° to none at 20°,
-/// where the small-angle theory gives way to the previous scalar model
-/// (openrocket-techdoc-2026 pdf p 47).
+/// Subsonic zero-α and flight-α fin-set CPs `(x0, x)` with the body-carried
+/// load at its own CP (NACA TR 1307): `x = x_F + (K_B(F)/(K_F(B) + K_B(F)))
+/// (x_B − x_F)`, where K_F(B) is eq 14, K_F(B) + K_B(F) = (1 + τ)² (eq 21),
+/// x_F the fin CP, and x_B the chart 16 body-load CP. Used up to M 0.9
+/// (`fin_set_cp`), where the Mach weight below is 1. The shift fades with α
+/// from full at 10° to none at 20° on `x`, where the small-angle theory gives
+/// way to the previous scalar model (openrocket-techdoc-2026 pdf p 47).
 /// cite: naca-tr-1307 eq 21 p 10
 fn fin_body_cp(
     t: &body_load::TrapezoidFin,
@@ -1155,7 +1157,7 @@ fn fin_body_cp(
     x_root_le: f64,
     mach: f64,
     alpha: f64,
-) -> f64 {
+) -> (f64, f64) {
     let kt = kt_b(t.r_t, t.span);
     let kb_sub = kt * kt - kt;
     let w_mach = if kb_sub > 0.0 {
@@ -1169,7 +1171,10 @@ fn fin_body_cp(
     let total = (1.0 + tau) * (1.0 + tau);
     let share = (total - body_load::k_fin_body(tau)) / total;
     let x_b = x_root_le + body_load::body_load_cp(t, beta(mach.min(SUBSONIC_LIMIT)));
-    x_fin + w_mach * w_alpha * share * (x_b - x_fin)
+    (
+        x_fin + w_mach * share * (x_b - x_fin),
+        x_fin + w_mach * w_alpha * share * (x_b - x_fin),
+    )
 }
 
 /// Pressure-drag model of one body component.
@@ -1213,16 +1218,10 @@ fn steps(bodies: &[BodyTerm]) -> Vec<Step> {
     out
 }
 
-/// Volume V_b of the outer body (the linear pitch damping's volume term).
-fn body_volume(bodies: &[BodyTerm]) -> f64 {
-    bodies
-        .iter()
-        .map(|b| profile_integrals(|x| b.body.radius(x), b.body.length).0)
-        .sum()
-}
-
-/// Volume centroid of the outer body (the default damping reference point).
-fn volume_centroid(bodies: &[BodyTerm]) -> Option<f64> {
+/// Volume V_b and volume centroid of the outer body (`None` when the volume
+/// is zero), for the linear pitch damping's volume term and the default
+/// damping reference point.
+fn body_volume_and_centroid(bodies: &[BodyTerm]) -> (f64, Option<f64>) {
     let (mut v, mut m) = (0.0, 0.0);
     for b in bodies {
         let r = |x: f64| b.body.radius(x);
@@ -1232,7 +1231,7 @@ fn volume_centroid(bodies: &[BodyTerm]) -> Option<f64> {
         v += vol;
         m += mom + vol * b.body.x_fore;
     }
-    (v > 0.0).then(|| m / v)
+    (v, (v > 0.0).then(|| m / v))
 }
 
 #[cfg(test)]
@@ -1431,7 +1430,10 @@ mod tests {
         for m in [0.3, 0.9] {
             let old = match &f.body_load {
                 Some(t) => fin_body_cp(t, fin_cp(f, m), f.fins.x_root_le, m, 0.02),
-                None => fin_cp(f, m),
+                None => {
+                    let x = fin_cp(f, m);
+                    (x, x)
+                }
             };
             assert_eq!(fin_set_cp(f, m, 0.02), old);
         }
@@ -1480,6 +1482,146 @@ mod tests {
         let st = am.static_coeffs();
         assert_eq!(st.cm_damping, 0.0);
         assert!(st.cn_alpha > 2.0);
+    }
+
+    #[test]
+    fn linear_pitch_damping_is_independent_of_alpha() {
+        // The linear damping uses zero-α fin CPs (no 10–20° fade kink), so
+        // cm_damping is identical across α both subsonically and supersonically.
+        let am = case1();
+        for mach in [0.3, 2.0] {
+            let mut s = state(mach);
+            s.pitch_rate = 1e-3;
+            let c0 = am.eval_with_cg(&s, 0.25).cm_damping;
+            for deg in [5.0_f64, 15.0, 25.0] {
+                s.alpha = deg.to_radians();
+                assert_eq!(
+                    am.eval_with_cg(&s, 0.25).cm_damping.to_bits(),
+                    c0.to_bits(),
+                    "M={mach} α={deg}°"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn linear_pitch_damping_boattail_slender_body_limit() {
+        // Nose + long cylinder + boattail: the boattail's negative C_Nα row
+        // and the slender-body volume term cancel to Sacks'
+        // 4 (S_b / S) ((L − x_cg)/d)² per qd/2V.
+        let d = 0.04;
+        let d_base = 0.02;
+        let (l_nose, l_tube, l_tail) = (0.08, 0.80, 0.06);
+        let l_tot = l_nose + l_tube + l_tail;
+        let m = crate::testutil::model(
+            vec![
+                crate::testutil::comp(
+                    "nose",
+                    None,
+                    "axial",
+                    [0.0, l_nose],
+                    None,
+                    serde_json::json!({
+                        "type": "nose_cone", "shape": "conical", "shape_param": 0.0,
+                        "length": l_nose, "od": d, "thickness": 0.002,
+                        "shoulder": { "length": 0.0, "od": 0.0, "thickness": 0.0, "capped": false }
+                    }),
+                ),
+                crate::testutil::comp(
+                    "body",
+                    None,
+                    "axial",
+                    [l_nose, l_nose + l_tube],
+                    None,
+                    serde_json::json!({
+                        "type": "body_tube", "length": l_tube, "od": d, "id": d - 0.002
+                    }),
+                ),
+                crate::testutil::comp(
+                    "tail",
+                    None,
+                    "axial",
+                    [l_nose + l_tube, l_tot],
+                    None,
+                    serde_json::json!({
+                        "type": "transition", "shape": "conical", "shape_param": 0.0,
+                        "length": l_tail, "fore_od": d, "aft_od": d_base, "thickness": 0.002,
+                        "fore_shoulder": { "length": 0.0, "od": 0.0, "thickness": 0.0, "capped": false },
+                        "aft_shoulder": { "length": 0.0, "od": 0.0, "thickness": 0.0, "capped": false }
+                    }),
+                ),
+            ],
+            d,
+        );
+        let am = AeroModel::new(&m, &rw_geom::build(&m), &AeroOptions::default());
+        let mut s = state(0.3);
+        let q = 1e-4;
+        s.pitch_rate = q;
+        let sb_over_s = (d_base / d).powi(2);
+        for x_cg in [0.35, 0.50, 0.65] {
+            let c = am.eval_with_cg(&s, x_cg);
+            let got = c.cm_damping / (q * d / (2.0 * s.speed));
+            let sacks = 4.0 * sb_over_s * ((l_tot - x_cg) / d).powi(2);
+            // Point-CP variance on the short cone nose and boattail is < 1%.
+            assert!(
+                close(got, sacks, 0.015),
+                "x_cg={x_cg}: got {got:.3} vs Sacks {sacks:.3}"
+            );
+        }
+    }
+
+    #[test]
+    fn linear_pitch_damping_propagates_nan_and_floors_negative_bracket() {
+        let am = case1();
+        let mut s = state(0.3);
+        s.pitch_rate = 1e-3;
+        assert!(am.eval_with_cg(&s, f64::NAN).cm_damping.is_nan());
+
+        // Long conical nose + short closing boattail (S_b = 0): the exact
+        // slender-body bracket is 0, while the point-CP discretization makes
+        // `rows + volume < 0`, exercising the zero floor on the linear term.
+        let d = 0.05;
+        let m = crate::testutil::model(
+            vec![
+                crate::testutil::comp(
+                    "nose",
+                    None,
+                    "axial",
+                    [0.0, 1.0],
+                    None,
+                    serde_json::json!({
+                        "type": "nose_cone", "shape": "conical", "shape_param": 0.0,
+                        "length": 1.0, "od": d, "thickness": 0.002,
+                        "shoulder": { "length": 0.0, "od": 0.0, "thickness": 0.0, "capped": false }
+                    }),
+                ),
+                crate::testutil::comp(
+                    "tail",
+                    None,
+                    "axial",
+                    [1.0, 1.05],
+                    None,
+                    serde_json::json!({
+                        "type": "transition", "shape": "conical", "shape_param": 0.0,
+                        "length": 0.05, "fore_od": d, "aft_od": 0.0, "thickness": 0.002,
+                        "fore_shoulder": { "length": 0.0, "od": 0.0, "thickness": 0.0, "capped": false },
+                        "aft_shoulder": { "length": 0.0, "od": 0.0, "thickness": 0.0, "capped": false }
+                    }),
+                ),
+            ],
+            d,
+        );
+        let closed = AeroModel::new(&m, &rw_geom::build(&m), &AeroOptions::default());
+        let x_cg = 1.05;
+        let mut s1 = state(0.3);
+        s1.pitch_rate = 1e-2;
+        let c1 = closed.eval_with_cg(&s1, x_cg).cm_damping;
+        let mut s2 = state(0.3);
+        s2.pitch_rate = 2e-2;
+        let c2 = closed.eval_with_cg(&s2, x_cg).cm_damping;
+        // With the linear bracket floored to 0, only the quadratic crossflow
+        // term remains, so doubling pitch_rate quadruples cm_damping.
+        assert!(c1 > 0.0 && close(c2, 4.0 * c1, 1e-9), "{c1:e} {c2:e}");
     }
 }
 

@@ -392,4 +392,42 @@ fn linear_pitch_damping_decays_pitch_rate_at_the_expected_rate() {
         "ω should decay by e^-3.7 in 1 s: {}",
         y[10]
     );
+
+    // Combined pitch and yaw: damping acts along −ω̂_⊥, so both transverse
+    // components decay isotropically at the same rate λ with no roll induced.
+    let mut y2 = sixdof::initial_state([0.0, 0.0, 100.0], [v0, 0.0, 0.0], [1.0, 0.0, 0.0]);
+    let (w1_0, w2_0) = (0.2, -0.15);
+    y2[10] = w1_0;
+    y2[11] = w2_0;
+    let l2 = sixdof::loads(&veh, T, None, &y2);
+    assert!((l2.alpha_dot[0] / (-lambda * w1_0) - 1.0).abs() < 1e-10);
+    assert!((l2.alpha_dot[1] / (-lambda * w2_0) - 1.0).abs() < 1e-10);
+    assert!(l2.alpha_dot[2].abs() < 1e-12 && l2.moment_body[2].abs() < 1e-12);
+    let mut t2 = T;
+    for step in 1..=20 {
+        let f = |y: &State6, t: f64| {
+            let mut dy = [0.0; 13];
+            sixdof::rhs(&veh, t, None, y, &mut dy);
+            dy
+        };
+        let add = |a: &State6, k: &State6, h: f64| {
+            let mut o = *a;
+            for i in 0..13 {
+                o[i] += h * k[i];
+            }
+            o
+        };
+        let k1 = f(&y2, t2);
+        let k2 = f(&add(&y2, &k1, dt / 2.0), t2 + dt / 2.0);
+        let k3 = f(&add(&y2, &k2, dt / 2.0), t2 + dt / 2.0);
+        let k4 = f(&add(&y2, &k3, dt), t2 + dt);
+        for i in 0..13 {
+            y2[i] += dt / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+        }
+        t2 += dt;
+        let factor = (-lambda * dt * step as f64).exp();
+        assert!((y2[10] / (w1_0 * factor) - 1.0).abs() < 0.01);
+        assert!((y2[11] / (w2_0 * factor) - 1.0).abs() < 0.01);
+        assert!(y2[12].abs() < 1e-12);
+    }
 }

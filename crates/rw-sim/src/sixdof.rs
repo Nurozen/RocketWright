@@ -30,8 +30,8 @@
 //!   sign(ω3) C_l,damp)` (the coefficients are magnitudes, rw-aero
 //!   `damping.rs`). C_m,damp is linear in the transverse rate,
 //!   |C_mq + C_mα̇|·|ω_⊥| d/(2V) from the slender-body sum, plus Niskanen's
-//!   quadratic crossflow term; the range-measured C_mq + C_mα̇ is applied to
-//!   the pitch rate alone, with no separate α̇ term;
+//!   quadratic crossflow term; the model's C_mq + C_mα̇ sum is applied to the
+//!   transverse angular rate ω_⊥ (pitch and yaw), with no separate α̇ term;
 //! - jet damping `ṁ l_n² ω_⊥` (ṁ < 0 while burning, l_n the nozzle arm,
 //!   literature-map MM-15) and the inertia-rate term `-İ ω`.
 
