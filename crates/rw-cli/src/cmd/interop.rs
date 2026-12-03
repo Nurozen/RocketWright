@@ -120,11 +120,26 @@ pub fn export(
         }
         e
     })?;
-    let human = format!(
+    let mut human = format!(
         "wrote {} ({} bytes, sha256 {})",
         v["path"].as_str().unwrap_or("?"),
         v["bytes"].as_u64().unwrap_or(0),
         v["sha256"].as_str().unwrap_or("?")
     );
+    if let Some(items) = v["skipped"].as_array()
+        && !items.is_empty()
+    {
+        let names: Vec<&str> = items.iter().filter_map(|x| x.as_str()).collect();
+        if !names.is_empty() {
+            human.push_str(&format!("\nskipped: {}", names.join(", ")));
+        }
+    }
+    if let Some(items) = v["approximated"].as_array()
+        && !items.is_empty()
+    {
+        for item in items.iter().filter_map(|x| x.as_str()) {
+            human.push_str(&format!("\napproximated: {item}"));
+        }
+    }
     Ok(Outcome::ok(v, human))
 }
