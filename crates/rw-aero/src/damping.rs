@@ -8,7 +8,7 @@
 
 use crate::fins::{Strip, TipCone};
 use crate::mach::{
-    beta, flat_plate_strip_dcp, transonic_blend, wedge_half_angle, wedge_strip_secant,
+    beta, busemann, busemann_c2, flat_plate_strip_dcp, transonic_blend, wedge_half_angle,
 };
 
 /// Body pitch-damping coefficient of one portion (fore or aft of the CG) of
@@ -130,20 +130,23 @@ pub fn roll_damping_supersonic(
     if a_ref <= 0.0 || d_ref <= 0.0 || speed <= 0.0 {
         return 0.0;
     }
+    let (c2_x4, k3_x6) = if wedge_thickness > 0.0 {
+        let [_, _, k3] = busemann(mach);
+        (4.0 * busemann_c2(mach), 6.0 * k3)
+    } else {
+        (0.0, 0.0)
+    };
     let sum: f64 = strips
         .iter()
         .map(|s| {
             let eta = (omega * s.xi / speed).atan();
-            let wedge = wedge_strip_secant(mach, wedge_half_angle(wedge_thickness, s.chord));
-            tip.strip_factor(mach, s)
-                * if wedge == 0.0 {
-                    flat_plate_strip_dcp(mach, eta)
-                } else {
-                    flat_plate_strip_dcp(mach, eta) + eta * wedge
-                }
-                * s.chord
-                * s.xi
-                * s.width
+            let dcp = if wedge_thickness > 0.0 {
+                let d = wedge_half_angle(wedge_thickness, s.chord);
+                flat_plate_strip_dcp(mach, eta) + eta * (c2_x4 * d + k3_x6 * d * d)
+            } else {
+                flat_plate_strip_dcp(mach, eta)
+            };
+            tip.strip_factor(mach, s) * dcp * s.chord * s.xi * s.width
         })
         .sum();
     count as f64 / (a_ref * d_ref) * sum

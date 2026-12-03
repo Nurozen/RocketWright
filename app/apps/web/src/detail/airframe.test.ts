@@ -100,6 +100,13 @@ describe("rounded fin plates", () => {
     expect(Math.abs(volume(r) / ((polygonArea(rect) * t) / 2) - 1)).toBeLessThan(1e-5);
     const n = g.getAttribute("normal");
     for (let i = 0; i < n.count; i++) expect(Math.hypot(n.getX(i), n.getY(i), n.getZ(i))).toBeCloseTo(1, 5);
+    // Pointed (delta) wedge with tip_chord == 0: degenerate tip cap is omitted,
+    // all remaining normals are unit-length, and volume is still half the slab.
+    const delta: [number, number][] = [[0, 0], [0.12, 0], [0.12, 0.08], [0.12, 0.08]];
+    const d = wedgePlate(delta[0]!, delta[1]!, delta[2]!, delta[3]!, t);
+    expect(Math.abs(volume(d) / ((polygonArea(delta) * t) / 2) - 1)).toBeLessThan(1e-5);
+    const dn = d.getAttribute("normal");
+    for (let i = 0; i < dn.count; i++) expect(Math.hypot(dn.getX(i), dn.getY(i), dn.getZ(i))).toBeCloseTo(1, 5);
   });
 
   it("uses the tapered plate for a wedge fin set", () => {
@@ -108,9 +115,8 @@ describe("rounded fin plates", () => {
     const r = finSetDetail({ ...ctx("fins"), component: wedge })!;
     const plates = r.group.children.filter((o): o is THREE.Mesh => o instanceof THREE.Mesh);
     expect(plates.length).toBe(fins.instances.length || 1);
-    // 8 strips of 4 triangles on the two sides, 2 on the base, the root and
-    // the tip: 36 triangles, each with its own 3 vertices.
-    expect(plates[0]!.geometry.getAttribute("position").count).toBe(108);
+    // 8 strips of 4 side + 2 base triangles, plus root and tip caps: 50 triangles (150 vertices).
+    expect(plates[0]!.geometry.getAttribute("position").count).toBe(150);
     const b = bounds(plates[0]!);
     expect(b.max.z - b.min.z).toBeCloseTo((fins.shape as unknown as { thickness: number }).thickness, 4);
   });

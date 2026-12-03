@@ -1352,4 +1352,42 @@ mod cd_override {
         assert!(close(cd_of(&t, "body"), 1.0, 1e-12));
         assert_eq!(cd_of(&t, "fins"), 0.0);
     }
+
+    #[test]
+    fn pointed_canted_wedge_fin_is_finite_and_lifts_above_flat_plate() {
+        let mut wedge = case_model("case1");
+        let mut flat = case_model("case1");
+        for (m, sec) in [
+            (&mut wedge, rw_model::FinCrossSection::Wedge),
+            (&mut flat, rw_model::FinCrossSection::Square),
+        ] {
+            for c in &mut m.components {
+                if let rw_model::EvalShape::TrapezoidalFinSet {
+                    tip_chord, fins, ..
+                } = &mut c.shape
+                {
+                    *tip_chord = 0.0;
+                    fins.cant = 2f64.to_radians();
+                    fins.cross_section = sec;
+                }
+            }
+        }
+        let aw = AeroModel::new(&wedge, &rw_geom::build(&wedge), &AeroOptions::default());
+        let af = AeroModel::new(&flat, &rw_geom::build(&flat), &AeroOptions::default());
+        for mach in [0.5, 1.2, 2.0] {
+            let mut s = state(mach);
+            s.roll_rate = 3.0;
+            let cw = aw.eval(&s);
+            let cf = af.eval(&s);
+            assert!(cw.cn_alpha.is_finite() && cw.cd.is_finite());
+            assert!(cw.cl_forcing.is_finite() && cw.cl_damping.is_finite());
+            if mach > 1.0 {
+                assert!(cw.cn_alpha > cf.cn_alpha, "M={mach}");
+                assert!(cw.cl_forcing.abs() > cf.cl_forcing.abs(), "M={mach}");
+                assert!(cw.cl_damping > cf.cl_damping, "M={mach}");
+            } else {
+                assert!(close(cw.cn_alpha, cf.cn_alpha, 1e-12));
+            }
+        }
+    }
 }

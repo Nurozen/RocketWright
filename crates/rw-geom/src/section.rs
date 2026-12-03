@@ -59,10 +59,11 @@ pub fn section_thickness(section: FinCrossSection, xi: f64) -> f64 {
 /// a plate becomes when its chord equals its thickness.
 /// cite: n/a derived (rectangle minus the corners outside two half-round edges)
 pub fn rounded_plate_factor(thickness: f64, span: f64, area: f64) -> f64 {
-    if area <= 0.0 || thickness <= 0.0 {
+    if area <= 0.0 || thickness <= 0.0 || span <= 0.0 {
         return 1.0;
     }
-    (1.0 - (1.0 - FRAC_PI_4) * thickness * span / area).max(FRAC_PI_4)
+    let f = 1.0 - (1.0 - FRAC_PI_4) * thickness * span / area;
+    if f < FRAC_PI_4 { FRAC_PI_4 } else { f }
 }
 
 /// Thickness-weighted area moments of a fin planform whose thickness is

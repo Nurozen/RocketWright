@@ -171,3 +171,25 @@ fn rail_button_heights_round_trip() {
     assert!((b - 0.0097 / 4.0).abs() < 1e-15 && (f - 0.0097 / 4.0).abs() < 1e-15);
     round_trip(&xml);
 }
+
+#[test]
+fn wedge_fin_exports_as_airfoil_and_records_approximation() {
+    let base = include_str!("data/simple.ork.xml");
+    let (mut m, imp) = eval(base.as_bytes());
+    let mut fin_id = None;
+    for c in &mut m.components {
+        if let rw_model::EvalShape::TrapezoidalFinSet { fins, .. } = &mut c.shape {
+            fins.cross_section = rw_model::FinCrossSection::Wedge;
+            fin_id = Some(c.id.clone());
+        }
+    }
+    let fin_id = fin_id.expect("fixture has a trapezoidal fin set");
+    let out = write_ork(&m, &imp.rocket.c, &|_| None, "RocketWright test");
+    assert!(out.xml.contains("<crosssection>airfoil</crosssection>"));
+    assert_eq!(out.approximated.len(), 1);
+    assert!(
+        out.approximated[0].contains(&fin_id) && out.approximated[0].contains("airfoil"),
+        "unexpected approximated entry: {:?}",
+        out.approximated
+    );
+}

@@ -89,9 +89,12 @@ pub fn wedge_half_angle(thickness: f64, chord: f64) -> f64 {
     if chord <= 0.0 {
         return WEDGE_HALF_ANGLE_LIMIT;
     }
-    (thickness / (2.0 * chord))
-        .atan()
-        .min(WEDGE_HALF_ANGLE_LIMIT)
+    let delta = (thickness / (2.0 * chord)).atan();
+    if delta > WEDGE_HALF_ANGLE_LIMIT {
+        WEDGE_HALF_ANGLE_LIMIT
+    } else {
+        delta
+    }
 }
 
 /// Surface pressure coefficient of a face turned into the flow by δ:

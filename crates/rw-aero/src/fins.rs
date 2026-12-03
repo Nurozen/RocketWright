@@ -10,7 +10,8 @@ use rw_geom::{FinGeometry, fins::planform_stats};
 use rw_model::FinCrossSection;
 
 use crate::mach::{
-    beta, flat_plate_strip_secant, hermite, transonic_blend, wedge_half_angle, wedge_strip_secant,
+    beta, busemann, busemann_c2, flat_plate_strip_secant, hermite, transonic_blend,
+    wedge_half_angle,
 };
 
 /// Number of spanwise strips used for the strip sums (sweep angles, roll damping).
@@ -212,10 +213,13 @@ impl TipCone {
         if wedge_thickness <= 0.0 {
             return 0.0;
         }
+        let [_, _, k3] = busemann(mach);
+        let (c2_x4, k3_x6) = (4.0 * busemann_c2(mach), 6.0 * k3);
         let (mut load, mut area) = (0.0, 0.0);
         for s in strips {
             let a = s.chord * s.width;
-            let w = wedge_strip_secant(mach, wedge_half_angle(wedge_thickness, s.chord));
+            let d = wedge_half_angle(wedge_thickness, s.chord);
+            let w = c2_x4 * d + k3_x6 * d * d;
             load += self.strip_factor(mach, s) * w * a;
             area += a;
         }

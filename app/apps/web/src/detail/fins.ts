@@ -181,11 +181,12 @@ export function wedgePlate(rootLe: P2, rootTe: P2, tipTe: P2, tipLe: P2, thickne
     } else {
       tris.push([a, bU, d], [bU, cU, d], [a, d, bL], [d, cL, bL]);
     }
+    // Blunt trailing-edge base split per strip so vertices match the side faces (no T-junctions).
+    tris.push([bL, cL, cU], [bL, cU, bU]);
   }
   const a0 = le(0);
   const d1 = le(strips);
-  // The blunt base, the root and the tip are flat.
-  tris.push([te(0, -h), te(strips, -h), te(strips, h)], [te(0, -h), te(strips, h), te(0, h)]);
+  // Root and tip caps (a pointed tip with tip_chord == 0 collapses to a line and is skipped below).
   tris.push([a0, te(0, -h), te(0, h)], [d1, te(strips, h), te(strips, -h)]);
   const pos: number[] = [];
   const nrm: number[] = [];
@@ -193,10 +194,12 @@ export function wedgePlate(rootLe: P2, rootTe: P2, tipTe: P2, tipLe: P2, thickne
   const u = new THREE.Vector3();
   const v = new THREE.Vector3();
   for (const f of tris) {
-    const base = pos.length / 3;
     u.set(f[1][0] - f[0][0], f[1][1] - f[0][1], f[1][2] - f[0][2]);
     v.set(f[2][0] - f[0][0], f[2][1] - f[0][1], f[2][2] - f[0][2]);
-    const n = u.cross(v).normalize();
+    const n = u.cross(v);
+    if (n.lengthSq() < 1e-24) continue;
+    n.normalize();
+    const base = pos.length / 3;
     for (const p of f) {
       pos.push(p[0], p[1], p[2]);
       nrm.push(n.x, n.y, n.z);
