@@ -62,10 +62,11 @@ node scripts/bombadil/campaign.ts status --max-age-hours 26 --notify
 `record-fix` marks the finding as handed, which is what stops the next night
 from filing it again. It is safe while a night is running: both take a lock,
 and the night keeps a fix that was recorded after it started. A finding that
-is with a fix keeps the evidence the fix was given. `status` exits 1 when no night finished within the age
-given or the last one was a harness failure; `--notify` raises a macOS
-notification in that case. Run it some time after the window to learn about a
-night that never started.
+is with a fix keeps the evidence the fix was given. `status` exits 1 unless a night finished within the age given and ran at least
+one exploration. It reports `stale` (no night), `harness-failure`, or `idle` (a
+night that finished but tested nothing, for example one that started too close
+to its stop time). `--notify` raises a macOS notification in those cases. Run
+it some time after the window to learn about a night that never started.
 
 ## Confirmation
 

@@ -388,3 +388,19 @@ export function hoursSinceLastNight(state: State, now: Date): number | null {
   if (last === undefined) return null;
   return (now.getTime() - new Date(last.finishedAt).getTime()) / 3_600_000;
 }
+
+export type Health = "ok" | "stale" | "harness-failure" | "idle";
+
+/**
+ * Whether the last night did its job. A night can finish on time and still
+ * test nothing: it started too close to its stop time, or every run went to
+ * replays. That is `idle`, and it is as much a missed night as `stale`.
+ */
+export function nightHealth(state: State, now: Date, maxAgeHours: number): Health {
+  const age = hoursSinceLastNight(state, now);
+  const last = state.nights.at(-1);
+  if (age === null || last === undefined || age > maxAgeHours) return "stale";
+  if (last.action === "harness-failure") return "harness-failure";
+  const explored = last.runs.some((run) => run.mode === "explore" && run.outcome !== "harness");
+  return explored ? "ok" : "idle";
+}
