@@ -13,12 +13,14 @@ import {
   hoursSinceLastNight,
   judge,
   nextToFix,
+  nightHealth,
   NIGHTS_KEPT,
   plannedRuns,
   recordFix,
   recordNight,
   recordSighting,
   RUN_OVERHEAD_MS,
+  type RunNote,
   settleFix,
   signatureOf,
   type Sighting,
@@ -283,6 +285,33 @@ describe("nights", () => {
     expect(state.nights).toHaveLength(NIGHTS_KEPT);
     expect(hoursSinceLastNight(state, new Date("2026-12-11T11:21:00.000Z"))).toBe(24);
     expect(hoursSinceLastNight(emptyState(), new Date())).toBeNull();
+  });
+});
+
+describe("the heartbeat", () => {
+  const run = { timeLimit: "20m", code: 0, detail: "", runDir: "/tmp/x", durationMs: 1 };
+  const night = (runs: RunNote[], action: "none" | "harness-failure" = "none") => {
+    const state = emptyState();
+    recordNight(
+      state,
+      { startedAt: "2026-12-10T11:00:00.000Z", finishedAt: "2026-12-10T14:00:00.000Z", sha: SHA_A, diffClass: "ui", runs, action, note: "" },
+      true,
+    );
+    return state;
+  };
+  const morning = new Date("2026-12-10T14:30:00.000Z");
+
+  it("passes only a recent night that explored", () => {
+    expect(nightHealth(night([{ ...run, mode: "explore", outcome: "clean" }]), morning, 26)).toBe("ok");
+    expect(nightHealth(night([{ ...run, mode: "explore", outcome: "violation" }]), morning, 26)).toBe("ok");
+    expect(nightHealth(emptyState(), morning, 26)).toBe("stale");
+    expect(nightHealth(night([{ ...run, mode: "explore", outcome: "clean" }]), new Date("2026-12-12T00:00:00.000Z"), 26)).toBe("stale");
+    expect(nightHealth(night([{ ...run, mode: "explore", outcome: "harness" }], "harness-failure"), morning, 26)).toBe("harness-failure");
+  });
+
+  it("calls a night that tested nothing idle", () => {
+    expect(nightHealth(night([]), morning, 26)).toBe("idle");
+    expect(nightHealth(night([{ ...run, mode: "replay", outcome: "violation" }]), morning, 26)).toBe("idle");
   });
 });
 

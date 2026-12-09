@@ -32,6 +32,7 @@ import {
   judge,
   type Judgment,
   nextToFix,
+  nightHealth,
   plannedRuns,
   recordFix,
   recordNight,
@@ -433,15 +434,15 @@ function recordFixCommand(flags: Flags): number {
   return 0;
 }
 
-/** Exits 1 when no night finished within `--max-age-hours` (default 26). */
+/** Exits 1 unless a night finished within `--max-age-hours` (default 26) and explored. */
 function status(flags: Flags): number {
   const dir = stateDir(flags);
   const state = loadState(dir);
   const maxAge = Number(flags.values.get("max-age-hours") ?? "26");
-  const age = hoursSinceLastNight(state, new Date());
+  const now = new Date();
+  const health = nightHealth(state, now, maxAge);
+  const age = hoursSinceLastNight(state, now);
   const last = state.nights.at(-1);
-  const stale = age === null || age > maxAge;
-  const failed = last?.action === "harness-failure";
   const line =
     last === undefined
       ? "no Bombadil night has run"
@@ -449,8 +450,8 @@ function status(flags: Flags): number {
   process.stdout.write(
     `${JSON.stringify(
       {
-        ok: !stale && !failed,
-        stale,
+        ok: health === "ok",
+        health,
         summary: line,
         lastTestedSha: state.lastTestedSha,
         openFix: state.openFix,
@@ -465,11 +466,11 @@ function status(flags: Flags): number {
       2,
     )}\n`,
   );
-  if ((stale || failed) && flags.switches.has("notify") && process.platform === "darwin") {
-    const text = stale ? `Bombadil did not run: ${line}` : `Bombadil harness failed: ${line}`;
-    spawnSync("osascript", ["-e", `display notification ${JSON.stringify(text)} with title "RocketWright Bombadil"`]);
+  if (health !== "ok" && flags.switches.has("notify") && process.platform === "darwin") {
+    const lead = { stale: "Bombadil did not run", "harness-failure": "Bombadil harness failed", idle: "Bombadil ran but tested nothing" };
+    spawnSync("osascript", ["-e", `display notification ${JSON.stringify(`${lead[health]}: ${line}`)} with title "RocketWright Bombadil"`]);
   }
-  return stale || failed ? 1 : 0;
+  return health === "ok" ? 0 : 1;
 }
 
 async function main(): Promise<number> {
