@@ -58,7 +58,10 @@ Put rustup's cargo first (`export PATH="$HOME/.cargo/bin:$PATH"`); Homebrew's
 - `make dev` runs the desktop app on a temp copy of
   `fixtures/research-vehicle`.
 - `make bombadil` runs one Bombadil pass against that Electron app
-  (`TIME_LIMIT=1m` by default). It is not part of `make check`.
+  (`TIME_LIMIT=1m` by default); `make bombadil-replay TRACE=<trace.bin>`
+  replays a failure. Neither is part of `make check`. A fix for a Bombadil
+  finding needs a regression test, not only a clean replay
+  ([docs/dev/bombadil-campaign.md](docs/dev/bombadil-campaign.md)).
 
 ## Invariants
 

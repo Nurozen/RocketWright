@@ -1,17 +1,21 @@
 /**
  * Bombadil specification for the Electron app (`make bombadil`).
  *
- * Crash properties only. Console errors and HTTP 4xx/5xx are not properties:
+ * Crash properties: nothing throws, and the page never ends on a crash screen,
+ * a dead connection, or a blank document. Console errors and HTTP 4xx/5xx are
+ * not properties:
  * the static server answers 404 for paths the page never requests on purpose,
- * and the GPU viewport logs while it falls back. Clicks whose range can land
+ * and the GPU viewport logs while it falls back. Rendered text is not checked
+ * for "NaN" or "undefined" either: random input lands in project and part
+ * names, and error banners print raw messages. Clicks whose range can land
  * on the 3D canvas are dropped; pointer input there drives the camera, not
  * the shell. Bombadil registers every export, so the filtered clicks stay
  * unexported and only `shellActions` is exported.
  */
-import { eventually } from "@antithesishq/bombadil";
+import { always, eventually } from "@antithesishq/bombadil";
 import { isAction } from "@antithesishq/bombadil/actions";
 import { extract, weighted } from "@antithesishq/bombadil/browser";
-import { clicks, inputs, navigation, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
+import { clicks, inputs, navigation, scroll, waitOnce } from "@antithesishq/bombadil/browser/defaults/actions";
 
 export { noUncaughtExceptions, noUnhandledPromiseRejections } from "@antithesishq/bombadil/browser/defaults/properties";
 
@@ -19,6 +23,37 @@ const workspaceMounted = extract((state) => state.document.querySelector("[data-
 
 /** The dev project opens straight into the design workspace. */
 export const shellMounted = eventually(() => workspaceMounted.current).within(30, "seconds");
+
+/**
+ * What the shell is showing. `screen` is true on any top-level screen
+ * (AppRoot.tsx): the workspace, Welcome, the startup failure, or the error
+ * boundary. While the page connects after a reload it renders nothing.
+ */
+const shell = extract((state) => {
+  const has = (id: string): boolean => state.document.querySelector(`[data-testid="${id}"]`) !== null;
+  return {
+    screen: has("workspace") || has("welcome") || has("fatal") || has("page.error"),
+    crashed: has("page.error"),
+    fatal: has("fatal"),
+    serverLost: has("connection.lost"),
+    engineFailed: has("sidecar.failed"),
+  };
+});
+
+/** A reload or a project switch may blank the page, but a screen comes back. */
+export const screenReturns = always(() => eventually(() => shell.current.screen).within(30, "seconds"));
+
+/** The error boundary only renders after a component threw. */
+export const noCrashScreen = always(() => !shell.current.crashed);
+
+/** "RocketWright could not start": the server or the first connection failed. */
+export const noStartupFailure = always(() => !shell.current.fatal);
+
+/** Shown only after every reconnect attempt failed: the app server is gone. */
+export const serverStaysUp = always(() => !shell.current.serverLost);
+
+/** Shown only after the sidecar failed all of its restarts. */
+export const engineStaysUp = always(() => !shell.current.engineFailed);
 
 /** `[left, top, right, bottom]` per visible canvas. A tuple type is not Bombadil's `JSON`. */
 const viewports = extract((state): number[][] => {
@@ -70,4 +105,7 @@ export const shellActions = weighted([
   [40, inputs],
   [20, scroll],
   [5, navigation],
+  // A reload leaves a document with nothing to click until the shell mounts.
+  // Bombadil ends the run when no action is available, so one wait stays on offer.
+  [1, waitOnce],
 ]);

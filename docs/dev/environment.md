@@ -514,20 +514,49 @@ the URL from the server, the preload, or `rpc=` plus `#token=`.
 `make bombadil` builds the same plain sidecar, rw-wasm, and web bundle as
 `make dev`, then runs one [Bombadil](https://github.com/antithesishq/bombadil)
 0.8 pass against the Electron window. `TIME_LIMIT=1m` (also `45s`, `5m`) is
-the run length. Exit 0 means the limit finished clean. Exit 2 means a property
-in `app/bombadil/specification.ts` failed; the trace path is printed.
-`make check` does not run it.
+the run length. `make check` does not run it.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The limit finished with no violation. |
+| 1 | Bombadil or the runner failed. This says nothing about the app. |
+| 2 | A property in `app/bombadil/specification.ts` failed. |
+| 3 | Electron exited or a renderer crashed while Bombadil was driving it. |
+
+These are the runner's codes. GNU Make reports any failed recipe as 2, so
+through `make` read the last `bombadil:` line (`bombadil: violation (exit 2):
+...`) or `result.json`.
+
+Each run writes `trace.bin`, `bombadil.log`, `electron.log`, and `result.json`
+to a fresh `/tmp/rw-bombadil.*` directory and prints its path.
+`make bombadil-replay TRACE=<trace.bin>` replays a trace against a fresh window
+with the same outcomes, so a replay that still fails ends as `violation` or
+`app-died`.
+`BOMBADIL_SPEC=<file>` runs another specification.
 
 The runner (`scripts/bombadil/run.ts`) launches the normal window with
 `--remote-debugging-port` and `--dev-project`, on a temp Electron profile and
-a temp Lecturn home. Bombadil uses `browser test-external` and does not pass
-`--create-target`, so it drives the open window and attaches to the first page
-target. The runner waits until that target is the RocketWright page. The
-hidden measure path is the wrong launch: it calls `webContents.debugger.attach`
-and holds the only debugger client Electron allows.
+a temp Lecturn home that it makes for every run. Bombadil uses
+`browser test-external` and does not pass `--create-target`, so it drives the
+open window and attaches to the first page target. The runner waits until that
+target is the RocketWright page. The hidden measure path is the wrong launch:
+it calls `webContents.debugger.attach` and holds the only debugger client
+Electron allows. Electron keeps running when its page dies
+(`render-process-gone` only resets the dirty state), so the runner also
+listens on the browser's debugger socket for `Target.targetCrashed`.
 
-The specification checks uncaught exceptions, unhandled rejections, and that
-the design workspace mounts. It does not check console errors or HTTP status
-codes. Clicks that can land on `[data-testid=viewport-canvas]` are not
-generated. `@antithesishq/bombadil` is an app devDependency; the `bombadil`
-binary on `PATH` is that package's wrapper.
+The specification checks uncaught exceptions, unhandled rejections, that the
+design workspace mounts, and that the page never shows the error boundary
+(`page.error`), the startup failure (`fatal`), a lost server
+(`connection.lost`), or a failed sidecar (`sidecar.failed`). A reload renders
+nothing while the page reconnects, so `screenReturns` allows a blank page for
+30 seconds and the action set always offers one wait; without it Bombadil ends
+the run with `no actions available`. It does not check console errors, HTTP
+status codes, or rendered text. Clicks that can land on
+`[data-testid=viewport-canvas]` are not generated. `@antithesishq/bombadil` is
+an app devDependency; the `bombadil` binary on `PATH` is that package's
+wrapper.
+
+`make bombadil-campaign` runs a night of these and keeps state between nights;
+see [bombadil-campaign.md](bombadil-campaign.md).
+

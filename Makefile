@@ -68,7 +68,7 @@ $(if $(or $(RW_LECTURN_TMP),$(and $(LECTURN_HOME),$(RW_LECTURN_BASE_DIR))),,$(ev
 endef
 
 .PHONY: help env-check check check-fast check-rust check-ts check-cea schema schema-check merge-gate audit docs-check test-gpu \
-	e2e wasm dev bombadil parity cea-tables cea-data seed-fixture \
+	e2e wasm dev bombadil bombadil-replay bombadil-campaign parity cea-tables cea-data seed-fixture \
 	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles vendor-lecturn
 
 help:
@@ -246,10 +246,24 @@ dev: vendor-lecturn wasm bin-plain
 	  $(DEV_PROJECT_ARGS) $(if $(SMOKE),--smoke,)
 # One Bombadil run against that same Electron app (docs/dev/environment.md).
 # Not part of `make check`. TIME_LIMIT is Bombadil's --time-limit (default 1m).
+# The runner makes fresh Lecturn dirs under its run dir for every run.
 TIME_LIMIT ?= 1m
 bombadil: vendor-lecturn wasm bin-plain
 	$(PNPM) --filter @rw/web build
-	TIME_LIMIT="$(TIME_LIMIT)" $(lecturn_env) RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" node scripts/bombadil/run.ts
+	TIME_LIMIT="$(TIME_LIMIT)" RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" node scripts/bombadil/run.ts
+# Replays one trace against a fresh window (Bombadil --reproduce). Same exit
+# outcomes as `make bombadil`. Make turns every failure into exit 2; the last
+# `bombadil:` line and result.json carry the outcome.
+bombadil-replay: vendor-lecturn wasm bin-plain
+	@test -n "$(TRACE)" || { echo "usage: make bombadil-replay TRACE=<trace.bin>" >&2; exit 2; }
+	$(PNPM) --filter @rw/web build
+	REPRODUCE="$(TRACE)" RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" node scripts/bombadil/run.ts
+# One night of runs: classifies the diff since the last tested commit, runs
+# until UNTIL, replays what it finds, and prints a JSON verdict
+# (docs/dev/bombadil-campaign.md). ARGS passes flags through.
+bombadil-campaign: vendor-lecturn wasm bin-plain
+	$(PNPM) --filter @rw/web build
+	TIME_LIMIT="$(TIME_LIMIT)" RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" node scripts/bombadil/campaign.ts run $(ARGS)
 # M2.5 (maintainer-only input): `rw import ork` on OpenRocket's examples 1-7
 # (read as data from an openrocket/ checkout above the repo or
 # $$RW_ORK_EXAMPLES; never committed; docs/dev/environment.md), then
