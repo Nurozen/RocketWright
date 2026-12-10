@@ -362,11 +362,14 @@ async function run(flags: Flags): Promise<number> {
 
   const finishedAt = new Date();
   const summary = (): string => notes.join("; ");
-  if (explored === 0 && !harnessFailed) notes.push("no exploration run finished, so the tested commit did not advance");
+  const upToDate = planned === 0;
+  if (upToDate) notes.push(`${sha.slice(0, 7)} was already tested; nothing new landed`);
+  else if (explored === 0 && !harnessFailed) notes.push("no exploration run finished, so the tested commit did not advance");
   // The tested commit moves only once this commit was actually explored.
   const action = withStateLock(dir, () => {
     adoptOpenFix(state, loadedOpenFix, loadState(dir));
-    const decided = decideAction(state, harnessFailed);
+    const found = decideAction(state, harnessFailed);
+    const decided = found === "none" && upToDate ? "up-to-date" : found;
     recordNight(
       state,
       {

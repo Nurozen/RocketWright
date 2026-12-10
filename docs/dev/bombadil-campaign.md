@@ -26,8 +26,10 @@ nor a run count, a UI change gets six runs.
    replays clean is closed. One that stops replaying stays queued on its logs.
 3. Classifies `git diff --name-only <last tested>..HEAD`. A change under
    `app/apps/{web,desktop,server}`, `app/packages`, `schema`, `app/bombadil`,
-   or `scripts/bombadil` spends the window. Anything else, an unchanged
-   commit, or the first night gets one run.
+   or `scripts/bombadil` spends the window. Any other change, or the first
+   night, gets one run. A commit that was already tested gets none: the night
+   still settles the open fix and rechecks waiting findings, then ends as
+   `up-to-date`. `--class` forces a run on a tested commit.
 4. Runs. Exit 1 (the harness) is retried once; two in a row end the night as
    `harness-failure`. The tested commit advances only when at least one
    exploration run finished and the harness held.
@@ -43,6 +45,7 @@ nor a run count, a UI change gets six runs.
 | `action` | The caller |
 | --- | --- |
 | `none` | Reports. |
+| `up-to-date` | Reports. Nothing landed since the last tested commit. |
 | `launch-fix` | Starts one fix from `fix.brief`, then runs `record-fix`. |
 | `waiting` | Reports. A fix is open and confirmed findings are queued. |
 | `harness-failure` | Reports the failure. It is not a bug in the app. |
@@ -62,8 +65,8 @@ node scripts/bombadil/campaign.ts status --max-age-hours 26 --notify
 `record-fix` marks the finding as handed, which is what stops the next night
 from filing it again. It is safe while a night is running: both take a lock,
 and the night keeps a fix that was recorded after it started. A finding that
-is with a fix keeps the evidence the fix was given. `status` exits 1 unless a night finished within the age given and ran at least
-one exploration. It reports `stale` (no night), `harness-failure`, or `idle` (a
+is with a fix keeps the evidence the fix was given. `status` exits 1 unless a night finished within the age given and either ran
+at least one exploration or was `up-to-date`. It reports `stale` (no night), `harness-failure`, or `idle` (a
 night that finished but tested nothing, for example one that started too close
 to its stop time). `--notify` raises a macOS notification in those cases. Run
 it some time after the window to learn about a night that never started.

@@ -34,11 +34,12 @@ export function classifyDiff(lastSha: string | null, headSha: string, files: rea
 export const UNBOUNDED_UI_RUNS = 6;
 
 /**
- * A UI change spends the window; anything else gets one run. The window is a
- * stop time or a run count. With neither, a UI change gets a fixed number, so
- * a night always ends.
+ * A UI change spends the window; any other change gets one run; a commit that
+ * was already tested gets none. The window is a stop time or a run count.
+ * With neither, a UI change gets a fixed number, so a night always ends.
  */
 export function plannedRuns(diffClass: DiffClass, maxRuns: number | null, hasStop: boolean): number {
+  if (diffClass === "unchanged") return 0;
   if (diffClass !== "ui") return 1;
   if (maxRuns !== null) return maxRuns;
   return hasStop ? Number.POSITIVE_INFINITY : UNBOUNDED_UI_RUNS;
@@ -109,7 +110,8 @@ export interface RunNote {
   durationMs: number;
 }
 
-export type Action = "none" | "launch-fix" | "waiting" | "harness-failure";
+/** `up-to-date`: nothing landed since the last tested commit, so nothing ran. */
+export type Action = "none" | "up-to-date" | "launch-fix" | "waiting" | "harness-failure";
 
 export interface Night {
   startedAt: string;
@@ -392,8 +394,8 @@ export function hoursSinceLastNight(state: State, now: Date): number | null {
 export type Health = "ok" | "stale" | "harness-failure" | "idle";
 
 /**
- * Whether the last night did its job. A night can finish on time and still
- * test nothing: it started too close to its stop time, or every run went to
+ * Whether the last night did its job. A night with nothing new to test did.
+ * A night can also finish on time and still test nothing it should have: it started too close to its stop time, or every run went to
  * replays. That is `idle`, and it is as much a missed night as `stale`.
  */
 export function nightHealth(state: State, now: Date, maxAgeHours: number): Health {
@@ -401,6 +403,7 @@ export function nightHealth(state: State, now: Date, maxAgeHours: number): Healt
   const last = state.nights.at(-1);
   if (age === null || last === undefined || age > maxAgeHours) return "stale";
   if (last.action === "harness-failure") return "harness-failure";
+  if (last.action === "up-to-date") return "ok";
   const explored = last.runs.some((run) => run.mode === "explore" && run.outcome !== "harness");
   return explored ? "ok" : "idle";
 }
