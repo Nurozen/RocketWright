@@ -76,8 +76,11 @@ describe("classifyDiff", () => {
     expect(classifyDiff(SHA_A, SHA_B, ["docs/dev/environment.md", "crates/rw-sim/src/lib.rs"])).toBe("engine");
   });
 
-  it("gives one run to everything but a UI change", () => {
-    expect(plannedRuns("unchanged", null, true)).toBe(1);
+  it("gives one run to a change outside the UI, and none to a commit already tested", () => {
+    expect(plannedRuns("unchanged", null, true)).toBe(0);
+    expect(plannedRuns("unchanged", 4, false)).toBe(0);
+    expect(plannedRuns("first", null, true)).toBe(1);
+    expect(plannedRuns("docs", null, true)).toBe(1);
     expect(plannedRuns("engine", 4, true)).toBe(1);
     expect(plannedRuns("ui", null, true)).toBe(Number.POSITIVE_INFINITY);
     expect(plannedRuns("ui", 3, true)).toBe(3);
@@ -290,7 +293,7 @@ describe("nights", () => {
 
 describe("the heartbeat", () => {
   const run = { timeLimit: "20m", code: 0, detail: "", runDir: "/tmp/x", durationMs: 1 };
-  const night = (runs: RunNote[], action: "none" | "harness-failure" = "none") => {
+  const night = (runs: RunNote[], action: "none" | "harness-failure" | "up-to-date" = "none") => {
     const state = emptyState();
     recordNight(
       state,
@@ -307,6 +310,10 @@ describe("the heartbeat", () => {
     expect(nightHealth(emptyState(), morning, 26)).toBe("stale");
     expect(nightHealth(night([{ ...run, mode: "explore", outcome: "clean" }]), new Date("2026-12-12T00:00:00.000Z"), 26)).toBe("stale");
     expect(nightHealth(night([{ ...run, mode: "explore", outcome: "harness" }], "harness-failure"), morning, 26)).toBe("harness-failure");
+  });
+
+  it("passes a night that had nothing new to test", () => {
+    expect(nightHealth(night([], "up-to-date"), morning, 26)).toBe("ok");
   });
 
   it("calls a night that tested nothing idle", () => {
