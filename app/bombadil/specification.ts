@@ -12,10 +12,10 @@
  * the shell. Bombadil registers every export, so the filtered clicks stay
  * unexported and only `shellActions` is exported.
  */
-import { always, eventually } from "@antithesishq/bombadil";
+import { actions, always, eventually } from "@antithesishq/bombadil";
 import { isAction } from "@antithesishq/bombadil/actions";
-import { extract, weighted } from "@antithesishq/bombadil/browser";
-import { clicks, inputs, navigation, scroll, waitOnce } from "@antithesishq/bombadil/browser/defaults/actions";
+import { type ActionTemplate, extract, weighted } from "@antithesishq/bombadil/browser";
+import { clicks, inputs, navigation, scroll } from "@antithesishq/bombadil/browser/defaults/actions";
 
 export { noUncaughtExceptions, noUnhandledPromiseRejections } from "@antithesishq/bombadil/browser/defaults/properties";
 
@@ -100,12 +100,18 @@ const shellClicks = clicks.filter((action) => {
   return true;
 });
 
+/**
+ * Always on offer. A reload leaves a document with nothing to click until the
+ * shell mounts, and Bombadil ends the run when no action is available. The
+ * default `waitOnce` offers a single wait, and the page can still be blank
+ * after it; `screenReturns` is what bounds how long a blank page may last.
+ */
+const wait = actions<ActionTemplate>(() => ["Wait"]);
+
 export const shellActions = weighted([
   [100, shellClicks],
   [40, inputs],
   [20, scroll],
   [5, navigation],
-  // A reload leaves a document with nothing to click until the shell mounts.
-  // Bombadil ends the run when no action is available, so one wait stays on offer.
-  [1, waitOnce],
+  [1, wait],
 ]);
