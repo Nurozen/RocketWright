@@ -550,8 +550,9 @@ design workspace mounts, and that the page never shows the error boundary
 (`page.error`), the startup failure (`fatal`), a lost server
 (`connection.lost`), or a failed sidecar (`sidecar.failed`). A reload renders
 nothing while the page reconnects, so `screenReturns` allows a blank page for
-30 seconds and the action set always offers one wait; without it Bombadil ends
-the run with `no actions available`. It does not check console errors, HTTP
+30 seconds and the action set always offers a wait; without it Bombadil ends
+the run with `no actions available` (its default `waitOnce` offers only one,
+and the page can outlast it). It does not check console errors, HTTP
 status codes, or rendered text. Clicks that can land on
 `[data-testid=viewport-canvas]` are not generated. `@antithesishq/bombadil` is
 an app devDependency; the `bombadil` binary on `PATH` is that package's
