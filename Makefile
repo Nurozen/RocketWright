@@ -94,6 +94,7 @@ check-rust:
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	$(CARGO) test --workspace
 	$(CARGO) test -p rw-liquid --features acceptance
+	$(MAKE) solid-wasm-test
 	$(MAKE) audit
 	$(MAKE) docs-check
 
@@ -224,6 +225,22 @@ docs-check: bin-plain
 # asserting the wasm-bindgen CLI equals the crate pin.
 wasm:
 	scripts/build-wasm.sh
+
+# Part export gives the same bytes on wasm32 as natively. `solid-wasm` builds
+# crates/rw-solid/examples/wasm_eval.rs as a bare wasm32 module: no
+# wasm-bindgen, and the dev profile, which builds the boolean kernel at
+# opt-level 3 exactly as the native tests have it. `solid-wasm-test` then runs
+# crates/rw-solid/tests/wasm_native.rs with the module's path: under Node
+# (scripts/solid-wasm-run.mjs) the module evaluates the committed trees of
+# crates/rw-solid/tests/trees/, and every hash must equal the native one.
+# RW_SOLID_WASM_REQUIRED=1 makes a missing module a failure; a bare
+# `cargo test` has neither variable and prints that the comparison was skipped.
+SOLID_WASM = $(RW_TARGET)/wasm32-unknown-unknown/debug/examples/wasm_eval.wasm
+.PHONY: solid-wasm solid-wasm-test
+solid-wasm:
+	$(CARGO) build -p rw-solid --example wasm_eval --target wasm32-unknown-unknown
+solid-wasm-test: solid-wasm
+	RW_SOLID_WASM="$(SOLID_WASM)" RW_SOLID_WASM_REQUIRED=1 $(CARGO) test -p rw-solid --test wasm_native -- --nocapture
 
 # M1.9 GPU gate; needs a logged-in GUI session (not part of check-fast).
 test-gpu:

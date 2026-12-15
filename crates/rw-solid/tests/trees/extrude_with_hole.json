@@ -1,0 +1,38 @@
+{
+  "name": "extrude_with_hole",
+  "options": {
+    "tolerance_mm": 0.01,
+    "segments": 156
+  },
+  "tree": {
+    "id": "ring_fwd",
+    "source": "ring_fwd",
+    "op": {
+      "extrude": {
+        "region": {
+          "outer": {
+            "circle": {
+              "center": [0.0, 0.0],
+              "r": 47.0
+            }
+          },
+          "holes": [
+            {
+              "circle": {
+                "center": [0.0, 0.0],
+                "r": 19.0
+              }
+            },
+            {
+              "circle": {
+                "center": [33.0, 0.0],
+                "r": 2.0
+              }
+            }
+          ]
+        },
+        "height": 5.0
+      }
+    }
+  }
+}

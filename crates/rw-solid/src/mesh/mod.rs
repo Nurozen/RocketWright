@@ -40,15 +40,25 @@ pub struct MeshOptions {
     /// Chord tolerance, millimetres (R3.2): the largest distance between a
     /// true curve and the polygon that stands for it.
     pub tolerance_mm: f64,
-    /// Segments in a full turn for every [`crate::tree::Op::Revolve`] whose
-    /// axis is the body axis of the tree (its accumulated transform keeps the
-    /// +X axis in place). All coaxial solids in one file share this count:
-    /// that of the largest coaxial radius among them
-    /// ([`crate::plan::PlannedSolid::segments`]).
+    /// Segments in a full turn for every [`crate::tree::Op::Revolve`] about
+    /// the body axis of the tree. All coaxial solids in one file share this
+    /// count: that of the largest coaxial radius among them
+    /// ([`crate::plan::PlannedSolid::segments`]). At least 3.
     ///
-    /// A revolve about any other axis (a vent-hole cutter, a rail button)
-    /// takes `rw_geom::segments::circle_segments` of its own largest radius
-    /// at `tolerance_mm`, as does a full circle in an extrude or loft.
+    /// The body frame is that of the first node, from the root down, that is
+    /// not an [`crate::tree::Op::Transform`]. So the placement that
+    /// [`crate::plan::PlannedSolid::placed`] wraps a tree in, and any other
+    /// transform at the root, never changes the triangles of a part, only
+    /// where they are. Below that node a revolve is about the body axis when
+    /// the transforms down to it keep the X axis where it is: none, a shift
+    /// along X, a roll about X, a turn end for end.
+    ///
+    /// A revolve about any other axis (a vent-hole cutter, a rail button
+    /// inside a union) takes `rw_geom::segments::circle_segments` of its own
+    /// largest radius at `tolerance_mm`, as does a full circle in an extrude
+    /// or loft. A tree that is one revolve under transforms alone (a rail
+    /// button exported by itself) is about its own body axis and takes
+    /// `segments`.
     pub segments: u32,
 }
 
