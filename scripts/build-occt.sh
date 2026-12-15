@@ -36,6 +36,10 @@
 # libraries carry their own run path (@loader_path on macOS, $ORIGIN on Linux)
 # and, on macOS, @rpath install names, so a folder of them can be moved.
 #
+# Size (R9.9 allows the kernel 20 MB of a stripped binary): both kinds are
+# compiled with -Os in place of upstream's -O3, and the static archives with
+# hidden visibility; set_options below says what each is worth.
+#
 # Stamp: each prefix gets a .stamp holding a key (the pin plus every configure
 # option). A run whose key matches does nothing, so `make occt` twice is a
 # no-op and a CI job that restored the prefix from its cache skips the build.
@@ -178,18 +182,47 @@ set_options() {
   if [[ "$OS" == Darwin ]]; then
     OPTS+=("-DCMAKE_OSX_DEPLOYMENT_TARGET=$DEPLOYMENT")
   fi
+  # Size (R9.9). Upstream's release flags are -O3; at -O3 the kernel added
+  # 19.5 MB to a stripped probe on macOS arm64 and 24.2 MB on Linux x86_64,
+  # against a budget of 20. -Os takes a third off the machine code (4.6 MB on
+  # macOS) and costs about a fifth in speed on parts that build in
+  # milliseconds. Both kinds get it, so static and shared run the same code:
+  # the level reaches the last digits of a fitted curve in a STEP file. These
+  # two replace CMake's defaults for a release build.
+  OPTS+=(
+    "-DCMAKE_C_FLAGS_RELEASE=-Os -DNDEBUG"
+    "-DCMAKE_CXX_FLAGS_RELEASE=-Os -DNDEBUG"
+  )
   case "$kind" in
     static)
-      OPTS+=(-DBUILD_LIBRARY_TYPE=Static)
+      # Hidden visibility: the archives end up inside one binary and nothing
+      # outside it calls them. Left exported, every kernel symbol stays in
+      # the binary's symbol table and export list through a strip (2.6 MB on
+      # macOS). Upstream's export macro is empty off Windows, so this reaches
+      # every symbol; the shared kind must not have it.
+      local c_flags="-fvisibility=hidden"
+      local cxx_flags="-fvisibility=hidden -fvisibility-inlines-hidden"
       if [[ "$OS" == Linux ]]; then
         # One section per function and datum, so the final link's
         # --gc-sections (rustc passes it) can drop what the shim never
-        # reaches. Upstream appends its own flags to these.
-        OPTS+=(
-          "-DCMAKE_C_FLAGS=-ffunction-sections -fdata-sections"
-          "-DCMAKE_CXX_FLAGS=-ffunction-sections -fdata-sections"
-        )
+        # reaches.
+        c_flags+=" -ffunction-sections -fdata-sections"
+        cxx_flags+=" -ffunction-sections -fdata-sections"
+        if [[ "$(uname -m)" == x86_64 ]]; then
+          # Distribution compilers mark every function entry and landing pad
+          # for control-flow enforcement (four bytes each). A binary is
+          # protected only when every object in it is marked, and rustc's
+          # are not, so in ours the marks would be dead bytes.
+          c_flags+=" -fcf-protection=none"
+          cxx_flags+=" -fcf-protection=none"
+        fi
       fi
+      # Upstream appends its own flags to these.
+      OPTS+=(
+        "-DCMAKE_C_FLAGS=$c_flags"
+        "-DCMAKE_CXX_FLAGS=$cxx_flags"
+        -DBUILD_LIBRARY_TYPE=Static
+      )
       ;;
     shared)
       OPTS+=(-DBUILD_LIBRARY_TYPE=Shared -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON)

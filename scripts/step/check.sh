@@ -12,6 +12,10 @@
 # 3. Builds the linked probe with and without the kernel, strips copies, and
 #    records both sizes and the difference against the 20 MB budget (a
 #    warning, not a failure: the budget is enforced on the shipped binary).
+#    Also records where the bytes are: the stripped probe's sections, and
+#    the linker's map summed by archive (probe/sections.txt, archives.txt).
+#    On Linux one more link, for information only, measures the probe with
+#    packed relative relocations, and the newest glibc version it asks for.
 # 4. Runs the probe: anything on stdout that is not its own, or anything on
 #    stderr, came from the kernel and fails the check.
 # 5. Lists the probe's shared libraries. Static linking (the default) must
@@ -73,20 +77,45 @@ target_dir=$("$cargo" metadata --format-version 1 --no-deps | sed -n 's/.*"targe
 [ -n "$target_dir" ] || die "cannot read cargo's target directory"
 "$cargo" build --release -p rw-occt-sys --example probe
 cp "$target_dir/release/examples/probe" "$out/probe/probe-plain"
-"$cargo" build --release -p rw-occt-sys --features step --example probe
-cp "$target_dir/release/examples/probe" "$out/probe/probe-step"
-
 case "$(uname -s)" in
-  Darwin) strip_args=(-x) ;;
-  *) strip_args=(--strip-unneeded) ;;
+  Darwin)
+    strip_args=(-x)
+    map_arg="-Wl,-map,$out/probe/link.map"
+    ;;
+  *)
+    strip_args=(--strip-unneeded)
+    map_arg="-Wl,-Map=$out/probe/link.map"
+    ;;
 esac
 size_of() { wc -c < "$1" | tr -d ' '; }
-for p in plain step; do
-  cp "$out/probe/probe-$p" "$out/probe/probe-$p.stripped"
-  strip "${strip_args[@]}" "$out/probe/probe-$p.stripped"
-done
-plain=$(size_of "$out/probe/probe-plain.stripped")
-step=$(size_of "$out/probe/probe-step.stripped")
+stripped() {
+  cp "$out/probe/probe-$1" "$out/probe/probe-$1.stripped"
+  strip "${strip_args[@]}" "$out/probe/probe-$1.stripped"
+  size_of "$out/probe/probe-$1.stripped"
+}
+
+# For information, Linux and static only: the same probe linked with packed
+# relative relocations (DT_RELR), which shrinks the table the loader walks to
+# relocate every vtable. A binary linked so needs glibc 2.36 to start, so it
+# is a decision for the shipped binary, not a default here. First, so that
+# the build left in target/ is the plain one.
+relr=""
+if [ "$(uname -s)" = Linux ] && [ "$link" = static ]; then
+  if "$cargo" rustc --release -p rw-occt-sys --features step --example probe -- \
+    -C link-arg=-Wl,-z,pack-relative-relocs; then
+    cp "$target_dir/release/examples/probe" "$out/probe/probe-relr"
+    relr=$(stripped relr)
+  else
+    say "the linker does not pack relative relocations; skipped"
+  fi
+fi
+
+# The linker also writes its map, which does not change the binary.
+"$cargo" rustc --release -p rw-occt-sys --features step --example probe -- -C "link-arg=$map_arg"
+cp "$target_dir/release/examples/probe" "$out/probe/probe-step"
+
+plain=$(stripped plain)
+step=$(stripped step)
 growth=$((step - plain))
 note ""
 note "| Probe, stripped | bytes |"
@@ -94,8 +123,40 @@ note "|---|---|"
 note "| without the kernel | $plain |"
 note "| with the kernel | $step |"
 note "| the kernel adds | $growth (budget $budget) |"
+if [ -n "$relr" ]; then
+  note "| the kernel adds, with packed relative relocations (not the default) | $((relr - plain)) |"
+fi
 if [ "$growth" -gt "$budget" ]; then
   echo "::warning::the STEP kernel adds $growth bytes to a stripped probe, over the $budget byte budget (R9.9)"
+fi
+
+# Where the bytes are. None of this can fail the check: it is a reading for
+# whoever next has to make the kernel smaller.
+{
+  case "$(uname -s)" in
+    Darwin) size -m "$out/probe/probe-step.stripped" | grep -v -e __PAGEZERO -e '^total' ;;
+    *) size -A "$out/probe/probe-step.stripped" ;;
+  esac
+} > "$out/probe/sections.txt" 2> /dev/null || true
+awk -f "$root/scripts/step/link-map-archives.awk" "$out/probe/link.map" 2> /dev/null \
+  | sort -rn > "$out/probe/archives.txt" || true
+note ""
+note "Sections of the stripped probe over 100 kB:"
+note ""
+note '```'
+awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+$/) { if ($i + 0 >= 100000) print; break } }' \
+  "$out/probe/sections.txt" | tee -a "$report"
+note '```'
+note ""
+note "Bytes linked from each archive (the linker's map, twelve largest):"
+note ""
+note '```'
+head -n 12 "$out/probe/archives.txt" | tee -a "$report"
+note '```'
+if [ "$(uname -s)" = Linux ] && command -v objdump > /dev/null 2>&1; then
+  glibc=$(objdump -T "$out/probe/probe-step" 2> /dev/null | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1 || true)
+  note ""
+  note "Newest glibc symbol version the probe asks for: ${glibc:-unknown}"
 fi
 
 "$out/probe/probe-step.stripped" "$out/probe/probe.step" > "$out/probe/stdout.txt" 2> "$out/probe/stderr.txt" \
