@@ -16,12 +16,19 @@
 //!   names the surface each segment sweeps.
 //! - **One spline per sampled segment** (deviation 35). When a segment has
 //!   five samples or more, the spline is fitted through every other sample
-//!   (the first and last always), at those samples' own parameters, and the
-//!   samples between are check points: the shim measures the spline's
-//!   distance from each and fails when one is further than the fit
-//!   tolerance. A shorter segment is fitted through all of its samples and
-//!   has no check points. The sections of a loft share parameters, so they
-//!   share fit points too, and each side of a shaped fin is one spline face.
+//!   (the first and last always), and the samples between are check points:
+//!   the shim measures the spline's distance from each and fails when one
+//!   is further than the fit tolerance. A shorter segment is fitted through
+//!   all of its samples and has no check points. In a loft the fit points
+//!   keep the samples' own parameters, which the sections share, so they
+//!   share fit points too and each side of a shaped fin is one spline face.
+//!   Everywhere else (a revolve, an extrude) they take their chord-length
+//!   parameters over all the samples, so the spline runs along the curve at
+//!   nearly even speed whatever parameter the curve was sampled in. A
+//!   producer puts every jump in curvature at the end of a segment (a
+//!   rounded fin's cap and flat are pieces of their own), never inside one:
+//!   a cubic through samples on both sides of such a jump strays from the
+//!   curve between them.
 //! - **Tip to base** (R9.4, F11). In a revolved profile, an arc or spline
 //!   with exactly one end on the axis is built from that end outwards,
 //!   whichever way the wire runs: its `reversed` flag is set when the wire
@@ -1337,10 +1344,77 @@ fn arc_mid(from: Point2, to: Point2, center: Point2, radius: f64, ccw: bool) -> 
     [center[0] + side * right[0], center[1] + side * right[1]]
 }
 
+/// Which parameters a spline is fitted at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    /// The curve's own parameters, as the tree gives them: the sections of
+    /// a loft share them, so a sample faces the sample of the same index.
+    Shared,
+    /// Chord length: free to choose where nothing else is lofted to it.
+    ChordLength,
+}
+
+/// Steps of the grid tree lengths are on, per millimetre.
+const GRID_STEPS_PER_MM: f64 = 1.0e6;
+
+/// Steps a chord-length parameter is rounded to over its 0 to 1: twelve
+/// digits, which a reader takes exactly (an integer below 2^53 over an
+/// exact power of ten).
+const PARAM_STEPS: f64 = 1.0e12;
+
+/// The chord-length parameters of `points`: 0 at the first, then the
+/// running length of the polyline through them over its whole length, so 1
+/// at the last. `None` when two neighbours are one point, which leaves no
+/// increasing parameter.
+///
+/// Fitted at these, a spline moves along the curve at nearly even speed
+/// whatever parameter the curve was sampled in. A curve sampled in a
+/// parameter that runs at zero speed at an end (a pointed nose sampled in
+/// the square root of its length runs as `u^2` at its tip) is otherwise
+/// fitted with a long first span whose cubic leaves the curve's side of the
+/// axis, which no check point between samples can see.
+///
+/// The lengths are taken in steps of the 1e-6 mm grid the tree's lengths
+/// are on, so each difference is a whole number and the parameters do not
+/// depend on how the last bit of a point was parsed or computed; each
+/// parameter is then rounded to [`PARAM_STEPS`], so it has few enough
+/// digits that any JSON reader gives back the same bits.
+fn chord_length(points: &[Point2]) -> Option<Vec<f64>> {
+    let grid = |v: f64| (v * GRID_STEPS_PER_MM).round();
+    let mut run = Vec::with_capacity(points.len());
+    let mut total = 0.0_f64;
+    run.push(0.0);
+    for w in points.windows(2) {
+        let dx = grid(w[1][0]) - grid(w[0][0]);
+        let dy = grid(w[1][1]) - grid(w[0][1]);
+        total += (dx * dx + dy * dy).sqrt();
+        run.push(total);
+    }
+    let params: Vec<f64> = run
+        .iter()
+        .map(|d| (d / total * PARAM_STEPS).round() / PARAM_STEPS)
+        .collect();
+    let increasing = params.windows(2).all(|w| w[1] > w[0]);
+    (total.is_finite() && increasing).then_some(params)
+}
+
 /// A sampled segment as one spline: every other sample a fit point, the
 /// first and last always, and the samples between check points. A segment
-/// too short for that is fitted through all its samples.
-fn spline_of(points: &[Point2], params: &[f64], tol_mm: f64) -> BrepSeg {
+/// too short for that is fitted through all its samples. With
+/// [`Fit::ChordLength`] the fit points take their chord-length parameters
+/// over all the samples, or the given ones where those do not increase.
+fn spline_of(points: &[Point2], params: &[f64], tol_mm: f64, fit: Fit) -> BrepSeg {
+    let own;
+    let params = match fit {
+        Fit::Shared => params,
+        Fit::ChordLength => match chord_length(points) {
+            Some(p) => {
+                own = p;
+                &own[..]
+            }
+            None => params,
+        },
+    };
     let last = points.len() - 1;
     let alternate = points.len() >= MIN_SAMPLES_TO_ALTERNATE;
     let is_fit = |i: usize| !alternate || i.is_multiple_of(2) || i == last;
@@ -1435,7 +1509,7 @@ fn runs_clockwise(contour: &Contour2) -> Result<bool, SolidError> {
 impl Wire {
     /// The contour as a wire in the direction it was drawn, every curve
     /// running with the wire.
-    fn of(contour: &Contour2, tol_mm: f64) -> Result<Wire, SolidError> {
+    fn of(contour: &Contour2, tol_mm: f64, fit: Fit) -> Result<Wire, SolidError> {
         contour
             .validate(ARC_END_TOL_MM)
             .map_err(|e| invalid(e.to_string()))?;
@@ -1463,7 +1537,9 @@ impl Wire {
                             ccw: *ccw,
                             reversed: false,
                         },
-                        Seg2::Sampled { points, params, .. } => spline_of(points, params, tol_mm),
+                        Seg2::Sampled { points, params, .. } => {
+                            spline_of(points, params, tol_mm, fit)
+                        }
                     };
                     at = seg_end(&lowered);
                     out.push(lowered);
@@ -1476,9 +1552,10 @@ impl Wire {
         })
     }
 
-    /// The contour as a counter-clockwise wire.
+    /// The contour as a counter-clockwise wire, every spline fitted at
+    /// chord length: a revolve's or an extrude's own wire.
     fn counter_clockwise(contour: &Contour2, tol_mm: f64) -> Result<Wire, SolidError> {
-        let mut wire = Wire::of(contour, tol_mm)?;
+        let mut wire = Wire::of(contour, tol_mm, Fit::ChordLength)?;
         if runs_clockwise(contour)? {
             wire.turn_round();
         }
@@ -1653,7 +1730,7 @@ fn lower_loft(sections: &[LoftSection], tol_mm: f64) -> Result<Vec<BrepOp>, Soli
                 "the frame of a loft section is not a rotation and a shift",
             ));
         }
-        let wire = Wire::of(&section.contour, tol_mm)?;
+        let wire = Wire::of(&section.contour, tol_mm, Fit::Shared)?;
         if !contours_match(&sections[0].contour, &section.contour) {
             return Err(invalid(
                 "the sections of a loft do not share one segment list",
@@ -1847,7 +1924,7 @@ mod tests {
     fn spline_fit_takes_alternate_samples_and_always_both_ends() {
         let points = |n: usize| -> Vec<Point2> { (0..n).map(|i| [i as f64, 0.0]).collect() };
         let params = |n: usize| -> Vec<f64> { (0..n).map(|i| 0.5 * i as f64).collect() };
-        let split = |n: usize| match spline_of(&points(n), &params(n), 0.01) {
+        let split = |n: usize| match spline_of(&points(n), &params(n), 0.01, Fit::Shared) {
             BrepSeg::Spline {
                 fit, params, check, ..
             } => {

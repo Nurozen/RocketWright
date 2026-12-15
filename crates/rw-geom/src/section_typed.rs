@@ -30,9 +30,19 @@
 //!   thickness (line, arc, line, arc). Where the chord is not above the
 //!   thickness there is no flat left: the section is then an ellipse of the
 //!   chord by the thickness. A fin that has such a station anywhere draws
-//!   every station as two sampled halves (lower and upper, each a quarter
-//!   cap, the flat, a quarter cap), so the lists still match; at a narrow
-//!   station the two ends of the flat are one point.
+//!   every station as six sampled pieces, so the lists still match: on each
+//!   side a leading piece, a middle piece and a trailing piece. Where the
+//!   section has a flat these are the quarter cap, the flat and the quarter
+//!   cap, so every place the curvature jumps (cap to flat) is the end of a
+//!   piece and never inside one: a B-rep backend fits one smooth spline per
+//!   piece. Where it has none (a flat shorter than a tenth of the tolerance
+//!   is drawn by the ellipse rule, within a twentieth of the tolerance of
+//!   the stadium) the ellipse is cut a little short of a quarter turn from
+//!   each end, so the middle piece is never a point. The cut is the same at
+//!   every station of a fin: a loft joins sample to sample, and between two
+//!   ellipses cut alike its band is the ellipse rule at every height, and
+//!   next to a section with a flat its caps run within a small share of the
+//!   tolerance of the quarter circles (see [`narrow_cut`]).
 //!
 //! Pointed ends. A section with no chord is a line, not a section, so a
 //! planform that comes to a point (a delta fin's tip, every elliptical fin's
@@ -62,6 +72,16 @@ const POINT_CUT: f64 = 0.1;
 /// The chord a cut-back end keeps at least, metres, where the band is tall
 /// enough to give it: a hundred steps of the 1e-6 mm grid.
 const MIN_CUT_CHORD: f64 = 1.0e-7;
+
+/// The share of the tolerance below which a rounded section's flat is too
+/// short to be its own piece: the section is drawn by the ellipse rule
+/// instead, which moves it by at most half the flat.
+const MIN_FLAT_SHARE: f64 = 0.1;
+
+/// The share of the tolerance a loft band between a section with a flat and
+/// an ellipse-rule section may stray by, through the ellipse being cut short
+/// of a quarter turn (see [`narrow_cut`]).
+const NARROW_SHARE: f64 = 0.2;
 
 /// Fewest steps in a quarter turn: R3.2's floor of 32 segments a turn.
 pub const MIN_QUARTER_STEPS: usize = 8;
@@ -137,15 +157,19 @@ pub struct SectionParams {
     pub max_chord: f64,
     /// Sample parameters, strictly increasing from 0 to 1. For an airfoil,
     /// the square root of the chord fraction. For a rounded section with
-    /// sampled caps, the fraction of a quarter turn. Empty otherwise.
+    /// sampled caps, the fraction of each of the six pieces. Empty
+    /// otherwise.
     pub samples: Vec<f64>,
     /// Upper bound on the distance between a sampled curve and the polyline
     /// through its samples at `max_chord`, metres; it is no larger at a
     /// smaller chord.
     pub max_dev: f64,
     /// `rounded` only: the half-round edges are sampled, not arcs, because
-    /// the fin has a station whose chord is not above its thickness.
+    /// the fin has a station whose flat would be shorter than `min_flat`.
     pub sampled_caps: bool,
+    /// `rounded` only: the shortest flat a station is drawn with, metres. A
+    /// station whose chord leaves less is drawn by the ellipse rule.
+    pub min_flat: f64,
 }
 
 /// [`section_params_between`] for a fin whose chord is `max_chord` at every
@@ -169,10 +193,10 @@ pub fn section_params(
 /// at `max_chord` is at most half of it, which leaves a mesh backend the
 /// other half to thin the samples with.
 ///
-/// A `rounded` fin whose smallest chord is not above its thickness gets
-/// sampled caps at every station (see the module notes); the count of
-/// samples in a quarter cap is even, so the two ends of a flat are a fit
-/// point and a check point of a spline fitted through alternate samples.
+/// A `rounded` fin whose smallest chord leaves a flat shorter than a tenth
+/// of `tol` gets sampled pieces at every station (see the module notes),
+/// each sampled at the same even count of equal steps, so its two ends are
+/// fit points of a spline fitted through alternate samples.
 /// cite: n/a sample parameters of a typed section, no physics
 #[must_use]
 pub fn section_params_between(
@@ -189,6 +213,7 @@ pub fn section_params_between(
         samples: Vec::new(),
         max_dev: 0.0,
         sampled_caps: false,
+        min_flat: MIN_FLAT_SHARE * clean_tol(tol),
     };
     if !(max_chord.is_finite() && max_chord > 0.0 && thickness.is_finite() && thickness > 0.0) {
         return params;
@@ -206,12 +231,17 @@ pub fn section_params_between(
             params.max_dev = side.max_dev;
         }
         FinCrossSection::Rounded => {
-            if !above(min_chord, thickness + MERGE) {
-                let r = 0.5 * thickness;
-                let mut n = quarter_steps(r, 0.5 * tol);
+            if !above(min_chord, thickness + params.min_flat) {
+                // The largest semi-axis any piece is sampled on: the
+                // thickness's half, or the chord's half where a flat
+                // shorter than `min_flat` is drawn by the ellipse rule.
+                let r = 0.5 * (thickness + params.min_flat);
+                // The sampling and the ellipse rule's departure from a
+                // stadium with a flat that short share half the tolerance.
+                let mut n = quarter_steps(r, 0.5 * (tol - params.min_flat));
                 n += n % 2;
                 params.samples = (0..=n).map(|k| k as f64 / n as f64).collect();
-                params.max_dev = quarter_sagitta(r, n);
+                params.max_dev = quarter_sagitta(r, n) + 0.5 * params.min_flat;
                 params.sampled_caps = true;
             }
         }
@@ -251,8 +281,8 @@ fn closed_lines(points: &[Point2]) -> Contour2 {
 /// `None` when `params` is for another kind or another thickness, when the
 /// chord or the thickness is not positive and finite, when an airfoil or a
 /// sampled cap has no samples, and for a `rounded` section with true arcs
-/// whose chord is not above the thickness (such a fin needs
-/// [`section_params_between`]).
+/// whose chord leaves a flat no longer than `params.min_flat` (such a fin
+/// needs [`section_params_between`]).
 /// cite: naca-report-460 eq yt p 6
 #[must_use]
 pub fn section_contour(
@@ -281,7 +311,7 @@ pub fn section_contour(
             sampled_rounded_contour(chord, thickness, params)
         }
         FinCrossSection::Rounded => {
-            if !above(chord, thickness + MERGE) {
+            if !above(chord, thickness + params.min_flat) {
                 return None;
             }
             let arc = |to: Point2, center: Point2| Seg2::Arc {
@@ -364,68 +394,119 @@ fn airfoil_contour(chord: f64, thickness: f64, params: &SectionParams) -> Option
     })
 }
 
-/// A rounded section as two sampled halves: the lower from the leading edge
-/// to the trailing edge, the upper back. Each is a quarter cap, the flat and
-/// a quarter cap. The caps are quarter circles of radius half the thickness
-/// while the chord is above the thickness, and quarter ellipses of half the
-/// chord by half the thickness below it, where the flat has no length.
+/// A rounded section as six sampled pieces: the lower side from the leading
+/// edge to the trailing edge, then the upper side back. Each side is a
+/// leading piece, a middle piece and a trailing piece, all sampled at the
+/// shared `params.samples`.
+///
+/// With a flat of at least `params.min_flat`, the pieces are the quarter
+/// circle of radius half the thickness, the flat (straight, its samples
+/// evenly along it) and the other quarter circle. With a shorter one, the
+/// section is the ellipse of the chord by the thickness, cut at
+/// [`narrow_cut`] from each end. Every piece is smooth; the curvature jumps
+/// only where pieces meet.
 fn sampled_rounded_contour(chord: f64, thickness: f64, params: &SectionParams) -> Option<Contour2> {
     if !unit_samples(&params.samples) {
         return None;
     }
     let n = params.samples.len() - 1;
     let r = 0.5 * thickness;
-    // The cap's reach along the chord.
-    let a = r.min(0.5 * chord);
-    // `(reach, height)` of the cap at each sample: `(0, 0)` at the edge and
-    // `(a, r)` where the cap meets the flat.
-    let cap: Vec<Point2> = params
-        .samples
-        .iter()
-        .enumerate()
-        .map(|(k, s)| {
-            if k == 0 {
-                [0.0, 0.0]
-            } else if k == n {
-                [a, r]
-            } else {
-                let (sin, cos) = det::sin_cos(FRAC_PI_2 * s);
-                [a * (1.0 - cos), r * sin]
+    let flat = chord - thickness;
+    let wide = above(flat, params.min_flat);
+    // A point of the lower side at the ellipse parameter `psi` from the
+    // leading edge (0) to the trailing edge (pi), for the ellipse rule, and
+    // of a cap of radius `r` for a section with a flat.
+    let a = 0.5 * chord;
+    let on_ellipse = |psi: f64| -> Point2 {
+        let (sin, cos) = det::sin_cos(psi);
+        [a * (1.0 - cos), -r * sin]
+    };
+    let on_cap = |psi: f64| -> Point2 {
+        let (sin, cos) = det::sin_cos(psi);
+        [r * (1.0 - cos), -r * sin]
+    };
+    // The three pieces of the lower side, each from its first sample to its
+    // last, with the stated corners exactly at the joins.
+    let cut = narrow_cut(thickness, params.min_flat);
+    let lead_end: Point2 = if wide { [r, -r] } else { on_ellipse(cut) };
+    let trail_start: Point2 = if wide {
+        [chord - r, -r]
+    } else {
+        [chord - lead_end[0], lead_end[1]]
+    };
+    let piece = |k: usize, s: f64, which: usize| -> Point2 {
+        // The ends of every piece are put exactly where the pieces meet.
+        if k == 0 {
+            return [[0.0, 0.0], lead_end, trail_start][which];
+        }
+        if k == n {
+            return [lead_end, trail_start, [chord, 0.0]][which];
+        }
+        match (which, wide) {
+            (0, true) => on_cap(FRAC_PI_2 * s),
+            (1, true) => [r + s * flat, -r],
+            (2, true) => {
+                let p = on_cap(FRAC_PI_2 * (1.0 - s));
+                [chord - p[0], p[1]]
             }
+            (0, false) => on_ellipse(cut * s),
+            (1, false) => on_ellipse(cut + s * (PI - 2.0 * cut)),
+            _ => on_ellipse(PI - cut * (1.0 - s)),
+        }
+    };
+    let lower: Vec<Vec<Point2>> = (0..3)
+        .map(|which| {
+            params
+                .samples
+                .iter()
+                .enumerate()
+                .map(|(k, s)| piece(k, *s, which))
+                .map(|p| [p[0], p[1] + 0.0])
+                .collect()
         })
         .collect();
-    let rising = params.samples.iter().copied();
-    let falling = params.samples.iter().rev().map(|s| 3.0 - s);
-    let half_params: Vec<f64> = rising.chain(falling).collect();
-    let max_dev = params.max_dev;
-    // Lower half: the leading cap down to the flat, then the trailing cap
-    // back up to the trailing edge.
-    let lower: Vec<Point2> = cap
+    // The upper side is the lower one mirrored about the chord line and run
+    // backwards: the trailing piece first.
+    let upper: Vec<Vec<Point2>> = lower
         .iter()
-        .map(|p| [p[0], -p[1]])
-        .chain(cap.iter().rev().map(|p| [chord - p[0], -p[1]]))
-        .map(|p| [p[0], p[1] + 0.0])
+        .rev()
+        .map(|pts| pts.iter().rev().map(|p| [p[0], -p[1] + 0.0]).collect())
         .collect();
-    let upper: Vec<Point2> = cap
-        .iter()
-        .map(|p| [chord - p[0], p[1]])
-        .chain(cap.iter().rev().copied())
+    let max_dev = params.max_dev;
+    let segs = lower
+        .into_iter()
+        .chain(upper)
+        .map(|points| Seg2::Sampled {
+            points,
+            params: params.samples.clone(),
+            max_dev,
+        })
         .collect();
     Some(Contour2::Path {
         start: [0.0, 0.0],
-        segs: vec![
-            Seg2::Sampled {
-                points: lower,
-                params: half_params.clone(),
-                max_dev,
-            },
-            Seg2::Sampled {
-                points: upper,
-                params: half_params,
-                max_dev,
-            },
-        ],
+        segs,
     })
+}
+
+/// Where an ellipse-rule section is cut into its three pieces, from each
+/// end, as an angle `cut` of the ellipse's parameter, a little short of a
+/// quarter turn: the middle piece's ends sit `share tol` above the widest
+/// point (`r (1 - sin cut)`), and it spans `cos cut` of the chord.
+///
+/// The cut is one angle for every station of a fin, so a band between two
+/// ellipse-rule stations is the ellipse rule at every height. A band
+/// between a section with a flat (quarter caps, flat at `-r`) and one
+/// without joins the flat's samples to the middle piece's, at most
+/// `share tol` above the flat, and the cap's sample at `pi/2 s` to the
+/// ellipse's at `cut s`: an angle at most `pi/2 - cut` apart on circles of
+/// radius `r` where the ellipse is widest, which strays a quarter of that
+/// (`r (pi/2 - cut)^2 / 8`). `tol` is ten `min_flat`s ([`MIN_FLAT_SHARE`]).
+/// A larger share would make the narrowest section's middle piece longer,
+/// at the cost of that band; the cut is never short of an eighth of a turn.
+fn narrow_cut(thickness: f64, min_flat: f64) -> f64 {
+    let r = 0.5 * thickness;
+    let tol = min_flat / MIN_FLAT_SHARE;
+    det::asin((1.0 - NARROW_SHARE * tol / r).max(det::sqrt(0.5)))
 }
 
 /// One station of a fin: a height along the span and the chord there.
@@ -1152,15 +1233,18 @@ mod tests {
         let t = 0.003;
         let params = section_params_between(FinCrossSection::Rounded, 0.001, 0.06, t, TOL);
         assert!(params.sampled_caps);
-        // An even count, so the flat's ends are a fit point and a check
-        // point of a spline through alternate samples.
+        // An even count, so both ends of every piece are fit points of a
+        // spline through alternate samples.
         assert_eq!((params.samples.len() - 1) % 2, 0);
         assert!(params.max_dev <= 0.5 * TOL);
-        for chord in [0.06, 0.0031, t, 0.002, 0.0001] {
+        assert_eq!(params.min_flat, 0.1 * TOL);
+        let short = t + 0.5 * params.min_flat;
+        for chord in [0.06, 0.0031, short, t, 0.002, 0.0001] {
             let contour = section_contour(FinCrossSection::Rounded, chord, t, &params).unwrap();
             contour.validate(1e-12).unwrap();
-            assert_eq!(kinds(&contour), ["sampled", "sampled"], "{chord}");
-            let exact = if chord >= t {
+            assert_eq!(kinds(&contour), ["sampled"; 6], "{chord}");
+            let wide = chord - t > params.min_flat;
+            let exact = if wide {
                 t * chord - (1.0 - PI / 4.0) * t * t
             } else {
                 PI / 4.0 * chord * t
@@ -1176,22 +1260,42 @@ mod tests {
             let Contour2::Path { segs, .. } = &contour else {
                 panic!()
             };
-            let Seg2::Sampled { points, params, .. } = &segs[0] else {
-                panic!()
+            let piece = |k: usize| match &segs[k] {
+                Seg2::Sampled { points, params, .. } => (points.clone(), params.clone()),
+                other => panic!("{other:?}"),
             };
-            // The lower half runs from the leading edge to the trailing
-            // edge; the flat is the one step in its middle.
-            assert_eq!(points[0], [0.0, 0.0]);
-            assert_eq!(points[points.len() - 1], [chord, 0.0]);
-            let m = points.len() / 2;
-            assert_eq!((params[m - 1], params[m]), (1.0, 2.0));
-            assert_eq!(points[m - 1][1], -0.5 * t);
-            assert_eq!(points[m][1], -0.5 * t);
-            let flat = points[m][0] - points[m - 1][0];
-            assert!(
-                (flat - (chord - t).max(0.0)).abs() < 1e-15,
-                "{chord}: {flat}"
-            );
+            // The lower side runs from the leading edge to the trailing
+            // edge in three pieces, the upper side back in three.
+            let (lead, p0) = piece(0);
+            let (middle, _) = piece(1);
+            let (trail, _) = piece(2);
+            assert_eq!(p0, params.samples);
+            assert_eq!(lead[0], [0.0, 0.0]);
+            assert_eq!(trail[trail.len() - 1], [chord, 0.0]);
+            assert_eq!(*lead.last().unwrap(), middle[0]);
+            assert_eq!(*middle.last().unwrap(), trail[0]);
+            let length = middle[middle.len() - 1][0] - middle[0][0];
+            if wide {
+                // The middle piece is the flat: straight, from cap to cap.
+                assert!(middle.iter().all(|p| p[1] == -0.5 * t), "{chord}");
+                assert!((length - (chord - t)).abs() < 1e-15, "{chord}: {length}");
+            } else {
+                // The ellipse's middle, a little either side of its widest:
+                // never a point, and at most a share of the tolerance above
+                // where a flat would be.
+                let k = det::cos(narrow_cut(t, params.min_flat));
+                assert!(
+                    (length - k * chord).abs() < 1e-12 * chord,
+                    "{chord}: {length}"
+                );
+                assert!(k > 0.01 && k < 0.1, "{k}");
+                let lift = middle[0][1] + 0.5 * t;
+                assert!((lift - NARROW_SHARE * TOL).abs() < 1e-15, "{chord}: {lift}");
+            }
+            // The upper side mirrors the lower one.
+            let (top_lead, _) = piece(5);
+            let mirrored: Vec<Point2> = lead.iter().rev().map(|p| [p[0], -p[1] + 0.0]).collect();
+            assert_eq!(top_lead, mirrored, "{chord}");
         }
     }
 

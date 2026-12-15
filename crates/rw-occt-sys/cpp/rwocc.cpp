@@ -630,7 +630,7 @@ occ::handle<Geom_BSplineCurve> spline_of(const Mat& frame, const Seg& s, size_t 
 
 // A closed wire from a wire record. The wire's corners are shared vertices,
 // so it is closed by construction and not by a tolerance.
-TopoDS_Wire wire_of(const Rec& r) {
+TopoDS_Wire wire_of(const Rec& r, std::vector<TopoDS_Edge>& edges) {
   const size_t n = r.segs.size();
   std::vector<Pt> at(n + 1);
   at[0] = r.start;
@@ -661,18 +661,20 @@ TopoDS_Wire wire_of(const Rec& r) {
     }
     wire.Add(edge);
     if (!wire.IsDone()) bad_geometry("segment " + std::to_string(i) + " does not join the wire");
+    edges.push_back(wire.Edge());
   }
   TopoDS_Wire w = wire.Wire();
   if (!BRep_Tool::IsClosed(w)) bad_geometry("the wire is not closed");
   return w;
 }
 
-TopoDS_Wire circle_of(const Rec& r) {
+TopoDS_Wire circle_of(const Rec& r, std::vector<TopoDS_Edge>& edges) {
   gp_Ax2 ax(pnt(r.frame.at(r.center)), dir(r.frame.col(2)), dir(r.frame.col(0)));
   BRepBuilderAPI_MakeEdge edge(gp_Circ(ax, r.r));
   if (!edge.IsDone()) bad_geometry("the circle is not an edge the kernel can build");
   BRepBuilderAPI_MakeWire wire(edge.Edge());
   if (!wire.IsDone()) bad_geometry("the circle is not a wire the kernel can build");
+  edges.push_back(wire.Edge());
   return wire.Wire();
 }
 
@@ -757,7 +759,51 @@ struct Item {
   Kind kind;
   TopoDS_Shape shape;
   const Rec* wire; // a wire's record, or a face's outer wire
+  // A wire's edges in segment order, as the wire holds them.
+  std::vector<TopoDS_Edge> edges;
 };
+
+// The capped ruled solid through a loft's sections: segment k of each
+// section joined to segment k of the next by straight lines between points
+// of equal parameter. The lowering already made the sections correspond
+// segment by segment, so the kernel's own compatibility pass, which
+// re-matches the sections' vertices and can join a segment to another one
+// (a twisted solid, valid and closed but short of its volume), is turned
+// off. Then every lateral face is checked to join the two edges it was
+// asked to: the solid has one face per segment per span and two caps, and
+// the face each edge of a section sweeps also holds the same segment's
+// edge of the next section. A loft that fails either is refused.
+TopoDS_Shape loft_of(const std::vector<Item>& sections) {
+  const size_t segs = sections.front().edges.size();
+  for (size_t k = 0; k < sections.size(); k++) {
+    const Item& s = sections[k];
+    if (s.edges.size() != segs || static_cast<size_t>(count_of(s.shape, TopAbs_EDGE)) != segs)
+      bad_geometry("loft section " + std::to_string(k) + " has " + std::to_string(count_of(s.shape, TopAbs_EDGE)) +
+                   " edges where the first has " + std::to_string(segs));
+  }
+  BRepOffsetAPI_ThruSections loft(true, true, LOFT_PRECISION);
+  loft.CheckCompatibility(false);
+  for (const Item& s : sections) loft.AddWire(TopoDS::Wire(s.shape));
+  loft.Build();
+  if (!loft.IsDone()) bad_geometry("the loft did not complete");
+  TopoDS_Shape solid = loft.Shape();
+  const size_t want = segs * (sections.size() - 1) + 2;
+  const size_t faces = static_cast<size_t>(count_of(solid, TopAbs_FACE));
+  if (faces != want)
+    bad_geometry("the loft has " + std::to_string(faces) + " faces where its sections make " + std::to_string(want) +
+                 ": the kernel did not join segment to segment");
+  for (size_t k = 0; k + 1 < sections.size(); k++) {
+    for (size_t e = 0; e < segs; e++) {
+      const TopoDS_Shape& face = loft.GeneratedFace(sections[k].edges[e]);
+      ShapeMap bounds;
+      if (!face.IsNull()) TopExp::MapShapes(face, TopAbs_EDGE, bounds);
+      if (face.IsNull() || !bounds.Contains(sections[k].edges[e]) || !bounds.Contains(sections[k + 1].edges[e]))
+        bad_geometry("the loft does not join segment " + std::to_string(e) + " of section " + std::to_string(k) +
+                     " to the same segment of section " + std::to_string(k + 1));
+    }
+  }
+  return solid;
+}
 
 // Executes a parsed program. The stack was run on paper by parse(), so every
 // pop here finds what it needs.
@@ -782,17 +828,23 @@ TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
         where.node = r.node;
         where.component = r.component;
         break;
-      case WIRE:
-        stack.push_back(Item{K_WIRE, wire_of(r), &r});
+      case WIRE: {
+        std::vector<TopoDS_Edge> edges;
+        TopoDS_Wire w = wire_of(r, edges);
+        stack.push_back(Item{K_WIRE, w, &r, std::move(edges)});
         break;
-      case CIRCLE:
-        stack.push_back(Item{K_WIRE, circle_of(r), &r});
+      }
+      case CIRCLE: {
+        std::vector<TopoDS_Edge> edges;
+        TopoDS_Wire w = circle_of(r, edges);
+        stack.push_back(Item{K_WIRE, w, &r, std::move(edges)});
         break;
+      }
       case FACE: {
         std::vector<TopoDS_Wire> holes(r.count);
         for (uint32_t k = r.count; k-- > 0;) holes[k] = TopoDS::Wire(pop().shape);
         Item outer = pop();
-        stack.push_back(Item{K_FACE, face_of(outer.wire->frame, TopoDS::Wire(outer.shape), holes), outer.wire});
+        stack.push_back(Item{K_FACE, face_of(outer.wire->frame, TopoDS::Wire(outer.shape), holes), outer.wire, {}});
         break;
       }
       case REVOLVE: {
@@ -800,7 +852,7 @@ TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
         check_axis(*face.wire, r);
         BRepPrimAPI_MakeRevol make(face.shape, gp_Ax1(pnt(r.origin), dir(r.dir)));
         if (!make.IsDone()) bad_geometry("the revolve did not complete");
-        stack.push_back(Item{K_SOLID, make.Shape(), nullptr});
+        stack.push_back(Item{K_SOLID, make.Shape(), nullptr, {}});
         break;
       }
       case PRISM: {
@@ -809,18 +861,13 @@ TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
         if (!(std::fabs(along) > 1e-12 * std::sqrt(dot(r.dir, r.dir)))) bad_geometry("the prism's direction lies in the plane of its face");
         BRepPrimAPI_MakePrism make(face.shape, gp_Vec(r.dir.x, r.dir.y, r.dir.z));
         if (!make.IsDone()) bad_geometry("the prism did not complete");
-        stack.push_back(Item{K_SOLID, make.Shape(), nullptr});
+        stack.push_back(Item{K_SOLID, make.Shape(), nullptr, {}});
         break;
       }
       case LOFT: {
-        std::vector<TopoDS_Shape> sections(r.count);
-        for (uint32_t k = r.count; k-- > 0;) sections[k] = pop().shape;
-        // A solid, ruled: straight lines between points of equal parameter.
-        BRepOffsetAPI_ThruSections loft(true, true, LOFT_PRECISION);
-        for (const TopoDS_Shape& s : sections) loft.AddWire(TopoDS::Wire(s));
-        loft.Build();
-        if (!loft.IsDone()) bad_geometry("the loft did not complete");
-        stack.push_back(Item{K_SOLID, loft.Shape(), nullptr});
+        std::vector<Item> sections(r.count);
+        for (uint32_t k = r.count; k-- > 0;) sections[k] = pop();
+        stack.push_back(Item{K_SOLID, loft_of(sections), nullptr, {}});
         break;
       }
       case TRANSFORM: {
@@ -830,14 +877,14 @@ TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
         t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
         BRepBuilderAPI_Transform make(solid.shape, t, true);
         if (!make.IsDone()) bad_geometry("the transform did not complete");
-        stack.push_back(Item{K_SOLID, make.Shape(), nullptr});
+        stack.push_back(Item{K_SOLID, make.Shape(), nullptr, {}});
         break;
       }
       case FUSE: {
         std::vector<TopoDS_Shape> parts = pop_solids(r.count);
         TopoDS_Shape first = parts.front();
         parts.erase(parts.begin());
-        stack.push_back(Item{K_SOLID, boolean_of(BRepAlgoAPI_Fuse(), first, parts, "fuse"), nullptr});
+        stack.push_back(Item{K_SOLID, boolean_of(BRepAlgoAPI_Fuse(), first, parts, "fuse"), nullptr, {}});
         break;
       }
       case CUT: {
@@ -845,7 +892,7 @@ TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
         Item base = pop();
         TopoDS_Shape left = boolean_of(BRepAlgoAPI_Cut(), base.shape, cutters, "cut");
         if (count_of(left, TopAbs_SOLID) == 0) bad_geometry("the cut leaves nothing of its base");
-        stack.push_back(Item{K_SOLID, left, nullptr});
+        stack.push_back(Item{K_SOLID, left, nullptr, {}});
         break;
       }
       case COMMON: {
@@ -857,7 +904,7 @@ TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
           shared = boolean_of(BRepAlgoAPI_Common(), shared, std::vector<TopoDS_Shape>{parts[k]}, "common");
           if (count_of(shared, TopAbs_SOLID) == 0) bad_geometry("the operands of the common share no volume");
         }
-        stack.push_back(Item{K_SOLID, shared, nullptr});
+        stack.push_back(Item{K_SOLID, shared, nullptr, {}});
         break;
       }
       case UNIFY: {
@@ -867,7 +914,7 @@ TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
         unify.Build();
         TopoDS_Shape merged = unify.Shape();
         if (merged.IsNull()) bad_geometry("merging faces on one surface returned nothing");
-        stack.push_back(Item{K_SOLID, merged, nullptr});
+        stack.push_back(Item{K_SOLID, merged, nullptr, {}});
         break;
       }
       default:

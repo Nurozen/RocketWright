@@ -533,7 +533,12 @@ fn button_on_tube() -> Node {
     // A quarter turn about the spool's own axis puts its revolve seam along
     // the tube (+Z), where the reference file has it. With the seam
     // tangent to the tube instead, the same solid reads back 1.2e-8 smaller
-    // than written, over R9.6's 1e-9.
+    // than written, over R9.6's 1e-9: the spool here stands on the
+    // extruded tube's surface, so the kernel joins the seam circle to the
+    // cylinder along a tangent line. The product never builds that: it
+    // sinks a base disc into the wall (`rw_solid::fuse`), and its own
+    // body+button and body+lug merges read back within 1e-9 at every roll
+    // and tolerance (tests/sweep.rs).
     let spool =
         revolve("button", profile).moved([[1., 0., 0., 0.], [0., 0., -1., 0.], [0., 1., 0., 0.]]);
     let spool = translate(spool, [0., 0., z_of(BUTTON_STATION)]);

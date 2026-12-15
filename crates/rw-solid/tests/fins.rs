@@ -319,6 +319,41 @@ fn fin_volume_matches_reference() {
     assert_eq!(cases, 24);
 }
 
+/// The model accepts a tab that overhangs the root chord. Each section
+/// joins it as one solid of the model's volume, the tab running past the
+/// root's end. (`rw-occt-sys`'s sweep holds the exact solid of the same
+/// trees to the mesh.)
+#[test]
+fn fin_tab_overhanging_the_root_is_one_solid_of_the_model_volume() {
+    let planforms: [(&str, Planform); 3] = [
+        ("trapezoidal", trapezoid),
+        ("elliptical", elliptical),
+        ("freeform", freeform),
+    ];
+    // Fore of the leading edge, aft of the trailing edge, both; metres.
+    let tabs: [([f64; 3], [f64; 2]); 3] = [
+        ([0.004, 0.03, -0.005], [-5.0, 25.0]),
+        ([0.004, 0.06, 0.07], [70.0, 130.0]),
+        ([0.004, 0.12, -0.01], [-10.0, 110.0]),
+    ];
+    for (name, planform) in planforms {
+        for section in SECTIONS {
+            for (tab, [fore, aft]) in tabs {
+                let what = format!("{name} {section:?} tab {fore}..{aft} mm");
+                let model = kit_with(planform(common(section, 0.003, Some(tab))));
+                let reference = model_volume(&model);
+                let solid = meshed(&produced(&model).bodies[0]);
+                within_bound(&solid, reference, &what);
+                assert_eq!(solid.bbox.min[1], -4.0, "{what}");
+                // The root leading edge is at x = 0.
+                assert_eq!(solid.bbox.min[0], fore.min(0.0), "{what}");
+                assert!(solid.bbox.max[0] >= aft, "{what}");
+                stl(&solid, FIN).unwrap_or_else(|e| panic!("{what}: {e}"));
+            }
+        }
+    }
+}
+
 #[test]
 fn fin_elliptical_volume_against_the_planform_at_the_exports_count() {
     // The model's planform is a 64-gon. The export samples the ellipse at
@@ -356,14 +391,14 @@ fn rounded_fin_crossing_thickness() {
         sweep: 0.0,
     };
     let (tree, solid) = fin(shape(FinCrossSection::Rounded));
-    // Every station is two sampled halves, so the segment lists match.
-    // A station where the chord is the thickness, so the surface follows
-    // the rule on both sides of it.
+    // Every station is six sampled pieces (lead, middle and trail on each
+    // side), so the segment lists match. A station where the chord is the
+    // thickness, so the surface follows the rule on both sides of it.
     let sections = section_of(&tree);
     assert_eq!(sections.len(), 3);
     assert!((sections[1].frame[1][3] - 60.0 * 14.0 / 18.0).abs() < 1e-6);
     for section in &sections {
-        assert_eq!(kinds(&section.contour), ["sampled", "sampled"]);
+        assert_eq!(kinds(&section.contour), ["sampled"; 6]);
     }
     // The local rule, integrated: a stadium t c - (1 - pi/4) t^2 while the
     // chord is above the thickness, and an ellipse pi/4 c t below it. The

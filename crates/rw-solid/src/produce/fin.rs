@@ -360,23 +360,46 @@ fn shaped_fin(
     // its thickest) proud of its faces is cut away. A cutter is left out
     // where the tab reaches the end of the root section, so no cutter face
     // is flush with the section's edge.
+    //
+    // A tab that overhangs an end of the root would hold that end of the
+    // section, below the root line, inside the plate: a rounded end touching
+    // the plate's faces, or a wedge's full-thickness trailing corners lying
+    // on them, which an exact fuse leaves open or loses. So there the loft
+    // is cut back below the root line to `inset` inside the end, into
+    // the part of the section the plate holds anyway; the union is the
+    // same solid.
     let reach = 2.0 * half + OVERSHOOT_MM;
     let (y0, y1) = (-(depth + OVERSHOOT_MM), 0.0);
     let (x0, x1) = (root.x_le - OVERSHOOT_MM, root.x_te() + OVERSHOOT_MM);
+    let inset = (2.0 * half).min(0.25 * (root.x_te() - root.x_le));
+    let fore = if a > root.x_le + SNAP_MM {
+        Some(a)
+    } else if a < root.x_le - SNAP_MM {
+        Some(snap_mm(root.x_le + inset))
+    } else {
+        None
+    };
+    let aft = if b < root.x_te() - SNAP_MM {
+        Some(b)
+    } else if b > root.x_te() + SNAP_MM {
+        Some(snap_mm(root.x_te() - inset))
+    } else {
+        None
+    };
     let mut cutters: Vec<Node> = Vec::new();
-    if a > root.x_le + SNAP_MM {
+    if let Some(fore) = fore {
         cutters.push(cuboid(
             format!("{id}/root-fore"),
             id,
             [x0, y0, -reach],
-            [a, y1, reach],
+            [fore, y1, reach],
         ));
     }
-    if b < root.x_te() - SNAP_MM {
+    if let Some(aft) = aft {
         cutters.push(cuboid(
             format!("{id}/root-aft"),
             id,
-            [b, y0, -reach],
+            [aft, y0, -reach],
             [x1, y1, reach],
         ));
     }

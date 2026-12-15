@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rw_geom::contours::component_contours;
+use rw_geom::sample::sample_adaptive;
 use rw_model::{
     EvalComponent, EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
 };
@@ -528,7 +529,7 @@ fn brep_revolved_sampled_curve_lowers_to_fit_points_check_points_and_tolerance()
     else {
         panic!("{:?}", case.tree.op);
     };
-    let Some(Seg2::Sampled { points, params, .. }) =
+    let Some(Seg2::Sampled { points, .. }) =
         segs.iter().find(|s| matches!(s, Seg2::Sampled { .. }))
     else {
         panic!("no sampled segment");
@@ -564,12 +565,22 @@ fn brep_revolved_sampled_curve_lowers_to_fit_points_check_points_and_tolerance()
     assert_eq!(fit_params.len(), fit.len());
     assert!(fit_params.windows(2).all(|w| w[0] < w[1]));
     // The curve starts at the nose tip, which is on the axis (R9.4), and
-    // each fit point keeps its own parameter, up to the sign a turned curve
-    // takes.
+    // each fit point takes its chord-length parameter over all the samples
+    // (a revolve's curve runs at its own pace, which near a pointed tip is
+    // not the producer's), up to the sign a turned curve takes.
     assert_eq!(fit[0], [0.0, 0.0]);
+    // In steps of the 1e-6 mm grid, as the lowering takes them.
+    let grid = |v: f64| (v * 1.0e6).round();
+    let mut run = vec![0.0_f64];
+    for w in points.windows(2) {
+        let (dx, dy) = (grid(w[1][0]) - grid(w[0][0]), grid(w[1][1]) - grid(w[0][1]));
+        let d = (dx * dx + dy * dy).sqrt();
+        run.push(run[run.len() - 1] + d);
+    }
+    let total = run[last];
     let source: Vec<(Point2, f64)> = (0..=last)
         .filter(|i| is_fit(*i))
-        .map(|i| (points[i], params[i]))
+        .map(|i| (points[i], (run[i] / total * 1.0e12).round() / 1.0e12))
         .collect();
     let lowered_pairs: Vec<(Point2, f64)> = fit
         .iter()
@@ -1564,22 +1575,26 @@ fn all_ops_tree() -> Node {
             ),
         },
     );
-    // Tail: 12 long, its sampled curve from the base to the tip.
+    // Tail: 12 long, its sampled curve from the base to the tip: a
+    // parabolic nose, `r = 5 (2 xi - xi^2)` with `xi` the fraction of the
+    // length from the tip, sampled by the producers' own sampler to half
+    // the tolerance, so the fit through alternate samples holds.
+    let curve = |t: f64| -> Point2 {
+        let xi = 1.0 - t;
+        [12.0 * xi, 5.0 * (2.0 * xi - xi * xi)]
+    };
+    let mut samples = sample_adaptive(curve, 0.0, 1.0, 0.5 * TOL);
+    let last = samples.points.len() - 1;
+    // The stated corners, exactly.
+    samples.points[0] = [12.0, 5.0];
+    samples.points[last] = [0.0, 0.0];
     let tail = node(
         "tail",
         None,
         Op::Revolve {
             profile: path(
                 [0.0, 0.0],
-                vec![
-                    line([12.0, 0.0]),
-                    line([12.0, 5.0]),
-                    Seg2::Sampled {
-                        points: vec![[12.0, 5.0], [9.0, 4.6], [6.0, 3.8], [3.0, 2.4], [0.0, 0.0]],
-                        params: vec![0.0, 0.25, 0.5, 0.75, 1.0],
-                        max_dev: 0.05,
-                    },
-                ],
+                vec![line([12.0, 0.0]), line([12.0, 5.0]), samples.into_seg()],
             ),
         },
     )
@@ -1745,10 +1760,13 @@ fn brep_byte_fixture_is_pinned() {
         }
     )));
     assert!(program.ops.contains(&BrepOp::Face { holes: 1 }));
-    // The tail's spline starts at its tip with the parameters of a turned
-    // curve.
-    assert!(has(&|s| matches!(s, BrepSeg::Spline { fit, params, .. }
-        if fit[..] == [[0.0, 0.0], [6.0, 3.8], [12.0, 5.0]] && params[..] == [-1.0, -0.5, 0.0])));
+    // The tail's spline starts at its tip with the chord-length parameters
+    // of a turned curve.
+    assert!(has(
+        &|s| matches!(s, BrepSeg::Spline { fit, params, reversed: true, .. }
+        if fit[0] == [0.0, 0.0] && fit[fit.len() - 1] == [12.0, 5.0]
+            && params[0] == -1.0 && params[params.len() - 1] == 0.0)
+    ));
 
     snapshot("all_ops", &program);
     let bytes = program.to_bytes().unwrap();

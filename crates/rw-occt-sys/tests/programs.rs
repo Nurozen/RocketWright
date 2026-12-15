@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 use std::path::PathBuf;
 
 use rw_model::{EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings};
-use rw_occt_sys::{Check, ErrorKind, Solid, StepHeader, VOLUME_EPS};
+use rw_occt_sys::{Check, Solid, StepHeader, VOLUME_EPS};
 use rw_solid::brep::{BrepProgram, lower};
 use rw_solid::mesh::{MeshOptions, evaluate};
 use rw_solid::produce::{ProduceCtx, produce};
@@ -153,14 +153,6 @@ fn kit_snapshots_build_sound_solids_of_the_closed_form_volume() {
     }
 }
 
-/// Committed trees whose lowered spline misses one of its check points by
-/// more than the fit tolerance, so the walker refuses them (`SplineFit`).
-/// The fit through every other sample (deviation 35) is not always within
-/// 0.01 mm of the samples between; the lowering must fit closer before
-/// these can export as STEP. Each must keep failing exactly so until it is
-/// fixed, and then come off this list.
-const KNOWN_FIT_FAILURES: &[&str] = &["loft_rounded_tab_fin"];
-
 /// Every snapshot of a committed tree (`rw-solid/tests/trees/`), against
 /// the mesh backend's volume for the same tree: a mesh only approximates a
 /// curved surface, so the bound is the mesh's, not the kernel's.
@@ -175,7 +167,6 @@ fn tree_snapshots_build_sound_solids_that_agree_with_the_mesh() {
         .collect();
     names.sort();
     assert!(names.len() >= 8, "{names:?}");
-    let mut fit_failures = Vec::new();
     for name in names {
         let text = std::fs::read_to_string(trees.join(format!("{name}.json"))).expect("tree");
         let case: serde_json::Value = serde_json::from_str(&text).expect("json");
@@ -188,13 +179,6 @@ fn tree_snapshots_build_sound_solids_that_agree_with_the_mesh() {
             program,
             "{name}: the snapshot is stale"
         );
-        let bytes = program.to_bytes().expect("bytes");
-        if let Err(e) = Solid::build(&bytes) {
-            assert_eq!(e.kind, ErrorKind::SplineFit, "{name}: {e}");
-            eprintln!("{name}: {e}");
-            fit_failures.push(name);
-            continue;
-        }
         let (_, volume) = run(&name, &program);
         let mesh = evaluate(&tree, &options).expect("mesh").volume;
         eprintln!(
@@ -203,29 +187,20 @@ fn tree_snapshots_build_sound_solids_that_agree_with_the_mesh() {
         );
         assert_volume(&name, mesh, volume, 5e-3);
     }
-    assert_eq!(fit_failures, KNOWN_FIT_FAILURES);
 }
 
-/// `rw-solid`'s byte fixture uses every record and segment kind. Its one
-/// spline (node `tail`) is fitted through three of five samples, and a
-/// parabola through those three misses the other two by more than the fit
-/// tolerance, so the walker refuses it, as the format says it must. If the
-/// fixture is reblessed with a curve that fits, it must build soundly.
+/// `rw-solid`'s byte fixture uses every record and segment kind, its
+/// spline (node `tail`) fitted through samples the product's sampler took
+/// from one curve: it builds a sound solid. (`rw-solid`'s own tests hold
+/// the bytes to the JSON snapshot.)
 #[test]
-fn byte_fixture_builds_or_fails_only_on_its_spline_fit() {
+fn byte_fixture_builds_a_sound_solid() {
     let bytes = std::fs::read(brep_dir().join("all_ops.brep")).expect("fixture");
-    match Solid::build(&bytes) {
-        Ok(solid) => {
-            let check = solid.check().expect("check");
-            check.require_sound(1, &[1]).expect("sound");
-            eprintln!("all_ops builds: {}", check.surface_text());
-        }
-        Err(e) => {
-            assert_eq!(e.kind, ErrorKind::SplineFit, "{e}");
-            assert_eq!(e.node.as_deref(), Some("tail"), "{e}");
-            eprintln!("all_ops: {e}");
-        }
-    }
+    let solid = Solid::build(&bytes).unwrap_or_else(|e| panic!("all_ops: {e}"));
+    let check = solid.check().expect("check");
+    check.require_sound(1, &[1]).expect("sound");
+    let volume = solid.measure(VOLUME_EPS).expect("volume").volume;
+    eprintln!("all_ops builds: {}, {volume:.6} mm^3", check.surface_text());
 }
 
 // ---------------------------------------------------------------- the kit
