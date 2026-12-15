@@ -14,6 +14,7 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
 pub mod area;
+pub mod contours;
 pub mod det;
 pub mod fins;
 pub mod frames;
@@ -25,6 +26,7 @@ pub mod section;
 pub mod segments;
 pub mod types;
 
+pub use contours::{component_contours, contours_supported, fin_outline, tube_contour};
 pub use frames::explode_dirs;
 pub use types::*;
 
