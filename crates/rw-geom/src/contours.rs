@@ -12,7 +12,10 @@
 //!   a solid of revolution by a half-plane through its axis: `x` runs along
 //!   the axis, +aft, and `y` is the radius, never negative. A contour that
 //!   reaches `y = 0` has an edge or a point on the axis.
-//!   [`component_contours`] puts the component's fore end at `x = 0`.
+//!   [`component_contours`] puts the component's fore end at `x = 0`: a nose
+//!   cone's tip, and the fore end of a transition's shaped length, so a fore
+//!   shoulder lies at `x < 0`. A rail button's axis is its own, standing out
+//!   from the body, with `x = 0` at its foot.
 //! - A fin outline ([`fin_outline`]) lies in the fin's own plane: `x` along
 //!   the root chord from the root leading edge, +aft, and `y` along the span
 //!   from the root at `y = 0`; the tab is below the root, at `y < 0`.
@@ -20,13 +23,15 @@
 //! Every contour here is counter-clockwise (x towards y) and passes
 //! [`Contour2::validate`].
 //!
-//! Determinism: this file imports only the plain types of `segments.rs` and
-//! of `rw-model`, and uses `+ - * /` and comparisons alone, which IEEE 754
-//! fixes on every target. Math that needs more goes through [`crate::det`],
-//! never the platform's `sin`, `cos`, `acos` or `powf`.
+//! Determinism: this file uses `+ - * /` and comparisons alone, which
+//! IEEE 754 fixes on every target, and hands the shaped bodies to
+//! [`crate::meridian`], which takes whatever else it needs from
+//! [`crate::det`], never from the platform's `sin`, `cos`, `acos` or `powf`.
 
 use rw_model::{EvalFinCommon, EvalShape};
 
+use crate::meridian::{nose_meridian, tank_meridian, transition_meridian};
+use crate::sample::Refine;
 use crate::segments::{Contour2, Point2, Seg2};
 
 /// Points closer than this on both axes are one point: 1e-9 m is the
@@ -62,21 +67,27 @@ pub fn tube_contour(x0: f64, len: f64, od: f64, id: f64) -> Option<Contour2> {
 /// tube fin, the axis of that tube). A caller revolves each contour on its
 /// own and never unions them: two regions are two separate bodies.
 ///
-/// `tol` is the chord tolerance, in metres, that sampled curves are refined
-/// to. The kinds answered today are made of lines only and ignore it.
+/// Two regions are what a nose cone or transition gives when a shoulder
+/// shares no width of the end plane with the wall it stands on: a gap
+/// between them, or the wall's inner edge exactly on the shoulder's outer
+/// edge. A rail button whose neck has no diameter is two discs.
 ///
-/// Answered: `body_tube`, `inner_tube`, `coupler`, `centering_ring`,
-/// `bulkhead`, `engine_block`, `launch_lug` and one tube of a `tube_fin_set`
-/// ([`contours_supported`] is true for these). For them an empty result
-/// means the part has no material. Every other kind gives an empty list:
-/// nose cones, transitions, tanks and rail buttons until their typed
-/// meridians land, and kinds that are not solids of revolution (planar fins,
-/// see [`fin_outline`]) or have no shape of their own.
+/// `tol` is the chord tolerance, in metres. Lines and arcs are exact and
+/// ignore it. A sampled curve (every nose and transition shape but the cone
+/// and the ogive, and a tank's ellipsoidal head) is refined until its
+/// `max_dev` is at most half of `tol`, which leaves a mesh backend the other
+/// half to thin the samples with.
+///
+/// Answered: `nose_cone`, `transition` and `tank` (see [`crate::meridian`]),
+/// `body_tube`, `inner_tube`, `coupler`, `centering_ring`, `bulkhead`,
+/// `engine_block`, `launch_lug`, one tube of a `tube_fin_set` and
+/// `rail_button` ([`contours_supported`] is true for these). For them an
+/// empty result means the part has no material. Every other kind gives an
+/// empty list: kinds that are not solids of revolution (planar fins, see
+/// [`fin_outline`]) or have no shape of their own.
 /// cite: n/a dispatch to the typed contour of each kind (shapes cite their equations)
 #[must_use]
 pub fn component_contours(shape: &EvalShape, tol: f64) -> Vec<Contour2> {
-    // No kind answered today has a curve to refine.
-    let _ = tol;
     match shape {
         EvalShape::BodyTube { length, od, id }
         | EvalShape::InnerTube { length, od, id, .. }
@@ -90,13 +101,59 @@ pub fn component_contours(shape: &EvalShape, tol: f64) -> Vec<Contour2> {
         EvalShape::Bulkhead { length, od } => {
             tube_contour(0.0, *length, *od, 0.0).into_iter().collect()
         }
-        // Typed meridians not written yet. Each arm is listed, with no
-        // wildcard, so a new kind must be placed here by hand.
-        EvalShape::NoseCone { .. }
-        | EvalShape::Transition { .. }
-        | EvalShape::Tank { .. }
-        | EvalShape::RailButton { .. } => Vec::new(),
-        // Not solids of revolution, or no exportable shape.
+        EvalShape::NoseCone {
+            shape,
+            shape_param,
+            length,
+            od,
+            thickness,
+            shoulder,
+        } => nose_meridian(
+            *shape,
+            *shape_param,
+            *length,
+            *od,
+            *thickness,
+            shoulder.as_ref(),
+            Refine::Tol(tol),
+        ),
+        EvalShape::Transition {
+            shape,
+            shape_param,
+            length,
+            fore_od,
+            aft_od,
+            thickness,
+            fore_shoulder,
+            aft_shoulder,
+        } => transition_meridian(
+            *shape,
+            *shape_param,
+            *length,
+            *fore_od,
+            *aft_od,
+            *thickness,
+            fore_shoulder.as_ref(),
+            aft_shoulder.as_ref(),
+            Refine::Tol(tol),
+        ),
+        EvalShape::Tank {
+            length,
+            od,
+            wall,
+            end_cap,
+            ..
+        } => tank_meridian(*length, *od, *wall, *end_cap, Refine::Tol(tol)),
+        EvalShape::RailButton {
+            od,
+            id,
+            height,
+            base_height,
+            flange_height,
+        } => rail_button_contours(*od, *id, *height, *base_height, *flange_height),
+        // Not solids of revolution, or no exportable shape. Each arm is
+        // listed, with no wildcard, so a new kind must be placed here by
+        // hand.
         EvalShape::TrapezoidalFinSet { .. }
         | EvalShape::EllipticalFinSet { .. }
         | EvalShape::FreeformFinSet { .. }
@@ -122,7 +179,64 @@ pub fn contours_supported(shape: &EvalShape) -> bool {
             | EvalShape::Bulkhead { .. }
             | EvalShape::LaunchLug { .. }
             | EvalShape::TubeFinSet { .. }
+            | EvalShape::NoseCone { .. }
+            | EvalShape::Transition { .. }
+            | EvalShape::Tank { .. }
+            | EvalShape::RailButton { .. }
     )
+}
+
+/// Meridian of a rail-button spool about its own axis, which stands out from
+/// the body: `x` is the height above the foot and `y` the spool's radius.
+/// Base (`base_h` high, diameter `od`), neck (diameter `id`) and flange
+/// (`flange_h` high, diameter `od`), with the heights and the neck held as
+/// [`crate::mesh::rail_button_profile`] holds them, so the neck is never
+/// longer than the button or wider than its flange. It is that profile's
+/// typed twin, closed along the axis.
+///
+/// One contour, or two discs when the neck has no diameter and so joins
+/// nothing. Empty when the button has no height or no diameter, or a value
+/// is not finite.
+fn rail_button_contours(
+    od: f64,
+    id: f64,
+    height: f64,
+    base_h: f64,
+    flange_h: f64,
+) -> Vec<Contour2> {
+    if ![od, id, height, base_h, flange_h]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return Vec::new();
+    }
+    let ro = 0.5 * od;
+    let ri = (0.5 * id.min(od)).max(0.0);
+    let h = height.max(0.0);
+    let b = base_h.clamp(0.0, h);
+    let f = flange_h.clamp(0.0, h - b);
+    if ri <= MERGE && (h - f) - b > MERGE {
+        // Base and flange with nothing between them.
+        return [
+            tube_contour(0.0, b, od, 0.0),
+            tube_contour(h - f, f, od, 0.0),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+    }
+    closed_polygon(&[
+        [0.0, 0.0],
+        [h, 0.0],
+        [h, ro],
+        [h - f, ro],
+        [h - f, ri],
+        [b, ri],
+        [b, ro],
+        [0.0, ro],
+    ])
+    .into_iter()
+    .collect()
 }
 
 /// The outline of one flat fin, planform and tab together as one closed

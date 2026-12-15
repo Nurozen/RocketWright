@@ -265,11 +265,15 @@ fn a_zero_height_tab_is_no_tab() {
 #[test]
 fn kinds_without_a_typed_contour_give_none() {
     let m = kit();
-    for id in ["nose", "chute", "fins"] {
+    for id in ["chute", "fins"] {
         let shape = &eval(&m, id).shape;
         assert!(!contours_supported(shape), "{id}");
         assert!(component_contours(shape, TOL).is_empty(), "{id}");
     }
+    // The nose has a typed meridian (see `tests/meridians.rs`).
+    let nose = &eval(&m, "nose").shape;
+    assert!(contours_supported(nose));
+    assert_eq!(component_contours(nose, TOL).len(), 1);
     for id in ["nose", "chute", "body", "ring_fwd"] {
         assert_eq!(fin_outline(&eval(&m, id).shape, TOL), None, "{id}");
     }

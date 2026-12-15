@@ -24,8 +24,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The `rw-geom` modules part export may reach: typed segments, the
-/// deterministic math wrapper, and the typed contours of components.
-const GEOM_MODULES: &[&str] = &["segments", "det", "contours"];
+/// deterministic math wrapper, the typed contours of components, and what
+/// those are built from (the samplers, the deterministic nose shapes and the
+/// typed meridians of shaped bodies).
+const GEOM_MODULES: &[&str] = &[
+    "segments", "det", "contours", "sample", "nose_det", "meridian",
+];
 
 /// The one file that may name the kernel crate, relative to this crate.
 const KERNEL_FILE: &str = "src/mesh/kernel.rs";
