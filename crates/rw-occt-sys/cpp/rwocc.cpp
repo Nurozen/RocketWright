@@ -1,10 +1,19 @@
-// A C ABI over OpenCascade for RocketWright's STEP export (R9.8), millimetres.
+// The exact-solid kernel behind include/rwocc.h, over OpenCascade (R9.8).
 //
-// Every entry point catches every C++ exception (R9.6): a failure returns null
-// or nonzero and leaves a message for rwocc_last_error(), per thread. Nothing
-// here is thread-safe beyond that; the Rust wrapper serialises the calls.
+// rwocc_build walks a B-rep program, the byte format `rw_solid::brep`
+// documents, in two passes. The first reads every record and runs the
+// program's stack on paper, so bytes that are not a program are refused
+// before the kernel is touched. The second executes the records. The walker
+// decides nothing about the geometry: which curve a segment is, which way it
+// runs (R9.4) and how a spline is fitted (plan D35) are all in the bytes.
+//
+// Every entry point is fenced (R9.6): a C++ exception of any kind becomes an
+// error code and a message for rwocc_last_error(), per thread. Nothing here
+// is thread-safe beyond that; the Rust wrapper serialises the calls.
 //
 // Written against OpenCascade's public headers and reference documentation.
+#include "rwocc.h"
+
 #include <APIHeaderSection_MakeHeader.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRepAlgoAPI_BooleanOperation.hxx>
@@ -14,6 +23,7 @@
 #include <BRepBndLib.hxx>
 #include <BRepBuilderAPI_MakeEdge.hxx>
 #include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepBuilderAPI_MakeWire.hxx>
 #include <BRepBuilderAPI_Transform.hxx>
 #include <BRepCheck_Analyzer.hxx>
@@ -27,17 +37,15 @@
 #include <GC_MakeArcOfCircle.hxx>
 #include <GProp_GProps.hxx>
 #include <GeomAPI_Interpolate.hxx>
+#include <GeomAPI_ProjectPointOnCurve.hxx>
 #include <Geom_BSplineCurve.hxx>
-#include <Geom_BezierCurve.hxx>
 #include <Message.hxx>
 #include <Message_Messenger.hxx>
-#include <NCollection_Array1.hxx>
 #include <NCollection_HArray1.hxx>
 #include <NCollection_IndexedMap.hxx>
 #include <NCollection_List.hxx>
 #include <STEPControl_Reader.hxx>
 #include <STEPControl_Writer.hxx>
-#include <ShapeCustom.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <Standard_Failure.hxx>
 #include <Standard_Version.hxx>
@@ -51,408 +59,997 @@
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
 #include <gp_Ax1.hxx>
 #include <gp_Circ.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-struct RwShape {
-  TopoDS_Shape s;
+struct RwSolid {
+  TopoDS_Shape shape;
 };
 
-// A planar sketch: a frame (origin, u, v) and loops of edges. The first loop
-// is the outer boundary, the rest are holes.
-struct RwProfile {
-  gp_Pnt o;
-  gp_Vec u, v;
-  std::vector<std::vector<TopoDS_Edge>> loops;
-  gp_Pnt at(double a, double b) const { return o.Translated(u * a + v * b); }
+namespace {
+
+// ---------------------------------------------------------------- errors
+
+// A failure the shim itself found; the fence turns it into the last error.
+struct Fail {
+  int32_t code;
+  std::string message;
 };
 
-struct RwStepOptions {
-  int schema;                      // 203, 214 or 242
-  const char* name;                // FILE_NAME.name
-  const char* timestamp;           // FILE_NAME.time_stamp
-  const char* author;
-  const char* organization;
-  const char* preprocessor;
-  const char* originating_system;
-  const char* authorisation;
-  const char* product_name;        // PRODUCT.id and PRODUCT.name
-  int revolution_to_bspline;       // write SURFACE_OF_REVOLUTION faces as NURBS
+[[noreturn]] void fail(int32_t code, const std::string& message) { throw Fail{code, message}; }
+[[noreturn]] void bad_program(const std::string& message) { fail(RWOCC_PROGRAM, message); }
+[[noreturn]] void bad_geometry(const std::string& message) { fail(RWOCC_GEOMETRY, message); }
+
+// Where a build is: the record being read or run, and the last mark.
+struct Where {
+  uint32_t record = RWOCC_NO_RECORD;
+  std::string node, component;
 };
+
+struct ErrorState {
+  RwError pub{RWOCC_OK, RWOCC_NO_RECORD, "", "", ""};
+  std::string message, node, component;
+
+  void clear() {
+    message.clear();
+    node.clear();
+    component.clear();
+    publish(RWOCC_OK, RWOCC_NO_RECORD);
+  }
+  void publish(int32_t code, uint32_t record) {
+    pub.code = code;
+    pub.record = record;
+    pub.message = message.c_str();
+    pub.node = node.c_str();
+    pub.component = component.c_str();
+  }
+};
+
+thread_local ErrorState g_err;
+
+void record_error(int32_t code, const std::string& message, const Where* where) noexcept {
+  try {
+    g_err.message = message.empty() ? "unknown failure" : message;
+    g_err.node = where ? where->node : "";
+    g_err.component = where ? where->component : "";
+    g_err.publish(code, where ? where->record : RWOCC_NO_RECORD);
+  } catch (...) {
+    g_err.pub = RwError{code, RWOCC_NO_RECORD, "out of memory", "", ""};
+  }
+}
+
+// OpenCascade's default printers write a banner to stdout on a STEP write
+// (F12). They are removed once per process, before the first kernel call.
+void quiet() {
+  static const bool done = (Message::DefaultMessenger()->ChangePrinters().Clear(), true);
+  (void)done;
+}
+
+std::string one_line(std::string text) {
+  for (char& c : text)
+    if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+  while (!text.empty() && text.back() == ' ') text.pop_back();
+  return text;
+}
+
+// Runs f. Whatever it throws becomes the last error: the shim's own failures
+// keep their code, the kernel's and the standard library's take `foreign`.
+template <class F> int32_t fenced(int32_t foreign, const Where* where, F f) noexcept {
+  int32_t code = RWOCC_INTERNAL;
+  std::string message;
+  try {
+    g_err.clear();
+    quiet();
+    f();
+    return RWOCC_OK;
+  } catch (const Fail& e) {
+    code = e.code;
+    try { message = e.message; } catch (...) {}
+  } catch (const Standard_Failure& e) {
+    code = foreign;
+    try {
+      message = std::string("the kernel raised ") + e.ExceptionType();
+      if (e.what() && *e.what()) message += std::string(": ") + e.what();
+      message = one_line(message);
+    } catch (...) {}
+  } catch (const std::bad_alloc&) {
+    code = RWOCC_INTERNAL;
+    try { message = "out of memory"; } catch (...) {}
+  } catch (const std::exception& e) {
+    code = foreign;
+    try { message = one_line(std::string("C++ exception: ") + e.what()); } catch (...) {}
+  } catch (...) {
+    code = RWOCC_INTERNAL;
+    try { message = "unknown C++ exception"; } catch (...) {}
+  }
+  record_error(code, message, where);
+  return code;
+}
+
+std::string num(double v) {
+  char buf[40];
+  std::snprintf(buf, sizeof buf, "%.6g", v);
+  return buf;
+}
+
+// ---------------------------------------------------------------- the format
+
+const uint32_t VERSION = 1;
+
+enum : uint32_t {
+  MARK = 1,
+  WIRE = 2,
+  CIRCLE = 3,
+  FACE = 4,
+  REVOLVE = 5,
+  PRISM = 6,
+  LOFT = 7,
+  TRANSFORM = 8,
+  FUSE = 9,
+  CUT = 10,
+  COMMON = 11,
+  UNIFY = 12,
+};
+
+enum : uint32_t { SEG_LINE = 1, SEG_ARC = 2, SEG_SPLINE = 3 };
+enum : uint32_t { ARC_CCW = 1, ARC_REVERSED = 2, SPLINE_REVERSED = 1 };
+
+// How far a rotation's rows may be from orthonormal, and a direction from
+// unit length; the same bound the lowering holds itself to.
+const double RIGID_TOL = 1e-9;
+// How far past its axis a revolved face may reach, mm, and how far out of
+// the face's plane the axis may lie.
+const double AXIS_TOL = 1e-7;
+// Fit points closer than this are one point to the interpolation.
+const double FIT_CONFUSION = 1e-9;
+// The loft's own 3D precision, as the first cut of this shim used.
+const double LOFT_PRECISION = 1e-7;
+
+const char* record_name(uint32_t code) {
+  switch (code) {
+    case MARK: return "mark";
+    case WIRE: return "wire";
+    case CIRCLE: return "circle";
+    case FACE: return "face";
+    case REVOLVE: return "revolve";
+    case PRISM: return "prism";
+    case LOFT: return "loft";
+    case TRANSFORM: return "transform";
+    case FUSE: return "fuse";
+    case CUT: return "cut";
+    case COMMON: return "common";
+    case UNIFY: return "unify";
+    default: return "unknown";
+  }
+}
+
+struct Pt {
+  double u, v;
+};
+bool same(Pt a, Pt b) { return a.u == b.u && a.v == b.v; }
+
+struct V3 {
+  double x, y, z;
+};
+double dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V3 cross(V3 a, V3 b) { return V3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+V3 sub(V3 a, V3 b) { return V3{a.x - b.x, a.y - b.y, a.z - b.z}; }
+
+// Twelve numbers, row by row, each row `r0 r1 r2 t`.
+struct Mat {
+  double a[12];
+  V3 row(int i) const { return V3{a[4 * i], a[4 * i + 1], a[4 * i + 2]}; }
+  V3 col(int k) const { return V3{a[k], a[4 + k], a[8 + k]}; }
+  V3 origin() const { return col(3); }
+  // The point (u, v) of the frame's plane, in space.
+  V3 at(Pt p) const {
+    return V3{a[0] * p.u + a[1] * p.v + a[3], a[4] * p.u + a[5] * p.v + a[7], a[8] * p.u + a[9] * p.v + a[11]};
+  }
+  bool operator==(const Mat& o) const { return std::equal(a, a + 12, o.a); }
+  bool rigid() const {
+    for (int i = 0; i < 3; i++)
+      for (int j = i; j < 3; j++)
+        if (std::fabs(dot(row(i), row(j)) - (i == j ? 1.0 : 0.0)) > RIGID_TOL) return false;
+    return dot(row(0), cross(row(1), row(2))) > 0.0;
+  }
+};
+
+struct Seg {
+  uint32_t kind = 0;
+  bool ccw = false, reversed = false;
+  Pt to{}, center{}, mid{};
+  double radius = 0, tol = 0;
+  std::vector<Pt> fit, check;
+  std::vector<double> params;
+
+  // Where the wire leaves the segment.
+  Pt end() const { return kind == SEG_SPLINE ? (reversed ? fit.front() : fit.back()) : to; }
+};
+
+struct Rec {
+  uint32_t code = 0;
+  std::string node, component; // mark
+  Mat frame{};                 // wire, circle
+  Pt start{}, center{};
+  double r = 0;
+  std::vector<Seg> segs;
+  uint32_t count = 0; // face holes, loft sections, fuse and common operands, cutters
+  V3 origin{}, dir{}; // revolve, prism
+  Mat m{};            // transform
+};
+
+// Reads little-endian fields by copying bytes; nothing is aligned.
+class Reader {
+public:
+  Reader(const uint8_t* p, size_t n, const char* short_message) : p_(p), n_(n), short_(short_message) {}
+  size_t left() const { return n_ - at_; }
+  const uint8_t* take(size_t k) {
+    if (k > left()) bad_program(short_);
+    const uint8_t* q = p_ + at_;
+    at_ += k;
+    return q;
+  }
+  uint32_t u32() {
+    const uint8_t* q = take(4);
+    return uint32_t(q[0]) | uint32_t(q[1]) << 8 | uint32_t(q[2]) << 16 | uint32_t(q[3]) << 24;
+  }
+  double f64() {
+    const uint8_t* q = take(8);
+    uint64_t bits = 0;
+    for (int i = 7; i >= 0; i--) bits = bits << 8 | q[i];
+    double v;
+    std::memcpy(&v, &bits, sizeof v);
+    if (!std::isfinite(v)) bad_program("a number is not finite");
+    return v;
+  }
+  Pt pt() {
+    double u = f64();
+    return Pt{u, f64()};
+  }
+  V3 vec() {
+    double x = f64(), y = f64();
+    return V3{x, y, f64()};
+  }
+  Mat mat() {
+    Mat m;
+    for (double& v : m.a) v = f64();
+    return m;
+  }
+  std::string str() {
+    uint32_t n = u32();
+    const uint8_t* q = take(n);
+    return std::string(reinterpret_cast<const char*>(q), n);
+  }
+  // A count of items that each need at least `each` bytes of what is left.
+  uint32_t count(size_t each) {
+    uint32_t n = u32();
+    if (n > left() / each) bad_program(short_);
+    return n;
+  }
+
+private:
+  const uint8_t* p_;
+  size_t n_;
+  size_t at_ = 0;
+  const char* short_;
+};
+
+Mat rigid_mat(Reader& in, const char* what) {
+  Mat m = in.mat();
+  if (!m.rigid()) bad_program(std::string(what) + " is not a rotation and a shift");
+  return m;
+}
+
+Seg read_seg(Reader& in) {
+  Seg s;
+  s.kind = in.u32();
+  switch (s.kind) {
+    case SEG_LINE:
+      s.to = in.pt();
+      break;
+    case SEG_ARC: {
+      uint32_t flags = in.u32();
+      if (flags & ~(ARC_CCW | ARC_REVERSED)) bad_program("an arc has an unknown flag");
+      s.ccw = flags & ARC_CCW;
+      s.reversed = flags & ARC_REVERSED;
+      s.to = in.pt();
+      s.center = in.pt();
+      s.mid = in.pt();
+      s.radius = in.f64();
+      if (!(s.radius > 0.0)) bad_program("an arc needs a positive radius");
+      break;
+    }
+    case SEG_SPLINE: {
+      uint32_t flags = in.u32();
+      if (flags & ~SPLINE_REVERSED) bad_program("a spline has an unknown flag");
+      s.reversed = flags & SPLINE_REVERSED;
+      uint32_t nf = in.u32();
+      uint32_t nc = in.u32();
+      s.tol = in.f64();
+      if (nf < 2) bad_program("a spline needs two or more fit points");
+      if (nf > in.left() / 24 || nc > in.left() / 16) bad_program("the record's payload is shorter than its content needs");
+      if (!(s.tol > 0.0)) bad_program("a spline needs a positive tolerance");
+      s.fit.reserve(nf);
+      for (uint32_t i = 0; i < nf; i++) s.fit.push_back(in.pt());
+      s.params.reserve(nf);
+      for (uint32_t i = 0; i < nf; i++) s.params.push_back(in.f64());
+      for (uint32_t i = 1; i < nf; i++)
+        if (!(s.params[i] > s.params[i - 1])) bad_program("a spline's parameters do not increase");
+      s.check.reserve(nc);
+      for (uint32_t i = 0; i < nc; i++) s.check.push_back(in.pt());
+      break;
+    }
+    default:
+      bad_program("unknown segment kind " + std::to_string(s.kind));
+  }
+  return s;
+}
+
+// The payload of one record. The caller checks that all of it was read.
+void read_payload(Rec& r, Reader& in) {
+  switch (r.code) {
+    case MARK: {
+      r.node = in.str();
+      uint32_t has = in.u32();
+      if (has > 1) bad_program("a mark's component flag is neither 0 nor 1");
+      if (has) r.component = in.str();
+      break;
+    }
+    case WIRE: {
+      r.frame = rigid_mat(in, "a wire's frame");
+      r.start = in.pt();
+      uint32_t n = in.count(20);
+      if (n < 1) bad_program("a wire needs a segment");
+      r.segs.reserve(n);
+      Pt at = r.start;
+      for (uint32_t i = 0; i < n; i++) {
+        Seg s = read_seg(in);
+        if (s.kind == SEG_SPLINE && !same(s.reversed ? s.fit.back() : s.fit.front(), at))
+          bad_program("segment " + std::to_string(i) + ", a spline, does not start where the one before it ended");
+        at = s.end();
+        r.segs.push_back(std::move(s));
+      }
+      if (!same(at, r.start)) bad_program("the wire does not end where it started");
+      break;
+    }
+    case CIRCLE:
+      r.frame = rigid_mat(in, "a circle's frame");
+      r.center = in.pt();
+      r.r = in.f64();
+      if (!(r.r > 0.0)) bad_program("a circle needs a positive radius");
+      break;
+    case FACE:
+      r.count = in.u32();
+      break;
+    case REVOLVE:
+      r.origin = in.vec();
+      r.dir = in.vec();
+      if (std::fabs(dot(r.dir, r.dir) - 1.0) > RIGID_TOL) bad_program("a revolve's axis is not a unit direction");
+      break;
+    case PRISM:
+      r.dir = in.vec();
+      if (!(dot(r.dir, r.dir) > 0.0)) bad_program("a prism's direction has no length");
+      break;
+    case LOFT:
+      r.count = in.u32();
+      if (r.count < 2) bad_program("a loft needs two or more sections");
+      break;
+    case TRANSFORM:
+      r.m = rigid_mat(in, "a transform");
+      break;
+    case FUSE:
+    case COMMON:
+      r.count = in.u32();
+      if (r.count < 2) bad_program("it needs two or more operands");
+      break;
+    case CUT:
+      r.count = in.u32();
+      if (r.count < 1) bad_program("a cut needs a cutter");
+      break;
+    case UNIFY:
+      break;
+    default:
+      bad_program("unknown record code " + std::to_string(r.code));
+  }
+}
+
+// True when two wire records can be sections of one loft: both circles, or
+// the same segments with the same parameters.
+bool same_section(const Rec& a, const Rec& b) {
+  if (a.code != b.code) return false;
+  if (a.code == CIRCLE) return true;
+  if (a.segs.size() != b.segs.size()) return false;
+  for (size_t i = 0; i < a.segs.size(); i++) {
+    const Seg &s = a.segs[i], &t = b.segs[i];
+    if (s.kind != t.kind || s.ccw != t.ccw || s.reversed != t.reversed) return false;
+    if (s.kind == SEG_SPLINE && s.params != t.params) return false;
+  }
+  return true;
+}
+
+enum Kind { K_WIRE, K_FACE, K_SOLID };
+
+// What the paper run of the stack holds: the kind, and for a wire or a face
+// the record of its (outer) wire.
+struct Slot {
+  Kind kind;
+  size_t wire;
+};
+
+Slot pop(std::vector<Slot>& stack, Kind want, const char* what) {
+  if (stack.empty() || stack.back().kind != want) bad_program(std::string("it needs ") + what + " on the stack");
+  Slot s = stack.back();
+  stack.pop_back();
+  return s;
+}
+
+// Reads the whole program and runs its stack without building anything.
+// Throws RWOCC_PROGRAM for anything the format says a walker refuses.
+std::vector<Rec> parse(const uint8_t* bytes, size_t len, Where& where) {
+  if (!bytes && len) bad_program("no bytes");
+  Reader in(bytes, len, "the input ends early");
+  if (std::memcmp(in.take(4), "RWBP", 4) != 0) bad_program("the first four bytes are not RWBP");
+  uint32_t version = in.u32();
+  if (version != VERSION)
+    bad_program("it is version " + std::to_string(version) + " and this kernel reads version " + std::to_string(VERSION));
+  uint32_t n = in.count(8);
+
+  std::vector<Rec> recs;
+  recs.reserve(n);
+  std::vector<Slot> stack;
+  for (uint32_t i = 0; i < n; i++) {
+    where.record = i;
+    recs.emplace_back();
+    Rec& r = recs.back();
+    r.code = in.u32();
+    uint32_t size = in.u32();
+    Reader payload(in.take(size), size, "the record's payload is shorter than its content needs");
+    read_payload(r, payload);
+    if (payload.left() != 0) bad_program("the record's payload is longer than its content needs");
+
+    switch (r.code) {
+      case MARK:
+        where.node = r.node;
+        where.component = r.component;
+        break;
+      case WIRE:
+      case CIRCLE:
+        stack.push_back(Slot{K_WIRE, i});
+        break;
+      case FACE: {
+        std::vector<size_t> holes;
+        for (uint32_t k = 0; k < r.count; k++) holes.push_back(pop(stack, K_WIRE, "a wire for each hole").wire);
+        Slot outer = pop(stack, K_WIRE, "an outer wire");
+        for (size_t h : holes)
+          if (!(recs[h].frame == recs[outer.wire].frame)) bad_program("its wires do not share one frame");
+        stack.push_back(Slot{K_FACE, outer.wire});
+        break;
+      }
+      case REVOLVE:
+      case PRISM:
+        pop(stack, K_FACE, "a face");
+        stack.push_back(Slot{K_SOLID, 0});
+        break;
+      case LOFT: {
+        size_t first = 0;
+        for (uint32_t k = 0; k < r.count; k++) {
+          size_t w = pop(stack, K_WIRE, "a wire for each section").wire;
+          if (k == 0) first = w;
+          if (!same_section(recs[first], recs[w])) bad_program("its sections do not share one segment list");
+        }
+        stack.push_back(Slot{K_SOLID, 0});
+        break;
+      }
+      case TRANSFORM:
+      case UNIFY:
+        pop(stack, K_SOLID, "a solid");
+        stack.push_back(Slot{K_SOLID, 0});
+        break;
+      case FUSE:
+      case COMMON:
+        for (uint32_t k = 0; k < r.count; k++) pop(stack, K_SOLID, "a solid for each operand");
+        stack.push_back(Slot{K_SOLID, 0});
+        break;
+      case CUT:
+        for (uint32_t k = 0; k < r.count; k++) pop(stack, K_SOLID, "a solid for each cutter");
+        pop(stack, K_SOLID, "a base solid");
+        stack.push_back(Slot{K_SOLID, 0});
+        break;
+      default:
+        break;
+    }
+  }
+  where.record = RWOCC_NO_RECORD;
+  if (in.left() != 0) bad_program("there are bytes after the last record");
+  if (stack.size() != 1 || stack.back().kind != K_SOLID)
+    bad_program("the program leaves " + std::to_string(stack.size()) + " items on its stack, not one solid");
+  return recs;
+}
+
+// ---------------------------------------------------------------- building
 
 typedef NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> ShapeMap;
 
-static thread_local std::string g_err;
+gp_Pnt pnt(V3 v) { return gp_Pnt(v.x, v.y, v.z); }
+gp_Dir dir(V3 v) { return gp_Dir(v.x, v.y, v.z); }
 
-// Runs f; on any exception records the message and returns a zero value.
-template <class F> static auto guard(F f) -> decltype(f()) {
-  g_err.clear();
-  try {
-    return f();
-  } catch (const Standard_Failure& e) {
-    g_err = std::string("OCCT ") + e.ExceptionType() + ": " + (e.what() ? e.what() : "");
-  } catch (const std::exception& e) {
-    g_err = std::string("C++ ") + e.what();
-  } catch (...) {
-    g_err = "unknown C++ exception";
+int count_of(const TopoDS_Shape& s, TopAbs_ShapeEnum what) {
+  ShapeMap map;
+  TopExp::MapShapes(s, what, map);
+  return map.Extent();
+}
+
+TopoDS_Edge edge_of(BRepBuilderAPI_MakeEdge&& make, size_t seg, const char* what) {
+  if (!make.IsDone()) bad_geometry("segment " + std::to_string(seg) + ", " + what + ", is not an edge the kernel can build");
+  return make.Edge();
+}
+
+// The interpolating spline of a segment, checked against its check points:
+// the curve passes through each fit point at its parameter, and no check
+// point may be further from it than the segment's tolerance (plan D35).
+occ::handle<Geom_BSplineCurve> spline_of(const Mat& frame, const Seg& s, size_t seg) {
+  const int nf = static_cast<int>(s.fit.size());
+  occ::handle<NCollection_HArray1<gp_Pnt>> points = new NCollection_HArray1<gp_Pnt>(1, nf);
+  occ::handle<NCollection_HArray1<double>> params = new NCollection_HArray1<double>(1, nf);
+  for (int i = 0; i < nf; i++) {
+    points->SetValue(i + 1, pnt(frame.at(s.fit[i])));
+    params->SetValue(i + 1, s.params[i]);
   }
-  if (g_err.empty()) g_err = "unknown failure";
-  return decltype(f())();
+  GeomAPI_Interpolate fit(points, params, false, FIT_CONFUSION);
+  fit.Perform();
+  if (!fit.IsDone()) bad_geometry("segment " + std::to_string(seg) + ": no spline passes through its " + std::to_string(nf) + " fit points");
+  occ::handle<Geom_BSplineCurve> curve = fit.Curve();
+
+  const gp_Pnt first = curve->StartPoint(), last = curve->EndPoint();
+  for (size_t k = 0; k < s.check.size(); k++) {
+    const gp_Pnt p = pnt(frame.at(s.check[k]));
+    double d = std::min(p.Distance(first), p.Distance(last));
+    GeomAPI_ProjectPointOnCurve foot(p, curve);
+    if (foot.NbPoints() > 0) d = std::min(d, foot.LowerDistance());
+    if (!(d <= s.tol))
+      fail(RWOCC_SPLINE_FIT, "segment " + std::to_string(seg) + ": the spline through " + std::to_string(nf) + " fit points is " +
+                               num(d) + " mm from check point " + std::to_string(k) + ", over the " + num(s.tol) + " mm tolerance");
+  }
+  return curve;
 }
 
-// For the calls that return a status: 0 on success, 1 on failure.
-template <class F> static int status(F f) {
-  guard([&]() { f(); return 0; });
-  return g_err.empty() ? 0 : 1;
+// A closed wire from a wire record. The wire's corners are shared vertices,
+// so it is closed by construction and not by a tolerance.
+TopoDS_Wire wire_of(const Rec& r) {
+  const size_t n = r.segs.size();
+  std::vector<Pt> at(n + 1);
+  at[0] = r.start;
+  for (size_t i = 0; i < n; i++) at[i + 1] = r.segs[i].end();
+  std::vector<TopoDS_Vertex> corner(n);
+  for (size_t i = 0; i < n; i++) corner[i] = BRepBuilderAPI_MakeVertex(pnt(r.frame.at(at[i])));
+
+  BRepBuilderAPI_MakeWire wire;
+  for (size_t i = 0; i < n; i++) {
+    const Seg& s = r.segs[i];
+    const TopoDS_Vertex &from = corner[i], &to = corner[(i + 1) % n];
+    const gp_Pnt p0 = pnt(r.frame.at(at[i])), p1 = pnt(r.frame.at(at[i + 1]));
+    TopoDS_Edge edge;
+    if (s.kind == SEG_LINE) {
+      edge = edge_of(BRepBuilderAPI_MakeEdge(from, to), i, "a line");
+    } else if (s.kind == SEG_ARC) {
+      // A reversed arc's circle is built from the far end back (R9.4), and
+      // the edge is then turned to run with the wire.
+      const gp_Pnt mid = pnt(r.frame.at(s.mid));
+      GC_MakeArcOfCircle arc(s.reversed ? p1 : p0, mid, s.reversed ? p0 : p1);
+      if (!arc.IsDone()) bad_geometry("segment " + std::to_string(i) + ": its arc's three points lie on one line");
+      edge = edge_of(BRepBuilderAPI_MakeEdge(arc.Value(), s.reversed ? to : from, s.reversed ? from : to), i, "an arc");
+      if (s.reversed) edge.Reverse();
+    } else {
+      occ::handle<Geom_BSplineCurve> curve = spline_of(r.frame, s, i);
+      edge = edge_of(BRepBuilderAPI_MakeEdge(curve, s.reversed ? to : from, s.reversed ? from : to), i, "a spline");
+      if (s.reversed) edge.Reverse();
+    }
+    wire.Add(edge);
+    if (!wire.IsDone()) bad_geometry("segment " + std::to_string(i) + " does not join the wire");
+  }
+  TopoDS_Wire w = wire.Wire();
+  if (!BRep_Tool::IsClosed(w)) bad_geometry("the wire is not closed");
+  return w;
 }
 
-static RwShape* wrap(const TopoDS_Shape& s) {
-  if (s.IsNull()) throw std::runtime_error("null shape");
-  return new RwShape{s};
+TopoDS_Wire circle_of(const Rec& r) {
+  gp_Ax2 ax(pnt(r.frame.at(r.center)), dir(r.frame.col(2)), dir(r.frame.col(0)));
+  BRepBuilderAPI_MakeEdge edge(gp_Circ(ax, r.r));
+  if (!edge.IsDone()) bad_geometry("the circle is not an edge the kernel can build");
+  BRepBuilderAPI_MakeWire wire(edge.Edge());
+  if (!wire.IsDone()) bad_geometry("the circle is not a wire the kernel can build");
+  return wire.Wire();
 }
 
-static occ::handle<TCollection_HAsciiString> hs(const char* s) {
-  return new TCollection_HAsciiString(s ? s : "");
-}
-
-static TopoDS_Wire wire_of(const std::vector<TopoDS_Edge>& edges) {
-  BRepBuilderAPI_MakeWire mw;
-  for (const auto& e : edges) mw.Add(e);
-  if (!mw.IsDone()) throw std::runtime_error("profile loop is not a connected wire");
-  if (!mw.Wire().Closed()) throw std::runtime_error("profile loop is not closed");
-  return mw.Wire();
-}
-
-static double face_area(const TopoDS_Face& f) {
+double face_area(const TopoDS_Face& f) {
   GProp_GProps g;
   BRepGProp::SurfaceProperties(f, g);
   return g.Mass();
 }
 
-// The profile's face with its normal along u x v, whichever way each loop was
-// drawn: the outer loop is turned counter-clockwise and each hole clockwise.
-static TopoDS_Face face_of(const RwProfile* p) {
-  gp_Pln pln(gp_Ax3(p->o, gp_Dir(p->u.Crossed(p->v)), gp_Dir(p->u)));
-  TopoDS_Wire outer = wire_of(p->loops.at(0));
-  if (face_area(BRepBuilderAPI_MakeFace(pln, outer, true).Face()) <= 0) outer.Reverse();
-  BRepBuilderAPI_MakeFace mf(pln, outer, true);
-  if (!mf.IsDone()) throw std::runtime_error("outer loop does not bound a face");
-  for (size_t i = 1; i < p->loops.size(); i++) {
-    if (p->loops[i].empty()) continue;
-    TopoDS_Wire hole = wire_of(p->loops[i]);
-    if (face_area(BRepBuilderAPI_MakeFace(pln, hole, true).Face()) > 0) hole.Reverse();
-    mf.Add(hole);
-  }
-  TopoDS_Face f = mf.Face();
-  if (!BRepCheck_Analyzer(f).IsValid())
-    throw std::runtime_error("profile face is invalid (self-intersecting loop, or loops touch or cross)");
-  return f;
+// The planar face in a frame's plane, normal along the frame's +Z. Every
+// wire arrives counter-clockwise; a hole is turned round here.
+TopoDS_Face face_of(const Mat& frame, const TopoDS_Wire& outer, const std::vector<TopoDS_Wire>& holes) {
+  gp_Pln plane(gp_Ax3(pnt(frame.origin()), dir(frame.col(2)), dir(frame.col(0))));
+  BRepBuilderAPI_MakeFace make(plane, outer, true);
+  if (!make.IsDone()) bad_geometry("the outer wire does not bound a face");
+  for (const TopoDS_Wire& hole : holes) make.Add(TopoDS::Wire(hole.Reversed()));
+  if (!make.IsDone()) bad_geometry("a hole cannot be added to the face");
+  TopoDS_Face face = make.Face();
+  if (!(face_area(face) > 0.0)) bad_geometry("the face has no area (its outer wire runs clockwise, or its holes cover it)");
+  if (!BRepCheck_Analyzer(face).IsValid()) bad_geometry("the face is invalid (a wire crosses itself, or two wires touch or cross)");
+  return face;
 }
+
+// The points that bound a wire record's extent well enough to tell which
+// side of an axis it lies on.
+std::vector<V3> control_points(const Rec& r) {
+  std::vector<V3> out;
+  if (r.code == CIRCLE) {
+    for (int k = 0; k < 4; k++) {
+      double du = k == 0 ? r.r : k == 1 ? -r.r : 0.0, dv = k == 2 ? r.r : k == 3 ? -r.r : 0.0;
+      out.push_back(r.frame.at(Pt{r.center.u + du, r.center.v + dv}));
+    }
+    return out;
+  }
+  out.push_back(r.frame.at(r.start));
+  for (const Seg& s : r.segs) {
+    if (s.kind == SEG_SPLINE) {
+      for (Pt p : s.fit) out.push_back(r.frame.at(p));
+    } else {
+      if (s.kind == SEG_ARC) out.push_back(r.frame.at(s.mid));
+      out.push_back(r.frame.at(s.to));
+    }
+  }
+  return out;
+}
+
+// A revolved face lies in a plane that holds the axis, on one side of it.
+void check_axis(const Rec& outer, const Rec& revolve) {
+  const V3 normal = outer.frame.col(2);
+  if (std::fabs(dot(revolve.dir, normal)) > RIGID_TOL || std::fabs(dot(sub(revolve.origin, outer.frame.origin()), normal)) > AXIS_TOL)
+    bad_geometry("the axis does not lie in the plane of the face");
+  const V3 across = cross(normal, revolve.dir);
+  double low = 0.0, high = 0.0;
+  for (V3 p : control_points(outer)) {
+    double side = dot(sub(p, revolve.origin), across);
+    low = std::min(low, side);
+    high = std::max(high, side);
+  }
+  if (low < -AXIS_TOL && high > AXIS_TOL) bad_geometry("the face crosses the axis it is revolved about");
+}
+
+TopoDS_Shape boolean_of(BRepAlgoAPI_BooleanOperation&& op, const TopoDS_Shape& object, const std::vector<TopoDS_Shape>& tools, const char* what) {
+  NCollection_List<TopoDS_Shape> objects, tool_list;
+  objects.Append(object);
+  for (const TopoDS_Shape& t : tools) tool_list.Append(t);
+  op.SetArguments(objects);
+  op.SetTools(tool_list);
+  op.SetRunParallel(false);
+  op.SetNonDestructive(true);
+  op.Build();
+  if (op.HasErrors()) {
+    std::ostringstream os;
+    op.DumpErrors(os);
+    bad_geometry(std::string("the ") + what + " failed: " + one_line(os.str()));
+  }
+  TopoDS_Shape result = op.Shape();
+  if (result.IsNull()) bad_geometry(std::string("the ") + what + " returned nothing");
+  return result;
+}
+
+struct Item {
+  Kind kind;
+  TopoDS_Shape shape;
+  const Rec* wire; // a wire's record, or a face's outer wire
+};
+
+// Executes a parsed program. The stack was run on paper by parse(), so every
+// pop here finds what it needs.
+TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
+  std::vector<Item> stack;
+  auto pop = [&stack]() {
+    Item it = stack.back();
+    stack.pop_back();
+    return it;
+  };
+  auto pop_solids = [&](uint32_t n) {
+    std::vector<TopoDS_Shape> out(n);
+    for (uint32_t k = n; k-- > 0;) out[k] = pop().shape;
+    return out;
+  };
+  where = Where{};
+  for (size_t i = 0; i < recs.size(); i++) {
+    const Rec& r = recs[i];
+    where.record = static_cast<uint32_t>(i);
+    switch (r.code) {
+      case MARK:
+        where.node = r.node;
+        where.component = r.component;
+        break;
+      case WIRE:
+        stack.push_back(Item{K_WIRE, wire_of(r), &r});
+        break;
+      case CIRCLE:
+        stack.push_back(Item{K_WIRE, circle_of(r), &r});
+        break;
+      case FACE: {
+        std::vector<TopoDS_Wire> holes(r.count);
+        for (uint32_t k = r.count; k-- > 0;) holes[k] = TopoDS::Wire(pop().shape);
+        Item outer = pop();
+        stack.push_back(Item{K_FACE, face_of(outer.wire->frame, TopoDS::Wire(outer.shape), holes), outer.wire});
+        break;
+      }
+      case REVOLVE: {
+        Item face = pop();
+        check_axis(*face.wire, r);
+        BRepPrimAPI_MakeRevol make(face.shape, gp_Ax1(pnt(r.origin), dir(r.dir)));
+        if (!make.IsDone()) bad_geometry("the revolve did not complete");
+        stack.push_back(Item{K_SOLID, make.Shape(), nullptr});
+        break;
+      }
+      case PRISM: {
+        Item face = pop();
+        const double along = dot(r.dir, face.wire->frame.col(2));
+        if (!(std::fabs(along) > 1e-12 * std::sqrt(dot(r.dir, r.dir)))) bad_geometry("the prism's direction lies in the plane of its face");
+        BRepPrimAPI_MakePrism make(face.shape, gp_Vec(r.dir.x, r.dir.y, r.dir.z));
+        if (!make.IsDone()) bad_geometry("the prism did not complete");
+        stack.push_back(Item{K_SOLID, make.Shape(), nullptr});
+        break;
+      }
+      case LOFT: {
+        std::vector<TopoDS_Shape> sections(r.count);
+        for (uint32_t k = r.count; k-- > 0;) sections[k] = pop().shape;
+        // A solid, ruled: straight lines between points of equal parameter.
+        BRepOffsetAPI_ThruSections loft(true, true, LOFT_PRECISION);
+        for (const TopoDS_Shape& s : sections) loft.AddWire(TopoDS::Wire(s));
+        loft.Build();
+        if (!loft.IsDone()) bad_geometry("the loft did not complete");
+        stack.push_back(Item{K_SOLID, loft.Shape(), nullptr});
+        break;
+      }
+      case TRANSFORM: {
+        Item solid = pop();
+        gp_Trsf t;
+        const double* m = r.m.a;
+        t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
+        BRepBuilderAPI_Transform make(solid.shape, t, true);
+        if (!make.IsDone()) bad_geometry("the transform did not complete");
+        stack.push_back(Item{K_SOLID, make.Shape(), nullptr});
+        break;
+      }
+      case FUSE: {
+        std::vector<TopoDS_Shape> parts = pop_solids(r.count);
+        TopoDS_Shape first = parts.front();
+        parts.erase(parts.begin());
+        stack.push_back(Item{K_SOLID, boolean_of(BRepAlgoAPI_Fuse(), first, parts, "fuse"), nullptr});
+        break;
+      }
+      case CUT: {
+        std::vector<TopoDS_Shape> cutters = pop_solids(r.count);
+        Item base = pop();
+        TopoDS_Shape left = boolean_of(BRepAlgoAPI_Cut(), base.shape, cutters, "cut");
+        if (count_of(left, TopAbs_SOLID) == 0) bad_geometry("the cut leaves nothing of its base");
+        stack.push_back(Item{K_SOLID, left, nullptr});
+        break;
+      }
+      case COMMON: {
+        // The kernel's common takes what its first group shares with the
+        // union of the second, so "what all operands share" is a chain.
+        std::vector<TopoDS_Shape> parts = pop_solids(r.count);
+        TopoDS_Shape shared = parts.front();
+        for (size_t k = 1; k < parts.size(); k++) {
+          shared = boolean_of(BRepAlgoAPI_Common(), shared, std::vector<TopoDS_Shape>{parts[k]}, "common");
+          if (count_of(shared, TopAbs_SOLID) == 0) bad_geometry("the operands of the common share no volume");
+        }
+        stack.push_back(Item{K_SOLID, shared, nullptr});
+        break;
+      }
+      case UNIFY: {
+        Item solid = pop();
+        // Edges and faces, not B-spline concatenation.
+        ShapeUpgrade_UnifySameDomain unify(solid.shape, true, true, false);
+        unify.Build();
+        TopoDS_Shape merged = unify.Shape();
+        if (merged.IsNull()) bad_geometry("merging faces on one surface returned nothing");
+        stack.push_back(Item{K_SOLID, merged, nullptr});
+        break;
+      }
+      default:
+        break;
+    }
+    if (!stack.empty() && stack.back().shape.IsNull()) bad_geometry(std::string("the ") + record_name(r.code) + " built nothing");
+  }
+  TopoDS_Shape result = stack.back().shape;
+  if (count_of(result, TopAbs_SOLID) == 0) bad_geometry("the program built no solid");
+  return result;
+}
+
+// ---------------------------------------------------------------- checking
+
+int surface_slot(const TopoDS_Face& face) {
+  switch (BRepAdaptor_Surface(face, false).GetType()) {
+    case GeomAbs_Plane: return 0;
+    case GeomAbs_Cylinder: return 1;
+    case GeomAbs_Cone: return 2;
+    case GeomAbs_Sphere: return 3;
+    case GeomAbs_Torus: return 4;
+    case GeomAbs_BSplineSurface: return 5;
+    case GeomAbs_BezierSurface: return 6;
+    case GeomAbs_SurfaceOfRevolution: return 7;
+    case GeomAbs_SurfaceOfExtrusion: return 8;
+    case GeomAbs_OffsetSurface: return 9;
+    default: return 10;
+  }
+}
+
+void check(const TopoDS_Shape& shape, RwCheck& out, uint32_t* shells_per_solid, size_t cap) {
+  ShapeMap solids, shells, faces, edges;
+  TopExp::MapShapes(shape, TopAbs_SOLID, solids);
+  TopExp::MapShapes(shape, TopAbs_SHELL, shells);
+  TopExp::MapShapes(shape, TopAbs_FACE, faces);
+  TopExp::MapShapes(shape, TopAbs_EDGE, edges);
+  out = RwCheck{};
+  out.valid = BRepCheck_Analyzer(shape).IsValid() ? 1 : 0;
+  out.solids = static_cast<uint32_t>(solids.Extent());
+  out.shells = static_cast<uint32_t>(shells.Extent());
+  out.faces = static_cast<uint32_t>(faces.Extent());
+  out.edges = static_cast<uint32_t>(edges.Extent());
+  bool closed = shells.Extent() > 0;
+  for (int i = 1; i <= shells.Extent(); i++) closed = closed && BRep_Tool::IsClosed(shells.FindKey(i));
+  out.closed = closed ? 1 : 0;
+
+  for (int i = 1; i <= solids.Extent() && static_cast<size_t>(i) <= cap; i++)
+    shells_per_solid[i - 1] = static_cast<uint32_t>(count_of(solids.FindKey(i), TopAbs_SHELL));
+
+  // The edge-to-face map: every use of an edge by a face. A seam is used
+  // twice by its own face, so a watertight manifold shape uses every edge
+  // exactly twice (F14).
+  ShapeMap used;
+  std::vector<uint32_t> uses;
+  for (int i = 1; i <= faces.Extent(); i++) {
+    const TopoDS_Face& face = TopoDS::Face(faces.FindKey(i));
+    for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
+      size_t k = static_cast<size_t>(used.Add(ex.Current()));
+      if (uses.size() < k) uses.resize(k, 0);
+      uses[k - 1]++;
+    }
+    out.surfaces[surface_slot(face)]++;
+  }
+  for (size_t k = 0; k < uses.size(); k++) {
+    if (uses[k] == 1 && !BRep_Tool::Degenerated(TopoDS::Edge(used.FindKey(static_cast<int>(k) + 1)))) out.free_edges++;
+    if (uses[k] > 2) out.nonmanifold_edges++;
+  }
+}
+
+occ::handle<TCollection_HAsciiString> text(const char* s) { return new TCollection_HAsciiString(s ? s : ""); }
+
+} // namespace
 
 extern "C" {
 
-const char* rwocc_last_error() { return g_err.c_str(); }
-const char* rwocc_occt_version() { return OCC_VERSION_COMPLETE; }
+const RwError* rwocc_last_error(void) { return &g_err.pub; }
 
-// Removes OpenCascade's default printers, once per process, so it writes
-// nothing to stdout or stderr (F12).
-void rwocc_init() {
-  guard([&]() { Message::DefaultMessenger()->ChangePrinters().Clear(); return 0; });
+const char* rwocc_kernel(void) { return "OpenCascade " OCC_VERSION_COMPLETE; }
+
+void rwocc_bytes_free(uint8_t* bytes) { std::free(bytes); }
+
+void rwocc_free(RwSolid* solid) {
+  fenced(RWOCC_INTERNAL, nullptr, [&]() { delete solid; });
 }
 
-void rwocc_shape_free(RwShape* s) { delete s; }
-void rwocc_profile_free(RwProfile* p) { delete p; }
-void rwocc_bytes_free(unsigned char* b) { std::free(b); }
+RwSolid* rwocc_build(const uint8_t* program, size_t len) {
+  Where where;
+  RwSolid* out = nullptr;
+  fenced(RWOCC_GEOMETRY, &where, [&]() {
+    std::vector<Rec> recs = parse(program, len, where);
+    out = new RwSolid{run(recs, where)};
+  });
+  return out;
+}
 
-// frame: origin (3), u axis (3), v axis (3).
-RwProfile* rwocc_profile_new(const double* f) {
-  return guard([&]() {
-    auto* p = new RwProfile{gp_Pnt(f[0], f[1], f[2]), gp_Vec(f[3], f[4], f[5]), gp_Vec(f[6], f[7], f[8]), {}};
-    p->loops.emplace_back();
-    return p;
+int32_t rwocc_check(const RwSolid* solid, RwCheck* out, uint32_t* shells_per_solid, size_t cap) {
+  return fenced(RWOCC_INTERNAL, nullptr, [&]() {
+    if (!solid || !out || (cap && !shells_per_solid)) fail(RWOCC_INTERNAL, "a null argument");
+    check(solid->shape, *out, shells_per_solid, cap);
   });
 }
 
-// Starts the next loop (a hole).
-int rwocc_profile_loop(RwProfile* p) {
-  return status([&]() { p->loops.emplace_back(); });
-}
-
-int rwocc_profile_line(RwProfile* p, double u0, double v0, double u1, double v1) {
-  return status([&]() {
-    p->loops.back().push_back(BRepBuilderAPI_MakeEdge(p->at(u0, v0), p->at(u1, v1)).Edge());
-  });
-}
-
-// A circular arc from (u0, v0) through (um, vm) to (u1, v1). The curve runs
-// in that direction; the wire turns the edge as the loop needs (R9.4).
-int rwocc_profile_arc(RwProfile* p, double u0, double v0, double um, double vm, double u1, double v1) {
-  return status([&]() {
-    GC_MakeArcOfCircle arc(p->at(u0, v0), p->at(um, vm), p->at(u1, v1));
-    if (!arc.IsDone()) throw std::runtime_error("arc through collinear points");
-    p->loops.back().push_back(BRepBuilderAPI_MakeEdge(arc.Value()).Edge());
-  });
-}
-
-// An interpolating cubic B-spline through n points; params (nullable) gives
-// each point's parameter.
-int rwocc_profile_spline(RwProfile* p, const double* uv, const double* params, int n) {
-  return status([&]() {
-    if (n < 2) throw std::runtime_error("a spline needs at least two points");
-    occ::handle<NCollection_HArray1<gp_Pnt>> pts = new NCollection_HArray1<gp_Pnt>(1, n);
-    for (int i = 0; i < n; i++) pts->SetValue(i + 1, p->at(uv[2 * i], uv[2 * i + 1]));
-    occ::handle<Geom_BSplineCurve> curve;
-    if (params) {
-      occ::handle<NCollection_HArray1<double>> par = new NCollection_HArray1<double>(1, n);
-      for (int i = 0; i < n; i++) par->SetValue(i + 1, params[i]);
-      GeomAPI_Interpolate it(pts, par, false, 1e-9);
-      it.Perform();
-      if (!it.IsDone()) throw std::runtime_error("spline interpolation failed");
-      curve = it.Curve();
-    } else {
-      GeomAPI_Interpolate it(pts, false, 1e-9);
-      it.Perform();
-      if (!it.IsDone()) throw std::runtime_error("spline interpolation failed");
-      curve = it.Curve();
-    }
-    p->loops.back().push_back(BRepBuilderAPI_MakeEdge(curve).Edge());
-  });
-}
-
-// A Bezier curve of degree n - 1 with the n given poles.
-int rwocc_profile_bezier(RwProfile* p, const double* uv, int n) {
-  return status([&]() {
-    if (n < 2 || n > Geom_BezierCurve::MaxDegree() + 1) throw std::runtime_error("Bezier pole count out of range");
-    NCollection_Array1<gp_Pnt> poles(1, n);
-    for (int i = 0; i < n; i++) poles.SetValue(i + 1, p->at(uv[2 * i], uv[2 * i + 1]));
-    occ::handle<Geom_BezierCurve> curve = new Geom_BezierCurve(poles);
-    p->loops.back().push_back(BRepBuilderAPI_MakeEdge(curve).Edge());
-  });
-}
-
-// A full circle as one loop.
-int rwocc_profile_circle(RwProfile* p, double uc, double vc, double r) {
-  return status([&]() {
-    gp_Ax2 ax(p->at(uc, vc), gp_Dir(p->u.Crossed(p->v)), gp_Dir(p->u));
-    p->loops.back().push_back(BRepBuilderAPI_MakeEdge(gp_Circ(ax, r)).Edge());
-  });
-}
-
-// The profile swept h along its normal u x v.
-RwShape* rwocc_extrude(const RwProfile* p, double h) {
-  return guard([&]() {
-    gp_Vec n = p->u.Crossed(p->v);
-    n.Normalize();
-    return wrap(BRepPrimAPI_MakePrism(face_of(p), n * h).Shape());
-  });
-}
-
-// ax: a point on the axis (3) and its direction (3).
-RwShape* rwocc_revolve(const RwProfile* p, const double* ax, double angle) {
-  return guard([&]() {
-    BRepPrimAPI_MakeRevol r(face_of(p), gp_Ax1(gp_Pnt(ax[0], ax[1], ax[2]), gp_Dir(ax[3], ax[4], ax[5])), angle);
-    if (!r.IsDone()) throw std::runtime_error("revolve did not complete");
-    return wrap(r.Shape());
-  });
-}
-
-// A solid through the outer loops of n sections, in order.
-RwShape* rwocc_loft(const RwProfile* const* sections, int n, int ruled) {
-  return guard([&]() {
-    BRepOffsetAPI_ThruSections loft(true, ruled != 0, 1e-7);
-    for (int i = 0; i < n; i++) loft.AddWire(wire_of(sections[i]->loops.at(0)));
-    loft.Build();
-    if (!loft.IsDone()) throw std::runtime_error("loft did not complete");
-    return wrap(loft.Shape());
-  });
-}
-
-// m: a 3 x 4 row-major rigid transform.
-RwShape* rwocc_transform(const RwShape* s, const double* m) {
-  return guard([&]() {
-    gp_Trsf t;
-    t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
-    return wrap(BRepBuilderAPI_Transform(s->s, t, true).Shape());
-  });
-}
-
-// op: 0 union, 1 difference, 2 intersection. Faces of the result that lie on
-// one surface are merged (R9.3).
-RwShape* rwocc_boolean(int op, const RwShape* a, const RwShape* const* tools, int n) {
-  return guard([&]() {
-    NCollection_List<TopoDS_Shape> args, tl;
-    args.Append(a->s);
-    for (int i = 0; i < n; i++) tl.Append(tools[i]->s);
-    BRepAlgoAPI_Fuse fuse;
-    BRepAlgoAPI_Cut cut;
-    BRepAlgoAPI_Common common;
-    BRepAlgoAPI_BooleanOperation* b = &common;
-    if (op == 0) b = &fuse;
-    if (op == 1) b = &cut;
-    b->SetArguments(args);
-    b->SetTools(tl);
-    b->SetRunParallel(false);
-    b->SetNonDestructive(true);
-    b->Build();
-    if (b->HasErrors()) {
-      std::ostringstream os;
-      b->DumpErrors(os);
-      throw std::runtime_error("boolean failed: " + os.str());
-    }
-    ShapeUpgrade_UnifySameDomain unify(b->Shape(), true, true, false);
-    unify.Build();
-    return wrap(unify.Shape());
-  });
-}
-
-// out (8): valid, solids, shells, faces, edges (each unique), closed (at
-// least one shell and none with a free boundary), free edges (used by one
-// face), non-manifold edges (used by faces more than twice).
-// surfaces (11): faces by surface type, in the order plane, cylinder, cone,
-// sphere, torus, B-spline, Bezier, revolution, extrusion, offset, other.
-int rwocc_census(const RwShape* s, int* out, int* surfaces) {
-  return status([&]() {
-    ShapeMap solids, shells, faces, edges;
-    TopExp::MapShapes(s->s, TopAbs_SOLID, solids);
-    TopExp::MapShapes(s->s, TopAbs_SHELL, shells);
-    TopExp::MapShapes(s->s, TopAbs_FACE, faces);
-    TopExp::MapShapes(s->s, TopAbs_EDGE, edges);
-    out[0] = BRepCheck_Analyzer(s->s).IsValid() ? 1 : 0;
-    out[1] = solids.Extent();
-    out[2] = shells.Extent();
-    out[3] = faces.Extent();
-    out[4] = edges.Extent();
-    bool closed = shells.Extent() > 0;
-    for (int i = 1; i <= shells.Extent(); i++) closed = closed && BRep_Tool::IsClosed(shells.FindKey(i));
-    out[5] = closed ? 1 : 0;
-
-    // Every use of an edge by a face; a seam is used twice by its own face.
-    ShapeMap used;
-    std::vector<int> uses;
-    for (int i = 0; i < 11; i++) surfaces[i] = 0;
-    for (int i = 1; i <= faces.Extent(); i++) {
-      const TopoDS_Face& face = TopoDS::Face(faces.FindKey(i));
-      for (TopExp_Explorer ex(face, TopAbs_EDGE); ex.More(); ex.Next()) {
-        size_t k = static_cast<size_t>(used.Add(ex.Current()));
-        if (uses.size() < k) uses.resize(k, 0);
-        uses[k - 1]++;
-      }
-      int slot = 10;
-      switch (BRepAdaptor_Surface(face, false).GetType()) {
-        case GeomAbs_Plane: slot = 0; break;
-        case GeomAbs_Cylinder: slot = 1; break;
-        case GeomAbs_Cone: slot = 2; break;
-        case GeomAbs_Sphere: slot = 3; break;
-        case GeomAbs_Torus: slot = 4; break;
-        case GeomAbs_BSplineSurface: slot = 5; break;
-        case GeomAbs_BezierSurface: slot = 6; break;
-        case GeomAbs_SurfaceOfRevolution: slot = 7; break;
-        case GeomAbs_SurfaceOfExtrusion: slot = 8; break;
-        case GeomAbs_OffsetSurface: slot = 9; break;
-        default: slot = 10; break;
-      }
-      surfaces[slot]++;
-    }
-    int free_edges = 0, nonmanifold = 0;
-    for (size_t k = 0; k < uses.size(); k++) {
-      if (uses[k] == 1 && !BRep_Tool::Degenerated(TopoDS::Edge(used.FindKey(static_cast<int>(k) + 1)))) free_edges++;
-      if (uses[k] > 2) nonmanifold++;
-    }
-    out[6] = free_edges;
-    out[7] = nonmanifold;
-  });
-}
-
-// out (7): volume, then the exact bounding box (xmin, ymin, zmin, xmax, ymax,
-// zmax). eps > 0 asks for adaptive integration to that relative error (F17);
-// eps <= 0 uses the fixed-order rule, which under-reads spline faces.
-int rwocc_props(const RwShape* s, double eps, double* out) {
-  return status([&]() {
-    GProp_GProps g;
-    if (eps > 0) {
-      if (BRepGProp::VolumePropertiesGK(s->s, g, eps, true, true) < 0) throw std::runtime_error("adaptive volume integration failed");
-    } else {
-      BRepGProp::VolumeProperties(s->s, g, true);
-    }
-    out[0] = g.Mass();
+int32_t rwocc_measure(const RwSolid* solid, double eps, RwMeasure* out) {
+  return fenced(RWOCC_MEASURE, nullptr, [&]() {
+    if (!solid || !out) fail(RWOCC_INTERNAL, "a null argument");
+    if (!(eps > 0.0 && eps < 1.0)) fail(RWOCC_MEASURE, "the volume's relative error must be between 0 and 1");
+    // Adaptive Gauss-Kronrod (F17): closed shells only, spans of each
+    // B-spline face taken one by one. A negative return is a failure.
+    GProp_GProps props;
+    const double reached = BRepGProp::VolumePropertiesGK(solid->shape, props, eps, true, true);
+    if (!(reached >= 0.0)) fail(RWOCC_MEASURE, "the adaptive volume integration failed");
+    const double volume = props.Mass();
+    if (!std::isfinite(volume)) fail(RWOCC_MEASURE, "the volume is not a number");
     Bnd_Box box;
-    BRepBndLib::AddOptimal(s->s, box, false, false);
-    if (box.IsVoid()) throw std::runtime_error("empty bounding box");
-    gp_Pnt a = box.CornerMin(), b = box.CornerMax();
-    out[1] = a.X(); out[2] = a.Y(); out[3] = a.Z();
-    out[4] = b.X(); out[5] = b.Y(); out[6] = b.Z();
+    BRepBndLib::AddOptimal(solid->shape, box, false, false);
+    if (box.IsVoid()) fail(RWOCC_MEASURE, "the shape has no extent");
+    const gp_Pnt low = box.CornerMin(), high = box.CornerMax();
+    *out = RwMeasure{volume, reached, {low.X(), low.Y(), low.Z()}, {high.X(), high.Y(), high.Z()}};
   });
 }
 
-// Writes the shape as one STEP product, millimetres. The bytes depend only on
-// the shape and the options: the header and the product's id and name are set
-// on every write, since OpenCascade's defaults hold the clock and a counter
-// that lives as long as the process (F13). Free *out with rwocc_bytes_free.
-int rwocc_write_step(const RwShape* s, const RwStepOptions* o, unsigned char** out, size_t* len) {
-  return status([&]() {
-    TopoDS_Shape shape = s->s;
-    if (o->revolution_to_bspline) shape = ShapeCustom::ConvertToBSpline(shape, false, true, false, false);
-    STEPControl_Writer w;
+int32_t rwocc_write_step(const RwSolid* solid, const RwStepHeader* header, uint8_t** out, size_t* len) {
+  return fenced(RWOCC_WRITE, nullptr, [&]() {
+    if (!solid || !header || !out || !len) fail(RWOCC_INTERNAL, "a null argument");
+    // Default-constructed parameters, so nothing is read from the kernel's
+    // process-wide settings; the three the file depends on are set here.
     DESTEP_Parameters params;
-    params.InitFromStatic();
-    params.WriteSchema = o->schema == 203   ? DESTEP_Parameters::WriteMode_StepSchema_AP203
-                         : o->schema == 242 ? DESTEP_Parameters::WriteMode_StepSchema_AP242DIS
-                                            : DESTEP_Parameters::WriteMode_StepSchema_AP214IS;
+    params.WriteSchema = DESTEP_Parameters::WriteMode_StepSchema_AP214IS;
     params.WriteUnit = UnitsMethods_LengthUnit_Millimeter;
-    if (o->product_name) params.WriteProductName = o->product_name;
-    if (w.Transfer(shape, STEPControl_AsIs, params, true) != IFSelect_RetDone) throw std::runtime_error("STEP transfer failed");
-    occ::handle<StepData_StepModel> model = w.Model();
+    params.WriteAssembly = DESTEP_Parameters::WriteMode_Assembly_Off;
+    params.WriteProductName = header->product ? header->product : "";
+    STEPControl_Writer writer;
+    if (writer.Transfer(solid->shape, STEPControl_AsIs, params, true) != IFSelect_RetDone) fail(RWOCC_WRITE, "the shape could not be translated to STEP");
+    // The kernel names products from a counter that lives as long as the
+    // process and stamps the header with the clock (F13): both are
+    // overwritten on every write.
+    occ::handle<StepData_StepModel> model = writer.Model();
     for (int i = 1; i <= model->NbEntities(); i++) {
-      occ::handle<StepBasic_Product> prod = occ::handle<StepBasic_Product>::DownCast(model->Value(i));
-      if (!prod.IsNull()) {
-        prod->SetId(hs(o->product_name));
-        prod->SetName(hs(o->product_name));
+      occ::handle<StepBasic_Product> product = occ::handle<StepBasic_Product>::DownCast(model->Value(i));
+      if (!product.IsNull()) {
+        product->SetId(text(header->product));
+        product->SetName(text(header->product));
       }
     }
-    APIHeaderSection_MakeHeader h(model);
-    h.SetName(hs(o->name));
-    h.SetTimeStamp(hs(o->timestamp));
-    h.SetAuthorValue(1, hs(o->author));
-    h.SetOrganizationValue(1, hs(o->organization));
-    h.SetPreprocessorVersion(hs(o->preprocessor));
-    h.SetOriginatingSystem(hs(o->originating_system));
-    h.SetAuthorisation(hs(o->authorisation));
+    APIHeaderSection_MakeHeader head(model);
+    head.SetName(text(header->name));
+    head.SetTimeStamp(text(header->timestamp));
+    head.SetAuthorValue(1, text(header->author));
+    head.SetOrganizationValue(1, text(header->organization));
+    head.SetPreprocessorVersion(text(header->preprocessor));
+    head.SetOriginatingSystem(text(header->originating_system));
+    head.SetAuthorisation(text(header->authorisation));
     std::ostringstream os;
-    if (w.WriteStream(os) != IFSelect_RetDone) throw std::runtime_error("STEP write failed");
-    std::string str = os.str();
-    unsigned char* bytes = static_cast<unsigned char*>(std::malloc(str.size() ? str.size() : 1));
-    if (!bytes) throw std::runtime_error("out of memory");
-    std::memcpy(bytes, str.data(), str.size());
+    if (writer.WriteStream(os) != IFSelect_RetDone) fail(RWOCC_WRITE, "the STEP model could not be written");
+    const std::string file = os.str();
+    uint8_t* bytes = static_cast<uint8_t*>(std::malloc(file.size() ? file.size() : 1));
+    if (!bytes) fail(RWOCC_INTERNAL, "out of memory");
+    std::memcpy(bytes, file.data(), file.size());
     *out = bytes;
-    *len = str.size();
+    *len = file.size();
   });
 }
 
-RwShape* rwocc_read_step(const unsigned char* data, size_t len) {
-  return guard([&]() {
-    std::istringstream is(std::string(reinterpret_cast<const char*>(data), len));
-    STEPControl_Reader r;
-    if (r.ReadStream("mem", is) != IFSelect_RetDone) throw std::runtime_error("STEP read failed");
-    r.TransferRoots();
-    if (r.NbShapes() < 1) throw std::runtime_error("STEP file holds no shape");
-    return wrap(r.OneShape());
+RwSolid* rwocc_read_step(const uint8_t* bytes, size_t len) {
+  RwSolid* out = nullptr;
+  fenced(RWOCC_READ, nullptr, [&]() {
+    if (!bytes && len) fail(RWOCC_INTERNAL, "a null argument");
+    std::istringstream is(std::string(reinterpret_cast<const char*>(bytes), len));
+    DESTEP_Parameters params;
+    STEPControl_Reader reader;
+    if (reader.ReadStream("memory", params, is) != IFSelect_RetDone) fail(RWOCC_READ, "the bytes are not a STEP file the kernel can read");
+    reader.TransferRoots();
+    if (reader.NbShapes() < 1) fail(RWOCC_READ, "the STEP file holds no shape");
+    TopoDS_Shape shape = reader.OneShape();
+    if (shape.IsNull()) fail(RWOCC_READ, "the STEP file holds no shape");
+    out = new RwSolid{shape};
   });
+  return out;
 }
 
-// Test hook: throws inside the shim, to prove nothing unwinds into Rust.
-// kind: 0 an OpenCascade failure, 1 a std::exception, anything else an int.
-int rwocc_test_throw(int kind) {
-  return status([&]() {
+int32_t rwocc_test_throw(int32_t kind) {
+  return fenced(RWOCC_INTERNAL, nullptr, [&]() {
     if (kind == 0) throw Standard_Failure("deliberate");
     if (kind == 1) throw std::runtime_error("deliberate");
     throw 42;

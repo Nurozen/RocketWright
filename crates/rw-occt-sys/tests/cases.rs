@@ -1,19 +1,21 @@
-//! The ten reference solids of the STEP bar (feature `step`), built through
-//! the shim from the printable kit's dimensions: six kit parts and three
-//! stress cases plus the boattail. Each must be one valid, closed solid with
-//! the reference volume, size and faces per surface type, write the same
-//! STEP bytes twice, and read back as the same solid.
+//! The ten reference solids of the STEP bar (feature `step`): six kit parts,
+//! three stress cases and the boattail, each a solid tree lowered by
+//! `rw_solid::brep` and run by the shim. Each must be one valid, closed
+//! solid with the reference volume, size and faces per surface type, write
+//! the same STEP bytes twice, and read back as the same solid.
 //!
 //! `RW_STEP_CASES_OUT=<dir>` also writes `<dir>/<case>.step`, for an outside
 //! STEP reader to judge. Every number here is a constant of this file.
 #![cfg(feature = "step")]
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use rw_occt_sys::{Census, Op, Profile, Result, Shape, StepOptions, XY, XZ, Z_AXIS};
+use rw_occt_sys::{Check, Solid, StepHeader, VOLUME_EPS};
+use rw_solid::brep::lower;
+use rw_solid::tree::{Contour2, LoftSection, Mat34, Node, Op, Point2, Region2, Seg2, snap_mm};
 
 // ---------------------------------------------------------------- the kit, mm
 
@@ -54,9 +56,12 @@ const SHOULDER_LEN: f64 = 40.0;
 const SHOULDER_RO: f64 = 47.0;
 const SHOULDER_WALL: f64 = 1.5;
 
-/// Airfoil fin: thickness, and the NACA four-digit thickness polynomial.
+/// Airfoil fin: thickness, the NACA four-digit thickness polynomial, and
+/// the samples per side (the lowering fits a spline through every other
+/// one and checks it against the rest).
 const AIRFOIL_T: f64 = 6.0;
 const NACA: [f64; 5] = [0.2969, -0.1260, -0.3516, 0.2843, -0.1015];
+const AIRFOIL_SAMPLES: usize = 65;
 
 /// Conical boattail shell: length, fore and aft outer radius, radial wall.
 const BOAT_LEN: f64 = 60.0;
@@ -73,6 +78,9 @@ const BUTTON_FLANGE: f64 = 2.5;
 const BUTTON_SINK: f64 = 1.0;
 const BUTTON_STATION: f64 = 200.0;
 const BUTTON_ROLL_DEG: f64 = 60.0;
+
+/// The lowering's fit tolerance, mm (R9.3's default).
+const TOL: f64 = 0.01;
 
 /// The time stamp every case writes, so two runs give the same bytes.
 const TIMESTAMP: &str = "2026-01-01T00:00:00";
@@ -95,12 +103,13 @@ struct Reference {
     /// Edges shared by more than two faces: 1 where a hole is tangent to
     /// the bore (F14), 0 everywhere else.
     nonmanifold_edges: u32,
-    build: fn() -> Result<Shape>,
+    build: fn() -> Node,
 }
 
 /// Volume of a case built from lines and arcs, against its closed form.
 const EXACT: f64 = 1e-6;
-/// The airfoil fin's volume, against the reference file's.
+/// The airfoil fin's volume, against the closed form: the sides are splines
+/// through samples now, no longer exact.
 const SPLINE: f64 = 1e-4;
 /// Size, mm; the airfoil's thickness is held to `SIZE_AIRFOIL_Z`.
 const SIZE: f64 = 1e-3;
@@ -201,74 +210,100 @@ const CASES: [Reference; 10] = [
     },
 ];
 
-// ---------------------------------------------------------------- helpers
+// ---------------------------------------------------------------- trees
+
+fn node(id: &str, op: Op) -> Node {
+    Node::new(id, Some(id), op)
+}
+
+fn circle(center: Point2, r: f64) -> Contour2 {
+    Contour2::Circle { center, r }
+}
+
+fn polygon(points: &[Point2]) -> Contour2 {
+    let mut segs: Vec<Seg2> = points[1..].iter().map(|&to| Seg2::Line { to }).collect();
+    segs.push(Seg2::Line { to: points[0] });
+    Contour2::Path {
+        start: points[0],
+        segs,
+    }
+}
+
+/// The region swept from z = 0 to `height`.
+fn extrude(id: &str, outer: Contour2, holes: Vec<Contour2>, height: f64) -> Node {
+    node(
+        id,
+        Op::Extrude {
+            region: Region2 { outer, holes },
+            height,
+        },
+    )
+}
+
+/// An `[x, r]` profile revolved about +X.
+fn revolve(id: &str, profile: Contour2) -> Node {
+    node(id, Op::Revolve { profile })
+}
+
+fn translate(n: Node, d: [f64; 3]) -> Node {
+    n.moved([[1., 0., 0., d[0]], [0., 1., 0., d[1]], [0., 0., 1., d[2]]])
+}
+
+fn rot_z(n: Node, deg: f64) -> Node {
+    n.moved(rw_solid::tree::rot_z(deg.to_radians()))
+}
+
+/// Turns the +X axis of a revolve onto +Z: (x, y, z) to (-z, y, x).
+const X_TO_Z: Mat34 = [[0., 0., -1., 0.], [0., 1., 0., 0.], [1., 0., 0., 0.]];
+
+fn difference(id: &str, base: Node, cutters: Vec<Node>) -> Node {
+    node(
+        id,
+        Op::Difference {
+            base: Box::new(base),
+            cutters,
+        },
+    )
+}
+
+fn union(id: &str, parts: Vec<Node>) -> Node {
+    node(id, Op::Union(parts))
+}
 
 /// Aft end down: a station x from the fore end sits at z = length - x.
 fn z_of(station: f64) -> f64 {
     BODY_LEN - station
 }
 
-/// The XY plane lifted to height `z`.
-fn xy_at(z: f64) -> [f64; 9] {
-    [0., 0., z, 1., 0., 0., 0., 1., 0.]
-}
-
 /// A tube along +Z as an extruded annulus.
-fn tube(ro: f64, ri: f64, h: f64) -> Result<Shape> {
-    let mut p = Profile::new(&XY)?;
-    p.circle([0., 0.], ro)?;
-    p.new_loop()?;
-    p.circle([0., 0.], ri)?;
-    p.extrude(h)
+fn tube(id: &str, ro: f64, ri: f64, h: f64) -> Node {
+    extrude(id, circle([0., 0.], ro), vec![circle([0., 0.], ri)], h)
 }
 
 /// A solid cylinder along +Z from `z0`, as an extruded disc.
-fn disc_prism(r: f64, h: f64, center: [f64; 2], z0: f64) -> Result<Shape> {
-    let mut p = Profile::new(&xy_at(z0))?;
-    p.circle(center, r)?;
-    p.extrude(h)
+fn disc_prism(id: &str, r: f64, h: f64, center: Point2, z0: f64) -> Node {
+    translate(extrude(id, circle(center, r), vec![], h), [0., 0., z0])
 }
 
 /// The box between two corners, as an extruded rectangle.
-fn boxed(a: [f64; 3], b: [f64; 3]) -> Result<Shape> {
-    let mut p = Profile::new(&xy_at(a[2]))?;
-    p.polygon(&[[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]])?;
-    p.extrude(b[2] - a[2])
-}
-
-fn rot_z(shape: &Shape, deg: f64) -> Result<Shape> {
-    shape.rotate_z(deg.to_radians())
-}
-
-/// Print placement: resting on z = 0, bounding box centred on the XY origin.
-/// The offset is snapped to 1e-7 mm, which keeps the last-digit noise of the
-/// bounding box out of the file.
-fn place(shape: Shape) -> Result<Shape> {
-    let b = shape.props(0.0)?;
-    let snap = |v: f64| (v * 1e7).round() / 1e7;
-    let off = [
-        snap(-(b.min[0] + b.max[0]) / 2.0),
-        snap(-(b.min[1] + b.max[1]) / 2.0),
-        snap(-b.min[2]),
-    ];
-    if off.iter().all(|v| v.abs() < 1e-7) {
-        return Ok(shape);
-    }
-    shape.translate(off)
+fn boxed(id: &str, a: [f64; 3], b: [f64; 3]) -> Node {
+    let rect = polygon(&[[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]]);
+    translate(extrude(id, rect, vec![], b[2] - a[2]), [0., 0., a[2]])
 }
 
 /// Fin outline as (chord from the root leading edge, span from the root).
 /// `root_drop` lowers the root edge on both sides of the tab.
-fn fin_outline(root_drop: f64) -> Vec<[f64; 2]> {
+fn fin_outline(root_drop: f64) -> Vec<Point2> {
     let mut pts = vec![[0.0, 0.0]];
     if root_drop > 0.0 {
         pts.push([0.0, -root_drop]);
     }
+    let low = if root_drop > 0.0 { -root_drop } else { 0.0 };
     pts.extend([
-        [TAB_OFF, -root_drop],
+        [TAB_OFF, low],
         [TAB_OFF, -TAB_H],
         [TAB_OFF + TAB_LEN, -TAB_H],
-        [TAB_OFF + TAB_LEN, -root_drop],
+        [TAB_OFF + TAB_LEN, low],
     ]);
     if root_drop > 0.0 {
         pts.push([FIN_ROOT, -root_drop]);
@@ -283,211 +318,284 @@ fn fin_outline(root_drop: f64) -> Vec<[f64; 2]> {
 
 // ---------------------------------------------------------------- the cases
 
-fn body_tube() -> Result<Shape> {
-    tube(RO, RI, BODY_LEN)
+fn body_tube() -> Node {
+    tube("body", RO, RI, BODY_LEN)
 }
 
 /// The tube with three slots through its wall, one per fin tab.
-fn body_with_tab_slots() -> Result<Shape> {
+fn body_with_tab_slots() -> Node {
     let z0 = z_of(FIN_ROOT_LE + TAB_OFF + TAB_LEN);
-    let cutter = boxed(
-        [RO - TAB_H, -FIN_T / 2.0, z0],
-        [RO + 1.0, FIN_T / 2.0, z0 + TAB_LEN],
-    )?;
-    let mut s = body_tube()?;
-    for k in 0..3 {
-        s = s.boolean(Op::Difference, &[&rot_z(&cutter, 120.0 * f64::from(k))?])?;
-    }
-    Ok(s)
+    let slots = (0..3)
+        .map(|k| {
+            let cutter = boxed(
+                &format!("slot-{k}"),
+                [RO - TAB_H, -FIN_T / 2.0, z0],
+                [RO + 1.0, FIN_T / 2.0, z0 + TAB_LEN],
+            );
+            rot_z(cutter, 120.0 * f64::from(k))
+        })
+        .collect();
+    difference("body-with-tab-slots", body_tube(), slots)
 }
 
 /// One square-section fin and its tab as one solid, lying flat.
-fn fin_with_tab() -> Result<Shape> {
-    let mut p = Profile::new(&XY)?;
-    p.polygon(&fin_outline(0.0))?;
-    p.extrude(FIN_T)
+fn fin_with_tab() -> Node {
+    extrude("fin", polygon(&fin_outline(0.0)), vec![], FIN_T)
 }
 
-fn ring_blank() -> Result<Shape> {
-    tube(RING_RO, RING_RI, RING_T)
+fn ring_blank() -> Node {
+    tube("ring", RING_RO, RING_RI, RING_T)
 }
 
 /// The ring with its vent holes, each cut by a cylinder that runs 1 mm past
 /// both faces.
-fn ring_with_vent_holes() -> Result<Shape> {
-    let mut s = ring_blank()?;
-    for k in 0..VENTS {
-        let a = (VENT_START_DEG + 360.0 / VENTS as f64 * k as f64).to_radians();
-        let center = [VENT_CIRCLE_R * a.cos(), VENT_CIRCLE_R * a.sin()];
-        s = s.boolean(
-            Op::Difference,
-            &[&disc_prism(VENT_R, RING_T + 2.0, center, -1.0)?],
-        )?;
-    }
-    Ok(s)
+fn ring_with_vent_holes() -> Node {
+    let vents = (0..VENTS)
+        .map(|k| {
+            let a = (VENT_START_DEG + 360.0 / VENTS as f64 * k as f64).to_radians();
+            let center = [
+                snap_mm(VENT_CIRCLE_R * a.cos()),
+                snap_mm(VENT_CIRCLE_R * a.sin()),
+            ];
+            disc_prism(&format!("vent-{k}"), VENT_R, RING_T + 2.0, center, -1.0)
+        })
+        .collect();
+    difference("ring-with-vent-holes", ring_blank(), vents)
 }
 
 /// A fin standing on the tube: chord along -Z (leading edge up), span along
 /// +X, thickness along Y.
-fn fin_on_tube(root_drop: f64) -> Result<Shape> {
-    let z_le = z_of(FIN_ROOT_LE);
-    // u is the span and v the chord, so the sketch's normal is +Y.
-    let mut p = Profile::new(&[RO, -FIN_T / 2.0, z_le, 1., 0., 0., 0., 0., -1.])?;
-    let pts: Vec<[f64; 2]> = fin_outline(root_drop)
+fn fin_on_tube(k: u32) -> Node {
+    // The outline's plane: u is the span along +X, v the chord along -Z,
+    // and the extrusion runs along +Y.
+    let pts: Vec<Point2> = fin_outline(FUSE)
         .iter()
         .map(|&[chord, span]| [span, chord])
         .collect();
-    p.polygon(&pts)?;
-    p.extrude(FIN_T)
+    let fin = extrude(&format!("fin-{k}"), polygon(&pts), vec![], FIN_T).moved([
+        [1., 0., 0., RO],
+        [0., 0., 1., -FIN_T / 2.0],
+        [0., -1., 0., z_of(FIN_ROOT_LE)],
+    ]);
+    rot_z(fin, 120.0 * f64::from(k))
 }
 
 /// The tube and three fins through its wall as one solid.
-fn fin_can_merged() -> Result<Shape> {
-    let fin = fin_on_tube(FUSE)?;
-    let mut s = body_tube()?;
-    for k in 0..3 {
-        s = s.boolean(Op::Union, &[&rot_z(&fin, 120.0 * f64::from(k))?])?;
-    }
-    Ok(s)
+fn fin_can_merged() -> Node {
+    let mut parts = vec![body_tube()];
+    parts.extend((0..3).map(fin_on_tube));
+    union("fin-can-merged", parts)
 }
 
 /// The ogive shell: both arcs share a centre in the base plane, so the wall
-/// is 2.5 mm measured normal to the surface. Each arc is drawn from the tip
-/// to the base (R9.4, F11). The shoulder tube is then fused on.
-fn nose() -> Result<Shape> {
+/// is 2.5 mm measured normal to the surface. The lowering builds the outer
+/// arc, which ends on the axis, from the tip (R9.4, F11). The shoulder tube
+/// is then fused on.
+fn nose() -> Node {
     let (r, l) = (NOSE_R, NOSE_LEN);
     let rho = (r * r + l * l) / (2.0 * r);
     let a = rho - r;
     let rho_i = rho - NOSE_WALL;
     let l_i = (rho_i * rho_i - a * a).sqrt();
     let zb = SHOULDER_LEN;
-    let on_arc = |radius: f64, ang: f64| [r - rho + radius * ang.cos(), zb + radius * ang.sin()];
-    let (ang_o, ang_i) = (l.atan2(a), l_i.atan2(a));
-    let (base_o, tip_o) = ([r, zb], [0.0, zb + l]);
-    let (base_i, tip_i) = ([r - NOSE_WALL, zb], [0.0, zb + l_i]);
-
-    let mut p = Profile::new(&XZ)?;
-    p.arc(tip_o, on_arc(rho, ang_o / 2.0), base_o)?;
-    p.line(tip_o, tip_i)?;
-    p.arc(tip_i, on_arc(rho_i, ang_i / 2.0), base_i)?;
-    p.line(base_i, base_o)?;
-    let shell = p.revolve(&Z_AXIS, TAU)?;
-    let shoulder = tube(SHOULDER_RO, SHOULDER_RO - SHOULDER_WALL, SHOULDER_LEN)?;
-    shell.boolean(Op::Union, &[&shoulder])
-}
-
-fn binomial(n: usize, k: usize) -> f64 {
-    (0..k).fold(1.0, |acc, i| acc * (n - i) as f64 / (i + 1) as f64)
-}
-
-/// An airfoil section in the plane y = `y`: upper curve, trailing-edge flat,
-/// lower curve. With x = x_le + chord u^2 the half-thickness
-/// 5 T (a0 u + a1 u^2 + a2 u^4 + a3 u^6 + a4 u^8) is a polynomial of degree 8
-/// in u, so each side is an exact Bezier curve of degree 8.
-fn airfoil_section(x_le: f64, chord: f64, y: f64) -> Result<Profile> {
-    const N: usize = 8;
-    let t = AIRFOIL_T;
-    let [a0, a1, a2, a3, a4] = NACA;
-    // Power-basis coefficients in u, then the Bernstein basis.
-    let px = [x_le, 0.0, chord, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-    let pz = [
-        0.0,
-        5.0 * t * a0,
-        5.0 * t * a1,
-        0.0,
-        5.0 * t * a2,
-        0.0,
-        5.0 * t * a3,
-        0.0,
-        5.0 * t * a4,
-    ];
-    let bernstein = |power: &[f64; N + 1]| -> Vec<f64> {
-        (0..=N)
-            .map(|j| {
-                (0..=j)
-                    .map(|i| binomial(j, i) / binomial(N, i) * power[i])
-                    .sum()
-            })
-            .collect()
+    // `[x, r]`: x along the axis (up the nose), r the radius.
+    let center = [zb, r - rho];
+    let (base_o, tip_o) = ([zb, r], [zb + l, 0.0]);
+    let (base_i, tip_i) = ([zb, r - NOSE_WALL], [zb + l_i, 0.0]);
+    let profile = Contour2::Path {
+        start: base_o,
+        segs: vec![
+            Seg2::Arc {
+                to: tip_o,
+                center,
+                radius: rho,
+                ccw: false,
+            },
+            Seg2::Line { to: tip_i },
+            Seg2::Arc {
+                to: base_i,
+                center,
+                radius: rho_i,
+                ccw: true,
+            },
+            Seg2::Line { to: base_o },
+        ],
     };
-    let (bx, bz) = (bernstein(&px), bernstein(&pz));
-    let side = |sign: f64| -> Vec<[f64; 2]> { (0..=N).map(|j| [bx[j], sign * bz[j]]).collect() };
-    let (upper, lower) = (side(1.0), side(-1.0));
-
-    let mut p = Profile::new(&[0., y, 0., 1., 0., 0., 0., 0., 1.])?;
-    p.bezier(&upper)?;
-    p.line(upper[N], lower[N])?;
-    p.bezier(&lower)?;
-    Ok(p)
+    let shell = revolve("ogive", profile).moved(X_TO_Z);
+    let shoulder = tube(
+        "shoulder",
+        SHOULDER_RO,
+        SHOULDER_RO - SHOULDER_WALL,
+        SHOULDER_LEN,
+    );
+    union("nose", vec![shell, shoulder])
 }
 
-/// The airfoil fin: a ruled loft from the root section to the tip section.
-fn fin_airfoil() -> Result<Shape> {
-    let root = airfoil_section(0.0, FIN_ROOT, 0.0)?;
-    let tip = airfoil_section(FIN_SWEEP, FIN_TIP, FIN_SPAN)?;
-    Shape::loft(&[&root, &tip], true)
+/// The NACA half-thickness at `u`, where x = u^2 along the chord: a
+/// polynomial in u.
+fn half_thickness(u: f64) -> f64 {
+    let [a0, a1, a2, a3, a4] = NACA;
+    5.0 * AIRFOIL_T * (a0 * u + a1 * u.powi(2) + a2 * u.powi(4) + a3 * u.powi(6) + a4 * u.powi(8))
+}
+
+/// An airfoil section: the upper side from the leading edge to the trailing
+/// edge, the trailing-edge flat, the lower side back. Both sides are
+/// sampled at the same parameters on every section, so they lower to
+/// splines of one degree and one knot vector and the loft between two
+/// sections is one spline face per side.
+fn airfoil_section(x_le: f64, chord: f64) -> Contour2 {
+    let n = AIRFOIL_SAMPLES - 1;
+    let params: Vec<f64> = (0..=n).map(|i| i as f64 / n as f64).collect();
+    let at = |u: f64, sign: f64| [x_le + chord * u * u, sign * half_thickness(u)];
+    let upper: Vec<Point2> = params.iter().map(|&u| at(u, 1.0)).collect();
+    let lower: Vec<Point2> = params.iter().map(|&t| at(1.0 - t, -1.0)).collect();
+    Contour2::Path {
+        start: upper[0],
+        segs: vec![
+            Seg2::Sampled {
+                points: upper.clone(),
+                params: params.clone(),
+                max_dev: 0.0,
+            },
+            Seg2::Line { to: lower[0] },
+            Seg2::Sampled {
+                points: lower,
+                params,
+                max_dev: 0.0,
+            },
+        ],
+    }
+}
+
+/// The airfoil fin: a ruled loft from the root section, in the plane
+/// y = 0, to the tip section at y = span. A section's (u, v) is (x, z).
+fn fin_airfoil() -> Node {
+    let frame = |y: f64| -> Mat34 { [[1., 0., 0., 0.], [0., 0., -1., y], [0., 1., 0., 0.]] };
+    node(
+        "fin-airfoil",
+        Op::Loft {
+            sections: vec![
+                LoftSection {
+                    frame: frame(0.0),
+                    contour: airfoil_section(0.0, FIN_ROOT),
+                },
+                LoftSection {
+                    frame: frame(FIN_SPAN),
+                    contour: airfoil_section(FIN_SWEEP, FIN_TIP),
+                },
+            ],
+        },
+    )
 }
 
 /// The boattail: a parallelogram revolved, standing on its larger end.
-fn boattail() -> Result<Shape> {
+fn boattail() -> Node {
     let (r1, r2, w, h) = (BOAT_FORE_R, BOAT_AFT_R, BOAT_WALL, BOAT_LEN);
-    let mut p = Profile::new(&XZ)?;
-    p.polygon(&[[r1, 0.0], [r2, h], [r2 - w, h], [r1 - w, 0.0]])?;
-    p.revolve(&Z_AXIS, TAU)
+    let profile = polygon(&[[0.0, r1], [h, r2], [h, r2 - w], [0.0, r1 - w]]);
+    revolve("boattail", profile).moved(X_TO_Z)
 }
 
 /// Stress: a 14 mm hole centred 26 mm out, exactly tangent to the bore.
-fn ring_tangent_hole() -> Result<Shape> {
-    let hole = disc_prism(7.0, RING_T + 2.0, [26.0, 0.0], -1.0)?;
-    ring_blank()?.boolean(Op::Difference, &[&hole])
+fn ring_tangent_hole() -> Node {
+    let hole = disc_prism("hole", 7.0, RING_T + 2.0, [26.0, 0.0], -1.0);
+    difference("ring-tangent-hole", ring_blank(), vec![hole])
 }
 
 /// Stress: a notch whose top face is coplanar with the tube's end face.
-fn tube_flush_cut() -> Result<Shape> {
-    let notch = boxed([40.0, -5.0, BODY_LEN - 10.0], [55.0, 5.0, BODY_LEN])?;
-    body_tube()?.boolean(Op::Difference, &[&notch])
+fn tube_flush_cut() -> Node {
+    let notch = boxed(
+        "notch",
+        [40.0, -5.0, BODY_LEN - 10.0],
+        [55.0, 5.0, BODY_LEN],
+    );
+    difference("tube-flush-cut", body_tube(), vec![notch])
 }
 
 /// Stress: a rail button spool standing on the tube, sunk 1 mm into the
 /// wall, as one solid.
-fn button_on_tube() -> Result<Shape> {
-    let z = z_of(BUTTON_STATION);
+fn button_on_tube() -> Node {
     let (ro, rn) = (BUTTON_R, BUTTON_NECK_R);
     let x0 = RO - BUTTON_SINK;
     let x1 = RO + BUTTON_FLANGE;
     let x2 = RO + BUTTON_H - BUTTON_FLANGE;
     let x3 = RO + BUTTON_H;
-    let mut p = Profile::new(&XZ)?;
-    p.polygon(&[
-        [x0, z],
-        [x3, z],
-        [x3, z + ro],
-        [x2, z + ro],
-        [x2, z + rn],
-        [x1, z + rn],
-        [x1, z + ro],
-        [x0, z + ro],
-    ])?;
-    let spool = p.revolve(&[0., 0., z, 1., 0., 0.], TAU)?;
-    body_tube()?.boolean(Op::Union, &[&rot_z(&spool, BUTTON_ROLL_DEG)?])
+    // `[x, r]` about the spool's own axis, along +X at the station's height.
+    let profile = polygon(&[
+        [x0, 0.0],
+        [x3, 0.0],
+        [x3, ro],
+        [x2, ro],
+        [x2, rn],
+        [x1, rn],
+        [x1, ro],
+        [x0, ro],
+    ]);
+    // A quarter turn about the spool's own axis puts its revolve seam along
+    // the tube (+Z), where the reference file has it. With the seam
+    // tangent to the tube instead, the same solid reads back 1.2e-8 smaller
+    // than written, over R9.6's 1e-9.
+    let spool =
+        revolve("button", profile).moved([[1., 0., 0., 0.], [0., 0., -1., 0.], [0., 1., 0., 0.]]);
+    let spool = translate(spool, [0., 0., z_of(BUTTON_STATION)]);
+    union(
+        "button-on-tube",
+        vec![body_tube(), rot_z(spool, BUTTON_ROLL_DEG)],
+    )
 }
 
-// ---------------------------------------------------------------- checks
+// ---------------------------------------------------------------- running
+
+fn build(tree: &Node) -> Solid {
+    let program = lower(tree, TOL).unwrap_or_else(|e| panic!("lowering: {e}"));
+    let bytes = program.to_bytes().unwrap_or_else(|e| panic!("bytes: {e}"));
+    Solid::build(&bytes).unwrap_or_else(|e| panic!("build: {e}"))
+}
+
+/// Print placement: resting on z = 0, bounding box centred on the XY
+/// origin. The offset is snapped to the tree's 1e-6 mm grid.
+fn placed(tree: Node) -> (Node, Solid) {
+    let first = build(&tree);
+    let b = first.measure(VOLUME_EPS).expect("bounding box");
+    let off = [
+        snap_mm(-(b.min[0] + b.max[0]) / 2.0),
+        snap_mm(-(b.min[1] + b.max[1]) / 2.0),
+        snap_mm(-b.min[2]),
+    ];
+    if off.iter().all(|v| *v == 0.0) {
+        return (tree, first);
+    }
+    let tree = translate(tree, off);
+    let solid = build(&tree);
+    (tree, solid)
+}
 
 fn rel(got: f64, want: f64) -> f64 {
     ((got - want) / want).abs()
 }
 
-fn assert_one_closed_solid(what: &str, c: &Census, nonmanifold_edges: u32) {
+fn assert_one_closed_solid(what: &str, c: &Check, nonmanifold_edges: u32) {
     assert!(c.valid, "{what}: the kernel calls the shape invalid");
     assert_eq!(c.solids, 1, "{what}: solids");
     assert_eq!(c.shells, 1, "{what}: shells");
+    assert_eq!(c.shells_per_solid, [1], "{what}: shells per solid");
     assert!(c.closed, "{what}: the shell has a free boundary");
     assert_eq!(c.free_edges, 0, "{what}: free edges");
     assert_eq!(
         c.nonmanifold_edges, nonmanifold_edges,
         "{what}: edges shared by more than two faces"
     );
+    // R9.6's guard passes exactly when no edge is on more than two faces
+    // (F14): the tangent-hole ring is refused.
+    let sound = c.require_sound(1, &[1]);
+    if nonmanifold_edges == 0 {
+        sound.unwrap_or_else(|e| panic!("{what}: {e}"));
+    } else {
+        let e = sound.expect_err("a non-manifold solid is refused");
+        assert!(
+            e.message.contains("shared by more than two faces"),
+            "{what}: {e}"
+        );
+    }
 }
 
 fn run(name: &str) {
@@ -496,25 +604,25 @@ fn run(name: &str) {
         .find(|c| c.name == name)
         .expect("a case of that name");
     let started = Instant::now();
-    let shape = (case.build)().and_then(place).expect("the case builds");
+    let (_tree, solid) = placed((case.build)());
     let built_s = started.elapsed().as_secs_f64();
 
-    let census = shape.census().expect("census");
-    assert_one_closed_solid(name, &census, case.nonmanifold_edges);
+    let check = solid.check().expect("check");
+    assert_one_closed_solid(name, &check, case.nonmanifold_edges);
 
-    let got = census.surface_text();
+    let got = check.surface_text();
     assert_eq!(got, case.faces, "{name}: faces per surface type");
 
-    let props = shape.props(1e-9).expect("volume");
+    let m = solid.measure(VOLUME_EPS).expect("volume");
     assert!(
-        rel(props.volume, case.volume) <= case.volume_rel,
+        rel(m.volume, case.volume) <= case.volume_rel,
         "{name}: volume {} against {} ({:e} relative, limit {:e})",
-        props.volume,
+        m.volume,
         case.volume,
-        rel(props.volume, case.volume),
+        rel(m.volume, case.volume),
         case.volume_rel
     );
-    let size = props.size();
+    let size = m.size();
     for axis in 0..3 {
         let limit = if name == "fin-airfoil" && axis == 2 {
             SIZE_AIRFOIL_Z
@@ -527,20 +635,18 @@ fn run(name: &str) {
             case.size
         );
     }
-    assert!(
-        props.min[2].abs() <= 1e-6,
-        "{name}: rests on z = {}",
-        props.min[2]
-    );
+    assert!(m.min[2].abs() <= 1e-6, "{name}: rests on z = {}", m.min[2]);
 
-    let options = StepOptions {
+    let header = StepHeader {
         name,
-        product_name: name,
+        product: name,
         timestamp: TIMESTAMP,
-        ..StepOptions::default()
+        preprocessor: "RocketWright",
+        originating_system: "RocketWright",
+        ..StepHeader::default()
     };
-    let bytes = shape.write_step(&options).expect("STEP bytes");
-    let again = shape.write_step(&options).expect("STEP bytes again");
+    let bytes = solid.write_step(&header).expect("STEP bytes");
+    let again = solid.write_step(&header).expect("STEP bytes again");
     assert!(bytes == again, "{name}: two writes differ");
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.starts_with("ISO-10303-21;"), "{name}: not a STEP file");
@@ -555,19 +661,27 @@ fn run(name: &str) {
     assert!(text.contains(TIMESTAMP), "{name}: time stamp not written");
 
     // The file must read back as the same solid (R9.6).
-    let back = Shape::read_step(&bytes).expect("the file reads back");
-    let back_census = back.census().expect("census after reading");
+    let back = Solid::read_step(&bytes).expect("the file reads back");
+    let back_check = back.check().expect("check after reading");
     assert_one_closed_solid(
         &format!("{name} read back"),
-        &back_census,
+        &back_check,
         case.nonmanifold_edges,
     );
-    let back_volume = back.props(1e-9).expect("volume after reading").volume;
+    assert_eq!(
+        back_check.surface_text(),
+        got,
+        "{name}: faces per surface type after reading"
+    );
+    let back_volume = back
+        .measure(VOLUME_EPS)
+        .expect("volume after reading")
+        .volume;
     assert!(
-        rel(back_volume, props.volume) <= ROUND_TRIP,
+        rel(back_volume, m.volume) <= ROUND_TRIP,
         "{name}: volume {back_volume} after reading, {} before ({:e} relative)",
-        props.volume,
-        rel(back_volume, props.volume)
+        m.volume,
+        rel(back_volume, m.volume)
     );
 
     if let Some(dir) = std::env::var_os("RW_STEP_CASES_OUT").filter(|d| !d.is_empty()) {
@@ -578,9 +692,9 @@ fn run(name: &str) {
     eprintln!(
         "case {name}: built in {built_s:.3} s, all checks in {:.3} s, volume {:.4} ({:.1e} relative, {:.1e} after reading back), faces {got}, {} bytes",
         started.elapsed().as_secs_f64(),
-        props.volume,
-        rel(props.volume, case.volume),
-        rel(back_volume, props.volume),
+        m.volume,
+        rel(m.volume, case.volume),
+        rel(back_volume, m.volume),
         bytes.len()
     );
 }
@@ -656,44 +770,14 @@ fn reference_volumes_follow_from_the_dimensions() {
     assert!(rel(airfoil, reference("fin-airfoil")) < ROUNDED);
 }
 
-/// R9.6: a C++ exception of any kind becomes an error value, and the kernel
-/// keeps working afterwards.
-#[test]
-fn exceptions_stop_at_the_shim() {
-    for kind in 0..3 {
-        let err = rw_occt_sys::test_throw(kind).expect_err("the shim threw");
-        assert!(!err.0.is_empty(), "kind {kind}: no message");
-    }
-    assert!(
-        rw_occt_sys::test_throw(0)
-            .expect_err("threw")
-            .0
-            .contains("deliberate")
-    );
-
-    // Failures of real operations: an arc through three points on a line, a
-    // loop that does not close, and a file that is not STEP.
-    let mut p = Profile::new(&XY).expect("profile");
-    assert!(p.arc([0., 0.], [1., 0.], [2., 0.]).is_err());
-    let mut open = Profile::new(&XY).expect("profile");
-    open.line([0., 0.], [10., 0.]).expect("line");
-    open.line([10., 0.], [10., 10.]).expect("line");
-    assert!(open.extrude(1.0).is_err());
-    assert!(Shape::read_step(b"not a STEP file").is_err());
-
-    let census = tube(10.0, 8.0, 5.0)
-        .and_then(|s| s.census())
-        .expect("still works");
-    assert!(census.valid && census.closed);
-}
-
 #[test]
 fn links_the_pinned_kernel() {
     const { assert!(rw_occt_sys::LINKED) };
-    let version = rw_occt_sys::occt_version();
+    let version = rw_occt_sys::kernel_version();
     assert!(
-        version.split('.').count() >= 3 && version.starts_with(|c: char| c.is_ascii_digit()),
+        version.starts_with("OpenCascade ")
+            && version["OpenCascade ".len()..].split('.').count() >= 3,
         "version `{version}`"
     );
-    eprintln!("OpenCascade {version}");
+    eprintln!("{version}");
 }

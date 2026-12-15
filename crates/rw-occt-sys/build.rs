@@ -63,6 +63,7 @@ fn main() {
     }
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     println!("cargo:rerun-if-changed=cpp/rwocc.cpp");
+    println!("cargo:rerun-if-changed=include/rwocc.h");
     for var in ["RW_OCCT_ROOT", "RW_OCCT_LINK", "MACOSX_DEPLOYMENT_TARGET"] {
         println!("cargo:rerun-if-env-changed={var}");
     }
@@ -94,17 +95,28 @@ fn main() {
     println!("cargo:rerun-if-changed={}", prefix.join(".stamp").display());
 
     // The shim. The C++ runtime is linked below, after the toolkits that need
-    // it, so `cc` is told not to emit its own line first. On macOS `cc` takes
-    // the deployment target from MACOSX_DEPLOYMENT_TARGET or rustc's default,
-    // 11.0 on arm64, which is what scripts/build-occt.sh builds for.
-    cc::Build::new()
+    // it, so `cc` is told not to emit its own line first.
+    let mut build = cc::Build::new();
+    build
         .cpp(true)
         .std("c++17")
         .file("cpp/rwocc.cpp")
+        .include(manifest.join("include"))
         .include(&include)
         .flag_if_supported("-Wno-deprecated-declarations")
-        .cpp_link_stdlib(None)
-        .compile("rwocc");
+        .cpp_link_stdlib(None);
+    if target_os == "macos" {
+        // Left to itself `cc` may compile for the host SDK's version (26.x)
+        // while rustc links for 11.0, and the linker warns about every
+        // object. Pin the object to what the link and scripts/build-occt.sh
+        // use.
+        let deployment = env::var("MACOSX_DEPLOYMENT_TARGET")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "11.0".to_string());
+        build.flag(format!("-mmacosx-version-min={deployment}"));
+    }
+    build.compile("rwocc");
 
     println!("cargo:rustc-link-search=native={}", lib.display());
     for tk in TOOLKITS {

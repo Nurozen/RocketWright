@@ -8,8 +8,11 @@
 //! (R9.8). Without the feature this crate exports [`LINKED`] and nothing
 //! else, and needs no C++ toolchain.
 //!
-//! The calls here are the first cut that proves the kernel builds, links and
-//! reproduces the reference solids on every platform (`tests/cases.rs`).
+//! The kernel runs a B-rep program, the bytes `rw_solid::brep` lowers a
+//! solid tree to, and decides nothing about the geometry itself: the C ABI
+//! (`include/rwocc.h`) is six calls (build, check, measure, write STEP, read
+//! STEP, free) that name nothing kernel-specific (R9.8). `Solid` wraps
+//! them behind one process-wide lock.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 #[cfg(feature = "step")]
@@ -19,8 +22,8 @@ mod shim;
 
 #[cfg(feature = "step")]
 pub use shim::{
-    Census, Error, Op, Profile, Props, Result, SURFACE_TYPES, Shape, StepOptions, XY, XZ, Z_AXIS,
-    occt_version, test_throw,
+    Check, Error, ErrorKind, Measure, Result, SURFACE_TYPES, Solid, StepHeader, VOLUME_EPS,
+    kernel_version, test_throw,
 };
 
 /// Whether this build links the STEP kernel.

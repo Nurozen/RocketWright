@@ -3037,6 +3037,9 @@ name = "rw-occt-sys"
 version = "0.1.0"
 dependencies = [
  "cc",
+ "rw-model",
+ "rw-solid",
+ "serde_json",
 ]
 
 [[package]]

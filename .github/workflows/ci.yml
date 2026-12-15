@@ -132,8 +132,9 @@ jobs:
 
   # The STEP export kernel (the `step` feature), on both platforms a release
   # ships for: OpenCascade restored from the cache or built from the pinned
-  # upstream source, then the shim's lint, its ten reference solids in two
-  # runs that must agree byte for byte, and a linked probe whose size and
+  # upstream source, then `make check-step`: the shim's lint, its tests (the
+  # ten reference solids, the failure probes, the kit's lowered programs) in
+  # two runs that must agree byte for byte, and a linked probe whose size and
   # library list are recorded in the job summary. Not in `check.needs` yet:
   # it joins once it has passed on both runners.
   step:
@@ -158,8 +159,8 @@ jobs:
       - name: Setup OpenCascade
         uses: ./.github/actions/setup-occt
 
-      - name: scripts/step/check.sh
-        run: scripts/step/check.sh
+      - name: make check-step
+        run: make check-step
 
       # The STEP files, for a reader outside this repository to judge.
       - name: Upload the STEP files and the report

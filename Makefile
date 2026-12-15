@@ -206,6 +206,24 @@ check-cea:
 	$(CARGO) clippy -p rw-cli --features cea --all-targets -- -D warnings && \
 	$(CARGO) test -p rw-cli --features cea --test liquid_flow
 
+# The STEP kernel (plan 6.2, R9.6, R9.9), what the CI `step` job runs:
+# scripts/step/check.sh lints rw-occt-sys with the `step` feature, runs its
+# tests twice (the ten reference solids, the failure probes, the kit's
+# lowered programs, the subprocess check that the kernel prints nothing) and
+# requires the two runs' STEP files to agree byte for byte, then measures and
+# runs the linked probe. Needs the OpenCascade install `make occt` builds
+# (RW_OCCT_ROOT, RW_OCCT_LINK). Required on macOS and in CI; elsewhere it
+# skips with a message when the install is missing.
+.PHONY: check-step
+check-step:
+	@if [ ! -f "$(RW_OCCT_ROOT)/$${RW_OCCT_LINK:-static}/include/opencascade/Standard_Version.hxx" ]; then \
+	  if [ "$$(uname)" = Darwin ] || [ -n "$${CI:-}" ]; then \
+	    echo "check-step: no OpenCascade install under $(RW_OCCT_ROOT); run make occt" >&2; exit 1; \
+	  fi; \
+	  echo "check-step: skipped (no OpenCascade install; non-gating outside macOS)"; exit 0; \
+	fi; \
+	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" CARGO="$(CARGO)" scripts/step/check.sh
+
 merge-gate: check-fast e2e
 
 # Clean-room and purity gate (M1.3, docs/dev/clean-room.md).

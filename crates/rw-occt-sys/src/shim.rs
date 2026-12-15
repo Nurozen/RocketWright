@@ -1,27 +1,79 @@
-//! Safe Rust over the shim. Lengths are millimetres.
+//! Safe Rust over the shim's six calls. Lengths are millimetres.
 //!
-//! OpenCascade keeps state for the whole process (its message printers, the
-//! STEP writer's settings and product counter), so every call here takes one
-//! process-wide lock (R9.6). A [`Profile`] or [`Shape`] stays on the thread
-//! that made it.
+//! The kernel keeps state for the whole process (its message printers, the
+//! STEP writer's product counter), so every call here holds one
+//! process-wide lock (R9.6, F13). The shim's last error is per thread and is
+//! read before the lock is let go, so it always belongs to the call that
+//! failed.
 //!
-//! Safety of the `unsafe` blocks: each passes pointers this module owns (a
-//! live `Profile` or `Shape`, or a slice with its own length) to a shim
-//! function that catches every C++ exception, so nothing unwinds into Rust.
+//! Safety of the `unsafe` blocks: each passes a pointer this module owns (a
+//! live [`Solid`], a slice with its own length, a struct on the stack) to a
+//! shim function that catches every C++ exception, so nothing unwinds into
+//! Rust.
 
-use std::ffi::{CStr, CString, c_int};
+use std::ffi::{CStr, CString, c_char};
 use std::fmt;
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::ptr::NonNull;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::ffi;
 
-/// A failed kernel call: the shim's message.
+/// What kind of failure an [`Error`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    /// The bytes are not a program this kernel runs; nothing was built.
+    Program,
+    /// A record of the program could not be built.
+    Geometry,
+    /// A fitted spline strays from a check point by more than its tolerance.
+    SplineFit,
+    /// The volume integration failed, or the shape has no extent.
+    Measure,
+    /// The shape could not be written as STEP.
+    Write,
+    /// The bytes are not a STEP file the kernel reads, or hold no shape.
+    Read,
+    /// The shape was built but is not one sound solid ([`Check::require_sound`]).
+    Unsound,
+    /// Anything else, including a C++ exception the shim did not expect.
+    Internal,
+}
+
+/// A failed kernel call.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Error(pub String);
+pub struct Error {
+    pub kind: ErrorKind,
+    pub message: String,
+    /// Index of the program record that failed, for [`Solid::build`].
+    pub record: Option<u32>,
+    /// The tree node and component of the last mark at or before that
+    /// record.
+    pub node: Option<String>,
+    pub component: Option<String>,
+}
+
+impl Error {
+    fn new(kind: ErrorKind, message: impl Into<String>) -> Error {
+        Error {
+            kind,
+            message: message.into(),
+            record: None,
+            node: None,
+            component: None,
+        }
+    }
+}
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        if let Some(node) = &self.node {
+            write!(f, "{node}: ")?;
+        }
+        f.write_str(&self.message)?;
+        if let Some(record) = self.record {
+            write!(f, " (record {record})")?;
+        }
+        Ok(())
     }
 }
 
@@ -30,154 +82,75 @@ impl std::error::Error for Error {}
 pub type Result<T> = std::result::Result<T, Error>;
 
 static KERNEL: Mutex<()> = Mutex::new(());
-static INIT: Once = Once::new();
 
-/// The process-wide lock. The first holder removes OpenCascade's printers, so
-/// the kernel never writes to stdout or stderr (F12).
+/// The process-wide lock. A panic while holding it leaves the kernel no
+/// worse than before, so a poisoned lock is taken as it is.
 fn kernel() -> MutexGuard<'static, ()> {
-    let guard = KERNEL.lock().unwrap_or_else(PoisonError::into_inner);
-    INIT.call_once(|| unsafe { ffi::rwocc_init() });
-    guard
+    KERNEL.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The message of the call that just failed on this thread.
+fn text(p: *const c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    // SAFETY: the shim's strings are NUL-terminated and live until the next
+    // call on this thread; the caller still holds the lock.
+    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+}
+
+fn some(s: String) -> Option<String> {
+    (!s.is_empty()).then_some(s)
+}
+
+/// The error of the call that just failed on this thread. Call with the
+/// lock held.
 fn last_error() -> Error {
-    let text = unsafe { CStr::from_ptr(ffi::rwocc_last_error()) };
-    Error(text.to_string_lossy().into_owned())
+    // SAFETY: never null; points at the shim's per-thread error.
+    let e = unsafe { &*ffi::rwocc_last_error() };
+    let kind = match e.code {
+        ffi::RWOCC_PROGRAM => ErrorKind::Program,
+        ffi::RWOCC_GEOMETRY => ErrorKind::Geometry,
+        ffi::RWOCC_SPLINE_FIT => ErrorKind::SplineFit,
+        ffi::RWOCC_MEASURE => ErrorKind::Measure,
+        ffi::RWOCC_WRITE => ErrorKind::Write,
+        ffi::RWOCC_READ => ErrorKind::Read,
+        _ => ErrorKind::Internal,
+    };
+    Error {
+        kind,
+        message: some(text(e.message)).unwrap_or_else(|| "unknown failure".to_string()),
+        record: (e.record != ffi::RWOCC_NO_RECORD).then_some(e.record),
+        node: some(text(e.node)),
+        component: some(text(e.component)),
+    }
 }
 
-fn status(code: c_int) -> Result<()> {
-    if code == 0 { Ok(()) } else { Err(last_error()) }
+fn status(code: i32) -> Result<()> {
+    if code == ffi::RWOCC_OK {
+        Ok(())
+    } else {
+        Err(last_error())
+    }
 }
 
-fn count(n: usize) -> Result<c_int> {
-    c_int::try_from(n).map_err(|_| Error(format!("{n} items are too many for one call")))
-}
-
-/// The OpenCascade version the shim was compiled against, such as `8.0.2`.
-pub fn occt_version() -> String {
+/// The kernel's name and version, such as `OpenCascade 8.0.2`.
+pub fn kernel_version() -> String {
     let _kernel = kernel();
-    unsafe { CStr::from_ptr(ffi::rwocc_occt_version()) }
-        .to_string_lossy()
-        .into_owned()
+    // SAFETY: a static string.
+    text(unsafe { ffi::rwocc_kernel() })
 }
 
-/// Throws inside the shim and returns the error it turned into. `kind`: 0 an
-/// OpenCascade failure, 1 a `std::exception`, anything else a bare value.
-/// For tests of the exception fence (R9.6).
+/// Throws inside the shim and returns the error it turned into. `kind`: 0 a
+/// kernel failure, 1 a `std::exception`, anything else a bare value. For
+/// tests of the exception fence (R9.6).
 pub fn test_throw(kind: i32) -> Result<()> {
     let _kernel = kernel();
+    // SAFETY: no pointers.
     status(unsafe { ffi::rwocc_test_throw(kind) })
 }
 
-/// A frame for [`Profile::new`]: the XY plane, normal +Z.
-pub const XY: [f64; 9] = [0., 0., 0., 1., 0., 0., 0., 1., 0.];
-/// A frame for [`Profile::new`]: u is the radius along +X and v the height
-/// along +Z, the half-plane a profile is revolved from.
-pub const XZ: [f64; 9] = [0., 0., 0., 1., 0., 0., 0., 0., 1.];
-/// The Z axis for [`Profile::revolve`].
-pub const Z_AXIS: [f64; 6] = [0., 0., 0., 0., 0., 1.];
-
-/// A planar sketch of closed loops in a frame: the first loop is the outer
-/// boundary and each later one a hole. Loops may be drawn in either direction.
-pub struct Profile(*mut ffi::RwProfile);
-
-impl Drop for Profile {
-    fn drop(&mut self) {
-        let _kernel = kernel();
-        unsafe { ffi::rwocc_profile_free(self.0) }
-    }
-}
-
-impl Profile {
-    /// `frame` is the origin, the u axis and the v axis; the sketch's normal
-    /// is u x v.
-    pub fn new(frame: &[f64; 9]) -> Result<Profile> {
-        let _kernel = kernel();
-        let p = unsafe { ffi::rwocc_profile_new(frame.as_ptr()) };
-        if p.is_null() {
-            Err(last_error())
-        } else {
-            Ok(Profile(p))
-        }
-    }
-
-    /// Starts the next loop, a hole.
-    pub fn new_loop(&mut self) -> Result<()> {
-        let _kernel = kernel();
-        status(unsafe { ffi::rwocc_profile_loop(self.0) })
-    }
-
-    pub fn line(&mut self, a: [f64; 2], b: [f64; 2]) -> Result<()> {
-        let _kernel = kernel();
-        status(unsafe { ffi::rwocc_profile_line(self.0, a[0], a[1], b[0], b[1]) })
-    }
-
-    /// A circular arc from `a` through `m` to `b`. The curve keeps that
-    /// direction in the file, whichever way the loop runs (R9.4).
-    pub fn arc(&mut self, a: [f64; 2], m: [f64; 2], b: [f64; 2]) -> Result<()> {
-        let _kernel = kernel();
-        status(unsafe { ffi::rwocc_profile_arc(self.0, a[0], a[1], m[0], m[1], b[0], b[1]) })
-    }
-
-    /// An interpolating cubic B-spline through `points`; `params` gives each
-    /// point's parameter (chord length when absent).
-    pub fn spline(&mut self, points: &[[f64; 2]], params: Option<&[f64]>) -> Result<()> {
-        if params.is_some_and(|p| p.len() != points.len()) {
-            return Err(Error("a spline needs one parameter per point".into()));
-        }
-        let n = count(points.len())?;
-        let params = params.map_or(std::ptr::null(), <[f64]>::as_ptr);
-        let _kernel = kernel();
-        status(unsafe { ffi::rwocc_profile_spline(self.0, points.as_ptr().cast(), params, n) })
-    }
-
-    /// A Bezier curve whose control points are `poles` (degree one less than
-    /// their number).
-    pub fn bezier(&mut self, poles: &[[f64; 2]]) -> Result<()> {
-        let n = count(poles.len())?;
-        let _kernel = kernel();
-        status(unsafe { ffi::rwocc_profile_bezier(self.0, poles.as_ptr().cast(), n) })
-    }
-
-    /// A full circle, a loop by itself.
-    pub fn circle(&mut self, center: [f64; 2], radius: f64) -> Result<()> {
-        let _kernel = kernel();
-        status(unsafe { ffi::rwocc_profile_circle(self.0, center[0], center[1], radius) })
-    }
-
-    /// The closed polygon through `points`.
-    pub fn polygon(&mut self, points: &[[f64; 2]]) -> Result<()> {
-        for (i, a) in points.iter().enumerate() {
-            self.line(*a, points[(i + 1) % points.len()])?;
-        }
-        Ok(())
-    }
-
-    /// The sketch swept `height` along its normal.
-    pub fn extrude(&self, height: f64) -> Result<Shape> {
-        let _kernel = kernel();
-        Shape::take(unsafe { ffi::rwocc_extrude(self.0, height) })
-    }
-
-    /// The sketch turned by `angle` radians about `axis`, a point and a
-    /// direction.
-    pub fn revolve(&self, axis: &[f64; 6], angle: f64) -> Result<Shape> {
-        let _kernel = kernel();
-        Shape::take(unsafe { ffi::rwocc_revolve(self.0, axis.as_ptr(), angle) })
-    }
-}
-
-/// A boolean operation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Op {
-    Union = 0,
-    Difference = 1,
-    Intersection = 2,
-}
-
-/// The names of [`Census::surfaces`], in order.
-pub const SURFACE_TYPES: [&str; 11] = [
+/// The names of [`Check::surfaces`], in order: the kernel's surface types.
+pub const SURFACE_TYPES: [&str; ffi::RWOCC_SURFACE_KINDS] = [
     "Plane",
     "Cylinder",
     "Cone",
@@ -191,26 +164,32 @@ pub const SURFACE_TYPES: [&str; 11] = [
     "Other",
 ];
 
-/// Topology counts of a shape; every count is of distinct sub-shapes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Census {
+/// The relative error R9.6 asks of the volume (F17).
+pub const VOLUME_EPS: f64 = 1e-9;
+
+/// Topology of a shape; every count is of distinct sub-shapes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
     /// The kernel's own validity check.
     pub valid: bool,
-    pub solids: u32,
-    pub shells: u32,
-    pub faces: u32,
-    pub edges: u32,
     /// At least one shell, and none with a free boundary.
     pub closed: bool,
-    /// Edges used by one face only (0 for a watertight part).
+    pub solids: u32,
+    /// Shells over all solids.
+    pub shells: u32,
+    /// The shell count of each solid, in the kernel's order.
+    pub shells_per_solid: Vec<u32>,
+    pub faces: u32,
+    pub edges: u32,
+    /// Edges used by one face only: 0 for a watertight shape.
     pub free_edges: u32,
-    /// Edges used by faces more than twice (F14).
+    /// Edges used by faces more than twice: 0 for a manifold shape (F14).
     pub nonmanifold_edges: u32,
     /// Faces per surface type, in the order of [`SURFACE_TYPES`].
-    pub surfaces: [u32; 11],
+    pub surfaces: [u32; ffi::RWOCC_SURFACE_KINDS],
 }
 
-impl Census {
+impl Check {
     /// The faces per surface type as text, such as `Plane:14, Cylinder:2`;
     /// types with no face are left out.
     pub fn surface_text(&self) -> String {
@@ -226,17 +205,56 @@ impl Census {
             parts.join(", ")
         }
     }
+
+    /// R9.6's check of a built or read solid: valid, closed, no free edge,
+    /// no edge on more than two faces (F14), and `solids` solids of
+    /// `shells_per_solid` shells each. The counts come from the plan
+    /// (deviations 33 and 37); a merge of parts that do not touch expects
+    /// several solids.
+    pub fn require_sound(&self, solids: u32, shells_per_solid: &[u32]) -> Result<()> {
+        let mut wrong = Vec::new();
+        if !self.valid {
+            wrong.push("the kernel's own check calls it invalid".to_string());
+        }
+        if !self.closed || self.free_edges > 0 {
+            wrong.push(format!("it is not closed ({} free edges)", self.free_edges));
+        }
+        if self.nonmanifold_edges > 0 {
+            wrong.push(format!(
+                "{} edges are shared by more than two faces",
+                self.nonmanifold_edges
+            ));
+        }
+        if self.solids != solids {
+            wrong.push(format!(
+                "{} solids where {solids} were expected",
+                self.solids
+            ));
+        } else if self.shells_per_solid != shells_per_solid {
+            wrong.push(format!(
+                "shells per solid {:?} where {shells_per_solid:?} were expected",
+                self.shells_per_solid
+            ));
+        }
+        if wrong.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::Unsound, wrong.join("; ")))
+        }
+    }
 }
 
 /// Volume and exact bounding box.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Props {
+pub struct Measure {
     pub volume: f64,
+    /// The relative error the adaptive integration reached.
+    pub volume_error: f64,
     pub min: [f64; 3],
     pub max: [f64; 3],
 }
 
-impl Props {
+impl Measure {
     pub fn size(&self) -> [f64; 3] {
         [
             self.max[0] - self.min[0],
@@ -246,166 +264,164 @@ impl Props {
     }
 }
 
-/// What a STEP file says about itself. Every field is written on every call,
-/// so the bytes depend on the shape and these values alone (F13).
-#[derive(Clone, Copy, Debug)]
-pub struct StepOptions<'a> {
-    /// 203, 214 or 242.
-    pub schema: i32,
+/// What a STEP file says about itself. Every field is written on every
+/// call, so the bytes depend on the shape and these strings alone (F13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StepHeader<'a> {
+    /// `FILE_NAME.name`.
     pub name: &'a str,
+    /// `FILE_NAME.time_stamp`.
     pub timestamp: &'a str,
     pub author: &'a str,
     pub organization: &'a str,
+    /// `FILE_NAME.preprocessor_version`.
     pub preprocessor: &'a str,
     pub originating_system: &'a str,
     pub authorisation: &'a str,
     /// The product's id and name.
-    pub product_name: &'a str,
-    /// Write surfaces of revolution as NURBS.
-    pub revolution_to_bspline: bool,
+    pub product: &'a str,
 }
 
-impl Default for StepOptions<'_> {
+impl Default for StepHeader<'_> {
+    /// R9.1's fixed fields: the epoch as the time stamp, no author or
+    /// organisation. The caller names the file, the product and the
+    /// originating system.
     fn default() -> Self {
-        StepOptions {
-            schema: 214,
-            name: "part",
+        StepHeader {
+            name: "",
             timestamp: "1970-01-01T00:00:00",
             author: "",
             organization: "",
-            preprocessor: "RocketWright",
-            originating_system: "RocketWright",
+            preprocessor: "",
+            originating_system: "",
             authorisation: "",
-            product_name: "part",
-            revolution_to_bspline: false,
+            product: "",
         }
     }
 }
 
-/// A solid, or whatever an operation returned; [`Shape::census`] tells.
-pub struct Shape(*mut ffi::RwShape);
+/// A shape the kernel built or read: usually one solid; [`Solid::check`]
+/// tells.
+pub struct Solid(NonNull<ffi::RwSolid>);
 
-impl Drop for Shape {
+// SAFETY: the shape is only ever touched under the process-wide lock, so it
+// may be dropped or used from another thread than the one that made it.
+unsafe impl Send for Solid {}
+
+impl Drop for Solid {
     fn drop(&mut self) {
         let _kernel = kernel();
-        unsafe { ffi::rwocc_shape_free(self.0) }
+        // SAFETY: owned, freed once.
+        unsafe { ffi::rwocc_free(self.0.as_ptr()) }
     }
 }
 
-impl Shape {
+impl Solid {
     /// Call with the lock held, right after the shim call that made `p`.
-    fn take(p: *mut ffi::RwShape) -> Result<Shape> {
-        if p.is_null() {
-            Err(last_error())
-        } else {
-            Ok(Shape(p))
+    fn take(p: *mut ffi::RwSolid) -> Result<Solid> {
+        NonNull::new(p).map(Solid).ok_or_else(last_error)
+    }
+
+    /// Runs a B-rep program (`rw_solid::brep`'s bytes) and returns the shape
+    /// it leaves. A failure names the record, and the node and component of
+    /// the mark before it.
+    pub fn build(program: &[u8]) -> Result<Solid> {
+        let _kernel = kernel();
+        // SAFETY: a slice and its length.
+        Solid::take(unsafe { ffi::rwocc_build(program.as_ptr(), program.len()) })
+    }
+
+    /// The shape a STEP file holds.
+    pub fn read_step(bytes: &[u8]) -> Result<Solid> {
+        let _kernel = kernel();
+        // SAFETY: a slice and its length.
+        Solid::take(unsafe { ffi::rwocc_read_step(bytes.as_ptr(), bytes.len()) })
+    }
+
+    /// Topology, the edge-to-face census and faces per surface type.
+    pub fn check(&self) -> Result<Check> {
+        let mut out = ffi::RwCheck::default();
+        let mut shells = vec![0u32; 4];
+        let _kernel = kernel();
+        // SAFETY: a live shape, a struct and a buffer of `shells.len()`.
+        let call = |out: &mut ffi::RwCheck, shells: &mut Vec<u32>| unsafe {
+            ffi::rwocc_check(self.0.as_ptr(), out, shells.as_mut_ptr(), shells.len())
+        };
+        status(call(&mut out, &mut shells))?;
+        let solids = out.solids as usize;
+        if solids > shells.len() {
+            shells.resize(solids, 0);
+            status(call(&mut out, &mut shells))?;
         }
-    }
-
-    /// A solid through the outer loops of `sections`, in order; `ruled`
-    /// joins neighbours with straight lines.
-    pub fn loft(sections: &[&Profile], ruled: bool) -> Result<Shape> {
-        let ptrs: Vec<*const ffi::RwProfile> = sections.iter().map(|p| p.0.cast_const()).collect();
-        let n = count(ptrs.len())?;
-        let _kernel = kernel();
-        Shape::take(unsafe { ffi::rwocc_loft(ptrs.as_ptr(), n, c_int::from(ruled)) })
-    }
-
-    /// `m` is a 3 x 4 row-major rigid transform.
-    pub fn transform(&self, m: &[f64; 12]) -> Result<Shape> {
-        let _kernel = kernel();
-        Shape::take(unsafe { ffi::rwocc_transform(self.0, m.as_ptr()) })
-    }
-
-    pub fn translate(&self, d: [f64; 3]) -> Result<Shape> {
-        self.transform(&[1., 0., 0., d[0], 0., 1., 0., d[1], 0., 0., 1., d[2]])
-    }
-
-    /// Turned `angle` radians about +Z.
-    pub fn rotate_z(&self, angle: f64) -> Result<Shape> {
-        let (s, c) = angle.sin_cos();
-        self.transform(&[c, -s, 0., 0., s, c, 0., 0., 0., 0., 1., 0.])
-    }
-
-    /// `self` combined with every tool. Faces of the result that lie on one
-    /// surface are merged (R9.3).
-    pub fn boolean(&self, op: Op, tools: &[&Shape]) -> Result<Shape> {
-        let ptrs: Vec<*const ffi::RwShape> = tools.iter().map(|s| s.0.cast_const()).collect();
-        let n = count(ptrs.len())?;
-        let _kernel = kernel();
-        Shape::take(unsafe { ffi::rwocc_boolean(op as c_int, self.0, ptrs.as_ptr(), n) })
-    }
-
-    pub fn census(&self) -> Result<Census> {
-        let mut out = [0 as c_int; 8];
-        let mut surfaces = [0 as c_int; 11];
-        {
-            let _kernel = kernel();
-            status(unsafe { ffi::rwocc_census(self.0, out.as_mut_ptr(), surfaces.as_mut_ptr()) })?;
-        }
-        let n = |v: c_int| u32::try_from(v).unwrap_or(0);
-        Ok(Census {
-            valid: out[0] == 1,
-            solids: n(out[1]),
-            shells: n(out[2]),
-            faces: n(out[3]),
-            edges: n(out[4]),
-            closed: out[5] == 1,
-            free_edges: n(out[6]),
-            nonmanifold_edges: n(out[7]),
-            surfaces: surfaces.map(n),
+        shells.truncate(solids);
+        Ok(Check {
+            valid: out.valid == 1,
+            closed: out.closed == 1,
+            solids: out.solids,
+            shells: out.shells,
+            shells_per_solid: shells,
+            faces: out.faces,
+            edges: out.edges,
+            free_edges: out.free_edges,
+            nonmanifold_edges: out.nonmanifold_edges,
+            surfaces: out.surfaces,
         })
     }
 
-    /// Volume and bounding box. `eps > 0` integrates adaptively to that
-    /// relative error, which a solid with spline faces needs (F17); `0.0`
-    /// uses the kernel's fixed-order rule.
-    pub fn props(&self, eps: f64) -> Result<Props> {
-        let mut out = [0.0; 7];
+    /// Volume by adaptive integration to the relative error `eps` (R9.6
+    /// asks [`VOLUME_EPS`]), and the exact bounding box.
+    pub fn measure(&self, eps: f64) -> Result<Measure> {
+        let mut out = ffi::RwMeasure::default();
         let _kernel = kernel();
-        status(unsafe { ffi::rwocc_props(self.0, eps, out.as_mut_ptr()) })?;
-        Ok(Props {
-            volume: out[0],
-            min: [out[1], out[2], out[3]],
-            max: [out[4], out[5], out[6]],
+        // SAFETY: a live shape and a struct.
+        status(unsafe { ffi::rwocc_measure(self.0.as_ptr(), eps, &mut out) })?;
+        Ok(Measure {
+            volume: out.volume,
+            volume_error: out.volume_error,
+            min: out.min,
+            max: out.max,
         })
     }
 
-    /// The shape as the bytes of a STEP file, millimetres.
-    pub fn write_step(&self, o: &StepOptions) -> Result<Vec<u8>> {
-        let c = |s: &str| CString::new(s).map_err(|_| Error("a STEP field holds a NUL".into()));
-        let name = c(o.name)?;
-        let timestamp = c(o.timestamp)?;
-        let author = c(o.author)?;
-        let organization = c(o.organization)?;
-        let preprocessor = c(o.preprocessor)?;
-        let originating_system = c(o.originating_system)?;
-        let authorisation = c(o.authorisation)?;
-        let product_name = c(o.product_name)?;
-        let options = ffi::RwStepOptions {
-            schema: o.schema,
-            name: name.as_ptr(),
-            timestamp: timestamp.as_ptr(),
-            author: author.as_ptr(),
-            organization: organization.as_ptr(),
-            preprocessor: preprocessor.as_ptr(),
-            originating_system: originating_system.as_ptr(),
-            authorisation: authorisation.as_ptr(),
-            product_name: product_name.as_ptr(),
-            revolution_to_bspline: c_int::from(o.revolution_to_bspline),
+    /// The shape as the bytes of an AP214 STEP file in millimetres, one
+    /// product.
+    pub fn write_step(&self, header: &StepHeader<'_>) -> Result<Vec<u8>> {
+        let c = |s: &str| {
+            CString::new(s)
+                .map_err(|_| Error::new(ErrorKind::Write, "a STEP header field holds a NUL"))
+        };
+        let fields = [
+            c(header.name)?,
+            c(header.timestamp)?,
+            c(header.author)?,
+            c(header.organization)?,
+            c(header.preprocessor)?,
+            c(header.originating_system)?,
+            c(header.authorisation)?,
+            c(header.product)?,
+        ];
+        let raw = ffi::RwStepHeader {
+            name: fields[0].as_ptr(),
+            timestamp: fields[1].as_ptr(),
+            author: fields[2].as_ptr(),
+            organization: fields[3].as_ptr(),
+            preprocessor: fields[4].as_ptr(),
+            originating_system: fields[5].as_ptr(),
+            authorisation: fields[6].as_ptr(),
+            product: fields[7].as_ptr(),
         };
         let mut ptr = std::ptr::null_mut();
         let mut len = 0usize;
         let _kernel = kernel();
-        status(unsafe { ffi::rwocc_write_step(self.0, &options, &mut ptr, &mut len) })?;
+        // SAFETY: a live shape, a header whose strings outlive the call, and
+        // two out-parameters.
+        status(unsafe { ffi::rwocc_write_step(self.0.as_ptr(), &raw, &mut ptr, &mut len) })?;
+        if ptr.is_null() {
+            return Err(Error::new(ErrorKind::Write, "the kernel returned no bytes"));
+        }
+        // SAFETY: the shim's buffer of `len` bytes, freed right after the copy.
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
         unsafe { ffi::rwocc_bytes_free(ptr) };
         Ok(bytes)
-    }
-
-    /// The shape a STEP file holds.
-    pub fn read_step(data: &[u8]) -> Result<Shape> {
-        let _kernel = kernel();
-        Shape::take(unsafe { ffi::rwocc_read_step(data.as_ptr(), data.len()) })
     }
 }

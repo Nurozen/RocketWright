@@ -6,9 +6,12 @@
 #   scripts/step/check.sh [<out dir>]     (default target/step)
 #
 # 1. Lints the crate with the feature on.
-# 2. Runs the ten reference solids twice, each run in its own process writing
-#    its STEP files to <out>/run1 and <out>/run2, and requires the same file
-#    list and the same bytes (the kernel keeps process-wide counters).
+# 2. Runs the crate's tests twice: the ten reference solids (tests/cases.rs,
+#    trees lowered by rw-solid), the failure probes, the kit's lowered
+#    programs, and a subprocess test that the kernel prints nothing. Each run
+#    is its own process writing the ten STEP files to <out>/run1 and
+#    <out>/run2; the two must hold the same file list and the same bytes (the
+#    kernel keeps process-wide counters).
 # 3. Builds the linked probe with and without the kernel, strips copies, and
 #    records both sizes and the difference against the 20 MB budget (a
 #    warning, not a failure: the budget is enforced on the shipped binary).
@@ -49,7 +52,7 @@ say "clippy with the step feature"
 "$cargo" clippy -p rw-occt-sys --features step --all-targets --release -- -D warnings
 
 for run in run1 run2; do
-  say "the ten cases, $run"
+  say "the tests, $run"
   RW_STEP_CASES_OUT="$out/$run" "$cargo" test -p rw-occt-sys --features step --release -- --nocapture --test-threads=1 \
     2>&1 | tee "$out/$run.log"
 done
