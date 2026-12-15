@@ -229,6 +229,11 @@ fn bad_fixture() -> Files {
             pf = pf()
         ),
     ));
+    // Notice: C++ is scanned too (the STEP kernel's shim is C++).
+    f.push((
+        "crates/rw-project/cpp/shim.cpp".into(),
+        format!("// {pf} somewhere\nint shim() {{ return 0; }}\n", pf = pf()),
+    ));
     f.push((
         "NOTICE.md".into(),
         "# NOTICE\n\n## Ported source code\n\n| Project | License | Upstream | Used in |\n|---|---|---|---|\n| RocketPy | MIT | x | `crates/rw-aero/`, `crates/{gone,rw-aero/src/lib}.rs` |\n".into(),
@@ -324,7 +329,8 @@ fn self_test_in(base: &Path) -> Result<(), String> {
     let expect = [
         (Check::Denylist, 4), // package root, denylist class, oracle class, file name
         (Check::Citation, 5), // uncited, unknown lit-id, malformed, unclassified crate, non-physics cite
-        (Check::Notice, 4),   // Bogus project, unlisted file, no license, stale NOTICE path
+        // Bogus project, unlisted file, no license (TypeScript and C++), stale NOTICE path
+        (Check::Notice, 5),
         // rw-aero -> rw-project; rw-aero names the kernel; rw-api reaches
         // rw-solid, the kernel, and (once, at the first pure crate that
         // reaches it) the thread pool

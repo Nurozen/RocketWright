@@ -1,0 +1,23 @@
+[package]
+name = "rw-occt-sys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+# One STEP kernel per link.
+links = "rwocc"
+build = "build.rs"
+
+[features]
+# Compiles the C++ shim (cpp/rwocc.cpp) and links OpenCascade from the install
+# `make occt` builds (RW_OCCT_ROOT, RW_OCCT_LINK). Off by default: without it
+# this crate compiles nothing native and needs no C++ toolchain.
+step = []
+
+[dependencies]
+
+[build-dependencies]
+# Only used with the `step` feature; the build script returns before calling it
+# otherwise.
+cc = "1.8.0"

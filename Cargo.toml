@@ -21,11 +21,14 @@ members = [
     "crates/rw-project",
     "crates/rw-cli",
     "crates/rw-cea-sys",
+    "crates/rw-occt-sys",
     # wasm + tooling
     "crates/rw-wasm",
     "crates/xtask",
 ]
 # rw-cea-sys needs gfortran + the vendored CEA build; build it explicitly with -p.
+# rw-occt-sys is inert without its `step` feature, which needs a C++ compiler
+# and the OpenCascade install `make occt` builds; test it with -p as well.
 default-members = [
     "crates/rw-units",
     "crates/rw-model",

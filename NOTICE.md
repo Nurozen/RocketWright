@@ -106,3 +106,21 @@ is allowed here for `clipper2-rust`.
 | `rustc-hash` 2.1.4 | Apache-2.0 OR MIT | <https://github.com/rust-lang/rustc-hash> | `manifold-rust` |
 | `num-traits` 0.2.19, `cfg-if` 1.0.5, `rustversion` 1.0.23, `autocfg` 1.5.1 (already dependencies of other crates here) | MIT OR Apache-2.0 | their crates.io pages | `manifold-rust` and the crates above |
 | `libm` 0.2.16 (default features off) | MIT | <https://github.com/rust-lang/compiler-builtins> | `crates/rw-geom/`, `crates/rw-solid/` |
+
+### STEP kernel
+
+STEP export is the cargo feature `step`, off by default. With it,
+`crates/rw-occt-sys` compiles a C++ shim written for RocketWright and links
+OpenCascade as a library, static by default or shared with
+`RW_OCCT_LINK=shared`. OpenCascade's source is not in this repository:
+`make occt` (`scripts/build-occt.sh`) fetches the release pinned in
+`third_party/occt/PIN`, builds it unmodified, and installs its two licence
+texts beside the libraries (`share/doc/opencascade/`). It is the one LGPL
+component RocketWright links, an exception to the list above; none of its
+code is copied into RocketWright's own source, and a build without the
+feature contains none of it.
+
+| Component | Version | License | Upstream | Brought in by |
+|---|---|---|---|---|
+| Open CASCADE Technology (OCCT), Copyright (c) OPEN CASCADE SAS | 8.0.2 (tag `V8_0_2`, commit `83f9abe9477af36e4ca218e1468068aed052779f`) | LGPL-2.1-only with the Open CASCADE exception 1.0 (upstream `LICENSE_LGPL_21.txt`, `OCCT_LGPL_EXCEPTION.txt`) | <https://github.com/Open-Cascade-SAS/OCCT> | `crates/rw-occt-sys/` with feature `step` |
+| `cc` 1.8.0, with `shlex` 2.0.1 and `find-msvc-tools` 0.1.14 (build-time only; already build dependencies of `blake3`) | MIT OR Apache-2.0 | <https://github.com/rust-lang/cc-rs> | `crates/rw-occt-sys/build.rs` |

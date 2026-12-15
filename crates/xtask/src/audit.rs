@@ -62,6 +62,7 @@ pub const NON_PHYSICS_CRATES: &[&str] = &[
     "rw-project",
     "rw-cli",
     "rw-cea-sys",
+    "rw-occt-sys",
     "xtask",
 ];
 
@@ -91,6 +92,8 @@ pub const PURE_FORBIDDEN_DEPS: &[&str] = &[
     "rw-project",
     "rw-cli",
     "rw-cea-sys",
+    // the STEP kernel's C++ shim: native only, never in the wasm build
+    "rw-occt-sys",
     "xtask",
     // randomness, async runtimes, fs watchers, git
     "rand",
@@ -137,7 +140,8 @@ pub const MOTORS_DIR: &str = "lib/motors/";
 
 /// File extensions treated as source when looking for `Ported from` notes.
 const SOURCE_EXTS: &[&str] = &[
-    "rs", "ts", "tsx", "js", "mjs", "cjs", "py", "sh", "wgsl", "glsl", "f90", "c", "h",
+    "rs", "ts", "tsx", "js", "mjs", "cjs", "py", "sh", "wgsl", "glsl", "f90", "c", "h", "cpp",
+    "hpp", "cc",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
