@@ -20,8 +20,10 @@ use serde_json::{Map, Value, json};
 
 use crate::mcp::{PROTOCOL_VERSION, dispatch, meta, socket};
 
-/// How long a forwarded call may take.
-pub const FORWARD_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a forwarded call may take. A part export with a merged fin can
+/// or many children runs under the owner's session for minutes on a slow
+/// machine (R3.5, deviation 15), so the wait is five minutes.
+pub const FORWARD_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Where a CLI command runs.
 #[derive(Debug, Clone, PartialEq, Eq)]

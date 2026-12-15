@@ -518,3 +518,152 @@ fn fuse_kit_line_contact_merge_is_typed_error() {
     let (_, _, solid) = printed(&m);
     assert_eq!(solid.parts, 2);
 }
+
+/// A box in the body frame, in the half-plane through the body axis at
+/// `roll` (0 on +Y, towards +Z): `x` along the body, `y` out from the axis,
+/// `z` across.
+fn radial_probe(roll: f64, x: [f64; 2], y: [f64; 2], z: [f64; 2]) -> Node {
+    let outer = Contour2::Path {
+        start: [x[0], y[0]],
+        segs: vec![
+            Seg2::Line { to: [x[1], y[0]] },
+            Seg2::Line { to: [x[1], y[1]] },
+            Seg2::Line { to: [x[0], y[1]] },
+            Seg2::Line { to: [x[0], y[0]] },
+        ],
+    };
+    let plate = Node::new(
+        "probe/plate",
+        None,
+        Op::Extrude {
+            region: Region2 {
+                outer,
+                holes: Vec::new(),
+            },
+            height: z[1] - z[0],
+        },
+    );
+    let m = compose(&rot_x(snap_angle(roll)), &translation([0.0, 0.0, z[0]]));
+    Node::new(
+        "probe",
+        None,
+        Op::Transform {
+            m,
+            child: Box::new(plate),
+        },
+    )
+}
+
+/// The roll of the point `p` of the body frame about the body axis.
+fn roll_of(p: [f64; 3]) -> f64 {
+    p[2].atan2(p[1])
+}
+
+/// The merge's first `n` operands alone, as one union.
+fn first_operands(m: &Merged, n: usize) -> Node {
+    let Op::Union(operands) = &m.tree.op else {
+        panic!("a merge is a union");
+    };
+    Node::new("some", None, Op::Union(operands[..n].to_vec()))
+}
+
+#[test]
+fn fuse_kit_lug_rib_joins_the_body_and_keeps_the_bore_clear() {
+    let model = kit();
+    let m = merged(&model, &["body", "lug"]);
+    assert_eq!(m.name, "body-merged");
+    let Op::Union(operands) = &m.tree.op else {
+        panic!("a merge is a union");
+    };
+    let ids: Vec<&str> = operands.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["body/slotted", "lug/instance-1", "lug/fuse-1"]);
+    assert_eq!(operands[2].source.as_deref(), Some("lug"));
+    // The rib in its own frame: the lug's 40 mm, 5 mm wide (half the lug's
+    // 10 mm), from 1 mm inside the body's 49 mm surface up to the middle of
+    // the lug's wall under its axis, 54 - 4.5 mm out.
+    let Op::Transform { m: frame, child } = &operands[2].op else {
+        panic!("the rib is placed by one transform");
+    };
+    let b = bounds(child, &IDENTITY).unwrap();
+    assert_eq!(b.min, [240.0, 48.0, -2.5]);
+    assert_eq!(b.max, [280.0, 49.5, 2.5]);
+    // It points from the body axis through the lug's axis (to the grid the
+    // lug's shift is rounded to).
+    let Op::Transform { m: lug, .. } = &operands[1].op else {
+        panic!("the lug is placed by one transform");
+    };
+    let axis = apply(frame, [260.0, 54.0, 0.0]);
+    let lug_axis = apply(lug, [260.0, 0.0, 0.0]);
+    for k in 0..3 {
+        assert!(
+            (axis[k] - lug_axis[k]).abs() < 1e-6,
+            "{axis:?} {lug_axis:?}"
+        );
+    }
+    let roll = roll_of(lug_axis);
+
+    // One part, in both placements.
+    let opts = options(&m);
+    let design = meshed(&m.tree, &opts);
+    check_merged(&m.tree, &design, &opts).unwrap();
+    assert_eq!(design.parts, 1);
+    let (_, _, solid) = printed(&m);
+    assert_eq!(solid.parts, 1);
+    assert_eq!(expect_after(m.expect, solid.parts), Topology::SIMPLE);
+
+    // The rib fills the corner beside the line where the lug meets the
+    // tube, outside both; without it that corner is empty.
+    let corner = radial_probe(roll, [245.0, 275.0], [49.05, 49.2], [1.8, 2.4]);
+    let filled = shared_volume(&m.tree, corner.clone(), &opts);
+    assert!((filled - 30.0 * 0.15 * 0.6).abs() < 1e-6, "{filled}");
+    assert_eq!(shared_volume(&first_operands(&m, 2), corner, &opts), 0.0);
+    // The lug's bore stays clear along its whole length.
+    let bore = radial_probe(roll, [240.5, 279.5], [51.0, 57.0], [-2.0, 2.0]);
+    assert_eq!(shared_volume(&m.tree, bore, &opts), 0.0);
+    // And the rib stops short of the body's bore.
+    let body_bore = radial_probe(roll, [245.0, 275.0], [46.5, 46.95], [-1.0, 1.0]);
+    assert_eq!(shared_volume(&m.tree, body_bore, &opts), 0.0);
+}
+
+#[test]
+fn fuse_kit_button_base_reaches_into_the_body() {
+    let model = kit();
+    let m = merged(&model, &["body", "button"]);
+    let Op::Union(operands) = &m.tree.op else {
+        panic!("a merge is a union");
+    };
+    let ids: Vec<&str> = operands.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["body/slotted", "button/instance-1", "button/fuse-1"]);
+    // Under the foot: a disc of the foot's 11 mm, 1 mm deep (half the
+    // body's 2 mm wall), placed as the button is.
+    let (Op::Transform { m: button, .. }, Op::Transform { m: frame, child }) =
+        (&operands[1].op, &operands[2].op)
+    else {
+        panic!("the button and its disc are placed by one transform each");
+    };
+    assert_eq!(button, frame);
+    let b = bounds(child, &IDENTITY).unwrap();
+    assert_eq!(b.min, [-5.5, -5.5, -1.0]);
+    assert_eq!(b.max, [5.5, 5.5, 0.0]);
+    let foot = apply(frame, [0.0, 0.0, 0.0]);
+    let roll = roll_of(foot);
+    assert!(((foot[1] * foot[1] + foot[2] * foot[2]).sqrt() - 49.0).abs() < 1e-6);
+
+    let opts = options(&m);
+    let design = meshed(&m.tree, &opts);
+    check_merged(&m.tree, &design, &opts).unwrap();
+    assert_eq!(design.parts, 1);
+    let (_, _, solid) = printed(&m);
+    assert_eq!(solid.parts, 1);
+
+    // The flat foot leaves a gap over the round tube towards its edge; the
+    // disc fills it, and without the disc it is empty.
+    let x = foot[0];
+    let gap = radial_probe(roll, [x - 1.0, x + 1.0], [48.96, 48.99], [3.0, 4.0]);
+    let filled = shared_volume(&m.tree, gap.clone(), &opts);
+    assert!((filled - 2.0 * 0.03 * 1.0).abs() < 1e-6, "{filled}");
+    assert_eq!(shared_volume(&first_operands(&m, 2), gap, &opts), 0.0);
+    // The disc stops short of the body's bore.
+    let bore = radial_probe(roll, [x - 4.0, x + 4.0], [46.5, 46.95], [-1.0, 1.0]);
+    assert_eq!(shared_volume(&m.tree, bore, &opts), 0.0);
+}

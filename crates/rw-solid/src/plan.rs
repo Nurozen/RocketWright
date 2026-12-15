@@ -10,14 +10,14 @@
 use serde::{Deserialize, Serialize};
 
 use rw_geom::segments::{MIN_CIRCLE_SEGMENTS, circle_segments};
-use rw_model::{ComponentType, Diagnostic, EvalComponent, EvaluatedModel};
+use rw_model::{AnchorKind, ComponentType, Diagnostic, EvalComponent, EvaluatedModel};
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::fuse::merge;
 use crate::outline::{is_flat, outline};
 use crate::place::{Placement, Rest, bed_offsets, print_place_tree};
 use crate::produce::{ProduceCtx, apply_cuts, apply_tab_slots, exportable, produce};
-use crate::tree::{IDENTITY, Mat34, Node, Op, Region2, bounds, contour_box, mm};
+use crate::tree::{Bbox, IDENTITY, Mat34, Node, Op, Region2, bounds, contour_box, mm, snap_mm};
 
 /// Default chord tolerance (R3.2), millimetres.
 pub const DEFAULT_TOLERANCE_MM: f64 = 0.01;
@@ -192,8 +192,8 @@ impl Topology {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlannedSolid {
     /// The file stem and object name: `<id>`, `<id>-<n>` for one of several
-    /// instances, `<id>-part<n>` for one of a component's separate bodies,
-    /// `<first-id>-merged` for a merge.
+    /// instances, `<id>-part<k>` for one of a component's separate bodies,
+    /// `<id>-<n>-part<k>` for both, `<first-id>-merged` for a merge.
     pub name: String,
     /// The components whose material is in this solid, first selected first.
     pub component_ids: Vec<String>,
@@ -293,36 +293,47 @@ pub const REASON_NO_STEP: &str = "This build cannot write STEP";
 /// Plans the export of `request` from `model`.
 ///
 /// The selection is the ids of `request.components` in the order given, an
-/// id listed twice taken once.
-/// - Without `merge`, each component gives its own solid (one per separate
-///   body), one instance of it (R2.4), with its cut children subtracted
-///   (R1.6) and, unless `tab_slots` is off, a slot for each fin tab that
-///   enters it (R1.8).
-/// - With `merge`, the whole selection is one solid named
-///   `<first-id>-merged` ([`crate::fuse::merge`]): every instance of every
-///   component, children extended into parents that are also selected, and
-///   no slot for a fin set that is in the merge. Its [`PlannedSolid::expect`]
-///   counts one solid until the caller has evaluated it
-///   ([`crate::fuse::expect_after`]), and the caller must run
+/// id listed twice taken once. With `include_children` (R2.2) each selected
+/// component is followed by the parts mounted on it and inside it
+/// ([`children_of`]): surface and inner children, recursively, never the
+/// axial chain, in station order (deviation 6). A child that is a cut is
+/// already in its parent and is left out without a word; a child of a kind
+/// with no solid, or whose solid has no volume, is left out and listed in
+/// [`ExportPlan::skipped`] with a reason.
+/// - Without `merge`, each component gives its own solids (R2.4): one
+///   instance, or with `instances = all` every instance, named `<id>-<n>`
+///   from 1 when the component has several; and one solid per separate body
+///   of each, `<id>-part<k>` (deviation 3), `<id>-<n>-part<k>` for both.
+///   Each has its cut children subtracted (R1.6) and, unless `tab_slots` is
+///   off, a slot for each fin tab that enters it (R1.8).
+/// - With `merge`, the whole selection, children included, is one solid
+///   named `<first-id>-merged` ([`crate::fuse::merge`]): every instance of
+///   every component, children extended into parents that are also
+///   selected, and no slot for a fin set that is in the merge. Its
+///   [`PlannedSolid::expect`] counts one solid until the caller has
+///   evaluated it ([`crate::fuse::expect_after`]), and the caller must run
 ///   [`crate::fuse::check_merged`] on the evaluated mesh.
 ///
 /// Files (R7.2): one per solid, named after it, except 3MF, which holds every
 /// solid in one file named after the first id (or the merged solid), the
-/// solids set out along +X in `print` placement. Coaxial solids that share a
-/// file share the segment count of the largest radius among them (R3.2).
+/// solids set out along +X in `print` placement, [`BED_GAP_MM`] apart, in
+/// selection order with children after their parent (R2.5). Coaxial solids
+/// that share a file share the segment count of the largest radius among
+/// them (R3.2); a solid alone in its file takes the count of its
+/// component's largest radius. [`ExportPlan::placed_bounds`] gives each
+/// solid's box in its file, the build-item offset included.
 ///
 /// Errors (R6.3): an unknown component id; a cut, a kind that cannot be
-/// exported or a part with no volume; an option out of range; a format that
-/// cannot hold the selection; STEP in a build without it (`caps.step`); an
-/// empty selection; two solids that would be written under one file name.
-///
-/// Not built yet, and answered with [`SolidErrorKind::NotImplemented`]:
-/// `include_children`, and `instances = all` without `merge`.
+/// exported or a part with no volume asked for by id; an option out of
+/// range; a format that cannot hold the selection, children included; STEP
+/// in a build without it (`caps.step`); an empty selection; two solids that
+/// would be written under one file name.
 ///
 /// A solid's tree is in the body frame, with one exception: in `print`
 /// placement a part that rests as built (a single fin, a rail button) is
 /// the producer's own flat part, with no instance transform and so no cant
-/// (R1.9).
+/// (R1.9). Its cuts and slots are made in the body frame at that instance
+/// and carried back into the part frame with it, so they are still there.
 /// cite: n/a selection and layout of solid trees (producers cite their shapes)
 pub fn plan(
     model: &EvaluatedModel,
@@ -347,9 +358,17 @@ pub fn plan(
             )
         });
     }
-    not_built_yet(request)?;
 
+    let ctx = ProduceCtx {
+        model,
+        tolerance_mm: options.tolerance_mm,
+    };
     let selected = selection(model, &request.components)?;
+    let (selected, skipped) = if options.include_children {
+        with_children(&ctx, &selected)?
+    } else {
+        (selected, Vec::new())
+    };
     let kinds: Vec<ComponentType> = selected.iter().map(|c| c.shape.component_type()).collect();
     // A merged solid is never a flat part, whatever went into it.
     let formats = format_availability(if options.merge { &[] } else { &kinds }, caps);
@@ -378,10 +397,6 @@ pub fn plan(
         ));
     }
 
-    let ctx = ProduceCtx {
-        model,
-        tolerance_mm: options.tolerance_mm,
-    };
     let mut solids: Vec<PlannedSolid> = Vec::new();
     // Each solid's largest radius about the body axis, when it is coaxial.
     let mut coaxial: Vec<Option<f64>> = Vec::new();
@@ -482,12 +497,46 @@ pub fn plan(
     Ok(ExportPlan {
         solids,
         files,
-        skipped: Vec::new(),
+        skipped,
         approximated: Vec::new(),
         options,
         formats,
         diagnostics: Vec::new(),
     })
+}
+
+impl ExportPlan {
+    /// The box of each solid in the frame of the file that holds it, in
+    /// [`ExportPlan::solids`] order: its tree's bounds once placed
+    /// ([`crate::tree::bounds`] of [`PlannedSolid::place`]), moved by its
+    /// 3MF build-item offset. Nothing is evaluated, so for a curved outline
+    /// the box may be a little larger than the mesh's; for a revolve stood
+    /// on the bed it is the mesh's box. `None` for a solid with no bounds or
+    /// in no file.
+    /// cite: n/a bounding boxes moved by build-item offsets, no physics
+    #[must_use]
+    pub fn placed_bounds(&self) -> Vec<Option<Bbox>> {
+        let mut offsets: Vec<Option<[f64; 3]>> = vec![None; self.solids.len()];
+        for file in &self.files {
+            for (&index, offset) in file.solids.iter().zip(&file.offsets_mm) {
+                if let Some(slot) = offsets.get_mut(index) {
+                    *slot = Some(*offset);
+                }
+            }
+        }
+        self.solids
+            .iter()
+            .zip(offsets)
+            .map(|(s, offset)| {
+                let b = bounds(&s.tree, &s.place)?;
+                let d = offset?;
+                Some(Bbox {
+                    min: [0, 1, 2].map(|k| b.min[k] + d[k]),
+                    max: [0, 1, 2].map(|k| b.max[k] + d[k]),
+                })
+            })
+            .collect()
+    }
 }
 
 /// The first selected id.
@@ -533,9 +582,114 @@ fn selection<'a>(
     Ok(selected)
 }
 
+/// The selection with the children of each selected component after it
+/// (R2.2), and the children left out with a reason each. A component
+/// already in the list is not taken again, so a child also named by id
+/// keeps its first place. A child of a kind with no solid, or whose solid has
+/// no volume, is skipped; any other producer error is the plan's error.
+fn with_children<'a>(
+    ctx: &ProduceCtx<'a>,
+    selected: &[&'a EvalComponent],
+) -> Result<(Vec<&'a EvalComponent>, Vec<Skipped>), SolidError> {
+    let mut out: Vec<&'a EvalComponent> = Vec::with_capacity(selected.len());
+    let mut skipped: Vec<Skipped> = Vec::new();
+    for &parent in selected {
+        if !out.iter().any(|c| c.id == parent.id) {
+            out.push(parent);
+        }
+        for child in children_of(ctx.model, parent) {
+            let known =
+                out.iter().any(|c| c.id == child.id) || skipped.iter().any(|s| s.id == child.id);
+            if known {
+                continue;
+            }
+            let kind = child.shape.component_type();
+            if !exportable(kind) {
+                skipped.push(Skipped {
+                    id: child.id.clone(),
+                    reason: format!(
+                        "A {} has no solid to export.",
+                        kind.name().replace('_', " ")
+                    ),
+                });
+                continue;
+            }
+            match produce(ctx, child) {
+                Ok(_) => out.push(child),
+                Err(e) if e.kind == SolidErrorKind::NotExportable => skipped.push(Skipped {
+                    id: child.id.clone(),
+                    reason: sentence(&e.message),
+                }),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok((out, skipped))
+}
+
+/// The parts mounted on and inside `parent` (R2.2): every component whose
+/// chain of parents reaches `parent` through surface and inner links only,
+/// so never the next section of the axial chain, and never through a cut
+/// (a cut is in its parent already, and what hangs from it with it). In
+/// station order, fore first, a tie kept in model order (deviation 6: the
+/// kit's `body` gives `lug`, `bulkhead`, `coupler`, `fins`, `fins_airfoil`,
+/// `mount`, `ring_fwd`, `button`, `ring_aft`, with its parachute `chute`
+/// among them at its station; the cut `vents` is not there). Kinds with no
+/// solid are in the list; the caller decides what to do with them.
+/// cite: n/a walk of the component tree, no physics
+#[must_use]
+pub fn children_of<'a>(
+    model: &'a EvaluatedModel,
+    parent: &EvalComponent,
+) -> Vec<&'a EvalComponent> {
+    let find = |id: &str| model.components.iter().find(|c| c.id == id);
+    let under = |c: &EvalComponent| -> bool {
+        let mut at = c;
+        // A parent chain longer than the model has components is a loop.
+        for _ in 0..model.components.len() {
+            if at.cut || at.containment == AnchorKind::Axial {
+                return false;
+            }
+            match at.parent.as_deref() {
+                Some(p) if p == parent.id => return true,
+                Some(p) => match find(p) {
+                    Some(up) => at = up,
+                    None => return false,
+                },
+                None => return false,
+            }
+        }
+        false
+    };
+    let mut found: Vec<&EvalComponent> = model
+        .components
+        .iter()
+        .filter(|c| c.id != parent.id && under(c))
+        .collect();
+    // Stations on the 1e-6 mm grid, so last-bit noise in the model never
+    // reorders two parts the model puts at one station.
+    found.sort_by(|a, b| snap_mm(mm(a.x_fore)).total_cmp(&snap_mm(mm(b.x_fore))));
+    found
+}
+
+/// A producer's message as one sentence: a capital first letter and a full
+/// stop.
+fn sentence(message: &str) -> String {
+    let mut chars = message.chars();
+    let mut out: String = match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    };
+    if !out.ends_with('.') {
+        out.push('.');
+    }
+    out
+}
+
 /// The solids of one component exported on its own, each with its largest
 /// radius about the body axis when it is coaxial: one solid per separate
-/// body, of the component's first instance, with cuts and tab slots applied.
+/// body of the component's first instance, or of every instance with
+/// `instances = all`, with cuts and tab slots applied.
 fn component_solids(
     ctx: &ProduceCtx<'_>,
     component: &EvalComponent,
@@ -562,64 +716,128 @@ fn component_solids(
         outline(ctx, component).ok()
     };
 
-    let several = part.bodies.len() > 1;
-    let mut solids = Vec::with_capacity(part.bodies.len());
-    for (k, expect) in part.expect.iter().enumerate() {
-        let name = if several {
-            format!("{id}-part{}", k + 1)
-        } else {
-            id.clone()
-        };
-        // A part that rests as built (a fin, a rail button) is never a
-        // parent, so it has no cuts and no slots; the hooks need the body
-        // frame, which this path leaves out.
-        let as_built = options.placement == Placement::Print && part.rest == Rest::AsBuilt;
-        let (tree, cuts, tab_slots) = if as_built {
-            let Some(flat_part) = part.bodies.get(k) else {
+    let instances = match options.instances {
+        Instances::One => 1,
+        Instances::All => part.instances.len(),
+    };
+    let several_instances = instances > 1;
+    let several_bodies = part.bodies.len() > 1;
+    // A part that rests as built (a fin, a rail button) is printed as the
+    // producer made it, in its part frame.
+    let as_built = options.placement == Placement::Print && part.rest == Rest::AsBuilt;
+    // One count for every solid of the part: that of its largest radius
+    // about the body axis, or about its own axis when it is off the body's
+    // (R3.2).
+    let segments_of = |tree: &Node| {
+        part.coaxial_radius_mm
+            .or_else(|| own_radius_mm(tree))
+            .map_or(MIN_CIRCLE_SEGMENTS, |r| {
+                circle_segments(r, options.tolerance_mm)
+            })
+    };
+    let mut solids = Vec::with_capacity(instances * part.bodies.len());
+    for i in 0..instances {
+        for (k, expect) in part.expect.iter().enumerate() {
+            let mut name = id.clone();
+            if several_instances {
+                name.push_str(&format!("-{}", i + 1));
+            }
+            if several_bodies {
+                name.push_str(&format!("-part{}", k + 1));
+            }
+            // Cuts and slots are placed in the body frame, so they are made
+            // on the body at this instance whatever the placement.
+            let Some(in_body) = part.body_at(k, i) else {
                 return Err(named(no_body()));
             };
-            (flat_part.clone(), 0, 0)
-        } else {
-            let Some(tree) = part.body_at(k, 0) else {
-                return Err(named(no_body()));
-            };
-            let (tree, cuts) = apply_cuts(ctx, component, tree).map_err(named)?;
+            let (tree, cuts) = apply_cuts(ctx, component, in_body.clone()).map_err(named)?;
             let (tree, tab_slots) = if options.tab_slots {
                 apply_tab_slots(ctx, component, tree, options.slot_clearance_mm, &[])
                     .map_err(named)?
             } else {
                 (tree, 0)
             };
-            (tree, cuts, tab_slots)
-        };
-        let place = match options.placement {
-            Placement::Design => IDENTITY,
-            Placement::Print => print_place_tree(part.rest, &tree).map_err(named)?,
-        };
-        // One count for every solid of the part: that of its largest radius
-        // about the body axis, or about its own axis when it is off the
-        // body's (R3.2).
-        let radius = part.coaxial_radius_mm.or_else(|| own_radius_mm(&tree));
-        let segments = radius.map_or(MIN_CIRCLE_SEGMENTS, |r| {
-            circle_segments(r, options.tolerance_mm)
-        });
-        solids.push((
-            PlannedSolid {
-                name,
-                component_ids: vec![id.clone()],
-                instance: None,
-                tree,
-                place,
-                segments,
-                cuts,
-                tab_slots,
-                outline: flat.clone(),
-                expect: *expect,
-            },
-            part.coaxial_radius_mm,
-        ));
+            let tree = if as_built {
+                let (Some(flat_part), Some(m)) = (part.bodies.get(k), part.instances.get(i)) else {
+                    return Err(named(no_body()));
+                };
+                if cuts == 0 && tab_slots == 0 {
+                    flat_part.clone()
+                } else {
+                    into_part_frame(tree, &in_body, flat_part, &rigid_inverse(m)).map_err(named)?
+                }
+            } else {
+                tree
+            };
+            let place = match options.placement {
+                Placement::Design => IDENTITY,
+                Placement::Print => print_place_tree(part.rest, &tree).map_err(named)?,
+            };
+            let segments = segments_of(&tree);
+            solids.push((
+                PlannedSolid {
+                    name,
+                    component_ids: vec![id.clone()],
+                    instance: several_instances.then(|| u32::try_from(i + 1).unwrap_or(u32::MAX)),
+                    tree,
+                    place,
+                    segments,
+                    cuts,
+                    tab_slots,
+                    outline: flat.clone(),
+                    expect: *expect,
+                },
+                part.coaxial_radius_mm,
+            ));
+        }
     }
     Ok(solids)
+}
+
+/// `tree`, which the cut and slot hooks built on `in_body` (one body at one
+/// instance, in the body frame), rebuilt on `flat`, the same body in its
+/// part frame: `in_body` is replaced by `flat`, and every cutter the hooks
+/// added is moved by `to_part`, the inverse of the instance transform. The
+/// hooks keep the body they were given as the untouched base of each
+/// difference they add, which is what makes this exact.
+fn into_part_frame(
+    tree: Node,
+    in_body: &Node,
+    flat: &Node,
+    to_part: &Mat34,
+) -> Result<Node, SolidError> {
+    if tree == *in_body {
+        return Ok(flat.clone());
+    }
+    let Node { id, source, op } = tree;
+    match op {
+        Op::Difference { base, cutters } => Ok(Node {
+            id,
+            source,
+            op: Op::Difference {
+                base: Box::new(into_part_frame(*base, in_body, flat, to_part)?),
+                cutters: cutters.into_iter().map(|c| c.moved(*to_part)).collect(),
+            },
+        }),
+        _ => Err(SolidError::new(
+            SolidErrorKind::InvalidTree,
+            "a cut or a slot is not a difference on the part it was made on",
+        )
+        .at_node(id)),
+    }
+}
+
+/// The inverse of a rigid transform: the rotation transposed, and the
+/// shift turned back by it and negated.
+fn rigid_inverse(m: &Mat34) -> Mat34 {
+    let mut out = IDENTITY;
+    for r in 0..3 {
+        for c in 0..3 {
+            out[r][c] = m[c][r] + 0.0;
+        }
+        out[r][3] = -(0..3).map(|c| m[c][r] * m[c][3]).sum::<f64>() + 0.0;
+    }
+    out
 }
 
 /// The one solid of a merged selection (R2.3), with its largest radius about
@@ -745,20 +963,6 @@ fn filled_options(request: &PartRequest) -> Result<ExportOptions, SolidError> {
         min_wall_mm,
         bed_mm,
     })
-}
-
-/// The options the planner does not act on yet, each refused by name so a
-/// caller never gets one solid where it asked for several. A merge always
-/// takes every instance (R2.4), so `instances = all` is no different there.
-fn not_built_yet(request: &PartRequest) -> Result<(), SolidError> {
-    let what = if request.include_children {
-        "`include_children` is not built yet: pass the id of each part"
-    } else if request.instances == Instances::All && !request.merge {
-        "`instances = all` is not built yet: one instance is exported"
-    } else {
-        return Ok(());
-    };
-    Err(SolidError::new(SolidErrorKind::NotImplemented, what))
 }
 
 fn no_body() -> SolidError {

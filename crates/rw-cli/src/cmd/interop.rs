@@ -209,8 +209,30 @@ fn size_mm(solids: &[Value], names: &[&str]) -> Option<String> {
     })
 }
 
+/// `, 3 cuts, 2 tab slots`: what was applied to the solids in `names` (all
+/// of `solids` when the file names none), when anything was.
+fn applied(solids: &[Value], names: &[&str]) -> String {
+    let held = || {
+        solids
+            .iter()
+            .filter(|s| names.is_empty() || s["name"].as_str().is_some_and(|n| names.contains(&n)))
+    };
+    let sum = |key: &str| held().filter_map(|s| s[key].as_u64()).sum::<u64>();
+    let mut out = String::new();
+    for (n, one, many) in [
+        (sum("cuts"), "cut", "cuts"),
+        (sum("tab_slots"), "tab slot", "tab slots"),
+    ] {
+        if n > 0 {
+            out.push_str(&format!(", {n} {}", if n == 1 { one } else { many }));
+        }
+    }
+    out
+}
+
 /// What `rw export` prints: one line per file (with its size in mm for a
-/// part export), then what was skipped or approximated, then warnings.
+/// part export, and the cuts and tab slots applied when there are any), then
+/// what was skipped and why, or approximated, then warnings.
 fn export_human(v: &Value) -> String {
     let verb = if v["dry_run"].as_bool() == Some(true) {
         "would write"
@@ -241,7 +263,7 @@ fn export_human(v: &Value) -> String {
                 let size = if names.is_empty() && files.len() > 1 {
                     None
                 } else {
-                    size_mm(solids, &names)
+                    size_mm(solids, &names).map(|s| s + &applied(solids, &names))
                 };
                 lines.push(line(f, size));
             }
@@ -285,7 +307,15 @@ fn export_human(v: &Value) -> String {
 pub fn export(opts: &Opts, a: ExportArgs) -> CmdResult {
     let args = export_tool_args(&a)?;
     let allow_outside = a.allow_outside;
+    // The session is sent an absolute path; its errors show the one typed.
+    let sent = args["path"].as_str().map(str::to_string);
+    let typed = a.path.clone();
     let v = opts.call("export_file", args, None).map_err(|mut e| {
+        if let (Some(sent), Some(typed)) = (&sent, &typed)
+            && sent != typed
+        {
+            e.message = e.message.replace(sent.as_str(), typed);
+        }
         // The session's hint is for the agent's path; a person at a terminal has the flag.
         if !allow_outside && e.message.contains("outside the project") {
             e.hint = Some("pass --allow-outside to write there".into());
@@ -441,11 +471,17 @@ mod tests {
             "diagnostics": [{"code": "RW-W300", "severity": "warning", "path": "/c/fins",
                 "message": "fins is 0.5 mm thick, under the 0.8 mm minimum wall"}],
         });
+        let mut parts = parts;
+        parts["solids"][0]["tab_slots"] = json!(3);
+        parts["solids"][0]["cuts"] = json!(1);
+        parts["solids"][1]["cuts"] = json!(0);
         let lines: Vec<String> = export_human(&parts).lines().map(str::to_string).collect();
         assert_eq!(
             lines[..3],
             [
-                format!("wrote out/body.stl: 98 x 98 x 240 mm (100 bytes, sha256 {sha})"),
+                format!(
+                    "wrote out/body.stl: 98 x 98 x 240 mm, 1 cut, 3 tab slots (100 bytes, sha256 {sha})"
+                ),
                 format!("wrote out/fins.stl: 100 x 84 x 3 mm (1484 bytes, sha256 {sha})"),
                 "skipped chute: A parachute is not a printable part.".to_string(),
             ]
@@ -459,7 +495,9 @@ mod tests {
         one["files"] =
             json!([{"path": "body.3mf", "bytes": 5, "sha256": sha, "solids": ["body", "fins"]}]);
         assert!(
-            export_human(&one).starts_with("would write body.3mf: 100 x 98 x 240 mm (5 bytes"),
+            export_human(&one).starts_with(
+                "would write body.3mf: 100 x 98 x 240 mm, 1 cut, 3 tab slots (5 bytes"
+            ),
             "{}",
             export_human(&one)
         );

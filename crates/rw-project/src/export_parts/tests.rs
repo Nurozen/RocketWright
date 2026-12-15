@@ -147,14 +147,14 @@ fn export_parts_writes_one_kit_fin_and_reports_it() {
     assert_eq!(used.min_wall_mm, 0.8);
     assert_eq!(used.bed_mm, [256.0, 256.0, 256.0]);
 
-    // For this selection: STL yes; the others say why not.
+    // For this selection: STL and 3MF yes; the others say why not.
     let formats: Vec<(ExportFormat, bool)> =
         o.formats.iter().map(|f| (f.format, f.writable)).collect();
     assert_eq!(
         formats,
         [
             (ExportFormat::Stl, true),
-            (ExportFormat::ThreeMf, false),
+            (ExportFormat::ThreeMf, true),
             (ExportFormat::Step, false),
             (ExportFormat::Dxf, false),
             (ExportFormat::Svg, false),
@@ -172,7 +172,8 @@ fn export_parts_writes_one_kit_fin_and_reports_it() {
             ExportFormat::Rasp,
             ExportFormat::Glb,
             ExportFormat::Stl,
-            ExportFormat::Csv
+            ExportFormat::Csv,
+            ExportFormat::ThreeMf
         ]
     );
 
@@ -640,36 +641,216 @@ fn export_parts_solid_errors_become_api_errors() {
     );
 }
 
-/// What is asked for and not built yet is refused by name, never narrowed
-/// to one solid without saying so.
+/// The entries of a 3MF zip, by name.
+fn unzip(bytes: &[u8]) -> BTreeMap<String, String> {
+    use std::io::Read as _;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    let mut out = BTreeMap::new();
+    for k in 0..zip.len() {
+        let mut entry = zip.by_index(k).unwrap();
+        let mut text = String::new();
+        entry.read_to_string(&mut text).unwrap();
+        out.insert(entry.name().unwrap().to_string(), text);
+    }
+    out
+}
+
+/// R2.2, R2.4, R1.5, R6.1: children and every instance are exported, each
+/// solid in its own STL file, with the parts that have no solid listed with
+/// a reason.
 #[test]
-fn export_parts_refuses_what_is_not_built_yet() {
-    let d = kit("ep-later");
+fn export_parts_children_and_all_instances_write_a_file_each() {
+    let d = kit("ep-children");
     let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
-    let before = tree(d.path());
-    for i in [
+    let o = export(
+        &mut s,
         ExportFileIn {
             include_children: true,
             ..stl_of("body", Some("out/"))
         },
-        ExportFileIn {
-            include_children: true,
-            merge: true,
-            ..stl_of("body", Some("out/"))
-        },
+    )
+    .unwrap();
+    let ids: Vec<&str> = o.solids.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "body",
+            "lug",
+            "bulkhead",
+            "coupler",
+            "fins",
+            "fins_airfoil",
+            "mount",
+            "ring_fwd",
+            "button",
+            "ring_aft"
+        ]
+    );
+    assert_eq!(o.files.len(), 10);
+    for (file, id) in o.files.iter().zip(&ids) {
+        assert_eq!(file.path, format!("out/{id}.stl"));
+        assert!(d.path().join(&file.path).is_file(), "{id}");
+    }
+    assert_eq!(o.skipped, ["chute"]);
+    assert_eq!(o.skipped_reasons.len(), 1);
+    assert!(o.skipped_reasons[0].reason.ends_with('.'));
+    assert!(o.options.unwrap().include_children);
+    let ring = o.solids.iter().find(|s| s.name == "ring_fwd").unwrap();
+    assert_eq!(ring.cuts, 3);
+    assert_eq!(o.solids[0].tab_slots, 3);
+
+    let o = export(
+        &mut s,
         ExportFileIn {
             instances: Some(ExportInstances::All),
-            ..stl_of("fins", Some("out/"))
+            ..stl_of("fins", Some("out/each/"))
         },
-        ExportFileIn {
-            format: ExportFormat::ThreeMf,
-            ..stl_of("fins", Some("out/fins.3mf"))
-        },
-    ] {
-        let e = export(&mut s, i.clone()).unwrap_err();
-        assert_eq!(e.code, ApiErrorCode::NotImplemented, "{i:?}: {}", e.message);
+    )
+    .unwrap();
+    assert_eq!(o.files.len(), 3);
+    for (k, (file, solid)) in o.files.iter().zip(&o.solids).enumerate() {
+        let n = k + 1;
+        assert_eq!(file.path, format!("out/each/fins-{n}.stl"));
+        assert_eq!(solid.name, format!("fins-{n}"));
+        assert_eq!(solid.instance, Some(n as u32));
+        assert_eq!(solid.component_ids, ["fins"]);
+        assert_eq!(solid.triangles, Some(28));
+        assert!(d.path().join(&file.path).is_file());
     }
-    assert_eq!(tree(d.path()), before);
+}
+
+/// R5.2, R7.2, R6.1: 3MF is one file with one named object per solid and a
+/// build item each, 10 mm apart; the boxes are the file's, after the
+/// offset; the bytes are the same on every run.
+#[test]
+fn export_parts_writes_3mf() {
+    let d = kit("ep-3mf");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let three = |id: &str, path: Option<&str>| ExportFileIn {
+        format: ExportFormat::ThreeMf,
+        ..stl_of(id, path)
+    };
+    let o = export(&mut s, three("fins", Some("out/fins.3mf"))).unwrap();
+    let bytes = std::fs::read(d.path().join("out/fins.3mf")).unwrap();
+    assert_eq!(o.path, "out/fins.3mf");
+    assert_eq!(o.sha256, sha256_hex(&bytes));
+    assert_eq!(o.solids[0].triangles, Some(28));
+    assert!(o.files[0].entities.is_empty());
+    let entries = unzip(&bytes);
+    assert_eq!(
+        entries.keys().collect::<Vec<_>>(),
+        ["3D/3dmodel.model", "[Content_Types].xml", "_rels/.rels"]
+    );
+    let xml = &entries["3D/3dmodel.model"];
+    assert!(xml.contains("unit=\"millimeter\""), "{xml}");
+    assert!(xml.contains("<metadata name=\"Title\">Printable kit: fins</metadata>"));
+    assert!(xml.contains(&format!(
+        "<metadata name=\"Application\">RocketWright {}</metadata>",
+        env!("CARGO_PKG_VERSION")
+    )));
+    assert!(xml.contains("name=\"Fins (fins)\""), "{xml}");
+    assert_eq!(xml.matches("<item ").count(), 1);
+    assert!(
+        o.formats
+            .iter()
+            .any(|f| f.format == ExportFormat::ThreeMf && f.writable)
+    );
+    // The same export again: the same bytes.
+    let again = export(&mut s, three("fins", Some("out/fins.3mf"))).unwrap();
+    assert_eq!(again.sha256, o.sha256);
+
+    // A part and its children: one file, ten objects in a row on the bed.
+    let o = export(
+        &mut s,
+        ExportFileIn {
+            include_children: true,
+            ..three("body", Some("out/kit.3mf"))
+        },
+    )
+    .unwrap();
+    assert_eq!(o.files.len(), 1);
+    assert_eq!(o.files[0].path, "out/kit.3mf");
+    assert_eq!(o.files[0].solids.len(), 10);
+    assert_eq!(o.solids.len(), 10);
+    assert_eq!(o.skipped, ["chute"]);
+    let xml = &unzip(&std::fs::read(d.path().join("out/kit.3mf")).unwrap())["3D/3dmodel.model"];
+    assert_eq!(xml.matches("<object ").count(), 10);
+    assert_eq!(xml.matches("<item ").count(), 10);
+    assert!(xml.contains("name=\"Launch lug (lug)\""));
+    for pair in o.solids.windows(2) {
+        let gap = pair[1].min_mm[0] - pair[0].max_mm[0];
+        assert!(
+            (gap - 10.0).abs() < 1e-6,
+            "{} to {}: {gap}",
+            pair[0].name,
+            pair[1].name
+        );
+    }
+    assert!(
+        o.solids
+            .iter()
+            .all(|s| s.min_mm[2] == 0.0 && s.triangles.is_some())
+    );
+
+    // A dry run with no path names the file after the first id.
+    let dry = export(
+        &mut s,
+        ExportFileIn {
+            include_children: true,
+            dry_run: true,
+            ..three("body", None)
+        },
+    )
+    .unwrap();
+    assert_eq!(dry.path, "body.3mf");
+    assert_eq!(dry.sha256, o.sha256);
+
+    // Merged: one object holding both components.
+    let o = export(
+        &mut s,
+        ExportFileIn {
+            merge: true,
+            ..ExportFileIn {
+                components: names(&["body", "fins"]),
+                ..three("", Some("out/"))
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(o.path, "out/body-merged.3mf");
+    let xml = &unzip(&std::fs::read(d.path().join(&o.path)).unwrap())["3D/3dmodel.model"];
+    assert!(
+        xml.contains("name=\"Body tube + Fins (body-merged)\""),
+        "{xml}"
+    );
+}
+
+/// Deviation 12: a multi-file export may go to the project root, by `.` or
+/// by its absolute path; a new folder named with a trailing `/` is made.
+#[test]
+fn export_parts_writes_to_the_project_root_and_new_folders() {
+    let d = kit("ep-root");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let ids = ["fins", "lug"];
+    let o = export(&mut s, stl_of_all(&ids, Some("."))).unwrap();
+    assert_eq!(
+        o.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        ["fins.stl", "lug.stl"]
+    );
+    assert!(d.path().join("fins.stl").is_file() && d.path().join("lug.stl").is_file());
+    let abs = d.path().display().to_string();
+    let o = export(&mut s, stl_of_all(&ids, Some(&abs))).unwrap();
+    assert_eq!(o.path, "fins.stl");
+    let o = export(&mut s, stl_of_all(&ids, Some("brand/new/"))).unwrap();
+    assert_eq!(o.path, "brand/new/fins.stl");
+    assert!(d.path().join("brand/new/lug.stl").is_file());
+    // Without the slash, a folder that does not exist is one file.
+    let e = export(&mut s, stl_of_all(&ids, Some("brand/other"))).unwrap_err();
+    assert!(
+        e.message.starts_with("`brand/other` is one file"),
+        "{}",
+        e.message
+    );
 }
 
 fn stl_of_all(ids: &[&str], path: Option<&str>) -> ExportFileIn {
@@ -884,7 +1065,7 @@ fn export_parts_merge_counts_parts_and_refuses_line_contact() {
     let mut plan = plan_parts(&model, &i, false).unwrap();
     assert_eq!(plan.solids.len(), 1);
     assert_eq!(plan.solids[0].expect, rw_solid::Topology::SIMPLE);
-    let computed = compute(&mut plan, ExportFormat::Stl, Vec::new()).unwrap();
+    let computed = compute(&model, &mut plan, ExportFormat::Stl, Vec::new()).unwrap();
     assert_eq!(computed.out.solids[0].parts, 3);
     assert_eq!(
         plan.solids[0].expect,
@@ -895,7 +1076,7 @@ fn export_parts_merge_counts_parts_and_refuses_line_contact() {
     );
     // A part on its own keeps the count its producer expects.
     let mut plan = plan_parts(&model, &stl_of("ring_fwd", None), false).unwrap();
-    compute(&mut plan, ExportFormat::Stl, Vec::new()).unwrap();
+    compute(&model, &mut plan, ExportFormat::Stl, Vec::new()).unwrap();
     assert_eq!(plan.solids[0].expect, rw_solid::Topology::SIMPLE);
     drop(s);
 

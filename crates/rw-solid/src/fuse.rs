@@ -28,9 +28,8 @@
 //!    [`expect_after`] fills the connected-part count into the expected
 //!    topology.
 //!
-//! Built so far: the fin root. The rail button's base and the launch lug's
-//! rib arrive with their producers; until then such a child is merged as it
-//! is.
+//! A child of any other kind (a tube fin, a ring inside a tube) is merged as
+//! it is.
 
 use rw_model::{EvalComponent, EvalShape};
 
@@ -38,8 +37,11 @@ use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::{MeshOptions, MeshSolid, evaluate};
 use crate::place::{Placement, Rest, print_place_tree};
 use crate::plan::Topology;
+use crate::produce::small::{host_radius_mm, spool_up};
 use crate::produce::{ProduceCtx, apply_cuts, apply_tab_slots, produce};
-use crate::tree::{Contour2, IDENTITY, Mat34, Node, Op, Region2, Seg2, mm, snap_mm, translation};
+use crate::tree::{
+    Contour2, IDENTITY, Mat34, Node, Op, Region2, Seg2, compose, mm, snap_mm, translation,
+};
 
 /// Deepest a child is ever extended into its parent, millimetres.
 pub const MAX_FUSE_DEPTH_MM: f64 = 1.0;
@@ -329,7 +331,19 @@ pub fn merge(
 /// - a fin (trapezoidal, elliptical, freeform): a block the fin's thickness
 ///   wide under the whole root chord, from the root down by the fuse depth.
 ///   The planform above the root and the tab are untouched;
-/// - a rail button and a launch lug: none yet.
+/// - a rail button: a disc of the base's diameter under the foot, from the
+///   foot down to the fuse depth below the parent's outer surface (further
+///   by any gap the model leaves between the foot and the surface);
+/// - a launch lug: a rib half the lug's outer diameter wide, along the
+///   lug's whole length, from the middle of the lug's wall under its axis
+///   down to the fuse depth below the parent's outer surface. It stays
+///   below the bore, so the bore is clear;
+/// - any other child: none.
+///
+/// The parent's outer surface is taken where the model takes it for the
+/// child: half the diameter of a cylinder, otherwise the radius of the
+/// child's `fore` anchor. A lug's instance transform is a shift off the
+/// body axis; the rib points from the lug's axis towards the body axis.
 ///
 /// cite: n/a fuse extension of a child into its parent, no physics
 pub fn extend(
@@ -392,8 +406,29 @@ fn extension(
             let hi = on_root.fold(f64::NEG_INFINITY, f64::max);
             (fins, [lo, hi])
         }
-        // A rail button's base and a launch lug's rib arrive with their
-        // producers.
+        EvalShape::RailButton { od, .. } => {
+            let base = if child.radial > 0.0 {
+                mm(child.radial)
+            } else {
+                host_radius_mm(Some(parent), child)
+            };
+            let gap = (base - host_radius_mm(Some(parent), child)).max(0.0);
+            return base_drop(&child.id, mm(0.5 * od), snap_mm(gap + depth), frame, id);
+        }
+        EvalShape::LaunchLug {
+            length,
+            od,
+            id: bore,
+        } => {
+            let station = mm(child.x_fore);
+            let lug = Lug {
+                along: [station, station + mm(*length)],
+                outer: mm(0.5 * od),
+                bore: mm(0.5 * bore.min(*od)).max(0.0),
+            };
+            let surface = host_radius_mm(Some(parent), child);
+            return lug_rib(&child.id, &lug, surface - depth, frame, id);
+        }
         _ => return None,
     };
     root_drop(&child.id, root, mm(fins.thickness), depth, frame, id)
@@ -451,6 +486,118 @@ fn root_drop(
         Op::Transform {
             m: *frame,
             child: Box::new(Node::new(format!("{id}/centred"), Some(source), centred)),
+        },
+    ))
+}
+
+/// A rail button's base extension: a disc of radius `radius` (the foot's),
+/// `depth` long under the foot, in the button's part frame (axis +Z, foot on
+/// `z = 0`) moved by `frame`. It is built as the spool is (a revolve turned
+/// up by [`spool_up`]), so its top face and the foot are the same polygon.
+fn base_drop(source: &str, radius: f64, depth: f64, frame: &Mat34, id: &str) -> Option<Node> {
+    // Negated comparisons also turn away NaN.
+    if !(radius > 0.0 && depth > 0.0) {
+        return None;
+    }
+    let profile = Contour2::Path {
+        start: [-depth, 0.0],
+        segs: vec![
+            Seg2::Line { to: [0.0, 0.0] },
+            Seg2::Line { to: [0.0, radius] },
+            Seg2::Line {
+                to: [-depth, radius],
+            },
+            Seg2::Line { to: [-depth, 0.0] },
+        ],
+    };
+    let disc = Node::new(format!("{id}/disc"), Some(source), Op::Revolve { profile });
+    let up = Op::Transform {
+        m: spool_up(),
+        child: Box::new(disc),
+    };
+    if *frame == IDENTITY {
+        return Some(Node::new(id, Some(source), up));
+    }
+    Some(Node::new(
+        id,
+        Some(source),
+        Op::Transform {
+            m: *frame,
+            child: Box::new(Node::new(format!("{id}/up"), Some(source), up)),
+        },
+    ))
+}
+
+/// A launch lug as its rib needs it, millimetres: its stations fore and
+/// aft, its outer radius and its bore radius.
+struct Lug {
+    along: [f64; 2],
+    outer: f64,
+    bore: f64,
+}
+
+/// A launch lug's rib: a block `lug.outer` wide (half the outer diameter)
+/// along the lug's whole length, from `bottom` (the parent's surface less the
+/// fuse depth, as a radius) up to the middle of the lug's wall under its
+/// axis. `frame` is the lug's instance transform, a shift off the body axis:
+/// the rib lies in the plane through the body axis and the lug's axis, under
+/// the lug. `None` when the lug sits on the body axis or there is no room
+/// for a rib.
+fn lug_rib(source: &str, lug: &Lug, bottom: f64, frame: &Mat34, id: &str) -> Option<Node> {
+    let [x0, x1] = lug.along;
+    let [ty, tz] = [frame[1][3], frame[2][3]];
+    let reach = (ty * ty + tz * tz).sqrt();
+    // The lug's axis on the 1e-6 mm grid its dimensions are on, so a lug
+    // placed 54 mm out has its rib's top at exactly 49.5 mm.
+    let axis = snap_mm(reach);
+    let top = snap_mm(axis - 0.5 * (lug.outer + lug.bore));
+    let half = 0.5 * lug.outer;
+    // Negated comparisons also turn away NaN.
+    if !(axis > 0.0 && x1 > x0 && half > 0.0 && bottom < top) {
+        return None;
+    }
+    let outer = Contour2::Path {
+        start: [x0, bottom],
+        segs: vec![
+            Seg2::Line { to: [x1, bottom] },
+            Seg2::Line { to: [x1, top] },
+            Seg2::Line { to: [x0, top] },
+            Seg2::Line { to: [x0, bottom] },
+        ],
+    };
+    let plate = Node::new(
+        format!("{id}/plate"),
+        Some(source),
+        Op::Extrude {
+            region: Region2 {
+                outer,
+                holes: Vec::new(),
+            },
+            height: 2.0 * half,
+        },
+    );
+    let centred = Node::new(
+        format!("{id}/centred"),
+        Some(source),
+        Op::Transform {
+            m: translation([0.0, 0.0, -half]),
+            child: Box::new(plate),
+        },
+    );
+    // +Y turned to point from the body axis through the lug's axis, then
+    // the lug's shift along the body.
+    let (uy, uz) = (ty / reach, tz / reach);
+    let turn = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, uy, -uz, 0.0],
+        [0.0, uz, uy, 0.0],
+    ];
+    Some(Node::new(
+        id,
+        Some(source),
+        Op::Transform {
+            m: compose(&translation([frame[0][3], 0.0, 0.0]), &turn),
+            child: Box::new(centred),
         },
     ))
 }

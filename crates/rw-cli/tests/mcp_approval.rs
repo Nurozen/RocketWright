@@ -211,6 +211,37 @@ fn always_tools_ask_and_name_the_path() {
     assert!(why("import_file", json!({"path": "motors/c6.eng"})).is_some());
 }
 
+/// Deviation 11: an agent's export dry run still asks, and the card says it
+/// computes the export and writes nothing, in the same plain prose.
+#[test]
+fn an_export_dry_run_asks_and_says_it_writes_nothing() {
+    let parts = why(
+        "export_file",
+        json!({"format": "3mf", "path": "exports/", "components": ["body"], "dry_run": true}),
+    );
+    assert_eq!(
+        parts.as_deref(),
+        Some(r#"Dry run computes the export to "exports/", writes nothing"#)
+    );
+    let bare = why(
+        "export_file",
+        json!({"format": "stl", "components": ["fins"], "dry_run": true}),
+    );
+    assert_eq!(
+        bare.as_deref(),
+        Some("Dry run computes the export and writes nothing")
+    );
+    for r in [parts.unwrap(), bare.unwrap()] {
+        assert!(!r.contains("export_file") && !r.contains('`') && !r.contains('>'));
+        assert!(r.chars().count() <= 60, "{r}: over 60 characters");
+    }
+    // `dry_run: false` is an ordinary export.
+    assert_eq!(
+        why("export_file", json!({"path": "out.svg", "dry_run": false})).as_deref(),
+        Some(r#"Export writes "out.svg", outside the model"#)
+    );
+}
+
 /// CPW1R5A: the approval card shows the reason to the user, so it is plain
 /// prose: no tool ids, no comparison operators or code quotes, short.
 #[test]
@@ -443,6 +474,26 @@ fn always_and_network_calls_are_gated() {
     );
     assert_gated(&r, r#"Export writes "exports/out.svg", outside the model"#);
     assert!(!p.0.join("exports/out.svg").exists());
+    assert!(s.stop().success());
+}
+
+/// Deviation 11 through the sidecar: the dry run is gated with its own
+/// wording and nothing runs or is written before approval.
+#[test]
+fn an_export_dry_run_is_gated_with_its_own_wording() {
+    let p = TempProject::fixture("fixtures/printable-kit");
+    let mut s = Sidecar::started(&p.0);
+    let r = call(
+        &mut s.rpc,
+        "export_file",
+        json!({"format": "stl", "path": "exports/", "components": ["fins"], "dry_run": true}),
+        Some(unapproved()),
+    );
+    assert_gated(
+        &r,
+        r#"Dry run computes the export to "exports/", writes nothing"#,
+    );
+    assert!(!p.0.join("exports").exists());
     assert!(s.stop().success());
 }
 

@@ -281,7 +281,8 @@ fn step_export_without_the_backend_is_the_stable_error() {
 }
 
 /// The part formats and options are in the contract before their writers;
-/// each one not built yet answers a stable error and writes nothing.
+/// each one not built yet (DXF, SVG) answers a stable error, as does a part
+/// format or option with no components, and none writes anything.
 #[test]
 fn part_exports_answer_stable_errors_until_their_writers_land() {
     use rw_api::ApiErrorCode::{InvalidInput, NotImplemented};
@@ -300,24 +301,6 @@ fn part_exports_answer_stable_errors_until_their_writers_land() {
             json!({"format": "svg", "path": "out/fins.svg"}),
             NotImplemented,
             "svg export is not available yet",
-        ),
-        // Component selection: ids export to STL, one by one or merged
-        // (`export_parts`); the 3MF writer, children and all instances are
-        // not wired.
-        (
-            json!({"format": "3mf", "path": "out/kit.3mf", "components": ["body"], "include_children": true}),
-            NotImplemented,
-            "3mf export is not available yet",
-        ),
-        (
-            json!({"format": "stl", "path": "out/", "components": ["body"], "include_children": true}),
-            NotImplemented,
-            "`include_children` is not built yet",
-        ),
-        (
-            json!({"format": "stl", "components": ["fins"], "instances": "all", "dry_run": true}),
-            NotImplemented,
-            "`instances = all` is not built yet",
         ),
         // R2.1: 3MF holds parts only.
         (
@@ -383,7 +366,7 @@ fn an_export_dry_run_writes_nothing_and_needs_no_path() {
     );
     // The build says what it can write (R6.1); STEP is not in this one.
     let names: Vec<&str> = dry.writable_formats.iter().map(|f| f.name()).collect();
-    assert_eq!(names, ["ork", "rasp", "glb", "stl", "csv"]);
+    assert_eq!(names, ["ork", "rasp", "glb", "stl", "csv", "3mf"]);
 
     // The real export writes the bytes the dry run described, and reports as before.
     let real = export_json(&mut s, json!({"format": "stl", "path": "out/rocket.stl"})).unwrap();

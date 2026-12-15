@@ -2,13 +2,14 @@
 //! <id> ...` (component export, R7.3) and the errors of R6.3.
 //! `cargo test -p rw-cli --test export_parts`.
 //!
-//! Components export to STL: one solid and one file each, with tab slots
-//! and cut children applied, or the whole selection merged into one solid.
-//! The contract lists every other part format and option before it is
+//! Components export to STL, one solid and one file each, or to 3MF, one
+//! file with an object per solid; with tab slots and cut children applied,
+//! children and every instance on request, or the whole selection merged
+//! into one solid. The contract lists every part format before it is
 //! built, so the rest of the cases pin the stable answer a surface can rely
-//! on: STEP from a build without the backend, the formats and options not
-//! built yet, a part format with nothing selected, a dry run that writes
-//! nothing and records no history step.
+//! on: STEP from a build without the backend, DXF and SVG not built yet, a
+//! part format with nothing selected, a dry run that writes nothing and
+//! records no history step.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod common;
@@ -163,7 +164,7 @@ fn exports_one_kit_part_to_stl() {
         formats,
         [
             ("stl", true),
-            ("3mf", false),
+            ("3mf", true),
             ("step", false),
             ("dxf", false),
             ("svg", false)
@@ -171,7 +172,7 @@ fn exports_one_kit_part_to_stl() {
     );
     assert_eq!(
         v["writable_formats"],
-        json!(["ork", "rasp", "glb", "stl", "csv"])
+        json!(["ork", "rasp", "glb", "stl", "csv", "3mf"])
     );
 
     // Plain output: one line per file, its size in millimetres.
@@ -413,8 +414,9 @@ fn stl_part_errors_write_nothing() {
             "invalid_input",
             "is outside the project; nothing written",
         ),
-        // Selections that give several solids are refused until they are
-        // built, never narrowed to one.
+        // R7.2: every instance, or a part and its children, are several
+        // solids; one STL path for them is refused, never narrowed to one,
+        // and the path is shown as it was typed.
         (
             &[
                 "export",
@@ -425,15 +427,22 @@ fn stl_part_errors_write_nothing() {
                 "--instances",
                 "all",
             ],
-            1,
-            "not_implemented",
-            "`instances = all` is not built yet",
+            2,
+            "invalid_input",
+            "`out/x.stl` is one file, but this export writes 3 (fins-1.stl, fins-2.stl, fins-3.stl); nothing written",
         ),
         (
-            &["export", "stl", "out/", "--component", "body", "--children"],
-            1,
-            "not_implemented",
-            "`include_children` is not built yet",
+            &[
+                "export",
+                "stl",
+                "out/x.stl",
+                "--component",
+                "body",
+                "--children",
+            ],
+            2,
+            "invalid_input",
+            "`out/x.stl` is one file, but this export writes 10 (body.stl, lug.stl, ",
         ),
         // R7.2: several solids cannot go into one STL file.
         (
@@ -448,7 +457,7 @@ fn stl_part_errors_write_nothing() {
             ],
             2,
             "invalid_input",
-            "out/parts.stl` is one file, but this export writes 2 (body.stl, fins.stl); nothing written",
+            "`out/parts.stl` is one file, but this export writes 2 (body.stl, fins.stl); nothing written",
         ),
         // Every id of a merge is checked before anything is built.
         (
@@ -466,11 +475,39 @@ fn stl_part_errors_write_nothing() {
             "not_found",
             "no component `nope`",
         ),
+        // R6.3 for 3MF: the same id and kind errors, and the whole rocket
+        // is not a 3MF part.
         (
-            &["export", "3mf", "out/fins.3mf", "--component", "fins"],
+            &["export", "3mf", "out/x.3mf", "--component", "nope"],
             1,
-            "not_implemented",
-            "3mf export is not available yet",
+            "not_found",
+            "no component `nope`",
+        ),
+        (
+            &["export", "3mf", "out/x.3mf", "--component", "chute"],
+            2,
+            "invalid_input",
+            "`chute` cannot be exported: ",
+        ),
+        (
+            &["export", "3mf", "out/x.3mf"],
+            2,
+            "invalid_input",
+            "3mf export needs `components`",
+        ),
+        (
+            &[
+                "export",
+                "3mf",
+                "out/x.3mf",
+                "--component",
+                "fins",
+                "--tolerance",
+                "5mm",
+            ],
+            2,
+            "invalid_input",
+            "the tolerance must be from 0.001 mm to 1 mm, not 5 mm",
         ),
     ] {
         let mut with_json = args.to_vec();
@@ -582,14 +619,17 @@ fn several_components_write_a_file_each() {
     let lines: Vec<&str> = human.lines().collect();
     assert_eq!(lines.len(), 3, "{human}");
     assert!(
-        lines[0].starts_with("wrote out/body.stl: 98 x 98 x 240 mm ("),
+        lines[0].starts_with("wrote out/body.stl: 98 x 98 x 240 mm, 3 tab slots ("),
         "{human}"
     );
     assert!(
         lines[1].starts_with("wrote out/fins.stl: 100 x 84 x 3 mm ("),
         "{human}"
     );
-    assert!(lines[2].starts_with("wrote out/ring_fwd.stl: 94 x 94 x 6 mm ("));
+    assert!(
+        lines[2].starts_with("wrote out/ring_fwd.stl: 94 x 94 x 6 mm, 3 cuts ("),
+        "{human}"
+    );
 
     // R7.2: the number of solids, not the path, decides the layout.
     let before = files(t.path());
@@ -611,7 +651,7 @@ fn several_components_write_a_file_each() {
     assert!(o.stdout.is_empty());
     assert!(
         stderr(&o).contains(
-            "out/kit.stl` is one file, but this export writes 3 (body.stl, fins.stl, ring_fwd.stl); nothing written\n"
+            "error: `out/kit.stl` is one file, but this export writes 3 (body.stl, fins.stl, ring_fwd.stl); nothing written\n"
         ),
         "{}",
         stderr(&o)
@@ -936,7 +976,7 @@ fn a_dry_run_writes_no_file_and_needs_no_path() {
     assert!(dry["bytes"].as_u64().unwrap() > 84);
     assert_eq!(
         dry["writable_formats"],
-        serde_json::json!(["ork", "rasp", "glb", "stl", "csv"]),
+        serde_json::json!(["ork", "rasp", "glb", "stl", "csv", "3mf"]),
         "this build's formats; no STEP backend"
     );
 
@@ -954,4 +994,144 @@ fn a_dry_run_writes_no_file_and_needs_no_path() {
     assert_eq!(real["bytes"], dry["bytes"]);
     assert!(real.get("dry_run").is_none() && real.get("writable_formats").is_none());
     assert!(t.path().join("out/rocket.stl").is_file());
+}
+
+/// R5.2, R7.2, R7.3, R2.2: a part and its children to 3MF is one file with
+/// ten objects; the plain output is the file's line, then what was left out
+/// and why.
+#[test]
+fn children_to_3mf_write_one_file() {
+    let t = TempProject::fixture(KIT);
+    let args = [
+        "export",
+        "3mf",
+        "exports/kit.3mf",
+        "--component",
+        "body",
+        "--children",
+    ];
+    let mut with_json = args.to_vec();
+    with_json.push("--json");
+    let v = stdout_json(&rw(t.path(), &with_json));
+    assert_eq!(v["path"], "exports/kit.3mf");
+    let files_out = v["files"].as_array().unwrap();
+    assert_eq!(files_out.len(), 1);
+    assert_eq!(files_out[0]["solids"].as_array().unwrap().len(), 10);
+    let bytes = std::fs::read(t.path().join("exports/kit.3mf")).unwrap();
+    assert!(bytes.starts_with(b"PK"), "a zip");
+    assert_eq!(bytes.len() as u64, v["bytes"].as_u64().unwrap());
+    let solids = v["solids"].as_array().unwrap();
+    assert_eq!(solids.len(), 10);
+    for pair in solids.windows(2) {
+        let gap = pair[1]["min_mm"][0].as_f64().unwrap() - pair[0]["max_mm"][0].as_f64().unwrap();
+        assert!((gap - 10.0).abs() < 1e-6, "{gap}");
+        assert!(pair[0]["triangles"].as_u64().unwrap() > 0);
+    }
+    assert_eq!(v["skipped"], json!(["chute"]));
+    assert_eq!(v["skipped_reasons"][0]["id"], "chute");
+    assert_eq!(v["options"]["include_children"], true);
+
+    let o = rw(t.path(), &args);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let human = String::from_utf8_lossy(&o.stdout);
+    let lines: Vec<&str> = human.lines().collect();
+    assert_eq!(lines.len(), 2, "{human}");
+    assert!(lines[0].starts_with("wrote exports/kit.3mf: "), "{human}");
+    assert!(lines[0].contains(" mm, 3 cuts, 3 tab slots ("), "{human}");
+    assert!(lines[1].starts_with("skipped chute: "), "{human}");
+    // The same export again gives the same bytes.
+    let again = stdout_json(&rw(t.path(), &with_json));
+    assert_eq!(again["sha256"], v["sha256"]);
+}
+
+/// R2.4, R7.2: every instance to a folder that does not exist yet, named by
+/// its trailing `/`; and the project root itself as the folder.
+#[test]
+fn all_instances_go_to_a_new_folder_or_the_project_root() {
+    let t = TempProject::fixture(KIT);
+    let v = stdout_json(&rw(
+        t.path(),
+        &[
+            "export",
+            "stl",
+            "new/fins/",
+            "--component",
+            "fins",
+            "--instances",
+            "all",
+            "--json",
+        ],
+    ));
+    let paths: Vec<&str> = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "new/fins/fins-1.stl",
+            "new/fins/fins-2.stl",
+            "new/fins/fins-3.stl"
+        ]
+    );
+    let instances: Vec<u64> = v["solids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["instance"].as_u64().unwrap())
+        .collect();
+    assert_eq!(instances, [1, 2, 3]);
+    for p in paths {
+        assert!(t.path().join(p).is_file(), "{p}");
+    }
+    let v = stdout_json(&rw(
+        t.path(),
+        &[
+            "export",
+            "stl",
+            ".",
+            "--component",
+            "lug",
+            "--component",
+            "button",
+            "--json",
+        ],
+    ));
+    assert_eq!(v["files"][0]["path"], "lug.stl");
+    assert_eq!(v["files"][1]["path"], "button.stl");
+    assert!(t.path().join("lug.stl").is_file() && t.path().join("button.stl").is_file());
+}
+
+/// Deviation 12: a write that fails part-way says which files are already
+/// on disk, with paths as typed.
+#[test]
+fn a_write_that_fails_part_way_lists_what_was_written() {
+    let t = TempProject::fixture(KIT);
+    // A folder where the second file goes: it cannot be replaced by a file.
+    std::fs::create_dir_all(t.path().join("out/fins.stl/x")).unwrap();
+    let o = rw(
+        t.path(),
+        &[
+            "export",
+            "stl",
+            "out/",
+            "--component",
+            "lug",
+            "--component",
+            "fins",
+            "--json",
+        ],
+    );
+    assert!(!o.status.success());
+    let e = json_error(&o);
+    assert_eq!(e["code"], "io", "{e}");
+    let message = e["message"].as_str().unwrap();
+    assert!(message.starts_with("out/fins.stl: "), "{message}");
+    assert!(
+        message.ends_with("; already written: out/lug.stl"),
+        "{message}"
+    );
+    assert!(t.path().join("out/lug.stl").is_file());
 }

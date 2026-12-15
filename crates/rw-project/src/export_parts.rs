@@ -43,8 +43,9 @@ pub(crate) const STEP_UNAVAILABLE: &str = "this build cannot write STEP";
 
 /// True when this build writes parts in `format`. A part format joins here
 /// when its writer is wired in; until then it answers "not available yet".
+/// STEP is decided by the backend instead ([`STEP_UNAVAILABLE`]).
 pub(crate) const fn writes_parts(format: ExportFormat) -> bool {
-    matches!(format, ExportFormat::Stl)
+    matches!(format, ExportFormat::Stl | ExportFormat::ThreeMf)
 }
 
 /// One file of an export, computed and not yet written.
@@ -102,7 +103,7 @@ pub(crate) fn not_available_yet(what: &str) -> ApiError {
             ApiErrorCode::NotImplemented,
             format!("{what} is not available yet"),
         ),
-        "parts export as stl; the whole rocket exports as ork, glb or stl",
+        "parts export as stl or 3mf; the whole rocket exports as ork, glb or stl",
     )
 }
 
@@ -228,7 +229,7 @@ pub(crate) fn api_error(e: &SolidError) -> ApiError {
         ),
         SolidErrorKind::NotImplemented | SolidErrorKind::FormatUnavailable => with_hint(
             err(ApiErrorCode::NotImplemented, named(&e.message)),
-            "parts export to stl today, one instance each or merged: pass the id of every part, and no children or all-instances option",
+            "parts export as stl or 3mf; see model_get for the component ids",
         ),
         SolidErrorKind::InvalidTree
         | SolidErrorKind::Kernel
@@ -319,9 +320,66 @@ fn internal(message: &str) -> ApiError {
     )
 }
 
+/// The 3MF object name of `solid` (R5.2): its components' names and the
+/// solid's own name, which carries the id (`Fins (fins-2)`).
+fn object_name(model: &EvaluatedModel, solid: &PlannedSolid) -> String {
+    let names: Vec<&str> = solid
+        .component_ids
+        .iter()
+        .map(|id| {
+            model
+                .components
+                .iter()
+                .find(|c| &c.id == id)
+                .map_or(id.as_str(), |c| c.name.as_str())
+        })
+        .collect();
+    format!("{} ({})", names.join(" + "), solid.name)
+}
+
+/// The bytes of one 3MF file: the model XML of its objects, at their
+/// build-item offsets, zipped with fixed entry times (R5.2). The title is
+/// the project's name and the file's stem.
+fn threemf_bytes(
+    model: &EvaluatedModel,
+    file_name: &str,
+    objects: &[(&PlannedSolid, &MeshSolid, [f64; 3])],
+) -> Result<Vec<u8>, ApiError> {
+    let names: Vec<String> = objects
+        .iter()
+        .map(|(solid, _, _)| object_name(model, solid))
+        .collect();
+    let listed: Vec<rw_solid::write::threemf::ThreeMfObject<'_>> = objects
+        .iter()
+        .zip(&names)
+        .map(
+            |((_, mesh, offset), name)| rw_solid::write::threemf::ThreeMfObject {
+                name,
+                solid: mesh,
+                offset_mm: *offset,
+            },
+        )
+        .collect();
+    let stem = file_name.strip_suffix(".3mf").unwrap_or(file_name);
+    let title = format!("{}: {stem}", model.name);
+    let application = format!("RocketWright {}", env!("CARGO_PKG_VERSION"));
+    let meta = rw_solid::write::threemf::ThreeMfMeta {
+        title: &title,
+        application: &application,
+    };
+    let Some(&(first, _, _)) = objects.first() else {
+        return Err(internal("a 3MF file holds at least one solid"));
+    };
+    // A check that fails names the object; the first solid names the file.
+    let xml = guarded(first, || rw_solid::write::threemf_model(&listed, &meta))?;
+    crate::container::write_entries(&rw_solid::write::threemf::package_parts(&xml.text))
+        .map_err(|e| internal(&format!("could not assemble {file_name}: {e}")))
+}
+
 /// Evaluates and checks every solid of `plan` and produces the bytes of
-/// every file. Nothing is written. `writable` is the build's format list
-/// for the report.
+/// every file. Nothing is written. `model` names the project and the
+/// components in a 3MF file; `writable` is the build's format list for the
+/// report.
 ///
 /// A merged solid (R2.3) gets two things here that only its evaluation can
 /// give: the check for parts that touch without sharing volume, which is an
@@ -329,6 +387,7 @@ fn internal(message: &str) -> ApiError {
 /// the plan, since parts of a merge that do not touch stay separate and the
 /// export still succeeds.
 pub(crate) fn compute(
+    model: &EvaluatedModel,
     plan: &mut ExportPlan,
     format: ExportFormat,
     writable: Vec<ExportFormat>,
@@ -387,6 +446,19 @@ pub(crate) fn compute(
                 let written = guarded(solid, || rw_solid::write::stl(&meshes[index], &solid.name))?;
                 triangles[index] = Some(u64::from(written.triangles));
                 written.bytes
+            }
+            ExportFormat::ThreeMf => {
+                // One object per solid, one build item each (R5.2, R7.2).
+                let objects: Vec<_> = held
+                    .iter()
+                    .zip(&file.solids)
+                    .map(|(solid, &index)| (*solid, &meshes[index], offsets[index]))
+                    .collect();
+                let bytes = threemf_bytes(model, &file.name, &objects)?;
+                for &index in &file.solids {
+                    triangles[index] = Some(meshes[index].triangles.len() as u64);
+                }
+                bytes
             }
             _ => return Err(not_available_yet(&format!("{} export", format.name()))),
         };
@@ -640,7 +712,7 @@ pub(crate) fn export(
     let mut plan = plan_parts(model, i, step)?;
     let names: Vec<String> = plan.files.iter().map(|f| f.name.clone()).collect();
     let targets = targets(root, target, &names, i.allow_outside, true)?;
-    let computed = compute(&mut plan, i.format, writable)?;
+    let computed = compute(model, &mut plan, i.format, writable)?;
     deliver(computed, &targets, i.dry_run)
 }
 

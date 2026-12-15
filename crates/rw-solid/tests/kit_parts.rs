@@ -691,7 +691,8 @@ fn produce_a_tube_with_no_wall_is_not_exportable() {
 }
 
 #[test]
-fn plan_options_not_built_yet_are_not_implemented() {
+fn plan_children_and_all_instances_are_planned() {
+    // Once refused as not built; now each gives its solids (step 3.5).
     let model = kit();
     let cases = [
         (
@@ -699,7 +700,7 @@ fn plan_options_not_built_yet_are_not_implemented() {
                 include_children: true,
                 ..request("body")
             },
-            "`include_children`",
+            10,
         ),
         (
             PartRequest {
@@ -707,21 +708,20 @@ fn plan_options_not_built_yet_are_not_implemented() {
                 merge: true,
                 ..request("body")
             },
-            "`include_children`",
+            1,
         ),
         (
             PartRequest {
                 instances: Instances::All,
                 ..request("fins")
             },
-            "`instances = all`",
+            3,
         ),
     ];
-    for (r, what) in cases {
-        let e = plan(&model, &r, BuildCaps::default()).unwrap_err();
-        assert_eq!(e.kind, SolidErrorKind::NotImplemented, "{what}");
-        assert!(e.message.contains(what), "{e}");
-        assert!(e.message.contains("not built yet"), "{e}");
+    for (r, solids) in cases {
+        let p = planned(&model, &r);
+        assert_eq!(p.solids.len(), solids, "{r:?}");
+        assert_eq!(p.files.len(), solids, "{r:?}");
     }
 }
 
