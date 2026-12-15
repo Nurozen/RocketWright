@@ -1268,3 +1268,61 @@ fn cfd_import_writes_a_cfd_run() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("bad_t0.csv:3: 2 fields, expected 4"), "{err}");
 }
+
+/// `fixtures/printable-kit` is geometry only (no materials, motor, or
+/// simulation), so `rw check` passes with exactly two warning codes: one
+/// `RW-W004` for each part that would draw mass from a material, and
+/// `RW-W250` for the parachute that never deploys. The `vents` cut has no
+/// mass of its own, so it gets no `RW-W004`.
+#[test]
+fn printable_kit_check_reports_only_material_and_deploy_warnings() {
+    let p = TempProject::fixture("fixtures/printable-kit");
+    run(&p.0, &["validate"], 0);
+    run(&p.0, &["fmt", "--check"], 0);
+    let v = json_out(&run(&p.0, &["check", "--json"], 0));
+    let diags = v["diagnostics"].as_array().unwrap();
+    let with_code = |code: &str| -> Vec<&str> {
+        let mut paths: Vec<&str> = diags
+            .iter()
+            .filter(|d| d["code"] == code)
+            .map(|d| d["path"].as_str().unwrap())
+            .collect();
+        paths.sort();
+        paths
+    };
+    let other: Vec<&Value> = diags
+        .iter()
+        .filter(|d| d["code"] != "RW-W004" && d["code"] != "RW-W250")
+        .collect();
+    assert!(other.is_empty(), "unexpected diagnostics: {other:#?}");
+    assert!(
+        diags.iter().all(|d| d["severity"] == "warning"),
+        "{diags:#?}"
+    );
+    assert_eq!(
+        with_code("RW-W004"),
+        [
+            "/c/boattail/material",
+            "/c/body/material",
+            "/c/bulkhead/material",
+            "/c/button/material",
+            "/c/chute/material",
+            "/c/coupler/material",
+            "/c/fins/material",
+            "/c/fins_airfoil/material",
+            "/c/lug/material",
+            "/c/mount/material",
+            "/c/nose/material",
+            "/c/ring_aft/material",
+            "/c/ring_fwd/material",
+        ]
+    );
+    assert_eq!(
+        with_code("RW-W250"),
+        ["/configs/default/deploy/chute/event"]
+    );
+    // Warnings only: the strict gate fails, the plain one does not.
+    let h = stdout(&run(&p.0, &["check", "--strict"], 1));
+    assert!(h.contains("RW-W004") && h.contains("RW-W250"), "{h}");
+    assert!(!h.contains("RW-E"), "{h}");
+}

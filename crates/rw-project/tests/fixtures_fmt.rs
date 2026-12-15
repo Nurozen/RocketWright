@@ -1,8 +1,9 @@
 //! Every source file of the committed example projects (`fixtures/case1`,
-//! `fixtures/simple`, `fixtures/research-vehicle`) and the `rw init`
-//! templates is already in `rw fmt` canonical form, so formatting a fresh
-//! project or a seeded fixture never produces a diff (plan M1.54b, M1.54c).
-//! Set `RW_FMT_FIXTURES=1` to rewrite them in place.
+//! `fixtures/simple`, `fixtures/research-vehicle`), the geometry-only
+//! `fixtures/printable-kit`, and the `rw init` templates is already in
+//! `rw fmt` canonical form, so formatting a fresh project or a seeded fixture
+//! never produces a diff (plan M1.54b, M1.54c). Set `RW_FMT_FIXTURES=1` to
+//! rewrite them in place.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 use std::path::{Path, PathBuf};
@@ -14,6 +15,7 @@ const PROJECTS: &[&str] = &[
     "fixtures/case1",
     "fixtures/simple",
     "fixtures/research-vehicle",
+    "fixtures/printable-kit",
     "templates/simple-rocket",
     "templates/minimum",
     "templates/sample",

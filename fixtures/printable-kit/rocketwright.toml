@@ -1,0 +1,7 @@
+# Reference kit for component export (every part fits a 256 mm bed).
+format = 1
+name = "Printable kit"
+default_config = "default"
+
+[display_units]
+length = "mm"

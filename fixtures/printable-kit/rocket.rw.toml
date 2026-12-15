@@ -1,0 +1,127 @@
+name = "Printable kit"
+
+[c.nose]
+type = "nose_cone"
+name = "Nose cone"
+shape = "ogive"
+length = "180 mm"
+od = "98 mm"
+thickness = "2.5 mm"
+shoulder = { length = "40 mm", od = "94 mm", thickness = "1.5 mm" }
+
+[c.body]
+type = "body_tube"
+name = "Body tube"
+attach = { to = "nose.base" }
+length = "240 mm"
+od = "98 mm"
+id = "94 mm"
+
+[c.fins]
+type = "trapezoidal_fin_set"
+name = "Fins"
+attach = { to = "body.fore", at = "root_le", offset = "130 mm" }
+count = 3
+root_chord = "100 mm"
+tip_chord = "40 mm"
+span = "80 mm"
+sweep = "50 mm"
+thickness = "3 mm"
+cross_section = "square"
+tab = { height = "4 mm", length = "60 mm", offset = "20 mm" }
+
+[c.fins_airfoil]
+type = "trapezoidal_fin_set"
+name = "Airfoil fins"
+attach = { to = "body.fore", at = "root_le", offset = "130 mm", spin = "60 deg" }
+count = 3
+root_chord = "100 mm"
+tip_chord = "40 mm"
+span = "80 mm"
+sweep = "50 mm"
+thickness = "6 mm"
+cross_section = "airfoil"
+
+[c.chute]
+type = "parachute"
+name = "Parachute"
+attach = { to = "body.fore", at = "attach", offset = "45 mm" }
+diameter = "300 mm"
+cd = 0.8
+packed_length = "30 mm"
+packed_diameter = "40 mm"
+
+[c.bulkhead]
+type = "bulkhead"
+name = "Bulkhead"
+attach = { to = "body.fore", at = "fore", offset = "92 mm" }
+length = "6 mm"
+od = "94 mm"
+
+[c.coupler]
+type = "coupler"
+name = "Coupler"
+attach = { to = "body.fore", at = "fore", offset = "100 mm" }
+length = "30 mm"
+od = "94 mm"
+id = "90 mm"
+
+[c.mount]
+type = "inner_tube"
+name = "Motor mount"
+attach = { to = "body.fore", at = "fore", offset = "134 mm" }
+length = "106 mm"
+od = "38 mm"
+id = "36 mm"
+motor_mount = true
+
+[c.ring_fwd]
+type = "centering_ring"
+name = "Forward ring"
+attach = { to = "mount.fore", at = "fore" }
+length = "6 mm"
+od = "94 mm"
+id = "38 mm"
+
+[c.ring_aft]
+type = "centering_ring"
+name = "Aft ring"
+attach = { to = "mount.fore", at = "fore", offset = "88 mm" }
+length = "6 mm"
+od = "94 mm"
+id = "38 mm"
+
+[c.vents]
+type = "bulkhead"
+name = "Vent holes"
+attach = { to = "ring_fwd.fore", at = "fore", radial = "33 mm" }
+instances = { count = 3, pattern = "radial", start = "90 deg" }
+cut = true
+length = "6 mm"
+od = "18 mm"
+
+[c.boattail]
+type = "transition"
+name = "Boattail"
+attach = { to = "body.aft" }
+shape = "conical"
+length = "60 mm"
+fore_od = "98 mm"
+aft_od = "60 mm"
+thickness = "2.5 mm"
+
+[c.lug]
+type = "launch_lug"
+name = "Launch lug"
+attach = { to = "body.fore", at = "fore", offset = "60 mm", spin = "30 deg" }
+length = "40 mm"
+od = "10 mm"
+id = "8 mm"
+
+[c.button]
+type = "rail_button"
+name = "Rail button"
+attach = { to = "body.fore", at = "fore", offset = "200 mm", spin = "30 deg" }
+od = "11 mm"
+id = "6 mm"
+height = "10 mm"
