@@ -15,6 +15,22 @@
 //!
 //! The pair (parent type, child type, containment) must be in the rule table
 //! ([`crate::containment`]), else `RW-E030`.
+//!
+//! One pair is resolved outside the table (D10): a `cut = true` component
+//! whose `to` names any anchor of a centering ring, bulkhead or engine block
+//! takes that part as its parent with `inner` containment, so mass, the cut
+//! preview and the part export all remove the hole from the ring and not from
+//! the tube around it. It applies to the kinds the `inner` rule allows inside
+//! a body tube, and to a target that is not a cut itself; any other cut, and
+//! every non-cut child, resolves as above. What follows from the new parent:
+//!
+//! - `od` and `radial = "inner"` default from the parent's bore, and these
+//!   three parents have none: a ring, bulkhead or engine block used as the
+//!   cutter must give `od`, else `RW-E061`.
+//! - a part attached to such a cut's anchor becomes the cut's sibling, a
+//!   child of the ring. A second cut passes; anything else is `RW-E030`.
+//! - the ring gains a child, so the cut follows the ring in tree order and
+//!   falls under the ring's subtree override.
 
 use std::collections::BTreeMap;
 
@@ -56,6 +72,14 @@ impl Tree {
             .collect()
     }
 }
+
+/// Solid parts that may parent a `cut` child attached to them (D10). They
+/// are not containers: nothing else may sit in them.
+const CUT_PARENTS: &[ComponentType] = &[
+    ComponentType::CenteringRing,
+    ComponentType::Bulkhead,
+    ComponentType::EngineBlock,
+];
 
 fn names(ts: &[ComponentType]) -> String {
     ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")
@@ -283,7 +307,18 @@ pub fn derive(components: &BTreeMap<String, Component>, diags: &mut Vec<Diagnost
         let ty = tree.nodes[id].ty;
         let tnode = tree.nodes[&tid].clone();
         let akind = anchor_kind(&tanchor);
-        let (parent, kind) = if akind == AnchorKind::Inner && CONTAINERS.contains(&tnode.ty) {
+        // D10: a cut names the ring, bulkhead or engine block it removes
+        // material from. A target that is itself a cut is only a position
+        // reference and resolves by the rules below.
+        let cuts_solid = |pid: &str, pty: ComponentType| {
+            components[id].cut
+                && CUT_PARENTS.contains(&pty)
+                && !components[pid].cut
+                && allowed(ComponentType::BodyTube, ty, AnchorKind::Inner)
+        };
+        let (parent, kind) = if cuts_solid(&tid, tnode.ty)
+            || (akind == AnchorKind::Inner && CONTAINERS.contains(&tnode.ty))
+        {
             (tid.clone(), AnchorKind::Inner)
         } else if akind == AnchorKind::Surface && BODY.contains(&tnode.ty) {
             (tid.clone(), AnchorKind::Surface)
@@ -296,7 +331,10 @@ pub fn derive(components: &BTreeMap<String, Component>, diags: &mut Vec<Diagnost
             )
         };
         let pty = tree.nodes[&parent].ty;
-        if !allowed(pty, ty, kind) {
+        // The cut pair is not in the rule table, which lists what may sit
+        // inside a tube. A cut placed against another cut's anchor lands in
+        // the same solid as that cut's sibling and passes the same way.
+        if !cuts_solid(&parent, pty) && !allowed(pty, ty, kind) {
             let ok = parents_of(ty, kind);
             let hint = if ok.is_empty() {
                 format!(
@@ -417,5 +455,176 @@ mod tests {
         }
         assert_eq!(t.roots[0], "body");
         assert!(t.roots.contains(&"x".to_string()));
+    }
+
+    /// A body with a motor mount and the three solid parts a cut may name.
+    fn with_solids(extra: serde_json::Value) -> BTreeMap<String, Component> {
+        let mut v = json!({
+            "body": tube(None),
+            "mount": {"type": "inner_tube", "attach": {"to": "body.aft", "at": "aft"}, "length": "70 mm", "od": "24 mm"},
+            "ring": {"type": "centering_ring", "attach": {"to": "mount.fore"}, "length": "3 mm", "id": "24 mm"},
+            "plate": {"type": "bulkhead", "attach": {"to": "body.inner"}, "length": "3 mm"},
+            "block": {"type": "engine_block", "attach": {"to": "mount.inner"}, "length": "5 mm", "id": "18 mm"},
+        });
+        for (k, x) in extra.as_object().unwrap() {
+            v[k] = x.clone();
+        }
+        comps(v)
+    }
+
+    fn hole(to: &str, cut: bool) -> serde_json::Value {
+        json!({"type": "bulkhead", "attach": {"to": to, "at": "fore"}, "cut": cut,
+            "length": "3 mm", "od": "6 mm"})
+    }
+
+    fn parent_of(t: &Tree, id: &str) -> (Option<String>, AnchorKind) {
+        (t.nodes[id].parent.clone(), t.nodes[id].containment)
+    }
+
+    /// D10: a cut names the ring, bulkhead or engine block it cuts, by any of
+    /// that part's anchors.
+    #[test]
+    fn a_cut_takes_the_ring_bulkhead_or_engine_block_it_names_as_parent() {
+        let c = with_solids(json!({
+            "in_ring": hole("ring.fore", true),
+            "in_ring_aft": hole("ring.aft", true),
+            "in_plate": hole("plate.aft", true),
+            "in_block": hole("block.fore", true),
+            "wire": {"type": "inner_tube", "attach": {"to": "ring.fore", "at": "fore"}, "cut": true,
+                "length": "3 mm", "od": "4 mm"},
+        }));
+        let mut d = Vec::new();
+        let t = derive(&c, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        for (id, parent) in [
+            ("in_ring", "ring"),
+            ("in_ring_aft", "ring"),
+            ("in_plate", "plate"),
+            ("in_block", "block"),
+            ("wire", "ring"),
+        ] {
+            assert_eq!(
+                parent_of(&t, id),
+                (Some(parent.to_string()), AnchorKind::Inner),
+                "{id}"
+            );
+        }
+        let mut kids = t.children("ring");
+        kids.sort();
+        assert_eq!(kids, vec!["in_ring", "in_ring_aft", "wire"]);
+        let pos = |id: &str| t.order.iter().position(|o| o == id).unwrap();
+        assert!(pos("ring") < pos("in_ring"), "the ring is placed first");
+        // The parts the cuts name keep their own place.
+        assert_eq!(
+            parent_of(&t, "ring"),
+            (Some("body".to_string()), AnchorKind::Inner)
+        );
+        assert_eq!(
+            parent_of(&t, "block"),
+            (Some("mount".to_string()), AnchorKind::Inner)
+        );
+    }
+
+    /// Without `cut` the same attach resolves as it always has: the part is
+    /// the ring's sibling in the tube.
+    #[test]
+    fn a_part_that_is_not_a_cut_stays_the_rings_sibling() {
+        let c = with_solids(json!({
+            "by_ring": hole("ring.fore", false),
+            "by_plate": hole("plate.aft", false),
+            "by_block": hole("block.fore", false),
+        }));
+        let mut d = Vec::new();
+        let t = derive(&c, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        for (id, parent) in [
+            ("by_ring", "body"),
+            ("by_plate", "body"),
+            ("by_block", "mount"),
+        ] {
+            assert_eq!(
+                parent_of(&t, id),
+                (Some(parent.to_string()), AnchorKind::Inner),
+                "{id}"
+            );
+        }
+        assert!(t.children("ring").is_empty());
+    }
+
+    /// A cutter of a kind the `inner` rule does not list still cuts the tube.
+    #[test]
+    fn a_cut_of_a_kind_that_cannot_sit_in_a_tube_resolves_as_before() {
+        let c = with_solids(json!({
+            "lug": {"type": "launch_lug", "attach": {"to": "plate.fore"}, "cut": true,
+                "length": "10 mm", "od": "4 mm"},
+        }));
+        let mut d = Vec::new();
+        let t = derive(&c, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(
+            parent_of(&t, "lug"),
+            (Some("body".to_string()), AnchorKind::Surface)
+        );
+        assert!(t.children("plate").is_empty());
+    }
+
+    /// Side effect: a part placed against a ring cut's anchor becomes the
+    /// cut's sibling, so its parent is the ring. A second cut is accepted
+    /// there; a real part is `RW-E030`, where it used to land in the tube.
+    #[test]
+    fn a_part_attached_to_a_ring_cut_lands_in_the_ring() {
+        let c = with_solids(json!({
+            "vent": hole("ring.fore", true),
+            "vent2": hole("vent.fore", true),
+            "shelf": hole("vent.fore", false),
+        }));
+        let mut d = Vec::new();
+        let t = derive(&c, &mut d);
+        assert_eq!(
+            parent_of(&t, "vent2"),
+            (Some("ring".to_string()), AnchorKind::Inner)
+        );
+        assert_eq!(
+            parent_of(&t, "shelf"),
+            (Some("ring".to_string()), AnchorKind::Inner)
+        );
+        let got: Vec<(&str, &str, &str)> = d
+            .iter()
+            .map(|x| {
+                (
+                    x.code.as_str(),
+                    x.path.as_deref().unwrap(),
+                    x.message.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![(
+                "RW-E030",
+                "/c/shelf/attach/to",
+                "a bulkhead cannot sit in a centering_ring (inner containment)"
+            )]
+        );
+    }
+
+    /// A cut in a tube that another cut is placed against is a position
+    /// reference, not a solid: both still cut the tube.
+    #[test]
+    fn a_cut_attached_to_a_tube_cut_still_cuts_the_tube() {
+        let c = with_solids(json!({
+            "port": hole("body.inner", true),
+            "port2": hole("port.aft", true),
+        }));
+        let mut d = Vec::new();
+        let t = derive(&c, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        for id in ["port", "port2"] {
+            assert_eq!(
+                parent_of(&t, id),
+                (Some("body".to_string()), AnchorKind::Inner),
+                "{id}"
+            );
+        }
     }
 }

@@ -18,17 +18,19 @@ import { AssemblyModel } from "./scene.ts";
 import { applyDetail, defaultDetailRegistry } from "../detail/registry.ts";
 
 const FIXTURE = fileURLToPath(new URL("../../../../e2e/fixtures/vented-freeform/", import.meta.url));
+/** The printable kit: three vent holes cut in its forward centering ring. */
+const KIT = fileURLToPath(new URL("../../../../../fixtures/printable-kit/", import.meta.url));
 
-function files(): Record<string, string> {
+function files(root: string = FIXTURE): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string) => {
     for (const n of readdirSync(d)) {
       const p = join(d, n);
       if (statSync(p).isDirectory()) walk(p);
-      else if (p.endsWith(".toml")) out[relative(FIXTURE, p).split("\\").join("/")] = readFileSync(p, "utf8");
+      else if (p.endsWith(".toml")) out[relative(root, p).split("\\").join("/")] = readFileSync(p, "utf8");
     }
   };
-  walk(FIXTURE);
+  walk(root);
   return out;
 }
 
@@ -113,5 +115,54 @@ describe("cut components in the viewport (vented tube)", async () => {
     expect(report.applied).toBe(0);
     expect(report.failed[0]).toMatch(/^vents: manifold-3d unavailable/);
     expect(cutterNodes(scene)).toHaveLength(0);
+  });
+});
+
+/**
+ * A cut that names a centering ring is the ring's child (D10), so the GLB
+ * tags the ring as the part to cut and the holes appear in the ring, not in
+ * the tube around it.
+ */
+describe("cut components in the viewport (holes in a ring)", async () => {
+  const rw = await loadRwWasm(readFileSync(new URL("../../../../packages/rw-wasm/pkg/rw_wasm_bg.wasm", import.meta.url)));
+  const evaluated = rw.evalModel(files(KIT));
+
+  it("evaluates the kit with its vents as a child of the forward ring", () => {
+    const vents = evaluated.components.find((c) => c.id === "vents")!;
+    expect(vents.cut).toBe(true);
+    expect(vents.parent).toBe("ring_fwd");
+    expect(vents.instances).toHaveLength(3);
+    expect(evaluated.components.find((c) => c.id === "ring_fwd")!.children).toEqual(["vents"]);
+    expect(evaluated.diagnostics.filter((d) => d.severity === "error")).toEqual([]);
+  });
+
+  it("tags the cutter with the ring", async () => {
+    const tagged = await parse(rw.meshModelGlb(evaluated, MESH_OPTIONS));
+    const [vents] = cutterNodes(tagged);
+    expect(cutterNodes(tagged)).toHaveLength(1);
+    expect(vents?.name).toBe("vents");
+    expect(vents?.userData["rw_cut_parent"]).toBe("ring_fwd");
+  });
+
+  it("subtracts the vents from the ring and from nothing else", async () => {
+    const scene = await parse(rw.meshModelGlb(evaluated, MESH_OPTIONS));
+    const part = (id: string) => scene.children.find((n) => n.name === id)!;
+    const before = Object.fromEntries(["ring_fwd", "ring_aft", "body", "mount"].map((id) => [id, volumeOf(part(id))]));
+    const report = await applyCuts(scene);
+    expect(report.failed).toEqual([]);
+    expect(report).toMatchObject({ cutters: 1, applied: 1 });
+    expect(Object.keys(report.parts)).toEqual(["ring_fwd"]);
+    expect(cutterNodes(scene)).toHaveLength(0);
+    const row = report.parts["ring_fwd"]!;
+    expect(row.cutters).toEqual(["vents"]);
+    // Three 18 mm holes through the 6 mm ring: 3 x pi x 9² x 6 mm³, less what the faceted circles miss.
+    const holes = 3 * Math.PI * 9 * 9 * 6 * 1e-9;
+    const removed = row.before - row.after;
+    expect(removed).toBeGreaterThan(0.97 * holes);
+    expect(removed).toBeLessThanOrEqual(holes);
+    // The drawn ring lost that volume; the tube, the mount and the other ring are untouched.
+    expect(before["ring_fwd"]! - volumeOf(part("ring_fwd"))).toBeCloseTo(removed, 9);
+    for (const id of ["ring_aft", "body", "mount"]) expect(volumeOf(part(id))).toBeCloseTo(before[id]!, 12);
+    expect([...new AssemblyModel(scene).parts.keys()]).not.toContain("vents");
   });
 });
