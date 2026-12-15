@@ -14,6 +14,7 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
 pub mod area;
+pub mod det;
 pub mod fins;
 pub mod frames;
 pub mod glb;
@@ -21,6 +22,7 @@ pub mod mesh;
 pub mod nose;
 pub mod profile;
 pub mod section;
+pub mod segments;
 pub mod types;
 
 pub use frames::explode_dirs;

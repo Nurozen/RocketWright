@@ -10,8 +10,10 @@
 //! - **notice**: a `Ported from <Project> (` note names a project that has no
 //!   row in the `NOTICE.md` "Ported source code" table;
 //! - **layering**: a pure crate's normal dependency tree (any target) reaches a
-//!   native crate or a crate that brings fs, clock, randomness, or an async
-//!   runtime (invariant I5);
+//!   native crate or a crate that brings fs, clock, randomness, threads, or an
+//!   async runtime (invariant I5); or a workspace member other than `rw-solid`
+//!   names the mesh boolean kernel in its manifest (any dependency table); or
+//!   `rw-api` or `rw-wasm` reaches `rw-solid` or the kernel at all;
 //! - **doubles**: the `doubles` feature is enabled in a non-test build of any
 //!   workspace member, a release command line turns it on, or a shipped or
 //!   dev-app `rocketwright` binary on disk (`<target>/release/`,
@@ -35,6 +37,7 @@ use std::process::{Command, ExitCode};
 /// Physics crates: every `pub fn` needs a citation.
 pub const PHYSICS_CRATES: &[&str] = &[
     "rw-geom",
+    "rw-solid",
     "rw-mass",
     "rw-aero",
     "rw-atmos",
@@ -67,6 +70,7 @@ pub const PURE_CRATES: &[&str] = &[
     "rw-units",
     "rw-model",
     "rw-geom",
+    "rw-solid",
     "rw-mass",
     "rw-aero",
     "rw-atmos",
@@ -100,7 +104,23 @@ pub const PURE_FORBIDDEN_DEPS: &[&str] = &[
     "ureq",
     "rustls",
     "ring",
+    // threads: the boolean kernel's `parallel` feature stays off
+    "rayon",
+    "rayon-core",
 ];
+
+/// The mesh boolean kernel behind part export, and the one workspace member
+/// whose manifest may name it. Exported files are compared by sha256, so the
+/// kernel has one pinned version, one caller, and one adapter file
+/// (`crates/rw-solid/src/mesh/kernel.rs`).
+pub const KERNEL_CRATE: &str = "manifold-rust";
+pub const KERNEL_OWNER: &str = "rw-solid";
+
+/// Members that must never reach the solid layer or its kernel, even
+/// transitively: `rw-wasm` because the kernel would add about 0.7 MB to the
+/// in-page build, and `rw-api` because `rw-wasm` links it. `rw-project` and
+/// `rw-cli` may.
+pub const KERNEL_FREE_CRATES: &[&str] = &["rw-api", "rw-wasm"];
 
 /// Always-on denylist entries (package roots), built so this file does not
 /// trip its own scan.
@@ -973,7 +993,8 @@ fn cargo() -> String {
     std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
 }
 
-fn workspace_members(root: &Path) -> Result<Vec<String>, String> {
+/// `cargo metadata --no-deps`: the workspace members as cargo sees them.
+fn workspace_metadata(root: &Path) -> Result<serde_json::Value, String> {
     let out = Command::new(cargo())
         .current_dir(root)
         .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -985,9 +1006,12 @@ fn workspace_members(root: &Path) -> Result<Vec<String>, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    let v: serde_json::Value =
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata output: {e}"))?;
-    let mut names: Vec<String> = v["packages"]
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata output: {e}"))
+}
+
+/// Member names, sorted.
+pub fn member_names(metadata: &serde_json::Value) -> Vec<String> {
+    let mut names: Vec<String> = metadata["packages"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -996,7 +1020,28 @@ fn workspace_members(root: &Path) -> Result<Vec<String>, String> {
         })
         .unwrap_or_default();
     names.sort();
-    Ok(names)
+    names
+}
+
+/// Member name to the packages its manifest names, in every dependency table
+/// (normal, dev, build, any target, optional or not). `cargo tree` flattens
+/// depth and follows only the edges it is asked for, so "who names this
+/// crate" is read from the manifests instead.
+pub fn member_direct_deps(metadata: &serde_json::Value) -> BTreeMap<String, BTreeSet<String>> {
+    let mut map = BTreeMap::new();
+    for p in metadata["packages"].as_array().into_iter().flatten() {
+        let Some(name) = p["name"].as_str() else {
+            continue;
+        };
+        let deps: BTreeSet<String> = p["dependencies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d["name"].as_str().map(str::to_string))
+            .collect();
+        map.insert(name.to_string(), deps);
+    }
+    map
 }
 
 /// Runs `cargo tree` for `roots` (normal edges, every target).
@@ -1062,7 +1107,48 @@ pub fn layering_findings(trees: &BTreeMap<String, BTreeSet<String>>) -> Vec<Find
                 out.push(finding(
                     Check::Layering,
                     krate.clone(),
-                    format!("pure crate depends on `{bad}` (I5: no native crates, fs, clock, rand, or runtime)"),
+                    format!("pure crate depends on `{bad}` (I5: no native crates, fs, clock, rand, threads, or runtime)"),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Kernel-layering findings. `direct` is each member's manifest dependencies
+/// ([`member_direct_deps`]); `trees` is the whole reachable set of each
+/// [`KERNEL_FREE_CRATES`] member ([`parse_tree_depth`] of a `cargo tree` run
+/// for that member alone).
+/// - Only [`KERNEL_OWNER`] may name [`KERNEL_CRATE`] in its manifest.
+/// - No member of [`KERNEL_FREE_CRATES`] may reach either of them.
+pub fn kernel_findings(
+    direct: &BTreeMap<String, BTreeSet<String>>,
+    trees: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (krate, deps) in direct {
+        if krate != KERNEL_OWNER && deps.contains(KERNEL_CRATE) {
+            out.push(finding(
+                Check::Layering,
+                krate.clone(),
+                format!(
+                    "depends directly on `{KERNEL_CRATE}`; only `{KERNEL_OWNER}` may name the boolean kernel (go through `{KERNEL_OWNER}`)"
+                ),
+            ));
+        }
+    }
+    for krate in KERNEL_FREE_CRATES {
+        let Some(deps) = trees.get(*krate) else {
+            continue;
+        };
+        for bad in [KERNEL_OWNER, KERNEL_CRATE] {
+            if deps.contains(bad) {
+                out.push(finding(
+                    Check::Layering,
+                    (*krate).to_string(),
+                    format!(
+                        "reaches `{bad}`; the solid layer and its kernel stay out of `rw-api` and the WASM build (call it from `rw-project`)"
+                    ),
                 ));
             }
         }
@@ -1097,10 +1183,12 @@ pub fn check_cargo_tree(root: &Path) -> Vec<Finding> {
             "workspace manifest is missing",
         )];
     }
-    let members = match workspace_members(root) {
+    let metadata = match workspace_metadata(root) {
         Ok(m) => m,
         Err(e) => return vec![finding(Check::Layering, "Cargo.toml", e)],
     };
+    let members = member_names(&metadata);
+    let direct = member_direct_deps(&metadata);
     let mut out = Vec::new();
     let pure: Vec<&str> = members
         .iter()
@@ -1113,6 +1201,21 @@ pub fn check_cargo_tree(root: &Path) -> Vec<Finding> {
             Err(e) => out.push(finding(Check::Layering, "cargo tree", e)),
         }
     }
+    // One `cargo tree` per kernel-free crate. With several roots cargo prints
+    // a package's dependencies once, under the first root that reaches it, so
+    // the shared listing above can say that some pure crate reaches a package
+    // but not that this one does.
+    let mut kernel_free = BTreeMap::new();
+    for krate in KERNEL_FREE_CRATES {
+        if !members.iter().any(|m| m == krate) {
+            continue;
+        }
+        match cargo_tree(root, &[krate], "{p}", "depth") {
+            Ok(t) => kernel_free.extend(parse_tree_depth(&t)),
+            Err(e) => out.push(finding(Check::Layering, "cargo tree", e)),
+        }
+    }
+    out.extend(kernel_findings(&direct, &kernel_free));
     // Release artifacts are built from members' normal dependency graphs, so no
     // member (xtask aside) may switch `doubles` on outside dev-dependencies.
     let shipped: Vec<&str> = members
@@ -1585,6 +1688,108 @@ pub fn physics(a: f64) -> f64 {
             .collect();
         assert_eq!(f.len(), 2, "{msgs:?}");
         assert!(f.iter().all(|f| f.location == "rw-model"));
+    }
+
+    #[test]
+    fn rayon_is_forbidden_in_pure_crates() {
+        let t = "0rw-solid v0.1.0 (/x)\n1manifold-rust v0.19.8\n2rayon v1.11.0\n3rayon-core v1.13.0\n0rw-project v0.1.0 (/z)\n1rayon v1.11.0\n";
+        let f = layering_findings(&parse_tree_depth(t));
+        let msgs: Vec<String> = f
+            .iter()
+            .map(|f| format!("{}:{}", f.location, f.message))
+            .collect();
+        assert_eq!(f.len(), 2, "{msgs:?}");
+        assert!(f.iter().all(|f| f.location == "rw-solid"));
+    }
+
+    #[test]
+    fn kernel_layering() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|s| (*s).to_string()).collect()
+        };
+        let map = |rows: &[(&str, &[&str])]| -> BTreeMap<String, BTreeSet<String>> {
+            rows.iter()
+                .map(|(k, v)| ((*k).to_string(), set(v)))
+                .collect()
+        };
+        // As designed: rw-solid names the kernel, rw-project and rw-cli reach
+        // it through rw-solid, rw-api and rw-wasm do not reach it.
+        let direct = map(&[
+            ("rw-solid", &["manifold-rust", "rw-geom", "serde"]),
+            ("rw-project", &["rw-solid", "rw-api"]),
+            ("rw-cli", &["rw-project"]),
+            ("rw-api", &["rw-geom"]),
+            ("rw-wasm", &["rw-api", "rw-geom"]),
+        ]);
+        let trees = map(&[
+            ("rw-solid", &["manifold-rust", "clipper2-rust", "rw-geom"]),
+            ("rw-api", &["rw-geom", "serde"]),
+            ("rw-wasm", &["rw-api", "rw-geom", "serde"]),
+        ]);
+        assert!(kernel_findings(&direct, &trees).is_empty());
+
+        // A second crate names the kernel (here only as a dev-dependency,
+        // which `cargo tree -e normal` would not show).
+        let direct = map(&[
+            ("rw-solid", &["manifold-rust"]),
+            ("rw-project", &["rw-solid", "manifold-rust"]),
+        ]);
+        let f = kernel_findings(&direct, &BTreeMap::new());
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].location, "rw-project");
+        assert_eq!(f[0].check, Check::Layering);
+
+        // rw-api reaches rw-solid, so rw-wasm reaches both through it.
+        let direct = map(&[("rw-solid", &["manifold-rust"]), ("rw-api", &["rw-solid"])]);
+        let trees = map(&[
+            ("rw-api", &["rw-solid", "manifold-rust"]),
+            ("rw-wasm", &["rw-api", "rw-solid", "manifold-rust"]),
+            ("rw-solid", &["manifold-rust"]),
+        ]);
+        let f = kernel_findings(&direct, &trees);
+        let at = |k: &str| f.iter().filter(|f| f.location == k).count();
+        assert_eq!((f.len(), at("rw-api"), at("rw-wasm")), (4, 2, 2));
+    }
+
+    #[test]
+    fn metadata_members_and_direct_deps() {
+        let meta: serde_json::Value = serde_json::from_str(
+            r#"{"packages":[
+                {"name":"rw-solid","dependencies":[
+                    {"name":"manifold-rust","kind":null},
+                    {"name":"serde_json","kind":"dev"}]},
+                {"name":"rw-geom","dependencies":[
+                    {"name":"libm","kind":null,"rename":"m"},
+                    {"name":"cc","kind":"build"}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(member_names(&meta), ["rw-geom", "rw-solid"]);
+        let direct = member_direct_deps(&meta);
+        assert!(direct["rw-solid"].contains("manifold-rust"));
+        assert!(direct["rw-solid"].contains("serde_json"));
+        // The real package name, whatever the manifest renames it to, and
+        // build-dependencies too.
+        assert!(direct["rw-geom"].contains("libm"));
+        assert!(direct["rw-geom"].contains("cc"));
+    }
+
+    #[test]
+    fn kernel_crates_are_classified() {
+        assert!(PURE_CRATES.contains(&KERNEL_OWNER));
+        assert!(PHYSICS_CRATES.contains(&KERNEL_OWNER));
+        assert!(KERNEL_FREE_CRATES.iter().all(|c| PURE_CRATES.contains(c)));
+    }
+
+    #[test]
+    fn a_shared_tree_listing_hides_repeats() {
+        // Why `check_cargo_tree` runs one `cargo tree` per kernel-free crate:
+        // in a listing with several roots, rw-wasm's own tree shows rw-check
+        // as already printed, without what rw-check reaches.
+        let shared = "0rw-check v0.1.0 (/c)\n1rw-solid v0.1.0 (/s)\n2manifold-rust v0.19.8\n0rw-wasm v0.1.0 (/w)\n1rw-check v0.1.0 (/c) (*)\n";
+        let direct = BTreeMap::new();
+        assert!(kernel_findings(&direct, &parse_tree_depth(shared)).is_empty());
+        let alone = "0rw-wasm v0.1.0 (/w)\n1rw-check v0.1.0 (/c)\n2rw-solid v0.1.0 (/s)\n3manifold-rust v0.19.8\n";
+        assert_eq!(kernel_findings(&direct, &parse_tree_depth(alone)).len(), 2);
     }
 
     #[test]

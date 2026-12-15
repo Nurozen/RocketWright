@@ -67,9 +67,9 @@ Only permissively licensed projects (MIT, BSD, Apache-2.0) are ported.
 ## Rust and npm dependencies
 
 Crate and package licenses are recorded by their own manifests
-(`Cargo.lock`, `app/pnpm-lock.yaml`). Only MIT, Apache-2.0, BSD, ISC, Zlib,
-CC0, Unlicense, MPL-2.0 (unmodified), and OFL (fonts) dependencies are allowed,
-except the two proprietary agent-provider SDKs below. Both resolve in
+(`Cargo.lock`, `app/pnpm-lock.yaml`). Only MIT, Apache-2.0, BSD, BSL-1.0, ISC,
+Zlib, CC0, Unlicense, MPL-2.0 (unmodified), and OFL (fonts) dependencies are
+allowed, except the two proprietary agent-provider SDKs below. Both resolve in
 `app/pnpm-lock.yaml`, neither is in this repository, and neither is part of a
 RocketWright release build:
 
@@ -85,3 +85,24 @@ with the operating system's trust store, so no root certificate bundle ships.
 `Cargo.lock` also lists `webpki-root-certs` (CDLA-Permissive-2.0) as a
 dependency of `rustls-platform-verifier` on targets RocketWright does not
 build; it is not compiled into macOS or Linux builds.
+
+### Part export kernel
+
+`rw-solid` builds exported parts with the mesh boolean kernel `manifold-rust`,
+a pure-Rust port of the Manifold library, and `rw-geom` and `rw-solid` take
+their trigonometry from `libm` so every platform computes the same bits. Of
+these crates `rw-wasm` links `libm` only, through `rw-geom`. The versions are
+the ones `Cargo.lock` pins. BSL-1.0, the Boost Software License, is
+permissive: it asks only that its text accompany copies of the source, and it
+is allowed here for `clipper2-rust`.
+
+| Crate | License | Upstream | Brought in by |
+|---|---|---|---|
+| `manifold-rust` 0.19.8 (pinned exactly, `parallel` feature off) | Apache-2.0 | <https://github.com/larsbrubaker/manifold-rust> | `crates/rw-solid/` |
+| `clipper2-rust` 2.0.2 | BSL-1.0 | <https://github.com/larsbrubaker/clipper2-rust> | `manifold-rust` |
+| `dashu-int` 0.5.1, `dashu-ratio` 0.5.1, `dashu-base` 0.5.1 | MIT OR Apache-2.0 | <https://github.com/cmpute/dashu> | `manifold-rust` |
+| `num-modular` 0.6.5 | Apache-2.0 | <https://github.com/cmpute/num-modular> | `dashu-int` |
+| `static_assertions` 1.1.0 | MIT OR Apache-2.0 | <https://github.com/nvzqz/static-assertions-rs> | `dashu-int` |
+| `rustc-hash` 2.1.4 | Apache-2.0 OR MIT | <https://github.com/rust-lang/rustc-hash> | `manifold-rust` |
+| `num-traits` 0.2.19, `cfg-if` 1.0.5, `rustversion` 1.0.23, `autocfg` 1.5.1 (already dependencies of other crates here) | MIT OR Apache-2.0 | their crates.io pages | `manifold-rust` and the crates above |
+| `libm` 0.2.16 (default features off) | MIT | <https://github.com/rust-lang/compiler-builtins> | `crates/rw-geom/`, `crates/rw-solid/` |

@@ -11,3 +11,4 @@ rw-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 schemars.workspace = true
+libm.workspace = true

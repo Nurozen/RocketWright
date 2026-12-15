@@ -1,8 +1,12 @@
-# Invariant I5: pure crates (rw-units .. rw-api, rw-wasm) have no filesystem,
-# clock, randomness, or threads. They opt in with
+# Invariant I5: pure crates (rw-units .. rw-api, rw-solid, rw-wasm) have no
+# filesystem, clock, randomness, or threads. They opt in with
 #   #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 # Native crates (rw-project, rw-cli, rw-cea-sys, xtask) opt out with #![allow(..)].
-# `cargo xtask audit` adds a `cargo tree` denylist (rand, getrandom) at M1.3.
+# `cargo xtask audit` adds a `cargo tree` denylist (rand, getrandom, rayon) at M1.3.
+# These lints see RocketWright's code only; a dependency is held to I5 by that
+# denylist. rw-solid's boolean kernel reads a clock for its own stage timers on
+# native targets (not on wasm32); rw-solid's native-against-wasm32 identity
+# test is what shows its output does not depend on it.
 
 disallowed-methods = [
     # filesystem

@@ -386,6 +386,24 @@ clippy::disallowed_types)]`, and native crates (`rw-project`, `rw-cli`,
 `rw-cea-sys`, `xtask`) opt out with `#![allow(..)]`. A new crate must pick one.
 `rw-cea-sys` is outside `default-members`. Build it with `-p rw-cea-sys`.
 
+`rw-solid` (part export) is pure and is the only crate that may depend on the
+mesh boolean kernel, `manifold-rust`, pinned to one exact version with its
+`parallel` feature off. `cargo xtask audit` fails if another member names the
+kernel in any dependency table, if a pure crate reaches `rayon`, or if `rw-api`
+or `rw-wasm` reaches `rw-solid` at all: the kernel would add about 0.7 MB to
+the WASM build. Call the solid layer from `rw-project`.
+
+Exported files are compared by sha256 across macOS arm64, Linux x86_64 and
+wasm32, so code that samples a contour or evaluates a solid uses
+`rw_geom::det` (the pure-Rust `libm`) for `sin`, `cos`, `acos`, `pow` and the
+rest, never the platform's, whose last bits differ between targets.
+
+The kernel is slow unoptimised, so `[profile.dev.package.*]` in the root
+`Cargo.toml` builds it, its arithmetic dependencies and `rw-solid` at
+`opt-level = 3` in the dev and test profiles. A clean build of those crates
+takes about two CPU-minutes on an Apple M4, once per target directory and
+target triple.
+
 ## NASA CEA (`rw-cea-sys`, feature `cea`, RL2)
 
 `third_party/cea` is NASA CEA 3.3.4 vendored at `2f79a64`
