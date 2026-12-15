@@ -1,0 +1,676 @@
+//! Part export through a session, on a copy of `fixtures/printable-kit`.
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use rw_api::{CallCtx, Command, Origin, Response};
+
+use super::*;
+use crate::testutil::TempDir;
+use crate::{History, Session, SessionOptions};
+
+thread_local! {
+    /// The solid whose evaluation panics, standing in for the kernel (R4.6).
+    static PANIC_IN: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Called where the kernel is: panics for the solid a test has named.
+pub(super) fn kernel_hook(solid: &str) {
+    let hit = PANIC_IN.with(|p| p.borrow().as_deref() == Some(solid));
+    assert!(!hit, "injected kernel panic in {solid}");
+}
+
+fn panic_in(solid: Option<&str>) {
+    PANIC_IN.with(|p| *p.borrow_mut() = solid.map(String::from));
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let dst = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &dst);
+        } else {
+            std::fs::copy(e.path(), &dst).unwrap();
+        }
+    }
+}
+
+/// A temp copy of the printable kit.
+fn kit(tag: &str) -> TempDir {
+    let d = TempDir::new(tag);
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
+    copy_dir(&from, d.path());
+    d
+}
+
+fn ctx() -> CallCtx {
+    CallCtx {
+        origin: Origin::Cli,
+        thread: None,
+        tool_call: None,
+        label: None,
+    }
+}
+
+fn stl_of(id: &str, path: Option<&str>) -> ExportFileIn {
+    ExportFileIn {
+        format: ExportFormat::Stl,
+        path: path.map(String::from),
+        components: vec![id.into()],
+        ..ExportFileIn::default()
+    }
+}
+
+fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
+    match s.execute(&Command::ExportFile(i), &ctx())? {
+        Response::ExportFile(o) => Ok(o),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Every file under `root`, `.rw/` included, with its bytes.
+fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else if !p.ends_with(".rw/lock") {
+                let rel = p.strip_prefix(root).unwrap().display().to_string();
+                out.insert(rel, std::fs::read(&p).unwrap_or_default());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
+fn steps(root: &Path) -> usize {
+    History::open(root).unwrap().steps().unwrap().len()
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|s| (*s).to_string()).collect()
+}
+
+/// R6.1, R7.2: one id to STL writes the file and describes it in full.
+#[test]
+fn export_parts_writes_one_kit_fin_and_reports_it() {
+    let d = kit("ep-fin");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let o = export(&mut s, stl_of("fins", Some("out/fins.stl"))).unwrap();
+
+    let bytes = std::fs::read(d.path().join("out/fins.stl")).unwrap();
+    // 80-byte header, a count, 28 triangles of 50 bytes.
+    assert_eq!(bytes.len(), 84 + 28 * 50);
+    assert!(bytes.starts_with(b"RocketWright STL fins (mm)"));
+    assert_eq!(o.path, "out/fins.stl");
+    assert_eq!(o.bytes, bytes.len() as u64);
+    assert_eq!(o.sha256, sha256_hex(&bytes));
+    assert!(!o.dry_run);
+    assert!(o.skipped.is_empty() && o.approximated.is_empty() && o.diagnostics.is_empty());
+
+    assert_eq!(o.files.len(), 1);
+    let f = &o.files[0];
+    assert_eq!(
+        (f.path.as_str(), f.bytes, f.sha256.as_str()),
+        ("out/fins.stl", o.bytes, o.sha256.as_str())
+    );
+    assert_eq!(f.component_ids, ["fins"]);
+    assert_eq!(f.solids, ["fins"]);
+    assert!(f.entities.is_empty());
+
+    assert_eq!(o.solids.len(), 1);
+    let solid = &o.solids[0];
+    assert_eq!(solid.name, "fins");
+    assert_eq!(solid.component_ids, ["fins"]);
+    assert_eq!(solid.instance, None);
+    // R8's table: the fin lies flat, 100 x 84 x 3 mm, on z = 0 and centred.
+    assert_eq!(solid.size_mm, [100.0, 84.0, 3.0]);
+    assert_eq!(solid.min_mm, [-50.0, -42.0, 0.0]);
+    assert_eq!(solid.max_mm, [50.0, 42.0, 3.0]);
+    assert_eq!(solid.volume_mm3, 17_520.0);
+    assert_eq!(solid.parts, 1);
+    assert_eq!(solid.triangles, Some(28));
+    assert_eq!((solid.cuts, solid.tab_slots), (0, 0));
+    assert_eq!(solid.faces, None);
+
+    let used = o.options.as_ref().unwrap();
+    assert_eq!(used.placement, ExportPlacement::Print);
+    assert_eq!(used.tolerance_mm, 0.01);
+    assert!(used.tab_slots && !used.merge && !used.include_children);
+    assert_eq!(used.instances, ExportInstances::One);
+    assert_eq!(used.min_wall_mm, 0.8);
+    assert_eq!(used.bed_mm, [256.0, 256.0, 256.0]);
+
+    // For this selection: STL yes; the others say why not.
+    let formats: Vec<(ExportFormat, bool)> =
+        o.formats.iter().map(|f| (f.format, f.writable)).collect();
+    assert_eq!(
+        formats,
+        [
+            (ExportFormat::Stl, true),
+            (ExportFormat::ThreeMf, false),
+            (ExportFormat::Step, false),
+            (ExportFormat::Dxf, false),
+            (ExportFormat::Svg, false),
+        ]
+    );
+    assert!(
+        o.formats.iter().all(|f| f.writable == f.reason.is_none()),
+        "{:?}",
+        o.formats
+    );
+    assert_eq!(
+        o.writable_formats,
+        [
+            ExportFormat::Ork,
+            ExportFormat::Rasp,
+            ExportFormat::Glb,
+            ExportFormat::Stl,
+            ExportFormat::Csv
+        ]
+    );
+
+    // The same call again gives the same bytes (R4.7).
+    let again = export(&mut s, stl_of("fins", Some("out/again.stl"))).unwrap();
+    assert_eq!(again.sha256, o.sha256);
+}
+
+/// R2.5, R7.2: a tube stands on its aft end; a folder target names the file
+/// after the solid; the options given are the options reported.
+#[test]
+fn export_parts_takes_a_folder_and_options() {
+    let d = kit("ep-folder");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let o = export(
+        &mut s,
+        ExportFileIn {
+            tolerance: Some(QLength::text("0.05 mm")),
+            placement: Some(ExportPlacement::Print),
+            min_wall: Some(QLength::text("1 mm")),
+            bed: Some([
+                QLength::text("180 mm"),
+                QLength::text("180 mm"),
+                QLength::text("200 mm"),
+            ]),
+            ..stl_of("coupler", Some("out/"))
+        },
+    )
+    .unwrap();
+    assert_eq!(o.path, "out/coupler.stl");
+    assert!(d.path().join("out/coupler.stl").is_file());
+    let solid = &o.solids[0];
+    assert_eq!(solid.size_mm, [94.0, 94.0, 30.0]);
+    assert_eq!(solid.min_mm[2], 0.0);
+    assert_eq!(solid.parts, 1);
+    let used = o.options.unwrap();
+    assert_eq!(used.tolerance_mm, 0.05);
+    assert_eq!(used.min_wall_mm, 1.0);
+    assert_eq!(used.bed_mm, [180.0, 180.0, 200.0]);
+
+    // An existing folder needs no trailing slash.
+    let o = export(&mut s, stl_of("ring_aft", Some("out"))).unwrap();
+    assert_eq!(o.path, "out/ring_aft.stl");
+    // Design placement leaves the part where the rocket has it.
+    let design = export(
+        &mut s,
+        ExportFileIn {
+            placement: Some(ExportPlacement::Design),
+            ..stl_of("ring_aft", Some("out/design.stl"))
+        },
+    )
+    .unwrap();
+    assert_eq!(design.options.unwrap().placement, ExportPlacement::Design);
+    assert_ne!(design.solids[0].min_mm, o.solids[0].min_mm);
+    assert_eq!(design.solids[0].volume_mm3, o.solids[0].volume_mm3);
+}
+
+/// R7.1: a dry run returns the full result and writes nothing, with a path
+/// or without one, on a writer or a read-only session; and no history step.
+#[test]
+fn export_parts_dry_run_writes_nothing() {
+    let d = kit("ep-dry");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let before = tree(d.path());
+    let recorded = steps(d.path());
+
+    let bare = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            ..stl_of("fins", None)
+        },
+    )
+    .unwrap();
+    assert!(bare.dry_run);
+    assert_eq!(bare.path, "fins.stl");
+    assert_eq!(bare.files[0].path, "fins.stl");
+    assert_eq!(bare.solids[0].triangles, Some(28));
+    assert_eq!(bare.bytes, 1484);
+
+    let placed = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            ..stl_of("fins", Some("out/fins.stl"))
+        },
+    )
+    .unwrap();
+    assert_eq!(placed.path, "out/fins.stl");
+    assert_eq!(placed.sha256, bare.sha256);
+    // With a path it is still checked: outside the project is refused.
+    let e = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            ..stl_of("fins", Some("../fins.stl"))
+        },
+    )
+    .unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert!(e.message.contains("outside the project"), "{}", e.message);
+
+    assert_eq!(tree(d.path()), before, "a dry run writes no file");
+    assert_eq!(steps(d.path()), recorded, "a dry run records no step");
+
+    // The real export writes exactly what the dry run described, and an
+    // export is not a history step either.
+    let real = export(&mut s, stl_of("fins", Some("out/fins.stl"))).unwrap();
+    assert!(!real.dry_run);
+    assert_eq!(real.sha256, bare.sha256);
+    assert_eq!(real.solids, bare.solids);
+    assert_eq!(steps(d.path()), recorded);
+    drop(s);
+
+    // A read-only session can dry-run too, and leaves a fresh copy as it was.
+    let fresh = kit("ep-dry-ro");
+    let before = tree(fresh.path());
+    let mut ro = Session::open(fresh.path(), SessionOptions::read_only()).unwrap();
+    let o = export(
+        &mut ro,
+        ExportFileIn {
+            dry_run: true,
+            ..stl_of("fins", None)
+        },
+    )
+    .unwrap();
+    assert_eq!(o.sha256, bare.sha256);
+    drop(ro);
+    assert_eq!(tree(fresh.path()), before);
+}
+
+/// R4.6: a panic in the kernel is an export error naming the component. The
+/// session is not poisoned, nothing is written, and the next export works.
+#[test]
+fn a_kernel_panic_is_an_export_error() {
+    let d = kit("ep-panic");
+    let shared = Session::open_shared(d.path(), SessionOptions::writer()).unwrap();
+    let before = tree(d.path());
+
+    panic_in(Some("fins"));
+    let e = export(
+        &mut shared.lock().unwrap(),
+        stl_of("fins", Some("out/fins.stl")),
+    )
+    .unwrap_err();
+    panic_in(None);
+    assert_eq!(e.code, ApiErrorCode::Internal);
+    assert!(
+        e.message
+            .starts_with("could not build `fins`: the geometry kernel stopped unexpectedly"),
+        "{}",
+        e.message
+    );
+    assert!(e.message.contains("injected kernel panic"), "{}", e.message);
+    assert!(
+        e.message.ends_with("; nothing was written"),
+        "{}",
+        e.message
+    );
+    assert_eq!(tree(d.path()), before, "nothing was written");
+
+    // The session's mutex was never poisoned: the panic stopped at the solid.
+    assert!(!shared.is_poisoned());
+    let mut s = shared.lock().unwrap();
+    // A dry run is guarded the same way.
+    panic_in(Some("coupler"));
+    let e = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            ..stl_of("coupler", None)
+        },
+    )
+    .unwrap_err();
+    panic_in(None);
+    assert!(
+        e.message.starts_with("could not build `coupler`"),
+        "{}",
+        e.message
+    );
+
+    // The second export of the part that panicked succeeds.
+    let o = export(&mut s, stl_of("fins", Some("out/fins.stl"))).unwrap();
+    assert_eq!(o.solids[0].triangles, Some(28));
+    assert_eq!(o.solids[0].volume_mm3, 17_520.0);
+    assert!(d.path().join("out/fins.stl").is_file());
+}
+
+/// R6.3 for STL: each request error, its code, and nothing written.
+#[test]
+fn export_parts_request_errors() {
+    let d = kit("ep-errors");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let before = tree(d.path());
+    let mut fails = |i: ExportFileIn| export(&mut s, i).unwrap_err();
+
+    let e = fails(stl_of("nope", Some("out/nope.stl")));
+    assert_eq!(e.code, ApiErrorCode::NotFound);
+    assert_eq!(e.message, "no component `nope`");
+    let hint = e.hint.unwrap();
+    assert!(hint.contains("fins") && hint.contains("coupler"), "{hint}");
+    assert!(!hint.contains("vents"), "a cut is not a part: {hint}");
+
+    // A kind with no solid, and a cut, which belongs to its parent.
+    let e = fails(stl_of("chute", Some("out/chute.stl")));
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert!(
+        e.message.starts_with("`chute` cannot be exported: "),
+        "{}",
+        e.message
+    );
+    let e = fails(stl_of("vents", Some("out/vents.stl")));
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert!(
+        e.message.starts_with("`vents` cannot be exported: a cut"),
+        "{}",
+        e.message
+    );
+
+    // Options out of range, and one that is not a literal length.
+    let e = fails(ExportFileIn {
+        tolerance: Some(QLength::text("5 mm")),
+        ..stl_of("fins", Some("out/fins.stl"))
+    });
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert!(
+        e.message.contains("tolerance must be from"),
+        "{}",
+        e.message
+    );
+    let e = fails(ExportFileIn {
+        slot_clearance: Some(QLength::text("3 mm")),
+        ..stl_of("fins", Some("out/fins.stl"))
+    });
+    assert!(
+        e.message.contains("slot clearance must be"),
+        "{}",
+        e.message
+    );
+    let e = fails(ExportFileIn {
+        tolerance: Some(QLength::text("= wall / 2")),
+        ..stl_of("fins", Some("out/fins.stl"))
+    });
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert_eq!(
+        e.message,
+        "`tolerance` must be a literal quantity, not an expression"
+    );
+    let e = fails(ExportFileIn {
+        min_wall: Some(QLength::text("2 kg")),
+        ..stl_of("fins", Some("out/fins.stl"))
+    });
+    assert!(e.message.starts_with("`min_wall`: "), "{}", e.message);
+
+    // Outside the project; and a real export with no path.
+    let e = fails(stl_of("fins", Some("/tmp/rw-ep-outside/fins.stl")));
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert!(e.message.contains("outside the project; nothing written"));
+    let e = fails(stl_of("fins", None));
+    assert_eq!(e.message, "export needs a path");
+
+    assert_eq!(tree(d.path()), before, "nothing was written");
+    assert!(!Path::new("/tmp/rw-ep-outside").exists());
+}
+
+/// R2.1, deviation 26: with no ids, STL is today's whole-rocket export,
+/// byte for byte, and reports none of the part fields.
+#[test]
+fn export_parts_leaves_the_whole_rocket_stl_alone() {
+    let d = kit("ep-whole");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let o = export(
+        &mut s,
+        ExportFileIn {
+            format: ExportFormat::Stl,
+            path: Some("out/rocket.stl".into()),
+            ..ExportFileIn::default()
+        },
+    )
+    .unwrap();
+    let (model, _) = s.evaluated(None).unwrap();
+    let expected = crate::interop::stl(&rw_geom::build(&model), 64);
+    assert_eq!(
+        std::fs::read(d.path().join("out/rocket.stl")).unwrap(),
+        expected
+    );
+    assert_eq!(
+        o,
+        ExportOut {
+            path: "out/rocket.stl".into(),
+            bytes: expected.len() as u64,
+            sha256: sha256_hex(&expected),
+            ..ExportOut::default()
+        }
+    );
+}
+
+/// R7.2: the number of files, not the path, decides the layout.
+#[test]
+fn export_parts_several_files_need_a_folder() {
+    let d = TempDir::new("ep-targets");
+    let root = d.path();
+    std::fs::create_dir_all(root.join("parts")).unwrap();
+    let two = names(&["fins-1.stl", "fins-2.stl"]);
+    let shown = |t: Vec<Target>| -> Vec<String> { t.into_iter().map(|t| t.shown).collect() };
+
+    // No path: bare names, nothing checked.
+    let bare = targets(root, None, &two, false, true).unwrap();
+    assert!(bare.iter().all(|t| t.abs.is_none()));
+    assert_eq!(shown(bare), two);
+
+    // One file for two solids is the error.
+    let e = targets(root, Some("out/fins.stl"), &two, false, true).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert_eq!(
+        e.message,
+        "`out/fins.stl` is one file, but this export writes 2 (fins-1.stl, fins-2.stl); nothing written"
+    );
+    assert!(e.hint.unwrap().contains("ending in `/`"));
+
+    // A folder: one that exists, or a path ending in `/` (made on write).
+    for folder in ["parts", "parts/", "new/"] {
+        let t = targets(root, Some(folder), &two, false, true).unwrap();
+        let dir = folder.trim_end_matches('/');
+        assert_eq!(
+            shown(t),
+            [format!("{dir}/fins-1.stl"), format!("{dir}/fins-2.stl")]
+        );
+    }
+    assert!(!root.join("new").exists(), "placing files creates nothing");
+    // The project root itself is a folder like any other.
+    let abs = root.display().to_string();
+    let t = targets(root, Some(&abs), &two, false, true).unwrap();
+    assert_eq!(shown(t), two);
+
+    // One solid: the path is the file, unless it is a folder.
+    let one = names(&["fins.stl"]);
+    let t = targets(root, Some("out/tail.stl"), &one, false, true).unwrap();
+    assert_eq!(shown(t), ["out/tail.stl"]);
+    let t = targets(root, Some("parts"), &one, false, true).unwrap();
+    assert_eq!(shown(t), ["parts/fins.stl"]);
+    // A whole-rocket export never reads its path as a folder.
+    let t = targets(root, Some("parts"), &names(&["rocket.glb"]), false, false).unwrap();
+    assert_eq!(shown(t), ["parts"]);
+
+    // Outside the project: refused, unless the person's own export allows it.
+    let e = targets(root, Some("/tmp/rw-ep-elsewhere/"), &two, false, true).unwrap_err();
+    assert!(e.message.contains("outside the project; nothing written"));
+    let t = targets(root, Some("/tmp/rw-ep-elsewhere/"), &two, true, true).unwrap();
+    assert_eq!(
+        shown(t),
+        [
+            "/tmp/rw-ep-elsewhere/fins-1.stl",
+            "/tmp/rw-ep-elsewhere/fins-2.stl"
+        ]
+    );
+}
+
+/// Deviation 12: every byte exists before the first write, and a write that
+/// fails part-way says what is already on disk.
+#[test]
+fn export_parts_a_failed_write_lists_what_was_written() {
+    let d = TempDir::new("ep-deliver");
+    let root = d.path();
+    // `blocked` is a file, so nothing can be written inside it.
+    std::fs::write(root.join("blocked"), b"x").unwrap();
+    let file = |name: &str| FileBytes {
+        name: name.into(),
+        bytes: name.as_bytes().to_vec(),
+    };
+    let computed = || Computed {
+        out: ExportOut::default(),
+        files: vec![file("a.stl"), file("b.stl"), file("c.stl")],
+    };
+    let target = |rel: &str| Target {
+        abs: Some(root.join(rel)),
+        shown: rel.into(),
+        what: rel.into(),
+    };
+    let to = [
+        target("out/a.stl"),
+        target("blocked/b.stl"),
+        target("out/c.stl"),
+    ];
+
+    // A dry run touches nothing, whatever the targets.
+    let dry = deliver(computed(), &to, true).unwrap();
+    assert!(dry.dry_run);
+    assert_eq!(dry.path, "out/a.stl");
+    assert_eq!(dry.bytes, 5);
+    assert!(!root.join("out").exists());
+
+    let e = deliver(computed(), &to, false).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::Io);
+    assert!(e.message.starts_with("blocked/b.stl: "), "{}", e.message);
+    assert!(
+        e.message.ends_with("; already written: out/a.stl"),
+        "{}",
+        e.message
+    );
+    assert_eq!(std::fs::read(root.join("out/a.stl")).unwrap(), b"a.stl");
+    assert!(
+        !root.join("out/c.stl").exists(),
+        "it stopped at the failure"
+    );
+
+    // The first write failing has nothing to list.
+    let e = deliver(computed(), &to[1..], false).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::Internal, "files and paths must match");
+    let one = Computed {
+        out: ExportOut::default(),
+        files: vec![file("b.stl")],
+    };
+    let e = deliver(one, &to[1..2], false).unwrap_err();
+    assert!(!e.message.contains("already written"), "{}", e.message);
+}
+
+/// R6.3: every solid-layer error has a code a caller can branch on, and a
+/// failed solid names its component.
+#[test]
+fn export_parts_solid_errors_become_api_errors() {
+    use SolidErrorKind as K;
+    let of = |kind: K| api_error(&SolidError::new(kind, "why").for_component("body"));
+    for (kind, code) in [
+        (K::UnknownComponent, ApiErrorCode::NotFound),
+        (K::NotExportable, ApiErrorCode::InvalidInput),
+        (K::InvalidRequest, ApiErrorCode::InvalidInput),
+        (K::WrongFormat, ApiErrorCode::InvalidInput),
+        (K::NoSharedVolume, ApiErrorCode::InvalidInput),
+        (K::StepUnavailable, ApiErrorCode::InvalidInput),
+        (K::NotImplemented, ApiErrorCode::NotImplemented),
+        (K::FormatUnavailable, ApiErrorCode::NotImplemented),
+        (K::InvalidTree, ApiErrorCode::Internal),
+        (K::Kernel, ApiErrorCode::Internal),
+        (K::KernelPanic, ApiErrorCode::Internal),
+        (K::CheckFailed, ApiErrorCode::Internal),
+        (K::Unsupported, ApiErrorCode::Internal),
+        (K::Brep, ApiErrorCode::Internal),
+    ] {
+        let e = of(kind);
+        assert_eq!(e.code, code, "{kind:?}");
+        if code == ApiErrorCode::Internal {
+            assert_eq!(
+                e.message,
+                "could not build `body`: why; nothing was written"
+            );
+        }
+    }
+    assert_eq!(of(K::StepUnavailable).message, STEP_UNAVAILABLE);
+    assert_eq!(of(K::WrongFormat).message, "`body`: why");
+    let check = SolidError::new(K::CheckFailed, "an edge is shared by 4 triangles")
+        .for_component("body")
+        .at_node("body/slot/fins-2");
+    assert_eq!(
+        api_error(&check).message,
+        "could not build `body` (node body/slot/fins-2): an edge is shared by 4 triangles; nothing was written"
+    );
+    let bare = SolidError::new(
+        K::InvalidRequest,
+        "the tolerance must be from 0.001 mm to 1 mm",
+    );
+    assert_eq!(
+        api_error(&bare).message,
+        "the tolerance must be from 0.001 mm to 1 mm"
+    );
+}
+
+/// What is asked for and not built yet is refused by name, never narrowed
+/// to one solid without saying so.
+#[test]
+fn export_parts_refuses_what_is_not_built_yet() {
+    let d = kit("ep-later");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let before = tree(d.path());
+    for i in [
+        ExportFileIn {
+            merge: true,
+            ..stl_of("body", Some("out/"))
+        },
+        ExportFileIn {
+            include_children: true,
+            ..stl_of("body", Some("out/"))
+        },
+        ExportFileIn {
+            instances: Some(ExportInstances::All),
+            ..stl_of("fins", Some("out/"))
+        },
+        ExportFileIn {
+            components: vec!["fins".into(), "coupler".into()],
+            ..stl_of("fins", Some("out/"))
+        },
+        ExportFileIn {
+            format: ExportFormat::ThreeMf,
+            ..stl_of("fins", Some("out/fins.3mf"))
+        },
+    ] {
+        let e = export(&mut s, i.clone()).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::NotImplemented, "{i:?}: {}", e.message);
+    }
+    assert_eq!(tree(d.path()), before);
+}

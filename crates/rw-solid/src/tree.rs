@@ -267,6 +267,294 @@ pub fn is_rigid(m: &Mat34, tol: f64) -> bool {
     orthonormal && (det3 - 1.0).abs() <= tol
 }
 
+/// A length that is already in millimetres, rounded to the same 1e-6 mm
+/// grid as [`mm`], with a negative zero turned positive: for a length
+/// computed from grid values (a radial offset turned by a roll), so that an
+/// instance a quarter turn round sits exactly on its axis.
+/// cite: n/a fixed rounding, no physics
+#[must_use]
+pub fn snap_mm(millimetres: f64) -> f64 {
+    (millimetres * 1.0e6).round() / 1.0e6 + 0.0
+}
+
+fn point_mm(p: Point2) -> Point2 {
+    [mm(p[0]), mm(p[1])]
+}
+
+/// A contour in metres (as `rw-geom` gives it) as the same contour in
+/// millimetres, every coordinate through [`mm`]. Sample parameters are kept;
+/// a sampled segment's deviation bound is rounded up, so it stays a bound.
+/// cite: n/a unit conversion with fixed rounding, no physics
+#[must_use]
+pub fn contour_mm(contour: &Contour2) -> Contour2 {
+    match contour {
+        Contour2::Circle { center, r } => Contour2::Circle {
+            center: point_mm(*center),
+            r: mm(*r),
+        },
+        Contour2::Path { start, segs } => Contour2::Path {
+            start: point_mm(*start),
+            segs: segs
+                .iter()
+                .map(|s| match s {
+                    Seg2::Line { to } => Seg2::Line { to: point_mm(*to) },
+                    Seg2::Arc {
+                        to,
+                        center,
+                        radius,
+                        ccw,
+                    } => Seg2::Arc {
+                        to: point_mm(*to),
+                        center: point_mm(*center),
+                        radius: mm(*radius),
+                        ccw: *ccw,
+                    },
+                    Seg2::Sampled {
+                        points,
+                        params,
+                        max_dev,
+                    } => Seg2::Sampled {
+                        points: points.iter().map(|p| point_mm(*p)).collect(),
+                        params: params.clone(),
+                        max_dev: (max_dev * 1.0e9).ceil() / 1.0e6,
+                    },
+                })
+                .collect(),
+        },
+    }
+}
+
+/// A region in metres as the same region in millimetres ([`contour_mm`]).
+/// cite: n/a unit conversion with fixed rounding, no physics
+#[must_use]
+pub fn region_mm(region: &Region2) -> Region2 {
+    Region2 {
+        outer: contour_mm(&region.outer),
+        holes: region.holes.iter().map(contour_mm).collect(),
+    }
+}
+
+/// A contour shifted by `by`, every point and arc centre alike.
+/// cite: n/a translation of a contour, no physics
+#[must_use]
+pub fn contour_moved(contour: &Contour2, by: Point2) -> Contour2 {
+    let at = |p: &Point2| [p[0] + by[0], p[1] + by[1]];
+    match contour {
+        Contour2::Circle { center, r } => Contour2::Circle {
+            center: at(center),
+            r: *r,
+        },
+        Contour2::Path { start, segs } => Contour2::Path {
+            start: at(start),
+            segs: segs
+                .iter()
+                .map(|s| match s {
+                    Seg2::Line { to } => Seg2::Line { to: at(to) },
+                    Seg2::Arc {
+                        to,
+                        center,
+                        radius,
+                        ccw,
+                    } => Seg2::Arc {
+                        to: at(to),
+                        center: at(center),
+                        radius: *radius,
+                        ccw: *ccw,
+                    },
+                    Seg2::Sampled {
+                        points,
+                        params,
+                        max_dev,
+                    } => Seg2::Sampled {
+                        points: points.iter().map(at).collect(),
+                        params: params.clone(),
+                        max_dev: *max_dev,
+                    },
+                })
+                .collect(),
+        },
+    }
+}
+
+fn cross2(a: Point2, b: Point2) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+/// True when the direction `d` from an arc's centre points at the arc that
+/// runs from direction `a` to direction `b`, counter-clockwise when `ccw`.
+fn on_arc(a: Point2, b: Point2, d: Point2, ccw: bool) -> bool {
+    let (a, b) = if ccw { (a, b) } else { (b, a) };
+    if cross2(a, b) >= 0.0 {
+        // Half a turn or less.
+        cross2(a, d) >= 0.0 && cross2(d, b) >= 0.0
+    } else {
+        // More than half a turn: everything but the short way back.
+        !(cross2(b, d) > 0.0 && cross2(d, a) > 0.0)
+    }
+}
+
+/// The lower-left and upper-right corners of the box around a contour's
+/// true curve. An arc reaches past its end points wherever it crosses a
+/// direction of its centre's axes.
+/// cite: n/a bounding box of lines and circular arcs, elementary geometry
+#[must_use]
+pub fn contour_box(contour: &Contour2) -> (Point2, Point2) {
+    let mut lo = [f64::INFINITY; 2];
+    let mut hi = [f64::NEG_INFINITY; 2];
+    let mut take = |p: Point2| {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    };
+    match contour {
+        Contour2::Circle { center, r } => {
+            take([center[0] - r, center[1] - r]);
+            take([center[0] + r, center[1] + r]);
+        }
+        Contour2::Path { start, segs } => {
+            let mut at = *start;
+            take(at);
+            for s in segs {
+                match s {
+                    Seg2::Line { to } => take(*to),
+                    Seg2::Arc {
+                        to,
+                        center,
+                        radius,
+                        ccw,
+                    } => {
+                        take(*to);
+                        let a = [at[0] - center[0], at[1] - center[1]];
+                        let b = [to[0] - center[0], to[1] - center[1]];
+                        for d in [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]] {
+                            if on_arc(a, b, d, *ccw) {
+                                take([center[0] + radius * d[0], center[1] + radius * d[1]]);
+                            }
+                        }
+                    }
+                    Seg2::Sampled { points, .. } => points.iter().for_each(|p| take(*p)),
+                }
+                if let Some(end) = s.end() {
+                    at = end;
+                }
+            }
+        }
+    }
+    (lo, hi)
+}
+
+/// Points whose convex hull holds the contour: its corners when it is made
+/// of lines and samples alone, and otherwise the corners of [`contour_box`].
+fn contour_hull(contour: &Contour2) -> Vec<Point2> {
+    if let Contour2::Path { start, segs } = contour
+        && segs.iter().all(|s| !matches!(s, Seg2::Arc { .. }))
+    {
+        let mut out = vec![*start];
+        for s in segs {
+            match s {
+                Seg2::Line { to } => out.push(*to),
+                Seg2::Sampled { points, .. } => out.extend(points.iter().copied()),
+                Seg2::Arc { .. } => {}
+            }
+        }
+        return out;
+    }
+    let (lo, hi) = contour_box(contour);
+    vec![lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]]
+}
+
+fn box_of(points: impl IntoIterator<Item = [f64; 3]>) -> Option<Bbox> {
+    let mut b: Option<Bbox> = None;
+    for p in points {
+        if !p.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let a = b.get_or_insert(Bbox { min: p, max: p });
+        for (k, v) in p.iter().enumerate() {
+            a.min[k] = a.min[k].min(*v);
+            a.max[k] = a.max[k].max(*v);
+        }
+    }
+    b
+}
+
+/// The box around the solid `node` builds, once it is moved by `m`, without
+/// evaluating it: what a print placement is computed from.
+///
+/// It is the box of the true solid, and equals the box of the evaluated mesh
+/// in the cases a placement relies on: an extrude or loft of straight
+/// outlines under any transform; a revolve whose profile reaches its ends at
+/// corners, under transforms that keep its axis along a coordinate axis
+/// (shifts, quarter turns) and with a segment count that is a multiple of 4.
+/// Elsewhere it is never smaller than the solid: a revolve turned to any
+/// other angle, or an outline with arcs, takes the corners of its own box.
+/// A difference has the box of its base and an intersection the overlap of
+/// its operands' boxes. `None` for a tree that holds no solid (an empty
+/// boolean or mesh) or a value that is not finite.
+/// cite: n/a bounding box of swept outlines, elementary geometry
+#[must_use]
+pub fn bounds(node: &Node, m: &Mat34) -> Option<Bbox> {
+    match &node.op {
+        Op::Revolve { profile } => {
+            let (lo, hi) = contour_box(profile);
+            let r = hi[1];
+            let corners = [lo[0], hi[0]].into_iter().flat_map(move |x| {
+                [[-r, -r], [r, -r], [r, r], [-r, r]]
+                    .into_iter()
+                    .map(move |yz| [x, yz[0], yz[1]])
+            });
+            box_of(corners.map(|p| apply(m, p)))
+        }
+        Op::Extrude { region, height } => {
+            let outline = contour_hull(&region.outer);
+            box_of(
+                outline
+                    .iter()
+                    .flat_map(|p| [[p[0], p[1], 0.0], [p[0], p[1], *height]])
+                    .map(|p| apply(m, p)),
+            )
+        }
+        Op::Loft { sections } => box_of(sections.iter().flat_map(|s| {
+            let to_node = compose(m, &s.frame);
+            contour_hull(&s.contour)
+                .into_iter()
+                .map(move |p| apply(&to_node, [p[0], p[1], 0.0]))
+        })),
+        Op::Mesh { positions, .. } => box_of(positions.iter().map(|p| apply(m, *p))),
+        Op::Transform { m: own, child } => bounds(child, &compose(m, own)),
+        Op::Union(nodes) => {
+            let mut all: Option<Bbox> = None;
+            for n in nodes {
+                let b = bounds(n, m)?;
+                all = Some(match all {
+                    None => b,
+                    Some(a) => Bbox {
+                        min: [0, 1, 2].map(|k| a.min[k].min(b.min[k])),
+                        max: [0, 1, 2].map(|k| a.max[k].max(b.max[k])),
+                    },
+                });
+            }
+            all
+        }
+        Op::Difference { base, .. } => bounds(base, m),
+        Op::Intersection(nodes) => {
+            let mut all: Option<Bbox> = None;
+            for n in nodes {
+                let b = bounds(n, m)?;
+                all = Some(match all {
+                    None => b,
+                    Some(a) => Bbox {
+                        min: [0, 1, 2].map(|k| a.min[k].max(b.min[k])),
+                        max: [0, 1, 2].map(|k| a.max[k].min(b.max[k])),
+                    },
+                });
+            }
+            all.filter(|b| (0..3).all(|k| b.min[k] <= b.max[k]))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,6 +766,257 @@ mod tests {
         assert!(json.contains(r#"{"loft":{"sections":[{"frame":[[1.0,"#));
         assert!(json.contains(r#"{"intersection":[]}"#));
         assert_eq!(serde_json::from_str::<Node>(&json).unwrap(), others);
+    }
+
+    #[test]
+    fn tree_snap_mm_rounds_to_the_grid_and_drops_negative_zero() {
+        assert_eq!(snap_mm(33.000_000_4), 33.0);
+        assert_eq!(snap_mm(-6.6e-15), 0.0);
+        assert!(snap_mm(-6.6e-15).is_sign_positive());
+        assert_eq!(snap_mm(-28.578_838_4), -28.578_838);
+    }
+
+    #[test]
+    fn tree_contour_mm_converts_every_coordinate_once() {
+        // The kit's body tube meridian in metres.
+        let metres = Contour2::Path {
+            start: [0.0, 0.047],
+            segs: vec![
+                Seg2::Line { to: [0.24, 0.047] },
+                Seg2::Line { to: [0.24, 0.049] },
+                Seg2::Line { to: [0.0, 0.049] },
+                Seg2::Line { to: [0.0, 0.047] },
+            ],
+        };
+        let Contour2::Path { start, segs } = contour_mm(&metres) else {
+            panic!("a path stays a path");
+        };
+        assert_eq!(start, [0.0, 47.0]);
+        assert_eq!(segs[1], Seg2::Line { to: [240.0, 49.0] });
+        // Arcs and samples keep their kind; a deviation bound rounds up.
+        let curved = Contour2::Path {
+            start: [0.0, 0.0],
+            segs: vec![
+                Seg2::Arc {
+                    to: [0.002, 0.0],
+                    center: [0.001, 0.0],
+                    radius: 0.001,
+                    ccw: true,
+                },
+                Seg2::Sampled {
+                    points: vec![[0.002, 0.0], [0.001, -0.0005], [0.0, 0.0]],
+                    params: vec![0.0, 0.5, 1.0],
+                    max_dev: 1.2e-10,
+                },
+            ],
+        };
+        let Contour2::Path { segs, .. } = contour_mm(&curved) else {
+            panic!("a path stays a path");
+        };
+        assert_eq!(
+            segs[0],
+            Seg2::Arc {
+                to: [2.0, 0.0],
+                center: [1.0, 0.0],
+                radius: 1.0,
+                ccw: true,
+            }
+        );
+        assert_eq!(
+            segs[1],
+            Seg2::Sampled {
+                points: vec![[2.0, 0.0], [1.0, -0.5], [0.0, 0.0]],
+                params: vec![0.0, 0.5, 1.0],
+                max_dev: 1.0e-6,
+            }
+        );
+        let circle = Contour2::Circle {
+            center: [0.0, 0.033],
+            r: 0.009,
+        };
+        assert_eq!(
+            contour_mm(&circle),
+            Contour2::Circle {
+                center: [0.0, 33.0],
+                r: 9.0,
+            }
+        );
+        let region = region_mm(&Region2 {
+            outer: metres,
+            holes: vec![circle],
+        });
+        assert_eq!(region.holes.len(), 1);
+        assert_eq!(region.outer.validate(0.0), Ok(()));
+    }
+
+    #[test]
+    fn tree_contour_moved_shifts_points_and_centres() {
+        let Node {
+            op: Op::Revolve { profile },
+            ..
+        } = tube()
+        else {
+            panic!("the tube is a revolve");
+        };
+        let moved = contour_moved(&profile, [180.0, 0.0]);
+        assert_eq!(contour_box(&moved), ([180.0, 47.0], [220.0, 49.0]));
+        let circle = Contour2::Circle {
+            center: [1.0, 2.0],
+            r: 3.0,
+        };
+        assert_eq!(
+            contour_moved(&circle, [10.0, -2.0]),
+            Contour2::Circle {
+                center: [11.0, 0.0],
+                r: 3.0,
+            }
+        );
+    }
+
+    #[test]
+    fn tree_contour_box_follows_arcs_past_their_ends() {
+        // A half disc on the x axis: the arc from (2, 0) round the top to
+        // (-2, 0) reaches y = 2, which neither end point does.
+        let half = |ccw: bool, to_y: f64| Contour2::Path {
+            start: [2.0, 0.0],
+            segs: vec![
+                Seg2::Arc {
+                    to: [-2.0, 0.0],
+                    center: [0.0, 0.0],
+                    radius: 2.0,
+                    ccw,
+                },
+                Seg2::Line { to: [2.0, to_y] },
+            ],
+        };
+        assert_eq!(contour_box(&half(true, 0.0)), ([-2.0, 0.0], [2.0, 2.0]));
+        // The same end points the other way round go under.
+        assert_eq!(contour_box(&half(false, 0.0)), ([-2.0, -2.0], [2.0, 0.0]));
+        // A quarter arc stays within its end points.
+        let quarter = Contour2::Path {
+            start: [1.0, 0.0],
+            segs: vec![
+                Seg2::Arc {
+                    to: [0.0, 1.0],
+                    center: [0.0, 0.0],
+                    radius: 1.0,
+                    ccw: true,
+                },
+                Seg2::Line { to: [0.0, 0.0] },
+                Seg2::Line { to: [1.0, 0.0] },
+            ],
+        };
+        assert_eq!(contour_box(&quarter), ([0.0, 0.0], [1.0, 1.0]));
+        // Three quarters of a turn, the long way from +x to +y clockwise.
+        let long = Contour2::Path {
+            start: [1.0, 0.0],
+            segs: vec![
+                Seg2::Arc {
+                    to: [0.0, 1.0],
+                    center: [0.0, 0.0],
+                    radius: 1.0,
+                    ccw: false,
+                },
+                Seg2::Line { to: [1.0, 0.0] },
+            ],
+        };
+        assert_eq!(contour_box(&long), ([-1.0, -1.0], [1.0, 1.0]));
+        let circle = Contour2::Circle {
+            center: [5.0, 1.0],
+            r: 2.0,
+        };
+        assert_eq!(contour_box(&circle), ([3.0, -1.0], [7.0, 3.0]));
+    }
+
+    #[test]
+    fn tree_bounds_of_a_revolve_and_its_placements() {
+        let b = bounds(&tube(), &IDENTITY).unwrap();
+        assert_eq!(b.min, [0.0, -49.0, -49.0]);
+        assert_eq!(b.max, [40.0, 49.0, 49.0]);
+        // Stood on its aft end: x goes to -z, exactly.
+        let stood = bounds(&tube(), &quarter_turns_y(1)).unwrap();
+        assert_eq!(stood.min, [-49.0, -49.0, -40.0]);
+        assert_eq!(stood.max, [49.0, 49.0, 0.0]);
+        // A transform node inside composes with the one outside.
+        let shifted = tube().moved(translation([180.0, 0.0, 0.0]));
+        let b = bounds(&shifted, &quarter_turns_y(-1)).unwrap();
+        assert_eq!(b.min, [-49.0, -49.0, 180.0]);
+        assert_eq!(b.max, [49.0, 49.0, 220.0]);
+    }
+
+    #[test]
+    fn tree_bounds_of_an_extrude_are_its_corners_under_any_turn() {
+        let plate = Node::new(
+            "plate",
+            None,
+            Op::Extrude {
+                region: Region2 {
+                    outer: Contour2::Path {
+                        start: [0.0, 0.0],
+                        segs: vec![
+                            Seg2::Line { to: [100.0, 0.0] },
+                            Seg2::Line { to: [90.0, 80.0] },
+                            Seg2::Line { to: [50.0, 80.0] },
+                            Seg2::Line { to: [0.0, 0.0] },
+                        ],
+                    },
+                    holes: vec![],
+                },
+                height: 3.0,
+            },
+        );
+        let b = bounds(&plate, &IDENTITY).unwrap();
+        assert_eq!(b.min, [0.0, 0.0, 0.0]);
+        assert_eq!(b.max, [100.0, 80.0, 3.0]);
+        // Rolled a third of a turn about X, the box is that of the eight
+        // turned corners and not of the turned box.
+        let m = rot_x(2.0 * PI / 3.0);
+        let b = bounds(&plate, &m).unwrap();
+        let (sin, cos) = (2.0 * PI / 3.0).sin_cos();
+        assert!((b.min[1] - 80.0 * cos - -3.0 * sin).abs() < 1e-9, "{b:?}");
+        assert!((b.max[2] - 80.0 * sin).abs() < 1e-9, "{b:?}");
+        assert!((b.min[2] - 3.0 * cos).abs() < 1e-9, "{b:?}");
+        assert_eq!(b.max[1], 0.0);
+    }
+
+    #[test]
+    fn tree_bounds_of_booleans() {
+        let far = tube().moved(translation([30.0, 0.0, 0.0]));
+        let union = Node::new("u", None, Op::Union(vec![tube(), far.clone()]));
+        let b = bounds(&union, &IDENTITY).unwrap();
+        assert_eq!((b.min[0], b.max[0]), (0.0, 70.0));
+        // A cut never grows a part: the base alone sets the box.
+        let cut = Node::new(
+            "d",
+            None,
+            Op::Difference {
+                base: Box::new(tube()),
+                cutters: vec![far.clone()],
+            },
+        );
+        assert_eq!(bounds(&cut, &IDENTITY), bounds(&tube(), &IDENTITY));
+        let common = Node::new("i", None, Op::Intersection(vec![tube(), far]));
+        let b = bounds(&common, &IDENTITY).unwrap();
+        assert_eq!((b.min[0], b.max[0]), (30.0, 40.0));
+        // Nothing to bound.
+        assert_eq!(
+            bounds(&Node::new("e", None, Op::Union(vec![])), &IDENTITY),
+            None
+        );
+        let apart = tube().moved(translation([500.0, 0.0, 0.0]));
+        let none = Node::new("n", None, Op::Intersection(vec![tube(), apart]));
+        assert_eq!(bounds(&none, &IDENTITY), None);
+        let mesh = Node::new(
+            "m",
+            None,
+            Op::Mesh {
+                positions: vec![[0.0, 0.0, 0.0], [1.0, 2.0, 3.0], [-1.0, 0.5, 0.0]],
+                triangles: vec![[0, 1, 2]],
+            },
+        );
+        let b = bounds(&mesh, &translation([10.0, 0.0, 0.0])).unwrap();
+        assert_eq!(b.min, [9.0, 0.0, 0.0]);
+        assert_eq!(b.max, [11.0, 2.0, 3.0]);
     }
 
     #[test]

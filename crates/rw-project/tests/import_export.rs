@@ -280,8 +280,8 @@ fn step_export_without_the_backend_is_the_stable_error() {
     assert!(!d.path().join("out").exists());
 }
 
-/// Step 1.7: the part formats and options are in the contract before their
-/// writers; each answers a stable error and writes nothing.
+/// The part formats and options are in the contract before their writers;
+/// each one not built yet answers a stable error and writes nothing.
 #[test]
 fn part_exports_answer_stable_errors_until_their_writers_land() {
     use rw_api::ApiErrorCode::{InvalidInput, NotImplemented};
@@ -301,21 +301,22 @@ fn part_exports_answer_stable_errors_until_their_writers_land() {
             NotImplemented,
             "svg export is not available yet",
         ),
-        // Component selection.
-        (
-            json!({"format": "stl", "path": "out/fins.stl", "components": ["fins"]}),
-            NotImplemented,
-            "component export is not available yet",
-        ),
+        // Component selection: one id exports to STL (`export_parts`); the
+        // 3MF writer and the options that give several solids are not wired.
         (
             json!({"format": "3mf", "path": "out/kit.3mf", "components": ["body"], "include_children": true}),
             NotImplemented,
-            "component export is not available yet",
+            "3mf export is not available yet",
         ),
         (
-            json!({"format": "stl", "components": ["fins"], "dry_run": true}),
+            json!({"format": "stl", "path": "out/", "components": ["body"], "include_children": true}),
             NotImplemented,
-            "component export is not available yet",
+            "`include_children` is not built yet",
+        ),
+        (
+            json!({"format": "stl", "components": ["body", "fins"], "merge": true, "dry_run": true}),
+            NotImplemented,
+            "is not built yet",
         ),
         // R2.1: 3MF holds parts only.
         (

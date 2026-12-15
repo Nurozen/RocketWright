@@ -49,10 +49,15 @@ pub fn writes(name: &str) -> bool {
 
 /// The command whose write hint picks the session mode for a call:
 /// `history_compare` with `visual` writes its render to `renders/`, as
-/// `render` does.
+/// `render` does; `export_file` with `dry_run` writes nothing, so it runs as
+/// a read does and an in-process call takes no lock and records no snapshot
+/// step.
 pub fn mode_name<'a>(name: &'a str, args: &Value) -> &'a str {
-    if name == "history_compare" && args.get("visual").and_then(Value::as_bool) == Some(true) {
+    let flag = |key: &str| args.get(key).and_then(Value::as_bool) == Some(true);
+    if name == "history_compare" && flag("visual") {
         "render"
+    } else if name == "export_file" && flag("dry_run") {
+        "model_get"
     } else {
         name
     }
@@ -345,4 +350,29 @@ pub fn run_with(
     dispatch::command(name, args.clone())?;
     let ctx = cli_ctx(label);
     Conn::open_with(project, mode_name(name, &args), snapshot)?.call(name, args, &ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dry_run_export_runs_as_a_read() {
+        // A real export may write a file, so it takes the writer's lock.
+        let real = json!({"format": "stl", "path": "out/fins.stl", "components": ["fins"]});
+        assert_eq!(mode_name("export_file", &real), "export_file");
+        assert!(writes(mode_name("export_file", &real)));
+        let off = json!({"format": "stl", "path": "out/fins.stl", "dry_run": false});
+        assert!(writes(mode_name("export_file", &off)));
+        // A dry run writes nothing: no lock, no snapshot step.
+        let dry = json!({"format": "stl", "components": ["fins"], "dry_run": true});
+        assert!(!writes(mode_name("export_file", &dry)));
+        // The flag means this only on `export_file`.
+        let patch = json!({"ops": [], "dry_run": true});
+        assert_eq!(mode_name("model_patch", &patch), "model_patch");
+        assert_eq!(
+            mode_name("history_compare", &json!({"visual": true})),
+            "render"
+        );
+    }
 }

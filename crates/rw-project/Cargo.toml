@@ -16,6 +16,8 @@ rw-model.workspace = true
 rw-motor.workspace = true
 rw-ork.workspace = true
 rw-sim.workspace = true
+# Part export: plan, mesh evaluation and writers (no I/O there; this crate writes).
+rw-solid.workspace = true
 rw-units.workspace = true
 rw-liquid.workspace = true
 rw-thermo.workspace = true

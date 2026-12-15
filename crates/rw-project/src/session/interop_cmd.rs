@@ -1,6 +1,8 @@
 //! `import_file` and `export_file` on a session (M2.5, M2.6). The bodies
 //! live in [`crate::interop`]; this applies them through the mutation
-//! pipeline (one history step per import) and writes exports.
+//! pipeline (one history step per import). An export computes every byte
+//! first and writes through [`crate::export_parts`], which also holds the
+//! part export (`components`); a dry run writes nothing.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -11,8 +13,9 @@ use rw_api::{
 };
 
 use super::{Session, err, io_err, lib_hash_map, patch_error, with_hint};
+use crate::export_parts::{self, Computed, FileBytes, STEP_UNAVAILABLE, not_available_yet};
 use crate::interop::{self, DirCache, Plan};
-use crate::layout::{self, sha256_hex};
+use crate::layout;
 use crate::library::{Library, manifest_lib};
 use crate::{fsutil, runs};
 
@@ -94,6 +97,18 @@ impl Session {
         export_gate(i)?;
         let target = export_path(i)?;
         let (model, _) = self.evaluated(i.config.as_deref())?;
+        // Parts: planned, evaluated, checked and written by the solid layer's
+        // driver. The whole rocket and runs keep the writers below (R2.1).
+        if !i.components.is_empty() {
+            return export_parts::export(
+                &self.root,
+                &model,
+                i,
+                target,
+                STEP_BACKEND,
+                writable_formats(),
+            );
+        }
         let mut skipped = Vec::new();
         let mut approximated = Vec::new();
         let bytes = match i.format {
@@ -162,58 +177,31 @@ impl Session {
                 return Err(not_available_yet(&format!("{} export", i.format.name())));
             }
         };
-        // A dry run with no path names the file it would write and checks no
-        // folder (R7.1); with a path it still must land inside the project.
-        let Some(target) = target else {
-            return Ok(ExportOut {
-                path: whole_rocket_name(i.format),
-                bytes: bytes.len() as u64,
-                sha256: sha256_hex(&bytes),
+        // Compute, then write. A dry run with no path names the file it would
+        // write and checks no folder (R7.1); with a path it still must land
+        // inside the project.
+        let name = whole_rocket_name(i.format);
+        let targets = export_parts::targets(
+            &self.root,
+            target,
+            std::slice::from_ref(&name),
+            i.allow_outside,
+            false,
+        )?;
+        let computed = Computed {
+            out: ExportOut {
                 skipped,
                 approximated,
-                dry_run: true,
-                writable_formats: writable_formats(),
-                ..ExportOut::default()
-            });
-        };
-        let path = Path::new(target);
-        let abs = match layout::resolve_inside(&self.root, path) {
-            Some(abs) => abs,
-            None if i.allow_outside => {
-                if path.is_absolute() {
-                    path.to_path_buf()
+                writable_formats: if i.dry_run {
+                    writable_formats()
                 } else {
-                    self.root.join(path)
-                }
-            }
-            None => {
-                return Err(with_hint(
-                    err(
-                        ApiErrorCode::InvalidInput,
-                        format!("`{target}` is outside the project; nothing written"),
-                    ),
-                    "export inside the project (e.g. exports/rocket.glb); to save it anywhere else, use File > Export in the app",
-                ));
-            }
-        };
-        if !i.dry_run {
-            fsutil::write_atomic(&abs, &bytes).map_err(|e| io_err(target, e))?;
-        }
-        let shown = layout::rel_path(&self.root, &abs).unwrap_or_else(|| abs.display().to_string());
-        Ok(ExportOut {
-            path: shown,
-            bytes: bytes.len() as u64,
-            sha256: sha256_hex(&bytes),
-            skipped,
-            approximated,
-            dry_run: i.dry_run,
-            writable_formats: if i.dry_run {
-                writable_formats()
-            } else {
-                Vec::new()
+                    Vec::new()
+                },
+                ..ExportOut::default()
             },
-            ..ExportOut::default()
-        })
+            files: vec![FileBytes { name, bytes }],
+        };
+        export_parts::deliver(computed, &targets, i.dry_run)
     }
 }
 
@@ -222,26 +210,23 @@ impl Session {
 /// learns of it.
 const STEP_BACKEND: bool = false;
 
-/// The stable answer to a STEP export from a build without the backend
-/// (R5.6). Surfaces match on this text.
-pub(crate) const STEP_UNAVAILABLE: &str = "this build cannot write STEP";
-
 /// The formats this build can write, in contract order (R6.1): the
-/// whole-rocket formats today; part formats join as their writers land, and
-/// `step` only in a build with the backend.
+/// whole-rocket formats and the part formats whose writers are wired in
+/// (`stl` is both), and `step` only in a build with the backend.
 fn writable_formats() -> Vec<ExportFormat> {
     ExportFormat::ALL
         .into_iter()
         .filter(|f| match f {
             ExportFormat::Step => STEP_BACKEND,
-            other => other.holds_whole_rocket(),
+            other => other.holds_whole_rocket() || export_parts::writes_parts(*other),
         })
         .collect()
 }
 
 /// Refuses what this build cannot export yet, before any work (R5.6, R2.1,
 /// R6.3). What passes is a whole-rocket or run export, which behaves as it
-/// did before parts could be exported.
+/// did before parts could be exported, or a part export in a format whose
+/// writer is wired in.
 fn export_gate(i: &ExportFileIn) -> Result<(), ApiError> {
     let name = i.format.name();
     // One stable error for STEP, whatever else the call asks for.
@@ -289,17 +274,11 @@ fn export_gate(i: &ExportFileIn) -> Result<(), ApiError> {
             )),
         };
     }
-    Err(not_available_yet("component export"))
-}
-
-fn not_available_yet(what: &str) -> ApiError {
-    with_hint(
-        err(
-            ApiErrorCode::NotImplemented,
-            format!("{what} is not available yet"),
-        ),
-        "the whole rocket exports as ork, glb or stl",
-    )
+    if export_parts::writes_parts(i.format) {
+        Ok(())
+    } else {
+        Err(not_available_yet(&format!("{name} export")))
+    }
 }
 
 /// The path a call writes to: `None` only on a dry run that gave none. A

@@ -7,8 +7,11 @@
 //! frame is fixed per family so that [`crate::place`] can stand a part up
 //! with one rule:
 //! - revolved parts (tubes, rings, bulkheads, nose cones, transitions, tanks,
-//!   launch lugs, the tubes of a tube fin set): the part's axis is +X, fore
-//!   towards -X;
+//!   launch lugs, the tubes of a tube fin set): the part's axis is +X and
+//!   `x` is already the body-frame station, fore towards -X. An instance
+//!   transform is then only the shift off the body axis ([`axis_instances`]),
+//!   and a part on the axis has the identity: its tree carries no transform,
+//!   so its aft end stays one exact number and stands on exactly `z = 0`;
 //! - fins: flat, chord along +X (leading edge first), span along +Y from the
 //!   root at `y = 0`, the tab below it, thickness centred on `z = 0`; no cant
 //!   and a straight root. Cant enters only through the instance transforms;
@@ -17,7 +20,8 @@
 //! Lengths become millimetres here, once, through [`crate::tree::mm`];
 //! angles go through [`crate::tree::snap_angle`] and every rotation is
 //! rebuilt from its angle with the deterministic rotations of
-//! [`crate::tree`].
+//! [`crate::tree`]. Nothing here reads a rotation, a sine or a cosine that
+//! model evaluation computed.
 //!
 //! Three hooks change a finished tree. They are called by [`mod@crate::plan`] in
 //! this order, and return the tree unchanged until their step lands:
@@ -30,12 +34,13 @@ pub mod shell;
 pub mod slot;
 pub mod small;
 
+use rw_geom::det;
 use rw_model::{ComponentType, EvalComponent, EvaluatedModel};
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::place::Rest;
 use crate::plan::Topology;
-use crate::tree::{Mat34, Node};
+use crate::tree::{IDENTITY, Mat34, Node, Op, mm, snap_angle, snap_mm, translation};
 
 /// What every producer and hook is given.
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +70,62 @@ pub struct Part {
     /// it is coaxial with the body: what R3.2's shared segment count is
     /// taken from. `None` for a part off the axis (a fin, a lug, a button).
     pub coaxial_radius_mm: Option<f64>,
+}
+
+impl Part {
+    /// Body `body` of instance `instance` (both from 0) in the body frame:
+    /// the body itself when the instance transform is the identity, and
+    /// otherwise the body under a transform node named
+    /// `<body id>/instance-<n>`, `n` from 1. `None` when there is no such
+    /// body or instance.
+    /// cite: n/a tree wrapper, no physics
+    #[must_use]
+    pub fn body_at(&self, body: usize, instance: usize) -> Option<Node> {
+        let node = self.bodies.get(body)?.clone();
+        let m = *self.instances.get(instance)?;
+        if m == IDENTITY {
+            return Some(node);
+        }
+        Some(Node {
+            id: format!("{}/instance-{}", node.id, instance + 1),
+            source: node.source.clone(),
+            op: Op::Transform {
+                m,
+                child: Box::new(node),
+            },
+        })
+    }
+}
+
+/// Part frame to body frame for every instance of a part that is built on
+/// its own axis at its own station (a tube, a ring, a disc), in model order:
+/// a pure shift, since such a part looks the same at any roll. The shift is
+/// the model's instance offset plus the component's radial offset turned by
+/// the instance's roll, `Rx(roll) (0, radial, 0)`, on the 1e-6 mm grid. A
+/// part on the body axis gets the identity.
+/// cite: n/a instance placement, `p_body = Rx(roll) p_local + offset` (docs/frames.md)
+#[must_use]
+pub fn axis_instances(c: &EvalComponent) -> Vec<Mat34> {
+    let radial = mm(c.radial);
+    let one = |roll: f64, offset: [f64; 3]| {
+        let (sin, cos) = det::sin_cos(snap_angle(c.roll + roll));
+        translation([
+            snap_mm(mm(offset[0])),
+            snap_mm(radial * cos + mm(offset[1])),
+            snap_mm(radial * sin + mm(offset[2])),
+        ])
+    };
+    if c.instances.is_empty() {
+        return vec![one(0.0, [0.0; 3])];
+    }
+    c.instances.iter().map(|i| one(i.roll, i.offset)).collect()
+}
+
+/// True when the transform shifts nothing sideways off the X axis.
+/// cite: n/a transform test, no physics
+#[must_use]
+pub fn on_body_axis(m: &Mat34) -> bool {
+    m[1][3] == 0.0 && m[2][3] == 0.0
 }
 
 /// The kinds that can be exported as parts (R1.5).
@@ -185,6 +246,100 @@ pub fn apply_fuse(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::{Contour2, apply};
+    use serde_json::json;
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    /// A 6 mm disc of 18 mm diameter at station 314 mm, `radial` off the
+    /// axis, with the given `(roll, offset)` instances.
+    fn disc(radial: f64, roll: f64, instances: &[(f64, [f64; 3])]) -> EvalComponent {
+        let instances: Vec<_> = instances
+            .iter()
+            .enumerate()
+            .map(|(k, (roll, offset))| json!({ "index": k, "offset": offset, "roll": roll }))
+            .collect();
+        serde_json::from_value(json!({
+            "id": "vents", "name": "vents", "parent": "ring", "children": [],
+            "containment": "inner", "aero": false, "cut": true,
+            "x_fore": 0.314, "x_aft": 0.32, "radial": radial, "roll": roll,
+            "instances": instances, "anchors": [],
+            "shape": { "type": "bulkhead", "length": 0.006, "od": 0.018 }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn produce_axis_instances_are_shifts_on_the_grid() {
+        // On the axis: the identity, whatever the roll.
+        assert_eq!(
+            axis_instances(&disc(0.0, 1.0, &[(0.3, [0.0; 3])])),
+            [IDENTITY]
+        );
+        assert_eq!(axis_instances(&disc(0.0, 0.0, &[])), [IDENTITY]);
+        // 33 mm out, three round from +Z: a quarter turn puts the first
+        // exactly on Z, though cos of the rounded angle is not exactly 0.
+        let third = 2.0 * PI / 3.0;
+        let c = disc(
+            0.033,
+            0.0,
+            &[
+                (FRAC_PI_2, [0.0; 3]),
+                (FRAC_PI_2 + third, [0.0; 3]),
+                (FRAC_PI_2 + 2.0 * third, [0.0; 3]),
+            ],
+        );
+        let m = axis_instances(&c);
+        assert_eq!(m[0], translation([0.0, 0.0, 33.0]));
+        assert!(
+            m[0].iter()
+                .flatten()
+                .all(|v| *v != 0.0 || v.is_sign_positive())
+        );
+        assert_eq!(m[1], translation([0.0, -28.578_838, -16.5]));
+        assert_eq!(m[2], translation([0.0, 28.578_838, -16.5]));
+        // The component's own roll adds to each instance's, and an instance
+        // offset adds to the turned radial offset.
+        let c = disc(0.01, FRAC_PI_2, &[(FRAC_PI_2, [0.002, 0.0, 0.001])]);
+        assert_eq!(axis_instances(&c), [translation([2.0, -10.0, 1.0])]);
+        for m in axis_instances(&c) {
+            assert!(!on_body_axis(&m));
+        }
+        assert!(on_body_axis(&translation([5.0, 0.0, 0.0])));
+        assert!(!on_body_axis(&translation([0.0, 0.0, 1.0e-6])));
+    }
+
+    #[test]
+    fn produce_body_at_wraps_only_a_moved_instance() {
+        let body = Node::new(
+            "vents",
+            Some("vents"),
+            Op::Revolve {
+                profile: Contour2::Circle {
+                    center: [317.0, 20.0],
+                    r: 3.0,
+                },
+            },
+        );
+        let part = Part {
+            id: "vents".into(),
+            bodies: vec![body.clone()],
+            expect: vec![Topology::SIMPLE],
+            instances: vec![IDENTITY, translation([0.0, 0.0, 33.0])],
+            rest: Rest::AftDown,
+            coaxial_radius_mm: None,
+        };
+        assert_eq!(part.body_at(0, 0), Some(body.clone()));
+        let moved = part.body_at(0, 1).unwrap();
+        assert_eq!(moved.id, "vents/instance-2");
+        assert_eq!(moved.source.as_deref(), Some("vents"));
+        let Op::Transform { m, child } = moved.op else {
+            panic!("a moved instance is a transform");
+        };
+        assert_eq!(apply(&m, [317.0, 0.0, 0.0]), [317.0, 0.0, 33.0]);
+        assert_eq!(*child, body);
+        assert_eq!(part.body_at(1, 0), None);
+        assert_eq!(part.body_at(0, 2), None);
+    }
 
     #[test]
     fn produce_exportable_kinds_match_the_spec() {

@@ -3072,6 +3072,7 @@ dependencies = [
  "rw-motor",
  "rw-ork",
  "rw-sim",
+ "rw-solid",
  "rw-thermo",
  "rw-units",
  "schemars",
