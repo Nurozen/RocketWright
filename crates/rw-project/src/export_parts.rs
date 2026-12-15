@@ -12,7 +12,17 @@
 //!    file's bytes. A kernel panic is caught here, per solid, and becomes an
 //!    error naming the component (R4.6): the session and the sidecar live on.
 //!    A merged solid is also checked for parts that only touch, and its
-//!    connected-part count becomes the plan's expected solid count.
+//!    connected-part count becomes the plan's expected solid count. A DXF
+//!    or SVG file is the plan's flat outline of its one solid, written
+//!    after that solid is checked like any other; its writer's census
+//!    becomes `files[].entities` (R5.3, R5.4, R6.1). A STEP file is the
+//!    exact solid of the same tree, built, checked against the plan's
+//!    expected counts, measured, written and read back by
+//!    [`step_dispatch`] (R9.1, R9.6, R9.7); its faces per surface type and
+//!    exact box and volume describe the solid. Last come the warnings
+//!    (R6.2, `rw_solid::diag::export_warnings`): thin wall, too big, loose
+//!    parts, a shaped fin drawn flat, a sealed cavity. They are reported
+//!    beside the files and never stop the export (R6.4).
 //! 4. [`deliver`] writes, and only now: every byte exists before the first
 //!    write, a dry run stops short of it, and a write that fails part-way
 //!    says which files are already on disk.
@@ -24,8 +34,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 use rw_api::{
-    ApiError, ApiErrorCode, ExportFileIn, ExportFormat, ExportFormatAvailability, ExportInstances,
-    ExportOptionsUsed, ExportOut, ExportPlacement, ExportSkipped, ExportedFile, ExportedSolid,
+    ApiError, ApiErrorCode, ExportEntityCount, ExportFileIn, ExportFormat,
+    ExportFormatAvailability, ExportInstances, ExportOptionsUsed, ExportOut, ExportPlacement,
+    ExportSkipped, ExportedFile, ExportedSolid,
 };
 use rw_model::EvaluatedModel;
 use rw_solid::{
@@ -36,6 +47,11 @@ use rw_units::QLength;
 
 use crate::fsutil;
 use crate::layout::{self, sha256_hex};
+use crate::step_dispatch;
+
+/// True when this build links the STEP kernel (R9.9): the one place the
+/// session learns it.
+pub(crate) const STEP_BACKEND: bool = step_dispatch::BACKEND;
 
 /// The stable answer to a STEP export from a build without the backend
 /// (R5.6). Surfaces match on this text.
@@ -43,9 +59,33 @@ pub(crate) const STEP_UNAVAILABLE: &str = "this build cannot write STEP";
 
 /// True when this build writes parts in `format`. A part format joins here
 /// when its writer is wired in; until then it answers "not available yet".
-/// STEP is decided by the backend instead ([`STEP_UNAVAILABLE`]).
+/// STEP is written only by a build with the backend ([`STEP_BACKEND`]);
+/// without it the answer is [`STEP_UNAVAILABLE`]. DXF and SVG take flat
+/// parts only; the plan refuses any other (R5.5).
 pub(crate) const fn writes_parts(format: ExportFormat) -> bool {
-    matches!(format, ExportFormat::Stl | ExportFormat::ThreeMf)
+    match format {
+        ExportFormat::Stl | ExportFormat::ThreeMf | ExportFormat::Dxf | ExportFormat::Svg => true,
+        ExportFormat::Step => STEP_BACKEND,
+        _ => false,
+    }
+}
+
+/// True for the 1:1 cutting outline formats (R5.3, R5.4).
+const fn is_outline(format: ExportFormat) -> bool {
+    matches!(format, ExportFormat::Dxf | ExportFormat::Svg)
+}
+
+/// The hint of a DXF or SVG export refused for a part that is not flat
+/// (R5.5): the kinds that are, as the model spells them.
+fn flat_kinds_hint() -> String {
+    let kinds: Vec<&str> = rw_solid::outline::FLAT_KINDS
+        .iter()
+        .map(|k| k.name())
+        .collect();
+    format!(
+        "DXF and SVG take flat parts: {}; export the others as stl or 3mf",
+        kinds.join(", ")
+    )
 }
 
 /// One file of an export, computed and not yet written.
@@ -103,7 +143,7 @@ pub(crate) fn not_available_yet(what: &str) -> ApiError {
             ApiErrorCode::NotImplemented,
             format!("{what} is not available yet"),
         ),
-        "parts export as stl or 3mf; the whole rocket exports as ork, glb or stl",
+        "parts export as stl or 3mf (flat parts also as dxf or svg); the whole rocket exports as ork, glb or stl",
     )
 }
 
@@ -276,6 +316,11 @@ pub(crate) fn plan_parts(
                 .collect();
             out.hint = Some(format!("components: {}", ids.join(", ")));
         }
+        // A part that is not flat, or a merge, asked of an outline format:
+        // name the kinds that are flat (R5.5).
+        if e.kind == SolidErrorKind::WrongFormat && is_outline(i.format) {
+            out.hint = Some(flat_kinds_hint());
+        }
         out
     })
 }
@@ -284,7 +329,7 @@ pub(crate) fn plan_parts(
 /// third-party crate) becomes an error instead of unwinding through the
 /// session (R4.6), and any error is named after the solid's first component,
 /// except the one that already names the two parts it is about.
-fn guarded<T>(
+pub(crate) fn guarded<T>(
     solid: &PlannedSolid,
     work: impl FnOnce() -> Result<T, SolidError>,
 ) -> Result<T, ApiError> {
@@ -308,7 +353,7 @@ fn guarded<T>(
 }
 
 /// A reported length or volume: six decimals, and never `-0`.
-fn six(v: f64) -> f64 {
+pub(crate) fn six(v: f64) -> f64 {
     let r = (v * 1.0e6).round() / 1.0e6;
     if r == 0.0 { 0.0 } else { r }
 }
@@ -423,6 +468,10 @@ pub(crate) fn compute(
     let plan = &*plan;
 
     let mut triangles: Vec<Option<u64>> = vec![None; plan.solids.len()];
+    // A STEP file's solid is the exact one: its box, volume and faces.
+    let mut exact: Vec<Option<step_dispatch::StepPart>> = vec![None; plan.solids.len()];
+    // An outline file's frame is the drawing's: its box, from the origin.
+    let mut drawn: Vec<Option<[f64; 2]>> = vec![None; plan.solids.len()];
     let mut offsets = vec![[0.0_f64; 3]; plan.solids.len()];
     let mut files = Vec::with_capacity(plan.files.len());
     let mut listed = Vec::with_capacity(plan.files.len());
@@ -437,7 +486,39 @@ pub(crate) fn compute(
             }
             held.push(solid);
         }
+        let mut entities = Vec::new();
         let bytes = match format {
+            ExportFormat::Dxf | ExportFormat::Svg => {
+                // One flat outline per file (R5.3, R5.4, R7.2), the plan's.
+                let (&[solid], &[index]) = (&held[..], &file.solids[..]) else {
+                    return Err(internal("a DXF or SVG file holds exactly one solid"));
+                };
+                let Some(region) = &solid.outline else {
+                    return Err(internal(&format!(
+                        "`{}` has no flat outline in the export plan",
+                        solid.name
+                    )));
+                };
+                let written = guarded(solid, || {
+                    if format == ExportFormat::Dxf {
+                        rw_solid::write::dxf(region, tolerance_mm)
+                    } else {
+                        rw_solid::write::svg(region, tolerance_mm)
+                    }
+                })?;
+                let (lo, hi) = rw_solid::tree::contour_box(&region.outer);
+                drawn[index] = Some([hi[0] - lo[0], hi[1] - lo[1]]);
+                entities = written
+                    .entities
+                    .into_iter()
+                    .map(|e| ExportEntityCount {
+                        layer: e.layer,
+                        kind: e.kind,
+                        count: e.count,
+                    })
+                    .collect();
+                written.text.into_bytes()
+            }
             ExportFormat::Stl => {
                 // One solid per STL file (R7.2); the plan lays them out so.
                 let (&[solid], &[index]) = (&held[..], &file.solids[..]) else {
@@ -446,6 +527,24 @@ pub(crate) fn compute(
                 let written = guarded(solid, || rw_solid::write::stl(&meshes[index], &solid.name))?;
                 triangles[index] = Some(u64::from(written.triangles));
                 written.bytes
+            }
+            ExportFormat::Step => {
+                // One solid per STEP file (R9.1, R7.2); a merge whose parts
+                // do not touch is still one planned solid.
+                let (&[solid], &[index]) = (&held[..], &file.solids[..]) else {
+                    return Err(internal("a STEP file holds exactly one solid"));
+                };
+                let product = object_name(model, solid);
+                let names = step_dispatch::StepNames {
+                    file: &file.name,
+                    product: &product,
+                };
+                let mut part = guarded(solid, || {
+                    step_dispatch::step_part(solid, &meshes[index], tolerance_mm, names)
+                })?;
+                let bytes = std::mem::take(&mut part.bytes);
+                exact[index] = Some(part);
+                bytes
             }
             ExportFormat::ThreeMf => {
                 // One object per solid, one build item each (R5.2, R7.2).
@@ -474,7 +573,7 @@ pub(crate) fn compute(
             sha256: sha256_hex(&bytes),
             component_ids,
             solids: held.iter().map(|s| s.name.clone()).collect(),
-            entities: Vec::new(),
+            entities,
         });
         files.push(FileBytes {
             name: file.name.clone(),
@@ -489,31 +588,75 @@ pub(crate) fn compute(
         .enumerate()
         .map(|(k, (solid, mesh))| {
             let at = |p: [f64; 3]| [0, 1, 2].map(|a| six(p[a] + offsets[k][a]));
+            // A DXF or SVG file is flat: its frame is the drawing's, from
+            // the lower-left corner, with no depth. The volume stays the
+            // part's, from its solid.
+            let (size_mm, min_mm, max_mm) = match (drawn[k], &exact[k]) {
+                (Some([w, h]), _) => {
+                    let size = [six(w), six(h), 0.0];
+                    (size, [0.0; 3], size)
+                }
+                // A STEP file's frame is the placed tree's; its box is the
+                // exact solid's.
+                (None, Some(e)) => (
+                    [0, 1, 2].map(|a| six(e.max_mm[a] - e.min_mm[a])),
+                    at(e.min_mm),
+                    at(e.max_mm),
+                ),
+                (None, None) => (
+                    mesh.bbox.size().map(six),
+                    at(mesh.bbox.min),
+                    at(mesh.bbox.max),
+                ),
+            };
             ExportedSolid {
                 name: solid.name.clone(),
                 component_ids: solid.component_ids.clone(),
                 instance: solid.instance,
-                size_mm: mesh.bbox.size().map(six),
-                min_mm: at(mesh.bbox.min),
-                max_mm: at(mesh.bbox.max),
-                volume_mm3: six(mesh.volume),
+                size_mm,
+                min_mm,
+                max_mm,
+                // The exact solid's volume for STEP (R9.6); the mesh's
+                // stays beside it in `exact` for the mismatch warning.
+                volume_mm3: six(exact[k].as_ref().map_or(mesh.volume, |e| e.volume_mm3)),
                 parts: mesh.parts,
                 triangles: triangles[k],
                 cuts: solid.cuts,
                 tab_slots: solid.tab_slots,
-                faces: None,
-                faces_by_surface: Default::default(),
+                // R9.7: faces, and faces per surface type, for STEP only.
+                faces: exact[k].as_ref().map(|e| e.faces),
+                faces_by_surface: exact[k]
+                    .as_ref()
+                    .map(|e| e.faces_by_surface.clone())
+                    .unwrap_or_default(),
             }
         })
+        .collect::<Vec<ExportedSolid>>();
+
+    // Warnings (R6.2), once every solid is checked; they never block the
+    // export (R6.4). Sizes are the file frame's, as reported.
+    let facts: Vec<rw_solid::diag::SolidFacts> = solids
+        .iter()
+        .map(|s| rw_solid::diag::SolidFacts {
+            size_mm: s.size_mm,
+            parts: s.parts,
+        })
         .collect();
+    let warned = part_format(format).map_or_else(Default::default, |f| {
+        rw_solid::diag::export_warnings(model, plan, &facts, f)
+    });
+    let mut diagnostics = plan.diagnostics.clone();
+    diagnostics.extend(warned.diagnostics);
+    let mut approximated = plan.approximated.clone();
+    approximated.extend(warned.approximated);
 
     let o = &plan.options;
     let out = ExportOut {
         skipped: plan.skipped.iter().map(|s| s.id.clone()).collect(),
-        approximated: plan.approximated.clone(),
+        approximated,
         files: listed,
         solids,
-        diagnostics: plan.diagnostics.clone(),
+        diagnostics,
         skipped_reasons: plan
             .skipped
             .iter()

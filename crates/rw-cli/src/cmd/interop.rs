@@ -184,8 +184,9 @@ fn export_tool_args(a: &ExportArgs) -> Result<Value, ApiError> {
 }
 
 /// `98 x 98 x 240 mm`: the box around the solids named in `names` (all of
-/// `solids` when the file names none), from their `min_mm` and `max_mm`.
-fn size_mm(solids: &[Value], names: &[&str]) -> Option<String> {
+/// `solids` when the file names none), from their `min_mm` and `max_mm`. A
+/// DXF or SVG file is a flat drawing (`flat`): `100 x 84 mm`.
+fn size_mm(solids: &[Value], names: &[&str], flat: bool) -> Option<String> {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     let mut any = false;
@@ -200,17 +201,22 @@ fn size_mm(solids: &[Value], names: &[&str]) -> Option<String> {
         any = true;
     }
     any.then(|| {
-        format!(
-            "{} x {} x {} mm",
-            fmt_f(hi[0] - lo[0]),
-            fmt_f(hi[1] - lo[1]),
-            fmt_f(hi[2] - lo[2])
-        )
+        if flat {
+            format!("{} x {} mm", fmt_f(hi[0] - lo[0]), fmt_f(hi[1] - lo[1]))
+        } else {
+            format!(
+                "{} x {} x {} mm",
+                fmt_f(hi[0] - lo[0]),
+                fmt_f(hi[1] - lo[1]),
+                fmt_f(hi[2] - lo[2])
+            )
+        }
     })
 }
 
 /// `, 3 cuts, 2 tab slots`: what was applied to the solids in `names` (all
-/// of `solids` when the file names none), when anything was.
+/// of `solids` when the file names none), when anything was; for a STEP
+/// file, then its exact faces (`, 16 faces`, R9.7).
 fn applied(solids: &[Value], names: &[&str]) -> String {
     let held = || {
         solids
@@ -222,6 +228,7 @@ fn applied(solids: &[Value], names: &[&str]) -> String {
     for (n, one, many) in [
         (sum("cuts"), "cut", "cuts"),
         (sum("tab_slots"), "tab slot", "tab slots"),
+        (sum("faces"), "face", "faces"),
     ] {
         if n > 0 {
             out.push_str(&format!(", {n} {}", if n == 1 { one } else { many }));
@@ -263,7 +270,9 @@ fn export_human(v: &Value) -> String {
                 let size = if names.is_empty() && files.len() > 1 {
                     None
                 } else {
-                    size_mm(solids, &names).map(|s| s + &applied(solids, &names))
+                    let path = f["path"].as_str().unwrap_or("").to_ascii_lowercase();
+                    let flat = path.ends_with(".dxf") || path.ends_with(".svg");
+                    size_mm(solids, &names, flat).map(|s| s + &applied(solids, &names))
                 };
                 lines.push(line(f, size));
             }
@@ -437,6 +446,42 @@ mod tests {
             .unwrap_err();
             assert!(e.message.contains("--bed takes three lengths"), "{bad}");
         }
+    }
+
+    #[test]
+    fn export_prints_a_step_solid_with_its_faces() {
+        let sha = "ef".repeat(32);
+        let v = json!({
+            "path": "out/body.step", "bytes": 70000, "sha256": sha,
+            "files": [{"path": "out/body.step", "bytes": 70000, "sha256": sha, "solids": ["body"]}],
+            "solids": [{"name": "body", "component_ids": ["body"], "min_mm": [-49.0, -49.0, 0.0],
+                "max_mm": [49.0, 49.0, 240.0], "size_mm": [98.0, 98.0, 240.0],
+                "volume_mm3": 143684.4, "parts": 1, "tab_slots": 3, "faces": 16,
+                "faces_by_surface": {"cylinder": 2, "plane": 14}}],
+        });
+        assert_eq!(
+            export_human(&v),
+            format!(
+                "wrote out/body.step: 98 x 98 x 240 mm, 3 tab slots, 16 faces (70000 bytes, sha256 {sha})"
+            )
+        );
+    }
+
+    #[test]
+    fn export_prints_a_flat_outline_with_two_sizes() {
+        let sha = "cd".repeat(32);
+        let v = json!({
+            "path": "out/fins.dxf", "bytes": 900, "sha256": sha,
+            "files": [{"path": "out/fins.dxf", "bytes": 900, "sha256": sha, "solids": ["fins"],
+                "entities": [{"layer": "OUTLINE", "kind": "LWPOLYLINE", "count": 1}]}],
+            "solids": [{"name": "fins", "component_ids": ["fins"], "min_mm": [0.0, 0.0, 0.0],
+                "max_mm": [100.0, 84.0, 0.0], "size_mm": [100.0, 84.0, 0.0],
+                "volume_mm3": 17520.0, "parts": 1}],
+        });
+        assert_eq!(
+            export_human(&v),
+            format!("wrote out/fins.dxf: 100 x 84 mm (900 bytes, sha256 {sha})")
+        );
     }
 
     #[test]

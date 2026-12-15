@@ -260,7 +260,9 @@ fn export_json(
 }
 
 /// R5.6: a build without the STEP backend gives one stable error, whatever
-/// else the call asks for, and writes nothing.
+/// else the call asks for, and writes nothing. (A build with the backend
+/// exports STEP instead.)
+#[cfg(not(feature = "step"))]
 #[test]
 fn step_export_without_the_backend_is_the_stable_error() {
     use serde_json::json;
@@ -280,27 +282,31 @@ fn step_export_without_the_backend_is_the_stable_error() {
     assert!(!d.path().join("out").exists());
 }
 
-/// The part formats and options are in the contract before their writers;
-/// each one not built yet (DXF, SVG) answers a stable error, as does a part
-/// format or option with no components, and none writes anything.
+/// A part format or option with nothing to apply it to, or an outline of a
+/// part that is not flat, answers a stable error, and none writes anything.
 #[test]
-fn part_exports_answer_stable_errors_until_their_writers_land() {
-    use rw_api::ApiErrorCode::{InvalidInput, NotImplemented};
+fn part_exports_answer_stable_errors() {
+    use rw_api::ApiErrorCode::InvalidInput;
     use serde_json::json;
     let d = TempDir::new("export-parts-contract");
     fixture_project(d.path());
     let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
     for (args, code, text) in [
-        // R5.6: DXF and SVG, with or without ids.
+        // R5.5: DXF and SVG take flat parts only, and hold parts, not the rocket.
         (
-            json!({"format": "dxf", "path": "out/fins.dxf", "components": ["fins"]}),
-            NotImplemented,
-            "dxf export is not available yet",
+            json!({"format": "dxf", "path": "out/nose.dxf", "components": ["nose"]}),
+            InvalidInput,
+            "`nose`: DXF and SVG require flat parts",
+        ),
+        (
+            json!({"format": "svg", "path": "out/", "components": ["fins", "body"]}),
+            InvalidInput,
+            "`body`: DXF and SVG require flat parts",
         ),
         (
             json!({"format": "svg", "path": "out/fins.svg"}),
-            NotImplemented,
-            "svg export is not available yet",
+            InvalidInput,
+            "svg export needs `components`",
         ),
         // R2.1: 3MF holds parts only.
         (
@@ -366,7 +372,10 @@ fn an_export_dry_run_writes_nothing_and_needs_no_path() {
     );
     // The build says what it can write (R6.1); STEP is not in this one.
     let names: Vec<&str> = dry.writable_formats.iter().map(|f| f.name()).collect();
-    assert_eq!(names, ["ork", "rasp", "glb", "stl", "csv", "3mf"]);
+    assert_eq!(
+        names,
+        ["ork", "rasp", "glb", "stl", "csv", "3mf", "dxf", "svg"]
+    );
 
     // The real export writes the bytes the dry run described, and reports as before.
     let real = export_json(&mut s, json!({"format": "stl", "path": "out/rocket.stl"})).unwrap();
@@ -455,4 +464,59 @@ fn import_with_no_units_keeps_the_imported_manifest_byte_for_byte() {
         manifest.contains("length = \"mm\"") && manifest.contains("mass = \"g\""),
         "{manifest}"
     );
+}
+
+/// R5.3, R5.4, R7.2: the fixture's flat parts as DXF and SVG through a
+/// session, one file each, with their entities listed per file.
+#[test]
+fn flat_parts_export_as_dxf_and_svg() {
+    use serde_json::json;
+    let d = TempDir::new("export-outlines");
+    fixture_project(d.path());
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    for ext in ["dxf", "svg"] {
+        let o = export_json(
+            &mut s,
+            json!({"format": ext, "path": "out/", "components": ["fins", "ring"]}),
+        )
+        .unwrap();
+        let paths: Vec<&str> = o.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [format!("out/fins.{ext}"), format!("out/ring.{ext}")]
+        );
+        for f in &o.files {
+            let bytes = std::fs::read(d.path().join(&f.path)).unwrap();
+            assert_eq!(f.bytes, bytes.len() as u64);
+            let text = String::from_utf8(bytes).unwrap();
+            if ext == "dxf" {
+                assert!(text.contains("AC1015"), "{}", f.path);
+            } else {
+                assert!(text.contains("fill-rule=\"evenodd\""), "{}", f.path);
+            }
+            assert!(!f.entities.is_empty(), "{}", f.path);
+            assert!(
+                f.entities
+                    .iter()
+                    .any(|e| e.layer == "OUTLINE" && e.count == 1),
+                "{}: {:?}",
+                f.path,
+                f.entities
+            );
+        }
+        // The ring's outer edge and bore are true circles.
+        assert!(
+            o.files[1]
+                .entities
+                .iter()
+                .any(|e| e.layer == "HOLES" && e.kind == "CIRCLE"),
+            "{:?}",
+            o.files[1].entities
+        );
+        for solid in &o.solids {
+            assert_eq!(solid.min_mm, [0.0; 3]);
+            assert_eq!(solid.size_mm[2], 0.0);
+            assert!(solid.volume_mm3 > 0.0);
+        }
+    }
 }

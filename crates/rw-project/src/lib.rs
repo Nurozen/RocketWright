@@ -13,6 +13,7 @@ pub mod clock;
 pub mod container;
 pub mod create;
 mod export_parts;
+pub mod export_preview;
 pub mod fmt;
 pub mod fsutil;
 pub mod history;
@@ -25,6 +26,8 @@ pub mod lock;
 pub mod presets;
 pub mod runs;
 pub mod session;
+// Only the part export (`export_parts`) reaches the STEP kernel.
+mod step_dispatch;
 pub mod store;
 #[doc(hidden)]
 pub mod testutil;

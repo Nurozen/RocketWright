@@ -147,7 +147,8 @@ fn export_parts_writes_one_kit_fin_and_reports_it() {
     assert_eq!(used.min_wall_mm, 0.8);
     assert_eq!(used.bed_mm, [256.0, 256.0, 256.0]);
 
-    // For this selection: STL and 3MF yes; the others say why not.
+    // For this selection, a flat fin: every part format, STEP only in a
+    // build with the backend (and without it, the format says why not).
     let formats: Vec<(ExportFormat, bool)> =
         o.formats.iter().map(|f| (f.format, f.writable)).collect();
     assert_eq!(
@@ -155,9 +156,9 @@ fn export_parts_writes_one_kit_fin_and_reports_it() {
         [
             (ExportFormat::Stl, true),
             (ExportFormat::ThreeMf, true),
-            (ExportFormat::Step, false),
-            (ExportFormat::Dxf, false),
-            (ExportFormat::Svg, false),
+            (ExportFormat::Step, STEP_BACKEND),
+            (ExportFormat::Dxf, true),
+            (ExportFormat::Svg, true),
         ]
     );
     assert!(
@@ -165,17 +166,20 @@ fn export_parts_writes_one_kit_fin_and_reports_it() {
         "{:?}",
         o.formats
     );
-    assert_eq!(
-        o.writable_formats,
-        [
-            ExportFormat::Ork,
-            ExportFormat::Rasp,
-            ExportFormat::Glb,
-            ExportFormat::Stl,
-            ExportFormat::Csv,
-            ExportFormat::ThreeMf
-        ]
-    );
+    let mut writable = vec![
+        ExportFormat::Ork,
+        ExportFormat::Rasp,
+        ExportFormat::Glb,
+        ExportFormat::Stl,
+        ExportFormat::Csv,
+        ExportFormat::ThreeMf,
+        ExportFormat::Dxf,
+        ExportFormat::Svg,
+    ];
+    if STEP_BACKEND {
+        writable.insert(6, ExportFormat::Step);
+    }
+    assert_eq!(o.writable_formats, writable);
 
     // The same call again gives the same bytes (R4.7).
     let again = export(&mut s, stl_of("fins", Some("out/again.stl"))).unwrap();
@@ -1137,4 +1141,160 @@ id = "18 mm"
     )
     .unwrap();
     assert_eq!(o.files.len(), 2);
+}
+
+fn outline_of(format: ExportFormat, ids: &[&str], path: Option<&str>) -> ExportFileIn {
+    ExportFileIn {
+        format,
+        path: path.map(String::from),
+        components: names(ids),
+        ..ExportFileIn::default()
+    }
+}
+
+/// R5.3, R5.4, R6.1, R7.2: flat parts to DXF and SVG, one file each, with
+/// the writer's bytes for the plan's outline, its census as the file's
+/// entities, and the drawing's box as the solid's.
+#[test]
+fn export_parts_writes_dxf_and_svg_outlines() {
+    let d = kit("ep-outline");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let (model, _) = s.evaluated(None).unwrap();
+    for format in [ExportFormat::Dxf, ExportFormat::Svg] {
+        let ext = format.name();
+        let i = outline_of(format, &["fins", "ring_fwd"], Some("out/"));
+        let o = export(&mut s, i.clone()).unwrap();
+        let paths: Vec<&str> = o.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [format!("out/fins.{ext}"), format!("out/ring_fwd.{ext}")]
+        );
+
+        // The bytes are the writer's, for the outline the plan holds.
+        let plan = plan_parts(&model, &i, false).unwrap();
+        for (file, solid) in o.files.iter().zip(&plan.solids) {
+            let region = solid.outline.as_ref().unwrap();
+            let want = match format {
+                ExportFormat::Dxf => rw_solid::write::dxf(region, 0.01).unwrap(),
+                _ => rw_solid::write::svg(region, 0.01).unwrap(),
+            };
+            let bytes = std::fs::read(d.path().join(&file.path)).unwrap();
+            assert_eq!(bytes, want.text.as_bytes(), "{}", file.path);
+            assert_eq!(file.sha256, sha256_hex(&bytes));
+            let census: Vec<(String, String, u32)> = want
+                .entities
+                .into_iter()
+                .map(|e| (e.layer, e.kind, e.count))
+                .collect();
+            let listed: Vec<(String, String, u32)> = file
+                .entities
+                .iter()
+                .map(|e| (e.layer.clone(), e.kind.clone(), e.count))
+                .collect();
+            assert_eq!(listed, census, "{}", file.path);
+        }
+        let circles = if format == ExportFormat::Dxf {
+            "LWPOLYLINE"
+        } else {
+            "PATH"
+        };
+        assert_eq!(
+            o.files[0]
+                .entities
+                .iter()
+                .map(|e| (e.layer.as_str(), e.kind.as_str(), e.count))
+                .collect::<Vec<_>>(),
+            [("OUTLINE", circles, 1)]
+        );
+        assert_eq!(
+            o.files[1]
+                .entities
+                .iter()
+                .map(|e| (e.layer.as_str(), e.kind.as_str(), e.count))
+                .collect::<Vec<_>>(),
+            [("HOLES", "CIRCLE", 4), ("OUTLINE", "CIRCLE", 1)]
+        );
+
+        // The solid is described in the drawing's frame; its volume is the
+        // part's, as an STL of it reports.
+        let fin = &o.solids[0];
+        assert_eq!(fin.size_mm, [100.0, 84.0, 0.0]);
+        assert_eq!((fin.min_mm, fin.max_mm), ([0.0; 3], [100.0, 84.0, 0.0]));
+        assert_eq!(fin.volume_mm3, 17520.0);
+        assert_eq!((fin.parts, fin.triangles), (1, None));
+        let ring = &o.solids[1];
+        assert_eq!(ring.size_mm, [94.0, 94.0, 0.0]);
+        assert_eq!(ring.cuts, 3);
+        assert!(o.formats.iter().all(|f| f.writable == f.reason.is_none()));
+    }
+    // Same call, same bytes (R4.7); a dry run reports them and writes nothing.
+    let before = tree(d.path());
+    let real = std::fs::read(d.path().join("out/fins.svg")).unwrap();
+    let dry = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            ..outline_of(ExportFormat::Svg, &["fins"], None)
+        },
+    )
+    .unwrap();
+    assert_eq!((dry.path.as_str(), dry.dry_run), ("fins.svg", true));
+    assert_eq!(dry.sha256, sha256_hex(&real));
+    assert_eq!(tree(d.path()), before);
+}
+
+/// R5.5: an outline of a part that is not flat, or of a merge, is an error
+/// that names the flat kinds; a missing outline in the plan is a planner
+/// bug, reported as internal with nothing written.
+#[test]
+fn export_parts_outlines_need_flat_parts() {
+    let d = kit("ep-outline-flat");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let before = tree(d.path());
+    for i in [
+        outline_of(ExportFormat::Dxf, &["nose"], Some("out/nose.dxf")),
+        outline_of(ExportFormat::Svg, &["fins", "body"], Some("out/")),
+        ExportFileIn {
+            merge: true,
+            ..outline_of(ExportFormat::Svg, &["ring_fwd", "ring_aft"], Some("out/"))
+        },
+    ] {
+        let e = export(&mut s, i.clone()).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::InvalidInput, "{e:?}");
+        assert!(
+            e.message.contains("DXF and SVG require flat parts"),
+            "{}",
+            e.message
+        );
+        let hint = e.hint.unwrap();
+        for kind in [
+            "trapezoidal_fin_set",
+            "elliptical_fin_set",
+            "freeform_fin_set",
+            "centering_ring",
+            "bulkhead",
+            "engine_block",
+        ] {
+            assert!(hint.contains(kind), "{hint}");
+        }
+    }
+    let e = export(
+        &mut s,
+        outline_of(ExportFormat::Dxf, &["nose"], Some("out/nose.dxf")),
+    )
+    .unwrap_err();
+    assert!(e.message.starts_with("`nose`: "), "{}", e.message);
+    assert_eq!(tree(d.path()), before, "nothing written");
+
+    let (model, _) = s.evaluated(None).unwrap();
+    let mut plan = plan_parts(
+        &model,
+        &outline_of(ExportFormat::Dxf, &["fins"], None),
+        false,
+    )
+    .unwrap();
+    plan.solids[0].outline = None;
+    let e = compute(&model, &mut plan, ExportFormat::Dxf, Vec::new()).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::Internal);
+    assert!(e.message.contains("no flat outline"), "{}", e.message);
 }

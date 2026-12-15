@@ -15,34 +15,61 @@ pub mod render2d;
 pub mod render3d;
 pub mod thrustcurve;
 
-/// Build provenance: the features this binary was compiled with, as one
-/// literal per feature set (`concat!` takes literals only).
+/// Build provenance: the features this binary was compiled with, sorted,
+/// handed to `$m` as a bracketed list of literals (`concat!` takes literals
+/// only). Each feature is one link of the chain, so a new feature adds one
+/// macro, not a doubling of `cfg` arms.
 macro_rules! with_features {
-    ($m:ident) => {{
-        #[cfg(all(feature = "doubles", feature = "cea"))]
-        let v = $m!("cea,doubles");
-        #[cfg(all(feature = "doubles", not(feature = "cea")))]
-        let v = $m!("doubles");
-        #[cfg(all(not(feature = "doubles"), feature = "cea"))]
-        let v = $m!("cea");
-        #[cfg(not(any(feature = "doubles", feature = "cea")))]
-        let v = $m!("");
+    ($m:ident) => {
+        with_cea!($m [])
+    };
+}
+
+macro_rules! with_cea {
+    ($m:ident [$($f:literal)*]) => {{
+        #[cfg(feature = "cea")]
+        let v = with_doubles!($m [$($f)* "cea"]);
+        #[cfg(not(feature = "cea"))]
+        let v = with_doubles!($m [$($f)*]);
+        v
+    }};
+}
+
+macro_rules! with_doubles {
+    ($m:ident [$($f:literal)*]) => {{
+        #[cfg(feature = "doubles")]
+        let v = with_step!($m [$($f)* "doubles"]);
+        #[cfg(not(feature = "doubles"))]
+        let v = with_step!($m [$($f)*]);
+        v
+    }};
+}
+
+macro_rules! with_step {
+    ($m:ident [$($f:literal)*]) => {{
+        #[cfg(feature = "step")]
+        let v = $m!([$($f)* "step"]);
+        #[cfg(not(feature = "step"))]
+        let v = $m!([$($f)*]);
         v
     }};
 }
 
 macro_rules! provenance_literal {
-    ($f:literal) => {
-        concat!("RW-BUILD-PROVENANCE:v1;features=", $f, ";")
+    ([]) => {
+        "RW-BUILD-PROVENANCE:v1;features=;"
+    };
+    ([$first:literal $($rest:literal)*]) => {
+        concat!("RW-BUILD-PROVENANCE:v1;features=", $first, $(",", $rest,)* ";")
     };
 }
 
 macro_rules! version_literal {
-    ("") => {
+    ([]) => {
         env!("CARGO_PKG_VERSION")
     };
-    ($f:literal) => {
-        concat!(env!("CARGO_PKG_VERSION"), " (features: ", $f, ")")
+    ([$first:literal $($rest:literal)*]) => {
+        concat!(env!("CARGO_PKG_VERSION"), " (features: ", $first, $(",", $rest,)* ")")
     };
 }
 
@@ -55,10 +82,10 @@ pub const BUILD_PROVENANCE: &str = with_features!(provenance_literal);
 pub const BUILD_PROVENANCE_PREFIX: &str = "RW-BUILD-PROVENANCE:v1;features=";
 
 /// `rocketwright --version` text after the name: the crate version, plus
-/// `(features: ...)` when the build enables `cea` or `doubles`.
+/// `(features: ...)` when the build enables `cea`, `doubles` or `step`.
 pub const VERSION: &str = with_features!(version_literal);
 
-/// Compile-time features of this build (`cea`, `doubles`), sorted.
+/// Compile-time features of this build (`cea`, `doubles`, `step`), sorted.
 pub fn build_features() -> Vec<&'static str> {
     BUILD_PROVENANCE[BUILD_PROVENANCE_PREFIX.len()..]
         .trim_end_matches(';')
@@ -96,10 +123,27 @@ mod tests {
         let f = super::build_features();
         assert_eq!(f.contains(&"doubles"), cfg!(feature = "doubles"));
         assert_eq!(f.contains(&"cea"), cfg!(feature = "cea"));
+        assert_eq!(f.contains(&"step"), cfg!(feature = "step"));
+        let mut sorted = f.clone();
+        sorted.sort_unstable();
+        assert_eq!(f, sorted, "features are listed sorted");
         assert!(super::BUILD_PROVENANCE.starts_with(super::BUILD_PROVENANCE_PREFIX));
         assert_eq!(
             super::version_line().contains("doubles"),
             cfg!(feature = "doubles")
         );
+        // `make bin-step` installs a binary only when its version names `step`.
+        assert_eq!(
+            super::version_line().contains("step"),
+            cfg!(feature = "step")
+        );
+        if f.is_empty() {
+            assert_eq!(super::VERSION, env!("CARGO_PKG_VERSION"));
+        } else {
+            assert_eq!(
+                super::VERSION,
+                format!("{} (features: {})", env!("CARGO_PKG_VERSION"), f.join(","))
+            );
+        }
     }
 }

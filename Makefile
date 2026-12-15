@@ -45,14 +45,17 @@ RW_TARGET = $(abspath $(or $(CARGO_TARGET_DIR),target))
 RW_DEBUG_BIN = $(RW_TARGET)/debug/rocketwright
 RW_PLAIN_BIN = $(RW_TARGET)/rw-plain/rocketwright
 RW_DOUBLES_BIN = $(RW_TARGET)/rw-doubles/rocketwright
-# $(call install_bin,<dest>,<want doubles: yes|no>): copies the fresh
-# target/debug build to <dest> atomically, after checking its --version names
-# (or does not name) `doubles`, so a concurrent cargo build of the other
-# feature set cannot slip in.
+RW_STEP_BIN = $(RW_TARGET)/rw-step/rocketwright
+# $(call install_bin,<dest>,<want doubles: yes|no>[,<feature it must name>]):
+# copies the fresh target/debug build to <dest> atomically, after checking its
+# --version names (or does not name) `doubles`, and names the third argument
+# when one is given, so a concurrent cargo build of another feature set
+# cannot slip in.
 define install_bin
 	@v=$$("$(RW_DEBUG_BIN)" --version) || exit 1; \
 	case "$$v" in *doubles*) has=yes ;; *) has=no ;; esac; \
 	if [ "$$has" != "$(2)" ]; then echo "make: $(RW_DEBUG_BIN) is '$$v' (want doubles=$(2)); rerun" >&2; exit 1; fi; \
+	if [ -n "$(3)" ]; then case "$$v" in *"$(3)"*) ;; *) echo "make: $(RW_DEBUG_BIN) is '$$v' (want $(3)); rerun" >&2; exit 1 ;; esac; fi; \
 	mkdir -p "$(dir $(1))" && cp "$(RW_DEBUG_BIN)" "$(1).tmp.$$$$" && mv -f "$(1).tmp.$$$$" "$(1)"
 endef
 
@@ -69,7 +72,7 @@ endef
 
 .PHONY: help env-check check check-fast check-rust check-ts check-cea schema schema-check merge-gate audit docs-check test-gpu \
 	e2e wasm dev bombadil bombadil-replay bombadil-campaign parity cea-tables cea-data seed-fixture \
-	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles vendor-lecturn
+	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
 
 help:
 	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity"
@@ -103,6 +106,14 @@ check-rust:
 bin-plain:
 	$(CARGO) build -q -p rw-cli --bin rocketwright
 	$(call install_bin,$(RW_PLAIN_BIN),no)
+
+# The plain CLI with the STEP backend (`--features step`, R9.9) at
+# RW_STEP_BIN, for the STEP bar captures and anything that exports STEP.
+# Needs the OpenCascade install `make occt` builds; fails unless --version
+# names `step`.
+bin-step:
+	$(CARGO) build -q -p rw-cli --features step --bin rocketwright
+	$(call install_bin,$(RW_STEP_BIN),no,step)
 
 # The `doubles` CLI at RW_DOUBLES_BIN, which every TS suite and e2e spec
 # shares through RW_SIDECAR_BIN (their own cargo fallbacks only run outside make).
@@ -206,12 +217,13 @@ check-cea:
 	$(CARGO) clippy -p rw-cli --features cea --all-targets -- -D warnings && \
 	$(CARGO) test -p rw-cli --features cea --test liquid_flow
 
-# The STEP kernel (plan 6.2, R9.6, R9.9), what the CI `step` job runs:
+# The STEP kernel (plan 6.2, 6.3a, R9.6, R9.9), what the CI `step` job runs:
 # scripts/step/check.sh lints rw-occt-sys with the `step` feature, runs its
 # tests twice (the ten reference solids, the failure probes, the kit's
 # lowered programs, the subprocess check that the kernel prints nothing) and
 # requires the two runs' STEP files to agree byte for byte, then measures and
-# runs the linked probe. Needs the OpenCascade install `make occt` builds
+# runs the linked probe, then lints and tests STEP export through rw-project
+# and the CLI (tests/export_step.rs). Needs the OpenCascade install `make occt` builds
 # (RW_OCCT_ROOT, RW_OCCT_LINK). Required on macOS and in CI; elsewhere it
 # skips with a message when the install is missing.
 .PHONY: check-step
@@ -364,10 +376,19 @@ bar:
 # (tests/bar/surfaces.json, app/e2e/capture/surfaces/) into
 # dist/bar-visual/<surface>/ with a critic packet; a surface no step has built
 # yet is reported, not captured, and the run exits non-zero.
+# A surface whose sidecar is `step` runs on RW_SIDECAR_STEP_BIN and a `plain`
+# one on RW_SIDECAR_PLAIN_BIN (docs/dev/bar-tooling.md); each defaults to
+# RW_STEP_BIN (`make bin-step`) and RW_PLAIN_BIN when that file exists, and
+# a relative value is taken from the repository root, so one run captures
+# both kinds.
 # Needs a GUI session (Electron window).
+bar_abs = p=$(1); [ -z "$$p" ] || [ "$${p\#/}" != "$$p" ] || p="$$PWD/$$p"; printf %s "$$p"
 bar-visual: vendor-lecturn wasm bin-plain
 	$(PNPM) --filter @rw/web build
-	$(lecturn_env) RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" node app/e2e/bar/visual.ts $(if $(SURFACES),--surfaces "$(SURFACES)",) $(if $(PAGES),--pages "$(PAGES)",$(if $(SURFACES),,--pages 01)) --rows "$(or $(ROWS),shell)" \
+	$(lecturn_env) RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" \
+	  RW_SIDECAR_STEP_BIN="$$($(call bar_abs,"$${RW_SIDECAR_STEP_BIN:-$(wildcard $(RW_STEP_BIN))}"))" \
+	  RW_SIDECAR_PLAIN_BIN="$$($(call bar_abs,"$${RW_SIDECAR_PLAIN_BIN:-$(wildcard $(RW_PLAIN_BIN))}"))" \
+	  node app/e2e/bar/visual.ts $(if $(SURFACES),--surfaces "$(SURFACES)",) $(if $(PAGES),--pages "$(PAGES)",$(if $(SURFACES),,--pages 01)) --rows "$(or $(ROWS),shell)" \
 	  $(if $(filter 1 true yes,$(FIDELITY)),--fidelity,) $(if $(BC),--bc "$(BC)",) $(if $(MILESTONE),--milestone "$(MILESTONE)",)
 # B2 parity scoreboard (M1.16): report mode exits 0; GATE=1 fails on any
 # non-passing toleranced generic-matrix row. CASE=1|2..7, KEYS=apogee_m,...

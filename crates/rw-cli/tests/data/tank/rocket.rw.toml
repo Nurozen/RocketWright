@@ -1,0 +1,42 @@
+name = "Tanks"
+
+[c.body]
+type = "body_tube"
+name = "Body tube"
+material = "aluminium"
+length = "400 mm"
+od = "100 mm"
+id = "96 mm"
+
+[c.tank_flat]
+type = "tank"
+name = "Flat tank"
+attach = { to = "body.inner", at = "fore", offset = "10 mm" }
+material = "aluminium"
+length = "60 mm"
+od = "90 mm"
+wall = "2 mm"
+end_cap = "flat"
+
+[c.tank_hemi]
+type = "tank"
+name = "Hemispherical tank"
+attach = { to = "body.inner", at = "fore", offset = "90 mm" }
+material = "aluminium"
+length = "150 mm"
+od = "90 mm"
+wall = "2 mm"
+end_cap = "hemispherical"
+
+[c.tank_ellipse]
+type = "tank"
+name = "Ellipsoidal tank"
+attach = { to = "body.inner", at = "fore", offset = "260 mm" }
+material = "aluminium"
+length = "120 mm"
+od = "90 mm"
+wall = "2 mm"
+end_cap = "ellipsoidal"
+
+[materials.aluminium]
+density = "2700 kg/m^3"

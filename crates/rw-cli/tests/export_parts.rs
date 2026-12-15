@@ -7,16 +7,25 @@
 //! children and every instance on request, or the whole selection merged
 //! into one solid. The contract lists every part format before it is
 //! built, so the rest of the cases pin the stable answer a surface can rely
-//! on: STEP from a build without the backend, DXF and SVG not built yet, a
+//! on: STEP from a build without the backend, a
 //! part format with nothing selected, a dry run that writes nothing and
 //! records no history step.
+//!
+//! `every_exportable_component_exports` is the sweep (A2, plan step 4.1):
+//! every exportable component of the fixtures in [`SWEEP`] goes to STL and
+//! to 3MF, and every file is read back, welded and held to R4.8 and R3.4.
+//! The sha256 of each file is a golden in `tests/golden/export/sha256.txt`
+//! (owner `sweep`); `RW_BLESS=1` rewrites them after a reviewed change.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod common;
+#[path = "common/solid.rs"]
+mod solid;
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Output;
+use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
 use common::{Sidecar, TempProject};
@@ -26,6 +35,20 @@ use rw_project::testutil::wait_until;
 use serde_json::{Value, json};
 
 const KIT: &str = "fixtures/printable-kit";
+
+/// Whether this build links the STEP backend (`--features step`).
+const STEP: bool = cfg!(feature = "step");
+
+/// The formats this build can write, in contract order: STEP only with the
+/// backend.
+fn writable_formats() -> Vec<&'static str> {
+    [
+        "ork", "rasp", "glb", "stl", "csv", "3mf", "step", "dxf", "svg",
+    ]
+    .into_iter()
+    .filter(|f| STEP || *f != "step")
+    .collect()
+}
 
 fn rw(project: &Path, args: &[&str]) -> Output {
     Command::cargo_bin("rocketwright")
@@ -165,15 +188,12 @@ fn exports_one_kit_part_to_stl() {
         [
             ("stl", true),
             ("3mf", true),
-            ("step", false),
-            ("dxf", false),
-            ("svg", false)
+            ("step", STEP),
+            ("dxf", true),
+            ("svg", true)
         ]
     );
-    assert_eq!(
-        v["writable_formats"],
-        json!(["ork", "rasp", "glb", "stl", "csv", "3mf"])
-    );
+    assert_eq!(v["writable_formats"], json!(writable_formats()));
 
     // Plain output: one line per file, its size in millimetres.
     let o = rw(
@@ -796,8 +816,9 @@ fn tab_slot_flags_change_the_slots() {
 }
 
 /// R5.6, R6.3: this build has no STEP backend, and says so in one stable
-/// sentence whatever else the call asks for. (A build with the backend does
-/// not run this case.)
+/// sentence whatever else the call asks for. (A build with the backend
+/// exports STEP instead: `tests/export_step.rs`.)
+#[cfg(not(feature = "step"))]
 #[test]
 fn step_without_backend_is_the_stable_error() {
     let t = TempProject::fixture(KIT);
@@ -856,28 +877,6 @@ fn an_unknown_format_lists_the_contract_formats() {
         "{}",
         stderr(&o)
     );
-}
-
-/// R5.6: DXF and SVG are in the contract before their writers.
-#[test]
-fn dxf_and_svg_are_not_available_yet() {
-    let t = TempProject::fixture(KIT);
-    let before = files(t.path());
-    for format in ["dxf", "svg"] {
-        let path = format!("out/fins.{format}");
-        let o = rw(
-            t.path(),
-            &["export", format, &path, "--component", "fins", "--json"],
-        );
-        assert_eq!(o.status.code(), Some(1), "{format}: {}", stderr(&o));
-        let e = json_error(&o);
-        assert_eq!(e["code"], "not_implemented", "{e}");
-        assert_eq!(
-            e["message"],
-            format!("{format} export is not available yet")
-        );
-    }
-    assert_eq!(files(t.path()), before);
 }
 
 /// R2.1: 3MF holds parts, so it needs ids; and a part option without ids
@@ -976,8 +975,8 @@ fn a_dry_run_writes_no_file_and_needs_no_path() {
     assert!(dry["bytes"].as_u64().unwrap() > 84);
     assert_eq!(
         dry["writable_formats"],
-        serde_json::json!(["ork", "rasp", "glb", "stl", "csv", "3mf"]),
-        "this build's formats; no STEP backend"
+        serde_json::json!(writable_formats()),
+        "this build's formats"
     );
 
     let o = rw(t.path(), &["export", "stl", "out/rocket.stl", "--dry-run"]);
@@ -1134,4 +1133,520 @@ fn a_write_that_fails_part_way_lists_what_was_written() {
         "{message}"
     );
     assert!(t.path().join("out/lug.stl").is_file());
+}
+
+/// The fixtures the sweep exports every part of (A2, deviation 21).
+const SWEEP: &[&str] = &[
+    KIT,
+    "fixtures/simple",
+    "fixtures/research-vehicle",
+    "templates/sample",
+    "fixtures/case1",
+    "fixtures/case3",
+    "fixtures/case4",
+    "fixtures/case6",
+    "crates/rw-cli/tests/data/tank",
+];
+
+/// Noses whose shell and shoulder are two connected bodies, written as
+/// `-part1` and `-part2` (deviation 3): a gap in `case3`, a joint with no
+/// material in the other two.
+const SPLIT: &[(&str, &str)] = &[
+    ("fixtures/case3", "nose_cone"),
+    ("fixtures/research-vehicle", "nose"),
+    ("templates/sample", "nose"),
+];
+
+/// The default tolerance, mm: R3.4's bound is `2 x tolerance x area`.
+const TOL_MM: f64 = 0.01;
+
+/// One exportable component of a sweep fixture, from the model.
+struct Exportable {
+    id: String,
+    /// `ComponentGeometry.volume` of one instance, mm^3.
+    volume_mm3: f64,
+}
+
+/// What the sweep found in one fixture.
+struct SweepRow {
+    fixture: &'static str,
+    components: usize,
+    /// Exportable kinds whose solid has no volume: an error each.
+    empty: Vec<String>,
+    files: usize,
+    /// Worst `|volume - analytic| / bound`, and the component.
+    worst: (f64, String),
+    /// Components with no closed-form volume (a cut child applied).
+    unbounded: Vec<String>,
+    /// The slowest single-part 3MF export, and its component.
+    slowest: (Duration, String),
+}
+
+/// The exportable components of the project at `root`, in model order:
+/// not a cut, and of a kind with a solid (`rw_solid::produce::EXPORTABLE`;
+/// a parachute, streamer, shock cord or mass has none).
+fn exportable(root: &Path) -> Vec<Exportable> {
+    use rw_model::ComponentType as T;
+    let session = rw_project::Session::open(root, rw_project::SessionOptions::read_only()).unwrap();
+    let geometry = rw_geom::build(session.model());
+    geometry
+        .components
+        .iter()
+        .filter(|g| {
+            !g.cut
+                && !matches!(
+                    g.kind,
+                    T::Parachute | T::Streamer | T::ShockCord | T::MassComponent
+                )
+        })
+        .map(|g| Exportable {
+            id: g.id.clone(),
+            volume_mm3: g.volume * 1.0e9 / g.instances.len().max(1) as f64,
+        })
+        .collect()
+}
+
+/// The solid names a component is written as: two for the split noses.
+fn expected_names(fixture: &str, id: &str) -> Vec<String> {
+    if SPLIT.contains(&(fixture, id)) {
+        vec![format!("{id}-part1"), format!("{id}-part2")]
+    } else {
+        vec![id.to_string()]
+    }
+}
+
+/// Runs a part export that must succeed; returns its `--json` output.
+fn export_json(root: &Path, args: &[&str]) -> Value {
+    let mut all = vec!["export"];
+    all.extend_from_slice(args);
+    all.push("--json");
+    let o = rw(root, &all);
+    assert!(o.status.success(), "rw {}: {}", all.join(" "), stderr(&o));
+    serde_json::from_slice(&o.stdout).unwrap()
+}
+
+/// R3.4 for one component: the read-back volume of its solids against the
+/// model's, as a share of the bound.
+fn bound_share(id: &str, measured: &[solid::Measured], analytic: f64) -> f64 {
+    let volume: f64 = measured.iter().map(|m| m.volume).sum();
+    let area: f64 = measured.iter().map(|m| m.area).sum();
+    let bound = 2.0 * TOL_MM * area;
+    let off = (volume - analytic).abs();
+    assert!(
+        off <= bound,
+        "{id}: read-back volume {volume} mm^3 is {off} from the model's {analytic}, bound {bound}"
+    );
+    off / bound
+}
+
+/// Exports every exportable component of `fixture` to STL (one call, a
+/// file each) and to 3MF (a call each), reads every file back and checks
+/// it. Returns the row and the sha256 of every file by `<fixture>/<file>`.
+fn sweep(fixture: &'static str) -> (SweepRow, BTreeMap<String, String>) {
+    let t = TempProject::fixture(fixture);
+    let (parts, empty): (Vec<Exportable>, Vec<Exportable>) = exportable(t.path())
+        .into_iter()
+        .partition(|p| p.volume_mm3 > 0.0);
+    assert!(!parts.is_empty(), "{fixture}");
+    // R1.5, R6.3: a part whose solid has no volume is an error, not a file.
+    for p in &empty {
+        let o = rw(
+            t.path(),
+            &["export", "stl", "--component", &p.id, "--dry-run", "--json"],
+        );
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{fixture} {}: {}",
+            p.id,
+            stderr(&o)
+        );
+        let e = json_error(&o);
+        assert_eq!(e["code"], "invalid_input", "{e}");
+        assert_eq!(
+            e["message"],
+            format!(
+                "`{}` cannot be exported: the part has no volume: it needs a length, an outer diameter and a wall",
+                p.id
+            )
+        );
+    }
+    let mut shas = BTreeMap::new();
+    let mut row = SweepRow {
+        fixture,
+        components: parts.len(),
+        empty: empty.into_iter().map(|p| p.id).collect(),
+        files: 0,
+        worst: (0.0, String::new()),
+        unbounded: Vec::new(),
+        slowest: (Duration::ZERO, String::new()),
+    };
+    let note = |row: &mut SweepRow, share: f64, id: &str| {
+        if share >= row.worst.0 {
+            row.worst = (share, id.to_string());
+        }
+    };
+
+    // STL: every part in one call, a file per solid, in the order given.
+    let mut args = vec!["stl", "out/stl/"];
+    for p in &parts {
+        args.extend(["--component", p.id.as_str()]);
+    }
+    let v = export_json(t.path(), &args);
+    let files = v["files"].as_array().unwrap();
+    let solids = v["solids"].as_array().unwrap();
+    assert_eq!(files.len(), solids.len(), "{fixture}: one solid per file");
+    let mut by_id: BTreeMap<String, Vec<(String, solid::Measured, Value)>> = BTreeMap::new();
+    for (file, s) in files.iter().zip(solids) {
+        let name = s["name"].as_str().unwrap();
+        let path = file["path"].as_str().unwrap();
+        assert_eq!(
+            file["solids"],
+            json!([name]),
+            "{fixture}: one part per file"
+        );
+        assert_eq!(path, format!("out/stl/{name}.stl"));
+        let bytes = std::fs::read(t.path().join(path)).unwrap();
+        let sha = solid::sha256_hex(&bytes);
+        assert_eq!(file["sha256"], sha.as_str(), "{fixture} {name}");
+        let m = solid::read_stl(&bytes).unwrap_or_else(|e| panic!("{fixture} {path}: {e}"));
+        assert_eq!(m.parts, 1, "{fixture} {path}: one connected part");
+        assert_eq!(s["parts"], 1, "{fixture} {name}");
+        assert_eq!(
+            m.triangles as u64,
+            s["triangles"].as_u64().unwrap(),
+            "{fixture} {path}: the weld drops nothing"
+        );
+        shas.insert(format!("{fixture}/stl/{name}.stl"), sha);
+        let id = s["component_ids"][0].as_str().unwrap().to_string();
+        by_id
+            .entry(id)
+            .or_default()
+            .push((name.to_string(), m, s.clone()));
+    }
+    row.files += files.len();
+
+    let mut slotted = Vec::new();
+    for p in &parts {
+        let written = by_id
+            .get(&p.id)
+            .unwrap_or_else(|| panic!("{fixture}: no file for {}", p.id));
+        let names: Vec<&str> = written.iter().map(|(n, ..)| n.as_str()).collect();
+        assert_eq!(names, expected_names(fixture, &p.id), "{fixture}");
+        let cuts: u64 = written
+            .iter()
+            .map(|(.., s)| s["cuts"].as_u64().unwrap())
+            .sum();
+        let slots: u64 = written
+            .iter()
+            .map(|(.., s)| s["tab_slots"].as_u64().unwrap())
+            .sum();
+        if cuts > 0 {
+            row.unbounded.push(p.id.clone());
+        } else if slots > 0 {
+            slotted.push(p);
+        } else {
+            let measured: Vec<solid::Measured> = written.iter().map(|(_, m, _)| *m).collect();
+            let share = bound_share(&p.id, &measured, p.volume_mm3);
+            note(&mut row, share, &p.id);
+        }
+    }
+
+    // A tube with tab slots has the model's volume once the slots are off.
+    if !slotted.is_empty() {
+        let mut args = vec!["stl", "out/whole/", "--no-tab-slots"];
+        for p in &slotted {
+            args.extend(["--component", p.id.as_str()]);
+        }
+        let v = export_json(t.path(), &args);
+        for p in &slotted {
+            let measured: Vec<solid::Measured> = v["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|f| f["component_ids"][0] == p.id.as_str())
+                .map(|f| {
+                    let bytes = std::fs::read(t.path().join(f["path"].as_str().unwrap())).unwrap();
+                    solid::read_stl(&bytes).unwrap_or_else(|e| panic!("{fixture} {f}: {e}"))
+                })
+                .collect();
+            let share = bound_share(&p.id, &measured, p.volume_mm3);
+            note(&mut row, share, &p.id);
+        }
+    }
+
+    // 3MF: one file per component, an object per solid, the same solids.
+    for p in &parts {
+        let path = format!("out/3mf/{}.3mf", p.id);
+        let start = Instant::now();
+        let v = export_json(t.path(), &["3mf", &path, "--component", &p.id]);
+        let took = start.elapsed();
+        if took >= row.slowest.0 {
+            row.slowest = (took, p.id.clone());
+        }
+        let bytes = std::fs::read(t.path().join(&path)).unwrap();
+        let sha = solid::sha256_hex(&bytes);
+        assert_eq!(v["sha256"], sha.as_str(), "{fixture} {path}");
+        let objects = solid::read_3mf(&bytes).unwrap_or_else(|e| panic!("{fixture} {path}: {e}"));
+        let stl = &by_id[&p.id];
+        assert_eq!(
+            objects.len(),
+            stl.len(),
+            "{fixture} {path}: an object per solid"
+        );
+        for ((name, m), (solid_name, from_stl, _)) in objects.iter().zip(stl) {
+            assert!(
+                name.ends_with(&format!("({solid_name})")),
+                "{fixture} {name}"
+            );
+            assert_eq!(m.parts, 1, "{fixture} {path} {name}: one connected part");
+            assert_eq!(m.triangles, from_stl.triangles, "{fixture} {name}");
+            assert_eq!(m.shells, from_stl.shells, "{fixture} {name}");
+            // The STL's corners are the 3MF's rounded to f32: about 1e-5 mm
+            // each, so the volumes differ by about that times the area.
+            let off = (m.volume - from_stl.volume).abs();
+            assert!(
+                off < 1e-4 * m.area,
+                "{fixture} {name}: 3MF {} vs STL {} mm^3",
+                m.volume,
+                from_stl.volume
+            );
+        }
+        shas.insert(format!("{fixture}/3mf/{}.3mf", p.id), sha);
+        row.files += 1;
+    }
+    (row, shas)
+}
+
+/// A2, R3.4, R4.8, deviation 3: every exportable component of every sweep
+/// fixture exports to STL and 3MF; each file read back and welded is one
+/// closed, positively oriented part; each solid with a closed-form volume
+/// is within R3.4's bound of it (tubes with their tab slots off; a part with
+/// a cut child has none); the three split noses are two solids each; and
+/// every file's bytes match the committed sha256.
+#[test]
+fn every_exportable_component_exports() {
+    let results: Vec<(SweepRow, BTreeMap<String, String>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = SWEEP
+            .iter()
+            .map(|&fixture| scope.spawn(move || sweep(fixture)))
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    });
+    let mut shas = BTreeMap::new();
+    println!("fixture | components | files | worst volume / bound | slowest 3MF part");
+    for (row, s) in &results {
+        println!(
+            "{} | {} | {} | {:.4} ({}) | {:.2} s ({}){}{}",
+            row.fixture,
+            row.components,
+            row.files,
+            row.worst.0,
+            row.worst.1,
+            row.slowest.0.as_secs_f64(),
+            row.slowest.1,
+            if row.unbounded.is_empty() {
+                String::new()
+            } else {
+                format!("; no closed form: {}", row.unbounded.join(", "))
+            },
+            if row.empty.is_empty() {
+                String::new()
+            } else {
+                format!("; no volume, refused: {}", row.empty.join(", "))
+            }
+        );
+        shas.extend(s.clone());
+    }
+    for (fixture, id) in SPLIT {
+        for part in ["part1", "part2"] {
+            let key = format!("{fixture}/stl/{id}-{part}.stl");
+            assert!(shas.contains_key(&key), "{key}");
+        }
+    }
+    common::export_goldens("sweep", &shas);
+}
+
+/// R2.5, R7.3: `--placement design` leaves a part where the rocket has it;
+/// the default lays it on the bed. The solid is the same either way, only
+/// moved: the same triangles, volume and size.
+#[test]
+fn placement_flag_moves_the_solid_not_its_shape() {
+    let t = TempProject::fixture(KIT);
+    let fins = |placement: &str| {
+        let v = export_json(
+            t.path(),
+            &[
+                "stl",
+                &format!("out/{placement}/"),
+                "--component",
+                "fins",
+                "--placement",
+                placement,
+            ],
+        );
+        assert_eq!(v["options"]["placement"], placement);
+        let bytes = std::fs::read(t.path().join(v["path"].as_str().unwrap())).unwrap();
+        let m = solid::read_stl(&bytes).unwrap();
+        (v["solids"][0].clone(), m)
+    };
+    let (print, on_bed) = fins("print");
+    let (design, in_rocket) = fins("design");
+    assert_eq!(print["min_mm"][2], 0.0, "on the bed: {print}");
+    assert_eq!(print["size_mm"], json!([100.0, 84.0, 3.0]));
+    // In the body frame (x aft from the nose tip) the fin's root sits on
+    // the tube, so its box starts well away from the origin.
+    assert!(design["min_mm"] != print["min_mm"], "{design}");
+    let x_min = design["min_mm"][0].as_f64().unwrap();
+    assert!(x_min > 300.0, "the fins are at the aft end: {design}");
+    let mut sizes: Vec<f64> = (0..3)
+        .map(|k| design["size_mm"][k].as_f64().unwrap())
+        .collect();
+    sizes.sort_by(f64::total_cmp);
+    assert!((sizes[0] - 3.0).abs() < 1e-6, "{design}");
+    assert_eq!(design["triangles"], print["triangles"]);
+    assert!(
+        (on_bed.volume - in_rocket.volume).abs() < 1e-3,
+        "{on_bed:?} {in_rocket:?}"
+    );
+    assert_eq!(on_bed.parts, 1);
+    assert_eq!(in_rocket.parts, 1);
+}
+
+/// R3.1, R3.4, R7.3: `--tolerance` sets how closely the facets follow a
+/// curve: a coarser tolerance writes fewer triangles, and each export stays
+/// within R3.4's bound for its own tolerance.
+#[test]
+fn tolerance_flag_sets_the_facets() {
+    let t = TempProject::fixture(KIT);
+    let model = exportable(t.path());
+    let analytic = model.iter().find(|p| p.id == "coupler").unwrap().volume_mm3;
+    let mut triangles = Vec::new();
+    for (flag, tol) in [("0.1mm", 0.1), ("0.01mm", 0.01), ("0.002mm", 0.002)] {
+        let v = export_json(
+            t.path(),
+            &[
+                "stl",
+                &format!("out/{flag}/"),
+                "--component",
+                "coupler",
+                "--tolerance",
+                flag,
+            ],
+        );
+        assert_eq!(v["options"]["tolerance_mm"], tol);
+        let bytes = std::fs::read(t.path().join(v["path"].as_str().unwrap())).unwrap();
+        let m = solid::read_stl(&bytes).unwrap();
+        assert_eq!(m.parts, 1);
+        let off = (m.volume - analytic).abs();
+        assert!(off <= 2.0 * tol * m.area, "{flag}: {off} mm^3 off");
+        // Inscribed polygons: never more material than the true circles.
+        assert!(m.volume < analytic, "{flag}");
+        triangles.push((m.triangles, off));
+    }
+    assert!(
+        triangles[0].0 < triangles[1].0 && triangles[1].0 < triangles[2].0,
+        "{triangles:?}"
+    );
+    assert!(
+        triangles[0].1 > triangles[1].1 && triangles[1].1 > triangles[2].1,
+        "{triangles:?}"
+    );
+}
+
+/// R7.3: `--allow-outside` lets a part file go outside the project.
+#[test]
+fn allow_outside_writes_outside_the_project() {
+    let t = TempProject::fixture(KIT);
+    let outside =
+        std::path::PathBuf::from(format!("/tmp/rw-export-parts-allow-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&outside);
+    let target = outside.join("fins.stl");
+    let v = export_json(
+        t.path(),
+        &[
+            "stl",
+            target.to_str().unwrap(),
+            "--component",
+            "fins",
+            "--allow-outside",
+        ],
+    );
+    let bytes = std::fs::read(&target).unwrap();
+    let _ = std::fs::remove_dir_all(&outside);
+    assert_eq!(v["sha256"], solid::sha256_hex(&bytes).as_str());
+    assert_eq!(solid::read_stl(&bytes).unwrap().parts, 1);
+    assert!(!t.path().join("fins.stl").exists());
+}
+
+/// R6.3, deviation 37: a merge whose parts touch only along a line is
+/// refused, naming the two parts; nothing is written. Unmerged they are two
+/// good parts.
+#[test]
+fn a_merge_of_parts_that_only_touch_is_refused() {
+    let t = TempProject::fixture(KIT);
+    let source = t.path().join("rocket.rw.toml");
+    let mut text = std::fs::read_to_string(&source).unwrap();
+    // Two 20 mm tubes 10 mm either side of the axis: they meet along a line.
+    text.push_str(
+        r#"
+[c.stuffer_a]
+type = "inner_tube"
+name = "Stuffer A"
+attach = { to = "body.fore", at = "fore", offset = "10 mm", radial = "10 mm" }
+length = "20 mm"
+od = "20 mm"
+id = "18 mm"
+
+[c.stuffer_b]
+type = "inner_tube"
+name = "Stuffer B"
+attach = { to = "body.fore", at = "fore", offset = "10 mm", radial = "10 mm", spin = "180 deg" }
+length = "20 mm"
+od = "20 mm"
+id = "18 mm"
+"#,
+    );
+    std::fs::write(&source, text).unwrap();
+    let before = files(t.path());
+    let args = [
+        "export",
+        "stl",
+        "out/",
+        "--component",
+        "stuffer_a",
+        "--component",
+        "stuffer_b",
+        "--merge",
+        "--json",
+    ];
+    let o = rw(t.path(), &args);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    let e = json_error(&o);
+    assert_eq!(e["code"], "invalid_input");
+    assert_eq!(
+        e["message"],
+        "`stuffer_a` and `stuffer_b`: these parts share no volume; they cannot be merged into one solid"
+    );
+    assert!(e["hint"].as_str().unwrap().contains("without merge"), "{e}");
+    assert_eq!(files(t.path()), before, "nothing was written");
+
+    let v = export_json(
+        t.path(),
+        &[
+            "stl",
+            "out/",
+            "--component",
+            "stuffer_a",
+            "--component",
+            "stuffer_b",
+        ],
+    );
+    for file in v["files"].as_array().unwrap() {
+        let bytes = std::fs::read(t.path().join(file["path"].as_str().unwrap())).unwrap();
+        assert_eq!(solid::read_stl(&bytes).unwrap().parts, 1, "{file}");
+    }
 }

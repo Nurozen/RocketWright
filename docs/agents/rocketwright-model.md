@@ -1073,4 +1073,10 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W211` | `feed-bc-missing` | warning | A feed-graph edge has no boundary condition `bc` (open, closed, check_valve, orifice) (missing input). |
 | `RW-W212` | `engine-input-missing` | warning | A liquid engine lacks an input its design needs (nozzle area ratio or exit pressure, L*, contraction ratio, injector pressure drop, or a tank's fluid, pressure, pressurant, geometry, or fill) (missing input). |
 | `RW-W250` | `recovery-never-deploys` | warning | A parachute or streamer deploys in no configuration: its event is `never` everywhere, or `ejection` with only plugged motors (no `delay`). |
+| `RW-W300` | `export-thin-wall` | warning | An exported part has a wall, plate or fin thinner than the minimum wall (`min_wall`, 0.8 mm unless set), so it may not print. |
+| `RW-W301` | `export-too-big` | warning | An exported solid in print placement is larger than the printer bed (`bed`, 256 x 256 x 256 mm unless set). |
+| `RW-W302` | `export-loose-parts` | warning | An exported solid is more than one connected piece: the parts of a merge do not touch, or a component's own parts meet with no material between them. |
+| `RW-W303` | `export-flat-outline` | warning | A fin with a shaped cross-section was written as a flat outline (DXF or SVG), which carries the planform only. |
+| `RW-W304` | `export-sealed-cavity` | warning | An exported part encloses a sealed cavity, which a printer fills with support or trapped material. |
+| `RW-W305` | `export-step-volume-mismatch` | warning | A STEP solid's volume differs from the mesh of the same part by more than the tolerance allows. |
 <!-- /generated:diagnostics -->

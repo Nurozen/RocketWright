@@ -36,6 +36,7 @@ pub mod descriptions;
 pub mod dispatch;
 #[cfg(feature = "doubles")]
 pub mod doubles;
+pub mod export_preview;
 pub mod meta;
 pub mod picture;
 pub mod presentation;

@@ -25,6 +25,14 @@
 #    leave only system libraries: on Linux no libstdc++ and nothing beyond
 #    glibc and libgcc_s, which every Rust binary there already loads; on macOS
 #    only libc++ and libSystem.
+# 6. The product with the feature: lints rw-project and rw-cli with `step`,
+#    runs the session's STEP dispatch tests (src/step_dispatch.rs: one
+#    process exporting twice, a loose merge), the part export's suites of
+#    the session (src/export_parts/tests.rs) and the CLI
+#    (tests/export_parts.rs), which must hold in both builds, and the CLI's
+#    STEP cases (tests/export_step.rs: closed forms to 1e-6, faces per
+#    surface type, R9.1's header, byte-identical exports, one case per STEP
+#    error). Debug profile, so it shares the build `make bin-step` makes.
 #
 # Reads RW_OCCT_ROOT and RW_OCCT_LINK as the crate's build script does. The
 # report goes to stdout and, in CI, to the job summary.
@@ -196,6 +204,17 @@ if [ "$link" = static ]; then
   fi
   say "the probe loads system libraries only"
 fi
+
+say "the product with the step feature"
+"$cargo" clippy -p rw-project -p rw-cli --features rw-project/step,rw-cli/step --all-targets -- -D warnings
+"$cargo" test -p rw-project --features step --lib step_dispatch
+# The part export's own suites must hold in both builds, so they run here
+# with the backend too (the plain build runs them in `cargo test`).
+"$cargo" test -p rw-project --features step --lib export_parts
+"$cargo" test -p rw-cli --features step --test export_parts
+"$cargo" test -p rw-cli --features step --test export_step 2>&1 | tee "$out/export_step.log"
+grep -q '^test result: ok\. [1-9]' "$out/export_step.log" || die "the CLI's STEP tests ran nothing"
+say "STEP exports through the session and the CLI"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
 say "report in $report"

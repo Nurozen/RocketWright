@@ -172,7 +172,7 @@ impl Session {
                 let p = self.runs.dir(&m.sim, &m.run_id).join(runs::SERIES_FILE);
                 std::fs::read(&p).map_err(|e| io_err(runs::SERIES_FILE, e))?
             }
-            // `export_gate` answers these first; no writer is behind them yet.
+            // Part formats with no components: `export_gate` refuses them first.
             ExportFormat::ThreeMf | ExportFormat::Step | ExportFormat::Dxf | ExportFormat::Svg => {
                 return Err(not_available_yet(&format!("{} export", i.format.name())));
             }
@@ -205,10 +205,8 @@ impl Session {
     }
 }
 
-/// True when the STEP backend is linked into this build. It is not, until the
-/// STEP lane lands it behind a cargo feature; this is then the one place that
-/// learns of it.
-const STEP_BACKEND: bool = false;
+/// True when the STEP backend is linked into this build (feature `step`).
+const STEP_BACKEND: bool = export_parts::STEP_BACKEND;
 
 /// The formats this build can write, in contract order (R6.1): the
 /// whole-rocket formats and the part formats whose writers are wired in
@@ -249,9 +247,6 @@ fn export_gate(i: &ExportFileIn) -> Result<(), ApiError> {
             )),
         };
     }
-    if matches!(i.format, ExportFormat::Dxf | ExportFormat::Svg) {
-        return Err(not_available_yet(&format!("{name} export")));
-    }
     if i.components.is_empty() {
         return match (i.format, options.first()) {
             // The whole rocket as STL is today's export, untouched (R2.1).
@@ -270,7 +265,11 @@ fn export_gate(i: &ExportFileIn) -> Result<(), ApiError> {
                         "{name} export needs `components`: it holds parts, not the whole rocket"
                     ),
                 ),
-                "pass components: [<id>, ...] (see model_get); the whole rocket exports as stl or glb",
+                if matches!(i.format, ExportFormat::Dxf | ExportFormat::Svg) {
+                    "pass components: [<id>, ...], one flat part each (a fin set, centering ring, bulkhead or engine block; see model_get)"
+                } else {
+                    "pass components: [<id>, ...] (see model_get); the whole rocket exports as stl or glb"
+                },
             )),
         };
     }

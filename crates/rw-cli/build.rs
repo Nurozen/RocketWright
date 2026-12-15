@@ -21,8 +21,44 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The STEP kernel's link arguments for this package's own binaries and
+/// tests (plan D17, D25): Cargo applies `rustc-link-arg` only to the
+/// emitting package's targets, so `rw-occt-sys` cannot give them to a binary
+/// it does not own. With the `step` feature: on Linux in static mode the C++
+/// runtime is linked statically; in shared mode the OpenCascade libraries
+/// are found beside the binary (`@loader_path`, `$ORIGIN`), then in the
+/// install that built them, for runs from `target/`.
+fn step_link_args() {
+    println!("cargo:rerun-if-env-changed=RW_OCCT_LINK");
+    if std::env::var_os("CARGO_FEATURE_STEP").is_none() {
+        return;
+    }
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let link = std::env::var("DEP_RWOCC_LINK").unwrap_or_default();
+    match (os.as_str(), link.as_str()) {
+        ("linux", "static") => {
+            println!("cargo:rustc-link-arg=-static-libstdc++");
+            println!("cargo:rustc-link-arg=-static-libgcc");
+        }
+        (_, "shared") => {
+            let origin = if os == "macos" {
+                "@loader_path"
+            } else {
+                "$ORIGIN"
+            };
+            println!("cargo:rustc-link-arg=-Wl,-rpath,{origin}");
+            if let Ok(lib) = std::env::var("DEP_RWOCC_LIB") {
+                println!("cargo:rustc-link-arg=-Wl,-rpath,{lib}");
+            }
+        }
+        _ => {}
+    }
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // Before the early return: a `step` build links its binary to match.
+    step_link_args();
     if std::env::var_os("CARGO_FEATURE_DOUBLES").is_none() {
         return;
     }

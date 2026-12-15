@@ -6,8 +6,19 @@
 //! are built with [`warning`], which takes the severity from [`CODES`].
 //!
 //! A warning never blocks an export (R6.4).
+//!
+//! [`export_warnings`] finds every warning of one export but the STEP
+//! volume mismatch, from the model, the plan and two facts per solid that
+//! only its evaluation gives ([`SolidFacts`]). It is pure: the session calls
+//! it once every solid is checked and before anything is written.
 
+use rw_model::FinCrossSection;
 use rw_model::diag::{CodeInfo, Diagnostic, Severity};
+use rw_model::{EvalComponent, EvalShape, EvaluatedModel};
+
+use crate::place::Placement;
+use crate::plan::{ExportPlan, PartFormat, PlannedSolid};
+use crate::tree::{IDENTITY, bounds};
 
 macro_rules! codes {
     ($( $konst:ident = $code:literal, $slug:literal, $summary:literal; )*) => {
@@ -54,6 +65,399 @@ pub fn warning(code: &str, component: Option<&str>, message: impl Into<String>) 
     }
 }
 
+/// What the evaluation of one planned solid found, in the order of
+/// [`ExportPlan::solids`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolidFacts {
+    /// Size in the file's frame, millimetres.
+    pub size_mm: [f64; 3],
+    /// Connected parts of the checked solid.
+    pub parts: u32,
+}
+
+/// The warnings of one export and what it only approximates.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ExportWarnings {
+    /// Grouped by code, each group in the plan's solid order.
+    pub diagnostics: Vec<Diagnostic>,
+    /// One sentence per approximation (`ExportOut.approximated`).
+    pub approximated: Vec<String>,
+}
+
+/// Millimetres for a message: at most three decimals, no trailing zeros.
+fn mm_text(v: f64) -> String {
+    let s = format!("{v:.3}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.to_string() }
+}
+
+fn size_text(v: [f64; 3]) -> String {
+    v.map(mm_text).join(" x ")
+}
+
+/// A thickness in metres below the minimum wall in millimetres, compared in
+/// micrometres so a value equal to the limit as written is never flagged.
+fn thinner(metres: f64, min_wall_mm: f64) -> bool {
+    metres > 0.0 && (metres * 1.0e6).round() < (min_wall_mm * 1.0e3).round()
+}
+
+/// The model dimensions the thin-wall rule reads (R6.2): `(field path under
+/// the component, what it is, metres)`. Parameters only, never the mesh, so
+/// the sharp edges of a shaped fin section are not flagged. A zero
+/// thickness or bore means solid and is not a wall.
+fn walls(c: &EvalComponent) -> Vec<(&'static str, &'static str, f64)> {
+    let tube = |od: f64, id: f64| (id > 0.0).then_some(("id", "tube wall", (od - id) / 2.0));
+    let mut v: Vec<Option<(&'static str, &'static str, f64)>> = Vec::new();
+    match &c.shape {
+        EvalShape::BodyTube { od, id, .. }
+        | EvalShape::InnerTube { od, id, .. }
+        | EvalShape::Coupler { od, id, .. }
+        | EvalShape::LaunchLug { od, id, .. }
+        | EvalShape::TubeFinSet { od, id, .. } => v.push(tube(*od, *id)),
+        EvalShape::CenteringRing { length, od, id } | EvalShape::EngineBlock { length, od, id } => {
+            v.push(Some(("length", "plate thickness", *length)));
+            v.push((*id > 0.0).then_some(("id", "ring width", (od - id) / 2.0)));
+        }
+        EvalShape::Bulkhead { length, .. } => {
+            v.push(Some(("length", "plate thickness", *length)));
+        }
+        EvalShape::NoseCone {
+            thickness,
+            shoulder,
+            ..
+        } => {
+            v.push(Some(("thickness", "shell thickness", *thickness)));
+            if let Some(s) = shoulder {
+                v.push(Some(("shoulder/thickness", "shoulder wall", s.thickness)));
+            }
+        }
+        EvalShape::Transition {
+            thickness,
+            fore_shoulder,
+            aft_shoulder,
+            ..
+        } => {
+            v.push(Some(("thickness", "shell thickness", *thickness)));
+            if let Some(s) = fore_shoulder {
+                v.push(Some((
+                    "fore_shoulder/thickness",
+                    "fore shoulder wall",
+                    s.thickness,
+                )));
+            }
+            if let Some(s) = aft_shoulder {
+                v.push(Some((
+                    "aft_shoulder/thickness",
+                    "aft shoulder wall",
+                    s.thickness,
+                )));
+            }
+        }
+        EvalShape::Tank { wall, .. } => v.push(Some(("wall", "tank wall", *wall))),
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => {
+            v.push(Some(("thickness", "fin thickness", fins.thickness)));
+        }
+        _ => {}
+    }
+    v.into_iter().flatten().collect()
+}
+
+/// The section of a planar fin set, `None` for every other kind.
+fn fin_section(c: &EvalComponent) -> Option<FinCrossSection> {
+    match &c.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => Some(fins.cross_section),
+        _ => None,
+    }
+}
+
+const fn section_name(s: FinCrossSection) -> &'static str {
+    match s {
+        FinCrossSection::Square => "square",
+        FinCrossSection::Rounded => "rounded",
+        FinCrossSection::Airfoil => "airfoil",
+        FinCrossSection::Wedge => "wedge",
+    }
+}
+
+/// `<id>-part<n>` or `<id>-<k>-part<n>`: the part number of one separate
+/// body of a component, `None` for any other solid.
+fn part_number(solid: &PlannedSolid) -> Option<u32> {
+    let [_] = &solid.component_ids[..] else {
+        return None;
+    };
+    let (_, n) = solid.name.rsplit_once("-part")?;
+    n.parse().ok()
+}
+
+/// What one separate body of a shell is, from where it lies along the axis
+/// (millimetres from the nose tip): a shoulder lies wholly past an end of
+/// the shaped length.
+fn body_label(c: &EvalComponent, lo: f64, hi: f64) -> &'static str {
+    const EPS: f64 = 1.0e-6;
+    let (fore, aft) = (c.x_fore * 1.0e3, c.x_aft * 1.0e3);
+    match &c.shape {
+        EvalShape::NoseCone { .. } if lo >= aft - EPS => "shoulder",
+        EvalShape::NoseCone { .. } => "shell",
+        EvalShape::Transition { .. } if hi <= fore + EPS => "fore shoulder",
+        EvalShape::Transition { .. } if lo >= aft - EPS => "aft shoulder",
+        EvalShape::Transition { .. } => "wall",
+        _ => "body",
+    }
+}
+
+/// The loose-parts warning of a component the producer split into separate
+/// bodies (deviation 3): one per component instance, naming each joint, the
+/// station where one body ends and the next begins with no material
+/// between them.
+fn split_bodies(model: &EvaluatedModel, plan: &ExportPlan, out: &mut Vec<Diagnostic>) {
+    let mut done: Vec<(&str, Option<u32>)> = Vec::new();
+    for solid in &plan.solids {
+        if part_number(solid).is_none() {
+            continue;
+        }
+        let id = solid.component_ids[0].as_str();
+        if done.contains(&(id, solid.instance)) {
+            continue;
+        }
+        done.push((id, solid.instance));
+        let Some(c) = model.components.iter().find(|c| c.id == id) else {
+            continue;
+        };
+        // Its bodies fore to aft, with their extent along the axis. The
+        // tree of a body on the axis is in the body frame, whatever the
+        // placement.
+        let mut bodies: Vec<(&str, f64, f64)> = plan
+            .solids
+            .iter()
+            .filter(|s| {
+                s.instance == solid.instance
+                    && s.component_ids[..] == [id.to_string()]
+                    && part_number(s).is_some()
+            })
+            .filter_map(|s| {
+                bounds(&s.tree, &IDENTITY).map(|b| (s.name.as_str(), b.min[0], b.max[0]))
+            })
+            .collect();
+        bodies.sort_by(|a, b| a.1.total_cmp(&b.1));
+        if bodies.len() < 2 {
+            continue;
+        }
+        let joints: Vec<String> = bodies
+            .windows(2)
+            .map(|w| {
+                let (a, b) = (w[0], w[1]);
+                let gap = b.1 - a.2;
+                let at = if gap.abs() < 1.0e-6 {
+                    format!("x = {} mm from the nose tip", mm_text(a.2))
+                } else {
+                    format!(
+                        "x = {} to {} mm from the nose tip (a {} mm gap)",
+                        mm_text(a.2),
+                        mm_text(b.1),
+                        mm_text(gap)
+                    )
+                };
+                format!(
+                    "its {} ({}) and {} ({}) meet at {at} with no material joining them",
+                    body_label(c, a.1, a.2),
+                    a.0,
+                    body_label(c, b.1, b.2),
+                    b.0
+                )
+            })
+            .collect();
+        let names: Vec<&str> = bodies.iter().map(|b| b.0).collect();
+        out.push(
+            warning(
+                W_LOOSE_PARTS,
+                Some(id),
+                format!(
+                    "`{id}` is {} separate pieces, written one per solid ({}): {}",
+                    bodies.len(),
+                    names.join(", "),
+                    joints.join("; ")
+                ),
+            )
+            .with_hint(
+                "glue them on assembly, or make them overlap in the model (e.g. a shoulder od past the shell's inner wall, or a thicker shell)",
+            ),
+        );
+    }
+}
+
+/// Every warning of one export but the STEP volume mismatch (R6.2), and
+/// what it approximates. `facts` has one entry per planned solid; `format`
+/// is the export's.
+///
+/// - Thin wall (`RW-W300`): a model dimension of an exported component
+///   below `plan.options.min_wall_mm` (0 turns it off), once per component
+///   and dimension.
+/// - Too big (`RW-W301`): in `print` placement, a solid larger than the bed
+///   along any axis. Not for DXF or SVG, which are drawings for a cutter.
+/// - Loose parts (`RW-W302`): a solid with more than one connected part
+///   (a merge whose parts do not all touch), and a component written as
+///   separate bodies, naming each joint.
+/// - Flat outline (`RW-W303`): a DXF or SVG of a fin whose section is not
+///   square, which is also listed in `approximated`.
+/// - Sealed cavity (`RW-W304`): a solid with more closed shells than solids.
+///
+/// cite: n/a export warnings, rule table of R6.2
+#[must_use]
+pub fn export_warnings(
+    model: &EvaluatedModel,
+    plan: &ExportPlan,
+    facts: &[SolidFacts],
+    format: PartFormat,
+) -> ExportWarnings {
+    let outline = matches!(format, PartFormat::Dxf | PartFormat::Svg);
+    let o = &plan.options;
+    let mut ids: Vec<&str> = Vec::new();
+    for id in plan.solids.iter().flat_map(|s| &s.component_ids) {
+        if !ids.contains(&id.as_str()) {
+            ids.push(id);
+        }
+    }
+    let components: Vec<&EvalComponent> = ids
+        .iter()
+        .filter_map(|id| model.components.iter().find(|c| c.id == *id))
+        .collect();
+    let mut out = ExportWarnings::default();
+
+    // RW-W300.
+    if o.min_wall_mm > 0.0 {
+        for c in &components {
+            for (field, what, metres) in walls(c) {
+                if thinner(metres, o.min_wall_mm) {
+                    let mut d = warning(
+                        W_THIN_WALL,
+                        Some(&c.id),
+                        format!(
+                            "`{}`: {what} {} mm is under the minimum wall of {} mm",
+                            c.id,
+                            mm_text(metres * 1.0e3),
+                            mm_text(o.min_wall_mm)
+                        ),
+                    )
+                    .with_hint(
+                        "thicken it if your printer needs it; pass min_wall to set the limit (0 turns the check off)",
+                    );
+                    d.path = Some(format!("/c/{}/{field}", c.id));
+                    out.diagnostics.push(d);
+                }
+            }
+        }
+    }
+
+    // RW-W301.
+    if o.placement == Placement::Print && !outline {
+        for (solid, f) in plan.solids.iter().zip(facts) {
+            let over: Vec<&str> = ["x", "y", "z"]
+                .into_iter()
+                .zip(f.size_mm.iter().zip(&o.bed_mm))
+                .filter(|(_, (size, bed))| **size > **bed + 1.0e-6)
+                .map(|(axis, _)| axis)
+                .collect();
+            if !over.is_empty() {
+                out.diagnostics.push(
+                    warning(
+                        W_TOO_BIG,
+                        solid.component_ids.first().map(String::as_str),
+                        format!(
+                            "`{}` is {} mm, larger than the {} mm bed along {}",
+                            solid.name,
+                            size_text(f.size_mm),
+                            size_text(o.bed_mm),
+                            over.join(" and ")
+                        ),
+                    )
+                    .with_hint(
+                        "pass bed with your printer's size, or split the part in the model; the file is written anyway",
+                    ),
+                );
+            }
+        }
+    }
+
+    // RW-W302.
+    for (solid, f) in plan.solids.iter().zip(facts) {
+        if f.parts > 1 {
+            out.diagnostics.push(
+                warning(
+                    W_LOOSE_PARTS,
+                    solid.component_ids.first().map(String::as_str),
+                    format!(
+                        "`{}` is {} separate pieces: {} do not all touch",
+                        solid.name,
+                        f.parts,
+                        solid.component_ids.join(", ")
+                    ),
+                )
+                .with_hint(
+                    "export them without merge, one part each, or move them so they overlap",
+                ),
+            );
+        }
+    }
+    split_bodies(model, plan, &mut out.diagnostics);
+
+    // RW-W303.
+    if outline {
+        for c in &components {
+            let Some(section) = fin_section(c).filter(|s| *s != FinCrossSection::Square) else {
+                continue;
+            };
+            let name = section_name(section);
+            out.approximated.push(format!(
+                "{}: {name} section written as its flat planform",
+                c.id
+            ));
+            let mut d = warning(
+                W_FLAT_OUTLINE,
+                Some(&c.id),
+                format!(
+                    "`{}`: the {} outline holds the planform only, not its {name} section",
+                    c.id,
+                    format.ext().to_ascii_uppercase()
+                ),
+            )
+            .with_hint(
+                "shape the section after cutting, or export stl, 3mf or step for the shaped fin",
+            );
+            d.path = Some(format!("/c/{}/cross_section", c.id));
+            out.diagnostics.push(d);
+        }
+    }
+
+    // RW-W304.
+    if !outline {
+        for solid in &plan.solids {
+            let cavities = solid.expect.shells.saturating_sub(solid.expect.solids);
+            if cavities > 0 {
+                out.diagnostics.push(
+                    warning(
+                        W_SEALED_CAVITY,
+                        solid.component_ids.first().map(String::as_str),
+                        format!(
+                            "`{}` encloses {} sealed {}",
+                            solid.name,
+                            cavities,
+                            if cavities == 1 { "cavity" } else { "cavities" }
+                        ),
+                    )
+                    .with_hint(
+                        "a printer fills it with infill or traps support inside; print it in parts, or add a drain hole as a cut in the model",
+                    ),
+                );
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +472,16 @@ mod tests {
             assert!(c.slug.starts_with("export-"));
             assert!(rw_model::diag::code_info(c.code).is_none());
         }
+    }
+
+    #[test]
+    fn diag_thin_wall_compares_in_micrometres() {
+        assert!(thinner(0.0006, 0.8));
+        assert!(!thinner(0.0008, 0.8), "equal to the limit is not thin");
+        assert!(!thinner(0.0, 0.8), "zero is solid, not a wall");
+        assert_eq!(mm_text(2.0), "2");
+        assert_eq!(mm_text(0.6000001), "0.6");
+        assert_eq!(size_text([98.0, 98.0, 240.5]), "98 x 98 x 240.5");
     }
 
     #[test]

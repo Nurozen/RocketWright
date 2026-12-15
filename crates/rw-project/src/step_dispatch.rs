@@ -1,0 +1,386 @@
+//! Part export as STEP (R9): the exact solid of one planned part, built by
+//! the STEP kernel (`rw-occt-sys`, feature `step`), checked, measured,
+//! written and read back. Gated as `cea_dispatch.rs` is: without the
+//! feature [`BACKEND`] is false, the session answers the stable error of
+//! R5.6 before any work, and [`step_part`] says the same if it is reached.
+//!
+//! `export_parts.rs` calls [`step_part`] once per STEP file, after the mesh
+//! backend has evaluated and checked the same placed tree, so a STEP export
+//! always has the mesh volume beside its own (R9.6) and a merged solid's
+//! expected solid count is already its mesh evaluation's (deviation 37).
+//!
+//! The order, every step of which can fail with an error naming the
+//! component (R9.6):
+//!
+//! 1. Lower the placed tree to a B-rep program (`rw_solid::brep::lower`, at
+//!    the export's tolerance; pure Rust decides every surface).
+//! 2. Build it. A failed record names its node and component.
+//! 3. Check it: valid, closed, no edge on more than two faces (F14), and the
+//!    plan's solid and shell counts ([`PlannedSolid::expect`], deviations 33
+//!    and 37).
+//! 4. Measure it by adaptive integration at [`rw_occt_sys::VOLUME_EPS`]
+//!    (F17). The kernel's own estimate of the integration error can exceed
+//!    what was asked (1.1e-8 on the kit's nose), so that estimate alone
+//!    rejects nothing: the volumes that matter are compared instead, the
+//!    read-back's here and the mesh's in the warning of step 6.3b.
+//! 5. Write the file with R9.1's header: the file name, the epoch as time
+//!    stamp, no author or organisation, `RocketWright <version>` as the
+//!    originating system, and the product named after the component and
+//!    the solid (`Fins (fins)`).
+//! 6. Read the bytes back: the same counts, the same faces per surface type,
+//!    and the same volume to [`ROUND_TRIP_REL`].
+
+// Without the kernel only the gate and its error are reached; the helpers
+// stay compiled, and tested, in every build.
+#![cfg_attr(not(feature = "step"), allow(dead_code))]
+
+use std::collections::BTreeMap;
+
+use rw_solid::{MeshSolid, PlannedSolid, SolidError, SolidErrorKind, Topology};
+
+/// True when this build links the STEP kernel (R9.9).
+pub(crate) const BACKEND: bool = rw_occt_sys::LINKED;
+
+/// R9.6: the read-back volume against the written one, relative.
+pub(crate) const ROUND_TRIP_REL: f64 = 1e-9;
+
+/// One STEP file, computed and checked, not yet written.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StepPart {
+    pub bytes: Vec<u8>,
+    /// Solids in the file: 1, or a merge's parts that do not touch.
+    pub solids: u32,
+    /// Faces over all solids (R9.7).
+    pub faces: u32,
+    /// Faces per surface type, lower case (`plane`, `bspline`), only the
+    /// types present (R9.7).
+    pub faces_by_surface: BTreeMap<String, u32>,
+    /// The exact solid's volume, mm^3.
+    pub volume_mm3: f64,
+    /// The exact bounding box in the file's frame, mm.
+    pub min_mm: [f64; 3],
+    pub max_mm: [f64; 3],
+    /// The mesh backend's volume for the same tree, mm^3 (R9.6).
+    // Read by the volume-mismatch warning (plan 6.3b) and the tests.
+    #[allow(dead_code)]
+    pub mesh_volume_mm3: f64,
+    /// R3.4's bound on the two volumes' difference: twice the tolerance
+    /// times the mesh's area, mm^3.
+    #[allow(dead_code)]
+    pub volume_bound_mm3: f64,
+}
+
+/// The names R9.1 puts in a STEP file.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StepNames<'a> {
+    /// The file's own name (`fins.step`): `FILE_NAME.name`.
+    pub file: &'a str,
+    /// The product's id and name: the component's name and the solid's.
+    pub product: &'a str,
+}
+
+/// R9.1's originating system.
+fn originating_system() -> String {
+    format!("RocketWright {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Shells per solid as the plan expects them (deviation 33). One solid has
+/// every shell; several (a merge of parts that do not touch) have one each,
+/// plus the plan's sealed cavities, which the plan counts in total only: the
+/// kernel's own split is taken when it has the right total and gives every
+/// solid at least its outer shell.
+fn shells_per_solid(expect: Topology, found: &[u32]) -> Vec<u32> {
+    let n = expect.solids as usize;
+    if n == 1 {
+        return vec![expect.shells];
+    }
+    if found.len() == n
+        && found.iter().all(|&s| s >= 1)
+        && found.iter().sum::<u32>() == expect.shells
+    {
+        return found.to_vec();
+    }
+    let mut each = vec![1; n];
+    if let Some(first) = each.first_mut() {
+        *first += expect.shells.saturating_sub(expect.solids);
+    }
+    each
+}
+
+/// The faces per surface type as `ExportOut` lists them: the kernel's type
+/// names in lower case, types with no face left out.
+fn census(names: &[&str], counts: &[u32]) -> BTreeMap<String, u32> {
+    names
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| **n > 0)
+        .map(|(name, n)| (name.to_ascii_lowercase(), *n))
+        .collect()
+}
+
+/// The STEP file of `solid`, whose placed tree `mesh` is the mesh backend's
+/// evaluation of, at `tolerance_mm` (the export's fit tolerance). Nothing is
+/// written. Every failure is a [`SolidError`] naming the node and component
+/// when the kernel knows them; the caller names the solid's first component
+/// otherwise.
+#[cfg(feature = "step")]
+pub(crate) fn step_part(
+    solid: &PlannedSolid,
+    mesh: &MeshSolid,
+    tolerance_mm: f64,
+    names: StepNames<'_>,
+) -> Result<StepPart, SolidError> {
+    use rw_occt_sys::{SURFACE_TYPES, Solid, StepHeader, VOLUME_EPS};
+
+    let program = rw_solid::brep::lower(&solid.placed(), tolerance_mm)?;
+    let bytes = program.to_bytes()?;
+    let built =
+        Solid::build(&bytes).map_err(|e| kernel_error("could not build the exact solid", e))?;
+    let check = built
+        .check()
+        .map_err(|e| kernel_error("could not check the exact solid", e))?;
+    let expect = solid.expect;
+    let shells = shells_per_solid(expect, &check.shells_per_solid);
+    check
+        .require_sound(expect.solids, &shells)
+        .map_err(|e| kernel_error("the exact solid failed its check", e))?;
+    let measured = built
+        .measure(VOLUME_EPS)
+        .map_err(|e| kernel_error("could not measure the exact solid", e))?;
+    if !(measured.volume.is_finite() && measured.volume > 0.0) {
+        return Err(SolidError::new(
+            SolidErrorKind::Brep,
+            format!(
+                "the exact solid measures {} mm^3, not a positive volume",
+                measured.volume
+            ),
+        ));
+    }
+
+    let system = originating_system();
+    let header = StepHeader {
+        name: names.file,
+        product: names.product,
+        originating_system: &system,
+        ..StepHeader::default()
+    };
+    let step = built
+        .write_step(&header)
+        .map_err(|e| kernel_error("could not write the STEP file", e))?;
+    drop(built);
+
+    let back = Solid::read_step(&step)
+        .map_err(|e| kernel_error("the STEP file it wrote does not read back", e))?;
+    let again = back
+        .check()
+        .map_err(|e| kernel_error("could not check the STEP file it wrote", e))?;
+    again
+        .require_sound(expect.solids, &shells)
+        .map_err(|e| kernel_error("the STEP file it wrote reads back unsound", e))?;
+    if again.surfaces != check.surfaces {
+        return Err(SolidError::new(
+            SolidErrorKind::Brep,
+            format!(
+                "the STEP file reads back with faces {}, not the {} written",
+                again.surface_text(),
+                check.surface_text()
+            ),
+        ));
+    }
+    let back_volume = back
+        .measure(VOLUME_EPS)
+        .map_err(|e| kernel_error("could not measure the STEP file it wrote", e))?
+        .volume;
+    let rel = ((back_volume - measured.volume) / measured.volume).abs();
+    // A NaN fails too.
+    if rel.is_nan() || rel > ROUND_TRIP_REL {
+        return Err(SolidError::new(
+            SolidErrorKind::Brep,
+            format!(
+                "the STEP file reads back as {back_volume} mm^3, not the {} mm^3 written ({rel:.1e} relative, limit {ROUND_TRIP_REL:e})",
+                measured.volume
+            ),
+        ));
+    }
+
+    Ok(StepPart {
+        bytes: step,
+        solids: check.solids,
+        faces: check.faces,
+        faces_by_surface: census(&SURFACE_TYPES, &check.surfaces),
+        volume_mm3: measured.volume,
+        min_mm: measured.min,
+        max_mm: measured.max,
+        mesh_volume_mm3: mesh.volume,
+        volume_bound_mm3: 2.0 * tolerance_mm * mesh.area,
+    })
+}
+
+/// Without the backend: the stable error of R5.6. The session refuses STEP
+/// before planning, so this is reached only if that gate moves.
+#[cfg(not(feature = "step"))]
+pub(crate) fn step_part(
+    _solid: &PlannedSolid,
+    _mesh: &MeshSolid,
+    _tolerance_mm: f64,
+    _names: StepNames<'_>,
+) -> Result<StepPart, SolidError> {
+    Err(SolidError::new(
+        SolidErrorKind::StepUnavailable,
+        crate::export_parts::STEP_UNAVAILABLE,
+    ))
+}
+
+/// A kernel failure as the solid layer's error: an unsound solid is a failed
+/// check (as R4.8 is for meshes), anything else a B-rep failure. The node
+/// and component are the kernel's, from the program's marks.
+#[cfg(feature = "step")]
+fn kernel_error(what: &str, e: rw_occt_sys::Error) -> SolidError {
+    let kind = match e.kind {
+        rw_occt_sys::ErrorKind::Unsound => SolidErrorKind::CheckFailed,
+        _ => SolidErrorKind::Brep,
+    };
+    let mut message = format!("{what}: {}", e.message);
+    if let Some(record) = e.record {
+        message.push_str(&format!(" (program record {record})"));
+    }
+    let mut out = SolidError::new(kind, message);
+    out.node = e.node;
+    out.component = e.component;
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_solid_holds_every_shell() {
+        let expect = Topology {
+            solids: 1,
+            shells: 2,
+        };
+        assert_eq!(shells_per_solid(expect, &[1]), [2]);
+    }
+
+    #[test]
+    fn several_solids_take_the_kernels_split_when_it_adds_up() {
+        let expect = Topology {
+            solids: 3,
+            shells: 4,
+        };
+        assert_eq!(shells_per_solid(expect, &[1, 2, 1]), [1, 2, 1]);
+        // A split that does not add up is not believed; the check fails.
+        assert_eq!(shells_per_solid(expect, &[1, 1, 1]), [2, 1, 1]);
+        assert_eq!(shells_per_solid(expect, &[0, 3, 1]), [2, 1, 1]);
+        assert_eq!(
+            shells_per_solid(
+                Topology {
+                    solids: 2,
+                    shells: 2
+                },
+                &[1]
+            ),
+            [1, 1]
+        );
+    }
+
+    #[test]
+    fn census_is_lower_case_and_leaves_out_absent_types() {
+        let got = census(&["Plane", "Cylinder", "BSpline"], &[14, 0, 2]);
+        assert_eq!(
+            got.into_iter().collect::<Vec<_>>(),
+            [("bspline".to_string(), 2), ("plane".to_string(), 14)]
+        );
+    }
+
+    #[test]
+    fn originating_system_names_the_version() {
+        assert_eq!(
+            originating_system(),
+            format!("RocketWright {}", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    #[test]
+    fn backend_follows_the_feature() {
+        assert_eq!(BACKEND, cfg!(feature = "step"));
+    }
+
+    /// The kit, in a fresh session (dry runs write nothing).
+    #[cfg(feature = "step")]
+    fn kit_session(tag: &str) -> (crate::testutil::TempDir, crate::Session) {
+        fn copy(from: &std::path::Path, to: &std::path::Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for e in std::fs::read_dir(from).unwrap() {
+                let e = e.unwrap();
+                let dst = to.join(e.file_name());
+                if e.file_type().unwrap().is_dir() {
+                    copy(&e.path(), &dst);
+                } else {
+                    std::fs::copy(e.path(), &dst).unwrap();
+                }
+            }
+        }
+        let d = crate::testutil::TempDir::new(tag);
+        let from =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
+        copy(&from, d.path());
+        let s = crate::Session::open(d.path(), crate::SessionOptions::writer()).unwrap();
+        (d, s)
+    }
+
+    #[cfg(feature = "step")]
+    fn step_dry_run(s: &mut crate::Session, ids: &[&str], merge: bool) -> rw_api::ExportOut {
+        use rw_api::{CallCtx, Command, ExportFileIn, ExportFormat, Origin, Response};
+        let ctx = CallCtx {
+            origin: Origin::Cli,
+            thread: None,
+            tool_call: None,
+            label: None,
+        };
+        let i = ExportFileIn {
+            format: ExportFormat::Step,
+            components: ids.iter().map(|s| s.to_string()).collect(),
+            merge,
+            dry_run: true,
+            ..ExportFileIn::default()
+        };
+        match s.execute(&Command::ExportFile(i), &ctx) {
+            Ok(Response::ExportFile(o)) => o,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// F13 in one process, as the sidecar runs: the kernel's process-wide
+    /// counters do not leak into a second export of the same part.
+    #[cfg(feature = "step")]
+    #[test]
+    fn two_exports_in_one_process_are_byte_identical() {
+        let (_d, mut s) = kit_session("step-twice");
+        let first = step_dry_run(&mut s, &["ring_fwd"], false);
+        let _other = step_dry_run(&mut s, &["fins"], false);
+        let second = step_dry_run(&mut s, &["ring_fwd"], false);
+        assert_eq!(first.sha256, second.sha256);
+        assert_eq!(first.bytes, second.bytes);
+        let solid = &first.solids[0];
+        assert_eq!(solid.triangles, None, "R9.7: no triangle count for STEP");
+        assert!(solid.faces.unwrap() > 0);
+        assert_eq!(
+            solid.faces_by_surface.values().sum::<u32>(),
+            solid.faces.unwrap()
+        );
+    }
+
+    /// Deviation 37: three parts merged that do not touch are three solids
+    /// in one file, the count the mesh evaluation found.
+    #[cfg(feature = "step")]
+    #[test]
+    fn a_loose_merge_is_one_file_of_several_solids() {
+        let (_d, mut s) = kit_session("step-loose");
+        let o = step_dry_run(&mut s, &["bulkhead", "ring_fwd", "ring_aft"], true);
+        assert_eq!(o.files.len(), 1);
+        assert_eq!(o.solids.len(), 1);
+        assert_eq!(o.solids[0].parts, 3);
+    }
+}

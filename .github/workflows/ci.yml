@@ -135,8 +135,7 @@ jobs:
   # upstream source, then `make check-step`: the shim's lint, its tests (the
   # ten reference solids, the failure probes, the kit's lowered programs) in
   # two runs that must agree byte for byte, and a linked probe whose size and
-  # library list are recorded in the job summary. Not in `check.needs` yet:
-  # it joins once it has passed on both runners.
+  # library list are recorded in the job summary. Required through `check`.
   step:
     name: STEP kernel (${{ matrix.os }})
     strategy:
@@ -183,7 +182,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [lecturn-kit, rust, ts, e2e]
+    needs: [lecturn-kit, rust, ts, e2e, step]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

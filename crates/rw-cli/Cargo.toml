@@ -18,11 +18,17 @@ doubles = []
 # Native NASA CEA for propellants outside the shipped tables (plan M4.6);
 # needs gfortran + cmake (docs/dev/environment.md).
 cea = ["rw-project/cea", "rw-cea-sys/cea"]
+# Part export as STEP (R9.9): the exact-solid kernel, OpenCascade behind
+# rw-occt-sys; needs a C++17 compiler and `make occt`. Off by default.
+step = ["rw-project/step", "rw-occt-sys/step"]
 
 [dependencies]
 rw-api.workspace = true
 rw-project.workspace = true
 rw-cea-sys.workspace = true
+# Named here only so build.rs sees DEP_RWOCC_* and links the binary to match
+# (plan D25); the code reaches the kernel through rw-project.
+rw-occt-sys = { path = "../rw-occt-sys" }
 rw-model.workspace = true
 rw-check.workspace = true
 rw-draw.workspace = true

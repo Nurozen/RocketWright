@@ -3,7 +3,10 @@
 //! download), E050-099 anchors/containment, E100-149
 //! aero/stability, E150-199 clearance, W100-149 motor, W200-249 liquid missing
 //! inputs, W250-299 recovery deployment, E200-249 liquid rules (E200-219 here: feed graph and input ranges;
-//! E220-249 in `rw-liquid`: design rules), I900+ info. The code table lands with the
+//! E220-249 in `rw-liquid`: design rules), W300-349 part export warnings (in
+//! `rw-solid`'s own table, `rw_solid::diag::CODES`, so they stay out of the
+//! WASM build; never added here, where an unknown code reads as an error),
+//! I900+ info. The code table lands with the
 //! owning rows; `cargo xtask diag-docs` renders `docs/agents/diagnostics.md`.
 
 use schemars::JsonSchema;
