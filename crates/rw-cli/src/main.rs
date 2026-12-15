@@ -206,10 +206,13 @@ enum Cmd {
         #[command(subcommand)]
         what: ImportCmd,
     },
-    /// Export: `rw export ork|rasp|glb|stl|csv <path>` (STL in mm; csv needs --run).
+    /// Export: `rw export ork|rasp|glb|stl|csv <path>` (STL in mm; csv needs --run),
+    /// or parts for fabrication: `rw export stl|3mf|step|dxf|svg <path> --component <id>`.
     Export {
         format: String,
-        path: String,
+        /// Output file; a folder (existing, or ending in `/`) when a part
+        /// export writes several files. Optional with --dry-run.
+        path: Option<String>,
         #[arg(long)]
         config: Option<String>,
         /// Run ref for csv (`<run-id>`, `<sim>/<run-id>`, or a sim id: its latest run).
@@ -218,6 +221,39 @@ enum Cmd {
         /// Allow a path outside the project (default: it must stay inside).
         #[arg(long)]
         allow_outside: bool,
+        /// Export this component as a part, a closed solid in mm (repeatable).
+        #[arg(long = "component", value_name = "ID")]
+        components: Vec<String>,
+        /// Also export the parts mounted on and inside each component.
+        #[arg(long)]
+        children: bool,
+        /// Union the selection into one solid, named after the first component.
+        #[arg(long)]
+        merge: bool,
+        /// One instance of a fin set (default), or every instance as its own solid.
+        #[arg(long, value_name = "one|all", value_parser = ["one", "all"])]
+        instances: Option<String>,
+        /// On the printer bed (default), or in the rocket's own frame.
+        #[arg(long, value_name = "print|design", value_parser = ["print", "design"])]
+        placement: Option<String>,
+        /// Largest gap between a curve and its facets (default 0.01mm).
+        #[arg(long, value_name = "LENGTH")]
+        tolerance: Option<String>,
+        /// Do not cut fin-tab slots into the parent.
+        #[arg(long)]
+        no_tab_slots: bool,
+        /// Clearance on each side of a tab slot (default 0).
+        #[arg(long, value_name = "LENGTH")]
+        slot_clearance: Option<String>,
+        /// Warn about walls thinner than this (default 0.8mm).
+        #[arg(long, value_name = "LENGTH")]
+        min_wall: Option<String>,
+        /// Printer bed; warn about solids larger than it (default 256mm,256mm,256mm).
+        #[arg(long, value_name = "X,Y,Z")]
+        bed: Option<String>,
+        /// Compute the export and report it without writing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Published JSON Schemas: list names, or print one.
     Schema { name: Option<String> },
@@ -663,7 +699,38 @@ fn main() -> ExitCode {
             config,
             run,
             allow_outside,
-        } => cmd::interop::export(&opts, &format, &path, config, run, allow_outside),
+            components,
+            children,
+            merge,
+            instances,
+            placement,
+            tolerance,
+            no_tab_slots,
+            slot_clearance,
+            min_wall,
+            bed,
+            dry_run,
+        } => cmd::interop::export(
+            &opts,
+            cmd::interop::ExportArgs {
+                format,
+                path,
+                config,
+                run,
+                allow_outside,
+                components,
+                children,
+                merge,
+                instances,
+                placement,
+                tolerance,
+                no_tab_slots,
+                slot_clearance,
+                min_wall,
+                bed,
+                dry_run,
+            },
+        ),
         Cmd::Schema { name } => cmd::project::schema(&opts, name),
     };
     cmd::finish(&opts, r)

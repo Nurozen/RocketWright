@@ -2,8 +2,18 @@
   "provenance": "contract-fixture",
   "type": "tools/export_file.input",
   "payload": {
-    "format": "csv",
-    "path": "exports/baseline.csv",
-    "run": "baseline/f8eb21388e28"
+    "format": "3mf",
+    "path": "exports/fin-can.3mf",
+    "components": ["body", "fins"],
+    "include_children": true,
+    "merge": false,
+    "instances": "all",
+    "placement": "print",
+    "tolerance": "0.01 mm",
+    "tab_slots": true,
+    "slot_clearance": "0.2 mm",
+    "min_wall": "0.8 mm",
+    "bed": ["256 mm", "256 mm", "256 mm"],
+    "dry_run": true
   }
 }

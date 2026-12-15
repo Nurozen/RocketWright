@@ -933,6 +933,22 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       }
     }
   },
+  "ExportFileIn": {
+    "fields": {
+      "tolerance": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "slot_clearance": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "min_wall": {
+        "unitDimension": "length",
+        "expr": true
+      }
+    }
+  },
   "FeedEdge": {
     "fields": {
       "diameter": {

@@ -722,7 +722,9 @@ export class AppServer {
       const args = exportFileArgs(params);
       // Writing outside the project needs main's role-bound socket (D11); the page's token alone must not write anywhere (D18).
       if (args.allow_outside === true && conn.role !== "main") throw new RpcFail("forbidden", "export.file: allow_outside is refused on this socket");
-      return this.hostOf(params).tool<schema.ExportOut>("export_file", { ...args, path: expandHome(args.path) });
+      // A dry run may come without a path (it writes nothing); the part options pass through as checked.
+      const path = args.path === undefined || args.path === null ? {} : { path: expandHome(args.path) };
+      return this.hostOf(params).tool<schema.ExportOut>("export_file", { ...args, ...path });
     },
 
     render: (_c, params) => this.hostOf(params).tool<schema.RenderResult>("render", { ...renderArgs(params) }),

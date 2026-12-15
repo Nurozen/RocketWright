@@ -91,6 +91,8 @@ impl Session {
     }
 
     pub(super) fn export_file(&mut self, i: &ExportFileIn) -> Result<ExportOut, ApiError> {
+        export_gate(i)?;
+        let target = export_path(i)?;
         let (model, _) = self.evaluated(i.config.as_deref())?;
         let mut skipped = Vec::new();
         let mut approximated = Vec::new();
@@ -155,8 +157,26 @@ impl Session {
                 let p = self.runs.dir(&m.sim, &m.run_id).join(runs::SERIES_FILE);
                 std::fs::read(&p).map_err(|e| io_err(runs::SERIES_FILE, e))?
             }
+            // `export_gate` answers these first; no writer is behind them yet.
+            ExportFormat::ThreeMf | ExportFormat::Step | ExportFormat::Dxf | ExportFormat::Svg => {
+                return Err(not_available_yet(&format!("{} export", i.format.name())));
+            }
         };
-        let path = Path::new(&i.path);
+        // A dry run with no path names the file it would write and checks no
+        // folder (R7.1); with a path it still must land inside the project.
+        let Some(target) = target else {
+            return Ok(ExportOut {
+                path: whole_rocket_name(i.format),
+                bytes: bytes.len() as u64,
+                sha256: sha256_hex(&bytes),
+                skipped,
+                approximated,
+                dry_run: true,
+                writable_formats: writable_formats(),
+                ..ExportOut::default()
+            });
+        };
+        let path = Path::new(target);
         let abs = match layout::resolve_inside(&self.root, path) {
             Some(abs) => abs,
             None if i.allow_outside => {
@@ -170,13 +190,15 @@ impl Session {
                 return Err(with_hint(
                     err(
                         ApiErrorCode::InvalidInput,
-                        format!("`{}` is outside the project; nothing written", i.path),
+                        format!("`{target}` is outside the project; nothing written"),
                     ),
                     "export inside the project (e.g. exports/rocket.glb); to save it anywhere else, use File > Export in the app",
                 ));
             }
         };
-        fsutil::write_atomic(&abs, &bytes).map_err(|e| io_err(&i.path, e))?;
+        if !i.dry_run {
+            fsutil::write_atomic(&abs, &bytes).map_err(|e| io_err(target, e))?;
+        }
         let shown = layout::rel_path(&self.root, &abs).unwrap_or_else(|| abs.display().to_string());
         Ok(ExportOut {
             path: shown,
@@ -184,6 +206,121 @@ impl Session {
             sha256: sha256_hex(&bytes),
             skipped,
             approximated,
+            dry_run: i.dry_run,
+            writable_formats: if i.dry_run {
+                writable_formats()
+            } else {
+                Vec::new()
+            },
+            ..ExportOut::default()
         })
+    }
+}
+
+/// True when the STEP backend is linked into this build. It is not, until the
+/// STEP lane lands it behind a cargo feature; this is then the one place that
+/// learns of it.
+const STEP_BACKEND: bool = false;
+
+/// The stable answer to a STEP export from a build without the backend
+/// (R5.6). Surfaces match on this text.
+pub(crate) const STEP_UNAVAILABLE: &str = "this build cannot write STEP";
+
+/// The formats this build can write, in contract order (R6.1): the
+/// whole-rocket formats today; part formats join as their writers land, and
+/// `step` only in a build with the backend.
+fn writable_formats() -> Vec<ExportFormat> {
+    ExportFormat::ALL
+        .into_iter()
+        .filter(|f| match f {
+            ExportFormat::Step => STEP_BACKEND,
+            other => other.holds_whole_rocket(),
+        })
+        .collect()
+}
+
+/// Refuses what this build cannot export yet, before any work (R5.6, R2.1,
+/// R6.3). What passes is a whole-rocket or run export, which behaves as it
+/// did before parts could be exported.
+fn export_gate(i: &ExportFileIn) -> Result<(), ApiError> {
+    let name = i.format.name();
+    // One stable error for STEP, whatever else the call asks for.
+    if i.format == ExportFormat::Step && !STEP_BACKEND {
+        return Err(with_hint(
+            err(ApiErrorCode::InvalidInput, STEP_UNAVAILABLE),
+            "export stl or 3mf instead; STEP needs a RocketWright build with the STEP backend",
+        ));
+    }
+    let options = i.part_options();
+    if !i.format.holds_parts() {
+        return match options.first() {
+            None => Ok(()),
+            Some(option) => Err(with_hint(
+                err(
+                    ApiErrorCode::InvalidInput,
+                    format!("`{option}` does not apply to {name}, which holds the whole rocket"),
+                ),
+                "parts export as stl, 3mf, step, dxf or svg",
+            )),
+        };
+    }
+    if matches!(i.format, ExportFormat::Dxf | ExportFormat::Svg) {
+        return Err(not_available_yet(&format!("{name} export")));
+    }
+    if i.components.is_empty() {
+        return match (i.format, options.first()) {
+            // The whole rocket as STL is today's export, untouched (R2.1).
+            (ExportFormat::Stl, None) => Ok(()),
+            (ExportFormat::Stl, Some(option)) => Err(with_hint(
+                err(
+                    ApiErrorCode::InvalidInput,
+                    format!("`{option}` needs `components`: it applies to exported parts"),
+                ),
+                "pass components: [<id>, ...] (see model_get), or drop the option to export the whole rocket",
+            )),
+            _ => Err(with_hint(
+                err(
+                    ApiErrorCode::InvalidInput,
+                    format!(
+                        "{name} export needs `components`: it holds parts, not the whole rocket"
+                    ),
+                ),
+                "pass components: [<id>, ...] (see model_get); the whole rocket exports as stl or glb",
+            )),
+        };
+    }
+    Err(not_available_yet("component export"))
+}
+
+fn not_available_yet(what: &str) -> ApiError {
+    with_hint(
+        err(
+            ApiErrorCode::NotImplemented,
+            format!("{what} is not available yet"),
+        ),
+        "the whole rocket exports as ork, glb or stl",
+    )
+}
+
+/// The path a call writes to: `None` only on a dry run that gave none. A
+/// real write with no path is an error.
+fn export_path(i: &ExportFileIn) -> Result<Option<&str>, ApiError> {
+    match i.path.as_deref() {
+        Some(p) if !p.is_empty() => Ok(Some(p)),
+        _ if i.dry_run => Ok(None),
+        _ => Err(with_hint(
+            err(ApiErrorCode::InvalidInput, "export needs a path"),
+            "pass path (e.g. exports/rocket.glb), or dry_run: true to compute the export without writing",
+        )),
+    }
+}
+
+/// The bare file name a whole-rocket or run export reports on a dry run
+/// with no path.
+fn whole_rocket_name(format: ExportFormat) -> String {
+    match format {
+        ExportFormat::Rasp => "motors.eng".into(),
+        ExportFormat::Csv => "flight.csv".into(),
+        other => format!("rocket.{}", other.name()),
     }
 }

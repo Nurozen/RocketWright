@@ -1908,12 +1908,24 @@ export type EventKind =
   | "tumble"
   | "landing";
 
+/**
+ * How many entities of one kind a DXF or SVG file holds on one layer
+ * (`OUTLINE` / `LWPOLYLINE` / 1).
+ */
+export interface ExportEntityCount {
+  layer: string;
+  kind: string;
+  count: number;
+}
+
 export interface ExportFileIn {
   format: ExportFormat;
   /**
-   * Output path, project-relative (or absolute inside the project).
+   * Output path, project-relative (or absolute inside the project). A part
+   * export of several solids to `stl`, `step`, `dxf` or `svg` needs a
+   * directory (existing, or ending in `/`). Optional only with `dry_run`.
    */
-  path: string;
+  path?: string | null;
   config?: string | null;
   /**
    * Run ref (CSV export).
@@ -1924,11 +1936,119 @@ export interface ExportFileIn {
    * the app's File > Export. Refused on an agent's call.
    */
   allow_outside?: boolean;
+  /**
+   * Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),
+   * each as its own closed solid in millimetres. Empty means the whole
+   * rocket, which only `ork`, `rasp`, `glb`, `stl` and `csv` hold. Every
+   * option below except `dry_run` needs `components`.
+   */
+  components?: string[];
+  /**
+   * Also export the parts mounted on and inside each selected component.
+   */
+  include_children?: boolean;
+  /**
+   * Union the whole selection into one solid, named after the first id.
+   */
+  merge?: boolean;
+  /**
+   * Default `one`.
+   */
+  instances?: ExportInstances | null;
+  /**
+   * Default `print`.
+   */
+  placement?: ExportPlacement | null;
+  /**
+   * Largest distance between a curved surface and its facets, e.g.
+   * `"0.01 mm"` (the default); `"0.001 mm"` to `"1 mm"`.
+   */
+  tolerance?: (string | 0) | null;
+  /**
+   * Cut a slot in a parent for each fin tab that enters it. Default true.
+   */
+  tab_slots?: boolean | null;
+  /**
+   * Clearance added to each side of a tab slot, e.g. `"0.2 mm"`; default
+   * `0`, at most `"2 mm"`.
+   */
+  slot_clearance?: (string | 0) | null;
+  /**
+   * Walls, plates and fins thinner than this are reported as a warning.
+   * Default `"0.8 mm"`.
+   */
+  min_wall?: (string | 0) | null;
+  /**
+   * Printer bed `[x, y, z]`; a solid larger than it in `print` placement
+   * is reported as a warning. Default `"256 mm"` each way.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  bed?: [string | 0, string | 0, string | 0] | null;
+  /**
+   * Compute the export and return the full result, but write nothing.
+   * `path` may then be omitted; the result's paths are bare file names.
+   */
+  dry_run?: boolean;
 }
 
-export type ExportFormat = "ork" | "rasp" | "glb" | "stl" | "csv";
+/**
+ * A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold
+ * the whole rocket or a run; `stl` holds the whole rocket, or parts when
+ * `components` is given; `3mf` (one file, one object per solid), `step`
+ * (exact solids), `dxf` and `svg` (the 1:1 outline of a flat part, in
+ * millimetres) hold parts only. `step` is listed in every build; one without
+ * the STEP backend answers "this build cannot write STEP".
+ */
+export type ExportFormat = "ork" | "rasp" | "glb" | "stl" | "csv" | "3mf" | "step" | "dxf" | "svg";
+
+/**
+ * Whether one format can be written for this selection by this build.
+ */
+export interface ExportFormatAvailability {
+  format: ExportFormat;
+  writable: boolean;
+  /**
+   * Why not, when `writable` is false ("DXF and SVG need a flat part",
+   * "this build cannot write STEP").
+   */
+  reason?: string | null;
+}
+
+/**
+ * Which instances of a multi-instance component (a fin set) a part export
+ * writes: `one` instance, or `all`, each as its own solid named `<id>-<n>`
+ * from 1.
+ */
+export type ExportInstances = "one" | "all";
+
+/**
+ * The options a part export used, defaults filled in. Lengths are
+ * millimetres.
+ */
+export interface ExportOptionsUsed {
+  placement: ExportPlacement;
+  tolerance_mm: number;
+  tab_slots: boolean;
+  slot_clearance_mm: number;
+  instances: ExportInstances;
+  merge: boolean;
+  include_children: boolean;
+  min_wall_mm: number;
+  /**
+   * Printer bed `[x, y, z]`.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  bed_mm: [number, number, number];
+}
 
 export interface ExportOut {
+  /**
+   * The first file's path (the only one, unless `files` lists more).
+   */
   path: string;
   bytes: number;
   sha256: string;
@@ -1943,6 +2063,165 @@ export interface ExportOut {
    * cross-section; it is written as airfoil).
    */
   approximated?: string[];
+  /**
+   * True when nothing was written (`dry_run`): `path`, `bytes` and
+   * `sha256` describe the file a real export would write.
+   */
+  dry_run?: boolean;
+  /**
+   * Part exports: every file, in the order written. `path`, `bytes` and
+   * `sha256` above describe the first.
+   */
+  files?: ExportedFile[];
+  /**
+   * Part exports: every output solid, with its size, bounding box, volume
+   * and connected-part count in millimetres, so the file can be trusted
+   * without opening it.
+   */
+  solids?: ExportedSolid[];
+  /**
+   * Export warnings (`RW-W300` to `RW-W349`). A warning never blocks the
+   * export.
+   */
+  diagnostics?: Diagnostic[];
+  /**
+   * Why each part in `skipped` was left out of a part export.
+   */
+  skipped_reasons?: ExportSkipped[];
+  /**
+   * Part exports: the options used, defaults filled in.
+   */
+  options?: ExportOptionsUsed | null;
+  /**
+   * Part exports: for this selection, each part format with whether it
+   * can be written and, if not, why.
+   */
+  formats?: ExportFormatAvailability[];
+  /**
+   * The formats this build can write. `step` is missing from a build
+   * without the STEP backend. Reported by part exports and dry runs.
+   */
+  writable_formats?: ExportFormat[];
+}
+
+/**
+ * The frame a part export's solids are written in. `print`: ready for the
+ * printer, each solid resting on z = 0 and centred on the X and Y origin.
+ * `design`: the rocket's body frame, untouched, so parts exported
+ * separately reassemble in CAD.
+ */
+export type ExportPlacement = "print" | "design";
+
+/**
+ * A part that was asked for, directly or as a child, and left out.
+ */
+export interface ExportSkipped {
+  id: string;
+  /**
+   * One sentence saying why.
+   */
+  reason: string;
+}
+
+/**
+ * One file of an export.
+ */
+export interface ExportedFile {
+  /**
+   * Where it was written, as `ExportOut.path`; a bare file name on a dry
+   * run with no `path`.
+   */
+  path: string;
+  bytes: number;
+  sha256: string;
+  /**
+   * The components whose material is in the file.
+   */
+  component_ids?: string[];
+  /**
+   * Names of the solids the file holds (`ExportOut.solids[].name`), in
+   * file order: one, except in a 3MF file.
+   */
+  solids?: string[];
+  /**
+   * DXF and SVG only: entities per layer and kind.
+   */
+  entities?: ExportEntityCount[];
+}
+
+/**
+ * One output solid of a part export. Lengths are millimetres, the unit of
+ * the file, and say so in the field name.
+ */
+export interface ExportedSolid {
+  /**
+   * The file stem and object name: `<id>`, `<id>-<n>` for one of several
+   * instances, `<id>-part<n>` for one of a component's separate bodies,
+   * `<first-id>-merged` for a merge.
+   */
+  name: string;
+  /**
+   * The components whose material is in the solid, first selected first.
+   */
+  component_ids: string[];
+  /**
+   * The instance number, from 1, when the solid is one of several
+   * instances of its component (`fins-2` is instance 2 of `fins`).
+   */
+  instance?: number | null;
+  /**
+   * Bounding-box size `[x, y, z]` in millimetres.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  size_mm: [number, number, number];
+  /**
+   * Bounding-box minimum `[x, y, z]` in the file's frame, millimetres,
+   * after any 3MF build-item offset.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  min_mm: [number, number, number];
+  /**
+   * Bounding-box maximum, as `min_mm`.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  max_mm: [number, number, number];
+  /**
+   * Enclosed volume in cubic millimetres.
+   */
+  volume_mm3: number;
+  /**
+   * Connected parts. More than 1 means the solid is loose pieces.
+   */
+  parts: number;
+  /**
+   * Triangles written (mesh formats only; absent for STEP).
+   */
+  triangles?: number | null;
+  /**
+   * Cut children subtracted from the solid.
+   */
+  cuts?: number;
+  /**
+   * Fin-tab slots cut into the solid.
+   */
+  tab_slots?: number;
+  /**
+   * Faces of the exact solid (STEP only).
+   */
+  faces?: number | null;
+  /**
+   * Faces per surface type (STEP only): `plane`, `cylinder`, `cone`,
+   * `sphere`, `torus`, `bspline`, ...
+   */
+  faces_by_surface?: {
+    [k: string]: number | undefined;
+  };
 }
 
 /**

@@ -491,7 +491,7 @@
         "command",
         "input"
       ],
-      "description": "Export ork/rasp/glb/stl/csv (rw export)."
+      "description": "Export the rocket or a run (ork/rasp/glb/stl/csv) or parts (stl/3mf/step/dxf/svg) (rw export)."
     },
     {
       "type": "object",
@@ -4228,8 +4228,11 @@
           "$ref": "#/$defs/ExportFormat"
         },
         "path": {
-          "type": "string",
-          "description": "Output path, project-relative (or absolute inside the project)."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Output path, project-relative (or absolute inside the project). A part\nexport of several solids to `stl`, `step`, `dxf` or `svg` needs a\ndirectory (existing, or ending in `/`). Optional only with `dry_run`."
         },
         "config": {
           "type": [
@@ -4247,11 +4250,143 @@
         "allow_outside": {
           "type": "boolean",
           "description": "Reserved for the person's own export: `rw export --allow-outside` and\nthe app's File > Export. Refused on an agent's call."
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl` and `csv` hold. Every\noption below except `dry_run` needs `components`."
+        },
+        "include_children": {
+          "type": "boolean",
+          "description": "Also export the parts mounted on and inside each selected component."
+        },
+        "merge": {
+          "type": "boolean",
+          "description": "Union the whole selection into one solid, named after the first id."
+        },
+        "instances": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportInstances"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default `one`."
+        },
+        "placement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportPlacement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default `print`."
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default); `\"0.001 mm\"` to `\"1 mm\"`."
+        },
+        "tab_slots": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Cut a slot in a parent for each fin tab that enters it. Default true."
+        },
+        "slot_clearance": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Clearance added to each side of a tab slot, e.g. `\"0.2 mm\"`; default\n`0`, at most `\"2 mm\"`."
+        },
+        "min_wall": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Walls, plates and fins thinner than this are reported as a warning.\nDefault `\"0.8 mm\"`."
+        },
+        "bed": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+              },
+              {
+                "const": 0
+              }
+            ],
+            "x-unit-dimension": "length",
+            "x-expr": true
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Printer bed `[x, y, z]`; a solid larger than it in `print` placement\nis reported as a warning. Default `\"256 mm\"` each way."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Compute the export and return the full result, but write nothing.\n`path` may then be omitted; the result's paths are bare file names."
         }
       },
       "required": [
-        "format",
-        "path"
+        "format"
       ]
     },
     "ExportFormat": {
@@ -4261,8 +4396,29 @@
         "rasp",
         "glb",
         "stl",
-        "csv"
-      ]
+        "csv",
+        "3mf",
+        "step",
+        "dxf",
+        "svg"
+      ],
+      "description": "A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold\nthe whole rocket or a run; `stl` holds the whole rocket, or parts when\n`components` is given; `3mf` (one file, one object per solid), `step`\n(exact solids), `dxf` and `svg` (the 1:1 outline of a flat part, in\nmillimetres) hold parts only. `step` is listed in every build; one without\nthe STEP backend answers \"this build cannot write STEP\"."
+    },
+    "ExportInstances": {
+      "type": "string",
+      "enum": [
+        "one",
+        "all"
+      ],
+      "description": "Which instances of a multi-instance component (a fin set) a part export\nwrites: `one` instance, or `all`, each as its own solid named `<id>-<n>`\nfrom 1."
+    },
+    "ExportPlacement": {
+      "type": "string",
+      "enum": [
+        "print",
+        "design"
+      ],
+      "description": "The frame a part export's solids are written in. `print`: ready for the\nprinter, each solid resting on z = 0 and centred on the X and Y origin.\n`design`: the rocket's body frame, untouched, so parts exported\nseparately reassemble in CAD."
     },
     "SchemaGetIn": {
       "type": "object",

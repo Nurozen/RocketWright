@@ -141,10 +141,11 @@ fn exports_write_every_format() {
     ] {
         let cmd = Command::ExportFile(ExportFileIn {
             format,
-            path: path.into(),
+            path: Some(path.into()),
             config: None,
             run: None,
             allow_outside: false,
+            ..Default::default()
         });
         let Response::ExportFile(o) = s.execute(&cmd, &ctx()).unwrap() else {
             panic!()
@@ -159,10 +160,11 @@ fn exports_write_every_format() {
     assert!(!files.files.is_empty(), "motor curves are embedded");
     let csv = Command::ExportFile(ExportFileIn {
         format: ExportFormat::Csv,
-        path: "out/x.csv".into(),
+        path: Some("out/x.csv".into()),
         config: None,
         run: None,
         allow_outside: false,
+        ..Default::default()
     });
     assert!(s.execute(&csv, &ctx()).is_err(), "csv needs a run");
 }
@@ -181,10 +183,11 @@ fn an_ork_export_names_the_parts_it_left_out() {
     let export = |format, path: &str, s: &mut Session| {
         let cmd = Command::ExportFile(ExportFileIn {
             format,
-            path: path.into(),
+            path: Some(path.into()),
             config: None,
             run: None,
             allow_outside: false,
+            ..Default::default()
         });
         match s.execute(&cmd, &ctx()).unwrap() {
             Response::ExportFile(o) => o,
@@ -243,6 +246,175 @@ fn export_outside_the_project_needs_allow_outside() {
     )
     .unwrap();
     assert!(abs.is_file());
+}
+
+fn export_json(
+    s: &mut Session,
+    v: serde_json::Value,
+) -> Result<rw_api::ExportOut, rw_api::ApiError> {
+    let i: ExportFileIn = serde_json::from_value(v).unwrap();
+    match s.execute(&Command::ExportFile(i), &ctx())? {
+        Response::ExportFile(o) => Ok(o),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// R5.6: a build without the STEP backend gives one stable error, whatever
+/// else the call asks for, and writes nothing.
+#[test]
+fn step_export_without_the_backend_is_the_stable_error() {
+    use serde_json::json;
+    let d = TempDir::new("export-step");
+    fixture_project(d.path());
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    for args in [
+        json!({"format": "step", "path": "out/fins.step", "components": ["fins"]}),
+        json!({"format": "step", "path": "out/rocket.step"}),
+        json!({"format": "step", "components": ["fins"], "merge": true, "dry_run": true}),
+        json!({"format": "step", "dry_run": true}),
+    ] {
+        let e = export_json(&mut s, args.clone()).expect_err(&args.to_string());
+        assert_eq!(e.message, "this build cannot write STEP", "{args}");
+        assert_eq!(e.code, rw_api::ApiErrorCode::InvalidInput, "{args}");
+    }
+    assert!(!d.path().join("out").exists());
+}
+
+/// Step 1.7: the part formats and options are in the contract before their
+/// writers; each answers a stable error and writes nothing.
+#[test]
+fn part_exports_answer_stable_errors_until_their_writers_land() {
+    use rw_api::ApiErrorCode::{InvalidInput, NotImplemented};
+    use serde_json::json;
+    let d = TempDir::new("export-parts-contract");
+    fixture_project(d.path());
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    for (args, code, text) in [
+        // R5.6: DXF and SVG, with or without ids.
+        (
+            json!({"format": "dxf", "path": "out/fins.dxf", "components": ["fins"]}),
+            NotImplemented,
+            "dxf export is not available yet",
+        ),
+        (
+            json!({"format": "svg", "path": "out/fins.svg"}),
+            NotImplemented,
+            "svg export is not available yet",
+        ),
+        // Component selection.
+        (
+            json!({"format": "stl", "path": "out/fins.stl", "components": ["fins"]}),
+            NotImplemented,
+            "component export is not available yet",
+        ),
+        (
+            json!({"format": "3mf", "path": "out/kit.3mf", "components": ["body"], "include_children": true}),
+            NotImplemented,
+            "component export is not available yet",
+        ),
+        (
+            json!({"format": "stl", "components": ["fins"], "dry_run": true}),
+            NotImplemented,
+            "component export is not available yet",
+        ),
+        // R2.1: 3MF holds parts only.
+        (
+            json!({"format": "3mf", "path": "out/rocket.3mf"}),
+            InvalidInput,
+            "3mf export needs `components`",
+        ),
+        // A part option with nothing to apply to.
+        (
+            json!({"format": "stl", "path": "out/rocket.stl", "merge": true}),
+            InvalidInput,
+            "`merge` needs `components`",
+        ),
+        (
+            json!({"format": "stl", "path": "out/rocket.stl", "tolerance": "0.05 mm"}),
+            InvalidInput,
+            "`tolerance` needs `components`",
+        ),
+        (
+            json!({"format": "glb", "path": "out/rocket.glb", "components": ["fins"]}),
+            InvalidInput,
+            "`components` does not apply to glb",
+        ),
+        (
+            json!({"format": "ork", "path": "out/rocket.ork", "bed": ["200 mm", "200 mm", "180 mm"]}),
+            InvalidInput,
+            "`bed` does not apply to ork",
+        ),
+    ] {
+        let e = export_json(&mut s, args.clone()).expect_err(&args.to_string());
+        assert_eq!(e.code, code, "{args}: {e:?}");
+        assert!(e.message.contains(text), "{args}: {}", e.message);
+        assert!(e.hint.is_some(), "{args}");
+    }
+    assert!(!d.path().join("out").exists(), "an error writes nothing");
+}
+
+/// R7.1: a dry run computes the export and writes nothing; its path may be
+/// left out, and a real write may not leave it out.
+#[test]
+fn an_export_dry_run_writes_nothing_and_needs_no_path() {
+    use serde_json::json;
+    let d = TempDir::new("export-dry");
+    fixture_project(d.path());
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+
+    let dry = export_json(&mut s, json!({"format": "stl", "dry_run": true})).unwrap();
+    assert_eq!(dry.path, "rocket.stl", "a bare file name");
+    assert!(dry.dry_run);
+    assert!(dry.bytes > 84);
+    assert!(!d.path().join("rocket.stl").exists());
+
+    let named = export_json(
+        &mut s,
+        json!({"format": "stl", "path": "out/rocket.stl", "dry_run": true}),
+    )
+    .unwrap();
+    assert_eq!(named.path, "out/rocket.stl");
+    assert_eq!((named.bytes, &named.sha256), (dry.bytes, &dry.sha256));
+    assert!(
+        !d.path().join("out").exists(),
+        "a dry run creates no folder"
+    );
+    // The build says what it can write (R6.1); STEP is not in this one.
+    let names: Vec<&str> = dry.writable_formats.iter().map(|f| f.name()).collect();
+    assert_eq!(names, ["ork", "rasp", "glb", "stl", "csv"]);
+
+    // The real export writes the bytes the dry run described, and reports as before.
+    let real = export_json(&mut s, json!({"format": "stl", "path": "out/rocket.stl"})).unwrap();
+    assert_eq!((real.bytes, &real.sha256), (dry.bytes, &dry.sha256));
+    assert_eq!(
+        serde_json::to_value(&real).unwrap(),
+        json!({"path": "out/rocket.stl", "bytes": real.bytes, "sha256": real.sha256}),
+        "an export with none of the new options reports exactly what it did before"
+    );
+    assert_eq!(
+        std::fs::read(d.path().join("out/rocket.stl"))
+            .unwrap()
+            .len() as u64,
+        real.bytes
+    );
+
+    // A dry run still may not point outside the project.
+    let e = export_json(
+        &mut s,
+        json!({"format": "glb", "path": "../escape.glb", "dry_run": true}),
+    )
+    .unwrap_err();
+    assert!(e.message.contains("outside the project"), "{}", e.message);
+
+    for args in [
+        json!({"format": "glb"}),
+        json!({"format": "glb", "path": ""}),
+    ] {
+        let e = export_json(&mut s, args.clone()).expect_err(&args.to_string());
+        assert_eq!(e.code, rw_api::ApiErrorCode::InvalidInput);
+        assert_eq!(e.message, "export needs a path");
+        assert!(e.hint.unwrap().contains("dry_run"));
+    }
 }
 
 #[test]

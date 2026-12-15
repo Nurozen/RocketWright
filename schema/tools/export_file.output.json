@@ -2,7 +2,8 @@
   "type": "object",
   "properties": {
     "path": {
-      "type": "string"
+      "type": "string",
+      "description": "The first file's path (the only one, unless `files` lists more)."
     },
     "bytes": {
       "type": "integer",
@@ -26,6 +27,63 @@
         "type": "string"
       },
       "description": "What the format could not hold exactly and the file carries as the\nnearest thing it has, one line per component (`.ork` has no wedge fin\ncross-section; it is written as airfoil)."
+    },
+    "dry_run": {
+      "type": "boolean",
+      "description": "True when nothing was written (`dry_run`): `path`, `bytes` and\n`sha256` describe the file a real export would write."
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExportedFile"
+      },
+      "description": "Part exports: every file, in the order written. `path`, `bytes` and\n`sha256` above describe the first."
+    },
+    "solids": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExportedSolid"
+      },
+      "description": "Part exports: every output solid, with its size, bounding box, volume\nand connected-part count in millimetres, so the file can be trusted\nwithout opening it."
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Diagnostic"
+      },
+      "description": "Export warnings (`RW-W300` to `RW-W349`). A warning never blocks the\nexport."
+    },
+    "skipped_reasons": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExportSkipped"
+      },
+      "description": "Why each part in `skipped` was left out of a part export."
+    },
+    "options": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExportOptionsUsed"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Part exports: the options used, defaults filled in."
+    },
+    "formats": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExportFormatAvailability"
+      },
+      "description": "Part exports: for this selection, each part format with whether it\ncan be written and, if not, why."
+    },
+    "writable_formats": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExportFormat"
+      },
+      "description": "The formats this build can write. `step` is missing from a build\nwithout the STEP backend. Reported by part exports and dry runs."
     }
   },
   "required": [
@@ -35,5 +93,383 @@
   ],
   "title": "ExportOut",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://rocketwright.dev/schema/1/tools/export_file.output.json"
+  "$id": "https://rocketwright.dev/schema/1/tools/export_file.output.json",
+  "$defs": {
+    "ExportedFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Where it was written, as `ExportOut.path`; a bare file name on a dry\nrun with no `path`."
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "component_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The components whose material is in the file."
+        },
+        "solids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names of the solids the file holds (`ExportOut.solids[].name`), in\nfile order: one, except in a 3MF file."
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExportEntityCount"
+          },
+          "description": "DXF and SVG only: entities per layer and kind."
+        }
+      },
+      "required": [
+        "path",
+        "bytes",
+        "sha256"
+      ],
+      "description": "One file of an export."
+    },
+    "ExportEntityCount": {
+      "type": "object",
+      "properties": {
+        "layer": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "layer",
+        "kind",
+        "count"
+      ],
+      "description": "How many entities of one kind a DXF or SVG file holds on one layer\n(`OUTLINE` / `LWPOLYLINE` / 1)."
+    },
+    "ExportedSolid": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The file stem and object name: `<id>`, `<id>-<n>` for one of several\ninstances, `<id>-part<n>` for one of a component's separate bodies,\n`<first-id>-merged` for a merge."
+        },
+        "component_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The components whose material is in the solid, first selected first."
+        },
+        "instance": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1,
+          "description": "The instance number, from 1, when the solid is one of several\ninstances of its component (`fins-2` is instance 2 of `fins`)."
+        },
+        "size_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Bounding-box size `[x, y, z]` in millimetres."
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Bounding-box minimum `[x, y, z]` in the file's frame, millimetres,\nafter any 3MF build-item offset."
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Bounding-box maximum, as `min_mm`."
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double",
+          "description": "Enclosed volume in cubic millimetres."
+        },
+        "parts": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Connected parts. More than 1 means the solid is loose pieces."
+        },
+        "triangles": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Triangles written (mesh formats only; absent for STEP)."
+        },
+        "cuts": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Cut children subtracted from the solid.",
+          "default": 0
+        },
+        "tab_slots": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Fin-tab slots cut into the solid.",
+          "default": 0
+        },
+        "faces": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Faces of the exact solid (STEP only)."
+        },
+        "faces_by_surface": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "description": "Faces per surface type (STEP only): `plane`, `cylinder`, `cone`,\n`sphere`, `torus`, `bspline`, ..."
+        }
+      },
+      "required": [
+        "name",
+        "component_ids",
+        "size_mm",
+        "min_mm",
+        "max_mm",
+        "volume_mm3",
+        "parts"
+      ],
+      "description": "One output solid of a part export. Lengths are millimetres, the unit of\nthe file, and say so in the field name."
+    },
+    "Diagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable code, e.g. `RW-E021`.",
+          "pattern": "^RW-[EWI][0-9]{3}$"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "JSON pointer into the source model, e.g. `/c/fins/span`."
+        },
+        "file": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Project-relative file."
+        },
+        "line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "col": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "message": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Next action for an agent."
+        }
+      },
+      "required": [
+        "code",
+        "severity",
+        "message"
+      ],
+      "description": "One finding, phrased for an agent (`hint` says what to do next)."
+    },
+    "Severity": {
+      "type": "string",
+      "enum": [
+        "error",
+        "warning",
+        "info"
+      ]
+    },
+    "ExportSkipped": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "description": "One sentence saying why."
+        }
+      },
+      "required": [
+        "id",
+        "reason"
+      ],
+      "description": "A part that was asked for, directly or as a child, and left out."
+    },
+    "ExportOptionsUsed": {
+      "type": "object",
+      "properties": {
+        "placement": {
+          "$ref": "#/$defs/ExportPlacement"
+        },
+        "tolerance_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "tab_slots": {
+          "type": "boolean"
+        },
+        "slot_clearance_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "instances": {
+          "$ref": "#/$defs/ExportInstances"
+        },
+        "merge": {
+          "type": "boolean"
+        },
+        "include_children": {
+          "type": "boolean"
+        },
+        "min_wall_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "bed_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Printer bed `[x, y, z]`."
+        }
+      },
+      "required": [
+        "placement",
+        "tolerance_mm",
+        "tab_slots",
+        "slot_clearance_mm",
+        "instances",
+        "merge",
+        "include_children",
+        "min_wall_mm",
+        "bed_mm"
+      ],
+      "description": "The options a part export used, defaults filled in. Lengths are\nmillimetres."
+    },
+    "ExportPlacement": {
+      "type": "string",
+      "enum": [
+        "print",
+        "design"
+      ],
+      "description": "The frame a part export's solids are written in. `print`: ready for the\nprinter, each solid resting on z = 0 and centred on the X and Y origin.\n`design`: the rocket's body frame, untouched, so parts exported\nseparately reassemble in CAD."
+    },
+    "ExportInstances": {
+      "type": "string",
+      "enum": [
+        "one",
+        "all"
+      ],
+      "description": "Which instances of a multi-instance component (a fin set) a part export\nwrites: `one` instance, or `all`, each as its own solid named `<id>-<n>`\nfrom 1."
+    },
+    "ExportFormatAvailability": {
+      "type": "object",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/ExportFormat"
+        },
+        "writable": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why not, when `writable` is false (\"DXF and SVG need a flat part\",\n\"this build cannot write STEP\")."
+        }
+      },
+      "required": [
+        "format",
+        "writable"
+      ],
+      "description": "Whether one format can be written for this selection by this build."
+    },
+    "ExportFormat": {
+      "type": "string",
+      "enum": [
+        "ork",
+        "rasp",
+        "glb",
+        "stl",
+        "csv",
+        "3mf",
+        "step",
+        "dxf",
+        "svg"
+      ],
+      "description": "A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold\nthe whole rocket or a run; `stl` holds the whole rocket, or parts when\n`components` is given; `3mf` (one file, one object per solid), `step`\n(exact solids), `dxf` and `svg` (the 1:1 outline of a flat part, in\nmillimetres) hold parts only. `step` is listed in every build; one without\nthe STEP backend answers \"this build cannot write STEP\"."
+    }
+  }
 }

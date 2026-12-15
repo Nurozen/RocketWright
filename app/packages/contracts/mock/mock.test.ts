@@ -255,6 +255,14 @@ describe("mock RPC: host channel (D11)", () => {
     const { c } = await setup();
     expect(await c.request("export.file", { ...P, format: "csv", path: "/tmp/out.csv", allow_outside: true })).toMatchObject({ ok: false, error: { code: "forbidden" } });
   });
+
+  it("answers a dry-run export with no path, and only a dry run", async () => {
+    const { c } = await setup();
+    // The bare file name, as the sidecar reports a dry run that named no path.
+    expect(await c.call("export.file", { ...P, format: "csv", dry_run: true })).toMatchObject({ path: "baseline.csv", dry_run: true });
+    expect(await c.call("export.file", { ...P, format: "stl", path: "exports/", components: ["fins"], instances: "all", dry_run: true })).toMatchObject({ path: "exports/", dry_run: true });
+    expect(await c.request("export.file", { ...P, format: "csv" })).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+  });
 });
 
 describe("mock RPC: scripted resources/updated", () => {

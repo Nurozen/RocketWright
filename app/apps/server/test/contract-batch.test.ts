@@ -67,6 +67,45 @@ describe("contract batch (U13)", () => {
     expect(await c.request("export.file", { projectId, format: "nope" as never, path: "exports/a" })).toMatchObject({ ok: false, error: { code: "invalid_params" } });
   });
 
+  it("export.file passes dry_run and the part options through to the sidecar", async () => {
+    // A dry run computes the export and writes nothing, so it may name no path: the result is the bare file name.
+    const dry = await c.call("export.file", { projectId, format: "glb", dry_run: true });
+    expect(dry).toMatchObject({ path: "rocket.glb", dry_run: true });
+    expect(dry.bytes).toBeGreaterThan(0);
+    expect(dry.writable_formats).toEqual(expect.arrayContaining(["ork", "glb", "stl"]));
+    expect(existsSync(join(dir, "rocket.glb"))).toBe(false);
+    const named = await c.call("export.file", { projectId, format: "glb", path: "exports/dry.glb", dry_run: true });
+    expect(named).toMatchObject({ path: "exports/dry.glb", bytes: dry.bytes, sha256: dry.sha256, dry_run: true });
+    expect(existsSync(join(dir, "exports/dry.glb"))).toBe(false);
+    // Only a dry run may leave the path out.
+    expect(await c.request("export.file", { projectId, format: "glb" })).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+
+    // Each part option reaches the sidecar, which is the one to say it does not apply to a whole-rocket format.
+    const options = {
+      components: ["fins"],
+      include_children: true,
+      merge: true,
+      instances: "all",
+      placement: "design",
+      tolerance: "0.05 mm",
+      tab_slots: false,
+      slot_clearance: "0.2 mm",
+      min_wall: "1 mm",
+      bed: ["200 mm", "200 mm", "180 mm"],
+    } as const;
+    for (const [key, value] of Object.entries(options)) {
+      const r = await c.request("export.file", { projectId, format: "glb", dry_run: true, [key]: value });
+      expect(r, key).toMatchObject({ ok: false, error: { code: "api_error", message: `\`${key}\` does not apply to glb, which holds the whole rocket` } });
+    }
+    // The part formats are in the contract; a malformed option never reaches the sidecar.
+    for (const format of ["3mf", "step", "dxf", "svg"] as const) {
+      expect(await c.request("export.file", { projectId, format, dry_run: true }), format).toMatchObject({ ok: false, error: { code: "api_error" } });
+    }
+    for (const bad of [{ components: "fins" }, { instances: "two" }, { placement: "upright" }, { tolerance: 0.05 }, { bed: ["200 mm", "200 mm"] }, { tab_slots: "no" }]) {
+      expect(await c.request("export.file", { projectId, format: "stl", dry_run: true, ...(bad as object) }), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    }
+  });
+
   it("motor.search answers the built-in library", async () => {
     const { motors } = await c.call("motor.search", { projectId, query: "C6", limit: 5 });
     expect(motors.length).toBeGreaterThan(0);

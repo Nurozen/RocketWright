@@ -176,7 +176,23 @@ export const EXPORT_FILE_TYPES: Record<ExportFormat, { label: string; descriptio
   glb: { label: "3D model", description: "A .glb model of the rocket.", extension: "glb" },
   stl: { label: "3D print mesh", description: "An .stl mesh of the rocket.", extension: "stl" },
   csv: { label: "Flight data", description: "One flown run as a .csv table.", extension: "csv" },
+  "3mf": { label: "3MF parts", description: "Chosen parts in one .3mf file, one object per solid.", extension: "3mf" },
+  step: { label: "STEP solids", description: "Chosen parts as exact .step solids for CAD.", extension: "step" },
+  dxf: { label: "DXF outline", description: "The 1:1 outline of a flat part as a .dxf drawing.", extension: "dxf" },
+  svg: { label: "SVG outline", description: "The 1:1 outline of a flat part as an .svg drawing.", extension: "svg" },
 };
+
+/** What File > Export offers: the whole rocket or a run. The other formats hold chosen parts and need a selection. */
+export const PROJECT_EXPORT_FORMATS = ["ork", "rasp", "glb", "stl", "csv"] as const satisfies readonly ExportFormat[];
+
+/** The formats that hold chosen parts, in the order they are offered, each with the name it goes by there. */
+export const PART_EXPORT_FORMATS = [
+  { format: "stl", label: "STL" },
+  { format: "3mf", label: "3MF" },
+  { format: "step", label: "STEP" },
+  { format: "dxf", label: "DXF" },
+  { format: "svg", label: "SVG" },
+] as const satisfies readonly { format: ExportFormat; label: string }[];
 
 /**
  * Computed when read, never stored. Only ENOENT is `missing` (D5): `denied`

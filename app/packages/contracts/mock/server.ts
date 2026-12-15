@@ -704,10 +704,13 @@ export class MockRpc {
 
     "export.file": (_c, params) => {
       this.project(str(params, "projectId")!);
-      const path = str(params, "path")!;
+      // Only a dry run may leave the path out; it writes nothing and names the file it would write.
+      const dryRun = bool(params, "dry_run");
+      const path = str(params, "path", dryRun);
       str(params, "format");
       if (bool(params, "allow_outside")) throw new RpcFail("forbidden", "allow_outside: not on this socket");
-      return { ...this.fixtures.payload<ExportOut>("tools/export_file.output"), path };
+      const out = this.fixtures.payload<ExportOut>("tools/export_file.output");
+      return { ...out, path: path ?? basename(out.path), ...(dryRun ? { dry_run: true } : {}) };
     },
 
     render: (_c, params) => {

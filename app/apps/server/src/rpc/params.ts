@@ -1,5 +1,5 @@
 /** Runtime checks for IF10 request params (the wire is untrusted JSON). */
-import { PROJECT_TEMPLATES, type JsonObject, type PageId, type PatchOp, type ProjectTemplate, type schema } from "@rw/contracts";
+import { EXPORT_FILE_TYPES, PROJECT_TEMPLATES, type JsonObject, type PageId, type PatchOp, type ProjectTemplate, type schema } from "@rw/contracts";
 import type { ProjectCreateArgs } from "../project/create.ts";
 import { RpcFail } from "./errors.ts";
 
@@ -155,18 +155,70 @@ export function importFileArgs(p: JsonObject): schema.ImportFileIn {
   return out;
 }
 
-const EXPORT_FORMATS: readonly schema.ExportFormat[] = ["ork", "rasp", "glb", "stl", "csv"];
+/** Every format the contract names: the table is keyed by `ExportFormat`, so a new one cannot be left out. */
+const EXPORT_FORMATS = Object.keys(EXPORT_FILE_TYPES) as schema.ExportFormat[];
+const EXPORT_INSTANCES: readonly schema.ExportInstances[] = ["one", "all"];
+const EXPORT_PLACEMENTS: readonly schema.ExportPlacement[] = ["print", "design"];
 
-/** `export.file` params; whether this socket may set `allow_outside` is the handler's call. */
+function optEnum<T extends string>(p: JsonObject, key: string, values: readonly T[]): T | undefined {
+  const v = p[key];
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string" || !(values as readonly string[]).includes(v)) throw new RpcFail("invalid_params", `${key}: expected ${values.join("|")}`);
+  return v as T;
+}
+
+/** A length as the model writes it: a unit string (`"0.2 mm"`) or a bare 0. The sidecar parses it and checks its range. */
+function length(v: unknown, key: string): string | 0 {
+  if (v === 0 || (typeof v === "string" && v.trim() !== "")) return v;
+  throw new RpcFail("invalid_params", `${key}: expected a length such as "0.2 mm"`);
+}
+
+function optLength(p: JsonObject, key: string): string | 0 | undefined {
+  const v = p[key];
+  return v === undefined || v === null ? undefined : length(v, key);
+}
+
+/**
+ * `export.file` params; whether this socket may set `allow_outside` is the handler's call.
+ * The part options pass through as given: the sidecar decides which apply and what they default to.
+ * Only a dry run may leave `path` out, since it writes nothing.
+ */
 export function exportFileArgs(p: JsonObject): schema.ExportFileIn {
   const format = p.format;
   if (typeof format !== "string" || !(EXPORT_FORMATS as readonly string[]).includes(format)) throw new RpcFail("invalid_params", `format: expected ${EXPORT_FORMATS.join("|")}`);
-  const out: schema.ExportFileIn = { format: format as schema.ExportFormat, path: str(p, "path") };
+  const dryRun = optBool(p, "dry_run") === true;
+  const out: schema.ExportFileIn = { format: format as schema.ExportFormat };
+  const path = dryRun ? optStr(p, "path") : str(p, "path");
+  if (path !== undefined) out.path = path;
   const config = optStr(p, "config");
   if (config !== undefined) out.config = config;
   const run = optStr(p, "run");
   if (run !== undefined) out.run = run;
   if (optBool(p, "allow_outside") === true) out.allow_outside = true;
+  const components = p.components;
+  if (components !== undefined && components !== null) {
+    if (!Array.isArray(components) || !components.every((id) => typeof id === "string" && id !== "")) throw new RpcFail("invalid_params", "components: expected an array of component ids");
+    if (components.length > 0) out.components = components as string[];
+  }
+  if (optBool(p, "include_children") === true) out.include_children = true;
+  if (optBool(p, "merge") === true) out.merge = true;
+  const instances = optEnum(p, "instances", EXPORT_INSTANCES);
+  if (instances !== undefined) out.instances = instances;
+  const placement = optEnum(p, "placement", EXPORT_PLACEMENTS);
+  if (placement !== undefined) out.placement = placement;
+  for (const key of ["tolerance", "slot_clearance", "min_wall"] as const) {
+    const v = optLength(p, key);
+    if (v !== undefined) out[key] = v;
+  }
+  // `false` is the meaningful value here, so it is kept.
+  const tabSlots = p.tab_slots === null ? undefined : optBool(p, "tab_slots");
+  if (tabSlots !== undefined) out.tab_slots = tabSlots;
+  const bed = p.bed;
+  if (bed !== undefined && bed !== null) {
+    if (!Array.isArray(bed) || bed.length !== 3) throw new RpcFail("invalid_params", "bed: expected three lengths, [x, y, z]");
+    out.bed = [length(bed[0], "bed"), length(bed[1], "bed"), length(bed[2], "bed")];
+  }
+  if (dryRun) out.dry_run = true;
   return out;
 }
 

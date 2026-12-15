@@ -5,7 +5,7 @@
  * typed path in a browser.
  */
 import { useId, useRef, useState } from "react";
-import { EXPORT_FILE_TYPES, type schema } from "@rw/contracts";
+import { EXPORT_FILE_TYPES, PROJECT_EXPORT_FORMATS, type schema } from "@rw/contracts";
 import type { ExportChoices, ExportRunChoice } from "../state/selectors.ts";
 import { Modal } from "../ui/Modal.tsx";
 import { RadioCardGroup } from "../ui/RadioCard.tsx";
@@ -84,7 +84,8 @@ export interface ExportDialogProps {
   onExport: (format: ExportFormat, run: ExportRunChoice | undefined) => void;
 }
 
-const FORMATS = (Object.keys(EXPORT_FILE_TYPES) as ExportFormat[]).map((value) => ({ value, title: EXPORT_FILE_TYPES[value].label, description: EXPORT_FILE_TYPES[value].description }));
+// Part formats (3mf, step, dxf, svg) need a selection of components, which this dialog does not make.
+const FORMATS = PROJECT_EXPORT_FORMATS.map((value) => ({ value, title: EXPORT_FILE_TYPES[value].label, description: EXPORT_FILE_TYPES[value].description }));
 
 export function ExportDialog({ choices, onCancel, onExport }: ExportDialogProps) {
   const [format, setFormat] = useState<ExportFormat>("ork");
