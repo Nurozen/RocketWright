@@ -235,6 +235,19 @@ fn committed_trees_cover_the_required_shapes() {
         has(&|_, n| matches!(&n.op, Op::Transform { m, .. } if *m != IDENTITY)),
         "no tree moves a solid"
     );
+    assert!(
+        has(&|_, n| match &n.op {
+            Op::Loft { sections } => sections.iter().all(|s| match &s.contour {
+                Contour2::Path { segs, .. } => {
+                    segs.iter().any(|s| matches!(s, Seg2::Line { .. }))
+                        && segs.iter().any(|s| matches!(s, Seg2::Sampled { .. }))
+                }
+                Contour2::Circle { .. } => false,
+            }),
+            _ => false,
+        }),
+        "no tree lofts sections of a line and sampled curves"
+    );
     // Two solids overlap when their union holds less than the two apart.
     assert!(
         has(&|c, n| match &n.op {

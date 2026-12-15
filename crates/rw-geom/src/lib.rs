@@ -26,6 +26,7 @@ pub mod nose_det;
 pub mod profile;
 pub mod sample;
 pub mod section;
+pub mod section_typed;
 pub mod segments;
 pub mod types;
 

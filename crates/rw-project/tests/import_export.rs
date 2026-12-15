@@ -301,8 +301,9 @@ fn part_exports_answer_stable_errors_until_their_writers_land() {
             NotImplemented,
             "svg export is not available yet",
         ),
-        // Component selection: one id exports to STL (`export_parts`); the
-        // 3MF writer and the options that give several solids are not wired.
+        // Component selection: ids export to STL, one by one or merged
+        // (`export_parts`); the 3MF writer, children and all instances are
+        // not wired.
         (
             json!({"format": "3mf", "path": "out/kit.3mf", "components": ["body"], "include_children": true}),
             NotImplemented,
@@ -314,9 +315,9 @@ fn part_exports_answer_stable_errors_until_their_writers_land() {
             "`include_children` is not built yet",
         ),
         (
-            json!({"format": "stl", "components": ["body", "fins"], "merge": true, "dry_run": true}),
+            json!({"format": "stl", "components": ["fins"], "instances": "all", "dry_run": true}),
             NotImplemented,
-            "is not built yet",
+            "`instances = all` is not built yet",
         ),
         // R2.1: 3MF holds parts only.
         (

@@ -25,10 +25,17 @@ use std::path::{Path, PathBuf};
 
 /// The `rw-geom` modules part export may reach: typed segments, the
 /// deterministic math wrapper, the typed contours of components, and what
-/// those are built from (the samplers, the deterministic nose shapes and the
-/// typed meridians of shaped bodies).
+/// those are built from (the samplers, the deterministic nose shapes, the
+/// typed meridians of shaped bodies, and the typed sections and span
+/// stations of shaped fins).
 const GEOM_MODULES: &[&str] = &[
-    "segments", "det", "contours", "sample", "nose_det", "meridian",
+    "segments",
+    "det",
+    "contours",
+    "sample",
+    "nose_det",
+    "meridian",
+    "section_typed",
 ];
 
 /// The one file that may name the kernel crate, relative to this crate.

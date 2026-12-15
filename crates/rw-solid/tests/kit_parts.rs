@@ -225,20 +225,303 @@ fn plan_kit_ring_aft_matches_the_table() {
     revolved_kit_part("ring_aft", 94.0, 38.0, 6.0, 34_834.0);
 }
 
+/// The plain tube of the table, without its slots.
+const BODY_TUBE_MM3: f64 = PI * (49.0 * 49.0 - 47.0 * 47.0) * 240.0;
+
 #[test]
 fn plan_kit_body_tube_stands_240_mm_tall() {
-    // No slots are cut yet, so this is the plain tube of the table's
-    // 144,764.6 mm^3.
+    // The three fins of `fins` have tabs, so the tube has three slots
+    // (R1.8): 143,684.4 mm^3 in closed form. `fins_airfoil` has no tab.
     let model = kit();
     let p = planned(&model, &request("body"));
     let s = one_solid(&p, "body", "stl");
     assert_eq!(s.segments, 156);
+    assert_eq!((s.cuts, s.tab_slots), (0, 3));
+    assert_eq!(s.tree.id, "body/slotted");
+    assert_eq!(s.tree.source.as_deref(), Some("body"));
+    let Op::Difference { base, cutters } = &s.tree.op else {
+        panic!("a slotted tube is a difference: {:?}", s.tree.op);
+    };
+    assert!(matches!(base.op, Op::Revolve { .. }));
+    let names: Vec<&str> = cutters.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        names,
+        ["body/slot/fins-1", "body/slot/fins-2", "body/slot/fins-3"]
+    );
     let solid = meshed(s);
+    assert_eq!(solid.parts, 1);
     assert_eq!(solid.bbox.min[2], 0.0);
     assert_eq!(solid.bbox.size()[2], 240.0);
-    if s.tab_slots == 0 {
-        within_bound(&solid, PI * (49.0 * 49.0 - 47.0 * 47.0) * 240.0);
+    within_bound(&solid, 143_684.4);
+
+    // Without the option the tube is the bare revolve of the table.
+    let off = PartRequest {
+        tab_slots: Some(false),
+        ..request("body")
+    };
+    let p = planned(&model, &off);
+    let plain = one_solid(&p, "body", "stl");
+    assert_eq!((plain.cuts, plain.tab_slots), (0, 0));
+    assert!(matches!(plain.tree.op, Op::Revolve { .. }));
+    let tube = meshed(plain);
+    within_bound(&tube, BODY_TUBE_MM3);
+    // R3.4's bound is wider than the slots, so the removed volume is held
+    // on its own: three slots of 60 x 3 mm through a 2 mm wall.
+    let removed = tube.volume - solid.volume;
+    assert!((removed - 1_080.0).abs() < 0.5, "{removed}");
+
+    // The clearance grows each slot by 0.2 mm a side: 143,532.2 mm^3.
+    let loose = PartRequest {
+        slot_clearance: Some(0.2e-3),
+        ..request("body")
+    };
+    let p = planned(&model, &loose);
+    let s = one_solid(&p, "body", "stl");
+    assert_eq!(s.tab_slots, 3);
+    assert_eq!(p.options.slot_clearance_mm, 0.2);
+    let wide = meshed(s);
+    assert_eq!(wide.parts, 1);
+    within_bound(&wide, 143_532.2);
+    let removed = tube.volume - wide.volume;
+    assert!((removed - 1_232.16).abs() < 0.5, "{removed}");
+    // Slots change nothing about where the tube stands or how big it is.
+    assert_eq!(wide.bbox, tube.bbox);
+}
+
+#[test]
+fn plan_kit_ring_fwd_has_its_three_vent_holes() {
+    // R1.6: the three instances of `vents` are subtracted from their parent.
+    let model = kit();
+    let p = planned(&model, &request("ring_fwd"));
+    let s = one_solid(&p, "ring_fwd", "stl");
+    assert_eq!((s.cuts, s.tab_slots), (3, 0));
+    assert_eq!(s.tree.id, "ring_fwd/cut");
+    assert_eq!(s.segments, circle_segments(47.0, TOL));
+    let solid = meshed(s);
+    assert_eq!(solid.parts, 1);
+    assert_eq!(solid.bbox.min[2], 0.0);
+    let size = solid.bbox.size();
+    for (got, want) in size.iter().zip([94.0, 94.0, 6.0]) {
+        assert!((got - want).abs() <= 0.05, "{size:?}");
     }
+    within_bound(&solid, 30_253.5);
+    // The plain ring of the table is 34,834.0: the holes are really gone.
+    assert!(solid.volume < 31_000.0);
+    // The other ring has no cut child and stays a bare revolve.
+    let p = planned(&model, &request("ring_aft"));
+    assert_eq!(one_solid(&p, "ring_aft", "stl").cuts, 0);
+}
+
+#[test]
+fn plan_several_ids_give_a_solid_and_a_file_each() {
+    let model = kit();
+    let ids = |list: &[&str]| -> Vec<String> { list.iter().map(|s| (*s).to_string()).collect() };
+    // An id listed twice is taken once; the order is the caller's.
+    let r = PartRequest {
+        components: ids(&["body", "fins", "ring_fwd", "fins"]),
+        ..PartRequest::default()
+    };
+    let p = planned(&model, &r);
+    let names: Vec<&str> = p.solids.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["body", "fins", "ring_fwd"]);
+    let files: Vec<&str> = p.files.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(files, ["body.stl", "fins.stl", "ring_fwd.stl"]);
+    for (k, f) in p.files.iter().enumerate() {
+        assert_eq!(f.solids, [k]);
+        assert_eq!(f.offsets_mm, [[0.0; 3]]);
+    }
+    // Each solid is what its own export gives.
+    for s in &p.solids {
+        let alone = planned(&model, &request(&s.name));
+        assert_eq!(alone.solids, std::slice::from_ref(s), "{}", s.name);
+    }
+    let counts: Vec<(u32, u32)> = p.solids.iter().map(|s| (s.cuts, s.tab_slots)).collect();
+    assert_eq!(counts, [(0, 3), (0, 0), (3, 0)]);
+    // A fin is flat, the tube is not: no outline format for the selection.
+    let writable: Vec<bool> = p.formats.iter().map(|f| f.writable).collect();
+    assert_eq!(writable, [true, true, false, false, false]);
+
+    // One 3MF holds them all, named after the first id, 10 mm apart along
+    // +X in selection order, and its coaxial solids share one count (R3.2).
+    let r = PartRequest {
+        components: ids(&["mount", "fins", "body"]),
+        format: PartFormat::ThreeMf,
+        ..PartRequest::default()
+    };
+    let p = planned(&model, &r);
+    assert_eq!(p.files.len(), 1);
+    assert_eq!(p.files[0].name, "mount.3mf");
+    assert_eq!(p.files[0].solids, [0, 1, 2]);
+    assert_eq!(
+        p.files[0].offsets_mm,
+        [[0.0; 3], [79.0, 0.0, 0.0], [188.0, 0.0, 0.0]]
+    );
+    let segments: Vec<u32> = p.solids.iter().map(|s| s.segments).collect();
+    assert_eq!(segments[0], 156, "the mount takes the tube's count");
+    assert_eq!(segments[2], 156);
+    let alone = planned(&model, &request("mount"));
+    assert_eq!(alone.solids[0].segments, circle_segments(19.0, TOL));
+    // In the body frame nothing is moved apart.
+    let design = PartRequest {
+        placement: Some(Placement::Design),
+        ..r
+    };
+    let p = planned(&model, &design);
+    assert_eq!(p.files[0].offsets_mm, [[0.0; 3]; 3]);
+
+    // Every id is checked, and the error names the one at fault.
+    let bad = |list: &[&str], format: PartFormat| {
+        plan(
+            &model,
+            &PartRequest {
+                components: ids(list),
+                format,
+                ..PartRequest::default()
+            },
+            BuildCaps::default(),
+        )
+        .unwrap_err()
+    };
+    let e = bad(&["body", "nope"], PartFormat::Stl);
+    assert_eq!(e.kind, SolidErrorKind::UnknownComponent);
+    assert_eq!(e.component.as_deref(), Some("nope"));
+    let e = bad(&["body", "vents"], PartFormat::Stl);
+    assert_eq!(e.kind, SolidErrorKind::NotExportable);
+    assert_eq!(e.component.as_deref(), Some("vents"));
+    let e = bad(&["fins", "chute"], PartFormat::Stl);
+    assert_eq!(e.kind, SolidErrorKind::NotExportable);
+    assert_eq!(e.component.as_deref(), Some("chute"));
+    let e = bad(&["fins", "body"], PartFormat::Dxf);
+    assert_eq!(e.kind, SolidErrorKind::WrongFormat);
+    assert_eq!(e.component.as_deref(), Some("body"));
+    // So is an error from a part's producer: a coupler with no wall.
+    let mut no_wall = kit();
+    let c = no_wall
+        .components
+        .iter_mut()
+        .find(|c| c.id == "coupler")
+        .unwrap();
+    if let EvalShape::Coupler { od, id, .. } = &mut c.shape {
+        *id = *od;
+    }
+    let r = PartRequest {
+        components: ids(&["fins", "coupler", "body"]),
+        ..PartRequest::default()
+    };
+    let e = plan(&no_wall, &r, BuildCaps::default()).unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::NotExportable);
+    assert_eq!(e.component.as_deref(), Some("coupler"));
+}
+
+#[test]
+fn plan_merge_is_one_solid_named_after_the_first_id() {
+    let model = kit();
+    let merge_of = |list: &[&str]| PartRequest {
+        components: list.iter().map(|s| (*s).to_string()).collect(),
+        merge: true,
+        ..PartRequest::default()
+    };
+    let p = planned(&model, &merge_of(&["body", "fins"]));
+    assert!(p.options.merge);
+    assert_eq!(p.solids.len(), 1);
+    assert_eq!(p.files.len(), 1);
+    assert_eq!(p.files[0].name, "body-merged.stl");
+    assert_eq!(p.files[0].solids, [0]);
+    let s = &p.solids[0];
+    assert_eq!(s.name, "body-merged");
+    assert_eq!(s.component_ids, ["body", "fins"]);
+    assert_eq!(s.instance, None);
+    assert_eq!(s.outline, None);
+    assert_eq!(s.segments, 156);
+    // The fins are in the solid, so the tube keeps its wall under them.
+    assert_eq!((s.cuts, s.tab_slots), (0, 0));
+    assert_eq!(s.expect, Topology::SIMPLE);
+    assert!(matches!(s.tree.op, Op::Union(_)), "{:?}", s.tree.op);
+    // A merged solid is not a flat part.
+    let writable: Vec<bool> = p.formats.iter().map(|f| f.writable).collect();
+    assert_eq!(writable, [true, true, false, false, false]);
+
+    // R2.3, R2.5: one connected part of 196,247.2 mm^3 standing on its aft
+    // end, the tube's 240 mm tall, all three fins on it.
+    let solid = meshed(s);
+    assert_eq!(solid.parts, 1);
+    within_bound(&solid, 196_247.2);
+    assert_eq!(solid.bbox.min[2], 0.0);
+    assert_eq!(solid.bbox.size()[2], 240.0);
+    let size = solid.bbox.size();
+    assert!((190.0..=230.0).contains(&size[0]), "{size:?}");
+    assert!((190.0..=230.0).contains(&size[1]), "{size:?}");
+    let aft = apply(&s.place, [420.0, 0.0, 0.0]);
+    assert!(aft[2].abs() < 1e-9, "aft end at z = {}", aft[2]);
+
+    // In the body frame the same solid is not moved.
+    let design = PartRequest {
+        placement: Some(Placement::Design),
+        ..merge_of(&["body", "fins"])
+    };
+    let p = planned(&model, &design);
+    assert_eq!(p.solids[0].place, IDENTITY);
+    assert_eq!(p.solids[0].tree, s.tree);
+
+    // A merge always takes every instance, so asking for all of them is the
+    // same request (R2.4).
+    let all = PartRequest {
+        instances: Instances::All,
+        ..merge_of(&["body", "fins"])
+    };
+    assert_eq!(planned(&model, &all).solids, std::slice::from_ref(s));
+
+    // The tube merged alone still gets its slots: the fins are not in it.
+    let p = planned(&model, &merge_of(&["body"]));
+    assert_eq!(p.solids[0].name, "body-merged");
+    assert_eq!(p.solids[0].tab_slots, 3);
+    // And none when the option is off.
+    let off = PartRequest {
+        tab_slots: Some(false),
+        ..merge_of(&["body"])
+    };
+    assert_eq!(planned(&model, &off).solids[0].tab_slots, 0);
+
+    // Cuts are in a merge too, and parts that do not touch stay apart: the
+    // plan expects one solid until the caller has counted them (deviation 37).
+    let p = planned(&model, &merge_of(&["ring_fwd", "ring_aft"]));
+    let s = &p.solids[0];
+    assert_eq!(s.name, "ring_fwd-merged");
+    assert_eq!((s.cuts, s.tab_slots), (3, 0));
+    assert_eq!(s.expect.solids, 1);
+    let solid = meshed(s);
+    assert_eq!(solid.parts, 2);
+    let after = rw_solid::fuse::expect_after(s.expect, solid.parts);
+    assert_eq!((after.solids, after.shells), (2, 2));
+    within_bound(&solid, 30_253.5 + 34_834.0);
+
+    // One 3MF file is named as the solid is.
+    let threemf = PartRequest {
+        format: PartFormat::ThreeMf,
+        ..merge_of(&["body", "fins"])
+    };
+    let p = planned(&model, &threemf);
+    assert_eq!(p.files[0].name, "body-merged.3mf");
+    assert_eq!(p.files[0].offsets_mm, [[0.0; 3]]);
+
+    // No outline of a merged solid, and every id is still checked.
+    let e = plan(
+        &model,
+        &PartRequest {
+            format: PartFormat::Dxf,
+            ..merge_of(&["ring_fwd", "ring_aft"])
+        },
+        BuildCaps::default(),
+    )
+    .unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::WrongFormat);
+    assert!(e.message.contains("merged solid"), "{e}");
+    let e = plan(&model, &merge_of(&["body", "nope"]), BuildCaps::default()).unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::UnknownComponent);
+    assert_eq!(e.component.as_deref(), Some("nope"));
+    let e = plan(&model, &merge_of(&["body", "vents"]), BuildCaps::default()).unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::NotExportable);
+    assert_eq!(e.component.as_deref(), Some("vents"));
 }
 
 #[test]
@@ -376,16 +659,15 @@ fn produce_kit_revolved_parts_sit_at_their_stations() {
 }
 
 #[test]
-fn produce_shapes_not_built_yet_say_so() {
+fn produce_a_kind_with_no_solid_says_so() {
     let model = kit();
     let ctx = ProduceCtx {
         model: &model,
         tolerance_mm: TOL,
     };
-    let e = produce(&ctx, component(&model, "fins_airfoil")).unwrap_err();
-    assert_eq!(e.kind, SolidErrorKind::NotImplemented);
-    assert_eq!(e.component.as_deref(), Some("fins_airfoil"));
-    assert!(e.message.contains("airfoil"), "{e}");
+    // A shaped fin is a loft (tests/fins.rs).
+    let airfoil = produce(&ctx, component(&model, "fins_airfoil")).unwrap();
+    assert!(matches!(airfoil.bodies[0].op, Op::Loft { .. }));
     let e = produce(&ctx, component(&model, "chute")).unwrap_err();
     assert_eq!(e.kind, SolidErrorKind::NotExportable);
     assert_eq!(e.to_string(), "chute: a parachute has no solid to export");
@@ -414,21 +696,15 @@ fn plan_options_not_built_yet_are_not_implemented() {
     let cases = [
         (
             PartRequest {
-                components: vec!["body".into(), "fins".into()],
-                ..PartRequest::default()
-            },
-            "several components",
-        ),
-        (
-            PartRequest {
-                merge: true,
+                include_children: true,
                 ..request("body")
             },
-            "`merge`",
+            "`include_children`",
         ),
         (
             PartRequest {
                 include_children: true,
+                merge: true,
                 ..request("body")
             },
             "`include_children`",
@@ -660,7 +936,9 @@ fn plan_is_blind_to_last_bit_noise_in_the_model() {
         nudged(&mut v, up);
         let noisy: EvaluatedModel = serde_json::from_value(v).unwrap();
         assert_ne!(noisy, model);
-        for id in ["fins", "body", "coupler", "bulkhead", "mount", "ring_aft"] {
+        for id in [
+            "fins", "body", "coupler", "bulkhead", "mount", "ring_aft", "ring_fwd",
+        ] {
             for placement in [Placement::Print, Placement::Design] {
                 let r = PartRequest {
                     placement: Some(placement),
@@ -670,6 +948,17 @@ fn plan_is_blind_to_last_bit_noise_in_the_model() {
                 let b = serde_json::to_string(&planned(&noisy, &r)).unwrap();
                 assert_eq!(a, b, "{id} {placement:?}");
             }
+        }
+        // The merged fin can, cuts, slots and fuse extensions included.
+        for ids in [&["body", "fins"][..], &["ring_fwd", "ring_aft"], &["body"]] {
+            let r = PartRequest {
+                components: ids.iter().map(|s| (*s).to_string()).collect(),
+                merge: true,
+                ..PartRequest::default()
+            };
+            let a = serde_json::to_string(&planned(&model, &r)).unwrap();
+            let b = serde_json::to_string(&planned(&noisy, &r)).unwrap();
+            assert_eq!(a, b, "merged {ids:?}");
         }
         let ctx = |m| ProduceCtx {
             model: m,
@@ -686,7 +975,8 @@ fn plan_is_blind_to_last_bit_noise_in_the_model() {
 #[test]
 fn plan_writes_no_negative_zero_and_round_trips() {
     let model = kit();
-    for id in ["fins", "coupler"] {
+    // `ring_fwd` carries its cutters, whose shifts are on the 1e-6 mm grid.
+    for id in ["fins", "coupler", "ring_fwd"] {
         let p = planned(&model, &request(id));
         let json = serde_json::to_string(&p).unwrap();
         assert!(!json.contains("-0.0"), "{json}");

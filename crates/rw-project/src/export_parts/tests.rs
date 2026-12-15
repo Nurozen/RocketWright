@@ -649,19 +649,16 @@ fn export_parts_refuses_what_is_not_built_yet() {
     let before = tree(d.path());
     for i in [
         ExportFileIn {
-            merge: true,
-            ..stl_of("body", Some("out/"))
-        },
-        ExportFileIn {
             include_children: true,
             ..stl_of("body", Some("out/"))
         },
         ExportFileIn {
-            instances: Some(ExportInstances::All),
-            ..stl_of("fins", Some("out/"))
+            include_children: true,
+            merge: true,
+            ..stl_of("body", Some("out/"))
         },
         ExportFileIn {
-            components: vec!["fins".into(), "coupler".into()],
+            instances: Some(ExportInstances::All),
             ..stl_of("fins", Some("out/"))
         },
         ExportFileIn {
@@ -673,4 +670,290 @@ fn export_parts_refuses_what_is_not_built_yet() {
         assert_eq!(e.code, ApiErrorCode::NotImplemented, "{i:?}: {}", e.message);
     }
     assert_eq!(tree(d.path()), before);
+}
+
+fn stl_of_all(ids: &[&str], path: Option<&str>) -> ExportFileIn {
+    ExportFileIn {
+        components: names(ids),
+        ..stl_of("", path)
+    }
+}
+
+/// R2.1, R7.2, R6.1: several ids give a solid and a file each, in the
+/// caller's order, with their cut and slot counts; one STL path for them is
+/// an error that writes nothing.
+#[test]
+fn export_parts_several_ids_write_a_file_each() {
+    let d = kit("ep-several");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let before = tree(d.path());
+    let ids = ["body", "fins", "ring_fwd"];
+
+    let e = export(&mut s, stl_of_all(&ids, Some("out/parts.stl"))).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert_eq!(
+        e.message,
+        "`out/parts.stl` is one file, but this export writes 3 (body.stl, fins.stl, ring_fwd.stl); nothing written"
+    );
+    assert_eq!(tree(d.path()), before, "nothing was written");
+
+    let o = export(&mut s, stl_of_all(&ids, Some("out/"))).unwrap();
+    assert_eq!(o.path, "out/body.stl");
+    assert_eq!(o.files.len(), 3);
+    assert_eq!(o.solids.len(), 3);
+    for ((file, solid), id) in o.files.iter().zip(&o.solids).zip(ids) {
+        assert_eq!(file.path, format!("out/{id}.stl"));
+        assert_eq!(file.component_ids, [id]);
+        assert_eq!(file.solids, [id]);
+        assert_eq!(solid.name, id);
+        assert_eq!(solid.component_ids, [id]);
+        assert_eq!(solid.instance, None);
+        assert_eq!(solid.parts, 1, "{id}");
+        assert_eq!(solid.min_mm[2], 0.0, "{id} rests on the bed");
+        let bytes = std::fs::read(d.path().join(&file.path)).unwrap();
+        assert_eq!(bytes.len() as u64, file.bytes);
+        assert_eq!(sha256_hex(&bytes), file.sha256);
+        assert!(bytes.starts_with(format!("RocketWright STL {id} (mm)").as_bytes()));
+        assert_eq!(
+            Some(u64::from(u32::from_le_bytes(
+                bytes[80..84].try_into().unwrap()
+            ))),
+            solid.triangles
+        );
+    }
+    assert_eq!((o.bytes, &o.sha256), (o.files[0].bytes, &o.files[0].sha256));
+    // The tube has a slot per fin tab, the ring its three vent holes.
+    let counts: Vec<(u32, u32)> = o.solids.iter().map(|s| (s.cuts, s.tab_slots)).collect();
+    assert_eq!(counts, [(0, 3), (0, 0), (3, 0)]);
+    assert_eq!(o.solids[0].size_mm, [98.0, 98.0, 240.0]);
+    assert!((o.solids[0].volume_mm3 - 143_684.4).abs() < 60.0);
+    assert_eq!(o.solids[1].volume_mm3, 17_520.0);
+    assert!((o.solids[2].volume_mm3 - 30_253.5).abs() < 10.0);
+
+    // Each file is what the part's own export writes.
+    for (k, id) in ids.iter().enumerate() {
+        let alone = export(
+            &mut s,
+            ExportFileIn {
+                dry_run: true,
+                ..stl_of(id, None)
+            },
+        )
+        .unwrap();
+        assert_eq!(alone.sha256, o.files[k].sha256, "{id}");
+        assert_eq!(alone.solids[0], o.solids[k], "{id}");
+    }
+    // An id given twice is one part; an unknown one fails the whole call.
+    let twice = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            ..stl_of_all(&["fins", "fins"], None)
+        },
+    )
+    .unwrap();
+    assert_eq!(twice.files.len(), 1);
+    let e = export(&mut s, stl_of_all(&["fins", "nope"], Some("out/more/"))).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::NotFound);
+    assert_eq!(e.message, "no component `nope`");
+    assert!(!d.path().join("out/more").exists());
+}
+
+/// R1.8: `tab_slots` and `slot_clearance` change the slots and nothing else.
+#[test]
+fn export_parts_tab_slot_options_reach_the_solid() {
+    let d = kit("ep-slots");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let mut dry = |i: ExportFileIn| export(&mut s, ExportFileIn { dry_run: true, ..i }).unwrap();
+    let slotted = dry(stl_of("body", None));
+    assert_eq!(slotted.solids[0].tab_slots, 3);
+    assert!(slotted.options.as_ref().unwrap().tab_slots);
+
+    let plain = dry(ExportFileIn {
+        tab_slots: Some(false),
+        ..stl_of("body", None)
+    });
+    assert_eq!(plain.solids[0].tab_slots, 0);
+    assert!(!plain.options.as_ref().unwrap().tab_slots);
+    // Three slots of 60 x 3 mm through the 2 mm wall.
+    let removed = plain.solids[0].volume_mm3 - slotted.solids[0].volume_mm3;
+    assert!((removed - 1_080.0).abs() < 0.5, "{removed}");
+
+    let loose = dry(ExportFileIn {
+        slot_clearance: Some(QLength::text("0.2 mm")),
+        ..stl_of("body", None)
+    });
+    assert_eq!(loose.solids[0].tab_slots, 3);
+    assert_eq!(loose.options.as_ref().unwrap().slot_clearance_mm, 0.2);
+    // Each slot is now 60.4 x 3.4 mm.
+    let removed = plain.solids[0].volume_mm3 - loose.solids[0].volume_mm3;
+    assert!((removed - 1_232.16).abs() < 0.5, "{removed}");
+    assert!((loose.solids[0].volume_mm3 - 143_532.2).abs() < 60.0);
+    for o in [&slotted, &plain, &loose] {
+        assert_eq!(o.solids[0].size_mm, [98.0, 98.0, 240.0]);
+        assert_eq!(o.solids[0].parts, 1);
+    }
+    // The clearance is for tab slots only: a ring's vent holes do not grow.
+    let ring = dry(stl_of("ring_fwd", None));
+    let ring_loose = dry(ExportFileIn {
+        slot_clearance: Some(QLength::text("0.2 mm")),
+        ..stl_of("ring_fwd", None)
+    });
+    assert_eq!(ring.solids[0].cuts, 3);
+    assert_eq!(ring.sha256, ring_loose.sha256);
+}
+
+/// R2.3, R2.4, R2.5, R7.2: a merge is one solid in one file named after the
+/// first id, every instance in it, standing on its aft end.
+#[test]
+fn export_parts_merge_writes_one_solid() {
+    let d = kit("ep-merge");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let can = |path: Option<&str>| ExportFileIn {
+        merge: true,
+        ..stl_of_all(&["body", "fins"], path)
+    };
+    let o = export(&mut s, can(Some("out/"))).unwrap();
+    assert_eq!(o.path, "out/body-merged.stl");
+    assert_eq!(o.files.len(), 1);
+    assert_eq!(o.files[0].component_ids, ["body", "fins"]);
+    assert_eq!(o.files[0].solids, ["body-merged"]);
+    assert!(o.options.as_ref().unwrap().merge);
+    assert_eq!(o.solids.len(), 1);
+    let solid = &o.solids[0];
+    assert_eq!(solid.name, "body-merged");
+    assert_eq!(solid.component_ids, ["body", "fins"]);
+    assert_eq!(solid.instance, None);
+    assert_eq!(solid.parts, 1, "the fins are fused to the tube");
+    // The fins are in the solid, so the tube has no slots for them.
+    assert_eq!((solid.cuts, solid.tab_slots), (0, 0));
+    assert_eq!(solid.min_mm[2], 0.0);
+    assert_eq!(solid.size_mm[2], 240.0);
+    assert!((190.0..=230.0).contains(&solid.size_mm[0]), "{solid:?}");
+    assert!((190.0..=230.0).contains(&solid.size_mm[1]), "{solid:?}");
+    assert!((solid.volume_mm3 - 196_247.2).abs() < 60.0, "{solid:?}");
+    let bytes = std::fs::read(d.path().join("out/body-merged.stl")).unwrap();
+    assert!(bytes.starts_with(b"RocketWright STL body-merged (mm)"));
+    assert_eq!(sha256_hex(&bytes), o.sha256);
+
+    // One solid, so a file path is as good as a folder; and with no path a
+    // dry run names the file.
+    let named = export(&mut s, can(Some("out/can.stl"))).unwrap();
+    assert_eq!(named.path, "out/can.stl");
+    assert_eq!(named.sha256, o.sha256);
+    let dry = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            ..can(None)
+        },
+    )
+    .unwrap();
+    assert_eq!(dry.path, "body-merged.stl");
+    assert_eq!(dry.sha256, o.sha256);
+
+    // Parts that do not touch stay apart: the export succeeds and says how
+    // many there are. Cut children are subtracted in a merge too.
+    let rings = export(
+        &mut s,
+        ExportFileIn {
+            merge: true,
+            dry_run: true,
+            ..stl_of_all(&["ring_fwd", "ring_aft"], None)
+        },
+    )
+    .unwrap();
+    assert_eq!(rings.path, "ring_fwd-merged.stl");
+    assert_eq!(rings.solids[0].parts, 2);
+    assert_eq!(rings.solids[0].cuts, 3);
+    assert_eq!(rings.solids[0].size_mm[2], 94.0, "88 mm apart, 6 mm long");
+}
+
+/// Deviation 37: a merged solid's expected solid count is the part count
+/// its evaluation found, written into the plan; and parts that touch along a
+/// line are an error naming the two, with nothing written.
+#[test]
+fn export_parts_merge_counts_parts_and_refuses_line_contact() {
+    let d = kit("ep-merge-count");
+    let s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let (model, _) = s.evaluated(None).unwrap();
+    let i = ExportFileIn {
+        merge: true,
+        ..stl_of_all(&["bulkhead", "ring_fwd", "ring_aft"], None)
+    };
+    let mut plan = plan_parts(&model, &i, false).unwrap();
+    assert_eq!(plan.solids.len(), 1);
+    assert_eq!(plan.solids[0].expect, rw_solid::Topology::SIMPLE);
+    let computed = compute(&mut plan, ExportFormat::Stl, Vec::new()).unwrap();
+    assert_eq!(computed.out.solids[0].parts, 3);
+    assert_eq!(
+        plan.solids[0].expect,
+        rw_solid::Topology {
+            solids: 3,
+            shells: 3
+        }
+    );
+    // A part on its own keeps the count its producer expects.
+    let mut plan = plan_parts(&model, &stl_of("ring_fwd", None), false).unwrap();
+    compute(&mut plan, ExportFormat::Stl, Vec::new()).unwrap();
+    assert_eq!(plan.solids[0].expect, rw_solid::Topology::SIMPLE);
+    drop(s);
+
+    // Two 20 mm tubes side by side in the body, 10 mm either side of the
+    // axis: they touch along one line and share no volume.
+    let d = kit("ep-merge-touch");
+    let source = d.path().join("rocket.rw.toml");
+    let mut text = std::fs::read_to_string(&source).unwrap();
+    text.push_str(
+        r#"
+[c.stuffer_a]
+type = "inner_tube"
+name = "Stuffer A"
+attach = { to = "body.fore", at = "fore", offset = "10 mm", radial = "10 mm" }
+length = "20 mm"
+od = "20 mm"
+id = "18 mm"
+
+[c.stuffer_b]
+type = "inner_tube"
+name = "Stuffer B"
+attach = { to = "body.fore", at = "fore", offset = "10 mm", radial = "10 mm", spin = "180 deg" }
+length = "20 mm"
+od = "20 mm"
+id = "18 mm"
+"#,
+    );
+    std::fs::write(&source, text).unwrap();
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let before = tree(d.path());
+    let touching = ExportFileIn {
+        merge: true,
+        ..stl_of_all(&["stuffer_a", "stuffer_b"], Some("out/"))
+    };
+    let e = export(&mut s, touching.clone()).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    assert_eq!(
+        e.message,
+        "`stuffer_a` and `stuffer_b`: these parts share no volume; they cannot be merged into one solid"
+    );
+    assert!(e.hint.unwrap().contains("without merge"));
+    // A dry run is refused the same way.
+    let e = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            path: None,
+            ..touching
+        },
+    )
+    .unwrap_err();
+    assert!(e.message.contains("share no volume"), "{}", e.message);
+    assert_eq!(tree(d.path()), before, "nothing was written");
+    // Unmerged, they are two good parts.
+    let o = export(
+        &mut s,
+        stl_of_all(&["stuffer_a", "stuffer_b"], Some("out/")),
+    )
+    .unwrap();
+    assert_eq!(o.files.len(), 2);
 }

@@ -831,19 +831,40 @@ fn errors_name_the_node_and_the_component() {
 }
 
 #[test]
-fn a_loft_is_not_built_yet() {
-    let section = |z: f64| LoftSection {
+fn a_loft_of_two_squares_is_a_box() {
+    let section = |z: f64, contour: Contour2| LoftSection {
         frame: translation([0.0, 0.0, z]),
-        contour: rect(0.0, 0.0, 1.0, 1.0),
+        contour,
     };
-    let loft = Node::new(
-        "fins_airfoil",
-        Some("fins_airfoil"),
-        Op::Loft {
-            sections: vec![section(0.0), section(5.0)],
+    let loft = |sections: Vec<LoftSection>| {
+        Node::new("fins_airfoil", Some("fins_airfoil"), Op::Loft { sections })
+    };
+    let unit = || rect(0.0, 0.0, 1.0, 1.0);
+    let solid = evaluate(
+        &loft(vec![section(0.0, unit()), section(5.0, unit())]),
+        &MeshOptions {
+            tolerance_mm: 0.01,
+            segments: 32,
         },
+    )
+    .unwrap();
+    assert_eq!(solid.triangles.len(), 12);
+    assert!((solid.volume - 5.0).abs() < 1e-12, "{}", solid.volume);
+    assert_eq!(solid.bbox.size(), [1.0, 1.0, 5.0]);
+    // Sections whose segment lists differ cannot be ruled together.
+    let e = fails(
+        &loft(vec![
+            section(0.0, unit()),
+            section(
+                5.0,
+                Contour2::Circle {
+                    center: [0.0, 0.0],
+                    r: 1.0,
+                },
+            ),
+        ]),
+        32,
     );
-    let e = fails(&loft, 32);
-    assert_eq!(e.kind, SolidErrorKind::NotImplemented);
+    assert_eq!(e.kind, SolidErrorKind::InvalidTree);
     assert_eq!(e.node.as_deref(), Some("fins_airfoil"));
 }

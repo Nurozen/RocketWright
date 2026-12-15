@@ -11,6 +11,8 @@
 //! 3. [`compute`] evaluates and checks every solid and produces every
 //!    file's bytes. A kernel panic is caught here, per solid, and becomes an
 //!    error naming the component (R4.6): the session and the sidecar live on.
+//!    A merged solid is also checked for parts that only touch, and its
+//!    connected-part count becomes the plan's expected solid count.
 //! 4. [`deliver`] writes, and only now: every byte exists before the first
 //!    write, a dry run stops short of it, and a write that fails part-way
 //!    says which files are already on disk.
@@ -212,16 +214,21 @@ pub(crate) fn api_error(e: &SolidError) -> ApiError {
             ),
             "export a component that has a solid of its own (see model_get)",
         ),
-        SolidErrorKind::InvalidRequest
-        | SolidErrorKind::WrongFormat
-        | SolidErrorKind::NoSharedVolume => err(ApiErrorCode::InvalidInput, named(&e.message)),
+        SolidErrorKind::InvalidRequest | SolidErrorKind::WrongFormat => {
+            err(ApiErrorCode::InvalidInput, named(&e.message))
+        }
+        // The message names the two parts itself.
+        SolidErrorKind::NoSharedVolume => with_hint(
+            err(ApiErrorCode::InvalidInput, named(&e.message)),
+            "export them without merge, as one part each; a merge joins parts that overlap or are parent and child",
+        ),
         SolidErrorKind::StepUnavailable => with_hint(
             err(ApiErrorCode::InvalidInput, STEP_UNAVAILABLE),
             "export stl or 3mf instead; STEP needs a RocketWright build with the STEP backend",
         ),
         SolidErrorKind::NotImplemented | SolidErrorKind::FormatUnavailable => with_hint(
             err(ApiErrorCode::NotImplemented, named(&e.message)),
-            "one component exports to stl today: pass a single id and no merge, children or all-instances option",
+            "parts export to stl today, one instance each or merged: pass the id of every part, and no children or all-instances option",
         ),
         SolidErrorKind::InvalidTree
         | SolidErrorKind::Kernel
@@ -274,7 +281,8 @@ pub(crate) fn plan_parts(
 
 /// Runs `work` for one solid. A panic inside it (the mesh kernel is a
 /// third-party crate) becomes an error instead of unwinding through the
-/// session (R4.6), and any error is named after the solid's component.
+/// session (R4.6), and any error is named after the solid's first component,
+/// except the one that already names the two parts it is about.
 fn guarded<T>(
     solid: &PlannedSolid,
     work: impl FnOnce() -> Result<T, SolidError>,
@@ -291,7 +299,7 @@ fn guarded<T>(
         ))
     });
     result.map_err(|mut e| {
-        if e.component.is_none() {
+        if e.component.is_none() && e.kind != SolidErrorKind::NoSharedVolume {
             e.component = solid.component_ids.first().cloned();
         }
         api_error(&e)
@@ -314,8 +322,14 @@ fn internal(message: &str) -> ApiError {
 /// Evaluates and checks every solid of `plan` and produces the bytes of
 /// every file. Nothing is written. `writable` is the build's format list
 /// for the report.
+///
+/// A merged solid (R2.3) gets two things here that only its evaluation can
+/// give: the check for parts that touch without sharing volume, which is an
+/// error naming the two; and its expected solid count, written back into
+/// the plan, since parts of a merge that do not touch stay separate and the
+/// export still succeeds.
 pub(crate) fn compute(
-    plan: &ExportPlan,
+    plan: &mut ExportPlan,
     format: ExportFormat,
     writable: Vec<ExportFormat>,
 ) -> Result<Computed, ApiError> {
@@ -324,18 +338,30 @@ pub(crate) fn compute(
     }
     // Every solid is evaluated and checked before any file is encoded: the
     // mesh backend returns a closed, measured solid or an error.
+    let merged = plan.options.merge;
+    let tolerance_mm = plan.options.tolerance_mm;
     let mut meshes: Vec<MeshSolid> = Vec::with_capacity(plan.solids.len());
-    for solid in &plan.solids {
+    for solid in &mut plan.solids {
         let opts = MeshOptions {
-            tolerance_mm: plan.options.tolerance_mm,
+            tolerance_mm,
             segments: solid.segments,
         };
-        meshes.push(guarded(solid, || {
+        let mesh = guarded(solid, || {
             #[cfg(test)]
             tests::kernel_hook(&solid.name);
-            rw_solid::mesh::evaluate(&solid.placed(), &opts)
-        })?);
+            let placed = solid.placed();
+            let mesh = rw_solid::mesh::evaluate(&placed, &opts)?;
+            if merged {
+                rw_solid::fuse::check_merged(&placed, &mesh, &opts)?;
+            }
+            Ok(mesh)
+        })?;
+        if merged {
+            solid.expect = rw_solid::fuse::expect_after(solid.expect, mesh.parts);
+        }
+        meshes.push(mesh);
     }
+    let plan = &*plan;
 
     let mut triangles: Vec<Option<u64>> = vec![None; plan.solids.len()];
     let mut offsets = vec![[0.0_f64; 3]; plan.solids.len()];
@@ -611,10 +637,10 @@ pub(crate) fn export(
     step: bool,
     writable: Vec<ExportFormat>,
 ) -> Result<ExportOut, ApiError> {
-    let plan = plan_parts(model, i, step)?;
+    let mut plan = plan_parts(model, i, step)?;
     let names: Vec<String> = plan.files.iter().map(|f| f.name.clone()).collect();
     let targets = targets(root, target, &names, i.allow_outside, true)?;
-    let computed = compute(&plan, i.format, writable)?;
+    let computed = compute(&mut plan, i.format, writable)?;
     deliver(computed, &targets, i.dry_run)
 }
 

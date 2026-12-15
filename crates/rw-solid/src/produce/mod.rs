@@ -23,9 +23,10 @@
 //! [`crate::tree`]. Nothing here reads a rotation, a sine or a cosine that
 //! model evaluation computed.
 //!
-//! Three hooks change a finished tree. They are called by [`mod@crate::plan`] in
-//! this order, and return the tree unchanged until their step lands:
-//! [`apply_cuts`] (R1.6), [`apply_tab_slots`] (R1.8), [`apply_fuse`] (R2.3).
+//! Three hooks change a finished tree, in this order: [`apply_cuts`]
+//! (R1.6), [`apply_tab_slots`] (R1.8), [`apply_fuse`] (R2.3). [`mod@crate::plan`]
+//! calls the first two for a part exported on its own; [`mod@crate::fuse`]
+//! calls them for each member of a merge and extends the members itself.
 
 pub mod cut;
 pub mod fin;
@@ -197,24 +198,28 @@ pub fn produce(ctx: &ProduceCtx<'_>, component: &EvalComponent) -> Result<Part, 
 }
 
 /// Subtracts every `cut = true` child of `parent`, at every instance of the
-/// child, from `tree` (R1.6), and returns the tree with the number of
-/// cutters applied. Until the cut step lands the tree comes back unchanged
-/// with a count of 0.
+/// child, from `tree` (R1.6), and returns the tree with the number of cut
+/// child instances subtracted. `tree` is one body of one instance of
+/// `parent` in the body frame ([`Part::body_at`]). With nothing to cut it
+/// comes back unchanged with a count of 0; otherwise it is the base of a
+/// difference named `<tree id>/cut`. The rules are [`cut::cut_children`]'s.
 /// cite: n/a boolean difference of child solids, no physics
 pub fn apply_cuts(
     ctx: &ProduceCtx<'_>,
     parent: &EvalComponent,
     tree: Node,
 ) -> Result<(Node, u32), SolidError> {
-    let _ = (ctx, parent);
-    Ok((tree, 0))
+    cut::cut_children(ctx, parent, tree)
 }
 
-/// Cuts a slot in `tree`, the solid of `parent`, for the tab of every fin
-/// instance attached to it (R1.8), each grown by `clearance_mm` per side, and
-/// returns the tree with the number of slots cut. Fin sets listed in
-/// `merged` are joined to this parent in the same solid and get no slot.
-/// Until the slot step lands the tree comes back unchanged with a count of 0.
+/// Cuts a slot in `tree`, one body of `parent` in the body frame with its
+/// cuts already applied, for the tab of every fin instance attached to it
+/// (R1.8), each grown by `clearance_mm` per side, and returns the tree with
+/// the number of slots cut. Fin sets listed in `merged` are joined to this
+/// parent in the same solid and get no slot. Call it only when the
+/// `tab_slots` option is on. With no slot the tree comes back unchanged with
+/// a count of 0; otherwise it is the base of a difference named
+/// `<tree id>/slotted`. The rules are [`slot::tab_slots`]'s.
 /// cite: n/a boolean difference of tab footprints, no physics
 pub fn apply_tab_slots(
     ctx: &ProduceCtx<'_>,
@@ -223,15 +228,15 @@ pub fn apply_tab_slots(
     clearance_mm: f64,
     merged: &[String],
 ) -> Result<(Node, u32), SolidError> {
-    let _ = (ctx, parent, clearance_mm, merged);
-    Ok((tree, 0))
+    slot::tab_slots(ctx, parent, tree, clearance_mm, merged)
 }
 
 /// Extends `tree`, one placed instance of `child` in the body frame, into
 /// its parent by the fuse depth so that a merge gives one connected part
 /// (R2.3): a fin's root dropped along its whole chord, a rail button's base
-/// sunk, a launch lug joined by a rib. Until the merge step lands the tree
-/// comes back unchanged.
+/// sunk, a launch lug joined by a rib. A child with no extension comes back
+/// unchanged. The rules are [`crate::fuse::extend`]'s; [`crate::fuse::merge`]
+/// applies the same extensions to a whole selection.
 /// cite: n/a fuse extension of a child into its parent, no physics
 pub fn apply_fuse(
     ctx: &ProduceCtx<'_>,
@@ -239,8 +244,7 @@ pub fn apply_fuse(
     child: &EvalComponent,
     tree: Node,
 ) -> Result<Node, SolidError> {
-    let _ = (ctx, parent, child);
-    Ok(tree)
+    crate::fuse::extend(ctx, parent, child, tree)
 }
 
 #[cfg(test)]

@@ -23,15 +23,18 @@
 //! Every contour here is counter-clockwise (x towards y) and passes
 //! [`Contour2::validate`].
 //!
-//! Determinism: this file uses `+ - * /` and comparisons alone, which
-//! IEEE 754 fixes on every target, and hands the shaped bodies to
-//! [`crate::meridian`], which takes whatever else it needs from
-//! [`crate::det`], never from the platform's `sin`, `cos`, `acos` or `powf`.
+//! Determinism: this file uses `+ - * /` and comparisons, which IEEE 754
+//! fixes on every target, and [`crate::det`] for the sines of an elliptical
+//! fin's edge. It hands the shaped bodies to [`crate::meridian`], which
+//! takes whatever else it needs from [`crate::det`] too, never from the
+//! platform's `sin`, `cos`, `acos` or `powf`.
 
 use rw_model::{EvalFinCommon, EvalShape};
 
+use crate::det;
 use crate::meridian::{nose_meridian, tank_meridian, transition_meridian};
 use crate::sample::Refine;
+use crate::section_typed::{above, quarter_steps};
 use crate::segments::{Contour2, Point2, Seg2};
 
 /// Points closer than this on both axes are one point: 1e-9 m is the
@@ -251,18 +254,24 @@ fn rail_button_contours(
 /// end of the root chord. A tab end within a nanometre of an end of the root
 /// chord is taken to be at it.
 ///
-/// `tol` is the chord tolerance, in metres, for curved planforms; a
-/// trapezoid has none and ignores it.
+/// `tol` is the chord tolerance, in metres. A trapezoid and a freeform
+/// outline are lines and ignore it. An elliptical fin's edge is one sampled
+/// curve from the root trailing edge over the tip to the root leading edge,
+/// at equal steps of the ellipse's parameter, refined until its `max_dev` is
+/// at most half of `tol`.
 ///
-/// Answered today: `trapezoidal_fin_set`. `None` for every other kind, and
-/// when the fin has no single outline: no span, a negative chord, no area, a
-/// value that is not finite, or a tab that shares no length of the root with
-/// the planform (two separate pieces).
-/// cite: n/a polygon construction from the trapezoid and tab parameters
+/// A freeform outline is the model's points, turned counter-clockwise, with
+/// the root run between its first and last points; the tab's offset is
+/// measured from `x = 0`, as the points are.
+///
+/// Answered: `trapezoidal_fin_set`, `elliptical_fin_set` and
+/// `freeform_fin_set`. `None` for every other kind, and when the fin has no
+/// single outline: no span, a negative chord, no area, a value that is not
+/// finite, or a tab that shares no length of the root with the planform
+/// (two separate pieces).
+/// cite: n/a outline construction from the planform and tab parameters
 #[must_use]
 pub fn fin_outline(shape: &EvalShape, tol: f64) -> Option<Contour2> {
-    // A trapezoid has no curve to refine.
-    let _ = tol;
     match shape {
         EvalShape::TrapezoidalFinSet {
             fins,
@@ -271,8 +280,168 @@ pub fn fin_outline(shape: &EvalShape, tol: f64) -> Option<Contour2> {
             span,
             sweep,
         } => trapezoid_outline(fins, *root_chord, *tip_chord, *span, *sweep),
+        EvalShape::EllipticalFinSet {
+            fins,
+            root_chord,
+            span,
+        } => elliptical_outline(fins, *root_chord, *span, tol),
+        EvalShape::FreeformFinSet { fins, points } => freeform_outline(fins, points),
         _ => None,
     }
+}
+
+/// The run of an outline along the root from `[x0, 0]` to `[x1, 0]`, both
+/// included, stepping down round the tab when the fin has one. Points may
+/// repeat where the tab starts or ends at an end of the root. `None` when
+/// the tab shares no length of the root.
+fn root_run(fins: &EvalFinCommon, x0: f64, x1: f64) -> Option<Vec<Point2>> {
+    let mut p: Vec<Point2> = Vec::with_capacity(6);
+    p.push([x0, 0.0]);
+    if let Some(t) = fins
+        .tab
+        .as_ref()
+        .filter(|t| t.height > 0.0 && t.length > 0.0)
+    {
+        let (mut a, mut b) = (t.offset, t.offset + t.length);
+        if (a - x0).abs() <= MERGE {
+            a = x0;
+        }
+        if (b - x1).abs() <= MERGE {
+            b = x1;
+        }
+        // The tab hangs from the root only where the two overlap.
+        let shared = b.min(x1) - a.max(x0);
+        if !(a.is_finite() && b.is_finite()) || shared <= MERGE {
+            return None;
+        }
+        p.extend([[a, 0.0], [a, -t.height], [b, -t.height], [b, 0.0]]);
+    }
+    p.push([x1, 0.0]);
+    Some(p)
+}
+
+/// Half an ellipse on the root chord, with the tab cut into the run along
+/// the root: lines along the root, then one sampled curve from the root
+/// trailing edge over the tip back to the root leading edge.
+fn elliptical_outline(
+    fins: &EvalFinCommon,
+    root_chord: f64,
+    span: f64,
+    tol: f64,
+) -> Option<Contour2> {
+    // A negated comparison also turns away NaN.
+    if !(root_chord > MERGE && span > MERGE && root_chord.is_finite() && span.is_finite()) {
+        return None;
+    }
+    // The root run without repeated points or corners on a straight run.
+    // Its two ends stay.
+    let mut run: Vec<Point2> = Vec::with_capacity(6);
+    for q in root_run(fins, 0.0, root_chord)? {
+        if !run.last().is_some_and(|l| merged(*l, q)) {
+            run.push(q);
+        }
+    }
+    loop {
+        let n = run.len();
+        let keep: Vec<Point2> = (0..n)
+            .filter(|&i| i == 0 || i == n - 1 || cross(run[i - 1], run[i], run[i + 1]) != 0.0)
+            .map(|i| run[i])
+            .collect();
+        if keep.len() == n {
+            break;
+        }
+        run = keep;
+    }
+    if !run.iter().all(|q| q[0].is_finite() && q[1].is_finite()) || run.len() < 2 {
+        return None;
+    }
+    let half = if tol.is_finite() && tol > 0.0 {
+        0.5 * tol
+    } else {
+        0.0
+    };
+    // One quarter is computed and mirrored, so the edge is the same fore
+    // and aft and its three end points are exact.
+    let a = 0.5 * root_chord;
+    let radius = a.max(span);
+    let n = quarter_steps(radius, half);
+    let quarter: Vec<(f64, f64)> = (0..=n)
+        .map(|k| {
+            if k == 0 {
+                (0.0, 1.0)
+            } else if k == n {
+                (1.0, 0.0)
+            } else {
+                det::sin_cos(std::f64::consts::FRAC_PI_2 * (k as f64 / n as f64))
+            }
+        })
+        .collect();
+    let aft = quarter.iter().map(|(sin, cos)| [a + a * cos, span * sin]);
+    let fore = quarter
+        .iter()
+        .rev()
+        .skip(1)
+        .map(|(sin, cos)| [a - a * cos, span * sin]);
+    let mut points: Vec<Point2> = aft.chain(fore).collect();
+    let last = points.len() - 1;
+    points[0] = [root_chord, 0.0];
+    points[last] = [0.0, 0.0];
+    let params: Vec<f64> = (0..=2 * n).map(|k| k as f64 / (2 * n) as f64).collect();
+    // The sagitta of one step on the circle the ellipse is squeezed from.
+    let s = det::sin(std::f64::consts::PI / (8.0 * n as f64));
+    let max_dev = 2.0 * radius * s * s;
+    let start = run[0];
+    let segs = run[1..]
+        .iter()
+        .map(|to| Seg2::Line { to: *to })
+        .chain(std::iter::once(Seg2::Sampled {
+            points,
+            params,
+            max_dev,
+        }))
+        .collect();
+    Some(Contour2::Path { start, segs })
+}
+
+/// A freeform planform with the tab cut into its root run. The model's
+/// outline starts and ends on the root, so the root run is the closing edge
+/// between its last and first points.
+fn freeform_outline(fins: &EvalFinCommon, points: &[Point2]) -> Option<Contour2> {
+    let n = points.len();
+    if n < 3 || !points.iter().all(|q| q[0].is_finite() && q[1].is_finite()) {
+        return None;
+    }
+    let twice_area: f64 = (0..n)
+        .map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum();
+    // Counter-clockwise, the root run is travelled from the leading edge to
+    // the trailing edge: from the first point to the last when the points
+    // were given clockwise, and from the last to the first otherwise.
+    let (le, te, rest): (Point2, Point2, Vec<Point2>) = if twice_area < 0.0 {
+        (
+            points[0],
+            points[n - 1],
+            points[1..n - 1].iter().rev().copied().collect(),
+        )
+    } else {
+        (points[n - 1], points[0], points[1..n - 1].to_vec())
+    };
+    if le[1].abs() > MERGE || te[1].abs() > MERGE {
+        return None;
+    }
+    let has_tab = fins
+        .tab
+        .as_ref()
+        .is_some_and(|t| t.height > 0.0 && t.length > 0.0);
+    if has_tab && !above(te[0] - le[0], MERGE) {
+        return None;
+    }
+    let mut p = root_run(fins, le[0], te[0])?;
+    p.extend(rest);
+    closed_polygon(&p)
 }
 
 /// Trapezoid planform (root LE, root TE, tip TE, tip LE) with the tab cut
@@ -664,35 +833,182 @@ mod tests {
         ] {
             assert_eq!(fin_outline(&fin(None, dims), 1.0e-5), None, "{dims:?}");
         }
-        // Curved and freeform planforms are not answered yet.
-        let common = EvalFinCommon {
+        // Not a fin set at all.
+        let tube = EvalShape::BodyTube {
+            length: 0.2,
+            od: 0.05,
+            id: 0.048,
+        };
+        assert_eq!(fin_outline(&tube, 1.0e-5), None);
+    }
+
+    fn common(tab: Option<[f64; 3]>) -> EvalFinCommon {
+        EvalFinCommon {
             count: 3,
             thickness: 0.003,
             cross_section: FinCrossSection::Square,
             cant: 0.0,
             fillet_radius: 0.0,
-            tab: None,
+            tab: tab.map(|[height, length, offset]| EvalFinTab {
+                height,
+                length,
+                offset,
+            }),
+        }
+    }
+
+    fn elliptical(tab: Option<[f64; 3]>, root_chord: f64, span: f64) -> EvalShape {
+        EvalShape::EllipticalFinSet {
+            fins: common(tab),
+            root_chord,
+            span,
+        }
+    }
+
+    fn freeform(tab: Option<[f64; 3]>, points: &[Point2]) -> EvalShape {
+        EvalShape::FreeformFinSet {
+            fins: common(tab),
+            points: points.to_vec(),
+        }
+    }
+
+    /// The lines of a path up to its last segment, and that last segment.
+    fn lines_then_last(c: &Contour2) -> (Vec<Point2>, &Seg2) {
+        let Contour2::Path { start, segs } = c else {
+            panic!("not a path");
         };
+        let (last, lines) = segs.split_last().unwrap();
+        let mut v = vec![*start];
+        for s in lines {
+            let Seg2::Line { to } = s else {
+                panic!("not a line");
+            };
+            v.push(*to);
+        }
+        (v, last)
+    }
+
+    #[test]
+    fn fin_outline_elliptical_is_the_root_and_one_sampled_edge() {
+        let (c, s, tol) = (0.1, 0.08, 1.0e-5);
+        let outline = fin_outline(&elliptical(None, c, s), tol).expect("outline");
+        assert_eq!(outline.validate(0.0), Ok(()));
+        let (root, edge) = lines_then_last(&outline);
+        assert_eq!(root, [[0.0, 0.0], [c, 0.0]]);
+        let Seg2::Sampled {
+            points,
+            params,
+            max_dev,
+        } = edge
+        else {
+            panic!("the edge is sampled");
+        };
+        assert!(*max_dev > 0.0 && *max_dev <= 0.5 * tol, "{max_dev}");
+        assert_eq!(points.len(), params.len());
+        assert_eq!(points.len() % 2, 1);
+        // Root trailing edge, tip and root leading edge are exact, and the
+        // edge is the same fore and aft.
+        let n = points.len() - 1;
+        assert_eq!(points[0], [c, 0.0]);
+        assert_eq!(points[n / 2], [0.5 * c, s]);
+        assert_eq!(points[n], [0.0, 0.0]);
+        for k in 0..=n {
+            let (p, q) = (points[k], points[n - k]);
+            assert_eq!(p[1], q[1]);
+            assert!((p[0] + q[0] - c).abs() < 1e-17);
+            // On the ellipse.
+            let on = (2.0 * p[0] / c - 1.0).powi(2) + (p[1] / s).powi(2);
+            assert!((on - 1.0).abs() < 1e-12, "{k}: {on}");
+        }
+        // Counter-clockwise, and inscribed: just under pi/4 c s.
+        let mut poly = root.clone();
+        poly.extend(points[1..n].iter().copied());
+        let m = poly.len();
+        let a = 0.5
+            * (0..m)
+                .map(|i| poly[i][0] * poly[(i + 1) % m][1] - poly[(i + 1) % m][0] * poly[i][1])
+                .sum::<f64>();
+        let exact = std::f64::consts::FRAC_PI_4 * c * s;
+        assert!(
+            a < exact && exact - a < 2.0 * max_dev * (c + s),
+            "{a} {exact}"
+        );
+    }
+
+    #[test]
+    fn fin_outline_elliptical_steps_round_its_tab() {
+        let outline =
+            fin_outline(&elliptical(Some([0.004, 0.06, 0.02]), 0.1, 0.08), 1.0e-5).expect("tab");
+        assert_eq!(outline.validate(0.0), Ok(()));
+        let (root, _) = lines_then_last(&outline);
         assert_eq!(
-            fin_outline(
-                &EvalShape::EllipticalFinSet {
-                    fins: common.clone(),
-                    root_chord: 0.1,
-                    span: 0.08
-                },
-                1.0e-5
-            ),
+            root,
+            [
+                [0.0, 0.0],
+                [0.02, 0.0],
+                [0.02, -0.004],
+                [0.08, -0.004],
+                [0.08, 0.0],
+                [0.1, 0.0]
+            ]
+        );
+        // A tab the whole length of the root: no corner is left on the root
+        // line but its two ends.
+        let outline =
+            fin_outline(&elliptical(Some([0.004, 0.1, 0.0]), 0.1, 0.08), 1.0e-5).expect("tab");
+        assert_eq!(outline.validate(0.0), Ok(()));
+        let (root, _) = lines_then_last(&outline);
+        assert_eq!(root, [[0.0, 0.0], [0.0, -0.004], [0.1, -0.004], [0.1, 0.0]]);
+        // No shared root, no span, no chord.
+        assert_eq!(
+            fin_outline(&elliptical(Some([0.004, 0.02, 0.1]), 0.1, 0.08), 1e-5),
             None
         );
+        assert_eq!(fin_outline(&elliptical(None, 0.1, 0.0), 1e-5), None);
+        assert_eq!(fin_outline(&elliptical(None, 0.0, 0.08), 1e-5), None);
+        assert_eq!(fin_outline(&elliptical(None, f64::NAN, 0.08), 1e-5), None);
+    }
+
+    #[test]
+    fn fin_outline_freeform_starts_at_the_root_leading_edge_either_way_round() {
+        // Given clockwise, as the model's hint says: up the leading edge,
+        // along the tip, down the trailing edge.
+        let cw = [[0.0, 0.0], [0.03, 0.06], [0.07, 0.08], [0.1, 0.0]];
+        let want = [[0.0, 0.0], [0.1, 0.0], [0.07, 0.08], [0.03, 0.06]];
+        let outline = fin_outline(&freeform(None, &cw), 1.0e-5).expect("outline");
+        assert_eq!(outline.validate(0.0), Ok(()));
+        assert_eq!(corners(&outline), want);
+        assert!(area(&outline) > 0.0);
+        // The same fin given counter-clockwise from the root trailing edge.
+        let ccw = [[0.1, 0.0], [0.07, 0.08], [0.03, 0.06], [0.0, 0.0]];
+        assert_eq!(fin_outline(&freeform(None, &ccw), 1.0e-5), Some(outline));
+        // With the kit's tab: eight corners, the tab under the root.
+        let tabbed = fin_outline(&freeform(Some([0.004, 0.06, 0.02]), &cw), 1.0e-5).expect("tab");
         assert_eq!(
-            fin_outline(
-                &EvalShape::FreeformFinSet {
-                    fins: common,
-                    points: vec![[0.0, 0.0], [0.1, 0.0], [0.05, 0.08]]
-                },
-                1.0e-5
-            ),
+            corners(&tabbed),
+            [
+                [0.0, 0.0],
+                [0.02, 0.0],
+                [0.02, -0.004],
+                [0.08, -0.004],
+                [0.08, 0.0],
+                [0.1, 0.0],
+                [0.07, 0.08],
+                [0.03, 0.06]
+            ]
+        );
+        assert!((area(&tabbed) - area(&corners_contour(&want)) - 0.004 * 0.06).abs() < 1e-15);
+        // A tab off the root, an outline off the root line, too few points.
+        assert_eq!(
+            fin_outline(&freeform(Some([0.004, 0.02, 0.2]), &cw), 1e-5),
             None
         );
+        let floating = [[0.0, 0.01], [0.03, 0.06], [0.1, 0.01]];
+        assert_eq!(fin_outline(&freeform(None, &floating), 1e-5), None);
+        assert_eq!(fin_outline(&freeform(None, &cw[..2]), 1e-5), None);
+    }
+
+    fn corners_contour(p: &[Point2]) -> Contour2 {
+        closed_polygon(p).expect("polygon")
     }
 }

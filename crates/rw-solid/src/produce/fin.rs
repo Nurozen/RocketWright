@@ -1,19 +1,45 @@
 //! Fins (R1.9): one flat fin of a trapezoidal, elliptical or freeform set,
 //! planform and tab as one solid.
 //!
-//! A `square` section on a straight-edged planform is one extrude of the fin
-//! outline. Every other case is a loft through span stations whose sections
-//! follow `rw-geom`'s section definitions (the ones mass uses), with the
-//! chord fraction taken at each station; the tab is always a flat plate of
-//! the fin's thickness, joined to the shaped root.
+//! A `square` section is one extrude of the fin outline, tab included.
 //!
-//! Built so far: a `square` trapezoidal fin. Shaped sections and the
-//! elliptical and freeform planforms answer
-//! [`SolidErrorKind::NotImplemented`].
+//! Every other section is a loft through span stations
+//! (`rw_geom::section_typed`): two for a trapezoid, one per span sample for
+//! an elliptical fin, one per corner height for a freeform one. Each
+//! station's section follows the section rule mass uses, with the chord
+//! fraction taken at that station, so the profile scales with the local
+//! chord while the thickness stays the fin's. All stations share one segment
+//! list and one set of sample parameters:
+//! - `wedge`: three lines;
+//! - `airfoil`: the trailing-edge line, the upper curve and the lower curve;
+//! - `rounded`: two flats and two half-round arcs. A fin whose chord is not
+//!   above its thickness at some station (every elliptical fin, near its
+//!   tip) has no flat there: its section is an ellipse of the chord by the
+//!   thickness, and every station is drawn as two sampled halves instead.
+//!
+//! The rules the model leaves open:
+//! - A planform that comes to a point is cut a tenth of the tolerance short
+//!   of it along the span, because a section with no chord is not a section.
+//! - A freeform outline that is notched is lofted over its envelope (the
+//!   whole chordwise extent at each height, which is the chord the model
+//!   takes the section over) and then cut down to the outline: the loft
+//!   intersected with the outline's extrude. Where the outline runs along
+//!   the envelope the extrude is given corners at the loft's stations, so
+//!   the two surfaces share their edges exactly.
+//! - A freeform outline that is stepped (its leading or trailing edge jumps
+//!   at some height) is one loft below the step and another above it,
+//!   united: no one ruled surface passes the jump. The two meet in the
+//!   step's plane, over what both sections cover there.
+//! - The tab is always a flat plate of the fin's thickness. So that it is
+//!   one part with a shaped root, the loft gains a copy of its root section
+//!   a little below the root line (half the tab's height, at most 0.5 mm),
+//!   kept only inside the tab: the two then share volume and nothing is
+//!   added outside the tab.
 
 use std::f64::consts::TAU;
 
 use rw_geom::contours::fin_outline;
+use rw_geom::section_typed::{section_contour, section_params_between, span_stations};
 use rw_model::{EvalComponent, EvalFinCommon, EvalShape, FinCrossSection};
 
 use crate::error::{SolidError, SolidErrorKind};
@@ -22,24 +48,29 @@ use crate::place::Rest;
 use crate::plan::Topology;
 use crate::produce::{Part, ProduceCtx};
 use crate::tree::{
-    IDENTITY, Mat34, Node, Op, Region2, compose, contour_mm, mm, rot_x, rot_y, snap_angle, snap_mm,
-    translation,
+    Contour2, IDENTITY, LoftSection, Mat34, Node, Op, Point2, Region2, Seg2, compose, contour_mm,
+    mm, rot_x, rot_y, snap_angle, snap_mm, translation,
 };
+
+/// How far a cutter reaches past what it cuts, millimetres.
+const OVERSHOOT_MM: f64 = 1.0;
+
+/// Deepest the root section is copied below the root line to join a tab,
+/// millimetres.
+const MAX_TAB_JOIN_MM: f64 = 0.5;
+
+/// Lengths within this of each other are one length, millimetres: twice the
+/// grid a tree is rounded to.
+const SNAP_MM: f64 = 2.0e-6;
 
 /// One fin of a fin set, flat, with an instance transform per fin (roll,
 /// root radius, station, cant).
 /// cite: n/a extrude or loft of rw-geom's fin outline and sections (they cite their definitions there)
 pub fn fin_set(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Part, SolidError> {
-    let (fins, root_chord) = match &c.shape {
-        EvalShape::TrapezoidalFinSet {
-            fins, root_chord, ..
-        } => (fins, *root_chord),
-        EvalShape::EllipticalFinSet { .. } | EvalShape::FreeformFinSet { .. } => {
-            return Err(SolidError::new(
-                SolidErrorKind::NotImplemented,
-                "elliptical and freeform fins are not built yet: only a trapezoidal fin can be exported",
-            ));
-        }
+    let fins = match &c.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => fins,
         other => {
             return Err(SolidError::new(
                 SolidErrorKind::NotExportable,
@@ -47,12 +78,6 @@ pub fn fin_set(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Part, SolidErr
             ));
         }
     };
-    if fins.cross_section != FinCrossSection::Square {
-        return Err(SolidError::new(
-            SolidErrorKind::NotImplemented,
-            "rounded, airfoil and wedge fin sections are not built yet: only a square section can be exported",
-        ));
-    }
     let thickness = mm(fins.thickness);
     // A thickness that is not a number is no thickness either.
     if thickness.is_nan() || thickness <= 0.0 {
@@ -67,16 +92,38 @@ pub fn fin_set(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Part, SolidErr
             "the fin has no single outline: it needs a span and an area, and a tab must hang from the root chord",
         ));
     };
+    let body = if fins.cross_section == FinCrossSection::Square {
+        square_fin(c, &outline, thickness)?
+    } else {
+        shaped_fin(ctx, c, fins)?
+    };
+    let root = root_run_mm(&c.shape);
+    Ok(Part {
+        id: c.id.clone(),
+        bodies: vec![body],
+        expect: vec![Topology::SIMPLE],
+        instances: fin_instances(ctx, c, fins, 0.5 * (root[0] + root[1])),
+        rest: Rest::AsBuilt,
+        coaxial_radius_mm: None,
+    })
+}
+
+fn invalid(message: impl Into<String>) -> SolidError {
+    SolidError::new(SolidErrorKind::InvalidTree, message)
+}
+
+/// A flat plate: the fin outline, tab included, extruded by the thickness
+/// and centred on the fin's plane.
+fn square_fin(c: &EvalComponent, outline: &Contour2, thickness: f64) -> Result<Node, SolidError> {
     let region = Region2 {
-        outer: contour_mm(&outline),
+        outer: contour_mm(outline),
         holes: Vec::new(),
     };
     let plate_id = format!("{}/plate", c.id);
     if let Err(e) = region.validate(ARC_END_TOL_MM) {
-        return Err(SolidError::new(
-            SolidErrorKind::InvalidTree,
-            format!("the fin outline is not a closed outline once in millimetres: {e}"),
-        )
+        return Err(invalid(format!(
+            "the fin outline is not a closed outline once in millimetres: {e}"
+        ))
         .at_node(plate_id));
     }
     // The extrude runs from z = 0 up; the part frame has the plate centred
@@ -89,22 +136,396 @@ pub fn fin_set(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Part, SolidErr
             height: thickness,
         },
     );
-    let body = Node::new(
+    Ok(Node::new(
         c.id.clone(),
         Some(&c.id),
         Op::Transform {
             m: translation([0.0, 0.0, -0.5 * thickness]),
             child: Box::new(plate),
         },
+    ))
+}
+
+/// The ends of the root run along the chord, millimetres: 0 and the root
+/// chord, and for a freeform outline its first and last points.
+fn root_run_mm(shape: &EvalShape) -> [f64; 2] {
+    match shape {
+        EvalShape::TrapezoidalFinSet { root_chord, .. }
+        | EvalShape::EllipticalFinSet { root_chord, .. } => [0.0, mm(*root_chord)],
+        EvalShape::FreeformFinSet { points, .. } => match (points.first(), points.last()) {
+            (Some(a), Some(b)) => [mm(a[0].min(b[0])), mm(a[0].max(b[0]))],
+            _ => [0.0, 0.0],
+        },
+        _ => [0.0, 0.0],
+    }
+}
+
+/// One station of a shaped fin, millimetres.
+#[derive(Debug, Clone, Copy)]
+struct Station {
+    y: f64,
+    x_le: f64,
+    chord: f64,
+    /// The chord in metres, as `rw-geom` draws the section from it.
+    chord_m: f64,
+}
+
+impl Station {
+    fn x_te(&self) -> f64 {
+        self.x_le + self.chord
+    }
+}
+
+/// The plane of a section at span `y` whose leading edge is at `x_le`: the
+/// section's `u` runs along +X (the chord) and its `v` along +Z (the
+/// thickness).
+fn span_frame(x_le: f64, y: f64) -> Mat34 {
+    [
+        [1.0, 0.0, 0.0, x_le],
+        [0.0, 0.0, -1.0, y],
+        [0.0, 1.0, 0.0, 0.0],
+    ]
+}
+
+/// A box from `lo` to `hi`, as an extrude along +Z.
+fn cuboid(id: String, source: &str, lo: [f64; 3], hi: [f64; 3]) -> Node {
+    let plate = Node::new(
+        format!("{id}/plate"),
+        Some(source),
+        Op::Extrude {
+            region: Region2 {
+                outer: lines(&[
+                    [lo[0], lo[1]],
+                    [hi[0], lo[1]],
+                    [hi[0], hi[1]],
+                    [lo[0], hi[1]],
+                ]),
+                holes: Vec::new(),
+            },
+            height: hi[2] - lo[2],
+        },
     );
-    Ok(Part {
-        id: c.id.clone(),
-        bodies: vec![body],
-        expect: vec![Topology::SIMPLE],
-        instances: fin_instances(ctx, c, fins, mm(root_chord)),
-        rest: Rest::AsBuilt,
-        coaxial_radius_mm: None,
-    })
+    Node::new(
+        id,
+        Some(source),
+        Op::Transform {
+            m: translation([0.0, 0.0, lo[2]]),
+            child: Box::new(plate),
+        },
+    )
+}
+
+/// A closed path of lines through `points`.
+fn lines(points: &[Point2]) -> Contour2 {
+    Contour2::Path {
+        start: points[0],
+        segs: points[1..]
+            .iter()
+            .map(|to| Seg2::Line { to: *to })
+            .chain(std::iter::once(Seg2::Line { to: points[0] }))
+            .collect(),
+    }
+}
+
+/// The tab as `(fore end, aft end, height)`, millimetres, by the rule
+/// `rw_geom::contours::fin_outline` builds it with: none without a height
+/// and a length, an end within a grid step of an end of the root taken to
+/// be at it.
+fn tab_mm(fins: &EvalFinCommon, root: [f64; 2]) -> Option<(f64, f64, f64)> {
+    let t = fins
+        .tab
+        .as_ref()
+        .filter(|t| t.height > 0.0 && t.length > 0.0)?;
+    let (mut a, mut b, h) = (mm(t.offset), mm(t.offset + t.length), mm(t.height));
+    if (a - root[0]).abs() <= SNAP_MM {
+        a = root[0];
+    }
+    if (b - root[1]).abs() <= SNAP_MM {
+        b = root[1];
+    }
+    (h > 0.0 && b > a).then_some((a, b, h))
+}
+
+/// A fin with a `rounded`, `airfoil` or `wedge` section: the loft through
+/// its span stations (one on each side of a step), cut down to the outline
+/// where the planform needs it, and joined to its tab.
+fn shaped_fin(
+    ctx: &ProduceCtx<'_>,
+    c: &EvalComponent,
+    fins: &EvalFinCommon,
+) -> Result<Node, SolidError> {
+    let id = &c.id;
+    let kind = fins.cross_section;
+    let tol_m = ctx.tolerance_mm / 1000.0;
+    let no_span = || {
+        SolidError::new(
+            SolidErrorKind::NotExportable,
+            "the fin has no volume: it needs a span and a chord",
+        )
+    };
+    let spans = span_stations(&c.shape, tol_m).ok_or_else(no_span)?;
+    // The stations of each loft on the millimetre grid. Two that land on
+    // one height are one station, and a loft left with one station is none.
+    let mut runs: Vec<Vec<Station>> = Vec::new();
+    for run in spans.runs() {
+        let mut stations: Vec<Station> = Vec::with_capacity(run.len());
+        for s in run {
+            let station = Station {
+                y: mm(s.y),
+                x_le: mm(s.x_le),
+                chord: mm(s.chord),
+                chord_m: s.chord,
+            };
+            if station.chord > 0.0 && stations.last().is_none_or(|l| station.y > l.y) {
+                stations.push(station);
+            }
+        }
+        if stations.len() >= 2 {
+            runs.push(stations);
+        }
+    }
+    let Some(root) = runs.first().map(|run| run[0]) else {
+        return Err(no_span());
+    };
+    let chords = runs.iter().flatten().map(|s| s.chord_m);
+    let (least, most) = chords.fold((f64::INFINITY, 0.0_f64), |(lo, hi), c| {
+        (lo.min(c), hi.max(c))
+    });
+    let params = section_params_between(kind, least, most, fins.thickness, tol_m);
+    let section_at = |station: &Station, y: f64, node: &str| -> Result<LoftSection, SolidError> {
+        let contour =
+            section_contour(kind, station.chord_m, fins.thickness, &params).ok_or_else(|| {
+                invalid("a fin section cannot be drawn at one of its stations").at_node(node)
+            })?;
+        Ok(LoftSection {
+            frame: span_frame(station.x_le, y),
+            contour: contour_mm(&contour),
+        })
+    };
+
+    // Half the tab's thickness, as the sections have it: the height of a
+    // flat of a rounded section and of a wedge's trailing edge.
+    let half = mm(0.5 * fins.thickness);
+    let tab = tab_mm(fins, root_run_mm(&c.shape)).filter(|_| root.y == 0.0);
+    // How far the root section is copied below the root line.
+    let join = tab.map(|(_, _, h)| snap_mm((0.5 * h).min(MAX_TAB_JOIN_MM)));
+    let notched = !spans.planform.is_empty();
+    // The loft is the fin when nothing is cut from it or joined to it.
+    let bare = !notched && tab.is_none();
+    let lofts_id = if bare {
+        id.clone()
+    } else {
+        format!("{id}/loft")
+    };
+    let mut lofts: Vec<Node> = Vec::with_capacity(runs.len());
+    for (k, run) in runs.iter().enumerate() {
+        let node_id = if runs.len() == 1 {
+            lofts_id.clone()
+        } else {
+            format!("{id}/loft-{k}")
+        };
+        let mut sections: Vec<LoftSection> = Vec::with_capacity(run.len() + 1);
+        if let (0, Some(depth)) = (k, join) {
+            sections.push(section_at(&root, -depth, &node_id)?);
+        }
+        for station in run {
+            sections.push(section_at(station, station.y, &node_id)?);
+        }
+        lofts.push(Node::new(node_id, Some(id), Op::Loft { sections }));
+    }
+    // A stepped outline: the lofts on either side of each step, which share
+    // the part of the step's plane that both sections cover.
+    let mut blade = if lofts.len() == 1 {
+        lofts.remove(0)
+    } else {
+        Node::new(lofts_id, Some(id), Op::Union(lofts))
+    };
+    if notched {
+        let stations: Vec<Station> = runs.iter().flatten().copied().collect();
+        let drop = join.map(|depth| depth + OVERSHOOT_MM);
+        let trim = planform_prism(id, &spans.planform, &stations, drop, half)?;
+        let trimmed_id = if tab.is_none() {
+            id.clone()
+        } else {
+            format!("{id}/trimmed")
+        };
+        blade = Node::new(trimmed_id, Some(id), Op::Intersection(vec![blade, trim]));
+    }
+    let (Some((a, b, height)), Some(depth)) = (tab, join) else {
+        return Ok(blade);
+    };
+
+    // Below the root line the loft is kept only inside the tab: what lies
+    // fore of it, aft of it and (an airfoil is 1.0003 of the thickness at
+    // its thickest) proud of its faces is cut away. A cutter is left out
+    // where the tab reaches the end of the root section, so no cutter face
+    // is flush with the section's edge.
+    let reach = 2.0 * half + OVERSHOOT_MM;
+    let (y0, y1) = (-(depth + OVERSHOOT_MM), 0.0);
+    let (x0, x1) = (root.x_le - OVERSHOOT_MM, root.x_te() + OVERSHOOT_MM);
+    let mut cutters: Vec<Node> = Vec::new();
+    if a > root.x_le + SNAP_MM {
+        cutters.push(cuboid(
+            format!("{id}/root-fore"),
+            id,
+            [x0, y0, -reach],
+            [a, y1, reach],
+        ));
+    }
+    if b < root.x_te() - SNAP_MM {
+        cutters.push(cuboid(
+            format!("{id}/root-aft"),
+            id,
+            [b, y0, -reach],
+            [x1, y1, reach],
+        ));
+    }
+    if kind == FinCrossSection::Airfoil {
+        cutters.push(cuboid(
+            format!("{id}/root-over"),
+            id,
+            [x0, y0, half],
+            [x1, y1, reach],
+        ));
+        cutters.push(cuboid(
+            format!("{id}/root-under"),
+            id,
+            [x0, y0, -reach],
+            [x1, y1, -half],
+        ));
+    }
+    if !cutters.is_empty() {
+        blade = Node::new(
+            format!("{id}/blade"),
+            Some(id),
+            Op::Difference {
+                base: Box::new(blade),
+                cutters,
+            },
+        );
+    }
+    let plate = cuboid(format!("{id}/tab"), id, [a, -height, -half], [b, 0.0, half]);
+    Ok(Node::new(
+        id.clone(),
+        Some(id),
+        Op::Union(vec![blade, plate]),
+    ))
+}
+
+/// The extrude a loft over the envelope of a notched outline is cut down
+/// with: the outline (metres, counter-clockwise), thick enough to
+/// hold any section.
+///
+/// The loft's leading and trailing edges run along the outline wherever
+/// the outline is its own envelope. So that the two surfaces share those
+/// edges exactly and do not cross each other at the scale of the grid, each
+/// corner of the outline that sits on a station's leading or trailing edge
+/// takes that station's numbers, and an edge of the outline that passes
+/// through a station's leading or trailing edge gets a corner there.
+///
+/// `drop` is how far below the root line the loft's copy of the root
+/// section must survive (a tab is being joined): the outline's edges on the
+/// root line are let down by that much.
+fn planform_prism(
+    id: &str,
+    planform: &[Point2],
+    stations: &[Station],
+    drop: Option<f64>,
+    half: f64,
+) -> Result<Node, SolidError> {
+    let node_id = format!("{id}/outline");
+    // The corner of a station's leading or trailing edge that `x` is at.
+    let edge_of = |station: &Station, x: f64| {
+        if (x - station.x_le).abs() <= SNAP_MM {
+            Some(station.x_le)
+        } else if (x - station.x_te()).abs() <= SNAP_MM {
+            Some(station.x_te())
+        } else {
+            None
+        }
+    };
+    let corners: Vec<Point2> = planform
+        .iter()
+        .map(|p| {
+            let (x, y) = (mm(p[0]), mm(p[1]));
+            // Two stations share a height at a step.
+            let mut at = stations.iter().filter(|s| (s.y - y).abs() <= SNAP_MM);
+            match at.clone().next() {
+                Some(first) => [at.find_map(|s| edge_of(s, x)).unwrap_or(x), first.y],
+                None => [x, y],
+            }
+        })
+        .collect();
+    let n = corners.len();
+    let mut outline: Vec<Point2> = Vec::with_capacity(2 * n);
+    let mut push = |p: Point2| {
+        if outline.last() != Some(&p) {
+            outline.push(p);
+        }
+    };
+    for i in 0..n {
+        let (p, q) = (corners[i], corners[(i + 1) % n]);
+        push(p);
+        if p[1] == q[1] {
+            // An edge on the root line, travelled aft: let down for the tab.
+            if let Some(depth) = drop
+                && p[1] == 0.0
+                && q[0] > p[0]
+            {
+                push([p[0], -depth]);
+                push([q[0], -depth]);
+            }
+            continue;
+        }
+        let (low, high) = (p[1].min(q[1]), p[1].max(q[1]));
+        let mut added: Vec<Point2> = stations
+            .iter()
+            .filter(|s| s.y > low && s.y < high)
+            .filter_map(|s| {
+                let x = p[0] + (q[0] - p[0]) * ((s.y - p[1]) / (q[1] - p[1]));
+                edge_of(s, x).map(|x| [x, s.y])
+            })
+            .collect();
+        if q[1] < p[1] {
+            added.reverse();
+        }
+        for v in added {
+            push(v);
+        }
+    }
+    while outline.len() > 1 && outline.first() == outline.last() {
+        outline.pop();
+    }
+    if outline.len() < 3 {
+        return Err(invalid("the fin outline has fewer than three corners").at_node(node_id));
+    }
+    let region = Region2 {
+        outer: lines(&outline),
+        holes: Vec::new(),
+    };
+    if let Err(e) = region.validate(ARC_END_TOL_MM) {
+        return Err(invalid(format!(
+            "the fin outline is not a closed outline once in millimetres: {e}"
+        ))
+        .at_node(node_id));
+    }
+    let reach = 2.0 * half + OVERSHOOT_MM;
+    let plate = Node::new(
+        format!("{node_id}/plate"),
+        Some(id),
+        Op::Extrude {
+            region,
+            height: 2.0 * reach,
+        },
+    );
+    Ok(Node::new(
+        node_id,
+        Some(id),
+        Op::Transform {
+            m: translation([0.0, 0.0, -reach]),
+            child: Box::new(plate),
+        },
+    ))
 }
 
 /// The outer radius of the body the fin stands on, millimetres: half the
@@ -140,10 +561,9 @@ fn fin_instances(
     ctx: &ProduceCtx<'_>,
     c: &EvalComponent,
     fins: &EvalFinCommon,
-    root_chord_mm: f64,
+    pivot: f64,
 ) -> Vec<Mat34> {
     let station = mm(c.x_fore);
-    let pivot = 0.5 * root_chord_mm;
     let cant = snap_angle(fins.cant);
     let canted = if cant == 0.0 {
         IDENTITY

@@ -1,0 +1,501 @@
+//! Cuts (R1.6) on the printable kit (`fixtures/printable-kit`): the forward
+//! ring and its three vent holes, and variants of them that put a cutter
+//! flush with, through, tangent to and clear of the ring. Parent trees come
+//! from the producers, cutters from `produce::cut::cut_children`, and every
+//! result goes through the mesh backend and the STL writer's f32 check.
+//!
+//! The tests sit in a module named `cut` so that `cargo test -p rw-solid
+//! cut` runs them all.
+
+use std::f64::consts::PI;
+
+use rw_geom::segments::circle_segments;
+use rw_model::{
+    EvalComponent, EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval,
+    parse_source_with_warnings,
+};
+use rw_solid::mesh::check::shell_count;
+use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
+use rw_solid::produce::cut::{CUT_OVERSHOOT_MM, cut_children};
+use rw_solid::produce::{ProduceCtx, produce};
+use rw_solid::tree::{IDENTITY, Node, Op, bounds, contour_box};
+use rw_solid::write::stl::stl;
+use rw_solid::{SolidError, SolidErrorKind};
+
+const TOL: f64 = 0.01;
+
+/// The kit's ring: od 94, id 38, length 6, from station 314 to 320.
+const RING_OUTER: f64 = 47.0;
+const RING_BORE: f64 = 19.0;
+const RING_LENGTH: f64 = 6.0;
+const RING_FORE: f64 = 314.0;
+/// The kit's vents: three holes of diameter 18.
+const VENT_R: f64 = 9.0;
+
+const KIT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../fixtures/printable-kit/rocket.rw.toml"
+));
+
+/// The line of the kit that places the vents.
+const VENTS_AT: &str = r#"attach = { to = "ring_fwd.fore", at = "fore", radial = "33 mm" }"#;
+
+fn model_of(text: &str) -> EvaluatedModel {
+    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("kit source");
+    let mut set = SourceSet::default();
+    set.docs.insert("rocket.rw.toml".to_string(), doc);
+    eval(&set, &EvalOptions::default())
+}
+
+fn kit() -> EvaluatedModel {
+    let model = model_of(KIT);
+    assert_eq!(model.components.len(), 14, "{:#?}", model.diagnostics);
+    model
+}
+
+/// The kit with one piece of its text replaced.
+fn kit_with(from: &str, to: &str) -> EvaluatedModel {
+    assert!(KIT.contains(from), "the kit no longer holds {from:?}");
+    model_of(&KIT.replacen(from, to, 1))
+}
+
+/// The kit with the vents `radial` millimetres from the axis.
+fn kit_vents_at(radial: f64) -> EvaluatedModel {
+    let to = VENTS_AT.replace("33 mm", &format!("{radial} mm"));
+    kit_with(VENTS_AT, &to)
+}
+
+/// The kit with the vents replaced by one cut ring on the forward ring's
+/// axis, from its fore face: outer and inner diameter and length in
+/// millimetres.
+fn kit_coaxial_cut(od: f64, id: f64, length: f64) -> EvaluatedModel {
+    let vents = &KIT[KIT.find("[c.vents]").unwrap()..KIT.find("[c.boattail]").unwrap()];
+    let cut = format!(
+        "[c.vents]\ntype = \"centering_ring\"\nname = \"Groove\"\n\
+         attach = {{ to = \"ring_fwd.fore\", at = \"fore\" }}\ncut = true\n\
+         length = \"{length} mm\"\nod = \"{od} mm\"\nid = \"{id} mm\"\n\n"
+    );
+    model_of(&KIT.replacen(vents, &cut, 1))
+}
+
+fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
+    model.components.iter().find(|c| c.id == id).expect(id)
+}
+
+fn ctx(model: &EvaluatedModel) -> ProduceCtx<'_> {
+    ProduceCtx {
+        model,
+        tolerance_mm: TOL,
+    }
+}
+
+/// The forward ring as the producer builds it, in the body frame.
+fn ring_tree(model: &EvaluatedModel) -> Node {
+    let part = produce(&ctx(model), component(model, "ring_fwd")).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(part.bodies.len(), 1);
+    part.body_at(0, 0).unwrap()
+}
+
+/// The forward ring with its cut children subtracted, and the cut count.
+fn cut_ring(model: &EvaluatedModel) -> (Node, u32) {
+    assert_eq!(
+        component(model, "vents").parent.as_deref(),
+        Some("ring_fwd"),
+        "R1.7: the cut is the ring's child"
+    );
+    cut_children(&ctx(model), component(model, "ring_fwd"), ring_tree(model))
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn options() -> MeshOptions {
+    MeshOptions {
+        tolerance_mm: TOL,
+        segments: circle_segments(RING_OUTER, TOL),
+    }
+}
+
+fn meshed(tree: &Node) -> MeshSolid {
+    let solid = evaluate(tree, &options()).unwrap_or_else(|e| panic!("{e}"));
+    // R4.8: the solid is still closed once rounded to f32.
+    stl(&solid, "ring_fwd").unwrap_or_else(|e| panic!("{e}"));
+    solid
+}
+
+/// A checked solid, or a typed error that names the node: what a cut at
+/// exact tangency must give (F5). Never an unchecked mesh, never a panic.
+fn checked_or_typed(case: &str, tree: &Node) -> Option<MeshSolid> {
+    let typed = |e: &SolidError| {
+        assert!(
+            matches!(e.kind, SolidErrorKind::CheckFailed | SolidErrorKind::Kernel),
+            "{case}: {e:?}"
+        );
+        assert!(!e.message.is_empty(), "{case}: {e:?}");
+    };
+    match evaluate(tree, &options()) {
+        Ok(solid) => {
+            assert!(solid.volume > 0.0 && solid.parts >= 1, "{case}");
+            match stl(&solid, "ring_fwd") {
+                Ok(_) => {
+                    println!("{case}: a checked solid, {} mm^3", solid.volume);
+                    Some(solid)
+                }
+                Err(e) => {
+                    typed(&e);
+                    println!("{case}: a typed error from the f32 check: {e}");
+                    None
+                }
+            }
+        }
+        Err(e) => {
+            typed(&e);
+            assert!(e.node.is_some(), "{case}: {e:?}");
+            println!("{case}: a typed error: {e}");
+            None
+        }
+    }
+}
+
+/// R3.4: the mesh volume is within `2 x tolerance x area` of the analytic one.
+fn within_bound(solid: &MeshSolid, analytic: f64) {
+    let bound = 2.0 * TOL * solid.area;
+    let off = (solid.volume - analytic).abs();
+    assert!(
+        off <= bound,
+        "volume {} is {off} from {analytic}, bound {bound}",
+        solid.volume
+    );
+}
+
+fn annulus(outer: f64, inner: f64) -> f64 {
+    PI * (outer * outer - inner * inner)
+}
+
+fn ring_volume() -> f64 {
+    annulus(RING_OUTER, RING_BORE) * RING_LENGTH
+}
+
+/// The area two circles of radius `r` and `big` share, centres `d` apart,
+/// when their edges cross.
+fn lens(r: f64, big: f64, d: f64) -> f64 {
+    let a = ((d * d + r * r - big * big) / (2.0 * d * r)).acos();
+    let b = ((d * d + big * big - r * r) / (2.0 * d * big)).acos();
+    let k = ((-d + r + big) * (d + r - big) * (d - r + big) * (d + r + big)).sqrt();
+    r * r * a + big * big * b - 0.5 * k
+}
+
+/// The cutters of a cut tree, after checking its shape: a difference named
+/// `<id>/cut` whose base is the uncut tree.
+fn cutters<'a>(cut: &'a Node, base: &Node) -> &'a [Node] {
+    assert_eq!(cut.id, format!("{}/cut", base.id));
+    assert_eq!(cut.source, base.source);
+    let Op::Difference {
+        base: kept,
+        cutters,
+    } = &cut.op
+    else {
+        panic!("a cut part is a difference: {:?}", cut.op);
+    };
+    assert_eq!(**kept, *base, "the base is the uncut part, untouched");
+    cutters
+}
+
+/// The x and radius box of a cutter's meridian, and its shift into the body
+/// frame.
+fn cutter_box(node: &Node) -> ([f64; 2], [f64; 2], [f64; 3]) {
+    let (m, solid) = match &node.op {
+        Op::Transform { m, child } => (*m, child.as_ref()),
+        _ => (IDENTITY, node),
+    };
+    let Op::Revolve { profile } = &solid.op else {
+        panic!("a disc cutter is a revolve: {:?}", solid.op);
+    };
+    let (lo, hi) = contour_box(profile);
+    ([lo[0], hi[0]], [lo[1], hi[1]], [m[0][3], m[1][3], m[2][3]])
+}
+
+/// The cut ring keeps the ring's own size: nothing was added to the base.
+fn keeps_the_ring_box(solid: &MeshSolid) {
+    assert_eq!(solid.bbox.min[0], RING_FORE);
+    assert_eq!(solid.bbox.max[0], RING_FORE + RING_LENGTH);
+    for k in 1..3 {
+        assert!((solid.bbox.min[k] + RING_OUTER).abs() < 0.05);
+        assert!((solid.bbox.max[k] - RING_OUTER).abs() < 0.05);
+    }
+}
+
+mod cut {
+    use super::*;
+
+    #[test]
+    fn ring_with_vents_volume() {
+        let model = kit();
+        let base = ring_tree(&model);
+        let (tree, count) = cut_ring(&model);
+        assert_eq!(count, 3);
+
+        // Three cutters, one per instance, each 1 mm past both faces of the
+        // ring (its length is the ring's, so both ends are flush in the
+        // model) and with the model's own diameter.
+        let cutters = cutters(&tree, &base);
+        assert_eq!(cutters.len(), 3);
+        let centres = [[0.0, 33.0], [-28.578_838, -16.5], [28.578_838, -16.5]];
+        for (n, (node, centre)) in cutters.iter().zip(centres).enumerate() {
+            assert_eq!(node.id, format!("ring_fwd/cut/vents-{}", n + 1));
+            assert_eq!(node.source.as_deref(), Some("vents"));
+            let (x, r, shift) = cutter_box(node);
+            assert_eq!(x, [RING_FORE - CUT_OVERSHOOT_MM, 321.0]);
+            assert_eq!(r, [0.0, VENT_R]);
+            assert_eq!(shift, [0.0, centre[0], centre[1]]);
+        }
+        // The plan's box of the part is still the ring's.
+        assert_eq!(bounds(&tree, &IDENTITY), bounds(&base, &IDENTITY));
+
+        let solid = meshed(&tree);
+        assert_eq!(solid.parts, 1);
+        assert_eq!(shell_count(&solid.positions, &solid.triangles), Ok(1));
+        keeps_the_ring_box(&solid);
+        // Every vertex is on one of the ring's two faces: the overshoot left
+        // nothing behind.
+        assert!(
+            solid
+                .positions
+                .iter()
+                .all(|p| p[0] == RING_FORE || p[0] == RING_FORE + RING_LENGTH)
+        );
+
+        let analytic = ring_volume() - 3.0 * PI * VENT_R * VENT_R * RING_LENGTH;
+        assert!((analytic - 30_253.5).abs() < 0.05, "{analytic}");
+        within_bound(&solid, analytic);
+        println!(
+            "ring_fwd with vents: {:.3} mm^3 against {analytic:.3}, bound {:.3}, {} triangles",
+            solid.volume,
+            2.0 * TOL * solid.area,
+            solid.triangles.len()
+        );
+        let uncut = meshed(&base);
+        let removed = uncut.volume - solid.volume;
+        assert!((removed - 3.0 * PI * VENT_R * VENT_R * RING_LENGTH).abs() < 0.002 * removed);
+
+        // The holes are where the model puts them, at the stated diameter:
+        // the nearest material is on the hole's circle, never inside it.
+        for centre in centres {
+            let from = |p: &[f64; 3]| (p[1] - centre[0]).hypot(p[2] - centre[1]);
+            let nearest = solid.positions.iter().map(from).fold(f64::MAX, f64::min);
+            assert!((nearest - VENT_R).abs() < 1.0e-6, "{centre:?}: {nearest}");
+        }
+    }
+
+    #[test]
+    fn part_without_cut_children_is_unchanged() {
+        let model = kit();
+        let parent = component(&model, "ring_aft");
+        let part = produce(&ctx(&model), parent).unwrap();
+        let tree = part.body_at(0, 0).unwrap();
+        let (same, count) = cut_children(&ctx(&model), parent, tree.clone()).unwrap();
+        assert_eq!(count, 0);
+        assert_eq!(same, tree);
+        // The motor mount carries the rings, but they are not cuts.
+        let parent = component(&model, "mount");
+        let tree = produce(&ctx(&model), parent)
+            .unwrap()
+            .body_at(0, 0)
+            .unwrap();
+        let (same, count) = cut_children(&ctx(&model), parent, tree.clone()).unwrap();
+        assert_eq!((count, &same), (0, &tree));
+    }
+
+    #[test]
+    fn flush_cut_pocket_keeps_its_floor() {
+        // Half as deep as the ring: flush with the fore face only. The fore
+        // end goes 1 mm past it; the floor of the pocket stays at 317.
+        let model = kit_with(
+            "length = \"6 mm\"\nod = \"18 mm\"",
+            "length = \"3 mm\"\nod = \"18 mm\"",
+        );
+        let base = ring_tree(&model);
+        let (tree, count) = cut_ring(&model);
+        assert_eq!(count, 3);
+        for node in cutters(&tree, &base) {
+            let (x, r, _) = cutter_box(node);
+            assert_eq!(x, [313.0, 317.0]);
+            assert_eq!(r, [0.0, VENT_R]);
+        }
+        let solid = meshed(&tree);
+        assert_eq!(solid.parts, 1);
+        keeps_the_ring_box(&solid);
+        within_bound(&solid, ring_volume() - 3.0 * PI * VENT_R * VENT_R * 3.0);
+        // Floors at 317 exactly, and nothing else between the faces.
+        assert!(solid.positions.iter().any(|p| p[0] == 317.0));
+        assert!(
+            solid
+                .positions
+                .iter()
+                .all(|p| [RING_FORE, 317.0, 320.0].contains(&p[0]))
+        );
+    }
+
+    #[test]
+    fn flush_cut_on_the_axis_passes_the_outer_surface_and_the_bore() {
+        // A rebate: flush with the fore face and the outer surface.
+        let model = kit_coaxial_cut(94.0, 80.0, 3.0);
+        let base = ring_tree(&model);
+        let (tree, count) = cut_ring(&model);
+        assert_eq!(count, 1);
+        let [node] = cutters(&tree, &base) else {
+            panic!("one cutter");
+        };
+        assert_eq!(node.id, "ring_fwd/cut/vents-1");
+        assert!(
+            matches!(node.op, Op::Revolve { .. }),
+            "on the axis: no transform"
+        );
+        let (x, r, _) = cutter_box(node);
+        assert_eq!((x, r), ([313.0, 317.0], [40.0, 48.0]));
+        let solid = meshed(&tree);
+        assert_eq!(solid.parts, 1);
+        keeps_the_ring_box(&solid);
+        within_bound(&solid, ring_volume() - annulus(47.0, 40.0) * 3.0);
+
+        // A counterbore right through: flush with both faces and the bore.
+        let model = kit_coaxial_cut(50.0, 38.0, 6.0);
+        let base = ring_tree(&model);
+        let (tree, count) = cut_ring(&model);
+        assert_eq!(count, 1);
+        let [node] = cutters(&tree, &base) else {
+            panic!("one cutter");
+        };
+        let (x, r, _) = cutter_box(node);
+        assert_eq!((x, r), ([313.0, 321.0], [18.0, 25.0]));
+        let solid = meshed(&tree);
+        assert_eq!(solid.parts, 1);
+        keeps_the_ring_box(&solid);
+        within_bound(&solid, annulus(47.0, 25.0) * RING_LENGTH);
+        // The bore is now 50 across, on the ring's own polygon.
+        let nearest = solid
+            .positions
+            .iter()
+            .map(|p| p[1].hypot(p[2]))
+            .fold(f64::MAX, f64::min);
+        assert!((nearest - 25.0).abs() < 1.0e-9, "{nearest}");
+    }
+
+    #[test]
+    fn cutter_bore_keeps_what_is_inside_it() {
+        // Deviation 5: a ring-shaped cutter removes its wall. Through the
+        // whole length that leaves two rings, one inside the other.
+        let model = kit_coaxial_cut(70.0, 60.0, 6.0);
+        let base = ring_tree(&model);
+        let (tree, count) = cut_ring(&model);
+        assert_eq!(count, 1);
+        let [node] = cutters(&tree, &base) else {
+            panic!("one cutter");
+        };
+        let (x, r, _) = cutter_box(node);
+        assert_eq!((x, r), ([313.0, 321.0], [30.0, 35.0]));
+        let solid = meshed(&tree);
+        assert_eq!(solid.parts, 2);
+        within_bound(&solid, ring_volume() - annulus(35.0, 30.0) * RING_LENGTH);
+    }
+
+    #[test]
+    fn hole_through_the_outer_surface_is_a_notch() {
+        // Centres 42 out: each hole crosses the outer surface, which it has
+        // no face in. The ends still overshoot.
+        let model = kit_vents_at(42.0);
+        let base = ring_tree(&model);
+        let (tree, count) = cut_ring(&model);
+        assert_eq!(count, 3);
+        for node in cutters(&tree, &base) {
+            let (x, r, _) = cutter_box(node);
+            assert_eq!((x, r), ([313.0, 321.0], [0.0, VENT_R]));
+        }
+        let solid = meshed(&tree);
+        assert_eq!(solid.parts, 1);
+        // The first notch takes the ring's top (+Z) with it; its length and
+        // its width across the other two notches stay.
+        assert_eq!(solid.bbox.min[0], RING_FORE);
+        assert_eq!(solid.bbox.max[0], RING_FORE + RING_LENGTH);
+        assert!((solid.bbox.min[2] + RING_OUTER).abs() < 0.05);
+        // The two circles cross at this height.
+        let shoulder = (42.0 * 42.0 + RING_OUTER * RING_OUTER - VENT_R * VENT_R) / (2.0 * 42.0);
+        assert!(
+            (solid.bbox.max[2] - shoulder).abs() < 0.05,
+            "{:?}",
+            solid.bbox
+        );
+        let removed = 3.0 * lens(VENT_R, RING_OUTER, 42.0) * RING_LENGTH;
+        within_bound(&solid, ring_volume() - removed);
+    }
+
+    #[test]
+    fn tangent_hole_gives_a_checked_solid_or_a_typed_error() {
+        // F5. 28 out: each hole touches the bore along a line. 38 out: each
+        // touches the outer surface from inside. Either way the model
+        // removes three whole holes.
+        let analytic = ring_volume() - 3.0 * PI * VENT_R * VENT_R * RING_LENGTH;
+        for radial in [RING_BORE + VENT_R, RING_OUTER - VENT_R] {
+            let model = kit_vents_at(radial);
+            let base = ring_tree(&model);
+            let (tree, count) = cut_ring(&model);
+            assert_eq!(count, 3, "a tangent hole is still a cut");
+            assert_eq!(cutters(&tree, &base).len(), 3);
+            let case = format!("holes {radial} mm out");
+            if let Some(solid) = checked_or_typed(&case, &tree) {
+                keeps_the_ring_box(&solid);
+                within_bound(&solid, analytic);
+            }
+        }
+        // A hole that touches the outer surface from outside removes
+        // nothing: it is left out, and the ring is the ring.
+        let model = kit_vents_at(RING_OUTER + VENT_R);
+        let base = ring_tree(&model);
+        let (tree, count) = cut_ring(&model);
+        assert_eq!((count, &tree), (0, &base));
+    }
+
+    #[test]
+    fn cut_that_only_touches_or_misses_is_left_out() {
+        // Behind the ring, fore face on the ring's aft face.
+        let to = VENTS_AT.replace("at = \"fore\"", "at = \"fore\", offset = \"6 mm\"");
+        let model = kit_with(VENTS_AT, &to);
+        let vents = component(&model, "vents");
+        assert!((vents.x_fore - 0.320).abs() < 1.0e-9, "{}", vents.x_fore);
+        let base = ring_tree(&model);
+        let (tree, count) = cut_ring(&model);
+        assert_eq!((count, &tree), (0, &base));
+        // Inside the bore, off the axis.
+        let model = kit_vents_at(5.0);
+        let base = ring_tree(&model);
+        let (tree, count) = cut_ring(&model);
+        assert_eq!((count, &tree), (0, &base));
+    }
+
+    #[test]
+    fn cut_with_no_solid_is_an_error_naming_it() {
+        // A cut is never dropped silently: a disc with no diameter fails
+        // the ring's export and names the cut.
+        let mut model = kit();
+        let vents = model
+            .components
+            .iter_mut()
+            .find(|c| c.id == "vents")
+            .unwrap();
+        vents.shape = EvalShape::Bulkhead {
+            length: 0.006,
+            od: 0.0,
+        };
+        let err = cut_children(
+            &ctx(&model),
+            component(&model, "ring_fwd"),
+            ring_tree(&model),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, SolidErrorKind::NotExportable);
+        assert_eq!(err.component.as_deref(), Some("vents"));
+        assert!(
+            err.message
+                .starts_with("this cut of ring_fwd has no solid: "),
+            "{err}"
+        );
+    }
+}

@@ -10,9 +10,10 @@
 use serde::{Deserialize, Serialize};
 
 use rw_geom::segments::{MIN_CIRCLE_SEGMENTS, circle_segments};
-use rw_model::{ComponentType, Diagnostic, EvaluatedModel};
+use rw_model::{ComponentType, Diagnostic, EvalComponent, EvaluatedModel};
 
 use crate::error::{SolidError, SolidErrorKind};
+use crate::fuse::merge;
 use crate::outline::{is_flat, outline};
 use crate::place::{Placement, Rest, bed_offsets, print_place_tree};
 use crate::produce::{ProduceCtx, apply_cuts, apply_tab_slots, exportable, produce};
@@ -291,14 +292,32 @@ pub const REASON_NO_STEP: &str = "This build cannot write STEP";
 
 /// Plans the export of `request` from `model`.
 ///
-/// Errors (R6.3): an unknown component id; a kind that cannot be exported or
-/// a part with no volume; an option out of range; a format that cannot hold
-/// the selection; STEP in a build without it (`caps.step`); an empty
-/// selection.
+/// The selection is the ids of `request.components` in the order given, an
+/// id listed twice taken once.
+/// - Without `merge`, each component gives its own solid (one per separate
+///   body), one instance of it (R2.4), with its cut children subtracted
+///   (R1.6) and, unless `tab_slots` is off, a slot for each fin tab that
+///   enters it (R1.8).
+/// - With `merge`, the whole selection is one solid named
+///   `<first-id>-merged` ([`crate::fuse::merge`]): every instance of every
+///   component, children extended into parents that are also selected, and
+///   no slot for a fin set that is in the merge. Its [`PlannedSolid::expect`]
+///   counts one solid until the caller has evaluated it
+///   ([`crate::fuse::expect_after`]), and the caller must run
+///   [`crate::fuse::check_merged`] on the evaluated mesh.
 ///
-/// Built so far: one component id, one instance, `print` and `design`
-/// placement. Several ids, `merge`, `include_children` and `instances = all`
-/// answer [`SolidErrorKind::NotImplemented`].
+/// Files (R7.2): one per solid, named after it, except 3MF, which holds every
+/// solid in one file named after the first id (or the merged solid), the
+/// solids set out along +X in `print` placement. Coaxial solids that share a
+/// file share the segment count of the largest radius among them (R3.2).
+///
+/// Errors (R6.3): an unknown component id; a cut, a kind that cannot be
+/// exported or a part with no volume; an option out of range; a format that
+/// cannot hold the selection; STEP in a build without it (`caps.step`); an
+/// empty selection; two solids that would be written under one file name.
+///
+/// Not built yet, and answered with [`SolidErrorKind::NotImplemented`]:
+/// `include_children`, and `instances = all` without `merge`.
 ///
 /// A solid's tree is in the body frame, with one exception: in `print`
 /// placement a part that rests as built (a single fin, a rail button) is
@@ -312,7 +331,7 @@ pub fn plan(
 ) -> Result<ExportPlan, SolidError> {
     let options = filled_options(request)?;
     let format = request.format;
-    let Some(id) = request.components.first() else {
+    if request.components.is_empty() {
         return Err(if format == PartFormat::Stl {
             SolidError::new(
                 SolidErrorKind::InvalidRequest,
@@ -327,45 +346,30 @@ pub fn plan(
                 ),
             )
         });
-    };
+    }
     not_built_yet(request)?;
 
-    let Some(component) = model.components.iter().find(|c| c.id == *id) else {
-        return Err(SolidError::new(
-            SolidErrorKind::UnknownComponent,
-            "the model has no component with this id",
-        )
-        .for_component(id.clone()));
-    };
-    let named = |e: SolidError| {
-        if e.component.is_some() {
-            e
-        } else {
-            e.for_component(id.clone())
+    let selected = selection(model, &request.components)?;
+    let kinds: Vec<ComponentType> = selected.iter().map(|c| c.shape.component_type()).collect();
+    // A merged solid is never a flat part, whatever went into it.
+    let formats = format_availability(if options.merge { &[] } else { &kinds }, caps);
+    if format.is_outline() {
+        if options.merge {
+            return Err(SolidError::new(
+                SolidErrorKind::WrongFormat,
+                format!("{REASON_NOT_FLAT}, not a merged solid"),
+            ));
         }
-    };
-    let kind = component.shape.component_type();
-    if component.cut {
-        return Err(named(SolidError::new(
-            SolidErrorKind::NotExportable,
-            "a cut is removed from its parent and is not exported as a part",
-        )));
-    }
-    if !exportable(kind) {
-        return Err(named(SolidError::new(
-            SolidErrorKind::NotExportable,
-            format!("a {} has no solid to export", kind.name()),
-        )));
-    }
-    let formats = format_availability(&[kind], caps);
-    if format.is_outline() && !is_flat(kind) {
-        return Err(named(SolidError::new(
-            SolidErrorKind::WrongFormat,
-            format!(
-                "{REASON_NOT_FLAT} (a fin, centering ring, bulkhead or engine block), not a {}",
-                kind.name()
-            ),
-        )));
+        if let Some(c) = selected.iter().find(|c| !is_flat(c.shape.component_type())) {
+            return Err(SolidError::new(
+                SolidErrorKind::WrongFormat,
+                format!(
+                    "{REASON_NOT_FLAT} (a fin, centering ring, bulkhead or engine block), not a {}",
+                    c.shape.component_type().name()
+                ),
+            )
+            .for_component(c.id.clone()));
+        }
     }
     if format == PartFormat::Step && !caps.step {
         return Err(SolidError::new(
@@ -378,15 +382,184 @@ pub fn plan(
         model,
         tolerance_mm: options.tolerance_mm,
     };
-    let part = produce(&ctx, component)?;
+    let mut solids: Vec<PlannedSolid> = Vec::new();
+    // Each solid's largest radius about the body axis, when it is coaxial.
+    let mut coaxial: Vec<Option<f64>> = Vec::new();
+    if options.merge {
+        let ids: Vec<String> = selected.iter().map(|c| c.id.clone()).collect();
+        let (solid, radius) = merged_solid(&ctx, &ids, &options)?;
+        solids.push(solid);
+        coaxial.push(radius);
+    } else {
+        for component in &selected {
+            for (solid, radius) in component_solids(&ctx, component, &options, format)? {
+                solids.push(solid);
+                coaxial.push(radius);
+            }
+        }
+    }
+    if solids.is_empty() {
+        return Err(no_body());
+    }
+
+    let files = if format.holds_several_solids() {
+        // One file: its coaxial solids share one count (R3.2).
+        let largest = coaxial
+            .iter()
+            .flatten()
+            .copied()
+            .fold(None, |a: Option<f64>, r| {
+                Some(a.map_or(r, |known| known.max(r)))
+            });
+        if let Some(r) = largest {
+            let shared = circle_segments(r, options.tolerance_mm);
+            for (solid, own) in solids.iter_mut().zip(&coaxial) {
+                if own.is_some() {
+                    solid.segments = shared;
+                }
+            }
+        }
+        let offsets_mm = if solids.len() > 1 && options.placement == Placement::Print {
+            let boxes = solids
+                .iter()
+                .map(|s| {
+                    bounds(&s.tree, &s.place).ok_or_else(|| {
+                        let e = SolidError::new(
+                            SolidErrorKind::InvalidTree,
+                            "the solid has no bounds to lay out on the bed",
+                        );
+                        match s.component_ids.first() {
+                            Some(id) => e.for_component(id.clone()),
+                            None => e,
+                        }
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            bed_offsets(&boxes)?
+        } else {
+            vec![[0.0; 3]; solids.len()]
+        };
+        // A merged solid's file carries its name; any other 3MF is named
+        // after the first selected id, however many solids it holds.
+        let stem = match solids.first() {
+            Some(merged) if options.merge => merged.name.clone(),
+            _ => first_id(&selected),
+        };
+        vec![PlannedFile {
+            name: format!("{stem}.{}", format.ext()),
+            solids: (0..solids.len()).collect(),
+            offsets_mm,
+        }]
+    } else {
+        solids
+            .iter()
+            .enumerate()
+            .map(|(k, s)| PlannedFile {
+                name: format!("{}.{}", s.name, format.ext()),
+                solids: vec![k],
+                offsets_mm: vec![[0.0; 3]],
+            })
+            .collect()
+    };
+    // Two files of one name would overwrite each other: `nose-part1` beside
+    // the first body of `nose`.
+    for (k, file) in files.iter().enumerate() {
+        if files
+            .iter()
+            .take(k)
+            .any(|earlier| earlier.name == file.name)
+        {
+            return Err(SolidError::new(
+                SolidErrorKind::InvalidRequest,
+                format!(
+                    "two of the selected parts would both be written as {}: export them in separate calls",
+                    file.name
+                ),
+            ));
+        }
+    }
+
+    Ok(ExportPlan {
+        solids,
+        files,
+        skipped: Vec::new(),
+        approximated: Vec::new(),
+        options,
+        formats,
+        diagnostics: Vec::new(),
+    })
+}
+
+/// The first selected id.
+fn first_id(selected: &[&EvalComponent]) -> String {
+    selected.first().map(|c| c.id.clone()).unwrap_or_default()
+}
+
+/// The components `ids` name, in that order, an id listed twice taken once.
+/// Errors: an id the model does not have; a cut; a kind with no solid.
+fn selection<'a>(
+    model: &'a EvaluatedModel,
+    ids: &[String],
+) -> Result<Vec<&'a EvalComponent>, SolidError> {
+    let mut selected: Vec<&EvalComponent> = Vec::with_capacity(ids.len());
+    for id in ids {
+        if selected.iter().any(|c| c.id == *id) {
+            continue;
+        }
+        let Some(component) = model.components.iter().find(|c| c.id == *id) else {
+            return Err(SolidError::new(
+                SolidErrorKind::UnknownComponent,
+                "the model has no component with this id",
+            )
+            .for_component(id.clone()));
+        };
+        let kind = component.shape.component_type();
+        if component.cut {
+            return Err(SolidError::new(
+                SolidErrorKind::NotExportable,
+                "a cut is removed from its parent and is not exported as a part",
+            )
+            .for_component(id.clone()));
+        }
+        if !exportable(kind) {
+            return Err(SolidError::new(
+                SolidErrorKind::NotExportable,
+                format!("a {} has no solid to export", kind.name()),
+            )
+            .for_component(id.clone()));
+        }
+        selected.push(component);
+    }
+    Ok(selected)
+}
+
+/// The solids of one component exported on its own, each with its largest
+/// radius about the body axis when it is coaxial: one solid per separate
+/// body, of the component's first instance, with cuts and tab slots applied.
+fn component_solids(
+    ctx: &ProduceCtx<'_>,
+    component: &EvalComponent,
+    options: &ExportOptions,
+    format: PartFormat,
+) -> Result<Vec<(PlannedSolid, Option<f64>)>, SolidError> {
+    let id = &component.id;
+    let named = |e: SolidError| {
+        if e.component.is_some() {
+            e
+        } else {
+            e.for_component(id.clone())
+        }
+    };
+    let kind = component.shape.component_type();
+    let part = produce(ctx, component)?;
     // The flat outline is what DXF and SVG write, so there it must exist;
     // for a mesh or STEP it only feeds a preview and may be missing.
     let flat = if !is_flat(kind) {
         None
     } else if format.is_outline() {
-        Some(outline(&ctx, component).map_err(named)?)
+        Some(outline(ctx, component).map_err(named)?)
     } else {
-        outline(&ctx, component).ok()
+        outline(ctx, component).ok()
     };
 
     let several = part.bodies.len() > 1;
@@ -397,6 +570,9 @@ pub fn plan(
         } else {
             id.clone()
         };
+        // A part that rests as built (a fin, a rail button) is never a
+        // parent, so it has no cuts and no slots; the hooks need the body
+        // frame, which this path leaves out.
         let as_built = options.placement == Placement::Print && part.rest == Rest::AsBuilt;
         let (tree, cuts, tab_slots) = if as_built {
             let Some(flat_part) = part.bodies.get(k) else {
@@ -407,9 +583,9 @@ pub fn plan(
             let Some(tree) = part.body_at(k, 0) else {
                 return Err(named(no_body()));
             };
-            let (tree, cuts) = apply_cuts(&ctx, component, tree).map_err(named)?;
+            let (tree, cuts) = apply_cuts(ctx, component, tree).map_err(named)?;
             let (tree, tab_slots) = if options.tab_slots {
-                apply_tab_slots(&ctx, component, tree, options.slot_clearance_mm, &[])
+                apply_tab_slots(ctx, component, tree, options.slot_clearance_mm, &[])
                     .map_err(named)?
             } else {
                 (tree, 0)
@@ -427,63 +603,58 @@ pub fn plan(
         let segments = radius.map_or(MIN_CIRCLE_SEGMENTS, |r| {
             circle_segments(r, options.tolerance_mm)
         });
-        solids.push(PlannedSolid {
-            name,
-            component_ids: vec![id.clone()],
+        solids.push((
+            PlannedSolid {
+                name,
+                component_ids: vec![id.clone()],
+                instance: None,
+                tree,
+                place,
+                segments,
+                cuts,
+                tab_slots,
+                outline: flat.clone(),
+                expect: *expect,
+            },
+            part.coaxial_radius_mm,
+        ));
+    }
+    Ok(solids)
+}
+
+/// The one solid of a merged selection (R2.3), with its largest radius about
+/// the body axis when a member is coaxial.
+fn merged_solid(
+    ctx: &ProduceCtx<'_>,
+    ids: &[String],
+    options: &ExportOptions,
+) -> Result<(PlannedSolid, Option<f64>), SolidError> {
+    let merged = merge(ctx, ids, options.tab_slots, options.slot_clearance_mm)?;
+    let place = merged.place(options.placement).map_err(|e| {
+        match (e.component.is_some(), merged.component_ids.first()) {
+            (false, Some(first)) => e.for_component(first.clone()),
+            _ => e,
+        }
+    })?;
+    let radius = merged.coaxial_radius_mm;
+    let segments = radius.map_or(MIN_CIRCLE_SEGMENTS, |r| {
+        circle_segments(r, options.tolerance_mm)
+    });
+    Ok((
+        PlannedSolid {
+            name: merged.name,
+            component_ids: merged.component_ids,
             instance: None,
-            tree,
+            tree: merged.tree,
             place,
             segments,
-            cuts,
-            tab_slots,
-            outline: flat.clone(),
-            expect: *expect,
-        });
-    }
-
-    let files = if format.holds_several_solids() {
-        let offsets_mm = if several && options.placement == Placement::Print {
-            let boxes = solids
-                .iter()
-                .map(|s| {
-                    bounds(&s.tree, &s.place).ok_or_else(|| {
-                        named(SolidError::new(
-                            SolidErrorKind::InvalidTree,
-                            "the solid has no bounds to lay out on the bed",
-                        ))
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            bed_offsets(&boxes).map_err(named)?
-        } else {
-            vec![[0.0; 3]; solids.len()]
-        };
-        vec![PlannedFile {
-            name: format!("{id}.{}", format.ext()),
-            solids: (0..solids.len()).collect(),
-            offsets_mm,
-        }]
-    } else {
-        solids
-            .iter()
-            .enumerate()
-            .map(|(k, s)| PlannedFile {
-                name: format!("{}.{}", s.name, format.ext()),
-                solids: vec![k],
-                offsets_mm: vec![[0.0; 3]],
-            })
-            .collect()
-    };
-
-    Ok(ExportPlan {
-        solids,
-        files,
-        skipped: Vec::new(),
-        approximated: Vec::new(),
-        options,
-        formats,
-        diagnostics: Vec::new(),
-    })
+            cuts: merged.cuts,
+            tab_slots: merged.tab_slots,
+            outline: None,
+            expect: merged.expect,
+        },
+        radius,
+    ))
 }
 
 /// Whether each format of [`PartFormat::ALL`] can be written for parts of
@@ -577,15 +748,12 @@ fn filled_options(request: &PartRequest) -> Result<ExportOptions, SolidError> {
 }
 
 /// The options the planner does not act on yet, each refused by name so a
-/// caller never gets one solid where it asked for several.
+/// caller never gets one solid where it asked for several. A merge always
+/// takes every instance (R2.4), so `instances = all` is no different there.
 fn not_built_yet(request: &PartRequest) -> Result<(), SolidError> {
-    let what = if request.components.len() > 1 {
-        "exporting several components in one call is not built yet: pass one component id"
-    } else if request.merge {
-        "`merge` is not built yet: parts are exported one at a time"
-    } else if request.include_children {
+    let what = if request.include_children {
         "`include_children` is not built yet: pass the id of each part"
-    } else if request.instances == Instances::All {
+    } else if request.instances == Instances::All && !request.merge {
         "`instances = all` is not built yet: one instance is exported"
     } else {
         return Ok(());
@@ -601,11 +769,14 @@ fn no_body() -> SolidError {
 }
 
 /// The largest radius of a tree that is one revolve under transforms alone
-/// (a tube off the body axis): the mesh backend revolves such a tree with
-/// the file's segment count, so that count must come from this radius.
+/// (a tube off the body axis), also when cuts or slots have been taken out
+/// of it: the mesh backend revolves a lone revolve with the file's segment
+/// count, and one under a difference with the count of its own radius, so
+/// either way this radius gives the count the solid is built with.
 fn own_radius_mm(tree: &Node) -> Option<f64> {
     match &tree.op {
         Op::Transform { child, .. } => own_radius_mm(child),
+        Op::Difference { base, .. } => own_radius_mm(base),
         Op::Revolve { profile } => Some(contour_box(profile).1[1]),
         _ => None,
     }
@@ -737,6 +908,16 @@ mod tests {
             own_radius_mm(&ring.clone().moved(quarter_turns_y(1))),
             Some(5.0)
         );
+        // A cut or a slot leaves the revolve's radius what it was.
+        let cut = Node::new(
+            "lug/cut",
+            Some("lug"),
+            Op::Difference {
+                base: Box::new(ring.clone().moved(quarter_turns_y(1))),
+                cutters: vec![ring.clone()],
+            },
+        );
+        assert_eq!(own_radius_mm(&cut), Some(5.0));
         let union = Node::new("u", None, Op::Union(vec![ring]));
         assert_eq!(own_radius_mm(&union), None);
     }

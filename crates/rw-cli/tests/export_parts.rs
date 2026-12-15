@@ -2,11 +2,13 @@
 //! <id> ...` (component export, R7.3) and the errors of R6.3.
 //! `cargo test -p rw-cli --test export_parts`.
 //!
-//! One component exports to STL. The contract lists every other part format
-//! and option before it is built, so the rest of the cases pin the stable
-//! answer a surface can rely on: STEP from a build without the backend, the
-//! formats and options not built yet, a part format with nothing selected,
-//! a dry run that writes nothing and records no history step.
+//! Components export to STL: one solid and one file each, with tab slots
+//! and cut children applied, or the whole selection merged into one solid.
+//! The contract lists every other part format and option before it is
+//! built, so the rest of the cases pin the stable answer a surface can rely
+//! on: STEP from a build without the backend, the formats and options not
+//! built yet, a part format with nothing selected, a dry run that writes
+//! nothing and records no history step.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod common;
@@ -428,19 +430,41 @@ fn stl_part_errors_write_nothing() {
             "`instances = all` is not built yet",
         ),
         (
+            &["export", "stl", "out/", "--component", "body", "--children"],
+            1,
+            "not_implemented",
+            "`include_children` is not built yet",
+        ),
+        // R7.2: several solids cannot go into one STL file.
+        (
+            &[
+                "export",
+                "stl",
+                "out/parts.stl",
+                "--component",
+                "body",
+                "--component",
+                "fins",
+            ],
+            2,
+            "invalid_input",
+            "out/parts.stl` is one file, but this export writes 2 (body.stl, fins.stl); nothing written",
+        ),
+        // Every id of a merge is checked before anything is built.
+        (
             &[
                 "export",
                 "stl",
                 "out/",
                 "--component",
-                "body",
+                "lug",
                 "--component",
-                "fins",
+                "nope",
                 "--merge",
             ],
             1,
-            "not_implemented",
-            "is not built yet",
+            "not_found",
+            "no component `nope`",
         ),
         (
             &["export", "3mf", "out/fins.3mf", "--component", "fins"],
@@ -493,6 +517,242 @@ fn stl_part_errors_write_nothing() {
     );
     assert_eq!(files(t.path()), before, "nothing was written");
     assert!(!Path::new("/tmp/rw-export-parts-outside").exists());
+}
+
+/// R2.1, R7.2, R7.3: `--component` repeats. Each part is a solid in its own
+/// file inside the folder, in the order given, and the plain output has one
+/// line per file. One STL path for several solids is an error with a hint.
+#[test]
+fn several_components_write_a_file_each() {
+    let t = TempProject::fixture(KIT);
+    let args = [
+        "export",
+        "stl",
+        "out/",
+        "--component",
+        "body",
+        "--component",
+        "fins",
+        "--component",
+        "ring_fwd",
+    ];
+    let mut with_json = args.to_vec();
+    with_json.push("--json");
+    let v = stdout_json(&rw(t.path(), &with_json));
+    assert_eq!(v["path"], "out/body.stl");
+    let paths: Vec<&str> = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, ["out/body.stl", "out/fins.stl", "out/ring_fwd.stl"]);
+    let solids = v["solids"].as_array().unwrap();
+    let names: Vec<&str> = solids.iter().map(|s| s["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["body", "fins", "ring_fwd"]);
+    // R6.1: the tube's three tab slots and the ring's three vent holes.
+    let counts: Vec<(u64, u64)> = solids
+        .iter()
+        .map(|s| {
+            (
+                s["cuts"].as_u64().unwrap(),
+                s["tab_slots"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(counts, [(0, 3), (0, 0), (3, 0)]);
+    for (solid, file) in solids.iter().zip(v["files"].as_array().unwrap()) {
+        assert_eq!(solid["parts"], 1, "{solid}");
+        assert_eq!(solid["min_mm"][2], 0.0, "{solid}");
+        assert_eq!(file["solids"], json!([solid["name"]]));
+        let bytes = std::fs::read(t.path().join(file["path"].as_str().unwrap())).unwrap();
+        assert_eq!(bytes.len() as u64, file["bytes"].as_u64().unwrap());
+        assert_eq!(
+            u64::from(u32::from_le_bytes(bytes[80..84].try_into().unwrap())),
+            solid["triangles"].as_u64().unwrap()
+        );
+    }
+    assert_eq!(solids[0]["size_mm"], json!([98.0, 98.0, 240.0]));
+    let ring = solids[2]["volume_mm3"].as_f64().unwrap();
+    assert!((ring - 30_253.5).abs() < 10.0, "{ring}");
+
+    let o = rw(t.path(), &args);
+    assert!(o.status.success(), "{}", stderr(&o));
+    let human = String::from_utf8_lossy(&o.stdout);
+    let lines: Vec<&str> = human.lines().collect();
+    assert_eq!(lines.len(), 3, "{human}");
+    assert!(
+        lines[0].starts_with("wrote out/body.stl: 98 x 98 x 240 mm ("),
+        "{human}"
+    );
+    assert!(
+        lines[1].starts_with("wrote out/fins.stl: 100 x 84 x 3 mm ("),
+        "{human}"
+    );
+    assert!(lines[2].starts_with("wrote out/ring_fwd.stl: 94 x 94 x 6 mm ("));
+
+    // R7.2: the number of solids, not the path, decides the layout.
+    let before = files(t.path());
+    let o = rw(
+        t.path(),
+        &[
+            "export",
+            "stl",
+            "out/kit.stl",
+            "--component",
+            "body",
+            "--component",
+            "fins",
+            "--component",
+            "ring_fwd",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert!(o.stdout.is_empty());
+    assert!(
+        stderr(&o).contains(
+            "out/kit.stl` is one file, but this export writes 3 (body.stl, fins.stl, ring_fwd.stl); nothing written\n"
+        ),
+        "{}",
+        stderr(&o)
+    );
+    assert!(stderr(&o).contains("hint: pass a folder"), "{}", stderr(&o));
+    assert_eq!(files(t.path()), before, "nothing was written");
+}
+
+/// R2.3, R7.2, R7.3: `--merge` unions the selection into one solid named
+/// `<first-id>-merged`, every fin on it, standing on its aft end.
+#[test]
+fn merge_writes_one_solid_named_after_the_first_id() {
+    let t = TempProject::fixture(KIT);
+    let o = rw(
+        t.path(),
+        &[
+            "export",
+            "stl",
+            "out/",
+            "--component",
+            "body",
+            "--component",
+            "fins",
+            "--merge",
+            "--json",
+        ],
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["path"], "out/body-merged.stl");
+    assert_eq!(v["files"].as_array().unwrap().len(), 1);
+    assert_eq!(v["files"][0]["component_ids"], json!(["body", "fins"]));
+    assert_eq!(v["files"][0]["solids"], json!(["body-merged"]));
+    assert_eq!(v["options"]["merge"], true);
+    let solids = v["solids"].as_array().unwrap();
+    assert_eq!(solids.len(), 1);
+    let s = &solids[0];
+    assert_eq!(s["name"], "body-merged");
+    assert_eq!(s["component_ids"], json!(["body", "fins"]));
+    assert_eq!(s["parts"], 1, "the fins are fused to the tube");
+    // The fins are part of the solid, so no slots are cut for their tabs.
+    assert_eq!((&s["cuts"], &s["tab_slots"]), (&json!(0), &json!(0)));
+    assert_eq!(s["min_mm"][2], 0.0);
+    assert_eq!(s["size_mm"][2], 240.0);
+    for axis in 0..2 {
+        let side = s["size_mm"][axis].as_f64().unwrap();
+        assert!((190.0..=230.0).contains(&side), "{s}");
+    }
+    let volume = s["volume_mm3"].as_f64().unwrap();
+    assert!((volume - 196_247.2).abs() < 60.0, "{volume}");
+    let bytes = std::fs::read(t.path().join("out/body-merged.stl")).unwrap();
+    assert!(bytes.starts_with(b"RocketWright STL body-merged (mm)"));
+    assert_eq!(
+        u64::from(u32::from_le_bytes(bytes[80..84].try_into().unwrap())),
+        s["triangles"].as_u64().unwrap()
+    );
+
+    // One solid, so one file path works; the plain output is one line.
+    let o = rw(
+        t.path(),
+        &[
+            "export",
+            "stl",
+            "out/can.stl",
+            "--component",
+            "body",
+            "--component",
+            "fins",
+            "--merge",
+        ],
+    );
+    assert!(o.status.success(), "{}", stderr(&o));
+    let human = String::from_utf8_lossy(&o.stdout);
+    assert_eq!(human.lines().count(), 1, "{human}");
+    assert!(human.starts_with("wrote out/can.stl: "), "{human}");
+    assert!(human.contains(" x 240 mm ("), "{human}");
+    assert_eq!(
+        std::fs::read(t.path().join("out/can.stl")).unwrap(),
+        bytes,
+        "the same solid under another file name"
+    );
+
+    // Parts that do not touch stay apart, and the result says how many.
+    let o = rw(
+        t.path(),
+        &[
+            "export",
+            "stl",
+            "--component",
+            "ring_fwd",
+            "--component",
+            "ring_aft",
+            "--merge",
+            "--dry-run",
+            "--json",
+        ],
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["path"], "ring_fwd-merged.stl");
+    assert_eq!(v["solids"][0]["parts"], 2);
+    assert_eq!(v["solids"][0]["cuts"], 3);
+}
+
+/// R1.8, R7.3: `--no-tab-slots` leaves the tube whole, and
+/// `--slot-clearance` grows each slot by that much a side.
+#[test]
+fn tab_slot_flags_change_the_slots() {
+    let t = TempProject::fixture(KIT);
+    let body = |flags: &[&str]| {
+        let mut args = vec!["export", "stl", "--component", "body", "--dry-run"];
+        args.extend_from_slice(flags);
+        args.push("--json");
+        stdout_json(&rw(t.path(), &args))
+    };
+    let volume = |v: &Value| v["solids"][0]["volume_mm3"].as_f64().unwrap();
+
+    let slotted = body(&[]);
+    assert_eq!(slotted["solids"][0]["tab_slots"], 3);
+    assert_eq!(slotted["options"]["tab_slots"], true);
+    assert_eq!(slotted["options"]["slot_clearance_mm"], 0.0);
+
+    let plain = body(&["--no-tab-slots"]);
+    assert_eq!(plain["solids"][0]["tab_slots"], 0);
+    assert_eq!(plain["options"]["tab_slots"], false);
+    // Three slots of 60 x 3 mm through the 2 mm wall.
+    let removed = volume(&plain) - volume(&slotted);
+    assert!((removed - 1_080.0).abs() < 0.5, "{removed}");
+
+    let loose = body(&["--slot-clearance", "0.2mm"]);
+    assert_eq!(loose["solids"][0]["tab_slots"], 3);
+    assert_eq!(loose["options"]["slot_clearance_mm"], 0.2);
+    // Each slot is now 60.4 x 3.4 mm: 143,532.2 mm^3 in closed form.
+    let removed = volume(&plain) - volume(&loose);
+    assert!((removed - 1_232.16).abs() < 0.5, "{removed}");
+    assert!((volume(&loose) - 143_532.2).abs() < 60.0);
+    for v in [&slotted, &plain, &loose] {
+        assert_eq!(v["solids"][0]["size_mm"], json!([98.0, 98.0, 240.0]));
+        assert_eq!(v["solids"][0]["parts"], 1);
+    }
+    // With the option off the clearance has nothing to act on.
+    let both = body(&["--no-tab-slots", "--slot-clearance", "0.2mm"]);
+    assert_eq!(both["sha256"], plain["sha256"]);
 }
 
 /// R5.6, R6.3: this build has no STEP backend, and says so in one stable
