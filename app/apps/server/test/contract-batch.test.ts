@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { decodePreviewSolid, type RpcResult } from "@rw/contracts";
 import { TestClient, makeValidator } from "@rw/contracts/mock/harness";
 import { AppServer } from "../src/rpc/AppServer.ts";
 import { sidecarBin, tempProject } from "./helpers/harness.ts";
@@ -103,6 +104,33 @@ describe("contract batch (U13)", () => {
     }
     for (const bad of [{ components: "fins" }, { instances: "two" }, { placement: "upright" }, { tolerance: 0.05 }, { bed: ["200 mm", "200 mm"] }, { tab_slots: "no" }]) {
       expect(await c.request("export.file", { projectId, format: "stl", dry_run: true, ...(bad as object) }), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    }
+  });
+
+  it("export.preview checks the request as a dry run and forwards it to the sidecar's internal export_preview", async () => {
+    // A malformed option never reaches the sidecar.
+    for (const bad of [{}, { format: "nope" }, { components: "fins" }, { instances: "two" }, { tolerance: 0.05 }, { bed: ["200 mm"] }]) {
+      expect(await c.request("export.preview", { projectId, ...(bad as object) } as never), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    }
+    // `path`, `allow_outside` and `dry_run` are dropped, not refused: a preview writes nothing, so a page socket may send its dry-run request as it is.
+    const path = join(outside, "preview.stl");
+    const request = { projectId, format: "stl" as const, components: ["fins"] };
+    const r = await c.request("export.preview", { ...request, path, allow_outside: true, dry_run: true } as never);
+    expect(existsSync(path)).toBe(false);
+    if (!r.ok) {
+      // Until the sidecar has the tool (step 7.1) it answers as unknown, which shows the request reached it under that name.
+      expect(r.error).toMatchObject({ code: "internal", message: expect.stringContaining("unknown tool `export_preview`") });
+      return;
+    }
+    const preview = r.result as RpcResult<"export.preview">;
+    const dry = await c.call("export.file", { ...request, dry_run: true });
+    expect(preview.svg).toBeNull();
+    expect(preview.solids.map((s) => s.name)).toEqual((dry.solids ?? []).map((s) => s.name));
+    for (const s of preview.solids) {
+      const { positions, indices } = decodePreviewSolid(s);
+      expect(indices.length, s.name).toBeGreaterThan(0);
+      for (let k = 0; k < 3; k++) expect(s.min_mm[k]!, s.name).toBeLessThanOrEqual(s.max_mm[k]!);
+      expect(positions.length % 3, s.name).toBe(0);
     }
   });
 

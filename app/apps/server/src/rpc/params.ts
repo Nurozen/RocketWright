@@ -1,9 +1,9 @@
 /** Runtime checks for IF10 request params (the wire is untrusted JSON). */
-import { EXPORT_FILE_TYPES, PROJECT_TEMPLATES, type JsonObject, type PageId, type PatchOp, type ProjectTemplate, type schema } from "@rw/contracts";
+import { EXPORT_FILE_TYPES, PROJECT_TEMPLATES, type ExportPreviewIn, type JsonObject, type PageId, type PatchOp, type ProjectTemplate, type schema } from "@rw/contracts";
 import type { ProjectCreateArgs } from "../project/create.ts";
 import { RpcFail } from "./errors.ts";
 
-export const PAGE_IDS: readonly PageId[] = ["assembly", "components", "configurations", "results", "liquid", "propulsion-sim"];
+export const PAGE_IDS: readonly PageId[] = ["assembly", "components", "configurations", "fabricate", "results", "liquid", "propulsion-sim"];
 
 export function isObject(v: unknown): v is JsonObject {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -220,6 +220,15 @@ export function exportFileArgs(p: JsonObject): schema.ExportFileIn {
   }
   if (dryRun) out.dry_run = true;
   return out;
+}
+
+/**
+ * `export.preview` params: the same checks as a dry run of `export.file`, less what only a write uses.
+ * `path`, `allow_outside` and `dry_run` are dropped rather than refused, so the page can send its dry-run request as it is.
+ */
+export function exportPreviewArgs(p: JsonObject): ExportPreviewIn {
+  const { path: _path, allow_outside: _outside, dry_run: _dry, ...rest } = exportFileArgs({ ...p, dry_run: true });
+  return rest;
 }
 
 const RENDER_VIEWS: readonly schema.View[] = ["profile", "fin", "stations", "anchors", "iso", "top", "side", "front", "rear", "exploded", "section"];

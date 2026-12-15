@@ -28,6 +28,7 @@ import { pathToFileURL } from "node:url";
 import { TEST_HOOK_OPS } from "../src/broker.ts";
 import type { BrokerArgs, BrokerCapabilities, BrokerOp, BrokerRequest, BrokerResponse } from "../src/broker.ts";
 import { RPC_METHODS, RPC_PATH, RPC_VERSION } from "../src/rpc.ts";
+import { encodePreviewSolid } from "../src/exportPreview.ts";
 import type {
   EmbedTarget,
   EmbedThread,
@@ -136,6 +137,13 @@ export interface MockOptions {
 }
 
 export const MOCK_CORE_VERSION = "0.0.0-mock";
+/** `export.preview`'s block: 20 x 20 x 10 mm, eight corners, twelve outward triangles. */
+export const MOCK_BLOCK = {
+  positions: [0, 0, 0, 20, 0, 0, 20, 20, 0, 0, 20, 0, 0, 0, 10, 20, 0, 10, 20, 20, 10, 0, 20, 10],
+  indices: [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7],
+} as const;
+const MOCK_PREVIEW_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40"><path d="M0 40 L60 40 L40 0 L0 0 Z" fill="none" stroke="#000" stroke-width="0.1"/></svg>';
 export const SEED_PROJECT_ID = "research-vehicle";
 /** `project.defaults`. */
 export const MOCK_DEFAULT_LOCATION = "/mock/Documents/RocketWright";
@@ -711,6 +719,15 @@ export class MockRpc {
       if (bool(params, "allow_outside")) throw new RpcFail("forbidden", "allow_outside: not on this socket");
       const out = this.fixtures.payload<ExportOut>("tools/export_file.output");
       return { ...out, path: path ?? basename(out.path), ...(dryRun ? { dry_run: true } : {}) };
+    },
+
+    // A small valid preview: a 20 x 20 x 10 mm block on the bed named after the first component, or a 1:1 outline for a flat format.
+    "export.preview": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      const format = str(params, "format")!;
+      const components = Array.isArray(params.components) ? params.components.filter((c): c is string => typeof c === "string" && c !== "") : [];
+      if (format === "dxf" || format === "svg") return { solids: [], svg: MOCK_PREVIEW_SVG, coarsened: false };
+      return { solids: [encodePreviewSolid(components[0] ?? "part", MOCK_BLOCK.positions, MOCK_BLOCK.indices)], svg: null, coarsened: false };
     },
 
     render: (_c, params) => {

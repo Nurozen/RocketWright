@@ -11,6 +11,7 @@ import { createPathPrompts } from "../host/browserHost.ts";
 import { hostFor, type HostApi } from "../host/HostApi.ts";
 import type { RunDataSource } from "../pages/results/source.ts";
 import { RpcClient, type RpcLike } from "../state/rpc.ts";
+import { COVERS_CHAT } from "../state/slices/fabricate.ts";
 import { Banner } from "../ui/Banner.tsx";
 import { BRAND } from "./brand.ts";
 import { browserShortcut, dispatchCommand, type CommandHandlers } from "./commands.ts";
@@ -77,6 +78,8 @@ export function AppRoot({ url, requestedProjectId, initialPage, pageForced = fal
   const viewOptions = useRef<DesktopPrefs["view"] | undefined>(undefined);
   const onPageChange = useCallback(
     (p: PageId) => {
+      // Fabricate covers the chat and has no page to go back to after a relaunch or a switch: it is never remembered (R7.4).
+      if (COVERS_CHAT.has(p)) return;
       page.current = p;
       if (!pageForced) host.setPrefs({ lastTab: p }).catch(() => undefined);
     },
@@ -133,7 +136,7 @@ export function AppRoot({ url, requestedProjectId, initialPage, pageForced = fal
       if (!live) return;
       if (saved !== null) {
         viewOptions.current = saved.view;
-        if (!pageForced && isPageId(saved.lastTab)) page.current = saved.lastTab;
+        if (!pageForced && isPageId(saved.lastTab) && !COVERS_CHAT.has(saved.lastTab)) page.current = saved.lastTab;
       }
       dispatch({ type: "listed", requested: requestedProjectId, active: boot.activeProjectId, projects: list.projects.map((p) => p.projectId), notice: boot.notice });
     })().catch((e: unknown) => {

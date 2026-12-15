@@ -25,6 +25,7 @@ export const DESIGN_TABS = [
   { id: "assembly", label: "Assembly" },
   { id: "components", label: "Components" },
   { id: "configurations", label: "Configurations" },
+  { id: "fabricate", label: "Fabricate" },
 ] as const;
 export type DesignTab = (typeof DESIGN_TABS)[number]["id"];
 
@@ -65,6 +66,7 @@ export const PAGE_TABS: Readonly<Record<PageId, { tab: TopTab; local: DesignTab 
   assembly: { tab: "design", local: "assembly" },
   components: { tab: "design", local: "components" },
   configurations: { tab: "design", local: "configurations" },
+  fabricate: { tab: "design", local: "fabricate" },
   results: { tab: "results", local: null },
   liquid: { tab: "propulsion", local: null },
   "propulsion-sim": { tab: "simulate", local: null },

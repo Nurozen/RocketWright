@@ -1,13 +1,14 @@
 /**
- * Menus anchored to a trigger or a pointer position, with submenus, danger
- * items, dividers and headings. Every list is `role="menu"`, so the desktop app
- * takes the agent pane out of the way when one overlaps it.
+ * Menus anchored to a trigger or a pointer position, with submenus, flyout
+ * panels, danger items, dividers and headings. Every list is `role="menu"`
+ * (a panel `role="dialog"`), so the desktop app takes the agent pane out of
+ * the way when one overlaps it.
  */
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../shell/Icon.tsx";
 import { OVERLAY_EVENTS, useAnchoredPosition, type Anchor, type PlacementAlign } from "./Popover.tsx";
-import { useDismiss, useFocusScope } from "./useDismiss.tsx";
+import { tabbables, useDismiss, useFocusScope } from "./useDismiss.tsx";
 import "./ui.css";
 
 export interface MenuItem {
@@ -31,6 +32,13 @@ export interface MenuItem {
   onSelect?: (() => void) | undefined;
   /** Entries of a nested menu; the item then opens it instead of selecting. */
   submenu?: readonly MenuEntry[] | undefined;
+  /**
+   * A flyout of any content beside the item (R7.4 Quick export), opened as a
+   * submenu is. Its controls keep their keys (Escape goes back to the item),
+   * a press inside keeps the menu open, and `useMenuClose` inside it closes
+   * the whole menu.
+   */
+  panel?: ReactNode | undefined;
 }
 
 export interface MenuDivider {
@@ -47,6 +55,9 @@ export interface MenuHeading {
 export type MenuEntry = MenuItem | MenuDivider | MenuHeading;
 
 const isItem = (e: MenuEntry): e is MenuItem => e.kind === undefined || e.kind === "item";
+
+/** The item opens a submenu or a panel instead of selecting. */
+const opensFlyout = (e: MenuItem): boolean => e.submenu !== undefined || e.panel !== undefined;
 
 const enabledItems = (list: HTMLElement): HTMLElement[] => [...list.querySelectorAll<HTMLElement>(":scope > li > button:not(:disabled)")];
 
@@ -81,7 +92,7 @@ function MenuList({ entries, label, testId, listRef, close, back }: MenuListProp
       moveFocus(list, move);
     } else if (e.key === "ArrowRight") {
       const id = (e.target as HTMLElement).closest("[data-item]")?.getAttribute("data-item");
-      if (entries.some((en) => isItem(en) && en.id === id && en.submenu !== undefined)) {
+      if (entries.some((en) => isItem(en) && en.id === id && opensFlyout(en))) {
         e.preventDefault();
         setSub({ id: id as string, focus: true });
       }
@@ -105,15 +116,16 @@ function MenuList({ entries, label, testId, listRef, close, back }: MenuListProp
           );
         }
         const open = sub?.id === entry.id;
-        const nested = entry.submenu !== undefined && entry.disabled !== true;
+        const flyout = opensFlyout(entry);
+        const nested = flyout && entry.disabled !== true;
         return (
           <li key={entry.id} role="none" onMouseEnter={() => setSub(nested ? { id: entry.id, focus: false } : null)}>
             <button
               type="button"
               role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"}
               aria-checked={entry.checked}
-              aria-haspopup={entry.submenu === undefined ? undefined : "menu"}
-              aria-expanded={entry.submenu === undefined ? undefined : open}
+              aria-haspopup={entry.submenu !== undefined ? "menu" : entry.panel !== undefined ? "dialog" : undefined}
+              aria-expanded={flyout ? open : undefined}
               aria-label={entry.accessibleName}
               disabled={entry.disabled}
               data-danger={entry.danger === true ? "true" : undefined}
@@ -121,7 +133,7 @@ function MenuList({ entries, label, testId, listRef, close, back }: MenuListProp
               data-testid={testId === undefined ? undefined : `${testId}.item`}
               data-item={entry.id}
               onClick={() => {
-                if (entry.submenu !== undefined) {
+                if (flyout) {
                   setSub(open ? null : { id: entry.id, focus: false });
                   return;
                 }
@@ -143,9 +155,22 @@ function MenuList({ entries, label, testId, listRef, close, back }: MenuListProp
                 {entry.label}
               </span>
               {entry.hint !== undefined && <span className="rw-ui-menu__hint">{entry.hint}</span>}
-              {entry.submenu !== undefined && <Icon name="chevron-right" size={16} className="rw-ui-menu__more" />}
+              {flyout && <Icon name="chevron-right" size={16} className="rw-ui-menu__more" />}
             </button>
-            {open && nested && (
+            {open && nested && entry.submenu === undefined && (
+              <MenuPanel
+                content={entry.panel}
+                label={entry.label}
+                testId={testId === undefined ? undefined : `${testId}.${entry.id}`}
+                focus={sub.focus}
+                close={close}
+                back={(trigger) => {
+                  setSub(null);
+                  trigger?.focus();
+                }}
+              />
+            )}
+            {open && nested && entry.submenu !== undefined && (
               <Submenu
                 entries={entry.submenu as readonly MenuEntry[]}
                 label={entry.label}
@@ -173,6 +198,38 @@ function Submenu({ entries, label, testId, focus, close, back }: { entries: read
     if (focus && listRef.current !== null) moveFocus(listRef.current, "first");
   }, [focus]);
   return <MenuList entries={entries} label={label} testId={testId} listRef={listRef} close={close} back={() => back(trigger())} />;
+}
+
+const MenuClose = createContext<() => void>(() => undefined);
+
+/** Inside a menu panel: closes the whole menu (after the panel's own action). */
+export function useMenuClose(): () => void {
+  return useContext(MenuClose);
+}
+
+const isEditable = (t: EventTarget | null): boolean => t instanceof HTMLElement && (t.isContentEditable || t.closest("input, textarea, select") !== null);
+
+function MenuPanel({ content, label, testId, focus, close, back }: { content: MenuItem["panel"]; label: string; testId: string | undefined; focus: boolean; close: () => void; back: (trigger: HTMLElement | null) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const trigger = (): HTMLElement | null => ref.current?.previousElementSibling as HTMLElement | null;
+  useAnchoredPosition(ref, trigger, { side: "right", gap: 2, margin: 8 });
+  useEffect(() => {
+    const el = ref.current;
+    if (focus && el !== null) (tabbables(el)[0] ?? el).focus();
+  }, [focus]);
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
+    // The panel's controls own their keys; the list around it must not move focus or close on them.
+    e.stopPropagation();
+    if (e.key === "Escape" || (e.key === "ArrowLeft" && !isEditable(e.target))) {
+      e.preventDefault();
+      back(trigger());
+    }
+  };
+  return (
+    <div ref={ref} className="rw-ui-menu-panel" role="dialog" aria-label={label} tabIndex={-1} data-testid={testId === undefined ? undefined : `${testId}.panel`} onKeyDown={onKeyDown}>
+      <MenuClose.Provider value={close}>{content}</MenuClose.Provider>
+    </div>
+  );
 }
 
 export interface MenuProps {

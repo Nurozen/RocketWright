@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseCustomProperties } from "../../../../packages/ui/src/tokens.ts";
 import { OVERLAY_SELECTOR } from "../embed/bridge.ts";
 import { Banner } from "./Banner.tsx";
-import { Menu, MenuButton, type MenuEntry } from "./Menu.tsx";
+import { Menu, MenuButton, useMenuClose, type MenuEntry } from "./Menu.tsx";
 import { Modal } from "./Modal.tsx";
 import { caretAt, placeFloating, Popover } from "./Popover.tsx";
 import { RadioCardGroup } from "./RadioCard.tsx";
@@ -476,6 +476,104 @@ describe("Menu", () => {
     const onClose = vi.fn<() => void>();
     render(<Harness onClose={onClose} />);
     expect(press("Tab").defaultPrevented).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+function QuickPanel({ onSave }: { onSave: () => void }) {
+  const close = useMenuClose();
+  return (
+    <div>
+      <p id="size">100 × 84 × 3 mm</p>
+      <input id="name" defaultValue="fins.stl" />
+      <button
+        type="button"
+        id="save"
+        className="rw-button"
+        onClick={() => {
+          onSave();
+          close();
+        }}
+      >
+        Save…
+      </button>
+    </div>
+  );
+}
+
+describe("Menu panel item (R7.4 Quick export)", () => {
+  function Harness({ onClose = () => {}, onSave = () => {} }: { onClose?: () => void; onSave?: () => void }) {
+    const [open, setOpen] = useState(true);
+    const items: MenuEntry[] = [
+      { id: "rename", label: "Rename" },
+      {
+        id: "quick",
+        label: "Quick export",
+        panel: <QuickPanel onSave={onSave} />,
+      },
+    ];
+    return (
+      <>
+        <button id="behind">Behind</button>
+        <Menu
+          open={open}
+          anchor={{ x: 40, y: 60 }}
+          label="Part actions"
+          items={items}
+          testId="menu"
+          onClose={() => {
+            onClose();
+            setOpen(false);
+          }}
+        />
+      </>
+    );
+  }
+  const item = (id: string): HTMLElement => q(`[data-item="${id}"]`);
+  const panel = () => document.querySelector<HTMLElement>('[data-testid="menu.quick.panel"]');
+
+  it("opens a flyout of any content beside its item, as a dialog the overlay scan reports", () => {
+    render(<Harness />);
+    expect(item("quick").getAttribute("aria-haspopup")).toBe("dialog");
+    expect(panel()).toBeNull();
+    click(item("quick"));
+    expect(item("quick").getAttribute("aria-expanded")).toBe("true");
+    expect(panel()?.getAttribute("role")).toBe("dialog");
+    expect(panel()!.matches(OVERLAY_SELECTOR)).toBe(true);
+    expect(q("#size").textContent).toBe("100 × 84 × 3 mm");
+    // Its buttons keep their own styles: the list's row rules reach only its own rows.
+    expect(q("#save").closest("li")).toBe(item("quick").closest("li"));
+  });
+
+  it("a press inside keeps the menu open; its close closes the whole menu", () => {
+    const onClose = vi.fn<() => void>();
+    const onSave = vi.fn<() => void>();
+    render(<Harness onClose={onClose} onSave={onSave} />);
+    click(item("quick"));
+    pointerDown(q("#name"));
+    expect(onClose).not.toHaveBeenCalled();
+    click(q("#save"));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("ArrowRight opens it with focus inside; its keys stay its own; Escape goes back to the item", () => {
+    const onClose = vi.fn<() => void>();
+    render(<Harness onClose={onClose} />);
+    item("quick").focus();
+    press("ArrowRight");
+    expect(document.activeElement).toBe(q("#name"));
+    press("ArrowDown");
+    press("Tab");
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(q("#name"));
+    expect(onClose).not.toHaveBeenCalled();
+    press("Escape");
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(item("quick"));
+    expect(onClose).not.toHaveBeenCalled();
+    press("Escape");
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

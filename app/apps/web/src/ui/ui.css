@@ -169,7 +169,8 @@
   outline: none;
 }
 
-.rw-ui-menu button {
+/* The list's own rows only: a flyout panel inside a row keeps its controls' own styles. */
+.rw-ui-menu > li > button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -184,23 +185,23 @@
 }
 
 /* A small follow-up to the row above it, not another row of the list. */
-.rw-ui-menu button[data-quiet="true"] {
+.rw-ui-menu > li > button[data-quiet="true"] {
   height: 26px;
   color: var(--rw-text-secondary);
   font-size: var(--rw-font-size-secondary);
 }
 
-.rw-ui-menu button:hover:not(:disabled),
-.rw-ui-menu button[aria-expanded="true"] {
+.rw-ui-menu > li > button:hover:not(:disabled),
+.rw-ui-menu > li > button[aria-expanded="true"] {
   background: var(--rw-selection-row);
 }
 
-.rw-ui-menu button:disabled {
+.rw-ui-menu > li > button:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.rw-ui-menu button[data-danger="true"] {
+.rw-ui-menu > li > button[data-danger="true"] {
   color: var(--rw-danger);
 }
 
@@ -244,6 +245,25 @@
   padding: 6px 8px 4px;
   color: var(--rw-text-secondary);
   font-size: var(--rw-font-size-secondary);
+}
+
+/* A row's flyout of any content (R7.4 Quick export), placed like a submenu. */
+.rw-ui-menu-panel {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--rw-ui-z);
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 16px;
+  overflow-y: auto;
+  border: var(--rw-hairline) solid var(--rw-ui-edge);
+  border-radius: var(--rw-radius);
+  background: var(--rw-panel);
+  box-shadow: var(--rw-elevation-overlay);
+  white-space: normal;
+  cursor: default;
+  outline: none;
 }
 
 /* ---- text field ---------------------------------------------------------- */

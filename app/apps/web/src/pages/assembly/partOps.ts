@@ -143,7 +143,7 @@ export function overlayOpen(doc: Pick<Document, "querySelector">): boolean {
 }
 
 /** Pages whose rail shows the parts tree, so the selection is in view. */
-const TREE_PAGES: ReadonlySet<string> = new Set(["assembly", "components", "configurations"]);
+export const TREE_PAGES: ReadonlySet<string> = new Set(["assembly", "components", "configurations", "fabricate"]);
 
 /**
  * The part the Delete key deletes, or null: the first selected part that still

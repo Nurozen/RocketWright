@@ -10,7 +10,8 @@
  *   `project.closed` pushes; `onProjectOpened` fires once per opening, in that
  *   order, so a project closed and opened again fires twice. Recents never
  *   hang off it: `rwDesktop.setActiveProject` feeds those.
- * - `call`: any IF10 method (`embed.target` for the chat pane, B8/B10).
+ * - `call`: any IF10 method (`embed.target` for the chat pane, B8/B10). A
+ *   part export (`LONG_RPC_METHODS`) gets 310 s, anything else 120 s.
  * - `lecturnStatus`: the child's last `lecturn.status` push (null before the
  *   first); `onLecturnStatus` fires on each one, so the pane follows a live
  *   switch (D25, B10).
@@ -44,7 +45,19 @@ export interface MainRpcOptions {
   timeoutMs?: number;
   /** Per-request deadline (default 120 s). */
   requestTimeoutMs?: number;
+  /** Deadline of the calls in `LONG_RPC_METHODS` (default `LONG_RPC_TIMEOUT_MS`). */
+  longRequestTimeoutMs?: number;
 }
+
+/**
+ * Calls that run a whole part export in the sidecar. The server gives the
+ * sidecar 300 s for `export_file` and `export_preview` (`SidecarClient`); main
+ * waits a little longer, so the server's answer, not main's clock, says why
+ * one ran out.
+ */
+export const LONG_RPC_METHODS: readonly string[] = ["export.file", "export.preview"];
+export const LONG_RPC_TIMEOUT_MS = 310_000;
+const REQUEST_TIMEOUT_MS = 120_000;
 
 export interface MainRpc {
   /** Open projects in the order they were first seen. */
@@ -161,10 +174,11 @@ export async function connectMainRpc(rpcUrl: string, opts: MainRpcOptions = {}):
     new Promise((ok, fail) => {
       if (closed) return fail(new Error(`${method}: RPC socket closed`));
       const id = nextId++;
+      const ms = LONG_RPC_METHODS.includes(method) ? (opts.longRequestTimeoutMs ?? LONG_RPC_TIMEOUT_MS) : (opts.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
       const timer = setTimeout(() => {
         pending.delete(id);
-        fail(new Error(`${method}: no response within ${opts.requestTimeoutMs ?? 120_000} ms`));
-      }, opts.requestTimeoutMs ?? 120_000);
+        fail(new Error(`${method}: no response within ${ms} ms`));
+      }, ms);
       pending.set(id, { method, ok: ok as (r: unknown) => void, fail, timer });
       ws.send(JSON.stringify({ kind: "request", id, method, params }));
     });

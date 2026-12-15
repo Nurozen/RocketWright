@@ -225,6 +225,18 @@ export interface AppState {
   chat: ChatSlice;
   runs: RunsSlice;
   thumbs: ThumbsSlice;
+  fabricate: FabricateSlice;
+}
+
+/** The Fabricate tab's Export parts panel (R7.4, `slices/fabricate.ts`). */
+export interface FabricateSlice {
+  /** The page Fabricate returns to (close, Cancel, the approval badge); null until it first opens. Never Fabricate itself. */
+  previous: PageId | null;
+  /** Component ids the panel exports (its chips), in the order chosen. */
+  components: string[];
+  /** Fabricate became the page, from `from`: keeps `from` to go back to, and takes the tree's selected parts as the chips when there are any. */
+  enter(from: PageId): void;
+  setComponents(ids: readonly string[]): void;
 }
 
 /** Rendered part thumbnails of the committed model (M3.6). */

@@ -1,6 +1,7 @@
 /**
  * The app store (M1.48): zustand slices `project` (read-only mirror),
- * `draft` (WASM preview), `selection`, `ui`, `chat`, `runs`, `thumbs` (M3.6). Slices are
+ * `draft` (WASM preview), `selection`, `ui`, `chat`, `runs`, `thumbs` (M3.6),
+ * `fabricate` (R7.4). Slices are
  * namespaced objects; each owns its actions. Model changes only leave
  * through RPC (`draft.commit`, `runs.run`, chat turns); the mirror changes
  * only from server pushes.
@@ -9,6 +10,7 @@ import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { createChatSlice, EMPTY_LECTURN } from "./slices/chat.ts";
 import { createDraftSlice, EMPTY_DRAFT } from "./slices/draft.ts";
+import { COVERS_CHAT, createFabricateSlice } from "./slices/fabricate.ts";
 import { createProjectSlice } from "./slices/project.ts";
 import { createRunsSlice } from "./slices/runs.ts";
 import { createSelectionSlice } from "./slices/selection.ts";
@@ -26,7 +28,7 @@ export interface AppStoreOptions {
 }
 
 export function createAppStore(opts: AppStoreOptions = {}): AppStore {
-  return createStore<AppState>()((set, get) => {
+  const store = createStore<AppState>()((set, get) => {
     const ctx: SliceCtx = {
       get,
       patch(key, partial) {
@@ -68,8 +70,14 @@ export function createAppStore(opts: AppStoreOptions = {}): AppStore {
       chat: createChatSlice(ctx),
       runs: createRunsSlice(ctx),
       thumbs: createThumbsSlice(ctx),
+      fabricate: createFabricateSlice(ctx),
     };
   });
+  // Every way into Fabricate (its tab, File > Export parts…, the tree menu, a test hook) keeps the page it left (R7.4).
+  store.subscribe((next, prev) => {
+    if (next.ui.page !== prev.ui.page && COVERS_CHAT.has(next.ui.page)) next.fabricate.enter(prev.ui.page);
+  });
+  return store;
 }
 
 /** React binding: `useAppState(store, (s) => s.selection.refs)`. */

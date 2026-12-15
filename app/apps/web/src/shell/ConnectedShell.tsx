@@ -18,7 +18,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { PageId, RwRef } from "@rw/contracts";
-import { ensurePageThread, navigatePage, newPageThread, openArtifactThread, openProviders, openThread, showStartChat } from "../embed/rail.ts";
+import { awaitingApproval, ensurePageThread, navigatePage, newPageThread, openArtifactThread, openProviders, openThread, showStartChat, uncoverChat } from "../embed/rail.ts";
 import { setPane } from "../embed/threads.ts";
 import { wirePane } from "../embed/wiring.ts";
 import type { PaneBridge } from "../embed/bridge.ts";
@@ -29,8 +29,10 @@ import { deleteAlso, deleteKeyTarget, isPartDeleteKey, overlayOpen } from "../pa
 import { PartDialogs } from "../pages/assembly/PartActions.tsx";
 import { RpcCallError, type RpcLike } from "../state/rpc.ts";
 import { openRef } from "../state/navigation.ts";
+import { chatCovered } from "../state/slices/fabricate.ts";
 import { type AppStore, useAppState } from "../state/store.ts";
 import type { ViewId } from "@rw/contracts";
+import { AgentCover, type AgentCoverSlot } from "./AgentCover.tsx";
 import { AppShell, type ShellHandlers } from "./AppShell.tsx";
 import { checkIssuesOf, type CheckPanelModel } from "./CheckIssuesPanel.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
@@ -93,6 +95,12 @@ export interface PageSlots {
   agentExtra?: ReactNode;
   /** Footer pinned to the rail bottom (02: view chips). */
   railFooter?: ReactNode;
+  /**
+   * A panel over the agent pane (R7.4 Fabricate: Export parts). The chat stays
+   * mounted under it as a snapshot; its close and Cancel go back to the page
+   * Fabricate was opened from, and its header badges a pending approval.
+   */
+  agentCover?: AgentCoverSlot;
 }
 
 /**
@@ -113,6 +121,7 @@ const HINTS: Record<PageId, string | null> = {
   assembly: "Select any part to ask about it.",
   components: "Select any part to ask about it.",
   configurations: "Select a configuration to ask about it.",
+  fabricate: null,
   results: "Select a run to ask about it.",
   liquid: "Select a component to ask about it.",
   "propulsion-sim": null,
@@ -159,7 +168,8 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
   }, [store, connected, page, lecturnListed, bridge, fail]);
   useEffect(() => {
     const local = PAGE_TABS[page].local;
-    if (local !== null) setLastDesign(local);
+    // The Design tab reopens the last Design page, but never a panel over the chat (Fabricate is not remembered, R7.4).
+    if (local !== null && !chatCovered({ ui: { page } })) setLastDesign(local);
   }, [page]);
 
   // A page asks for a two-version Compare (02 "Compare revisions ›"): the
@@ -245,8 +255,9 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       );
     },
     onSwitchProject: (id) => onSwitchProject?.(id),
-    onSelectThread: (id) => run(openThread(store, id)),
-    onNewThread: () => run(newPageThread(store)),
+    // With the chat covered, a thread picked in the rail is shown: the panel gives way to it.
+    onSelectThread: (id) => run(chatCovered(store.getState()) ? uncoverChat(store, id) : openThread(store, id)),
+    onNewThread: () => run(chatCovered(store.getState()) ? uncoverChat(store).then(() => newPageThread(store)) : newPageThread(store)),
     onSelectNav: (row: ShellNavRow) => {
       if (row.ref === undefined) return;
       if (page === "results") {
@@ -278,10 +289,13 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       restore("revert", () => version);
     },
     ...(client !== null && projectId !== null ? { onTag: () => setTagging(model.currentStepId) } : {}),
+    // Off while a panel covers the chat (deviation 19): the model must not change behind the panel's preview.
     onUndo: () => {
+      if (chatCovered(store.getState())) return;
       if (model.undo?.undo || store.getState().draft.ops.length > 0) restore("undo", liveMove("undo"));
     },
     onRedo: () => {
+      if (chatCovered(store.getState())) return;
       if (model.undo?.redo) restore("redo", liveMove("redo"));
     },
     // W3.6: with the embed, the agent pane's own button shows Lecturn's providers panel in the pane.
@@ -329,6 +343,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       }
       if (!isPartDeleteKey(e) || overlayOpen(document)) return;
       const state = store.getState();
+      if (chatCovered(state)) return;
       const id = deleteKeyTarget(state);
       if (id === null) return;
       e.preventDefault();
@@ -363,6 +378,19 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       {slots?.agentExtra}
     </>
   );
+  const coverSlot = slots?.agentCover;
+  const approval = coverSlot === undefined ? null : awaitingApproval(s);
+  const cover =
+    coverSlot === undefined ? undefined : (
+      <AgentCover
+        {...coverSlot}
+        approval={approval}
+        onOpenApproval={() => {
+          if (approval !== null) run(uncoverChat(store, approval.id));
+        }}
+        onClose={() => run(uncoverChat(store))}
+      />
+    );
   const embed = embedded ? <EmbedPane key={projectId} projectId={projectId} client={client} onBridge={onBridge} /> : undefined;
   // Without an embed (no project yet): the page's hint, or what went wrong.
   const hint = error ?? (slots?.agentExtra !== undefined ? null : HINTS[page]);
@@ -391,6 +419,8 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       agent={agent}
       agentEmbed={embed}
       agentExtras={agentExtras}
+      agentCover={cover}
+      undoLocked={cover !== undefined}
       compareOpen={compareOpen}
       reverting={reverting}
       tagLabel={model.currentStepId !== null ? `Tag ${versionLabel(model.currentStepId, snap)}…` : null}

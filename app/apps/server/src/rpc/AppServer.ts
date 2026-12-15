@@ -58,6 +58,7 @@ import {
   type BrokerCapabilities,
   type BrokerOp,
   type BrokerResponse,
+  type ExportPreview,
   type JsonObject,
   type MutationOut,
   type ProjectInfo,
@@ -85,7 +86,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { componentRemoveArgs, exportFileArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -726,6 +727,9 @@ export class AppServer {
       const path = args.path === undefined || args.path === null ? {} : { path: expandHome(args.path) };
       return this.hostOf(params).tool<schema.ExportOut>("export_file", { ...args, ...path });
     },
+
+    // Read only and never the agent's: the sidecar's unlisted `export_preview` meshes the solids a dry run would report.
+    "export.preview": (_c, params) => this.hostOf(params).tool<ExportPreview>("export_preview", { ...exportPreviewArgs(params) }),
 
     render: (_c, params) => this.hostOf(params).tool<schema.RenderResult>("render", { ...renderArgs(params) }),
 

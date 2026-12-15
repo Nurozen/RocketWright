@@ -23,7 +23,7 @@ import { thumbKey } from "../../render/thumbnails.ts";
 import { ComponentTree, iconFor, matchingTreeRows, treeRows } from "./ComponentTree.tsx";
 import { INSPECTOR_WIDTH, Inspector } from "./Inspector.tsx";
 import { inspectorView } from "./inspector-model.ts";
-import { partMenuItems } from "./PartActions.tsx";
+import { partMenuItems, treeMenuItems } from "./PartActions.tsx";
 import "./assembly.css";
 
 export interface AssemblySlots {
@@ -200,7 +200,7 @@ export function ComponentTreeSlot({ store }: { store: AppStore }) {
           setMenu({ id, at });
         }}
       />
-      <Menu open={menu !== null} anchor={menu?.at ?? null} onClose={() => setMenu(null)} items={menu === null ? [] : partMenuItems(store, components ?? [], menu.id)} label="Part actions" testId="tree.context-menu" />
+      <Menu open={menu !== null} anchor={menu?.at ?? null} onClose={() => setMenu(null)} items={menu === null ? [] : treeMenuItems(store, components ?? [], menu.id)} label="Part actions" testId="tree.context-menu" />
     </>
   );
 }

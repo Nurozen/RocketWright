@@ -1,6 +1,7 @@
 /**
- * The controls of the part operations (R2.2): the menu the tree and the
- * inspector share, and the dialogs. Dialogs live at the shell, driven by
+ * The controls of the part operations (R2.2): the inspector's Part actions
+ * menu, the tree's context menu (the same operations, plus what only the tree
+ * offers), and the dialogs. Dialogs live at the shell, driven by
  * `ui.partDialog`, so all three entry points open the same ones.
  */
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -10,6 +11,7 @@ import { errorText, renameProblem } from "../../shell/projectActions.ts";
 import { RENAME_OUTDATES_RUNS } from "../../shell/RenameProjectDialog.tsx";
 import { useAppState, type AppStore, type DeepReadonly } from "../../state/index.ts";
 import { duplicateRefusal } from "../../state/ops/parts.ts";
+import { chatCovered } from "../../state/slices/fabricate.ts";
 import { Banner } from "../../ui/Banner.tsx";
 import type { MenuEntry } from "../../ui/Menu.tsx";
 import { Modal } from "../../ui/Modal.tsx";
@@ -22,7 +24,11 @@ function report(store: AppStore, title: string, work: Promise<unknown>): void {
   work.catch((e: unknown) => store.getState().ui.setPartDialog({ kind: "error", title, message: errorText(e) }));
 }
 
-/** Rename, Duplicate, Move to and Delete for one part. */
+/**
+ * Rename, Duplicate, Move to and Delete for one part (the inspector's Part
+ * actions). Delete is off while a panel covers the chat (Fabricate,
+ * deviation 19), as the Delete key is.
+ */
 export function partMenuItems(store: AppStore, components: readonly Part[], id: string): MenuEntry[] {
   const part = components.find((c) => c.id === id);
   if (part === undefined) return [];
@@ -44,12 +50,18 @@ export function partMenuItems(store: AppStore, components: readonly Part[], id: 
       label: "Delete",
       icon: <Icon name="trash" size={16} />,
       danger: true,
+      disabled: chatCovered(store.getState()),
       onSelect: () => {
         const also = deleteAlso(store.getState(), id);
         ui().setPartDialog(also.length > 0 ? { kind: "delete", id, also } : { kind: "delete", id });
       },
     },
   ];
+}
+
+/** The tree's context menu for one part: the part operations, then what only the tree offers (R7.4's export entries). */
+export function treeMenuItems(store: AppStore, components: readonly Part[], id: string): MenuEntry[] {
+  return partMenuItems(store, components, id);
 }
 
 function RenamePartDialog({ store, part, onClose }: { store: AppStore; part: Part; onClose: () => void }) {

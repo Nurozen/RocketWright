@@ -49,6 +49,21 @@ export interface SidecarStartOptions {
   stderr?: "inherit" | "ignore" | "pipe";
 }
 
+/**
+ * The SDK's per-request timeout is 60 s. A part export, or the preview of
+ * one, can take longer (ten solids at up to 5 s each, plus STEP's mesh
+ * pass; R3.5), and the sidecar keeps computing after the client gives up,
+ * so the caller would see a timeout for work that then lands. Those tools
+ * get 300 s; every other call keeps the SDK default.
+ */
+export const LONG_TOOL_TIMEOUT_MS = 300_000;
+const LONG_TOOLS: ReadonlySet<string> = new Set(["export_file", "export_preview"]);
+
+/** The SDK request options for one tool call, chosen by tool name (`undefined`: the SDK default). */
+export function toolRequestOptions(name: string): { timeout: number } | undefined {
+  return LONG_TOOLS.has(name) ? { timeout: LONG_TOOL_TIMEOUT_MS } : undefined;
+}
+
 /** Narrow surface the HTTP MCP proxy needs (lets tests wrap or count calls). */
 export interface SidecarLike {
   listTools(): Promise<SidecarTool[]>;
@@ -133,7 +148,7 @@ export class SidecarClient implements SidecarLike {
   }
 
   callTool(name: string, args: Record<string, unknown>, meta: Record<string, unknown>): Promise<SidecarCallResult> {
-    return this.c.callTool({ name, arguments: args, _meta: meta });
+    return this.c.callTool({ name, arguments: args, _meta: meta }, toolRequestOptions(name));
   }
 
   subscribe(uri: string): Promise<unknown> {

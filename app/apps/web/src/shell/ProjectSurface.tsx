@@ -31,6 +31,7 @@ import { createAppStore, useAppState } from "../state/store.ts";
 import { restoredViewOptions, viewOptionsOf } from "../state/slices/ui.ts";
 import { browserGlbDeps } from "../viewport/glb-source.ts";
 import { ConnectedShell, type PageSlots } from "./ConnectedShell.tsx";
+import { FabricateCancel, FabricateStandIn, FabricatePanelStandIn } from "./FabricateStandIn.tsx";
 import type { CommandHandlers } from "./commands.ts";
 import type { ProjectMenuModel } from "./model.ts";
 import type { SurfaceHandle } from "./useProjectActions.tsx";
@@ -175,10 +176,26 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
     }),
     [store],
   );
+  // R7.4's shell: the parts tree in the rail and the Export parts panel over the agent pane. The panel's content is step 7.6's.
+  const fabricate: PageSlots = useMemo(
+    () => ({
+      nav: assembly.nav,
+      navAdd: assembly.navAdd,
+      agentCover: {
+        title: "Export parts",
+        testId: "fabricate.panel",
+        body: <FabricatePanelStandIn store={store} />,
+        footer: <FabricateCancel />,
+      },
+    }),
+    [store, assembly.nav, assembly.navAdd],
+  );
   const pageSlots = (p: PageId): PageSlots | null =>
     p === "assembly"
       ? { toolbar: assembly.toolbar, nav: assembly.nav, navAdd: assembly.navAdd }
-      : p === "components"
+      : p === "fabricate"
+        ? fabricate
+        : p === "components"
         ? { nav: components.nav, navAdd: components.navAdd, railFooter: components.railFooter, agentExtra: components.agentExtra }
         : p === "configurations"
           ? { toolbar: configurations.toolbar, nav: configurations.nav, navAdd: configurations.navAdd, agentExtra: configurations.agentExtra }
@@ -192,7 +209,9 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   const renderPage = (p: PageId) =>
     p === "assembly"
       ? assembly.content
-      : p === "components"
+      : p === "fabricate"
+        ? <FabricateStandIn store={store} />
+        : p === "components"
         ? components.content
         : p === "configurations"
           ? configurations.content

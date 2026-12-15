@@ -966,6 +966,23 @@ describe("native menu commands", () => {
       expect(setPrefs).toHaveBeenCalledWith({ lastTab: "results" });
     });
 
+    it("never records Fabricate, which covers the chat (R7.4)", async () => {
+      const setPrefs = vi.fn<HostApi["setPrefs"]>(() => Promise.resolve());
+      await mount(fakeClient(["a"]), fakeHost({ setPrefs }));
+      await act(async () => storeOf(shown()).getState().ui.navigate("components"));
+      await settled();
+      await act(async () => storeOf(shown()).getState().ui.navigate("fabricate"));
+      await settled();
+      expect(storeOf(shown()).getState().ui.page).toBe("fabricate");
+      expect(setPrefs).toHaveBeenCalledWith({ lastTab: "components" });
+      expect(setPrefs).not.toHaveBeenCalledWith({ lastTab: "fabricate" });
+    });
+
+    it("does not reopen on a saved Fabricate", async () => {
+      await mount(fakeClient(["a"]), fakeHost({ prefs: prefs({ lastTab: "fabricate" }) }));
+      expect(storeOf(shown()).getState().ui.page).toBe("assembly");
+    });
+
     it("restores view options, keeping a value that is still valid", async () => {
       await mount(fakeClient(["a"]), fakeHost({ prefs: prefs({ view: { view: "top", explode: 0.4, section: true, showInternals: true, shadows: false, stale: "x" } }) }));
       expect(storeOf(shown()).getState().ui).toMatchObject({ view: "top", explode: 0.4, section: true, showInternals: true, shadows: false });

@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_OPS, TEST_HOOK_OPS } from "../src/broker.ts";
+import { decodePreviewSolid } from "../src/exportPreview.ts";
 import { RPC_METHODS, RPC_PATH, type RpcMethod } from "../src/rpc.ts";
 import { loadFixtures } from "./fixtures.ts";
 import { makeValidator, schemaMode, TestClient } from "./harness.ts";
@@ -125,6 +126,8 @@ describe("mock RPC: every method", () => {
     expect((await call("import.file", { ...P, path: "/elsewhere/C6.eng", kind: "motor", dry_run: true })).dry_run).toBe(true);
     expect((await call("import.file", { ...P, path: "/elsewhere/C6.eng", kind: "motor" })).imported.length).toBeGreaterThan(0);
     expect((await call("export.file", { ...P, format: "csv", path: "exports/a.csv" })).path).toBe("exports/a.csv");
+    const preview = await call("export.preview", { ...P, format: "stl", components: ["fins"] });
+    expect(preview).toMatchObject({ svg: null, coarsened: false, solids: [{ name: "fins", min_mm: [0, 0, 0], max_mm: [20, 20, 10] }] });
     expect(typeof (await call("render", { ...P, view: "profile" })).path).toBe("string");
     const [firstMotor] = (await call("motor.search", { ...P, class: "F" })).motors;
     expect((await call("motor.show", { ...P, id: firstMotor!.id })).info.id).toBe(firstMotor!.id);
@@ -262,6 +265,24 @@ describe("mock RPC: host channel (D11)", () => {
     expect(await c.call("export.file", { ...P, format: "csv", dry_run: true })).toMatchObject({ path: "baseline.csv", dry_run: true });
     expect(await c.call("export.file", { ...P, format: "stl", path: "exports/", components: ["fins"], instances: "all", dry_run: true })).toMatchObject({ path: "exports/", dry_run: true });
     expect(await c.request("export.file", { ...P, format: "csv" })).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+  });
+});
+
+describe("mock RPC: export.preview", () => {
+  it("answers a closed block for a solid format and an outline for a flat one", async () => {
+    const { c } = await setup();
+    const { solids } = await c.call("export.preview", { ...P, format: "3mf", components: ["nose"], placement: "print" });
+    const { positions, indices } = decodePreviewSolid(solids[0]!);
+    expect([positions.length, indices.length]).toEqual([24, 36]);
+    // Closed: every edge is used once in each direction.
+    const edges = new Set<string>();
+    for (let t = 0; t < indices.length; t += 3) for (let k = 0; k < 3; k++) edges.add(`${indices[t + k]}-${indices[t + ((k + 1) % 3)]}`);
+    expect([...edges].every((e) => edges.has(e.split("-").reverse().join("-")))).toBe(true);
+    expect(edges.size).toBe(36);
+    const outline = await c.call("export.preview", { ...P, format: "svg", components: ["fins"] });
+    expect(outline).toMatchObject({ solids: [], coarsened: false });
+    expect(outline.svg).toMatch(/^<svg /);
+    expect(await c.request("export.preview", { ...P } as never)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
   });
 });
 
