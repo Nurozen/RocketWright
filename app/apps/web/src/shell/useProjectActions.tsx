@@ -9,7 +9,8 @@
  * dedupes.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { ExportFileRequest, ProjectInfo, RecentProject, schema } from "@rw/contracts";
+import type { ExportFileRequest, ExportFileResult, ProjectInfo, RecentProject, schema } from "@rw/contracts";
+import { partOptionsOf } from "../pages/fabricate/model.ts";
 import type { HostApi } from "../host/HostApi.ts";
 import { discardDirtyFields } from "../state/dirtyFields.ts";
 import type { RpcLike } from "../state/rpc.ts";
@@ -37,6 +38,8 @@ export interface SurfaceHandle {
   reconnect(): void;
   /** Lecturn's providers panel, through this project's own pane bridge (browser mode). */
   openProviders(): void;
+  /** File > Export parts…: the Fabricate tab and its Export parts panel (R7.4). */
+  openFabricate(): void;
 }
 
 export interface ProjectActionsOptions {
@@ -64,6 +67,13 @@ export interface ProjectActions {
   report: (message: string) => void;
   /** Imports a file named by path, whether picked, dropped or typed (D18). */
   importPath: (path: string) => void;
+  /**
+   * Writes a part export from the Fabricate panel (R7.4) as File > Export
+   * does: typed work saved first, under the one action lock, the status and
+   * any failure on the window's banner stack. Null when refused (busy, or a
+   * dialog open), when the person kept editing, or when it failed.
+   */
+  exportParts: (request: ExportFileRequest) => Promise<ExportFileResult | null>;
   /** Floating banners, for the window's banner stack. */
   banners: ReactNode;
   overlays: ReactNode;
@@ -277,6 +287,36 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
     });
   };
 
+  const exportParts = (request: ExportFileRequest): Promise<ExportFileResult | null> =>
+    new Promise((resolve) => {
+      if (anyModalOpen()) {
+        setError(DIALOG_OPEN);
+        resolve(null);
+        return;
+      }
+      const { projectId, format } = request;
+      const options = partOptionsOf(request);
+      let answer: ExportFileResult | null = null;
+      // `perform` shows a failure itself; whatever happened, the panel hears that it ended.
+      perform(
+        async (rpc) => {
+          try {
+            // An export writes what is saved, so typed work has to be saved first.
+            if (!(await mayLeave())) return;
+            setStatus("Exporting…");
+            answer = await host.exportFile(request, (path) => rpc.call("export.file", { projectId, format, path, ...options }));
+          } finally {
+            const settled = answer;
+            queueMicrotask(() => resolve(settled));
+          }
+        },
+        () => {
+          setError(ACTION_BUSY);
+          resolve(null);
+        },
+      );
+    });
+
   const commands: CommandHandlers = {
     "file.import": () => {
       if (anyModalOpen()) {
@@ -300,6 +340,12 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
       setError(null);
       setNotice(null);
       setExporting({ ...mounted.exportChoices(), projectId: shown.projectId, projectName: info.current?.name ?? shown.projectId });
+    },
+    "file.exportParts": () => {
+      const mounted = surface.current;
+      if (lifecycle.current.phase !== "project" || mounted === null) return;
+      if (anyModalOpen()) setError(DIALOG_OPEN);
+      else mounted.openFabricate();
     },
     "project.new": () => fromMenu(async () => setDialog({})),
     "project.open": () =>
@@ -436,5 +482,5 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
 
   const actionSettled = useCallback(() => drainPendingSwitch.current(), []);
 
-  return { commands, menu, switchProject, showFromMain, running, actionSettled, report, importPath, banners, overlays };
+  return { commands, menu, switchProject, showFromMain, running, actionSettled, report, importPath, exportParts, banners, overlays };
 }

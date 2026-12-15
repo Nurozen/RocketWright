@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+/**
+ * The Fabricate page and Export parts panel (R7.4, step 7.6) over a fake
+ * sidecar: no request without a component, an export error disabling the
+ * button, warnings reading Export anyway…, the latest-wins dry run, and the
+ * result once written. Every number on screen is the fake's `ExportOut`.
+ */
+import { encodePreviewSolid, type ExportFileRequest, type ExportFileResult, type schema } from "@rw/contracts";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RpcLike } from "../../state/rpc.ts";
+import { createAppStore, type AppStore } from "../../state/store.ts";
+import { ExportPartsBody, ExportPartsFooter, type ExportParts } from "./ExportPartsPanel.tsx";
+import { FabricatePage } from "./FabricatePage.tsx";
+import { kitDry, KIT_COMPONENTS, ringsMerged } from "./fixtures.ts";
+import { clearRowThumbs } from "./rowThumbs.ts";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+interface Call {
+  params: Record<string, unknown>;
+  resolve: (out: schema.ExportOut) => void;
+  reject: (e: unknown) => void;
+}
+
+/** A client whose `export.file` answers only when the test says so; `export.preview` answers at once with `preview` (the kit's ten solids, one triangle each). */
+function fakeClient() {
+  const calls: Call[] = [];
+  const previews: Record<string, unknown>[] = [];
+  const client = {
+    hello: { coreVersion: "0.0.0-test" },
+    on: () => () => undefined,
+    onClose: () => () => undefined,
+    close: () => undefined,
+    call: (method: string, params: Record<string, unknown>) => {
+      if (method === "export.preview") {
+        previews.push(params);
+        return Promise.resolve({ solids: ["body", "fins", "ring_fwd"].map((n) => encodePreviewSolid(n, [0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])), svg: null, coarsened: false });
+      }
+      if (method !== "export.file") return Promise.resolve({});
+      return new Promise((resolve, reject) => calls.push({ params, resolve, reject }));
+    },
+  } as unknown as RpcLike;
+  return { client, calls, previews };
+}
+
+function storeWithKit(): AppStore {
+  const store = createAppStore({ loadWasm: async () => ({ coreVersion: () => "0.0.0-test" }) as never });
+  store.setState((s) => ({
+    ...s,
+    project: { ...s.project, projectId: "p", connection: "open", snapshot: { evaluated: { model_hash: "h1", components: KIT_COMPONENTS } } as never },
+  }));
+  return store;
+}
+
+let root: Root | null = null;
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  root = null;
+  document.body.replaceChildren();
+  clearRowThumbs();
+});
+
+async function mount(store: AppStore, client: RpcLike, exportParts: ExportParts = async () => null) {
+  const host = document.createElement("div");
+  document.body.append(host);
+  await act(async () => {
+    root = createRoot(host);
+    root.render(
+      <>
+        <FabricatePage store={store} client={client} showInFolder={async () => undefined} />
+        <div data-testid="panel">
+          <ExportPartsBody store={store} />
+          <ExportPartsFooter store={store} exportParts={exportParts} />
+        </div>
+      </>,
+    );
+  });
+}
+
+const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+const qa = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+const button = () => q("fabricate.export") as HTMLButtonElement;
+const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+
+describe("with no component chosen", () => {
+  it("sends no request, says to pick parts in the tree, and disables the button", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    await mount(store, client);
+    await settle();
+    expect(calls).toEqual([]);
+    expect(q("fabricate-page")?.dataset.state).toBe("idle");
+    expect(button().disabled).toBe(true);
+    expect(button().dataset.state).toBe("disabled");
+    expect(q("fabricate.components")?.textContent).toContain("Pick parts in the tree to export them.");
+    expect(q("fabricate.summary")?.dataset.state).toBe("idle");
+  });
+});
+
+describe("a chosen part", () => {
+  it("is shown as the dry run answers it: rows, skipped note, formats, and Choose folder…", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    store.getState().fabricate.setPanel({ includeChildren: true });
+    await mount(store, client);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.params).toEqual({ projectId: "p", format: "stl", components: ["body"], include_children: true, dry_run: true });
+    expect(q("fabricate-page")?.dataset.state).toBe("computing");
+    await act(async () => calls[0]!.resolve(kitDry()));
+    expect(q("fabricate-page")?.dataset.state).toBe("ready");
+    const rows = qa("fabricate.files.row");
+    expect(rows.map((r) => [r.dataset.file, r.dataset.status, r.dataset.bytes])).toEqual([
+      ["body.stl", "ready", "66684"],
+      ["fins.stl", "ready", "1484"],
+      ["ring_fwd.stl", "ready", "103884"],
+    ]);
+    expect(rows[0]!.textContent).toContain("98 × 98 × 240");
+    expect(rows[0]!.textContent).toContain("143,645.5");
+    expect(q("fabricate.files")?.dataset.state).toBe("ready");
+    expect(q("fabricate.subtitle")?.textContent).toBe("Body tube and children · 3 STL files");
+    expect(q("fabricate.skipped-note")?.dataset.ids).toBe("chute");
+    expect(q("fabricate.skipped-note")?.textContent).toContain("Skipped Parachute · A parachute has no solid to export.");
+    expect(q("fabricate.format.step")?.dataset.state).toBe("disabled");
+    expect(q("fabricate.format.step")?.title).toBe("This build cannot write STEP");
+    expect(q("fabricate.format.stl")?.getAttribute("aria-checked")).toBe("true");
+    // Defaults shown are the sidecar's.
+    expect((q("fabricate.tolerance") as HTMLInputElement).value).toBe("0.01");
+    expect(q("fabricate.placement")?.dataset.value).toBe("print");
+    expect(q("fabricate.instances")?.dataset.value).toBe("one");
+    expect(q("fabricate.summary")?.dataset.files).toBe("3");
+    expect(button().disabled).toBe(false);
+    expect(button().dataset.state).toBe("choose-folder");
+    expect(button().textContent).toBe("Choose folder…");
+  });
+
+  it("an export error is a banner in the error colour and disables the button", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    await mount(store, client);
+    await act(async () => calls[0]!.reject(new Error("`export_file` input: \"abc\" is not a length")));
+    expect(q("fabricate-page")?.dataset.state).toBe("error");
+    expect(q("fabricate.error")?.dataset.tone).toBe("danger");
+    expect(q("fabricate.error")?.textContent).toContain("is not a length");
+    expect(qa("fabricate.files.row")).toHaveLength(0);
+    expect(button().disabled).toBe(true);
+    expect(button().dataset.state).toBe("disabled");
+    expect(q("fabricate.summary")?.dataset.state).toBe("error");
+  });
+
+  it("warnings show as a banner under the rows and the button reads Export anyway…, still enabled", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["ring_fwd", "ring_aft"]);
+    store.getState().fabricate.setPanel({ merge: true });
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(ringsMerged()));
+    expect(q("fabricate-page")?.dataset.state).toBe("warning");
+    expect(q("page.title")?.textContent).toBe("Merged preview");
+    expect(q("fabricate.warning")?.dataset.code).toBe("RW-W302");
+    expect(qa("fabricate.files.row").map((r) => r.dataset.status)).toEqual(["loose"]);
+    expect(q("fabricate.summary")?.textContent).toContain("1 warning · Loose parts");
+    expect(button().disabled).toBe(false);
+    expect(button().dataset.state).toBe("export-anyway");
+    expect(button().textContent).toBe("Export anyway…");
+    // No fin set among the rings: no instance or slot options.
+    expect(q("fabricate.instances")).toBeNull();
+    expect(q("fabricate.tab-slots")).toBeNull();
+  });
+
+  it("changes while a dry run is out send only the latest state, once it returns", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    await mount(store, client);
+    await act(async () => store.getState().fabricate.setPanel({ includeChildren: true }));
+    await act(async () => store.getState().fabricate.setPanel({ format: "3mf" }));
+    expect(calls).toHaveLength(1);
+    await act(async () => calls[0]!.resolve(kitDry({ files: [] })));
+    // The first answer no longer matches the panel: not shown, and the latest goes.
+    expect(q("fabricate-page")?.dataset.state).toBe("computing");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.params).toMatchObject({ format: "3mf", include_children: true, dry_run: true });
+    await act(async () => calls[1]!.resolve(kitDry()));
+    expect(q("fabricate-page")?.dataset.state).toBe("ready");
+    expect(qa("fabricate.files.row")).toHaveLength(3);
+  });
+
+  it("asks one STL preview for the rows' thumbnails once the dry run answers, and not again for another format", async () => {
+    const store = storeWithKit();
+    const { client, calls, previews } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    store.getState().fabricate.setPanel({ includeChildren: true, format: "3mf" });
+    await mount(store, client);
+    expect(previews).toEqual([]);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    await settle();
+    expect(previews).toEqual([{ projectId: "p", format: "stl", components: ["body"], include_children: true }]);
+    await act(async () => store.getState().fabricate.setPanel({ format: "stl" }));
+    await act(async () => calls[1]!.resolve(kitDry()));
+    await settle();
+    expect(previews).toHaveLength(1);
+    // No WebGPU here: the rows keep the model's thumbnails, and the call is still measured.
+    const table = q("fabricate.files");
+    expect(table?.dataset.thumbs).toBe("fallback");
+    expect(Number(table?.dataset.previewBytes)).toBeGreaterThan(0);
+    expect(table?.dataset.previewTriangles).toBe("3");
+    expect(qa("fabricate.files.thumb").every((t) => t.dataset.source !== "solid")).toBe(true);
+  });
+
+  it("a model change asks again", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    await act(async () => store.setState((s) => ({ ...s, project: { ...s.project, snapshot: { evaluated: { model_hash: "h2", components: KIT_COMPONENTS } } as never } })));
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe("exporting", () => {
+  it("hands main the dry run's file names, then shows Written rows, the folder and the result", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    store.getState().fabricate.setPanel({ includeChildren: true });
+    const asked: ExportFileRequest[] = [];
+    const written = kitDry({ dry_run: false });
+    const exportParts = vi.fn<ExportParts>(async (r: ExportFileRequest): Promise<ExportFileResult> => {
+      asked.push(r);
+      return { canceled: false, out: written, written: ["/x/kit-stl/body.stl", "/x/kit-stl/fins.stl", "/x/kit-stl/ring_fwd.stl"] };
+    });
+    await mount(store, client, exportParts);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    await act(async () => button().click());
+    await settle();
+    expect(asked).toEqual([{ projectId: "p", format: "stl", components: ["body"], include_children: true, fileNames: ["body.stl", "fins.stl", "ring_fwd.stl"], defaultName: "body.stl" }]);
+    expect(q("fabricate-page")?.dataset.state).toBe("written");
+    expect(q("page.title")?.textContent).toBe("3 files written");
+    expect(q("fabricate.files")?.dataset.state).toBe("written");
+    expect(qa("fabricate.files.row").every((r) => r.dataset.status === "written")).toBe(true);
+    expect(q("fabricate.result.folder")?.dataset.path).toBe("/x/kit-stl");
+    expect(q("fabricate.result.show-in-folder")).not.toBeNull();
+    const result = q("fabricate.result")!;
+    expect([result.dataset.state, result.dataset.files, result.dataset.skipped, result.dataset.approximated]).toEqual(["written", "3", "1", "0"]);
+    expect(q("fabricate.result.skipped")?.dataset.id).toBe("chute");
+    expect(q("fabricate.result.settings")?.textContent).toContain("Print orientation · Tolerance 0.01 mm");
+    // Export again… returns to the panel.
+    await act(async () => q("fabricate.export-again")!.click());
+    expect(q("fabricate.result")).toBeNull();
+    expect(button()).not.toBeNull();
+  });
+
+  it("a cancelled save dialog leaves the panel as it was", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    await mount(store, client, async () => ({ canceled: true }));
+    await act(async () => calls[0]!.resolve(kitDry()));
+    await act(async () => button().click());
+    await settle();
+    expect(q("fabricate-page")?.dataset.state).toBe("cancelled");
+    expect(q("fabricate.result")).toBeNull();
+    expect(button().disabled).toBe(false);
+  });
+});
+
+describe("the panel's controls", () => {
+  it("a chip's remove drops the component, and the tree selection picks the chips while on Fabricate", async () => {
+    const store = storeWithKit();
+    const { client } = fakeClient();
+    store.getState().fabricate.setComponents(["body", "fins"]);
+    await mount(store, client);
+    expect(qa("fabricate.chip").map((c) => c.dataset.id)).toEqual(["body", "fins"]);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Remove Fins"]')!.click());
+    expect(store.getState().fabricate.components).toEqual(["body"]);
+    await act(async () => store.getState().selection.select(["rw:c/ring_fwd", "rw:c/ring_aft"], "tree"));
+    expect(store.getState().fabricate.components).toEqual(["ring_fwd", "ring_aft"]);
+  });
+
+  it("Merge locks fin instances to All with the reason, and says no slots are needed", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body", "fins"]);
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    await act(async () => (q("fabricate.merge") as HTMLInputElement).click());
+    expect(q("fabricate.instances")?.dataset.value).toBe("all");
+    expect(q("fabricate.instances")?.textContent).toContain("Required for merge");
+    expect(q("fabricate.tab-slots")).toBeNull();
+    expect(document.body.textContent).toContain("No slots needed for merged fins.");
+  });
+});

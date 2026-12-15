@@ -1,0 +1,68 @@
+/**
+ * Dry-run answers for the Fabricate tests, shaped as the sidecar answers the
+ * printable kit (`rw export stl --component body --children --dry-run
+ * --json`), trimmed to three files. Test data only.
+ */
+import type { schema } from "@rw/contracts";
+
+const sha = (c: string) => c.repeat(64);
+
+export const KIT_COMPONENTS = [
+  { id: "body", name: "Body tube", shape: { type: "body_tube" } },
+  { id: "fins", name: "Fins", shape: { type: "trapezoidal_fin_set" } },
+  { id: "ring_fwd", name: "Forward ring", shape: { type: "centering_ring" } },
+  { id: "ring_aft", name: "Aft ring", shape: { type: "centering_ring" } },
+  { id: "chute", name: "Parachute", shape: { type: "parachute" } },
+] as unknown as schema.EvalComponent[];
+
+const FORMATS: schema.ExportFormatAvailability[] = [
+  { format: "stl", writable: true },
+  { format: "3mf", writable: true },
+  { format: "step", writable: false, reason: "This build cannot write STEP" },
+  { format: "dxf", writable: false, reason: "DXF and SVG require flat parts" },
+  { format: "svg", writable: false, reason: "DXF and SVG require flat parts" },
+];
+
+const OPTIONS: schema.ExportOptionsUsed = { placement: "print", tolerance_mm: 0.01, tab_slots: true, slot_clearance_mm: 0, instances: "one", merge: false, include_children: true, min_wall_mm: 0.8, bed_mm: [256, 256, 256] };
+
+/** Body and children as STL: three files, the parachute skipped. */
+export function kitDry(over: Partial<schema.ExportOut> = {}): schema.ExportOut {
+  return {
+    path: "body.stl",
+    bytes: 66684,
+    sha256: sha("a"),
+    dry_run: true,
+    skipped: ["chute"],
+    files: [
+      { path: "body.stl", bytes: 66684, sha256: sha("a"), component_ids: ["body"], solids: ["body"] },
+      { path: "fins.stl", bytes: 1484, sha256: sha("b"), component_ids: ["fins"], solids: ["fins"] },
+      { path: "ring_fwd.stl", bytes: 103884, sha256: sha("c"), component_ids: ["ring_fwd"], solids: ["ring_fwd"] },
+    ],
+    solids: [
+      { name: "body", component_ids: ["body"], size_mm: [98, 98, 240], min_mm: [-49, -49, 0], max_mm: [49, 49, 240], volume_mm3: 143645.452579, parts: 1, triangles: 1332, cuts: 0, tab_slots: 3 },
+      { name: "fins", component_ids: ["fins"], size_mm: [100, 84, 3], min_mm: [-50, -42, 0], max_mm: [50, 42, 3], volume_mm3: 17520, parts: 1, triangles: 28, cuts: 0, tab_slots: 0 },
+      { name: "ring_fwd", component_ids: ["ring_fwd"], size_mm: [94, 94, 6.001714], min_mm: [-47, -47, 0], max_mm: [47, 47, 6.001714], volume_mm3: 30250.634911, parts: 1, triangles: 2076, cuts: 3, tab_slots: 0 },
+    ],
+    skipped_reasons: [{ id: "chute", reason: "A parachute has no solid to export." }],
+    options: OPTIONS,
+    formats: FORMATS,
+    writable_formats: ["ork", "rasp", "glb", "stl", "csv", "3mf"],
+    ...over,
+  };
+}
+
+/** The two rings merged: one file, two loose parts, the loose-parts warning. */
+export function ringsMerged(): schema.ExportOut {
+  return {
+    path: "ring_fwd-merged.stl",
+    bytes: 166284,
+    sha256: sha("d"),
+    dry_run: true,
+    files: [{ path: "ring_fwd-merged.stl", bytes: 166284, sha256: sha("d"), component_ids: ["ring_fwd", "ring_aft"], solids: ["ring_fwd-merged"] }],
+    solids: [{ name: "ring_fwd-merged", component_ids: ["ring_fwd", "ring_aft"], size_mm: [94, 94, 94], min_mm: [-47, -47, 0], max_mm: [47, 47, 94], volume_mm3: 65075.196938, parts: 2, triangles: 3324, cuts: 3, tab_slots: 0 }],
+    diagnostics: [{ code: "RW-W302", severity: "warning", message: "The rings don't touch. This file will contain two disconnected parts." }],
+    options: { ...OPTIONS, merge: true, include_children: false },
+    formats: FORMATS,
+    writable_formats: ["ork", "rasp", "glb", "stl", "csv", "3mf"],
+  };
+}

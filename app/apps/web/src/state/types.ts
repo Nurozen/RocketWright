@@ -15,6 +15,7 @@ import type {
   SimulateOut,
   ViewId,
 } from "@rw/contracts";
+import type { DryState, PanelOptions, PartFormat } from "../pages/fabricate/model.ts";
 import type { RpcLike } from "./rpc.ts";
 import type { PreviewCore, WasmStatus } from "./wasm.ts";
 
@@ -237,6 +238,38 @@ export interface FabricateSlice {
   /** Fabricate became the page, from `from`: keeps `from` to go back to, and takes the tree's selected parts as the chips when there are any. */
   enter(from: PageId): void;
   setComponents(ids: readonly string[]): void;
+  /** The panel's options; null fields take the sidecar's defaults (`pages/fabricate/model.ts`). */
+  panel: PanelOptions;
+  setPanel(patch: Partial<PanelOptions>): void;
+  /** The centre's view: the Files table, or the 3D preview (an outline for DXF and SVG). */
+  view: FabricateView;
+  setView(view: FabricateView): void;
+  /** The latest dry run of the panel's request (R7.4: everything shown before writing comes from it). */
+  dry: DryState;
+  setDry(dry: DryState): void;
+  /** An export is being written. */
+  exporting: boolean;
+  /** The last save dialog was cancelled; cleared by the next change. */
+  cancelled: boolean;
+  /** What the last export wrote (mockup 09), until Export again…, Done, or a new selection. */
+  result: FabricateResult | null;
+  /** The export started (`exporting`), ended with `result`, or was cancelled (`result` null). */
+  exportStarted(): void;
+  exportEnded(result: FabricateResult | null, cancelled: boolean): void;
+  /** Export again…: back to the panel's options. */
+  clearResult(): void;
+}
+
+export type FabricateView = "files" | "preview";
+
+/** One part export as written. */
+export interface FabricateResult {
+  out: DeepReadonly<schema.ExportOut>;
+  /** Absolute paths main wrote (the desktop); null where the host cannot say (a browser). */
+  written: readonly string[] | null;
+  /** The selection in words, as the panel had it (`Body tube and children`). */
+  subject: string;
+  format: PartFormat;
 }
 
 /** Rendered part thumbnails of the committed model (M3.6). */

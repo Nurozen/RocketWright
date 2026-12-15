@@ -4,8 +4,10 @@
  * (those are per page); readiness and the overlay's presence stand in for
  * them, and critics compare the capture with its mockup and nearest page.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { measureSelectorRects, type PageLike } from "../regions.ts";
-import { isSurfaceId, readJson, SURFACES, SURFACES_PATH, type SurfaceId } from "./paths.ts";
+import { BAR_DATA_DIR, isSurfaceId, readJson, SURFACE_CRITIC_PROMPT_PATH, SURFACES, SURFACES_PATH, type SurfaceId } from "./paths.ts";
 
 /**
  * How the window starts. `zero-project`: no project open, a seeded profile
@@ -28,8 +30,15 @@ export interface SurfaceSeed {
   fixture: string;
   name: string;
   label: string;
+  /** Empty: the fixture is opened as it is, with no `model_patch` (which would record a step). */
   ops: { op: string; path: string; value?: unknown }[];
 }
+
+/**
+ * The sidecar build a surface needs: `step` (built with the STEP backend) or
+ * `plain` (without it, so STEP shows disabled with its reason). Absent: any.
+ */
+export type SidecarKind = "step" | "plain";
 
 export interface SurfaceSpec {
   title: string;
@@ -44,6 +53,10 @@ export interface SurfaceSpec {
   overlay: string | null;
   pane: SurfacePane | null;
   checks: string[];
+  /** The sidecar build the capture must run on; checked against `<bin> --version` before launch. */
+  sidecar?: SidecarKind;
+  /** The packet's critic prompt, a file in `tests/bar/`; absent: `surface-critic-prompt.md`. */
+  prompt?: string;
 }
 
 export type SurfacesSpec = Record<SurfaceId, SurfaceSpec>;
@@ -52,8 +65,72 @@ export function loadSurfaces(path = SURFACES_PATH): SurfacesSpec {
   const spec = readJson<SurfacesSpec>(path);
   for (const id of SURFACES) if (spec[id] === undefined) throw new Error(`surfaces.json: missing ${id}`);
   for (const id of Object.keys(spec)) if (!isSurfaceId(id)) throw new Error(`surfaces.json: unknown surface ${id}`);
+  for (const id of SURFACES) {
+    const { sidecar, prompt } = spec[id];
+    if (sidecar !== undefined && sidecar !== "step" && sidecar !== "plain") throw new Error(`surfaces.json: ${id}: sidecar must be step or plain, not ${String(sidecar)}`);
+    if (prompt !== undefined && (!/^[a-z0-9-]+\.md$/.test(prompt) || !existsSync(join(BAR_DATA_DIR, prompt)))) throw new Error(`surfaces.json: ${id}: prompt ${prompt} is not a file in tests/bar/`);
+  }
   return spec;
 }
+
+/** The critic prompt a surface's packet carries. */
+export function surfacePromptPath(spec: SurfaceSpec): string {
+  return spec.prompt === undefined ? SURFACE_CRITIC_PROMPT_PATH : join(BAR_DATA_DIR, spec.prompt);
+}
+
+/**
+ * The sidecar kind a `rocketwright --version` line names: `step` when its
+ * feature list (`rocketwright 0.1.0 (features: cea,step)`) holds `step`, else
+ * `plain`.
+ */
+export function sidecarKindOf(versionLine: string): SidecarKind {
+  const m = /\(features: ([^)]*)\)/.exec(versionLine);
+  const features = m === null ? [] : m[1]!.split(",").map((f) => f.trim());
+  return features.includes("step") ? "step" : "plain";
+}
+
+/** The surface that has no stand-in without STEP (deviation 38): `RW_BAR_NO_STEP` reports it unmet. */
+export const STEP_ONLY_SURFACE: SurfaceId = "s-fab-step";
+
+/** Which binary a surface runs on, and what it is: a capture never runs on a sidecar it was not built for. */
+export type SidecarChoice =
+  | { kind: "run"; bin: string; sidecar: SidecarKind; noStep: boolean }
+  | { kind: "unmet"; reason: string }
+  | { kind: "wrong"; reason: string };
+
+/**
+ * Picks the sidecar for one surface. A surface that names a kind takes
+ * `RW_SIDECAR_STEP_BIN` or `RW_SIDECAR_PLAIN_BIN` when set, else
+ * `RW_SIDECAR_BIN`, so one run can capture both kinds. With `RW_BAR_NO_STEP=1`
+ * (deviation 38) a `step` surface other than `s-fab-step` takes the plain
+ * build (`noStep`: its packet tells critics), and `s-fab-step` is unmet.
+ * `version(bin)` returns the binary's `--version` line.
+ */
+export function chooseSidecar(id: SurfaceId, spec: SurfaceSpec, env: NodeJS.ProcessEnv, version: (bin: string) => string): SidecarChoice {
+  const fallback = env["RW_SIDECAR_BIN"] || "rocketwright";
+  const noStep = env["RW_BAR_NO_STEP"] === "1";
+  if (spec.sidecar === "step" && noStep) {
+    if (id === STEP_ONLY_SURFACE) return { kind: "unmet", reason: `surface ${id}: unmet (RW_BAR_NO_STEP=1: no sidecar built with STEP); nothing captured` };
+    const bin = env["RW_SIDECAR_PLAIN_BIN"] || fallback;
+    const found = sidecarKindOf(version(bin));
+    if (found !== "plain") return { kind: "wrong", reason: `surface ${id}: RW_BAR_NO_STEP=1 wants a plain sidecar, but ${bin} is built with STEP` };
+    return { kind: "run", bin, sidecar: "plain", noStep: true };
+  }
+  const bin = (spec.sidecar === "step" ? env["RW_SIDECAR_STEP_BIN"] : spec.sidecar === "plain" ? env["RW_SIDECAR_PLAIN_BIN"] : undefined) || fallback;
+  const found = sidecarKindOf(version(bin));
+  if (spec.sidecar !== undefined && found !== spec.sidecar) {
+    const hint = spec.sidecar === "step" ? "set RW_SIDECAR_STEP_BIN to a sidecar built with STEP, or RW_BAR_NO_STEP=1" : "set RW_SIDECAR_PLAIN_BIN to a sidecar built without STEP";
+    return { kind: "wrong", reason: `surface ${id}: needs a ${spec.sidecar} sidecar, but ${bin} is ${found} (${hint})` };
+  }
+  return { kind: "run", bin, sidecar: found, noStep: false };
+}
+
+/** What critics are told when a `step` surface ran on the plain sidecar (deviation 38). */
+export const NO_STEP_NOTE = [
+  "## Known difference: no STEP in this build",
+  "",
+  "This capture ran on a sidecar built without the STEP backend (`RW_BAR_NO_STEP=1`). The STEP format row therefore shows disabled, with the reason the app gives, where the mockup shows it enabled. That is the one known difference; do not fail the surface for it. Everything else is judged as usual.",
+].join("\n");
 
 export function surfaceSpec(id: SurfaceId, spec: SurfacesSpec = loadSurfaces()): SurfaceSpec {
   return spec[id];

@@ -296,6 +296,7 @@ export function AppRoot({ url, requestedProjectId, initialPage, pageForced = fal
         initialView={viewOptions.current}
         onViewOptions={onViewOptions}
         host={host}
+        exportParts={actions.exportParts}
       />
     );
   }

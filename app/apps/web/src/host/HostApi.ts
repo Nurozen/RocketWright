@@ -21,6 +21,8 @@ export interface HostApi {
    * path inside the project and writes it through `writeInProject`.
    */
   exportFile(request: ExportFileRequest, writeInProject: (path: string) => Promise<schema.ExportOut>): Promise<ExportFileResult>;
+  /** Reveals a file an export of this launch wrote in the file manager (R7.4 Show in folder). Absent where there is none (a browser). */
+  showInFolder?: ((path: string) => Promise<void>) | undefined;
   /** Saves a CSV the page built: a native save dialog on the desktop, a download in a browser. Cancel writes nothing; a failed write rejects. */
   saveCsv(request: SaveCsvRequest): Promise<SaveCsvResult>;
   /** Always empty in a browser, which keeps no store (R0.12). */

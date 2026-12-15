@@ -10,6 +10,9 @@ import type { BrokerRequest, DesktopPrefs, PageId, ProjectInfo, SidecarState } f
 import { answer, startBrokerHost, windowHostDeps } from "../broker/host.ts";
 import { openArtifactThread, openProviders } from "../embed/rail.ts";
 import { assemblySlots } from "../pages/assembly/AssemblyPage.tsx";
+import { ExportPartsBody, ExportPartsFooter, type ExportParts } from "../pages/fabricate/ExportPartsPanel.tsx";
+import { FabricatePage } from "../pages/fabricate/FabricatePage.tsx";
+import { partOptionsOf } from "../pages/fabricate/model.ts";
 import { ComparePage } from "../pages/compare/ComparePage.tsx";
 import { componentsSlots, createComponentsUi } from "../pages/components/ComponentsPage.tsx";
 import { configurationsSlots, createConfigurationsUi } from "../pages/configurations/ConfigurationsPage.tsx";
@@ -31,7 +34,6 @@ import { createAppStore, useAppState } from "../state/store.ts";
 import { restoredViewOptions, viewOptionsOf } from "../state/slices/ui.ts";
 import { browserGlbDeps } from "../viewport/glb-source.ts";
 import { ConnectedShell, type PageSlots } from "./ConnectedShell.tsx";
-import { FabricateCancel, FabricateStandIn, FabricatePanelStandIn } from "./FabricateStandIn.tsx";
 import type { CommandHandlers } from "./commands.ts";
 import type { ProjectMenuModel } from "./model.ts";
 import type { SurfaceHandle } from "./useProjectActions.tsx";
@@ -65,11 +67,13 @@ export interface ProjectSurfaceProps {
   onOpenSettings?: (() => void) | undefined;
   /** Native pickers on the desktop; absent in the tests that render a surface on its own. */
   host?: HostApi | undefined;
+  /** Writes a part export from Fabricate under the window's action lock and banners (`useProjectActions`); without it the surface asks the host itself. */
+  exportParts?: ExportParts | undefined;
 }
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined }: ProjectSurfaceProps) {
+export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined, exportParts }: ProjectSurfaceProps) {
   const [store] = useState(() => {
     const st = createAppStore();
     st.getState().ui.navigate(initialPage);
@@ -117,6 +121,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
           .catch((e: unknown) => onOpenFailed(projectId, message(e)));
       },
       openProviders: () => openProviders(store),
+      openFabricate: () => void store.getState().ui.goToPage("fabricate"),
     };
     surfaceRef.current = handle;
     return () => {
@@ -176,19 +181,37 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
     }),
     [store],
   );
-  // R7.4's shell: the parts tree in the rail and the Export parts panel over the agent pane. The panel's content is step 7.6's.
+  // Without the window's actions (a surface rendered on its own): the host's dialog, then the sidecar, failures on `onError`.
+  const writeParts: ExportParts = useMemo(
+    () =>
+      exportParts ??
+      (async (request) => {
+        if (host === undefined) return null;
+        const options = partOptionsOf(request);
+        try {
+          return await host.exportFile(request, (path) => client.call("export.file", { projectId: request.projectId, format: request.format, path, ...options }));
+        } catch (e) {
+          onError?.(message(e));
+          return null;
+        }
+      }),
+    [exportParts, host, client, onError],
+  );
+  // R7.4: the parts tree in the rail and the Export parts panel over the agent pane, its result once written.
+  const fabricateMode = useAppState(store, (s) => (s.fabricate.result === null ? "options" : "result"));
   const fabricate: PageSlots = useMemo(
     () => ({
       nav: assembly.nav,
       navAdd: assembly.navAdd,
       agentCover: {
-        title: "Export parts",
+        title: fabricateMode === "result" ? "Export result" : "Export parts",
         testId: "fabricate.panel",
-        body: <FabricatePanelStandIn store={store} />,
-        footer: <FabricateCancel />,
+        mode: fabricateMode,
+        body: <ExportPartsBody store={store} />,
+        footer: <ExportPartsFooter store={store} exportParts={writeParts} />,
       },
     }),
-    [store, assembly.nav, assembly.navAdd],
+    [store, assembly.nav, assembly.navAdd, fabricateMode, writeParts],
   );
   const pageSlots = (p: PageId): PageSlots | null =>
     p === "assembly"
@@ -210,7 +233,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
     p === "assembly"
       ? assembly.content
       : p === "fabricate"
-        ? <FabricateStandIn store={store} />
+        ? <FabricatePage store={store} client={client} showInFolder={host?.showInFolder} onError={onError} />
         : p === "components"
         ? components.content
         : p === "configurations"

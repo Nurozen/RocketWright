@@ -1,11 +1,16 @@
 /**
  * `fabricate` (R7.4): what the Fabricate tab's Export parts panel works on,
  * held in the store because the tab, the tree menu, the inspector and File >
- * Export parts… all open it. The panel covers the agent pane while Fabricate
- * is the page, so the page it was opened from is kept: close, Cancel and the
- * approval badge go back there (deviation 19).
+ * Export parts… all open it, and the centre (Files, 3D preview) and the panel
+ * over the agent pane both read it. The panel covers the agent pane while
+ * Fabricate is the page, so the page it was opened from is kept: close,
+ * Cancel and the approval badge go back there (deviation 19).
+ *
+ * The dry run's answer lives here too (`dry`), set by the page's latest-wins
+ * runner (`pages/fabricate/dryRun.ts`), so both halves show the same answer.
  */
 import type { PageId } from "@rw/contracts";
+import { DEFAULT_PANEL, IDLE_DRY } from "../../pages/fabricate/model.ts";
 import type { FabricateSlice, SliceCtx } from "../types.ts";
 import { selectedComponentIds } from "./selection.ts";
 
@@ -21,16 +26,43 @@ export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
   return {
     previous: null,
     components: [],
+    panel: DEFAULT_PANEL,
+    view: "files",
+    dry: IDLE_DRY,
+    exporting: false,
+    cancelled: false,
+    result: null,
     enter(from: PageId): void {
       // The panel's chips start from the tree selection; with nothing selected they keep the last choice.
       const picked = selectedComponentIds(ctx.get().selection.refs);
       ctx.patch("fabricate", {
         ...(COVERS_CHAT.has(from) ? {} : { previous: from }),
         ...(picked.length > 0 ? { components: picked } : {}),
+        // Coming back shows the options, not the last export's result.
+        result: null,
+        cancelled: false,
       });
     },
     setComponents(ids: readonly string[]): void {
-      ctx.patch("fabricate", { components: [...new Set(ids)] });
+      ctx.patch("fabricate", { components: [...new Set(ids)], result: null, cancelled: false });
+    },
+    setPanel(patch): void {
+      ctx.patch("fabricate", (f) => ({ panel: { ...f.panel, ...patch }, cancelled: false }));
+    },
+    setView(view): void {
+      ctx.patch("fabricate", { view });
+    },
+    setDry(dry): void {
+      ctx.patch("fabricate", { dry });
+    },
+    exportStarted(): void {
+      ctx.patch("fabricate", { exporting: true, cancelled: false });
+    },
+    exportEnded(result, cancelled): void {
+      ctx.patch("fabricate", { exporting: false, result, cancelled: result === null && cancelled });
+    },
+    clearResult(): void {
+      ctx.patch("fabricate", { result: null, cancelled: false });
     },
   };
 }

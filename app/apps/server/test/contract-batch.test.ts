@@ -117,20 +117,31 @@ describe("contract batch (U13)", () => {
     const request = { projectId, format: "stl" as const, components: ["fins"] };
     const r = await c.request("export.preview", { ...request, path, allow_outside: true, dry_run: true } as never);
     expect(existsSync(path)).toBe(false);
-    if (!r.ok) {
-      // Until the sidecar has the tool (step 7.1) it answers as unknown, which shows the request reached it under that name.
-      expect(r.error).toMatchObject({ code: "internal", message: expect.stringContaining("unknown tool `export_preview`") });
-      return;
-    }
+    expect(r, JSON.stringify(r).slice(0, 400)).toMatchObject({ ok: true });
+    if (!r.ok) return;
     const preview = r.result as RpcResult<"export.preview">;
     const dry = await c.call("export.file", { ...request, dry_run: true });
     expect(preview.svg).toBeNull();
+    expect(preview.coarsened).toBe(false);
+    expect(preview.solids.length).toBeGreaterThan(0);
     expect(preview.solids.map((s) => s.name)).toEqual((dry.solids ?? []).map((s) => s.name));
-    for (const s of preview.solids) {
+    for (const [k, s] of preview.solids.entries()) {
       const { positions, indices } = decodePreviewSolid(s);
       expect(indices.length, s.name).toBeGreaterThan(0);
-      for (let k = 0; k < 3; k++) expect(s.min_mm[k]!, s.name).toBeLessThanOrEqual(s.max_mm[k]!);
-      expect(positions.length % 3, s.name).toBe(0);
+      expect(indices.length / 3, s.name).toBe(dry.solids![k]!.triangles);
+      // The bounds are the dry run's, and the f32 positions reach them.
+      expect(s.min_mm, s.name).toEqual(dry.solids![k]!.min_mm);
+      expect(s.max_mm, s.name).toEqual(dry.solids![k]!.max_mm);
+      for (let a = 0; a < 3; a++) {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let i = a; i < positions.length; i += 3) {
+          lo = Math.min(lo, positions[i]!);
+          hi = Math.max(hi, positions[i]!);
+        }
+        expect(Math.abs(lo - s.min_mm[a]!), s.name).toBeLessThan(1e-3);
+        expect(Math.abs(hi - s.max_mm[a]!), s.name).toBeLessThan(1e-3);
+      }
     }
   });
 

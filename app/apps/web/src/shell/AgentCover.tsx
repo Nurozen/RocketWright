@@ -19,6 +19,8 @@ export interface AgentCoverSlot {
   /** Pinned to the bottom. Its Cancel takes the header's close from `useCloseCover`. */
   footer?: ReactNode;
   testId?: string;
+  /** The cover's `data-mode` (Fabricate: `options` or `result`), for the bar tooling. */
+  mode?: string;
 }
 
 export interface AgentCoverProps extends AgentCoverSlot {
@@ -35,11 +37,11 @@ export function useCloseCover(): () => void {
   return useContext(CloseCover);
 }
 
-export function AgentCover({ title, body, footer, testId = "agent.cover", approval, onOpenApproval, onClose }: AgentCoverProps) {
+export function AgentCover({ title, body, footer, testId = "agent.cover", mode, approval, onOpenApproval, onClose }: AgentCoverProps) {
   const titleId = useId();
   return (
     <CloseCover.Provider value={onClose}>
-      <section className="rw-agent-cover" data-rw-overlay="" data-testid={testId} aria-labelledby={titleId}>
+      <section className="rw-agent-cover" data-rw-overlay="" data-testid={testId} data-mode={mode} aria-labelledby={titleId}>
         <header className="rw-agent-cover__head">
           <h2 id={titleId} className="rw-agent-cover__title">
             {title}

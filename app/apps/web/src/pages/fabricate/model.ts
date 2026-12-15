@@ -1,0 +1,425 @@
+/**
+ * The Fabricate tab's model (R7.4): the Export parts panel's state to the
+ * `export_file` request it stands for, and the Files view, summary and
+ * result from the `ExportOut` that request returned.
+ *
+ * The app computes no size, volume, warning, default value or format
+ * availability itself: every number shown is read from a dry run's (or, once
+ * written, the export's) `ExportOut` (R6.1, deviation 14). What is left to
+ * the app is wording: component names from the model, counts of rows, and
+ * millimetres formatted for reading.
+ */
+import { EXPORT_PART_OPTIONS, PART_EXPORT_FORMATS, type ExportFileRequest, type ExportPartOptions, type schema } from "@rw/contracts";
+import type { DeepReadonly } from "../../state/types.ts";
+
+export type PartFormat = (typeof PART_EXPORT_FORMATS)[number]["format"];
+export type ExportOut = DeepReadonly<schema.ExportOut>;
+type EvalComponent = DeepReadonly<schema.EvalComponent>;
+
+/**
+ * What the person set in the panel. Null is "the sidecar's default": the
+ * control shows the value `ExportOut.options` reports, and the request leaves
+ * the option out. Lengths are millimetres as typed.
+ */
+export interface PanelOptions {
+  format: PartFormat;
+  includeChildren: boolean;
+  merge: boolean;
+  instances: schema.ExportInstances | null;
+  placement: schema.ExportPlacement | null;
+  tolerance: string | null;
+  tabSlots: boolean | null;
+  slotClearance: string | null;
+  minWall: string | null;
+  bed: readonly [string, string, string] | null;
+}
+
+export const DEFAULT_PANEL: PanelOptions = {
+  format: "stl",
+  includeChildren: false,
+  merge: false,
+  instances: null,
+  placement: null,
+  tolerance: null,
+  tabSlots: null,
+  slotClearance: null,
+  minWall: null,
+  bed: null,
+};
+
+/** A typed length in millimetres as the sidecar takes it (`"0.2 mm"`); null when empty, so the default applies. A unit typed with the number is passed on as typed. */
+export function mmQuantity(text: string | null): string | null {
+  const t = (text ?? "").trim();
+  if (t === "") return null;
+  return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t) ? `${t} mm` : t;
+}
+
+/** The part request of the panel: what `export_file` (dry run or real) and `ExportFileRequest` take. Null with no component chosen: Fabricate never sends an empty selection (R7.4). */
+export function partRequest(components: readonly string[], panel: PanelOptions): (ExportPartOptions & { format: PartFormat }) | null {
+  if (components.length === 0) return null;
+  const out: ExportPartOptions & { format: PartFormat } = { format: panel.format, components: [...components] };
+  if (panel.includeChildren) out.include_children = true;
+  if (panel.merge) out.merge = true;
+  // Merge takes every instance; the sidecar decides, the panel only says so.
+  else if (panel.instances !== null) out.instances = panel.instances;
+  if (panel.placement !== null) out.placement = panel.placement;
+  const tolerance = mmQuantity(panel.tolerance);
+  if (tolerance !== null) out.tolerance = tolerance;
+  if (panel.tabSlots !== null) out.tab_slots = panel.tabSlots;
+  const clearance = mmQuantity(panel.slotClearance);
+  if (clearance !== null) out.slot_clearance = clearance;
+  const minWall = mmQuantity(panel.minWall);
+  if (minWall !== null) out.min_wall = minWall;
+  if (panel.bed !== null) {
+    const bed = panel.bed.map(mmQuantity);
+    if (bed.every((b) => b !== null)) out.bed = bed as [string, string, string];
+  }
+  return out;
+}
+
+/** The dry run of the panel's request (`export.file` params, less `projectId`). */
+export function dryRunParams(request: ExportPartOptions & { format: PartFormat }): schema.ExportFileIn {
+  return { ...request, dry_run: true };
+}
+
+/** A request's identity: equal keys ask the same question of the same model. */
+export function requestKey(request: object | null, modelHash: string | null): string | null {
+  return request === null ? null : `${modelHash ?? ""}|${JSON.stringify(request)}`;
+}
+
+/** The bare file name of a path either separator ends. */
+export function baseName(path: string): string {
+  const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return i < 0 ? path : path.slice(i + 1);
+}
+
+/** The folder part of a path, or "" for a bare name. */
+export function dirName(path: string): string {
+  const i = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  return i < 0 ? "" : path.slice(0, i);
+}
+
+/** What main needs to write it: the dry run's file names say file or folder (R7.2), and the first names the save dialog. */
+export function exportFileRequest(projectId: string, request: ExportPartOptions & { format: PartFormat }, dry: ExportOut): ExportFileRequest {
+  const fileNames = fileNamesOf(dry);
+  return { projectId, ...request, fileNames, ...(fileNames[0] === undefined ? {} : { defaultName: fileNames[0] }) };
+}
+
+/** The part options of a request, under the names `export_file` takes them; main's file names and default name are not among them. */
+export function partOptionsOf(request: ExportFileRequest): ExportPartOptions {
+  return Object.fromEntries(EXPORT_PART_OPTIONS.flatMap((k) => (request[k] === undefined ? [] : [[k, request[k]]]))) as ExportPartOptions;
+}
+
+export function fileNamesOf(out: ExportOut): string[] {
+  const files = out.files ?? [];
+  return (files.length > 0 ? files.map((f) => f.path) : [out.path]).map(baseName);
+}
+
+// ---- formatting ------------------------------------------------------------
+
+/** Millimetres to at most three decimals, trailing zeros dropped: `6.001714` reads `6.002`, `98` reads `98`. */
+export function fmtMm(v: number): string {
+  const r = Math.round(v * 1000) / 1000;
+  return (Object.is(r, -0) ? 0 : r).toLocaleString("en-US", { maximumFractionDigits: 3, useGrouping: false });
+}
+
+export function fmtSize(size: readonly number[]): string {
+  return size.map(fmtMm).join(" × ");
+}
+
+/** A file the export draws flat (DXF, SVG): its size is the outline's two, the zero depth left out. */
+export const isFlatFile = (path: string): boolean => /\.(dxf|svg)$/i.test(path);
+
+/** Cubic millimetres to one decimal, grouped: `143,645.5`. */
+export function fmtVolume(v: number): string {
+  return v.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+
+const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+export function formatLabel(format: string): string {
+  return PART_EXPORT_FORMATS.find((f) => f.format === format)?.label ?? format.toUpperCase();
+}
+
+// ---- names -----------------------------------------------------------------
+
+export type ComponentIndex = ReadonlyMap<string, EvalComponent>;
+
+export function componentIndex(components: readonly EvalComponent[] | null | undefined): ComponentIndex {
+  return new Map((components ?? []).map((c) => [c.id, c]));
+}
+
+export const nameOf = (index: ComponentIndex, id: string): string => index.get(id)?.name ?? id;
+
+/** What the export holds, in words: `Body tube and children`, `Forward ring + Aft ring`, `3 components`. */
+export function subjectOf(index: ComponentIndex, components: readonly string[], includeChildren: boolean): string {
+  const names = components.map((id) => nameOf(index, id));
+  const base = names.length === 0 ? "No components" : names.length <= 2 ? names.join(" + ") : `${names.length} components`;
+  return includeChildren ? `${base} and children` : base;
+}
+
+/** A fin set is among the parts the export holds: the panel then offers instances and tab slots. */
+export function holdsFins(index: ComponentIndex, ids: readonly string[]): boolean {
+  return ids.some((id) => index.get(id)?.shape.type.endsWith("fin_set") === true);
+}
+
+/** Every component id an export answer names, the chosen ones first. */
+export function idsIn(components: readonly string[], out: ExportOut | null): string[] {
+  const ids = new Set(components);
+  for (const f of out?.files ?? []) for (const id of f.component_ids ?? []) ids.add(id);
+  for (const s of out?.solids ?? []) for (const id of s.component_ids) ids.add(id);
+  return [...ids];
+}
+
+// ---- the Files view --------------------------------------------------------
+
+export type RowStatus = "ready" | "written" | "loose" | "approximated" | "error";
+
+export const STATUS_LABEL: Record<RowStatus, string> = { ready: "Ready", written: "Written", loose: "Loose", approximated: "Approximated", error: "Error" };
+
+export interface FileRow {
+  key: string;
+  /** The component its thumbnail and `data-component` name (the first one in a merge). */
+  componentId: string;
+  label: string;
+  file: string;
+  bytes: number;
+  size: string | null;
+  volume: string | null;
+  status: RowStatus;
+  /** Connected parts, when the solid is known. */
+  parts: number | null;
+  /** The solid's name (`ExportOut.solids[].name`), which its preview thumbnail is keyed by. */
+  solid: string | null;
+}
+
+/** The name a solid's row gives it: the component's, with the instance or part it is (`Fins 2`, `Nose cone, part 1`), or every merged component's. */
+type OutSolid = NonNullable<ExportOut["solids"]>[number];
+type OutFile = NonNullable<ExportOut["files"]>[number];
+
+function rowLabel(index: ComponentIndex, solid: OutSolid | undefined, file: OutFile): string {
+  const ids = solid?.component_ids ?? file.component_ids ?? [];
+  if (ids.length > 1) return ids.map((id) => nameOf(index, id)).join(" + ");
+  const name = nameOf(index, ids[0] ?? baseName(file.path));
+  if (solid?.instance != null) return `${name} ${solid.instance}`;
+  const part = solid === undefined ? null : /-part(\d+)$/.exec(solid.name);
+  return part === null ? name : `${name}, part ${part[1]}`;
+}
+
+/** One row per file, or per solid of a file that holds several (a 3MF). */
+export function fileRows(out: ExportOut, index: ComponentIndex, written: boolean): FileRow[] {
+  const solids = new Map((out.solids ?? []).map((s) => [s.name, s]));
+  const approximated = out.approximated ?? [];
+  const listed: readonly OutFile[] = out.files ?? [];
+  const files: readonly OutFile[] = listed.length > 0 ? listed : [{ path: out.path, bytes: out.bytes, sha256: out.sha256 }];
+  return files.flatMap((f, fi) => {
+    const names: readonly (string | null)[] = (f.solids ?? []).length > 0 ? (f.solids ?? []) : [null];
+    return names.map((n, si) => {
+      const solid = n === null ? undefined : solids.get(n);
+      const componentId = solid?.component_ids[0] ?? f.component_ids?.[0] ?? "";
+      const parts = solid?.parts ?? null;
+      const ids = solid?.component_ids ?? f.component_ids ?? [];
+      const status: RowStatus = written ? "written" : parts !== null && parts > 1 ? "loose" : ids.some((id) => approximated.some((line) => line.includes(id))) ? "approximated" : "ready";
+      return {
+        key: `${fi}:${si}`,
+        componentId,
+        label: rowLabel(index, solid, f),
+        file: baseName(f.path),
+        bytes: f.bytes,
+        size: solid === undefined ? null : fmtSize(isFlatFile(f.path) ? solid.size_mm.slice(0, 2) : solid.size_mm),
+        volume: solid === undefined ? null : fmtVolume(solid.volume_mm3),
+        status,
+        parts,
+        solid: solid?.name ?? null,
+      };
+    });
+  });
+}
+
+export interface SkippedPart {
+  id: string;
+  name: string;
+  reason: string | null;
+}
+
+export function skippedParts(out: ExportOut | null, index: ComponentIndex): SkippedPart[] {
+  if (out === null) return [];
+  const listed = out.skipped_reasons ?? [];
+  const reasons = new Map(listed.map((r) => [r.id, r.reason]));
+  const ids = [...new Set([...(out.skipped ?? []), ...listed.map((r) => r.id)])];
+  return ids.map((id) => ({ id, name: nameOf(index, id), reason: reasons.get(id) ?? null }));
+}
+
+/** The line under the table: `Skipped Parachute · A parachute has no solid to export.` */
+export function skippedLine(s: SkippedPart): string {
+  return s.reason === null ? `Skipped ${s.name}` : `Skipped ${s.name} · ${s.reason}`;
+}
+
+/** The export's warnings (R6.2: never a reason to refuse). */
+export function warningsOf(out: ExportOut | null): NonNullable<ExportOut["diagnostics"]> {
+  return (out?.diagnostics ?? []).filter((d) => d.severity !== "info");
+}
+
+const WARNING_TITLE: Record<string, string> = {
+  "RW-W300": "Thin wall",
+  "RW-W301": "Larger than the bed",
+  "RW-W302": "Loose parts",
+  "RW-W303": "Flat outline only",
+  "RW-W304": "Sealed cavity",
+  "RW-W305": "STEP volume differs",
+};
+
+/** A warning's short name for the summary (`1 warning · Loose parts`); its code when there is none. */
+export const warningTitle = (code: string): string => WARNING_TITLE[code] ?? code;
+
+/** The page's heading: what is shown, or what was written. */
+export function pageTitle(o: { merge: boolean; written: number | null }): string {
+  if (o.written !== null) return `${plural(o.written, "file")} written`;
+  return o.merge ? "Merged preview" : "Export preview";
+}
+
+/** The line under the heading: `Body tube and children · 10 STL files`. */
+export function pageSubtitle(subject: string, format: string, files: number | null): string {
+  return files === null ? subject : `${subject} · ${files} ${formatLabel(format)} ${files === 1 ? "file" : "files"}`;
+}
+
+// ---- the panel -------------------------------------------------------------
+
+export interface FormatCard {
+  format: PartFormat;
+  label: string;
+  description: string;
+  writable: boolean;
+  /** Why not, when not writable; the sidecar's words. */
+  reason: string | null;
+}
+
+const FORMAT_DESCRIPTION: Record<PartFormat, string> = {
+  stl: "3D print mesh",
+  "3mf": "3D print project",
+  step: "CAD solid",
+  dxf: "1:1 outline drawing",
+  svg: "1:1 outline, vector",
+};
+
+/**
+ * Every part format, writable or not and why, from the dry run (`formats`,
+ * and `writable_formats` for what this build can write at all). Before the
+ * first answer nothing is known, and every card is offered.
+ */
+export function formatCards(out: ExportOut | null): FormatCard[] {
+  return PART_EXPORT_FORMATS.map(({ format, label }) => {
+    const availability = out?.formats?.find((f) => f.format === format);
+    const can = out?.writable_formats ?? [];
+    const buildCan = can.length === 0 || can.includes(format);
+    const writable = (availability?.writable ?? true) && buildCan;
+    const reason = writable ? null : (availability?.reason ?? (buildCan ? null : `This build cannot write ${label}`));
+    return { format, label, description: FORMAT_DESCRIPTION[format], writable, reason };
+  });
+}
+
+/** The disabled formats' reasons, each said once (`DXF and SVG require flat parts`). */
+export function formatReasons(cards: readonly FormatCard[]): { reason: string; formats: PartFormat[] }[] {
+  const by = new Map<string, PartFormat[]>();
+  for (const c of cards) if (!c.writable && c.reason !== null) by.set(c.reason, [...(by.get(c.reason) ?? []), c.format]);
+  return [...by].map(([reason, formats]) => ({ reason, formats }));
+}
+
+export type DryStatus = "idle" | "computing" | "ready" | "error";
+
+export interface DryState {
+  status: DryStatus;
+  /** The latest answer: the current request's once `ready`, the previous one's while `computing`. */
+  out: ExportOut | null;
+  error: string | null;
+  /** `requestKey` of the request `out` (or `error`) answers. */
+  key: string | null;
+}
+
+export const IDLE_DRY: DryState = { status: "idle", out: null, error: null, key: null };
+
+export type PrimaryState = "disabled" | "export" | "export-anyway" | "choose-folder";
+
+export interface PrimaryAction {
+  state: PrimaryState;
+  label: string;
+  disabled: boolean;
+  /** Why it is disabled, when it is. */
+  reason: string | null;
+}
+
+export const PICK_PARTS = "Pick parts in the tree to export them.";
+
+/**
+ * The panel's primary button (R7.4): Export… for one file, Choose folder…
+ * for several, Export anyway… when there are warnings, which never disable
+ * it (R6.4). No component, an error, a format this selection cannot take,
+ * an answer still on its way, or an export running disable it.
+ */
+export function primaryAction(o: { components: number; dry: DryState; format: PartFormat; exporting: boolean }): PrimaryAction {
+  const { dry } = o;
+  const files = dry.out === null ? 0 : fileNamesOf(dry.out).length;
+  const label = dry.out !== null && warningsOf(dry.out).length > 0 ? "Export anyway…" : files > 1 ? "Choose folder…" : "Export…";
+  const off = (reason: string): PrimaryAction => ({ state: "disabled", label, disabled: true, reason });
+  if (o.components === 0) return off(PICK_PARTS);
+  if (dry.status === "error") return off(dry.error ?? "The export cannot be written.");
+  if (dry.status !== "ready" || dry.out === null) return off("Working out what will be written…");
+  const card = formatCards(dry.out).find((c) => c.format === o.format);
+  if (card !== undefined && !card.writable) return off(card.reason ?? `${card.label} cannot be written for this selection.`);
+  if (o.exporting) return off("Exporting…");
+  const state: PrimaryState = label === "Export anyway…" ? "export-anyway" : files > 1 ? "choose-folder" : "export";
+  return { state, label, disabled: false, reason: null };
+}
+
+/** The page's `data-state` (bar tooling reads it). */
+export type PageState = "idle" | "computing" | "ready" | "warning" | "error" | "exporting" | "written" | "cancelled";
+
+export function pageState(o: { components: number; dry: DryState; exporting: boolean; written: boolean; cancelled: boolean }): PageState {
+  if (o.written) return "written";
+  if (o.exporting) return "exporting";
+  if (o.components === 0) return "idle";
+  if (o.dry.status === "error") return "error";
+  if (o.dry.status !== "ready") return "computing";
+  if (o.cancelled) return "cancelled";
+  return warningsOf(o.dry.out).length > 0 ? "warning" : "ready";
+}
+
+// ---- the result ------------------------------------------------------------
+
+/** Where the export went: the folder of what main wrote, else of the paths the sidecar reports. */
+export function destinationOf(out: ExportOut, written: readonly string[] | undefined): string {
+  const first = written?.[0] ?? out.files?.[0]?.path ?? out.path;
+  return dirName(first);
+}
+
+/** A folder for reading: its last three names, ` / `-separated, after an ellipsis when there were more. */
+export function folderLabel(folder: string): string {
+  const parts = folder.split(/[/\\]/).filter((p) => p !== "");
+  const tail = parts.slice(-3).join(" / ");
+  return parts.length > 3 ? `… / ${tail}` : tail === "" ? folder : tail;
+}
+
+/** The settings an export used, in words, from `ExportOut.options` (defaults filled in by the sidecar). */
+export function settingsLines(out: ExportOut, subject: string): string[] {
+  const o = out.options;
+  if (o === null || o === undefined) return [subject];
+  const lines = [subject];
+  lines.push(o.merge ? "Merged into one solid" : o.instances === "all" ? "Every fin instance" : "One instance per fin set");
+  lines.push(`${o.placement === "print" ? "Print orientation" : "Design position"} · Tolerance ${fmtMm(o.tolerance_mm)} mm`);
+  lines.push(o.tab_slots ? `Cut tab slots · ${fmtMm(o.slot_clearance_mm)} mm clearance per side` : "No tab slots");
+  lines.push(`Minimum wall ${fmtMm(o.min_wall_mm)} mm · Bed ${fmtSize(o.bed_mm)} mm`);
+  return lines;
+}
+
+export interface ResultCounts {
+  files: number;
+  skipped: number;
+  approximated: number;
+}
+
+export function resultCounts(out: ExportOut): ResultCounts {
+  return { files: fileNamesOf(out).length, skipped: new Set([...(out.skipped ?? []), ...(out.skipped_reasons ?? []).map((r) => r.id)]).size, approximated: (out.approximated ?? []).length };
+}
+
+/** A tolerance or other length the sidecar used, for a field showing its default. */
+export const mmText = (v: number | undefined): string => (v === undefined ? "" : fmtMm(v));
