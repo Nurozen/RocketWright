@@ -10,7 +10,7 @@ import { RENAME_OUTDATES_RUNS } from "../../shell/RenameProjectDialog.tsx";
 import type { RpcLike } from "../../state/rpc.ts";
 import { createAppStore, type AppStore } from "../../state/store.ts";
 import { ComponentTreeSlot } from "./AssemblyPage.tsx";
-import { partMenuItems } from "./PartActions.tsx";
+import { partMenuItems, treeMenuItems } from "./PartActions.tsx";
 import { attachedParts, deleteAlso, deleteKeyTarget, deletePart, isPartDeleteKey, moveTargets, overlayOpen, removalPartsOf, removalSet, renameOps } from "./partOps.ts";
 
 vi.mock("../../embed/EmbedPane.tsx", () => ({ EmbedPane: () => null }));
@@ -263,6 +263,25 @@ describe("the menu", () => {
     expect(calls[0]).toMatchObject({ method: "model.patch", params: { ops: [{ op: "add", path: "/c/fins/attach", value: { to: "upper.aft" } }] } });
   });
 
+  it("keeps the inspector's Part actions to the four operations; the tree adds Export part… and Quick export before Delete (R7.4)", () => {
+    const { store } = setup();
+    const tree = treeMenuItems(store, ROCKET as never, "fins");
+    expect(labels(tree)).toEqual(["Rename", "Duplicate", "Move to", "Export part…", "Quick export", "Delete"]);
+    expect(tree.map((e) => (e.kind === "divider" ? "---" : e.id))).toEqual(["rename", "duplicate", "move", "---", "export-part", "quick-export", "---", "delete"]);
+    expect(item(tree, "quick-export").panel).toBeDefined();
+    expect(["export-part", "quick-export"].map((id) => item(tree, id).icon !== undefined)).toEqual([true, true]);
+    expect(treeMenuItems(store, ROCKET as never, "gone")).toEqual([]);
+  });
+
+  it("Export part… opens Fabricate with just that part, whatever else is selected", async () => {
+    const { store } = setup();
+    select(store, "mount", "ring");
+    await act(async () => item(treeMenuItems(store, ROCKET as never, "fins"), "export-part").onSelect!());
+    expect(store.getState().ui.page).toBe("fabricate");
+    expect(store.getState().fabricate.components).toEqual(["fins"]);
+    expect(store.getState().fabricate.previous).toBe("assembly");
+  });
+
   it("says when an operation fails", async () => {
     const { store } = setup(ROCKET, () => Promise.reject(new Error("the model refused")));
     await act(async () => item(items(store, "fins"), "duplicate").onSelect!());
@@ -283,8 +302,11 @@ describe("the tree's context menu", () => {
     const { store } = setup();
     render(<ComponentTreeSlot store={store} />);
     expect(rightClick(row("fins")).defaultPrevented).toBe(true);
-    expect([...menu()!.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(["Rename", "Duplicate", "Move to", "Delete"]);
+    expect([...menu()!.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(["Rename", "Duplicate", "Move to", "Export part…", "Quick export", "Delete"]);
     expect(menu()!.querySelector('[data-item="delete"]')!.getAttribute("data-danger")).toBe("true");
+    const quick = document.querySelector<HTMLElement>('[data-testid="tree.context-menu.quick-export"]')!;
+    expect(quick.getAttribute("aria-expanded")).toBe("false");
+    expect(document.querySelector('[data-testid="tree.context-menu.export-part"]')!.getAttribute("role")).toBe("menuitem");
     expect(store.getState().selection.refs).toEqual(["rw:c/fins"]);
   });
 

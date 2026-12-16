@@ -110,6 +110,39 @@
   box-shadow: 1px 0 0 var(--rw-selection-row);
 }
 
+/*
+ * The Files columns fit their contents: file, size, volume and status are
+ * always shown whole ("224.935 × 194.799 × 240"), each at least a set width,
+ * and the component column takes what is left (100 % with no minimum: the
+ * other columns keep their content widths), its name cut only when nothing
+ * else is. No percentage on the other columns, or the table outgrows its box.
+ */
+/* Two classes: ui/table.css's fixed layout may load after this file. */
+.rw-ui-table.rw-fab-files table {
+  table-layout: auto;
+}
+
+.rw-fab-files [data-col="component"] {
+  width: 100%;
+  max-width: 0;
+}
+
+.rw-fab-files td[data-col="file"] .rw-ui-table__cell {
+  min-width: 140px;
+}
+
+.rw-fab-files td[data-col="size"] .rw-ui-table__cell {
+  min-width: 130px;
+}
+
+.rw-fab-files td[data-col="volume"] .rw-ui-table__cell {
+  min-width: 90px;
+}
+
+.rw-fab-files td[data-col="status"] .rw-ui-table__cell {
+  min-width: 76px;
+}
+
 .rw-fab-files__part {
   display: flex;
   align-items: center;
@@ -263,7 +296,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 36px;
+  height: 32px;
   padding: 0 12px 0 14px;
   border: var(--rw-hairline) solid var(--rw-line);
   border-radius: var(--rw-radius-sm);
@@ -410,12 +443,51 @@
   color: var(--rw-danger);
 }
 
+/* The heading with, for one file, its count at the right (mockups 04 to 06). */
+.rw-fab-summary__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rw-fab-summary__count {
+  gap: 6px;
+  font-size: var(--rw-font-size-body);
+}
+
+/* A file the export writes: picture, name and contents, then its numbers; unboxed, as the mockups draw it, so it fits above the footer at 1536 x 1024. */
 .rw-fab-filecard {
   display: grid;
-  gap: 4px;
-  padding: 12px 14px;
-  border: var(--rw-hairline) solid var(--rw-line);
-  border-radius: var(--rw-radius);
+  gap: 8px;
+}
+
+.rw-fab-filecard + .rw-fab-filecard {
+  padding-top: 10px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-fab-filecard__head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.rw-fab-filecard__thumb {
+  flex: none;
+}
+
+.rw-fab-filecard__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rw-fab-filecard__titles {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
 .rw-fab-filecard__name {
@@ -432,8 +504,19 @@
 .rw-fab-kv {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 8px 12px;
-  margin: 6px 0 0;
+  gap: 6px 12px;
+  margin: 0;
+}
+
+/* A DXF layer name, as the file spells it. */
+.rw-fab-kv .rw-fab-kv__layer {
+  font-family: var(--rw-font-mono);
+  font-size: 11px;
+  align-self: center;
+}
+
+.rw-fab-note[data-tone="danger"] {
+  color: var(--rw-danger);
 }
 
 .rw-fab-kv dt {
@@ -501,4 +584,5 @@
 
 .rw-fab-result .rw-fab-kv {
   row-gap: 10px;
+  margin-top: 6px;
 }

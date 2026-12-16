@@ -12,7 +12,7 @@ import type { HostApi } from "../host/HostApi.ts";
 import type { RpcLike } from "../state/rpc.ts";
 import { dispatchCommand } from "./commands.ts";
 import type { LifecycleState } from "./lifecycle.ts";
-import { useProjectActions, type ProjectActions, type SurfaceHandle } from "./useProjectActions.tsx";
+import { partsExportedNotice, useProjectActions, type ProjectActions, type SurfaceHandle } from "./useProjectActions.tsx";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -82,6 +82,23 @@ describe("the panel's export", () => {
     expect(exportFile.mock.calls[0]![0]).toEqual(REQUEST);
     expect(h.calls).toEqual([{ method: "export.file", params: { projectId: "a", format: "stl", path: "exports/", components: ["body"], include_children: true } }]);
     expect(h.actions().running.current).toBe(false);
+  });
+
+  it("announces a Quick export's files on the banner stack, and nothing for the panel's own export", async () => {
+    const out = { path: "/o/fins-1.stl", bytes: 1, sha256: "0".repeat(64), files: ["fins-1", "fins-2", "fins-3"].map((n) => ({ path: `/o/${n}.stl`, bytes: 1, sha256: "0".repeat(64) })) };
+    const written: ExportFileResult = { canceled: false, out, written: out.files.map((f) => f.path) };
+    const h = harness(async (_r, write) => (await write("/o/"), written));
+    await mount(h.Probe);
+    await act(async () => void (await h.actions().exportParts(REQUEST)));
+    expect(banner("project-actions.notice")).toBeNull();
+    await act(async () => void (await h.actions().exportParts(REQUEST, { notice: true })));
+    expect(banner("project-actions.notice")).toContain("Exported 3 files to /o.");
+  });
+
+  it("names the one file a Quick export wrote", () => {
+    const out = { path: "/o/fins.stl", bytes: 1, sha256: "0".repeat(64), files: [{ path: "/o/fins.stl", bytes: 1, sha256: "0".repeat(64) }] };
+    expect(partsExportedNotice(out, ["/o/fins.stl"])).toEqual({ tone: "success", text: "Exported to /o/fins.stl." });
+    expect(partsExportedNotice({ ...out, skipped: ["chute"] }, undefined).tone).toBe("warning");
   });
 
   it("refuses while another project action runs, and says so", async () => {

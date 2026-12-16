@@ -3,10 +3,9 @@
  * layer hands them over (`export.preview`, R7.4), in their own units, with
  * creased normals so a revolved wall reads smooth and its rims stay sharp.
  *
- * The Fabricate page's row thumbnails (`solidThumbs.ts`) draw the exported
- * solids through it, and the 3D preview (step 7.8, `previewScene.ts`) is
- * meant to as well; `viewport/cuts.ts` has the same construction for a
- * Manifold result and can move onto `meshGeometry` with its own transform.
+ * The Fabricate page's row thumbnails (`solidThumbs.ts`) and 3D preview
+ * (`pages/fabricate/previewScene.ts`) draw the exported solids through it,
+ * and `viewport/cuts.ts` builds its Manifold results with it.
  */
 import type { ExportPreviewSolid } from "@rw/contracts";
 import { decodePreviewSolid } from "@rw/contracts";

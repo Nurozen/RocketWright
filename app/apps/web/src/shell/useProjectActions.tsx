@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { ExportFileRequest, ExportFileResult, ProjectInfo, RecentProject, schema } from "@rw/contracts";
-import { partOptionsOf } from "../pages/fabricate/model.ts";
+import { destinationOf, fileNamesOf, partOptionsOf } from "../pages/fabricate/model.ts";
 import type { HostApi } from "../host/HostApi.ts";
 import { discardDirtyFields } from "../state/dirtyFields.ts";
 import type { RpcLike } from "../state/rpc.ts";
@@ -71,9 +71,11 @@ export interface ProjectActions {
    * Writes a part export from the Fabricate panel (R7.4) as File > Export
    * does: typed work saved first, under the one action lock, the status and
    * any failure on the window's banner stack. Null when refused (busy, or a
-   * dialog open), when the person kept editing, or when it failed.
+   * dialog open), when the person kept editing, or when it failed. With
+   * `notice` (Quick export, whose flyout is gone by then) a written export
+   * is also announced on the banner stack.
    */
-  exportParts: (request: ExportFileRequest) => Promise<ExportFileResult | null>;
+  exportParts: (request: ExportFileRequest, opts?: { notice?: boolean }) => Promise<ExportFileResult | null>;
   /** Floating banners, for the window's banner stack. */
   banners: ReactNode;
   overlays: ReactNode;
@@ -99,6 +101,15 @@ const SWITCH_WAITING = "That project is open. RocketWright will show it when you
 const listOpen = async (rpc: RpcLike): Promise<readonly ProjectInfo[]> => (await rpc.call("project.list", {})).projects;
 
 const projectNameIn = (projects: readonly ProjectInfo[], projectId: string): string => projects.find((p) => p.projectId === projectId)?.name ?? "That project";
+
+/** A part export written from outside Fabricate (Quick export): `Exported 3 files to /k/exports.`, or the one file's path. */
+export function partsExportedNotice(out: schema.ExportOut, written: readonly string[] | undefined): Notice {
+  const names = fileNamesOf(out);
+  if (names.length <= 1) return exportedNotice({ ...out, path: written?.[0] ?? out.path });
+  const folder = destinationOf(out, written);
+  const n = exportedNotice({ ...out, path: folder === "" ? "the chosen folder" : folder });
+  return { ...n, text: n.text.replace(/^Exported to /, `Exported ${names.length} files to `) };
+}
 
 export function UnsavedPrompt({ question }: { question: UnsavedQuestion }) {
   const keep = () => question.answer(false);
@@ -287,7 +298,7 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
     });
   };
 
-  const exportParts = (request: ExportFileRequest): Promise<ExportFileResult | null> =>
+  const exportParts = (request: ExportFileRequest, opts?: { notice?: boolean }): Promise<ExportFileResult | null> =>
     new Promise((resolve) => {
       if (anyModalOpen()) {
         setError(DIALOG_OPEN);
@@ -305,6 +316,7 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
             if (!(await mayLeave())) return;
             setStatus("Exporting…");
             answer = await host.exportFile(request, (path) => rpc.call("export.file", { projectId, format, path, ...options }));
+            if (opts?.notice === true && !answer.canceled) setNotice(partsExportedNotice(answer.out, answer.written));
           } finally {
             const settled = answer;
             queueMicrotask(() => resolve(settled));

@@ -47,13 +47,12 @@ function StatusCell({ status }: { status: FileRow["status"] }) {
   );
 }
 
-/** The table's columns: the component (thumbnail and name), file, size, volume and status. */
+/** The table's columns: the component (thumbnail and name), file, size, volume and status. Their widths fit the contents (`fabricate.css`). */
 function filesColumns(merged: boolean, index: ComponentIndex, thumbs: Readonly<Record<string, string>>, solids: Readonly<Record<string, string>>): DataColumn<FileRow>[] {
   return [
     {
       key: "component",
       label: merged ? "Solid" : "Component",
-      width: "26%",
       render: (r) => {
         const c = index.get(r.componentId);
         const solid = r.solid === null ? undefined : solids[r.solid];
@@ -71,10 +70,10 @@ function filesColumns(merged: boolean, index: ComponentIndex, thumbs: Readonly<R
         );
       },
     },
-    { key: "file", label: "File", width: "24%", render: (r) => <span title={r.file}>{r.file}</span> },
-    { key: "size", label: "Size (mm)", numeric: true, width: "21%", render: (r) => r.size ?? "—" },
-    { key: "volume", label: "Volume (mm³)", numeric: true, width: "16%", render: (r) => r.volume ?? "—" },
-    { key: "status", label: "Status", width: "13%", render: (r) => <StatusCell status={r.status} /> },
+    { key: "file", label: "File", render: (r) => <span title={r.file}>{r.file}</span> },
+    { key: "size", label: "Size (mm)", numeric: true, render: (r) => r.size ?? "—" },
+    { key: "volume", label: "Volume (mm³)", numeric: true, render: (r) => r.volume ?? "—" },
+    { key: "status", label: "Status", render: (r) => <StatusCell status={r.status} /> },
   ];
 }
 

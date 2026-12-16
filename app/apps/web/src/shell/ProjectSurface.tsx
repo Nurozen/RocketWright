@@ -10,9 +10,14 @@ import type { BrokerRequest, DesktopPrefs, PageId, ProjectInfo, SidecarState } f
 import { answer, startBrokerHost, windowHostDeps } from "../broker/host.ts";
 import { openArtifactThread, openProviders } from "../embed/rail.ts";
 import { assemblySlots } from "../pages/assembly/AssemblyPage.tsx";
-import { ExportPartsBody, ExportPartsFooter, type ExportParts } from "../pages/fabricate/ExportPartsPanel.tsx";
+import { QuickExportContext, type QuickExportDeps, type WriteParts } from "../pages/assembly/QuickExport.tsx";
+import { ExportPartsBody, ExportPartsFooter } from "../pages/fabricate/ExportPartsPanel.tsx";
 import { FabricatePage } from "../pages/fabricate/FabricatePage.tsx";
-import { partOptionsOf } from "../pages/fabricate/model.ts";
+import { FabricatePreview } from "../pages/fabricate/FabricatePreview.tsx";
+import { createPreviewUi } from "../pages/fabricate/previewUi.ts";
+import { PreviewToolbar } from "../pages/fabricate/PreviewToolbar.tsx";
+import { partOptionsOf, type ExportRefusal } from "../pages/fabricate/model.ts";
+import { browserExportRefusal } from "../host/browserHost.ts";
 import { ComparePage } from "../pages/compare/ComparePage.tsx";
 import { componentsSlots, createComponentsUi } from "../pages/components/ComponentsPage.tsx";
 import { configurationsSlots, createConfigurationsUi } from "../pages/configurations/ConfigurationsPage.tsx";
@@ -67,8 +72,8 @@ export interface ProjectSurfaceProps {
   onOpenSettings?: (() => void) | undefined;
   /** Native pickers on the desktop; absent in the tests that render a surface on its own. */
   host?: HostApi | undefined;
-  /** Writes a part export from Fabricate under the window's action lock and banners (`useProjectActions`); without it the surface asks the host itself. */
-  exportParts?: ExportParts | undefined;
+  /** Writes a part export from Fabricate or Quick export under the window's action lock and banners (`useProjectActions`); without it the surface asks the host itself. */
+  exportParts?: WriteParts | undefined;
 }
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -165,6 +170,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   const glbDeps = useMemo(() => browserGlbDeps(import.meta.env.BASE_URL), []);
   const assembly = useMemo(() => assemblySlots(store, glbDeps, client, httpBase), [store, glbDeps, client, httpBase]);
   const [componentsUi] = useState(createComponentsUi);
+  const [previewUi] = useState(() => createPreviewUi());
   const components = useMemo(() => componentsSlots(store, client, glbDeps, componentsUi), [store, client, glbDeps, componentsUi]);
   const [configurationsUi] = useState(createConfigurationsUi);
   const configurations = useMemo(() => configurationsSlots(store, client, configurationsUi), [store, client, configurationsUi]);
@@ -182,7 +188,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
     [store],
   );
   // Without the window's actions (a surface rendered on its own): the host's dialog, then the sidecar, failures on `onError`.
-  const writeParts: ExportParts = useMemo(
+  const writeParts: WriteParts = useMemo(
     () =>
       exportParts ??
       (async (request) => {
@@ -197,21 +203,25 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
       }),
     [exportParts, host, client, onError],
   );
+  // What the host will not write: a browser takes one file at a time and no STEP (R7.4, plan step 7.9).
+  const exportRefusal: ExportRefusal | null = host?.kind === "browser" ? browserExportRefusal : null;
   // R7.4: the parts tree in the rail and the Export parts panel over the agent pane, its result once written.
   const fabricateMode = useAppState(store, (s) => (s.fabricate.result === null ? "options" : "result"));
   const fabricate: PageSlots = useMemo(
     () => ({
       nav: assembly.nav,
       navAdd: assembly.navAdd,
+      // The previews' view controls; the row is empty while the Files view shows.
+      toolbar: <PreviewToolbar store={store} ui={previewUi} />,
       agentCover: {
         title: fabricateMode === "result" ? "Export result" : "Export parts",
         testId: "fabricate.panel",
         mode: fabricateMode,
-        body: <ExportPartsBody store={store} />,
-        footer: <ExportPartsFooter store={store} exportParts={writeParts} />,
+        body: <ExportPartsBody store={store} client={client} refusal={exportRefusal} />,
+        footer: <ExportPartsFooter store={store} exportParts={writeParts} refusal={exportRefusal} />,
       },
     }),
-    [store, assembly.nav, assembly.navAdd, fabricateMode, writeParts],
+    [store, client, assembly.nav, assembly.navAdd, fabricateMode, writeParts, previewUi, exportRefusal],
   );
   const pageSlots = (p: PageId): PageSlots | null =>
     p === "assembly"
@@ -233,7 +243,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
     p === "assembly"
       ? assembly.content
       : p === "fabricate"
-        ? <FabricatePage store={store} client={client} showInFolder={host?.showInFolder} onError={onError} />
+        ? <FabricatePage store={store} client={client} renderPreview={(p) => <FabricatePreview {...p} ui={previewUi} />} showInFolder={host?.showInFolder} onError={onError} />
         : p === "components"
         ? components.content
         : p === "configurations"
@@ -246,10 +256,12 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
                 ? propsim.content
                 : null;
   const renderCompare = () => <ComparePage store={store} client={client} glbDeps={glbDeps} />;
+  // The tree menu's Quick export flyout dry-runs and writes as Fabricate does (R7.4).
+  const quickExport: QuickExportDeps = useMemo(() => ({ client, writeParts, refusal: exportRefusal }), [client, writeParts, exportRefusal]);
   return (
-    <>
+    <QuickExportContext.Provider value={quickExport}>
       <ConnectedShell store={store} client={client} renderPage={renderPage} renderCompare={renderCompare} pageSlots={pageSlots} onSwitchProject={onSwitchProject} onError={onError} projectMenu={projectMenu} commandsRef={commandsRef} onOpenHelp={onOpenHelp} onOpenSettings={onOpenSettings} />
       <ThumbnailBaker store={store} glbDeps={glbDeps} />
-    </>
+    </QuickExportContext.Provider>
   );
 }

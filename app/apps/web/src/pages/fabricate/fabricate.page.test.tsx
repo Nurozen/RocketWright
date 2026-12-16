@@ -14,6 +14,8 @@ import { createAppStore, type AppStore } from "../../state/store.ts";
 import { ExportPartsBody, ExportPartsFooter, type ExportParts } from "./ExportPartsPanel.tsx";
 import { FabricatePage } from "./FabricatePage.tsx";
 import { kitDry, KIT_COMPONENTS, ringsMerged } from "./fixtures.ts";
+import { browserExportRefusal } from "../../host/browserHost.ts";
+import type { ExportRefusal } from "./model.ts";
 import { clearRowThumbs } from "./rowThumbs.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -62,7 +64,7 @@ afterEach(async () => {
   clearRowThumbs();
 });
 
-async function mount(store: AppStore, client: RpcLike, exportParts: ExportParts = async () => null) {
+async function mount(store: AppStore, client: RpcLike, exportParts: ExportParts = async () => null, refusal: ExportRefusal | null = null) {
   const host = document.createElement("div");
   document.body.append(host);
   await act(async () => {
@@ -71,8 +73,8 @@ async function mount(store: AppStore, client: RpcLike, exportParts: ExportParts 
       <>
         <FabricatePage store={store} client={client} showInFolder={async () => undefined} />
         <div data-testid="panel">
-          <ExportPartsBody store={store} />
-          <ExportPartsFooter store={store} exportParts={exportParts} />
+          <ExportPartsBody store={store} client={client} refusal={refusal} />
+          <ExportPartsFooter store={store} exportParts={exportParts} refusal={refusal} />
         </div>
       </>,
     );
@@ -163,6 +165,11 @@ describe("a chosen part", () => {
     expect(q("fabricate.warning")?.dataset.code).toBe("RW-W302");
     expect(qa("fabricate.files.row").map((r) => r.dataset.status)).toEqual(["loose"]);
     expect(q("fabricate.summary")?.textContent).toContain("1 warning · Loose parts");
+    // The count agrees with the warning: one file, never "1 solid ready" over two loose parts.
+    expect(q("fabricate.summary.count")?.textContent).toBe("1 file");
+    expect(q("fabricate.summary.count")?.dataset.tone).toBe("warning");
+    expect(q("fabricate.summary")?.textContent).not.toContain("ready");
+    expect(q("fabricate.summary.file")?.textContent).toContain("Forward ring + Aft ring · 2 loose parts");
     expect(button().disabled).toBe(false);
     expect(button().dataset.state).toBe("export-anyway");
     expect(button().textContent).toBe("Export anyway…");
@@ -219,6 +226,60 @@ describe("a chosen part", () => {
     await act(async () => calls[0]!.resolve(kitDry()));
     await act(async () => store.setState((s) => ({ ...s, project: { ...s.project, snapshot: { evaluated: { model_hash: "h2", components: KIT_COMPONENTS } } as never } })));
     expect(calls).toHaveLength(2);
+  });
+});
+
+describe("the summary's file card", () => {
+  it("a STEP file states its faces by surface type in words", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    store.getState().fabricate.setPanel({ format: "step" });
+    await mount(store, client);
+    const one = kitDry();
+    const solid = { ...one.solids![0]!, faces: 7, faces_by_surface: { cylinder: 2, plane: 3, revolution: 2 } };
+    await act(async () => calls[0]!.resolve({ ...one, path: "body.step", skipped: [], skipped_reasons: [], files: [{ ...one.files![0]!, path: "body.step" }], solids: [solid] }));
+    expect(q("fabricate.summary.count")?.textContent).toBe("1 file");
+    expect(q("fabricate.summary.surfaces")?.textContent).toBe("3 planes, 2 cylinders, 2 revolved");
+    expect(q("fabricate.summary.file")?.textContent).toContain("Body tube · 1 connected solid · 7 faces");
+    expect(q("fabricate.summary.file")?.textContent).toContain("Size (X × Y × Z)");
+  });
+
+  it("a DXF file gives its size as X × Y and its outline and holes", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["ring_fwd"]);
+    store.getState().fabricate.setPanel({ format: "dxf" });
+    await mount(store, client);
+    const one = kitDry();
+    const entities = [
+      { layer: "OUTLINE", kind: "CIRCLE", count: 1 },
+      { layer: "HOLES", kind: "CIRCLE", count: 4 },
+    ];
+    await act(async () => calls[0]!.resolve({ ...one, path: "ring_fwd.dxf", skipped: [], skipped_reasons: [], files: [{ ...one.files![2]!, path: "ring_fwd.dxf", entities }], solids: [one.solids![2]!] }));
+    const card = q("fabricate.summary.file")!;
+    expect(card.textContent).toContain("Forward ring · 1 outline, 4 holes");
+    expect(card.textContent).toContain("Size (X × Y)94 × 94 mm");
+    expect(card.textContent).toContain("OUTLINE1 circle");
+    expect(card.textContent).toContain("HOLES4 circles");
+    expect(card.textContent).not.toContain("connected solid");
+  });
+});
+
+describe("in a browser", () => {
+  it("STEP is disabled with the reason, and an export of several files is refused before the save", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    store.getState().fabricate.setPanel({ includeChildren: true });
+    await mount(store, client, async () => null, browserExportRefusal);
+    await act(async () => calls[0]!.resolve(kitDry({ formats: kitDry().formats!.map((f) => (f.format === "step" ? { format: "step", writable: true } : f)), writable_formats: [] })));
+    expect(q("fabricate.format.step")?.dataset.state).toBe("disabled");
+    expect(q("fabricate.format.step")?.title).toContain("STEP export needs the desktop app");
+    expect(q("fabricate.format.stl")?.dataset.state).toBe("enabled");
+    expect(button().disabled).toBe(true);
+    expect(button().title).toContain("a browser exports one file at a time");
+    expect(q("fabricate.summary.refused")?.textContent).toContain("writes 3 files");
   });
 });
 

@@ -18,6 +18,17 @@ function request(kind: PathPromptKind, fallbackTitle: string, options: PickFolde
 /** A browser may not write outside the project (D18). */
 const IN_PROJECT_HINT = "A path inside the project. The desktop app can save anywhere.";
 
+/**
+ * Why a browser will not take this export, or null when it will (component
+ * export R7.4): one typed path names one file, so several parts need the
+ * desktop's folder picker, and STEP is a desktop export.
+ */
+export function browserExportRefusal(format: string, fileNames: readonly string[] | undefined): string | null {
+  if (format === "step") return "STEP export needs the desktop app. In a browser, export STL, 3MF, DXF or SVG.";
+  if (fileNames !== undefined && fileNames.length > 1) return `This export writes ${String(fileNames.length)} files, and a browser exports one file at a time. Choose one part, merge them, or use the desktop app.`;
+  return null;
+}
+
 /** A browser's save: an ordinary download, and it cannot tell where the file went. */
 export function downloadCsv({ defaultName, text }: SaveCsvRequest): Promise<SaveCsvResult> {
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
@@ -43,7 +54,9 @@ export function createBrowserHost(prompt: PathPrompt): HostApi {
     },
     pickFolder: (options) => prompt(request("folder", "Choose a folder", options)),
     pickFile: (options) => prompt(request("file", "Choose a file", options)),
-    exportFile: async ({ defaultName }, writeInProject) => {
+    exportFile: async ({ defaultName, format, fileNames }, writeInProject) => {
+      const refused = browserExportRefusal(format, fileNames);
+      if (refused !== null) throw new Error(refused);
       const path = await prompt({ ...request("save", "Export", { defaultPath: `exports/${defaultName ?? "export"}` }), hint: IN_PROJECT_HINT });
       return path === null ? { canceled: true } : { canceled: false, out: await writeInProject(path) };
     },

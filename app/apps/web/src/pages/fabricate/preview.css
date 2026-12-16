@@ -1,0 +1,205 @@
+/* Fabricate previews (R7.4, mockups 04 to 06 and 08): the 3D preview and the 1:1 outline sheet. */
+
+/* The preview takes the centre's height; the rows and banners stay under it. */
+.rw-fab__body:has(> .rw-fab-3d, > .rw-fab-sheet) {
+  flex: 1 1 auto;
+}
+
+.rw-fab-preview.rw-fab-3d,
+.rw-fab-preview.rw-fab-sheet {
+  position: relative;
+  display: block;
+  flex: 1 1 auto;
+  min-height: 400px;
+  overflow: hidden;
+  border-color: color-mix(in srgb, var(--rw-line) 70%, transparent);
+}
+
+.rw-fab-3d__stage,
+.rw-fab-sheet__stage {
+  position: absolute;
+  inset: 0;
+}
+
+.rw-fab-3d__stage[data-stale="true"],
+.rw-fab-sheet__stage[data-stale="true"] {
+  opacity: 0.55;
+  transition: opacity 120ms linear;
+}
+
+.rw-fab-3d__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: grab;
+}
+
+.rw-fab-3d__canvas:active {
+  cursor: grabbing;
+}
+
+.rw-fab-3d__caption {
+  position: absolute;
+  left: 20px;
+  bottom: 14px;
+  margin: 0;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-body);
+  pointer-events: none;
+}
+
+.rw-fab-3d__coarse {
+  color: var(--rw-warning);
+}
+
+/* A dimension label on its line: the dry run's size, centred on the line's middle. */
+.rw-fab-3d__dim {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 2px 7px;
+  border: var(--rw-hairline) solid color-mix(in srgb, var(--rw-accent) 45%, transparent);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-canvas) 88%, transparent);
+  color: var(--rw-text-primary);
+  font-size: var(--rw-font-size-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.rw-fab-3d__origin {
+  position: absolute;
+  transform: translate(10px, -130%);
+  padding: 1px 6px;
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-canvas) 85%, transparent);
+  color: var(--rw-text-primary);
+  font-size: var(--rw-font-size-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.rw-fab-3d__gizmo {
+  position: absolute;
+  right: 16px;
+  bottom: 10px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.rw-fab-3d__gizmo text {
+  font-size: 11px;
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-fab-3d__status {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-body);
+}
+
+.rw-fab-3d__status--error {
+  color: var(--rw-danger);
+}
+
+/* ---- the 1:1 outline sheet ------------------------------------------------- */
+
+.rw-fab-sheet__svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.rw-fab-sheet__grid {
+  stroke: color-mix(in srgb, var(--rw-text-secondary) 12%, transparent);
+  stroke-width: 1;
+}
+
+.rw-fab-sheet__grid--major {
+  stroke: color-mix(in srgb, var(--rw-text-secondary) 22%, transparent);
+}
+
+.rw-fab-sheet__fill {
+  fill: color-mix(in srgb, var(--rw-accent) 9%, transparent);
+}
+
+.rw-fab-sheet__centre line,
+.rw-fab-sheet__mark line {
+  stroke: color-mix(in srgb, var(--rw-text-secondary) 75%, transparent);
+  stroke-width: 1;
+}
+
+.rw-fab-sheet__centre line {
+  stroke-dasharray: 10 4 2 4;
+}
+
+.rw-fab-sheet__dim line {
+  stroke: var(--rw-text-secondary);
+  stroke-width: 1;
+}
+
+.rw-fab-sheet__dim text {
+  fill: var(--rw-text-primary);
+  font-family: var(--rw-font-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.rw-fab-sheet__legend {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  display: grid;
+  gap: 6px;
+  min-width: 200px;
+  padding: 10px 12px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius);
+  background: color-mix(in srgb, var(--rw-panel) 92%, transparent);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-fab-sheet__legend-title {
+  margin: 0 0 2px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-fab-sheet__layer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--rw-text-primary);
+}
+
+.rw-fab-sheet__layer-name {
+  min-width: 58px;
+  font-family: var(--rw-font-mono);
+  font-size: 11px;
+}
+
+.rw-fab-sheet__layer-count {
+  color: var(--rw-text-secondary);
+}
+
+.rw-fab-sheet__layer--note {
+  color: var(--rw-text-secondary);
+}
+
+.rw-fab-sheet__swatch {
+  flex: none;
+  width: 14px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.rw-fab-sheet__swatch--dim {
+  height: 0;
+  border-top: 1px dashed var(--rw-text-secondary);
+}

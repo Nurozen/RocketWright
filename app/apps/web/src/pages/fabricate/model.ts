@@ -303,17 +303,28 @@ const FORMAT_DESCRIPTION: Record<PartFormat, string> = {
 };
 
 /**
- * Every part format, writable or not and why, from the dry run (`formats`,
- * and `writable_formats` for what this build can write at all). Before the
- * first answer nothing is known, and every card is offered.
+ * Why the window's host will not write an export it is asked for, or null
+ * when it will. A browser takes one file at a time and no STEP
+ * (`host/browserHost.ts` `browserExportRefusal`); the desktop takes all. Asked
+ * with no file names, it answers for the format alone.
  */
-export function formatCards(out: ExportOut | null): FormatCard[] {
+export type ExportRefusal = (format: PartFormat, fileNames: readonly string[] | undefined) => string | null;
+
+/**
+ * Every part format, writable or not and why, from the dry run (`formats`,
+ * and `writable_formats` for what this build can write at all), then the
+ * host's own refusal. Before the first answer the sidecar's part is unknown,
+ * and every card the host takes is offered.
+ */
+export function formatCards(out: ExportOut | null, refusal: ExportRefusal | null = null): FormatCard[] {
   return PART_EXPORT_FORMATS.map(({ format, label }) => {
     const availability = out?.formats?.find((f) => f.format === format);
     const can = out?.writable_formats ?? [];
     const buildCan = can.length === 0 || can.includes(format);
-    const writable = (availability?.writable ?? true) && buildCan;
-    const reason = writable ? null : (availability?.reason ?? (buildCan ? null : `This build cannot write ${label}`));
+    const sidecarCan = (availability?.writable ?? true) && buildCan;
+    const hostRefuses = sidecarCan ? (refusal?.(format, undefined) ?? null) : null;
+    const writable = sidecarCan && hostRefuses === null;
+    const reason = writable ? null : (hostRefuses ?? availability?.reason ?? (buildCan ? null : `This build cannot write ${label}`));
     return { format, label, description: FORMAT_DESCRIPTION[format], writable, reason };
   });
 }
@@ -323,6 +334,72 @@ export function formatReasons(cards: readonly FormatCard[]): { reason: string; f
   const by = new Map<string, PartFormat[]>();
   for (const c of cards) if (!c.writable && c.reason !== null) by.set(c.reason, [...(by.get(c.reason) ?? []), c.format]);
   return [...by].map(([reason, formats]) => ({ reason, formats }));
+}
+
+/** The kernel's surface types (`faces_by_surface` keys), in its order, as words: one, and more than one. */
+const SURFACE_WORDS: readonly (readonly [string, string, string])[] = [
+  ["plane", "plane", "planes"],
+  ["cylinder", "cylinder", "cylinders"],
+  ["cone", "cone", "cones"],
+  ["sphere", "sphere", "spheres"],
+  ["torus", "torus", "tori"],
+  ["bspline", "B-spline", "B-splines"],
+  ["bezier", "Bézier", "Béziers"],
+  ["revolution", "revolved", "revolved"],
+  ["extrusion", "extruded", "extruded"],
+  ["offset", "offset", "offset"],
+  ["other", "other", "other"],
+];
+
+/** A STEP solid's faces by surface type, in words: `3 planes, 2 cylinders, 2 revolved`. Null when there are none. */
+export function surfaceWords(bySurface: Readonly<Record<string, number | undefined>> | null | undefined): string | null {
+  const entries = Object.entries(bySurface ?? {}).flatMap(([k, n]) => (n !== undefined && n > 0 ? [[k, n] as const] : []));
+  if (entries.length === 0) return null;
+  const rank = (k: string) => {
+    const i = SURFACE_WORDS.findIndex(([key]) => key === k);
+    return i < 0 ? SURFACE_WORDS.length : i;
+  };
+  return entries
+    .sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
+    .map(([k, n]) => {
+      const w = SURFACE_WORDS.find(([key]) => key === k);
+      return `${n} ${w === undefined ? k : n === 1 ? w[1] : w[2]}`;
+    })
+    .join(", ");
+}
+
+type OutEntity = NonNullable<OutFile["entities"]>[number];
+
+/** A DXF or SVG file's closed contours in words: `1 outline, 4 holes` (each entity is one closed contour, on OUTLINE or HOLES). Null for a file with no census. */
+export function contourWords(entities: readonly OutEntity[] | null | undefined): string | null {
+  const list = entities ?? [];
+  if (list.length === 0) return null;
+  const on = (layer: string) => list.filter((e) => e.layer === layer).reduce((n, e) => n + e.count, 0);
+  const outlines = on("OUTLINE");
+  const holes = on("HOLES");
+  return `${plural(outlines, "outline")}, ${plural(holes, "hole")}`;
+}
+
+/** A file's census by layer: `OUTLINE` → `1 circle`, `HOLES` → `4 circles` (a closed polyline reads `polyline`). OUTLINE first, then HOLES, then the rest. */
+export function layerCounts(entities: readonly OutEntity[] | null | undefined): { layer: string; text: string }[] {
+  const counts = new Map<string, Map<string, number>>();
+  for (const e of entities ?? []) {
+    const kinds = counts.get(e.layer) ?? new Map<string, number>();
+    kinds.set(e.kind, (kinds.get(e.kind) ?? 0) + e.count);
+    counts.set(e.layer, kinds);
+  }
+  const order = (l: string) => (l === "OUTLINE" ? 0 : l === "HOLES" ? 1 : 2);
+  return [...counts.entries()]
+    .sort((a, b) => order(a[0]) - order(b[0]) || a[0].localeCompare(b[0]))
+    .map(([layer, kinds]) => ({
+      layer,
+      text: [...kinds.entries()].map(([kind, n]) => plural(n, kindWord(kind))).join(", "),
+    }));
+}
+
+function kindWord(kind: string): string {
+  const k = kind.toLowerCase();
+  return k === "lwpolyline" ? "polyline" : k;
 }
 
 export type DryStatus = "idle" | "computing" | "ready" | "error";
@@ -356,7 +433,7 @@ export const PICK_PARTS = "Pick parts in the tree to export them.";
  * it (R6.4). No component, an error, a format this selection cannot take,
  * an answer still on its way, or an export running disable it.
  */
-export function primaryAction(o: { components: number; dry: DryState; format: PartFormat; exporting: boolean }): PrimaryAction {
+export function primaryAction(o: { components: number; dry: DryState; format: PartFormat; exporting: boolean; refusal?: ExportRefusal | null | undefined }): PrimaryAction {
   const { dry } = o;
   const files = dry.out === null ? 0 : fileNamesOf(dry.out).length;
   const label = dry.out !== null && warningsOf(dry.out).length > 0 ? "Export anyway…" : files > 1 ? "Choose folder…" : "Export…";
@@ -364,8 +441,10 @@ export function primaryAction(o: { components: number; dry: DryState; format: Pa
   if (o.components === 0) return off(PICK_PARTS);
   if (dry.status === "error") return off(dry.error ?? "The export cannot be written.");
   if (dry.status !== "ready" || dry.out === null) return off("Working out what will be written…");
-  const card = formatCards(dry.out).find((c) => c.format === o.format);
+  const card = formatCards(dry.out, o.refusal ?? null).find((c) => c.format === o.format);
   if (card !== undefined && !card.writable) return off(card.reason ?? `${card.label} cannot be written for this selection.`);
+  const refused = o.refusal?.(o.format, fileNamesOf(dry.out)) ?? null;
+  if (refused !== null) return off(refused);
   if (o.exporting) return off("Exporting…");
   const state: PrimaryState = label === "Export anyway…" ? "export-anyway" : files > 1 ? "choose-folder" : "export";
   return { state, label, disabled: false, reason: null };

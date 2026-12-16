@@ -16,6 +16,8 @@ import { Banner } from "../../ui/Banner.tsx";
 import type { MenuEntry } from "../../ui/Menu.tsx";
 import { Modal } from "../../ui/Modal.tsx";
 import { TextField } from "../../ui/TextField.tsx";
+import { QuickExport } from "./QuickExport.tsx";
+import { openExportPart } from "./quickExport.ts";
 import { attachedParts, deleteAlso, deletePart, duplicatePart, movePart, moveTargets, removalPartsOf, renamePart } from "./partOps.ts";
 
 type Part = DeepReadonly<schema.EvalComponent>;
@@ -59,9 +61,21 @@ export function partMenuItems(store: AppStore, components: readonly Part[], id: 
   ];
 }
 
-/** The tree's context menu for one part: the part operations, then what only the tree offers (R7.4's export entries). */
+/**
+ * The tree's context menu for one part: the part operations, with what only
+ * the tree offers before Delete (R7.4, mockup 10): Export part…, which opens
+ * Fabricate with the part, and the Quick export flyout.
+ */
 export function treeMenuItems(store: AppStore, components: readonly Part[], id: string): MenuEntry[] {
-  return partMenuItems(store, components, id);
+  const ops = partMenuItems(store, components, id);
+  if (ops.length === 0) return ops;
+  const exports: MenuEntry[] = [
+    { id: "export-part", testId: "export-part", label: "Export part…", icon: <Icon name="document" size={16} />, onSelect: () => openExportPart(store, id) },
+    { id: "quick-export", testId: "quick-export", label: "Quick export", icon: <Icon name="file" size={16} />, panel: <QuickExport store={store} id={id} /> },
+    { kind: "divider", id: "divider-export" },
+  ];
+  const at = ops.findIndex((e) => e.id === "delete");
+  return [...ops.slice(0, at), ...exports, ...ops.slice(at)];
 }
 
 function RenamePartDialog({ store, part, onClose }: { store: AppStore; part: Part; onClose: () => void }) {

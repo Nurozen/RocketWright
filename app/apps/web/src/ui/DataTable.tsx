@@ -43,7 +43,7 @@ export function DataTable<R>({ label, columns, rows, rowKey, rowAttrs, attrs, de
         <thead>
           <tr>
             {columns.map((c) => (
-              <th key={c.key} scope="col" data-numeric={c.numeric ? "true" : undefined}>
+              <th key={c.key} scope="col" data-numeric={c.numeric ? "true" : undefined} data-col={c.key}>
                 {c.label}
               </th>
             ))}

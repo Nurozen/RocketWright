@@ -9,19 +9,22 @@
  * group; then the summary. Every value a control shows before the person
  * sets it, and every number in the summary, is the dry run's (`ExportOut`).
  */
-import { useId, useState, type ReactNode } from "react";
+import { Fragment, useId, useState, type ReactNode } from "react";
 import type { ExportFileRequest, ExportFileResult } from "@rw/contracts";
 import { iconFor } from "../assembly/ComponentTree.tsx";
 import { PartThumb } from "../../render/PartThumb.tsx";
 import { thumbKey } from "../../render/thumbnails.ts";
 import { useCloseCover } from "../../shell/AgentCover.tsx";
 import { Icon } from "../../shell/Icon.tsx";
+import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { Chip, ChipBox } from "../../ui/Chip.tsx";
 import { MenuButton } from "../../ui/Menu.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import {
+  baseName,
   componentIndex,
+  contourWords,
   exportFileRequest,
   fileNamesOf,
   fileRows,
@@ -31,6 +34,8 @@ import {
   formatReasons,
   holdsFins,
   idsIn,
+  isFlatFile,
+  layerCounts,
   mmText,
   nameOf,
   partRequest,
@@ -39,14 +44,20 @@ import {
   settingsLines,
   skippedParts,
   subjectOf,
+  surfaceWords,
   warningsOf,
   warningTitle,
   PICK_PARTS,
   type ExportOut,
+  type ExportRefusal,
+  type FileRow,
   type PanelOptions,
   type PartFormat,
 } from "./model.ts";
+import { useRowThumbs } from "./rowThumbs.ts";
 import "./fabricate.css";
+
+type OutSolid = NonNullable<ExportOut["solids"]>[number];
 
 /** Writes a part export: the save dialog, then the sidecar, under the window's one action lock. Null when refused or failed (the window's banner says why). */
 export type ExportParts = (request: ExportFileRequest) => Promise<ExportFileResult | null>;
@@ -164,8 +175,8 @@ function ComponentsField({ store }: { store: AppStore }) {
   );
 }
 
-function FormatList({ format, out, onChange }: { format: PartFormat; out: ExportOut | null; onChange: (f: PartFormat) => void }) {
-  const cards = formatCards(out);
+function FormatList({ format, out, onChange, refusal }: { format: PartFormat; out: ExportOut | null; onChange: (f: PartFormat) => void; refusal: ExportRefusal | null }) {
+  const cards = formatCards(out, refusal);
   const reasons = formatReasons(cards);
   const reasonIds = new Map(reasons.flatMap((r, i) => r.formats.map((f) => [f, `rw-fab-format-reason-${i}`] as const)));
   return (
@@ -212,18 +223,76 @@ function skippedIcon(index: ReturnType<typeof componentIndex>, skipped: readonly
   return <Icon name={c === undefined ? "info" : iconFor(c)} size={18} />;
 }
 
-function Summary({ store }: { store: AppStore }) {
+/** One file's card in the summary (mockups 04 to 06, 08): its picture, name and what it holds, then its numbers. */
+function FileCard({ row, out, solid, thumb, icon }: { row: FileRow; out: ExportOut; solid: OutSolid | undefined; thumb: string | undefined; icon: ReturnType<typeof iconFor> | null }) {
+  const flat = isFlatFile(row.file);
+  const step = /\.step$/i.test(row.file);
+  const entities = out.files?.find((f) => baseName(f.path) === row.file)?.entities ?? null;
+  const contours = flat ? contourWords(entities) : null;
+  const surfaces = step ? surfaceWords(solid?.faces_by_surface) : null;
+  const holds = flat
+    ? contours
+    : [row.parts === null ? null : row.parts === 1 ? "1 connected solid" : `${row.parts} loose parts`, step && solid?.faces != null ? `${solid.faces} faces` : null].filter((x) => x !== null).join(" · ") || null;
+  return (
+    <div className="rw-fab-filecard" data-testid="fabricate.summary.file" data-file={row.file}>
+      <div className="rw-fab-filecard__head">
+        {icon !== null && <PartThumb url={thumb} icon={icon} size={44} width={48} testId="fabricate.summary.thumb" className="rw-fab-filecard__thumb" />}
+        <div className="rw-fab-filecard__titles">
+          <div className="rw-fab-filecard__name">{row.file}</div>
+          <div className="rw-fab-filecard__sub">
+            {row.label}
+            {holds !== null && ` · ${holds}`}
+          </div>
+        </div>
+      </div>
+      <dl className="rw-fab-kv">
+        <dt>{flat ? "Size (X × Y)" : "Size (X × Y × Z)"}</dt>
+        <dd>{row.size === null ? "—" : `${row.size} mm`}</dd>
+        {flat ? (
+          layerCounts(entities).map((l) => (
+            <Fragment key={l.layer}>
+              <dt className="rw-fab-kv__layer">{l.layer}</dt>
+              <dd>{l.text}</dd>
+            </Fragment>
+          ))
+        ) : (
+          <>
+            <dt>Volume</dt>
+            <dd>{row.volume === null ? "—" : `${row.volume} mm³`}</dd>
+          </>
+        )}
+        {surfaces !== null && (
+          <>
+            <dt>Surfaces</dt>
+            <dd data-testid="fabricate.summary.surfaces">{surfaces}</dd>
+          </>
+        )}
+      </dl>
+    </div>
+  );
+}
+
+function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike | null; refusal: ExportRefusal | null }) {
   const components = useAppState(store, (s) => s.fabricate.components.length);
   const dry = useAppState(store, (s) => s.fabricate.dry);
   const format = useAppState(store, (s) => s.fabricate.panel.format);
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
+  const modelThumbs = useAppState(store, (s) => s.thumbs.urls);
+  // The same `export.preview` call the Files rows' pictures come from: no second request.
+  const solidThumbs = useRowThumbs(store, client);
   const index = componentIndex(evaluated);
   const out = dry.out;
   const warnings = warningsOf(out);
   const skipped = skippedParts(out, index);
   const state = components === 0 ? "idle" : dry.status === "error" ? "error" : dry.status !== "ready" ? "computing" : warnings.length > 0 ? "warning" : "ready";
-  const files = out === null ? 0 : fileNamesOf(out).length;
+  const names = out === null ? [] : fileNamesOf(out);
+  const files = names.length;
   const solids = out?.solids ?? [];
+  const tone = warnings.length > 0 ? "warning" : "success";
+  // A host that will not take this export says so where the export is described (a browser and several files).
+  const refused = out === null || dry.status === "error" ? null : (refusal?.(format, names) ?? null);
+  // One file: its count sits beside the heading and the card says the rest (mockups 04 to 06).
+  const oneFile = out !== null && dry.status !== "error" && files === 1;
   let body: ReactNode;
   if (components === 0) body = <p className="rw-fab-note">{PICK_PARTS}</p>;
   else if (dry.status === "error")
@@ -246,41 +315,21 @@ function Summary({ store }: { store: AppStore }) {
     const rows = files <= 3 ? fileRows(out, index, false) : [];
     body = (
       <>
-        <div className="rw-fab-line" data-tone={warnings.length > 0 ? "warning" : "success"}>
-          <Icon name={warnings.length > 0 ? "alert" : "check-circle"} size={18} />
-          <span>
-            {files === 1 ? "1 file" : `${files} files`} · {solids.length === 1 ? "1 solid" : `${solids.length} solids`} ready
-          </span>
-        </div>
+        {!oneFile && (
+          <div className="rw-fab-line" data-tone={tone} data-testid="fabricate.summary.count">
+            <Icon name={warnings.length > 0 ? "alert" : "check-circle"} size={18} />
+            <span>
+              {/* With a warning the solids are not all "ready": the lines below say what is wrong. */}
+              {files === 1 ? "1 file" : `${files} files`} · {solids.length === 1 ? "1 solid" : `${solids.length} solids`}
+              {warnings.length > 0 ? "" : " ready"}
+            </span>
+          </div>
+        )}
         {rows.map((r) => {
-          const solid = solids.find((s) => r.file.startsWith(`${s.name}.`)) ?? solids.find((s) => s.component_ids[0] === r.componentId);
-          return (
-            <div key={r.key} className="rw-fab-filecard" data-testid="fabricate.summary.file" data-file={r.file}>
-              <div className="rw-fab-filecard__name">{r.file}</div>
-              <div className="rw-fab-filecard__sub">
-                {r.label}
-                {r.parts !== null && ` · ${r.parts === 1 ? "1 connected solid" : `${r.parts} loose parts`}`}
-              </div>
-              <dl className="rw-fab-kv">
-                <dt>Size (X × Y × Z)</dt>
-                <dd>{r.size === null ? "—" : `${r.size} mm`}</dd>
-                <dt>Volume</dt>
-                <dd>{r.volume === null ? "—" : `${r.volume} mm³`}</dd>
-                {solid?.faces != null && (
-                  <>
-                    <dt>Faces</dt>
-                    <dd>
-                      {solid.faces}
-                      {Object.keys(solid.faces_by_surface ?? {}).length > 0 &&
-                        ` · ${Object.entries(solid.faces_by_surface ?? {})
-                          .map(([k, v]) => `${v} ${k}`)
-                          .join(", ")}`}
-                    </dd>
-                  </>
-                )}
-              </dl>
-            </div>
-          );
+          const solid = solids.find((x) => x.name === r.solid) ?? solids.find((x) => r.file.startsWith(`${x.name}.`)) ?? solids.find((x) => x.component_ids[0] === r.componentId);
+          const c = index.get(r.componentId);
+          const thumb = (r.solid === null ? undefined : solidThumbs.urls[r.solid]) ?? modelThumbs[thumbKey(r.componentId)];
+          return <FileCard key={r.key} row={r} out={out} solid={solid} thumb={thumb} icon={c === undefined ? null : iconFor(c)} />;
         })}
         {warnings.map((d, i) => (
           <div key={`${d.code}-${i}`} className="rw-fab-line" data-tone="warning" title={d.message}>
@@ -295,18 +344,31 @@ function Summary({ store }: { store: AppStore }) {
             <div className="rw-fab-line" data-testid="fabricate.summary.skipped">
               {skippedIcon(index, skipped)}
               <span>
-                {skipped.length} skipped · {skipped.map((s) => s.name).join(", ")}
+                {skipped.length} skipped · {skipped.map((x) => x.name).join(", ")}
               </span>
             </div>
-            {skipped.map((s) => s.reason !== null && <p key={s.id} className="rw-fab-note rw-fab-note--indent">{s.reason}</p>)}
+            {skipped.map((x) => x.reason !== null && <p key={x.id} className="rw-fab-note rw-fab-note--indent">{x.reason}</p>)}
           </>
+        )}
+        {refused !== null && (
+          <p className="rw-fab-note" data-tone="danger" data-testid="fabricate.summary.refused">
+            <Icon name="info" size={16} />
+            {refused}
+          </p>
         )}
       </>
     );
   }
   return (
     <section className="rw-fab-panel__section rw-fab-summary" aria-label="Summary" data-testid="fabricate.summary" data-state={state} data-files={files} data-skipped={skipped.length} data-format={format}>
-      <h3 className="rw-fab-panel__heading">{files === 1 && dry.status === "ready" ? "Export preview" : "Summary"}</h3>
+      <div className="rw-fab-summary__head">
+        <h3 className="rw-fab-panel__heading">{oneFile && dry.status === "ready" ? "Export preview" : "Summary"}</h3>
+        {oneFile && (
+          <span className="rw-fab-line rw-fab-summary__count" data-tone={tone} data-testid="fabricate.summary.count">
+            <Icon name={warnings.length > 0 ? "alert" : "check-circle"} size={18} />1 file
+          </span>
+        )}
+      </div>
       {body}
     </section>
   );
@@ -317,7 +379,7 @@ const PLACEMENTS = [
   { value: "design", label: "Design position" },
 ] as const;
 
-function Options({ store }: { store: AppStore }) {
+function Options({ store, client, refusal }: { store: AppStore; client: RpcLike | null; refusal: ExportRefusal | null }) {
   const panel = useAppState(store, (s) => s.fabricate.panel);
   const components = useAppState(store, (s) => s.fabricate.components);
   const out = useAppState(store, (s) => s.fabricate.dry.out);
@@ -326,7 +388,11 @@ function Options({ store }: { store: AppStore }) {
   const set = (patch: Partial<PanelOptions>) => store.getState().fabricate.setPanel(patch);
   const index = componentIndex(evaluated);
   const used = out?.options ?? null;
-  const fins = holdsFins(index, idsIn(components, out));
+  const ids = idsIn(components, out);
+  const fins = holdsFins(index, ids);
+  // "All 3" for one fin set, as mockup 04; "All" when several sets count differently.
+  const finCounts = [...new Set(ids.flatMap((id) => (index.get(id)?.shape.type.endsWith("fin_set") === true ? [Math.max(1, index.get(id)?.instances?.length ?? 0)] : [])))];
+  const allLabel = finCounts.length === 1 && finCounts[0]! > 1 ? `All ${finCounts[0]!}` : "All";
   const flat = panel.format === "dxf" || panel.format === "svg";
   const placement = panel.placement ?? used?.placement ?? null;
   const tabSlots = panel.tabSlots ?? used?.tab_slots ?? true;
@@ -341,7 +407,7 @@ function Options({ store }: { store: AppStore }) {
           (panel.merge ? (
             <div className="rw-fab-row" data-testid="fabricate.instances" data-value="all">
               <span className="rw-fab-row__label">Fin instances</span>
-              <span className="rw-fab-row__value">All · Required for merge</span>
+              <span className="rw-fab-row__value">{allLabel} · Required for merge</span>
             </div>
           ) : (
             <div className="rw-fab-row">
@@ -352,7 +418,7 @@ function Options({ store }: { store: AppStore }) {
                 value={panel.instances ?? used?.instances ?? null}
                 options={[
                   { value: "one", label: "One" },
-                  { value: "all", label: "All" },
+                  { value: "all", label: allLabel },
                 ]}
                 onChange={(v) => set({ instances: v })}
               />
@@ -360,7 +426,7 @@ function Options({ store }: { store: AppStore }) {
           ))}
       </Section>
       <Section title="Format">
-        <FormatList format={panel.format} out={out} onChange={(format) => set({ format })} />
+        <FormatList format={panel.format} out={out} refusal={refusal} onChange={(format) => set({ format })} />
       </Section>
       <Section>
         <label className="rw-fab-row">
@@ -418,7 +484,7 @@ function Options({ store }: { store: AppStore }) {
           </div>
         )}
       </Section>
-      <Summary store={store} />
+      <Summary store={store} client={client} refusal={refusal} />
     </>
   );
 }
@@ -488,12 +554,17 @@ function Result({ store }: { store: AppStore }) {
 
 // ---- the cover's body and footer ---------------------------------------------
 
-export function ExportPartsBody({ store }: { store: AppStore }) {
+/**
+ * The panel's body. `client` lets the file cards show the exported solid's
+ * picture (the Files rows' preview call, shared); `refusal` is the host's own
+ * limit (a browser: one file, no STEP), shown on the controls it disables.
+ */
+export function ExportPartsBody({ store, client = null, refusal = null }: { store: AppStore; client?: RpcLike | null; refusal?: ExportRefusal | null }) {
   const mode = useAppState(store, (s) => (s.fabricate.result === null ? "options" : "result"));
-  return <div className="rw-fab-panel">{mode === "result" ? <Result store={store} /> : <Options store={store} />}</div>;
+  return <div className="rw-fab-panel">{mode === "result" ? <Result store={store} /> : <Options store={store} client={client} refusal={refusal} />}</div>;
 }
 
-export function ExportPartsFooter({ store, exportParts }: { store: AppStore; exportParts: ExportParts }) {
+export function ExportPartsFooter({ store, exportParts, refusal = null }: { store: AppStore; exportParts: ExportParts; refusal?: ExportRefusal | null }) {
   const close = useCloseCover();
   const mode = useAppState(store, (s) => (s.fabricate.result === null ? "options" : "result"));
   const components = useAppState(store, (s) => s.fabricate.components);
@@ -522,7 +593,7 @@ export function ExportPartsFooter({ store, exportParts }: { store: AppStore; exp
       </>
     );
   }
-  const action = primaryAction({ components: components.length, dry, format: panel.format, exporting });
+  const action = primaryAction({ components: components.length, dry, format: panel.format, exporting, refusal });
   const go = async () => {
     const request = partRequest(components, panel);
     const answered = store.getState().fabricate.dry.out;

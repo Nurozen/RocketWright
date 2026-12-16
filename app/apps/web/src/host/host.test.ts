@@ -1,6 +1,6 @@
 import type { DesktopBridge, DesktopCommand, ProjectInfo, RecentProject } from "@rw/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { createBrowserHost, createPathPrompts } from "./browserHost.ts";
+import { browserExportRefusal, createBrowserHost, createPathPrompts } from "./browserHost.ts";
 import { createElectronHost } from "./electronHost.ts";
 import { hostFor, type PathPrompt, type PathPromptRequest } from "./HostApi.ts";
 
@@ -266,6 +266,18 @@ describe("export", () => {
     expect(write.mock.calls).toEqual([["exports/typed.ork"]]);
     expect(asked[0]).toMatchObject({ kind: "save", title: "Export", defaultPath: "exports/a.ork" });
     expect(asked[0]?.hint).toContain("inside the project");
+  });
+
+  it("in a browser, refuses STEP and several files before asking anything", async () => {
+    const prompt = vi.fn<PathPrompt>(() => Promise.resolve("exports/x"));
+    const write = vi.fn<(path: string) => Promise<typeof OUT>>(() => Promise.resolve(OUT));
+    const host = createBrowserHost(prompt);
+    await expect(host.exportFile({ projectId: "p1", format: "step", fileNames: ["nose.step"] }, write)).rejects.toThrow("STEP export needs the desktop app");
+    await expect(host.exportFile({ projectId: "p1", format: "stl", fileNames: ["fins-1.stl", "fins-2.stl", "fins-3.stl"] }, write)).rejects.toThrow("writes 3 files");
+    expect(prompt).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(browserExportRefusal("stl", ["nose.stl"])).toBeNull();
+    expect(browserExportRefusal("ork", undefined)).toBeNull();
   });
 
   it("writes nothing when a browser's prompt is cancelled", async () => {

@@ -21,6 +21,7 @@ import { renderSolidThumbs } from "../../render/solidThumbs.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { partRequest, requestKey } from "./model.ts";
+import { clearPreviews, fetchPreview } from "./previewFetch.ts";
 
 export interface RowThumbs {
   /** `loading` while asked or rendering; `ready` with pictures; `fallback` when none could be made. */
@@ -51,6 +52,7 @@ function remember(key: string, p: Promise<RowThumbs>): Promise<RowThumbs> {
 /** Forgets every cached batch (tests). */
 export function clearRowThumbs(): void {
   cache.clear();
+  clearPreviews();
 }
 
 /** The preview request behind the row thumbnails: the panel's request, as STL. */
@@ -58,12 +60,10 @@ export function thumbsParams(projectId: string, request: NonNullable<ReturnType<
   return { projectId, ...request, format: "stl" };
 }
 
-async function fetchThumbs(client: RpcLike, params: RpcParams<"export.preview">, onPartial: (t: RowThumbs) => void): Promise<RowThumbs> {
+async function fetchThumbs(client: RpcLike, key: string, params: RpcParams<"export.preview">, onPartial: (t: RowThumbs) => void): Promise<RowThumbs> {
   try {
-    const t0 = performance.now();
-    const preview: ExportPreview = await client.call("export.preview", params);
-    const previewMs = Math.round(performance.now() - t0);
-    const previewBytes = JSON.stringify(preview).length;
+    // Shared with the 3D preview, which asks the same question (`previewFetch.ts`).
+    const { preview, ms: previewMs, bytes: previewBytes }: { preview: ExportPreview; ms: number; bytes: number } = await fetchPreview(client, key, params);
     const triangles = preview.solids.reduce((n, s) => n + previewTriangles(s), 0);
     const base = { previewMs, previewBytes, triangles };
     const urls: Record<string, string> = {};
@@ -81,8 +81,8 @@ async function fetchThumbs(client: RpcLike, params: RpcParams<"export.preview">,
   }
 }
 
-/** The row thumbnails of the panel's current request (see the module doc). */
-export function useRowThumbs(store: AppStore, client: RpcLike): RowThumbs {
+/** The row thumbnails of the panel's current request (see the module doc). The page and the panel's file cards share one call; without a client there are none. */
+export function useRowThumbs(store: AppStore, client: RpcLike | null): RowThumbs {
   const projectId = useAppState(store, (s) => s.project.projectId);
   const components = useAppState(store, (s) => s.fabricate.components);
   const panel = useAppState(store, (s) => s.fabricate.panel);
@@ -92,7 +92,7 @@ export function useRowThumbs(store: AppStore, client: RpcLike): RowThumbs {
   const key = projectId === null ? null : requestKey(request, hash);
   const [thumbs, setThumbs] = useState<{ key: string | null; value: RowThumbs }>({ key: null, value: NO_THUMBS });
   useEffect(() => {
-    if (key === null || request === null || projectId === null || !answered) return;
+    if (client === null || key === null || request === null || projectId === null || !answered) return;
     let live = true;
     const show = (value: RowThumbs) => {
       // Pictures of the previous batch stay until this one's land: most solids keep their names.
@@ -101,7 +101,7 @@ export function useRowThumbs(store: AppStore, client: RpcLike): RowThumbs {
     let p = cache.get(key);
     if (p === undefined) {
       show({ ...NO_THUMBS, state: "loading" });
-      p = remember(key, fetchThumbs(client, thumbsParams(projectId, request), show));
+      p = remember(key, fetchThumbs(client, key, thumbsParams(projectId, request), show));
       // A failed call is not remembered: the next visit asks again.
       void p.then((t) => {
         if (t.previewMs === null && cache.get(key) === p) cache.delete(key);

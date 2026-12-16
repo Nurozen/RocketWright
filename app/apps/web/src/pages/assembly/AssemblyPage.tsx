@@ -24,6 +24,7 @@ import { ComponentTree, iconFor, matchingTreeRows, treeRows } from "./ComponentT
 import { INSPECTOR_WIDTH, Inspector } from "./Inspector.tsx";
 import { inspectorView } from "./inspector-model.ts";
 import { partMenuItems, treeMenuItems } from "./PartActions.tsx";
+import { openExportPart } from "./quickExport.ts";
 import "./assembly.css";
 
 export interface AssemblySlots {
@@ -117,6 +118,7 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
         thumb={thumb}
         noParts={noParts}
         onOpenCard={() => store.getState().ui.navigate("components")}
+        onExportPart={actionItems === null || first === null ? undefined : () => openExportPart(store, first)}
         actions={
           actionItems === null ? undefined : (
             <MenuButton testId="insp.actions" label="Part actions" items={actionItems}>

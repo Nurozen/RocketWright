@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { kitDry, KIT_COMPONENTS, ringsMerged } from "./fixtures.ts";
 import {
   componentIndex,
+  contourWords,
   DEFAULT_PANEL,
   destinationOf,
   exportFileRequest,
@@ -16,6 +17,7 @@ import {
   formatReasons,
   holdsFins,
   IDLE_DRY,
+  layerCounts,
   pageState,
   pageSubtitle,
   pageTitle,
@@ -27,6 +29,7 @@ import {
   skippedLine,
   skippedParts,
   subjectOf,
+  surfaceWords,
   type DryState,
 } from "./model.ts";
 
@@ -224,5 +227,45 @@ describe("the page's state and the result", () => {
   it("offers fin options only when a fin set is in the export", () => {
     expect(holdsFins(index, ["body", "fins"])).toBe(true);
     expect(holdsFins(index, ["ring_fwd", "ring_aft"])).toBe(false);
+  });
+});
+
+describe("file card words", () => {
+  it("names a STEP solid's faces by surface type in the kernel's order", () => {
+    expect(surfaceWords({ cylinder: 2, plane: 3, revolution: 2 })).toBe("3 planes, 2 cylinders, 2 revolved");
+    expect(surfaceWords({ bspline: 2, plane: 1 })).toBe("1 plane, 2 B-splines");
+    expect(surfaceWords({ torus: 1, plane: 0 })).toBe("1 torus");
+    expect(surfaceWords({})).toBeNull();
+    expect(surfaceWords(undefined)).toBeNull();
+  });
+
+  it("counts a flat file's closed contours by layer", () => {
+    const entities = [
+      { layer: "HOLES", kind: "CIRCLE", count: 4 },
+      { layer: "OUTLINE", kind: "CIRCLE", count: 1 },
+    ];
+    expect(contourWords(entities)).toBe("1 outline, 4 holes");
+    expect(contourWords([{ layer: "OUTLINE", kind: "LWPOLYLINE", count: 1 }])).toBe("1 outline, 0 holes");
+    expect(contourWords([])).toBeNull();
+    expect(layerCounts(entities)).toEqual([
+      { layer: "OUTLINE", text: "1 circle" },
+      { layer: "HOLES", text: "4 circles" },
+    ]);
+  });
+});
+
+describe("a host's refusal", () => {
+  const refusal = (format: string, names: readonly string[] | undefined) => (format === "step" ? "No STEP here." : names !== undefined && names.length > 1 ? "One file at a time." : null);
+
+  it("disables the formats it refuses, with its reason", () => {
+    const cards = formatCards(kitDry({ formats: [], writable_formats: [] }), refusal);
+    expect(cards.find((c) => c.format === "step")).toMatchObject({ writable: false, reason: "No STEP here." });
+    expect(cards.find((c) => c.format === "stl")).toMatchObject({ writable: true, reason: null });
+  });
+
+  it("disables the primary button for an export of several files", () => {
+    const dry = { status: "ready" as const, out: kitDry(), error: null, key: "k" };
+    expect(primaryAction({ components: 1, dry, format: "stl", exporting: false, refusal })).toMatchObject({ disabled: true, reason: "One file at a time.", label: "Choose folder…" });
+    expect(primaryAction({ components: 1, dry, format: "stl", exporting: false }).disabled).toBe(false);
   });
 });

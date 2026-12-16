@@ -29,6 +29,8 @@ export interface MenuItem {
   icon?: ReactNode;
   /** Right-aligned hint, such as a shortcut. */
   hint?: string | undefined;
+  /** The item's own test id under the menu's (`<menu>.<testId>`); default `<menu>.item`. */
+  testId?: string | undefined;
   onSelect?: (() => void) | undefined;
   /** Entries of a nested menu; the item then opens it instead of selecting. */
   submenu?: readonly MenuEntry[] | undefined;
@@ -130,7 +132,7 @@ function MenuList({ entries, label, testId, listRef, close, back }: MenuListProp
               disabled={entry.disabled}
               data-danger={entry.danger === true ? "true" : undefined}
               data-quiet={entry.quiet === true ? "true" : undefined}
-              data-testid={testId === undefined ? undefined : `${testId}.item`}
+              data-testid={testId === undefined ? undefined : `${testId}.${entry.testId ?? "item"}`}
               data-item={entry.id}
               onClick={() => {
                 if (flyout) {
@@ -212,7 +214,9 @@ const isEditable = (t: EventTarget | null): boolean => t instanceof HTMLElement 
 function MenuPanel({ content, label, testId, focus, close, back }: { content: MenuItem["panel"]; label: string; testId: string | undefined; focus: boolean; close: () => void; back: (trigger: HTMLElement | null) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const trigger = (): HTMLElement | null => ref.current?.previousElementSibling as HTMLElement | null;
-  useAnchoredPosition(ref, trigger, { side: "right", gap: 2, margin: 8 });
+  // Beside the whole list, top to top (mockup 10): a panel is taller than a submenu, and hung from its item it would run off the window.
+  const list = (): HTMLElement | null => ref.current?.parentElement?.closest<HTMLElement>('[role="menu"]') ?? trigger();
+  useAnchoredPosition(ref, list, { side: "right", gap: 2, margin: 8 });
   useEffect(() => {
     const el = ref.current;
     if (focus && el !== null) (tabbables(el)[0] ?? el).focus();
