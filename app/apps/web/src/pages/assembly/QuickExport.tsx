@@ -19,7 +19,7 @@ import { useAppState, type AppStore } from "../../state/store.ts";
 import { Banner } from "../../ui/Banner.tsx";
 import { useMenuClose } from "../../ui/Menu.tsx";
 import { latestWins, type LatestWins } from "../fabricate/dryRun.ts";
-import { bedFit, componentIndex, dryRunParams, exportFileRequest, fileNamesOf, fitsText, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
+import { approvedOut, bedFit, componentIndex, dryRunParams, exportFileRequest, fileNamesOf, fitsText, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
 import { ExportWarning } from "../fabricate/ExportWarning.tsx";
 import { fetchPreview } from "../fabricate/previewFetch.ts";
 import { renderSolidThumbs } from "../../render/solidThumbs.ts";
@@ -215,7 +215,8 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
   const out = dry.out;
   const names = out === null ? [] : fileNamesOf(out);
   const warnings = warningsOf(out);
-  const action = primaryAction({ components: 1, dry, format: choice.format, exporting: false, refusal });
+  const current = requestKey(request, hash);
+  const action = primaryAction({ components: 1, dry, current, format: choice.format, exporting: false, refusal });
   const refused = out === null || dry.status !== "ready" ? null : (refusal?.(choice.format, names) ?? null);
   const picture = useSolidPicture(client, projectId, id, count, hash, dry.status === "ready");
   const blocked = writeParts === null ? "This build cannot write files." : null;
@@ -226,8 +227,10 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
   const fit = dry.status === "ready" ? bedFit(out) : null;
 
   const go = () => {
-    if (action.disabled || blocked !== null || out === null || projectId === null || writeParts === null) return;
-    const write = exportFileRequest(projectId, request, out);
+    // Only the finished answer to this request on the model as it is now names the files (finding A2).
+    const approved = approvedOut(dry, requestKey(request, store.getState().project.snapshot?.evaluated?.model_hash ?? null));
+    if (action.disabled || blocked !== null || approved === null || projectId === null || writeParts === null) return;
+    const write = exportFileRequest(projectId, request, approved);
     close();
     void writeParts(write, { notice: true }).catch((e: unknown) => console.error("quick export", e));
   };

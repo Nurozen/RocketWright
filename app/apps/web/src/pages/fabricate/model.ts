@@ -163,6 +163,55 @@ export function holdsFins(index: ComponentIndex, ids: readonly string[]): boolea
   return ids.some((id) => index.get(id)?.shape.type.endsWith("fin_set") === true);
 }
 
+/** A fin set whose tab the engine cuts a slot for: a tab with a height and a length, on fins with a thickness (`rw-solid` `slot::tab_of`). */
+function tabbed(c: EvalComponent): boolean {
+  if (c.cut || !c.shape.type.endsWith("fin_set") || !("tab" in c.shape)) return false;
+  const t = c.shape.tab;
+  return t != null && t.height > 0 && t.length > 0 && c.shape.thickness > 0;
+}
+
+/** What `include_children` adds to `ids`: parts mounted on or inside them, never through the axial chain or a cut (`rw-solid` `plan::children_of`). */
+function withChildren(index: ComponentIndex, ids: readonly string[]): Set<string> {
+  const out = new Set(ids);
+  for (const c of index.values()) {
+    let at: EvalComponent | undefined = c;
+    for (let n = 0; at !== undefined && n <= index.size; n++) {
+      if (at.cut || at.containment === "axial" || at.parent == null) break;
+      if (ids.includes(at.parent)) {
+        out.add(c.id);
+        break;
+      }
+      at = index.get(at.parent);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether Cut tab slots and Slot clearance mean anything for this request
+ * (R1.8): "controls" when a part the export holds is the parent of a tabbed
+ * fin set that would cut it, chosen or not; "merged" when every such fin set
+ * is merged into the part (no slot is cut); null when no tab enters any part.
+ */
+export function slotOptions(index: ComponentIndex, components: readonly string[], panel: Pick<PanelOptions, "includeChildren" | "merge">): "controls" | "merged" | null {
+  const held = panel.includeChildren ? withChildren(index, components) : new Set(components);
+  let merged = false;
+  for (const c of index.values()) {
+    if (c.parent == null || !held.has(c.parent) || !tabbed(c)) continue;
+    // A merge member's tab is inside the merged solid (`fuse::merge`).
+    if (panel.merge && held.has(c.id)) merged = true;
+    else return "controls";
+  }
+  return merged ? "merged" : null;
+}
+
+/** The panel without slot settings that the request cannot use: a hidden control keeps no value (R1.8). */
+export function withoutHiddenSlots(index: ComponentIndex, components: readonly string[], panel: PanelOptions): PanelOptions {
+  if (panel.tabSlots === null && panel.slotClearance === null) return panel;
+  if (index.size === 0 || slotOptions(index, components, panel) === "controls") return panel;
+  return { ...panel, tabSlots: null, slotClearance: null };
+}
+
 /** Every component id an export answer names, the chosen ones first. */
 export function idsIn(components: readonly string[], out: ExportOut | null): string[] {
   const ids = new Set(components);
@@ -445,23 +494,35 @@ export const PICK_PARTS = "Pick parts in the tree to export them.";
  * The panel's primary button (R7.4): Export… for one file, Choose folder…
  * for several, Export anyway… when there are warnings, which never disable
  * it (R6.4). No component, an error, a format this selection cannot take,
- * an answer still on its way, or an export running disable it.
+ * an answer still on its way or to another request or model (`current`,
+ * finding A2), or an export running disable it.
  */
-export function primaryAction(o: { components: number; dry: DryState; format: PartFormat; exporting: boolean; refusal?: ExportRefusal | null | undefined }): PrimaryAction {
+export function primaryAction(o: { components: number; dry: DryState; current: string | null; format: PartFormat; exporting: boolean; refusal?: ExportRefusal | null | undefined }): PrimaryAction {
   const { dry } = o;
   const files = dry.out === null ? 0 : fileNamesOf(dry.out).length;
   const label = dry.out !== null && warningsOf(dry.out).length > 0 ? "Export anyway…" : files > 1 ? "Choose folder…" : "Export…";
   const off = (reason: string): PrimaryAction => ({ state: "disabled", label, disabled: true, reason });
   if (o.components === 0) return off(PICK_PARTS);
   if (dry.status === "error") return off(dry.error ?? "The export cannot be written.");
-  if (dry.status !== "ready" || dry.out === null) return off("Working out what will be written…");
-  const card = formatCards(dry.out, o.refusal ?? null).find((c) => c.format === o.format);
+  const out = approvedOut(dry, o.current);
+  if (out === null) return off("Working out what will be written…");
+  const card = formatCards(out, o.refusal ?? null).find((c) => c.format === o.format);
   if (card !== undefined && !card.writable) return off(card.reason ?? `${card.label} cannot be written for this selection.`);
-  const refused = o.refusal?.(o.format, fileNamesOf(dry.out)) ?? null;
+  const refused = o.refusal?.(o.format, fileNamesOf(out)) ?? null;
   if (refused !== null) return off(refused);
   if (o.exporting) return off("Exporting…");
   const state: PrimaryState = label === "Export anyway…" ? "export-anyway" : files > 1 ? "choose-folder" : "export";
   return { state, label, disabled: false, reason: null };
+}
+
+/**
+ * The dry run the person is looking at, when it is finished and answers
+ * `current` (`requestKey` of the request and model the button would write
+ * now); else null. Only this answer's file names may go to the save dialog
+ * and the replace prompt (finding A2), and it is what a write is bound to.
+ */
+export function approvedOut(dry: DryState, current: string | null): ExportOut | null {
+  return dry.status === "ready" && current !== null && dry.key === current ? dry.out : null;
 }
 
 /** The page's `data-state` (bar tooling reads it). */

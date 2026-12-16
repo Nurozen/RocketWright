@@ -81,6 +81,27 @@ async function mount(store: AppStore, client: RpcLike, exportParts: ExportParts 
   });
 }
 
+/** The page and the panel, with the page replaceable as History Compare replaces it; returns the switch. */
+async function mountReplaceable(store: AppStore, client: RpcLike, exportParts: ExportParts): Promise<(page: boolean) => Promise<void>> {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const render = (page: boolean) =>
+    root!.render(
+      <>
+        {page ? <FabricatePage store={store} client={client} showInFolder={async () => undefined} /> : <div data-testid="compare-page" />}
+        <div data-testid="panel">
+          <ExportPartsBody store={store} client={client} />
+          <ExportPartsFooter store={store} exportParts={exportParts} />
+        </div>
+      </>,
+    );
+  await act(async () => {
+    root = createRoot(host);
+    render(true);
+  });
+  return (page) => act(async () => render(page));
+}
+
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const qa = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 const button = () => q("fabricate.export") as HTMLButtonElement;
@@ -384,6 +405,58 @@ describe("exporting", () => {
   });
 });
 
+describe("the button and the dry run it writes (finding A2)", () => {
+  it("with the page replaced by History Compare, the panel keeps asking, and the button waits for the answer to what it shows", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["fins"]);
+    store.getState().fabricate.setPanel({ instances: "all" });
+    const asked: ExportFileRequest[] = [];
+    const exportParts = vi.fn<ExportParts>(async (r) => {
+      asked.push(r);
+      return { canceled: true };
+    });
+    const showPage = await mountReplaceable(store, client, exportParts);
+    const fin = (n: number) => ({ path: `fins-${n}.stl`, bytes: 1484, sha256: "0".repeat(64), component_ids: ["fins"], solids: [`fins-${n}`] });
+    await act(async () => calls[0]!.resolve(kitDry({ path: "fins-1.stl", files: [fin(1), fin(2), fin(3)], skipped_reasons: [] })));
+    expect(button().disabled).toBe(false);
+    await showPage(false);
+    expect(q("fabricate-page")).toBeNull();
+    await act(async () => store.getState().fabricate.setPanel({ instances: "one" }));
+    // The panel asks for itself, and its button is off until the answer to One is in.
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.params).toMatchObject({ components: ["fins"], instances: "one", dry_run: true });
+    expect(button().disabled).toBe(true);
+    await act(async () => button().click());
+    expect(asked).toEqual([]);
+    await act(async () => calls[1]!.resolve(kitDry({ path: "fins.stl", files: [{ ...fin(1), path: "fins.stl", solids: ["fins"] }], skipped_reasons: [] })));
+    expect(button().disabled).toBe(false);
+    await act(async () => button().click());
+    await settle();
+    expect(asked.map((r) => [r.instances, r.fileNames])).toEqual([["one", ["fins.stl"]]]);
+    // Back on the page: one runner, nothing asked twice.
+    await showPage(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("a model change turns the button off until the new model's answer is in", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    const exportParts = vi.fn<ExportParts>(async () => ({ canceled: true }));
+    await mount(store, client, exportParts);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    expect(button().disabled).toBe(false);
+    // The hash changes while the first answer is still the store's.
+    await act(async () => store.setState((s) => ({ ...s, project: { ...s.project, snapshot: { evaluated: { model_hash: "h2", components: KIT_COMPONENTS } } as never } })));
+    expect(calls).toHaveLength(2);
+    await act(async () => store.getState().fabricate.setDry({ ...store.getState().fabricate.dry, status: "ready" }));
+    expect(button().disabled).toBe(true);
+    await act(async () => button().click());
+    expect(exportParts).not.toHaveBeenCalled();
+  });
+});
+
 describe("the panel's controls", () => {
   it("a chip's remove drops the component, and the tree selection picks the chips while on Fabricate", async () => {
     const store = storeWithKit();
@@ -395,6 +468,43 @@ describe("the panel's controls", () => {
     expect(store.getState().fabricate.components).toEqual(["body"]);
     await act(async () => store.getState().selection.select(["rw:c/ring_fwd", "rw:c/ring_aft"], "tree"));
     expect(store.getState().fabricate.components).toEqual(["ring_fwd", "ring_aft"]);
+  });
+
+  it("tab slot controls follow the parent a tab would cut, not whether the fins are chosen (finding A11)", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body", "fins"]);
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    await act(async () => (q("fabricate.tab-slots") as HTMLInputElement).click());
+    expect(store.getState().fabricate.panel.tabSlots).toBe(false);
+    await act(async () => calls[1]!.resolve(kitDry()));
+    // The body alone: its fins still cut it, so the setting stays in sight with the value it sends.
+    await act(async () => store.getState().fabricate.setComponents(["body"]));
+    expect((q("fabricate.tab-slots") as HTMLInputElement | null)?.checked).toBe(false);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]!.params).toMatchObject({ components: ["body"], tab_slots: false });
+    await act(async () => calls[2]!.resolve(kitDry({ files: [kitDry().files![0]!], solids: [kitDry().solids![0]!], skipped_reasons: [] })));
+    expect((q("fabricate.tab-slots") as HTMLInputElement | null)?.checked).toBe(false);
+    await act(async () => (q("fabricate.tab-slots") as HTMLInputElement).click());
+    expect(q("fabricate.slot-clearance")).not.toBeNull();
+  });
+
+  it("a slot setting whose control is hidden is dropped, not sent (finding A11)", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    store.getState().fabricate.setPanel({ tabSlots: false, slotClearance: "0.3" });
+    await mount(store, client);
+    expect(calls[0]!.params).toMatchObject({ tab_slots: false, slot_clearance: "0.3 mm" });
+    await act(async () => calls[0]!.resolve(kitDry()));
+    // A ring has no tab entering it: no control, and no hidden value in the request.
+    await act(async () => store.getState().fabricate.setComponents(["ring_fwd"]));
+    expect(q("fabricate.tab-slots")).toBeNull();
+    expect(store.getState().fabricate.panel).toMatchObject({ tabSlots: null, slotClearance: null });
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.params).not.toHaveProperty("tab_slots");
+    expect(calls[1]!.params).not.toHaveProperty("slot_clearance");
   });
 
   it("Merge locks fin instances to All with the reason, and says no slots are needed", async () => {

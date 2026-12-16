@@ -4,12 +4,12 @@
  * and SVG; the rows stay under it), and after writing the Written rows with
  * the destination and Show in folder.
  *
- * It also runs the panel's dry runs (`useFabricateDryRun`): latest wins, one
- * at a time, rerun whenever an option, the selection or the model changes.
+ * It also runs the panel's dry runs (`useFabricateDryRun`, shared with the
+ * panel): latest wins, one at a time, rerun whenever an option, the
+ * selection or the model changes.
  * Everything shown comes from the answer; nothing is computed here.
  */
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
-import type { RpcParams } from "@rw/contracts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { selectedComponentIds } from "../../state/slices/selection.ts";
@@ -17,23 +17,19 @@ import { Icon } from "../../shell/Icon.tsx";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { ExportWarnings } from "./ExportWarning.tsx";
-import { latestWins, type LatestWins } from "./dryRun.ts";
+import { useFabricateDryRun } from "./fabricateDryRun.ts";
 import { FilesTable } from "./FilesTable.tsx";
 import { useRowThumbs } from "./rowThumbs.ts";
 import {
   componentIndex,
   destinationOf,
-  dryRunParams,
   fileNamesOf,
   fileRows,
   folderLabel,
-  IDLE_DRY,
   pageState,
   pageSubtitle,
   pageTitle,
-  partRequest,
   PICK_PARTS,
-  requestKey,
   skippedLine,
   skippedParts,
   subjectOf,
@@ -42,49 +38,6 @@ import {
 import "./fabricate.css";
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
-
-/**
- * Keeps `fabricate.dry` answering the panel's request: a dry run of the same
- * `export_file` call, sent only once the previous one has returned, and only
- * the latest state (R7.4). No component chosen: nothing is sent.
- */
-export function useFabricateDryRun(store: AppStore, client: RpcLike): void {
-  const projectId = useAppState(store, (s) => s.project.projectId);
-  const components = useAppState(store, (s) => s.fabricate.components);
-  const panel = useAppState(store, (s) => s.fabricate.panel);
-  const hash = useAppState(store, (s) => s.project.snapshot?.evaluated?.model_hash ?? null);
-  const runner = useRef<LatestWins<RpcParams<"export.file">> | null>(null);
-  useEffect(() => {
-    const fab = () => store.getState().fabricate;
-    const r = latestWins(
-      (params: RpcParams<"export.file">) => client.call("export.file", params),
-      (key, outcome) => fab().setDry(outcome.ok ? { status: "ready", out: outcome.value, error: null, key } : { status: "error", out: null, error: message(outcome.error), key }),
-      // The last answer stays on screen, marked as being worked out again.
-      () => fab().setDry({ ...fab().dry, status: "computing", error: null }),
-    );
-    runner.current = r;
-    return () => {
-      r.dispose();
-      runner.current = null;
-    };
-  }, [store, client]);
-  const request = useMemo(() => partRequest(components, panel), [components, panel]);
-  const key = requestKey(request, hash);
-  useEffect(() => {
-    const r = runner.current;
-    if (r === null) return;
-    if (request === null || key === null || projectId === null) {
-      r.request(null, null);
-      if (store.getState().fabricate.dry !== IDLE_DRY) store.getState().fabricate.setDry(IDLE_DRY);
-      return;
-    }
-    // Back on the tab with the same question answered: nothing to ask.
-    const dry = store.getState().fabricate.dry;
-    if (dry.key === key && dry.status === "ready") return;
-    r.request(key, { projectId, ...dryRunParams(request) });
-    // `request` is `key`'s, so the key alone says when to ask again.
-  }, [key, projectId]);
-}
 
 /** While Fabricate is the page, picking parts in the tree picks them for the panel too (R7.4: chips preselected from the tree selection). */
 function useTreePicks(store: AppStore): void {

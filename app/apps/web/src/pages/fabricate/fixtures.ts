@@ -7,12 +7,13 @@ import type { schema } from "@rw/contracts";
 
 const sha = (c: string) => c.repeat(64);
 
+/** The kit's tree as far as the panel reads it: the fins hang from the body with a tab that cuts it (R1.8). */
 export const KIT_COMPONENTS = [
-  { id: "body", name: "Body tube", shape: { type: "body_tube" } },
-  { id: "fins", name: "Fins", shape: { type: "trapezoidal_fin_set" } },
-  { id: "ring_fwd", name: "Forward ring", shape: { type: "centering_ring" } },
-  { id: "ring_aft", name: "Aft ring", shape: { type: "centering_ring" } },
-  { id: "chute", name: "Parachute", shape: { type: "parachute" } },
+  { id: "body", name: "Body tube", containment: "axial", cut: false, shape: { type: "body_tube" } },
+  { id: "fins", name: "Fins", parent: "body", containment: "surface", cut: false, shape: { type: "trapezoidal_fin_set", thickness: 0.003, tab: { height: 0.01, length: 0.04, offset: 0.01 } } },
+  { id: "ring_fwd", name: "Forward ring", parent: "body", containment: "inner", cut: false, shape: { type: "centering_ring" } },
+  { id: "ring_aft", name: "Aft ring", parent: "body", containment: "inner", cut: false, shape: { type: "centering_ring" } },
+  { id: "chute", name: "Parachute", parent: "body", containment: "inner", cut: false, shape: { type: "parachute" } },
 ] as unknown as schema.EvalComponent[];
 
 const FORMATS: schema.ExportFormatAvailability[] = [

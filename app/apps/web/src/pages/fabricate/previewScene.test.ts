@@ -14,7 +14,9 @@ import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PANEL } from "./model.ts";
 import { dimensionLabels, previewCaption } from "./PartPreview.tsx";
-import { calloutMargins, circleOf, layerLines, parseOutlineSvg, pxPerMm, sheetView, subpaths } from "./OutlinePreview.tsx";
+import { calloutMargins, circleOf, layerLines, OutlineShapes, outlineCircles, parseOutlineSvg, pxPerMm, sheetView, subpaths } from "./OutlinePreview.tsx";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { previewRequest } from "./previewFetch.ts";
 import { buildPreviewScene, dimensionLines, filesOf, layoutFiles, partsWorldBox, solidBounds, type Vec3 } from "./previewScene.ts";
 import { previewPose } from "./previewView.ts";
@@ -218,6 +220,36 @@ describe("OutlinePreview", () => {
     expect(d.outlines[0]!.holes).toHaveLength(4);
     expect(circleOf(d.outlines[0]!.outer)).toEqual({ cx: 47, cy: 47, r: 47 });
     expect(circleOf(d.outlines[0]!.holes[2]!)).toEqual({ cx: 18.421162, cy: 63.5, r: 9 });
+  });
+
+  it("keeps each drawing where the sheet puts it when several parts share one SVG (finding A10)", () => {
+    // As `export.preview` lays out the kit's two rings, 10 mm apart: the writer's own path in a translated group.
+    const path = RING_SVG.slice(RING_SVG.indexOf("<path"), RING_SVG.indexOf("/>") + 2);
+    const two = `<svg xmlns="http://www.w3.org/2000/svg" width="198mm" height="94mm" viewBox="0 0 198 94">
+ <g transform="translate(0,0)">${path}</g>
+ <g transform="translate(104,0)">${path}</g>
+</svg>`;
+    const d = parseOutlineSvg(two)!;
+    expect(d.outlines.map((o) => [o.dx, o.dy])).toEqual([
+      [0, 0],
+      [104, 0],
+    ]);
+    // Centre lines and marks of the second ring are on the second ring.
+    const c = outlineCircles(d);
+    expect(c.outer).toEqual([
+      { cx: 47, cy: 47, r: 47 },
+      { cx: 151, cy: 47, r: 47 },
+    ]);
+    expect(c.marks.map((m) => Math.round(m.cx * 1e6) / 1e6)).toEqual([47, 47, 18.421162, 75.578838, 151, 151, 122.421162, 179.578838]);
+    // Contours and fill are drawn in the moved group.
+    const svg = renderToStaticMarkup(createElement("svg", null, createElement(OutlineShapes, { drawing: d })));
+    expect(svg.match(/<g transform="translate\(104 0\)"/g)).toHaveLength(1);
+    expect(svg.match(/<g transform="translate\(0 0\)"/g)).toHaveLength(1);
+    // A transform the sheet cannot follow is not drawn in the wrong place.
+    expect(parseOutlineSvg(two.replace("translate(104,0)", "rotate(90)"))).toBeNull();
+    // Nested groups add up.
+    const nested = parseOutlineSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><g transform="translate(5 1)"><g transform="translate(2,3) translate(1)">${path}</g></g></svg>`)!;
+    expect([nested.outlines[0]!.dx, nested.outlines[0]!.dy]).toEqual([8, 4]);
   });
 
   it("finds no circle in a path that is not one", () => {

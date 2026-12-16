@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { kitDry, KIT_COMPONENTS, ringsMerged } from "./fixtures.ts";
 import {
+  approvedOut,
   componentIndex,
   contourWords,
   DEFAULT_PANEL,
@@ -28,6 +29,7 @@ import {
   settingsLines,
   skippedLine,
   skippedParts,
+  slotOptions,
   subjectOf,
   surfaceWords,
   type DryState,
@@ -172,28 +174,37 @@ describe("the format cards", () => {
 
 describe("the primary button (R7.4's three states)", () => {
   it("is disabled with no component chosen, saying to pick parts", () => {
-    expect(primaryAction({ components: 0, dry: IDLE_DRY, format: "stl", exporting: false })).toMatchObject({ state: "disabled", disabled: true, reason: "Pick parts in the tree to export them." });
+    expect(primaryAction({ components: 0, current: "k", dry: IDLE_DRY, format: "stl", exporting: false })).toMatchObject({ state: "disabled", disabled: true, reason: "Pick parts in the tree to export them." });
   });
 
   it("is disabled by an export error, which it gives as the reason", () => {
     const dry: DryState = { status: "error", out: null, error: "Component `nope` does not exist.", key: "k" };
-    expect(primaryAction({ components: 1, dry, format: "stl", exporting: false })).toMatchObject({ state: "disabled", disabled: true, reason: "Component `nope` does not exist." });
+    expect(primaryAction({ components: 1, current: "k", dry, format: "stl", exporting: false })).toMatchObject({ state: "disabled", disabled: true, reason: "Component `nope` does not exist." });
   });
 
   it("reads Export anyway… with warnings, which never disable it", () => {
-    expect(primaryAction({ components: 2, dry: ready(ringsMerged()), format: "stl", exporting: false })).toMatchObject({ state: "export-anyway", label: "Export anyway…", disabled: false });
+    expect(primaryAction({ components: 2, current: "k", dry: ready(ringsMerged()), format: "stl", exporting: false })).toMatchObject({ state: "export-anyway", label: "Export anyway…", disabled: false });
   });
 
   it("reads Choose folder… for several files and Export… for one", () => {
-    expect(primaryAction({ components: 1, dry: ready(), format: "stl", exporting: false })).toMatchObject({ state: "choose-folder", label: "Choose folder…" });
+    expect(primaryAction({ components: 1, current: "k", dry: ready(), format: "stl", exporting: false })).toMatchObject({ state: "choose-folder", label: "Choose folder…" });
     const one = kitDry({ files: [kitDry().files![0]!], solids: [kitDry().solids![0]!] });
-    expect(primaryAction({ components: 1, dry: ready(one), format: "stl", exporting: false })).toMatchObject({ state: "export", label: "Export…", disabled: false });
+    expect(primaryAction({ components: 1, current: "k", dry: ready(one), format: "stl", exporting: false })).toMatchObject({ state: "export", label: "Export…", disabled: false });
+  });
+
+  it("acts only on the finished answer to the request and model it would write now (finding A2)", () => {
+    // An answer to another request, or to this request on an older model, is not this one's.
+    expect(primaryAction({ components: 1, current: "other", dry: ready(), format: "stl", exporting: false })).toMatchObject({ disabled: true, reason: "Working out what will be written…" });
+    expect(primaryAction({ components: 1, current: null, dry: ready(), format: "stl", exporting: false }).disabled).toBe(true);
+    expect(approvedOut(ready(), "k")).not.toBeNull();
+    expect(approvedOut(ready(), "other")).toBeNull();
+    expect(approvedOut({ ...ready(), status: "computing" }, "k")).toBeNull();
   });
 
   it("waits for the latest answer, and is off while an export runs or for a format that cannot be written", () => {
-    expect(primaryAction({ components: 1, dry: { ...ready(), status: "computing" }, format: "stl", exporting: false }).disabled).toBe(true);
-    expect(primaryAction({ components: 1, dry: ready(), format: "stl", exporting: true }).disabled).toBe(true);
-    expect(primaryAction({ components: 1, dry: ready(), format: "step", exporting: false })).toMatchObject({ disabled: true, reason: "This build cannot write STEP" });
+    expect(primaryAction({ components: 1, current: "k", dry: { ...ready(), status: "computing" }, format: "stl", exporting: false }).disabled).toBe(true);
+    expect(primaryAction({ components: 1, current: "k", dry: ready(), format: "stl", exporting: true }).disabled).toBe(true);
+    expect(primaryAction({ components: 1, current: "k", dry: ready(), format: "step", exporting: false })).toMatchObject({ disabled: true, reason: "This build cannot write STEP" });
   });
 });
 
@@ -227,6 +238,22 @@ describe("the page's state and the result", () => {
   it("offers fin options only when a fin set is in the export", () => {
     expect(holdsFins(index, ["body", "fins"])).toBe(true);
     expect(holdsFins(index, ["ring_fwd", "ring_aft"])).toBe(false);
+  });
+
+  it("offers slot controls for a parent its tabbed fins would cut, chosen or not (finding A11)", () => {
+    const p = { includeChildren: false, merge: false };
+    expect(slotOptions(index, ["body"], p)).toBe("controls");
+    expect(slotOptions(index, ["body", "fins"], p)).toBe("controls");
+    // Fins alone cut nothing; rings have no tab entering them.
+    expect(slotOptions(index, ["fins"], p)).toBeNull();
+    expect(slotOptions(index, ["ring_fwd"], p)).toBeNull();
+    // Merged with their parent, the fins need no slot; the body merged with a ring still has them.
+    expect(slotOptions(index, ["body", "fins"], { includeChildren: false, merge: true })).toBe("merged");
+    expect(slotOptions(index, ["body"], { includeChildren: true, merge: true })).toBe("merged");
+    expect(slotOptions(index, ["body", "ring_fwd"], { includeChildren: false, merge: true })).toBe("controls");
+    // A fin set without a tab cuts nothing.
+    const untabbed = componentIndex(KIT_COMPONENTS.map((c) => (c.id === "fins" ? ({ ...c, shape: { ...c.shape, tab: null } } as typeof c) : c)));
+    expect(slotOptions(untabbed, ["body"], p)).toBeNull();
   });
 });
 
@@ -265,7 +292,7 @@ describe("a host's refusal", () => {
 
   it("disables the primary button for an export of several files", () => {
     const dry = { status: "ready" as const, out: kitDry(), error: null, key: "k" };
-    expect(primaryAction({ components: 1, dry, format: "stl", exporting: false, refusal })).toMatchObject({ disabled: true, reason: "One file at a time.", label: "Choose folder…" });
-    expect(primaryAction({ components: 1, dry, format: "stl", exporting: false }).disabled).toBe(false);
+    expect(primaryAction({ components: 1, current: "k", dry, format: "stl", exporting: false, refusal })).toMatchObject({ disabled: true, reason: "One file at a time.", label: "Choose folder…" });
+    expect(primaryAction({ components: 1, current: "k", dry, format: "stl", exporting: false }).disabled).toBe(false);
   });
 });

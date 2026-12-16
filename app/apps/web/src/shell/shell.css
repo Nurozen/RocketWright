@@ -426,9 +426,17 @@ h2 {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  container: rw-work / inline-size;
   background: var(--rw-bg-canvas);
 }
 
+/*
+ * The workspace column is what the rail and the agent pane leave: 381 px at
+ * the smallest window (1024, `apps/desktop/src/main.ts`). The page tabs
+ * tighten there, and a row still too narrow (a longer language, a larger
+ * text size) scrolls inside its own column with the active tab kept in view
+ * (`Workspace.tsx`); it never runs under the agent pane.
+ */
 .rw-local-tabs {
   display: flex;
   align-items: stretch;
@@ -436,10 +444,29 @@ h2 {
   height: calc(var(--rw-local-tabs-h) + var(--rw-hairline));
   padding: 0 12px;
   border-bottom: var(--rw-hairline) solid var(--rw-line);
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.rw-local-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .rw-tab--local {
+  flex: none;
   font-size: 14px;
+}
+
+@container rw-work (max-width: 559.98px) {
+  .rw-local-tabs {
+    padding: 0 4px;
+  }
+
+  .rw-tab--local {
+    padding: 0 7px;
+  }
 }
 
 .rw-workspace__body {

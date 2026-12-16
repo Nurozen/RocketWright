@@ -8,9 +8,11 @@
  * run's `size_mm`; both are marked as preview only, never in the file.
  *
  * Centre marks sit on the circles of the drawing, read from its own path
- * data (a full circle is written as two half arcs).
+ * data (a full circle is written as two half arcs). Several parts come as
+ * one sheet, each writer's `<path>` in a translated group (finding A10): the
+ * contours, fill and marks are drawn where that translation puts them.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { RpcLike } from "../../state/rpc.ts";
@@ -22,8 +24,8 @@ import "./preview.css";
 export interface OutlineDrawing {
   /** The drawing's viewBox (mm, y down). */
   box: { x: number; y: number; w: number; h: number };
-  /** Each outline: its outer boundary and its holes, as path data. */
-  outlines: { outer: string; holes: string[] }[];
+  /** Each outline: its outer boundary and its holes, as path data, and where its groups move it on the sheet (mm). */
+  outlines: { outer: string; holes: string[]; dx: number; dy: number }[];
 }
 
 export interface Circle {
@@ -51,18 +53,72 @@ export function circleOf(sub: string): Circle | null {
   return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, r: rx };
 }
 
-/** Reads the preview SVG: its viewBox and, per `<path>`, the first subpath as the outline and the rest as holes. */
+const TRANSLATE = new RegExp(String.raw`^translate\(\s*${NUM}(?:[\s,]+${NUM})?\s*\)`, "i");
+
+/** The sum of the `translate`s in a `transform` list; null for any other transform, which the sheet does not draw. */
+function translationOf(transform: string): [number, number] | null {
+  let rest = transform.trim();
+  let dx = 0;
+  let dy = 0;
+  while (rest !== "") {
+    const m = TRANSLATE.exec(rest);
+    if (m === null) return null;
+    dx += Number(m[1]);
+    dy += m[2] === undefined ? 0 : Number(m[2]);
+    rest = rest.slice(m[0].length).replace(/^[\s,]+/, "");
+  }
+  return [dx, dy];
+}
+
+/** Reads the preview SVG: its viewBox and, per `<path>`, the first subpath as the outline and the rest as holes, with the translation of the path and its groups. Null for what it cannot place. */
 export function parseOutlineSvg(svg: string): OutlineDrawing | null {
   const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
   const root = doc.documentElement;
   if (root.nodeName.toLowerCase() !== "svg") return null;
   const vb = (root.getAttribute("viewBox") ?? "").trim().split(/[\s,]+/).map(Number);
   if (vb.length !== 4 || vb.some((v) => !Number.isFinite(v))) return null;
-  const outlines = [...root.getElementsByTagName("path")].flatMap((p) => {
+  const outlines: OutlineDrawing["outlines"] = [];
+  for (const p of root.getElementsByTagName("path")) {
     const subs = subpaths(p.getAttribute("d") ?? "");
-    return subs.length === 0 ? [] : [{ outer: subs[0]!, holes: subs.slice(1) }];
-  });
+    if (subs.length === 0) continue;
+    let dx = 0;
+    let dy = 0;
+    for (let at: Element | null = p; at !== null && at !== root; at = at.parentElement) {
+      const t = translationOf(at.getAttribute("transform") ?? "");
+      if (t === null) return null;
+      dx += t[0];
+      dy += t[1];
+    }
+    outlines.push({ outer: subs[0]!, holes: subs.slice(1), dx, dy });
+  }
   return { box: { x: vb[0]!, y: vb[1]!, w: vb[2]!, h: vb[3]! }, outlines };
+}
+
+/** The drawing's circles where the sheet shows them: each outline's outer one (or null), and the marks' (every other circle). */
+export function outlineCircles(drawing: OutlineDrawing): { outer: (Circle | null)[]; marks: Circle[] } {
+  const at = (c: Circle | null, o: { dx: number; dy: number }): Circle | null => (c === null ? null : { cx: c.cx + o.dx, cy: c.cy + o.dy, r: c.r });
+  const outer = drawing.outlines.map((o) => at(circleOf(o.outer), o));
+  const marks = drawing.outlines.flatMap((o, i) => {
+    const own = outer[i] ?? null;
+    return [o.outer, ...o.holes].flatMap((d) => {
+      const c = at(circleOf(d), o);
+      return c === null || (own !== null && own.cx === c.cx && own.cy === c.cy && own.r === c.r) ? [] : [c];
+    });
+  });
+  return { outer, marks };
+}
+
+/** Each outline's fill, outer boundary and holes, in its own translated group. */
+export function OutlineShapes({ drawing }: { drawing: OutlineDrawing }): ReactNode {
+  return drawing.outlines.map((o, i) => (
+    <g key={`o-${i}`} transform={`translate(${o.dx} ${o.dy})`}>
+      <path d={[o.outer, ...o.holes].join(" ")} fillRule="evenodd" className="rw-fab-sheet__fill" />
+      <path d={o.outer} fill="none" stroke={OUTLINE_COLOR} strokeWidth={2} vectorEffect="non-scaling-stroke" data-testid="fabricate.outline.path" data-layer="OUTLINE" />
+      {o.holes.map((h, j) => (
+        <path key={j} d={h} fill="none" stroke={HOLE_COLOR} strokeWidth={1.6} vectorEffect="non-scaling-stroke" data-testid="fabricate.outline.path" data-layer="HOLES" />
+      ))}
+    </g>
+  ));
 }
 
 /** The legend's layer lines from the dry run's census, summed over files: `OUTLINE · 1 circle`. */
@@ -278,8 +334,7 @@ export function OutlinePreview({ store, client, ui }: { store: AppStore; client:
   const view = sheet?.view ?? null;
   const scale = sheet?.scale ?? 1;
   const u = (p: number) => p / scale; // screen px to drawing mm
-  const circles = drawing === null ? [] : drawing.outlines.flatMap((o) => [o.outer, ...o.holes]).map(circleOf);
-  const outerCircles = drawing === null ? [] : drawing.outlines.map((o) => circleOf(o.outer));
+  const { outer: outerCircles, marks } = drawing === null ? { outer: [], marks: [] } : outlineCircles(drawing);
   const sizes: readonly [string, string] | null = heightLabel === null || one === undefined ? null : [`${fmtMm(one.size_mm[0] ?? 0)} mm`, heightLabel];
   const callouts = drawing === null ? null : sheetCallouts(drawing.box, scale, outerCircles, sizes);
 
@@ -310,24 +365,14 @@ export function OutlinePreview({ store, client, ui }: { store: AppStore; client:
                 ))}
               </g>
             )}
-            {drawing.outlines.map((o, i) => (
-              <g key={`o-${i}`}>
-                <path d={[o.outer, ...o.holes].join(" ")} fillRule="evenodd" className="rw-fab-sheet__fill" />
-                <path d={o.outer} fill="none" stroke={OUTLINE_COLOR} strokeWidth={2} vectorEffect="non-scaling-stroke" data-testid="fabricate.outline.path" data-layer="OUTLINE" />
-                {o.holes.map((h, j) => (
-                  <path key={j} d={h} fill="none" stroke={HOLE_COLOR} strokeWidth={1.6} vectorEffect="non-scaling-stroke" data-testid="fabricate.outline.path" data-layer="HOLES" />
-                ))}
+            <OutlineShapes drawing={drawing} />
+            {/* Centre marks on the holes. */}
+            {marks.map((c, i) => (
+              <g key={`cm-${i}`} className="rw-fab-sheet__mark">
+                <line x1={c.cx - Math.min(c.r * 0.35, u(10))} y1={c.cy} x2={c.cx + Math.min(c.r * 0.35, u(10))} y2={c.cy} vectorEffect="non-scaling-stroke" />
+                <line x1={c.cx} y1={c.cy - Math.min(c.r * 0.35, u(10))} x2={c.cx} y2={c.cy + Math.min(c.r * 0.35, u(10))} vectorEffect="non-scaling-stroke" />
               </g>
             ))}
-            {/* Centre marks on the holes. */}
-            {circles.slice(0).map((c, i) =>
-              c === null || outerCircles.some((o) => o !== null && o.cx === c.cx && o.cy === c.cy && o.r === c.r) ? null : (
-                <g key={`cm-${i}`} className="rw-fab-sheet__mark">
-                  <line x1={c.cx - Math.min(c.r * 0.35, u(10))} y1={c.cy} x2={c.cx + Math.min(c.r * 0.35, u(10))} y2={c.cy} vectorEffect="non-scaling-stroke" />
-                  <line x1={c.cx} y1={c.cy - Math.min(c.r * 0.35, u(10))} x2={c.cx} y2={c.cy + Math.min(c.r * 0.35, u(10))} vectorEffect="non-scaling-stroke" />
-                </g>
-              ),
-            )}
             {callouts !== null && callouts.labels.length > 0 && <Callouts callouts={callouts} fontPx={CALLOUT.font} scale={scale} />}
           </svg>
         )}

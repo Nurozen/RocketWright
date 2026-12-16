@@ -21,7 +21,9 @@ import { useAppState, type AppStore } from "../../state/store.ts";
 import { Chip, ChipBox } from "../../ui/Chip.tsx";
 import { MenuButton } from "../../ui/Menu.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
+import { useFabricateDryRun, useFabricateRequestKey } from "./fabricateDryRun.ts";
 import {
+  approvedOut,
   baseName,
   componentIndex,
   contourWords,
@@ -40,9 +42,11 @@ import {
   nameOf,
   partRequest,
   primaryAction,
+  requestKey,
   resultCounts,
   settingsLines,
   skippedParts,
+  slotOptions,
   subjectOf,
   surfaceWords,
   warningsOf,
@@ -394,6 +398,8 @@ function Options({ store, client, refusal }: { store: AppStore; client: RpcLike 
   const used = out?.options ?? null;
   const ids = idsIn(components, out);
   const fins = holdsFins(index, ids);
+  // Slots are the parent's: shown whenever a part the export holds has a tabbed fin set that would cut it, chosen or not.
+  const slots = slotOptions(index, components, panel);
   // "All 3" for one fin set, as mockup 04; "All" when several sets count differently.
   const finCounts = [...new Set(ids.flatMap((id) => (index.get(id)?.shape.type.endsWith("fin_set") === true ? [Math.max(1, index.get(id)?.instances?.length ?? 0)] : [])))];
   const allLabel = finCounts.length === 1 && finCounts[0]! > 1 ? `All ${finCounts[0]!}` : "All";
@@ -457,15 +463,13 @@ function Options({ store, client, refusal }: { store: AppStore; client: RpcLike 
         )}
         <MmField label="Tolerance" testId="fabricate.tolerance" value={panel.tolerance} fallback={mmText(used?.tolerance_mm)} onCommit={(v) => set({ tolerance: v })} />
         {panel.format === "step" && <p className="rw-fab-note">Applies to spline-fitted surfaces only.</p>}
-        {fins &&
-          (panel.merge ? (
-            <p className="rw-fab-note">No slots needed for merged fins.</p>
-          ) : (
-            <>
-              <Check label="Cut tab slots" testId="fabricate.tab-slots" checked={tabSlots} onChange={(v) => set({ tabSlots: v })} />
-              {tabSlots && <MmField label="Slot clearance per side" testId="fabricate.slot-clearance" value={panel.slotClearance} fallback={mmText(used?.slot_clearance_mm)} onCommit={(v) => set({ slotClearance: v })} />}
-            </>
-          ))}
+        {slots === "merged" && <p className="rw-fab-note">No slots needed for merged fins.</p>}
+        {slots === "controls" && (
+          <>
+            <Check label="Cut tab slots" testId="fabricate.tab-slots" checked={tabSlots} onChange={(v) => set({ tabSlots: v })} />
+            {tabSlots && <MmField label="Slot clearance per side" testId="fabricate.slot-clearance" value={panel.slotClearance} fallback={mmText(used?.slot_clearance_mm)} onCommit={(v) => set({ slotClearance: v })} />}
+          </>
+        )}
         <button type="button" className="rw-fab-disclosure" aria-expanded={advanced} data-testid="fabricate.advanced" onClick={() => setAdvanced((a) => !a)}>
           <Icon name={advanced ? "chevron-down" : "chevron-right"} size={16} />
           Advanced
@@ -571,6 +575,8 @@ function Result({ store }: { store: AppStore }) {
  * limit (a browser: one file, no STEP), shown on the controls it disables.
  */
 export function ExportPartsBody({ store, client = null, refusal = null }: { store: AppStore; client?: RpcLike | null; refusal?: ExportRefusal | null }) {
+  // The panel outlives the page (History Compare stands in for it): its button needs a live dry run (finding A2).
+  useFabricateDryRun(store, client);
   const mode = useAppState(store, (s) => (s.fabricate.result === null ? "options" : "result"));
   return <div className="rw-fab-panel">{mode === "result" ? <Result store={store} /> : <Options store={store} client={client} refusal={refusal} />}</div>;
 }
@@ -584,6 +590,7 @@ export function ExportPartsFooter({ store, exportParts, refusal = null }: { stor
   const exporting = useAppState(store, (s) => s.fabricate.exporting);
   const projectId = useAppState(store, (s) => s.project.projectId);
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
+  const current = useFabricateRequestKey(store);
   if (mode === "result") {
     return (
       <>
@@ -604,12 +611,14 @@ export function ExportPartsFooter({ store, exportParts, refusal = null }: { stor
       </>
     );
   }
-  const action = primaryAction({ components: components.length, dry, format: panel.format, exporting, refusal });
+  const action = primaryAction({ components: components.length, dry, current, format: panel.format, exporting, refusal });
   const go = async () => {
-    const request = partRequest(components, panel);
-    const answered = store.getState().fabricate.dry.out;
+    // What the store holds now, not what this render saw: the save dialog gets only the answer to this very request and model.
+    const now = store.getState();
+    const request = partRequest(now.fabricate.components, now.fabricate.panel);
+    const answered = approvedOut(now.fabricate.dry, requestKey(request, now.project.snapshot?.evaluated?.model_hash ?? null));
     if (request === null || answered === null || projectId === null || action.disabled) return;
-    const subject = subjectOf(componentIndex(evaluated), components, panel.includeChildren);
+    const subject = subjectOf(componentIndex(evaluated), now.fabricate.components, now.fabricate.panel.includeChildren);
     const f = store.getState().fabricate;
     f.exportStarted();
     let done: ExportFileResult | null = null;

@@ -12,7 +12,8 @@
  *
  * The dry run the files are checked against is the CLI's own, taken before
  * the app starts, so the app is compared with the sidecar rather than with
- * itself. The four cases share one launch and run in order.
+ * itself. The cases share one launch and run in order; the first clicks every
+ * page tab. `RW_E2E_WINDOW=1024x700` runs them all in the smallest window.
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -134,10 +135,14 @@ test.describe.serial("component export on the desktop", () => {
     Object.assign(env, lecturn.env);
 
     const executablePath = createRequire(join(DESKTOP, "package.json"))("electron") as string;
-    app = await electron.launch({ executablePath, args: [join(DESKTOP, "src/main.ts"), "--project", project, "-ApplePersistenceIgnoreState", "YES"], env, timeout: 120_000 });
+    // RW_E2E_WINDOW=1024x700 runs the cases in the smallest window the app allows on a 1024 x 768 display (the CI runner's).
+    const window = /^(\d+)x(\d+)$/.exec(process.env["RW_E2E_WINDOW"] ?? "");
+    const size = window === null ? [] : ["--width", window[1]!, "--height", window[2]!];
+    app = await electron.launch({ executablePath, args: [join(DESKTOP, "src/main.ts"), "--project", project, ...size, "-ApplePersistenceIgnoreState", "YES"], env, timeout: 120_000 });
     page = await app.firstWindow({ timeout: 120_000 });
     await dialogs.install(app);
     await expect(page.locator('[role="treeitem"][data-part="body"]')).toBeVisible({ timeout: 120_000 });
+    if (window !== null) expect(await page.evaluate(() => [innerWidth, innerHeight])).toEqual([Number(window[1]), Number(window[2])]);
   });
 
   test.afterAll(async () => {
@@ -145,6 +150,16 @@ test.describe.serial("component export on the desktop", () => {
     killOrphans([base, lecturn?.dir ?? ""]);
     lecturn?.cleanup();
     if (base !== "") rmSync(base, { recursive: true, force: true });
+  });
+
+  test("every page tab takes a click in this window, with the chat pane and with the Export parts panel", async () => {
+    const tabs = page.getByTestId("workspace.local-tab");
+    for (const label of ["Components", "Configurations", "Fabricate", "Components", "Fabricate", "Assembly"]) {
+      const tab = tabs.filter({ hasText: label });
+      await tab.click({ timeout: 10_000 });
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+      if (label === "Fabricate") await expect(page.getByTestId("fabricate.panel")).toBeVisible();
+    }
   });
 
   test("one part to STL from the Fabricate panel, read back from disk", async () => {
