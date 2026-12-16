@@ -161,6 +161,13 @@ jobs:
       - name: make check-step
         run: make check-step
 
+      # R9.9 on what ships (deviation 18): the release CLI with and without
+      # STEP, stripped; fails past 20 MB of growth or on any library that is
+      # not the system's (otool -L, ldd). Two release builds of one crate
+      # graph: the second rebuilds only what the feature changes.
+      - name: The shipped binary's size and libraries
+        run: scripts/step/binary.sh
+
       # The STEP files, for a reader outside this repository to judge.
       - name: Upload the STEP files and the report
         if: ${{ !cancelled() }}
@@ -172,6 +179,69 @@ jobs:
             target/step/*.log
             target/step/report.md
             target/step/probe/*.txt
+            target/step/binary/*.txt
+            target/step/binary/report.md
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # R9.9's shared-library option, by hand only (Actions > CI > Run workflow),
+  # so it does not rot: `make check-step-shared` builds the STEP tests and
+  # the CLI against shared OpenCascade, runs them from a relocated copy with
+  # the libraries beside them, shows the loader resolving every library
+  # there (otool -L and dyld, or ldd), and compares the ten reference solids
+  # and the seven B5 exports byte for byte with the static build. Not in
+  # `check`: a pull request never runs it.
+  step-shared:
+    name: STEP shared (${{ matrix.os }})
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    # Up to two OpenCascade builds on a cache miss, then two release builds
+    # of the CLI's crate graph (shared and static).
+    timeout-minutes: 150
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: step-shared
+
+      # Both kinds: the static install for the reference files, the shared
+      # one under test. The script sets RW_OCCT_LINK for each build itself.
+      - name: Setup OpenCascade (static)
+        uses: ./.github/actions/setup-occt
+        with:
+          link: static
+
+      - name: Setup OpenCascade (shared)
+        uses: ./.github/actions/setup-occt
+        with:
+          link: shared
+
+      # Lets scripts/step/stage-shared.sh drop the build's absolute run path,
+      # so only $ORIGIN is searched.
+      - name: Install patchelf
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq patchelf
+
+      - name: make check-step-shared
+        run: make check-step-shared
+
+      - name: Upload the report and the STEP files
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: step-shared-${{ matrix.os }}
+          path: |
+            target/step/shared/report.md
+            target/step/shared/*/cases/
+            target/step/shared/*/kit/out/
+            target/step/shared/shared/*.log
           if-no-files-found: ignore
           retention-days: 7
 

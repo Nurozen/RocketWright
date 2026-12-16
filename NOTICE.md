@@ -14,6 +14,13 @@ GPL-licensed material in the repository is test data derived from OpenRocket
 (the parity goldens and case fixtures, credited under "Vendored code and data"
 below), distributed under OpenRocket's GPL-3.0-or-later.
 
+RocketWright makes use of facilities provided by the Open CASCADE Technology
+software. The desktop app and the CLI kit link OpenCascade (LGPL-2.1 with the
+Open CASCADE exception) as a library for STEP export. OpenCascade's source is
+not in this repository, is not read to write RocketWright's code, and none of
+it is copied into RocketWright's source. Where its source is and how to relink
+RocketWright against a modified OpenCascade: "STEP kernel" below.
+
 This file lists third-party code and data that RocketWright reuses or ships,
 with its license and attribution. License texts the upstream licenses require
 to be passed on are in [`LICENSES/`](LICENSES/), one file per upstream (NASA
@@ -109,18 +116,58 @@ is allowed here for `clipper2-rust`.
 
 ### STEP kernel
 
-STEP export is the cargo feature `step`, off by default. With it,
-`crates/rw-occt-sys` compiles a C++ shim written for RocketWright and links
-OpenCascade as a library, static by default or shared with
-`RW_OCCT_LINK=shared`. OpenCascade's source is not in this repository:
+STEP export is the cargo feature `step`, off by default for contributors and
+on in every binary a release ships: the desktop app's `bin/rocketwright`
+(`make package`) and the CLI kit's (`make kit`). With it, `crates/rw-occt-sys`
+compiles a C++ shim written for RocketWright and links OpenCascade as a
+library, static by default or shared with `RW_OCCT_LINK=shared`; releases
+link it statically. OpenCascade's source is not in this repository:
 `make occt` (`scripts/build-occt.sh`) fetches the release pinned in
 `third_party/occt/PIN`, builds it unmodified, and installs its two licence
 texts beside the libraries (`share/doc/opencascade/`). It is the one LGPL
 component RocketWright links, an exception to the list above; none of its
 code is copied into RocketWright's own source, and a build without the
-feature contains none of it.
+feature contains none of it. Its licence texts, taken unchanged from the
+pinned source archive, are
+[LICENSES/OpenCascade-LGPL-2.1.txt](LICENSES/OpenCascade-LGPL-2.1.txt) and
+[LICENSES/OpenCascade-LGPL-exception-1.0.txt](LICENSES/OpenCascade-LGPL-exception-1.0.txt);
+the app (beside `bin/rocketwright`, `Contents/Resources/` on macOS) and the
+kit (`LICENSES/`) ship them with this file.
 
 | Component | Version | License | Upstream | Brought in by |
 |---|---|---|---|---|
 | Open CASCADE Technology (OCCT), Copyright (c) OPEN CASCADE SAS | 8.0.2 (tag `V8_0_2`, commit `83f9abe9477af36e4ca218e1468068aed052779f`) | LGPL-2.1-only with the Open CASCADE exception 1.0 (upstream `LICENSE_LGPL_21.txt`, `OCCT_LGPL_EXCEPTION.txt`) | <https://github.com/Open-Cascade-SAS/OCCT> | `crates/rw-occt-sys/` with feature `step` |
 | `cc` 1.8.0, with `shlex` 2.0.1 and `find-msvc-tools` 0.1.14 (build-time only; already build dependencies of `blake3`) | MIT OR Apache-2.0 | <https://github.com/rust-lang/cc-rs> | `crates/rw-occt-sys/build.rs` |
+
+#### OpenCascade's source and relinking
+
+The OpenCascade in a RocketWright release is the unmodified upstream
+release named in `third_party/occt/PIN` at the release's tag: today tag
+`V8_0_2`, commit `83f9abe9477af36e4ca218e1468068aed052779f` of
+<https://github.com/Open-Cascade-SAS/OCCT>. That commit is the exact
+corresponding source; the PIN also records GitHub's archive of the tag
+(<https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V8_0_2.tar.gz>,
+sha256 `4b3ecaa559cd4f772a8a763668ca692bf79a36b05c41e8871139eb8d4625de9c`).
+`scripts/build-occt.sh` is the complete build recipe (configure options,
+compiler flags, the toolkits built), and each install records them in
+`BUILD_INFO`. RocketWright's own source, the C++ shim included, is public
+under AGPL-3.0-or-later at <https://github.com/Nurozen/RocketWright>; the
+release tag `v<version>` is the source of that release.
+
+To run RocketWright with a modified OpenCascade (LGPL-2.1 section 6):
+
+1. Check out RocketWright at the release tag and build your OpenCascade
+   into `<root>/static` (or `<root>/shared`) with upstream's Unix install
+   layout (`include/opencascade/`, `lib/`). For the release's configuration,
+   pass CMake the options `scripts/build-occt.sh` passes for the pinned
+   source (the `options=` line of its `BUILD_INFO`).
+2. Relink: `RW_OCCT_ROOT=<root> cargo build --release -p rw-cli --features
+   step --bin rocketwright` (the kit's binary: `--features cea,step`; add
+   `RW_OCCT_LINK=shared` to load OpenCascade as shared libraries instead,
+   placed beside the binary).
+3. Replace `bin/rocketwright` in the kit, or
+   `RocketWright.app/Contents/Resources/bin/rocketwright` in the app (on
+   Linux, the AppImage's `resources/bin/rocketwright` after
+   `--appimage-extract`). A changed macOS app must be signed again to open;
+   an ad-hoc signature is enough on your own Mac:
+   `codesign --force --deep --sign - RocketWright.app`.

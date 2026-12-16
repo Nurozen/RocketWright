@@ -1,6 +1,8 @@
 # RocketWright release (docs/dev/releasing.md): the desktop app with
 # electron-builder (macOS arm64 dmg + zip; Linux x64 AppImage), the macOS CLI
-# kit (`make kit`), SHA256SUMS, and a GitHub Release.
+# kit (`make kit`), SHA256SUMS, and a GitHub Release. Every shipped binary
+# carries the STEP backend (D16): one job per runner provides the pinned
+# OpenCascade install, and the jobs that link it download it.
 #
 # - A `v*` tag push publishes a release for that tag (a prerelease when the
 #   version has a suffix, e.g. v0.2.0-rc.1).
@@ -93,9 +95,63 @@ jobs:
     name: Lecturn kit
     uses: ./.github/workflows/lecturn-kit.yml
 
+  # The static OpenCascade install for `--features step` (R9.9), once per
+  # runner: restored from the cache, or built from the pinned upstream source
+  # (third_party/occt/PIN). A tag run restores only caches saved on the
+  # default branch, so a miss builds: about 20 minutes on either runner
+  # (the CI `step` job's uncached runs), hence the 60-minute limit. The
+  # install goes to the jobs below as an artifact, so they build nothing of
+  # OpenCascade and keep their 90 minutes. Linux has its own job, so a Linux
+  # failure never holds up the macOS app.
+  occt-macos:
+    name: OpenCascade (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup OpenCascade
+        uses: ./.github/actions/setup-occt
+
+      - name: Pack the install
+        run: tar -C third_party/occt/install -czf "$RUNNER_TEMP/occt-static.tar.gz" static
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: occt-macos
+          path: ${{ runner.temp }}/occt-static.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  occt-linux:
+    name: OpenCascade (Linux x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup OpenCascade
+        uses: ./.github/actions/setup-occt
+
+      - name: Pack the install
+        run: tar -C third_party/occt/install -czf "$RUNNER_TEMP/occt-static.tar.gz" static
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: occt-linux
+          path: ${{ runner.temp }}/occt-static.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
   desktop-macos:
     name: Desktop (macOS arm64)
-    needs: [meta, lecturn-kit]
+    needs: [meta, lecturn-kit, occt-macos]
     runs-on: macos-15
     timeout-minutes: 90
     outputs:
@@ -109,6 +165,23 @@ jobs:
         with:
           cache-key: release-macos
           wasm-bindgen: "true"
+
+      - name: Download OpenCascade
+        uses: actions/download-artifact@v8
+        with:
+          name: occt-macos
+          path: ${{ runner.temp }}/occt
+
+      # The default RW_OCCT_ROOT (third_party/occt/install), static link.
+      - name: Unpack OpenCascade
+        run: |
+          mkdir -p third_party/occt/install
+          tar -C third_party/occt/install -xzf "$RUNNER_TEMP/occt/occt-static.tar.gz"
+          cat third_party/occt/install/static/BUILD_INFO
+          {
+            echo "RW_OCCT_ROOT=$PWD/third_party/occt/install"
+            echo "RW_OCCT_LINK=static"
+          } >> "$GITHUB_ENV"
 
       - name: Setup app
         uses: ./.github/actions/setup-app
@@ -183,6 +256,10 @@ jobs:
           SIGNED: ${{ steps.build.outputs.signed }}
         run: |
           app=dist/desktop/mac-arm64/RocketWright.app
+          # D16: the sidecar the app ships carries the STEP backend.
+          version=$("$app/Contents/Resources/bin/rocketwright" --version)
+          echo "$version"
+          [[ "$version" == *step* ]] || { echo "::error::the packaged rocketwright lacks STEP: $version"; exit 1; }
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv "$app" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature)' || true
           if [[ "$SIGNED" == true ]]; then
@@ -202,7 +279,7 @@ jobs:
 
   desktop-linux:
     name: Desktop (Linux x64)
-    needs: [meta, lecturn-kit]
+    needs: [meta, lecturn-kit, occt-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -214,6 +291,23 @@ jobs:
         with:
           cache-key: release-linux
           wasm-bindgen: "true"
+
+      - name: Download OpenCascade
+        uses: actions/download-artifact@v8
+        with:
+          name: occt-linux
+          path: ${{ runner.temp }}/occt
+
+      # The default RW_OCCT_ROOT (third_party/occt/install), static link.
+      - name: Unpack OpenCascade
+        run: |
+          mkdir -p third_party/occt/install
+          tar -C third_party/occt/install -xzf "$RUNNER_TEMP/occt/occt-static.tar.gz"
+          cat third_party/occt/install/static/BUILD_INFO
+          {
+            echo "RW_OCCT_ROOT=$PWD/third_party/occt/install"
+            echo "RW_OCCT_LINK=static"
+          } >> "$GITHUB_ENV"
 
       - name: Setup app
         uses: ./.github/actions/setup-app
@@ -237,7 +331,7 @@ jobs:
   # and no oracle cache, so the kit ships without data/ (RW_KIT_NO_DATA=1).
   kit-macos:
     name: CLI kit (macOS arm64)
-    needs: [meta, lecturn-kit]
+    needs: [meta, lecturn-kit, occt-macos]
     runs-on: macos-15
     timeout-minutes: 90
     steps:
@@ -249,6 +343,23 @@ jobs:
         with:
           cache-key: release-kit
           wasm-bindgen: "true"
+
+      - name: Download OpenCascade
+        uses: actions/download-artifact@v8
+        with:
+          name: occt-macos
+          path: ${{ runner.temp }}/occt
+
+      # The default RW_OCCT_ROOT (third_party/occt/install), static link.
+      - name: Unpack OpenCascade
+        run: |
+          mkdir -p third_party/occt/install
+          tar -C third_party/occt/install -xzf "$RUNNER_TEMP/occt/occt-static.tar.gz"
+          cat third_party/occt/install/static/BUILD_INFO
+          {
+            echo "RW_OCCT_ROOT=$PWD/third_party/occt/install"
+            echo "RW_OCCT_LINK=static"
+          } >> "$GITHUB_ENV"
 
       - name: Setup app
         uses: ./.github/actions/setup-app
@@ -285,7 +396,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [meta, desktop-macos, desktop-linux, kit-macos]
+    needs: [meta, occt-linux, desktop-macos, desktop-linux, kit-macos]
     if: ${{ !cancelled() && needs.meta.result == 'success' && needs.desktop-macos.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -310,8 +421,20 @@ jobs:
           VERSION: ${{ needs.meta.outputs.version }}
           SIGNED: ${{ needs.desktop-macos.outputs.signed }}
           LINUX: ${{ needs.desktop-linux.result }}
+          OCCT_LINUX: ${{ needs.occt-linux.result }}
           KIT: ${{ needs.kit-macos.result }}
         run: |
+          # The release goes out without the Linux app when it does not build
+          # (deviation 18), and says why, here and in the notes.
+          linux_why=
+          if [[ "$LINUX" != success ]]; then
+            if [[ "$OCCT_LINUX" != success ]]; then
+              linux_why="OpenCascade, which the STEP export links, did not build for Linux (that job ended: $OCCT_LINUX), so the Linux app was not built"
+            else
+              linux_why="the Linux app did not build (the job ended: $LINUX)"
+            fi
+            echo "::warning::No Linux desktop build in this release: $linux_why."
+          fi
           {
             echo "## Downloads"
             echo
@@ -320,10 +443,10 @@ jobs:
               echo "- Linux (x64): \`$(basename release/*.AppImage)\` (\`chmod +x\` it, then run it; on Ubuntu 24.04 and later, if it exits at once, run it with \`--no-sandbox\`)"
             fi
             if compgen -G "release/rocketwright-kit-*.tar.gz" >/dev/null; then
-              echo "- CLI kit (macOS Apple Silicon): \`$(basename release/rocketwright-kit-*.tar.gz)\`: \`bin/rocketwright\` (also \`bin/rw\`, native CEA), the headless renderer, and the agent docs"
+              echo "- CLI kit (macOS Apple Silicon): \`$(basename release/rocketwright-kit-*.tar.gz)\`: \`bin/rocketwright\` (also \`bin/rw\`, native CEA and STEP export), the headless renderer, and the agent docs"
             fi
             echo "- \`SHA256SUMS\`: \`shasum -a 256 -c SHA256SUMS\`"
-            [[ "$LINUX" == success ]] || echo "- No Linux build this time (the job ended: $LINUX)."
+            [[ -z "$linux_why" ]] || echo "- No Linux desktop build this time: $linux_why."
             [[ "$KIT" == success ]] || echo "- No CLI kit this time (the job ended: $KIT)."
             echo
             if [[ "$SIGNED" == true ]]; then

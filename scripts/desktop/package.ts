@@ -6,8 +6,9 @@
  *   node scripts/desktop/package.ts [--targets dmg,zip|AppImage|dir] [--version <semver>]
  *                                   [--signed] [--out <dir>]
  *
- * Inputs, built by the make target first: the release `rocketwright` without
- * `doubles` (target/release), app/apps/web/dist (rw-wasm inside), the vendored
+ * Inputs, built by the make target first: the release `rocketwright` with the
+ * STEP backend and without `doubles` (target/release; D16: the script fails
+ * unless its --version names `step`), app/apps/web/dist (rw-wasm inside), the vendored
  * Lecturn kit (vendor/lecturn), and app/ installed (Electron, electron-builder,
  * rolldown).
  *
@@ -25,8 +26,10 @@
  *   node_modules/                      a clean hoisted install of the vendored lecturn and
  *                                      @lecturn/embed (the kit's pnpm settings and patches)
  *
- * Beside the archive (Contents/Resources on macOS): bin/rocketwright,
- * NOTICE.md. Natives (*.node, *.dylib, *.so*, node-pty's spawn-helper) are
+ * Beside the archive (Contents/Resources on macOS): bin/rocketwright (with
+ * RW_OCCT_LINK=shared, the OpenCascade libraries beside it in bin/), LICENSE,
+ * NOTICE.md and LICENSES/ (OpenCascade's LGPL-2.1 and its exception among
+ * them, R9.10). Natives (*.node, *.dylib, *.so*, node-pty's spawn-helper) are
  * unpacked into app.asar.unpacked, as vendor/lecturn/lecturn-pack.json asks.
  *
  * --signed: sign with the Developer ID identity electron-builder finds
@@ -109,7 +112,19 @@ const builderBin = join(DESKTOP, "node_modules/.bin/electron-builder");
 if (!existsSync(builderBin)) missing.push(`${builderBin} (pnpm --dir app install)`);
 if (missing.length > 0) die(`missing input:\n  ${missing.join("\n  ")}`);
 const rwVersion = spawnSync(rwBin, ["--version"], { encoding: "utf8" }).stdout.trim();
+// Read now, not at staging time: another cargo build in this target dir may
+// replace target/release/rocketwright while the stage installs.
+const rwBytes = readFileSync(rwBin);
 if (rwVersion === "" || rwVersion.includes("doubles")) die(`${rwBin} is '${rwVersion}': ship the plain release build, never doubles`);
+// D16: the shipped sidecar carries the STEP backend (`make package` builds it with `--features step`).
+if (!/\bstep\b/.test(rwVersion)) die(`${rwBin} is '${rwVersion}': the shipped binary needs the STEP backend (cargo build --release -p rw-cli --features step)`);
+// R9.9: OpenCascade is linked statically by default. RW_OCCT_LINK=shared (the
+// release CLI built the same way) stages its libraries beside bin/rocketwright,
+// where the binary's relative run path finds them (scripts/step/stage-shared.sh).
+const occtLink = process.env["RW_OCCT_LINK"] || "static";
+if (occtLink !== "static" && occtLink !== "shared") die(`RW_OCCT_LINK=${occtLink}: must be static or shared`);
+const occtLib = join(resolve(ROOT, process.env["RW_OCCT_ROOT"] || "third_party/occt/install"), "shared/lib");
+if (occtLink === "shared" && !existsSync(occtLib)) die(`RW_OCCT_LINK=shared: no ${occtLib} (make occt)`);
 
 // Electron downloads its binary on first use (docs/dev/environment.md).
 const electronPkgDir = join(DESKTOP, "node_modules/electron");
@@ -221,9 +236,14 @@ const copies: Array<[string, string]> = [
 ];
 for (const [from, to] of copies) cpSync(join(ROOT, from), join(stage, to), { recursive: true });
 mkdirSync(join(resources, "bin"), { recursive: true });
-cpSync(rwBin, join(resources, "bin/rocketwright"));
+writeFileSync(join(resources, "bin/rocketwright"), rwBytes);
 chmodSync(join(resources, "bin/rocketwright"), 0o755);
+// Shared mode: the OpenCascade libraries the binary loads, beside it, and its
+// run path left relative only. The script fails on a static binary.
+if (occtLink === "shared") run("bash", [join(ROOT, "scripts/step/stage-shared.sh"), occtLib, join(resources, "bin/rocketwright")]);
 for (const f of ["LICENSE", "NOTICE.md"]) if (existsSync(join(ROOT, f))) cpSync(join(ROOT, f), join(resources, f));
+// The upstream licence texts NOTICE.md points to, OpenCascade's among them (R9.10, ruling 23).
+cpSync(join(ROOT, "LICENSES"), join(resources, "LICENSES"), { recursive: true });
 
 // ---- electron-builder ----------------------------------------------------------------------
 const otherArch = arch === "arm64" ? "x64" : "arm64";
@@ -319,7 +339,17 @@ const entries = asar.listPackage(join(unpacked, "app.asar"), { isPack: false });
 for (const need of [PACKAGED_MAIN, PACKAGED_SERVER_CLI, "app/apps/web/dist/index.html", "node_modules/lecturn/dist/bin.mjs", "node_modules/@lecturn/embed/package.json"]) {
   if (!entries.some((e) => e.replaceAll("\\", "/") === `/${need}`)) die(`app.asar lacks ${need}`);
 }
-for (const need of ["bin/rocketwright"]) if (!existsSync(join(unpacked, need))) die(`resources lack ${need}`);
+for (const need of ["bin/rocketwright", "NOTICE.md", "LICENSES/OpenCascade-LGPL-2.1.txt", "LICENSES/OpenCascade-LGPL-exception-1.0.txt"]) {
+  if (!existsSync(join(unpacked, need))) die(`resources lack ${need}`);
+}
+if (occtLink === "shared") {
+  const libs = readdirSync(join(unpacked, "bin")).filter((f) => /^libTK/.test(f));
+  if (libs.length === 0) die("resources/bin lacks the shared OpenCascade libraries");
+  // The packaged binary starts from where it ships, with no loader path set.
+  const v = spawnSync(join(unpacked, "bin/rocketwright"), ["--version"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });
+  if (v.status !== 0 || !/\bstep\b/.test(v.stdout)) die(`the packaged bin/rocketwright does not start with its ${libs.length} OpenCascade libraries: ${v.stderr.trim()}`);
+  console.log(`make package: bin/rocketwright with ${libs.length} shared OpenCascade libraries beside it`);
+}
 const sdk = [...entries.filter((e) => /\/node_modules\/@cursor\/sdk(-[^/]+)?(\/|$)/.test(e.replaceAll("\\", "/"))), ...cursorSdkDirs(unpacked)];
 if (EXCLUDE_CURSOR_SDK && sdk.length > 0) die(`@cursor/sdk is in the package: ${sdk.slice(0, 3).join(", ")}`);
 

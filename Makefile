@@ -236,6 +236,19 @@ check-step:
 	fi; \
 	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" CARGO="$(CARGO)" scripts/step/check.sh
 
+# The STEP backend with OpenCascade as shared libraries (R9.9, the
+# RW_OCCT_LINK=shared option): scripts/step/shared.sh builds the STEP tests
+# and the CLI that way in target/rw-occt-shared, moves them with the
+# OpenCascade libraries (scripts/step/stage-shared.sh) into
+# target/step/shared/reloc, shows the loader finding every library there
+# (otool -L and dyld, or ldd), runs the tests from there, and requires the
+# ten reference solids and the seven B5 exports to be byte-identical to the
+# static build's. Needs both installs `make occt` builds. Not part of any
+# gate; the `step-shared` CI job runs it by hand (workflow_dispatch).
+.PHONY: check-step-shared
+check-step-shared:
+	CARGO="$(CARGO)" scripts/step/shared.sh
+
 merge-gate: check-fast e2e
 
 # Clean-room and purity gate (M1.3, docs/dev/clean-room.md).
@@ -444,18 +457,23 @@ bar-b2-live:
 	  $(if $(OUT),--out "$(OUT)",) $(if $(PROVIDER),--provider $(PROVIDER),) $(if $(MODEL),--model "$(MODEL)",) \
 	  $(if $(TRIALS),--trials $(TRIALS),) $(if $(PATHS),--paths $(PATHS),) $(if $(TIMEOUT_MIN),--timeout-min $(TIMEOUT_MIN),)
 # B3 kit (M2.11, D8, D20): dist/kit/ with the release CLI built with native
-# CEA (+ `rw` symlink) and its relocatable databases (share/rocketwright/cea/),
-# the unsigned electron-builder `rocketwright-render` app, the skill docs, and
+# CEA and the STEP backend (`--features cea,step`, D16) (+ `rw` symlink) and
+# its relocatable databases (share/rocketwright/cea/), the unsigned
+# electron-builder `rocketwright-render` app, the skill docs, and
 # dist/kit/data/ (the example .ork from ../openrocket, the cached variant from
 # tests/oracle/cache/, the case-1 golden; the first two are maintainer-only
-# inputs, docs/dev/environment.md). Fails naming any missing input.
+# inputs, docs/dev/environment.md). Fails naming any missing input, including
+# the OpenCascade install `make occt` builds.
 # Ends with scripts/kit/test-kit.sh: the kit binary designs a custom
-# N2O(L)/IPA(L) engine through native CEA with no env and no repo paths.
+# N2O(L)/IPA(L) engine through native CEA and exports a STEP part, with no env
+# and no repo paths.
 #   RW_KIT_NO_DATA=1  no data/ (the release kit: CI has neither .ork input)
 kit:
 	CARGO="$(CARGO)" scripts/kit/build-kit.sh
 
-# Desktop release (docs/dev/releasing.md): the release CLI (no doubles), the
+# Desktop release (docs/dev/releasing.md): the release CLI (no doubles, with
+# the STEP backend: `--features step`, D16; needs the OpenCascade install
+# `make occt` builds, and package.ts fails unless --version names `step`), the
 # WASM core and the web bundle, then scripts/desktop/package.ts stages the app
 # (bundled main and server, a clean install of the vendored Lecturn kit with
 # @cursor/sdk left out) and runs electron-builder for this host into
@@ -464,6 +482,6 @@ kit:
 #   VERSION=x.y.z the app version (default app/apps/desktop/package.json)
 #   SIGNED=1      sign and notarize (macOS; the CSC_* and APPLE_API_* env, see the doc)
 package: vendor-lecturn wasm
-	$(CARGO) build --release -p rw-cli --bin rocketwright
+	$(CARGO) build --release -p rw-cli --features step --bin rocketwright
 	$(PNPM) --filter @rw/web build
 	node scripts/desktop/package.ts $(if $(TARGETS),--targets "$(TARGETS)",) $(if $(VERSION),--version "$(VERSION)",) $(if $(SIGNED),--signed,)
