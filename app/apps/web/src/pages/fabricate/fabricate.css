@@ -556,8 +556,9 @@
   color: var(--rw-danger);
 }
 
-/* The Files view's bed verdict: the text stays readable, each phrase's icon carries its tone (FitPhrases). */
-.rw-fab-bedline .rw-fit-part {
+/* The Files view's bed verdict: the text stays readable, each phrase's icon carries its tone (FitPhrases), and its words line up with the note under it. */
+.rw-fab-bedline .rw-fit-part.rw-phrase {
+  gap: 8px;
   color: inherit;
 }
 
