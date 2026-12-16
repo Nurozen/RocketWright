@@ -8,6 +8,10 @@
 //! - `RW_OCCT_ROOT`: the install root (default `third_party/occt/install`).
 //! - `RW_OCCT_LINK`: `static` (default) or `shared`; the prefix is
 //!   `$RW_OCCT_ROOT/$RW_OCCT_LINK`, with `include/opencascade` and `lib`.
+//! - `RW_STEP_KERNEL_CANDIDATE`: a developer check only (R9.11, `make
+//!   step-kernel-cases`). A static library `lib<name>.a` that exports every
+//!   symbol of `include/rwocc.h` is linked instead, and neither the shim nor
+//!   OpenCascade is built or linked. See `src/lib.rs`.
 //!
 //! Static: the toolkits in [`TOOLKITS`] are passed to the final link as
 //! archives, not copied into this crate's rlib (about 115 MB otherwise, once
@@ -52,6 +56,10 @@ const TOOLKITS: &[&str] = &[
     "TKernel",
 ];
 
+/// Names a static library that implements `include/rwocc.h` in place of the
+/// shim (R9.11). Unset for every shipped build.
+const CANDIDATE: &str = "RW_STEP_KERNEL_CANDIDATE";
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if env::var_os("CARGO_FEATURE_STEP").is_none() {
@@ -60,6 +68,11 @@ fn main() {
     let target = env::var("TARGET").unwrap_or_default();
     if target.starts_with("wasm32") {
         panic!("rw-occt-sys: the `step` feature is native-only (target {target})");
+    }
+    println!("cargo:rerun-if-env-changed={CANDIDATE}");
+    if let Some(candidate) = env::var_os(CANDIDATE).filter(|v| !v.is_empty()) {
+        link_candidate(Path::new(&candidate));
+        return;
     }
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     println!("cargo:rerun-if-changed=cpp/rwocc.cpp");
@@ -164,6 +177,35 @@ fn main() {
     // package that links its own binary can emit the matching run path.
     println!("cargo:link={link}");
     println!("cargo:lib={}", lib.display());
+}
+
+/// R9.11: another B-rep kernel behind the same C ABI, for `make
+/// step-kernel-cases` only. The library is linked in place of the shim and
+/// OpenCascade, and nothing else is linked with it.
+fn link_candidate(path: &Path) {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_prefix("lib"))
+        .and_then(|n| n.strip_suffix(".a"));
+    let (Some(name), Some(dir), true) = (name, path.parent(), path.is_absolute() && path.is_file())
+    else {
+        panic!(
+            "rw-occt-sys: {CANDIDATE} must be the absolute path of a static library `lib<name>.a`, got `{}`",
+            path.display()
+        );
+    };
+    let dir = dir.canonicalize().expect("the candidate's directory");
+    println!("cargo:rerun-if-changed={}", path.display());
+    println!(
+        "cargo:warning=rw-occt-sys: linking the candidate STEP kernel {} ({CANDIDATE}), not OpenCascade",
+        path.display()
+    );
+    println!("cargo:rustc-link-search=native={}", dir.display());
+    println!("cargo:rustc-link-lib=static:-bundle={name}");
+    // Neither `static` nor `shared`: dependents emit no link arguments.
+    println!("cargo:link=candidate");
+    println!("cargo:lib={}", dir.display());
 }
 
 fn missing(prefix: &Path, what: &str) -> ! {

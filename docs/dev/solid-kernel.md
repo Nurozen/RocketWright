@@ -52,7 +52,8 @@ and the app.
   kernel-specific. The kernel decides nothing about geometry: `rw_solid::brep`
   lowers the tree to a flat program in pure Rust, choosing every surface,
   each face's direction and each spline fit. No pure-Rust B-rep kernel
-  passed the same cases.
+  passed the same cases. The C ABI is also how another kernel is tried
+  later (see Trying another STEP kernel).
 - **Both shipped binaries carry STEP.** The packaged app's sidecar and the
   CLI kit build with `--features step`, and `make package` and `make kit`
   fail without it. A developer build without the feature builds and tests
@@ -175,6 +176,27 @@ looks like as a solid. These rules fill the gaps.
   `ComponentGeometry.volume` differ by that sliver (0.755 mm of bore at the
   printable kit's boattail aft plane).
 
+## Trying another STEP kernel
+
+`make step-kernel-cases` runs the ten reference solids of
+`crates/rw-occt-sys/tests/cases.rs` alone, in release, on OpenCascade. To try
+another B-rep kernel (a pure-Rust one, say), build it as a static library
+`lib<name>.a` that exports every function of
+`crates/rw-occt-sys/include/rwocc.h` (the six calls and the four support
+calls) with the same struct layouts and rules, then run:
+
+```
+make step-kernel-cases RW_STEP_KERNEL_CANDIDATE=/abs/path/lib<name>.a
+```
+
+The crate's build script then links that library in place of the shim and
+OpenCascade, and warns that it did; the cases and the safe wrapper are
+unchanged. Only the test that the pinned OpenCascade is linked is skipped.
+A Rust kernel is a `staticlib` crate of `#[unsafe(no_mangle)] extern "C"`
+functions. The library must be self-contained, since nothing else is linked
+with it. The variable is a developer setting that no shipped build sets.
+Turning it on or off rebuilds `rw-occt-sys` and nothing else.
+
 ## OpenCascade: the pin, the build, the licence
 
 `third_party/occt/PIN` holds `tag`, `commit`, `sha256`, `url` and `git`. The
@@ -237,6 +259,37 @@ after a pin change builds OpenCascade from source.
 3. Run `cargo test -p rw-solid`, `make solid-wasm-test`, `cargo test -p
    rw-cli --test export_golden`, and `make check-step` (its sweep compares
    every STEP volume with the new mesh).
-4. A golden hash or B-rep snapshot that moves needs a reason. Re-bless with
+4. Move `PIN_VERSION` and `PIN_INTEGRITY` in `scripts/kernel-diff/run.sh` to
+   the C++ release the new port follows (npm's `dist.integrity` for
+   `manifold-3d`), then run `make kernel-diff` (below).
+5. A golden hash or B-rep snapshot that moves needs a reason. Re-bless with
    `RW_BLESS=1` only when the new bytes are right, and say why in the
    commit.
+
+### The differential check
+
+`make kernel-diff` repeats the adoption spike's comparison of the port with
+the kernel it ports, which no gate does. It is opt-in and needs Node, and
+the network on its first run.
+
+- `crates/rw-solid/examples/kernel_diff.rs` evaluates each tree of
+  `crates/rw-solid/tests/trees/` as export does. It then replaces every leaf
+  (revolve, extrude, loft) with the mesh rw-solid builds for it in place,
+  rounded to f32 because upstream's JavaScript build takes f32 positions.
+- `scripts/kernel-diff/run.sh` fetches `manifold-3d` (the C++ kernel built
+  for WebAssembly, Apache-2.0) into `target/kernel-diff/` at a pinned version
+  and integrity. It is never a dependency of the workspace or the app, and
+  nothing ships it.
+- `scripts/kernel-diff/compare.mjs` runs the same booleans on the same
+  triangles upstream, each a left fold with every step forced as the adapter
+  does, and prints a table. It fails when volume or area differ by more than
+  1e-9 relative, a bounding-box coordinate by more than 1e-9 mm, or the
+  shell count at all. Upstream counts connected shells, not rw-solid's
+  `parts`, so shells are what is compared.
+- It also requires rw-solid's result on the f64 leaf meshes to match the
+  committed tree's to 1e-9, so a difference is the kernel's, not the
+  harness's.
+
+The spike's largest difference was 5.9e-11 relative; the committed trees
+agree to about 1e-15. A difference is a reason to read the port's changelog
+and the failing tree before taking the bump.

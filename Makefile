@@ -249,6 +249,23 @@ check-step:
 check-step-shared:
 	CARGO="$(CARGO)" scripts/step/shared.sh
 
+# The ten reference solids of tests/cases.rs alone (R9.11), on OpenCascade or,
+# with RW_STEP_KERNEL_CANDIDATE=/path/to/lib<name>.a, on another B-rep kernel
+# that implements the C ABI of crates/rw-occt-sys/include/rwocc.h: the crate
+# then links that library instead of the shim and OpenCascade (the doc of
+# crates/rw-occt-sys/src/lib.rs). A candidate skips only the test that the
+# pinned OpenCascade is linked. Release profile, as check-step builds it.
+# Not part of any gate.
+.PHONY: step-kernel-cases
+step-kernel-cases:
+	@if [ -z "$(RW_STEP_KERNEL_CANDIDATE)" ] && \
+	    [ ! -f "$(RW_OCCT_ROOT)/$${RW_OCCT_LINK:-static}/include/opencascade/Standard_Version.hxx" ]; then \
+	  echo "step-kernel-cases: no OpenCascade install under $(RW_OCCT_ROOT); run make occt or set RW_STEP_KERNEL_CANDIDATE" >&2; exit 1; \
+	fi
+	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" $(if $(RW_STEP_KERNEL_CANDIDATE),RW_STEP_KERNEL_CANDIDATE="$(RW_STEP_KERNEL_CANDIDATE)") \
+	  $(CARGO) test -p rw-occt-sys --features step --release --test cases -- --test-threads=1 --nocapture \
+	  $(if $(RW_STEP_KERNEL_CANDIDATE),--skip links_the_pinned_kernel)
+
 merge-gate: check-fast e2e
 
 # Clean-room and purity gate (M1.3, docs/dev/clean-room.md).
@@ -284,6 +301,20 @@ solid-wasm:
 	$(CARGO) build -p rw-solid --example wasm_eval --target wasm32-unknown-unknown
 solid-wasm-test: solid-wasm
 	RW_SOLID_WASM="$(SOLID_WASM)" RW_SOLID_WASM_REQUIRED=1 $(CARGO) test -p rw-solid --test wasm_native -- --nocapture
+
+# rw-solid's mesh kernel (the manifold-rust port) against upstream C++
+# Manifold (R7.8). scripts/kernel-diff/run.sh fetches the manifold-3d npm
+# package at a pinned version and integrity into target/kernel-diff/ (never a
+# dependency of the workspace or of app/), evaluates the trees of
+# crates/rw-solid/tests/trees/ with rw-solid (examples/kernel_diff.rs), runs
+# the same booleans on the same leaf meshes upstream
+# (scripts/kernel-diff/compare.mjs), and fails when volume, area, bounding box
+# or shell count differ past the tolerances stated there. Rerun it whenever
+# the manifold-rust pin moves. Needs node, and the network on its first run.
+# Not part of any gate.
+.PHONY: kernel-diff
+kernel-diff:
+	CARGO="$(CARGO)" scripts/kernel-diff/run.sh
 
 # M1.9 GPU gate; needs a logged-in GUI session (not part of check-fast).
 test-gpu:

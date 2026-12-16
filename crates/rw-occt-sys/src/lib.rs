@@ -13,6 +13,18 @@
 //! (`include/rwocc.h`) is six calls (build, check, measure, write STEP, read
 //! STEP, free) that name nothing kernel-specific (R9.8). `Solid` wraps
 //! them behind one process-wide lock.
+//!
+//! That C ABI is also the seam for another kernel (R9.11). A candidate is a
+//! static library, `lib<name>.a`, that exports every function of the header
+//! (the six calls and the four support calls) with the same layouts and
+//! rules. Built with `RW_STEP_KERNEL_CANDIDATE=/path/to/lib<name>.a`, this
+//! crate links that library in place of the shim and OpenCascade, so
+//! `make step-kernel-cases RW_STEP_KERNEL_CANDIDATE=...` runs the ten
+//! reference solids of `tests/cases.rs` on it unchanged. A pure-Rust kernel
+//! is a `staticlib` crate with `#[no_mangle] extern "C"` functions. The
+//! library must be self-contained: nothing else is linked with it. Shipped
+//! builds never set the variable, and the build prints a warning when it is
+//! set.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 #[cfg(feature = "step")]
