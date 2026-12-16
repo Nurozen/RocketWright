@@ -227,7 +227,7 @@ describe("preview request and wording", () => {
   });
 
   it("captions the bed with the dry run's size, or the design origin", () => {
-    expect(previewCaption("print", [256, 256, 256], true)).toBe("Print bed · 256.0 × 256.0 × 256.0 mm");
+    expect(previewCaption("print", [256, 256, 256], true)).toBe("Print bed · 256 × 256 × 256 mm");
     expect(previewCaption("print", [256, 256, 256], false)).toContain("hidden");
     expect(previewCaption("design", [256, 256, 256], false)).toContain("origin at the nose tip");
   });

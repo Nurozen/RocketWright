@@ -299,7 +299,7 @@ describe("the page's state and the result", () => {
       "One instance per fin set",
       "Print orientation · Tolerance 0.01 mm",
       "Cut tab slots · 0 mm clearance per side",
-      "Minimum wall 0.8 mm · Bed 256.0 × 256.0 × 256.0 mm",
+      "Minimum wall 0.8 mm · Bed 256 × 256 × 256 mm",
     ]);
   });
 

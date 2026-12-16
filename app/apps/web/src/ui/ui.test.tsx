@@ -17,6 +17,7 @@ import { Modal } from "./Modal.tsx";
 import { caretAt, floatingView, MIN_REGION_HEIGHT, placeFloating, Popover } from "./Popover.tsx";
 import { RadioCardGroup } from "./RadioCard.tsx";
 import { SideSheet } from "./SideSheet.tsx";
+import { Phrases } from "./Phrases.tsx";
 import { StatStrip } from "./StatStrip.tsx";
 import { TextField } from "./TextField.tsx";
 
@@ -715,6 +716,35 @@ describe("floatingView", () => {
     // Too narrow for the surface: across is the window, down is still the region.
     expect(floatingView({ left: 700, top: 40, right: 1000, bottom: 600 }, 400, win, 8)).toEqual({ left: 0, top: 40, width: 1000, height: 560 });
     expect(floatingView({ left: 200, top: 40, right: 1000, bottom: 40 + MIN_REGION_HEIGHT - 1 }, 400, win, 8)).toEqual({ left: 200, top: 0, width: 800, height: 800 });
+  });
+  it("across, is the window when the region has no room beside the anchor, so the surface never covers what it opened from", () => {
+    // The smallest window: a menu list at x 150..342, the region 261..642, a 354 px flyout. Inside the region it would be pushed back over the list.
+    const narrow = { width: 1024, height: 700 };
+    const region = { left: 261, top: 106, right: 642, bottom: 452 };
+    const list = { left: 150, top: 268, right: 342, bottom: 488 };
+    const view = floatingView(region, 354, narrow, 8, { anchor: list, gap: 2 });
+    expect(view).toEqual({ left: 0, top: 106, width: 1024, height: 346 });
+    const at = placeFloating(list, { width: 354, height: 330 }, view, { side: "right", gap: 2 });
+    expect(at.x).toBeGreaterThanOrEqual(list.right);
+    // With room beside the anchor inside the region, the region holds.
+    expect(floatingView(region, 280, narrow, 8, { anchor: list, gap: 2 })).toEqual({ left: 261, top: 106, width: 381, height: 346 });
+    // Room on the anchor's left inside the region also counts.
+    expect(floatingView({ left: 0, top: 106, right: 642, bottom: 452 }, 300, narrow, 8, { anchor: { left: 400, top: 200, right: 600, bottom: 300 }, gap: 2 }).left).toBe(0);
+  });
+});
+
+describe("Phrases", () => {
+  it("keeps each ` · ` phrase whole, so a unit or an each never starts a line alone, and the text reads the same", () => {
+    render(
+      <p id="line">
+        <Phrases text="100.0 × 84.0 × 3.0 mm · 17,520.0 mm³ each" />
+      </p>,
+    );
+    const line = q("#line");
+    expect(line.textContent).toBe("100.0 × 84.0 × 3.0 mm · 17,520.0 mm³ each");
+    expect([...line.querySelectorAll(".rw-phrase")].map((e) => e.textContent)).toEqual(["100.0 × 84.0 × 3.0 mm", "17,520.0 mm³ each"]);
+    const css = readFileSync(resolve(import.meta.dirname, "ui.css"), "utf8");
+    expect(css).toMatch(/\.rw-phrase \{[^}]*display: inline-block;[^}]*max-width: 100%;/);
   });
 });
 

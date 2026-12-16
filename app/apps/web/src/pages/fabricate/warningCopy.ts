@@ -1,5 +1,5 @@
 /**
- * The export warnings (`RW-W300` to `RW-W305`, R6.2) in the product's voice.
+ * The export warnings (`RW-W300` to `RW-W306`, R6.2) in the product's voice.
  *
  * The engine words each warning for its CLI and agents: ids in backticks, a
  * lower-case sentence, a hint that names flags. The app says the same thing
@@ -42,6 +42,7 @@ export const WARNING_TITLE: Readonly<Record<string, string>> = {
   "RW-W303": "Flat outline only",
   "RW-W304": "Sealed cavity",
   "RW-W305": "STEP volume differs",
+  "RW-W306": "Row longer than the bed",
 };
 
 /** A warning's short name for the summary (`1 warning · Loose parts`); its code when there is none. */
@@ -210,6 +211,16 @@ const READERS: Readonly<Record<string, Reader>> = {
       remedy: "The STEP file is still written. Check it in your CAD program, or export at a finer tolerance.",
     };
   },
+  // the 7 solids of body.3mf lie in one row 670 mm long along X, longer than the 256 x 256 x 256 mm bed
+  "RW-W306": (d) => {
+    const m = new RegExp(String.raw`^the (\d+) solids of (.+) lie in one row ${NUM} mm long along X, longer than the ${SIZE} mm bed$`).exec(d.message);
+    if (m === null) return null;
+    return {
+      lead: `Side by side, the ${m[1]!} parts in ${m[2]!} make a row ${m[3]!} mm long, longer than the print bed.`,
+      detail: `The file lays its parts in one row along X; the bed is ${times(m[4]!)} mm.`,
+      remedy: "Set your printer's bed size under Advanced, move some parts to another plate in your slicer, or export fewer parts per file. The file is still written.",
+    };
+  },
 };
 
 /**
@@ -231,7 +242,7 @@ export function warningText(c: WarningCopy): string {
 
 /**
  * The bed caption's verdict (R6.2): "Fits" where the engine checked the bed
- * and raised no `RW-W301`, else each bed warning's lead; null where the
+ * and raised no bed warning (`RW-W301`, `RW-W306`), else each one's lead; null where the
  * engine does not check (design position, an outline). Never the app's own
  * comparison of sizes. A solid of loose pieces is never a bare "Fits": its
  * size fits, and the caption says what is known of the pieces (`hanging`,

@@ -1965,8 +1965,11 @@ export interface ExportFileIn {
   /**
    * Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),
    * each as its own closed solid in millimetres. Empty means the whole
-   * rocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold. Every
-   * option below except `dry_run` needs `components`.
+   * rocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold.
+   * `include_children`, `merge`, `instances`, `placement` and `bed` choose
+   * or place parts and need `components`; `tolerance`, `tab_slots`,
+   * `slot_clearance` and `min_wall` also apply to the whole rocket as
+   * `stl` or `3mf`; `dry_run` and `approved` apply to every export.
    */
   components?: string[];
   /**

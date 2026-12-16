@@ -1,19 +1,19 @@
 /**
- * The RPC param builders refuse a field they do not know.
- * Each builder copies only the fields it knows into a fresh object for the
- * sidecar, so a misspelled `dryRun` would vanish before Rust's
- * `deny_unknown_fields` could see it, and `export.file` would write. Every
- * method whose params are rebuilt answers `invalid_params` instead.
+ * Requests are held to their method's fields. Each builder copies only the
+ * fields it knows into a fresh object for the sidecar, so a misspelled
+ * `dryRun` would vanish before Rust's `deny_unknown_fields` could see it, and
+ * `export.file` would write. `checkFields` (which the server runs for every
+ * method, see `rpc-fields.test.ts`) answers `invalid_params` instead.
  */
 import { describe, expect, it } from "vitest";
-import type { JsonObject } from "@rw/contracts";
+import type { JsonObject, RpcMethod } from "@rw/contracts";
 import { RpcFail } from "../src/rpc/errors.ts";
-import { cfdImportArgs, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
 
 const projectId = "p1";
 
 /** Each builder with a request it takes as it is. */
-const BUILDERS: readonly [string, (p: JsonObject) => unknown, JsonObject][] = [
+const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] = [
   ["export.file", exportFileArgs, { projectId, format: "stl", path: "exports/", components: ["fins"], dry_run: true }],
   ["export.preview", exportPreviewArgs, { projectId, format: "stl", components: ["fins"], path: "exports/", dry_run: true }],
   ["project.create", projectCreateArgs, { name: "Rocket", location: "/tmp", template: "sample" }],
@@ -41,9 +41,10 @@ function refusal(fn: () => unknown): RpcFail {
 describe("RPC params refuse unknown fields", () => {
   for (const [method, build, ok] of BUILDERS) {
     it(`${method} takes its own fields and refuses any other`, () => {
+      expect(() => checkFields(method, ok)).not.toThrow();
       expect(() => build(ok)).not.toThrow();
       for (const extra of ["dryRun", "DRY_RUN", "componets", "extra"]) {
-        const e = refusal(() => build({ ...ok, [extra]: true }));
+        const e = refusal(() => checkFields(method, { ...ok, [extra]: true }));
         expect(e.code, `${method} ${extra}`).toBe("invalid_params");
         expect(e.message).toContain(extra);
       }
@@ -51,12 +52,14 @@ describe("RPC params refuse unknown fields", () => {
   }
 
   it("export.file: a misspelled dryRun is refused, never dropped into a write", () => {
-    const e = refusal(() => exportFileArgs({ projectId, format: "stl", components: ["fins"], path: "exports/fins.stl", dryRun: true }));
+    const e = refusal(() => checkFields("export.file", { projectId, format: "stl", components: ["fins"], path: "exports/fins.stl", dryRun: true }));
     expect(e.message).toBe("dryRun: unknown field");
   });
 
   it("an absent (undefined) field is not a field", () => {
-    expect(projectCreateArgs({ name: "Rocket", location: undefined, template: undefined } as unknown as JsonObject)).toEqual({ name: "Rocket" });
+    const p = { name: "Rocket", location: undefined, template: undefined, other: undefined } as unknown as JsonObject;
+    expect(() => checkFields("project.create", p)).not.toThrow();
+    expect(projectCreateArgs(p)).toEqual({ name: "Rocket" });
   });
 
   it("nested objects are held to their fields too", () => {

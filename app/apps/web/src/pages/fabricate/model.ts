@@ -161,6 +161,11 @@ export function fmtSize(size: readonly number[]): string {
   return size.map(fmtLength).join(" × ");
 }
 
+/** The print bed as the person sets it: a setting, so it reads as entered (`256 × 256 × 256`), not as a measured size. */
+export function fmtBed(bedMm: readonly number[]): string {
+  return bedMm.map(fmtMm).join(" × ");
+}
+
 /** A file the export draws flat (DXF, SVG): its size is the outline's two, the zero depth left out. */
 export const isFlatFile = (path: string): boolean => /\.(dxf|svg)$/i.test(path);
 
@@ -359,12 +364,13 @@ export function warningsOf(out: ExportOut | null): NonNullable<ExportOut["diagno
 }
 
 /**
- * Whether the part fits the print bed, as the engine judged it (R6.2): the
+ * Whether the parts fit the print bed, as the engine judged it (R6.2): the
  * engine checks the bed only in print placement and never for an outline
- * (DXF, SVG), and says so with `RW-W301` when a solid is larger. So "fits" is
- * the absence of that warning where the engine looked, its warnings when it
- * found some, and nothing (null) where it did not look. The app never
- * compares sizes itself.
+ * (DXF, SVG). It says so with `RW-W301` when a solid is larger than the bed,
+ * and with `RW-W306` when the solids of one file, laid in a row, are longer
+ * than it. So "fits" is the absence of both where the engine looked, its
+ * warnings when it found some, and nothing (null) where it did not look. The
+ * app never compares sizes itself.
  */
 export type BedFit = { fits: true; bedMm: readonly number[]; solids: number; loose: LooseSolid[] } | { fits: false; bedMm: readonly number[]; warnings: NonNullable<ExportOut["diagnostics"]> };
 
@@ -379,14 +385,18 @@ export interface LooseSolid {
   parts: number;
 }
 
+/** A solid larger than the bed. */
 export const BED_WARNING = "RW-W301";
+/** The solids of one file, side by side, longer than the bed. */
+const BED_ROW_WARNING = "RW-W306";
+const BED_WARNINGS: readonly string[] = [BED_WARNING, BED_ROW_WARNING];
 
 export function bedFit(out: ExportOut | null): BedFit | null {
   const o = out?.options;
   if (out === null || o === null || o === undefined || o.placement !== "print") return null;
   const names = fileNamesOf(out);
   if (names.length > 0 && names.every(isFlatFile)) return null;
-  const over = warningsOf(out).filter((d) => d.code === BED_WARNING);
+  const over = warningsOf(out).filter((d) => BED_WARNINGS.includes(d.code));
   if (over.length > 0) return { fits: false, bedMm: o.bed_mm, warnings: over };
   const loose = (out.solids ?? []).flatMap((s) => (s.parts != null && s.parts > 1 ? [{ name: s.name, parts: s.parts }] : []));
   return { fits: true, bedMm: o.bed_mm, solids: (out.solids ?? []).length, loose };
@@ -406,16 +416,37 @@ export function looseWords(fit: Extract<BedFit, { fits: true }>, hanging: number
 }
 
 /**
- * The bed verdict in words when the size fits: `Fits the 256.0 × 256.0 ×
- * 256.0 mm bed`, `Every part fits the … bed`; with loose pieces, `Size fits
- * the … bed` and what is known of the pieces, never a bare "Fits".
+ * The bed verdict in words when the size fits: `Fits the 256 × 256 × 256 mm
+ * bed`, `Every part fits the … bed`; with loose pieces, `Size fits the …
+ * bed` and what is known of the pieces, never a bare "Fits".
  */
 export function fitsText(fit: Extract<BedFit, { fits: true }>, hanging: number | null = null): string {
-  const bed = `the ${fmtSize(fit.bedMm)} mm bed`;
+  const bed = `the ${fmtBed(fit.bedMm)} mm bed`;
   const loose = looseWords(fit, hanging);
   if (loose !== null && loose.hangs !== false) return `Size fits ${bed} · ${loose.text}`;
   const lead = `${fit.solids > 1 ? "Every part fits" : "Fits"} ${bed}`;
   return loose === null ? lead : `${lead} · ${loose.text}`;
+}
+
+/** The row length in the engine's `RW-W306` (`… lie in one row 670 mm long along X …`), as it wrote it. */
+const ROW_MM = /\bin one row (\d+(?:\.\d+)?) mm long\b/;
+
+/**
+ * The Files view's bed line in words, from the engine's verdict: `Fits …`
+ * (`fitsText`); `1 of 3 parts is larger than the … bed` when a solid is;
+ * and when only the row is too long, that each part fits but the row does not.
+ */
+export function bedLineText(fit: BedFit, solids: number): string {
+  if (fit.fits) return fitsText(fit);
+  const bed = `the ${fmtBed(fit.bedMm)} mm bed`;
+  const over = fit.warnings.filter((d) => d.code === BED_WARNING).length;
+  if (over > 0) return solids > 1 ? `${over} of ${solids} parts ${over === 1 ? "is" : "are"} larger than ${bed}` : `Larger than ${bed}`;
+  const rows = fit.warnings.flatMap((d) => {
+    const m = ROW_MM.exec(d.message);
+    return m === null ? [] : [m[1]!];
+  });
+  const row = rows.length === 1 ? ` make a row ${rows[0]!} mm long` : " make rows longer than it";
+  return `Each part fits ${bed}, but side by side they${row}`;
 }
 
 /**
@@ -657,7 +688,7 @@ export function settingsLines(out: ExportOut, subject: string): string[] {
   const flat = fileNamesOf(out).every(isFlatFile);
   lines.push(`${flat ? "Drawn 1:1 · Millimetres" : o.placement === "print" ? "Print orientation" : "Design position"} · Tolerance ${fmtMm(o.tolerance_mm)} mm`);
   lines.push(o.tab_slots ? `Cut tab slots · ${fmtMm(o.slot_clearance_mm)} mm clearance per side` : "No tab slots");
-  lines.push(`Minimum wall ${fmtMm(o.min_wall_mm)} mm · Bed ${fmtSize(o.bed_mm)} mm`);
+  lines.push(`Minimum wall ${fmtMm(o.min_wall_mm)} mm · Bed ${fmtBed(o.bed_mm)} mm`);
   return lines;
 }
 

@@ -86,7 +86,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { cfdImportArgs, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -562,6 +562,8 @@ export class AppServer {
       }
       const params = frame.params ?? {};
       if (!isObject(params)) throw new RpcFail("invalid_params", "params must be an object");
+      // Here, for every method: a handler reads only the fields it knows, so an unknown one would otherwise be dropped silently.
+      checkFields(method as RpcMethod, params);
       const h = this.handlers[method as RpcMethod] as Handler<RpcMethod>;
       const result = await h(conn, params, (fn) => deferred.push(fn));
       conn.send({ kind: "response", id, ok: true, result } as ServerFrame);

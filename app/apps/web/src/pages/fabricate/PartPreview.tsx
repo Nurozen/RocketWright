@@ -18,7 +18,7 @@ import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { AXIS_COLORS, gizmoAxes, type GizmoAxis } from "../../viewport/gizmo.ts";
-import { bedFit, componentIndex, fmtLength, fmtSize, type ExportOut } from "./model.ts";
+import { bedFit, componentIndex, fmtBed, fmtLength, type ExportOut } from "./model.ts";
 import { hangingPieces } from "./pieces.ts";
 import { usePreviewRequest } from "./previewFetch.ts";
 import { buildPreviewScene, solidBounds, type Bounds, type PreviewScene } from "./previewScene.ts";
@@ -59,7 +59,7 @@ type OutSolid = NonNullable<ExportOut["solids"]>[number];
 export function previewCaption(placement: "print" | "design", bedMm: readonly number[] | null, bedShown: boolean): string {
   if (placement === "design") return "Design position · origin at the nose tip, +X aft, +Z up";
   if (bedMm === null) return "Print orientation";
-  return bedShown ? `Print bed · ${fmtSize(bedMm)} mm` : `Print orientation · bed ${fmtSize(bedMm)} mm hidden`;
+  return bedShown ? `Print bed · ${fmtBed(bedMm)} mm` : `Print orientation · bed ${fmtBed(bedMm)} mm hidden`;
 }
 
 /** The dimension labels for the one solid shown: the dry run's size along X, Y and Z. */

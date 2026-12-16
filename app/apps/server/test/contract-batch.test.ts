@@ -220,6 +220,17 @@ describe("contract batch (U13)", () => {
     expect(await c.request("component.remove", { projectId, id: "no-such-part" })).toMatchObject({ ok: false, error: { code: "api_error" } });
   });
 
+  it("a misspelled dry-run flag is refused, never dropped into a real change", async () => {
+    const before = (await c.call("model.get", { projectId })).model!;
+    const part = before.components[0]!;
+    const ops = [{ op: "replace", path: `/c/${part.id}/name`, value: "Renamed by dryRun" }];
+    expect(await c.request("model.patch", { projectId, ops, dryRun: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_params", message: "dryRun: unknown field" } });
+    expect(await c.request("history.restore", { projectId, version: "step:1", dryRun: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    expect(await c.request("run.delete", { projectId, run: "baseline/aaaaaaaaaaaa", dryRun: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    const after = (await c.call("model.get", { projectId })).model!;
+    expect(after.components.find((x) => x.id === part.id)?.name).toBe(part.name);
+  });
+
   it("render draws a 2D view and validates the view", async () => {
     const out = await c.call("render", { projectId, view: "profile", width: 320, height: 200 });
     expect(out.path).toMatch(/\.png$/);

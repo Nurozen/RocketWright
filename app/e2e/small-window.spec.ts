@@ -9,7 +9,10 @@
  *   in view;
  * - the Export parts panel and Quick export reach every control by
  *   scrolling, and their primary button is always in sight; Quick export
- *   stays inside the viewport, clear of its toolbar and the history strip.
+ *   stays inside the viewport, clear of its toolbar and the history strip,
+ *   and opens beside the menu it came from, never over it; on the
+ *   Components page, whose profile strip is too short to hold it, it keeps
+ *   to the window and shows whole.
  * The same holds at the default window.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -32,9 +35,9 @@ const SIZES = [
   { width: 1536, height: 1024 },
 ] as const;
 
-async function open(page: Page, size: { width: number; height: number }): Promise<void> {
+async function open(page: Page, size: { width: number; height: number }, at = "01"): Promise<void> {
   await page.setViewportSize(size);
-  await page.goto(`${WEB}?rpc=${encodeURIComponent(aux.rpc)}&http=${encodeURIComponent(aux.http)}&page=01`);
+  await page.goto(`${WEB}?rpc=${encodeURIComponent(aux.rpc)}&http=${encodeURIComponent(aux.http)}&page=${at}`);
   await page.waitForFunction(() => (window as { __rwShell?: { status: string } }).__rwShell?.status === "ready");
   await expect(page.locator('[role="treeitem"][data-part="body"]')).toBeVisible();
   await expect(page.getByTestId("agent-pane")).toBeVisible();
@@ -159,6 +162,20 @@ for (const size of SIZES) {
     expect(box!.y).toBeGreaterThanOrEqual(viewport!.y);
     expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.y + viewport!.height + 0.5);
     for (const below of [toolbar!, history!]) expect(box!.y + box!.height, "above the toolbar and the history strip").toBeLessThanOrEqual(below.y + 0.5);
+    // The summary and the settings wrap only between phrases: no unit or "each" starts a line alone.
+    const phraseLines = await flyout.locator(".rw-qx__summary .rw-phrase, .rw-qx__settings .rw-phrase").evaluateAll((els) =>
+      els.map((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return { text: el.textContent, lines: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size };
+      }),
+    );
+    expect(phraseLines.length).toBeGreaterThan(2);
+    for (const p of phraseLines) expect(p.lines, `"${p.text}" on one line`).toBe(1);
+    // Beside the menu it opened from, never over it.
+    const menu = await page.locator('[role="menu"]').boundingBox();
+    expect(menu).not.toBeNull();
+    expect(box!.x, "the flyout opens beside its menu").toBeGreaterThanOrEqual(menu!.x + menu!.width - 0.5);
     const controls = flyout.locator("button:visible");
     const n = await controls.count();
     expect(n).toBeGreaterThan(5);
@@ -168,5 +185,19 @@ for (const size of SIZES) {
       expect(await fullyHit(c), `control ${i}: ${await c.evaluate((e) => e.outerHTML.slice(0, 100))}`).toBe(true);
       expect(await fullyHit(primary), "the primary button stays in sight").toBe(true);
     }
+  });
+
+  test(`at ${at} on the Components page Quick export keeps to the window and shows whole`, async ({ page }) => {
+    await open(page, size, "02");
+    await page.locator('[role="treeitem"][data-part="body"]').click({ button: "right" });
+    await page.getByTestId("tree.context-menu.quick-export").click();
+    const flyout = page.getByTestId("quick-export");
+    await expect(flyout).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
+    // The profile strip is a viewport region too, but a short band: the flyout is not squeezed into it.
+    const body = await flyout.locator(".rw-qx__body").evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }));
+    expect(body.client, "the flyout's body shows whole").toBeGreaterThanOrEqual(body.scroll - 1);
+    const [box, menu] = await Promise.all([page.getByTestId("tree.context-menu.quick-export.panel").boundingBox(), page.locator('[role="menu"]').boundingBox()]);
+    expect(box!.x).toBeGreaterThanOrEqual(menu!.x + menu!.width - 0.5);
+    expect(await fullyHit(page.getByTestId("quick-export.choose-folder"))).toBe(true);
   });
 }

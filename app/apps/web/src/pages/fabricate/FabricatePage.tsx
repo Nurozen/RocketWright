@@ -16,18 +16,18 @@ import { selectedComponentIds } from "../../state/slices/selection.ts";
 import { Icon } from "../../shell/Icon.tsx";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
+import { Phrases } from "../../ui/Phrases.tsx";
 import { ExportWarnings } from "./ExportWarning.tsx";
 import { useFabricateDryRun } from "./fabricateDryRun.ts";
 import { FilesTable } from "./FilesTable.tsx";
 import { useRowThumbs } from "./rowThumbs.ts";
 import {
   bedFit,
+  bedLineText,
   componentIndex,
   destinationOf,
   fileNamesOf,
   fileRows,
-  fitsText,
-  fmtSize,
   folderLabel,
   pageState,
   pageSubtitle,
@@ -118,15 +118,15 @@ function BedLine({ store }: { store: AppStore }) {
   const out = useAppState(store, (s) => (s.fabricate.dry.status === "ready" ? s.fabricate.dry.out : null));
   const fit = bedFit(out);
   if (fit === null) return null;
-  const solids = (out?.solids ?? []).length;
-  const over = fit.fits ? 0 : fit.warnings.length;
   const loose = fit.fits && fit.loose.length > 0;
-  const text = fit.fits ? fitsText(fit) : solids > 1 ? `${over} of ${solids} parts are larger than the ${fmtSize(fit.bedMm)} mm bed` : `Larger than the ${fmtSize(fit.bedMm)} mm bed`;
+  const text = bedLineText(fit, (out?.solids ?? []).length);
   const tone = fit.fits && !loose ? "success" : "warning";
   return (
     <p className="rw-fab-note rw-fab-bedline" data-testid="fabricate.bed-fit" data-fits={fit.fits ? (loose ? "partial" : "true") : "false"} data-tone={tone}>
       <Icon name={tone === "success" ? "check-circle" : "alert"} size={16} />
-      {text}
+      <span>
+        <Phrases text={text} />
+      </span>
     </p>
   );
 }

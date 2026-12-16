@@ -552,3 +552,9 @@
   font-family: var(--rw-font-mono);
   font-size: 0.95em;
 }
+
+/* One phrase of a ` · ` line (Phrases): it wraps to the next line whole, never leaving its unit behind; max-width lets a phrase longer than the line wrap inside. */
+.rw-phrase {
+  display: inline-block;
+  max-width: 100%;
+}

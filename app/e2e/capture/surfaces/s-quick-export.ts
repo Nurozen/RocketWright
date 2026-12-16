@@ -88,7 +88,7 @@ export default async function drive(ctx: DriveContext): Promise<unknown> {
   if (state.menu.join() !== "Rename,Duplicate,Move to,Export part…,Quick export,Delete") throw new Error(`capture: the menu offers ${state.menu.join()}`);
   if (all !== "All 3") throw new Error(`capture: the instances control reads ${all}, not All 3`);
   if (state.files.join() !== "fins-1.stl,fins-2.stl,fins-3.stl") throw new Error(`capture: the flyout lists ${state.files.join(", ")}`);
-  if (!state.summary.startsWith("100 × 84 × 3 mm")) throw new Error(`capture: the summary reads ${state.summary}`);
+  if (!state.summary.startsWith("100.0 × 84.0 × 3.0 mm")) throw new Error(`capture: the summary reads ${state.summary}`);
   if (state.format !== "stl") throw new Error(`capture: the chosen format is ${state.format}`);
   if (state.formats.length !== 5) throw new Error(`capture: ${state.formats.length} format rows`);
   if (state.primary?.state !== "choose-folder" || state.primary.disabled) throw new Error(`capture: the primary button is ${JSON.stringify(state.primary)}, not Choose folder…`);

@@ -69,6 +69,7 @@ const CASES: Record<string, Case> = {
   "flat-outline": { project: KIT, request: { format: "dxf", components: ["fins_airfoil"] } },
   "sealed-cavity": { project: "fixtures/case1", request: { format: "stl", components: ["nose"] } },
   "sealed-by-cuts": { project: KIT, edit: sealedVents, request: { format: "stl", components: ["ring_fwd"] } },
+  "bed-row": { project: KIT, request: { format: "3mf", components: ["body", "coupler", "bulkhead"] } },
 };
 
 /** What a case's copy needs from the engine: names by id, the solids, and the warnings. */
@@ -197,6 +198,13 @@ describe("the warning copy reads the engine's own words", () => {
     expect(flat!.code).toBe("RW-W303");
     expect(flat!.lead).toMatch(/^.+ airfoil section is not in the drawing\.$/);
     expect(flat!.detail).toBe("The DXF outline holds the fin's flat shape only.");
+  });
+
+  it("RW-W306 a plate whose row of parts is longer than the bed", { timeout: 180_000 }, () => {
+    const [row] = copies("bed-row");
+    expect(row!.code).toBe("RW-W306");
+    expect(row!.lead).toMatch(/^Side by side, the 3 parts in body\.3mf make a row [\d.]+ mm long, longer than the print bed\.$/);
+    expect(row!.detail).toBe("The file lays its parts in one row along X; the bed is 256 × 256 × 256 mm.");
   });
 
   it("RW-W304 sealed cavities, from the producer and from cuts", { timeout: 180_000 }, () => {

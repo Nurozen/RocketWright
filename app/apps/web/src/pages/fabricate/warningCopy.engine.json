@@ -814,5 +814,94 @@
         "hint": "a printer fills it with infill or traps support inside; print it in parts, or add a drain hole as a cut in the model"
       }
     ]
+  },
+  "bed-row": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Vent holes"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "body",
+        "component_ids": [
+          "body"
+        ]
+      },
+      {
+        "name": "coupler",
+        "component_ids": [
+          "coupler"
+        ]
+      },
+      {
+        "name": "bulkhead",
+        "component_ids": [
+          "bulkhead"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W306",
+        "severity": "warning",
+        "path": "/c/body",
+        "message": "the 3 solids of body.3mf lie in one row 306 mm long along X, longer than the 256 x 256 x 256 mm bed",
+        "hint": "pass bed with your printer's size, move some parts to the next plate in your slicer, or export fewer parts per file; the file is written anyway"
+      }
+    ]
   }
 }

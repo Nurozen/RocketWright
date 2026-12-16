@@ -269,8 +269,15 @@ describe("the menu", () => {
     expect(labels(tree)).toEqual(["Rename", "Duplicate", "Move to", "Export part…", "Quick export", "Delete"]);
     expect(tree.map((e) => (e.kind === "divider" ? "---" : e.id))).toEqual(["rename", "duplicate", "move", "---", "export-part", "quick-export", "---", "delete"]);
     expect(item(tree, "quick-export").panel).toBeDefined();
-    // The flyout stays inside the viewport, clear of its toolbar and the history strip below.
-    expect(item(tree, "quick-export").panelWithin).toBe('[data-rw-region="viewport"]');
+    // The flyout stays inside the assembly viewport, clear of its toolbar and the history strip below; never the Components page's
+    // profile strip, too short to hold it (no such viewport there: the window).
+    const within = item(tree, "quick-export").panelWithin!;
+    const region = (className: string): HTMLElement => Object.assign(document.createElement("div"), { className });
+    const assembly = region("rw-viewport rw-asm-viewport");
+    const profile = region("rw-viewport rw-profile");
+    for (const el of [assembly, profile]) el.setAttribute("data-rw-region", "viewport");
+    expect(assembly.matches(within)).toBe(true);
+    expect(profile.matches(within)).toBe(false);
     expect(["export-part", "quick-export"].map((id) => item(tree, id).icon !== undefined)).toEqual([true, true]);
     expect(treeMenuItems(store, ROCKET as never, "gone")).toEqual([]);
   });

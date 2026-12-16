@@ -22,6 +22,7 @@ import { Chip, ChipBox } from "../../ui/Chip.tsx";
 import { MenuButton } from "../../ui/Menu.tsx";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
+import { Phrases } from "../../ui/Phrases.tsx";
 import { useFabricateDryRun, useFabricateRequestKey } from "./fabricateDryRun.ts";
 import {
   approvedOut,
@@ -571,7 +572,9 @@ function Result({ store }: { store: AppStore }) {
       <Section title="Export settings" testId="fabricate.result.settings">
         <ul className="rw-fab-settings">
           {settingsLines(result.out, result.subject).map((line) => (
-            <li key={line}>{line}</li>
+            <li key={line}>
+              <Phrases text={line} />
+            </li>
           ))}
         </ul>
       </Section>

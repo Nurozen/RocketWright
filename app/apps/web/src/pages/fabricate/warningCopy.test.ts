@@ -7,7 +7,7 @@
  */
 import type { schema } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
-import { bedFit, componentIndex, fitsText, type ExportOut } from "./model.ts";
+import { bedFit, bedLineText, componentIndex, fitsText, type ExportOut } from "./model.ts";
 import { bedVerdict, listWords, namedText, solidName, warningCopy, warningText, warningTitle, type WarningNames } from "./warningCopy.ts";
 
 type Comp = schema.EvalComponent;
@@ -121,7 +121,7 @@ describe("warning copy", () => {
   });
 
   it("every code has a title, and the copy never shows a backtick or a raw id it knows", () => {
-    for (const code of ["RW-W300", "RW-W301", "RW-W302", "RW-W303", "RW-W304", "RW-W305"]) expect(warningTitle(code)).not.toBe(code);
+    for (const code of ["RW-W300", "RW-W301", "RW-W302", "RW-W303", "RW-W304", "RW-W305", "RW-W306"]) expect(warningTitle(code)).not.toBe(code);
     const all = [
       warningCopy(w("RW-W302", "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch"), names),
       warningCopy(w("RW-W300", "`lug`: tube wall 0.4 mm is under the minimum wall of 0.8 mm"), names),
@@ -164,8 +164,9 @@ describe("the bed verdict", () => {
     const o = solo({});
     expect(bedFit(o)).toEqual({ fits: true, bedMm: [256, 256, 256], solids: 1, loose: [] });
     expect(bedVerdict(o, { index, out: o })).toEqual({ fits: true, state: "fits", text: "Fits" });
-    expect(fitsText({ fits: true, bedMm: [256, 256, 256], solids: 1, loose: [] })).toBe("Fits the 256.0 × 256.0 × 256.0 mm bed");
-    expect(fitsText({ fits: true, bedMm: [200, 200, 180], solids: 3, loose: [] })).toBe("Every part fits the 200.0 × 200.0 × 180.0 mm bed");
+    // The bed is a setting: it reads as entered, not as a measured size.
+    expect(fitsText({ fits: true, bedMm: [256, 256, 256], solids: 1, loose: [] })).toBe("Fits the 256 × 256 × 256 mm bed");
+    expect(fitsText({ fits: true, bedMm: [200, 200, 180.5], solids: 3, loose: [] })).toBe("Every part fits the 200 × 200 × 180.5 mm bed");
     // Other warnings say nothing about the bed.
     const other = solo({ diagnostics: [w("RW-W304", "`body` encloses 1 sealed cavity")] });
     expect(bedVerdict(other, { index, out: other })?.fits).toBe(true);
@@ -189,9 +190,30 @@ describe("the bed verdict", () => {
     // Every piece rests on the bed: it fits, and the pieces are named.
     expect(bedVerdict(o, { index, out: o }, 0)).toEqual({ fits: true, state: "fits", text: "Fits · 2 separate pieces, all on the bed" });
     if (fit?.fits !== true) throw new Error("expected a fit");
-    expect(fitsText(fit)).toBe("Size fits the 256.0 × 256.0 × 256.0 mm bed · 2 separate pieces");
-    expect(fitsText(fit, 2)).toBe("Size fits the 256.0 × 256.0 × 256.0 mm bed · 2 of 2 pieces hang above the bed");
-    expect(fitsText(fit, 0)).toBe("Fits the 256.0 × 256.0 × 256.0 mm bed · 2 separate pieces, all on the bed");
+    expect(fitsText(fit)).toBe("Size fits the 256 × 256 × 256 mm bed · 2 separate pieces");
+    expect(fitsText(fit, 2)).toBe("Size fits the 256 × 256 × 256 mm bed · 2 of 2 pieces hang above the bed");
+    expect(fitsText(fit, 0)).toBe("Fits the 256 × 256 × 256 mm bed · 2 separate pieces, all on the bed");
+  });
+
+  it("a plate whose row of parts is longer than the bed does not fit, though each part does", () => {
+    const row = w("RW-W306", "the 7 solids of body.3mf lie in one row 670 mm long along X, longer than the 256 x 256 x 256 mm bed", "pass bed with your printer's size, move some parts to the next plate in your slicer, or export fewer parts per file; the file is written anyway");
+    const o = solo({ path: "body.3mf", files: [{ path: "body.3mf", bytes: 1, sha256: "0", component_ids: ["body", "nose"], solids: ["body", "nose-part1"] }], diagnostics: [row] });
+    const fit = bedFit(o);
+    expect(fit?.fits).toBe(false);
+    expect(bedLineText(fit!, 7)).toBe("Each part fits the 256 × 256 × 256 mm bed, but side by side they make a row 670 mm long");
+    const verdict = bedVerdict(o, { index, out: o });
+    expect(verdict).toMatchObject({ fits: false, state: "over" });
+    expect(verdict!.text).not.toMatch(/fits/i);
+    const c = warningCopy(row, { index, out: o });
+    expect(c.fallback).toBe(false);
+    expect(c.title).toBe("Row longer than the bed");
+    expect(c.lead).toBe("Side by side, the 7 parts in body.3mf make a row 670 mm long, longer than the print bed.");
+    expect(c.detail).toBe("The file lays its parts in one row along X; the bed is 256 × 256 × 256 mm.");
+    expect(c.remedy).toBe("Set your printer's bed size under Advanced, move some parts to another plate in your slicer, or export fewer parts per file. The file is still written.");
+    // With a part that is itself too big, the line says that, never that each part fits.
+    const both = solo({ diagnostics: [row, w("RW-W301", "`body` is 98 x 98 x 300 mm, larger than the 256 x 256 x 256 mm bed along z")] });
+    expect(bedLineText(bedFit(both)!, 7)).toBe("1 of 7 parts is larger than the 256 × 256 × 256 mm bed");
+    expect(bedLineText(bedFit(solo({ diagnostics: [w("RW-W301", "`body` is 98 x 98 x 300 mm, larger than the 256 x 256 x 256 mm bed along z")] }))!, 1)).toBe("Larger than the 256 × 256 × 256 mm bed");
   });
 
   it("says nothing where the engine does not check: design position, an outline, no answer", () => {

@@ -62,6 +62,14 @@ export function partMenuItems(store: AppStore, components: readonly Part[], id: 
 }
 
 /**
+ * Where Quick export stays: the assembly viewport, clear of its toolbar and
+ * the history strip. Only that viewport is tall enough to hold the flyout;
+ * the Components page's profile strip, also a viewport region, is a short
+ * band, so there the flyout keeps to the window.
+ */
+const ASSEMBLY_VIEWPORT = '.rw-asm-viewport[data-rw-region="viewport"]';
+
+/**
  * The tree's context menu for one part: the part operations, with what only
  * the tree offers before Delete (R7.4, mockup 10): Export part…, which opens
  * Fabricate with the part, and the Quick export flyout.
@@ -71,7 +79,7 @@ export function treeMenuItems(store: AppStore, components: readonly Part[], id: 
   if (ops.length === 0) return ops;
   const exports: MenuEntry[] = [
     { id: "export-part", testId: "export-part", label: "Export part…", icon: <Icon name="document" size={16} />, onSelect: () => openExportPart(store, id) },
-    { id: "quick-export", testId: "quick-export", label: "Quick export", icon: <Icon name="file" size={16} />, panel: <QuickExport store={store} id={id} />, panelWithin: '[data-rw-region="viewport"]' },
+    { id: "quick-export", testId: "quick-export", label: "Quick export", icon: <Icon name="file" size={16} />, panel: <QuickExport store={store} id={id} />, panelWithin: ASSEMBLY_VIEWPORT },
     { kind: "divider", id: "divider-export" },
   ];
   const at = ops.findIndex((e) => e.id === "delete");

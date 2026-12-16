@@ -668,7 +668,7 @@ describe("what the page says", () => {
     store.getState().fabricate.setPanel({ includeChildren: true });
     await mount(store, client);
     await act(async () => calls[0]!.resolve(kitDry()));
-    expect(q("fabricate.bed-fit")?.textContent).toBe("Every part fits the 256.0 × 256.0 × 256.0 mm bed");
+    expect(q("fabricate.bed-fit")?.textContent).toBe("Every part fits the 256 × 256 × 256 mm bed");
     expect(q("fabricate.bed-fit")?.dataset.fits).toBe("true");
     // Rows and the bed say sizes to one precision.
     expect(qa("fabricate.files.row").map((r) => r.querySelectorAll("td")[2]?.textContent)).toEqual(["98.0 × 98.0 × 240.0", "100.0 × 84.0 × 3.0", "94.0 × 94.0 × 6.0"]);
@@ -678,14 +678,22 @@ describe("what the page says", () => {
       store.getState().fabricate.setPanel({ merge: true, includeChildren: false });
     });
     await act(async () => calls.at(-1)!.resolve(ringsMerged()));
-    expect(q("fabricate.bed-fit")?.textContent).toBe("Size fits the 256.0 × 256.0 × 256.0 mm bed · 2 separate pieces");
+    expect(q("fabricate.bed-fit")?.textContent).toBe("Size fits the 256 × 256 × 256 mm bed · 2 separate pieces");
     expect(q("fabricate.bed-fit")?.dataset.fits).toBe("partial");
 
     // Larger than the bed: said here too, and the warning below says which.
     await act(async () => store.getState().fabricate.setPanel({ merge: false }));
     await act(async () => calls.at(-1)!.resolve(kitDry({ diagnostics: [{ code: "RW-W301", severity: "warning", path: "/c/body", message: "`body` is 98 x 98 x 240 mm, larger than the 200 x 200 x 200 mm bed along z" }], options: { ...kitDry().options!, bed_mm: [200, 200, 200] } })));
-    expect(q("fabricate.bed-fit")?.textContent).toBe("1 of 3 parts are larger than the 200.0 × 200.0 × 200.0 mm bed");
+    expect(q("fabricate.bed-fit")?.textContent).toBe("1 of 3 parts is larger than the 200 × 200 × 200 mm bed");
     expect(q("fabricate.bed-fit")?.dataset.fits).toBe("false");
+
+    // A plate whose row of parts is longer than the bed: never a green "Every part fits" beside the engine's warning.
+    await act(async () => store.getState().fabricate.setPanel({ format: "3mf" }));
+    const row = { code: "RW-W306", severity: "warning", path: "/c/body", message: "the 3 solids of body.3mf lie in one row 312 mm long along X, longer than the 256 x 256 x 256 mm bed" } as const;
+    await act(async () => calls.at(-1)!.resolve(kitDry({ diagnostics: [row] })));
+    expect(q("fabricate.bed-fit")?.textContent).toBe("Each part fits the 256 × 256 × 256 mm bed, but side by side they make a row 312 mm long");
+    expect(q("fabricate.bed-fit")?.dataset.fits).toBe("false");
+    expect(q("fabricate.bed-fit")?.dataset.tone).toBe("warning");
 
     // Design position: the engine does not check the bed, and the line says nothing.
     await act(async () => store.getState().fabricate.setPanel({ placement: "design" }));

@@ -18,6 +18,7 @@ import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { Banner } from "../../ui/Banner.tsx";
 import { useMenuClose } from "../../ui/Menu.tsx";
+import { Phrases } from "../../ui/Phrases.tsx";
 import { latestWins, type LatestWins } from "../fabricate/dryRun.ts";
 import { approvedOut, bedFit, componentIndex, dryRunParams, EXPORT_CONFLICT, exportFileRequest, fileNamesOf, fitsText, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
 import { ExportWarning } from "../fabricate/ExportWarning.tsx";
@@ -252,19 +253,25 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
           <div className="rw-qx__title">
             <h3 className="rw-qx__name">{component?.name ?? id}</h3>
             <p className="rw-qx__summary" data-testid="quick-export.summary">
-              {summary ?? (state === "error" ? "Cannot be exported" : "Working out the size…")}
+              {summary === null ? (state === "error" ? "Cannot be exported" : "Working out the size…") : <Phrases text={summary} />}
             </p>
           </div>
           {state === "computing" && <Icon name="spinner" size={16} className="rw-spin rw-qx__busy" />}
         </header>
         {count > 1 && <Instances count={count} value={choice.instances ?? out?.options?.instances ?? null} allRefused={allRefused} onChange={(v) => setChoice((c) => ({ ...c, instances: v }))} />}
         <Formats format={choice.format} out={out} refusal={refusal} onChange={(format) => setChoice((c) => ({ ...c, format }))} />
-        {settings !== null && <p className="rw-qx__settings">{settings}</p>}
+        {settings !== null && (
+          <p className="rw-qx__settings">
+            <Phrases text={settings} />
+          </p>
+        )}
         {fit !== null && fit.fits && (
           // Loose pieces are never a bare "fits": the size fits, and the line says the part is in pieces.
           <p className="rw-qx__fit" data-testid="quick-export.fit" data-fits={fit.loose.length > 0 ? "partial" : "true"}>
             <Icon name={fit.loose.length > 0 ? "alert" : "check-circle"} size={16} />
-            {fitsText(fit)}
+            <span>
+              <Phrases text={fitsText(fit)} />
+            </span>
           </p>
         )}
         {refused !== null && (
