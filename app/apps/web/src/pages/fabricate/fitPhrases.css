@@ -1,11 +1,15 @@
-/* A bed verdict's phrases (FitPhrases): each carries its icon and tone, so a size that fits is never coloured as the warning beside it. */
-.rw-fit-part {
+/* A bed verdict's phrases (FitPhrases): each carries its icon and tone, so a size that fits is never coloured as the warning beside it. The icon is a block (app reset), so a row keeps it beside its words, also when they wrap. */
+.rw-fit-part.rw-phrase {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  vertical-align: top;
   white-space: normal;
 }
 
 .rw-fit-part > svg {
-  margin-right: 4px;
-  vertical-align: -3px;
+  flex: none;
+  height: 1lh;
 }
 
 .rw-fit-part[data-tone="good"] {

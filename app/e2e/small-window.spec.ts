@@ -89,6 +89,25 @@ async function clickLocal(page: Page, label: string): Promise<void> {
   await expect.poll(() => fullyHit(tab)).toBe(true);
 }
 
+/** Each verdict phrase keeps its icon on the first line of its words, never on a line above them. */
+async function iconsBesideWords(root: Locator): Promise<void> {
+  const parts = await root.getByTestId("fit.part").evaluateAll((els) =>
+    els.map((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el.lastChild!);
+      const icon = el.querySelector("svg")!.getBoundingClientRect();
+      const line = range.getClientRects()[0]!;
+      return { text: el.textContent, right: icon.right, left: line.left, middle: (icon.top + icon.bottom) / 2, top: line.top, bottom: line.bottom };
+    }),
+  );
+  expect(parts.length).toBeGreaterThan(0);
+  for (const p of parts) {
+    expect(p.left, `"${p.text}" follows its icon`).toBeGreaterThanOrEqual(p.right);
+    expect(p.middle, `"${p.text}" on its icon's line`).toBeGreaterThan(p.top);
+    expect(p.middle, `"${p.text}" on its icon's line`).toBeLessThan(p.bottom);
+  }
+}
+
 for (const size of SIZES) {
   const at = `${size.width}x${size.height}`;
 
@@ -129,6 +148,7 @@ for (const size of SIZES) {
     const panel = page.getByTestId("fabricate.panel");
     await expect(panel).toBeVisible();
     await expect(page.getByTestId("fabricate.summary")).toHaveAttribute("data-state", /ready|warning/, { timeout: 60_000 });
+    await iconsBesideWords(page.getByTestId("workspace"));
     await page.getByTestId("fabricate.advanced").click();
     const primary = page.getByTestId("fabricate.export");
     expect(await fullyHit(primary)).toBe(true);
@@ -177,6 +197,7 @@ for (const size of SIZES) {
     expect(summary.map((l) => l.text)).toEqual([expect.stringMatching(/ mm$/), expect.stringMatching(/ mm³( each)?$/)]);
     expect(summary[1]!.top, "the volume under the size").toBeGreaterThan(summary[0]!.top);
     for (const l of summary) expect(l.text).not.toMatch(/·/);
+    await iconsBesideWords(flyout);
     // Beside the menu it opened from, never over it.
     const menu = await page.locator('[role="menu"]').boundingBox();
     expect(menu).not.toBeNull();

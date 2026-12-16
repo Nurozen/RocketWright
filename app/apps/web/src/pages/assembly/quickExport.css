@@ -190,11 +190,6 @@
   font-size: var(--rw-font-size-secondary);
 }
 
-/* Each phrase of the verdict carries its own tone (FitPhrases): "Size fits" stays in the success colour beside loose pieces in the warning colour. */
-.rw-qx__fit .rw-fit-part > svg {
-  vertical-align: -4px;
-}
-
 .rw-qx__note {
   margin-top: -6px;
 }

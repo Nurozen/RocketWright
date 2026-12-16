@@ -51,7 +51,7 @@
 }
 
 /* The engine's bed verdict after the bed's size: each phrase in its own tone (FitPhrases), "Size fits" in the success colour and only loose pieces or a bed warning in the warning colour. */
-.rw-fab-3d__fit .rw-fit-part {
+.rw-fab-3d__fit .rw-fit-part.rw-phrase {
   white-space: nowrap;
 }
 
