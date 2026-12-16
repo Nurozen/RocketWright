@@ -782,4 +782,37 @@ mod segments {
             assert!(err.message.contains(face), "{err}");
         }
     }
+
+    /// A cutter whose side crosses a curved wall cuts an ordinary notch,
+    /// however closely the samples of the two curves fall about the
+    /// crossing: an ogive transition 60 mm to 80 mm in 100 mm, 3 mm thick,
+    /// and a 10 mm cut 40 mm long from 40 mm aft, its far side (38 mm out)
+    /// crossing the outer wall near 55.1 mm, its near side in the bore. The
+    /// same cut on a straight cone, and the cut moved out and in by steps
+    /// of a hundredth of a millimetre, are notches too.
+    #[test]
+    fn a_cut_that_crosses_a_curved_wall_is_a_notch() {
+        let model = |shape: &str, radial: f64| {
+            model_of(&format!(
+                "schema = 1\nname = \"Taper\"\n\n[c.t]\ntype = \"transition\"\n{shape}\n\
+                 length = \"100 mm\"\nfore_od = \"60 mm\"\naft_od = \"80 mm\"\nthickness = \"3 mm\"\n\n\
+                 [c.notch]\ntype = \"bulkhead\"\ncut = true\n\
+                 attach = {{ to = \"t.fore\", at = \"fore\", offset = \"40 mm\", radial = \"{radial} mm\" }}\n\
+                 length = \"40 mm\"\nod = \"10 mm\"\n"
+            ))
+        };
+        for shape in [
+            "shape = \"ogive\"\nshape_param = 1.0",
+            "shape = \"conical\"",
+        ] {
+            for k in -3..=3 {
+                let radial = 33.0 + 0.01 * f64::from(k);
+                let m = model(shape, radial);
+                let (count, solid) = cut_transition(&m).unwrap_or_else(|e| {
+                    panic!("{shape}, {radial} mm out: an open notch is refused: {e}")
+                });
+                assert_eq!((count, solid.parts), (1, 1), "{shape}, {radial} mm out");
+            }
+        }
+    }
 }

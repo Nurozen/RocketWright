@@ -28,7 +28,8 @@ pub(crate) fn meridian(
 }
 
 /// The typed meridian section of `c` at the chord tolerance `tol_mm`,
-/// metres, fore end at `x = 0` (`rw_geom::contours::component_contours`):
+/// metres, fore end at `x = 0` (`rw_geom::contours::component_contours`,
+/// told the part's station so that it decides what the model decides there):
 /// what every producer of a solid of revolution revolves, and so what the
 /// mesh, the B-rep and the outline of the part are made of. A shelled nose
 /// cone or transition gets the cavity form its part is given once, whatever
@@ -38,7 +39,7 @@ pub(crate) fn meridian(
 /// others.
 /// cite: n/a dispatch to rw-geom's typed meridians (the shapes cite their equations there)
 pub fn section(c: &EvalComponent, tol_mm: f64) -> Result<Vec<Contour2>, SolidError> {
-    component_contours(&c.shape, tol_mm / 1000.0, cavity_form(c)).map_err(|e| {
+    component_contours(&c.shape, tol_mm / 1000.0, cavity_form(c), c.x_fore).map_err(|e| {
         SolidError::new(
             SolidErrorKind::InvalidTree,
             format!("its section cannot be built: {e}"),

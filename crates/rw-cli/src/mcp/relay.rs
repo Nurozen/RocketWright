@@ -364,8 +364,9 @@ pub struct State {
     /// The current upstream's name for errors, from its `initialize` answer.
     owner: Option<String>,
     /// The current upstream's `tools/list`, once it has answered the
-    /// relay's own request for it.
-    tools: Option<Vec<Value>>,
+    /// relay's own request for it: the tools it lists, or `None` when it
+    /// answered with an error or listed none, so it vouches for no field.
+    tools: Option<Option<Vec<Value>>>,
     /// The id of the relay's `tools/list` request waiting for its answer.
     tools_asked: Option<String>,
     /// `tools/call` lines waiting for the upstream's tool list, in order.
@@ -400,6 +401,47 @@ fn needs_owner_check(method: &str, v: &Value) -> bool {
 
 fn id_key(id: &Value) -> String {
     id.to_string()
+}
+
+/// True for an id the relay's own requests use ([`RELAY_ID_PREFIX`]).
+fn is_relay_id(id: &Value) -> bool {
+    id.as_str().is_some_and(|s| s.starts_with(RELAY_ID_PREFIX))
+}
+
+/// Whether a held `tools/call` may reach the owner, by the owner's own
+/// `tools/list` (`None` when it listed none, or failed to):
+/// - a tool the owner lists: its listed schema decides. A field it does
+///   not list is the caller's mistake when this build's schema refuses
+///   the call too (a misspelled `dryRun`), and otherwise a field the owner
+///   would ignore ([`crate::forward::owner_knows`]). A field the owner
+///   lists and this build does not is a newer owner's, and passes.
+/// - a tool the owner does not list: this build's own schema checks it; a
+///   tool neither knows is the owner's to answer.
+/// - no list: the owner vouches for no field, and a call with arguments is
+///   refused.
+fn owner_check(
+    owner: &str,
+    tools: Option<&[Value]>,
+    name: &str,
+    args: &Value,
+) -> Result<(), rw_api::ApiError> {
+    let local = || match super::dispatch::command(name, args.clone()) {
+        Err(e) if e.code != rw_api::ApiErrorCode::NotFound => Err(e),
+        _ => Ok(()),
+    };
+    let Some(tools) = tools else {
+        return Err(crate::forward::no_tool_list(owner, name));
+    };
+    let listed = tools
+        .iter()
+        .any(|t| t.get("name").and_then(Value::as_str) == Some(name));
+    if !listed {
+        return local();
+    }
+    crate::forward::owner_knows(owner, tools, name, args).or_else(|refused| {
+        local()?;
+        Err(refused)
+    })
 }
 
 /// `(what, read_only)` for a client request: tools by their catalogue
@@ -481,6 +523,21 @@ impl State {
             return pass(line);
         };
         let id = v.get("id").cloned();
+        if let Some(reserved) = id.as_ref().filter(|id| is_relay_id(id)) {
+            // The relay's own requests carry these ids, and their answers
+            // are the relay's: a client request with one would be
+            // answered by, or swallow, the relay's own.
+            let message = format!(
+                "request ids starting with `{RELAY_ID_PREFIX}` are reserved for the relay; use another id"
+            );
+            return Sends {
+                up: Vec::new(),
+                client: vec![
+                    json!({"jsonrpc": "2.0", "id": reserved, "error": {"code": -32600, "message": message}})
+                        .to_string(),
+                ],
+            };
+        }
         let mut changed = false;
         match method.as_str() {
             "initialize" => {
@@ -594,13 +651,7 @@ impl State {
                 .pointer("/params/arguments")
                 .cloned()
                 .unwrap_or(Value::Null);
-            // As the CLI does before it forwards: the call is first checked
-            // against this build's own schema (a misspelled `dryRun` is the
-            // caller's mistake, not the owner's), then against the owner's.
-            let checked = match super::dispatch::command(name, args.clone()) {
-                Err(e) if e.code != rw_api::ApiErrorCode::NotFound => Err(e),
-                _ => crate::forward::owner_knows(&owner, &tools, name, &args),
-            };
+            let checked = owner_check(&owner, tools.as_deref(), name, &args);
             match checked {
                 Ok(()) => self.send_up(held.line, &v, held.retried, sends),
                 Err(e) => {
@@ -640,17 +691,17 @@ impl State {
             }
             if self.tools_asked.as_deref() == Some(id_key(id).as_str()) {
                 self.tools_asked = None;
-                // An owner that cannot list its tools is left to answer
-                // each call itself, as the CLI leaves a tool it does not list.
+                // An owner that answers with an error, or lists nothing,
+                // vouches for no field ([`owner_check`]).
                 self.tools = Some(
                     v.get("result")
                         .map(crate::forward::listed_tools)
-                        .unwrap_or_default(),
+                        .filter(|tools| !tools.is_empty()),
                 );
                 self.release(&mut sends);
                 return sends;
             }
-            if id.as_str().is_some_and(|s| s.starts_with(RELAY_ID_PREFIX)) {
+            if is_relay_id(id) {
                 return sends;
             }
             self.inflight.remove(&id_key(id));
@@ -1298,5 +1349,88 @@ mod tests {
         let sends = owner_lists(&mut st, &last["id"], &["format", "path"]);
         assert!(sends.up.is_empty());
         assert_eq!(v(&sends.client[0])["id"], 11);
+    }
+
+    /// A client request may not take an id the relay's own requests use:
+    /// its answer would be taken for the relay's (a ping's empty result
+    /// for the owner's tool list), or swallowed.
+    #[test]
+    fn a_client_id_never_equals_the_relays_own() {
+        let mut st = State::default();
+        hello(&mut st);
+        let ping = r#"{"jsonrpc":"2.0","id":"rw-relay:1","method":"ping"}"#;
+        let sends = st.from_client(ping.into());
+        assert!(sends.up.is_empty(), "never sent up");
+        let e = v(&sends.client[0]);
+        assert_eq!(e["id"], "rw-relay:1");
+        assert_eq!(e["error"]["code"], -32600);
+        // The export that follows is checked against the real list.
+        let first = st.from_client(DRY.into());
+        let ask = v(&first.up[0]);
+        assert_eq!(ask["method"], "tools/list");
+        let sends = owner_lists(&mut st, &ask["id"], &["format", "path"]);
+        assert!(sends.up.is_empty());
+        assert_eq!(v(&sends.client[0])["result"]["isError"], true);
+        // A numeric id that reads the same is the client's own.
+        let num = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        assert_eq!(up(st.from_client(num.into())), num);
+    }
+
+    /// An owner that answers its tool list with an error, or lists nothing,
+    /// vouches for no field: a call with arguments is refused, one without
+    /// passes.
+    #[test]
+    fn an_owner_with_no_tool_list_is_sent_no_call_with_arguments() {
+        for answer in [
+            json!({"error": {"code": -32601, "message": "no such method"}}),
+            json!({"result": {"tools": []}}),
+            json!({"result": {}}),
+        ] {
+            let mut st = State::default();
+            hello(&mut st);
+            let first = st.from_client(DRY.into());
+            let ask = v(&first.up[0]);
+            let mut reply = answer.clone();
+            reply["jsonrpc"] = json!("2.0");
+            reply["id"] = ask["id"].clone();
+            let sends = st.from_upstream(reply.to_string());
+            assert!(sends.up.is_empty(), "{answer}");
+            let e = &v(&sends.client[0])["result"]["_meta"]["rw/error"];
+            assert_eq!(e["code"], "conflict", "{answer}");
+            assert!(
+                e["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("did not list its tools"),
+                "{e}"
+            );
+            let get = r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"model_get","arguments":{}}}"#;
+            assert_eq!(up(st.from_client(get.into())), get, "{answer}");
+        }
+    }
+
+    /// A field a newer owner lists, and this build does not know, is the
+    /// owner's to read: the call passes unchanged.
+    #[test]
+    fn a_field_a_newer_owner_lists_passes() {
+        let mut st = State::default();
+        hello(&mut st);
+        let newer = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"export_file","arguments":{"format":"stl","components":["nose"],"dry_run":true,"new_opt":true}}}"#;
+        let first = st.from_client(newer.into());
+        let ask = v(&first.up[0]);
+        let sends = owner_lists(
+            &mut st,
+            &ask["id"],
+            &["format", "path", "components", "dry_run", "new_opt"],
+        );
+        assert_eq!(sends.up, [newer.to_string()]);
+        assert!(sends.client.is_empty());
+        // A field neither lists is still the caller's mistake.
+        let typo = newer
+            .replace("\"id\":5", "\"id\":6")
+            .replace("new_opt", "newOpt");
+        let sends = st.from_client(typo);
+        let e = &v(&sends.client[0])["result"]["_meta"]["rw/error"];
+        assert_eq!(e["code"], "invalid_input", "{e}");
     }
 }

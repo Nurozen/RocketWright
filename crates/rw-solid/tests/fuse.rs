@@ -1229,3 +1229,484 @@ fn fuse_rounded_fins_flush_with_an_end_of_the_tube_are_one_part() {
         }
     }
 }
+
+// ------------------------------------------- the bore, sections, constructions
+
+/// The parent's outer solid as the model draws it (`model_outer`), closed
+/// to the axis, in the body frame: its shell and its bore. It is kept a
+/// hundredth of a millimetre inside the parent's outer surface and ends,
+/// so the faces it shares with the parent leave no slivers; anything an
+/// extension puts in the bore is far deeper than that.
+fn envelope(model: &EvaluatedModel, id: &str) -> Node {
+    const IN: f64 = 0.01;
+    let c = component(model, id);
+    let outer = rw_geom::meridian::model_outer(&c.shape);
+    let at = |p: &[f64; 2]| [1000.0 * (c.x_fore + p[0]), 1000.0 * p[1]];
+    let points: Vec<[f64; 2]> = outer.iter().map(at).collect();
+    let (x0, x1) = (points[0][0] + IN, points[points.len() - 1][0] - IN);
+    let r_at = |x: f64| {
+        let k = points
+            .iter()
+            .position(|p| p[0] >= x)
+            .unwrap_or(points.len() - 1)
+            .max(1);
+        let (a, b) = (points[k - 1], points[k]);
+        let t = if b[0] > a[0] {
+            (x - a[0]) / (b[0] - a[0])
+        } else {
+            1.0
+        };
+        (a[1] + t * (b[1] - a[1]) - IN).max(0.0)
+    };
+    let mut segs = vec![Seg2::Line { to: [x0, r_at(x0)] }];
+    segs.extend(
+        points
+            .iter()
+            .filter(|p| p[0] > x0 && p[0] < x1)
+            .map(|p| Seg2::Line {
+                to: [p[0], (p[1] - IN).max(0.0)],
+            }),
+    );
+    segs.push(Seg2::Line { to: [x1, r_at(x1)] });
+    segs.push(Seg2::Line { to: [x1, 0.0] });
+    segs.push(Seg2::Line { to: [x0, 0.0] });
+    segs.dedup();
+    // A pointed end starts on the axis.
+    if segs.first() == Some(&Seg2::Line { to: [x0, 0.0] }) {
+        segs.remove(0);
+    }
+    Node::new(
+        "envelope",
+        None,
+        Op::Revolve {
+            profile: Contour2::Path {
+                start: [x0, 0.0],
+                segs,
+            },
+        },
+    )
+}
+
+/// Every body of every instance of `id` as produced, without a merge.
+fn produced(model: &EvaluatedModel, id: &str) -> Vec<Node> {
+    let ctx = ProduceCtx {
+        model,
+        tolerance_mm: TOL,
+    };
+    let part = rw_solid::produce::produce(&ctx, component(model, id)).expect("a part");
+    (0..part.instances.len())
+        .flat_map(|i| (0..part.bodies.len()).map(move |k| (k, i)))
+        .map(|(k, i)| part.body_at(k, i).expect("a body"))
+        .collect()
+}
+
+/// Material the merge `tree` (body frame) has inside `parent`'s outer
+/// solid that neither `parent` nor any of `children` has as produced: what
+/// the merge put in the parent's bore, mm^3. The parent's wall is its own,
+/// so an extension that stays in the wall adds nothing here.
+fn added_in_bore(
+    model: &EvaluatedModel,
+    tree: &Node,
+    parent: &str,
+    children: &[&str],
+    opts: &MeshOptions,
+) -> f64 {
+    let mut cutters = produced(model, parent);
+    for c in children {
+        cutters.extend(produced(model, c));
+    }
+    let inside = Node::new(
+        "inside",
+        None,
+        Op::Intersection(vec![tree.clone(), envelope(model, parent)]),
+    );
+    let added = Node::new(
+        "added",
+        None,
+        Op::Difference {
+            base: Box::new(inside),
+            cutters,
+        },
+    );
+    // Built without the output checks: what is left is slivers or nothing.
+    let solid = rw_solid::mesh::eval::build(&added, opts).unwrap_or_else(|e| panic!("{e}"));
+    if solid.is_empty() {
+        return 0.0;
+    }
+    let (positions, triangles) = solid.to_mesh().unwrap_or_else(|e| panic!("{e}"));
+    rw_solid::mesh::check::signed_volume(&positions, &triangles).abs()
+}
+
+/// Below this, material in a bore is the kernels' rounding, mm^3.
+const BORE_NOISE_MM3: f64 = 1.0e-3;
+
+/// A part alone (`name` and `n` components), the parent `p` and child `c`.
+fn pair(parent: &str, child: &str) -> EvaluatedModel {
+    model_of(
+        &format!("name = \"m\"\n[c.p]\n{parent}\n\n[c.c]\n{child}\n"),
+        2,
+    )
+}
+
+/// The merge of `p` and `c` by the construction the mesh formats choose,
+/// placed for print, evaluated and checked as a file is: its tree in the
+/// body frame and its solid.
+fn chosen(model: &EvaluatedModel, ids: &[&str]) -> (Node, MeshSolid) {
+    let m = merged(model, ids);
+    let opts = options_any(&m);
+    let place = m.place(Placement::Print).unwrap();
+    let k = rw_solid::fuse::mesh_choice(&m.constructions, &place, &opts);
+    let tree = m.constructions[k].clone();
+    let placed = tree.clone().moved(place);
+    let solid = evaluate(&placed, &opts).unwrap_or_else(|e| panic!("{ids:?}: {e}"));
+    check_merged(&placed, &solid, &opts).unwrap_or_else(|e| panic!("{ids:?}: {e}"));
+    stl(&solid, &m.name).unwrap_or_else(|e| panic!("{ids:?}: {e}"));
+    (tree, solid)
+}
+
+/// [`options`], or the finest the plan gives when no member is coaxial.
+fn options_any(m: &Merged) -> MeshOptions {
+    MeshOptions {
+        tolerance_mm: TOL,
+        segments: m
+            .coaxial_radius_mm
+            .map_or(256, |radius| circle_segments(radius, TOL)),
+    }
+}
+
+#[test]
+fn fuse_band_keeps_the_holes_of_both_parts() {
+    // Vents moved out to 37.75 mm on the forward ring reach 46.75 mm, a
+    // quarter of a millimetre short of the tube's bore: the band that joins
+    // the ring to the body (46 to 48 mm) must keep them open.
+    let text = KIT.replacen(r#"radial = "33 mm""#, r#"radial = "37.75 mm""#, 1);
+    let model = model_of(&text, 14);
+    let m = merged(&model, &["body", "ring_fwd"]);
+    let opts = options(&m);
+    let solid = meshed(&m.tree, &opts);
+    check_merged(&m.tree, &solid, &opts).unwrap();
+    assert_eq!(solid.parts, 1);
+    let ring = component(&model, "ring_fwd");
+    let x = [1000.0 * ring.x_fore + 0.5, 1000.0 * ring.x_aft - 0.5];
+    for k in 0..3 {
+        let roll = PI / 2.0 + 2.0 * PI * f64::from(k) / 3.0;
+        // The outer end of the vent, inside the band's reach.
+        let hole = radial_probe(roll, x, [46.1, 46.6], [-0.5, 0.5]);
+        let v = shared_volume(&m.tree, hole, &opts);
+        assert!(v < 1e-6, "vent {k} refilled: {v} mm^3");
+    }
+    // The band is still there between the vents.
+    let between = radial_probe(PI / 2.0 + PI / 3.0, x, [46.2, 47.8], [-0.5, 0.5]);
+    assert!(shared_volume(&m.tree, between, &opts) > 0.0);
+
+    // Tab slots in the body stay open where a coupler's band reaches them.
+    let text = KIT.replacen(
+        r#"attach = { to = "body.fore", at = "fore", offset = "100 mm" }"#,
+        r#"attach = { to = "body.fore", at = "fore", offset = "145 mm" }"#,
+        1,
+    );
+    let model = model_of(&text, 14);
+    let m = merged(&model, &["body", "coupler"]);
+    let opts = options(&m);
+    let fins = component(&model, "fins");
+    let roll = roll_of_instance(&merged(&model, &["body", "fins"]), "fins/instance-1");
+    let slot = radial_probe(
+        roll,
+        [1000.0 * fins.x_fore + 25.0, 1000.0 * fins.x_fore + 75.0],
+        [47.05, 47.95],
+        [-1.0, 1.0],
+    );
+    let v = shared_volume(&m.tree, slot, &opts);
+    assert!(v < 1e-6, "the tab slot is refilled: {v} mm^3");
+}
+
+#[test]
+fn fuse_each_lug_instance_follows_the_parent_at_its_own_place() {
+    // Two lugs 44 mm apart on the taper: the second, from station 534 to
+    // 574 mm, stands up to 8 mm off the cone at its aft end, and its rib
+    // must reach down to the cone there too.
+    let text = TAPERED_LUG.replacen(
+        "id = \"8 mm\"\n",
+        "id = \"8 mm\"\ninstances = { count = 2, pattern = \"linear\", spacing = \"44 mm\" }\n",
+        1,
+    );
+    let model = kit_plus(&text, 16);
+    let m = merged(&model, &["tr", "tlug"]);
+    one_part(&m);
+    let roll = roll_of_instance(&m, "tlug/instance-1");
+    follows_the_parent(
+        &m,
+        &model,
+        "tr",
+        "tlug/fuse-2",
+        roll,
+        1.0,
+        &[535.0, 545.0, 555.0, 565.0, 573.0],
+        &[560.0, 573.0],
+    );
+    let opts = options(&m);
+    assert!(added_in_bore(&model, &m.tree, "tr", &["tlug"], &opts) < BORE_NOISE_MM3);
+}
+
+#[test]
+fn fuse_depth_is_that_of_the_shoulder_the_child_sits_on() {
+    // A lug on a transition's thin aft shoulder (0.5 mm wall): it reaches
+    // a quarter of a millimetre in, never the main wall's 1 mm.
+    let model = pair(
+        r#"type = "transition"
+shape = "conical"
+length = "100 mm"
+fore_od = "100 mm"
+aft_od = "80 mm"
+thickness = "2 mm"
+aft_shoulder = { length = "40 mm", od = "78 mm", thickness = "0.5 mm" }"#,
+        r#"type = "launch_lug"
+attach = { to = "p.aft", at = "fore", offset = "5 mm" }
+length = "30 mm"
+od = "10 mm"
+id = "8 mm""#,
+    );
+    let m = merged(&model, &["p", "c"]);
+    one_part(&m);
+    let rib = find(&m.tree, "c/fuse-1").expect("a rib");
+    let lug = component(&model, "c");
+    let roll = roll_of_instance(&m, "c/instance-1");
+    let opts = options(&m);
+    let x = [1000.0 * lug.x_fore + 0.5, 1000.0 * lug.x_aft - 0.5];
+    // Nothing of the rib below 39 - 0.25 mm; all of it from there up.
+    let deep = radial_probe(roll, x, [38.5, 38.74], [-1.0, 1.0]);
+    assert_eq!(shared_volume(&alone(rib), deep, &opts), 0.0);
+    let shallow = radial_probe(roll, x, [38.76, 38.99], [-1.0, 1.0]);
+    assert!(shared_volume(&alone(rib), shallow, &opts) > 0.0);
+    assert!(added_in_bore(&model, &m.tree, "p", &["c"], &opts) < BORE_NOISE_MM3);
+}
+
+#[test]
+fn fuse_a_steep_cone_is_never_pierced() {
+    // A cone 20 mm long from 100 mm to 10 mm across with a 2 mm wall:
+    // measured along a radius, which is the way every extension reaches
+    // in, its wall is 2 x hypot(20, 45) / 20 = 4.9 mm. A lug, a button and
+    // fins merged on it put nothing in its bore.
+    let cone = r#"type = "transition"
+shape = "conical"
+length = "20 mm"
+fore_od = "100 mm"
+aft_od = "10 mm"
+thickness = "2 mm""#;
+    for child in [
+        r#"type = "launch_lug"
+attach = { to = "p.fore", at = "fore" }
+length = "40 mm"
+od = "10 mm"
+id = "8 mm""#,
+        r#"type = "rail_button"
+attach = { to = "p.fore", at = "mid", offset = "10 mm" }
+od = "8 mm"
+id = "5 mm"
+height = "6 mm""#,
+        r#"type = "trapezoidal_fin_set"
+attach = { to = "p.fore", at = "root_le" }
+count = 3
+root_chord = "20 mm"
+tip_chord = "10 mm"
+span = "20 mm"
+sweep = "5 mm"
+thickness = "2 mm"
+cross_section = "rounded""#,
+    ] {
+        let model = pair(cone, child);
+        let (tree, _) = chosen(&model, &["p", "c"]);
+        let opts = options_any(&merged(&model, &["p", "c"]));
+        let v = added_in_bore(&model, &tree, "p", &["c"], &opts);
+        assert!(v < BORE_NOISE_MM3, "{child}: {v} mm^3 in the bore");
+    }
+}
+
+#[test]
+fn fuse_a_nose_of_two_pieces_names_the_nose() {
+    // The shoulder's 56 mm meets the 2 mm shell's 56 mm bore at the base:
+    // the two pieces only touch. A merge of the nose names it, not its
+    // pieces' file names, and says what to do.
+    let model = model_of(
+        r#"name = "m"
+[c.nose]
+type = "nose_cone"
+shape = "ogive"
+length = "200 mm"
+od = "60 mm"
+thickness = "2 mm"
+shoulder = { length = "30 mm", od = "56 mm", thickness = "1 mm" }
+"#,
+        1,
+    );
+    let m = merged(&model, &["nose"]);
+    let opts = options(&m);
+    let solid = meshed(&m.tree, &opts);
+    let e = check_merged(&m.tree, &solid, &opts).unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::Unsupported, "{e}");
+    assert_eq!(e.component.as_deref(), Some("nose"));
+    assert!(e.message.contains("share no volume"), "{e}");
+    assert!(e.message.contains("export it without merge"), "{e}");
+}
+
+#[test]
+fn fuse_constructions_are_few_distinct_and_the_first_is_the_usual_one() {
+    let model = kit();
+    // On a tube a fin that is not flush has two: the whole fuse depth and
+    // half of it.
+    let m = merged(&model, &["body", "fins"]);
+    assert_eq!(m.constructions.len(), 2);
+    assert_eq!(m.constructions[0], m.tree);
+    // The choice of a merge that passes is its first, every time.
+    let opts = options(&m);
+    let place = m.place(Placement::Print).unwrap();
+    assert_eq!(
+        rw_solid::fuse::mesh_choice(&m.constructions, &place, &opts),
+        0
+    );
+    for (k, tree) in m.constructions.iter().enumerate() {
+        assert_eq!(tree.id, m.name, "construction {k}");
+    }
+    let first = rw_solid::fuse::CONSTRUCTIONS[0];
+    assert!(first.follow && first.square_ends && !first.half_depth && first.loft);
+}
+
+/// A matrix case: `parent`, `child`, the merge's ids.
+struct Case {
+    name: String,
+    parent: &'static str,
+    child: String,
+}
+
+const MATRIX_PARENTS: [(&str, &str); 6] = [
+    (
+        "tube",
+        "type = \"body_tube\"\nlength = \"200 mm\"\nod = \"60 mm\"\nid = \"56 mm\"",
+    ),
+    (
+        "ogive_nose",
+        "type = \"nose_cone\"\nshape = \"ogive\"\nlength = \"200 mm\"\nod = \"60 mm\"\nthickness = \"2 mm\"",
+    ),
+    (
+        "power_nose",
+        "type = \"nose_cone\"\nshape = \"power\"\nshape_param = 0.5\nlength = \"200 mm\"\nod = \"60 mm\"\nthickness = \"2 mm\"",
+    ),
+    (
+        "boattail",
+        "type = \"transition\"\nshape = \"conical\"\nlength = \"200 mm\"\nfore_od = \"60 mm\"\naft_od = \"36 mm\"\nthickness = \"2 mm\"",
+    ),
+    (
+        "widening",
+        "type = \"transition\"\nshape = \"conical\"\nlength = \"200 mm\"\nfore_od = \"36 mm\"\naft_od = \"60 mm\"\nthickness = \"2 mm\"",
+    ),
+    (
+        "ogive_tr",
+        "type = \"transition\"\nshape = \"ogive\"\nshape_param = 1.0\nlength = \"200 mm\"\nfore_od = \"60 mm\"\naft_od = \"36 mm\"\nthickness = \"2 mm\"",
+    ),
+];
+
+fn fin_child(kind: &str, section: &str, cant: &str, tab: bool, at: &str) -> String {
+    let planform = match kind {
+        "trap" => {
+            "type = \"trapezoidal_fin_set\"\ncount = 4\nroot_chord = \"60 mm\"\ntip_chord = \"30 mm\"\nspan = \"40 mm\"\nsweep = \"20 mm\""
+        }
+        "ellip" => {
+            "type = \"elliptical_fin_set\"\ncount = 3\nroot_chord = \"60 mm\"\nspan = \"40 mm\""
+        }
+        _ => {
+            "type = \"freeform_fin_set\"\ncount = 4\npoints = [[\"0 mm\", \"0 mm\"], [\"20 mm\", \"40 mm\"], [\"50 mm\", \"40 mm\"], [\"60 mm\", \"0 mm\"]]"
+        }
+    };
+    let tab = if tab {
+        "tab = { height = \"4 mm\", length = \"20 mm\", offset = \"20 mm\" }"
+    } else {
+        ""
+    };
+    format!(
+        "{planform}\n{at}\nthickness = \"3 mm\"\ncross_section = \"{section}\"\ncant = \"{cant} deg\"\n{tab}"
+    )
+}
+
+fn attach_at(parent: &str, position: &str) -> String {
+    let nose = parent.ends_with("_nose");
+    let (fore, aft) = if nose {
+        ("tip", "base")
+    } else {
+        ("fore", "aft")
+    };
+    match position {
+        "mid" => format!(
+            "attach = {{ to = \"p.{fore}\", at = \"root_le\", offset = \"{} mm\" }}",
+            if nose { 120 } else { 70 }
+        ),
+        "aft" => format!("attach = {{ to = \"p.{aft}\", at = \"root_te\" }}"),
+        _ => format!("attach = {{ to = \"p.{fore}\", at = \"root_le\" }}"),
+    }
+}
+
+/// The everyday slice of the merge matrix: each parent with the fins and
+/// layouts that are hardest to join, and a spread of the rest. The whole
+/// matrix runs in the STEP sweep (`rw-occt-sys`, `tests/sweep.rs`).
+fn everyday_cases() -> Vec<Case> {
+    let picks: [(&str, &str, &str, bool, &str); 8] = [
+        ("ellip", "square", "0", false, "aft"),
+        ("trap", "airfoil", "0", false, "aft"),
+        ("trap", "rounded", "3", false, "mid"),
+        ("trap", "rounded", "1.5", true, "mid"),
+        ("trap", "wedge", "1", true, "fore"),
+        ("free", "airfoil", "-3", true, "aft"),
+        ("trap", "square", "0", false, "aft"),
+        ("ellip", "wedge", "3", false, "mid"),
+    ];
+    let mut cases = Vec::new();
+    for (pname, parent) in MATRIX_PARENTS {
+        for (kind, section, cant, tab, at) in picks {
+            if at == "fore" && pname.ends_with("_nose") {
+                continue;
+            }
+            cases.push(Case {
+                name: format!("{pname}/{kind}/{section}/{cant}/{tab}/{at}"),
+                parent,
+                child: fin_child(kind, section, cant, tab, &attach_at(pname, at)),
+            });
+        }
+        let fore = if pname.ends_with("_nose") {
+            "tip"
+        } else {
+            "fore"
+        };
+        cases.push(Case {
+            name: format!("{pname}/lug"),
+            parent,
+            child: format!(
+                "type = \"launch_lug\"\nattach = {{ to = \"p.{fore}\", at = \"fore\", offset = \"100 mm\" }}\nlength = \"30 mm\"\nod = \"10 mm\"\nid = \"8 mm\""
+            ),
+        });
+        cases.push(Case {
+            name: format!("{pname}/button"),
+            parent,
+            child: format!(
+                "type = \"rail_button\"\nattach = {{ to = \"p.{fore}\", at = \"mid\", offset = \"120 mm\" }}\nod = \"11 mm\"\nid = \"8 mm\"\nheight = \"10 mm\""
+            ),
+        });
+    }
+    cases
+}
+
+#[test]
+fn fuse_merge_matrix_everyday_slice_writes_one_part_with_a_clear_bore() {
+    let mut failed = Vec::new();
+    for case in everyday_cases() {
+        let model = pair(case.parent, &case.child);
+        let (tree, solid) = chosen(&model, &["p", "c"]);
+        let m = merged(&model, &["p", "c"]);
+        if solid.parts != 1 {
+            failed.push(format!("{}: {} parts", case.name, solid.parts));
+        }
+        let v = added_in_bore(&model, &tree, "p", &["c"], &options_any(&m));
+        if v >= BORE_NOISE_MM3 {
+            failed.push(format!("{}: {v} mm^3 in the bore", case.name));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

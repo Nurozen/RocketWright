@@ -361,6 +361,8 @@ fn disc_region(c: &EvalComponent, solid: &Node) -> Result<Outline, SolidError> {
         });
     }
     let mut annuli: Vec<(Point2, f64, f64)> = Vec::new();
+    // The cutters that reach the part: their components and node ids.
+    let mut reaching: Vec<(String, String)> = Vec::new();
     for (name, cutter) in cutters {
         let Some((k, s)) = shifted_rectangle(cutter) else {
             let cut = cutter.source.as_deref().unwrap_or(&name);
@@ -392,6 +394,10 @@ fn disc_region(c: &EvalComponent, solid: &Node) -> Result<Outline, SolidError> {
                 "the cut {name} does not pass through the part, so DXF and SVG cannot show it"
             )));
         }
+        reaching.push((
+            cutter.source.clone().unwrap_or_else(|| name.clone()),
+            cutter.id.clone(),
+        ));
         circles.push(Circle {
             center,
             r,
@@ -496,10 +502,22 @@ fn disc_region(c: &EvalComponent, solid: &Node) -> Result<Outline, SolidError> {
         .collect();
     outers.sort_by_key(|&k| depth(k));
     if outers.is_empty() {
-        return Err(SolidError::new(
+        // The cuts took it all: a cut error, at the first cut's node.
+        let mut names: Vec<&str> = reaching.iter().map(|(n, _)| n.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let who = match names.as_slice() {
+            [one] => format!("the cut {one} removes"),
+            many => format!("the cuts {} remove", many.join(", ")),
+        };
+        let e = SolidError::new(
             SolidErrorKind::NotExportable,
-            "its cuts leave nothing of the part to draw",
-        ));
+            format!("{who} all of the part, so nothing is left to draw"),
+        );
+        return Err(match reaching.first() {
+            Some((_, node)) => e.at_node(node.clone()),
+            None => e,
+        });
     }
 
     // The drawing's box starts at 0: for a disc whose rim is a contour,

@@ -167,7 +167,7 @@ fn tube_contours_revolve_to_the_mass_volume() {
     ] {
         let shape = &eval(&m, id).shape;
         assert!(contours_supported(shape), "{id}");
-        let contours = component_contours(shape, TOL, Cavity::Offset).expect("closes");
+        let contours = component_contours(shape, TOL, Cavity::Offset, 0.0).expect("closes");
         assert_eq!(contours.len(), 1, "{id}: one connected region");
         assert_eq!(contours[0].validate(0.0), Ok(()), "{id}");
         let p = corners(&contours[0]);
@@ -200,7 +200,7 @@ fn kit_ring_and_body_volumes_match_the_gold_parts() {
         ("ring_fwd", PI * (47.0 * 47.0 - 19.0 * 19.0) * 6.0),
     ] {
         let contours =
-            component_contours(&eval(&m, id).shape, TOL, Cavity::Offset).expect("closes");
+            component_contours(&eval(&m, id).shape, TOL, Cavity::Offset, 0.0).expect("closes");
         let v = revolved_volume(&corners(&contours[0])) * 1.0e9;
         assert!(close(v, mm3, 1e-12), "{id}: {v} vs {mm3}");
     }
@@ -271,7 +271,7 @@ fn kinds_without_a_typed_contour_give_none() {
         let shape = &eval(&m, id).shape;
         assert!(!contours_supported(shape), "{id}");
         assert!(
-            component_contours(shape, TOL, Cavity::Offset)
+            component_contours(shape, TOL, Cavity::Offset, 0.0)
                 .expect("closes")
                 .is_empty(),
             "{id}"
@@ -281,7 +281,7 @@ fn kinds_without_a_typed_contour_give_none() {
     let nose = &eval(&m, "nose").shape;
     assert!(contours_supported(nose));
     assert_eq!(
-        component_contours(nose, TOL, Cavity::Offset)
+        component_contours(nose, TOL, Cavity::Offset, 0.0)
             .expect("closes")
             .len(),
         1
@@ -295,7 +295,7 @@ fn kinds_without_a_typed_contour_give_none() {
 fn contours_serialize_as_plain_lines() {
     let m = kit();
     let contours =
-        component_contours(&eval(&m, "ring_fwd").shape, TOL, Cavity::Offset).expect("closes");
+        component_contours(&eval(&m, "ring_fwd").shape, TOL, Cavity::Offset, 0.0).expect("closes");
     let text = serde_json::to_string(&contours).expect("json");
     assert_eq!(
         text,

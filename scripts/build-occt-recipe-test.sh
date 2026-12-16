@@ -18,7 +18,9 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TMP="$(mktemp -d /tmp/rw-occt-recipe.XXXXXX)"
+# Physical (macOS's /tmp is a link): the script records the real path of a
+# modified tree, and the checks below compare with it.
+TMP="$(cd "$(mktemp -d /tmp/rw-occt-recipe.XXXXXX)" && pwd -P)"
 trap 'rm -rf "$TMP"' EXIT
 
 fails=0
@@ -218,6 +220,71 @@ if [[ $STATUS -eq 0 && "$OUT" != *"current"* ]] && grep -qx 'modified=no' "$INFO
   pass "a pinned run after a modified one rebuilds the pinned source"
 else
   fail "pinned run after modified (status $STATUS): $OUT"
+fi
+
+# ---- 3b. a modified tree inside a folder the script clears ------------------
+# The kept build's own copy of the source, edited, is refused (it lies in the
+# work folder the run clears), however it is named; the edit survives. So is a
+# tree inside an install prefix (replaced on success) or one that holds the
+# build folder. The refusal comes before anything is deleted.
+run RW_OCCT_ROOT="$ROOT" RW_OCCT_KEEP_BUILD=1 FORCE=1 -- static
+KEPT="$FAKE/third_party/occt/build/static/src"
+if [[ $STATUS -eq 0 && -f "$KEPT/CMakeLists.txt" ]]; then
+  printf 'my edit\n' >"$KEPT/edited.txt"
+  ln -s "$FAKE/third_party/occt/build/static" "$TMP/kept-link"
+  mkdir -p "$TMP/elsewhere"
+  ln -s "$FAKE/third_party/occt/build/static/src" "$TMP/elsewhere/to-src"
+  given=("$KEPT" "$TMP/kept-link/src" "$TMP/kept-link/./src" "$TMP/elsewhere/to-src/../src")
+  upper="$(printf '%s' "$KEPT" | tr '[:lower:]' '[:upper:]')"
+  [[ ! -d "$upper" ]] || given+=("$upper")
+  for src in "${given[@]}"; do
+    for kinds in static "static shared" shared; do
+      # shellcheck disable=SC2086  # the kinds are separate words
+      run RW_OCCT_SOURCE="$src" RW_OCCT_ROOT="$ROOT" -- $kinds
+      if [[ $STATUS -ne 0 && "$OUT" == *"lies inside"* && "$OUT" != *"MODIFIED"* &&
+        "$(cat "$KEPT/edited.txt" 2>/dev/null)" == "my edit" ]]; then
+        pass "a modified tree in the kept build ($src, $kinds) is refused and kept"
+      else
+        fail "a modified tree in the kept build ($src, $kinds; status $STATUS; edit $([[ -f "$KEPT/edited.txt" ]] && echo kept || echo GONE)): $OUT"
+      fi
+    done
+  done
+else
+  fail "a kept pinned build (status $STATUS): $OUT"
+fi
+
+# Inside the install prefix that a successful build replaces.
+mkdir -p "$ROOT/static/my-src"
+cp "$UP"/*.txt "$ROOT/static/my-src/"
+run RW_OCCT_SOURCE="$ROOT/static/my-src" RW_OCCT_ROOT="$ROOT" -- static
+if [[ $STATUS -ne 0 && "$OUT" == *"lies inside"* && -f "$ROOT/static/my-src/CMakeLists.txt" ]]; then
+  pass "a modified tree inside the install prefix is refused and kept"
+else
+  fail "a modified tree inside the prefix (status $STATUS): $OUT"
+fi
+rm -rf "$ROOT/static/my-src"
+
+# A tree that holds the build folder.
+cp "$UP/CMakeLists.txt" "$FAKE/third_party/occt/CMakeLists.txt"
+run RW_OCCT_SOURCE="$FAKE/third_party/occt" RW_OCCT_ROOT="$ROOT" -- static
+if [[ $STATUS -ne 0 && "$OUT" == *"holds"* && -f "$KEPT/edited.txt" ]]; then
+  pass "a modified tree that holds the build folder is refused"
+else
+  fail "a modified tree holding the build folder (status $STATUS): $OUT"
+fi
+rm -f "$FAKE/third_party/occt/CMakeLists.txt"
+
+# The same tree, copied out of the build folder, builds.
+cp -R "$KEPT" "$TMP/my copy"
+run RW_OCCT_SOURCE="$TMP/my copy" RW_OCCT_ROOT="$ROOT" -- static
+if [[ $STATUS -eq 0 && "$OUT" == *"MODIFIED"* ]] && grep -qx "source=modified tree $TMP/my copy" "$INFO"; then
+  pass "the kept source, copied out of the build folder, builds as modified"
+else
+  fail "a copied-out modified tree (status $STATUS): $OUT"
+fi
+run RW_OCCT_ROOT="$ROOT" -- static
+if [[ $STATUS -ne 0 ]] || ! grep -qx 'modified=no' "$INFO"; then
+  fail "the pinned rebuild after 3b (status $STATUS): $OUT"
 fi
 
 # ---- 4. the release refuses a build that is not of the pinned source --------

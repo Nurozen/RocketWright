@@ -95,7 +95,13 @@ ops -> `TomlStore::preview` -> eval (+library) -> `Checker` -> dry run returns
   call carrying `_meta["lecturn/approval"]` is refused for `project_create`
   whatever the flag, because a paired server can hold an older registration. Socket paths over 103 bytes fall back to
   `$TMPDIR/rw-<hash12>.sock`, recorded in the lock. `RW_MCP_TRACE=1` logs the
-  role on stderr. A directory without `rocketwright.toml` gets no session:
+  role on stderr. Before a `tools/call` with arguments reaches the owner,
+  the relay holds it until the owner's own `tools/list` answers, then
+  checks it there (`owner_check`): a field the owner lists passes (a newer
+  owner's), one it does not is refused (an older owner would ignore it),
+  and an owner that lists nothing or fails to vouches for no field. The
+  relay's own requests use ids starting `rw-relay:`; a client request with
+  such an id is refused, so no answer is ever taken for the other's. A directory without `rocketwright.toml` gets no session:
   contract-fixture doubles only (the app's offline tests). The server tests
   cover both: empty temp dirs (doubles) and copies of `fixtures/simple`
   (`tempProject(prefix, seed)`; real Session and check).
@@ -182,6 +188,35 @@ ops -> `TomlStore::preview` -> eval (+library) -> `Checker` -> dry run returns
   from `tolerances.json` beside the golden (case group), overridden by `tol`;
   setup mismatches (conditions hash, config id, sim name, motor digest)
   unscore every row.
+
+## Exports and the lock (`session/interop_cmd.rs`, `export_parts.rs`)
+
+A part export, or the whole rocket as STL or 3MF, takes the session lock
+twice and builds between the two, so a STEP build of up to a minute never
+holds `model_get` or a patch:
+
+1. `export_start`, under the lock: the gate, the evaluated model with the
+   load errors of source files that do not parse added to its diagnostics
+   (a file that does not load is out of the model, so the export answers
+   with its error), the model check (an error in what the export is built
+   from refuses it; one in a sim, config or engine refuses nothing), the
+   plan, the approval, and every destination judged where it lands
+   (`targets`). It returns an `ExportTicket` with the model hash it saw.
+2. `ExportTicket::compute`, without the lock: every solid and file, or the
+   bytes the one-entry cache kept for the same plan.
+3. `export_end`, under the lock again: a write needs a writable session and
+   the same model hash (else `conflict`, nothing written). Then `deliver`
+   judges every destination again: a folder on the way that was replaced
+   meanwhile (by a link into the project, or another folder) is a
+   `conflict`. It makes the missing folders, asks the disk whether two
+   names are one file (a hidden probe per name: case, Unicode form), and
+   only then writes each file atomically, judging it once more just before.
+
+`ork`, `rasp`, `glb` and `csv` are computed and written in step 1; an error
+that names no component (a missing include, a parameter, a file that does
+not load) refuses them too. A sidecar that quits while a build runs leaves
+with `_exit` (`rw_project::leave_if_building`): a normal exit would destroy
+the STEP kernel's statics under the worker thread.
 
 ## CLI and MCP bodies (M1.30, M1.31; `crates/rw-cli`)
 

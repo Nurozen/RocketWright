@@ -463,7 +463,7 @@ fn programs_the_format_refuses() {
     magic[0] = b'X';
     program_error("wrong magic", &magic);
     let mut version = good.clone();
-    version[4] = 1;
+    version[4] = u8::try_from(BREP_VERSION + 1).unwrap();
     program_error("another version", &version);
     program_error("cut short", &good[..good.len() - 1]);
     let mut trailing = good.clone();

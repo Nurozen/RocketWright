@@ -24,7 +24,10 @@
 //!   arc along its circle, a sampled curve along its end tangent), and the
 //!   model's cavity (`profile.rs`), held at its radius up to that plane. The
 //!   caller chooses (`rw_solid`'s producers: the plain offset unless it
-//!   leaves the model's volume by more than R3.4 allows);
+//!   leaves the model's volume by more than R3.4 allows, or opens or closes
+//!   an end the model's cavity does not, [`model_openings`]). Whether a
+//!   thin wall leaves a cavity at all, where its offset ends on the axis,
+//!   is the model's answer at the part's own station;
 //! - the wall ends where the model's radius function ends. A secant or
 //!   tangent ogive shorter than its radius change (a tangent one with
 //!   `len < rise`) has its circle's centre on the wrong side for (A.5) to
@@ -1115,7 +1118,10 @@ fn bisect(mut lo: f64, mut hi: f64, pred: impl Fn(f64) -> bool) -> (f64, f64) {
 /// `x = 0`: the typed sibling of [`crate::profile::nose_profile`]. `thickness`
 /// is the wall of a shell, measured normal to the surface (0 for a solid
 /// nose); the shoulder stands on the base plane. `cavity` gives the form
-/// of the cavity's ends ([`Cavity`]).
+/// of the cavity's ends ([`Cavity`]). `station` is the body-frame station
+/// of the tip, where the model evaluates the part: it decides only what
+/// the model decides from its own sums there (whether the wall leaves a
+/// cavity at all, see the module text); the contours stay at `x = 0`.
 ///
 /// One closed contour per connected region of the section, fore to aft; see
 /// the module text for the segments and for the cavity. A hollow nose whose
@@ -1135,6 +1141,7 @@ pub fn nose_meridian(
     shoulder: Option<&EvalShoulder>,
     refine: Refine,
     cavity: Cavity,
+    station: f64,
 ) -> Result<Vec<Contour2>, MeridianError> {
     let base = 0.5 * od;
     let finite =
@@ -1152,7 +1159,7 @@ pub fn nose_meridian(
         cavity,
     };
     let f = |xi: f64| shape_radius(shape, param, len, base, xi);
-    let mut pieces = vec![wall.piece(model_wall(&f, len, true, thickness), refine)];
+    let mut pieces = vec![wall.piece(model_wall(&f, station, len, true, thickness), refine)];
     pieces.extend(shoulder_ok(shoulder).and_then(|s| shoulder_piece(len, s)));
     assemble(pieces)
 }
@@ -1163,7 +1170,8 @@ pub fn nose_meridian(
 /// its tip at the narrow end, added to the smaller radius (A.7).
 /// `thickness` is the wall of a shell, measured normal to the surface (0 for
 /// a solid part). The fore shoulder lies at `x < 0`, the aft one past
-/// `x = len`.
+/// `x = len`. `station` is the body-frame station of `x = 0`, as for
+/// [`nose_meridian`].
 ///
 /// One closed contour per connected region of the section, fore to aft; see
 /// the module text. A conical shell without shoulders is four lines with
@@ -1186,6 +1194,7 @@ pub fn transition_meridian(
     aft_shoulder: Option<&EvalShoulder>,
     refine: Refine,
     cavity: Cavity,
+    station: f64,
 ) -> Result<Vec<Contour2>, MeridianError> {
     let (rf, ra) = (0.5 * fore_od, 0.5 * aft_od);
     let (small, big) = (rf.min(ra), rf.max(ra));
@@ -1207,7 +1216,7 @@ pub fn transition_meridian(
         cavity,
     };
     let f = |xi: f64| small + shape_radius(shape, param, len, big - small, xi);
-    let body = wall.piece(model_wall(&f, len, ra >= rf, thickness), refine);
+    let body = wall.piece(model_wall(&f, station, len, ra >= rf, thickness), refine);
     let mut pieces = Vec::with_capacity(3);
     pieces.extend(
         shoulder_ok(fore_shoulder)
@@ -1231,10 +1240,43 @@ pub fn transition_meridian(
 /// the axis) and the shoulders' bores; the volume is their difference, never
 /// below zero.
 ///
+/// `station` is the body-frame station of the part's fore end (of its
+/// shaped length), where the model works its sums; the volume is the same
+/// anywhere but for the last bits, and where the offset ends on the axis
+/// those decide whether the wall leaves a cavity.
+///
 /// `None` for any other kind, and for a part the model gives no profile.
 /// cite: niskanen-2009 sec A.1 p 110-113
 #[must_use]
-pub fn model_volume(shape: &EvalShape) -> Option<f64> {
+pub fn model_volume(shape: &EvalShape, station: f64) -> Option<f64> {
+    let (cav, enclosed) = model_cavity(shape, station)?;
+    Some((enclosed - polyline_volume(&cav)).max(0.0))
+}
+
+/// The radius, metres, of the opening the model's cavity leaves in the
+/// fore and the aft end plane of a nose cone or transition (its shoulders'
+/// ends where it has them), worked as [`model_volume`] works the cavity, at
+/// the part's `station`: 0 where the material closes the end (a solid tip,
+/// a capped or solid shoulder, no cavity at all). A typed cavity that opens
+/// or closes an end the model's does not is another part, however close
+/// its volume.
+///
+/// `None` for any other kind.
+/// cite: niskanen-2009 sec A.1 p 110-113
+#[must_use]
+pub fn model_openings(shape: &EvalShape, station: f64) -> Option<[f64; 2]> {
+    let (cav, _) = model_cavity(shape, station)?;
+    Some(match (cav.first(), cav.last()) {
+        (Some(a), Some(b)) => [a[1], b[1]],
+        _ => [0.0, 0.0],
+    })
+}
+
+/// The model's cavity polyline of a nose cone or transition at `station`
+/// (body-frame `x`, fore to aft, as `profile.rs` builds it), with the
+/// volume its outer surface encloses (m^3). `None` for any other kind.
+fn model_cavity(shape: &EvalShape, station: f64) -> Option<(Vec<Point2>, f64)> {
+    let x0 = station;
     match shape {
         EvalShape::NoseCone {
             shape,
@@ -1246,18 +1288,19 @@ pub fn model_volume(shape: &EvalShape) -> Option<f64> {
         } => {
             let base = 0.5 * od;
             let f = |xi: f64| shape_radius(*shape, *shape_param, *length, base, xi);
+            let x1 = x0 + *length;
             let sh = shoulder_ok(shoulder.as_ref());
             let mut cav = if *thickness > 0.0 {
-                let curve = model_curve(&f, *length, true, MODEL_FINE);
-                model_shell_cavity(&curve, *thickness, 0.0, *length)
+                let curve = model_curve(&f, x0, *length, true, MODEL_FINE);
+                model_shell_cavity(&curve, *thickness, x0, x1)
             } else {
                 Vec::new()
             };
             if let Some(s) = sh {
-                model_aft_bore(&mut cav, *length, s);
+                model_aft_bore(&mut cav, x1, s);
             }
             let enclosed = model_curve_volume(&f, *length) + model_shoulder_volume(sh);
-            Some((enclosed - polyline_volume(&cav)).max(0.0))
+            Some((cav, enclosed))
         }
         EvalShape::Transition {
             shape,
@@ -1272,28 +1315,29 @@ pub fn model_volume(shape: &EvalShape) -> Option<f64> {
             let (rf, ra) = (0.5 * fore_od, 0.5 * aft_od);
             let (small, big) = (rf.min(ra), rf.max(ra));
             let f = |xi: f64| small + shape_radius(*shape, *shape_param, *length, big - small, xi);
+            let x1 = x0 + *length;
             let (shf, sha) = (
                 shoulder_ok(fore_shoulder.as_ref()),
                 shoulder_ok(aft_shoulder.as_ref()),
             );
             let mut cav = if *thickness > 0.0 {
-                let curve = model_curve(&f, *length, ra >= rf, MODEL_FINE);
-                model_shell_cavity(&curve, *thickness, 0.0, *length)
+                let curve = model_curve(&f, x0, *length, ra >= rf, MODEL_FINE);
+                model_shell_cavity(&curve, *thickness, x0, x1)
             } else {
                 Vec::new()
             };
             if let Some(s) = sha {
-                model_aft_bore(&mut cav, *length, s);
+                model_aft_bore(&mut cav, x1, s);
             }
             if let Some(s) = shf {
                 let mut rev: Vec<Point2> = cav.iter().rev().map(|p| [-p[0], p[1]]).collect();
-                model_aft_bore(&mut rev, 0.0, s);
+                model_aft_bore(&mut rev, -x0, s);
                 cav = rev.into_iter().rev().map(|p| [-p[0], p[1]]).collect();
             }
             let enclosed = model_curve_volume(&f, *length)
                 + model_shoulder_volume(shf)
                 + model_shoulder_volume(sha);
-            Some((enclosed - polyline_volume(&cav)).max(0.0))
+            Some((cav, enclosed))
         }
         _ => None,
     }
@@ -1322,7 +1366,7 @@ pub fn model_outer(shape: &EvalShape) -> Vec<Point2> {
         } => {
             let base = 0.5 * od;
             let f = |xi: f64| shape_radius(*shape, *shape_param, *length, base, xi);
-            let mut p = model_curve(&f, *length, true, MODEL_OUTER);
+            let mut p = model_curve(&f, 0.0, *length, true, MODEL_OUTER);
             if let Some(s) = shoulder_ok(shoulder.as_ref()) {
                 p.push([*length, 0.5 * s.od]);
                 p.push([*length + s.length, 0.5 * s.od]);
@@ -1347,7 +1391,7 @@ pub fn model_outer(shape: &EvalShape) -> Vec<Point2> {
                 p.push([-s.length, 0.5 * s.od]);
                 p.push([0.0, 0.5 * s.od]);
             }
-            p.extend(model_curve(&f, *length, ra >= rf, MODEL_OUTER));
+            p.extend(model_curve(&f, 0.0, *length, ra >= rf, MODEL_OUTER));
             if let Some(s) = shoulder_ok(aft_shoulder.as_ref()) {
                 p.push([*length, 0.5 * s.od]);
                 p.push([*length + s.length, 0.5 * s.od]);
@@ -1381,8 +1425,8 @@ pub fn model_outer(shape: &EvalShape) -> Vec<Point2> {
                 return vec![[0.0, r], [*length, r]];
             }
             let dome = |xi: f64| ellipsoid_radius(h, r, xi);
-            let mut p = model_curve(&dome, h, true, MODEL_OUTER / 2);
-            let aft = model_curve(&dome, h, false, MODEL_OUTER / 2)
+            let mut p = model_curve(&dome, 0.0, h, true, MODEL_OUTER / 2);
+            let aft = model_curve(&dome, 0.0, h, false, MODEL_OUTER / 2)
                 .into_iter()
                 .map(|q| [q[0] + *length - h, q[1]]);
             if *length - 2.0 * h > 0.0 {
@@ -1460,14 +1504,21 @@ fn model_curve_volume(r: &impl Fn(f64) -> f64, len: f64) -> f64 {
     (4.0 * polyline_volume(&fine) - polyline_volume(&coarse)) / 3.0
 }
 
-/// The curve sampled at `xi = len u^2` and placed fore to aft, the tip fore
-/// or aft.
-fn model_curve(r: &impl Fn(f64) -> f64, len: f64, tip_fore: bool, n: usize) -> Vec<Point2> {
+/// The curve sampled at `xi = len u^2` and placed fore to aft from the
+/// station `x0`, the tip fore or aft, as `profile.rs`'s `sample_curve`
+/// places it.
+fn model_curve(
+    r: &impl Fn(f64) -> f64,
+    x0: f64,
+    len: f64,
+    tip_fore: bool,
+    n: usize,
+) -> Vec<Point2> {
     let mut pts: Vec<Point2> = (0..=n)
         .map(|k| {
             let u = k as f64 / n as f64;
             let xi = len * u * u;
-            let x = if tip_fore { xi } else { len - xi };
+            let x = if tip_fore { x0 + xi } else { x0 + len - xi };
             [x, r(xi).max(0.0)]
         })
         .collect();
@@ -1477,15 +1528,21 @@ fn model_curve(r: &impl Fn(f64) -> f64, len: f64, tip_fore: bool, n: usize) -> V
     pts
 }
 
-/// The wall `t` of a shaped part whose radius is `r(xi)`, or 0 where the
-/// model leaves it no cavity: where the model's offset, walked fore to aft,
-/// ends under the axis ([`model_offset`] is empty). A transition that
-/// narrows aft to a point (or to less than its wall, along the normal) is
-/// solid in the model however thin its wall, and so in every export;
-/// the narrow end fore gives a solid tip instead, which the cavity forms
-/// draw themselves.
-fn model_wall(r: &impl Fn(f64) -> f64, len: f64, tip_fore: bool, t: f64) -> f64 {
-    let hollow = t > 0.0 && !model_offset(&model_curve(r, len, tip_fore, MODEL_FINE), t).is_empty();
+/// The wall `t` of a shaped part whose radius is `r(xi)`, its fore end at
+/// the body-frame station `x0`, or 0 where the model leaves it no cavity:
+/// where the model's offset, walked fore to aft, ends under the axis
+/// ([`model_offset`] is empty). A transition that narrows aft to a point
+/// (or to less than its wall, along the normal) is solid in the model
+/// however thin its wall, and so in every export; the narrow end fore gives
+/// a solid tip instead, which the cavity forms draw themselves.
+///
+/// It is worked at the part's own station, as the model works it: where
+/// the offset ends on the axis to the last bit, the rounding of the
+/// stations decides, and only the model's own stations decide it as the
+/// model does.
+fn model_wall(r: &impl Fn(f64) -> f64, x0: f64, len: f64, tip_fore: bool, t: f64) -> f64 {
+    let hollow =
+        t > 0.0 && !model_offset(&model_curve(r, x0, len, tip_fore, MODEL_FINE), t).is_empty();
     if hollow { t } else { 0.0 }
 }
 
@@ -2094,6 +2151,7 @@ mod tests {
                                 None,
                                 refine,
                                 cavity,
+                                0.0,
                             )
                         };
                         assert_eq!(narrowing(t), narrowing(0.0), "{what}");
@@ -2109,11 +2167,11 @@ mod tests {
                             fore_shoulder: None,
                             aft_shoulder: None,
                         };
-                        let hollow =
-                            model_volume(&model(t)).unwrap() < model_volume(&model(0.0)).unwrap();
+                        let hollow = model_volume(&model(t), 0.0).unwrap()
+                            < model_volume(&model(0.0), 0.0).unwrap();
                         let widening = |t: f64| {
                             transition_meridian(
-                                shape, param, len, 0.0, od, t, None, None, refine, cavity,
+                                shape, param, len, 0.0, od, t, None, None, refine, cavity, 0.0,
                             )
                         };
                         assert_eq!(widening(t) != widening(0.0), hollow, "{what}");

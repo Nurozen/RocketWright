@@ -34,7 +34,7 @@
       "items": {
         "type": "string"
       },
-      "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold. Every\noption below except `dry_run` needs `components`."
+      "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold.\n`include_children`, `merge`, `instances`, `placement` and `bed` choose\nor place parts and need `components`; `tolerance`, `tab_slots`,\n`slot_clearance` and `min_wall` also apply to the whole rocket as\n`stl` or `3mf`; `dry_run` and `approved` apply to every export."
     },
     "include_children": {
       "type": "boolean",

@@ -395,12 +395,13 @@ impl Solid {
     }
 
     /// The shape as the bytes of an AP214 STEP file in millimetres, one
-    /// product. Any character of a header field outside printable ASCII is
-    /// written as ISO 10303-21's `\X2\` or `\X4\` directive
-    /// ([`crate::part21::encode`]).
+    /// product. Any character of a header field outside printable ASCII,
+    /// and any backslash, is written as ISO 10303-21's `\X2\` or `\X4\`
+    /// directive ([`crate::part21::escape`], [`crate::part21::encode`]), so
+    /// every field reads back as given.
     pub fn write_step(&self, header: &StepHeader<'_>) -> Result<Vec<u8>> {
         let c = |s: &str| {
-            CString::new(s)
+            CString::new(crate::part21::escape(s))
                 .map_err(|_| Error::new(ErrorKind::Write, "a STEP header field holds a NUL"))
         };
         let fields = [

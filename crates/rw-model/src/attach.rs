@@ -314,10 +314,11 @@ pub fn derive(components: &BTreeMap<String, Component>, diags: &mut Vec<Diagnost
 
     // Parents and containment, targets first.
     let order = tree.order.clone();
-    // The parent and containment each D10 cut would have had without D10:
-    // a part that is not a cut (or a cut that D10 leaves out, with no
-    // `od`), placed against such a cut's anchor, resolves through these, as
-    // it did before.
+    // The parent and containment every cut would have had without D10,
+    // whether D10 named its parent directly or it took a D10 cut's parent
+    // through a chain of cuts: a part that is not a cut (or a cut that D10
+    // leaves out, with no `od`), placed against any such cut's anchor,
+    // resolves through these, as it would without D10.
     let mut plain: BTreeMap<String, (Option<String>, AnchorKind)> = BTreeMap::new();
     for id in &order {
         let Some((tid, tanchor)) = tree.nodes[id].target.clone() else {
@@ -325,11 +326,13 @@ pub fn derive(components: &BTreeMap<String, Component>, diags: &mut Vec<Diagnost
         };
         let ty = tree.nodes[id].ty;
         let mut tnode = tree.nodes[&tid].clone();
-        if (!components[id].cut || od_from_bore(&components[id].kind))
-            && let Some((p, k)) = plain.get(&tid)
-        {
-            tnode.parent.clone_from(p);
-            tnode.containment = *k;
+        let mut plain_tnode = tnode.clone();
+        if let Some((p, k)) = plain.get(&tid) {
+            plain_tnode.parent.clone_from(p);
+            plain_tnode.containment = *k;
+        }
+        if !components[id].cut || od_from_bore(&components[id].kind) {
+            tnode = plain_tnode.clone();
         }
         let akind = anchor_kind(&tanchor);
         // D10: a cut names the ring, bulkhead or engine block it removes
@@ -346,23 +349,28 @@ pub fn derive(components: &BTreeMap<String, Component>, diags: &mut Vec<Diagnost
         };
         let d10 = cuts_solid(&tid, tnode.ty);
         // The rules other than D10.
-        let (parent, kind) = if akind == AnchorKind::Inner && CONTAINERS.contains(&tnode.ty) {
-            (tid.clone(), AnchorKind::Inner)
-        } else if akind == AnchorKind::Surface && BODY.contains(&tnode.ty) {
-            (tid.clone(), AnchorKind::Surface)
-        } else if tnode.containment == AnchorKind::Axial || tnode.parent.is_none() {
-            (tid.clone(), natural_kind(ty))
-        } else {
-            (
-                tnode.parent.clone().unwrap_or(tid.clone()),
-                natural_kind(ty),
-            )
+        let rules = |tnode: &Node| {
+            if akind == AnchorKind::Inner && CONTAINERS.contains(&tnode.ty) {
+                (tid.clone(), AnchorKind::Inner)
+            } else if akind == AnchorKind::Surface && BODY.contains(&tnode.ty) {
+                (tid.clone(), AnchorKind::Surface)
+            } else if tnode.containment == AnchorKind::Axial || tnode.parent.is_none() {
+                (tid.clone(), natural_kind(ty))
+            } else {
+                (
+                    tnode.parent.clone().unwrap_or(tid.clone()),
+                    natural_kind(ty),
+                )
+            }
         };
+        if components[id].cut {
+            let (p, k) = rules(&plain_tnode);
+            plain.insert(id.clone(), (Some(p), k));
+        }
         let (parent, kind) = if d10 {
-            plain.insert(id.clone(), (Some(parent), kind));
             (tid.clone(), AnchorKind::Inner)
         } else {
-            (parent, kind)
+            rules(&tnode)
         };
         let pty = tree.nodes[&parent].ty;
         // The cut pair is not in the rule table, which lists what may sit
@@ -626,6 +634,40 @@ mod tests {
             ("shelf", "body"),
             ("pipe", "body"),
             ("in_block", "block"),
+            ("by_block_cut", "mount"),
+        ] {
+            assert_eq!(
+                parent_of(&t, id),
+                (Some(parent.to_string()), AnchorKind::Inner),
+                "{id}"
+            );
+        }
+    }
+
+    /// A real part placed against any cut of a chain that starts at a ring
+    /// cut resolves as before D10, however long the chain is.
+    #[test]
+    fn a_part_attached_further_along_a_cut_chain_resolves_as_before() {
+        let c = with_solids(json!({
+            "vent": hole("ring.fore", true),
+            "vent2": hole("vent.fore", true),
+            "vent3": hole("vent2.aft", true),
+            "shelf": {"type": "bulkhead", "attach": {"to": "vent2.fore", "at": "aft"}, "length": "3 mm"},
+            "pipe": {"type": "inner_tube", "attach": {"to": "vent3.aft", "at": "fore"},
+                "length": "10 mm", "od": "10 mm"},
+            "in_block": hole("block.fore", true),
+            "in_block2": hole("in_block.fore", true),
+            "by_block_cut": hole("in_block2.fore", false),
+        }));
+        let mut d = Vec::new();
+        let t = derive(&c, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        for (id, parent) in [
+            ("vent2", "ring"),
+            ("vent3", "ring"),
+            ("shelf", "body"),
+            ("pipe", "body"),
+            ("in_block2", "block"),
             ("by_block_cut", "mount"),
         ] {
             assert_eq!(

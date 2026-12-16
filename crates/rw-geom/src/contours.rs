@@ -85,7 +85,10 @@ pub fn tube_contour(x0: f64, len: f64, od: f64, id: f64) -> Option<Contour2> {
 /// half to thin the samples with.
 ///
 /// `cavity` is the form of a shelled nose's or transition's cavity ends
-/// ([`Cavity`]); every other kind ignores it.
+/// ([`Cavity`]); every other kind ignores it. `station` is the body-frame
+/// station of the part's fore end (`EvalComponent::x_fore`), where the
+/// model works out whether a nose's or transition's wall leaves a cavity;
+/// the contours stay at `x = 0` whatever it is.
 ///
 /// Answered: `nose_cone`, `transition` and `tank` (see [`crate::meridian`]),
 /// `body_tube`, `inner_tube`, `coupler`, `centering_ring`, `bulkhead`,
@@ -103,6 +106,7 @@ pub fn component_contours(
     shape: &EvalShape,
     tol: f64,
     cavity: Cavity,
+    station: f64,
 ) -> Result<Vec<Contour2>, MeridianError> {
     Ok(match shape {
         EvalShape::BodyTube { length, od, id }
@@ -133,6 +137,7 @@ pub fn component_contours(
             shoulder.as_ref(),
             Refine::Tol(tol),
             cavity,
+            station,
         )?,
         EvalShape::Transition {
             shape,
@@ -154,6 +159,7 @@ pub fn component_contours(
             aft_shoulder.as_ref(),
             Refine::Tol(tol),
             cavity,
+            station,
         )?,
         EvalShape::Tank {
             length,
@@ -528,13 +534,14 @@ fn elliptical_outline(
     Some(Contour2::Path { start, segs })
 }
 
-/// A freeform planform with the tab cut into its root run. The model's
-/// outline starts and ends on the root, so its root run is the run of
-/// points on the root through the closing edge between its last and first
-/// points, which may hold more points than those two (a point on the root
-/// in between). Its ends are the ends of the fin's root ([`fin_root`]),
-/// which the tab, its slot and the model take, unless the outline also
-/// comes down to the root elsewhere; a tab must then lie within this run.
+/// A freeform planform with the tab cut into a run of its root. The
+/// model's outline starts and ends on the root; a root run is a run of
+/// consecutive points on the root, the first through the closing edge
+/// between its last and first points. When that run is all of the fin's
+/// root ([`fin_root`]), the tab, its slot and the model take its ends.
+/// When the outline comes down to the root more than once, a tab must lie
+/// within one uninterrupted run, whichever it is: past its ends the outline
+/// goes up from the root and comes back down to it.
 fn freeform_outline(fins: &EvalFinCommon, points: &[Point2]) -> Option<Contour2> {
     let mut points = freeform_points(points);
     let n = points.len();
@@ -550,7 +557,7 @@ fn freeform_outline(fins: &EvalFinCommon, points: &[Point2]) -> Option<Contour2>
             a[0] * b[1] - b[0] * a[1]
         })
         .sum();
-    // Counter-clockwise, the root run is travelled from the leading edge to
+    // Counter-clockwise, a root run is travelled from the leading edge to
     // the trailing edge.
     if twice_area < 0.0 {
         points.reverse();
@@ -566,37 +573,58 @@ fn freeform_outline(fins: &EvalFinCommon, points: &[Point2]) -> Option<Contour2>
     while end + 1 < start && on_root(&points[end + 1]) {
         end += 1;
     }
-    let run: Vec<Point2> = points[start..]
+    // The outline from the closing run's first point: that run is
+    // `ring[..closing]`, the other runs follow in the rest.
+    let ring: Vec<Point2> = points[start..]
         .iter()
-        .chain(&points[..=end])
+        .chain(&points[..start])
         .copied()
         .collect();
-    // Along the root the run only goes aft; one that turns back is no root.
-    if run.windows(2).any(|w| !above(w[1][0], w[0][0])) {
+    let closing = n - start + end + 1;
+    let mut runs: Vec<(usize, usize)> = vec![(0, closing - 1)];
+    let mut i = closing;
+    while i < n {
+        let mut j = i;
+        while j + 1 < n && on_root(&ring[i]) && on_root(&ring[j + 1]) {
+            j += 1;
+        }
+        if j > i {
+            runs.push((i, j));
+        }
+        i = j + 1;
+    }
+    // Along the root a run only goes aft; one that turns back is no root.
+    let goes_aft = |(a, b): (usize, usize)| ring[a..=b].windows(2).all(|w| above(w[1][0], w[0][0]));
+    if !goes_aft(runs[0]) {
         return None;
     }
-    let (le, te) = (run[0], run[run.len() - 1]);
     let tab = fins
         .tab
         .as_ref()
         .filter(|t| t.height > 0.0 && t.length > 0.0);
-    if let Some(t) = tab {
-        if !above(te[0] - le[0], MERGE) {
-            return None;
+    let (a, b) = match tab {
+        None => runs[0],
+        Some(t) => {
+            let (le, te) = (ring[0], ring[closing - 1]);
+            let whole = root_extent(&points).is_some_and(|[lo, hi]| lo == le[0] && hi == te[0]);
+            // Written so that a value that is not a number is not within.
+            let within = |&&(a, b): &&(usize, usize)| {
+                t.offset >= ring[a][0] - MERGE && t.offset + t.length <= ring[b][0] + MERGE
+            };
+            let run = if whole {
+                runs[0]
+            } else {
+                *runs.iter().find(within)?
+            };
+            if !goes_aft(run) || !above(ring[run.1][0] - ring[run.0][0], MERGE) {
+                return None;
+            }
+            run
         }
-        // An outline cut down to the root line elsewhere too has more root
-        // than this run (the model's root is all of it). A tab may then
-        // hang only from this run, not past its ends, where the outline
-        // goes up from the root and comes back down to it.
-        let whole = root_extent(&points).is_some_and(|[lo, hi]| lo == le[0] && hi == te[0]);
-        // Written so that a value that is not a number is not within.
-        let within = t.offset >= le[0] - MERGE && t.offset + t.length <= te[0] + MERGE;
-        if !whole && !within {
-            return None;
-        }
-    }
-    let mut p = root_run(fins, le[0], te[0])?;
-    p.extend_from_slice(&points[end + 1..start]);
+    };
+    let mut p = root_run(fins, ring[a][0], ring[b][0])?;
+    p.extend_from_slice(&ring[b + 1..]);
+    p.extend_from_slice(&ring[..a]);
     closed_polygon(&p)
 }
 
@@ -837,7 +865,7 @@ mod tests {
         for s in &shapes {
             assert!(contours_supported(s), "{s:?}");
             assert_eq!(
-                component_contours(s, 1.0e-5, Cavity::Offset),
+                component_contours(s, 1.0e-5, Cavity::Offset, 0.0),
                 Ok(want.clone()),
                 "{s:?}"
             );
@@ -845,14 +873,14 @@ mod tests {
         let disc = EvalShape::Bulkhead { length, od };
         assert!(contours_supported(&disc));
         assert_eq!(
-            component_contours(&disc, 1.0e-5, Cavity::Offset),
+            component_contours(&disc, 1.0e-5, Cavity::Offset, 0.0),
             Ok(vec![tube_contour(0.0, length, od, 0.0).expect("disc")])
         );
         // A supported kind with no wall has no material.
         let no_wall = EvalShape::BodyTube { length, od, id: od };
         assert!(contours_supported(&no_wall));
         assert_eq!(
-            component_contours(&no_wall, 1.0e-5, Cavity::Offset),
+            component_contours(&no_wall, 1.0e-5, Cavity::Offset, 0.0),
             Ok(Vec::new())
         );
     }
@@ -862,7 +890,7 @@ mod tests {
         let s = fin(Some(KIT_TAB), KIT);
         assert!(!contours_supported(&s));
         assert_eq!(
-            component_contours(&s, 1.0e-5, Cavity::Offset),
+            component_contours(&s, 1.0e-5, Cavity::Offset, 0.0),
             Ok(Vec::new())
         );
         assert_eq!(
@@ -1273,5 +1301,53 @@ mod tests {
             fin_outline(&freeform(Some([0.004, 0.06, 0.02]), &u), 1e-5),
             None
         );
+    }
+
+    #[test]
+    fn fin_outline_tab_stands_on_any_run_of_the_root() {
+        // The same U cut: a tab wholly on the aft run (70 to 100 mm) is cut
+        // into that run, as one on the fore run is into that one, in
+        // either order of the points.
+        let u = [
+            [0.0, 0.0],
+            [0.0, 0.04],
+            [0.1, 0.04],
+            [0.1, 0.0],
+            [0.07, 0.0],
+            [0.07, 0.02],
+            [0.03, 0.02],
+            [0.03, 0.0],
+        ];
+        let mut back = u;
+        back.reverse();
+        let body = 0.1 * 0.04 - 0.04 * 0.02;
+        for points in [&u, &back] {
+            for tab in [
+                [0.004, 0.02, 0.075],
+                [0.004, 0.03, 0.07],
+                [0.004, 0.01, 0.0],
+            ] {
+                let outline = fin_outline(&freeform(Some(tab), points), 1e-5)
+                    .unwrap_or_else(|| panic!("{tab:?}"));
+                assert!(
+                    (area(&outline) - body - tab[0] * tab[1]).abs() < 1e-12,
+                    "{tab:?}"
+                );
+                let low: Vec<Point2> = corners(&outline)
+                    .into_iter()
+                    .filter(|p| p[1] < 0.0)
+                    .collect();
+                assert_eq!(
+                    low,
+                    [[tab[2], -tab[0]], [tab[2] + tab[1], -tab[0]]],
+                    "{tab:?}"
+                );
+            }
+            // Past the aft run's ends, into the cut or past the trailing
+            // edge, it is no single outline.
+            for tab in [[0.004, 0.02, 0.06], [0.004, 0.02, 0.09]] {
+                assert_eq!(fin_outline(&freeform(Some(tab), points), 1e-5), None);
+            }
+        }
     }
 }

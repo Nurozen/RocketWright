@@ -162,14 +162,18 @@ fn export_tool_args(a: &ExportArgs) -> Result<Value, ApiError> {
             args[key] = json!(v);
         }
     }
-    for (key, flag, value) in [
-        ("tolerance", "--tolerance", &a.tolerance),
-        ("slot_clearance", "--slot-clearance", &a.slot_clearance),
-        ("min_wall", "--min-wall", &a.min_wall),
+    for (key, flag, value, zero) in [
+        ("tolerance", "--tolerance", &a.tolerance, false),
+        (
+            "slot_clearance",
+            "--slot-clearance",
+            &a.slot_clearance,
+            true,
+        ),
+        ("min_wall", "--min-wall", &a.min_wall, true),
     ] {
         if let Some(v) = value {
-            length_flag(flag, v)?;
-            args[key] = json!(v);
+            args[key] = json!(length_flag(flag, v, zero)?);
         }
     }
     if let Some(bed) = &a.bed {
@@ -179,9 +183,10 @@ fn export_tool_args(a: &ExportArgs) -> Result<Value, ApiError> {
                 "--bed takes three lengths, <x>,<y>,<z> (e.g. 256mm,256mm,256mm), not `{bed}`"
             )));
         }
-        for side in &sides {
-            length_flag("--bed", side)?;
-        }
+        let sides = sides
+            .iter()
+            .map(|side| length_flag("--bed", side, false))
+            .collect::<Result<Vec<String>, ApiError>>()?;
         args["bed"] = json!(sides);
     }
     if a.dry_run {
@@ -190,17 +195,37 @@ fn export_tool_args(a: &ExportArgs) -> Result<Value, ApiError> {
     Ok(args)
 }
 
-/// Refuses a length flag the session would not read, in the words `rw set`
-/// uses for the same mistake (`RW-E021 unit-missing` for a bare number).
-/// Only the text is checked here; the range is the session's.
-fn length_flag(flag: &str, text: &str) -> Result<(), ApiError> {
-    match rw_units::parse_for(text, rw_units::DimKind::Length) {
+/// The text a length flag sends to the session, or its refusal in the
+/// words `rw set` uses for the same mistake (`RW-E021 unit-missing` for a
+/// bare number). A bare `0` needs no unit where 0 is a value the option
+/// takes (`zero`: `--min-wall 0` turns the check off, `--slot-clearance 0`
+/// is a tight fit) and is sent as `0 mm`; elsewhere it is refused like any
+/// other bare number. Only the text is checked here; the range is the
+/// session's.
+fn length_flag(flag: &str, text: &str, zero: bool) -> Result<String, ApiError> {
+    let bare = text.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+    if bare == Some(0.0) && zero {
+        return Ok("0 mm".to_string());
+    }
+    let parsed = if bare.is_some() {
+        // A bare number, 0 included: the unit is missing, as `rw set`
+        // says of a length.
+        Err(rw_units::UnitError::UnitMissing {
+            expected: rw_units::DimKind::Length,
+        })
+    } else {
+        rw_units::parse_for(text, rw_units::DimKind::Length).map(|_| ())
+    };
+    match parsed {
         // A unit of another kind passes the schema; the session names it
         // by its field (`` `min_wall`: expected a unit of m, found kg ``).
-        Ok(_) | Err(rw_units::UnitError::DimensionMismatch { .. }) => Ok(()),
+        Ok(()) | Err(rw_units::UnitError::DimensionMismatch { .. }) => Ok(text.to_string()),
         Err(e) => {
-            let example = match e {
-                rw_units::UnitError::UnitMissing { .. } => format!("{} mm", text.trim()),
+            let example = match (&e, bare) {
+                (rw_units::UnitError::UnitMissing { .. }, Some(v)) if v != 0.0 => {
+                    format!("{} mm", text.trim())
+                }
+                _ if flag == "--bed" => "256 mm".to_string(),
                 _ => "0.2 mm".to_string(),
             };
             let mut err = usage(format!("{flag} `{text}`: {e}"));
@@ -687,14 +712,45 @@ mod tests {
             })
             .is_ok()
         );
-        // With a unit, or `0`, the flags pass to the session as typed.
+        // With a unit the flags pass to the session as typed; a bare `0`
+        // where 0 is a value the option takes is sent as `0 mm`.
         let v = dry(ExportArgs {
             tolerance: Some("0.02mm".into()),
             min_wall: Some("0".into()),
+            slot_clearance: Some("0.0".into()),
             ..ExportArgs::default()
         })
         .unwrap();
         assert_eq!(v["tolerance"], "0.02mm");
-        assert_eq!(v["min_wall"], "0");
+        assert_eq!(v["min_wall"], "0 mm");
+        assert_eq!(v["slot_clearance"], "0 mm");
+        // Where 0 is not a value the option takes, a bare `0` gets the
+        // words of any other bare number.
+        for (a, flag) in [
+            (
+                ExportArgs {
+                    tolerance: Some("0".into()),
+                    ..ExportArgs::default()
+                },
+                "--tolerance `0`",
+            ),
+            (
+                ExportArgs {
+                    bed: Some("0,0,0".into()),
+                    ..ExportArgs::default()
+                },
+                "--bed `0`",
+            ),
+        ] {
+            let e = dry(a).unwrap_err();
+            assert!(e.message.starts_with(flag), "{}", e.message);
+            assert!(
+                e.message.contains("unit-missing: a length needs a unit"),
+                "{}",
+                e.message
+            );
+            let hint = e.hint.unwrap();
+            assert!(!hint.contains("\"0 mm\""), "{hint}");
+        }
     }
 }

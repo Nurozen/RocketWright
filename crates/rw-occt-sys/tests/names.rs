@@ -74,7 +74,7 @@ fn names_outside_printable_ascii_are_written_as_directives() {
     // The product line may be wrapped by the writer: look at the whole
     // entity, line breaks taken out.
     let flat = text.replace(['\n', '\r'], "");
-    let want = "'Bob''s Flosse \\X2\\00FC\\X0\\ \\X2\\9CCD\\X0\\ \\X4\\0001F680\\X0\\ a\\\\b\\X2\\0009\\X0\\tab\\X2\\000A\\X0\\line (fins)'";
+    let want = "'Bob''s Flosse \\X2\\00FC\\X0\\ \\X2\\9CCD\\X0\\ \\X4\\0001F680\\X0\\ a\\X2\\005C\\X0\\b\\X2\\0009\\X0\\tab\\X2\\000A\\X0\\line (fins)'";
     let at = flat.find("PRODUCT('").expect("a product");
     let entity = &flat[at..at + flat[at..].find(';').expect("its end")];
     assert!(entity.starts_with(&format!("PRODUCT({want},")), "{entity}");
@@ -159,4 +159,101 @@ fn a_long_outline_reads_back_without_the_costly_repairs() {
         times.push(seconds);
     }
     assert!(times[1] < 40.0, "{times:?}");
+}
+
+/// The text of an ISO 10303-21 string body (between its quotes) as a
+/// reader decodes it: line breaks are layout and dropped, `''` is a quote,
+/// `\\` a backslash, `\X2\`/`\X4\` runs closed by `\X0\` are code points,
+/// `\X\hh` one octet of ISO 8859-1.
+fn decode(body: &str) -> String {
+    let b: Vec<char> = body.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+    let s: String = b.iter().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    let at = |i: usize, p: &str| s.get(i..).is_some_and(|r| r.starts_with(p));
+    while i < s.len() {
+        if at(i, "''") {
+            out.push('\'');
+            i += 2;
+        } else if at(i, "\\\\") {
+            out.push('\\');
+            i += 2;
+        } else if at(i, "\\X2\\") || at(i, "\\X4\\") {
+            let w = if at(i, "\\X2\\") { 4 } else { 8 };
+            i += 4;
+            while !at(i, "\\X0\\") {
+                let hex = &s[i..i + w];
+                out.push(char::from_u32(u32::from_str_radix(hex, 16).expect("hex")).expect("char"));
+                i += w;
+            }
+            i += 4;
+        } else if at(i, "\\X\\") {
+            let v = u8::from_str_radix(&s[i + 3..i + 5], 16).expect("hex");
+            out.push(char::from(v));
+            i += 5;
+        } else {
+            assert!(!at(i, "\\"), "a lone backslash at {i} in {s}");
+            let c = s[i..].chars().next().unwrap();
+            out.push(c);
+            i += c.len_utf8();
+        }
+    }
+    out
+}
+
+/// The first string argument of the file's `PRODUCT` entity, its body
+/// between the quotes, line breaks kept.
+fn product_body(text: &str) -> &str {
+    let at = text.find("PRODUCT(").expect("a product") + "PRODUCT(".len();
+    let rest = text[at..].trim_start();
+    let rest = rest.strip_prefix('\'').expect("a string");
+    let mut k = 0;
+    let bytes = rest.as_bytes();
+    loop {
+        if bytes[k] == b'\'' {
+            if bytes.get(k + 1) == Some(&b'\'') {
+                k += 2;
+                continue;
+            }
+            return &rest[..k];
+        }
+        k += 1;
+    }
+}
+
+#[test]
+fn long_names_and_names_holding_backslashes_read_back_as_given() {
+    let solid = cube();
+    let names = [
+        // Long runs with no space, where the writer wraps its line.
+        "\u{5927}\u{578b}\u{30ed}\u{30b1}\u{30c3}\u{30c8}\u{7528}\u{306e}\u{5c3e}\u{7ffc}\u{30bb}\u{30c3}\u{30c8}\u{4e09}\u{679a}\u{7d44}\u{5408}\u{677f}\u{88fd}\u{7b2c}\u{4e8c}\u{7248}\u{6539}\u{826f}\u{578b}\u{9ad8}\u{901f}\u{98db}\u{884c}\u{7528} (fins)".to_string(),
+        format!("{} (fins)", "\u{416}".repeat(60)),
+        format!("{} (fins)", "\u{1F680}".repeat(40)),
+        format!("{} (fins)", "a\u{e9}".repeat(70)),
+        // The text of directives, which must stay text.
+        "fins \\N\\ \\T\\ \\X2\\00FC\\X0\\ \\X\\E9 \\S\\a \\PA\\ end\\ (fins)".to_string(),
+        format!("{}\\X2\\00FC\\X0\\ (fins)", "x".repeat(75)),
+    ];
+    for name in &names {
+        let step = solid
+            .write_step(&StepHeader {
+                name: "fins.step",
+                product: name,
+                ..StepHeader::default()
+            })
+            .expect("write");
+        let bad = step
+            .iter()
+            .filter(|b| !((0x20..=0x7E).contains(*b) || **b == b'\n' || **b == b'\r'))
+            .count();
+        let text = String::from_utf8_lossy(&step);
+        assert_eq!(bad, 0, "{name}: bytes outside the basic alphabet");
+        assert_eq!(
+            &decode(product_body(&text)),
+            name,
+            "{}",
+            product_body(&text)
+        );
+        Solid::read_step(&step).expect("read back");
+    }
 }

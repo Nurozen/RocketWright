@@ -361,3 +361,190 @@ fn parts_on_tapered_and_curved_parents_merge() {
         failed.join("\n")
     );
 }
+
+/// The pieces of the one solid a merge writes, or the error.
+fn merged_parts(project: &Path, format: &str, args: &[&str]) -> Result<u64, String> {
+    let mut all = vec!["export", format];
+    all.extend(args);
+    all.extend(["--merge", "--dry-run", "--json"]);
+    let o = rw(project, &all);
+    if !o.status.success() {
+        return Err(String::from_utf8_lossy(&o.stderr).trim().to_string());
+    }
+    let v: Value = serde_json::from_slice(&o.stdout).expect("JSON");
+    match v["solids"].as_array().map(Vec::as_slice) {
+        Some([solid]) => Ok(solid["parts"].as_u64().unwrap_or(0)),
+        _ => Err(format!("not one solid: {v}")),
+    }
+}
+
+/// A project of a parent `p` and a child `c` alone.
+fn pair(parent: &str, child: &str) -> TempProject {
+    let project = TempProject::new();
+    std::fs::write(
+        project.path().join("rocketwright.toml"),
+        "format = 1\nname = \"m\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.path().join("rocket.rw.toml"),
+        format!("name = \"m\"\n[c.p]\n{parent}\n\n[c.c]\n{child}\n"),
+    )
+    .unwrap();
+    project
+}
+
+const OGIVE_NOSE: &str = "type = \"nose_cone\"\nshape = \"ogive\"\nlength = \"200 mm\"\nod = \"60 mm\"\nthickness = \"2 mm\"";
+const POWER_NOSE: &str = "type = \"nose_cone\"\nshape = \"power\"\nshape_param = 0.5\nlength = \"200 mm\"\nod = \"60 mm\"\nthickness = \"2 mm\"";
+const WIDENING: &str = "type = \"transition\"\nshape = \"conical\"\nlength = \"200 mm\"\nfore_od = \"36 mm\"\naft_od = \"60 mm\"\nthickness = \"2 mm\"";
+const TUBE: &str = "type = \"body_tube\"\nlength = \"200 mm\"\nod = \"60 mm\"\nid = \"56 mm\"";
+const TRAPEZOIDAL: &str = "type = \"trapezoidal_fin_set\"\ncount = 4\nroot_chord = \"60 mm\"\ntip_chord = \"30 mm\"\nspan = \"40 mm\"\nsweep = \"20 mm\"\nthickness = \"3 mm\"";
+const ELLIPTICAL: &str = "type = \"elliptical_fin_set\"\ncount = 3\nroot_chord = \"60 mm\"\nspan = \"40 mm\"\nthickness = \"3 mm\"";
+
+/// Merges of fins on noses, transitions and a tube that once wrote: fins
+/// flush with an ogive nose's base, flush with the aft end of a widening
+/// transition, airfoil fins on a power nose, rounded fins canted on a tube.
+/// Each writes one solid of one piece in every format.
+#[test]
+fn fins_flush_with_ends_shaped_and_canted_merge_whole() {
+    let cases: Vec<(String, &str, String)> = {
+        let mut v = Vec::new();
+        for section in ["square", "airfoil", "wedge"] {
+            v.push((
+                format!("ogive nose base {section}"),
+                OGIVE_NOSE,
+                format!("{ELLIPTICAL}\nattach = {{ to = \"p.base\", at = \"root_te\" }}\ncross_section = \"{section}\""),
+            ));
+        }
+        for section in ["square", "airfoil"] {
+            v.push((
+                format!("widening aft {section}"),
+                WIDENING,
+                format!("{TRAPEZOIDAL}\nattach = {{ to = \"p.aft\", at = \"root_te\" }}\ncross_section = \"{section}\""),
+            ));
+        }
+        v.push((
+            "power nose airfoil".into(),
+            POWER_NOSE,
+            format!("{TRAPEZOIDAL}\nattach = {{ to = \"p.tip\", at = \"root_le\", offset = \"120 mm\" }}\ncross_section = \"airfoil\""),
+        ));
+        for cant in ["1.5", "3", "-3"] {
+            v.push((
+                format!("tube rounded cant {cant}"),
+                TUBE,
+                format!("{TRAPEZOIDAL}\nattach = {{ to = \"p.fore\", at = \"root_le\", offset = \"120 mm\" }}\ncross_section = \"rounded\"\ncant = \"{cant} deg\""),
+            ));
+        }
+        v
+    };
+    let mut failed = Vec::new();
+    for (name, parent, child) in &cases {
+        let project = pair(parent, child);
+        for format in formats() {
+            match merged_parts(
+                project.path(),
+                format,
+                &["--component", "p", "--component", "c"],
+            ) {
+                Ok(1) => {}
+                Ok(n) => failed.push(format!("{name} {format}: {n} pieces")),
+                Err(e) => failed.push(format!("{name} {format}: {e}")),
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} failed:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+/// Tabbed fins on the kit's boattail that once failed off the swept grid:
+/// three wedge fins canted 1 degree and three airfoil fins canted -3.
+#[test]
+fn tabbed_fins_on_the_boattail_merge_canted() {
+    let source =
+        std::fs::read_to_string(repo_root().join("fixtures/printable-kit/rocket.rw.toml")).unwrap();
+    let on = r#"{ to = "boattail.fore", at = "root_le", offset = "10 mm" }"#;
+    let tab = r#"tab = { height = "4 mm", length = "20 mm", offset = "10 mm" }"#;
+    let mut failed = Vec::new();
+    for (section, cant) in [("wedge", "1"), ("airfoil", "-3")] {
+        let project = TempProject::fixture("fixtures/printable-kit");
+        let fins = boattail_fins(
+            "bfins",
+            section,
+            on,
+            &format!("{tab}\ncant = \"{cant} deg\""),
+        );
+        std::fs::write(
+            project.path().join("rocket.rw.toml"),
+            format!("{source}{fins}"),
+        )
+        .unwrap();
+        for format in formats() {
+            let args = ["--component", "boattail", "--component", "bfins"];
+            match merged_parts(project.path(), format, &args) {
+                Ok(1) => {}
+                Ok(n) => failed.push(format!("{section} {cant} {format}: {n} pieces")),
+                Err(e) => failed.push(format!("{section} {cant} {format}: {e}")),
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// Fin cans whose tabs go through the wall to the motor mount and end on
+/// the centering rings merge with all their children: the tabs join the
+/// mount and the rings, and every format has the same pieces (case7's two
+/// fin sections; case5's tube with its fins and inner tube).
+#[test]
+fn fin_cans_merge_with_their_mounts_and_rings() {
+    let mut failed = Vec::new();
+    for (fixture, parent, whole) in [
+        ("fixtures/case7", "booster_fin_section", true),
+        ("fixtures/case7", "sustainer_fin_section", false),
+        ("fixtures/case5", "body_tube_4", true),
+    ] {
+        let project = TempProject::fixture(fixture);
+        let mut pieces = Vec::new();
+        for format in formats() {
+            match merged_parts(
+                project.path(),
+                format,
+                &["--component", parent, "--children"],
+            ) {
+                Ok(n) => pieces.push(n),
+                Err(e) => failed.push(format!("{fixture} {parent} {format}: {e}")),
+            }
+        }
+        if pieces.windows(2).any(|w| w[0] != w[1]) {
+            failed.push(format!(
+                "{fixture} {parent}: pieces {pieces:?} differ by format"
+            ));
+        }
+        if whole && pieces.iter().any(|n| *n != 1) {
+            failed.push(format!("{fixture} {parent}: pieces {pieces:?}"));
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A nose whose shoulder only touches its shell cannot be merged into one
+/// solid; the refusal names the nose and its pieces, and says to export it
+/// without merge.
+#[test]
+fn a_nose_of_two_pieces_is_refused_by_name() {
+    let project = TempProject::fixture("templates/sample");
+    for args in [
+        &["--component", "nose"][..],
+        &["--component", "nose", "--children"],
+    ] {
+        let e = merged_parts(project.path(), "stl", args).expect_err("refused");
+        assert!(
+            e.contains("`nose`") && e.contains("pieces") && e.contains("without merge"),
+            "{e}"
+        );
+        assert!(!e.contains("next tube"), "{e}");
+    }
+}

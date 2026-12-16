@@ -755,6 +755,19 @@ fn exported_or_named(
         volume += solid.volume;
         area += solid.area;
     }
+    // The end planes are open where the model's cavity opens them.
+    if matches!(
+        component(model, id).shape,
+        EvalShape::NoseCone { .. } | EvalShape::Transition { .. }
+    ) {
+        let got = section_openings(&section(component(model, id), tol).map_err(|e| e.to_string())?);
+        let want = model_openings(model, id);
+        if got.map(open) != want.map(open) {
+            return Err(format!(
+                "end planes open {got:?} mm, the model's {want:?} mm"
+            ));
+        }
+    }
     let reference = model_volume(model, id);
     let bound = 2.0 * tol * area;
     let difference = volume - reference;
@@ -1185,4 +1198,162 @@ fn shell_blunt_offset_that_crosses_itself_is_never_taken() {
             );
         }
     }
+}
+
+/// The radius of the opening the section `contours` (metres) leaves in its
+/// fore and aft end planes, mm: the least radius of a corner on each plane,
+/// 0 where the material reaches the axis there.
+fn section_openings(contours: &[Contour2]) -> [f64; 2] {
+    let corners: Vec<[f64; 2]> = contours
+        .iter()
+        .flat_map(|c| match c {
+            Contour2::Path { start, segs } => std::iter::once(*start)
+                .chain(segs.iter().filter_map(|s| s.end()))
+                .collect::<Vec<_>>(),
+            Contour2::Circle { .. } => Vec::new(),
+        })
+        .collect();
+    let lo = corners.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+    let hi = corners
+        .iter()
+        .map(|p| p[0])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let least = |x: f64| {
+        corners
+            .iter()
+            .filter(|p| (p[0] - x).abs() <= 1.0e-12)
+            .map(|p| p[1] * 1000.0)
+            .fold(f64::INFINITY, f64::min)
+    };
+    [least(lo), least(hi)]
+}
+
+/// The radius of the opening the model's own cavity (`ComponentGeometry`'s
+/// `inner`, what the viewport draws) leaves at the part's fore and aft end,
+/// mm; 0 where it has none.
+fn model_openings(model: &EvaluatedModel, id: &str) -> [f64; 2] {
+    let geometry = rw_geom::build(model);
+    let g = geometry
+        .components
+        .iter()
+        .find(|g| g.id == id)
+        .expect("geometry");
+    match (g.inner.first(), g.inner.last()) {
+        (Some(a), Some(b)) => [a.r * 1000.0, b.r * 1000.0],
+        _ => [0.0, 0.0],
+    }
+}
+
+/// Open or closed, to the finest tolerance an export may ask (0.001 mm).
+fn open(r: f64) -> bool {
+    r > 0.001
+}
+
+#[test]
+fn shell_transition_to_a_point_is_hollow_where_the_model_is() {
+    // A conical transition 76 mm to 4 mm in 48 mm with a 2.5 mm wall: its
+    // offset ends on the axis, to the last bit, at its narrow end. Where
+    // the model's own sum, made at the part's station, leaves it a cavity
+    // (on a 220 mm tube, about 17,379 mm^3 of material), the export is that
+    // shell; where it does not, solid. Every station and both ways round
+    // export the model's volume.
+    let mut hollow = 0;
+    for x_fore in [0.0, 0.05, 0.1, 0.22, 0.4, 0.8, 1.5] {
+        for (fore, aft) in [(0.076, 0.004), (0.004, 0.076)] {
+            let s = json!({
+                "type": "transition", "shape": "conical", "shape_param": 0.0,
+                "length": 0.048, "fore_od": fore, "aft_od": aft, "thickness": 0.0025
+            });
+            let model = single("t", x_fore, s);
+            let what = format!("{fore} to {aft} at {x_fore}");
+            let reference = model_volume(&model, "t");
+            if reference < 30_000.0 {
+                hollow += 1;
+            }
+            let solids = meshed(&produced(&model, "t", transition));
+            within_r3_4(&what, &solids, reference);
+        }
+    }
+    // A 76 to 4 mm transition at 0.22 m, where the model makes it hollow.
+    let model = single(
+        "t",
+        0.22,
+        json!({
+            "type": "transition", "shape": "conical", "shape_param": 0.0,
+            "length": 0.048, "fore_od": 0.076, "aft_od": 0.004, "thickness": 0.0025
+        }),
+    );
+    let reference = model_volume(&model, "t");
+    assert!((reference - 17_379.0).abs() < 1.0, "{reference}");
+    assert!(hollow >= 1);
+}
+
+#[test]
+fn shell_cavity_openings_are_the_models() {
+    // A transition 3 mm to 98 mm in 4 mm with a 6 mm wall: the offset of
+    // its wall starts past the aft plane, so the model holds the cavity at
+    // the radius of the narrow end moved along the normal, a through-bore
+    // 1.993 mm across; the plain cone offset has no cavity at all. Its
+    // neighbours, short and steep with a narrow end that is open, both
+    // ways round, conical and ogive, at two stations: the export's end
+    // planes are open where the model's are and closed where they are
+    // closed, and it holds the model's volume.
+    let mut cases = 0;
+    for x_fore in [0.0, 0.22] {
+        for (shape, param) in [("conical", 0.0), ("ogive", 1.0), ("power", 0.5)] {
+            for narrow in [0.001, 0.003, 0.006] {
+                for len in [0.002, 0.004, 0.008] {
+                    for wall in [0.003, 0.006] {
+                        for widening in [true, false] {
+                            let (fore, aft) = if widening {
+                                (narrow, 0.098)
+                            } else {
+                                (0.098, narrow)
+                            };
+                            let s = json!({
+                                "type": "transition", "shape": shape, "shape_param": param,
+                                "length": len, "fore_od": fore, "aft_od": aft, "thickness": wall
+                            });
+                            let model = single("t", x_fore, s);
+                            let what = format!(
+                                "{shape} {fore} to {aft} in {len}, wall {wall}, at {x_fore}"
+                            );
+                            let want = model_openings(&model, "t");
+                            match exported_or_named(&model, "t", transition, TOL) {
+                                Ok(Ok(_)) => {}
+                                Ok(Err(e)) => {
+                                    println!("{what}: refused: {e}");
+                                    continue;
+                                }
+                                Err(e) => panic!("{what}: {e}"),
+                            }
+                            let got = section_openings(
+                                &section(component(&model, "t"), TOL).expect("closes"),
+                            );
+                            assert_eq!(
+                                got.map(open),
+                                want.map(open),
+                                "{what}: export {got:?} mm, model {want:?} mm"
+                            );
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("{cases} cases exported");
+    let x3 = single(
+        "t",
+        0.0,
+        json!({
+            "type": "transition", "shape": "conical", "shape_param": 0.0,
+            "length": 0.004, "fore_od": 0.003, "aft_od": 0.098, "thickness": 0.006
+        }),
+    );
+    let t = component(&x3, "t");
+    assert_eq!(cavity_form(t), Cavity::Model);
+    let got = section_openings(&section(t, TOL).expect("closes"));
+    assert!((got[0] - 0.99652).abs() < 1.0e-4, "{got:?}");
+    assert!((got[1] - 0.99652).abs() < 1.0e-4, "{got:?}");
 }

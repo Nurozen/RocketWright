@@ -428,7 +428,7 @@ inside another cut stops that part's export. `rw export ork` leaves these cuts o
 | `rw motor thrustcurve fetch <motor id\|designation> [--format eng\|rse] [--dry-run]` | download that motor's data file into `lib/motors/` as `rw motor import` does (sha256, strict check), recording its source under `[lib.source]`; refs `lib:motors/<Maker>_<designation>.eng#<designation>` |
 | `rw lib search [--kind material]` | search the project library and the built-in parts presets (`preset:<catalog>/<part>`, openrocket-database, Apache-2.0) |
 | `rw import ork <file.ork> [<dir>] [--display-units key=unit,...]` | import an OpenRocket design: a new project in `<dir>` (with those display units, in the same step), or (inside a project) replace its model as one step |
-| `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` or `3mf` (every part a closed solid in mm, where the model puts it), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app |
+| `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` or `3mf` (every part a closed solid in mm, where the model puts it), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app (`ork`, `rasp`, `glb`, `stl` or `csv`) or File > Export parts… (parts, in any part format) |
 | `rw export <format> [<path>] --component <id> [--dry-run]` | write parts for printing, cutting, or CAD: `stl`, `3mf`, `step`, `dxf`, or `svg`, each part a closed solid in mm (see [Exporting parts](#6-export-parts-for-printing-cutting-or-cad)); in the app, File > Export parts… |
 | `rw history log`, `rw history show <version>` | list steps, show one |
 | `rw history compare <a> <b> [--visual] [--breakdown]` | metric deltas with units, components removed/changed/added, and the edits between versions; `--breakdown` adds each component's mass and CG and each aero term's CNa and CP (before -> after, absolute change, percent) |
@@ -581,7 +581,7 @@ name your host lists.
 | `cfd_import` | `rw cfd import` | `{"path":"fixtures/cfd","study":"tank"}`; writes `runs/cfd.<id>/<run>/`, `provenance` `cfd`; needs the user's approval |
 | `project_validate`, `schema_get` | `rw validate`, `rw schema` | |
 | `project_rename` | | `{"name":"Solstice"}`; one step, both files; runs read as outdated afterwards |
-| `import_file`, `export_file` | `rw import ork`, `rw motor import`, `rw export` | need the user's approval; `export_file` stays inside the project, so point the person at File > Export for anything else. With `components` it exports parts and takes the `rw export` part options as fields; `dry_run: true` writes nothing but still asks |
+| `import_file`, `export_file` | `rw import ork`, `rw motor import`, `rw export` | need the user's approval; `export_file` stays inside the project, so point the person at File > Export parts… for parts, or File > Export for `ork`, `rasp`, `glb`, `stl` or `csv`, for anywhere else. With `components` it exports parts and takes the `rw export` part options as fields; `dry_run: true` writes nothing but still asks |
 
 App-only tools (they act on the live window the user sees):
 
@@ -942,7 +942,8 @@ Quote them; never work out a part's size or volume yourself.
   part that fits a bore (a coupler, ring or bulkhead in a tube, a motor
   mount in its rings) fuses into the part round it. Parts that only touch
   (a nose shoulder inside the next tube) share no volume, cannot be merged,
-  and the export fails.
+  and the export fails; so does merging a nose whose shoulder only touches
+  its shell (export it without `--merge`, one part per piece).
 - **Cuts and slots.** Cut children are subtracted from their parent. Fin
   tabs cut slots into the parent they enter; `--no-tab-slots` leaves them
   out, and `--slot-clearance "0.2 mm"` widens each side for a printed fit.
@@ -991,6 +992,12 @@ Any other build answers "this build cannot write STEP", and
 ```rw norun
 rw export step parts/nose.step --component nose
 ```
+
+A STEP merge of shaped or canted fins on a curved part (a nose cone, an
+ogive transition, a boattail) at or near its end, or of canted rounded
+elliptical fins on a tube, can be refused while `stl` and `3mf` of the
+same merge write. Export the fins and their parent
+without `--merge`, or use `stl` or `3mf` for the merged part.
 
 Over MCP, `export_file` takes the same options as fields: `components`,
 `include_children`, `merge`, `instances`, `placement`, `tolerance`,

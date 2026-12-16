@@ -23,6 +23,9 @@
 //! may reasonably ask, 0.005 to 0.05 mm.
 //!
 //! `RW_SWEEP_ONLY=<text>` runs only the cases whose name contains it;
+//! `RW_MERGE_MATRIX=full` runs the whole merge matrix, which is otherwise
+//! spread over its parents, planforms and sections (see
+//! `merge_matrix_writes_every_merge_in_every_solid_format`);
 //! `make check-step`'s second run, for determinism, takes the kit's own
 //! parts only.
 #![cfg(feature = "step")]
@@ -284,6 +287,34 @@ fn export(solid: &PlannedSolid, mesh: &MeshSolid, tol_mm: f64) -> Result<Report,
     })
 }
 
+/// [`export`] as the product writes a merge (`rw_project`'s
+/// `step_dispatch`): its constructions in order, the first that passes
+/// every check, and its tree. One that is not the mesh's construction
+/// must agree with the mesh within R3.4's bound, which [`export`] asks of
+/// every solid. When none passes, the error of the mesh's own.
+fn export_first(
+    solid: &PlannedSolid,
+    mesh: &MeshSolid,
+    tol_mm: f64,
+) -> Result<(Report, Node), String> {
+    if solid.constructions.len() < 2 {
+        return export(solid, mesh, tol_mm).map(|r| (r, solid.tree.clone()));
+    }
+    let mut own = None;
+    for tree in &solid.constructions {
+        let each = PlannedSolid {
+            tree: tree.clone(),
+            ..solid.clone()
+        };
+        match export(&each, mesh, tol_mm) {
+            Ok(r) => return Ok((r, tree.clone())),
+            Err(e) if *tree == solid.tree => own = Some(e),
+            Err(_) => {}
+        }
+    }
+    Err(own.unwrap_or_else(|| "no construction passed".to_string()))
+}
+
 /// Collects what failed, so one run shows every case.
 #[derive(Default)]
 struct Tally {
@@ -375,7 +406,7 @@ impl Tally {
         for (solid, mesh) in planned.solids.iter().zip(&meshes) {
             self.run += 1;
             let what = format!("{case} {} at {tol_mm} mm", solid.name);
-            match export(solid, mesh, tol_mm) {
+            match export_first(solid, mesh, tol_mm).map(|(r, _)| r) {
                 Ok(r) if face.is_some_and(|f| !r.faces.contains(&format!("{f}:"))) => {
                     let f = face.unwrap_or_default();
                     eprintln!("{what}: FAILED no {f} face in {}", r.faces);
@@ -1226,4 +1257,427 @@ fn finer_lofts_write_and_read_back() {
         }
     }
     tally.finish("finer lofts");
+}
+
+// ------------------------------------------------------------- merge matrix
+
+/// The parents of the merge matrix: a tube, two noses, a narrowing cone, a
+/// widening cone and an ogive transition, each 200 mm long and 60 mm
+/// across at its widest with a 2 mm wall.
+const MATRIX_PARENTS: [(&str, &str); 6] = [
+    (
+        "tube",
+        "type = \"body_tube\"\nlength = \"200 mm\"\nod = \"60 mm\"\nid = \"56 mm\"",
+    ),
+    (
+        "ogive_nose",
+        "type = \"nose_cone\"\nshape = \"ogive\"\nlength = \"200 mm\"\nod = \"60 mm\"\nthickness = \"2 mm\"",
+    ),
+    (
+        "power_nose",
+        "type = \"nose_cone\"\nshape = \"power\"\nshape_param = 0.5\nlength = \"200 mm\"\nod = \"60 mm\"\nthickness = \"2 mm\"",
+    ),
+    (
+        "boattail",
+        "type = \"transition\"\nshape = \"conical\"\nlength = \"200 mm\"\nfore_od = \"60 mm\"\naft_od = \"36 mm\"\nthickness = \"2 mm\"",
+    ),
+    (
+        "widening",
+        "type = \"transition\"\nshape = \"conical\"\nlength = \"200 mm\"\nfore_od = \"36 mm\"\naft_od = \"60 mm\"\nthickness = \"2 mm\"",
+    ),
+    (
+        "ogive_tr",
+        "type = \"transition\"\nshape = \"ogive\"\nshape_param = 1.0\nlength = \"200 mm\"\nfore_od = \"60 mm\"\naft_od = \"36 mm\"\nthickness = \"2 mm\"",
+    ),
+];
+
+/// Every child of the matrix on `parent`: trapezoidal, elliptical and
+/// freeform fins in the four sections, at five cants, with and without a
+/// tab, mid-body and flush with each end (a nose's base only); a lug and a
+/// button.
+fn matrix_children(parent: &str) -> Vec<(String, String)> {
+    let nose = parent.ends_with("_nose");
+    let (fore, aft) = if nose {
+        ("tip", "base")
+    } else {
+        ("fore", "aft")
+    };
+    let mut at = vec![
+        (
+            "mid",
+            format!(
+                "attach = {{ to = \"p.{fore}\", at = \"root_le\", offset = \"{} mm\" }}",
+                if nose { 120 } else { 70 }
+            ),
+        ),
+        (
+            "aft",
+            format!("attach = {{ to = \"p.{aft}\", at = \"root_te\" }}"),
+        ),
+    ];
+    if !nose {
+        at.push((
+            "fore",
+            format!("attach = {{ to = \"p.{fore}\", at = \"root_le\" }}"),
+        ));
+    }
+    let planforms = [
+        (
+            "trap",
+            "type = \"trapezoidal_fin_set\"\ncount = 4\nroot_chord = \"60 mm\"\ntip_chord = \"30 mm\"\nspan = \"40 mm\"\nsweep = \"20 mm\"",
+        ),
+        (
+            "ellip",
+            "type = \"elliptical_fin_set\"\ncount = 3\nroot_chord = \"60 mm\"\nspan = \"40 mm\"",
+        ),
+        (
+            "free",
+            "type = \"freeform_fin_set\"\ncount = 4\npoints = [[\"0 mm\", \"0 mm\"], [\"20 mm\", \"40 mm\"], [\"50 mm\", \"40 mm\"], [\"60 mm\", \"0 mm\"]]",
+        ),
+    ];
+    let mut out = Vec::new();
+    for (kind, planform) in planforms {
+        for section in ["square", "rounded", "airfoil", "wedge"] {
+            for cant in ["0", "1", "1.5", "3", "-3"] {
+                for tab in [false, true] {
+                    for (place, attach) in &at {
+                        let tab_line = if tab {
+                            "tab = { height = \"4 mm\", length = \"20 mm\", offset = \"20 mm\" }"
+                        } else {
+                            ""
+                        };
+                        out.push((
+                            format!("{kind}/{section}/c{cant}/{}/{place}", if tab { "tab" } else { "notab" }),
+                            format!(
+                                "{planform}\n{attach}\nthickness = \"3 mm\"\ncross_section = \"{section}\"\ncant = \"{cant} deg\"\n{tab_line}"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let off = if nose { 100 } else { 80 };
+    out.push((
+        "lug".to_string(),
+        format!("type = \"launch_lug\"\nattach = {{ to = \"p.{fore}\", at = \"fore\", offset = \"{off} mm\" }}\nlength = \"30 mm\"\nod = \"10 mm\"\nid = \"8 mm\""),
+    ));
+    out.push((
+        "button".to_string(),
+        format!("type = \"rail_button\"\nattach = {{ to = \"p.{fore}\", at = \"mid\", offset = \"{} mm\" }}\nod = \"11 mm\"\nid = \"8 mm\"\nheight = \"10 mm\"", off + 20),
+    ));
+    out
+}
+
+fn model_of(text: &str) -> EvaluatedModel {
+    let (doc, _) = parse_source_with_warnings("rocket.rw.toml", text).expect("source");
+    let mut set = SourceSet::default();
+    set.docs.insert("rocket.rw.toml".to_string(), doc);
+    eval(&set, &EvalOptions::default())
+}
+
+/// The parent's outer solid as the model draws it, closed to the axis and
+/// kept a hundredth of a millimetre inside its surface and ends (so the
+/// faces it shares with the parent leave no slivers), in the body frame.
+fn envelope(c: &EvalComponent) -> Node {
+    const IN: f64 = 0.01;
+    let outer = rw_geom::meridian::model_outer(&c.shape);
+    let points: Vec<[f64; 2]> = outer
+        .iter()
+        .map(|p| [1000.0 * (c.x_fore + p[0]), 1000.0 * p[1]])
+        .collect();
+    let (x0, x1) = (points[0][0] + IN, points[points.len() - 1][0] - IN);
+    let r_at = |x: f64| {
+        let k = points
+            .iter()
+            .position(|p| p[0] >= x)
+            .unwrap_or(points.len() - 1)
+            .max(1);
+        let (a, b) = (points[k - 1], points[k]);
+        let t = if b[0] > a[0] {
+            (x - a[0]) / (b[0] - a[0])
+        } else {
+            1.0
+        };
+        (a[1] + t * (b[1] - a[1]) - IN).max(0.0)
+    };
+    let mut segs = vec![Seg2::Line { to: [x0, r_at(x0)] }];
+    segs.extend(
+        points
+            .iter()
+            .filter(|p| p[0] > x0 && p[0] < x1)
+            .map(|p| Seg2::Line {
+                to: [p[0], (p[1] - IN).max(0.0)],
+            }),
+    );
+    segs.push(Seg2::Line { to: [x1, r_at(x1)] });
+    segs.push(Seg2::Line { to: [x1, 0.0] });
+    segs.push(Seg2::Line { to: [x0, 0.0] });
+    segs.dedup();
+    if segs.first() == Some(&Seg2::Line { to: [x0, 0.0] }) {
+        segs.remove(0);
+    }
+    Node::new(
+        "envelope",
+        None,
+        Op::Revolve {
+            profile: Contour2::Path {
+                start: [x0, 0.0],
+                segs,
+            },
+        },
+    )
+}
+
+/// What the merge `tree` (body frame) puts inside `p`'s outer solid that
+/// neither `p` nor `c` has as produced: material in the parent's bore,
+/// mm^3.
+fn added_in_bore(model: &EvaluatedModel, tree: &Node, opts: &MeshOptions) -> f64 {
+    let ctx = rw_solid::produce::ProduceCtx {
+        model,
+        tolerance_mm: opts.tolerance_mm,
+    };
+    let mut cutters = Vec::new();
+    for id in ["p", "c"] {
+        let c = model.components.iter().find(|c| c.id == id).expect("part");
+        let part = rw_solid::produce::produce(&ctx, c).expect("produced");
+        for i in 0..part.instances.len() {
+            for k in 0..part.bodies.len() {
+                cutters.push(part.body_at(k, i).expect("body"));
+            }
+        }
+    }
+    let p = model
+        .components
+        .iter()
+        .find(|c| c.id == "p")
+        .expect("parent");
+    let inside = Node::new(
+        "inside",
+        None,
+        Op::Intersection(vec![tree.clone(), envelope(p)]),
+    );
+    let added = Node::new(
+        "added",
+        None,
+        Op::Difference {
+            base: Box::new(inside),
+            cutters,
+        },
+    );
+    let solid = rw_solid::mesh::eval::build(&added, opts).expect("probe");
+    if solid.is_empty() {
+        return 0.0;
+    }
+    let (positions, triangles) = solid.to_mesh().expect("probe mesh");
+    rw_solid::mesh::check::signed_volume(&positions, &triangles).abs()
+}
+
+/// Below this, material in a bore is the kernels' rounding, mm^3.
+const BORE_NOISE_MM3: f64 = 1.0e-3;
+
+/// Merges of the matrix that STEP refuses: every construction that keeps
+/// out of the parent's bore fails the exact kernel's checks (an open or
+/// invalid shell, or a read-back volume off by more than 1e-6), and the
+/// one that passes them puts material in the bore. The mesh formats write
+/// each of them. A shaped or canted fin on a curved parent, at or near its
+/// end, and canted rounded elliptical fins on a tube; open work. A case
+/// here that writes is not a failure.
+const STEP_REFUSALS: &[&str] = &[
+    "ogive_nose/ellip/wedge/c-3/tab/aft",
+    "ogive_nose/ellip/wedge/c0/tab/aft",
+    "ogive_nose/free/wedge/c-3/tab/aft",
+    "ogive_nose/free/wedge/c0/tab/aft",
+    "ogive_nose/trap/wedge/c-3/tab/aft",
+    "ogive_nose/trap/wedge/c0/tab/aft",
+    "ogive_tr/ellip/airfoil/c1.5/notab/aft",
+    "ogive_tr/ellip/airfoil/c1.5/tab/aft",
+    "ogive_tr/ellip/wedge/c0/tab/fore",
+    "ogive_tr/ellip/wedge/c1.5/tab/fore",
+    "ogive_tr/ellip/wedge/c1/tab/aft",
+    "ogive_tr/ellip/wedge/c3/tab/fore",
+    "ogive_tr/free/airfoil/c1.5/notab/aft",
+    "ogive_tr/free/airfoil/c1.5/tab/aft",
+    "ogive_tr/free/wedge/c-3/tab/aft",
+    "ogive_tr/free/wedge/c1.5/tab/fore",
+    "ogive_tr/free/wedge/c1/tab/aft",
+    "ogive_tr/free/wedge/c3/tab/fore",
+    "ogive_tr/trap/airfoil/c1.5/notab/aft",
+    "ogive_tr/trap/airfoil/c1.5/tab/aft",
+    "ogive_tr/trap/wedge/c-3/tab/aft",
+    "ogive_tr/trap/wedge/c1.5/tab/fore",
+    "ogive_tr/trap/wedge/c1/tab/aft",
+    "ogive_tr/trap/wedge/c3/tab/fore",
+    "power_nose/ellip/airfoil/c0/tab/aft",
+    "power_nose/ellip/airfoil/c0/tab/mid",
+    "power_nose/ellip/wedge/c-3/tab/aft",
+    "power_nose/ellip/wedge/c1/notab/aft",
+    "power_nose/ellip/wedge/c1/notab/mid",
+    "power_nose/ellip/wedge/c1/tab/aft",
+    "power_nose/ellip/wedge/c1/tab/mid",
+    "power_nose/free/airfoil/c0/tab/aft",
+    "power_nose/free/airfoil/c0/tab/mid",
+    "power_nose/free/wedge/c-3/tab/aft",
+    "power_nose/free/wedge/c1/notab/aft",
+    "power_nose/free/wedge/c1/notab/mid",
+    "power_nose/free/wedge/c1/tab/aft",
+    "power_nose/free/wedge/c1/tab/mid",
+    "power_nose/trap/airfoil/c0/tab/aft",
+    "power_nose/trap/airfoil/c0/tab/mid",
+    "power_nose/trap/wedge/c-3/tab/aft",
+    "power_nose/trap/wedge/c1/notab/aft",
+    "power_nose/trap/wedge/c1/notab/mid",
+    "power_nose/trap/wedge/c1/tab/aft",
+    "power_nose/trap/wedge/c1/tab/mid",
+    "tube/ellip/rounded/c-3/notab/aft",
+    "tube/ellip/rounded/c-3/notab/fore",
+    "tube/ellip/rounded/c-3/notab/mid",
+    "tube/ellip/rounded/c-3/tab/aft",
+    "tube/ellip/rounded/c-3/tab/fore",
+    "tube/ellip/rounded/c-3/tab/mid",
+    "tube/ellip/rounded/c3/notab/aft",
+    "tube/ellip/rounded/c3/notab/fore",
+    "tube/ellip/rounded/c3/notab/mid",
+    "tube/ellip/rounded/c3/tab/aft",
+    "tube/ellip/rounded/c3/tab/fore",
+    "tube/ellip/rounded/c3/tab/mid",
+];
+
+/// Whether the merge matrix runs whole (`RW_MERGE_MATRIX=full`) or spread.
+fn full_matrix() -> bool {
+    std::env::var("RW_MERGE_MATRIX").is_ok_and(|v| v == "full")
+}
+
+/// R2.3 across the merge matrix: every child on every parent merges into
+/// one part in the mesh formats (the construction they choose passes the
+/// mesh, merge, STL and 3MF checks) and in STEP (the first construction
+/// that passes every check of R9.6 and agrees with the mesh within R3.4's
+/// bound; [`STEP_REFUSALS`] lists those it still refuses), and neither
+/// puts material in the parent's bore.
+///
+/// The whole matrix is about 1900 merges and takes hours, a few seconds
+/// each: `RW_MERGE_MATRIX=full` runs it, and `RW_SWEEP_ONLY=boattail/trap`
+/// a slice of it. Otherwise it is spread: every parent with each planform
+/// in each section once, its cant, tab and place turning from one to the
+/// next so each of those comes up on every parent, and the lug and button
+/// on each, about 85 merges.
+#[test]
+fn merge_matrix_writes_every_merge_in_every_solid_format() {
+    let tol = 0.01;
+    let full = full_matrix();
+    let mut run = 0usize;
+    let mut failed: Vec<String> = Vec::new();
+    let mut turn = 0usize;
+    for (pname, parent) in MATRIX_PARENTS {
+        let children = matrix_children(pname);
+        // The planform and section of each fin case, and how many cases
+        // each pair has.
+        let group = |name: &str| name.split('/').take(2).collect::<Vec<_>>().join("/");
+        let mut seen: Vec<String> = Vec::new();
+        for (cname, child) in &children {
+            let case = format!("{pname}/{cname}");
+            if !wanted(&case) {
+                continue;
+            }
+            if !full && cname.contains('/') {
+                let g = group(cname);
+                let members: Vec<&String> = children
+                    .iter()
+                    .map(|(n, _)| n)
+                    .filter(|n| group(n) == g)
+                    .collect();
+                if seen.contains(&g) {
+                    continue;
+                }
+                // The case of this pair this turn picks.
+                let pick = members[(turn * 7) % members.len()];
+                if pick != cname {
+                    continue;
+                }
+                seen.push(g);
+                turn += 1;
+            }
+            let child = child.as_str();
+            run += 1;
+            let started = Instant::now();
+            let model = model_of(&format!(
+                "name = \"m\"\n[c.p]\n{parent}\n\n[c.c]\n{child}\n"
+            ));
+            let request = PartRequest {
+                components: vec!["p".into(), "c".into()],
+                format: PartFormat::Step,
+                merge: true,
+                tolerance: Some(tol / 1000.0),
+                ..PartRequest::default()
+            };
+            let mut planned = match plan(&model, &request, BuildCaps { step: true }) {
+                Ok(p) => p,
+                Err(e) => {
+                    failed.push(format!("{case}: plan: {e}"));
+                    continue;
+                }
+            };
+            let planned_at = started.elapsed().as_secs_f64();
+            let solid = planned.solids[0].clone();
+            let opts = MeshOptions {
+                tolerance_mm: tol,
+                segments: solid.segments,
+            };
+            let placed = solid.placed();
+            let mesh = evaluate(&placed, &opts).and_then(|mesh| {
+                check_merged(&placed, &mesh, &opts)?;
+                rw_solid::write::stl(&mesh, &solid.name)?;
+                Ok(mesh)
+            });
+            let mut meshes = match mesh {
+                Ok(mesh) => vec![mesh],
+                Err(e) => {
+                    failed.push(format!("{case}: mesh: {e}"));
+                    continue;
+                }
+            };
+            if meshes[0].parts != 1 {
+                failed.push(format!("{case}: {} parts", meshes[0].parts));
+            }
+            if let Err(e) = planned.settle(&mut meshes) {
+                failed.push(format!("{case}: settle: {e}"));
+                continue;
+            }
+            let meshed_at = started.elapsed().as_secs_f64();
+            let mut trees = vec![solid.tree.clone()];
+            match export_first(&planned.solids[0], &meshes[0], tol) {
+                Ok((_, tree)) => {
+                    if tree != solid.tree {
+                        trees.push(tree);
+                    }
+                }
+                Err(e) if STEP_REFUSALS.contains(&case.as_str()) => {
+                    eprintln!("{case}: STEP refuses it, as listed: {e}");
+                }
+                Err(e) => failed.push(format!("{case}: step: {e}")),
+            }
+            let stepped_at = started.elapsed().as_secs_f64();
+            let constructions = solid.constructions.len();
+            let step_other = trees.len() > 1;
+            for tree in trees {
+                let v = added_in_bore(&model, &tree, &opts);
+                if v >= BORE_NOISE_MM3 {
+                    failed.push(format!("{case}: {v} mm^3 in the bore"));
+                }
+            }
+            eprintln!(
+                "{case}: {constructions} constructions{}; plan {planned_at:.2} s, mesh {:.2} s, step {:.2} s, bore {:.2} s",
+                if step_other {
+                    ", STEP took another"
+                } else {
+                    ""
+                },
+                meshed_at - planned_at,
+                stepped_at - meshed_at,
+                started.elapsed().as_secs_f64() - stepped_at
+            );
+        }
+    }
+    eprintln!("merge matrix: {run} merges, {} failed", failed.len());
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

@@ -39,10 +39,28 @@
 //!
 //! A child of any other kind (a tube fin, a nose shoulder in the next tube)
 //! is merged as it is.
+//!
+//! The fuse depth is that of the section the child really sits on (a
+//! shoulder has its own wall) and at most half of it, so it never reaches
+//! the bore: the wall is the model's, whose cavity is the surface offset
+//! inward by it, so along the extension (towards the axis) it is never
+//! thinner than that.
+//!
+//! A merge has a short fixed list of constructions, all inside R2.3
+//! ([`CONSTRUCTIONS`]): extensions that follow a tapered or curved parent
+//! or plain ones, a fin's flush end squared off below its root or left as
+//! the fin's section, the whole fuse depth or half of it, and last a shaped
+//! or canted fin on a plain block under its root. Each is a tree
+//! ([`Merged::constructions`]); a backend tries them in order and uses the
+//! first that passes its own checks ([`mesh_choice`] for the mesh formats),
+//! the same order for every format and nothing but the trees deciding. A
+//! plain extension that would reach the parent's bore is not built.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use rw_geom::contours::fin_root;
 use rw_geom::meridian::{model_outer, model_radius_at};
-use rw_model::{AnchorKind, EvalComponent, EvalShape};
+use rw_model::{AnchorKind, EvalComponent, EvalShape, EvalShoulder, FinCrossSection};
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::check::twin_triangles;
@@ -58,8 +76,137 @@ use crate::tree::{
     translation,
 };
 
+/// How far into a shaped or canted fin the block under its root starts
+/// when the fin is left as it stands alone, millimetres: below what a
+/// printer draws.
+const LIFT_MM: f64 = 0.05;
+
 /// Deepest a child is ever extended into its parent, millimetres.
 pub const MAX_FUSE_DEPTH_MM: f64 = 1.0;
+
+/// One way of joining the children of a merge to their parents (R2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Construction {
+    /// On a tapered or curved parent, each extension reaches past the
+    /// surface and is cut back to the fuse depth below it at every station;
+    /// otherwise it is a plain block, disc or rib the fuse depth below the
+    /// child, built only where that stays out of the parent's bore.
+    pub follow: bool,
+    /// A shaped fin's root end flush with an end of its parent is squared
+    /// off below the root; otherwise the fin's own section goes down there.
+    pub square_ends: bool,
+    /// Half the fuse depth instead of all of it.
+    pub half_depth: bool,
+    /// A shaped or canted fin reaches into its parent through its own
+    /// section carried down below the root (`fin_set_fused`); otherwise the
+    /// fin is as it stands alone, on a block the fin's thickness wide under
+    /// its root, as a square fin is.
+    pub loft: bool,
+    /// A fin whose root ends flush with an end of its parent loses a hair
+    /// of its end, `RELIEF_MM` along the body and to `RELIEF_MM` outside the
+    /// parent's surface, so its end face and the parent's never lie in one
+    /// plane; what it loses inside the parent the parent fills.
+    pub relief: bool,
+}
+
+/// The constructions a merge tries, in order: the first is the full fuse
+/// depth following the parent, with flush ends squared (the solids the
+/// export goldens pin); each later one changes the least it can; the two
+/// after the first eight leave a shaped or canted fin's section above its
+/// root, and the last two relieve a fin's end flush with its parent's.
+pub const CONSTRUCTIONS: [Construction; 12] = [
+    Construction {
+        follow: true,
+        square_ends: true,
+        half_depth: false,
+        loft: true,
+        relief: false,
+    },
+    Construction {
+        follow: true,
+        square_ends: false,
+        half_depth: false,
+        loft: true,
+        relief: false,
+    },
+    Construction {
+        follow: false,
+        square_ends: true,
+        half_depth: false,
+        loft: true,
+        relief: false,
+    },
+    Construction {
+        follow: false,
+        square_ends: false,
+        half_depth: false,
+        loft: true,
+        relief: false,
+    },
+    Construction {
+        follow: true,
+        square_ends: true,
+        half_depth: true,
+        loft: true,
+        relief: false,
+    },
+    Construction {
+        follow: true,
+        square_ends: false,
+        half_depth: true,
+        loft: true,
+        relief: false,
+    },
+    Construction {
+        follow: false,
+        square_ends: true,
+        half_depth: true,
+        loft: true,
+        relief: false,
+    },
+    Construction {
+        follow: false,
+        square_ends: false,
+        half_depth: true,
+        loft: true,
+        relief: false,
+    },
+    Construction {
+        follow: false,
+        square_ends: false,
+        half_depth: false,
+        loft: false,
+        relief: false,
+    },
+    Construction {
+        follow: false,
+        square_ends: false,
+        half_depth: true,
+        loft: false,
+        relief: false,
+    },
+    Construction {
+        follow: true,
+        square_ends: true,
+        half_depth: false,
+        loft: true,
+        relief: true,
+    },
+    Construction {
+        follow: false,
+        square_ends: false,
+        half_depth: false,
+        loft: false,
+        relief: true,
+    },
+];
+
+impl Construction {
+    /// The share of the fuse depth this construction uses.
+    fn share(self) -> f64 {
+        if self.half_depth { 0.5 } else { 1.0 }
+    }
+}
 
 /// What a merged solid is called after its first component: `-merged`.
 pub const MERGED_SUFFIX: &str = "-merged";
@@ -125,6 +272,178 @@ pub fn wall_mm(shape: &EvalShape) -> Option<f64> {
     Some(wall)
 }
 
+/// The sections of `parent` along the body, millimetres in the body frame,
+/// each with its wall as [`wall_mm`] takes it (`None`: solid): a nose
+/// cone's shell and its shoulder, a transition's shoulders either side of
+/// its shell, and any other part as one section. A shoulder is a tube of
+/// its own thickness; one of no thickness is solid.
+fn section_walls(parent: &EvalComponent) -> Vec<([f64; 2], Option<f64>)> {
+    let fore = mm(parent.x_fore);
+    let shoulder = |s: &EvalShoulder, from: f64| {
+        let (radius, wall) = (mm(0.5 * s.od), mm(s.thickness));
+        let wall = (wall > 0.0 && wall < radius).then_some(wall);
+        ([from, from + mm(s.length)], wall)
+    };
+    let usable = |s: &&EvalShoulder| s.length > 0.0 && s.od > 0.0;
+    match &parent.shape {
+        EvalShape::NoseCone {
+            length,
+            shoulder: s,
+            ..
+        } => {
+            let base = fore + mm(*length);
+            let mut out = vec![([fore, base], wall_mm(&parent.shape))];
+            out.extend(s.as_ref().filter(usable).map(|s| shoulder(s, base)));
+            out
+        }
+        EvalShape::Transition {
+            length,
+            fore_shoulder,
+            aft_shoulder,
+            ..
+        } => {
+            let aft = fore + mm(*length);
+            let mut out: Vec<([f64; 2], Option<f64>)> = fore_shoulder
+                .as_ref()
+                .filter(usable)
+                .map(|s| shoulder(s, fore - mm(s.length)))
+                .into_iter()
+                .collect();
+            out.push(([fore, aft], wall_mm(&parent.shape)));
+            out.extend(
+                aft_shoulder
+                    .as_ref()
+                    .filter(usable)
+                    .map(|s| shoulder(s, aft)),
+            );
+            out
+        }
+        _ => vec![([fore, mm(parent.x_aft)], wall_mm(&parent.shape))],
+    }
+}
+
+/// Each point of a fore-to-aft outline moved `t` along the inward normal of
+/// its neighbours' chord, from where the offset last crosses the axis,
+/// keeping only points that move aft: the model's cavity of a wall `t`
+/// (its shells' rule, `rw_geom`'s offset). Empty where the wall fills the
+/// section.
+fn inward_offset(c: &[[f64; 2]], t: f64) -> Vec<[f64; 2]> {
+    let n = c.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let raw: Vec<[f64; 2]> = (0..n)
+        .map(|i| {
+            let (a, b) = (c[i.saturating_sub(1)], c[(i + 1).min(n - 1)]);
+            let (dx, dr) = (b[0] - a[0], b[1] - a[1]);
+            let l = (dx * dx + dr * dr).sqrt();
+            if l == 0.0 {
+                return [c[i][0], c[i][1] - t];
+            }
+            [c[i][0] + t * dr / l, c[i][1] - t * dx / l]
+        })
+        .collect();
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    let start = match raw.iter().rposition(|p| p[1] <= 0.0) {
+        Some(k) if k + 1 >= n => return Vec::new(),
+        Some(k) => {
+            let (a, b) = (raw[k], raw[k + 1]);
+            let s = a[1] / (a[1] - b[1]);
+            out.push([a[0] + s * (b[0] - a[0]), 0.0]);
+            k + 1
+        }
+        None => 0,
+    };
+    for p in &raw[start..] {
+        if out.last().is_none_or(|l| p[0] > l[0]) {
+            out.push(*p);
+        }
+    }
+    out
+}
+
+/// A polyline's `r` at `x`, linear between its points and constant past
+/// its ends, never below the axis.
+fn polyline_at(poly: &[[f64; 2]], x: f64) -> f64 {
+    let (Some(first), Some(last)) = (poly.first(), poly.last()) else {
+        return 0.0;
+    };
+    if x <= first[0] {
+        return first[1].max(0.0);
+    }
+    if x >= last[0] {
+        return last[1].max(0.0);
+    }
+    let k = poly.partition_point(|p| p[0] <= x).clamp(1, poly.len() - 1);
+    let (a, b) = (poly[k - 1], poly[k]);
+    let t = if b[0] > a[0] {
+        (x - a[0]) / (b[0] - a[0])
+    } else {
+        1.0
+    };
+    (a[1] + t * (b[1] - a[1])).max(0.0)
+}
+
+/// One section of a parent: its stations, its wall (`None`: solid), its
+/// outline and its cavity as the model has them (the outline offset inward
+/// by the wall; empty where it is solid).
+struct Section {
+    span: [f64; 2],
+    wall: Option<f64>,
+    outline: Vec<[f64; 2]>,
+    cavity: Vec<[f64; 2]>,
+}
+
+impl Section {
+    /// The fuse depth at `x` on this section: half its wall, at most
+    /// [`MAX_FUSE_DEPTH_MM`], and at most half the wall measured along a
+    /// radius, the way every extension reaches in. That is never less than
+    /// the wall itself but where the cavity runs straight out of a steep
+    /// cone's end: there the radius leaves the wall early.
+    fn depth_at(&self, x: f64) -> f64 {
+        let plain = fuse_depth_mm(self.wall);
+        if self.wall.is_none() || self.cavity.is_empty() {
+            return plain;
+        }
+        let radial = 0.5 * (polyline_at(&self.outline, x) - polyline_at(&self.cavity, x));
+        // Only a radial wall truly thinner counts, so the depth of a plain
+        // wall is the plain number.
+        if radial < plain - LEVEL_MM {
+            radial.max(0.0)
+        } else {
+            plain
+        }
+    }
+
+    /// The cavity's radius at `x`, `None` where the section is solid.
+    fn cavity_at(&self, x: f64) -> Option<f64> {
+        (self.wall.is_some() && !self.cavity.is_empty()).then(|| polyline_at(&self.cavity, x))
+    }
+}
+
+/// The part of a parent's outline over one section's `span`: at a step
+/// (a shoulder's), the point on this section's side.
+fn section_outline(points: &[[f64; 2]], span: [f64; 2]) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = points
+        .iter()
+        .filter(|p| p[0] >= span[0] - LEVEL_MM && p[0] <= span[1] + LEVEL_MM)
+        .copied()
+        .collect();
+    // A step at the fore end: its last point is this section's.
+    while out.len() > 2 && (out[1][0] - out[0][0]).abs() <= LEVEL_MM {
+        out.remove(0);
+    }
+    // A step at the aft end: its first point is this section's.
+    while out.len() > 2 && (out[out.len() - 1][0] - out[out.len() - 2][0]).abs() <= LEVEL_MM {
+        out.pop();
+    }
+    out
+}
+
+/// How far a plain extension must stay from the parent's bore,
+/// millimetres: clear of it by more than the kernels' rounding.
+const BORE_CLEARANCE_MM: f64 = 1.0e-3;
+
 /// A merged selection as one tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Merged {
@@ -133,8 +452,14 @@ pub struct Merged {
     /// The union, in the body frame, named as the solid is. Its operands are
     /// the members: every body of every instance of every component, each
     /// with its component as `source`, and after each fused child instance
-    /// its extension into the parent.
+    /// its extension into the parent. Built by the first of
+    /// [`CONSTRUCTIONS`].
     pub tree: Node,
+    /// The same union by each construction of [`CONSTRUCTIONS`] that
+    /// applies, in that order, each tree once: `tree` first. A backend uses
+    /// the first that passes its own checks. Every one has the same name,
+    /// members, counts and placement.
+    pub constructions: Vec<Node>,
     /// The components in it, first selected first.
     pub component_ids: Vec<String>,
     /// Cut children subtracted across all members.
@@ -237,12 +562,91 @@ pub fn merge(
     let name = merged_name(&first.id);
     let component_ids: Vec<String> = members.iter().map(|c| c.id.clone()).collect();
 
+    let mut built: Option<Union> = None;
+    let mut constructions: Vec<Node> = Vec::new();
+    for (k, rules) in CONSTRUCTIONS.iter().enumerate() {
+        let union = match union_of(
+            ctx,
+            &members,
+            &component_ids,
+            tab_slots,
+            slot_clearance_mm,
+            *rules,
+        ) {
+            Ok(Some(union)) => union,
+            // A plain extension that would reach a bore.
+            Ok(None) => continue,
+            // The first construction's error is the merge's; a later one
+            // that cannot be built is simply not offered.
+            Err(e) if k == 0 => return Err(e),
+            Err(_) => continue,
+        };
+        let tree = Node::new(
+            name.clone(),
+            Some(&first.id),
+            Op::Union(union.operands.clone()),
+        );
+        if !constructions.contains(&tree) {
+            constructions.push(tree);
+        }
+        built.get_or_insert(union);
+    }
+    let Some(union) = built else {
+        return Err(SolidError::new(
+            SolidErrorKind::NotExportable,
+            "the selection has no solid to merge",
+        )
+        .for_component(first.id.clone()));
+    };
+    if union.operands.is_empty() {
+        return Err(SolidError::new(
+            SolidErrorKind::NotExportable,
+            "the selection has no solid to merge",
+        )
+        .for_component(first.id.clone()));
+    }
+    Ok(Merged {
+        tree: constructions[0].clone(),
+        constructions,
+        name,
+        component_ids,
+        cuts: union.cuts,
+        tab_slots: union.slots,
+        expect: Topology {
+            solids: 1,
+            shells: 1u32.saturating_add(union.cavities),
+        },
+        coaxial_radius_mm: union.radius,
+        rest: Rest::AftDown,
+    })
+}
+
+/// The operands of one construction of a merge, and what they count.
+struct Union {
+    operands: Vec<Node>,
+    cuts: u32,
+    slots: u32,
+    cavities: u32,
+    radius: Option<f64>,
+}
+
+/// The union of `members` by one construction ([`merge`] does the rest).
+/// `Ok(None)` when the construction does not apply: a plain extension
+/// would reach its parent's bore.
+fn union_of(
+    ctx: &ProduceCtx<'_>,
+    members: &[&EvalComponent],
+    component_ids: &[String],
+    tab_slots: bool,
+    slot_clearance_mm: f64,
+    rules: Construction,
+) -> Result<Option<Union>, SolidError> {
     let mut operands: Vec<Node> = Vec::new();
     let mut cuts = 0u32;
     let mut slots = 0u32;
     let mut cavities = 0u32;
     let mut radius: Option<f64> = None;
-    for c in &members {
+    for c in members {
         let named = |e: SolidError| {
             if e.component.is_some() {
                 e
@@ -253,33 +657,46 @@ pub fn merge(
         let parent = c
             .parent
             .as_deref()
-            .and_then(|p| members.iter().find(|m| m.id == p));
+            .and_then(|p| members.iter().find(|m| m.id == p).copied());
         // A fin with a shaped section reaches into its parent through its
         // own loft (`fin_set_fused`); every other child gets `extension`.
         // On a tapered or curved parent that loft reaches past the deepest
         // point of the surface under the root and is then cut back
-        // ([`FusedTrim`]).
-        let trim = parent.and_then(|p| FusedTrim::of(ctx, p, c));
-        let fused = parent.and_then(|p| {
-            let depth = trim
-                .as_ref()
-                .map_or(fuse_depth_mm(wall_mm(&p.shape)), |t| t.reach);
-            crate::produce::fin::fin_set_fused(ctx, c, snap_mm(depth))
-        });
+        // ([`FusedTrim`]), or, plain, reaches the fuse depth below its root.
+        let trim = parent
+            .filter(|_| rules.follow)
+            .and_then(|p| FusedTrim::of(ctx, p, c, rules));
+        let depth = match (parent, &trim) {
+            (Some(_), Some(t)) => Reach::Depth(t.reach),
+            (Some(p), None) => fin_depth(ctx, p, c, rules),
+            (None, _) => Reach::Nothing,
+        };
+        // A loft that would reach the bore leaves this construction out; a
+        // fin with no loft gets a block that keeps out of it instead.
+        let (depth, unfit) = match depth {
+            Reach::Depth(d) => (Some(d), false),
+            Reach::Unfit => (None, true),
+            Reach::Nothing | Reach::Node(_) => (None, false),
+        };
+        if unfit && rules.loft && lofted(c) {
+            return Ok(None);
+        }
+        let fused = depth
+            .filter(|_| rules.loft)
+            .and_then(|d| crate::produce::fin::fin_set_fused(ctx, c, d));
         let trim = trim.filter(|_| fused.is_some());
 
         let extended = fused.is_none();
         let part = match fused {
             Some(part) => {
-                let mut part = part?;
-                if let Some(p) = parent
+                let mut part = part.map_err(named)?;
+                if rules.square_ends
+                    && let Some(p) = parent
                     && let Some(ends) = flush_ends(ctx, p, c)
                 {
                     // On a tapered parent the block reaches as deep as the
                     // loft, and the trim cuts both back.
-                    let depth = trim
-                        .as_ref()
-                        .map_or_else(|| snap_mm(fuse_depth_mm(wall_mm(&p.shape))), |t| t.reach);
+                    let depth = depth.unwrap_or_else(|| snap_mm(fuse_depth_mm(None)));
                     for body in &mut part.bodies {
                         let fin = std::mem::replace(body, placeholder());
                         *body = squared(fin, &ends, depth, ends.thickness);
@@ -287,12 +704,15 @@ pub fn merge(
                 }
                 part
             }
-            None => produce(ctx, c)?,
+            None => produce(ctx, c).map_err(named)?,
         };
         if let Some(r) = part.coaxial_radius_mm {
             radius = Some(radius.map_or(r, |known| known.max(r)));
         }
         for (i, m) in part.instances.iter().enumerate() {
+            let relief = parent
+                .filter(|_| rules.relief)
+                .and_then(|p| flush_relief(p, c, m, &format!("{}/relief-{}", c.id, i + 1)));
             // A cutter or a slot that reaches two bodies of one instance is
             // still one cutter and one slot.
             let mut instance_cuts = 0u32;
@@ -307,9 +727,8 @@ pub fn merge(
                 let (tree, n) = apply_cuts(ctx, c, tree).map_err(named)?;
                 instance_cuts = instance_cuts.max(n);
                 let tree = if tab_slots {
-                    let (tree, n) =
-                        apply_tab_slots(ctx, c, tree, slot_clearance_mm, &component_ids)
-                            .map_err(named)?;
+                    let (tree, n) = apply_tab_slots(ctx, c, tree, slot_clearance_mm, component_ids)
+                        .map_err(named)?;
                     instance_slots = instance_slots.max(n);
                     tree
                 } else {
@@ -320,57 +739,54 @@ pub fn merge(
                     Some(t) => t.apply(tree, m, &format!("{}/trim-{}", c.id, i + 1)),
                     None => tree,
                 };
+                let tree = relieved(tree, relief.as_ref());
                 operands.push(sourced(tree, &c.id));
             }
-            if extended
-                && let Some(parent) = parent
-                && let Some(extra) = extension(parent, c, m, &format!("{}/fuse-{}", c.id, i + 1))
-            {
-                // A lug stands on a tube along a line, the two round
-                // surfaces tangent there: the exact kernel cannot fuse
-                // those two directly. The lug and its rib are fused first,
-                // which buries that line, and the tube then meets only the
-                // rib's flat sides. On a tapered or curved parent the lug
-                // touches it at a point at most, and the rib cut back to
-                // the parent's surface fuses with both in one step.
-                if matches!(c.shape, EvalShape::LaunchLug { .. })
-                    && !matches!(extra.op, Op::Difference { .. })
-                    && let Some(lug) = operands.pop()
-                {
-                    operands.push(Node::new(
-                        format!("{}/fused-{}", c.id, i + 1),
-                        Some(&c.id),
-                        Op::Union(vec![lug, extra]),
-                    ));
-                } else {
-                    operands.push(extra);
+            if extended && let Some(parent) = parent {
+                let extra =
+                    match extension(parent, c, m, &format!("{}/fuse-{}", c.id, i + 1), rules) {
+                        Reach::Node(extra) => Some(extra),
+                        Reach::Nothing => None,
+                        Reach::Unfit => return Ok(None),
+                        Reach::Depth(_) => None,
+                    };
+                if let Some(extra) = extra.map(|e| relieved(e, relief.as_ref())) {
+                    // A lug stands on a tube along a line, the two round
+                    // surfaces tangent there: the exact kernel cannot fuse
+                    // those two directly. The lug and its rib are fused
+                    // first, which buries that line, and the tube then meets
+                    // only the rib's flat sides. On a tapered or curved
+                    // parent the lug touches it at a point at most, and the
+                    // rib cut back to the parent's surface fuses with both
+                    // in one step.
+                    if matches!(c.shape, EvalShape::LaunchLug { .. })
+                        && !matches!(extra.op, Op::Difference { .. })
+                        && let Some(lug) = operands.pop()
+                    {
+                        operands.push(Node::new(
+                            format!("{}/fused-{}", c.id, i + 1),
+                            Some(&c.id),
+                            Op::Union(vec![lug, extra]),
+                        ));
+                    } else {
+                        operands.push(extra);
+                    }
                 }
             }
+            operands.extend(tab_drops(members, c, m, i, rules));
             cuts = cuts.saturating_add(instance_cuts);
             slots = slots.saturating_add(instance_slots);
         }
-        operands.extend(inner_bands(&members, c));
+        let slots_of = tab_slots.then_some((slot_clearance_mm, component_ids));
+        operands.extend(inner_bands(ctx, members, c, rules, slots_of).map_err(named)?);
     }
-    if operands.is_empty() {
-        return Err(SolidError::new(
-            SolidErrorKind::NotExportable,
-            "the selection has no solid to merge",
-        )
-        .for_component(first.id.clone()));
-    }
-    Ok(Merged {
-        tree: Node::new(name.clone(), Some(&first.id), Op::Union(operands)),
-        name,
-        component_ids,
+    Ok(Some(Union {
+        operands,
         cuts,
-        tab_slots: slots,
-        expect: Topology {
-            solids: 1,
-            shells: 1u32.saturating_add(cavities),
-        },
-        coaxial_radius_mm: radius,
-        rest: Rest::AftDown,
-    })
+        slots,
+        cavities,
+        radius,
+    }))
 }
 
 /// Extends `tree`, one placed instance of `child` in the body frame, into
@@ -417,7 +833,13 @@ pub fn extend(
     // Nothing is sampled here; the context is the hook's.
     let _ = ctx;
     let frame = instance_frame(&tree);
-    let Some(extra) = extension(parent, child, &frame, &format!("{}/fuse", tree.id)) else {
+    let Reach::Node(extra) = extension(
+        parent,
+        child,
+        &frame,
+        &format!("{}/fuse", tree.id),
+        CONSTRUCTIONS[0],
+    ) else {
         return Ok(tree);
     };
     Ok(Node {
@@ -444,25 +866,94 @@ fn sourced(mut tree: Node, id: &str) -> Node {
     tree
 }
 
-/// What `child` gains to reach into `parent`, in the body frame: the solid
-/// in the child's part frame moved by `frame`, the instance's transform.
-/// `None` for a child that has no extension.
+/// What a child gains to reach into its parent under one construction.
+enum Reach {
+    /// This solid, in the body frame.
+    Node(Node),
+    /// A fin's own loft carried this far below its root, millimetres.
+    Depth(f64),
+    /// Nothing: the child has no extension, or is buried deep enough.
+    Nothing,
+    /// The construction does not apply: a plain extension would reach the
+    /// parent's bore.
+    Unfit,
+}
+
+/// How far a fin's own loft reaches below its root under `rules` when no
+/// trim follows the parent ([`FusedTrim`]): the fuse depth of the section
+/// under the root ([`depth_over`]), or its share. A plain construction
+/// whose loft would reach the parent's bore is [`Reach::Unfit`]. Anything
+/// but a fin set is [`Reach::Nothing`].
+fn fin_depth(
+    ctx: &ProduceCtx<'_>,
+    parent: &EvalComponent,
+    c: &EvalComponent,
+    rules: Construction,
+) -> Reach {
+    let Some([lo, hi]) = fin_root(&c.shape) else {
+        return Reach::Nothing;
+    };
+    let root = [mm(lo), mm(hi)];
+    let frames = crate::produce::fin::fin_placement(ctx, c).map_or_else(Vec::new, |(f, _)| f);
+    let frames = if frames.is_empty() {
+        vec![IDENTITY]
+    } else {
+        frames
+    };
+    let depth = frames
+        .iter()
+        .map(|f| depth_over(parent, RootRun::of(f, root).stations))
+        .fold(f64::INFINITY, f64::min);
+    let depth = snap_mm(depth * rules.share());
+    if !rules.follow
+        && let Some(surface) = Surface::of(parent)
+    {
+        let spread = cant_spread(c);
+        let thickness = match &c.shape {
+            EvalShape::TrapezoidalFinSet { fins, .. }
+            | EvalShape::EllipticalFinSet { fins, .. }
+            | EvalShape::FreeformFinSet { fins, .. } => mm(fins.thickness),
+            _ => 0.0,
+        };
+        for f in &frames {
+            if let Some((_, stations)) = RootRun::of(f, root).clipped(surface.span())
+                && !surface.clear_of_bore_spread(
+                    stations,
+                    &root_bottom(f, root, depth, thickness),
+                    spread,
+                )
+            {
+                return Reach::Unfit;
+            }
+        }
+    }
+    Reach::Depth(depth)
+}
+
+/// What `child` gains to reach into `parent` under `rules`, in the body
+/// frame: the solid in the child's part frame moved by `frame`, the
+/// instance's transform.
 ///
 /// On a parent whose surface is one radius under the whole child (a tube)
 /// the extension is a block, a disc or a rib down to the fuse depth below
 /// that radius. On a tapered or curved parent (a transition, a nose cone, a
-/// tank's dome) the same block reaches down past the surface and is then
-/// cut back to the fuse depth below the surface at every station
-/// ([`Surface::core`]): it follows the parent, never short of its surface
-/// and never into its bore, and stops at the parent's ends.
+/// tank's dome), when `rules.follow`, the same block reaches down past the
+/// surface and is then cut back to the fuse depth below the surface at
+/// every station ([`Surface::core`]): it follows the parent, never short of
+/// its surface and never into its bore, and stops at the parent's ends.
+/// Otherwise it is the plain block, disc or rib on the parent's span,
+/// [`Reach::Unfit`] where it would reach the bore. The fuse depth is that
+/// of the section under the child ([`depth_over`]), or its share.
 fn extension(
     parent: &EvalComponent,
     child: &EvalComponent,
     frame: &Mat34,
     id: &str,
-) -> Option<Node> {
-    let depth = snap_mm(fuse_depth_mm(wall_mm(&parent.shape)));
+    rules: Construction,
+) -> Reach {
+    let made = |node: Option<Node>| node.map_or(Reach::Nothing, Reach::Node);
     let surface = Surface::of(parent);
+    let share = rules.share();
     match &child.shape {
         EvalShape::TrapezoidalFinSet { fins, .. }
         | EvalShape::EllipticalFinSet { fins, .. }
@@ -471,33 +962,73 @@ fn extension(
             // (`rw_geom::contours::fin_root`): a freeform outline normalised
             // once (repeated and closing points dropped), its points on the
             // base line (C11).
-            let [lo, hi] = fin_root(&child.shape)?;
+            let Some([lo, hi]) = fin_root(&child.shape) else {
+                return Reach::Nothing;
+            };
             let root = [mm(lo), mm(hi)];
             let thickness = mm(fins.thickness);
-            let Some(surface) = surface else {
-                return root_drop(&child.id, root, thickness, depth, frame, id);
-            };
             let run = RootRun::of(frame, root);
+            let depth = snap_mm(depth_over(parent, run.stations) * share);
+            // A shaped or canted fin left as it stands alone meets a block
+            // under its root on a face of another outline, which the exact
+            // kernel cannot always join: the block then starts a hair
+            // inside the fin, `LIFT_MM` above its root.
+            let lift = if !rules.loft && lofted(child) {
+                snap_mm(LIFT_MM.min(depth))
+            } else {
+                0.0
+            };
+            let lifted = compose(frame, &translation([0.0, lift, 0.0]));
+            let drop = |along: [f64; 2]| {
+                if lift > 0.0 {
+                    root_drop(&child.id, along, thickness, depth + lift, &lifted, id)
+                } else {
+                    root_drop(&child.id, along, thickness, depth, frame, id)
+                }
+            };
+            let Some(surface) = surface else {
+                return made(drop(root));
+            };
             if surface.level(run.stations) {
-                return root_drop(&child.id, root, thickness, depth, frame, id);
+                return made(drop(root));
             }
-            let (along, stations) = run.clipped(surface.span())?;
-            let low = surface.lowest(stations)? - depth;
+            let Some((along, stations)) = run.clipped(surface.span()) else {
+                return Reach::Nothing;
+            };
+            if !rules.follow {
+                // Plain: the block only where it stays out of the bore.
+                let bottom = root_bottom(frame, root, depth, thickness);
+                let Some(clear) = surface.clear_run(stations, &bottom, cant_spread(child)) else {
+                    return Reach::Unfit;
+                };
+                let Some((along, _)) = run.clipped(clear) else {
+                    return Reach::Unfit;
+                };
+                return made(drop(along));
+            }
+            let Some(low) = surface.lowest(stations).map(|r| r - depth) else {
+                return Reach::Nothing;
+            };
             if low >= run.radius {
                 // Buried deeper than the fuse depth along all of it.
-                return None;
+                return Reach::Nothing;
             }
             let reach = snap_mm(run.radius - (low - CORE_MARGIN_MM).max(CORE_FLOOR_MM));
-            let raw = root_drop(
+            let Some(raw) = root_drop(
                 &child.id,
                 along,
                 thickness,
                 reach,
                 frame,
                 &format!("{id}/raw"),
-            )?;
-            let core = surface.core(stations, depth, thickness, &child.id, id)?;
-            Some(trimmed(&child.id, raw, core, id))
+            ) else {
+                return Reach::Nothing;
+            };
+            made(
+                surface
+                    .core(stations, share, thickness, &child.id, id)
+                    .map(|core| trimmed(&child.id, raw, core, id)),
+            )
         }
         EvalShape::RailButton { od, .. } => {
             let host = host_radius_mm(Some(parent), child);
@@ -509,21 +1040,39 @@ fn extension(
             let foot = mm(0.5 * od);
             let centre = apply(frame, [0.0, 0.0, 0.0])[0];
             let stations = [centre - foot, centre + foot];
+            let depth = snap_mm(depth_over(parent, stations) * share);
             match surface {
                 Some(surface) if !surface.level(stations) => {
-                    let (_, stations) = clip(stations, stations, surface.span())?;
-                    let low = surface.lowest(stations)? - depth;
+                    let Some((_, stations)) = clip(stations, stations, surface.span()) else {
+                        return Reach::Nothing;
+                    };
+                    if !rules.follow {
+                        if !surface.clear_of_bore(stations, |_| host - depth) {
+                            return Reach::Unfit;
+                        }
+                        let gap = (base - host).max(0.0);
+                        return made(base_drop(&child.id, foot, snap_mm(gap + depth), frame, id));
+                    }
+                    let Some(low) = surface.lowest(stations).map(|r| r - depth) else {
+                        return Reach::Nothing;
+                    };
                     if low >= base {
-                        return None;
+                        return Reach::Nothing;
                     }
                     let reach = snap_mm(base - (low - CORE_MARGIN_MM).max(CORE_FLOOR_MM));
-                    let raw = base_drop(&child.id, foot, reach, frame, &format!("{id}/raw"))?;
-                    let core = surface.core(stations, depth, 2.0 * foot, &child.id, id)?;
-                    Some(trimmed(&child.id, raw, core, id))
+                    let Some(raw) = base_drop(&child.id, foot, reach, frame, &format!("{id}/raw"))
+                    else {
+                        return Reach::Nothing;
+                    };
+                    made(
+                        surface
+                            .core(stations, share, 2.0 * foot, &child.id, id)
+                            .map(|core| trimmed(&child.id, raw, core, id)),
+                    )
                 }
                 _ => {
                     let gap = (base - host).max(0.0);
-                    base_drop(&child.id, foot, snap_mm(gap + depth), frame, id)
+                    made(base_drop(&child.id, foot, snap_mm(gap + depth), frame, id))
                 }
             }
         }
@@ -532,38 +1081,65 @@ fn extension(
             od,
             id: bore,
         } => {
+            // The lug in its own frame, and where this instance of it is
+            // along the body: an instance moved along the body has the
+            // surface of its own place under it.
             let station = mm(child.x_fore);
             let lug = Lug {
                 along: [station, station + mm(*length)],
                 outer: mm(0.5 * od),
                 bore: mm(0.5 * bore.min(*od)).max(0.0),
             };
+            let shift = frame[0][3];
+            let stations = [lug.along[0] + shift, lug.along[1] + shift];
+            let depth = snap_mm(depth_over(parent, stations) * share);
             match surface {
-                Some(surface) if !surface.level(lug.along) => {
-                    let (along, stations) = clip(lug.along, lug.along, surface.span())?;
-                    let low = surface.lowest(stations)? - depth;
+                Some(surface) if !surface.level(stations) => {
+                    let Some((along, stations)) = clip(lug.along, stations, surface.span()) else {
+                        return Reach::Nothing;
+                    };
                     let lug = Lug { along, ..lug };
+                    if !rules.follow {
+                        // Flat, the fuse depth below the surface at the
+                        // middle of this instance.
+                        let Some(mid) = surface.at(0.5 * (stations[0] + stations[1])) else {
+                            return Reach::Nothing;
+                        };
+                        let bottom = snap_mm(mid - depth);
+                        if !surface.clear_of_bore(stations, |_| bottom) {
+                            return Reach::Unfit;
+                        }
+                        return made(lug_rib(&child.id, &lug, bottom, frame, id));
+                    }
+                    let Some(low) = surface.lowest(stations).map(|r| r - depth) else {
+                        return Reach::Nothing;
+                    };
                     if low >= lug_top(&lug, frame) {
                         // Buried deeper than the fuse depth along all of it.
-                        return None;
+                        return Reach::Nothing;
                     }
-                    let raw = lug_rib(
+                    let Some(raw) = lug_rib(
                         &child.id,
                         &lug,
                         snap_mm((low - CORE_MARGIN_MM).max(CORE_FLOOR_MM)),
                         frame,
                         &format!("{id}/raw"),
-                    )?;
-                    let core = surface.core(stations, depth, 2.0 * lug.outer, &child.id, id)?;
-                    Some(trimmed(&child.id, raw, core, id))
+                    ) else {
+                        return Reach::Nothing;
+                    };
+                    made(
+                        surface
+                            .core(stations, share, 2.0 * lug.outer, &child.id, id)
+                            .map(|core| trimmed(&child.id, raw, core, id)),
+                    )
                 }
                 _ => {
                     let surface = host_radius_mm(Some(parent), child);
-                    lug_rib(&child.id, &lug, surface - depth, frame, id)
+                    made(lug_rib(&child.id, &lug, surface - depth, frame, id))
                 }
             }
         }
-        _ => None,
+        _ => Reach::Nothing,
     }
 }
 
@@ -640,10 +1216,75 @@ impl RootRun {
     }
 }
 
+/// How far fore or aft of the middle of its root a corner of a block under
+/// canted fin set `c` stands, millimetres: half the thickness turned by the
+/// cant. 0 for anything else.
+fn cant_spread(c: &EvalComponent) -> f64 {
+    match &c.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => {
+            0.5 * mm(fins.thickness) * rw_geom::det::sin(snap_angle(fins.cant)).abs()
+        }
+        _ => 0.0,
+    }
+}
+
+/// Whether a merge reaches fin set `c` into its parent through its own
+/// section carried down below the root (`fin_set_fused`): a shaped
+/// section, or cant.
+fn lofted(c: &EvalComponent) -> bool {
+    match &c.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => {
+            fins.cross_section != FinCrossSection::Square || snap_angle(fins.cant) != 0.0
+        }
+        _ => false,
+    }
+}
+
+/// How near the body axis the bottom of a block `depth` under a root
+/// (`along`, in the fin's frame, `thickness` wide) moved by `frame` comes,
+/// at any station it stands over: the least distance from the axis over
+/// its bottom face. A cant turns that face in its own plane, and a corner
+/// of it may come nearer the axis than the middle of its root's line does.
+fn root_bottom(frame: &Mat34, along: [f64; 2], depth: f64, thickness: f64) -> impl Fn(f64) -> f64 {
+    const ALONG: usize = 64;
+    const ACROSS: usize = 4;
+    let half = 0.5 * thickness;
+    let mut lowest = f64::INFINITY;
+    for i in 0..=ALONG {
+        let x = along[0] + (along[1] - along[0]) * i as f64 / ALONG as f64;
+        for k in 0..=ACROSS {
+            let z = -half + thickness * k as f64 / ACROSS as f64;
+            let p = apply(frame, [x, -depth, z]);
+            lowest = lowest.min((p[1] * p[1] + p[2] * p[2]).sqrt());
+        }
+    }
+    move |_: f64| lowest
+}
+
 /// A parent's outer surface as the model draws it and places parts on it
 /// ([`model_outer`]), in the body frame, millimetres: `[station, radius]`,
-/// fore to aft, with vertical steps at shoulders.
-struct Surface(Vec<[f64; 2]>);
+/// fore to aft, with vertical steps at shoulders; and its sections with
+/// their walls and cavities.
+struct Surface {
+    points: Vec<[f64; 2]>,
+    sections: Vec<Section>,
+}
+
+/// The fuse depth of a child over `stations` of `parent` (body frame,
+/// millimetres): the least the parent's sections have there
+/// ([`Surface::depth_over`]), so a child on a shoulder takes the
+/// shoulder's wall; for a parent with no outline, [`fuse_depth_mm`] of its
+/// wall.
+fn depth_over(parent: &EvalComponent, stations: [f64; 2]) -> f64 {
+    Surface::of(parent).map_or_else(
+        || fuse_depth_mm(wall_mm(&parent.shape)),
+        |s| s.depth_over(stations),
+    )
+}
 
 impl Surface {
     /// `None` for a parent with no outline (a fin, a part with no length).
@@ -652,24 +1293,152 @@ impl Surface {
             .iter()
             .map(|p| [mm(parent.x_fore + p[0]), mm(p[1])])
             .collect();
-        (points.len() >= 2).then_some(Surface(points))
+        if points.len() < 2 {
+            return None;
+        }
+        let sections = section_walls(parent)
+            .into_iter()
+            .map(|(span, wall)| {
+                let outline = section_outline(&points, span);
+                let cavity = wall.map_or_else(Vec::new, |w| inward_offset(&outline, w));
+                Section {
+                    span,
+                    wall,
+                    outline,
+                    cavity,
+                }
+            })
+            .collect();
+        Some(Surface { points, sections })
+    }
+
+    /// The sections at `x`; past the parent's ends, the end one.
+    fn sections_at(&self, x: f64) -> Vec<&Section> {
+        let [first, last] = self.span();
+        let x = x.clamp(first, last);
+        self.sections
+            .iter()
+            .filter(|s| s.span[0] - LEVEL_MM <= x && x <= s.span[1] + LEVEL_MM)
+            .collect()
+    }
+
+    /// The fuse depth at `x`: the least of the sections there.
+    fn depth_at(&self, x: f64) -> f64 {
+        self.sections_at(x)
+            .iter()
+            .map(|s| s.depth_at(x))
+            .fold(MAX_FUSE_DEPTH_MM, f64::min)
+    }
+
+    /// The stations over `stations` where the depth or the bore can bend:
+    /// both ends, the outline's points and the cavities' between them, the
+    /// sections' ends, ascending.
+    fn breaks(&self, stations: [f64; 2]) -> Vec<f64> {
+        let [a, b] = [stations[0].min(stations[1]), stations[0].max(stations[1])];
+        let mut xs = vec![a, b];
+        let inside = |x: f64| x > a && x < b;
+        xs.extend(self.points.iter().map(|p| p[0]).filter(|x| inside(*x)));
+        for s in &self.sections {
+            xs.extend(s.cavity.iter().map(|p| p[0]).filter(|x| inside(*x)));
+            xs.extend(s.span.iter().copied().filter(|x| inside(*x)));
+        }
+        xs.sort_by(f64::total_cmp);
+        xs.dedup();
+        xs
+    }
+
+    /// The least fuse depth over `stations` ([`Section::depth_at`]).
+    fn depth_over(&self, stations: [f64; 2]) -> f64 {
+        self.breaks(stations)
+            .iter()
+            .map(|x| self.depth_at(*x))
+            .fold(MAX_FUSE_DEPTH_MM, f64::min)
+    }
+
+    /// True when a plain extension whose bottom is at radius `bottom` over
+    /// `stations` stays out of the parent's bore all along it, either side
+    /// of every step.
+    fn clear_of_bore(&self, stations: [f64; 2], bottom: impl Fn(f64) -> f64) -> bool {
+        self.breaks(stations).iter().all(|x| {
+            [x - 1.0e-6, *x, x + 1.0e-6].iter().all(|x| {
+                self.sections_at(*x)
+                    .iter()
+                    .filter_map(|s| s.cavity_at(*x))
+                    .all(|bore| bottom(*x) >= bore + BORE_CLEARANCE_MM)
+            })
+        })
+    }
+
+    /// The longest run of `stations` over which `bottom` stays out of the
+    /// bore, as [`Self::clear_of_bore`] judges it; `None` when there is
+    /// none. Found on a fixed grid with the surface's breaks, then checked
+    /// whole.
+    fn clear_run(
+        &self,
+        stations: [f64; 2],
+        bottom: &impl Fn(f64) -> f64,
+        spread: f64,
+    ) -> Option<[f64; 2]> {
+        const STEPS: usize = 256;
+        let [s0, s1] = stations;
+        let mut xs: Vec<f64> = (0..=STEPS)
+            .map(|k| s0 + (s1 - s0) * k as f64 / STEPS as f64)
+            .chain(self.breaks(stations))
+            .collect();
+        xs.sort_by(f64::total_cmp);
+        xs.dedup();
+        let clear = |x: f64| {
+            [x - spread, x, x + spread]
+                .iter()
+                .all(|y| self.clear_of_bore([*y, *y], |_| bottom(x)))
+        };
+        let mut best: Option<[f64; 2]> = None;
+        let mut from: Option<f64> = None;
+        for &x in &xs {
+            if clear(x) {
+                let start = *from.get_or_insert(x);
+                if best.is_none_or(|b| x - start > b[1] - b[0]) {
+                    best = Some([start, x]);
+                }
+            } else {
+                from = None;
+            }
+        }
+        best.filter(|b| b[1] - b[0] > LEVEL_MM)
+            .map(|b| [snap_mm(b[0]), snap_mm(b[1])])
+            .filter(|b| b[1] > b[0] && self.clear_of_bore_spread(*b, bottom, spread))
+    }
+
+    /// [`Self::clear_of_bore`] for a block whose bottom at each station of
+    /// `stations` may also stand `spread` fore or aft of it (a canted fin's
+    /// block, its corners turned along the body).
+    fn clear_of_bore_spread(
+        &self,
+        stations: [f64; 2],
+        bottom: &impl Fn(f64) -> f64,
+        spread: f64,
+    ) -> bool {
+        let [b0, b1] = [stations[0].min(stations[1]), stations[0].max(stations[1])];
+        let lowest =
+            |y: f64| bottom((y - spread).clamp(b0, b1)).min(bottom((y + spread).clamp(b0, b1)));
+        self.clear_of_bore([b0 - spread, b1 + spread], lowest)
     }
 
     /// The first and last station.
     fn span(&self) -> [f64; 2] {
-        [self.0[0][0], self.0[self.0.len() - 1][0]]
+        [self.points[0][0], self.points[self.points.len() - 1][0]]
     }
 
     /// The radius at `x`, as the model reads it ([`model_radius_at`]).
     fn at(&self, x: f64) -> Option<f64> {
-        model_radius_at(&self.0, x)
+        model_radius_at(&self.points, x)
     }
 
     /// The outline over `stations`: its two ends and every point between.
     fn over(&self, stations: [f64; 2]) -> Option<Vec<[f64; 2]>> {
         let [a, b] = [stations[0].min(stations[1]), stations[0].max(stations[1])];
         let mut points = vec![[a, self.at(a)?]];
-        points.extend(self.0.iter().filter(|p| p[0] > a && p[0] < b).copied());
+        points.extend(self.points.iter().filter(|p| p[0] > a && p[0] < b).copied());
         points.push([b, self.at(b)?]);
         Some(points)
     }
@@ -692,8 +1461,8 @@ impl Surface {
         )
     }
 
-    /// The parent's core under `stations`, widened by `reach` either way and
-    /// kept on the span: everything nearer the axis than `depth` below the
+    /// The parent's core under `stations`, widened by `reach` either way,
+    /// running on flat past the parent's ends: everything nearer the axis than `depth` below the
     /// surface, a revolve of the outline moved in by `depth`. What it cuts
     /// from an extension is in the parent's wall past the fuse depth, in its
     /// bore, or under it; what it leaves is the extension's part above the
@@ -701,32 +1470,35 @@ impl Surface {
     fn core(
         &self,
         stations: [f64; 2],
-        depth: f64,
+        share: f64,
         reach: f64,
         source: &str,
         id: &str,
     ) -> Option<Node> {
-        self.core_profile(stations, depth, reach, None, source, id)
+        self.core_profile(stations, share, reach, None, source, id)
     }
 
-    /// [`Self::core`], not kept on the span: past the parent's ends it
-    /// reaches out to `beyond`, so it takes all of what it cuts there.
+    /// [`Self::core`], but past the parent's ends it reaches out to
+    /// `beyond`, so it takes all of what it cuts there.
     fn core_beyond(
         &self,
         stations: [f64; 2],
-        depth: f64,
+        share: f64,
         reach: f64,
         beyond: f64,
         source: &str,
         id: &str,
     ) -> Option<Node> {
-        self.core_profile(stations, depth, reach, Some(beyond), source, id)
+        self.core_profile(stations, share, reach, Some(beyond), source, id)
     }
 
+    /// The outline is moved in by the fuse depth at each of its points, or
+    /// `share` of it; where the depth bends between them (a steep cone's
+    /// end, where its cavity runs straight out), at those stations too.
     fn core_profile(
         &self,
         stations: [f64; 2],
-        depth: f64,
+        share: f64,
         reach: f64,
         beyond: Option<f64>,
         source: &str,
@@ -736,10 +1508,33 @@ impl Surface {
         let (want_a, want_b) = (snap_mm(stations[0] - reach), snap_mm(stations[1] + reach));
         let a = want_a.max(span[0]);
         let b = want_b.min(span[1]);
-        let moved_in = |r: f64| snap_mm((r - depth).max(CORE_FLOOR_MM));
         let mut points: Vec<[f64; 2]> = Vec::new();
         if b > a {
-            points.extend(self.over([a, b])?.iter().map(|p| [p[0], moved_in(p[1])]));
+            let outline = self.over([a, b])?;
+            let depth = self.depth_over([a, b]);
+            let breaks = self.breaks([a, b]);
+            let plain = breaks
+                .iter()
+                .all(|x| (self.depth_at(*x) - depth).abs() <= LEVEL_MM);
+            if plain {
+                // One depth all along: the outline moved in by it.
+                let moved_in = |r: f64| snap_mm((r - snap_mm(depth * share)).max(CORE_FLOOR_MM));
+                points.extend(outline.iter().map(|p| [p[0], moved_in(p[1])]));
+            } else {
+                let mut xs: Vec<[f64; 2]> = outline.clone();
+                for x in breaks {
+                    if !outline.iter().any(|p| p[0] == x)
+                        && let Some(r) = self.at(x)
+                    {
+                        let k = xs.partition_point(|p| p[0] <= x);
+                        xs.insert(k, [x, r]);
+                    }
+                }
+                points.extend(xs.iter().map(|p| {
+                    let d = self.depth_at(p[0]) * share;
+                    [p[0], snap_mm((p[1] - d).max(CORE_FLOOR_MM))]
+                }));
+            }
         }
         let (start, end) = match beyond.map(snap_mm) {
             Some(rb) => {
@@ -753,7 +1548,21 @@ impl Surface {
                 }
                 (want_a, want_b)
             }
-            None => (a, b),
+            // Past the parent's ends the core runs on at the radius it ends
+            // at, so a cut it makes ends on the cut piece's own face and
+            // never on a face of the core in the plane of the parent's end.
+            None => {
+                if let (Some(first), Some(last)) = (points.first().copied(), points.last().copied())
+                {
+                    if want_a < span[0] {
+                        points.insert(0, [want_a, first[1]]);
+                    }
+                    if want_b > span[1] {
+                        points.push([want_b, last[1]]);
+                    }
+                }
+                (want_a.min(a), want_b.max(b))
+            }
         };
         if end.partial_cmp(&start) != Some(std::cmp::Ordering::Greater) || points.is_empty() {
             return None;
@@ -795,7 +1604,12 @@ struct FusedTrim {
 }
 
 impl FusedTrim {
-    fn of(ctx: &ProduceCtx<'_>, parent: &EvalComponent, c: &EvalComponent) -> Option<FusedTrim> {
+    fn of(
+        ctx: &ProduceCtx<'_>,
+        parent: &EvalComponent,
+        c: &EvalComponent,
+        rules: Construction,
+    ) -> Option<FusedTrim> {
         let fins = match &c.shape {
             EvalShape::TrapezoidalFinSet { fins, .. }
             | EvalShape::EllipticalFinSet { fins, .. }
@@ -810,7 +1624,7 @@ impl FusedTrim {
         if surface.level(run.stations) {
             return None;
         }
-        let depth = snap_mm(fuse_depth_mm(wall_mm(&parent.shape)));
+        let depth = snap_mm(depth_over(parent, run.stations) * rules.share());
         let thickness = mm(fins.thickness);
         // Nothing of the root on the parent: the loft keeps the plain
         // depth, and the cut takes all of it below the root.
@@ -838,7 +1652,7 @@ impl FusedTrim {
         ];
         let core = surface.core_beyond(
             stations,
-            depth,
+            rules.share(),
             2.0 * side,
             run.radius + 2.0 * side,
             &c.id,
@@ -945,6 +1759,86 @@ fn flush_ends(
         trailing: on_end(run.stations[1]) && clear(root[1] - thickness, root[1]),
     };
     (ends.leading || ends.trailing).then_some(ends)
+}
+
+/// How far a relieved fin end is cut back, along the body and out past the
+/// parent's surface, millimetres ([`Construction::relief`]).
+const RELIEF_MM: f64 = 0.01;
+
+/// The cutter that relieves the ends of an uncanted fin's root (instance
+/// `frame`) flush with an end of `parent`: a revolve over the last
+/// [`RELIEF_MM`] of the parent and on past its end, out to [`RELIEF_MM`]
+/// beyond its surface. `None` when no end is flush.
+fn flush_relief(
+    parent: &EvalComponent,
+    c: &EvalComponent,
+    frame: &Mat34,
+    id: &str,
+) -> Option<Node> {
+    let fins = match &c.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => fins,
+        _ => return None,
+    };
+    if snap_angle(fins.cant) != 0.0 {
+        return None;
+    }
+    let [lo, hi] = fin_root(&c.shape)?;
+    let run = RootRun::of(frame, [mm(lo), mm(hi)]);
+    let surface = Surface::of(parent)?;
+    let [s0, s1] = surface.span();
+    let flush = |x: f64| run.stations.iter().any(|s| (s - x).abs() <= FLUSH_MM);
+    let mut cutters = Vec::new();
+    for (end, inward, k) in [(s0, 1.0, "fore"), (s1, -1.0, "aft")] {
+        if !flush(end) {
+            continue;
+        }
+        let inner = snap_mm(end + inward * RELIEF_MM);
+        let outer = snap_mm(end - inward);
+        let (r_in, r_end) = (surface.at(inner)?, surface.at(end)?);
+        let (r_in, r_end) = (snap_mm(r_in + RELIEF_MM), snap_mm(r_end + RELIEF_MM));
+        let (a, b) = if inward > 0.0 {
+            (outer, inner)
+        } else {
+            (inner, outer)
+        };
+        let points = if inward > 0.0 {
+            vec![[a, r_end], [end, r_end], [b, r_in], [b, 0.0], [a, 0.0]]
+        } else {
+            vec![[a, r_in], [end, r_end], [b, r_end], [b, 0.0], [a, 0.0]]
+        };
+        cutters.push(Node::new(
+            format!("{id}/{k}"),
+            Some(&c.id),
+            Op::Revolve {
+                profile: Contour2::Path {
+                    start: [a, 0.0],
+                    segs: points.into_iter().map(|to| Seg2::Line { to }).collect(),
+                },
+            },
+        ));
+    }
+    match cutters.len() {
+        0 => None,
+        1 => cutters.pop(),
+        _ => Some(Node::new(id, Some(&c.id), Op::Union(cutters))),
+    }
+}
+
+/// `tree` less `relief`, when there is one.
+fn relieved(tree: Node, relief: Option<&Node>) -> Node {
+    match relief {
+        Some(cutter) => Node {
+            id: format!("{}/relieved", tree.id),
+            source: tree.source.clone(),
+            op: Op::Difference {
+                base: Box::new(tree),
+                cutters: vec![cutter.clone()],
+            },
+        },
+        None => tree,
+    }
 }
 
 /// Which ends of a fin's root are flush with an end of its parent.
@@ -1077,17 +1971,27 @@ fn cuboid(id: &str, source: &str, lo: [f64; 3], hi: [f64; 3]) -> Node {
 /// part round it is `c`'s parent, or another inner part of the same parent.
 /// A part that is not inside another (a nose's shoulder in the next tube,
 /// which only touches it) gets none.
-fn inner_bands(members: &[&EvalComponent], c: &EvalComponent) -> Vec<Node> {
+///
+/// A band is material of both parts, so it has their holes: the cuts of
+/// either part, and the tab slots of the part round it, that reach the
+/// band are taken out of it, and a vent or slot stays open to its end.
+fn inner_bands(
+    ctx: &ProduceCtx<'_>,
+    members: &[&EvalComponent],
+    c: &EvalComponent,
+    rules: Construction,
+    slots: Option<(f64, &[String])>,
+) -> Result<Vec<Node>, SolidError> {
     let mut bands = Vec::new();
     if c.containment != AnchorKind::Inner {
-        return bands;
+        return Ok(bands);
     }
     let Some(outer) = inner_outer_mm(&c.shape) else {
-        return bands;
+        return Ok(bands);
     };
-    let inward = fuse_depth_mm(wall_mm(&c.shape)).min(0.5 * outer);
+    let inward = (fuse_depth_mm(wall_mm(&c.shape)) * rules.share()).min(0.5 * outer);
     let Some(own) = on_axis_runs(c) else {
-        return bands;
+        return Ok(bands);
     };
     for b in members {
         if b.id == c.id {
@@ -1104,7 +2008,7 @@ fn inner_bands(members: &[&EvalComponent], c: &EvalComponent) -> Vec<Node> {
         let Some(theirs) = on_axis_runs(b) else {
             continue;
         };
-        let outward = snap_mm(fuse_depth_mm(wall_mm(&b.shape)));
+        let outward = snap_mm(fuse_depth_mm(wall_mm(&b.shape)) * rules.share());
         for run in &own {
             for other in &theirs {
                 let (x0, x1) = (run[0].max(other[0]), run[1].min(other[1]));
@@ -1140,11 +2044,186 @@ fn inner_bands(members: &[&EvalComponent], c: &EvalComponent) -> Vec<Node> {
                 } else {
                     format!("{}/fuse-{}", c.id, n + 1)
                 };
-                bands.push(Node::new(id, Some(&c.id), Op::Revolve { profile }));
+                let band = Node::new(id, Some(&c.id), Op::Revolve { profile });
+                let reach = BandReach {
+                    inner: snap_mm(outer - din),
+                    along: [x0, x1],
+                };
+                let (band, _) = reach.keep(apply_cuts(ctx, c, band.clone())?, band);
+                let (band, _) = reach.keep(apply_cuts(ctx, b, band.clone())?, band);
+                let band = match slots {
+                    Some((clearance, merged)) => {
+                        let slotted = apply_tab_slots(ctx, b, band.clone(), clearance, merged)?;
+                        reach.keep(slotted, band).0
+                    }
+                    None => band,
+                };
+                bands.push(band);
             }
         }
     }
-    bands
+    Ok(bands)
+}
+
+/// The blocks that join one instance (`frame`) of fin set `c` to the inner
+/// parts among `members` its tab meets. A tab that goes through the wall to
+/// a motor mount stands on the mount's outer surface along a line, which no
+/// kernel can fuse: under the tab, over the stations the mount runs along,
+/// a block the fin's thickness wide reaches into it by its fuse depth, as
+/// [`root_drop`] does under a root. A tab that ends on a centering ring's
+/// face meets it on a face the two kernels may join or not, as rounding
+/// puts the two a hair apart or together: a block across that end, as deep
+/// into each as the ring's fuse depth and inside both, joins them in each.
+/// None for anything but a fin with a tab.
+fn tab_drops(
+    members: &[&EvalComponent],
+    c: &EvalComponent,
+    frame: &Mat34,
+    instance: usize,
+    rules: Construction,
+) -> Vec<Node> {
+    let fins = match &c.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => fins,
+        _ => return Vec::new(),
+    };
+    let Some(tab) = fins
+        .tab
+        .as_ref()
+        .filter(|t| t.height > 0.0 && t.length > 0.0)
+    else {
+        return Vec::new();
+    };
+    let (a, b, height) = (mm(tab.offset), mm(tab.offset + tab.length), mm(tab.height));
+    let thickness = mm(fins.thickness);
+    // The tab's foot and top in the body frame: the stations of their ends
+    // and their radii.
+    let run = RootRun::of(&compose(frame, &translation([0.0, -height, 0.0])), [a, b]);
+    let top = RootRun::of(frame, [a, b]).radius;
+    let level = snap_angle(fins.cant) == 0.0;
+    let mut drops = Vec::new();
+    for m in members {
+        if m.id == c.id || m.containment != AnchorKind::Inner {
+            continue;
+        }
+        let (Some(outer), Some(runs)) = (inner_outer_mm(&m.shape), on_axis_runs(m)) else {
+            continue;
+        };
+        let depth = snap_mm(fuse_depth_mm(wall_mm(&m.shape)) * rules.share());
+        if (run.radius - outer).abs() <= TOUCH_TOL_MM {
+            // The block starts inside the tab, so the two share volume and
+            // do not only meet on the foot.
+            let lift = snap_mm((0.5 * height).min(depth));
+            let from = compose(frame, &translation([0.0, lift - height, 0.0]));
+            for span in &runs {
+                let Some((along, _)) = run.clipped(*span) else {
+                    continue;
+                };
+                let id = format!("{}/tab-fuse-{}-{}", c.id, instance + 1, drops.len() + 1);
+                drops.extend(root_drop(&c.id, along, thickness, lift + depth, &from, &id));
+            }
+            continue;
+        }
+        if !level {
+            continue;
+        }
+        // The part's faces against the tab's ends: its radii, where a block
+        // of the fin's thickness stays inside it (its flat sides reach
+        // further out than its middle), against the tab's.
+        let inner = bore_mm(&m.shape).unwrap_or(0.0);
+        let reach = (outer * outer - 0.25 * thickness * thickness)
+            .max(0.0)
+            .sqrt();
+        let lo = inner.max(run.radius) + BORE_CLEARANCE_MM;
+        let hi = reach.min(top) - BORE_CLEARANCE_MM;
+        if hi - lo <= TOUCH_TOL_MM {
+            continue;
+        }
+        for span in &runs {
+            let half = snap_mm(
+                (0.5 * (span[1] - span[0]))
+                    .min(0.5 * (b - a))
+                    .min(depth.max(MAX_FUSE_DEPTH_MM * rules.share())),
+            );
+            let middle = 0.5 * (span[0] + span[1]);
+            for (end, station, other) in [
+                (a, run.stations[0], run.stations[1]),
+                (b, run.stations[1], run.stations[0]),
+            ] {
+                // On a face of the part, the part on the far side of it from
+                // the tab.
+                let on_face = span
+                    .iter()
+                    .any(|face| (face - station).abs() <= TOUCH_TOL_MM);
+                if !on_face || (middle - station) * (other - station) >= 0.0 {
+                    continue;
+                }
+                let id = format!("{}/tab-fuse-{}-{}", c.id, instance + 1, drops.len() + 1);
+                let block = cuboid(
+                    &format!("{id}/block"),
+                    &c.id,
+                    [end - half, snap_mm(lo - top), -0.5 * thickness],
+                    [end + half, snap_mm(hi - top), 0.5 * thickness],
+                );
+                drops.push(Node::new(
+                    id,
+                    Some(&c.id),
+                    Op::Transform {
+                        m: *frame,
+                        child: Box::new(block),
+                    },
+                ));
+            }
+        }
+    }
+    drops
+}
+
+/// Where a band is: from its inner radius out, over its stations.
+struct BandReach {
+    inner: f64,
+    along: [f64; 2],
+}
+
+impl BandReach {
+    /// `done` (a band less some cutters, as a cut or slot hook returns it)
+    /// with only the cutters whose box reaches the band; `band` itself when
+    /// none does, so a band no hole reaches is the plain revolve.
+    fn keep(&self, done: (Node, u32), band: Node) -> (Node, u32) {
+        let (node, _) = done;
+        let Op::Difference { base, cutters } = node.op else {
+            return (band, 0);
+        };
+        let kept: Vec<Node> = cutters
+            .into_iter()
+            .filter(|cutter| {
+                crate::tree::bounds(cutter, &IDENTITY).is_some_and(|b| {
+                    let far = [
+                        b.min[1].abs().max(b.max[1].abs()),
+                        b.min[2].abs().max(b.max[2].abs()),
+                    ];
+                    let reach = (far[0] * far[0] + far[1] * far[1]).sqrt();
+                    reach >= self.inner && b.max[0] >= self.along[0] && b.min[0] <= self.along[1]
+                })
+            })
+            .collect();
+        if kept.is_empty() {
+            return (band, 0);
+        }
+        let n = u32::try_from(kept.len()).unwrap_or(u32::MAX);
+        (
+            Node {
+                id: node.id,
+                source: node.source,
+                op: Op::Difference {
+                    base,
+                    cutters: kept,
+                },
+            },
+            n,
+        )
+    }
 }
 
 /// The outer radius of an inner part a band can join, millimetres.
@@ -1359,6 +2438,64 @@ fn lug_rib(source: &str, lug: &Lug, bottom: f64, frame: &Mat34, id: &str) -> Opt
     ))
 }
 
+/// Which of a merge's `constructions` ([`Merged::constructions`]) the mesh
+/// formats use: the first whose tree, moved by `place` and evaluated with
+/// `opts`, passes every check a mesh file is held to: the mesh backend's
+/// own, [`check_merged`], and the STL and 3MF writers' (so both formats
+/// write the same solid). A kernel panic fails that construction. When
+/// none passes, the first: the export then fails with its error, the one a
+/// user sees for the construction every merge tries first. With one
+/// construction nothing is evaluated.
+///
+/// The choice depends on the trees and options only, never on time or
+/// threads, so a merge is the same solid on every run.
+/// cite: n/a choice among fuse constructions by the output checks, no physics
+#[must_use]
+pub fn mesh_choice(constructions: &[Node], place: &Mat34, opts: &MeshOptions) -> usize {
+    mesh_choice_evaluated(constructions, place, opts).0
+}
+
+/// [`mesh_choice`], with the evaluation of the chosen construction when it
+/// was evaluated and passed, so the export need not evaluate it again.
+/// `None` with one construction, or when none passed.
+/// cite: n/a choice among fuse constructions by the output checks, no physics
+#[must_use]
+pub fn mesh_choice_evaluated(
+    constructions: &[Node],
+    place: &Mat34,
+    opts: &MeshOptions,
+) -> (usize, Option<MeshSolid>) {
+    if constructions.len() < 2 {
+        return (0, None);
+    }
+    constructions
+        .iter()
+        .enumerate()
+        .find_map(|(k, tree)| mesh_passes(&tree.clone().moved(*place), opts).map(|m| (k, Some(m))))
+        .unwrap_or((0, None))
+}
+
+/// The evaluation of `placed` when it passes every mesh file's checks.
+fn mesh_passes(placed: &Node, opts: &MeshOptions) -> Option<MeshSolid> {
+    let work = || -> Option<MeshSolid> {
+        let mesh = evaluate(placed, opts).ok()?;
+        check_merged(placed, &mesh, opts).ok()?;
+        crate::write::stl(&mesh, &placed.id).ok()?;
+        let object = crate::write::threemf::ThreeMfObject {
+            name: &placed.id,
+            solid: &mesh,
+            offset_mm: [0.0; 3],
+        };
+        let meta = crate::write::threemf::ThreeMfMeta {
+            title: &placed.id,
+            application: "RocketWright",
+        };
+        crate::write::threemf_model(&[object], &meta).ok()?;
+        Some(mesh)
+    };
+    catch_unwind(AssertUnwindSafe(work)).ok().flatten()
+}
+
 /// Checks an evaluated merge for parts that touch without sharing volume.
 ///
 /// `tree` is the merged tree as it was evaluated (`PlannedSolid::tree` or
@@ -1433,6 +2570,9 @@ pub fn check_merged(tree: &Node, solid: &MeshSolid, opts: &MeshOptions) -> Resul
         }
         if let (Some(&i), Some(&j), Some(nodes)) = (on.first(), on.get(1), operands(tree)) {
             let (first, second) = (&nodes[i], &nodes[j]);
+            if let Some(e) = pieces_touch(first, second) {
+                return Err(e);
+            }
             let (a, b) = match (&first.source, &second.source) {
                 (Some(a), Some(b)) if a != b => (a.as_str(), b.as_str()),
                 _ => (first.id.as_str(), second.id.as_str()),
@@ -1452,6 +2592,40 @@ pub fn check_merged(tree: &Node, solid: &MeshSolid, opts: &MeshOptions) -> Resul
     );
     e.component.clone_from(&tree.source);
     Err(e)
+}
+
+/// The error for two operands that are separate bodies of one instance of
+/// one component (a nose whose shoulder only touches its shell): the
+/// component is named, and the message says what to do, since no other
+/// part of the selection is involved. `None` for operands of two
+/// components, or of two instances of one.
+fn pieces_touch(first: &Node, second: &Node) -> Option<SolidError> {
+    let source = first
+        .source
+        .as_deref()
+        .filter(|s| second.source.as_deref() == Some(*s))?;
+    // `<body id>[/instance-<n>][/...]`: the body and the instance.
+    let key = |id: &str| {
+        let body = id.split('/').next().unwrap_or(id).to_string();
+        let instance = id
+            .split("/instance-")
+            .nth(1)
+            .map(|rest| rest.split('/').next().unwrap_or(rest).to_string());
+        (body, instance)
+    };
+    let ((body_a, inst_a), (body_b, inst_b)) = (key(&first.id), key(&second.id));
+    if inst_a != inst_b || body_a == body_b || body_a == source || body_b == source {
+        return None;
+    }
+    let mut e = SolidError::new(
+        SolidErrorKind::Unsupported,
+        format!(
+            "its pieces `{body_a}` and `{body_b}` only touch and share no volume, so a merge \
+             cannot make them one solid; export it without merge, one part per piece"
+        ),
+    );
+    e.component = Some(source.to_string());
+    Some(e)
 }
 
 /// The operands of the union a merged tree is, looking through the
@@ -1822,7 +2996,10 @@ mod tests {
         // The fin where the model has it: its root on the body, from
         // station 310 mm, 49 mm out.
         let frame = translation([310.0, 49.0, 0.0]);
-        let block = extension(&body, &fins, &frame, "fins/fuse").expect("a block");
+        let Reach::Node(block) = extension(&body, &fins, &frame, "fins/fuse", CONSTRUCTIONS[0])
+        else {
+            panic!("a block");
+        };
         let b = bounds(&block, &IDENTITY).unwrap();
         assert_eq!([b.min[0], b.max[0]], [310.0, 410.0]);
         assert_eq!([b.min[1], b.max[1]], [48.625, 49.0]);

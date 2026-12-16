@@ -126,14 +126,17 @@ impl SolidError {
         self
     }
 
-    /// True when the failure is in one of the part's cuts (its node is
-    /// under `<part>/cut/`, see `produce::cut::cut_children`). A
-    /// [`SolidErrorKind::NotExportable`] error there means the cut, not the
-    /// part, has no solid, so the part is refused rather than left out.
+    /// True when the failure is in one of the part's cuts: its node is the
+    /// difference `<part>/cut` or under it (see `produce::cut::cut_children`).
+    /// A [`SolidErrorKind::NotExportable`] error there means a cut has no
+    /// solid or takes all of the part, which has one, so the part is refused
+    /// rather than left out.
     /// cite: n/a error classification, no physics
     #[must_use]
     pub fn in_cut(&self) -> bool {
-        self.node.as_deref().is_some_and(|n| n.contains("/cut/"))
+        self.node
+            .as_deref()
+            .is_some_and(|n| n.contains("/cut/") || n.ends_with("/cut"))
     }
 }
 

@@ -14,9 +14,9 @@ use rw_model::{AnchorKind, ComponentType, Diagnostic, EvalComponent, EvaluatedMo
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::fuse::merge;
-use crate::mesh::MeshSolid;
 use crate::mesh::check::shell_count;
 use crate::mesh::eval::body_axis_radius_mm;
+use crate::mesh::{MeshOptions, MeshSolid};
 use crate::outline::{Outline, is_flat, outline};
 use crate::place::{
     Placement, Rest, bed_offsets, flat_floor, print_place_tree, real_bounds, rest_shift,
@@ -253,6 +253,18 @@ pub struct PlannedSolid {
     /// can hang in the air. Zero before `settle` and in `design` placement.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub pieces_off_bed: u32,
+    /// For a merge (R2.3), its constructions in order
+    /// ([`crate::fuse::Merged::constructions`]); `tree` is the one the mesh
+    /// formats use ([`crate::fuse::mesh_choice`]). A STEP backend tries
+    /// them in the same order and uses the first that passes its own
+    /// checks. Empty for every other solid.
+    #[serde(skip)]
+    pub constructions: Vec<Node>,
+    /// For a merge whose construction [`crate::fuse::mesh_choice`] chose by
+    /// evaluating it: that evaluation, with the options and place it was
+    /// made with. [`PlannedSolid::take_evaluated`] hands it to the export.
+    #[serde(skip)]
+    pub evaluated: Option<(MeshOptions, Mat34, MeshSolid)>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -267,6 +279,19 @@ impl PlannedSolid {
     #[must_use]
     pub fn placed(&self) -> Node {
         self.tree.clone().moved(self.place)
+    }
+
+    /// The evaluation of [`PlannedSolid::placed`] the plan already made,
+    /// when it was made with `opts` at the solid's current place; `None`
+    /// otherwise, and on every later call.
+    /// cite: n/a cache of an evaluation, no physics
+    pub fn take_evaluated(&mut self, opts: &MeshOptions) -> Option<MeshSolid> {
+        match self.evaluated.take() {
+            Some((made_with, place, mesh)) if made_with == *opts && place == self.place => {
+                Some(mesh)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -1277,6 +1302,8 @@ fn component_solids(
                     expect: *expect,
                     shells_per_solid: Vec::new(),
                     pieces_off_bed: 0,
+                    constructions: Vec::new(),
+                    evaluated: None,
                 },
                 part.coaxial_radius_mm.and(radius),
             ));
@@ -1353,12 +1380,24 @@ fn merged_solid(
     let segments = radius.or(axis).map_or(MIN_CIRCLE_SEGMENTS, |r| {
         circle_segments(r, options.tolerance_mm)
     });
+    // The construction the mesh formats use, judged as the export will
+    // evaluate it: placed, at the export's tolerance and segment count.
+    let opts = MeshOptions {
+        tolerance_mm: options.tolerance_mm,
+        segments,
+    };
+    let (chosen, mesh) = crate::fuse::mesh_choice_evaluated(&merged.constructions, &place, &opts);
+    let tree = merged
+        .constructions
+        .get(chosen)
+        .cloned()
+        .unwrap_or(merged.tree);
     Ok((
         PlannedSolid {
             name: merged.name,
             component_ids: merged.component_ids,
             instance: None,
-            tree: merged.tree,
+            tree,
             place,
             segments,
             cuts: merged.cuts,
@@ -1367,6 +1406,8 @@ fn merged_solid(
             expect: merged.expect,
             shells_per_solid: Vec::new(),
             pieces_off_bed: 0,
+            constructions: merged.constructions,
+            evaluated: mesh.map(|m| (opts, place, m)),
         },
         radius,
     ))
@@ -1609,6 +1650,8 @@ mod tests {
             expect: Topology::SIMPLE,
             shells_per_solid: Vec::new(),
             pieces_off_bed: 0,
+            constructions: Vec::new(),
+            evaluated: None,
         };
         assert_eq!(solid.placed(), tree.clone().moved(quarter_turns_y(1)));
         let json = serde_json::to_string(&solid).unwrap();

@@ -464,12 +464,15 @@ fn line_at(e: [Point2; 2], x: f64) -> f64 {
     p[1] + (x - p[0]) * (q[1] - p[1]) / (q[0] - p[0])
 }
 
-/// True when the gaps, fore to aft, touch: within [`CUT_REACH_MM`] of
-/// nothing over more than that length of the axis, or within it over a
-/// shorter run (a station) with the gap on the same side just before and
-/// just after it, so the surfaces meet there without crossing. A gap that
-/// passes through nothing, as where a cutter crosses a tapered wall, does
-/// not touch.
+/// True when the gaps, fore to aft, touch: they come within
+/// [`CUT_REACH_MM`] of nothing and go back to the side they came from, or
+/// stay within it over more than that length of the axis with no side to
+/// cross to (the run reaches the end of what the two share). A gap that
+/// passes from one side to the other crosses: the cutter opens the wall
+/// there, however close the samples of two curved walls fall about the
+/// crossing. The sides are read at the first samples beyond the reach,
+/// which no sampling can put on the wrong side: the meridians are within a
+/// tenth of the reach of their surfaces ([`meridian_in_body`]).
 fn touches(gaps: &[Gap]) -> bool {
     let near = |g: f64| g.abs() <= CUT_REACH_MM;
     // The gap at each end of each stretch, with a break where two stretches
@@ -496,15 +499,13 @@ fn touches(gaps: &[Gap]) -> bool {
         let (Some((x0, _)), Some((x1, _))) = (samples[i], samples[j]) else {
             return false;
         };
-        if x1 - x0 > CUT_REACH_MM {
-            return true;
-        }
         let before = i.checked_sub(1).and_then(|k| samples[k]);
         let after = samples.get(j + 1).copied().flatten();
-        if let (Some((_, b)), Some((_, a))) = (before, after)
-            && (b > 0.0) == (a > 0.0)
-        {
-            return true;
+        match (before, after) {
+            (Some((_, b)), Some((_, a))) if (b > 0.0) == (a > 0.0) => return true,
+            (Some(_), Some(_)) => {}
+            _ if x1 - x0 > CUT_REACH_MM => return true,
+            _ => {}
         }
         i = j + 1;
     }

@@ -23,6 +23,7 @@ step = []
 [dev-dependencies]
 rw-solid.workspace = true
 rw-model.workspace = true
+rw-geom.workspace = true
 serde_json.workspace = true
 
 # Spawns itself to prove the kernel prints nothing (F12): with no test

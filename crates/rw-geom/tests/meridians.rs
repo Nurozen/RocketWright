@@ -35,12 +35,12 @@ const SHAPES: [(&str, NoseShape, f64); 9] = [
 /// The contours of a part whose regions all close, with the model's
 /// cavity ([`Cavity::Model`]).
 fn component_contours(s: &EvalShape, tol: f64) -> Vec<Contour2> {
-    rw_geom::component_contours(s, tol, Cavity::Model).unwrap_or_else(|e| panic!("{e}"))
+    rw_geom::component_contours(s, tol, Cavity::Model, 0.0).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// The same with the plain analytic offset ([`Cavity::Offset`]).
 fn offset_contours(s: &EvalShape, tol: f64) -> Vec<Contour2> {
-    rw_geom::component_contours(s, tol, Cavity::Offset).unwrap_or_else(|e| panic!("{e}"))
+    rw_geom::component_contours(s, tol, Cavity::Offset, 0.0).unwrap_or_else(|e| panic!("{e}"))
 }
 
 fn shape(v: Value) -> EvalShape {
@@ -291,6 +291,7 @@ fn at_display_stations(v: &Value) -> Vec<Contour2> {
             shoulder.as_ref(),
             fixed,
             Cavity::Model,
+            0.0,
         )
         .expect("closes"),
         EvalShape::Transition {
@@ -313,6 +314,7 @@ fn at_display_stations(v: &Value) -> Vec<Contour2> {
             aft_shoulder.as_ref(),
             fixed,
             Cavity::Model,
+            0.0,
         )
         .expect("closes"),
         EvalShape::Tank {
@@ -1230,7 +1232,8 @@ fn degenerate_shaped_parts_give_nothing() {
             0.0,
             None,
             Refine::Tol(TOL),
-            Cavity::Model
+            Cavity::Model,
+            0.0,
         )
         .expect("closes")
         .is_empty()
@@ -1244,7 +1247,8 @@ fn degenerate_shaped_parts_give_nothing() {
             0.0,
             None,
             Refine::Tol(TOL),
-            Cavity::Model
+            Cavity::Model,
+            0.0,
         )
         .expect("closes")
         .is_empty()
@@ -1258,7 +1262,8 @@ fn degenerate_shaped_parts_give_nothing() {
             f64::NAN,
             None,
             Refine::Tol(TOL),
-            Cavity::Model
+            Cavity::Model,
+            0.0,
         )
         .expect("closes")
         .is_empty()
@@ -1278,7 +1283,8 @@ fn degenerate_shaped_parts_give_nothing() {
             0.0,
             Some(&bad),
             Refine::Tol(TOL),
-            Cavity::Model
+            Cavity::Model,
+            0.0,
         )
         .expect("closes")
         .is_empty()
@@ -1298,6 +1304,7 @@ fn degenerate_shaped_parts_give_nothing() {
         None,
         Refine::Tol(TOL),
         Cavity::Model,
+        0.0,
     )
     .expect("closes");
     assert_eq!(
@@ -1310,7 +1317,8 @@ fn degenerate_shaped_parts_give_nothing() {
             0.0,
             None,
             Refine::Tol(TOL),
-            Cavity::Model
+            Cavity::Model,
+            0.0,
         )
         .expect("closes")
     );
@@ -1514,17 +1522,19 @@ fn model_volume_twin_is_the_models() {
                     parts.push(v);
                 }
                 for v in parts {
-                    let twin = model_volume(&shape(v.clone())).expect("a shaped part");
-                    let model = display(&v, 0.0).volume;
-                    assert!(
-                        (twin - model).abs() <= 1.0e-12 * model.abs() + 1.0e-18,
-                        "{v}: {twin} vs {model}"
-                    );
+                    for x_fore in [0.0, 0.22, 1.37] {
+                        let twin = model_volume(&shape(v.clone()), x_fore).expect("a shaped part");
+                        let model = display(&v, x_fore).volume;
+                        assert!(
+                            (twin - model).abs() <= 1.0e-12 * model.abs() + 1.0e-18,
+                            "{v} at {x_fore}: {twin} vs {model}"
+                        );
+                    }
                     checked += 1;
                 }
             }
         }
     }
     assert_eq!(checked, 7 * 4 * 3 * 3);
-    assert_eq!(model_volume(&shape(tank("flat", 0.5, 0.005))), None);
+    assert_eq!(model_volume(&shape(tank("flat", 0.5, 0.005)), 0.0), None);
 }

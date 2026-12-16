@@ -93,7 +93,8 @@ pub fn refuse_outside(def: &CommandDef, args: &Value, origin: Origin) -> Option<
         message: "the agent cannot save outside the project; nothing written".to_owned(),
         hint: Some(
             "export inside the project (e.g. exports/rocket.glb), and ask the person to use \
-             File > Export to save it anywhere else"
+             File > Export parts… (parts) or File > Export (ork, rasp, glb, stl, csv) to save it \
+             anywhere else"
                 .into(),
         ),
         diagnostics: Vec::new(),

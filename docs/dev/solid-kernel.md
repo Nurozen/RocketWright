@@ -152,18 +152,60 @@ Also:
   wrong one: a twisted solid, valid and closed but short of its volume.
   Instead the shim checks that each lateral face joins the two edges it was
   asked to, and refuses the loft otherwise.
-- A merge joins what the model mounts: fins, lugs and buttons are extended
-  into their parent by the fuse depth along its surface, tapered and curved
-  ones included, and an inner part whose outer surface fits a bore (a
-  coupler, ring or bulkhead in a tube, a mount in its rings) gets a band
-  that reaches the fuse depth into both. Parts that only touch with no such
-  rule (a nose shoulder inside the next tube), or touch only along a line or
-  at a point, are an error ("these parts share no volume"), since the welded
-  mesh would fail the output check.
 - `crates/rw-occt-sys/tests/sweep.rs` exports every exportable part of the
   fixtures, a spread of fins, noses and transitions, and the shapes the
   outside review found wrong, each settled as the product settles it, and
   compares each STEP volume with its mesh.
+
+## Merges
+
+`--merge` (R2.3) joins what the model mounts, in `crates/rw-solid/src/fuse.rs`:
+
+- **Extensions.** Fins, lugs and buttons are extended into their parent by
+  the fuse depth, along its surface on a tapered or curved parent. An inner
+  part whose outer surface fits a bore (a coupler, ring or bulkhead in a
+  tube, a mount in its rings) gets a band that reaches the fuse depth into
+  both; the band keeps both parts' cuts and tab slots. The fuse depth is
+  at most 1 mm and at most half the wall of the section the child sits on
+  (a shoulder has its own wall), measured towards the axis, so no merge
+  puts material in a bore.
+- **Tab to mount, tab to ring.** A tab that goes through the wall stands on
+  the motor mount along a line, which no kernel fuses: a block the fin's
+  thickness wide reaches from under the tab into the mount by its fuse
+  depth. A tab that ends on a centering ring's face gets a block across
+  that end, inside both, because rounding can put the two faces a hair
+  apart or together. Fin cans (`--children --merge` on a fin section) are
+  one solid in every format because of these blocks.
+- **Constructions.** A merge is not one tree but a fixed, ordered list of
+  up to twelve (`CONSTRUCTIONS`, `Merged::constructions`), all inside R2.3:
+  extensions that follow the parent or plain ones, a flush fin end squared
+  off or left as the fin's section, the whole fuse depth or half of it, a
+  shaped or canted fin carried down through its own section or standing on
+  a plain block under its root, and a fin end flush with its parent's
+  relieved by a hair so the two end faces never share a plane. The first
+  is the full fuse depth following the parent, the solid most merges
+  write and the export goldens pin. The mesh formats use the first construction that
+  passes the mesh, merge, STL and 3MF checks (`fuse::mesh_choice`, at plan
+  time; the plan keeps that evaluation and the export reuses it). STEP
+  tries them in the same order and uses the first that passes every check
+  above, and one that is not the mesh's must agree with the mesh's volume
+  within R3.4's bound (`step_dispatch::step_part`). Nothing but the trees
+  decides, never time or threads.
+- **Refusals.** Parts that only touch with no rule above (a nose shoulder
+  inside the next tube), or touch only along a line or at a point, are an
+  error ("these parts share no volume"), since the welded mesh would fail
+  the output check. A nose whose shoulder only touches its shell is two
+  pieces of one component; merging it is refused naming the nose, with the
+  hint to export it without merge, one part per piece.
+- **Known STEP refusals.** A shaped or canted fin on a curved parent at or
+  near its end (ogive and power noses, ogive transitions, boattails), and
+  canted rounded elliptical fins on a tube, can fail every construction in
+  the exact kernel while STL and 3MF write. The export then refuses with the
+  mesh construction's kernel error and writes nothing. The cases are listed
+  in `STEP_REFUSALS` in `crates/rw-occt-sys/tests/sweep.rs`; the merge
+  matrix there (`RW_MERGE_MATRIX=full`, about 1,900 merges and hours; a
+  spread of about 85 otherwise) fails when a case outside the list is
+  refused, and a listed case that writes is not a failure.
 
 ## Shapes the model leaves open
 

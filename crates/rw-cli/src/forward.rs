@@ -222,12 +222,10 @@ impl Client {
             let list = self.request("tools/list", json!({}))?;
             self.tools = Some(listed_tools(&list));
         }
-        owner_knows(
-            &self.owner,
-            self.tools.as_deref().unwrap_or_default(),
-            name,
-            args,
-        )
+        match self.tools.as_deref() {
+            Some(tools) if !tools.is_empty() => owner_knows(&self.owner, tools, name, args),
+            _ => Err(no_tool_list(&self.owner, name)),
+        }
     }
 
     /// Calls a tool; returns its structured content or its `ApiError`.
@@ -316,6 +314,21 @@ pub(crate) fn owner_knows(
             "restart the RocketWright app (or `rocketwright mcp`) that owns this project so it runs this version, or close it to run this from the CLI",
         ),
     ))
+}
+
+/// The refusal of a call with arguments when the owner listed no tools,
+/// or could not list them: it vouches for no field, so a field it would
+/// ignore cannot be ruled out ([`owner_knows`]).
+pub(crate) fn no_tool_list(owner: &str, name: &str) -> ApiError {
+    err(
+        ApiErrorCode::Conflict,
+        format!(
+            "{owner} did not list its tools, so the fields of `{name}` cannot be checked against it; nothing was sent"
+        ),
+        Some(
+            "restart the RocketWright app (or `rocketwright mcp`) that owns this project, or close it to run this from the CLI",
+        ),
+    )
 }
 
 /// Runs a tool on the live owner over its socket, as `origin = cli`.
@@ -471,15 +484,28 @@ mod tests {
         Arc<Mutex<Vec<Value>>>,
         rw_project::testutil::TempDir,
     ) {
+        let properties: Map<String, Value> = known
+            .iter()
+            .map(|k| ((*k).to_string(), json!({})))
+            .collect();
+        owner_listing(json!({"tools": [
+            {"name": "export_file", "inputSchema": {"type": "object", "properties": properties}},
+        ]}))
+    }
+
+    /// An owner whose `tools/list` answers `listing`.
+    fn owner_listing(
+        listing: Value,
+    ) -> (
+        PathBuf,
+        Arc<Mutex<Vec<Value>>>,
+        rw_project::testutil::TempDir,
+    ) {
         let dir = rw_project::testutil::TempDir::new("fwd-old-owner");
         let sock = dir.path().join("s.sock");
         let listener = UnixListener::bind(&sock).unwrap();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&calls);
-        let properties: Map<String, Value> = known
-            .iter()
-            .map(|k| ((*k).to_string(), json!({})))
-            .collect();
         std::thread::spawn(move || {
             let Ok((stream, _)) = listener.accept() else {
                 return;
@@ -493,9 +519,7 @@ mod tests {
                         json!({"protocolVersion": "2025-11-25", "capabilities": {},
                                "serverInfo": {"name": "rocketwright", "version": "0.9.0"}})
                     }
-                    Some("tools/list") => json!({"tools": [
-                        {"name": "export_file", "inputSchema": {"type": "object", "properties": properties}},
-                    ]}),
+                    Some("tools/list") => listing.clone(),
                     Some("tools/call") => {
                         seen.lock().unwrap().push(v["params"].clone());
                         json!({"content": [], "structuredContent": {}, "isError": false})
@@ -546,6 +570,23 @@ mod tests {
         c.call_tool("component_move", json!({"id": "fins"}), &ctx)
             .unwrap();
         assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    /// An owner that lists no tools vouches for no field: a call with
+    /// arguments is never sent; one without is.
+    #[test]
+    fn an_owner_that_lists_no_tools_is_sent_no_call_with_arguments() {
+        for listing in [json!({"tools": []}), json!({})] {
+            let (sock, calls, _dir) = owner_listing(listing.clone());
+            let ctx = cli_ctx(None);
+            let mut c = Client::open(&sock).unwrap();
+            let dry = json!({"format": "stl", "components": ["fins"], "dry_run": true});
+            let e = c.call_tool("export_file", dry, &ctx).unwrap_err();
+            assert_eq!(e.code, ApiErrorCode::Conflict, "{listing}: {e:?}");
+            assert!(e.message.contains("did not list its tools"), "{e:?}");
+            c.call_tool("model_get", json!({}), &ctx).unwrap();
+            assert_eq!(calls.lock().unwrap().len(), 1, "{listing}");
+        }
     }
 
     #[test]

@@ -496,6 +496,10 @@ in `third_party/occt/PIN`. Why, and how to move the pin:
   as current, and the next run without it rebuilds the pinned source; a
   release refuses such a build. `BUILD_INFO`'s `options=` line is
   shell-quoted (`printf %q`) so it can be passed back to CMake whole.
+  A source tree inside the folders the script clears or replaces
+  (`third_party/occt/build/`, a `RW_OCCT_KEEP_BUILD` copy there, or an
+  install prefix being built), or one that holds the build folder, is
+  refused before anything is touched: copy it elsewhere first.
 - `make bin-step` builds the debug CLI with STEP into
   `target/rw-step/rocketwright`. `make dev` runs the plain sidecar, so its
   Fabricate tab shows STEP disabled. To try STEP in the app, run `make

@@ -138,6 +138,29 @@ pub fn is_source(rel: &str) -> bool {
     doc_kind(rel).is_some()
 }
 
+/// True when `seg`, a top-level folder under exactly this name, never
+/// holds sources (`runs`, `renders`, `target`, ...).
+pub fn is_output_dir(seg: &str) -> bool {
+    OUTPUT_DIRS.contains(&seg)
+}
+
+/// True when a write to project-relative `rel` may replace a source file
+/// on a disk that ignores case: [`is_source`] with the file name compared
+/// without case. `output_top` says whether the top folder, as the disk
+/// names it, is one that never holds sources ([`is_output_dir`]); the
+/// caller decides it, because `Target/` is a source folder and `target/`
+/// is not.
+pub fn may_be_source(rel: &str, output_top: bool) -> bool {
+    let segs: Vec<&str> = rel.split('/').collect();
+    if segs.len() > MAX_DEPTH || segs.iter().any(|s| s.is_empty() || hidden_or_temp(s)) {
+        return false;
+    }
+    if segs.len() > 1 && output_top {
+        return false;
+    }
+    doc_kind(&rel.to_lowercase()).is_some()
+}
+
 /// True when a project-relative path is a library file.
 pub fn is_lib_file(rel: &str) -> bool {
     let segs: Vec<&str> = rel.split('/').collect();

@@ -26,7 +26,7 @@ use std::f64::consts::PI;
 
 use rw_geom::contours::component_contours;
 use rw_geom::det;
-use rw_geom::meridian::{Cavity, model_volume};
+use rw_geom::meridian::{Cavity, model_openings, model_volume};
 use rw_geom::segments::circle_segments;
 use rw_model::{ComponentType, EvalComponent, EvalShape};
 
@@ -37,7 +37,7 @@ use crate::plan::{MAX_TOLERANCE_MM, MIN_TOLERANCE_MM, Topology};
 use crate::produce::revolved::meridian;
 use crate::produce::{Part, ProduceCtx, axis_instances, on_body_axis};
 use crate::tree::{
-    Contour2, Node, Op, Point2, contour_box, contour_crossing, contour_mm, contour_moved, mm,
+    Contour2, Node, Op, Point2, Seg2, contour_box, contour_crossing, contour_mm, contour_moved, mm,
 };
 
 /// A nose cone with its shoulder, built tip to base.
@@ -244,7 +244,7 @@ fn misfit(
     radius: f64,
     tol_mm: f64,
 ) -> Option<(f64, f64)> {
-    let model = model_volume(&c.shape)? * 1.0e9;
+    let model = model_volume(&c.shape, c.x_fore)? * 1.0e9;
     let n = f64::from(circle_segments(radius, tol_mm));
     let share = n * det::sin(2.0 * PI / n) / (2.0 * PI);
     let bound = 2.0 * tol_mm * area * share;
@@ -262,10 +262,12 @@ fn misfit(
 /// planes, is the shape a designer draws: an ordinary boattail's cavity is
 /// one cone, with no short bore where the model holds the cavity's radius
 /// over the last fraction of a millimetre. It is chosen whenever its section
-/// closes, leaves the model's pieces, never crosses itself
-/// ([`offset_never_crosses`]) and holds the model's volume within R3.4's
-/// bound at the finest tolerance an export may ask ([`MIN_TOLERANCE_MM`]),
-/// so at every one.
+/// closes, leaves the model's pieces, opens and closes the same end planes
+/// as the model's own cavity at the part's station ([`same_openings`]),
+/// never crosses itself ([`offset_never_crosses`]) and holds the model's
+/// volume within R3.4's bound at the finest tolerance an export may ask
+/// ([`MIN_TOLERANCE_MM`]), so at every one. Everything the model decides is
+/// decided at the part's own station (`x_fore`), as the model decides it.
 /// Where it does not (a steep or thick wall whose offset runs far past an
 /// end plane, a blunt narrow end whose offset loops, a short ogive whose
 /// circle misses the aft plane) the part takes [`Cavity::Model`], the
@@ -288,15 +290,16 @@ pub fn cavity_form(c: &EvalComponent) -> Cavity {
         return Cavity::Offset;
     }
     let tol = MIN_TOLERANCE_MM / 1000.0;
-    let plain = component_contours(&c.shape, tol, Cavity::Offset);
-    let held = component_contours(&c.shape, tol, Cavity::Model);
+    let plain = component_contours(&c.shape, tol, Cavity::Offset, c.x_fore);
+    let held = component_contours(&c.shape, tol, Cavity::Model, c.x_fore);
     let holds = plain.ok().is_some_and(|contours| {
         !contours.is_empty()
             && held.is_ok_and(|held| same_pieces(&contours, &held))
+            && model_openings(&c.shape, c.x_fore).is_some_and(|m| same_openings(&contours, m))
             && sections_swept(&contours, MIN_TOLERANCE_MM)
                 .is_ok_and(|(v, a, r)| misfit(c, v, a, r, MIN_TOLERANCE_MM).is_none())
     });
-    if holds && offset_never_crosses(&c.shape) {
+    if holds && offset_never_crosses(&c.shape, c.x_fore) {
         Cavity::Offset
     } else {
         Cavity::Model
@@ -312,9 +315,9 @@ const CROSSING_TOLERANCES_MM: [f64; 5] = [MIN_TOLERANCE_MM, 0.01, 0.1, 0.3, MAX_
 /// bend loops back on itself there: a mesh fills the loop by its winding
 /// and a face cannot be made of it, so such an offset is never chosen,
 /// however little volume the loop holds.
-fn offset_never_crosses(shape: &EvalShape) -> bool {
+fn offset_never_crosses(shape: &EvalShape, station: f64) -> bool {
     CROSSING_TOLERANCES_MM.iter().all(|&tol| {
-        component_contours(shape, tol / 1000.0, Cavity::Offset)
+        component_contours(shape, tol / 1000.0, Cavity::Offset, station)
             .is_ok_and(|contours| contours.iter().all(|c| contour_crossing(c).is_none()))
     })
 }
@@ -358,6 +361,41 @@ fn same_pieces(a: &[Contour2], b: &[Contour2]) -> bool {
             .iter()
             .zip(&rb)
             .all(|(p, q)| (p[0] - q[0]).abs() <= 1.0e-9 && (p[1] - q[1]).abs() <= 1.0e-9)
+}
+
+/// True when the section `contours` (metres, fore end at `x = 0`) opens
+/// its fore and aft end planes where the model's cavity does (`model`, the
+/// radii of [`model_openings`], metres) and closes them where it does: an
+/// end is open when the least radius of the material on it is more than
+/// the finest tolerance an export may ask ([`MIN_TOLERANCE_MM`]), so that a
+/// cavity the model closes to the last bit is closed. A plain offset that
+/// has no cavity where the model holds a bore through the part, or opens
+/// an end the model's cavity closes, is another part whatever its volume.
+fn same_openings(contours: &[Contour2], model: [f64; 2]) -> bool {
+    let open = |r: f64| r * 1000.0 > MIN_TOLERANCE_MM;
+    let corners: Vec<Point2> = contours
+        .iter()
+        .flat_map(|c| match c {
+            Contour2::Path { start, segs } => std::iter::once(*start)
+                .chain(segs.iter().filter_map(Seg2::end))
+                .collect(),
+            Contour2::Circle { .. } => Vec::new(),
+        })
+        .collect();
+    let lo = corners.iter().map(|p| p[0]).fold(f64::INFINITY, f64::min);
+    let hi = corners
+        .iter()
+        .map(|p| p[0])
+        .fold(f64::NEG_INFINITY, f64::max);
+    // The least radius on an end plane, from the corners on it.
+    let least = |x: f64| {
+        corners
+            .iter()
+            .filter(|p| (p[0] - x).abs() <= 1.0e-12)
+            .map(|p| p[1])
+            .fold(f64::INFINITY, f64::min)
+    };
+    open(least(lo)) == open(model[0]) && open(least(hi)) == open(model[1])
 }
 
 /// R3.4 at the export's tolerance (see [`misfit`]). A part that cannot hold
@@ -464,7 +502,7 @@ mod tests {
 
     #[test]
     fn shell_section_topology_rejects_two_bodies_in_one_section() {
-        let line = |to: Point2| crate::tree::Seg2::Line { to };
+        let line = |to: Point2| Seg2::Line { to };
         let can = Contour2::Path {
             start: [0.0, 0.0],
             segs: vec![

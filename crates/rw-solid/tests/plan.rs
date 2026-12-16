@@ -276,3 +276,33 @@ fn a_merge_reports_every_instance() {
     let p = plan(&model, &request(&["fins"], 0.01), BuildCaps::default()).unwrap();
     assert_eq!(p.options.instances, Instances::One);
 }
+
+/// A merge with several constructions keeps the evaluation that chose its
+/// tree, so the export evaluates it once: it is the mesh a fresh
+/// evaluation gives, handed out once, and only for the options it was made
+/// with.
+#[test]
+fn a_merge_hands_its_chosen_evaluation_to_the_export() {
+    let model = model_of(KIT);
+    let request = PartRequest {
+        merge: true,
+        ..request(&["body", "fins"], 0.05)
+    };
+    let mut p = plan(&model, &request, BuildCaps::default()).unwrap_or_else(|e| panic!("{e}"));
+    let tolerance_mm = p.options.tolerance_mm;
+    let solid = &mut p.solids[0];
+    assert!(solid.constructions.len() > 1);
+    let opts = MeshOptions {
+        tolerance_mm,
+        segments: solid.segments,
+    };
+    let other = MeshOptions {
+        segments: solid.segments + 1,
+        ..opts
+    };
+    let mut copy = solid.clone();
+    assert!(copy.take_evaluated(&other).is_none());
+    let kept = solid.take_evaluated(&opts).expect("the chosen evaluation");
+    assert_eq!(kept, evaluate(&solid.placed(), &opts).unwrap());
+    assert!(solid.take_evaluated(&opts).is_none());
+}

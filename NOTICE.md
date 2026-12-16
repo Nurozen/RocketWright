@@ -166,7 +166,13 @@ To run RocketWright with a modified OpenCascade (LGPL-2.1 section 6):
 1. Check out RocketWright at the release tag and build your OpenCascade
    with the release's configuration:
    `RW_OCCT_SOURCE=<your source tree> RW_OCCT_ROOT=<root> scripts/build-occt.sh static`
-   (or `shared`). It configures your tree with the options the release
+   (or `shared`). Keep your source tree outside `third_party/occt/build/`
+   and outside `<root>/static` and `<root>/shared`: the script clears and
+   replaces those folders, so it refuses a tree inside them (a copy kept
+   with `RW_OCCT_KEEP_BUILD=1` included) before it touches anything. Start
+   from the release's source asset, or from
+   `scripts/build-occt.sh source <dir>`, unpacked in a folder of your own.
+   It configures your tree with the options the release
    used, installs into `<root>/static` with upstream's Unix layout
    (`include/opencascade/`, `lib/`), and records the build as modified in
    `<root>/static/BUILD_INFO`. To run CMake yourself instead, the `options=`

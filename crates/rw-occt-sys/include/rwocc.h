@@ -4,9 +4,10 @@
  * write it as STEP, read STEP back, free it. Nothing here names the kernel
  * behind it, so another one can implement the same header.
  *
- * The program is the byte format `rw_solid::brep` documents (version 1). The
- * kernel executes it and decides nothing: which curve a segment is, which way
- * it runs and how a spline is fitted are all in the bytes.
+ * The program is the byte format `rw_solid::brep` documents, at the version
+ * its `BREP_VERSION` names. The kernel executes it and decides nothing: which
+ * curve a segment is, which way it runs and how a spline is fitted are all in
+ * the bytes.
  *
  * Rules for every call:
  * - No C++ exception leaves a call. A call that returns a pointer returns

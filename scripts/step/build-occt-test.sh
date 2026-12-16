@@ -154,6 +154,66 @@ for script in check binary shared; do
   fi
 done
 
+# 7. The folder that is checked is the folder that is used. `link/../out`
+#    names sub/out to the file system (the link is followed before `..`)
+#    but /work/out to a shell's logical `cd`; whichever folder the script
+#    takes, the one beside the link with someone's files stays untouched,
+#    and the folder it stamps is the folder it reports. Through a link to a
+#    folder, in any letter case the file system accepts, the same holds.
+for script in check binary shared; do
+  w="$TMP/dots $script"
+  mkdir -p "$w/sub/build" "$w/sub/out" "$w/out/run1" "$w/out/probe" "$w/out/reloc"
+  ln -s "$w/sub/build" "$w/link"
+  printf 'mine\n' >"$w/out/run1/notes"
+  printf 'mine\n' >"$w/out/probe/notes"
+  printf 'mine\n' >"$w/out/reloc/notes"
+  printf 'my report\n' >"$w/out/report.md"
+  set +e
+  OUT="$(env PATH="$STUBS:$PATH" CARGO="$STUBS/cargo" "$REPO/scripts/step/$script.sh" "$w/link/../out" 2>&1)"
+  set -e
+  kept=$(find "$w/out" -type f | wc -l | tr -d ' ')
+  if [[ $kept -eq 4 && "$(cat "$w/out/report.md")" == "my report" && ! -e "$w/out/.rw-step-out" ]]; then
+    pass "step/$script.sh with link/../out leaves the folder beside the link alone"
+  else
+    fail "step/$script.sh with link/../out ($kept of 4 files kept, report: $(cat "$w/out/report.md")): $OUT"
+  fi
+  # The folder the file system meant was claimed, and only it.
+  if [[ "$(cat "$w/sub/out/.rw-step-out" 2>/dev/null)" == "scripts/step/$script.sh" ]]; then
+    pass "step/$script.sh stamps the folder the file system names"
+  else
+    fail "step/$script.sh did not stamp sub/out: $OUT"
+  fi
+
+  # A folder reached through a link in an earlier component, with someone's
+  # files: refused, whatever the spelling.
+  mkdir -p "$w/real/theirs"
+  printf 'mine\n' >"$w/real/theirs/keep.txt"
+  ln -s "$w/real" "$w/via"
+  for given in "$w/via/theirs" "$w/via/theirs/" "$w/via/./theirs"; do
+    set +e
+    OUT="$(env PATH="$STUBS:$PATH" CARGO="$STUBS/cargo" "$REPO/scripts/step/$script.sh" "$given" 2>&1)"
+    STATUS=$?
+    set -e
+    if [[ $STATUS -ne 0 && -f "$w/real/theirs/keep.txt" && ! -e "$w/real/theirs/.rw-step-out" && "$OUT" == *"refusing to use"* ]]; then
+      pass "step/$script.sh refuses someone's folder given as $(basename "$given")"
+    else
+      fail "step/$script.sh with $given (status $STATUS): $OUT"
+    fi
+  done
+  upper="$(printf '%s' "$w/real/theirs" | tr '[:lower:]' '[:upper:]')"
+  if [[ -d "$upper" ]]; then
+    set +e
+    OUT="$(env PATH="$STUBS:$PATH" CARGO="$STUBS/cargo" "$REPO/scripts/step/$script.sh" "$upper" 2>&1)"
+    STATUS=$?
+    set -e
+    if [[ $STATUS -ne 0 && -f "$w/real/theirs/keep.txt" && "$OUT" == *"refusing to use"* ]]; then
+      pass "step/$script.sh refuses someone's folder in another letter case"
+    else
+      fail "step/$script.sh with $upper (status $STATUS): $OUT"
+    fi
+  fi
+done
+
 if [[ $fails -ne 0 ]]; then
   printf 'build-occt-test: %d failed\n' "$fails" >&2
   exit 1

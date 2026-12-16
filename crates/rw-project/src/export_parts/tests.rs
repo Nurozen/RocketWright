@@ -757,7 +757,8 @@ fn export_parts_several_files_need_a_folder() {
 fn export_parts_a_failed_write_lists_what_was_written() {
     let d = TempDir::new("ep-deliver");
     let root = d.path();
-    // `blocked` is a file, so nothing can be written inside it.
+    // `blocked` is a file, so nothing can be written inside it; `out/b.stl`
+    // is a folder with a file in it, which no write can replace.
     std::fs::write(root.join("blocked"), b"x").unwrap();
     let file = |name: &str| FileBytes {
         name: name.into(),
@@ -771,23 +772,39 @@ fn export_parts_a_failed_write_lists_what_was_written() {
         abs: Some(root.join(rel)),
         shown: rel.into(),
         what: rel.into(),
+        again: None,
     };
-    let to = [
+    let blocked = [
         target("out/a.stl"),
         target("blocked/b.stl"),
         target("out/c.stl"),
     ];
 
     // A dry run touches nothing, whatever the targets.
-    let dry = deliver(computed(), &to, true).unwrap();
+    let dry = deliver(computed(), &blocked, true).unwrap();
     assert!(dry.dry_run);
     assert_eq!(dry.path, "out/a.stl");
     assert_eq!(dry.bytes, 5);
     assert!(!root.join("out").exists());
 
-    let e = deliver(computed(), &to, false).unwrap_err();
+    // A folder that cannot be made fails before the first write, and the
+    // folders made for the others are taken away again.
+    let e = deliver(computed(), &blocked, false).unwrap_err();
     assert_eq!(e.code, ApiErrorCode::Io);
     assert!(e.message.starts_with("blocked/b.stl: "), "{}", e.message);
+    assert!(!e.message.contains("already written"), "{}", e.message);
+    assert!(!root.join("out").exists(), "nothing was written");
+
+    std::fs::create_dir_all(root.join("out/b.stl")).unwrap();
+    std::fs::write(root.join("out/b.stl/keep"), b"k").unwrap();
+    let to = [
+        target("out/a.stl"),
+        target("out/b.stl"),
+        target("out/c.stl"),
+    ];
+    let e = deliver(computed(), &to, false).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::Io);
+    assert!(e.message.starts_with("out/b.stl: "), "{}", e.message);
     assert!(
         e.message.ends_with("; already written: out/a.stl"),
         "{}",
@@ -869,8 +886,23 @@ fn export_parts_solid_errors_become_api_errors() {
     let e = api_error(&cut);
     assert_eq!(e.code, ApiErrorCode::InvalidInput);
     let hint = e.hint.unwrap();
-    assert!(hint.starts_with("give that cut a length"), "{hint}");
+    assert!(hint.starts_with("give the cut a length"), "{hint}");
     assert!(!hint.contains("solid of its own"), "{hint}");
+    // A cut that takes the whole part, found at the part's difference: the
+    // same hint, which also says to move or shrink the cut.
+    let whole = SolidError::new(
+        K::NotExportable,
+        "the solid has no volume: nothing is left of it",
+    )
+    .for_component("ring_fwd")
+    .at_node("ring_fwd/cut");
+    let e = api_error(&whole);
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    let hint = e.hint.unwrap();
+    assert!(
+        hint.contains("move or shrink it if it takes the whole part"),
+        "{hint}"
+    );
 }
 
 /// The entries of a 3MF zip, by name.

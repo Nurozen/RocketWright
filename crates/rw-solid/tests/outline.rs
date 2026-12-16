@@ -187,6 +187,21 @@ fn outline_bulkhead_without_cuts_is_one_circle() {
     assert!(r.holes.is_empty());
 }
 
+/// A cut that takes the whole part is the cut's doing: the refusal is a
+/// cut error that names the cut, as the solid formats' refusal is.
+#[test]
+fn outline_of_a_part_its_cut_removes_names_the_cut() {
+    let m = model_of(&format!(
+        "{KIT}\n[c.trim]\ntype = \"bulkhead\"\nattach = {{ to = \"bulkhead.aft\", at = \"aft\" }}\n\
+         cut = true\nlength = \"6 mm\"\nod = \"94 mm\"\n"
+    ));
+    let e = outline_of(&m, "bulkhead").unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::NotExportable, "{e}");
+    assert!(e.in_cut(), "{e:?}");
+    assert!(e.message.contains("trim"), "{e}");
+    assert_eq!(e.component.as_deref(), Some("bulkhead"));
+}
+
 #[test]
 fn outline_hole_that_breaks_the_outer_edge_is_unsupported() {
     let m = kit_with(VENTS_AT, &VENTS_AT.replace("33 mm", "40 mm"));

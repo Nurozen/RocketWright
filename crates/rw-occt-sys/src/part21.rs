@@ -12,7 +12,38 @@
 //! them, and every string that is already the basic alphabet, as it was.
 //! A string's own quotes (`''`) and backslashes (`\\`) are already
 //! escaped by the writer and stay so. A line break inside a string is the
-//! writer's layout, which the standard says readers ignore, and stays.
+//! writer's layout, which the standard says readers ignore, and stays; one
+//! that falls between the bytes of a character is taken out of it.
+//!
+//! The writer is not trusted with a backslash either: [`escape`] puts a
+//! name in the standard's alphabet before the writer sees it, so `encode`
+//! is the net under strings that did not pass through it.
+
+/// `text` as the body of a string in the standard's alphabet, before the
+/// kernel's writer sees it: every character outside space to `~`, and
+/// every backslash, as a `\X2\` or `\X4\` directive. The writer then has
+/// only plain characters and whole directives to copy; it doubles a quote
+/// itself. Its own handling of a backslash depends on what follows (it
+/// doubles some, keeps `\N\` as it is), so no backslash of a name reaches
+/// it bare: a name holding the text of a directive reads back as that
+/// text. Wrapping a long line it may break a directive's hex digits, which
+/// a reader takes as layout.
+#[must_use]
+pub fn escape(text: &str) -> String {
+    let mut out = Vec::with_capacity(text.len());
+    let mut run: Vec<u32> = Vec::new();
+    for c in text.chars() {
+        if c != '\\' && (' '..='~').contains(&c) {
+            flush(&mut run, &mut out);
+            out.push(c as u8);
+        } else {
+            run.push(u32::from(c));
+        }
+    }
+    flush(&mut run, &mut out);
+    // Only ASCII was pushed.
+    String::from_utf8(out).unwrap_or_default()
+}
 
 /// The file with every string's characters outside the basic alphabet
 /// written as `\X2\` or `\X4\` directives. Bytes outside strings and
@@ -123,8 +154,11 @@ fn directive_len(rest: &[u8]) -> usize {
     }
 }
 
-/// The code point of the UTF-8 character at the start of `bytes` and its
-/// length, or `None` when they do not start with one.
+/// The code point of the UTF-8 character at the start of `bytes` and the
+/// bytes it takes, or `None` when they do not start with one. The writer
+/// wraps a long string at a byte count, so its line break can fall between
+/// the bytes of one character: a line break after the first byte is
+/// layout, skipped and taken with the character, which is then whole.
 fn utf8(bytes: &[u8]) -> Option<(u32, usize)> {
     let n = match bytes.first()? {
         0xC2..=0xDF => 2,
@@ -132,8 +166,20 @@ fn utf8(bytes: &[u8]) -> Option<(u32, usize)> {
         0xF0..=0xF4 => 4,
         _ => return None,
     };
-    let s = std::str::from_utf8(bytes.get(..n)?).ok()?;
-    s.chars().next().map(|c| (u32::from(c), n))
+    let mut char_bytes = [0u8; 4];
+    let mut have = 0;
+    let mut taken = 0;
+    while have < n {
+        let b = *bytes.get(taken)?;
+        taken += 1;
+        if have > 0 && (b == b'\n' || b == b'\r') {
+            continue;
+        }
+        char_bytes[have] = b;
+        have += 1;
+    }
+    let s = std::str::from_utf8(&char_bytes[..n]).ok()?;
+    s.chars().next().map(|c| (u32::from(c), taken))
 }
 
 /// Writes the waiting characters as directives: runs of the basic plane
@@ -159,7 +205,7 @@ fn flush(run: &mut Vec<u32>, out: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
-    use super::encode;
+    use super::{encode, escape};
 
     fn enc(s: &str) -> String {
         String::from_utf8(encode(s.as_bytes())).expect("ASCII out")
@@ -212,6 +258,37 @@ mod tests {
         ] {
             assert_eq!(enc(s), s);
         }
+    }
+
+    #[test]
+    fn a_character_split_by_the_writers_line_break_is_whole_again() {
+        // U+826F is E8 89 AF; the writer broke its line after E8, and after
+        // E8 89 in the second string.
+        assert_eq!(
+            encode(b"'\xE8\n\x89\xAFa', '\xE8\x89\r\n\xAF'"),
+            b"'\\X2\\826F\\X0\\a', '\\X2\\826F\\X0\\'"
+        );
+        // A break before a character's first byte is layout and stays.
+        assert_eq!(encode(b"'a\n\xC3\xA9'"), b"'a\n\\X2\\00E9\\X0\\'");
+    }
+
+    #[test]
+    fn names_are_escaped_before_the_writer_sees_them() {
+        assert_eq!(escape("Fins (fins)"), "Fins (fins)");
+        assert_eq!(escape("Bob's"), "Bob's");
+        assert_eq!(escape("a\\b"), "a\\X2\\005C\\X0\\b");
+        // The text of a directive stays text.
+        assert_eq!(
+            escape("\\N\\ \u{fc}"),
+            "\\X2\\005C\\X0\\N\\X2\\005C\\X0\\ \\X2\\00FC\\X0\\"
+        );
+        assert_eq!(
+            escape("\u{1F680}\t"),
+            "\\X4\\0001F680\\X0\\\\X2\\0009\\X0\\"
+        );
+        // What `escape` writes, `encode` keeps.
+        let s = format!("'{}'", escape("\u{9ccd}\\X\\E9 \u{e9}"));
+        assert_eq!(String::from_utf8(encode(s.as_bytes())).unwrap(), s);
     }
 
     #[test]

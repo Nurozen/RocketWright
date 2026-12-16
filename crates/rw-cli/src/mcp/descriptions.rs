@@ -153,7 +153,7 @@ fn when(name: &str) -> &'static str {
              the model puts it, cuts and fin-tab slots applied, parts with no solid listed in \
              skipped. dry_run computes the export and returns its files, sizes and warnings without \
              writing. Needs the user's approval. To save anywhere else, ask the person to use File > \
-             Export."
+             Export parts… for parts, or File > Export for ork, rasp, glb, stl and csv."
         }
         "schema_get" => {
             "Read a published JSON Schema by name (check-report, tools/model_patch.input, ...), or list \

@@ -580,6 +580,47 @@ fn stl_part_errors_write_nothing() {
 /// R2.1, R7.2, R7.3: `--component` repeats. Each part is a solid in its own
 /// file inside the folder, in the order given, and the plain output has one
 /// line per file. One STL path for several solids is an error with a hint.
+/// A cut that takes the whole part is refused in every part format, with a
+/// hint that says to move or shrink the cut, and nothing is written.
+#[test]
+fn a_cut_that_takes_the_whole_part_says_to_move_or_shrink_it() {
+    let t = TempProject::fixture(KIT);
+    let model = t.path().join("rocket.rw.toml");
+    let text = std::fs::read_to_string(&model).unwrap();
+    let vents = "attach = { to = \"ring_fwd.fore\", at = \"fore\", radial = \"33 mm\" }\n\
+                 instances = { count = 3, pattern = \"radial\", start = \"90 deg\" }\n\
+                 cut = true\nlength = \"6 mm\"\nod = \"18 mm\"";
+    assert!(text.contains(vents), "the kit's vents changed");
+    let whole = "attach = { to = \"ring_fwd.fore\", at = \"fore\" }\n\
+                 cut = true\nlength = \"6 mm\"\nod = \"200 mm\"";
+    std::fs::write(&model, text.replace(vents, whole)).unwrap();
+    let before = files(t.path());
+    for format in ["stl", "3mf", "step", "dxf", "svg"] {
+        if format == "step" && !STEP {
+            continue;
+        }
+        let path = format!("out/ring.{format}");
+        let o = rw(
+            t.path(),
+            &["export", format, &path, "--component", "ring_fwd", "--json"],
+        );
+        assert_eq!(o.status.code(), Some(2), "{format}: {}", stderr(&o));
+        let e = json_error(&o);
+        assert_eq!(e["code"], "invalid_input", "{format}: {e}");
+        let message = e["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("`ring_fwd` cannot be exported: "),
+            "{format}: {message}"
+        );
+        let hint = e["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("move or shrink it if it takes the whole part"),
+            "{format}: {hint}"
+        );
+    }
+    assert_eq!(files(t.path()), before);
+}
+
 #[test]
 fn several_components_write_a_file_each() {
     let t = TempProject::fixture(KIT);

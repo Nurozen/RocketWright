@@ -46,6 +46,7 @@ use rw_api::{
     ExportFormatAvailability, ExportInstances, ExportOptionsUsed, ExportOut, ExportPlacement,
     ExportSkipped, ExportedFile, ExportedSolid,
 };
+use rw_model::source::DocKind;
 use rw_model::{EvalShape, EvaluatedModel, Severity};
 use rw_solid::{
     BuildCaps, ExportPlan, Instances, MeshOptions, MeshSolid, PartFormat, PartRequest, Placement,
@@ -130,6 +131,22 @@ pub(crate) struct Target {
     shown: String,
     /// The path as the caller wrote it, for an I/O error.
     what: String,
+    /// How to judge the destination again right before the write; `None`
+    /// with no path.
+    again: Option<Again>,
+}
+
+/// What a [`Target`] was judged from, to judge it again at the write: the
+/// build runs without the session lock, and a folder on the way may have
+/// been replaced (by a link into the project, say) meanwhile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Again {
+    root: PathBuf,
+    /// The path as given, joined to the folder when it named one.
+    path: PathBuf,
+    allow_outside: bool,
+    /// The identity of the file's folder when it was judged, if it existed.
+    dir: Option<(u64, u64)>,
 }
 
 fn err(code: ApiErrorCode, message: impl Into<String>) -> ApiError {
@@ -265,9 +282,11 @@ pub(crate) fn api_error(e: &SolidError) -> ApiError {
                     None => e.message.clone(),
                 },
             ),
+            // One hint for both ways a cut can leave no part: the cut has
+            // no solid of its own, or it takes all of the part.
             if e.in_cut() {
-                "give that cut a length and a diameter, or delete it: a part is never exported \
-                 without its cuts"
+                "give the cut a length and a diameter if it has none, move or shrink it if it \
+                 takes the whole part, or delete it: a part is never exported without its cuts"
             } else {
                 "export a component that has a solid of its own (see model_get)"
             },
@@ -343,9 +362,19 @@ pub(crate) fn plan_parts(
     let request = part_request(i)?;
     let mut asked: Vec<&str> = i.components.iter().map(String::as_str).collect();
     if i.include_children {
-        asked.extend(descendants(model, &asked));
+        // The children the plan brings, as the plan finds them.
+        for id in &i.components {
+            if let Some(c) = model.components.iter().find(|c| &c.id == id) {
+                asked.extend(
+                    rw_solid::plan::children_of(model, c)
+                        .into_iter()
+                        .map(|c| c.id.as_str()),
+                );
+            }
+        }
     }
-    refuse_model_errors(model, Scope::Parts(&asked))?;
+    let slots = i.tab_slots.unwrap_or(true);
+    refuse_model_errors(model, Scope::Parts { ids: &asked, slots })?;
     let plan = rw_solid::plan(model, &request, BuildCaps { step }).map_err(|e| {
         let mut out = api_error(&e);
         if e.kind == SolidErrorKind::UnknownComponent {
@@ -364,7 +393,13 @@ pub(crate) fn plan_parts(
         }
         out
     })?;
-    refuse_model_errors(model, Scope::Parts(&planned_ids(&plan)))?;
+    refuse_model_errors(
+        model,
+        Scope::Parts {
+            ids: &planned_ids(&plan),
+            slots,
+        },
+    )?;
     plain_file_names(&plan)?;
     Ok(plan)
 }
@@ -378,47 +413,97 @@ fn planned_ids(plan: &ExportPlan) -> Vec<&str> {
         .collect()
 }
 
-/// The component a diagnostic's path points into: `ring_aft` for
-/// `/c/ring_aft/id`.
-fn component_of(path: &str) -> Option<&str> {
-    let rest = path.strip_prefix("/c/")?;
-    Some(rest.split('/').next().unwrap_or(rest)).filter(|id| !id.is_empty())
+/// What a diagnostic of the model reaches, for the model check
+/// ([`refuse_model_errors`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Reach<'a> {
+    /// The components its path may point into. A pointer spells a dotted
+    /// id (`ring.aft`) as `/c/ring/aft/...`, so a path can fit more than
+    /// one id; each that fits is listed, and the error counts for all.
+    Components(Vec<&'a str>),
+    /// A configuration, simulation or engine document: motors, stages,
+    /// recovery, launch and propellant, none of which any solid is built
+    /// from.
+    NoSolid,
+    /// Anything else: a missing include, a parameter, a file that does not
+    /// load, or a path into no component the model has. What the export
+    /// would hold is then unknown.
+    Everything,
 }
 
-/// True for a fin set that may carry a tab, which cuts a slot in its parent.
-const fn fin_set(shape: &EvalShape) -> bool {
-    matches!(
-        shape,
-        EvalShape::TrapezoidalFinSet { .. }
-            | EvalShape::EllipticalFinSet { .. }
-            | EvalShape::FreeformFinSet { .. }
-    )
+/// Top-level documents no solid is built from.
+const NO_SOLID: [&str; 3] = ["configs", "sims", "engines"];
+
+/// The ways a component id is written in a diagnostic's path: as is, with
+/// its dots as `/` (a field's ref path made a pointer), and either of
+/// these with JSON-pointer escapes.
+fn pointer_forms(id: &str) -> [String; 4] {
+    let escaped = id.replace('~', "~0").replace('/', "~1");
+    [
+        id.to_string(),
+        id.replace('.', "/"),
+        escaped.replace('.', "/"),
+        escaped,
+    ]
 }
 
-/// Every component inside or on `ids`, at any depth: what
-/// `include_children` may bring, cut or not, with a solid or not.
-fn descendants<'a>(model: &'a EvaluatedModel, ids: &[&str]) -> Vec<&'a str> {
-    let mut out: Vec<&'a str> = Vec::new();
-    let mut todo: Vec<String> = ids.iter().map(|s| (*s).to_string()).collect();
-    while let Some(id) = todo.pop() {
-        for c in &model.components {
-            if c.parent.as_deref() == Some(id.as_str()) && !out.contains(&c.id.as_str()) {
-                out.push(c.id.as_str());
-                todo.push(c.id.clone());
-            }
+/// What `d` reaches ([`Reach`]).
+fn reach<'a>(model: &'a EvaluatedModel, d: &rw_model::Diagnostic) -> Reach<'a> {
+    if let Some(path) = d.path.as_deref() {
+        if let Some(rest) = path.strip_prefix("/c/") {
+            let ids: Vec<&str> = model
+                .components
+                .iter()
+                .map(|c| c.id.as_str())
+                .filter(|id| {
+                    pointer_forms(id).iter().any(|form| {
+                        rest == form
+                            || rest
+                                .strip_prefix(form.as_str())
+                                .is_some_and(|tail| tail.starts_with('/'))
+                    })
+                })
+                .collect();
+            return if ids.is_empty() {
+                Reach::Everything
+            } else {
+                Reach::Components(ids)
+            };
         }
+        let top = path.trim_start_matches('/').split('/').next();
+        return if top.is_some_and(|t| NO_SOLID.contains(&t)) {
+            Reach::NoSolid
+        } else {
+            Reach::Everything
+        };
     }
-    out
+    // A diagnostic with no path: a file that does not load, by its kind.
+    match d.file.as_deref().and_then(rw_model::source::doc_kind) {
+        Some(DocKind::Config | DocKind::Sim | DocKind::Engine) => Reach::NoSolid,
+        _ => Reach::Everything,
+    }
+}
+
+/// True for a fin set whose source gives it a tab: its tab cuts a slot in
+/// the part it is mounted on (when slots are on). A tab whose value is in
+/// error still counts, so the error refuses the part it would slot.
+fn tabbed(shape: &EvalShape) -> bool {
+    match shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => fins.tab.is_some(),
+        _ => false,
+    }
 }
 
 /// Every component the solids of `ids` are built from:
-/// - each one, its cut children and theirs (subtracted from it), and the fin
-///   sets mounted on it (their tabs cut its slots);
+/// - each one, its cut children and theirs (subtracted from it), and, when
+///   `slots`, the tabbed fin sets mounted on it (their tabs cut its slots);
 /// - for each of those, what places it and sizes it: its containment
 ///   parents (a host's radius seats a fin, a parent's bore sizes a ring),
 ///   and the component its `attach.to` names, each of these again with its
 ///   own parents and target, transitively.
-fn depends_on<'a>(model: &'a EvaluatedModel, ids: &[&str]) -> BTreeSet<&'a str> {
+fn depends_on<'a>(model: &'a EvaluatedModel, ids: &[&str], slots: bool) -> BTreeSet<&'a str> {
     let find = |id: &str| model.components.iter().find(|c| c.id == id);
     // The component `attach.to` names: `mount` for `mount.fore`.
     let target = |c: &'a rw_model::EvalComponent| -> Option<&'a str> {
@@ -442,7 +527,7 @@ fn depends_on<'a>(model: &'a EvaluatedModel, ids: &[&str]) -> BTreeSet<&'a str> 
         deps.insert(id);
         todo_placed.push(id);
         for c in &model.components {
-            if c.parent.as_deref() == Some(id) && (c.cut || fin_set(&c.shape)) {
+            if c.parent.as_deref() == Some(id) && (c.cut || slots && tabbed(&c.shape)) {
                 todo_built.push(c.id.as_str());
             }
         }
@@ -466,10 +551,16 @@ fn depends_on<'a>(model: &'a EvaluatedModel, ids: &[&str]) -> BTreeSet<&'a str> 
 /// What an export holds, for the model check ([`refuse_model_errors`]).
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Scope<'a> {
-    /// The whole rocket: every component, those it would skip included.
+    /// The whole rocket as solids: every component, those it would skip
+    /// included.
     Rocket,
-    /// These components and everything they are built from ([`depends_on`]).
-    Parts(&'a [&'a str]),
+    /// These components and everything they are built from
+    /// ([`depends_on`]); `slots` when tab slots are cut.
+    Parts { ids: &'a [&'a str], slots: bool },
+    /// A whole-rocket export that is not solids (`ork`, `rasp`, `glb`) or a
+    /// run's `csv`: only an error that names no component refuses it; one
+    /// inside a component keeps the value the evaluator put in its place.
+    Project,
 }
 
 /// Refuses an export, its dry run and its preview when the model's
@@ -477,40 +568,56 @@ pub(crate) enum Scope<'a> {
 /// stand-in in place of a value it could not read (a zero bore for
 /// `id = "38 kg"`, a zero offset for `"134 kg"`), so the part would be one
 /// the model never meant. An error that names no component (a missing
-/// include, a parameter) always refuses; one on a component refuses when
-/// the export holds it ([`Scope`]). Warnings never refuse. The error
-/// carries the model's own diagnostics.
+/// include, a parameter, a source file that does not load) refuses every
+/// export; one on a component refuses when the export holds it
+/// ([`Scope`]); one in a configuration, simulation or engine refuses no
+/// export, as no solid is built from them. Warnings never refuse. The
+/// error carries the model's own diagnostics.
 pub(crate) fn refuse_model_errors(
     model: &EvaluatedModel,
     scope: Scope<'_>,
 ) -> Result<(), ApiError> {
     let deps = match scope {
-        Scope::Rocket => None,
-        Scope::Parts(ids) => Some(depends_on(model, ids)),
+        Scope::Parts { ids, slots } => Some(depends_on(model, ids, slots)),
+        Scope::Rocket | Scope::Project => None,
     };
-    let found: Vec<&rw_model::Diagnostic> = model
-        .diagnostics
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .filter(|d| match d.path.as_deref().and_then(component_of) {
-            Some(id) => deps.as_ref().is_none_or(|deps| deps.contains(id)),
-            None => true,
-        })
-        .collect();
+    let mut found: Vec<&rw_model::Diagnostic> = Vec::new();
+    let mut named: Vec<String> = Vec::new();
+    for d in &model.diagnostics {
+        if d.severity != Severity::Error {
+            continue;
+        }
+        let what: Vec<String> = match reach(model, d) {
+            Reach::NoSolid => continue,
+            Reach::Components(ids) => {
+                let held: Vec<&str> = match (&scope, &deps) {
+                    (Scope::Project, _) => continue,
+                    (_, Some(deps)) => ids.into_iter().filter(|id| deps.contains(id)).collect(),
+                    (_, None) => ids,
+                };
+                if held.is_empty() {
+                    continue;
+                }
+                held.into_iter().map(str::to_string).collect()
+            }
+            Reach::Everything => vec![
+                d.path
+                    .clone()
+                    .or_else(|| d.file.clone())
+                    .unwrap_or_else(|| "the project".to_string()),
+            ],
+        };
+        found.push(d);
+        for w in what {
+            let w = format!("`{w}`");
+            if !named.contains(&w) {
+                named.push(w);
+            }
+        }
+    }
     let Some(first) = found.first() else {
         return Ok(());
     };
-    let mut named: Vec<String> = Vec::new();
-    for d in &found {
-        let what = match d.path.as_deref() {
-            Some(p) => component_of(p).map_or_else(|| p.to_string(), str::to_string),
-            None => "the project".to_string(),
-        };
-        let what = format!("`{what}`");
-        if !named.contains(&what) {
-            named.push(what);
-        }
-    }
     let mut e = with_hint(
         err(
             ApiErrorCode::InvalidInput,
@@ -768,11 +875,16 @@ pub(crate) fn compute(
             tolerance_mm,
             segments: solid.segments,
         };
+        // A merge's chosen construction was evaluated when the plan chose it.
+        let evaluated = solid.take_evaluated(&opts);
         let mesh = guarded(solid, || {
             #[cfg(test)]
             tests::kernel_hook(&solid.name);
             let placed = solid.placed();
-            let mesh = rw_solid::mesh::evaluate(&placed, &opts)?;
+            let mesh = match evaluated {
+                Some(mesh) => mesh,
+                None => rw_solid::mesh::evaluate(&placed, &opts)?,
+            };
             if merged {
                 rw_solid::fuse::check_merged(&placed, &mesh, &opts)?;
             }
@@ -1156,7 +1268,8 @@ fn plain_file_names(plan: &ExportPlan) -> Result<(), ApiError> {
 ///
 /// Every target is checked where it lands on disk ([`landing`]): inside the
 /// project unless `allow_outside`, and never one of the project's own
-/// files ([`protected`]).
+/// files ([`protected`]). [`deliver`] judges each again right before it
+/// writes.
 pub(crate) fn targets(
     root: &Path,
     path: Option<&str>,
@@ -1170,6 +1283,7 @@ pub(crate) fn targets(
                 abs: None,
                 shown: n.clone(),
                 what: n.clone(),
+                again: None,
             })
             .collect());
     };
@@ -1190,7 +1304,6 @@ pub(crate) fn targets(
             "pass a folder: one that exists, or a path ending in `/` (e.g. exports/); or export as 3mf, one file with an object per solid",
         ));
     }
-    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     names
         .iter()
         .map(|name| {
@@ -1207,69 +1320,139 @@ pub(crate) fn targets(
             } else {
                 (as_given.to_path_buf(), given.to_string())
             };
-            let Some(abs) = landing(root, &path) else {
-                return Err(with_hint(
-                    err(
-                        ApiErrorCode::InvalidInput,
-                        format!("`{what}` names a folder, not a file; nothing written"),
-                    ),
-                    "pass a file path (e.g. exports/rocket.glb) or a folder ending in `/`",
-                ));
-            };
-            let inside = abs.starts_with(&real_root) && abs != real_root;
-            if !inside && !allow_outside {
-                return Err(with_hint(
-                    err(
-                        ApiErrorCode::InvalidInput,
-                        format!("`{what}` is outside the project; nothing written"),
-                    ),
-                    "export inside the project (e.g. exports/rocket.glb); to save it anywhere else, use File > Export in the app",
-                ));
-            }
-            // A link at the file itself is replaced by the write, not
-            // followed; it is still refused when it points at a file no
-            // export may replace, which is what the person would expect.
-            let linked = abs
-                .symlink_metadata()
-                .is_ok_and(|m| m.file_type().is_symlink())
-                .then(|| abs.canonicalize().ok())
-                .flatten();
-            let why = protected(&real_root, &abs)
-                .or_else(|| linked.as_deref().and_then(|l| protected(&real_root, l)));
-            if let Some(why) = why {
-                return Err(with_hint(
-                    err(
-                        ApiErrorCode::InvalidInput,
-                        format!("`{what}` is {why}; nothing written"),
-                    ),
-                    "export into a folder of its own, e.g. exports/",
-                ));
-            }
-            let shown = if inside {
-                layout::rel_path(&real_root, &abs).unwrap_or_else(|| abs.display().to_string())
-            } else {
-                // Outside the project: the path as written, its `..` taken.
-                lexical(&absolute(root, &path)).display().to_string()
-            };
+            let (abs, shown) = judge(root, &path, &what, allow_outside)?;
+            let dir = abs.parent().and_then(dir_id);
             Ok(Target {
                 abs: Some(abs),
                 shown,
                 what,
+                again: Some(Again {
+                    root: root.to_path_buf(),
+                    path,
+                    allow_outside,
+                    dir,
+                }),
             })
         })
         .collect::<Result<Vec<Target>, ApiError>>()
         .and_then(one_file_each)
 }
 
-/// Why `abs` is never an export's destination, if it is not (A7): the
+/// Where a write to `path` lands ([`landing`]) and the path the result
+/// shows, once it is judged: inside the project unless `allow_outside`,
+/// and never one of the project's own files ([`protected`]). `what` is the
+/// path as the caller wrote it.
+fn judge(
+    root: &Path,
+    path: &Path,
+    what: &str,
+    allow_outside: bool,
+) -> Result<(PathBuf, String), ApiError> {
+    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let Some(abs) = landing(root, path) else {
+        return Err(with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                format!("`{what}` names a folder, not a file; nothing written"),
+            ),
+            "pass a file path (e.g. exports/rocket.glb) or a folder ending in `/`",
+        ));
+    };
+    let inside = abs.starts_with(&real_root) && abs != real_root;
+    if !inside && !allow_outside {
+        return Err(with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                format!("`{what}` is outside the project; nothing written"),
+            ),
+            "export inside the project (e.g. exports/rocket.glb); to save it anywhere else, use File > Export parts… (parts) or File > Export (ork, rasp, glb, stl, csv) in the app",
+        ));
+    }
+    // A link at the file itself is replaced by the write, not
+    // followed; it is still refused when it points at a file no
+    // export may replace, which is what the person would expect.
+    let linked = abs
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+        .then(|| abs.canonicalize().ok())
+        .flatten();
+    let why = protected(&real_root, &abs)
+        .or_else(|| linked.as_deref().and_then(|l| protected(&real_root, l)));
+    if let Some(why) = why {
+        return Err(with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                format!("`{what}` is {why}; nothing written"),
+            ),
+            "export into a folder of its own, e.g. exports/",
+        ));
+    }
+    let shown = if inside {
+        layout::rel_path(&real_root, &abs).unwrap_or_else(|| abs.display().to_string())
+    } else {
+        // Outside the project: the path as written, its `..` taken.
+        lexical(&absolute(root, path)).display().to_string()
+    };
+    Ok((abs, shown))
+}
+
+/// The identity of the folder `dir` (device and inode), when it exists.
+fn dir_id(dir: &Path) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(dir)
+            .ok()
+            .filter(std::fs::Metadata::is_dir)
+            .map(|m| (m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        None
+    }
+}
+
+/// Judges `target` again, right before its write ([`judge`]): the
+/// destination must be the one it was planned as. A folder on the way
+/// replaced (by a link, or by another folder) while the export was built
+/// is a conflict, and nothing more is written.
+fn judge_again(target: &Target) -> Result<(), ApiError> {
+    let Some(a) = &target.again else {
+        return Ok(());
+    };
+    let now = landing(&a.root, &a.path);
+    let dir = now.as_deref().and_then(Path::parent).and_then(dir_id);
+    let moved = target.abs != now || a.dir.is_some_and(|before| dir != Some(before));
+    if moved {
+        return Err(with_hint(
+            err(
+                ApiErrorCode::Conflict,
+                format!(
+                    "`{}` no longer lands where it did when this export was planned (a folder on the way changed); nothing written there",
+                    target.what
+                ),
+            ),
+            "export again: it judges the destination as it is now",
+        ));
+    }
+    judge(&a.root, &a.path, &target.what, a.allow_outside).map(|_| ())
+}
+
+/// Why `abs` is never an export's destination, if it is not: the
 /// project's sources and manifest (the model would be replaced by a mesh),
 /// its library, its session state under `.rw/` (the lock, the history), and
 /// a repository's `.git/`. `root` and `abs` are resolved paths
-/// ([`landing`]). Names are compared without case, as a disk that ignores
-/// case (macOS by default) resolves them; a path outside the project is
-/// checked for `.rw/` and `.git/` only.
+/// ([`landing`]), so the folders of `abs` that exist carry the letter case
+/// the disk gives them. Every comparison errs towards protecting: names
+/// are compared without case, as a disk that ignores case (macOS by
+/// default) resolves them, and a top folder keeps sources out
+/// (`layout::is_output_dir`) only under its exact name, with no other
+/// folder of that name in another case beside it. A path outside the
+/// project is checked for `.rw/` and `.git/` only.
 fn protected(root: &Path, abs: &Path) -> Option<&'static str> {
-    let rel = layout::rel_path(root, abs).map(|r| r.to_lowercase());
+    let exact = layout::rel_path(root, abs);
+    let rel = exact.as_deref().map(str::to_lowercase);
     let segments: Vec<String> = match &rel {
         Some(rel) => rel.split('/').map(String::from).collect(),
         None => abs
@@ -1283,23 +1466,38 @@ fn protected(root: &Path, abs: &Path) -> Option<&'static str> {
     if segments.iter().any(|s| s == ".git") {
         return Some("in .git/, a repository's own files");
     }
-    let rel = rel?;
+    let (rel, exact) = (rel?, exact?);
     if rel == layout::MANIFEST || rel == layout::MANIFEST_JSON {
         return Some("the project's manifest");
     }
     if segments.first().is_some_and(|s| s == "lib") {
         return Some("in lib/, the project's library");
     }
-    if layout::is_source(&rel) {
+    let top = exact.split('/').next().unwrap_or_default();
+    let output_top = exact.contains('/') && layout::is_output_dir(top) && !case_twin(root, top);
+    if layout::may_be_source(&exact, output_top) {
         return Some("a project source file");
     }
     None
 }
 
-/// Refuses targets that are one file on disk (A6): the same path once
+/// True when `dir` holds an entry whose name is `name` in another letter
+/// case: a disk that ignores case may resolve `name` to it.
+fn case_twin(dir: &Path, name: &str) -> bool {
+    let folded = name.to_lowercase();
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n != name && n.to_lowercase() == folded
+        })
+    })
+}
+
+/// Refuses targets that are one file on disk: the same path once
 /// links are followed, the same existing file, or two names in one folder
 /// that differ only in case (one file on a disk that ignores case). Each
-/// would replace the other and lose a part.
+/// would replace the other and lose a part. These are rules; the write
+/// also asks the disk itself ([`one_on_disk`]).
 fn one_file_each(list: Vec<Target>) -> Result<Vec<Target>, ApiError> {
     #[cfg(unix)]
     let inode = |p: &Path| {
@@ -1319,30 +1517,140 @@ fn one_file_each(list: Vec<Target>) -> Result<Vec<Target>, ApiError> {
         let Some(pa) = &a.abs else { continue };
         for b in &list[k + 1..] {
             let Some(pb) = &b.abs else { continue };
-            let same = pa == pb
-                || folded(pa) == folded(pb)
-                || inode(pa).is_some_and(|x| inode(pb) == Some(x));
-            if same {
-                return Err(with_hint(
-                    err(
-                        ApiErrorCode::InvalidInput,
-                        format!(
-                            "`{}` and `{}` are one file on this disk, so one part would replace the other; nothing written",
-                            a.what, b.what
-                        ),
-                    ),
-                    "remove the link or the file with the clashing name, or export to an empty folder",
-                ));
+            if pa != pb && folded(pa) == folded(pb) {
+                return Err(one_name(a, b));
+            }
+            if pa == pb || inode(pa).is_some_and(|x| inode(pb) == Some(x)) {
+                return Err(one_file(a, b));
             }
         }
     }
     Ok(list)
 }
 
+/// The error for two targets that are one file on disk.
+fn one_file(a: &Target, b: &Target) -> ApiError {
+    with_hint(
+        err(
+            ApiErrorCode::InvalidInput,
+            format!(
+                "`{}` and `{}` are one file on this disk, so one part would replace the other; nothing written",
+                a.what, b.what
+            ),
+        ),
+        "remove the link or the file with the clashing name, or export to an empty folder",
+    )
+}
+
+/// The error for two names the disk takes for one: they differ only in
+/// letter case or Unicode form, as two component ids may.
+fn one_name(a: &Target, b: &Target) -> ApiError {
+    with_hint(
+        err(
+            ApiErrorCode::InvalidInput,
+            format!(
+                "`{}` and `{}` are one file on this disk, so one part would replace the other; nothing written",
+                a.what, b.what
+            ),
+        ),
+        "give one of the two components an id that differs in more than letter case or accents (e.g. `ring_aft`), or export them one at a time",
+    )
+}
+
+/// Refuses, before the first write, two targets the disk itself takes for
+/// one file: by letter case, by Unicode form (`é` as one character or as
+/// `e` and an accent), or by any rule of its own. Each name is created
+/// once, as a hidden probe beside its target, and removed at once; a probe
+/// the disk reports as already made by an earlier name is that name's
+/// file. The folders must exist ([`make_folders`]). A folder that takes no
+/// probe leaves its names to [`one_file_each`]'s rules.
+fn one_on_disk(list: &[Target]) -> Result<(), ApiError> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mut made: Vec<(usize, PathBuf, (u64, u64))> = Vec::new();
+        let mut clash = None;
+        for (k, t) in list.iter().enumerate() {
+            let Some(abs) = &t.abs else { continue };
+            let (Some(dir), Some(name)) = (abs.parent(), abs.file_name()) else {
+                continue;
+            };
+            let probe = dir.join(format!(
+                ".{}.rw-tmp-{}-probe",
+                name.to_string_lossy(),
+                std::process::id()
+            ));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&probe)
+                .and_then(|f| f.metadata())
+            {
+                Ok(m) => made.push((k, probe, (m.dev(), m.ino()))),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let id = std::fs::symlink_metadata(&probe)
+                        .ok()
+                        .map(|m| (m.dev(), m.ino()));
+                    if let Some((j, _, _)) = made.iter().find(|(_, _, x)| Some(*x) == id) {
+                        clash = Some((*j, k));
+                        break;
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        for (_, p, _) in &made {
+            let _ = std::fs::remove_file(p);
+        }
+        if let Some((a, b)) = clash {
+            return Err(one_name(&list[a], &list[b]));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = list;
+    Ok(())
+}
+
+/// Creates the folders the targets need; returns those it made, deepest
+/// first, so a refusal before the first write can take them away again.
+fn make_folders(list: &[Target]) -> Result<Vec<PathBuf>, ApiError> {
+    let mut made: Vec<PathBuf> = Vec::new();
+    for t in list {
+        let Some(dir) = t.abs.as_deref().and_then(Path::parent) else {
+            continue;
+        };
+        if dir.is_dir() {
+            continue;
+        }
+        let missing: Vec<PathBuf> = dir
+            .ancestors()
+            .take_while(|a| !a.exists())
+            .map(Path::to_path_buf)
+            .collect();
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            remove_folders(&made);
+            return Err(err(ApiErrorCode::Io, format!("{}: {e}", t.what)));
+        }
+        made.extend(missing);
+    }
+    made.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
+    Ok(made)
+}
+
+/// Removes the folders [`make_folders`] made, when they are still empty.
+fn remove_folders(made: &[PathBuf]) {
+    for dir in made {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
 /// Writes the computed files to their targets, unless `dry_run`, and returns
-/// the result with its paths filled in. Each file is written atomically; a
-/// failure part-way stops and names the files already written (they are
-/// complete), because several files cannot be written as one.
+/// the result with its paths filled in. Before the first write every
+/// target is judged again ([`judge_again`]) and the disk is asked whether
+/// two of them are one file ([`one_on_disk`]); each is judged once more
+/// right before its own write. Each file is written atomically; a failure
+/// part-way stops and names the files already written (they are complete),
+/// because several files cannot be written as one.
 pub(crate) fn deliver(
     computed: Computed,
     targets: &[Target],
@@ -1356,17 +1664,29 @@ pub(crate) fn deliver(
         return Err(internal("the export's files and paths do not match"));
     }
     if !dry_run {
+        if targets.iter().any(|t| t.abs.is_none()) {
+            return Err(with_hint(
+                err(ApiErrorCode::InvalidInput, "export needs a path"),
+                "pass path (e.g. exports/rocket.glb), or dry_run: true to compute the export without writing",
+            ));
+        }
+        targets.iter().try_for_each(judge_again)?;
+        let made = make_folders(targets)?;
+        if let Err(e) = one_on_disk(targets) {
+            remove_folders(&made);
+            return Err(e);
+        }
         let mut written: Vec<&str> = Vec::new();
         for (file, target) in files.iter().zip(targets) {
-            let Some(abs) = &target.abs else {
-                return Err(with_hint(
-                    err(ApiErrorCode::InvalidInput, "export needs a path"),
-                    "pass path (e.g. exports/rocket.glb), or dry_run: true to compute the export without writing",
-                ));
-            };
-            if let Err(e) = fsutil::write_atomic(abs, &file.bytes) {
-                let mut failed = err(ApiErrorCode::Io, format!("{}: {e}", target.what));
-                if !written.is_empty() {
+            let Some(abs) = &target.abs else { continue };
+            let wrote = judge_again(target).and_then(|()| {
+                fsutil::write_atomic(abs, &file.bytes)
+                    .map_err(|e| err(ApiErrorCode::Io, format!("{}: {e}", target.what)))
+            });
+            if let Err(mut failed) = wrote {
+                if written.is_empty() {
+                    remove_folders(&made);
+                } else {
                     failed
                         .message
                         .push_str(&format!("; already written: {}", written.join(", ")));
@@ -1479,6 +1799,7 @@ impl PartJob {
     /// ([`compute`]). Needs no session: it reads the job's own copy of the
     /// model.
     pub(crate) fn compute(&self) -> Result<Computed, ApiError> {
+        let _building = Building::start();
         let mut plan = self.plan.clone();
         compute(&self.model, &mut plan, self.format, self.writable.clone())
     }
@@ -1489,6 +1810,41 @@ impl PartJob {
         let mut out = deliver(computed, &self.targets, self.dry_run)?;
         out.approval = Some(approval(&self.model.model_hash, self.names, self.digest));
         Ok(out)
+    }
+}
+
+/// How many part exports are building their solids in this process.
+static BUILDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Counts one build in [`BUILDING`] while it lives.
+struct Building;
+
+impl Building {
+    fn start() -> Self {
+        BUILDING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Building {
+    fn drop(&mut self) {
+        BUILDING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Ends the process at once with `code` when a part export is still
+/// building, without the exit handlers a normal exit runs. A STEP build
+/// runs in the solid kernel's C++ code on a worker thread; a normal exit
+/// destroys that library's static objects under it and the process
+/// crashes. Nothing is lost by leaving: a build writes only after it
+/// ends, and the next session recovers the project's lock record. Call
+/// it after flushing what the process must still say. Returns when no
+/// build runs.
+pub fn leave_if_building(code: i32) {
+    if BUILDING.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+        // SAFETY: `_exit` takes no pointers and never returns; skipping the
+        // exit handlers is the point.
+        unsafe { libc::_exit(code) }
     }
 }
 
@@ -1523,5 +1879,7 @@ impl ExportCache {
 mod delivery;
 #[cfg(test)]
 mod evaluated;
+#[cfg(test)]
+mod guards;
 #[cfg(test)]
 mod tests;

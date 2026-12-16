@@ -114,7 +114,7 @@ impl Session {
         }
         export_gate(i)?;
         let target = export_path(i)?;
-        let (model, _) = self.evaluated(i.config.as_deref())?;
+        let model = self.export_model(i.config.as_deref())?;
         // Parts, and the whole rocket as STL or 3MF: planned, evaluated,
         // checked and written by the solid layer's driver (R7.5). The other
         // whole-rocket formats and runs keep the writers below.
@@ -136,8 +136,28 @@ impl Session {
                 key,
             })));
         }
+        export_parts::refuse_model_errors(&model, export_parts::Scope::Project)?;
         self.export_whole(i, &model, target)
             .map(|out| ExportStart::Done(Box::new(out)))
+    }
+
+    /// The model an export or its preview is made from: the evaluated
+    /// model, with the errors of the source files that do not load added
+    /// to its diagnostics. Such a file is left out of the model (the whole
+    /// model, when it is the rocket's), so the export must answer with its
+    /// load error, not with what its absence makes of the rest
+    /// ([`export_parts::refuse_model_errors`]).
+    pub(crate) fn export_model(
+        &self,
+        config: Option<&str>,
+    ) -> Result<rw_model::EvaluatedModel, ApiError> {
+        let (mut model, _) = self.evaluated(config)?;
+        model.diagnostics.extend(
+            self.external_diags()
+                .into_iter()
+                .filter(|d| d.severity == rw_model::Severity::Error),
+        );
+        Ok(model)
     }
 
     /// The second half of a part export, under the session lock again: a

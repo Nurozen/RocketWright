@@ -119,7 +119,7 @@ impl Session {
                 "a preview needs `components`: it shows the parts an export would write",
             ));
         }
-        let (model, _) = self.evaluated(i.config.as_deref())?;
+        let model = self.export_model(i.config.as_deref())?;
         let budget = max_bytes.saturating_sub(ENVELOPE_BYTES);
         let mut request = ExportFileIn {
             path: None,

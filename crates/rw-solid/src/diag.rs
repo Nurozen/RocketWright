@@ -439,12 +439,16 @@ pub fn export_warnings(
                     "; the pieces keep their places in the design, so {n} of them hang above the bed"
                 ),
             };
+            // Only the members of a merge are parts of their own; the
+            // pieces of one part cannot be written apart.
             let hint = if hang.is_empty() {
                 hint.to_string()
-            } else {
+            } else if solid.component_ids.len() > 1 {
                 format!(
                     "{hint}; to print them, export the pieces as separate parts or add supports"
                 )
+            } else {
+                format!("{hint}; to print them as they are, add supports")
             };
             out.diagnostics.push(
                 warning(

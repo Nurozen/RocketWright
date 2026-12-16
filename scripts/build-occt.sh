@@ -68,7 +68,11 @@
 #                          a modified OpenCascade). BUILD_INFO records it as
 #                          modified; the stamp never matches, so every run
 #                          rebuilds, and a later run without it rebuilds the
-#                          pinned source.
+#                          pinned source. The tree must lie outside
+#                          third_party/occt/build/ (cleared before a build;
+#                          RW_OCCT_KEEP_BUILD's copy of the source is there)
+#                          and outside the prefixes being built (replaced);
+#                          the script refuses it before touching anything.
 #   RW_OCCT_MIN_FREE_GIB   refuse to start a kind with less free disk (default
 #                          3; 0 switches the check off)
 #   FORCE=1                rebuild even when the stamp matches
@@ -144,7 +148,10 @@ GIT_REPO="$SRC_DIR/git"
 MODIFIED_SRC=""
 if [[ -n "${RW_OCCT_SOURCE:-}" ]]; then
   [[ -d "$RW_OCCT_SOURCE" ]] || die "RW_OCCT_SOURCE '$RW_OCCT_SOURCE' is not a folder"
-  MODIFIED_SRC="$(cd "$RW_OCCT_SOURCE" && pwd)"
+  # Its physical path (links followed, `..` taken after them, and, from the
+  # system's pwd rather than bash's, the file system's own letter case): the
+  # tree that is checked below is the tree that is configured.
+  MODIFIED_SRC="$(CDPATH='' cd -P -- "$RW_OCCT_SOURCE" && env pwd -P)"
   [[ -f "$MODIFIED_SRC/CMakeLists.txt" ]] ||
     die "RW_OCCT_SOURCE '$MODIFIED_SRC' has no CMakeLists.txt (it must be an OpenCascade source tree)"
 fi
@@ -172,11 +179,56 @@ if [[ ${#KINDS[@]} -eq 0 ]]; then
   KINDS=(static shared)
 fi
 
+# The physical path of $1, which need not exist: its deepest existing folder
+# resolved as above, the rest appended as given.
+phys_path() {
+  local p="$1" parent base
+  if [[ -d "$p" ]]; then
+    (CDPATH='' cd -P -- "$p" && env pwd -P)
+    return
+  fi
+  parent="$(dirname -- "$p")"
+  if [[ "$parent" == "$p" ]]; then
+    printf '%s\n' "$p"
+    return
+  fi
+  base="$(phys_path "$parent")"
+  printf '%s/%s\n' "${base%/}" "$(basename -- "$p")"
+}
+
+# True when $1 is $2 or lies inside it (both physical paths).
+path_within() {
+  [[ "$1" == "$2" || "$1" == "${2%/}/"* ]]
+}
+
+# A modified tree is never inside a folder a run deletes or replaces: the
+# build folder (each kind's work folder is cleared before it is built, and
+# removed after), the install prefix of a kind being built (replaced on
+# success) and its staging folders; nor may it hold the build folder. The
+# check runs before anything is touched; the user's edits are never at risk.
+check_source_apart() {
+  local build kind prefix
+  build="$(phys_path "$BUILD_DIR")"
+  if path_within "$MODIFIED_SRC" "$build"; then
+    die "RW_OCCT_SOURCE '$MODIFIED_SRC' lies inside $build, which this script clears before building; copy the tree somewhere else first (cp -R '$MODIFIED_SRC' <your folder>)"
+  fi
+  if path_within "$build" "$MODIFIED_SRC"; then
+    die "RW_OCCT_SOURCE '$MODIFIED_SRC' holds $build, which this script clears before building; give an OpenCascade source tree of its own"
+  fi
+  for kind in "${KINDS[@]}"; do
+    prefix="$(phys_path "$ROOT/$kind")"
+    if path_within "$MODIFIED_SRC" "$prefix" || [[ "$MODIFIED_SRC" == "$(dirname -- "$prefix")/.$kind.staging."* ]]; then
+      die "RW_OCCT_SOURCE '$MODIFIED_SRC' lies inside $prefix, the $kind install this script replaces; copy the tree somewhere else first"
+    fi
+  done
+}
+
 OS="$(uname -s)"
 case "$OS" in
   Darwin | Linux) ;;
   *) die "unsupported system '$OS' (macOS and Linux only)" ;;
 esac
+[[ -z "$MODIFIED_SRC" ]] || check_source_apart
 JOBS="${RW_OCCT_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 DEPLOYMENT="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
 MIN_FREE_GIB="${RW_OCCT_MIN_FREE_GIB:-3}"

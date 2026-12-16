@@ -107,11 +107,11 @@ fn loose_pieces_above_the_bed_are_named_in_the_warning() {
             "{m}"
         );
         assert!(m.contains("written together in one file"), "{m}");
-        assert!(
-            loose[0].hint.as_deref().unwrap().contains("supports"),
-            "{:?}",
-            loose[0].hint
-        );
+        // The pieces of one part are not parts of their own: no option
+        // writes them apart, so the hint offers supports only.
+        let hint = loose[0].hint.as_deref().unwrap();
+        assert!(hint.contains("supports"), "{hint}");
+        assert!(!hint.contains("separate parts"), "{hint}");
     }
     // In design placement there is no bed to speak of.
     let mut r = request(&["body"], PartFormat::Stl);
@@ -154,6 +154,9 @@ fn a_merge_of_parts_that_do_not_touch_says_which_hang() {
     let m = &loose[0].message;
     assert!(m.contains("do not touch"), "{m}");
     assert!(m.contains("1 of them hangs above the bed"), "{m}");
+    // Each member of a merge is a part of its own and can be exported so.
+    let hint = loose[0].hint.as_deref().unwrap();
+    assert!(hint.contains("separate parts or add supports"), "{hint}");
 }
 
 /// R2.5 lays the solids of a 3MF file in one row along +X; a row longer

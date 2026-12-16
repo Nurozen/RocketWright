@@ -36,6 +36,7 @@ pub mod visual;
 pub mod watch;
 
 pub use check::{Checker, ResolveMotor, StaticCheckDouble, StaticChecker};
+pub use export_parts::leave_if_building;
 pub use history::History;
 pub use jobs::JobQueue;
 pub use library::Library;

@@ -194,6 +194,14 @@ struct Built {
 /// otherwise. A solid the same as the one in `last` (see [`LastBuilt`]) is
 /// not built, checked or read back again: its file differs only in its
 /// names.
+///
+/// A merge (R2.3) has several constructions of one solid
+/// ([`PlannedSolid::constructions`]), and the mesh was made from the one the
+/// mesh formats chose (`tree`). They are tried in order, and the first that
+/// passes every step is written; one that is not the mesh's must also
+/// agree with the mesh's volume within R3.4's bound, so the two files of a
+/// merge are never further apart than that. When none passes, the error
+/// is that of the mesh's own construction.
 #[cfg(feature = "step")]
 pub(crate) fn step_part(
     solid: &PlannedSolid,
@@ -202,9 +210,44 @@ pub(crate) fn step_part(
     names: StepNames<'_>,
     last: &mut LastBuilt,
 ) -> Result<StepPart, SolidError> {
+    if solid.constructions.len() < 2 {
+        return step_tree(solid, &solid.tree, mesh, tolerance_mm, names, last, false);
+    }
+    let mut own: Option<SolidError> = None;
+    for tree in &solid.constructions {
+        let theirs = *tree != solid.tree;
+        match step_tree(solid, tree, mesh, tolerance_mm, names, last, theirs) {
+            Ok(part) => return Ok(part),
+            Err(e) if !theirs => own = Some(e),
+            Err(_) => {}
+        }
+    }
+    Err(own.unwrap_or_else(|| {
+        SolidError::new(
+            SolidErrorKind::Brep,
+            "no construction of the merged solid passed the exact solid's checks",
+        )
+    }))
+}
+
+/// [`step_part`] for one tree of `solid` in the body frame (its `tree` or
+/// one of its constructions), moved into the file's frame by its
+/// placement. `strict`: the mesh is another construction's, so the exact
+/// volume must agree with it within R3.4's bound, not merely stay short of
+/// a gross difference.
+#[cfg(feature = "step")]
+fn step_tree(
+    solid: &PlannedSolid,
+    tree: &rw_solid::Node,
+    mesh: &MeshSolid,
+    tolerance_mm: f64,
+    names: StepNames<'_>,
+    last: &mut LastBuilt,
+    strict: bool,
+) -> Result<StepPart, SolidError> {
     use rw_occt_sys::{SURFACE_TYPES, Solid, StepHeader, VOLUME_EPS};
 
-    let program = rw_solid::brep::lower(&solid.placed(), tolerance_mm)?;
+    let program = rw_solid::brep::lower(&tree.clone().moved(solid.place), tolerance_mm)?;
     let bytes = program.to_bytes()?;
     let expect = solid.expect;
     let shells = planned_shells(expect, &solid.shells_per_solid);
@@ -261,6 +304,11 @@ pub(crate) fn step_part(
     #[cfg(not(test))]
     let judged = measured.volume;
     let volume_warning = judge_volume(solid, judged, mesh, volume_bound_mm3)?;
+    if strict && let Some(warning) = &volume_warning {
+        let mut e = SolidError::new(SolidErrorKind::CheckFailed, warning.message.clone());
+        e.component = solid.component_ids.first().cloned();
+        return Err(e);
+    }
 
     let system = originating_system();
     let header = StepHeader {
