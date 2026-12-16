@@ -1683,6 +1683,13 @@ fn everyday_cases() -> Vec<Case> {
             ),
         });
         cases.push(Case {
+            name: format!("{pname}/tubes"),
+            parent,
+            child: format!(
+                "type = \"tube_fin_set\"\nattach = {{ to = \"p.{fore}\", at = \"fore\", offset = \"50 mm\" }}\ncount = 3\nlength = \"40 mm\"\nod = \"16 mm\"\nid = \"14 mm\""
+            ),
+        });
+        cases.push(Case {
             name: format!("{pname}/button"),
             parent,
             child: format!(
@@ -1703,10 +1710,330 @@ fn fuse_merge_matrix_everyday_slice_writes_one_part_with_a_clear_bore() {
         if solid.parts != 1 {
             failed.push(format!("{}: {} parts", case.name, solid.parts));
         }
-        let v = added_in_bore(&model, &tree, "p", &["c"], &options_any(&m));
+        // The child's own material counts, all but a tab through the wall.
+        let allowed = if case.child.contains("tab = ") {
+            tab_boxes(&model, "c", [20.0, 20.0, 4.0], 3.0)
+        } else {
+            Vec::new()
+        };
+        let v = held_in_bore(&model, &tree, "p", allowed, &options_any(&m));
         if v >= BORE_NOISE_MM3 {
             failed.push(format!("{}: {v} mm^3 in the bore", case.name));
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+// --------------------------------- joining pieces, instances and the bore
+
+/// What the merge `tree` (body frame) holds inside `parent`'s cavity (its
+/// outer solid less its own material), less `allowed` (a tab the model
+/// puts through the wall), mm^3: unlike [`added_in_bore`], a child's own
+/// material there counts.
+fn held_in_bore(
+    model: &EvaluatedModel,
+    tree: &Node,
+    parent: &str,
+    allowed: Vec<Node>,
+    opts: &MeshOptions,
+) -> f64 {
+    let mut cutters = produced(model, parent);
+    cutters.extend(allowed);
+    let inside = Node::new(
+        "inside",
+        None,
+        Op::Intersection(vec![tree.clone(), envelope(model, parent)]),
+    );
+    let held = Node::new(
+        "held",
+        None,
+        Op::Difference {
+            base: Box::new(inside),
+            cutters,
+        },
+    );
+    let solid = rw_solid::mesh::eval::build(&held, opts).unwrap_or_else(|e| panic!("{e}"));
+    if solid.is_empty() {
+        return 0.0;
+    }
+    let (positions, triangles) = solid.to_mesh().unwrap_or_else(|e| panic!("{e}"));
+    rw_solid::mesh::check::signed_volume(&positions, &triangles).abs()
+}
+
+/// The tab boxes of every instance of fin set `id` (tab `[offset, length,
+/// height]` in mm), in the body frame, grown by a millimetre round the
+/// tab's sides and foot.
+fn tab_boxes(model: &EvaluatedModel, id: &str, tab: [f64; 3], thickness: f64) -> Vec<Node> {
+    let ctx = ProduceCtx {
+        model,
+        tolerance_mm: TOL,
+    };
+    let part = rw_solid::produce::produce(&ctx, component(model, id)).expect("fins");
+    let [offset, length, height] = tab;
+    part.instances
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let outer = Contour2::Path {
+                start: [offset, -height - 1.0],
+                segs: vec![
+                    Seg2::Line {
+                        to: [offset + length, -height - 1.0],
+                    },
+                    Seg2::Line {
+                        to: [offset + length, 0.0],
+                    },
+                    Seg2::Line { to: [offset, 0.0] },
+                    Seg2::Line {
+                        to: [offset, -height - 1.0],
+                    },
+                ],
+            };
+            let plate = Node::new(
+                format!("tab-{i}/plate"),
+                None,
+                Op::Extrude {
+                    region: Region2 {
+                        outer,
+                        holes: Vec::new(),
+                    },
+                    height: thickness + 2.0,
+                },
+            );
+            Node::new(
+                format!("tab-{i}"),
+                None,
+                Op::Transform {
+                    m: compose(m, &translation([0.0, 0.0, -0.5 * thickness - 1.0])),
+                    child: Box::new(plate),
+                },
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn fuse_joining_pieces_keep_the_holes_of_the_parts_they_join() {
+    // A tab 12 mm high from 10 mm along the root starts on the forward
+    // ring's aft face (140 mm down the body), and a vent turned to the
+    // first fin sits under it: the block that joins the tab to the ring
+    // must leave the vent open, in every construction.
+    let text = KIT
+        .replacen(
+            r#"tab = { height = "4 mm", length = "60 mm", offset = "20 mm" }"#,
+            r#"tab = { height = "12 mm", length = "60 mm", offset = "10 mm" }"#,
+            1,
+        )
+        .replacen(r#"start = "90 deg""#, r#"start = "0 deg""#, 1);
+    let model = model_of(&text, 14);
+    let m = merged(&model, &["body", "fins", "ring_fwd"]);
+    let opts = options(&m);
+    let vent = || {
+        radial_probe(
+            0.0,
+            [BODY_FORE + 139.6, BODY_FORE + 139.9],
+            [38.6, 39.4],
+            [-0.3, 0.3],
+        )
+    };
+    for (k, tree) in m.constructions.iter().enumerate() {
+        let v = shared_volume(tree, vent(), &opts);
+        assert!(v < 1e-6, "construction {k}: the vent is refilled, {v} mm^3");
+    }
+    let (_, _, solid) = printed(&m);
+    assert_eq!(solid.parts, 1);
+
+    // A channel cut along the body under the first fin's root (a 4 mm
+    // disc 49.5 mm out, 80 mm long): the block under the root, fore of the
+    // tab (which goes through the wall as the model has it), must not fill
+    // it.
+    let channel = r#"
+[c.channel]
+type = "bulkhead"
+attach = { to = "body.fore", at = "fore", offset = "140 mm", radial = "49.5 mm" }
+cut = true
+length = "80 mm"
+od = "4 mm"
+"#;
+    let model = kit_plus(channel, 15);
+    let m = merged(&model, &["body", "fins"]);
+    let opts = options(&m);
+    for (k, tree) in m.constructions.iter().enumerate() {
+        let groove = radial_probe(
+            0.0,
+            [BODY_FORE + 141.0, BODY_FORE + 149.0],
+            [47.8, 48.9],
+            [-0.3, 0.3],
+        );
+        let v = shared_volume(tree, groove, &opts);
+        assert!(
+            v < 1e-6,
+            "construction {k}: the channel is refilled, {v} mm^3"
+        );
+    }
+}
+
+#[test]
+fn fuse_a_notch_at_the_band_is_kept_and_not_refused() {
+    // Vents moved out to 39 mm reach 48 mm, past the ring's 47 mm edge: an
+    // open notch in the ring. The band that joins the ring to the body
+    // ends at 48 mm too, a face of the merge's own, so the vents touch it;
+    // that is no refusal, and the notch stays open through the band.
+    let text = KIT.replacen(r#"radial = "33 mm""#, r#"radial = "39 mm""#, 1);
+    let model = model_of(&text, 14);
+    let m = merged(&model, &["body", "ring_fwd"]);
+    let (tree, solid) = chosen(&model, &["body", "ring_fwd"]);
+    assert_eq!(solid.parts, 1);
+    let opts = options(&m);
+    let ring = component(&model, "ring_fwd");
+    let x = [1000.0 * ring.x_fore + 0.5, 1000.0 * ring.x_aft - 0.5];
+    for k in 0..3 {
+        let roll = PI / 2.0 + 2.0 * PI * f64::from(k) / 3.0;
+        let notch = radial_probe(roll, x, [46.1, 46.8], [-0.5, 0.5]);
+        let v = shared_volume(&tree, notch, &opts);
+        assert!(v < 1e-6, "notch {k} refilled: {v} mm^3");
+    }
+}
+
+#[test]
+fn fuse_every_instance_takes_the_surface_of_its_own_section() {
+    // Two lugs 140 mm apart on a transition with a shoulder at each end:
+    // the first on the fore shoulder, the second on the aft one, whose bore
+    // is 47.3 mm. Each rib starts the fuse depth under its own shoulder,
+    // so neither reaches a bore.
+    let shouldered = r#"type = "transition"
+shape = "conical"
+length = "100 mm"
+fore_od = "96 mm"
+aft_od = "100 mm"
+thickness = "0.6 mm"
+fore_shoulder = { length = "40 mm", od = "95.4 mm", thickness = "2.4 mm" }
+aft_shoulder = { length = "40 mm", od = "99.4 mm", thickness = "2.4 mm" }"#;
+    let lugs = r#"type = "launch_lug"
+attach = { to = "p.fore", at = "fore", offset = "-30 mm", radial = "55 mm" }
+length = "20 mm"
+od = "10 mm"
+id = "8 mm"
+instances = { count = 2, pattern = "linear", spacing = "140 mm" }"#;
+    // Two lugs 70 mm apart on a narrowing cone, the second on its 56 mm
+    // aft shoulder, 12 mm below the first lug's place: its rib reaches
+    // down to that shoulder, and the merge is one part.
+    let narrowing = r#"type = "transition"
+shape = "conical"
+length = "100 mm"
+fore_od = "100 mm"
+aft_od = "60 mm"
+thickness = "2 mm"
+aft_shoulder = { length = "50 mm", od = "56 mm", thickness = "2 mm" }"#;
+    let spaced = r#"type = "launch_lug"
+attach = { to = "p.fore", at = "fore", offset = "40 mm" }
+length = "20 mm"
+od = "10 mm"
+id = "8 mm"
+instances = { count = 2, pattern = "linear", spacing = "70 mm" }"#;
+    // The same two lugs as rail buttons, and the second lug alone past
+    // the parent's end, which reaches no surface and stays a piece of its
+    // own.
+    let buttons = r#"type = "rail_button"
+attach = { to = "p.fore", at = "mid", offset = "50 mm" }
+od = "8 mm"
+id = "5 mm"
+height = "6 mm"
+instances = { count = 2, pattern = "linear", spacing = "70 mm" }"#;
+    // The narrowing cone's shoulder only touches its wall, so the cone is
+    // two pieces itself; the lugs and buttons join those and add none.
+    for (parent, child, pieces) in [
+        (shouldered, lugs, 1),
+        (narrowing, spaced, 2),
+        (narrowing, buttons, 2),
+        (&narrowing.replace("56 mm", "58 mm")[..], spaced, 1),
+    ] {
+        let model = pair(parent, child);
+        let (tree, solid) = chosen(&model, &["p", "c"]);
+        assert_eq!(solid.parts, pieces, "{child}");
+        let opts = options_any(&merged(&model, &["p", "c"]));
+        let v = added_in_bore(&model, &tree, "p", &["c"], &opts);
+        assert!(v < BORE_NOISE_MM3, "{child}: {v} mm^3 in the bore");
+    }
+    let past = spaced.replace("spacing = \"70 mm\"", "spacing = \"200 mm\"");
+    let model = pair(&narrowing.replace("56 mm", "58 mm"), &past);
+    let (_, solid) = chosen(&model, &["p", "c"]);
+    assert_eq!(solid.parts, 2, "the lug past the end is loose");
+}
+
+/// A short boattail: 54 mm to 38 mm over 40 mm, 2 mm wall.
+const BOATTAIL_40: &str = r#"type = "transition"
+shape = "conical"
+length = "40 mm"
+fore_od = "54 mm"
+aft_od = "38 mm"
+thickness = "2 mm""#;
+
+#[test]
+fn fuse_fins_on_a_boattail_leave_nothing_in_its_bore() {
+    // Fins whose straight root stands at the boattail's radius at mid-root
+    // run inside its wall at the fore end, 1.5 mm into the bore: the merge
+    // trims them there too, with and without a tab, shaped and canted.
+    for (section, cant, tab) in [
+        ("square", "0", false),
+        ("square", "0", true),
+        ("rounded", "0", false),
+        ("square", "2", false),
+        ("airfoil", "0", true),
+    ] {
+        let tab_line = if tab {
+            "tab = { height = \"4 mm\", length = \"20 mm\", offset = \"10 mm\" }"
+        } else {
+            ""
+        };
+        let fins = format!(
+            "type = \"trapezoidal_fin_set\"\nattach = {{ to = \"p.fore\", at = \"root_le\" }}\ncount = 3\nroot_chord = \"40 mm\"\ntip_chord = \"20 mm\"\nspan = \"40 mm\"\nsweep = \"25 mm\"\nthickness = \"3 mm\"\ncross_section = \"{section}\"\ncant = \"{cant} deg\"\n{tab_line}"
+        );
+        let model = pair(BOATTAIL_40, &fins);
+        let (tree, solid) = chosen(&model, &["p", "c"]);
+        let what = format!("{section} cant {cant} tab {tab}");
+        assert_eq!(solid.parts, 1, "{what}");
+        let opts = options_any(&merged(&model, &["p", "c"]));
+        let allowed = if tab {
+            tab_boxes(&model, "c", [10.0, 20.0, 4.0], 3.0)
+        } else {
+            Vec::new()
+        };
+        let v = held_in_bore(&model, &tree, "p", allowed, &opts);
+        assert!(v < BORE_NOISE_MM3, "{what}: {v} mm^3 in the bore");
+    }
+}
+
+#[test]
+fn fuse_tube_fins_join_their_body_by_a_rib_each() {
+    // Four tube fins tangent to a 54 mm body, apart from each other: each
+    // gets a rib as a lug does, so the set and the body are one part with
+    // a clear bore.
+    let body = r#"type = "body_tube"
+length = "250 mm"
+od = "54 mm"
+id = "50 mm""#;
+    let tubes = r#"type = "tube_fin_set"
+attach = { to = "p.fore", at = "fore", offset = "170 mm" }
+count = 4
+length = "70 mm"
+od = "30 mm"
+id = "27 mm""#;
+    let model = pair(body, tubes);
+    let (tree, solid) = chosen(&model, &["p", "c"]);
+    assert_eq!(solid.parts, 1);
+    let opts = options_any(&merged(&model, &["p", "c"]));
+    assert!(added_in_bore(&model, &tree, "p", &["c"], &opts) < BORE_NOISE_MM3);
+    // On the boattail too.
+    let tubes = r#"type = "tube_fin_set"
+attach = { to = "p.fore", at = "fore", offset = "5 mm" }
+count = 3
+length = "30 mm"
+od = "12 mm"
+id = "10 mm""#;
+    let model = pair(BOATTAIL_40, tubes);
+    let (tree, solid) = chosen(&model, &["p", "c"]);
+    assert_eq!(solid.parts, 1);
+    let opts = options_any(&merged(&model, &["p", "c"]));
+    assert!(held_in_bore(&model, &tree, "p", Vec::new(), &opts) < BORE_NOISE_MM3);
 }

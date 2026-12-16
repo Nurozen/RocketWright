@@ -195,3 +195,34 @@ fn a_row_longer_than_the_bed_is_warned() {
         .is_empty()
     );
 }
+
+#[test]
+fn a_merge_split_by_its_parents_own_shoulder_names_the_parent() {
+    let model = model_of(
+        "[c.tr]\ntype = \"transition\"\nshape = \"conical\"\nlength = \"100 mm\"\n\
+         fore_od = \"100 mm\"\naft_od = \"60 mm\"\nthickness = \"2 mm\"\n\
+         aft_shoulder = { length = \"50 mm\", od = \"56 mm\", thickness = \"2 mm\" }\n\
+         [c.lug]\ntype = \"launch_lug\"\nlength = \"20 mm\"\nod = \"10 mm\"\nid = \"8 mm\"\n\
+         attach = { to = \"tr.fore\", at = \"fore\", offset = \"40 mm\" }\n",
+    );
+    let mut r = request(&["tr", "lug"], PartFormat::Stl);
+    r.merge = true;
+    let found = warnings(&model, &r);
+    let w = found
+        .iter()
+        .find(|d| d.code == W_LOOSE_PARTS)
+        .expect("RW-W302");
+    assert!(
+        w.message
+            .contains("2 separate pieces because `tr` alone is 2 pieces"),
+        "{}",
+        w.message
+    );
+    assert!(
+        w.hint
+            .as_deref()
+            .is_some_and(|h| h.starts_with("glue them")),
+        "{:?}",
+        w.hint
+    );
+}

@@ -112,6 +112,31 @@ pub fn cut_children(
     parent: &EvalComponent,
     tree: Node,
 ) -> Result<(Node, u32), SolidError> {
+    cut_children_as(ctx, parent, tree, true)
+}
+
+/// [`cut_children`] for a piece a merge adds to join `parent` to another
+/// part (a band, a block, a rib) rather than for a body of `parent`
+/// itself: the same cutters, extended past the piece's faces as they would
+/// be past the part's, but a cutter that only touches a face of the piece
+/// is no refusal. Those faces are the merge's own, buried in the parts it
+/// joins, and the part's own tangency is judged when its body is cut.
+/// cite: n/a boolean difference of extended child solids, no physics
+pub fn cut_children_of_piece(
+    ctx: &ProduceCtx<'_>,
+    parent: &EvalComponent,
+    tree: Node,
+) -> Result<(Node, u32), SolidError> {
+    cut_children_as(ctx, parent, tree, false)
+}
+
+/// [`cut_children`], refusing a tangent cutter only when `tangency` is set.
+fn cut_children_as(
+    ctx: &ProduceCtx<'_>,
+    parent: &EvalComponent,
+    tree: Node,
+    tangency: bool,
+) -> Result<(Node, u32), SolidError> {
     let children: Vec<&EvalComponent> = ctx
         .model
         .components
@@ -168,7 +193,9 @@ pub fn cut_children(
             let mut applied = false;
             for body in &part.bodies {
                 let name = format!("{}/cut/{}-{}", tree.id, body.id, n + 1);
-                if let Some(node) = cutter(&extent, body, m, &name, &child.id, &parent.id)? {
+                if let Some(node) =
+                    cutter(&extent, body, m, &name, &child.id, &parent.id, tangency)?
+                {
                     cutters.push(node);
                     applied = true;
                 }
@@ -267,6 +294,7 @@ fn cutter(
     name: &str,
     child: &str,
     parent: &str,
+    tangency: bool,
 ) -> Result<Option<Node>, SolidError> {
     // A cutter with no bounds holds no solid: it stays in, so that
     // evaluation names it, rather than vanishing here.
@@ -280,7 +308,7 @@ fn cutter(
             let Some(out) = extended(extent, &to_body, profile) else {
                 return Ok(None);
             };
-            if let Some(face) = tangent_to(extent, &to_body, profile) {
+            if let Some(face) = tangent_to(extent, &to_body, profile).filter(|_| tangency) {
                 return Err(SolidError::new(
                     SolidErrorKind::ZeroThickness,
                     format!(
@@ -859,7 +887,7 @@ mod tests {
         let ring = ring_extent();
         let body = revolve("vents", rect([314.0, 320.0], [0.0, 9.0]));
         let m = translation([0.0, 0.0, 33.0]);
-        let node = cutter(&ring, &body, &m, "ring/cut/vents-2", "vents", "ring")
+        let node = cutter(&ring, &body, &m, "ring/cut/vents-2", "vents", "ring", true)
             .unwrap()
             .unwrap();
         assert_eq!(node.id, "ring/cut/vents-2");
@@ -879,6 +907,7 @@ mod tests {
             "ring/cut/groove-1",
             "groove",
             "ring",
+            true,
         )
         .unwrap()
         .unwrap();
@@ -886,7 +915,10 @@ mod tests {
         assert!(matches!(node.op, Op::Revolve { .. }));
         // Touching the aft face from behind: clear.
         let behind = revolve("vents", rect([320.0, 326.0], [0.0, 9.0]));
-        assert_eq!(cutter(&ring, &behind, &m, "n", "vents", "ring"), Ok(None));
+        assert_eq!(
+            cutter(&ring, &behind, &m, "n", "vents", "ring", true),
+            Ok(None)
+        );
     }
 
     #[test]

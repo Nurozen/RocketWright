@@ -150,6 +150,16 @@ ops -> `TomlStore::preview` -> eval (+library) -> `Checker` -> dry run returns
   `RW-E001`/`RW-E002` in the check report until fixed. No step meanwhile.
 - External steps carry `origin = watcher`. A forwarded CLI write and its
   watcher echo are one step.
+- The watcher is late by design (200 ms after the last event), so every
+  command also catches up first: `Session::catch_up` runs at the top of
+  `Session::execute`, at the start of an export and at the write that ends
+  it (the solids are built without the lock), and before a preview. It
+  compares each source and library file's size and modification time with
+  the last look and, only on a difference, calls the watcher's
+  `sync_settled` (content compare, `origin = watcher`), waiting up to 1 s
+  for a file still being written. A time within 2 s of the last look is
+  not trusted (coarse file-system clocks). Nothing changed costs one
+  listing of the project's folders.
 
 ## Runs and jobs (M1.28; `runs.rs`, `jobs.rs`, `session/runs_cmd.rs`)
 

@@ -121,6 +121,8 @@ The `.rw.toml` files and `rocketwright.toml` are the canonical model.
 Everything else (renders, runs, the 3D view) is derived from them. You may
 edit the TOML files directly with your editor, or through `rw set`, `rw add`,
 `rw rm`, and `rw mv`. Both are fine. Run `rw check --strict` after either.
+Every command reads the files as they are when it starts, so a check or an
+export right after a direct edit sees the edit.
 
 Planning and scratch files (plans, notes, drafts) are welcome in a project.
 Keep all of them inside `artifacts/`, in subfolders if you like. RocketWright
@@ -973,10 +975,13 @@ Quote them; never work out a part's size or volume yourself.
   The error lists the model's own diagnostics. Fix them first; an error on
   a part the export neither holds nor depends on does not stop it. A path
   is checked where it lands, its `..` and links followed, `--allow-outside`
-  or not: a project source, `rocketwright.toml`, or anything under `lib/`,
-  `.rw/` or `.git/` is refused, as are two files that would land on one (a
-  link, or names that differ only in case), and a component id that is not
-  a plain file name. Any export to a folder writes its file inside it
+  or not: a project source, `rocketwright.toml`, the project's `.gitignore`,
+  or anything under `lib/`, `runs/`, `.rw/` or `.git/` is refused, as are
+  two files that would land on one (a link, or names that differ only in
+  case), and a component id that is not a plain file name. So is a path
+  the write could not use: a file where it needs a folder, a folder at the
+  file's own name, or a folder that cannot be written in. A dry run that
+  names a path checks all of this too, and answers as the write would. Any export to a folder writes its file inside it
   (`rw export glb out/` writes `out/rocket.glb`).
 
 `--json` adds every solid's `size_mm`, `min_mm`, `max_mm`, `volume_mm3`,

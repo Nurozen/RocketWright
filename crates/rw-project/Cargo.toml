@@ -37,6 +37,9 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
+# Compares a file name as a disk that ignores Unicode form does (already in
+# the build through gix).
+unicode-normalization = "0.1.25"
 zip.workspace = true
 flate2.workspace = true
 

@@ -1357,3 +1357,111 @@ fn shell_cavity_openings_are_the_models() {
     assert!((got[0] - 0.99652).abs() < 1.0e-4, "{got:?}");
     assert!((got[1] - 0.99652).abs() < 1.0e-4, "{got:?}");
 }
+
+/// Whether a section (metres) leaves a passage along the axis from its fore
+/// end plane to its aft one: at every station, the material nearest the
+/// axis stays clear of it by more than the finest tolerance (0.001 mm).
+fn passage_through(contours: &[Contour2]) -> bool {
+    let polys: Vec<Vec<[f64; 2]>> = contours
+        .iter()
+        .map(|c| rw_solid::mesh::sample::contour_polygon(&contour_mm(c), 0.001).expect("samples"))
+        .collect();
+    let xs: Vec<f64> = polys.iter().flatten().map(|p| p[0]).collect();
+    let (lo, hi) = xs
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
+            (a.min(*x), b.max(*x))
+        });
+    let mut stations: Vec<f64> = xs.clone();
+    stations.extend((0..=2000).map(|k| lo + (hi - lo) * f64::from(k) / 2000.0));
+    stations.iter().all(|&x| {
+        let x = x.clamp(lo + 1.0e-7, hi - 1.0e-7);
+        let least = polys
+            .iter()
+            .flat_map(|poly| {
+                (0..poly.len()).filter_map(move |k| {
+                    let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);
+                    if p[0] == q[0] || x < p[0].min(q[0]) || x > p[0].max(q[0]) {
+                        return None;
+                    }
+                    Some(p[1] + (x - p[0]) / (q[0] - p[0]) * (q[1] - p[1]))
+                })
+            })
+            .fold(f64::INFINITY, f64::min);
+        least > 0.001
+    })
+}
+
+#[test]
+fn shell_passage_through_the_shoulders_is_the_models() {
+    // A transition 5 mm to 98 mm in 4 mm with a 6 mm wall and a shoulder
+    // open at each end: the model's cavity runs right through the web
+    // (radius 1.986 mm), while the plain offset fills the web and leaves
+    // two blind sockets with the same end openings and pieces. The export
+    // keeps the passage. Its neighbours: the other way round, one shoulder
+    // only, an ogive, a thinner wall and a longer web: wherever the model
+    // has a passage right through, the export has one, and the other way.
+    let mut cases = 0;
+    for shape in ["conical", "ogive"] {
+        for (len, wall) in [(0.004, 0.006), (0.004, 0.003), (0.010, 0.006)] {
+            for widening in [true, false] {
+                for (fore_s, aft_s) in [(true, true), (true, false), (false, true)] {
+                    let small = json!({ "length": 0.005, "od": 0.0045, "thickness": 0.001, "capped": false });
+                    let large = json!({ "length": 0.030, "od": 0.094, "thickness": 0.002, "capped": false });
+                    let (fore_od, aft_od, fs, aft) = if widening {
+                        (0.005, 0.098, small, large)
+                    } else {
+                        (0.098, 0.005, large, small)
+                    };
+                    let mut s = json!({
+                        "type": "transition", "shape": shape, "shape_param": 1.0,
+                        "length": len, "fore_od": fore_od, "aft_od": aft_od, "thickness": wall
+                    });
+                    if fore_s {
+                        s["fore_shoulder"] = fs;
+                    }
+                    if aft_s {
+                        s["aft_shoulder"] = aft;
+                    }
+                    let model = single("t", 0.1, s);
+                    let t = component(&model, "t");
+                    let what = format!(
+                        "{shape} {fore_od} to {aft_od} in {len}, wall {wall}, shoulders {fore_s} {aft_s}"
+                    );
+                    let held = rw_geom::contours::component_contours(
+                        &t.shape,
+                        TOL / 1000.0,
+                        Cavity::Model,
+                        t.x_fore,
+                    )
+                    .expect("the model's section");
+                    let Ok(got) = section(t, TOL) else {
+                        println!("{what}: refused");
+                        continue;
+                    };
+                    assert_eq!(
+                        passage_through(&got),
+                        passage_through(&held),
+                        "{what}: the export's passage is not the model's ({:?})",
+                        cavity_form(t)
+                    );
+                    cases += 1;
+                }
+            }
+        }
+    }
+    assert!(cases > 20, "{cases}");
+    let x3 = single(
+        "t",
+        0.0,
+        json!({
+            "type": "transition", "shape": "conical", "shape_param": 0.0,
+            "length": 0.004, "fore_od": 0.005, "aft_od": 0.098, "thickness": 0.006,
+            "fore_shoulder": { "length": 0.005, "od": 0.0045, "thickness": 0.001, "capped": false },
+            "aft_shoulder": { "length": 0.030, "od": 0.094, "thickness": 0.002, "capped": false }
+        }),
+    );
+    let t = component(&x3, "t");
+    assert_eq!(cavity_form(t), Cavity::Model);
+    assert!(passage_through(&section(t, TOL).expect("closes")));
+}

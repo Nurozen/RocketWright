@@ -548,3 +548,58 @@ fn a_nose_of_two_pieces_is_refused_by_name() {
         assert!(!e.contains("next tube"), "{e}");
     }
 }
+
+/// Tube fins on a tube and on a boattail, a lug on a conical boattail,
+/// fins on a boattail whose root runs inside its wall, and two lugs on the
+/// two shoulders of a transition: each merge writes one solid of one piece
+/// in every format.
+#[test]
+fn tube_fins_lugs_and_boattail_fins_merge_whole() {
+    let boattail = "type = \"transition\"\nshape = \"conical\"\nlength = \"60 mm\"\nfore_od = \"54 mm\"\naft_od = \"40 mm\"\nthickness = \"2 mm\"";
+    let short = "type = \"transition\"\nshape = \"conical\"\nlength = \"40 mm\"\nfore_od = \"54 mm\"\naft_od = \"38 mm\"\nthickness = \"2 mm\"";
+    let tube = "type = \"body_tube\"\nlength = \"250 mm\"\nod = \"54 mm\"\nid = \"50 mm\"";
+    let shouldered = "type = \"transition\"\nshape = \"conical\"\nlength = \"100 mm\"\nfore_od = \"96 mm\"\naft_od = \"100 mm\"\nthickness = \"0.6 mm\"\nfore_shoulder = { length = \"40 mm\", od = \"95.4 mm\", thickness = \"2.4 mm\" }\naft_shoulder = { length = \"40 mm\", od = \"99.4 mm\", thickness = \"2.4 mm\" }";
+    let cases = [
+        (
+            "lug on a conical boattail",
+            boattail,
+            "type = \"launch_lug\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"10 mm\" }\nlength = \"30 mm\"\nod = \"10 mm\"\nid = \"8 mm\"",
+        ),
+        (
+            "tube fins on a tube",
+            tube,
+            "type = \"tube_fin_set\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"170 mm\" }\ncount = 4\nlength = \"70 mm\"\nod = \"30 mm\"\nid = \"27 mm\"",
+        ),
+        (
+            "tube fins on a boattail",
+            short,
+            "type = \"tube_fin_set\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"5 mm\" }\ncount = 3\nlength = \"30 mm\"\nod = \"12 mm\"\nid = \"10 mm\"",
+        ),
+        (
+            "fins on a boattail",
+            short,
+            "type = \"trapezoidal_fin_set\"\nattach = { to = \"p.fore\", at = \"root_le\" }\ncount = 3\nroot_chord = \"40 mm\"\ntip_chord = \"20 mm\"\nspan = \"40 mm\"\nsweep = \"25 mm\"\nthickness = \"3 mm\"",
+        ),
+        (
+            "lugs on two shoulders",
+            shouldered,
+            "type = \"launch_lug\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"-30 mm\", radial = \"55 mm\" }\nlength = \"20 mm\"\nod = \"10 mm\"\nid = \"8 mm\"\ninstances = { count = 2, pattern = \"linear\", spacing = \"140 mm\" }",
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (name, parent, child) in cases {
+        let project = pair(parent, child);
+        for format in formats() {
+            match merged_parts(
+                project.path(),
+                format,
+                &["--component", "p", "--component", "c"],
+            ) {
+                Ok(1) => {}
+                Ok(n) => failed.push(format!("{name} {format}: {n} pieces")),
+                Err(e) => failed.push(format!("{name} {format}: {e}")),
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

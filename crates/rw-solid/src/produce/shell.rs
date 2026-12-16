@@ -294,7 +294,8 @@ pub fn cavity_form(c: &EvalComponent) -> Cavity {
     let held = component_contours(&c.shape, tol, Cavity::Model, c.x_fore);
     let holds = plain.ok().is_some_and(|contours| {
         !contours.is_empty()
-            && held.is_ok_and(|held| same_pieces(&contours, &held))
+            && held
+                .is_ok_and(|held| same_pieces(&contours, &held) && same_hollows(&contours, &held))
             && model_openings(&c.shape, c.x_fore).is_some_and(|m| same_openings(&contours, m))
             && sections_swept(&contours, MIN_TOLERANCE_MM)
                 .is_ok_and(|(v, a, r)| misfit(c, v, a, r, MIN_TOLERANCE_MM).is_none())
@@ -361,6 +362,143 @@ fn same_pieces(a: &[Contour2], b: &[Contour2]) -> bool {
             .iter()
             .zip(&rb)
             .all(|(p, q)| (p[0] - q[0]).abs() <= 1.0e-9 && (p[1] - q[1]).abs() <= 1.0e-9)
+}
+
+/// True when two sections of one part leave the same empty regions inside
+/// them: as many, each running from the same end planes and each next to
+/// the axis or not as in the other ([`hollows`]). Ends that open the same
+/// way and the same solid pieces are not enough: a plain offset that fills
+/// a web between two open shoulders leaves two blind sockets where the
+/// model has one passage right through.
+fn same_hollows(a: &[Contour2], b: &[Contour2]) -> bool {
+    matches!((hollows(a), hollows(b)), (Some(x), Some(y)) if x == y)
+}
+
+/// One empty region inside a section: whether it reaches the fore and the
+/// aft end plane, and whether it lies on the axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Hollow {
+    fore: bool,
+    aft: bool,
+    axis: bool,
+}
+
+/// One gap between materials at a slab of a section: its radii at the
+/// slab's fore station, at its aft station, and whether it lies on the
+/// axis.
+type Gap = ([f64; 2], [f64; 2], bool);
+
+/// The empty regions inside the section `contours` (metres), sorted:
+/// everything between the axis and the outermost material at a station
+/// that is not material, joined across stations where it overlaps. Space
+/// narrower than the finest tolerance an export may ask is no space. The
+/// outlines are cut at every corner's station, so between two of those a
+/// station meets the same edges in the same order and each gap between
+/// them changes linearly; two gaps of neighbouring slabs are one region
+/// when they overlap on the station between. `None` when a contour does
+/// not sample.
+fn hollows(contours: &[Contour2]) -> Option<Vec<Hollow>> {
+    const WIDE_MM: f64 = MIN_TOLERANCE_MM;
+    let mut edges: Vec<(Point2, Point2)> = Vec::new();
+    for c in contours {
+        let poly = contour_polygon(&contour_mm(c), MIN_TOLERANCE_MM).ok()?;
+        for (k, p) in poly.iter().enumerate() {
+            edges.push((*p, poly[(k + 1) % poly.len()]));
+        }
+    }
+    let mut xs: Vec<f64> = edges.iter().map(|(p, _)| p[0]).collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup();
+    if xs.len() < 2 {
+        return Some(Vec::new());
+    }
+    // Each slab's gaps: at its fore and aft station, and whether it lies on
+    // the axis.
+    let mut slabs: Vec<Vec<Gap>> = Vec::with_capacity(xs.len() - 1);
+    for w in xs.windows(2) {
+        let (x0, x1) = (w[0], w[1]);
+        let at = |(p, q): &(Point2, Point2), x: f64| {
+            let t = (x - p[0]) / (q[0] - p[0]);
+            p[1] + t * (q[1] - p[1])
+        };
+        let mut cross: Vec<(f64, f64, f64)> = edges
+            .iter()
+            .filter(|(p, q)| p[0].min(q[0]) <= x0 && p[0].max(q[0]) >= x1 && p[0] != q[0])
+            .map(|e| (at(e, 0.5 * (x0 + x1)), at(e, x0), at(e, x1)))
+            .collect();
+        cross.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut gaps = Vec::new();
+        // Below the first crossing, then between material and material.
+        let mut below = (0.0, 0.0, 0.0, true);
+        for (k, c) in cross.iter().enumerate() {
+            if k % 2 == 0 {
+                let (lo0, lo1, axis) = (below.1, below.2, below.3);
+                if c.1 - lo0 > WIDE_MM || c.2 - lo1 > WIDE_MM {
+                    gaps.push(([lo0, c.1], [lo1, c.2], axis));
+                }
+            } else {
+                below = (c.0, c.1, c.2, false);
+            }
+        }
+        slabs.push(gaps);
+    }
+    // Union-find over every gap of every slab.
+    let mut first = Vec::with_capacity(slabs.len());
+    let mut n = 0usize;
+    for s in &slabs {
+        first.push(n);
+        n += s.len();
+    }
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for i in 1..slabs.len() {
+        for (a, ga) in slabs[i - 1].iter().enumerate() {
+            for (b, gb) in slabs[i].iter().enumerate() {
+                let (lo, hi) = (ga.1[0].max(gb.0[0]), ga.1[1].min(gb.0[1]));
+                if hi - lo > WIDE_MM {
+                    let (ra, rb) = (
+                        root(&mut parent, first[i - 1] + a),
+                        root(&mut parent, first[i] + b),
+                    );
+                    parent[ra] = rb;
+                }
+            }
+        }
+    }
+    let last = slabs.len() - 1;
+    let mut regions: Vec<(usize, Hollow)> = Vec::new();
+    for (i, s) in slabs.iter().enumerate() {
+        for (k, g) in s.iter().enumerate() {
+            let r = root(&mut parent, first[i] + k);
+            let at = match regions.iter().position(|(id, _)| *id == r) {
+                Some(at) => at,
+                None => {
+                    regions.push((
+                        r,
+                        Hollow {
+                            fore: false,
+                            aft: false,
+                            axis: false,
+                        },
+                    ));
+                    regions.len() - 1
+                }
+            };
+            let h = &mut regions[at].1;
+            h.fore |= i == 0;
+            h.aft |= i == last;
+            h.axis |= g.2;
+        }
+    }
+    let mut out: Vec<Hollow> = regions.into_iter().map(|(_, h)| h).collect();
+    out.sort();
+    Some(out)
 }
 
 /// True when the section `contours` (metres, fore end at `x = 0`) opens

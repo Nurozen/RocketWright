@@ -13,12 +13,12 @@
 # is empty, when it holds the stamp `.rw-step-out` naming <owner> (an
 # earlier run of the same script), or when it is <default>: the script's own
 # folder under the build's target/, which earlier runs made before the
-# stamp existed. Then the stamp is written and the
-# folder's real path is printed; the caller uses only that path. Anything
-# else (a folder with files the script did not make, one another script
-# stamped, a file, a link) is refused with the reason on stderr and status
-# 1, and nothing in it is touched. The scripts delete only their own fixed
-# names inside a folder they claimed.
+# stamp existed, as long as it is a folder and not a link. Then the stamp
+# is written and the folder's real path is printed; the caller uses only
+# that path. Anything else (a folder with files the script did not make,
+# one another script stamped, a file, a link) is refused with the reason on
+# stderr and status 1, and nothing in it is touched. The scripts delete
+# only their own fixed names inside a folder they claimed.
 
 # The real path of an existing folder, or nothing. The system's pwd, not the
 # shell's: bash's own keeps the letter case it was given, the system's
@@ -48,7 +48,10 @@ claim_out_dir() {
     printf '%s: refusing to use %s: cannot resolve it\n' "$owner" "$dir" >&2
     return 1
   fi
-  if [ -n "$default" ] && [ -d "$default" ]; then
+  # The default is exempt only as the real folder at its own name: made a
+  # link, it is anyone's folder, and gets no exemption.
+  while [ "${#default}" -gt 1 ] && [ "${default%/}" != "$default" ]; do default=${default%/}; done
+  if [ -n "$default" ] && [ -d "$default" ] && [ ! -L "$default" ]; then
     real_default=$(real_dir "$default")
   fi
   if [ "$real" != "$real_default" ] && [ -n "$(ls -A "$real")" ]; then

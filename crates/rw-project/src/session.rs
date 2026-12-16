@@ -192,6 +192,8 @@ pub struct Session {
     /// The bytes of the last part export, for a write of the plan a dry run
     /// just built.
     export_cache: crate::export_parts::ExportCache,
+    /// What the last look at the files on disk saw ([`Session::catch_up`]).
+    disk_stamp: Option<catch_up::DiskStamp>,
 }
 
 impl std::fmt::Debug for Session {
@@ -297,6 +299,8 @@ impl Session {
                 Some(ProjectLock::acquire(&root, sock.as_deref()).map_err(|e| locked_error(&e))?)
             }
         };
+        // Looked at before the read, so a change in between is seen later.
+        let disk_stamp = catch_up::DiskStamp::take(&root);
         let disk = layout::read_project(&root).map_err(|e| io_err("reading the project", e))?;
         let mut store = TomlStore::new();
         let mut known = BTreeMap::new();
@@ -350,6 +354,7 @@ impl Session {
             jobs,
             liquid: crate::liquid::DesignCache::default(),
             export_cache: crate::export_parts::ExportCache::default(),
+            disk_stamp,
         };
         s.model = s.evaluate(&s.store, &EvalOptions::default());
         s.report = s.check(&s.model, &s.known);
@@ -491,9 +496,11 @@ impl Session {
 
     // ---- execute ------------------------------------------------------------------
 
-    /// Runs one command (I2). Commands whose bodies land later answer
+    /// Runs one command (I2) on the project as it is on disk now
+    /// ([`Session::catch_up`]). Commands whose bodies land later answer
     /// `NotImplemented`.
     pub fn execute(&mut self, cmd: &Command, ctx: &CallCtx) -> Result<Response, ApiError> {
+        self.catch_up();
         Ok(match cmd {
             Command::ModelGet(i) => Response::ModelGet(self.model_get(i)?),
             Command::ModelPatch(i) => {
@@ -1555,6 +1562,7 @@ fn value_of(snap: &Snapshot) -> Value {
     ModelValue::from_sources(store.sources()).0
 }
 
+mod catch_up;
 mod cfd_cmd;
 mod engine_cmd;
 mod import;

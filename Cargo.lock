@@ -3087,6 +3087,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "toml_edit",
+ "unicode-normalization",
  "zip",
 ]
 

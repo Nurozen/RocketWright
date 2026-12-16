@@ -214,6 +214,49 @@ for script in check binary shared; do
   fi
 done
 
+# 8. The script's own default folder is exempt from the stamp only as a real
+#    folder. Made a link (to a folder with someone's files), it is refused
+#    like any other link, and naming the link's target does not borrow the
+#    default's exemption either.
+d="$TMP/linked default"
+mkdir -p "$d/target" "$d/cad/run1"
+printf 'mine\n' >"$d/cad/run1/notes"
+printf 'my report\n' >"$d/cad/report.md"
+ln -s "$d/cad" "$d/target/step"
+for given in "$d/cad" "$d/target/step" "$d/target/step/"; do
+  set +e
+  OUT="$(
+    # shellcheck source=scripts/step/out-dir.sh
+    . "$REPO/scripts/step/out-dir.sh"
+    claim_out_dir "$given" scripts/step/check.sh "$d/target/step" 2>&1
+  )"
+  STATUS=$?
+  set -e
+  if [[ $STATUS -ne 0 && -f "$d/cad/run1/notes" && "$(cat "$d/cad/report.md")" == "my report" \
+    && ! -e "$d/cad/.rw-step-out" && "$OUT" == *"refusing to use"* ]]; then
+    pass "a linked default folder is refused, given as ${given#"$d/"}"
+  else
+    fail "linked default, given as $given (status $STATUS): $OUT"
+  fi
+done
+# The real default folder, left by an earlier run without a stamp, stays the
+# script's own.
+rm "$d/target/step"
+mkdir -p "$d/target/step/run1"
+printf 'old\n' >"$d/target/step/run1/notes"
+set +e
+OUT="$(
+  . "$REPO/scripts/step/out-dir.sh"
+  claim_out_dir "$d/target/step" scripts/step/check.sh "$d/target/step" 2>&1
+)"
+STATUS=$?
+set -e
+if [[ $STATUS -eq 0 && "$(cat "$d/target/step/.rw-step-out")" == "scripts/step/check.sh" ]]; then
+  pass "the real default folder is still the script's own"
+else
+  fail "real default folder (status $STATUS): $OUT"
+fi
+
 if [[ $fails -ne 0 ]]; then
   printf 'build-occt-test: %d failed\n' "$fails" >&2
   exit 1

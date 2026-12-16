@@ -36,9 +36,11 @@ fn create_temp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
     Err(last.unwrap_or_else(|| std::io::Error::other("no temp file name is free")))
 }
 
-/// True for the temp files [`write_atomic`] creates (the watcher skips them).
+/// True for the temp files [`write_atomic`] creates (the watcher and
+/// discovery skip them), in any letter case: a disk that ignores case
+/// takes `.RW-TMP-` for the same name, so every check must too.
 pub fn is_temp_name(name: &str) -> bool {
-    name.contains(".rw-tmp-")
+    name.to_lowercase().contains(".rw-tmp-")
 }
 
 /// Writes `bytes` to `path` atomically, creating parent directories.

@@ -103,11 +103,14 @@ impl Session {
         }
     }
 
-    /// The first half of an export, under the session lock: the checks,
+    /// The first half of an export, under the session lock, on the project
+    /// as it is on disk now ([`Session::catch_up`]): the checks,
     /// the model, and for parts (and the whole rocket as STL or 3MF) the
     /// planned, placed job with the cached bytes of the same plan, if any.
     /// Every other format is computed and written here.
     pub(crate) fn export_start(&mut self, i: &ExportFileIn) -> Result<ExportStart, ApiError> {
+        // Entered from `execute`, and directly by the sidecar's shared path.
+        self.catch_up();
         // A read-only session writes no file; its dry runs still answer.
         if !i.dry_run {
             self.require_writable()?;
@@ -173,6 +176,8 @@ impl Session {
         let ExportTicket { job, key, seen, .. } = *ticket;
         if job.writes() {
             self.require_writable()?;
+            // An edit on disk during the build is a changed model too.
+            self.catch_up();
             if self.model.model_hash != seen {
                 return Err(with_hint(
                     err(

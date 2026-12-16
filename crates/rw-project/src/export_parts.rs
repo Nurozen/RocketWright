@@ -145,8 +145,11 @@ struct Again {
     /// The path as given, joined to the folder when it named one.
     path: PathBuf,
     allow_outside: bool,
-    /// The identity of the file's folder when it was judged, if it existed.
-    dir: Option<(u64, u64)>,
+    /// The nearest folder on the way that existed when the target was
+    /// judged (the file's own folder, when it existed), and its identity.
+    /// A folder the write creates is bound to it: replaced, it may hold
+    /// the same path below it to someone else's file.
+    anchor: Option<(PathBuf, (u64, u64))>,
 }
 
 fn err(code: ApiErrorCode, message: impl Into<String>) -> ApiError {
@@ -1321,7 +1324,11 @@ pub(crate) fn targets(
                 (as_given.to_path_buf(), given.to_string())
             };
             let (abs, shown) = judge(root, &path, &what, allow_outside)?;
-            let dir = abs.parent().and_then(dir_id);
+            let anchor = abs
+                .parent()
+                .into_iter()
+                .flat_map(Path::ancestors)
+                .find_map(|a| dir_id(a).map(|id| (a.to_path_buf(), id)));
             Ok(Target {
                 abs: Some(abs),
                 shown,
@@ -1330,7 +1337,7 @@ pub(crate) fn targets(
                     root: root.to_path_buf(),
                     path,
                     allow_outside,
-                    dir,
+                    anchor,
                 }),
             })
         })
@@ -1387,6 +1394,7 @@ fn judge(
             "export into a folder of its own, e.g. exports/",
         ));
     }
+    usable(&real_root, &abs, what)?;
     let shown = if inside {
         layout::rel_path(&real_root, &abs).unwrap_or_else(|| abs.display().to_string())
     } else {
@@ -1394,6 +1402,80 @@ fn judge(
         lexical(&absolute(root, path)).display().to_string()
     };
     Ok((abs, shown))
+}
+
+/// Refuses a destination the write could not use, so that a dry run that
+/// names a path answers as its write would: a file where the path needs a
+/// folder, a folder at the file's own name, and a folder that cannot be
+/// written in. `abs` is where the write lands ([`landing`]); `what` is the
+/// path as the caller wrote it.
+fn usable(real_root: &Path, abs: &Path, what: &str) -> Result<(), ApiError> {
+    let name = |p: &Path| layout::rel_path(real_root, p).unwrap_or_else(|| p.display().to_string());
+    if abs.symlink_metadata().is_ok_and(|m| m.file_type().is_dir()) {
+        return Err(with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                format!("`{what}` is a folder, so the file cannot be saved there; nothing written"),
+            ),
+            format!(
+                "remove or rename the folder `{}`, or export to another folder",
+                name(abs)
+            ),
+        ));
+    }
+    // The nearest part of the path that exists must be a folder; the
+    // write makes the rest.
+    let Some(nearest) = abs
+        .parent()
+        .into_iter()
+        .flat_map(Path::ancestors)
+        .find(|a| a.exists())
+    else {
+        return Ok(());
+    };
+    if !nearest.is_dir() {
+        let f = name(nearest);
+        return Err(with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                format!("`{what}` cannot be saved: `{f}` is a file, not a folder; nothing written"),
+            ),
+            format!("export to a folder (e.g. exports/), or move the file `{f}` out of the way"),
+        ));
+    }
+    if !writable_dir(nearest) {
+        let f = name(nearest);
+        return Err(with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                format!(
+                    "`{f}` cannot be written in (permission denied), so `{what}` cannot be saved; nothing written"
+                ),
+            ),
+            format!(
+                "export to a folder you can write in (e.g. exports/), or allow writing in `{f}`"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// True when this process may create and rename files in the folder `dir`.
+fn writable_dir(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+            return false;
+        };
+        // SAFETY: `c` is a valid NUL-terminated path for the call's duration.
+        unsafe { libc::access(c.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        true
+    }
 }
 
 /// The identity of the folder `dir` (device and inode), when it exists.
@@ -1422,8 +1504,10 @@ fn judge_again(target: &Target) -> Result<(), ApiError> {
         return Ok(());
     };
     let now = landing(&a.root, &a.path);
-    let dir = now.as_deref().and_then(Path::parent).and_then(dir_id);
-    let moved = target.abs != now || a.dir.is_some_and(|before| dir != Some(before));
+    let moved = target.abs != now
+        || a.anchor
+            .as_ref()
+            .is_some_and(|(dir, before)| dir_id(dir) != Some(*before));
     if moved {
         return Err(with_hint(
             err(
@@ -1441,8 +1525,10 @@ fn judge_again(target: &Target) -> Result<(), ApiError> {
 
 /// Why `abs` is never an export's destination, if it is not: the
 /// project's sources and manifest (the model would be replaced by a mesh),
-/// its library, its session state under `.rw/` (the lock, the history), and
-/// a repository's `.git/`. `root` and `abs` are resolved paths
+/// its library, its session state under `.rw/` (the lock, the history), a
+/// repository's `.git/`, and the other files RocketWright writes in a
+/// project: the `.gitignore` `rw init` writes and the runs under `runs/`
+/// that `rw sim` keeps. `root` and `abs` are resolved paths
 /// ([`landing`]), so the folders of `abs` that exist carry the letter case
 /// the disk gives them. Every comparison errs towards protecting: names
 /// are compared without case, as a disk that ignores case (macOS by
@@ -1472,6 +1558,12 @@ fn protected(root: &Path, abs: &Path) -> Option<&'static str> {
     }
     if segments.first().is_some_and(|s| s == "lib") {
         return Some("in lib/, the project's library");
+    }
+    if rel == ".gitignore" {
+        return Some("the project's .gitignore");
+    }
+    if segments.first().is_some_and(|s| s == crate::runs::RUNS_DIR) {
+        return Some("in runs/, where simulation runs are kept");
     }
     let top = exact.split('/').next().unwrap_or_default();
     let output_top = exact.contains('/') && layout::is_output_dir(top) && !case_twin(root, top);
@@ -1557,50 +1649,95 @@ fn one_name(a: &Target, b: &Target) -> ApiError {
     )
 }
 
+/// How many probe names [`one_on_disk`] tries for one target before it
+/// compares the name by rule instead.
+const PROBE_TRIES: u32 = 8;
+
+/// The `n`th probe name for the file name `name`: hidden, temporary (the
+/// watcher and discovery skip it), and this process's own.
+fn probe_name(name: &str, n: u32) -> String {
+    format!(".{name}.rw-tmp-{}-probe{n}", std::process::id())
+}
+
+/// `name` as a disk that ignores Unicode form and letter case compares it.
+fn folded_name(name: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    name.nfd()
+        .collect::<String>()
+        .to_lowercase()
+        .nfc()
+        .collect()
+}
+
 /// Refuses, before the first write, two targets the disk itself takes for
 /// one file: by letter case, by Unicode form (`é` as one character or as
 /// `e` and an accent), or by any rule of its own. Each name is created
 /// once, as a hidden probe beside its target, and removed at once; a probe
 /// the disk reports as already made by an earlier name is that name's
-/// file. The folders must exist ([`make_folders`]). A folder that takes no
-/// probe leaves its names to [`one_file_each`]'s rules.
+/// file. A probe name someone else's file holds is skipped for the next,
+/// which a later name that is the same file meets in turn. A name no probe
+/// could be made for is compared with the others in its folder by Unicode
+/// form and letter case ([`folded_name`]), erring towards one file. The
+/// folders must exist ([`make_folders`]).
 fn one_on_disk(list: &[Target]) -> Result<(), ApiError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         let mut made: Vec<(usize, PathBuf, (u64, u64))> = Vec::new();
+        let mut unprobed: Vec<usize> = Vec::new();
         let mut clash = None;
-        for (k, t) in list.iter().enumerate() {
+        'targets: for (k, t) in list.iter().enumerate() {
             let Some(abs) = &t.abs else { continue };
             let (Some(dir), Some(name)) = (abs.parent(), abs.file_name()) else {
                 continue;
             };
-            let probe = dir.join(format!(
-                ".{}.rw-tmp-{}-probe",
-                name.to_string_lossy(),
-                std::process::id()
-            ));
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&probe)
-                .and_then(|f| f.metadata())
-            {
-                Ok(m) => made.push((k, probe, (m.dev(), m.ino()))),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let id = std::fs::symlink_metadata(&probe)
-                        .ok()
-                        .map(|m| (m.dev(), m.ino()));
-                    if let Some((j, _, _)) = made.iter().find(|(_, _, x)| Some(*x) == id) {
-                        clash = Some((*j, k));
+            let name = name.to_string_lossy();
+            let mut probed = false;
+            for n in 0..PROBE_TRIES {
+                let probe = dir.join(probe_name(&name, n));
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&probe)
+                    .and_then(|f| f.metadata())
+                {
+                    Ok(m) => {
+                        made.push((k, probe, (m.dev(), m.ino())));
+                        probed = true;
                         break;
                     }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let id = std::fs::symlink_metadata(&probe)
+                            .ok()
+                            .map(|m| (m.dev(), m.ino()));
+                        if let Some((j, _, _)) = made.iter().find(|(_, _, x)| Some(*x) == id) {
+                            clash = Some((*j, k));
+                            break 'targets;
+                        }
+                    }
+                    Err(_) => break,
                 }
-                Err(_) => {}
+            }
+            if !probed {
+                unprobed.push(k);
             }
         }
         for (_, p, _) in &made {
             let _ = std::fs::remove_file(p);
+        }
+        if clash.is_none() {
+            let key = |t: &Target| {
+                let abs = t.abs.as_deref()?;
+                let dir = abs.parent()?;
+                let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+                Some((dir, folded_name(&abs.file_name()?.to_string_lossy())))
+            };
+            clash = unprobed.iter().find_map(|&k| {
+                let mine = key(&list[k])?;
+                (0..list.len())
+                    .find(|&j| j != k && key(&list[j]).as_ref() == Some(&mine))
+                    .map(|j| (j.min(k), j.max(k)))
+            });
         }
         if let Some((a, b)) = clash {
             return Err(one_name(&list[a], &list[b]));
@@ -1877,6 +2014,8 @@ impl ExportCache {
 
 #[cfg(test)]
 mod delivery;
+#[cfg(test)]
+mod destinations;
 #[cfg(test)]
 mod evaluated;
 #[cfg(test)]

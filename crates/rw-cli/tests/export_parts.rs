@@ -1180,16 +1180,14 @@ fn all_instances_go_to_a_new_folder_or_the_project_root() {
     assert!(t.path().join("lug.stl").is_file() && t.path().join("button.stl").is_file());
 }
 
-/// Deviation 12: a write that fails part-way says which files are already
-/// on disk, with paths as typed.
+/// A folder where one of several files goes is refused before any file is
+/// written, by the dry run that names the path as by the write.
 #[test]
-fn a_write_that_fails_part_way_lists_what_was_written() {
+fn a_folder_at_one_files_name_is_refused_before_any_write() {
     let t = TempProject::fixture(KIT);
-    // A folder where the second file goes: it cannot be replaced by a file.
     std::fs::create_dir_all(t.path().join("out/fins.stl/x")).unwrap();
-    let o = rw(
-        t.path(),
-        &[
+    for dry in [true, false] {
+        let mut args = vec![
             "export",
             "stl",
             "out/",
@@ -1198,18 +1196,23 @@ fn a_write_that_fails_part_way_lists_what_was_written() {
             "--component",
             "fins",
             "--json",
-        ],
-    );
-    assert!(!o.status.success());
-    let e = json_error(&o);
-    assert_eq!(e["code"], "io", "{e}");
-    let message = e["message"].as_str().unwrap();
-    assert!(message.starts_with("out/fins.stl: "), "{message}");
-    assert!(
-        message.ends_with("; already written: out/lug.stl"),
-        "{message}"
-    );
-    assert!(t.path().join("out/lug.stl").is_file());
+        ];
+        if dry {
+            args.push("--dry-run");
+        }
+        let o = rw(t.path(), &args);
+        assert!(!o.status.success());
+        let e = json_error(&o);
+        assert_eq!(e["code"], "invalid_input", "{e}");
+        let message = e["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("`out/fins.stl` is a folder")
+                && message.ends_with("nothing written"),
+            "{message}"
+        );
+        assert!(e["hint"].as_str().unwrap().contains("out/fins.stl"), "{e}");
+        assert!(!t.path().join("out/lug.stl").exists());
+    }
 }
 
 /// The fixtures the sweep exports every part of (A2, deviation 21).

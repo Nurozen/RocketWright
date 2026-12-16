@@ -40,9 +40,11 @@ pub fn call(session: Option<&SharedSession>, args: Value) -> Result<ExportPrevie
     let Some(session) = session else {
         return Err(err(ApiErrorCode::NotFound, "no project here to preview"));
     };
-    let s = session
+    let mut s = session
         .lock()
         .map_err(|_| err(ApiErrorCode::Internal, "the session lock is poisoned"))?;
+    // The project as it is on disk now, as every command reads it.
+    s.catch_up();
     s.export_preview(&i)
 }
 
@@ -258,6 +260,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A preview right after a direct edit of the model, before any
+    /// watcher event, shows the part as the file has it now.
+    #[test]
+    fn a_preview_right_after_a_direct_edit_shows_the_edit() {
+        let (t, s) = kit();
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(s));
+        let args = json!({"format": "stl", "components": ["fins"]});
+        let before = call(Some(&shared), args.clone()).unwrap();
+        let model = t.path().join("rocket.rw.toml");
+        let text = std::fs::read_to_string(&model).unwrap();
+        let edited = text.replacen("root_chord = \"100 mm\"", "root_chord = \"90 mm\"", 1);
+        assert_ne!(edited, text);
+        std::fs::write(t.path().join("rocket.rw.toml.new"), edited).unwrap();
+        std::fs::rename(t.path().join("rocket.rw.toml.new"), &model).unwrap();
+        let after = call(Some(&shared), args).unwrap();
+        let size = |p: &ExportPreview| (p.solids[0].max_mm[0] - p.solids[0].min_mm[0]).round();
+        assert_eq!((size(&before), size(&after)), (100.0, 90.0));
     }
 
     #[test]

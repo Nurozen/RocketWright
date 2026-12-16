@@ -410,7 +410,13 @@ pub fn export_warnings(
             } else {
                 "the pieces are written together in one file"
             };
-            let (why, hint) = if solid.component_ids.len() > 1 {
+            let own = own_pieces(model, plan, solid, f.parts);
+            let (why, hint) = if let Some((id, n)) = own {
+                (
+                    format!(" because `{id}` alone is {n} pieces with no material joining them"),
+                    "glue them on assembly, or make them overlap in the model (e.g. a shoulder od past the shell's inner wall, or a thicker shell)",
+                )
+            } else if solid.component_ids.len() > 1 {
                 (
                     apart(&solid.component_ids),
                     "export them without merge, one part each, or move them so they overlap",
@@ -443,7 +449,7 @@ pub fn export_warnings(
             // pieces of one part cannot be written apart.
             let hint = if hang.is_empty() {
                 hint.to_string()
-            } else if solid.component_ids.len() > 1 {
+            } else if own.is_none() && solid.component_ids.len() > 1 {
                 format!(
                     "{hint}; to print them, export the pieces as separate parts or add supports"
                 )
@@ -627,6 +633,27 @@ pub fn step_volume(
             100.0 * STEP_VOLUME_BROKEN_REL
         ))
     }
+}
+
+/// The member of a merge that accounts for all of the solid's `parts` by
+/// itself, and its own piece count: a shell whose shoulder only meets its
+/// wall stays that many pieces however well the others join it.
+fn own_pieces<'a>(
+    model: &EvaluatedModel,
+    plan: &ExportPlan,
+    solid: &'a PlannedSolid,
+    parts: u32,
+) -> Option<(&'a str, u32)> {
+    if solid.component_ids.len() < 2 {
+        return None;
+    }
+    let mut split = solid.component_ids.iter().filter_map(|id| {
+        let c = model.components.iter().find(|c| &c.id == id)?;
+        let n = u32::try_from(section(c, plan.options.tolerance_mm).ok()?.len()).ok()?;
+        (n > 1).then_some((id.as_str(), n))
+    });
+    let one = split.next()?;
+    (split.next().is_none() && one.1 == parts).then_some(one)
 }
 
 /// Why a merged solid is in pieces, after its count: the components that
