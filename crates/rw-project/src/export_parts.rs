@@ -30,8 +30,10 @@
 //!    write, a dry run stops short of it, and a write that fails part-way
 //!    says which files are already on disk.
 //!
-//! The whole-rocket exports (`ork`, `rasp`, `glb`, `stl` with no ids, `csv`)
-//! make their bytes in `session/interop_cmd.rs` and share steps 2 and 4.
+//! The whole rocket as STL or 3MF ([`export_rocket`], R7.5) takes all four
+//! steps with a plan of every component. The other whole-rocket and run
+//! exports (`ork`, `rasp`, `glb`, `csv`) make their bytes in
+//! `session/interop_cmd.rs` and share steps 2 and 4.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -91,6 +93,10 @@ fn flat_kinds_hint() -> String {
     )
 }
 
+/// The bytes before an STL file's first triangle: the header and the
+/// triangle count.
+const STL_HEAD: usize = rw_solid::write::stl::HEADER_LEN + 4;
+
 /// One file of an export, computed and not yet written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileBytes {
@@ -146,7 +152,7 @@ pub(crate) fn not_available_yet(what: &str) -> ApiError {
             ApiErrorCode::NotImplemented,
             format!("{what} is not available yet"),
         ),
-        "parts export as stl or 3mf (flat parts also as dxf or svg); the whole rocket exports as ork, glb or stl",
+        "parts export as stl or 3mf (flat parts also as dxf or svg); the whole rocket exports as ork, glb, stl or 3mf",
     )
 }
 
@@ -533,13 +539,33 @@ pub(crate) fn compute(
                 written.text.into_bytes()
             }
             ExportFormat::Stl => {
-                // One solid per STL file (R7.2); the plan lays them out so.
-                let (&[solid], &[index]) = (&held[..], &file.solids[..]) else {
-                    return Err(internal("an STL file holds exactly one solid"));
+                // One solid per STL file for parts (R7.2); the whole rocket
+                // is every solid in one file (R7.5). Each solid goes through
+                // the one writer and its check on its own; a file of several
+                // keeps the first header, named after the file, and the
+                // triangles of each in turn under one count.
+                let several = held.len() > 1;
+                let stem = file.name.strip_suffix(".stl").unwrap_or(&file.name);
+                let mut records: Vec<u8> = Vec::new();
+                let mut header: Option<Vec<u8>> = None;
+                let mut count: u32 = 0;
+                for (solid, &index) in held.iter().zip(&file.solids) {
+                    let name = if several { stem } else { solid.name.as_str() };
+                    let written = guarded(solid, || rw_solid::write::stl(&meshes[index], name))?;
+                    triangles[index] = Some(u64::from(written.triangles));
+                    count = count.checked_add(written.triangles).ok_or_else(|| {
+                        internal("the rocket has more triangles than an STL file holds")
+                    })?;
+                    let (head, body) = written.bytes.split_at(STL_HEAD);
+                    header.get_or_insert_with(|| head[..rw_solid::write::stl::HEADER_LEN].to_vec());
+                    records.extend_from_slice(body);
+                }
+                let Some(mut bytes) = header else {
+                    return Err(internal("an STL file holds at least one solid"));
                 };
-                let written = guarded(solid, || rw_solid::write::stl(&meshes[index], &solid.name))?;
-                triangles[index] = Some(u64::from(written.triangles));
-                written.bytes
+                bytes.extend_from_slice(&count.to_le_bytes());
+                bytes.extend_from_slice(&records);
+                bytes
             }
             ExportFormat::Step => {
                 // One solid per STEP file (R9.1, R7.2); a merge whose parts
@@ -860,6 +886,36 @@ pub(crate) fn deliver(
     out.sha256 = sha256_hex(&first.bytes);
     out.dry_run = dry_run;
     Ok(out)
+}
+
+/// The whole rocket as closed solids (R7.5), start to finish: every
+/// component with a solid, where the model puts it, every instance, cuts
+/// and tab slots applied ([`rw_solid::plan::plan_rocket`]); then the part
+/// export's own targets, compute and delivery. One file: `rocket.stl`, every
+/// solid's triangles under one header, or `rocket.3mf`, one object per
+/// solid. A path that is a folder takes that name inside it.
+pub(crate) fn export_rocket(
+    root: &Path,
+    model: &EvaluatedModel,
+    i: &ExportFileIn,
+    target: Option<&str>,
+    step: bool,
+    writable: Vec<ExportFormat>,
+) -> Result<ExportOut, ApiError> {
+    let request = part_request(i)?;
+    let mut plan = rw_solid::plan::plan_rocket(model, &request, BuildCaps { step }).map_err(|e| {
+        let mut out = api_error(&e);
+        if e.kind == SolidErrorKind::NotExportable && e.component.is_none() {
+            out.hint = Some(
+                "add a nose cone, body tube or fin set; parachutes, streamers, shock cords and mass components have no solid".into(),
+            );
+        }
+        out
+    })?;
+    let names: Vec<String> = plan.files.iter().map(|f| f.name.clone()).collect();
+    let targets = targets(root, target, &names, i.allow_outside, true)?;
+    let computed = compute(model, &mut plan, i.format, writable)?;
+    deliver(computed, &targets, i.dry_run)
 }
 
 /// A part export, start to finish: plan, place the files, compute, write.

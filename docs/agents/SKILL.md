@@ -212,8 +212,9 @@ rw run summary baseline --fields apogee,max_velocity,time_to_apogee
   per case) and compare them with `rw diff run`.
 - **Parts for printing or cutting**: `rw export stl parts/ --component fins`
   writes a part as a closed solid in mm (also `3mf`, `step`, `dxf`, `svg`);
-  preview with `--dry-run` and quote the sizes and warnings it prints (the
-  briefing's worked edit 6).
+  with no `--component`, `stl` and `3mf` hold the whole rocket, every part a
+  closed solid where the model puts it. Preview with `--dry-run` and quote
+  the sizes and warnings it prints (the briefing's worked edit 6).
 - **Substituted motor** (RW-W103, after `rw import`): keep the generic curve
   with `rw set configs.<id>.motors.<mount>.accept_substitution=true`; the
   strict check is then clean.

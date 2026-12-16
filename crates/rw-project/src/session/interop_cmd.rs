@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use rw_api::{
-    ApiError, ApiErrorCode, CallCtx, ExportFileIn, ExportFormat, ExportOut, ImportFileIn,
-    ImportKind, ImportOut,
+    ApiError, ApiErrorCode, CallCtx, ExportFileIn, ExportFormat, ExportInstances, ExportOut,
+    ExportPlacement, ImportFileIn, ImportKind, ImportOut,
 };
 
 use super::{Session, err, io_err, lib_hash_map, patch_error, with_hint};
@@ -97,10 +97,21 @@ impl Session {
         export_gate(i)?;
         let target = export_path(i)?;
         let (model, _) = self.evaluated(i.config.as_deref())?;
-        // Parts: planned, evaluated, checked and written by the solid layer's
-        // driver. The whole rocket and runs keep the writers below (R2.1).
+        // Parts, and the whole rocket as STL or 3MF: planned, evaluated,
+        // checked and written by the solid layer's driver (R7.5). The other
+        // whole-rocket formats and runs keep the writers below.
         if !i.components.is_empty() {
             return export_parts::export(
+                &self.root,
+                &model,
+                i,
+                target,
+                STEP_BACKEND,
+                writable_formats(),
+            );
+        }
+        if matches!(i.format, ExportFormat::Stl | ExportFormat::ThreeMf) {
+            return export_parts::export_rocket(
                 &self.root,
                 &model,
                 i,
@@ -155,7 +166,6 @@ impl Session {
             ExportFormat::Glb => {
                 rw_geom::mesh_glb(&rw_geom::build(&model), &rw_geom::MeshOptions::default())
             }
-            ExportFormat::Stl => interop::stl(&rw_geom::build(&model), 64),
             ExportFormat::Csv => {
                 let r = i.run.as_deref().ok_or_else(|| {
                     with_hint(
@@ -172,8 +182,14 @@ impl Session {
                 let p = self.runs.dir(&m.sim, &m.run_id).join(runs::SERIES_FILE);
                 std::fs::read(&p).map_err(|e| io_err(runs::SERIES_FILE, e))?
             }
-            // Part formats with no components: `export_gate` refuses them first.
-            ExportFormat::ThreeMf | ExportFormat::Step | ExportFormat::Dxf | ExportFormat::Svg => {
+            // The whole rocket as STL or 3MF went to the solid layer above;
+            // the other part formats with no components: `export_gate`
+            // refuses them first.
+            ExportFormat::Stl
+            | ExportFormat::ThreeMf
+            | ExportFormat::Step
+            | ExportFormat::Dxf
+            | ExportFormat::Svg => {
                 return Err(not_available_yet(&format!("{} export", i.format.name())));
             }
         };
@@ -210,7 +226,8 @@ const STEP_BACKEND: bool = export_parts::STEP_BACKEND;
 
 /// The formats this build can write, in contract order (R6.1): the
 /// whole-rocket formats and the part formats whose writers are wired in
-/// (`stl` is both), and `step` only in a build with the backend.
+/// (`stl` and `3mf` hold either), and `step` only in a build with the
+/// backend.
 fn writable_formats() -> Vec<ExportFormat> {
     ExportFormat::ALL
         .into_iter()
@@ -222,9 +239,14 @@ fn writable_formats() -> Vec<ExportFormat> {
 }
 
 /// Refuses what this build cannot export yet, before any work (R5.6, R2.1,
-/// R6.3). What passes is a whole-rocket or run export, which behaves as it
-/// did before parts could be exported, or a part export in a format whose
-/// writer is wired in.
+/// R6.3). What passes is a whole-rocket or run export, or a part export in
+/// a format whose writer is wired in. The whole rocket as STL or 3MF
+/// (R7.5) takes the options that act on every solid (`tolerance`,
+/// `tab_slots`, `slot_clearance`, `min_wall`) and refuses those that choose
+/// or place parts: it is always every component, every instance, in
+/// `design` placement, unmerged, so `merge`, `include_children`,
+/// `instances: one`, `placement: print` and `bed` (the too-big warning is
+/// for print placement) need `components`.
 fn export_gate(i: &ExportFileIn) -> Result<(), ApiError> {
     let name = i.format.name();
     // One stable error for STEP, whatever else the call asks for.
@@ -248,16 +270,17 @@ fn export_gate(i: &ExportFileIn) -> Result<(), ApiError> {
         };
     }
     if i.components.is_empty() {
-        return match (i.format, options.first()) {
-            // The whole rocket as STL is today's export, untouched (R2.1).
-            (ExportFormat::Stl, None) => Ok(()),
-            (ExportFormat::Stl, Some(option)) => Err(with_hint(
-                err(
-                    ApiErrorCode::InvalidInput,
-                    format!("`{option}` needs `components`: it applies to exported parts"),
-                ),
-                "pass components: [<id>, ...] (see model_get), or drop the option to export the whole rocket",
-            )),
+        return match i.format {
+            ExportFormat::Stl | ExportFormat::ThreeMf => match parts_only(i).first() {
+                None => Ok(()),
+                Some(option) => Err(with_hint(
+                    err(
+                        ApiErrorCode::InvalidInput,
+                        format!("`{option}` needs `components`: it applies to exported parts"),
+                    ),
+                    "pass components: [<id>, ...] (see model_get), or drop the option: the whole rocket is every component, every instance, where the model puts it",
+                )),
+            },
             _ => Err(with_hint(
                 err(
                     ApiErrorCode::InvalidInput,
@@ -268,7 +291,7 @@ fn export_gate(i: &ExportFileIn) -> Result<(), ApiError> {
                 if matches!(i.format, ExportFormat::Dxf | ExportFormat::Svg) {
                     "pass components: [<id>, ...], one flat part each (a fin set, centering ring, bulkhead or engine block; see model_get)"
                 } else {
-                    "pass components: [<id>, ...] (see model_get); the whole rocket exports as stl or glb"
+                    "pass components: [<id>, ...] (see model_get); the whole rocket exports as stl, 3mf or glb"
                 },
             )),
         };
@@ -278,6 +301,23 @@ fn export_gate(i: &ExportFileIn) -> Result<(), ApiError> {
     } else {
         Err(not_available_yet(&format!("{name} export")))
     }
+}
+
+/// The part options a whole-rocket export refuses (R7.5): those that
+/// choose or place parts. `instances: all` and `placement: design` are what
+/// the whole rocket is anyway, and pass.
+fn parts_only(i: &ExportFileIn) -> Vec<&'static str> {
+    let set = [
+        ("include_children", i.include_children),
+        ("merge", i.merge),
+        ("instances", i.instances == Some(ExportInstances::One)),
+        ("placement", i.placement == Some(ExportPlacement::Print)),
+        ("bed", i.bed.is_some()),
+    ];
+    set.into_iter()
+        .filter(|(_, on)| *on)
+        .map(|(n, _)| n)
+        .collect()
 }
 
 /// The path a call writes to: `None` only on a dry run that gave none. A

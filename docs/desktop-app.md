@@ -128,7 +128,9 @@ The old design stays in the history.
 
 **File > Export…** writes an OpenRocket design (`.ork`), motor curves (RASP
 `.eng`), a 3D model (`.glb`), a 3D print mesh (`.stl`) or one flown run's flight
-data (`.csv`), to wherever you choose.
+data (`.csv`), to wherever you choose. The `.stl` is the whole rocket in
+millimetres, every part a closed solid where the design puts it, with cut holes
+and fin-tab slots made; parachutes and other parts with no solid are left out.
 
 ## Exporting parts
 

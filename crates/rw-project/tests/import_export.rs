@@ -198,10 +198,15 @@ fn an_ork_export_names_the_parts_it_left_out() {
     assert_eq!(ork.skipped, ["ox_tank"]);
     let as_json = serde_json::to_value(&ork).unwrap();
     assert_eq!(as_json["skipped"], serde_json::json!(["ox_tank"]));
-    // Only .ork drops parts, and an empty list stays off the wire.
+    // The whole rocket as STL holds the tank as a solid (R7.5) and leaves
+    // out only what has no solid; GLB drops nothing, and an empty list stays
+    // off the wire.
     let stl = export(ExportFormat::Stl, "out/rocket.stl", &mut s);
-    assert!(stl.skipped.is_empty());
-    assert!(serde_json::to_value(&stl).unwrap().get("skipped").is_none());
+    assert_eq!(stl.skipped, ["chute"]);
+    assert!(stl.solids.iter().any(|x| x.name.starts_with("ox_tank")));
+    let glb = export(ExportFormat::Glb, "out/rocket.glb", &mut s);
+    assert!(glb.skipped.is_empty());
+    assert!(serde_json::to_value(&glb).unwrap().get("skipped").is_none());
 }
 
 /// REV-core item 2: `export_file` stays inside the project unless the call
@@ -308,22 +313,22 @@ fn part_exports_answer_stable_errors() {
             InvalidInput,
             "svg export needs `components`",
         ),
-        // R2.1: 3MF holds parts only.
-        (
-            json!({"format": "3mf", "path": "out/rocket.3mf"}),
-            InvalidInput,
-            "3mf export needs `components`",
-        ),
-        // A part option with nothing to apply to.
+        // R7.5: an option that chooses or places parts, asked of the whole
+        // rocket.
         (
             json!({"format": "stl", "path": "out/rocket.stl", "merge": true}),
             InvalidInput,
             "`merge` needs `components`",
         ),
         (
-            json!({"format": "stl", "path": "out/rocket.stl", "tolerance": "0.05 mm"}),
+            json!({"format": "3mf", "path": "out/rocket.3mf", "placement": "print"}),
             InvalidInput,
-            "`tolerance` needs `components`",
+            "`placement` needs `components`",
+        ),
+        (
+            json!({"format": "stl", "path": "out/rocket.stl", "bed": ["200 mm", "200 mm", "180 mm"]}),
+            InvalidInput,
+            "`bed` needs `components`",
         ),
         (
             json!({"format": "glb", "path": "out/rocket.glb", "components": ["fins"]}),
@@ -377,14 +382,21 @@ fn an_export_dry_run_writes_nothing_and_needs_no_path() {
         ["ork", "rasp", "glb", "stl", "csv", "3mf", "dxf", "svg"]
     );
 
-    // The real export writes the bytes the dry run described, and reports as before.
+    // The real export writes the bytes the dry run described, and reports
+    // them as a part export does (R7.5): one file holding every solid.
     let real = export_json(&mut s, json!({"format": "stl", "path": "out/rocket.stl"})).unwrap();
     assert_eq!((real.bytes, &real.sha256), (dry.bytes, &dry.sha256));
+    assert!(!real.dry_run);
+    assert_eq!(real.files.len(), 1);
     assert_eq!(
-        serde_json::to_value(&real).unwrap(),
-        json!({"path": "out/rocket.stl", "bytes": real.bytes, "sha256": real.sha256}),
-        "an export with none of the new options reports exactly what it did before"
+        (
+            real.files[0].path.as_str(),
+            real.files[0].bytes,
+            &real.files[0].sha256
+        ),
+        ("out/rocket.stl", real.bytes, &real.sha256)
     );
+    assert_eq!(real.files[0].solids.len(), real.solids.len());
     assert_eq!(
         std::fs::read(d.path().join("out/rocket.stl"))
             .unwrap()

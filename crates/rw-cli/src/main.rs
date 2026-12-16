@@ -206,8 +206,9 @@ enum Cmd {
         #[command(subcommand)]
         what: ImportCmd,
     },
-    /// Export: `rw export ork|rasp|glb|stl|csv <path>` (STL in mm; csv needs --run),
-    /// or parts for fabrication: `rw export stl|3mf|step|dxf|svg <path> --component <id>`.
+    /// Export: `rw export ork|rasp|glb|stl|3mf|csv <path>` (the whole rocket: STL and 3MF
+    /// as closed solids in mm; csv needs --run), or parts for fabrication:
+    /// `rw export stl|3mf|step|dxf|svg <path> --component <id>`.
     Export {
         format: String,
         /// Output file; a folder (existing, or ending in `/`) when a part

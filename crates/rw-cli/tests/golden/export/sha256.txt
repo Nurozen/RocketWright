@@ -12,6 +12,8 @@ c88c965ce217d0cf8d1635fbbb9b31b3d07bee750d89030f9fb1c79470e8bd2f  golden:kit-fin
 6d64b3bfa335d163602282b8008f6824b1f3475401ad77f1e8bd90bab71b73e8  golden:kit-fins-all-design/fins-2.stl
 916d4751575751ff566d3c8fa946032d716f6c3349bd387bb1af1bbc38beed43  golden:kit-fins-all-design/fins-3.stl
 2f6f6a3d18dc3e4fc184df3e606daf63f124fd7aa2103225eb07c2bb755fd26e  golden:kit-ring-fwd-design/ring_fwd.stl
+b1bee90c9fcfd3657bc67fe159bd94a0909c06bef42b519c115d4dd4e04fd754  golden:kit-whole-3mf/kit-whole.3mf
+e1956b8e02779e2bf14b0d75198b694ab03cc6ab5123eeb3b8272be5f85c4d21  golden:kit-whole/rocket.stl
 238f1fd19ca26a339fbfb5d9b148abbda5546ff3d46d5fe6a887bacb3b630be4  golden:nested-3mf/nested.3mf
 02d19ddbf1dc862fe8940ec17c87850067edff83239bb3e5db5703ab8166a5d3  golden:nested/blocks-1.stl
 3603fee291471bd5fc053092f47acc1b25e835a6772921847ceaa2cb6c5a6694  golden:nested/blocks-2.stl

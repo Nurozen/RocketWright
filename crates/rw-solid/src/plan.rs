@@ -105,7 +105,7 @@ pub enum Instances {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct PartRequest {
     /// Component ids, in selection order. Empty means the whole rocket, which
-    /// [`plan`] refuses: that path stays with the existing exporter.
+    /// [`plan`] refuses and [`plan_rocket`] plans.
     pub components: Vec<String>,
     pub format: PartFormat,
     /// Also export the parts mounted on and inside each selected component
@@ -285,6 +285,13 @@ pub struct ExportPlan {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Why STEP, DXF and SVG cannot be written for the whole rocket (R2.1).
+pub const REASON_PARTS_ONLY: &str = "This format holds chosen parts, not the whole rocket";
+/// Why a rocket with no component that has a solid exports nothing (R7.5).
+pub const NO_SOLID_IN_ROCKET: &str = "the rocket has no component with a solid to export";
+/// The file stem of a whole-rocket export (R7.5): `rocket.stl`, `rocket.3mf`.
+pub const ROCKET_STEM: &str = "rocket";
+
 /// Why DXF and SVG cannot be written for a selection that is not flat.
 pub const REASON_NOT_FLAT: &str = "DXF and SVG require flat parts";
 /// Why STEP cannot be written by a build without its backend.
@@ -418,22 +425,7 @@ pub fn plan(
     }
 
     let files = if format.holds_several_solids() {
-        // One file: its coaxial solids share one count (R3.2).
-        let largest = coaxial
-            .iter()
-            .flatten()
-            .copied()
-            .fold(None, |a: Option<f64>, r| {
-                Some(a.map_or(r, |known| known.max(r)))
-            });
-        if let Some(r) = largest {
-            let shared = circle_segments(r, options.tolerance_mm);
-            for (solid, own) in solids.iter_mut().zip(&coaxial) {
-                if own.is_some() {
-                    solid.segments = shared;
-                }
-            }
-        }
+        share_segments(&mut solids, &coaxial, options.tolerance_mm);
         let offsets_mm = if solids.len() > 1 && options.placement == Placement::Print {
             let boxes = solids
                 .iter()
@@ -503,6 +495,177 @@ pub fn plan(
         formats,
         diagnostics: Vec::new(),
     })
+}
+
+/// Plans the export of the whole rocket (R7.5): the request of a call that
+/// named no component, `request.components` empty.
+///
+/// Every component that is not a cut, in model order, gives its solids as
+/// [`plan`] gives them for one component exported on its own, in `design`
+/// placement and with every instance (`fins-1` to `fins-4`): its cut
+/// children subtracted and, unless `tab_slots` is off, a slot for each fin
+/// tab that enters it, so every solid sits where the model puts it, in the
+/// body frame in millimetres (+X aft from the nose tip). A component of a
+/// kind with no solid (a parachute, a mass component), or whose solid has
+/// no volume, is left out and listed in [`ExportPlan::skipped`] with a
+/// reason, as a child of a part export is; a cut is in its parent and is
+/// never listed. Any other producer error, a cut that leaves a surface of
+/// no thickness among them, is the plan's error, naming the component.
+///
+/// The solids go into one file, `rocket.stl` or `rocket.3mf`, with no
+/// build-item offset, their coaxial solids sharing the segment count of the
+/// largest radius among them (R3.2). The caller writes an STL file as every
+/// solid's triangles under one header, a 3MF file as one object per solid.
+///
+/// Options: `tolerance`, `tab_slots`, `slot_clearance` and `min_wall` act as
+/// for parts. The whole rocket is always every instance in `design`
+/// placement and never merged or widened by children, so `merge`,
+/// `include_children` or `print` placement is an `InvalidRequest`, and
+/// `instances` is ignored. `bed` is filled in but never used: the too-big
+/// warning is for `print` placement (R6.2).
+///
+/// Errors: ids in `request.components`; STEP, DXF or SVG, which hold chosen
+/// parts only (R2.1, `WrongFormat`); a rocket with no component that has a
+/// solid ([`NO_SOLID_IN_ROCKET`], `NotExportable` with no component); an
+/// option out of range.
+/// cite: n/a selection and layout of solid trees (producers cite their shapes)
+pub fn plan_rocket(
+    model: &EvaluatedModel,
+    request: &PartRequest,
+    caps: BuildCaps,
+) -> Result<ExportPlan, SolidError> {
+    let refuse = |message: &str| SolidError::new(SolidErrorKind::InvalidRequest, message);
+    if !request.components.is_empty() {
+        return Err(refuse(
+            "component ids were given: plan them as parts, not as the whole rocket",
+        ));
+    }
+    let format = request.format;
+    if !matches!(format, PartFormat::Stl | PartFormat::ThreeMf) {
+        return Err(SolidError::new(
+            SolidErrorKind::WrongFormat,
+            format!(
+                "{} export needs component ids: it holds parts, not the whole rocket",
+                format.ext()
+            ),
+        ));
+    }
+    if request.merge {
+        return Err(refuse(
+            "the whole rocket is one solid per component and is never merged",
+        ));
+    }
+    if request.include_children {
+        return Err(refuse(
+            "the whole rocket already holds every component's children",
+        ));
+    }
+    if request.placement == Some(Placement::Print) {
+        return Err(refuse(
+            "the whole rocket is exported where the model puts it (design placement)",
+        ));
+    }
+    let mut options = filled_options(request)?;
+    options.placement = Placement::Design;
+    options.instances = Instances::All;
+
+    let ctx = ProduceCtx {
+        model,
+        tolerance_mm: options.tolerance_mm,
+    };
+    let mut solids: Vec<PlannedSolid> = Vec::new();
+    let mut coaxial: Vec<Option<f64>> = Vec::new();
+    let mut skipped: Vec<Skipped> = Vec::new();
+    for component in model.components.iter().filter(|c| !c.cut) {
+        let kind = component.shape.component_type();
+        if !exportable(kind) {
+            skipped.push(Skipped {
+                id: component.id.clone(),
+                reason: format!(
+                    "A {} has no solid to export.",
+                    kind.name().replace('_', " ")
+                ),
+            });
+            continue;
+        }
+        match component_solids(&ctx, component, &options, format) {
+            Ok(made) => {
+                for (solid, radius) in made {
+                    solids.push(solid);
+                    coaxial.push(radius);
+                }
+            }
+            Err(e)
+                if e.kind == SolidErrorKind::NotExportable
+                    && e.component.as_deref().is_none_or(|id| id == component.id) =>
+            {
+                skipped.push(Skipped {
+                    id: component.id.clone(),
+                    reason: sentence(&e.message),
+                });
+            }
+            Err(e) if e.component.is_some() => return Err(e),
+            Err(e) => return Err(e.for_component(component.id.clone())),
+        }
+    }
+    if solids.is_empty() {
+        return Err(SolidError::new(
+            SolidErrorKind::NotExportable,
+            NO_SOLID_IN_ROCKET,
+        ));
+    }
+    share_segments(&mut solids, &coaxial, options.tolerance_mm);
+    let files = vec![PlannedFile {
+        name: format!("{ROCKET_STEM}.{}", format.ext()),
+        solids: (0..solids.len()).collect(),
+        offsets_mm: vec![[0.0; 3]; solids.len()],
+    }];
+    let formats = PartFormat::ALL
+        .iter()
+        .map(|&f| {
+            let reason = match f {
+                PartFormat::Stl | PartFormat::ThreeMf => None,
+                PartFormat::Step if !caps.step => Some(REASON_NO_STEP),
+                _ => Some(REASON_PARTS_ONLY),
+            };
+            FormatAvailability {
+                format: f,
+                writable: reason.is_none(),
+                reason: reason.map(str::to_string),
+            }
+        })
+        .collect();
+    Ok(ExportPlan {
+        solids,
+        files,
+        skipped,
+        approximated: Vec::new(),
+        options,
+        formats,
+        diagnostics: Vec::new(),
+    })
+}
+
+/// Gives the coaxial solids of one file the segment count of the largest
+/// radius among them (R3.2), so that solids that meet on the body axis
+/// meet facet to facet. `coaxial` holds each solid's radius about the body
+/// axis, `None` for a solid off it, which keeps its own count.
+fn share_segments(solids: &mut [PlannedSolid], coaxial: &[Option<f64>], tolerance_mm: f64) {
+    let largest = coaxial
+        .iter()
+        .flatten()
+        .copied()
+        .fold(None, |a: Option<f64>, r| {
+            Some(a.map_or(r, |known| known.max(r)))
+        });
+    if let Some(r) = largest {
+        let shared = circle_segments(r, tolerance_mm);
+        for (solid, own) in solids.iter_mut().zip(coaxial) {
+            if own.is_some() {
+                solid.segments = shared;
+            }
+        }
+    }
 }
 
 impl ExportPlan {

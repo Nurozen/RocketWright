@@ -443,13 +443,234 @@ fn export_parts_request_errors() {
     assert!(!Path::new("/tmp/rw-ep-outside").exists());
 }
 
-/// R2.1, deviation 26: with no ids, STL is today's whole-rocket export,
-/// byte for byte, and reports none of the part fields.
+/// R7.5: with no ids, STL and 3MF are the whole rocket through the solid
+/// layer: every component with a solid where the model puts it, every
+/// instance, cuts and tab slots applied, one file. What has no solid is
+/// skipped with a reason; a cut is never listed.
 #[test]
-fn export_parts_leaves_the_whole_rocket_stl_alone() {
+fn export_parts_writes_the_whole_rocket_as_solids() {
     let d = kit("ep-whole");
     let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
-    let o = export(
+    let whole = |format, path: Option<&str>| ExportFileIn {
+        format,
+        path: path.map(String::from),
+        ..ExportFileIn::default()
+    };
+    let o = export(&mut s, whole(ExportFormat::Stl, Some("out/rocket.stl"))).unwrap();
+    let bytes = std::fs::read(d.path().join("out/rocket.stl")).unwrap();
+    assert_eq!(
+        (o.path.as_str(), o.bytes),
+        ("out/rocket.stl", bytes.len() as u64)
+    );
+    assert_eq!(o.sha256, sha256_hex(&bytes));
+    assert!(bytes.starts_with(b"RocketWright STL rocket (mm)\0"));
+    let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap());
+    let triangles: u64 = o.solids.iter().map(|x| x.triangles.unwrap()).sum();
+    assert_eq!(u64::from(count), triangles);
+    assert_eq!(bytes.len(), 84 + 50 * count as usize);
+
+    let solids: Vec<&str> = o.solids.iter().map(|x| x.name.as_str()).collect();
+    assert_eq!(
+        solids,
+        [
+            "nose",
+            "body",
+            "lug",
+            "bulkhead",
+            "coupler",
+            "fins-1",
+            "fins-2",
+            "fins-3",
+            "fins_airfoil-1",
+            "fins_airfoil-2",
+            "fins_airfoil-3",
+            "mount",
+            "ring_fwd",
+            "button",
+            "ring_aft",
+            "boattail"
+        ],
+        "model order, every instance; the cut `vents` is in `ring_fwd`"
+    );
+    assert_eq!(o.files.len(), 1);
+    assert_eq!(o.files[0].solids, solids);
+    assert_eq!(o.skipped, ["chute"]);
+    assert_eq!(
+        o.skipped_reasons[0].reason,
+        "A parachute has no solid to export."
+    );
+    let named = |n: &str| o.solids.iter().find(|x| x.name == n).unwrap();
+    assert_eq!(named("ring_fwd").cuts, 3, "the three vents are cut");
+    assert!(named("body").tab_slots > 0, "the fin tabs have slots");
+    // In the body frame: nose tip at x = 0, the fins about the axis.
+    assert_eq!(named("nose").min_mm[0], 0.0);
+    let used = o.options.as_ref().unwrap();
+    assert_eq!(
+        (
+            used.placement,
+            used.instances,
+            used.merge,
+            used.include_children
+        ),
+        (ExportPlacement::Design, ExportInstances::All, false, false)
+    );
+    let writable: Vec<(&str, bool)> = o
+        .formats
+        .iter()
+        .map(|f| (f.format.name(), f.writable))
+        .collect();
+    assert_eq!(
+        writable,
+        [
+            ("stl", true),
+            ("3mf", true),
+            ("step", false),
+            ("dxf", false),
+            ("svg", false)
+        ]
+    );
+    assert!(
+        !o.diagnostics.iter().any(|x| x.code == "RW-W301"),
+        "no bed warning for an assembled rocket"
+    );
+
+    // 3MF: the same solids, one object each, no build-item offset; a folder
+    // takes the file by its name.
+    let t = export(&mut s, whole(ExportFormat::ThreeMf, Some("out/"))).unwrap();
+    assert_eq!(t.path, "out/rocket.3mf");
+    let model = unzip(&std::fs::read(d.path().join("out/rocket.3mf")).unwrap());
+    let xml = &model["3D/3dmodel.model"];
+    assert_eq!(xml.matches("<object ").count(), solids.len());
+    assert!(xml.contains("name=\"Fins (fins-2)\""), "{xml}");
+    for (a, b) in t.solids.iter().zip(&o.solids) {
+        assert_eq!(
+            (&a.name, a.min_mm, a.volume_mm3),
+            (&b.name, b.min_mm, b.volume_mm3)
+        );
+    }
+
+    // A dry run computes the same bytes and writes nothing.
+    let before = tree(d.path());
+    let dry = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            ..whole(ExportFormat::Stl, None)
+        },
+    )
+    .unwrap();
+    assert_eq!((dry.path.as_str(), &dry.sha256), ("rocket.stl", &o.sha256));
+    assert_eq!(tree(d.path()), before);
+
+    // The options that act on every solid apply; those that choose or place
+    // parts need components.
+    let coarse = export(
+        &mut s,
+        ExportFileIn {
+            tolerance: Some(QLength::text("0.1 mm")),
+            tab_slots: Some(false),
+            min_wall: Some(QLength::text("0 mm")),
+            placement: Some(ExportPlacement::Design),
+            instances: Some(ExportInstances::All),
+            dry_run: true,
+            ..whole(ExportFormat::Stl, None)
+        },
+    )
+    .unwrap();
+    assert!(coarse.bytes < o.bytes);
+    assert!(coarse.solids.iter().all(|x| x.tab_slots == 0));
+    for (option, call) in [
+        (
+            "merge",
+            ExportFileIn {
+                merge: true,
+                ..whole(ExportFormat::Stl, None)
+            },
+        ),
+        (
+            "include_children",
+            ExportFileIn {
+                include_children: true,
+                ..whole(ExportFormat::ThreeMf, None)
+            },
+        ),
+        (
+            "instances",
+            ExportFileIn {
+                instances: Some(ExportInstances::One),
+                ..whole(ExportFormat::Stl, None)
+            },
+        ),
+        (
+            "placement",
+            ExportFileIn {
+                placement: Some(ExportPlacement::Print),
+                ..whole(ExportFormat::Stl, None)
+            },
+        ),
+        (
+            "bed",
+            ExportFileIn {
+                bed: Some(["200 mm", "200 mm", "200 mm"].map(QLength::text)),
+                ..whole(ExportFormat::ThreeMf, None)
+            },
+        ),
+    ] {
+        let e = export(
+            &mut s,
+            ExportFileIn {
+                dry_run: true,
+                ..call
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::InvalidInput, "{option}");
+        assert_eq!(
+            e.message,
+            format!("`{option}` needs `components`: it applies to exported parts")
+        );
+        assert!(e.hint.is_some());
+    }
+}
+
+/// R7.5: a component that should be a solid and cannot be built fails the
+/// whole rocket by name, and nothing is written.
+#[test]
+fn export_parts_the_whole_rocket_fails_by_name() {
+    let d = kit("ep-whole-tangent");
+    let src = d.path().join("rocket.rw.toml");
+    let text = std::fs::read_to_string(&src).unwrap();
+    // The 18 mm vent holes at 38 mm from the axis touch the 47 mm rim.
+    let edited = text.replace("radial = \"33 mm\"", "radial = \"38 mm\"");
+    assert_ne!(edited, text);
+    std::fs::write(&src, edited).unwrap();
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let before = tree(d.path());
+    for format in [ExportFormat::Stl, ExportFormat::ThreeMf] {
+        let e = export(
+            &mut s,
+            ExportFileIn {
+                format,
+                path: Some(format!("out/rocket.{}", format.name())),
+                ..ExportFileIn::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::InvalidInput);
+        assert!(
+            e.message.starts_with("`ring_fwd` cannot be exported: "),
+            "{}",
+            e.message
+        );
+    }
+    assert_eq!(tree(d.path()), before, "nothing was written");
+
+    // A kernel failure in one solid is the whole export's, named.
+    let d = kit("ep-whole-panic");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let before = tree(d.path());
+    panic_in(Some("fins-2"));
+    let e = export(
         &mut s,
         ExportFileIn {
             format: ExportFormat::Stl,
@@ -457,22 +678,15 @@ fn export_parts_leaves_the_whole_rocket_stl_alone() {
             ..ExportFileIn::default()
         },
     )
-    .unwrap();
-    let (model, _) = s.evaluated(None).unwrap();
-    let expected = crate::interop::stl(&rw_geom::build(&model), 64);
-    assert_eq!(
-        std::fs::read(d.path().join("out/rocket.stl")).unwrap(),
-        expected
+    .unwrap_err();
+    panic_in(None);
+    assert_eq!(e.code, ApiErrorCode::Internal);
+    assert!(
+        e.message.starts_with("could not build `fins`: "),
+        "{}",
+        e.message
     );
-    assert_eq!(
-        o,
-        ExportOut {
-            path: "out/rocket.stl".into(),
-            bytes: expected.len() as u64,
-            sha256: sha256_hex(&expected),
-            ..ExportOut::default()
-        }
-    );
+    assert_eq!(tree(d.path()), before, "nothing was written");
 }
 
 /// R7.2: the number of files, not the path, decides the layout.

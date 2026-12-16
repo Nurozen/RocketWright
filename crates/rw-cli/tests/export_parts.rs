@@ -495,8 +495,8 @@ fn stl_part_errors_write_nothing() {
             "not_found",
             "no component `nope`",
         ),
-        // R6.3 for 3MF: the same id and kind errors, and the whole rocket
-        // is not a 3MF part.
+        // R6.3 for 3MF: the same id and kind errors; the whole rocket's
+        // tolerance is checked as a part's.
         (
             &["export", "3mf", "out/x.3mf", "--component", "nope"],
             1,
@@ -510,10 +510,10 @@ fn stl_part_errors_write_nothing() {
             "`chute` cannot be exported: ",
         ),
         (
-            &["export", "3mf", "out/x.3mf"],
+            &["export", "3mf", "out/x.3mf", "--tolerance", "5mm"],
             2,
             "invalid_input",
-            "3mf export needs `components`",
+            "the tolerance must be from 0.001 mm to 1 mm, not 5 mm",
         ),
         (
             &[
@@ -879,24 +879,42 @@ fn an_unknown_format_lists_the_contract_formats() {
     );
 }
 
-/// R2.1: 3MF holds parts, so it needs ids; and a part option without ids
-/// has nothing to apply to.
+/// R2.1, R7.5: STEP, DXF and SVG hold parts, so they need ids; the whole
+/// rocket as STL or 3MF refuses the options that choose or place parts.
 #[test]
 fn a_part_format_or_option_needs_components() {
     let t = TempProject::fixture(KIT);
     let before = files(t.path());
     for (args, text) in [
         (
-            &["export", "3mf", "out/rocket.3mf"][..],
-            "3mf export needs `components`",
+            &["export", "dxf", "out/rocket.dxf"][..],
+            "dxf export needs `components`",
         ),
         (
             &["export", "stl", "out/rocket.stl", "--merge"],
             "`merge` needs `components`",
         ),
         (
-            &["export", "stl", "out/rocket.stl", "--no-tab-slots"],
-            "`tab_slots` needs `components`",
+            &["export", "3mf", "out/rocket.3mf", "--children"],
+            "`include_children` needs `components`",
+        ),
+        (
+            &["export", "stl", "out/rocket.stl", "--instances", "one"],
+            "`instances` needs `components`",
+        ),
+        (
+            &["export", "3mf", "out/rocket.3mf", "--placement", "print"],
+            "`placement` needs `components`",
+        ),
+        (
+            &[
+                "export",
+                "stl",
+                "out/rocket.stl",
+                "--bed",
+                "200mm,200mm,200mm",
+            ],
+            "`bed` needs `components`",
         ),
         (
             &["export", "glb", "out/rocket.glb", "--component", "fins"],
@@ -982,7 +1000,15 @@ fn a_dry_run_writes_no_file_and_needs_no_path() {
     let o = rw(t.path(), &["export", "stl", "out/rocket.stl", "--dry-run"]);
     assert!(o.status.success(), "{}", stderr(&o));
     let human = String::from_utf8_lossy(&o.stdout);
-    assert!(human.starts_with("would write out/rocket.stl ("), "{human}");
+    // The whole rocket's line: its box, what was cut, then what was left out.
+    assert!(
+        human.starts_with("would write out/rocket.stl: 480 x 258 x 226.44 mm, "),
+        "{human}"
+    );
+    assert!(
+        human.contains("skipped chute: A parachute has no solid to export."),
+        "{human}"
+    );
     assert_eq!(files(t.path()), before, "a dry run writes no file");
 
     // The real export writes exactly the bytes the dry run described.
@@ -991,7 +1017,10 @@ fn a_dry_run_writes_no_file_and_needs_no_path() {
     let real: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(real["sha256"], dry["sha256"]);
     assert_eq!(real["bytes"], dry["bytes"]);
-    assert!(real.get("dry_run").is_none() && real.get("writable_formats").is_none());
+    // Reported as a part export is (R7.5): the file, its solids, the build's formats.
+    assert!(real.get("dry_run").is_none());
+    assert_eq!(real["files"][0]["path"], "out/rocket.stl");
+    assert_eq!(real["writable_formats"], dry["writable_formats"]);
     assert!(t.path().join("out/rocket.stl").is_file());
 }
 

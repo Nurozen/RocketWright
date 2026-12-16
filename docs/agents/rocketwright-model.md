@@ -426,7 +426,7 @@ none (`RW-E061`). `rw export ork` leaves these cuts out and lists them under
 | `rw motor thrustcurve fetch <motor id\|designation> [--format eng\|rse] [--dry-run]` | download that motor's data file into `lib/motors/` as `rw motor import` does (sha256, strict check), recording its source under `[lib.source]`; refs `lib:motors/<Maker>_<designation>.eng#<designation>` |
 | `rw lib search [--kind material]` | search the project library and the built-in parts presets (`preset:<catalog>/<part>`, openrocket-database, Apache-2.0) |
 | `rw import ork <file.ork> [<dir>] [--display-units key=unit,...]` | import an OpenRocket design: a new project in `<dir>` (with those display units, in the same step), or (inside a project) replace its model as one step |
-| `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` (mm), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app |
+| `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` or `3mf` (every part a closed solid in mm, where the model puts it), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app |
 | `rw export <format> [<path>] --component <id> [--dry-run]` | write parts for printing, cutting, or CAD: `stl`, `3mf`, `step`, `dxf`, or `svg`, each part a closed solid in mm (see [Exporting parts](#6-export-parts-for-printing-cutting-or-cad)); in the app, File > Export parts… |
 | `rw history log`, `rw history show <version>` | list steps, show one |
 | `rw history compare <a> <b> [--visual] [--breakdown]` | metric deltas with units, components removed/changed/added, and the edits between versions; `--breakdown` adds each component's mass and CG and each aero term's CNa and CP (before -> after, absolute change, percent) |
@@ -896,6 +896,7 @@ computes everything, writes nothing, and the path may be left out. Then
 write:
 
 ```rw
+rw export stl --dry-run
 rw export stl --component fins --dry-run
 rw export stl parts/ --component fins --instances all
 rw export 3mf parts/fin-can.3mf --component body --component fins --merge
@@ -918,6 +919,16 @@ Quote them; never work out a part's size or volume yourself.
   A part made of separate bodies is written one file per body
   (`nose-part1`, `nose-part2`) with `RW-W302`. Several files need a folder:
   a path that is one, or ends in `/`.
+- **The whole rocket.** With no `--component`, `stl` and `3mf` write every
+  part where the model puts it (the rocket's frame, +X aft from the nose
+  tip), every fin of each set, cuts and tab slots applied, each a closed
+  solid: `rocket.stl` holds them all in one file, `rocket.3mf` one object
+  each. Parts with no solid are listed as `skipped`. `--tolerance`,
+  `--no-tab-slots`, `--slot-clearance`, and `--min-wall` apply; `--merge`,
+  `--children`, `--instances one`, `--placement print`, and `--bed` need
+  `--component`. A part that cannot be built fails the whole export by
+  name, and nothing is written. `step`, `dxf`, and `svg` always need
+  `--component`.
 - **Selection.** Repeat `--component` for several parts. `--children` adds
   the parts mounted on and inside each one. `--merge` unions the selection
   into one solid, named after the first component (`body-merged`); parts

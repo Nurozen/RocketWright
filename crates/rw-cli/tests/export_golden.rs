@@ -127,6 +127,18 @@ const CASES: &[Case] = &[
             "design",
         ],
     },
+    // The whole rocket (R7.5): every solid where the model puts it, cuts
+    // and tab slots applied, in one STL and one 3MF.
+    Case {
+        name: "kit-whole",
+        fixture: KIT,
+        args: &["stl", "out/kit-whole/"],
+    },
+    Case {
+        name: "kit-whole-3mf",
+        fixture: KIT,
+        args: &["3mf", "out/kit-whole.3mf"],
+    },
     Case {
         name: "nested-3mf",
         fixture: NESTED,
@@ -188,10 +200,27 @@ fn run(case: &Case) -> (Value, BTreeMap<String, String>) {
             assert_eq!(objects.len(), solids, "{}: {path}", case.name);
             assert!(objects.iter().all(|(_, m)| m.parts == 1), "{}", case.name);
         } else {
-            let m =
-                solid::read_stl(&bytes).unwrap_or_else(|e| panic!("{}: {path}: {e}", case.name));
-            assert_eq!(solids, 1, "{}: one solid per STL", case.name);
-            assert_eq!(m.parts, 1, "{}: {path}", case.name);
+            // One solid per part STL; the whole rocket (R7.5) is every
+            // solid's triangles in turn under one header. Solids that touch
+            // in the rocket share positions, so each is read on its own.
+            let mut from = 84;
+            for name in file["solids"].as_array().unwrap() {
+                let solid = v["solids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s["name"] == *name)
+                    .unwrap();
+                let n = solid["triangles"].as_u64().unwrap() as usize;
+                let mut one = bytes[..80].to_vec();
+                one.extend_from_slice(&u32::try_from(n).unwrap().to_le_bytes());
+                one.extend_from_slice(&bytes[from..from + 50 * n]);
+                from += 50 * n;
+                let m = solid::read_stl(&one)
+                    .unwrap_or_else(|e| panic!("{}: {path}: {}: {e}", case.name, solid["name"]));
+                assert_eq!(m.parts, 1, "{}: {path}: {}", case.name, solid["name"]);
+            }
+            assert_eq!(from, bytes.len(), "{}: {path}", case.name);
         }
         let name = path.rsplit('/').next().unwrap();
         shas.insert(format!("{}/{name}", case.name), sha);
