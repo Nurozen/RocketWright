@@ -18,7 +18,9 @@
 //! producer's sampling must hold the fit rule at every tolerance a request
 //! may reasonably ask, 0.005 to 0.05 mm.
 //!
-//! `RW_SWEEP_ONLY=<text>` runs only the cases whose name contains it.
+//! `RW_SWEEP_ONLY=<text>` runs only the cases whose name contains it;
+//! `make check-step`'s second run, for determinism, takes the kit's own
+//! parts only.
 #![cfg(feature = "step")]
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
@@ -31,6 +33,7 @@ use rw_model::{
 };
 use rw_occt_sys::{Solid, StepHeader, VOLUME_EPS};
 use rw_solid::brep::{BrepOp, lower};
+use rw_solid::diag::{StepVolume, step_volume};
 use rw_solid::fuse::expect_after;
 use rw_solid::mesh::{MeshOptions, evaluate};
 use rw_solid::tree::{Contour2, Node, Op, Seg2};
@@ -175,12 +178,14 @@ fn export(solid: &PlannedSolid, tol_mm: f64, merged: bool) -> Result<Report, Str
     let m = built
         .measure(VOLUME_EPS)
         .map_err(|e| format!("measure: {e}"))?;
+    // R9.6, through the product's own judgement: in the test suite a
+    // warning (`RW-W305`) fails as an error does. The kernel's estimate of
+    // its own integration error is reported, never judged.
     let bound = 2.0 * tol_mm * mesh.area;
-    if (m.volume - mesh.volume).abs() > bound {
-        return Err(format!(
-            "volume {} against the mesh's {} (bound {bound})",
-            m.volume, mesh.volume
-        ));
+    match step_volume(&solid.name, None, m.volume, mesh.volume, bound) {
+        StepVolume::Agrees => {}
+        StepVolume::Warn(d) => return Err(format!("{}: {}", d.code, d.message)),
+        StepVolume::Broken(message) => return Err(message),
     }
     let fine = if has_loft(&tree) {
         // The mesh kernel can leave a sliver at one fine tolerance that it
@@ -626,14 +631,17 @@ fn fin_spread(sections: &[FinCrossSection], what: &str) {
     let mut tally = Tally::default();
     for section in sections {
         for (scale, thickness) in [(0.3, 0.002), (1.0, 0.003), (1.0, 0.006), (2.5, 0.006)] {
-            // No tab; a tab inside every root chord of the spread (the
-            // narrow tip's is 40 mm at scale 1); and tabs that overhang the
-            // root's leading edge, its trailing edge (all but the notched
-            // planform's 200 mm root) and both, which the model accepts.
-            // The overhanging tabs run at the default tolerance only.
+            // No tab; a tab from 30 to 60 mm at scale 1, whose fore end is
+            // under the narrow tip's leading edge (inside every root but
+            // the narrow tip's 40 mm, which it overhangs aft: the wedge fin
+            // that once left a triangle of no area); and tabs that overhang
+            // the root's leading edge, its trailing edge (all but the
+            // notched planform's 200 mm root) and both, which the model
+            // accepts. The overhanging tabs run at the default tolerance
+            // only.
             for (tab, tols) in [
                 (None, &TOLERANCES[..]),
-                (Some([0.004, 0.03 * scale, 0.005 * scale]), &TOLERANCES[..]),
+                (Some([0.004, 0.03 * scale, 0.03 * scale]), &TOLERANCES[..]),
                 (
                     Some([0.004, 0.03 * scale, -0.005 * scale]),
                     &TOLERANCES[1..2],

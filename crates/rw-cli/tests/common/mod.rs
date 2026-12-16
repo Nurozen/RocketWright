@@ -313,7 +313,9 @@ impl Sidecar {
 
     /// Starts with extra environment variables (test hooks).
     pub fn start_env(project: &Path, env: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rocketwright"))
+        // Read at run time, as `Command::cargo_bin` does, so a relocated test
+        // binary runs the relocated `rocketwright` (`make check-step-shared`).
+        let mut child = Command::new(assert_cmd::cargo::cargo_bin("rocketwright"))
             .args(["mcp", "--project"])
             .arg(project)
             .envs(env.iter().copied())

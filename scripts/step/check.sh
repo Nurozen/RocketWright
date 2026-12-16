@@ -8,13 +8,18 @@
 # 1. Lints the crate with the feature on.
 # 2. Runs the crate's tests twice: the ten reference solids (tests/cases.rs,
 #    trees lowered by rw-solid), the failure probes, the kit's lowered
-#    programs, and a subprocess test that the kernel prints nothing. Each run
-#    is its own process writing the ten STEP files to <out>/run1 and
-#    <out>/run2; the two must hold the same file list and the same bytes (the
-#    kernel keeps process-wide counters).
+#    programs, a subprocess test that the kernel prints nothing, and the
+#    sweep of every exportable part (tests/sweep.rs: 2,331 solids, each
+#    against its mesh's volume, R9.6). Each run is its own process writing
+#    the ten STEP files to <out>/run1 and <out>/run2; the two must hold the
+#    same file list and the same bytes (the kernel keeps process-wide
+#    counters). The second run is for that comparison, so its sweep takes
+#    the printable kit's own parts only (RW_SWEEP_ONLY): the full sweep is
+#    about three minutes on an Apple M4 and judges nothing twice.
 # 3. Builds the linked probe with and without the kernel, strips copies, and
 #    records both sizes and the difference against the 20 MB budget (a
-#    warning, not a failure: the budget is enforced on the shipped binary).
+#    warning, not a failure: the budget is enforced on the shipped binary,
+#    by scripts/step/binary.sh).
 #    Also records where the bytes are: the stripped probe's sections, and
 #    the linker's map summed by archive (probe/sections.txt, archives.txt).
 #    On Linux one more link, for information only, measures the probe with
@@ -60,9 +65,18 @@ say "clippy with the step feature"
 "$cargo" clippy -p rw-occt-sys --features step --all-targets --release -- -D warnings
 
 for run in run1 run2; do
-  say "the tests, $run"
-  RW_STEP_CASES_OUT="$out/$run" "$cargo" test -p rw-occt-sys --features step --release -- --nocapture --test-threads=1 \
+  if [ "$run" = run1 ]; then
+    say "the tests, $run, with the full sweep"
+    only=${RW_SWEEP_ONLY:-}
+  else
+    say "the tests, $run, for determinism, with the kit's parts of the sweep"
+    only=fixtures/printable-kit
+  fi
+  started=$(date +%s)
+  RW_SWEEP_ONLY="$only" RW_STEP_CASES_OUT="$out/$run" \
+    "$cargo" test -p rw-occt-sys --features step --release -- --nocapture --test-threads=1 \
     2>&1 | tee "$out/$run.log"
+  say "$run took $(($(date +%s) - started)) s"
 done
 
 cases="body-with-tab-slots fin-with-tab ring-with-vent-holes fin-can-merged nose fin-airfoil boattail ring-tangent-hole tube-flush-cut button-on-tube"

@@ -22,7 +22,13 @@
 //!    (F17). The kernel's own estimate of the integration error can exceed
 //!    what was asked (1.1e-8 on the kit's nose), so that estimate alone
 //!    rejects nothing: the volumes that matter are compared instead, the
-//!    read-back's here and the mesh's in the warning of step 6.3b.
+//!    read-back's below and the mesh's here. Against the mesh volume of the
+//!    same tree (R9.6, `rw_solid::diag::step_volume`): within R3.4's bound
+//!    it agrees; past it, the `RW-W305` warning naming both numbers; past
+//!    it by more than [`rw_solid::diag::STEP_VOLUME_BROKEN_REL`] of the
+//!    volume, an error, since a solid that lost a gross share of its volume
+//!    (a fuse once kept only a fin's tab) passes every count check and is
+//!    a broken file.
 //! 5. Write the file with R9.1's header: the file name, the epoch as time
 //!    stamp, no author or organisation, `RocketWright <version>` as the
 //!    originating system, and the product named after the component and
@@ -36,6 +42,8 @@
 
 use std::collections::BTreeMap;
 
+use rw_model::diag::Diagnostic;
+use rw_solid::diag::StepVolume;
 use rw_solid::{MeshSolid, PlannedSolid, SolidError, SolidErrorKind, Topology};
 
 /// True when this build links the STEP kernel (R9.9).
@@ -61,13 +69,43 @@ pub(crate) struct StepPart {
     pub min_mm: [f64; 3],
     pub max_mm: [f64; 3],
     /// The mesh backend's volume for the same tree, mm^3 (R9.6).
-    // Read by the volume-mismatch warning (plan 6.3b) and the tests.
+    // Judged in `step_part`; kept for the tests.
     #[allow(dead_code)]
     pub mesh_volume_mm3: f64,
     /// R3.4's bound on the two volumes' difference: twice the tolerance
     /// times the mesh's area, mm^3.
     #[allow(dead_code)]
     pub volume_bound_mm3: f64,
+    /// `RW-W305` when the two volumes differ by more than the bound but not
+    /// grossly; the session reports it beside the file (R6.2, R6.4).
+    pub volume_warning: Option<Diagnostic>,
+}
+
+/// The exact volume against the mesh's (R9.6): `Ok` with the warning, if
+/// any; a gross difference is a failed check naming the solid's first
+/// component.
+fn judge_volume(
+    solid: &PlannedSolid,
+    step_mm3: f64,
+    mesh: &MeshSolid,
+    bound_mm3: f64,
+) -> Result<Option<Diagnostic>, SolidError> {
+    let component = solid.component_ids.first();
+    match rw_solid::diag::step_volume(
+        &solid.name,
+        component.map(String::as_str),
+        step_mm3,
+        mesh.volume,
+        bound_mm3,
+    ) {
+        StepVolume::Agrees => Ok(None),
+        StepVolume::Warn(d) => Ok(Some(d)),
+        StepVolume::Broken(message) => {
+            let mut e = SolidError::new(SolidErrorKind::CheckFailed, message);
+            e.component = component.cloned();
+            Err(e)
+        }
+    }
 }
 
 /// The names R9.1 puts in a STEP file.
@@ -156,6 +194,12 @@ pub(crate) fn step_part(
             ),
         ));
     }
+    let volume_bound_mm3 = 2.0 * tolerance_mm * mesh.area;
+    #[cfg(test)]
+    let judged = tests::volume_hook(measured.volume, volume_bound_mm3);
+    #[cfg(not(test))]
+    let judged = measured.volume;
+    let volume_warning = judge_volume(solid, judged, mesh, volume_bound_mm3)?;
 
     let system = originating_system();
     let header = StepHeader {
@@ -212,7 +256,8 @@ pub(crate) fn step_part(
         min_mm: measured.min,
         max_mm: measured.max,
         mesh_volume_mm3: mesh.volume,
-        volume_bound_mm3: 2.0 * tolerance_mm * mesh.area,
+        volume_bound_mm3,
+        volume_warning,
     })
 }
 
@@ -253,6 +298,35 @@ fn kernel_error(what: &str, e: rw_occt_sys::Error) -> SolidError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::cell::Cell;
+
+    thread_local! {
+        /// What a test does to the exact volume before it is judged against
+        /// the mesh's: `(scale, bounds added)`.
+        static VOLUME: Cell<(f64, f64)> = const { Cell::new((1.0, 0.0)) };
+    }
+
+    /// Called where the exact volume is judged: the measured volume, as a
+    /// test has bent it. The file and its read-back keep the true one.
+    pub(super) fn volume_hook(volume: f64, bound: f64) -> f64 {
+        let (scale, bounds) = VOLUME.with(Cell::get);
+        volume * scale + bounds * bound
+    }
+
+    /// Runs `f` with the exact volume bent so, and puts it back after.
+    #[cfg(feature = "step")]
+    fn with_volume<T>(scale: f64, bounds: f64, f: impl FnOnce() -> T) -> T {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                VOLUME.with(|v| v.set((1.0, 0.0)));
+            }
+        }
+        let _reset = Reset;
+        VOLUME.with(|v| v.set((scale, bounds)));
+        f()
+    }
 
     #[test]
     fn one_solid_holds_every_shell() {
@@ -332,6 +406,18 @@ mod tests {
 
     #[cfg(feature = "step")]
     fn step_dry_run(s: &mut crate::Session, ids: &[&str], merge: bool) -> rw_api::ExportOut {
+        match step_call(s, ids, merge) {
+            Ok(o) => o,
+            Err(e) => panic!("{e:?}"),
+        }
+    }
+
+    #[cfg(feature = "step")]
+    fn step_call(
+        s: &mut crate::Session,
+        ids: &[&str],
+        merge: bool,
+    ) -> Result<rw_api::ExportOut, rw_api::ApiError> {
         use rw_api::{CallCtx, Command, ExportFileIn, ExportFormat, Origin, Response};
         let ctx = CallCtx {
             origin: Origin::Cli,
@@ -347,9 +433,69 @@ mod tests {
             ..ExportFileIn::default()
         };
         match s.execute(&Command::ExportFile(i), &ctx) {
-            Ok(Response::ExportFile(o)) => o,
+            Ok(Response::ExportFile(o)) => Ok(o),
+            Err(e) => Err(e),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The codes of an export's diagnostics.
+    #[cfg(feature = "step")]
+    fn codes(o: &rw_api::ExportOut) -> Vec<&str> {
+        o.diagnostics.iter().map(|d| d.code.as_str()).collect()
+    }
+
+    /// R9.6: the kit's parts agree with their meshes, so no `RW-W305`.
+    #[cfg(feature = "step")]
+    #[test]
+    fn the_kit_parts_agree_with_their_meshes() {
+        let (_d, mut s) = kit_session("step-agree");
+        for id in ["fins", "nose", "ring_fwd"] {
+            let o = step_dry_run(&mut s, &[id], false);
+            assert!(!codes(&o).contains(&"RW-W305"), "{id}: {:?}", o.diagnostics);
+        }
+    }
+
+    /// R9.6, R6.2: an exact volume past R3.4's bound, but not grossly, is
+    /// written with `RW-W305` naming both volumes.
+    #[cfg(feature = "step")]
+    #[test]
+    fn a_volume_past_the_bound_is_a_warning_naming_both() {
+        let (_d, mut s) = kit_session("step-w305");
+        let o = with_volume(1.0, 1.2, || step_dry_run(&mut s, &["ring_fwd"], false));
+        let d = o
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "RW-W305")
+            .unwrap_or_else(|| panic!("no RW-W305: {:?}", o.diagnostics));
+        assert_eq!(d.path.as_deref(), Some("/c/ring_fwd"));
+        assert!(d.message.contains("ring_fwd"), "{}", d.message);
+        // Both volumes, their difference and the bound.
+        assert_eq!(d.message.matches(" mm^3").count(), 4, "{}", d.message);
+        assert_eq!(o.files.len(), 1, "the file is still made");
+    }
+
+    /// A fuse once kept only a fin's tab, 360 of 12,206 mm^3, and passed
+    /// every count check: the mesh volume catches it, and the export fails
+    /// naming the component.
+    #[cfg(feature = "step")]
+    #[test]
+    fn a_solid_that_lost_most_of_its_volume_fails() {
+        let (_d, mut s) = kit_session("step-lost");
+        let e = with_volume(360.0 / 12_206.0, 0.0, || {
+            step_call(&mut s, &["fins"], false)
+        })
+        .expect_err("a broken solid exported");
+        assert_eq!(e.code, rw_api::ApiErrorCode::Internal);
+        assert!(e.message.contains("`fins`"), "{}", e.message);
+        assert!(
+            e.message.contains("lost or gained material"),
+            "{}",
+            e.message
+        );
+        assert!(e.message.contains("nothing was written"), "{}", e.message);
+        // The hook is put back: the same part exports again.
+        assert!(step_call(&mut s, &["fins"], false).is_ok());
     }
 
     /// F13 in one process, as the sidecar runs: the kernel's process-wide

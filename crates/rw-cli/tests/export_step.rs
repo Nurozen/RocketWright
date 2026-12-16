@@ -348,17 +348,14 @@ fn shaped_parts_carry_exact_surfaces() {
     }
 }
 
-/// R9.6, F14: a vent hole tangent to the ring's rim leaves an edge on four
-/// faces. The exact solid fails its check, the error names the ring, and
-/// nothing is written.
+/// Exports `ring_fwd` as STEP after `edit` of the kit's text, which must fail
+/// with `code` and write nothing. Returns the JSON error.
 #[cfg(feature = "step")]
-#[test]
-fn a_tangent_hole_fails_the_edge_check() {
+fn ring_step_error(code: i32, edit: impl FnOnce(&str) -> String) -> Value {
     let t = TempProject::fixture(KIT);
     let src = t.path().join("rocket.rw.toml");
     let text = std::fs::read_to_string(&src).unwrap();
-    // The 18 mm holes at 38 mm from the axis touch the 47 mm rim.
-    let edited = text.replace("radial = \"33 mm\"", "radial = \"38 mm\"");
+    let edited = edit(&text);
     assert_ne!(edited, text, "the kit's vents moved");
     std::fs::write(&src, edited).unwrap();
     let before = files(t.path());
@@ -373,14 +370,57 @@ fn a_tangent_hole_fails_the_edge_check() {
             "--json",
         ],
     );
-    assert_eq!(o.status.code(), Some(1), "{}", stderr(&o));
-    let e = json_error(&o);
+    assert_eq!(o.status.code(), Some(code), "{}", stderr(&o));
+    assert_eq!(files(t.path()), before, "nothing was written");
+    json_error(&o)
+}
+
+/// R9.6, F14: two vent holes that touch each other leave an edge on four
+/// faces. The exact solid fails its check, the error names the ring, and
+/// nothing is written.
+#[cfg(feature = "step")]
+#[test]
+fn touching_holes_fail_the_edge_check() {
+    let e = ring_step_error(1, |text| {
+        // 10 mm holes 28 mm and 38 mm out at the same angles touch 33 mm
+        // out, in the middle of the 19 mm to 47 mm ring.
+        let at = text.find("[c.vents]").unwrap();
+        let end = at + text[at..].find("\n\n").unwrap();
+        let hole = text[at..end].replace("od = \"18 mm\"", "od = \"10 mm\"");
+        let inner = hole.replace("radial = \"33 mm\"", "radial = \"28 mm\"");
+        let outer = hole
+            .replace("[c.vents]", "[c.vents_outer]")
+            .replace("radial = \"33 mm\"", "radial = \"38 mm\"");
+        format!("{}{inner}\n\n{outer}{}", &text[..at], &text[end..])
+    });
     assert_eq!(e["code"], "internal", "{e}");
     let message = e["message"].as_str().unwrap();
     assert!(message.contains("`ring_fwd`"), "{message}");
     assert!(message.contains("more than two faces"), "{message}");
     assert!(message.ends_with("nothing was written"), "{message}");
-    assert_eq!(files(t.path()), before, "nothing was written");
+}
+
+/// F5: a vent hole tangent to the ring's rim is refused before any solid is
+/// built, in words that name the ring and the cut and say what to change.
+#[cfg(feature = "step")]
+#[test]
+fn a_tangent_hole_is_refused_by_name() {
+    // The 18 mm holes at 38 mm from the axis touch the 47 mm rim.
+    let e = ring_step_error(2, |text| {
+        text.replace("radial = \"33 mm\"", "radial = \"38 mm\"")
+    });
+    assert_eq!(e["code"], "invalid_input", "{e}");
+    let message = e["message"].as_str().unwrap();
+    assert!(
+        message.starts_with(
+            "`ring_fwd` cannot be exported: the cut `vents` only touches the outer surface"
+        ),
+        "{message}"
+    );
+    assert_eq!(
+        e["hint"],
+        "move or resize the cut so it stays clear of that surface or breaks through it"
+    );
 }
 
 /// R7.2, R6.3: the session's other STEP errors, each with nothing written.
@@ -446,6 +486,108 @@ fn step_request_errors_write_nothing() {
         assert!(plain.stdout.is_empty(), "{args:?}");
     }
     assert_eq!(files(t.path()), before, "nothing was written");
+}
+
+/// Deviations 33 and 37, R9.6: the solid and shell counts each file reads
+/// back with. A sealed tank is one solid of two shells (its cavity); each
+/// body of a nose whose shoulder does not touch its shell is a file of one
+/// solid; the kit's `bulkhead`, `ring_fwd` and `ring_aft` merged, which do
+/// not touch, are one file of three solids. None differs from its mesh's
+/// volume past R3.4's bound (no `RW-W305`).
+#[cfg(feature = "step")]
+#[test]
+fn shells_split_bodies_and_loose_merges_read_back_counted() {
+    fn text(dir: &Path, path: &str) -> String {
+        String::from_utf8(std::fs::read(dir.join(path)).unwrap()).unwrap()
+    }
+    fn codes(v: &Value) -> Vec<String> {
+        v["diagnostics"]
+            .as_array()
+            .map(|d| {
+                d.iter()
+                    .map(|d| d["code"].as_str().unwrap().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+    // (project, flags, files, solids per file, shells per file, a code it must give)
+    type Case = (
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+        usize,
+        usize,
+        &'static str,
+    );
+    let cases: [Case; 3] = [
+        (
+            "crates/rw-cli/tests/data/tank",
+            &["--component", "tank_hemi"],
+            &["out/tank_hemi.step"],
+            1,
+            2,
+            "RW-W304",
+        ),
+        (
+            "fixtures/case3",
+            &["--component", "nose_cone"],
+            &["out/nose_cone-part1.step", "out/nose_cone-part2.step"],
+            1,
+            1,
+            "RW-W302",
+        ),
+        (
+            KIT,
+            &[
+                "--component",
+                "bulkhead",
+                "--component",
+                "ring_fwd",
+                "--component",
+                "ring_aft",
+                "--merge",
+            ],
+            &["out/bulkhead-merged.step"],
+            3,
+            3,
+            "RW-W302",
+        ),
+    ];
+    for (project, flags, want, solids, shells, code) in cases {
+        let t = TempProject::fixture(project);
+        let mut call = vec!["export", "step", "out/"];
+        call.extend_from_slice(flags);
+        call.push("--json");
+        let v = stdout_json(&rw(t.path(), &call));
+        let got: Vec<String> = files(t.path())
+            .into_iter()
+            .filter(|f| f.starts_with("out/"))
+            .collect();
+        assert_eq!(got, want, "{project} {flags:?}");
+        let codes = codes(&v);
+        assert!(codes.iter().any(|c| c == code), "{flags:?}: {codes:?}");
+        assert!(
+            !codes.iter().any(|c| c == "RW-W305"),
+            "{flags:?}: {codes:?}"
+        );
+        for (k, path) in want.iter().enumerate() {
+            let s = &v["solids"][k];
+            assert_eq!(s["parts"], solids as u64, "{path}: {s}");
+            let step = text(t.path(), path);
+            // A solid with a cavity is a BREP_WITH_VOIDS, the one kind of
+            // MANIFOLD_SOLID_BREP that holds more than one shell.
+            let breps = step.matches("MANIFOLD_SOLID_BREP(").count()
+                + step.matches("BREP_WITH_VOIDS(").count();
+            assert_eq!(breps, solids, "{path}: solids");
+            // Each shell is one `= CLOSED_SHELL(` record; a cavity's is
+            // also named by an ORIENTED_CLOSED_SHELL, which is not counted.
+            assert_eq!(
+                step.matches("= CLOSED_SHELL(").count(),
+                shells,
+                "{path}: shells"
+            );
+        }
+    }
 }
 
 /// R9.9: the version names `step` exactly when the backend is linked
