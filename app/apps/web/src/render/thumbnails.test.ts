@@ -5,7 +5,8 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it } from "vitest";
 import { glbModelHash } from "../viewport/glb-source.ts";
 import { AssemblyModel } from "../viewport/scene.ts";
-import { bakeKeys, parseThumbKey, SNAPSHOT_KEY, thumbKey, thumbKeys, thumbSubject, THUMB_SIZES } from "./thumbnails.ts";
+import { bakeKeys, broadsideInstance, liftedColor, luminance, parseThumbKey, rollApart, SNAPSHOT_KEY, thumbKey, thumbKeys, thumbSubject, THUMB_MIN_LUMINANCE, THUMB_SIZES } from "./thumbnails.ts";
+import * as THREE from "three";
 
 const repo = new URL("../../../../../", import.meta.url);
 const glbBytes = readFileSync(new URL("app/apps/web/public/fixtures/contract-vehicle.glb", repo));
@@ -49,5 +50,47 @@ describe("thumbnail subjects", () => {
     expect(thumbSubject(m, opaque.id)).toEqual([opaque.id]);
     expect(thumbSubject(m, "no-such-part")).toEqual([]);
     m.dispose();
+  });
+});
+
+describe("thumbnail colours on the dark panels", () => {
+  const linear = (hex: string): [number, number, number] => {
+    const c = new THREE.Color(hex);
+    return [c.r, c.g, c.b];
+  };
+
+  it("lifts a black gloss or carbon part to the floor and leaves light parts as they are", () => {
+    for (const hex of ["#18191b", "#2a2d30", "#000000"]) {
+      const out = liftedColor(linear(hex));
+      expect(luminance(out), hex).toBeGreaterThanOrEqual(THUMB_MIN_LUMINANCE - 1e-9);
+      expect(luminance(out), hex).toBeLessThan(THUMB_MIN_LUMINANCE * 1.05);
+    }
+    for (const hex of ["#e6e5e0", "#a3a7a9", "#c6cacf", "#e0621c", "#b48a5a"]) expect(liftedColor(linear(hex)), hex).toEqual(linear(hex));
+  });
+
+  it("keeps a dark colour's hue as it lifts it", () => {
+    const red = liftedColor(linear("#3a0808"));
+    expect(red[0]).toBeGreaterThan(red[1] * 3);
+    expect(red[1]).toBeCloseTo(red[2], 6);
+  });
+});
+
+describe("one fin for a fin set's thumbnail", () => {
+  const axis: [number, number, number] = [1, 0, 0];
+  const at = (deg: number): [number, number, number] => [0.05, Math.cos((deg * Math.PI) / 180) * 0.09, Math.sin((deg * Math.PI) / 180) * 0.09];
+
+  it("picks the fin seen most nearly broadside", () => {
+    // Camera looking along -Z: a fin radial along Y lies in the X-Y plane, facing it.
+    expect(broadsideInstance([at(90), at(210), at(330)], axis, [0, 0, 1])).toBe(1);
+    expect(broadsideInstance([at(90), at(0), at(180)], axis, [0, 0, 1])).toBe(1);
+    // A camera above the Y axis still sees the Y-radial fin broadside.
+    expect(broadsideInstance([at(0), at(90)], axis, [0, 0.2, 1])).toBe(0);
+    expect(broadsideInstance([[1, 0, 0]], axis, [0, 0, 1])).toBe(-1);
+  });
+
+  it("groups a fin's meshes by roll about the axis", () => {
+    expect(rollApart(at(10), at(14), axis)).toBeLessThan((12 * Math.PI) / 180);
+    expect(rollApart(at(0), at(120), axis)).toBeCloseTo((120 * Math.PI) / 180, 6);
+    expect(rollApart([1, 0, 0], at(0), axis)).toBe(Math.PI);
   });
 });

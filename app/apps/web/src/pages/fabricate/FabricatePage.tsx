@@ -16,6 +16,7 @@ import { selectedComponentIds } from "../../state/slices/selection.ts";
 import { Icon } from "../../shell/Icon.tsx";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
+import { ExportWarnings } from "./ExportWarning.tsx";
 import { latestWins, type LatestWins } from "./dryRun.ts";
 import { FilesTable } from "./FilesTable.tsx";
 import { useRowThumbs } from "./rowThumbs.ts";
@@ -36,7 +37,7 @@ import {
   skippedLine,
   skippedParts,
   subjectOf,
-  warningsOf,
+  type FileRow,
 } from "./model.ts";
 import "./fabricate.css";
 
@@ -152,22 +153,17 @@ function Notes({ store, written }: { store: AppStore; written: boolean }) {
 
 function Warnings({ store }: { store: AppStore }) {
   const out = useAppState(store, (s) => s.fabricate.dry.out);
-  const warnings = warningsOf(out);
-  return (
-    <>
-      {warnings.map((d, i) => (
-        // The banner's own markup, so the bar tooling reads the code on it.
-        <div key={`${d.code}-${i}`} className="rw-ui-banner rw-fab-banner" role="status" data-tone="warning" data-testid="fabricate.warning" data-code={d.code}>
-          <span className="rw-ui-banner__icon">
-            <Icon name="alert" size={20} />
-          </span>
-          <span className="rw-ui-banner__text">
-            <DiagnosticText text={d.message} />
-          </span>
-        </div>
-      ))}
-    </>
-  );
+  return <ExportWarnings store={store} out={out} testId="fabricate.warning" className="rw-fab-banner" />;
+}
+
+/**
+ * Whether the table under a preview says something the panel's file card
+ * does not (mockups 04 to 06 and 08): one file that is ready is the card
+ * again, so the preview takes the height; several files, or one with a
+ * status of its own (Loose, Approximated), keep their rows.
+ */
+export function previewNeedsTable(rows: readonly FileRow[]): boolean {
+  return rows.length !== 1 || rows[0]!.status !== "ready";
 }
 
 export function FabricatePage({ store, client, renderPreview, showInFolder, onError }: FabricatePageProps) {
@@ -216,6 +212,7 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
       <>
         <FilesTable store={store} rows={fileRows(result.out, index, true)} index={index} state="written" merged={result.out.options?.merge === true} solidThumbs={solidThumbs} />
         <Notes store={store} written />
+        <ExportWarnings store={store} out={result.out} testId="fabricate.warning" className="rw-fab-banner" />
       </>
     );
   } else {
@@ -234,7 +231,9 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
         <ViewToggle store={store} flat={flat} />
       </>
     );
-    const table = out !== null && dry.status !== "error" ? <FilesTable store={store} rows={fileRows(out, index, false)} index={index} state="ready" merged={panel.merge} dense={shownView !== "files"} solidThumbs={solidThumbs} /> : null;
+    const rows = out !== null && dry.status !== "error" ? fileRows(out, index, false) : null;
+    // Under a preview, one ready file is the panel's card again: the preview takes its height.
+    const table = rows !== null && (shownView === "files" || previewNeedsTable(rows)) ? <FilesTable store={store} rows={rows} index={index} state="ready" merged={panel.merge} dense={shownView !== "files"} solidThumbs={solidThumbs} /> : null;
     const preview =
       shownView === "files" ? null : renderPreview !== undefined ? (
         renderPreview({ store, client })
@@ -261,7 +260,7 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
               <Icon name="spinner" size={24} className="rw-spin" />
               <p>Working out what will be written…</p>
             </div>
-          ) : (
+          ) : table === null ? null : (
             <div className="rw-fab__table" data-stale={dry.status === "computing" ? "true" : undefined}>
               {table}
             </div>

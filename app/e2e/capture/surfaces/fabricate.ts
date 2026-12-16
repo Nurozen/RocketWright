@@ -105,7 +105,8 @@ export function readFab(): FabState {
     chips: [...document.querySelectorAll<HTMLElement>('[data-testid="fabricate.chip"]')].map((c) => c.dataset["id"] ?? ""),
     format: q("fabricate.format")?.dataset["value"] ?? "",
     primary: button === null ? null : { state: button.dataset["state"] ?? "", label: button.textContent?.trim() ?? "", disabled: button.disabled },
-    rows: [...document.querySelectorAll<HTMLElement>('[data-testid="fabricate.files.row"]')].map((r) => ({
+    // Under a preview one ready file has no table: the panel's file card carries the same `data-*`.
+    rows: [...document.querySelectorAll<HTMLElement>('[data-testid="fabricate.files.row"]')].concat(document.querySelector('[data-testid="fabricate.files.row"]') === null ? [...document.querySelectorAll<HTMLElement>('[data-testid="fabricate.summary.file"]')] : []).map((r) => ({
       component: r.dataset["component"] ?? "",
       file: r.dataset["file"] ?? "",
       bytes: Number(r.dataset["bytes"]),

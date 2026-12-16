@@ -46,7 +46,6 @@ import {
   subjectOf,
   surfaceWords,
   warningsOf,
-  warningTitle,
   PICK_PARTS,
   type ExportOut,
   type ExportRefusal,
@@ -55,6 +54,7 @@ import {
   type PartFormat,
 } from "./model.ts";
 import { useRowThumbs } from "./rowThumbs.ts";
+import { warningCopy, warningText } from "./warningCopy.ts";
 import "./fabricate.css";
 
 type OutSolid = NonNullable<ExportOut["solids"]>[number];
@@ -234,7 +234,8 @@ function FileCard({ row, out, solid, thumb, icon }: { row: FileRow; out: ExportO
     ? contours
     : [row.parts === null ? null : row.parts === 1 ? "1 connected solid" : `${row.parts} loose parts`, step && solid?.faces != null ? `${solid.faces} faces` : null].filter((x) => x !== null).join(" · ") || null;
   return (
-    <div className="rw-fab-filecard" data-testid="fabricate.summary.file" data-file={row.file}>
+    // The same `data-*` as a Files row: with one ready file the preview shows no table, and the card is what is read.
+    <div className="rw-fab-filecard" data-testid="fabricate.summary.file" data-file={row.file} data-component={row.componentId} data-bytes={row.bytes} data-status={row.status} data-size={row.size ?? undefined}>
       <div className="rw-fab-filecard__head">
         {icon !== null && <PartThumb url={thumb} icon={icon} size={44} width={48} testId="fabricate.summary.thumb" className="rw-fab-filecard__thumb" />}
         <div className="rw-fab-filecard__titles">
@@ -331,14 +332,17 @@ function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike 
           const thumb = (r.solid === null ? undefined : solidThumbs.urls[r.solid]) ?? modelThumbs[thumbKey(r.componentId)];
           return <FileCard key={r.key} row={r} out={out} solid={solid} thumb={thumb} icon={c === undefined ? null : iconFor(c)} />;
         })}
-        {warnings.map((d, i) => (
-          <div key={`${d.code}-${i}`} className="rw-fab-line" data-tone="warning" title={d.message}>
-            <Icon name="alert" size={18} />
-            <span>
-              {warnings.length === 1 ? "1 warning" : `Warning ${i + 1}`} · {warningTitle(d.code)}
-            </span>
-          </div>
-        ))}
+        {warnings.map((d, i) => {
+          const copy = warningCopy(d, { index, out });
+          return (
+            <div key={`${d.code}-${i}`} className="rw-fab-line" data-tone="warning" data-testid="fabricate.summary.warning" data-code={d.code} title={warningText(copy)}>
+              <Icon name="alert" size={18} />
+              <span>
+                {warnings.length === 1 ? "1 warning" : `Warning ${i + 1}`} · {copy.title}
+              </span>
+            </div>
+          );
+        })}
         {skipped.length > 0 && (
           <>
             <div className="rw-fab-line" data-testid="fabricate.summary.skipped">
@@ -429,6 +433,13 @@ function Options({ store, client, refusal }: { store: AppStore; client: RpcLike 
         <FormatList format={panel.format} out={out} refusal={refusal} onChange={(format) => set({ format })} />
       </Section>
       <Section>
+        {flat ? (
+          // An outline is drawn flat at 1:1 whatever the placement: the engine does not place it, so there is nothing to choose (mockup 06).
+          <div className="rw-fab-row" data-testid="fabricate.drawing-scale">
+            <span className="rw-fab-row__label rw-fab-row__label--muted">Drawing scale</span>
+            <span className="rw-fab-row__field rw-fab-row__field--text">1:1 · Millimetres</span>
+          </div>
+        ) : (
         <label className="rw-fab-row">
           <span className="rw-fab-row__label">Placement</span>
           <span className="rw-fab-select">
@@ -443,9 +454,9 @@ function Options({ store, client, refusal }: { store: AppStore; client: RpcLike 
             <Icon name="chevron-down" size={16} />
           </span>
         </label>
+        )}
         <MmField label="Tolerance" testId="fabricate.tolerance" value={panel.tolerance} fallback={mmText(used?.tolerance_mm)} onCommit={(v) => set({ tolerance: v })} />
         {panel.format === "step" && <p className="rw-fab-note">Applies to spline-fitted surfaces only.</p>}
-        {flat && <p className="rw-fab-note">Drawn 1:1, millimetres.</p>}
         {fins &&
           (panel.merge ? (
             <p className="rw-fab-note">No slots needed for merged fins.</p>

@@ -163,6 +163,11 @@ describe("a chosen part", () => {
     expect(q("fabricate-page")?.dataset.state).toBe("warning");
     expect(q("page.title")?.textContent).toBe("Merged preview");
     expect(q("fabricate.warning")?.dataset.code).toBe("RW-W302");
+    // In the product's voice, the rings named as the chips name them, with the remedy (mockup 08).
+    expect(q("fabricate.warning.lead")?.textContent).toBe("Forward ring and Aft ring don't touch.");
+    expect(q("fabricate.warning")?.textContent).toBe("Forward ring and Aft ring don't touch. The file will hold 2 separate pieces. Turn off Merge to write one file each.");
+    expect(q("fabricate.warning")?.textContent).not.toContain("ring_fwd");
+    expect(q("fabricate.summary.warning")?.title).toBe(q("fabricate.warning")?.textContent);
     expect(qa("fabricate.files.row").map((r) => r.dataset.status)).toEqual(["loose"]);
     expect(q("fabricate.summary")?.textContent).toContain("1 warning · Loose parts");
     // The count agrees with the warning: one file, never "1 solid ready" over two loose parts.
@@ -176,6 +181,55 @@ describe("a chosen part", () => {
     // No fin set among the rings: no instance or slot options.
     expect(q("fabricate.instances")).toBeNull();
     expect(q("fabricate.tab-slots")).toBeNull();
+  });
+
+  it("under a preview, one ready file is the panel's card alone; a Loose file or several keep their rows", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["ring_fwd"]);
+    store.getState().fabricate.setView("preview");
+    await mount(store, client);
+    const one = kitDry({ files: [kitDry().files![2]!], solids: [kitDry().solids![2]!], path: "ring_fwd.stl", skipped_reasons: [] });
+    await act(async () => calls[0]!.resolve(one));
+    expect(q("fabricate-page")?.dataset.view).toBe("preview");
+    expect(q("fabricate.files")).toBeNull();
+    // What the table said is on the card, readable by the bar tooling.
+    const card = q("fabricate.summary.file")!;
+    expect([card.dataset.file, card.dataset.status, card.dataset.bytes, card.dataset.component, card.dataset.size]).toEqual(["ring_fwd.stl", "ready", "103884", "ring_fwd", "94 × 94 × 6.002"]);
+    // Files view still lists it.
+    await act(async () => store.getState().fabricate.setView("files"));
+    expect(qa("fabricate.files.row")).toHaveLength(1);
+    // Several files under the preview keep the table.
+    await act(async () => store.getState().fabricate.setView("preview"));
+    await act(async () => store.getState().fabricate.setPanel({ includeChildren: true }));
+    await act(async () => calls[1]!.resolve(kitDry()));
+    expect(qa("fabricate.files.row")).toHaveLength(3);
+  });
+
+  it("a merged file with loose parts keeps its row under the preview, as mockup 08", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["ring_fwd", "ring_aft"]);
+    store.getState().fabricate.setPanel({ merge: true });
+    store.getState().fabricate.setView("preview");
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(ringsMerged()));
+    expect(qa("fabricate.files.row").map((r) => r.dataset.status)).toEqual(["loose"]);
+  });
+
+  it("an outline has no placement to choose: Drawing scale 1:1 · Millimetres stands in its place", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["ring_fwd"]);
+    store.getState().fabricate.setPanel({ format: "dxf" });
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(kitDry({ path: "ring_fwd.dxf", files: [{ path: "ring_fwd.dxf", bytes: 900, sha256: "0".repeat(64), component_ids: ["ring_fwd"], solids: ["ring_fwd"] }], solids: [kitDry().solids![2]!] })));
+    expect(q("fabricate.placement")).toBeNull();
+    expect(q("fabricate.drawing-scale")?.textContent).toBe("Drawing scale1:1 · Millimetres");
+    expect(q("fabricate.tolerance")).not.toBeNull();
+    await act(async () => store.getState().fabricate.setPanel({ format: "stl" }));
+    expect(q("fabricate.placement")).not.toBeNull();
+    expect(q("fabricate.drawing-scale")).toBeNull();
   });
 
   it("changes while a dry run is out send only the latest state, once it returns", async () => {

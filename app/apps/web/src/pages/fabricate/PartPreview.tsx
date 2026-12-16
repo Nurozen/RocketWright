@@ -18,11 +18,13 @@ import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { AXIS_COLORS, gizmoAxes, type GizmoAxis } from "../../viewport/gizmo.ts";
-import { fmtMm, fmtSize, type ExportOut } from "./model.ts";
+import { componentIndex, fmtMm, fmtSize, type ExportOut } from "./model.ts";
 import { usePreviewRequest } from "./previewFetch.ts";
 import { buildPreviewScene, solidBounds, type Bounds, type PreviewScene } from "./previewScene.ts";
 import { usePreviewUi, type PreviewUi } from "./previewUi.ts";
 import { PreviewView, type PreviewBackend } from "./previewView.ts";
+import { bedVerdict } from "./warningCopy.ts";
+import { labelBesideLine, labelOnLeader, labelSize } from "./overlayPlace.ts";
 import "./preview.css";
 
 const GIZMO_SIZE = 64;
@@ -67,15 +69,21 @@ export function dimensionLabels(solid: OutSolid | undefined): string[] {
 
 interface Overlay {
   dims: { x: number; y: number; text: string; axis: number }[];
-  origin: { x: number; y: number } | null;
+  /** The origin's point, and its label held off the part on a short leader. */
+  origin: { x: number; y: number; label: { x: number; y: number }; end: { x: number; y: number } } | null;
   gizmo: GizmoAxis[];
 }
+
+/** Air (px) between a dimension line and its label, and the origin's leader length. */
+const DIM_GAP = 6;
+const ORIGIN_LEADER = 26;
 
 const NO_OVERLAY: Overlay = { dims: [], origin: null, gizmo: [] };
 
 export function PartPreview({ store, client, ui }: { store: AppStore; client: RpcLike; ui: PreviewUi }) {
   const look = usePreviewUi(ui);
   const out = useAppState(store, (s) => s.fabricate.dry.out);
+  const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const req = usePreviewRequest(store, client);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -162,16 +170,23 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
       if (scene === null) return;
       scene.frame.updateMatrixWorld(true);
       const toWorld = (p: readonly number[]) => new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(scene.frame.matrixWorld);
+      // Labels go beside their line or point on the side away from the part's projected centre, never on its edge.
+      const c = scene.box.getCenter(new THREE.Vector3());
+      const centre = view.project(toWorld([c.x, c.y, c.z]));
       const dims = look.dimensions
         ? scene.dimensions.flatMap((d) => {
             const text = labels[d.axis];
             if (text === undefined) return [];
-            const s = view.project(toWorld(d.mid));
-            return s.z > 1 ? [] : [{ x: s.x, y: s.y, text, axis: d.axis }];
+            const a = view.project(toWorld(d.a));
+            const b = view.project(toWorld(d.b));
+            if (a.z > 1 || b.z > 1) return [];
+            const at = labelBesideLine(a, b, centre, labelSize(text), DIM_GAP);
+            return [{ x: at.x, y: at.y, text, axis: d.axis }];
           })
         : [];
-      const o = placement === "design" ? view.project(toWorld([0, 0, 0])) : null;
-      setOverlay({ dims, origin: o === null || o.z > 1 ? null : { x: o.x, y: o.y }, gizmo: gizmoAxes(view.basis(), GIZMO_SIZE) });
+      const p = placement === "design" ? view.project(toWorld([0, 0, 0])) : null;
+      const o = p === null || p.z > 1 ? null : { x: p.x, y: p.y, ...labelOnLeader(p, centre, labelSize("Origin"), ORIGIN_LEADER) };
+      setOverlay({ dims, origin: o, gizmo: gizmoAxes(view.basis(), GIZMO_SIZE) });
     });
   }, [backend, labels.join("|"), look.dimensions, placement]);
 
@@ -179,6 +194,7 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
   const state = backend === "none" ? "disabled" : req.phase === "error" || buildError !== null ? "error" : ready ? "ready" : "loading";
   const bedShown = placement === "print" && look.bed && bedMm !== null;
   const caption = previewCaption(placement, bedMm, bedShown);
+  const verdict = useMemo(() => bedVerdict(out, { index: componentIndex(evaluated), out }), [out, evaluated]);
   const solidCount = answer?.preview.solids.length ?? 0;
 
   // The bar tooling's probe: reads, never drives.
@@ -191,7 +207,7 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
     dryBounds: () => Object.fromEntries((out?.solids ?? []).map((s) => [s.name, { min: [...s.min_mm], max: [...s.max_mm] } as Bounds])),
     timing: () => ({ changeMs: shown?.changeMs ?? null, previewMs: answer?.ms ?? null, previewBytes: answer?.bytes ?? null }),
     dimensions: () => labels,
-    caption: () => caption,
+    caption: () => (verdict === null ? caption : `${caption} · ${verdict.text}`),
   };
   useEffect(() => {
     const p: FabPreviewProbe = {
@@ -240,9 +256,14 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
           </span>
         ))}
       {state === "ready" && overlay.origin !== null && (
-        <span className="rw-fab-3d__origin" data-testid="fabricate.preview.origin" style={{ left: overlay.origin.x, top: overlay.origin.y }}>
-          Origin
-        </span>
+        <>
+          <svg className="rw-fab-3d__leader" aria-hidden>
+            <line x1={overlay.origin.x} y1={overlay.origin.y} x2={overlay.origin.end.x} y2={overlay.origin.end.y} />
+          </svg>
+          <span className="rw-fab-3d__origin" data-testid="fabricate.preview.origin" style={{ left: overlay.origin.label.x, top: overlay.origin.label.y }}>
+            Origin
+          </span>
+        </>
       )}
       {state === "ready" && overlay.gizmo.length > 0 && (
         <svg className="rw-fab-3d__gizmo" width={GIZMO_SIZE} height={GIZMO_SIZE} role="img" aria-label="Axes: X red, Y green, Z blue">
@@ -258,6 +279,15 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
       )}
       <p className="rw-fab-3d__caption" data-testid="fabricate.preview.caption">
         {caption}
+        {verdict !== null && (
+          <>
+            {" · "}
+            <span className="rw-fab-3d__fit" data-testid="fabricate.preview.fit" data-fits={verdict.fits ? "true" : "false"}>
+              <Icon name={verdict.fits ? "check-circle" : "alert"} size={14} />
+              {verdict.text}
+            </span>
+          </>
+        )}
         {answer?.preview.coarsened === true && <span className="rw-fab-3d__coarse"> · Drawn coarser than the export to fit the preview</span>}
       </p>
       {state === "loading" && (

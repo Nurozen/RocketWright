@@ -60,7 +60,8 @@ export function ringsMerged(): schema.ExportOut {
     dry_run: true,
     files: [{ path: "ring_fwd-merged.stl", bytes: 166284, sha256: sha("d"), component_ids: ["ring_fwd", "ring_aft"], solids: ["ring_fwd-merged"] }],
     solids: [{ name: "ring_fwd-merged", component_ids: ["ring_fwd", "ring_aft"], size_mm: [94, 94, 94], min_mm: [-47, -47, 0], max_mm: [47, 47, 94], volume_mm3: 65075.196938, parts: 2, triangles: 3324, cuts: 3, tab_slots: 0 }],
-    diagnostics: [{ code: "RW-W302", severity: "warning", message: "The rings don't touch. This file will contain two disconnected parts." }],
+    // The engine's own wording (`rw_solid::diag::export_warnings`); the app rewords it.
+    diagnostics: [{ code: "RW-W302", severity: "warning", path: "/c/ring_fwd", message: "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch", hint: "export them without merge, one part each, or move them so they overlap" }],
     options: { ...OPTIONS, merge: true, include_children: false },
     formats: FORMATS,
     writable_formats: ["ork", "rasp", "glb", "stl", "csv", "3mf"],

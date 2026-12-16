@@ -71,6 +71,84 @@ export function thumbSubject(model: AssemblyModel, id: string): string[] {
   return [id, ...riders.filter((r) => r !== id)];
 }
 
+/**
+ * The least linear luminance (Rec. 709) a part's base colour is drawn with in
+ * a tree or card thumbnail. Those sit on the dark panels (#1b1e20 to
+ * #25292c), where a black gloss lug or a carbon part renders as a shape the
+ * panel swallows; at this floor it reads as a mid grey. Light parts are well
+ * above it and are drawn as they are.
+ */
+export const THUMB_MIN_LUMINANCE = 0.16;
+
+/** Linear Rec. 709 luminance of a linear RGB colour. */
+export function luminance(rgb: readonly [number, number, number]): number {
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+/**
+ * A linear RGB colour raised to at least `floor` luminance with its hue
+ * kept (scaled), or grey at the floor for a black; unchanged when it is
+ * already as light. Channels are clamped to 1.
+ */
+export function liftedColor(rgb: readonly [number, number, number], floor = THUMB_MIN_LUMINANCE): [number, number, number] {
+  const l = luminance(rgb);
+  if (l >= floor) return [rgb[0], rgb[1], rgb[2]];
+  // Scale the colour up (its hue kept); a channel that saturates leaves a shortfall, made up toward white. A black is grey.
+  if (l < 1e-6) return [floor, floor, floor];
+  const k = floor / l;
+  const scaled: [number, number, number] = [Math.min(1, rgb[0] * k), Math.min(1, rgb[1] * k), Math.min(1, rgb[2] * k)];
+  const short = floor - luminance(scaled);
+  if (short <= 1e-9) return scaled;
+  const t = short / (1 - luminance(scaled));
+  return [scaled[0] + (1 - scaled[0]) * t, scaled[1] + (1 - scaled[1]) * t, scaled[2] + (1 - scaled[2]) * t];
+}
+
+/**
+ * Which instance of a part set around the body (a fin set) a thumbnail
+ * shows: the one seen most nearly broadside, whose plane (the body axis and
+ * its radial direction) faces the camera. `centres` are the instances'
+ * centres (world), `axis` the body axis through the world origin, `back`
+ * the camera's direction from its target. Index into `centres`, or -1 when
+ * none lies off the axis.
+ */
+export function broadsideInstance(centres: readonly Vec3[], axis: Vec3, back: Vec3): number {
+  let best = -1;
+  let score = -Infinity;
+  centres.forEach((c, i) => {
+    const r = radial(c, axis);
+    if (r === null) return;
+    const n: Vec3 = [axis[1] * r[2] - axis[2] * r[1], axis[2] * r[0] - axis[0] * r[2], axis[0] * r[1] - axis[1] * r[0]];
+    // Broadside first; between two equally broadside, the one on the camera's side.
+    const s = Math.abs(n[0] * back[0] + n[1] * back[1] + n[2] * back[2]) + 1e-3 * (r[0] * back[0] + r[1] * back[1] + r[2] * back[2]);
+    if (s > score + 1e-9) {
+      score = s;
+      best = i;
+    }
+  });
+  return best;
+}
+
+/** The unit direction from the axis (through the origin) to `p`, or null on the axis. */
+export function radial(p: Vec3, axis: Vec3): Vec3 | null {
+  const along = p[0] * axis[0] + p[1] * axis[1] + p[2] * axis[2];
+  const r: Vec3 = [p[0] - along * axis[0], p[1] - along * axis[1], p[2] - along * axis[2]];
+  const l = Math.hypot(...r);
+  return l < 1e-9 ? null : [r[0] / l, r[1] / l, r[2] / l];
+}
+
+/** Angle (rad, 0..pi) between the radial directions of two points about `axis`; pi when either is on the axis. */
+export function rollApart(a: Vec3, b: Vec3, axis: Vec3): number {
+  const ra = radial(a, axis);
+  const rb = radial(b, axis);
+  if (ra === null || rb === null) return Math.PI;
+  return Math.acos(Math.max(-1, Math.min(1, ra[0] * rb[0] + ra[1] * rb[1] + ra[2] * rb[2])));
+}
+
+/** Fin sets: their thumbnails show one fin, framed (the row says how many). */
+const ONE_INSTANCE = (kind: string): boolean => kind.endsWith("fin_set");
+/** Meshes within this roll of the chosen fin's centre belong to it (fins are at least 30 degrees apart in practice). */
+const SAME_ROLL = (12 * Math.PI) / 180;
+
 export class ThumbnailRenderer {
   private readonly scene = new THREE.Scene();
   private readonly stage = new THREE.Group();
@@ -128,28 +206,38 @@ export class ThumbnailRenderer {
     const ids = variant === "snap" ? [...model.parts.values()].filter((p) => p.node.visible).map((p) => p.id) : thumbSubject(model, id);
     if (ids.length === 0) return null;
     this.stage.clear();
+    const [w, h] = THUMB_SIZES[variant];
+    const preset = PRESET[variant];
+    const pose = presetPose(preset);
     for (const pid of ids) {
       const part = model.parts.get(pid)!;
       const clone = part.node.clone(true);
       clone.position.set(0, 0, 0);
       clone.visible = true;
       this.stage.add(clone);
+      if (variant !== "snap" && ONE_INSTANCE(part.kind)) {
+        this.stage.updateMatrixWorld(true);
+        keepOneInstance(clone, pose.back);
+      }
     }
+    // On the dark panels a dark part needs a floor on its colour to read; the snapshot keeps the true colours.
+    const lifted = variant === "snap" ? [] : liftDarkMaterials(this.stage);
     this.stage.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(this.stage, true);
-    if (box.isEmpty()) return null;
+    if (box.isEmpty()) {
+      for (const m of lifted) m.dispose();
+      return null;
+    }
     if (variant === "snap") {
       // Soft contact shadow just under the body (fins dip past it), scaled to the body radius.
       const radius = Math.max(1e-3, model.plan.diameter / 2);
       this.floor.place(this.stage, box.min.y - 0.02 * radius, radius);
     } else this.floor.mesh.visible = false;
-    // The fit points: the box corners, or for the diagonal snapshot the meshes' own vertices (a long
-    // body on a diagonal fills far less than its box, so corners would leave it small).
-    const pts: Vec3[] = variant === "snap" ? sampledVertices(this.stage, 4000) : [];
+    // The fit points: the meshes' own vertices, so the geometry that is there fills the frame (a long body
+    // on a diagonal, a spool or a ring seen at an angle fills far less than its box); the box corners
+    // only when there are none.
+    const pts: Vec3[] = sampledVertices(this.stage, variant === "snap" ? 4000 : 2000);
     if (pts.length === 0) for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) pts.push([x, y, z]);
-    const [w, h] = THUMB_SIZES[variant];
-    const preset = PRESET[variant];
-    const pose = presetPose(preset);
     const fit = fitCamera(pts, pose, preset.fovDeg, w / h, preset.fit);
     const cam = new THREE.PerspectiveCamera(preset.fovDeg, w / h, 1e-4, 100);
     cam.position.set(...fit.position);
@@ -166,6 +254,7 @@ export class ThumbnailRenderer {
     this.renderer.render(this.scene, cam);
     const url = this.canvas.toDataURL("image/png");
     this.stage.clear();
+    for (const m of lifted) m.dispose();
     this.floor.mesh.visible = false;
     return url.slice(url.indexOf(",") + 1);
   }
@@ -175,6 +264,57 @@ export class ThumbnailRenderer {
     this.floor.dispose();
     this.renderer.dispose();
   }
+}
+
+/**
+ * Leaves only the most broadside instance of a part set around the body
+ * axis in `clone` (already in the stage, world matrices current): its
+ * meshes are those whose centres share its roll about the axis. The axis is
+ * the part's body X through the body origin.
+ */
+function keepOneInstance(clone: THREE.Object3D, back: Vec3): void {
+  const meshes: { mesh: THREE.Mesh; centre: Vec3 }[] = [];
+  clone.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const b = new THREE.Box3().setFromObject(o, true);
+    if (b.isEmpty()) return;
+    const c = b.getCenter(new THREE.Vector3());
+    meshes.push({ mesh: o, centre: [c.x, c.y, c.z] });
+  });
+  if (meshes.length < 2) return;
+  const origin = new THREE.Vector3().setFromMatrixPosition(clone.matrixWorld);
+  const ax = new THREE.Vector3(1, 0, 0).transformDirection(clone.matrixWorld);
+  const axis: Vec3 = [ax.x, ax.y, ax.z];
+  const rel = meshes.map((m) => [m.centre[0] - origin.x, m.centre[1] - origin.y, m.centre[2] - origin.z] as Vec3);
+  const pick = broadsideInstance(rel, axis, back);
+  if (pick < 0) return;
+  const drop = meshes.filter((_, i) => rollApart(rel[i]!, rel[pick]!, axis) > SAME_ROLL);
+  // Every mesh on one roll is one part, not a set: nothing to choose.
+  if (drop.length === 0) return;
+  for (const m of drop) m.mesh.removeFromParent();
+}
+
+/** Gives every mesh under `root` whose colour is darker than the floor its own copy of the material, lifted; returns the copies to dispose. */
+function liftDarkMaterials(root: THREE.Object3D): THREE.Material[] {
+  const copies = new Map<THREE.Material, THREE.Material>();
+  const lift = (m: THREE.Material): THREE.Material => {
+    const color = (m as THREE.Material & { color?: unknown }).color;
+    if (!(color instanceof THREE.Color)) return m;
+    const rgb: [number, number, number] = [color.r, color.g, color.b];
+    if (luminance(rgb) >= THUMB_MIN_LUMINANCE) return m;
+    let copy = copies.get(m);
+    if (copy === undefined) {
+      copy = m.clone();
+      (copy as THREE.Material & { color: THREE.Color }).color.setRGB(...liftedColor(rgb));
+      copies.set(m, copy);
+    }
+    return copy;
+  };
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    o.material = Array.isArray(o.material) ? o.material.map(lift) : lift(o.material as THREE.Material);
+  });
+  return [...copies.values()];
 }
 
 /** World positions of the visible meshes' vertices under `root`, about `max` of them (fit points). */

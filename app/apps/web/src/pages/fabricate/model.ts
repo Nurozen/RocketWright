@@ -260,17 +260,31 @@ export function warningsOf(out: ExportOut | null): NonNullable<ExportOut["diagno
   return (out?.diagnostics ?? []).filter((d) => d.severity !== "info");
 }
 
-const WARNING_TITLE: Record<string, string> = {
-  "RW-W300": "Thin wall",
-  "RW-W301": "Larger than the bed",
-  "RW-W302": "Loose parts",
-  "RW-W303": "Flat outline only",
-  "RW-W304": "Sealed cavity",
-  "RW-W305": "STEP volume differs",
-};
+/**
+ * Whether the part fits the print bed, as the engine judged it (R6.2): the
+ * engine checks the bed only in print placement and never for an outline
+ * (DXF, SVG), and says so with `RW-W301` when a solid is larger. So "fits" is
+ * the absence of that warning where the engine looked, its warnings when it
+ * found some, and nothing (null) where it did not look. The app never
+ * compares sizes itself.
+ */
+export type BedFit = { fits: true; bedMm: readonly number[]; solids: number } | { fits: false; bedMm: readonly number[]; warnings: NonNullable<ExportOut["diagnostics"]> };
 
-/** A warning's short name for the summary (`1 warning · Loose parts`); its code when there is none. */
-export const warningTitle = (code: string): string => WARNING_TITLE[code] ?? code;
+export const BED_WARNING = "RW-W301";
+
+export function bedFit(out: ExportOut | null): BedFit | null {
+  const o = out?.options;
+  if (out === null || o === null || o === undefined || o.placement !== "print") return null;
+  const names = fileNamesOf(out);
+  if (names.length > 0 && names.every(isFlatFile)) return null;
+  const over = warningsOf(out).filter((d) => d.code === BED_WARNING);
+  return over.length === 0 ? { fits: true, bedMm: o.bed_mm, solids: (out.solids ?? []).length } : { fits: false, bedMm: o.bed_mm, warnings: over };
+}
+
+/** The bed verdict in words when it fits: `Fits the 256 × 256 × 256 mm bed`, `Every part fits the … bed`. */
+export function fitsText(fit: Extract<BedFit, { fits: true }>): string {
+  return `${fit.solids > 1 ? "Every part fits" : "Fits"} the ${fmtSize(fit.bedMm)} mm bed`;
+}
 
 /** The page's heading: what is shown, or what was written. */
 export function pageTitle(o: { merge: boolean; written: number | null }): string {
@@ -484,7 +498,9 @@ export function settingsLines(out: ExportOut, subject: string): string[] {
   if (o === null || o === undefined) return [subject];
   const lines = [subject];
   lines.push(o.merge ? "Merged into one solid" : o.instances === "all" ? "Every fin instance" : "One instance per fin set");
-  lines.push(`${o.placement === "print" ? "Print orientation" : "Design position"} · Tolerance ${fmtMm(o.tolerance_mm)} mm`);
+  // An outline is drawn flat at 1:1 whatever the placement (the engine does not place it).
+  const flat = fileNamesOf(out).every(isFlatFile);
+  lines.push(`${flat ? "Drawn 1:1 · Millimetres" : o.placement === "print" ? "Print orientation" : "Design position"} · Tolerance ${fmtMm(o.tolerance_mm)} mm`);
   lines.push(o.tab_slots ? `Cut tab slots · ${fmtMm(o.slot_clearance_mm)} mm clearance per side` : "No tab slots");
   lines.push(`Minimum wall ${fmtMm(o.min_wall_mm)} mm · Bed ${fmtSize(o.bed_mm)} mm`);
   return lines;

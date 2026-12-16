@@ -159,6 +159,16 @@
   font-size: var(--rw-font-size-secondary);
 }
 
+/* The engine's bed verdict (no RW-W301 where it checks): a quiet confirmation under the settings. */
+.rw-qx__fit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -6px 0 0;
+  color: var(--rw-success);
+  font-size: var(--rw-font-size-secondary);
+}
+
 .rw-qx__note {
   margin-top: -6px;
 }

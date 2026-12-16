@@ -83,11 +83,96 @@ export interface SheetMargins {
   bottom: number;
 }
 
-/** The room the callouts take: the width line under the drawing, the height line and its label to its right. */
+/** The callouts' layout on screen (px): how far the dimension lines stand off the drawing, the label type and the air round it. */
+export const CALLOUT = {
+  /** Drawing edge to dimension line. */
+  gap: 22,
+  /** Extension lines and ticks run this far past the dimension line. */
+  ext: 4,
+  tick: 4,
+  /** Dimension line to the near edge of its label. */
+  labelGap: 7,
+  /** Label type size, and the label's knockout box: its height and side padding. */
+  font: 12,
+  labelH: 17,
+  labelPad: 5,
+  /** Centre lines end this far short of a dimension line. */
+  centreClear: 6,
+} as const;
+
+/** About a label's width (px) in 12 px type, with its knockout's padding. */
+export const labelWidthPx = (text: string): number => Math.ceil(text.length * 7.2) + 2 * CALLOUT.labelPad;
+
+/** The room the callouts take: the width line and its label under the drawing, the height line and its label to its right. */
 export function calloutMargins(heightLabel: string | null): SheetMargins {
   if (heightLabel === null) return { left: 12, right: 12, top: 12, bottom: 12 };
-  // 12 px type: about 7.2 px a character, plus the line's 22 px gap, 8 px to the label and a little air.
-  return { left: 12, right: 22 + 8 + Math.ceil(heightLabel.length * 7.2) + 10, top: 12, bottom: 22 + 8 + 8 };
+  return { left: 12, right: CALLOUT.gap + CALLOUT.labelGap + labelWidthPx(heightLabel) + 10, top: 12, bottom: CALLOUT.gap + CALLOUT.labelGap + CALLOUT.labelH + 8 };
+}
+
+type Seg = { x1: number; y1: number; x2: number; y2: number };
+type Rect = { x: number; y: number; w: number; h: number };
+
+/** What the sheet draws round the drawing (drawing mm): dimension lines, their labels with the knockout behind each, and centre lines. */
+export interface SheetCallouts {
+  dims: Seg[];
+  labels: { axis: "X" | "Y"; text: string; x: number; y: number; box: Rect }[];
+  centres: Seg[];
+}
+
+/**
+ * Lays out the callouts of a drawing `box` (mm, y down) at `scale` px/mm:
+ * the overall width on a line under it with its label below the line, the
+ * height on a line to its right with its label beyond, and centre lines
+ * through each outer circle. Labels sit outside every line, so no centre
+ * line, extension line or tick reaches them at any size or zoom; each
+ * label also gets a knockout box so the grid stops at its edge. Centre lines
+ * end `centreClear` px short of the dimension lines. `size` gives the
+ * labels (the dry run's millimetres); null draws only centre lines.
+ */
+export function sheetCallouts(box: { x: number; y: number; w: number; h: number }, scale: number, circles: readonly (Circle | null)[], size: readonly [string, string] | null): SheetCallouts {
+  const u = (p: number) => p / Math.max(scale, 1e-9);
+  const yb = box.y + box.h + u(CALLOUT.gap);
+  const xr = box.x + box.w + u(CALLOUT.gap);
+  const dims: Seg[] = [];
+  const labels: SheetCallouts["labels"] = [];
+  if (size !== null) {
+    const ext = u(CALLOUT.ext);
+    const t = u(CALLOUT.tick);
+    dims.push(
+      { x1: box.x, y1: box.y + box.h + u(4), x2: box.x, y2: yb + ext },
+      { x1: box.x + box.w, y1: box.y + box.h + u(4), x2: box.x + box.w, y2: yb + ext },
+      { x1: box.x, y1: yb, x2: box.x + box.w, y2: yb },
+      { x1: box.x - t, y1: yb + t, x2: box.x + t, y2: yb - t },
+      { x1: box.x + box.w - t, y1: yb + t, x2: box.x + box.w + t, y2: yb - t },
+      { x1: box.x + box.w + u(4), y1: box.y, x2: xr + ext, y2: box.y },
+      { x1: box.x + box.w + u(4), y1: box.y + box.h, x2: xr + ext, y2: box.y + box.h },
+      { x1: xr, y1: box.y, x2: xr, y2: box.y + box.h },
+      { x1: xr - t, y1: box.y + t, x2: xr + t, y2: box.y - t },
+      { x1: xr - t, y1: box.y + box.h + t, x2: xr + t, y2: box.y + box.h - t },
+    );
+    const h = u(CALLOUT.labelH);
+    const wx = u(labelWidthPx(size[0]));
+    const wy = u(labelWidthPx(size[1]));
+    // Under the width line, centred on the drawing; beyond the height line, centred on it.
+    const xTop = yb + u(CALLOUT.labelGap);
+    const xc = box.x + box.w / 2;
+    labels.push({ axis: "X", text: size[0], x: xc, y: xTop + h / 2, box: { x: xc - wx / 2, y: xTop, w: wx, h } });
+    const yLeft = xr + u(CALLOUT.labelGap);
+    const yc = box.y + box.h / 2;
+    labels.push({ axis: "Y", text: size[1], x: yLeft + wy / 2, y: yc, box: { x: yLeft, y: yc - h / 2, w: wy, h } });
+  }
+  // Past each circle's edge by a quarter radius, 8 to 24 px, but short of the dimension lines when they are drawn.
+  const xEnd = size === null ? Infinity : xr - u(CALLOUT.centreClear);
+  const yEnd = size === null ? Infinity : yb - u(CALLOUT.centreClear);
+  const centres = circles.flatMap((c) => {
+    if (c === null) return [];
+    const reach = c.r + Math.min(Math.max(c.r * 0.25, u(8)), u(24));
+    return [
+      { x1: c.cx - reach, y1: c.cy, x2: Math.min(c.cx + reach, xEnd), y2: c.cy },
+      { x1: c.cx, y1: c.cy - reach, x2: c.cx, y2: Math.min(c.cy + reach, yEnd) },
+    ];
+  });
+  return { dims, labels, centres };
 }
 
 /** Height (px) kept clear at the sheet's foot for its `1:1 · Millimetres` caption. */
@@ -195,6 +280,8 @@ export function OutlinePreview({ store, client, ui }: { store: AppStore; client:
   const u = (p: number) => p / scale; // screen px to drawing mm
   const circles = drawing === null ? [] : drawing.outlines.flatMap((o) => [o.outer, ...o.holes]).map(circleOf);
   const outerCircles = drawing === null ? [] : drawing.outlines.map((o) => circleOf(o.outer));
+  const sizes: readonly [string, string] | null = heightLabel === null || one === undefined ? null : [`${fmtMm(one.size_mm[0] ?? 0)} mm`, heightLabel];
+  const callouts = drawing === null ? null : sheetCallouts(drawing.box, scale, outerCircles, sizes);
 
   return (
     <div className="rw-fab-preview rw-fab-sheet" data-testid="fabricate.outline" data-state={state} data-scale="1:1" data-change-ms={shown?.changeMs ?? undefined} data-preview-ms={req.answer?.ms ?? undefined} aria-busy={state === "loading"}>
@@ -215,14 +302,13 @@ export function OutlinePreview({ store, client, ui }: { store: AppStore; client:
                 <rect x={view.x - view.w * 4} y={view.y - view.h * 4} width={view.w * 9} height={view.h * 9} fill="url(#rw-fab-grid-50)" />
               </>
             )}
-            {/* Centre lines through each outer circle, past its edge. */}
-            {outerCircles.map((c, i) =>
-              c === null ? null : (
-                <g key={`cl-${i}`} className="rw-fab-sheet__centre" data-testid="fabricate.outline.centreline">
-                  <line x1={c.cx - c.r * 1.25} y1={c.cy} x2={c.cx + c.r * 1.25} y2={c.cy} vectorEffect="non-scaling-stroke" />
-                  <line x1={c.cx} y1={c.cy - c.r * 1.25} x2={c.cx} y2={c.cy + c.r * 1.25} vectorEffect="non-scaling-stroke" />
-                </g>
-              ),
+            {/* Centre lines through each outer circle, past its edge and short of the dimension lines. */}
+            {callouts !== null && callouts.centres.length > 0 && (
+              <g className="rw-fab-sheet__centre" data-testid="fabricate.outline.centreline">
+                {callouts.centres.map((l, i) => (
+                  <line key={i} {...l} vectorEffect="non-scaling-stroke" />
+                ))}
+              </g>
             )}
             {drawing.outlines.map((o, i) => (
               <g key={`o-${i}`}>
@@ -242,7 +328,7 @@ export function OutlinePreview({ store, client, ui }: { store: AppStore; client:
                 </g>
               ),
             )}
-            {look.dimensions && one !== undefined && <Callouts box={drawing.box} size={one.size_mm} u={u} />}
+            {callouts !== null && callouts.labels.length > 0 && <Callouts callouts={callouts} fontPx={CALLOUT.font} scale={scale} />}
           </svg>
         )}
       </div>
@@ -281,32 +367,22 @@ export function OutlinePreview({ store, client, ui }: { store: AppStore; client:
   );
 }
 
-/** Overall width under the drawing and height to its right, with the dry run's sizes. */
-function Callouts({ box, size, u }: { box: { x: number; y: number; w: number; h: number }; size: readonly number[]; u: (px: number) => number }) {
-  const gap = u(22);
-  const ext = u(8);
-  const tick = u(5);
-  const fs = u(12);
-  const yb = box.y + box.h + gap;
-  const xr = box.x + box.w + gap;
+/** The dimension lines, then each label on its knockout (the grid and lines stop at its edge), with the dry run's sizes. */
+function Callouts({ callouts, fontPx, scale }: { callouts: SheetCallouts; fontPx: number; scale: number }) {
+  const fs = fontPx / Math.max(scale, 1e-9);
   return (
     <g className="rw-fab-sheet__dim" data-testid="fabricate.outline.dimensions">
-      <line x1={box.x} y1={box.y + box.h + u(4)} x2={box.x} y2={yb + ext} vectorEffect="non-scaling-stroke" />
-      <line x1={box.x + box.w} y1={box.y + box.h + u(4)} x2={box.x + box.w} y2={yb + ext} vectorEffect="non-scaling-stroke" />
-      <line x1={box.x} y1={yb} x2={box.x + box.w} y2={yb} vectorEffect="non-scaling-stroke" />
-      <line x1={box.x - tick} y1={yb + tick} x2={box.x + tick} y2={yb - tick} vectorEffect="non-scaling-stroke" />
-      <line x1={box.x + box.w - tick} y1={yb + tick} x2={box.x + box.w + tick} y2={yb - tick} vectorEffect="non-scaling-stroke" />
-      <text x={box.x + box.w / 2} y={yb - u(6)} fontSize={fs} textAnchor="middle" data-axis="X">
-        {fmtMm(size[0] ?? 0)} mm
-      </text>
-      <line x1={box.x + box.w + u(4)} y1={box.y} x2={xr + ext} y2={box.y} vectorEffect="non-scaling-stroke" />
-      <line x1={box.x + box.w + u(4)} y1={box.y + box.h} x2={xr + ext} y2={box.y + box.h} vectorEffect="non-scaling-stroke" />
-      <line x1={xr} y1={box.y} x2={xr} y2={box.y + box.h} vectorEffect="non-scaling-stroke" />
-      <line x1={xr - tick} y1={box.y + tick} x2={xr + tick} y2={box.y - tick} vectorEffect="non-scaling-stroke" />
-      <line x1={xr - tick} y1={box.y + box.h + tick} x2={xr + tick} y2={box.y + box.h - tick} vectorEffect="non-scaling-stroke" />
-      <text x={xr + u(8)} y={box.y + box.h / 2} fontSize={fs} textAnchor="start" dominantBaseline="middle" data-axis="Y">
-        {fmtMm(size[1] ?? 0)} mm
-      </text>
+      {callouts.dims.map((l, i) => (
+        <line key={i} {...l} vectorEffect="non-scaling-stroke" />
+      ))}
+      {callouts.labels.map((l) => (
+        <g key={l.axis} data-testid="fabricate.outline.label" data-axis={l.axis}>
+          <rect className="rw-fab-sheet__knockout" x={l.box.x} y={l.box.y} width={l.box.w} height={l.box.h} rx={l.box.h / 4} />
+          <text x={l.x} y={l.y} fontSize={fs} textAnchor="middle" dominantBaseline="central" data-axis={l.axis}>
+            {l.text}
+          </text>
+        </g>
+      ))}
     </g>
   );
 }

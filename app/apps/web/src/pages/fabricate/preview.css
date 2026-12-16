@@ -43,10 +43,25 @@
   position: absolute;
   left: 20px;
   bottom: 14px;
+  max-width: calc(100% - 120px);
   margin: 0;
   color: var(--rw-text-secondary);
   font-size: var(--rw-font-size-body);
   pointer-events: none;
+}
+
+/* The engine's bed verdict after the bed's size: Fits in the success colour, a bed warning in the warning colour. */
+.rw-fab-3d__fit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--rw-success);
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.rw-fab-3d__fit[data-fits="false"] {
+  color: var(--rw-warning);
 }
 
 .rw-fab-3d__coarse {
@@ -68,9 +83,24 @@
   pointer-events: none;
 }
 
+/* The origin's label sits off the part at the end of a short leader from the origin. */
+.rw-fab-3d__leader {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.rw-fab-3d__leader line {
+  stroke: var(--rw-text-secondary);
+  stroke-width: 1;
+}
+
 .rw-fab-3d__origin {
   position: absolute;
-  transform: translate(10px, -130%);
+  transform: translate(-50%, -50%);
   padding: 1px 6px;
   border-radius: var(--rw-radius-sm);
   background: color-mix(in srgb, var(--rw-bg-canvas) 85%, transparent);
@@ -143,6 +173,20 @@
 .rw-fab-sheet__dim line {
   stroke: var(--rw-text-secondary);
   stroke-width: 1;
+}
+
+/* Behind each dimension label: the sheet's own colour, so no grid or line runs through the text. */
+.rw-fab-sheet__knockout {
+  fill: color-mix(in srgb, var(--rw-bg-viewport-top) 50%, var(--rw-bg-viewport-bottom));
+  stroke: none;
+}
+
+/* The scale caption over the grid gets the same knockout. */
+.rw-fab-sheet .rw-fab-3d__caption {
+  left: 14px;
+  padding: 2px 6px;
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-viewport-top) 50%, var(--rw-bg-viewport-bottom));
 }
 
 .rw-fab-sheet__dim text {

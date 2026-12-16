@@ -163,11 +163,13 @@ describe("the Quick export flyout", () => {
   it("names a warning and still exports (Export anyway…)", async () => {
     const { client, calls } = fakeClient();
     await mount(kitStore(), client, async () => null);
-    await answer(calls[0], finsDry(false, { diagnostics: [{ code: "RW-W300", severity: "warning", message: "Fin thickness 0.6 mm is under the 0.8 mm minimum wall." }] }));
+    await answer(calls[0], finsDry(false, { diagnostics: [{ code: "RW-W300", severity: "warning", message: "`fins`: fin thickness 0.6 mm is under the minimum wall of 0.8 mm", hint: "thicken it if your printer needs it; pass min_wall to set the limit (0 turns the check off)" }] }));
     expect(flyout().dataset["state"]).toBe("ready");
     expect(flyout().dataset["warnings"]).toBe("1");
-    expect(q("quick-export.warning")!.textContent).toContain("Thin wall");
-    expect(q("quick-export.warning")!.querySelector("[data-code]")!.getAttribute("data-code")).toBe("RW-W300");
+    // The same words as Fabricate's banner: the part by name, the number, the remedy; never the engine's ids or flags.
+    expect(q("quick-export.warning")!.textContent).toBe("Fins may be too thin to print. Its fin thickness is 0.6 mm, under the 0.8 mm minimum wall. Thicken it in the model, or set Minimum wall under Advanced (0 turns the check off).");
+    expect(q("quick-export.warning")!.dataset["code"]).toBe("RW-W300");
+    expect(q("quick-export.warning.lead")!.textContent).toBe("Fins may be too thin to print.");
     expect(primary().textContent).toBe("Export anyway…");
     expect(primary().disabled).toBe(false);
   });

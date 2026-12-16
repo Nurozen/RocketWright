@@ -309,7 +309,7 @@ export function buildPreviewScene(input: PreviewSceneIn): PreviewScene {
   if (input.dimensions !== false && groups.length === 1 && !box.isEmpty()) {
     const size = box.getSize(new THREE.Vector3());
     const big = Math.max(size.x, size.y, size.z);
-    dimensions = dimensionLines({ min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] }, big * 0.05);
+    dimensions = dimensionLines({ min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] }, big * 0.08);
     decor.add(dimensionMesh(dimensions, big * 0.02));
   }
 

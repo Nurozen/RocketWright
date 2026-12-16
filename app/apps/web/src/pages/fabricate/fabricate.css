@@ -264,6 +264,16 @@
   min-width: 0;
 }
 
+.rw-fab-row__label--muted {
+  color: var(--rw-text-secondary);
+}
+
+/* A read-only value in the field column (Drawing scale for an outline). */
+.rw-fab-row__field--text {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
 .rw-fab-row__value {
   color: var(--rw-text-secondary);
   font-size: var(--rw-font-size-secondary);
@@ -331,11 +341,20 @@
   min-width: 0;
 }
 
+/*
+ * The panel's field column: a select, and a length with its unit after it,
+ * start at the same x. The select spans the column; a length input is the
+ * column less its unit (8 px gap and the 24 px "mm"), as mockups 04 to 06.
+ */
+.rw-fab-panel {
+  --rw-fab-field-w: 172px;
+}
+
 .rw-fab-select {
   position: relative;
   display: inline-flex;
   align-items: center;
-  width: 190px;
+  width: var(--rw-fab-field-w, 172px);
 }
 
 .rw-fab-select select {
@@ -362,7 +381,7 @@
 }
 
 .rw-fab-mm__input {
-  width: 140px;
+  width: calc(var(--rw-fab-field-w, 172px) - 32px);
   height: 34px;
   padding: 0 12px;
   border: var(--rw-hairline) solid var(--rw-line);

@@ -19,7 +19,8 @@ import { useAppState, type AppStore } from "../../state/store.ts";
 import { Banner } from "../../ui/Banner.tsx";
 import { useMenuClose } from "../../ui/Menu.tsx";
 import { latestWins, type LatestWins } from "../fabricate/dryRun.ts";
-import { dryRunParams, exportFileRequest, fileNamesOf, formatCards, formatReasons, primaryAction, requestKey, warningsOf, warningTitle, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
+import { bedFit, componentIndex, dryRunParams, exportFileRequest, fileNamesOf, fitsText, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
+import { ExportWarning } from "../fabricate/ExportWarning.tsx";
 import { fetchPreview } from "../fabricate/previewFetch.ts";
 import { renderSolidThumbs } from "../../render/solidThumbs.ts";
 import { iconFor } from "./ComponentTree.tsx";
@@ -203,6 +204,7 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
   const projectId = useAppState(store, (s) => s.project.projectId);
   const hash = useAppState(store, (s) => s.project.snapshot?.evaluated?.model_hash ?? null);
   const component = useAppState(store, (s) => s.project.snapshot?.evaluated?.components.find((c) => c.id === id));
+  const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const thumb = useAppState(store, (s) => s.thumbs.urls[thumbKey(id, "card")] ?? s.thumbs.urls[thumbKey(id)]);
   const count = instanceCount(component);
   // A host that takes one file at a time (a browser) starts a fin set on one fin: every fin is several files.
@@ -220,6 +222,8 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
   const state = dry.status === "ready" ? "ready" : dry.status === "error" ? "error" : "computing";
   const summary = quickSummary(out);
   const settings = quickSettings(out);
+  // The engine's bed verdict: "fits" only where it looked and found nothing; a bed warning is its banner below.
+  const fit = dry.status === "ready" ? bedFit(out) : null;
 
   const go = () => {
     if (action.disabled || blocked !== null || out === null || projectId === null || writeParts === null) return;
@@ -245,6 +249,12 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
       {count > 1 && <Instances count={count} value={choice.instances ?? out?.options?.instances ?? null} allRefused={allRefused} onChange={(v) => setChoice((c) => ({ ...c, instances: v }))} />}
       <Formats format={choice.format} out={out} refusal={refusal} onChange={(format) => setChoice((c) => ({ ...c, format }))} />
       {settings !== null && <p className="rw-qx__settings">{settings}</p>}
+      {fit !== null && fit.fits && (
+        <p className="rw-qx__fit" data-testid="quick-export.fit" data-fits="true">
+          <Icon name="check-circle" size={16} />
+          {fitsText(fit)}
+        </p>
+      )}
       {refused !== null && (
         <p className="rw-qx__note" data-tone="danger" data-testid="quick-export.refused">
           {refused}
@@ -256,11 +266,7 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
         </Banner>
       )}
       {warnings.map((w, i) => (
-        <Banner key={`${w.code}:${i}`} tone="warning" className="rw-qx__banner" testId="quick-export.warning">
-          <span data-code={w.code}>
-            <strong>{warningTitle(w.code)}</strong> · {w.message}
-          </span>
-        </Banner>
+        <ExportWarning key={`${w.code}:${i}`} d={w} names={{ index: componentIndex(evaluated), out }} testId="quick-export.warning" className="rw-qx__banner" />
       ))}
       {names.length > 0 && (
         <ul className="rw-qx__files" aria-label="Files to write" data-stale={state === "computing" || undefined}>
