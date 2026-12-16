@@ -34,6 +34,7 @@
 use rw_model::{EvalComponent, EvalShape};
 
 use crate::error::{SolidError, SolidErrorKind};
+use crate::mesh::check::twin_triangles;
 use crate::mesh::{MeshOptions, MeshSolid, evaluate};
 use crate::place::{Placement, Rest, print_place_tree};
 use crate::plan::Topology;
@@ -249,14 +250,23 @@ pub fn merge(
                 e.for_component(c.id.clone())
             }
         };
-        let part = produce(ctx, c)?;
-        if let Some(r) = part.coaxial_radius_mm {
-            radius = Some(radius.map_or(r, |known| known.max(r)));
-        }
         let parent = c
             .parent
             .as_deref()
             .and_then(|p| members.iter().find(|m| m.id == p));
+        // A fin with a shaped section reaches into its parent through its
+        // own loft (`fin_set_fused`); every other child gets `extension`.
+        let fused = parent.and_then(|p| {
+            crate::produce::fin::fin_set_fused(ctx, c, snap_mm(fuse_depth_mm(wall_mm(&p.shape))))
+        });
+        let extended = fused.is_none();
+        let part = match fused {
+            Some(part) => part?,
+            None => produce(ctx, c)?,
+        };
+        if let Some(r) = part.coaxial_radius_mm {
+            radius = Some(radius.map_or(r, |known| known.max(r)));
+        }
         for (i, m) in part.instances.iter().enumerate() {
             // A cutter or a slot that reaches two bodies of one instance is
             // still one cutter and one slot.
@@ -283,7 +293,8 @@ pub fn merge(
                 cavities = cavities.saturating_add(expect.shells.saturating_sub(expect.solids));
                 operands.push(sourced(tree, &c.id));
             }
-            if let Some(parent) = parent
+            if extended
+                && let Some(parent) = parent
                 && let Some(extra) = extension(parent, c, m, &format!("{}/fuse-{}", c.id, i + 1))
             {
                 operands.push(extra);
@@ -612,7 +623,8 @@ fn lug_rib(source: &str, lug: &Lug, bottom: f64, frame: &Mat34, id: &str) -> Opt
 ///
 /// The mesh is welded as an STL file holds it (R4.8): positions rounded to
 /// f32, vertices that land on one position merged, triangles that lose a
-/// corner dropped. If every edge then still has one triangle on each side,
+/// corner dropped, twin triangles (a skin of no thickness the welding made)
+/// dropped. If every edge then still has one triangle on each side,
 /// the answer is `Ok`: the parts are fused, or apart, or meet at single
 /// points only, and `solid.parts` says how many there are.
 ///
@@ -629,7 +641,22 @@ fn lug_rib(source: &str, lug: &Lug, bottom: f64, frame: &Mat34, id: &str) -> Opt
 ///
 /// cite: n/a closed orientable mesh test (edge pairing) on welded positions, no physics
 pub fn check_merged(tree: &Node, solid: &MeshSolid, opts: &MeshOptions) -> Result<(), SolidError> {
-    let (positions, triangles) = welded(&solid.positions, &solid.triangles);
+    let (positions, mut triangles) = welded(&solid.positions, &solid.triangles);
+    // A skin of no thickness that the welding made (two corners a hair
+    // apart now one) is what the STL writer drops too.
+    let twins = twin_triangles(&triangles);
+    if !twins.is_empty() {
+        let mut drop = twins.into_iter().peekable();
+        let mut t = 0;
+        triangles.retain(|_| {
+            let gone = drop.peek() == Some(&t);
+            if gone {
+                drop.next();
+            }
+            t += 1;
+            !gone
+        });
+    }
     let shared = unpaired_edges(&triangles);
     if shared.is_empty() {
         return Ok(());

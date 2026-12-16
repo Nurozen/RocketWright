@@ -11,6 +11,8 @@
 //! volume mismatch, from the model, the plan and two facts per solid that
 //! only its evaluation gives ([`SolidFacts`]). It is pure: the session calls
 //! it once every solid is checked and before anything is written.
+//! [`step_volume`] judges the STEP volume mismatch (`RW-W305`) per solid,
+//! as the STEP backend measures it, and calls a gross one an error.
 
 use rw_model::FinCrossSection;
 use rw_model::diag::{CodeInfo, Diagnostic, Severity};
@@ -458,6 +460,78 @@ pub fn export_warnings(
     out
 }
 
+/// The share of a solid's mesh volume by which a STEP solid's volume may
+/// miss R3.4's bound and still be written with `RW-W305`; past the bound by
+/// more than this, the export fails.
+///
+/// R3.4's bound (twice the tolerance times the area) is all that faceting
+/// can account for: a gap past it means the two backends built different
+/// geometry. A small excess is a warning, as R9.6 says. A gap past the
+/// bound by a share of the part itself means the exact solid has lost or
+/// gained a piece (a fuse once kept only a fin's tab, 360 of 12,206 mm^3,
+/// and passed every count check), and that file is broken. The share is
+/// added to the bound rather than compared alone because the bound is
+/// itself about 1% of the volume for the kit's 2.5 to 3 mm walls and
+/// plates (more for thinner ones): an error at 1% alone would leave such a
+/// part no warning band at all.
+pub const STEP_VOLUME_BROKEN_REL: f64 = 0.01;
+
+/// How a STEP solid's volume compares with the mesh backend's volume of the
+/// same tree (R9.6).
+#[derive(Debug, Clone, PartialEq)]
+pub enum StepVolume {
+    /// Within R3.4's bound.
+    Agrees,
+    /// Past the bound by no more than [`STEP_VOLUME_BROKEN_REL`] of the
+    /// mesh volume: the `RW-W305` warning, naming both numbers.
+    Warn(Diagnostic),
+    /// Past the bound by more than that (or not a number): the sentence of
+    /// an error that fails the export.
+    Broken(String),
+}
+
+/// Compares the exact volume `step_mm3` of solid `solid` with the mesh's
+/// `mesh_mm3` of the same tree against R3.4's bound `bound_mm3` (R9.6).
+/// `component` is the id the warning is about.
+/// cite: n/a volume comparison of two backends, R3.4's bound and R9.6
+#[must_use]
+pub fn step_volume(
+    solid: &str,
+    component: Option<&str>,
+    step_mm3: f64,
+    mesh_mm3: f64,
+    bound_mm3: f64,
+) -> StepVolume {
+    let gap = (step_mm3 - mesh_mm3).abs();
+    let share = gap / mesh_mm3.abs();
+    let numbers = format!(
+        "the exact solid of `{solid}` measures {} mm^3 and its mesh {} mm^3, {} mm^3 apart ({:.2}% of the mesh volume; the tolerance allows {} mm^3)",
+        mm_text(step_mm3),
+        mm_text(mesh_mm3),
+        mm_text(gap),
+        100.0 * share,
+        mm_text(bound_mm3)
+    );
+    // A NaN anywhere is broken.
+    if !(gap.is_finite() && share.is_finite() && bound_mm3.is_finite()) {
+        return StepVolume::Broken(numbers);
+    }
+    if gap <= bound_mm3 {
+        StepVolume::Agrees
+    } else if gap <= bound_mm3 + STEP_VOLUME_BROKEN_REL * mesh_mm3.abs() {
+        StepVolume::Warn(
+            warning(W_STEP_VOLUME, component, numbers).with_hint(
+                "the STEP file is written; check it in your CAD program, or export at a finer tolerance, and report this with the project if it persists",
+            ),
+        )
+    } else {
+        StepVolume::Broken(format!(
+            "{numbers}: past the tolerance by more than {}% of the part, so the exact solid has lost or gained material",
+            100.0 * STEP_VOLUME_BROKEN_REL
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,5 +571,68 @@ mod tests {
         );
         assert_eq!(warning("RW-W349", None, "x").severity, Severity::Warning);
         assert_eq!(code_info(W_THIN_WALL).unwrap().slug, "export-thin-wall");
+    }
+
+    #[test]
+    fn diag_step_volume_within_the_bound_agrees() {
+        assert_eq!(
+            step_volume("ring_fwd", Some("ring_fwd"), 1000.4, 1000.0, 0.5),
+            StepVolume::Agrees
+        );
+    }
+
+    #[test]
+    fn diag_step_volume_past_the_bound_warns_with_both_numbers() {
+        // 0.6 mm^3 apart, past a 0.5 mm^3 bound, 0.06% of the volume.
+        let StepVolume::Warn(d) = step_volume("nose", Some("nose"), 1000.6, 1000.0, 0.5) else {
+            panic!("not a warning");
+        };
+        assert_eq!(d.code, W_STEP_VOLUME);
+        assert_eq!(d.severity, Severity::Warning);
+        assert_eq!(d.path.as_deref(), Some("/c/nose"));
+        assert!(d.message.contains("1000.6 mm^3"), "{}", d.message);
+        assert!(d.message.contains("1000 mm^3"), "{}", d.message);
+        assert!(d.message.contains("0.5 mm^3"), "{}", d.message);
+    }
+
+    #[test]
+    fn diag_step_volume_that_lost_a_gross_share_is_broken() {
+        // A fuse that kept only a fin's tab passed every count check.
+        let StepVolume::Broken(m) = step_volume("fins", Some("fins"), 360.0, 12_206.0, 40.0) else {
+            panic!("not broken");
+        };
+        assert!(m.contains("360 mm^3") && m.contains("12206 mm^3"), "{m}");
+        // Past the bound by just over 1% of the part, either way.
+        assert!(matches!(
+            step_volume("a", None, 1016.0, 1000.0, 5.0),
+            StepVolume::Broken(_)
+        ));
+        assert!(matches!(
+            step_volume("a", None, 984.0, 1000.0, 5.0),
+            StepVolume::Broken(_)
+        ));
+        // Past the bound by just under 1%: a warning.
+        assert!(matches!(
+            step_volume("a", None, 1014.0, 1000.0, 5.0),
+            StepVolume::Warn(_)
+        ));
+        // A thin part's bound is past 1% already: within it, faceting;
+        // past it, a warning band of 1% of the part still.
+        assert_eq!(
+            step_volume("a", None, 1030.0, 1000.0, 40.0),
+            StepVolume::Agrees
+        );
+        assert!(matches!(
+            step_volume("a", None, 1045.0, 1000.0, 40.0),
+            StepVolume::Warn(_)
+        ));
+        assert!(matches!(
+            step_volume("a", None, 1051.0, 1000.0, 40.0),
+            StepVolume::Broken(_)
+        ));
+        assert!(matches!(
+            step_volume("a", None, f64::NAN, 1000.0, 5.0),
+            StepVolume::Broken(_)
+        ));
     }
 }

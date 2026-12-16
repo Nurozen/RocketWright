@@ -53,13 +53,17 @@ pub fn check_closed(positions: &[[f64; 3]], triangles: &[[u32; 3]]) -> Result<()
         .filter(|t| zero_area(corners(positions, t)))
         .count();
     if flat > 0 {
-        return Err(failed(format!("{flat} triangle(s) have zero area")));
+        return Err(failed(format!(
+            "{flat} triangle(s) have zero area: two features of the part meet almost, but not \
+             exactly, closer than a file can hold them apart; moving one of them by a \
+             hundredth of a millimetre clears it"
+        )));
     }
     let edges = EdgeTable::new(triangles);
     let (unpaired, repeated) = edges.faults();
     if unpaired > 0 || repeated > 0 {
         return Err(failed(format!(
-            "the mesh is not closed: {unpaired} edge(s) have no opposite edge and {repeated} are used more than once in one direction"
+            "the mesh is not closed: {unpaired} edge(s) have no opposite edge and {repeated} are used more than once in one direction; two features of the part touch along a line or at a point, which is not a solid"
         )));
     }
     let volume = signed_volume(positions, triangles);
@@ -70,6 +74,157 @@ pub fn check_closed(positions: &[[f64; 3]], triangles: &[[u32; 3]]) -> Result<()
             "the mesh is inside out or has no volume (signed volume {volume} mm^3)"
         )))
     }
+}
+
+/// Most passes [`flip_flat_triangles`] makes over a mesh.
+const FLIP_PASSES: usize = 8;
+
+/// Turns each triangle of no area (corners collinear, as [`check_closed`]
+/// judges it) into nothing by flipping its longest edge, and returns the
+/// indexes of the triangles it rewrote. The mesh keeps its triangle count.
+///
+/// Such a triangle is a corner `b` lying on the edge `a c` opposite it. Its
+/// neighbour across that edge, `c a d`, is replaced by `c b d` and `b a d`,
+/// which cover exactly what it covered, and the flat triangle by nothing:
+/// its two short edges now belong to those two. So the surface is unchanged
+/// and every edge stays paired. A flip that would repeat an edge the mesh
+/// already has, or leave a triangle of no area, is not made; what is left
+/// is for [`check_closed`] to reject.
+///
+/// This is what rounding positions to a coarser grid (an STL file's f32)
+/// does to two features less than a grid step apart: a corner lands on an
+/// edge it was just off.
+/// cite: n/a edge flip of a degenerate triangle in a closed mesh, no physics
+pub fn flip_flat_triangles(positions: &[[f64; 3]], triangles: &mut [[u32; 3]]) -> Vec<usize> {
+    let count = positions.len();
+    let mut rewritten: Vec<usize> = Vec::new();
+    if triangles.iter().flatten().any(|i| *i as usize >= count) {
+        return rewritten;
+    }
+    let flat = |t: &[u32; 3]| {
+        t[0] != t[1] && t[1] != t[2] && t[0] != t[2] && zero_area(corners(positions, t))
+    };
+    for _ in 0..FLIP_PASSES {
+        if !triangles.iter().any(flat) {
+            break;
+        }
+        let edges = EdgeTable::new(triangles);
+        let mut touched = vec![false; triangles.len()];
+        // Edges made in this pass, which the table does not hold yet.
+        let mut made: Vec<u64> = Vec::new();
+        let has = |key: u64, made: &[u64]| {
+            edges.triangle_on(key).is_some()
+                || edges.triangle_on(reverse(key)).is_some()
+                || made.contains(&key)
+                || made.contains(&reverse(key))
+        };
+        let mut flipped = false;
+        for t in 0..triangles.len() {
+            let tri = triangles[t];
+            if touched[t] || !flat(&tri) {
+                continue;
+            }
+            // The longest edge `a c`; `b` lies on it.
+            let [p, q, r] = corners(positions, &tri);
+            let lengths = [len2(sub(q, p)), len2(sub(r, q)), len2(sub(p, r))];
+            let k = if lengths[0] >= lengths[1] && lengths[0] >= lengths[2] {
+                0
+            } else if lengths[1] >= lengths[2] {
+                1
+            } else {
+                2
+            };
+            let (a, c, b) = (tri[k], tri[(k + 1) % 3], tri[(k + 2) % 3]);
+            let Some(n) = edges.triangle_on(key(c, a)).map(|n| n as usize) else {
+                continue;
+            };
+            if n == t || touched[n] {
+                continue;
+            }
+            let other = triangles[n];
+            let Some(&d) = other.iter().find(|v| **v != a && **v != c) else {
+                continue;
+            };
+            if d == b || has(key(b, d), &made) {
+                continue;
+            }
+            let (one, two) = ([c, b, d], [b, a, d]);
+            if flat(&one) || flat(&two) {
+                continue;
+            }
+            triangles[t] = one;
+            triangles[n] = two;
+            touched[t] = true;
+            touched[n] = true;
+            made.push(key(b, d));
+            for i in [t, n] {
+                if !rewritten.contains(&i) {
+                    rewritten.push(i);
+                }
+            }
+            flipped = true;
+        }
+        if !flipped {
+            break;
+        }
+    }
+    rewritten.sort_unstable();
+    rewritten
+}
+
+/// The triangles that come in twins, the same three corners once each way
+/// round, as indexes, ascending; each twin pair is listed whole, and a
+/// triangle is in at most one pair.
+///
+/// A twin pair is a skin of no thickness: it encloses nothing and its edges
+/// pair with each other, so dropping it leaves every other edge as paired
+/// as it was and the volume as it was. Rounding positions to a coarser grid
+/// makes one where two corners a hair apart (a sliver the kernel left)
+/// become one corner; the skin then shares its edges with the triangles
+/// round it, an edge used more than once in one direction.
+/// cite: n/a removal of a zero-volume double-sided triangle pair from a mesh, no physics
+#[must_use]
+pub fn twin_triangles(triangles: &[[u32; 3]]) -> Vec<usize> {
+    // Each triangle turned to start at its lowest corner: a twin is then the
+    // same first corner with the other two swapped.
+    let mut keyed: Vec<([u32; 3], bool, usize)> = triangles
+        .iter()
+        .enumerate()
+        .filter(|(_, [a, b, c])| a != b && b != c && a != c)
+        .map(|(i, t)| {
+            let k = (0..3).min_by_key(|k| t[*k]).unwrap_or(0);
+            let (m, x, y) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+            ([m, x.min(y), x.max(y)], x < y, i)
+        })
+        .collect();
+    keyed.sort_unstable();
+    let mut out: Vec<usize> = Vec::new();
+    let mut at = 0;
+    while at < keyed.len() {
+        let end = at
+            + keyed[at..]
+                .iter()
+                .take_while(|k| k.0 == keyed[at].0)
+                .count();
+        let group = &keyed[at..end];
+        let one_way = group.iter().filter(|k| k.1).map(|k| k.2);
+        let other_way = group.iter().filter(|k| !k.1).map(|k| k.2);
+        for (one, two) in one_way.zip(other_way) {
+            out.extend([one, two]);
+        }
+        at = end;
+    }
+    out.sort_unstable();
+    out
+}
+
+/// The key of the directed edge `from -> to` in an [`EdgeTable`].
+fn key(from: u32, to: u32) -> u64 {
+    (u64::from(from) << 32) | u64::from(to)
+}
+
+fn len2(v: [f64; 3]) -> f64 {
+    v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
 }
 
 /// Connected solids in a closed mesh. A shell that lies inside another (a
@@ -572,5 +727,73 @@ mod tests {
         }
         check_closed(&pinched.0, &pinched.1).unwrap();
         assert_eq!(part_count(&pinched.0, &pinched.1).unwrap(), 2);
+    }
+
+    /// A tetrahedron whose edge A-B carries its midpoint M on one side only:
+    /// the face A B C is split at M, and a triangle of no area, B M A, closes
+    /// the mesh against the whole face B A D.
+    fn split_edge() -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
+        let positions = vec![
+            [0.0, 0.0, 0.0], // A
+            [4.0, 0.0, 0.0], // B
+            [0.0, 4.0, 0.0], // C
+            [0.0, 0.0, 4.0], // D
+            [2.0, 0.0, 0.0], // M
+        ];
+        let mut triangles = vec![
+            [0, 2, 4],
+            [4, 2, 1],
+            [1, 4, 0],
+            [1, 0, 3],
+            [0, 2, 3],
+            [2, 1, 3],
+        ];
+        // Every face wound outward, judged from a point inside.
+        let centre = [1.0, 1.0, 1.0];
+        for t in &mut triangles {
+            let [a, b, c] = corners(&positions, t);
+            let n = cross(sub(b, a), sub(c, a));
+            let out = sub(a, centre);
+            if n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0.0 {
+                t.swap(1, 2);
+            }
+        }
+        // The flat one has no normal to judge by: it runs against B A D.
+        triangles[2] = [0, 4, 1];
+        (positions, triangles)
+    }
+
+    #[test]
+    fn check_flat_triangle_is_flipped_away_with_its_neighbour() {
+        let (positions, mut triangles) = split_edge();
+        let before = signed_volume(&positions, &triangles);
+        let m = check_closed(&positions, &triangles).unwrap_err().message;
+        assert!(m.starts_with("1 triangle(s) have zero area"), "{m}");
+        let rewritten = flip_flat_triangles(&positions, &mut triangles);
+        assert_eq!(rewritten, [2, 3]);
+        check_closed(&positions, &triangles).unwrap();
+        assert!((signed_volume(&positions, &triangles) - before).abs() < 1e-12);
+        assert!((before - 64.0 / 6.0).abs() < 1e-12);
+        // A closed mesh is left alone.
+        let (positions, triangles) = cuboid();
+        let mut same = triangles.clone();
+        assert!(flip_flat_triangles(&positions, &mut same).is_empty());
+        assert_eq!(same, triangles);
+    }
+
+    #[test]
+    fn check_twin_triangles_are_found_in_pairs() {
+        let (positions, mut triangles) = cuboid();
+        assert!(twin_triangles(&triangles).is_empty());
+        let n = triangles.len();
+        // A skin of no thickness: one triangle each way round, the second
+        // turned to start elsewhere.
+        triangles.push([0, 1, 2]);
+        triangles.push([1, 0, 2]);
+        // An odd one out stays: it has no twin of its own.
+        triangles.push([2, 1, 0]);
+        assert_eq!(twin_triangles(&triangles), [n, n + 1]);
+        let kept: Vec<[u32; 3]> = triangles[..n].to_vec();
+        check_closed(&positions, &kept).unwrap();
     }
 }

@@ -2,8 +2,10 @@
 //! naming RocketWright, the part and "mm".
 //!
 //! STL positions are f32, so the writer rounds to f32 first, merges vertices
-//! that become identical, drops triangles that become degenerate, and runs
-//! RocketWright's check again on exactly what it is about to write (R4.8). A
+//! that become identical, drops triangles that lose a corner that way,
+//! repairs what else that rounding broke when it broke something (two
+//! features closer than an f32 step; see `repair`), and runs RocketWright's
+//! check again on exactly what it is about to write (R4.8). A
 //! solid that fails then is an error, not a file. Normals are computed from
 //! the f64 positions.
 //!
@@ -17,7 +19,7 @@ use rw_geom::det;
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::MeshSolid;
-use crate::mesh::check::check_closed;
+use crate::mesh::check::{check_closed, flip_flat_triangles, twin_triangles};
 use crate::write::MeshFile;
 
 /// Length of the STL header, bytes.
@@ -40,10 +42,11 @@ const HEADER_SUFFIX: &str = " (mm)";
 ///
 /// The positions are rounded to f32, vertices that land on the same f32
 /// position are merged, and a triangle that then has two corners at one
-/// position is dropped. What is left is checked as a closed solid
-/// ([`check_closed`]) before any byte is produced; a failure is a
-/// [`SolidErrorKind::CheckFailed`] with no component set, for the caller to
-/// name.
+/// position is dropped. Should that leave the mesh failing the check, twin
+/// triangles are dropped and flat ones flipped away (`repair`). What is
+/// left is checked as a closed solid ([`check_closed`]) before any byte is
+/// produced; a failure is a [`SolidErrorKind::CheckFailed`] with no
+/// component set, for the caller to name.
 /// cite: n/a file format encoding (binary STL), no physics
 pub fn stl(solid: &MeshSolid, name: &str) -> Result<MeshFile, SolidError> {
     let rounded: Vec<[f32; 3]> = solid.positions.iter().map(|p| p.map(to_f32)).collect();
@@ -70,6 +73,9 @@ pub fn stl(solid: &MeshSolid, name: &str) -> Result<MeshFile, SolidError> {
     }
 
     let wide: Vec<[f64; 3]> = rounded.iter().map(|p| p.map(f64::from)).collect();
+    if check_closed(&wide, &written).is_err() {
+        repair(&wide, &mut written, &mut given);
+    }
     check_closed(&wide, &written).map_err(|e| {
         failed(format!(
             "once rounded to the 32-bit positions an STL file holds, {}",
@@ -99,6 +105,34 @@ pub fn stl(solid: &MeshSolid, name: &str) -> Result<MeshFile, SolidError> {
         bytes,
         triangles: count,
     })
+}
+
+/// What rounding did to a mesh that the f64 check passed, undone where it
+/// can be without moving the surface. Two corners a hair apart that became
+/// one can leave a twin pair, the same three corners once each way round: a
+/// skin of no thickness, dropped ([`twin_triangles`]). A corner that landed
+/// on an edge it was just off leaves a triangle of no area, flipped away
+/// with its neighbour ([`flip_flat_triangles`]); a rewritten triangle takes
+/// its normal from the f64 positions of its (merged) corners. A mesh that
+/// rounding left closed is never touched, so its bytes are what they were.
+fn repair(wide: &[[f64; 3]], written: &mut Vec<[u32; 3]>, given: &mut Vec<[u32; 3]>) {
+    let twins = twin_triangles(written);
+    if !twins.is_empty() {
+        let mut drop = twins.into_iter().peekable();
+        let mut keep = Vec::with_capacity(written.len());
+        for t in 0..written.len() {
+            if drop.peek() == Some(&t) {
+                drop.next();
+            } else {
+                keep.push(t);
+            }
+        }
+        *written = keep.iter().map(|t| written[*t]).collect();
+        *given = keep.iter().map(|t| given[*t]).collect();
+    }
+    for t in flip_flat_triangles(wide, written) {
+        given[t] = written[t];
+    }
 }
 
 /// The header for a part called `name`: `RocketWright STL <name> (mm)`,

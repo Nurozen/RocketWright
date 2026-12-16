@@ -21,8 +21,11 @@
 //!    [`step_dispatch`] (R9.1, R9.6, R9.7); its faces per surface type and
 //!    exact box and volume describe the solid. Last come the warnings
 //!    (R6.2, `rw_solid::diag::export_warnings`): thin wall, too big, loose
-//!    parts, a shaped fin drawn flat, a sealed cavity. They are reported
-//!    beside the files and never stop the export (R6.4).
+//!    parts, a shaped fin drawn flat, a sealed cavity, and for STEP a
+//!    volume past R3.4's bound of the mesh's (`RW-W305`). They are reported
+//!    beside the files and never stop the export (R6.4); a STEP volume past
+//!    that bound by more than 1% of the part is not a warning but an error
+//!    (`rw_solid::diag::step_volume`).
 //! 4. [`deliver`] writes, and only now: every byte exists before the first
 //!    write, a dry run stops short of it, and a write that fails part-way
 //!    says which files are already on disk.
@@ -254,6 +257,16 @@ pub(crate) fn api_error(e: &SolidError) -> ApiError {
                 },
             ),
             "export a component that has a solid of its own (see model_get)",
+        ),
+        SolidErrorKind::ZeroThickness => with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                match id {
+                    Some(id) => format!("`{id}` cannot be exported: {}", e.message),
+                    None => e.message.clone(),
+                },
+            ),
+            "move or resize the cut so it stays clear of that surface or breaks through it",
         ),
         SolidErrorKind::InvalidRequest | SolidErrorKind::WrongFormat => {
             err(ApiErrorCode::InvalidInput, named(&e.message))
@@ -647,6 +660,14 @@ pub(crate) fn compute(
     });
     let mut diagnostics = plan.diagnostics.clone();
     diagnostics.extend(warned.diagnostics);
+    // RW-W305 last, in the plan's solid order: a STEP volume past R3.4's
+    // bound of the mesh's (R9.6); a gross one already failed the export.
+    diagnostics.extend(
+        exact
+            .iter()
+            .flatten()
+            .filter_map(|e| e.volume_warning.clone()),
+    );
     let mut approximated = plan.approximated.clone();
     approximated.extend(warned.approximated);
 

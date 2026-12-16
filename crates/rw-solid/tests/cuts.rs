@@ -14,13 +14,13 @@ use rw_model::{
     EvalComponent, EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval,
     parse_source_with_warnings,
 };
+use rw_solid::SolidErrorKind;
 use rw_solid::mesh::check::shell_count;
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
-use rw_solid::produce::cut::{CUT_OVERSHOOT_MM, cut_children};
+use rw_solid::produce::cut::{CUT_OVERSHOOT_MM, CUT_REACH_MM, cut_children};
 use rw_solid::produce::{ProduceCtx, produce};
 use rw_solid::tree::{IDENTITY, Node, Op, bounds, contour_box};
 use rw_solid::write::stl::stl;
-use rw_solid::{SolidError, SolidErrorKind};
 
 const TOL: f64 = 0.01;
 
@@ -119,40 +119,6 @@ fn meshed(tree: &Node) -> MeshSolid {
     // R4.8: the solid is still closed once rounded to f32.
     stl(&solid, "ring_fwd").unwrap_or_else(|e| panic!("{e}"));
     solid
-}
-
-/// A checked solid, or a typed error that names the node: what a cut at
-/// exact tangency must give (F5). Never an unchecked mesh, never a panic.
-fn checked_or_typed(case: &str, tree: &Node) -> Option<MeshSolid> {
-    let typed = |e: &SolidError| {
-        assert!(
-            matches!(e.kind, SolidErrorKind::CheckFailed | SolidErrorKind::Kernel),
-            "{case}: {e:?}"
-        );
-        assert!(!e.message.is_empty(), "{case}: {e:?}");
-    };
-    match evaluate(tree, &options()) {
-        Ok(solid) => {
-            assert!(solid.volume > 0.0 && solid.parts >= 1, "{case}");
-            match stl(&solid, "ring_fwd") {
-                Ok(_) => {
-                    println!("{case}: a checked solid, {} mm^3", solid.volume);
-                    Some(solid)
-                }
-                Err(e) => {
-                    typed(&e);
-                    println!("{case}: a typed error from the f32 check: {e}");
-                    None
-                }
-            }
-        }
-        Err(e) => {
-            typed(&e);
-            assert!(e.node.is_some(), "{case}: {e:?}");
-            println!("{case}: a typed error: {e}");
-            None
-        }
-    }
 }
 
 /// R3.4: the mesh volume is within `2 x tolerance x area` of the analytic one.
@@ -428,19 +394,48 @@ mod cut {
     }
 
     #[test]
-    fn tangent_hole_gives_a_checked_solid_or_a_typed_error() {
+    fn tangent_hole_is_a_typed_error_naming_the_part() {
         // F5. 28 out: each hole touches the bore along a line. 38 out: each
-        // touches the outer surface from inside. Either way the model
-        // removes three whole holes.
+        // touches the outer surface from inside. The wall left along that
+        // line has no thickness, so the ring is no solid: within
+        // CUT_REACH_MM of touching, the cut is refused in plain words that
+        // name the part and the cut, never a mesh check or a kernel message.
+        for (radial, face) in [
+            (RING_BORE + VENT_R, "bore"),
+            (RING_OUTER - VENT_R, "outer surface"),
+        ] {
+            for d in [0.0, 1.0e-9, -1.0e-9, 1.0e-6, -1.0e-6, 1.0e-4, -1.0e-4] {
+                let model = kit_vents_at(radial + d);
+                let err = cut_children(
+                    &ctx(&model),
+                    component(&model, "ring_fwd"),
+                    ring_tree(&model),
+                )
+                .unwrap_err();
+                let case = format!("holes {radial}{d:+e} mm out: {err}");
+                assert_eq!(err.kind, SolidErrorKind::ZeroThickness, "{case}");
+                assert_eq!(err.component.as_deref(), Some("ring_fwd"), "{case}");
+                assert_eq!(err.node.as_deref(), Some("ring_fwd/cut/vents-1"), "{case}");
+                assert!(
+                    err.message.starts_with(&format!(
+                        "the cut `vents` only touches the {face} of `ring_fwd` along a line"
+                    )),
+                    "{case}"
+                );
+                assert!(!err.message.contains("triangle"), "{case}");
+            }
+        }
+        // A hundredth of a millimetre clear of either surface, or into it,
+        // is a wall or an opening the model asked for: a checked solid of
+        // the model's volume, three holes out.
         let analytic = ring_volume() - 3.0 * PI * VENT_R * VENT_R * RING_LENGTH;
         for radial in [RING_BORE + VENT_R, RING_OUTER - VENT_R] {
-            let model = kit_vents_at(radial);
-            let base = ring_tree(&model);
-            let (tree, count) = cut_ring(&model);
-            assert_eq!(count, 3, "a tangent hole is still a cut");
-            assert_eq!(cutters(&tree, &base).len(), 3);
-            let case = format!("holes {radial} mm out");
-            if let Some(solid) = checked_or_typed(&case, &tree) {
+            for d in [1.0e-2, -1.0e-2] {
+                let model = kit_vents_at(radial + d);
+                let (tree, count) = cut_ring(&model);
+                assert_eq!(count, 3);
+                let solid = meshed(&tree);
+                assert_eq!(solid.parts, 1, "holes {radial}{d:+} mm out");
                 keeps_the_ring_box(&solid);
                 within_bound(&solid, analytic);
             }
@@ -451,6 +446,33 @@ mod cut {
         let base = ring_tree(&model);
         let (tree, count) = cut_ring(&model);
         assert_eq!((count, &tree), (0, &base));
+    }
+
+    #[test]
+    fn hole_as_deep_as_the_ring_is_thick_goes_through_or_stops_short() {
+        // The kit's vents are exactly as long as the ring is thick. A hair
+        // either way still runs out through both faces (CUT_REACH_MM); a
+        // hundredth short is a blind pocket with a floor that thick.
+        let vents = "length = \"6 mm\"\nod = \"18 mm\"";
+        for d in [
+            0.0, 1.0e-9, -1.0e-9, 1.0e-6, -1.0e-6, 1.0e-4, -1.0e-4, 1.0e-2, -1.0e-2,
+        ] {
+            let model = kit_with(
+                vents,
+                &vents.replace("6 mm", &format!("{} mm", RING_LENGTH + d)),
+            );
+            let (tree, count) = cut_ring(&model);
+            assert_eq!(count, 3, "{d:+e}");
+            let solid = meshed(&tree);
+            assert_eq!(solid.parts, 1, "{d:+e}");
+            keeps_the_ring_box(&solid);
+            let depth = if d < -CUT_REACH_MM {
+                RING_LENGTH + d
+            } else {
+                RING_LENGTH
+            };
+            within_bound(&solid, ring_volume() - 3.0 * PI * VENT_R * VENT_R * depth);
+        }
     }
 
     #[test]

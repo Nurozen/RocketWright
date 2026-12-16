@@ -63,10 +63,64 @@ const MAX_TAB_JOIN_MM: f64 = 0.5;
 /// grid a tree is rounded to.
 const SNAP_MM: f64 = 2.0e-6;
 
+/// How far inside the end of a tab that ends inside the root the loft's
+/// copy below the root line is cut back, millimetres (a quarter of the tab,
+/// if that is less), so that no face of the loft lies in the plane of the
+/// tab's end face. Not for an airfoil: its copy is also cut down to the
+/// plate's faces, and with its end cut off the plate's end the STEP kernel
+/// wrote a solid that read back about 0.1 % larger (the `rw-occt-sys`
+/// sweep), while the mesh kernel joins it on the end without fault.
+const TAB_CUT_INSET_MM: f64 = 0.1;
+
+/// A tab end this close to a corner of the root section on the plate's
+/// faces is put on it, millimetres: the reach a cut or a slot end has
+/// (`cut::CUT_REACH_MM`). Closer than an STL file's f32 step the two cannot
+/// both be written.
+const FEATURE_SNAP_MM: f64 = 1.0e-3;
+
 /// One fin of a fin set, flat, with an instance transform per fin (roll,
 /// root radius, station, cant).
 /// cite: n/a extrude or loft of rw-geom's fin outline and sections (they cite their definitions there)
 pub fn fin_set(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Part, SolidError> {
+    fin_set_into(ctx, c, None)
+}
+
+/// [`fin_set`] for a merge (R2.3), with the fin reaching `depth_mm` (the
+/// fuse depth) below its root line along the whole root, so that it reaches
+/// into its parent; built in the fin's own frame, before any instance
+/// transform moves it.
+///
+/// A fin with a shaped section has its root section carried straight down
+/// as part of its own loft. A block under it (what `fuse` gives other
+/// children) would have flat faces on the section's surface (a rounded
+/// fin's flats, a hair inside an airfoil's thickest part), and once moved
+/// by a canted fin's transform the kernel leaves those almost-shared faces
+/// pinched, which reads as parts that share no volume. A canted square fin
+/// is united with that block here, where their shared faces are exact.
+/// `None` for a square fin without cant: `fuse` adds its block, as it
+/// always has.
+/// cite: n/a extrude or loft of rw-geom's fin outline and sections (they cite their definitions there)
+pub fn fin_set_fused(
+    ctx: &ProduceCtx<'_>,
+    c: &EvalComponent,
+    depth_mm: f64,
+) -> Option<Result<Part, SolidError>> {
+    let shaped = match &c.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => {
+            fins.cross_section != FinCrossSection::Square || snap_angle(fins.cant) != 0.0
+        }
+        _ => false,
+    };
+    (shaped && depth_mm > 0.0).then(|| fin_set_into(ctx, c, Some(depth_mm)))
+}
+
+fn fin_set_into(
+    ctx: &ProduceCtx<'_>,
+    c: &EvalComponent,
+    fuse_mm: Option<f64>,
+) -> Result<Part, SolidError> {
     let fins = match &c.shape {
         EvalShape::TrapezoidalFinSet { fins, .. }
         | EvalShape::EllipticalFinSet { fins, .. }
@@ -93,9 +147,27 @@ pub fn fin_set(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Part, SolidErr
         ));
     };
     let body = if fins.cross_section == FinCrossSection::Square {
-        square_fin(c, &outline, thickness)?
+        let plate = square_fin(c, &outline, thickness)?;
+        let root = root_run_mm(&c.shape);
+        match fuse_mm.map(snap_mm) {
+            Some(depth) if depth > 0.0 && root[1] > root[0] => {
+                let half = 0.5 * thickness;
+                let block = cuboid(
+                    format!("{}/fuse", c.id),
+                    &c.id,
+                    [root[0], -depth, -half],
+                    [root[1], 0.0, half],
+                );
+                let plate = Node {
+                    id: format!("{}/plate-fin", c.id),
+                    ..plate
+                };
+                Node::new(c.id.clone(), Some(&c.id), Op::Union(vec![plate, block]))
+            }
+            _ => plate,
+        }
     } else {
-        shaped_fin(ctx, c, fins)?
+        shaped_fin(ctx, c, fins, fuse_mm)?
     };
     let root = root_run_mm(&c.shape);
     Ok(Part {
@@ -246,13 +318,43 @@ fn tab_mm(fins: &EvalFinCommon, root: [f64; 2]) -> Option<(f64, f64, f64)> {
     (h > 0.0 && b > a).then_some((a, b, h))
 }
 
+/// Where along the chord (from the leading edge, millimetres) a section of
+/// `chord` has a corner on one of the plate faces `z = +-half`, short of its
+/// ends: the ends of a rounded section's flats. The ends of the chord are
+/// left out: a tab end there keeps the rule of [`tab_mm`], so that a tab
+/// that overlaps the root by a hair is not moved to only touch it.
+fn faces_meet_mm(section: &Contour2, chord: f64, half: f64) -> Vec<f64> {
+    let Contour2::Path { start, segs } = section else {
+        return Vec::new();
+    };
+    let mut corners = vec![*start];
+    for seg in segs {
+        match seg {
+            Seg2::Sampled { points, .. } => corners.extend(points.iter().copied()),
+            other => corners.extend(other.end()),
+        }
+    }
+    let (lo, hi) = (SNAP_MM, chord - SNAP_MM);
+    let mut out: Vec<f64> = corners
+        .iter()
+        .filter(|p| (p[1].abs() - half).abs() <= SNAP_MM && p[0] > lo && p[0] < hi)
+        .map(|p| p[0])
+        .collect();
+    out.sort_by(f64::total_cmp);
+    out.dedup();
+    out
+}
+
 /// A fin with a `rounded`, `airfoil` or `wedge` section: the loft through
 /// its span stations (one on each side of a step), cut down to the outline
-/// where the planform needs it, and joined to its tab.
+/// where the planform needs it, and joined to its tab. `fuse_mm` carries
+/// the root section that far below the root line along the whole root
+/// ([`fin_set_fused`]).
 fn shaped_fin(
     ctx: &ProduceCtx<'_>,
     c: &EvalComponent,
     fins: &EvalFinCommon,
+    fuse_mm: Option<f64>,
 ) -> Result<Node, SolidError> {
     let id = &c.id;
     let kind = fins.cross_section;
@@ -306,9 +408,38 @@ fn shaped_fin(
     // Half the tab's thickness, as the sections have it: the height of a
     // flat of a rounded section and of a wedge's trailing edge.
     let half = mm(0.5 * fins.thickness);
-    let tab = tab_mm(fins, root_run_mm(&c.shape)).filter(|_| root.y == 0.0);
+    let tab = tab_mm(fins, root_run_mm(&c.shape))
+        .filter(|_| root.y == 0.0)
+        .map(|(a, b, h)| {
+            // A tab end a hair from where the root section reaches the
+            // plate's faces (the end of a rounded section's flat) is put on
+            // it: the plate's corner would otherwise stand proud of the
+            // section by far less than any file can hold.
+            let contour = section_contour(kind, root.chord_m, fins.thickness, &params);
+            let meets = contour.map_or_else(Vec::new, |s| {
+                faces_meet_mm(&contour_mm(&s), root.chord, half)
+            });
+            let snap = |x: f64| {
+                meets
+                    .iter()
+                    .map(|m| root.x_le + m)
+                    .find(|m| (x - m).abs() <= FEATURE_SNAP_MM)
+                    .map_or(x, snap_mm)
+            };
+            (snap(a), snap(b), h)
+        })
+        .filter(|(a, b, _)| b > a);
     // How far the root section is copied below the root line.
-    let join = tab.map(|(_, _, h)| snap_mm((0.5 * h).min(MAX_TAB_JOIN_MM)));
+    // Kept along the whole root down to `fuse`; below that, only inside
+    // the tab.
+    let fuse = fuse_mm.filter(|d| *d > 0.0 && root.y == 0.0).map(snap_mm);
+    let join = match (
+        tab.map(|(_, _, h)| snap_mm((0.5 * h).min(MAX_TAB_JOIN_MM))),
+        fuse,
+    ) {
+        (Some(j), Some(d)) => Some(j.max(d)),
+        (j, d) => j.or(d),
+    };
     let notched = !spans.planform.is_empty();
     // The loft is the fin when nothing is cut from it or joined to it.
     let bare = !notched && tab.is_none();
@@ -361,30 +492,48 @@ fn shaped_fin(
     // where the tab reaches the end of the root section, so no cutter face
     // is flush with the section's edge.
     //
+    // Where the tab ends inside the root, the cut stops a little inside the
+    // tab's end (`TAB_CUT_INSET_MM`), never on it. Cut at the end itself,
+    // the loft's cut face would lie in the plane of the plate's end face,
+    // facing the same way, and the mesh kernel's union of two such faces can
+    // leave a triangle of no area along the root line (a wedge whose tab
+    // starts under the tip's leading edge did). The plate holds the strip
+    // in between anyway, so the union is the same solid.
+    //
     // A tab that overhangs an end of the root would hold that end of the
     // section, below the root line, inside the plate: a rounded end touching
     // the plate's faces, or a wedge's full-thickness trailing corners lying
     // on them, which an exact fuse leaves open or loses. So there the loft
-    // is cut back below the root line to `inset` inside the end, into
-    // the part of the section the plate holds anyway; the union is the
-    // same solid.
+    // is cut back below the root line to `inset` inside the end, into the
+    // part of the section the plate holds anyway; the union is the same
+    // solid.
     let reach = 2.0 * half + OVERSHOOT_MM;
     let (y0, y1) = (-(depth + OVERSHOOT_MM), 0.0);
+    // Fore and aft of the tab the loft is kept down to the fuse depth.
+    let y_ends = fuse.map_or(y1, |d| -d);
     let (x0, x1) = (root.x_le - OVERSHOOT_MM, root.x_te() + OVERSHOOT_MM);
     let inset = (2.0 * half).min(0.25 * (root.x_te() - root.x_le));
-    let fore = if a > root.x_le + SNAP_MM {
-        Some(a)
-    } else if a < root.x_le - SNAP_MM {
-        Some(snap_mm(root.x_le + inset))
+    // Inside the root, the cut stops this far inside the tab's end; an
+    // airfoil's on it (see `TAB_CUT_INSET_MM`).
+    let step = if kind == FinCrossSection::Airfoil {
+        0.0
     } else {
-        None
+        TAB_CUT_INSET_MM.min(0.25 * (b - a))
     };
-    let aft = if b < root.x_te() - SNAP_MM {
-        Some(b)
-    } else if b > root.x_te() + SNAP_MM {
-        Some(snap_mm(root.x_te() - inset))
-    } else {
+    let below = y_ends > y0 + OVERSHOOT_MM;
+    let fore = if !below || (a - root.x_le).abs() <= SNAP_MM {
         None
+    } else if a > root.x_le {
+        Some(snap_mm(a + step))
+    } else {
+        Some(snap_mm(root.x_le + inset))
+    };
+    let aft = if !below || (b - root.x_te()).abs() <= SNAP_MM {
+        None
+    } else if b < root.x_te() {
+        Some(snap_mm(b - step))
+    } else {
+        Some(snap_mm(root.x_te() - inset))
     };
     let mut cutters: Vec<Node> = Vec::new();
     if let Some(fore) = fore {
@@ -392,7 +541,7 @@ fn shaped_fin(
             format!("{id}/root-fore"),
             id,
             [x0, y0, -reach],
-            [fore, y1, reach],
+            [fore, y_ends, reach],
         ));
     }
     if let Some(aft) = aft {
@@ -400,7 +549,7 @@ fn shaped_fin(
             format!("{id}/root-aft"),
             id,
             [aft, y0, -reach],
-            [x1, y1, reach],
+            [x1, y_ends, reach],
         ));
     }
     if kind == FinCrossSection::Airfoil {

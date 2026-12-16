@@ -17,6 +17,11 @@ pub enum SolidErrorKind {
     UnknownComponent,
     /// The component's kind cannot be exported, or its solid has no volume.
     NotExportable,
+    /// The component has a solid, but a cut only touches one of its surfaces
+    /// along a line, which leaves a wall of no thickness. Unlike
+    /// [`SolidErrorKind::NotExportable`] it is never a reason to leave the
+    /// part out of a set: the user expects the part.
+    ZeroThickness,
     /// An option is outside its range (tolerance, slot clearance, bed), or
     /// the selection is empty where ids are required.
     InvalidRequest,

@@ -24,9 +24,10 @@
 //! off the axis) is subtracted as built.
 //!
 //! Tangency is not an extension case: a hole whose side only touches the
-//! parent's bore or outer surface along a line has no face to push. The
-//! backend then gives a checked solid or a typed error, never a part that
-//! has not passed the check.
+//! parent's bore or outer surface along a line has no face to push, and
+//! the wall it leaves there has no thickness, so the part is no solid. Such
+//! a hole (to within [`CUT_REACH_MM`]) is a [`SolidErrorKind::ZeroThickness`]
+//! error naming the parent and the cut.
 
 use rw_geom::det;
 use rw_model::EvalComponent;
@@ -89,7 +90,11 @@ const AXIS_TILT_TOL: f64 = 1.0e-9;
 /// Errors: a cut child that has no solid (a kind that is not exportable, a
 /// disc with no diameter, a producer that is not built yet) fails the whole
 /// part with the producer's error kind, naming the cut child as the
-/// component; a cut is never dropped silently. A `tree` with no bounds is
+/// component; a cut is never dropped silently. A cut beside the parent's
+/// axis that only touches its bore or outer surface along a line (to within
+/// [`CUT_REACH_MM`]) leaves a wall of no thickness: a
+/// [`SolidErrorKind::ZeroThickness`] error naming the parent as the
+/// component and the cutter as the node. A `tree` with no bounds is
 /// [`SolidErrorKind::InvalidTree`].
 /// cite: n/a boolean difference of extended child solids, no physics
 pub fn cut_children(
@@ -129,7 +134,7 @@ pub fn cut_children(
             let mut applied = false;
             for body in &part.bodies {
                 let name = format!("{}/cut/{}-{}", tree.id, body.id, n + 1);
-                if let Some(node) = cutter(&extent, body, m, &name, &child.id) {
+                if let Some(node) = cutter(&extent, body, m, &name, &child.id, &parent.id)? {
                     cutters.push(node);
                     applied = true;
                 }
@@ -214,32 +219,79 @@ fn keeps_x(m: &Mat34) -> bool {
 
 /// One body of one instance of a cut child as a cutter in the body frame,
 /// extended where it reaches the parent's bounds, or `None` when it lies
-/// clear of the parent and removes nothing.
-fn cutter(extent: &Extent, body: &Node, m: &Mat34, name: &str, child: &str) -> Option<Node> {
+/// clear of the parent and removes nothing. A hole that only touches the
+/// parent's bore or outer surface is an error ([`tangent_to`]).
+fn cutter(
+    extent: &Extent,
+    body: &Node,
+    m: &Mat34,
+    name: &str,
+    child: &str,
+    parent: &str,
+) -> Result<Option<Node>, SolidError> {
     // A cutter with no bounds holds no solid: it stays in, so that
     // evaluation names it, rather than vanishing here.
     if let Some(boxed) = bounds(body, m)
         && clear_of(&boxed, &extent.bbox)
     {
-        return None;
+        return Ok(None);
     }
     let mut solid = match revolve_along_x(body, m, false) {
-        Some((to_body, profile)) => reprofiled(body, extended(extent, &to_body, profile)?),
+        Some((to_body, profile)) => {
+            let Some(out) = extended(extent, &to_body, profile) else {
+                return Ok(None);
+            };
+            if let Some(face) = tangent_to(extent, &to_body, profile) {
+                return Err(SolidError::new(
+                    SolidErrorKind::ZeroThickness,
+                    format!(
+                        "the cut `{child}` only touches the {face} of `{parent}` along a \
+                         line, which leaves a wall of no thickness there, so the part is not \
+                         a solid"
+                    ),
+                )
+                .for_component(parent)
+                .at_node(name));
+            }
+            reprofiled(body, out)
+        }
         None => body.clone(),
     };
     prefix_ids(&mut solid, &format!("{name}/"));
     if *m == IDENTITY {
         solid.id = name.to_string();
-        return Some(solid);
+        return Ok(Some(solid));
     }
-    Some(Node {
+    Ok(Some(Node {
         id: name.to_string(),
         source: Some(child.to_string()),
         op: Op::Transform {
             m: *m,
             child: Box::new(solid),
         },
-    })
+    }))
+}
+
+/// Which surface of the parent a cutter that is a revolve beside the
+/// parent's axis only touches, if any: its outer surface touching the bore
+/// from outside, or the parent's outer surface from inside, to within
+/// [`CUT_REACH_MM`]. Either leaves a wall of no thickness along the line
+/// they share, which no mesh or file holds as a solid (two surfaces meeting
+/// at one edge), so it is refused rather than written as a part that
+/// fails the check. A cutter on the parent's axis has its faces pushed past
+/// the parent's instead ([`extended`]).
+fn tangent_to(extent: &Extent, to_body: &Mat34, profile: &Contour2) -> Option<&'static str> {
+    let ring = extent.ring?;
+    let (_, hi) = contour_box(profile);
+    let offset = [to_body[1][3] - ring.axis[0], to_body[2][3] - ring.axis[1]];
+    let off_axis = det::hypot(offset[0], offset[1]);
+    if off_axis <= CUT_REACH_MM {
+        return None;
+    }
+    if ring.inner > 0.0 && (off_axis - (ring.inner + hi[1])).abs() <= CUT_REACH_MM {
+        return Some("bore");
+    }
+    ((off_axis + hi[1] - ring.outer).abs() <= CUT_REACH_MM).then_some("outer surface")
 }
 
 /// True when the boxes share no volume worth the name along some axis.
@@ -580,7 +632,9 @@ mod tests {
         let ring = ring_extent();
         let body = revolve("vents", rect([314.0, 320.0], [0.0, 9.0]));
         let m = translation([0.0, 0.0, 33.0]);
-        let node = cutter(&ring, &body, &m, "ring/cut/vents-2", "vents").unwrap();
+        let node = cutter(&ring, &body, &m, "ring/cut/vents-2", "vents", "ring")
+            .unwrap()
+            .unwrap();
         assert_eq!(node.id, "ring/cut/vents-2");
         assert_eq!(node.source.as_deref(), Some("vents"));
         let Op::Transform { m: got, child } = &node.op else {
@@ -591,12 +645,21 @@ mod tests {
         assert_eq!(child.source.as_deref(), Some("vents"));
         // Not moved: the solid itself takes the name.
         let groove = revolve("groove", rect([314.0, 320.0], [30.0, 35.0]));
-        let node = cutter(&ring, &groove, &IDENTITY, "ring/cut/groove-1", "groove").unwrap();
+        let node = cutter(
+            &ring,
+            &groove,
+            &IDENTITY,
+            "ring/cut/groove-1",
+            "groove",
+            "ring",
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(node.id, "ring/cut/groove-1");
         assert!(matches!(node.op, Op::Revolve { .. }));
         // Touching the aft face from behind: clear.
         let behind = revolve("vents", rect([320.0, 326.0], [0.0, 9.0]));
-        assert_eq!(cutter(&ring, &behind, &m, "n", "vents"), None);
+        assert_eq!(cutter(&ring, &behind, &m, "n", "vents", "ring"), Ok(None));
     }
 
     #[test]

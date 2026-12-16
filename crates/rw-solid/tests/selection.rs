@@ -150,6 +150,21 @@ const BODY_CHILDREN: [&str; 10] = [
     "ring_aft",
 ];
 
+/// F5: a ring whose vent holes only touch its rim is a part the user expects,
+/// so a set that holds it fails by name; it is not left out with a reason.
+#[test]
+fn a_ring_with_a_tangent_cut_fails_the_set_it_is_in() {
+    let model = model_of(&KIT.replacen("radial = \"33 mm\"", "radial = \"38 mm\"", 1));
+    let e = plan(
+        &model,
+        &with_children(&["body"], PartFormat::Stl),
+        BuildCaps { step: false },
+    )
+    .unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::ZeroThickness, "{e}");
+    assert_eq!(e.component.as_deref(), Some("ring_fwd"));
+}
+
 #[test]
 fn plan_body_with_children_is_ten_solids_in_station_order() {
     let model = kit();
