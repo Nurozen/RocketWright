@@ -67,8 +67,8 @@ const AXIS_TILT_TOL: f64 = 1.0e-9;
 /// - The cut children are the components of `ctx.model` with `cut = true`
 ///   whose `parent` is `parent.id`, in model order. Each is built by
 ///   [`crate::produce::produce`], so a cutter with a bore removes its wall
-///   and leaves what is inside the bore. A cut child's own cut children are
-///   not looked at.
+///   and leaves what is inside the bore. A cut child with cut children of
+///   its own is refused (see Errors).
 /// - With no cutter to apply, `tree` comes back unchanged (the same node)
 ///   with a count of 0. Otherwise the result is a node named
 ///   `<tree.id>/cut` with `tree.source`, holding [`Op::Difference`] with
@@ -90,7 +90,13 @@ const AXIS_TILT_TOL: f64 = 1.0e-9;
 /// Errors: a cut child that has no solid (a kind that is not exportable, a
 /// disc with no diameter, a producer that is not built yet) fails the whole
 /// part with the producer's error kind, naming the cut child as the
-/// component; a cut is never dropped silently. A cut beside the parent's
+/// component; a cut is never dropped silently. A cut child that has a cut
+/// child of its own (a cut attached to a cut tube's inner anchor) is
+/// [`SolidErrorKind::Unsupported`], naming that inner cut: the model gives
+/// it no single meaning (mass takes its volume off the rocket as for any
+/// cut, while the viewport's cut preview leaves it out because its parent
+/// is a cutter), so neither subtracting it from the cutter nor ignoring it
+/// would be the model's solid (C5). A cut beside the parent's
 /// axis that only touches its bore or outer surface along a line (to within
 /// [`CUT_REACH_MM`]) leaves a wall of no thickness: a
 /// [`SolidErrorKind::ZeroThickness`] error naming the parent as the
@@ -122,6 +128,26 @@ pub fn cut_children(
     let mut cutters = Vec::new();
     let mut count: u32 = 0;
     for child in children {
+        if let Some(inner) = ctx
+            .model
+            .components
+            .iter()
+            .find(|c| c.cut && c.parent.as_deref() == Some(child.id.as_str()))
+        {
+            return Err(SolidError::new(
+                SolidErrorKind::Unsupported,
+                format!(
+                    "the cut `{inner}` is attached inside the cut `{child}`, and a cut of a cut \
+                     has no single meaning (its mass is taken off the rocket, while the 3D view \
+                     leaves it out), so `{parent}` cannot be exported with it: attach `{inner}` \
+                     to `{parent}` itself",
+                    inner = inner.id,
+                    child = child.id,
+                    parent = parent.id,
+                ),
+            )
+            .for_component(inner.id.clone()));
+        }
         let part = produce(ctx, child).map_err(|e| {
             let message = format!("this cut of {} has no solid: {}", parent.id, e.message);
             let mut e = SolidError { message, ..e };

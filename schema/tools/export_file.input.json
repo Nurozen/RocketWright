@@ -1,5 +1,6 @@
 {
   "type": "object",
+  "additionalProperties": false,
   "properties": {
     "format": {
       "$ref": "#/$defs/ExportFormat"
@@ -160,6 +161,17 @@
     "dry_run": {
       "type": "boolean",
       "description": "Compute the export and return the full result, but write nothing.\n`path` may then be omitted; the result's paths are bare file names."
+    },
+    "approved": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExportApproval"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The `approval` of the dry run the person approved, sent back as it\ncame. The export then writes only if the model and its files are\nstill the ones that dry run reported; otherwise it is a `conflict`\nerror and nothing is written. Optional: without it the export writes\nwhat the current model gives."
     }
   },
   "required": [
@@ -199,6 +211,29 @@
         "design"
       ],
       "description": "The frame a part export's solids are written in. `print`: ready for the\nprinter, each solid resting on z = 0 and centred on the X and Y origin.\n`design`: the rocket's body frame, untouched, so parts exported\nseparately reassemble in CAD."
+    },
+    "ExportApproval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model_hash": {
+          "type": "string",
+          "description": "The evaluated model's `model_hash`.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The bare names of the files, in the order written (`fins-1.stl`,\n`fins-2.stl`; `rocket.glb` for a whole-rocket export), whatever\nfolder or file `path` names."
+        }
+      },
+      "required": [
+        "model_hash",
+        "files"
+      ],
+      "description": "What a dry run computed, for binding the write the person approves to\nit: the model it read and the files it would write. A dry run returns it\nas `approval`; the write sends it back as `approved`."
     }
   }
 }

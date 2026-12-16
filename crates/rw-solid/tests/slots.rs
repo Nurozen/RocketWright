@@ -4,13 +4,13 @@
 //! The kit's `fins` are three, 3 mm thick, with a tab 60 mm long and 4 mm
 //! high through a wall between radius 47 and 49.
 
-use rw_geom::contours::component_contours;
 use rw_geom::segments::circle_segments;
 use rw_model::{
     EvalComponent, EvalFinCommon, EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval,
     parse_source_with_warnings,
 };
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
+use rw_solid::produce::revolved::section;
 use rw_solid::produce::slot::{SLOT_OVERSHOOT_MM, tab_slots};
 use rw_solid::produce::{ProduceCtx, produce};
 use rw_solid::tree::{
@@ -563,7 +563,7 @@ tab = { height = "4 mm", length = "20 mm", offset = "10 mm" }
     let fins = component(&model, "fins");
     assert_eq!(fins.parent.as_deref(), Some("flare"));
     // The flare's own solid: its typed meridian at its station.
-    let contours = component_contours(&flare.shape, TOL / 1000.0);
+    let contours = section(flare, TOL).expect("closes");
     assert_eq!(contours.len(), 1);
     let base = Node::new(
         "flare",
@@ -573,9 +573,10 @@ tab = { height = "4 mm", length = "20 mm", offset = "10 mm" }
         },
     );
 
-    let root = fins.anchors.iter().find(|a| a.name == "root_le").unwrap().r * 1000.0;
-    // 12 mm along a cone that widens 19 mm in 60 mm.
-    assert!((root - (30.0 + 19.0 * 12.0 / 60.0)).abs() < 1e-6, "{root}");
+    // The model stands the fin at the flare's radius at the middle of its
+    // root, 12 + 20 mm along a cone that widens 19 mm in 60 mm.
+    let root = model_root_radius(&model, "fins");
+    assert!((root - (30.0 + 19.0 * 32.0 / 60.0)).abs() < 1e-6, "{root}");
     let (tree, count) = tab_slots(&ctx(&model), flare, base.clone(), 0.2, &[]).unwrap();
     assert_eq!(count, 4);
     assert_eq!(tree.id, "flare/slotted");
@@ -613,5 +614,98 @@ tab = { height = "4 mm", length = "20 mm", offset = "10 mm" }
         (whole.volume - solid.volume - inside).abs() < 1e-6,
         "{} removed, {inside} inside the boxes",
         whole.volume - solid.volume
+    );
+}
+
+/// The radius the model's own geometry (`rw_geom::build`, what the viewport
+/// draws and mass uses) stands a fin set at, millimetres.
+fn model_root_radius(model: &EvaluatedModel, id: &str) -> f64 {
+    rw_geom::build(model)
+        .components
+        .into_iter()
+        .find(|g| g.id == id)
+        .and_then(|g| g.fins)
+        .expect("a fin set")
+        .root_radius
+        * 1000.0
+}
+
+#[test]
+fn slot_and_fin_on_a_cone_stand_where_the_model_puts_the_fin() {
+    // C3: a square fin on a conical nose 200 mm long on a 100 mm base, its
+    // root over stations 80 to 120 mm and a tab 5 mm deep over 95 to
+    // 105 mm. The model stands the fin at the nose's radius at the middle
+    // of its root: 50 x 100 / 200 = 25 mm. The fin, its slot and a merge all
+    // take that radius, not the base radius of 50 mm.
+    let model = model_of(
+        r#"
+schema = 1
+name = "Cone fins"
+
+[c.nose]
+type = "nose_cone"
+shape = "conical"
+length = "200 mm"
+od = "100 mm"
+thickness = "2 mm"
+
+[c.fins]
+type = "trapezoidal_fin_set"
+attach = { to = "nose.tip", at = "root_le", offset = "80 mm" }
+count = 3
+root_chord = "40 mm"
+tip_chord = "20 mm"
+span = "30 mm"
+sweep = "10 mm"
+thickness = "3 mm"
+cross_section = "square"
+tab = { height = "5 mm", length = "10 mm", offset = "15 mm" }
+"#,
+    );
+    assert_eq!(model.components.len(), 2, "{:#?}", model.diagnostics);
+    let want = model_root_radius(&model, "fins");
+    assert!((want - 25.0).abs() < 1e-9, "{want}");
+    let nose = component(&model, "nose");
+    let fins = component(&model, "fins");
+    assert_eq!(fins.parent.as_deref(), Some("nose"));
+    assert!((fins.x_fore - 0.08).abs() < 1e-12, "{}", fins.x_fore);
+
+    // The fin: each instance moves the root line out to 25 mm.
+    let part = produce(&ctx(&model), fins).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(part.instances.len(), 3);
+    for m in &part.instances {
+        let r = (m[1][3] * m[1][3] + m[2][3] * m[2][3]).sqrt();
+        assert!((r - want).abs() < 1e-6, "fin root at {r} mm");
+    }
+
+    // The slot: from 25 - 5 - 0.2 mm out to 1 mm past the nose's largest
+    // radius, under the same transform as the fin.
+    let tree = tree_of(&model, "nose");
+    let (slotted, count) = tab_slots(&ctx(&model), nose, tree.clone(), 0.2, &[]).unwrap();
+    assert_eq!(count, 3);
+    let (_, cutters) = parts(&slotted);
+    for (cutter, fin) in cutters.iter().zip(&part.instances) {
+        let (m, lo, hi, width) = cutter_box(cutter);
+        // The box is the fin's frame moved half its width down the fin's
+        // own Z, so it straddles the fin.
+        for i in 0..3 {
+            for j in 0..3 {
+                assert!((m[i][j] - fin[i][j]).abs() < 1e-12, "{m:?} {fin:?}");
+            }
+            let want = fin[i][3] - 0.5 * width * fin[i][2];
+            assert!((m[i][3] - want).abs() < 1e-9, "{m:?} {fin:?}");
+        }
+        assert_eq!(lo, [14.8, -5.2]);
+        assert!((want + hi[1] - 51.0).abs() < 2e-6, "{}", want + hi[1]);
+    }
+    // It cuts the nose's wall: the wall between radius 23.5 and 26.25 mm
+    // over the tab (the cone's radius at 94.8 and 105.2 mm, less 2 mm
+    // along the normal) lies inside the box.
+    let whole = meshed(&tree);
+    let cut = meshed(&slotted);
+    assert!(
+        whole.volume - cut.volume > 3.0 * 10.0 * 3.0,
+        "{}",
+        whole.volume - cut.volume
     );
 }

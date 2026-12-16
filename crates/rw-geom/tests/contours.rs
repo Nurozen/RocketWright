@@ -9,6 +9,7 @@ use std::f64::consts::PI;
 
 use common::{close, comp, model};
 use rw_geom::fins::{polygon_area_signed, tab_polygon, trapezoid_planform};
+use rw_geom::meridian::Cavity;
 use rw_geom::segments::{Contour2, Point2, Seg2};
 use rw_geom::{ComponentGeometry, build, component_contours, contours_supported, fin_outline};
 use rw_model::{EvalComponent, EvaluatedModel};
@@ -166,7 +167,7 @@ fn tube_contours_revolve_to_the_mass_volume() {
     ] {
         let shape = &eval(&m, id).shape;
         assert!(contours_supported(shape), "{id}");
-        let contours = component_contours(shape, TOL);
+        let contours = component_contours(shape, TOL, Cavity::Offset).expect("closes");
         assert_eq!(contours.len(), 1, "{id}: one connected region");
         assert_eq!(contours[0].validate(0.0), Ok(()), "{id}");
         let p = corners(&contours[0]);
@@ -198,7 +199,8 @@ fn kit_ring_and_body_volumes_match_the_gold_parts() {
         ("body", PI * (49.0 * 49.0 - 47.0 * 47.0) * 240.0),
         ("ring_fwd", PI * (47.0 * 47.0 - 19.0 * 19.0) * 6.0),
     ] {
-        let contours = component_contours(&eval(&m, id).shape, TOL);
+        let contours =
+            component_contours(&eval(&m, id).shape, TOL, Cavity::Offset).expect("closes");
         let v = revolved_volume(&corners(&contours[0])) * 1.0e9;
         assert!(close(v, mm3, 1e-12), "{id}: {v} vs {mm3}");
     }
@@ -268,12 +270,22 @@ fn kinds_without_a_typed_contour_give_none() {
     for id in ["chute", "fins"] {
         let shape = &eval(&m, id).shape;
         assert!(!contours_supported(shape), "{id}");
-        assert!(component_contours(shape, TOL).is_empty(), "{id}");
+        assert!(
+            component_contours(shape, TOL, Cavity::Offset)
+                .expect("closes")
+                .is_empty(),
+            "{id}"
+        );
     }
     // The nose has a typed meridian (see `tests/meridians.rs`).
     let nose = &eval(&m, "nose").shape;
     assert!(contours_supported(nose));
-    assert_eq!(component_contours(nose, TOL).len(), 1);
+    assert_eq!(
+        component_contours(nose, TOL, Cavity::Offset)
+            .expect("closes")
+            .len(),
+        1
+    );
     for id in ["nose", "chute", "body", "ring_fwd"] {
         assert_eq!(fin_outline(&eval(&m, id).shape, TOL), None, "{id}");
     }
@@ -282,7 +294,8 @@ fn kinds_without_a_typed_contour_give_none() {
 #[test]
 fn contours_serialize_as_plain_lines() {
     let m = kit();
-    let contours = component_contours(&eval(&m, "ring_fwd").shape, TOL);
+    let contours =
+        component_contours(&eval(&m, "ring_fwd").shape, TOL, Cavity::Offset).expect("closes");
     let text = serde_json::to_string(&contours).expect("json");
     assert_eq!(
         text,
@@ -294,4 +307,141 @@ fn contours_serialize_as_plain_lines() {
     );
     let back: Vec<Contour2> = serde_json::from_str(&text).expect("back");
     assert_eq!(back, contours);
+}
+
+/// `model_outer` and `host_radius` are the display geometry's own outline
+/// and host radius: every fin set, lug and tube fin set on a nose, a
+/// transition and a tube stands where `build` stands it, and every body's
+/// outline is `build`'s less its station.
+#[test]
+fn host_radius_twin_is_the_models() {
+    use rw_geom::contours::host_radius;
+    use rw_geom::meridian::model_outer;
+
+    let shoulder = json!({ "length": 0.03, "od": 0.05, "thickness": 0.002, "capped": true });
+    let fin = |kind: Value| {
+        let mut f = json!({
+            "count": 3, "thickness": 0.003, "cross_section": "square", "cant": 0.0,
+            "fillet_radius": 0.0, "tab": null
+        });
+        for (k, v) in kind.as_object().unwrap() {
+            f[k] = v.clone();
+        }
+        f
+    };
+    let trap = || {
+        fin(json!({
+            "type": "trapezoidal_fin_set", "root_chord": 0.06, "tip_chord": 0.03,
+            "span": 0.04, "sweep": 0.02
+        }))
+    };
+    // A closed freeform outline with a repeated point, whose root runs
+    // from 0.01 to 0.07.
+    let free = || {
+        fin(json!({
+            "type": "freeform_fin_set",
+            "points": [[0.01, 0.0], [0.03, 0.04], [0.03, 0.04], [0.07, 0.0], [0.01, 0.0]]
+        }))
+    };
+    let mut comps = Vec::new();
+    for (k, shape) in ["conical", "ogive", "haack", "power", "ellipsoid"]
+        .into_iter()
+        .enumerate()
+    {
+        let x0 = k as f64;
+        let nose = format!("nose_{k}");
+        comps.push(comp(
+            &nose,
+            None,
+            x0,
+            x0 + 0.2,
+            json!({
+                "type": "nose_cone", "shape": shape, "shape_param": 0.5, "length": 0.2,
+                "od": 0.054, "thickness": 0.002, "shoulder": shoulder
+            }),
+        ));
+        let flare = format!("flare_{k}");
+        comps.push(comp(
+            &flare,
+            None,
+            x0 + 0.5,
+            x0 + 0.6,
+            json!({
+                "type": "transition", "shape": shape, "shape_param": 0.5, "length": 0.1,
+                "fore_od": 0.03, "aft_od": 0.06, "thickness": 0.0015,
+                "fore_shoulder": shoulder, "aft_shoulder": null
+            }),
+        ));
+        comps.push(comp(
+            &format!("tf_{k}"),
+            Some(&nose),
+            x0 + 0.05,
+            x0 + 0.11,
+            trap(),
+        ));
+        comps.push(comp(
+            &format!("ff_{k}"),
+            Some(&flare),
+            x0 + 0.51,
+            x0 + 0.58,
+            free(),
+        ));
+        comps.push(comp(
+            &format!("lug_{k}"),
+            Some(&nose),
+            x0 + 0.1,
+            x0 + 0.15,
+            tube("launch_lug", 0.05, 0.008, 0.0065),
+        ));
+        comps.push(comp(
+            &format!("tubes_{k}"),
+            Some(&flare),
+            x0 + 0.52,
+            x0 + 0.56,
+            json!({ "type": "tube_fin_set", "count": 4, "length": 0.04, "od": 0.01, "id": 0.008 }),
+        ));
+    }
+    comps.push(comp(
+        "tube",
+        None,
+        10.0,
+        10.5,
+        tube("body_tube", 0.5, 0.054, 0.05),
+    ));
+    comps.push(comp("tube_fins", Some("tube"), 10.4, 10.46, trap()));
+    let m = model(comps, 0.054);
+    let built = build(&m);
+    let mut checked = 0;
+    for c in &m.components {
+        let g = built.components.iter().find(|g| g.id == c.id).unwrap();
+        match &c.shape {
+            rw_model::EvalShape::NoseCone { .. }
+            | rw_model::EvalShape::Transition { .. }
+            | rw_model::EvalShape::BodyTube { .. } => {
+                let ours = model_outer(&c.shape);
+                assert_eq!(ours.len(), g.outer.len(), "{}", c.id);
+                for (p, q) in ours.iter().zip(&g.outer) {
+                    assert!((p[0] + c.x_fore - q.x).abs() < 1e-12, "{} {p:?}", c.id);
+                    assert!((p[1] - q.r).abs() < 1e-12, "{} {p:?}", c.id);
+                }
+            }
+            rw_model::EvalShape::TrapezoidalFinSet { .. }
+            | rw_model::EvalShape::FreeformFinSet { .. } => {
+                let [a, b] = rw_geom::contours::fin_root(&c.shape).unwrap();
+                let ours = host_radius(&m.components, c, c.x_fore + 0.5 * (a + b));
+                let want = g.fins.as_ref().unwrap().root_radius;
+                assert!((ours - want).abs() < 1e-12, "{}: {ours} {want}", c.id);
+                assert!(want > 0.0 && want < 0.03, "{}: {want}", c.id);
+            }
+            rw_model::EvalShape::LaunchLug { length, od, .. }
+            | rw_model::EvalShape::TubeFinSet { length, od, .. } => {
+                let ours = host_radius(&m.components, c, c.x_fore + 0.5 * length) + 0.5 * od;
+                let want = g.instances[0].offset[1].hypot(g.instances[0].offset[2]);
+                assert!((ours - want).abs() < 1e-12, "{}: {ours} {want}", c.id);
+            }
+            _ => continue,
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 32);
 }

@@ -15,7 +15,7 @@ use rw_model::{
     EvalComponent, EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
 };
 use rw_solid::outline::outline;
-use rw_solid::produce::ProduceCtx;
+use rw_solid::produce::{ProduceCtx, apply_cuts, produce};
 use rw_solid::tree::{Contour2, Region2, Seg2};
 use rw_solid::write::dxf::dxf;
 use rw_solid::write::svg::svg;
@@ -58,12 +58,18 @@ fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
     model.components.iter().find(|c| c.id == id).expect(id)
 }
 
+/// The outline of the first instance of `id`, read from its solid with its
+/// cuts made, as the planner reads it.
 fn outline_of(model: &EvaluatedModel, id: &str) -> Result<Region2, SolidError> {
     let ctx = ProduceCtx {
         model,
         tolerance_mm: TOL,
     };
-    outline(&ctx, component(model, id))
+    let c = component(model, id);
+    let part = produce(&ctx, c)?;
+    let tree = part.body_at(0, 0).expect("a body at the first instance");
+    let (tree, _) = apply_cuts(&ctx, c, tree)?;
+    outline(&ctx, c, &tree)
 }
 
 fn region(model: &EvaluatedModel, id: &str) -> Region2 {
@@ -364,4 +370,100 @@ fn outline_writes_kit_files_for_the_judge() {
         std::fs::write(dir.join(format!("{id}.svg")), kit_file(id, svg).text).unwrap();
     }
     println!("wrote four files to {}", dir.display());
+}
+
+// ---------------------------------------------------------------- instances
+
+/// The area a region encloses: its outer circle less its holes, every
+/// contour a circle (a disc's outline).
+fn disc_area(r: &Region2) -> f64 {
+    let area = |c: &Contour2| std::f64::consts::PI * circle(c).1 * circle(c).1;
+    area(&r.outer) - r.holes.iter().map(area).sum::<f64>()
+}
+
+/// Holes through a closed, connected triangle mesh: its genus, from
+/// Euler's formula `V - E + F = 2 - 2 g`.
+fn genus(mesh: &rw_solid::mesh::MeshSolid) -> i64 {
+    let mut edges = std::collections::BTreeSet::new();
+    for t in &mesh.triangles {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            edges.insert((a.min(b), a.max(b)));
+        }
+    }
+    let used: std::collections::BTreeSet<u32> = mesh.triangles.iter().flatten().copied().collect();
+    let chi = used.len() as i64 - edges.len() as i64 + mesh.triangles.len() as i64;
+    (2 - chi) / 2
+}
+
+/// C2, G2: the forward ring as two instances 30 mm apart, and the vents
+/// moved 30 mm aft so that they pass through the second ring only. Every
+/// instance's outline holds what its own solid holds: the same number of
+/// holes, and the same area (the solid's volume over its 6 mm length, within
+/// R3.4's bound).
+#[test]
+fn outline_of_every_instance_holds_that_instance_s_own_cuts() {
+    use rw_solid::mesh::{MeshOptions, evaluate};
+    use rw_solid::plan::{Instances, PartFormat, PartRequest};
+    use rw_solid::{BuildCaps, plan};
+    let text = KIT
+        .replacen(
+            "id = \"38 mm\"\n\n[c.ring_aft]",
+            "id = \"38 mm\"\ninstances = { count = 2, pattern = \"linear\", spacing = \"30 mm\" }\n\n[c.ring_aft]",
+            1,
+        )
+        .replacen(VENTS_AT, &VENTS_AT.replace("at = \"fore\",", "at = \"fore\", offset = \"30 mm\","), 1);
+    let model = model_of(&text);
+    assert!(
+        model
+            .diagnostics
+            .iter()
+            .all(|d| !d.code.starts_with("RW-E")),
+        "{:#?}",
+        model.diagnostics
+    );
+    let mut holes_seen = Vec::new();
+    for format in [PartFormat::Dxf, PartFormat::Svg, PartFormat::Stl] {
+        let p = plan(
+            &model,
+            &PartRequest {
+                components: vec!["ring_fwd".to_string()],
+                format,
+                instances: Instances::All,
+                ..PartRequest::default()
+            },
+            BuildCaps::default(),
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(p.solids.len(), 2);
+        for s in &p.solids {
+            let r = s.outline.as_ref().expect("a ring has an outline");
+            let mesh = evaluate(
+                &s.placed(),
+                &MeshOptions {
+                    tolerance_mm: TOL,
+                    segments: s.segments,
+                },
+            )
+            .unwrap_or_else(|e| panic!("{}: {e}", s.name));
+            assert_eq!(mesh.parts, 1);
+            // The bore and every vent: one hole of the outline each.
+            assert_eq!(
+                genus(&mesh),
+                r.holes.len() as i64,
+                "{} ({format:?}): the solid and its outline disagree on holes",
+                s.name
+            );
+            let bound = 2.0 * TOL * mesh.area;
+            assert!(
+                (disc_area(r) * 6.0 - mesh.volume).abs() < bound,
+                "{}: outline area {} x 6 vs volume {}",
+                s.name,
+                disc_area(r),
+                mesh.volume
+            );
+            holes_seen.push(r.holes.len());
+        }
+    }
+    // The first ring has only its bore; the second its bore and three vents.
+    assert_eq!(holes_seen, [1, 4, 1, 4, 1, 4]);
 }

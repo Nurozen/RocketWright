@@ -237,6 +237,32 @@ fn applied(solids: &[Value], names: &[&str]) -> String {
     out
 }
 
+/// `, 1 of 3`: a solid that is one instance of a set (`instances: one`),
+/// so a person does not take one fin for the whole set. A file of several
+/// such solids names each (`, fins 1 of 3, fins_airfoil 1 of 3`).
+fn one_of_set(solids: &[Value], names: &[&str]) -> String {
+    let held: Vec<&Value> = solids
+        .iter()
+        .filter(|s| names.is_empty() || s["name"].as_str().is_some_and(|n| names.contains(&n)))
+        .collect();
+    let several = held.len() > 1;
+    let mut out = String::new();
+    for s in held {
+        let Some(n) = s["instance_count"].as_u64() else {
+            continue;
+        };
+        if s.get("instance").is_some_and(|i| !i.is_null()) {
+            continue;
+        }
+        if several {
+            out.push_str(&format!(", {} 1 of {n}", s["name"].as_str().unwrap_or("?")));
+        } else {
+            out.push_str(&format!(", 1 of {n}"));
+        }
+    }
+    out
+}
+
 /// What `rw export` prints: one line per file (with its size in mm for a
 /// part export, and the cuts and tab slots applied when there are any), then
 /// what was skipped and why, or approximated, then warnings.
@@ -272,7 +298,8 @@ fn export_human(v: &Value) -> String {
                 } else {
                     let path = f["path"].as_str().unwrap_or("").to_ascii_lowercase();
                     let flat = path.ends_with(".dxf") || path.ends_with(".svg");
-                    size_mm(solids, &names, flat).map(|s| s + &applied(solids, &names))
+                    size_mm(solids, &names, flat)
+                        .map(|s| s + &applied(solids, &names) + &one_of_set(solids, &names))
                 };
                 lines.push(line(f, size));
             }
@@ -545,6 +572,28 @@ mod tests {
             ),
             "{}",
             export_human(&one)
+        );
+
+        // G4: one fin of a set of three says so; `fins-2` of `instances:
+        // all` names itself.
+        let mut set = parts.clone();
+        set["solids"][1]["instance_count"] = json!(3);
+        let lines: Vec<String> = export_human(&set).lines().map(str::to_string).collect();
+        assert_eq!(
+            lines[1],
+            format!("wrote out/fins.stl: 100 x 84 x 3 mm, 1 of 3 (1484 bytes, sha256 {sha})")
+        );
+        let mut all = set.clone();
+        all["solids"][1]["instance"] = json!(2);
+        assert!(!export_human(&all).contains("1 of 3"));
+        let mut both = set.clone();
+        both["solids"][0]["instance_count"] = json!(2);
+        both["files"] =
+            json!([{"path": "kit.3mf", "bytes": 5, "sha256": sha, "solids": ["body", "fins"]}]);
+        assert!(
+            export_human(&both).contains(", body 1 of 2, fins 1 of 3 ("),
+            "{}",
+            export_human(&both)
         );
     }
 }

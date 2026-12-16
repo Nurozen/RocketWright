@@ -17,7 +17,7 @@ use rw_model::{
 };
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::place::Rest;
-use rw_solid::produce::small::{launch_lug, rail_button, tube_fin_set};
+use rw_solid::produce::small::{host_radius_mm, launch_lug, rail_button, tube_fin_set};
 use rw_solid::produce::{Part, ProduceCtx, produce};
 use rw_solid::tree::{IDENTITY, Op, apply, contour_box};
 use rw_solid::{SolidErrorKind, Topology};
@@ -321,4 +321,75 @@ fn small_producers_refuse_what_they_cannot_build() {
     // The identity is never an instance of a part off the axis.
     let part = launch_lug(&self::ctx(&kit()), component(&kit(), "lug")).unwrap();
     assert!(part.instances.iter().all(|m| *m != IDENTITY));
+}
+
+/// C3's sibling: a tube fin set on a conical nose stands where the model's
+/// geometry stands it, on the cone under its middle, not at the radius of
+/// its fore anchor; and the surface a lug or a rail button is fused down to
+/// is the cone under its middle too. The nose is 200 mm long on a 100 mm
+/// base, so its radius at station `x` is `x / 4`.
+#[test]
+fn small_parts_on_a_cone_stand_where_the_model_puts_them() {
+    let model = evaluated(
+        "cone",
+        r#"
+schema = 1
+name = "Cone parts"
+
+[c.nose]
+type = "nose_cone"
+shape = "conical"
+length = "200 mm"
+od = "100 mm"
+thickness = "2 mm"
+
+[c.lug]
+type = "launch_lug"
+attach = { to = "nose.tip", at = "fore", offset = "80 mm" }
+length = "40 mm"
+od = "10 mm"
+id = "8 mm"
+
+[c.tubes]
+type = "tube_fin_set"
+attach = { to = "nose.tip", at = "fore", offset = "120 mm" }
+count = 3
+length = "40 mm"
+od = "12 mm"
+id = "10 mm"
+
+[c.button]
+type = "rail_button"
+attach = { to = "nose.tip", at = "fore", offset = "150 mm" }
+od = "11 mm"
+id = "6 mm"
+height = "10 mm"
+"#,
+    );
+    assert_eq!(model.components.len(), 4, "{:#?}", model.diagnostics);
+    let r = |m: &rw_solid::tree::Mat34| (m[1][3] * m[1][3] + m[2][3] * m[2][3]).sqrt();
+    // Tube fins: the cone's radius at 140 mm, 35 mm, plus 6 mm.
+    let tubes = tube_fin_set(&ctx(&model), component(&model, "tubes")).unwrap();
+    let g = geometry(&model, "tubes");
+    assert_eq!(tubes.instances.len(), g.instances.len());
+    for (m, i) in tubes.instances.iter().zip(&g.instances) {
+        assert!(
+            (i.offset[1].hypot(i.offset[2]) * 1000.0 - 41.0).abs() < 1e-6,
+            "{i:?}"
+        );
+        assert!((r(m) - 41.0).abs() < 1e-6, "{m:?}");
+    }
+    // The model gives the lug and the button a radial of their own, and
+    // they stand at it; the surface under them is the cone's at their
+    // middle, 100 mm and 155.5 mm down.
+    let nose = component(&model, "nose");
+    for (id, middle) in [("lug", 100.0), ("button", 155.5)] {
+        let c = component(&model, id);
+        let surface = host_radius_mm(Some(nose), c);
+        assert!((surface - middle / 4.0).abs() < 1e-6, "{id}: {surface}");
+    }
+    let lug = launch_lug(&ctx(&model), component(&model, "lug")).unwrap();
+    let off = geometry(&model, "lug").instances[0].offset;
+    assert!((r(&lug.instances[0]) - off[1].hypot(off[2]) * 1000.0).abs() < 1e-6);
+    rail_button(&ctx(&model), component(&model, "button")).unwrap();
 }

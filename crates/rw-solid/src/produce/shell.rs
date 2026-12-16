@@ -22,13 +22,19 @@
 //! cavity is known before any mesh is built, and the caller can warn of it
 //! and hold the finished solid to the count.
 
+use std::f64::consts::PI;
+
 use rw_geom::contours::component_contours;
-use rw_model::{ComponentType, EvalComponent};
+use rw_geom::det;
+use rw_geom::meridian::{Cavity, model_volume};
+use rw_geom::segments::circle_segments;
+use rw_model::{ComponentType, EvalComponent, EvalShape};
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::sample::{ARC_END_TOL_MM, contour_polygon};
 use crate::place::rest_for;
-use crate::plan::Topology;
+use crate::plan::{MIN_TOLERANCE_MM, Topology};
+use crate::produce::revolved::meridian;
 use crate::produce::{Part, ProduceCtx, axis_instances, on_body_axis};
 use crate::tree::{Contour2, Node, Op, Point2, contour_box, contour_mm, contour_moved, mm};
 
@@ -46,8 +52,9 @@ use crate::tree::{Contour2, Node, Op, Point2, contour_box, contour_mm, contour_m
 ///
 /// Errors: [`SolidErrorKind::InvalidRequest`] when `c` is not a nose cone;
 /// [`SolidErrorKind::NotExportable`] when it has no volume (no length or no
-/// diameter); [`SolidErrorKind::InvalidTree`] when its section is not a
-/// closed outline once in millimetres.
+/// diameter); [`SolidErrorKind::InvalidTree`] when a region of its section
+/// does not close, or is not a closed outline once in millimetres. No
+/// region is ever given without the others.
 /// cite: n/a revolve of rw-geom's typed nose meridian (the shapes cite their equations there)
 pub fn nose_cone(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Part, SolidError> {
     shell_part(ctx, c, ComponentType::NoseCone)
@@ -99,18 +106,20 @@ fn shell_part(
         ));
     }
     let rest = rest_for(&c.shape)?;
-    let contours = component_contours(&c.shape, ctx.tolerance_mm / 1000.0);
+    let contours = meridian(ctx, c)?;
     if contours.is_empty() {
         return Err(SolidError::new(
             SolidErrorKind::NotExportable,
             "the part has no volume: it needs a length and an outer diameter",
-        ));
+        )
+        .for_component(c.id.clone()));
     }
     let station = mm(c.x_fore);
     let several = contours.len() > 1;
     let mut bodies = Vec::with_capacity(contours.len());
     let mut expect = Vec::with_capacity(contours.len());
     let mut radius: f64 = 0.0;
+    let (mut volume, mut area) = (0.0, 0.0);
     for (k, contour) in contours.iter().enumerate() {
         let profile = contour_moved(&contour_mm(contour), [station, 0.0]);
         let id = if several {
@@ -125,13 +134,18 @@ fn shell_part(
             )
             .at_node(id));
         }
-        match section_topology(&profile, ctx.tolerance_mm) {
+        let polygon = contour_polygon(&profile, ctx.tolerance_mm).map_err(|e| e.at_node(&id))?;
+        match section_topology(&polygon) {
             Ok(topology) => expect.push(topology),
             Err(e) => return Err(e.at_node(id)),
         }
+        let (v, a) = swept(&polygon);
+        volume += v;
+        area += a;
         radius = radius.max(contour_box(&profile).1[1]);
         bodies.push(Node::new(id, Some(&c.id), Op::Revolve { profile }));
     }
+    holds_the_model(c, volume, area, radius, ctx.tolerance_mm)?;
     let instances = axis_instances(c);
     let coaxial = instances.iter().all(on_body_axis);
     Ok(Part {
@@ -160,9 +174,8 @@ fn shell_part(
 /// (two bodies that meet only at a point of the axis) is an
 /// [`SolidErrorKind::InvalidTree`] error, since it cannot be written as one
 /// connected solid.
-fn section_topology(profile: &Contour2, tol_mm: f64) -> Result<Topology, SolidError> {
-    let polygon = contour_polygon(profile, tol_mm)?;
-    let (outer, cavities) = axis_runs(&polygon);
+fn section_topology(polygon: &[Point2]) -> Result<Topology, SolidError> {
+    let (outer, cavities) = axis_runs(polygon);
     if outer != 1 {
         return Err(SolidError::new(
             SolidErrorKind::InvalidTree,
@@ -175,6 +188,130 @@ fn section_topology(profile: &Contour2, tol_mm: f64) -> Result<Topology, SolidEr
         solids: 1,
         shells: 1 + cavities,
     })
+}
+
+/// The volume (mm^3) and surface area (mm^2) of the solid a
+/// counter-clockwise section polygon sweeps about `y = 0`, edge by edge:
+/// each edge sweeps a frustum (its volume signed by the edge's direction,
+/// as in [`axis_runs`]) and a band of the frustum's side.
+fn swept(polygon: &[Point2]) -> (f64, f64) {
+    let n = polygon.len();
+    let (mut volume, mut area) = (0.0, 0.0);
+    for k in 0..n {
+        let (a, b) = (polygon[k], polygon[(k + 1) % n]);
+        volume -= (b[0] - a[0]) * (a[1] * a[1] + a[1] * b[1] + b[1] * b[1]);
+        area += (a[1] + b[1]) * det::hypot(b[0] - a[0], b[1] - a[1]);
+    }
+    (PI / 3.0 * volume, PI * area)
+}
+
+/// The volume (mm^3), surface area (mm^2) and largest radius (mm) of what
+/// the sections `contours` (metres, as `rw-geom` gives them) sweep once a
+/// mesh backend samples them at `tol_mm`.
+fn sections_swept(contours: &[Contour2], tol_mm: f64) -> Result<(f64, f64, f64), SolidError> {
+    let (mut volume, mut area, mut radius) = (0.0, 0.0, 0.0_f64);
+    for contour in contours {
+        let profile = contour_mm(contour);
+        let (v, a) = swept(&contour_polygon(&profile, tol_mm)?);
+        volume += v;
+        area += a;
+        radius = radius.max(contour_box(&profile).1[1]);
+    }
+    Ok((volume, area, radius))
+}
+
+/// R3.4 before any mesh is built: `None` when sections that sweep `volume`
+/// (mm^3) over `area` (mm^2) to a largest radius `radius` (mm) hold the
+/// model's volume of `c` (`rw_geom::meridian::model_volume`, the twin of
+/// what mass uses) to within `2 x tol_mm x area`, whatever number of
+/// segments about the axis the part is given at or above its own
+/// (`circle_segments` of its largest radius); else the model's volume and
+/// the bound. Turned into `n` segments a section keeps
+/// `n sin(2 pi / n) / (2 pi)` of its swept volume and area exactly (a
+/// regular polygon for each circle), so the mesh's volume lies between that
+/// share of `volume` and `volume`; both ends are held to the bound. A kind
+/// with no model volume here (a tank, whose cavity is the model's own
+/// capsule) always holds.
+fn misfit(
+    c: &EvalComponent,
+    volume: f64,
+    area: f64,
+    radius: f64,
+    tol_mm: f64,
+) -> Option<(f64, f64)> {
+    let model = model_volume(&c.shape)? * 1.0e9;
+    let n = f64::from(circle_segments(radius, tol_mm));
+    let share = n * det::sin(2.0 * PI / n) / (2.0 * PI);
+    let bound = 2.0 * tol_mm * area * share;
+    let worst = (volume - model).abs().max((volume * share - model).abs());
+    (worst > bound).then_some((model, bound))
+}
+
+/// The form of the cavity ends of a nose cone or transition (C4, plan
+/// deviation 34), decided once per part so that a part has one shape at
+/// every tolerance and in every format: the mesh, the B-rep and the outline
+/// all take their section from [`crate::produce::revolved::section`], which
+/// asks this.
+///
+/// [`Cavity::Offset`], the plain analytic offset carried on to the end
+/// planes, is the shape a designer draws: an ordinary boattail's cavity is
+/// one cone, with no short bore where the model holds the cavity's radius
+/// over the last fraction of a millimetre. It is chosen whenever its section
+/// closes and holds the model's volume within R3.4's bound at the finest
+/// tolerance an export may ask ([`MIN_TOLERANCE_MM`]), so at every one.
+/// Where it does not (a steep or thick wall whose offset runs far past an
+/// end plane, a blunt narrow end whose offset loops, a short ogive whose
+/// circle misses the aft plane) the part takes [`Cavity::Model`], the
+/// model's held cavity, which is what mass and the display use. The
+/// requested tolerance plays no part, so a finer export of the same part is
+/// the same shape, sampled more finely; [`holds_the_model`] then still holds
+/// it to the bound at that tolerance. Deciding at the default tolerance
+/// instead would leave a blunt transition (a Haack series widening aft,
+/// 2.5 mm wall) with an offset 640 mm^3 off the model: inside the default's
+/// bound, and refused at 0.005 mm where the model's form passes. Every
+/// other kind has no such cavity and gets [`Cavity::Offset`], which it
+/// ignores.
+/// cite: n/a choice between two typed cavities by the R3.4 volume bound, no physics
+#[must_use]
+pub fn cavity_form(c: &EvalComponent) -> Cavity {
+    if !matches!(
+        c.shape,
+        EvalShape::NoseCone { .. } | EvalShape::Transition { .. }
+    ) {
+        return Cavity::Offset;
+    }
+    let plain = component_contours(&c.shape, MIN_TOLERANCE_MM / 1000.0, Cavity::Offset);
+    let holds = plain.ok().is_some_and(|contours| {
+        !contours.is_empty()
+            && sections_swept(&contours, MIN_TOLERANCE_MM)
+                .is_ok_and(|(v, a, r)| misfit(c, v, a, r, MIN_TOLERANCE_MM).is_none())
+    });
+    if holds { Cavity::Offset } else { Cavity::Model }
+}
+
+/// R3.4 at the export's tolerance (see [`misfit`]). A part that cannot hold
+/// it is a [`SolidErrorKind::CheckFailed`] error naming the component, never
+/// a file that disagrees with the model: where the wall is thick against the
+/// curve it follows the model's own cavity stops describing the part.
+fn holds_the_model(
+    c: &EvalComponent,
+    volume: f64,
+    area: f64,
+    radius: f64,
+    tol_mm: f64,
+) -> Result<(), SolidError> {
+    let Some((model, bound)) = misfit(c, volume, area, radius, tol_mm) else {
+        return Ok(());
+    };
+    Err(SolidError::new(
+        SolidErrorKind::CheckFailed,
+        format!(
+            "its wall cannot be built as the model describes it: the model gives {model:.1} mm^3 \
+             and the part would hold {volume:.1} mm^3, more than the {bound:.1} mm^3 the tolerance \
+             allows; a thinner wall, or a longer or less blunt shape, can be exported"
+        ),
+    )
+    .for_component(c.id.clone()))
 }
 
 /// The closed surfaces a counter-clockwise polygon sweeps about `y = 0`, as
@@ -270,26 +407,40 @@ mod tests {
                 line([0.0, 0.0]),
             ],
         };
+        let polygon = contour_polygon(&can, 0.01).expect("polygon");
         assert_eq!(
-            section_topology(&can, 0.01),
+            section_topology(&polygon),
             Ok(Topology {
                 solids: 1,
                 shells: 2
             })
         );
-        let cones = Contour2::Path {
-            start: [0.0, 0.0],
-            segs: vec![
-                line([2.0, 0.0]),
-                line([4.0, 0.0]),
-                line([4.0, 1.0]),
-                line([2.0, 0.0]),
-                line([0.0, 1.0]),
-                line([0.0, 0.0]),
-            ],
-        };
-        // Whether the outline check or the count refuses it, it is refused.
-        let e = section_topology(&cones, 0.01).unwrap_err();
+        // Two cones tip to tip, as the polygon a backend would sweep.
+        let cones = [
+            [0.0, 0.0],
+            [2.0, 0.0],
+            [4.0, 0.0],
+            [4.0, 1.0],
+            [2.0, 0.0],
+            [0.0, 1.0],
+        ];
+        let e = section_topology(&cones).unwrap_err();
         assert_eq!(e.kind, SolidErrorKind::InvalidTree, "{e}");
+    }
+
+    #[test]
+    fn shell_swept_volume_and_area_are_the_closed_forms() {
+        // A tube 10 long from radius 2 to 3: pi (9 - 4) 10, and its four
+        // faces.
+        let tube = [[0.0, 2.0], [10.0, 2.0], [10.0, 3.0], [0.0, 3.0]];
+        let (v, a) = swept(&tube);
+        assert!((v - PI * 5.0 * 10.0).abs() < 1.0e-12, "{v}");
+        let faces = 2.0 * PI * 2.0 * 10.0 + 2.0 * PI * 3.0 * 10.0 + 2.0 * PI * 5.0;
+        assert!((a - faces).abs() < 1.0e-12, "{a}");
+        // A cone of height 4 and radius 3: pi 9 4 / 3, base and side.
+        let cone = [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0]];
+        let (v, a) = swept(&cone);
+        assert!((v - PI * 9.0 * 4.0 / 3.0).abs() < 1.0e-12, "{v}");
+        assert!((a - (PI * 9.0 + PI * 3.0 * 5.0)).abs() < 1.0e-12, "{a}");
     }
 }

@@ -47,8 +47,10 @@ pub enum SolidErrorKind {
     /// Parts asked to merge share no volume (they touch along a line or at a
     /// point), so they cannot be one solid.
     NoSharedVolume,
-    /// A backend cannot represent this tree: the B-rep backend given an
-    /// imported mesh.
+    /// The model or the chosen format has no answer for this shape: a cut
+    /// inside a cut, an outline with a hole through its edge, a loft past the
+    /// subdivision limit, or the B-rep backend given an imported mesh. The
+    /// message says what to change.
     Unsupported,
     /// The B-rep kernel failed to build, check, measure, write or read back
     /// a solid.

@@ -1909,6 +1909,24 @@ export type EventKind =
   | "landing";
 
 /**
+ * What a dry run computed, for binding the write the person approves to
+ * it: the model it read and the files it would write. A dry run returns it
+ * as `approval`; the write sends it back as `approved`.
+ */
+export interface ExportApproval {
+  /**
+   * The evaluated model's `model_hash`.
+   */
+  model_hash: string;
+  /**
+   * The bare names of the files, in the order written (`fins-1.stl`,
+   * `fins-2.stl`; `rocket.glb` for a whole-rocket export), whatever
+   * folder or file `path` names.
+   */
+  files: string[];
+}
+
+/**
  * How many entities of one kind a DXF or SVG file holds on one layer
  * (`OUTLINE` / `LWPOLYLINE` / 1).
  */
@@ -1991,6 +2009,14 @@ export interface ExportFileIn {
    * `path` may then be omitted; the result's paths are bare file names.
    */
   dry_run?: boolean;
+  /**
+   * The `approval` of the dry run the person approved, sent back as it
+   * came. The export then writes only if the model and its files are
+   * still the ones that dry run reported; otherwise it is a `conflict`
+   * error and nothing is written. Optional: without it the export writes
+   * what the current model gives.
+   */
+  approved?: ExportApproval | null;
 }
 
 /**
@@ -2102,6 +2128,11 @@ export interface ExportOut {
    * without the STEP backend. Reported by part exports and dry runs.
    */
   writable_formats?: ExportFormat[];
+  /**
+   * The model and files this export read and wrote (or, on a dry run,
+   * would write). Send it back as `approved` to write exactly this.
+   */
+  approval?: ExportApproval | null;
 }
 
 /**
@@ -2169,6 +2200,12 @@ export interface ExportedSolid {
    * instances of its component (`fins-2` is instance 2 of `fins`).
    */
   instance?: number | null;
+  /**
+   * How many instances the component has, when more than one: with
+   * `instances: one` the solid is one of them (`fins` is 1 of 3).
+   * Absent for a merge.
+   */
+  instance_count?: number | null;
   /**
    * Bounding-box size `[x, y, z]` in millimetres.
    *

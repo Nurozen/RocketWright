@@ -112,15 +112,19 @@ same order, and any step can fail with an error naming the component:
 1. Lower the placed tree to a B-rep program at the export's tolerance.
 2. Build it.
 3. Check it: valid, closed, no edge on more than two faces, and the solid
-   and shell counts the plan expects. A merged solid expects as many solids
-   as its mesh evaluation found parts.
+   and shell counts of the settled plan (`ExportPlan::settle`): the parts
+   and closed shells of the same tree's mesh, counted independently, so a
+   merge whose parts do not touch, a part a cut splits and a cavity a cut
+   seals are all expected. Several solids take the kernel's split of the
+   shells when its total is the mesh's.
 4. Measure the volume and compare it with the mesh of the same tree. Past
    the tolerance it warns (`RW-W305`). Past 1% it is an error: a fuse that
    lost most of a solid still passes every count check.
 5. Write it with a fixed header: the file name, the epoch as time stamp, no
    author or organisation, so two runs give the same bytes.
 6. Read the bytes back and compare counts, faces per surface type, and
-   volume to 1e-9.
+   volume to 1e-6. Reading rebuilds the curves, which moves a sound solid by
+   up to 2.3e-8 in the sweep.
 
 Also:
 
@@ -138,7 +142,9 @@ Also:
   ("these parts share no volume"), since the welded mesh would fail the
   output check.
 - `crates/rw-occt-sys/tests/sweep.rs` exports every exportable part of the
-  fixtures and compares each STEP volume with its mesh.
+  fixtures, a spread of fins, noses and transitions, and the shapes the
+  outside review found wrong, each settled as the product settles it, and
+  compares each STEP volume with its mesh.
 
 ## Shapes the model leaves open
 
@@ -148,11 +154,17 @@ looks like as a solid. These rules fill the gaps.
 - **Separate bodies.** A component whose solid is not one connected body
   (a nose whose shoulder does not touch its shell, or meets it with no
   material between them) is written one solid per body, `<id>-part<n>`, fore
-  to aft, with the loose-parts warning. Nothing is moved or invented.
+  to aft, with the loose-parts warning naming each joint's station, read
+  from the section the producer revolved. Nothing is moved or invented. A
+  part that a cut splits stays one file holding the pieces, with the same
+  warning.
 - **Cutters.** A cut child is subtracted as the viewport subtracts it
   (`app/apps/web/src/viewport/cuts.ts`), so material inside a cutter's bore
   stays. A cut attached to a centering ring, bulkhead or engine block cuts
-  that part.
+  that part. A cut attached to a cut is refused, naming both cuts: mass
+  takes its volume off the rocket while the viewport leaves it out, so
+  neither subtracting it from the cutter nor ignoring it is the model's
+  solid. The fix is to attach the inner cut to the part itself.
 - **Tab slots.** The slot cutter is the tab's placed box, from the fin's
   root radius minus the tab height and clearance to 1 mm past the parent's
   largest radius over the tab. A zero-height tab makes no tab and no slot.
@@ -170,11 +182,28 @@ looks like as a solid. These rules fill the gaps.
   `section_plate_volume` on the planform sampled at the export's count.
 - **Secant ogives.** An arc whose sagitta is under a tenth of the tolerance
   is a line.
-- **Typed cavities.** The cavity is the analytic offset of each typed
-  segment, extended to the end plane. The model's polyline cavity holds its
-  radius past the offset's ends, so export volume and
-  `ComponentGeometry.volume` differ by that sliver (0.755 mm of bore at the
-  printable kit's boattail aft plane).
+- **Short ogives.** A tangent or secant ogive shorter than its radius
+  change ends where the model's radius function ends, below the stated
+  base radius: the arc from the tip to that radius, as the model draws it.
+- **Hemispheres.** An ellipsoid as long as its radius change is a quarter
+  circle, so its wall and its cavity are arcs and STEP gets a sphere or a
+  torus, not a spline.
+- **Typed cavities.** A shelled nose's or transition's cavity takes one of
+  two forms, chosen once per part by
+  `rw_solid::produce::shell::cavity_form`: the analytic offset of each typed
+  segment carried on to the end planes (one cone for a conical wall), or the
+  model's own cavity, which holds its radius from where the offset stops
+  short of an end plane. The plain offset is the shape a designer draws, so
+  it is used whenever its volume is within the volume bound of the model's
+  at the finest tolerance an export may ask (0.001 mm), and so at every
+  one; the kit boattail's differs by a sliver, 0.755 mm of bore at its aft
+  plane, about 15.6 mm^3. A steep or thick wall whose offset runs far past
+  an end plane, or a blunt narrow end whose offset loops, takes the model's
+  form. Deciding at the default tolerance would let a blunt transition pass
+  with the offset there and then be refused at a finer one. The choice
+  ignores the requested tolerance, so a part has one shape in every export
+  and format; the volume check at the export's own tolerance then still
+  refuses, by name, a part that cannot hold the bound.
 
 ## Trying another STEP kernel
 

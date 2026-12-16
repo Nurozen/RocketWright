@@ -7,8 +7,10 @@
 //! `allow_outside` and `dry_run` do not apply. The plan is the export's own
 //! ([`export_parts::plan_parts`]) and each solid is meshed exactly as the
 //! export meshes it (its placed tree, the plan's tolerance and segment
-//! count), then moved by its 3MF build-item offset, so `min_mm` and `max_mm`
-//! are the dry run's `ExportOut.solids[].min_mm` and `max_mm`.
+//! count), settled by its evaluation as the export settles it
+//! (`ExportPlan::settle`: a part a cut lifted off the bed rests on it), then
+//! moved by its 3MF build-item offset, so `min_mm` and `max_mm` are the dry
+//! run's `ExportOut.solids[].min_mm` and `max_mm`.
 //!
 //! The answer travels as JSON over the sidecar's stdio link, which reads at
 //! most 10 MiB per line (findings 05 section 4). Positions go as
@@ -164,7 +166,7 @@ fn preview_once(
     // The preview is geometry: for STEP it shows the mesh backend's solids
     // for the same tree, which every build has. Whether this build can
     // write STEP is the dry run's to say (`formats`, R9.9).
-    let plan = export_parts::plan_parts(model, request, true)?;
+    let mut plan = export_parts::plan_parts(model, request, true)?;
     let tolerance_mm = plan.options.tolerance_mm;
     if matches!(request.format, ExportFormat::Dxf | ExportFormat::Svg) {
         let mut drawings = Vec::with_capacity(plan.files.len());
@@ -196,6 +198,21 @@ fn preview_once(
         return Ok((preview, tolerance_mm));
     }
 
+    // The export's own evaluation; its merge check (parts that only touch)
+    // is the dry run's to report. Settled as the export settles it, so a
+    // part a cut lifted off the bed is drawn where the file puts it.
+    let mut meshes = Vec::with_capacity(plan.solids.len());
+    for solid in &plan.solids {
+        let opts = MeshOptions {
+            tolerance_mm,
+            segments: solid.segments,
+        };
+        meshes.push(guarded(solid, || {
+            rw_solid::mesh::evaluate(&solid.placed(), &opts)
+        })?);
+    }
+    plan.settle(&mut meshes)
+        .map_err(|e| export_parts::api_error(&e))?;
     let mut offsets = vec![[0.0_f64; 3]; plan.solids.len()];
     for file in &plan.files {
         for (&index, offset) in file.solids.iter().zip(&file.offsets_mm) {
@@ -205,14 +222,7 @@ fn preview_once(
         }
     }
     let mut solids = Vec::with_capacity(plan.solids.len());
-    for (solid, offset) in plan.solids.iter().zip(&offsets) {
-        let opts = MeshOptions {
-            tolerance_mm,
-            segments: solid.segments,
-        };
-        // The export's own evaluation; its merge check (parts that only
-        // touch) is the dry run's to report.
-        let mesh = guarded(solid, || rw_solid::mesh::evaluate(&solid.placed(), &opts))?;
+    for ((solid, offset), mesh) in plan.solids.iter().zip(&offsets).zip(&meshes) {
         let mut positions = Vec::with_capacity(mesh.positions.len() * 12);
         for p in &mesh.positions {
             for a in 0..3 {

@@ -19,16 +19,16 @@
 //! source is the fin set. The given tree is not changed in any way, so cuts
 //! already in it stay as they are.
 
-use std::f64::consts::TAU;
-
-use rw_geom::contours::component_contours;
-use rw_model::{EvalComponent, EvalFinCommon, EvalShape};
+use rw_geom::contours::fin_root;
+use rw_model::{EvalComponent, EvalShape};
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::produce::ProduceCtx;
+use crate::produce::fin::fin_placement;
+use crate::produce::revolved::section;
 use crate::tree::{
     Bbox, Contour2, IDENTITY, Mat34, Node, Op, Region2, Seg2, bounds, compose, contour_box,
-    contour_mm, mm, rot_x, rot_y, snap_angle, snap_mm, translation,
+    contour_mm, mm, snap_mm, translation,
 };
 
 /// How far a slot cutter runs outward past the parent's surface, millimetres.
@@ -85,13 +85,13 @@ pub fn tab_slots(
         .for_component(parent.id.clone()));
     }
     let clearance = snap_mm(clearance_mm);
-    let tabbed: Vec<(&EvalComponent, &EvalFinCommon, Tab)> = ctx
+    let tabbed: Vec<(&EvalComponent, Tab)> = ctx
         .model
         .components
         .iter()
         .filter(|f| f.parent.as_deref() == Some(parent.id.as_str()))
         .filter(|f| !f.cut && !merged.contains(&f.id))
-        .filter_map(|f| tab_of(f).map(|(fins, tab)| (f, fins, tab)))
+        .filter_map(|f| tab_of(f).map(|tab| (f, tab)))
         .collect();
     if tabbed.is_empty() {
         return Ok((tree, 0));
@@ -108,15 +108,16 @@ pub fn tab_slots(
     };
 
     let mut cutters = Vec::new();
-    for (fin, fins, tab) in tabbed {
-        let root = root_radius_mm(parent, fin);
+    for (fin, tab) in tabbed {
+        // Where the fin producer puts each fin, so the slot is where its tab
+        // goes.
+        let Some((frames, root)) = fin_placement(ctx, fin) else {
+            continue;
+        };
         // Outer face: 1 mm past the parent's largest outer radius, measured
         // in the fin's frame, whose `y = 0` is at the root radius.
         let top = snap_mm(outer + SLOT_OVERSHOOT_MM - root);
-        for (k, frame) in fin_frames(fin, fins, tab.root_chord, root)
-            .iter()
-            .enumerate()
-        {
+        for (k, frame) in frames.iter().enumerate() {
             let id = format!("{}/slot/{}-{}", parent.id, fin.id, k + 1);
             let Some(cutter) = cutter(&id, &fin.id, frame, &tab, clearance, top, &body) else {
                 continue;
@@ -157,56 +158,38 @@ struct Tab {
     height: f64,
     /// The fin's thickness, which is the tab's.
     thickness: f64,
-    /// The fin's root chord: the cant turns the fin about its middle.
-    root_chord: f64,
-}
-
-/// The fin data and root chord, metres, of a fin set; `None` for any other
-/// kind. A freeform fin's root chord runs between its `root_le` and
-/// `root_te` anchors.
-fn fin_set_of(c: &EvalComponent) -> Option<(&EvalFinCommon, f64)> {
-    match &c.shape {
-        EvalShape::TrapezoidalFinSet {
-            fins, root_chord, ..
-        }
-        | EvalShape::EllipticalFinSet {
-            fins, root_chord, ..
-        } => Some((fins, *root_chord)),
-        EvalShape::FreeformFinSet { fins, .. } => {
-            let at = |name: &str| c.anchors.iter().find(|a| a.name == name).map(|a| a.x);
-            let chord = match (at("root_le"), at("root_te")) {
-                (Some(le), Some(te)) => te - le,
-                _ => 0.0,
-            };
-            Some((fins, chord))
-        }
-        _ => None,
-    }
 }
 
 /// The tab a fin of this set is built with, by the rules of
 /// `rw_geom::contours::fin_outline`: none without a height and a length, an
-/// end within a nanometre of an end of the root chord is at it, and a tab
-/// that shares no length of the root chord is no tab of this fin. A fin with
-/// no thickness has no tab either.
-fn tab_of(c: &EvalComponent) -> Option<(&EvalFinCommon, Tab)> {
-    let (fins, root_chord) = fin_set_of(c)?;
+/// end within a nanometre of an end of the root run
+/// (`rw_geom::contours::fin_root`) is at it, and a tab that shares no length
+/// of the root run is no tab of this fin. A fin with no thickness has no
+/// tab either.
+fn tab_of(c: &EvalComponent) -> Option<Tab> {
+    let fins = match &c.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => fins,
+        _ => return None,
+    };
+    let [r0, r1] = fin_root(&c.shape)?;
     let t = fins.tab.as_ref()?;
     // Negated comparisons also turn away NaN.
     if !(t.height > 0.0 && t.length > 0.0 && fins.thickness > 0.0) {
         return None;
     }
     let (mut a, mut b) = (t.offset, t.offset + t.length);
-    if !(a.is_finite() && b.is_finite() && root_chord.is_finite()) {
+    if !(a.is_finite() && b.is_finite() && r0.is_finite() && r1.is_finite()) {
         return None;
     }
-    if a.abs() <= ROOT_END_MERGE_M {
-        a = 0.0;
+    if (a - r0).abs() <= ROOT_END_MERGE_M {
+        a = r0;
     }
-    if (b - root_chord).abs() <= ROOT_END_MERGE_M {
-        b = root_chord;
+    if (b - r1).abs() <= ROOT_END_MERGE_M {
+        b = r1;
     }
-    if b.min(root_chord) - a.max(0.0) <= ROOT_END_MERGE_M {
+    if b.min(r1) - a.max(r0) <= ROOT_END_MERGE_M {
         return None;
     }
     let tab = Tab {
@@ -214,81 +197,21 @@ fn tab_of(c: &EvalComponent) -> Option<(&EvalFinCommon, Tab)> {
         aft: mm(b),
         height: mm(t.height),
         thickness: mm(fins.thickness),
-        root_chord: mm(root_chord),
     };
     // On the millimetre grid the tab must still have a size.
-    (tab.aft > tab.fore && tab.height > 0.0 && tab.thickness > 0.0).then_some((fins, tab))
+    (tab.aft > tab.fore && tab.height > 0.0 && tab.thickness > 0.0).then_some(tab)
 }
 
 /// The largest outer radius of the parent about its own axis, millimetres:
 /// the top of its typed meridian. `None` for a kind with no meridian or a
 /// part with no material.
 fn outer_radius_mm(ctx: &ProduceCtx<'_>, parent: &EvalComponent) -> Option<f64> {
-    let radius = component_contours(&parent.shape, ctx.tolerance_mm / 1000.0)
+    let radius = section(parent, ctx.tolerance_mm)
+        .ok()?
         .iter()
         .map(|c| contour_box(&contour_mm(c)).1[1])
         .fold(f64::NEG_INFINITY, f64::max);
     (radius.is_finite() && radius > 0.0).then_some(radius)
-}
-
-/// The radius the fin's root stands at, millimetres. This is the fin
-/// producer's rule ([`crate::produce::fin`]) and must stay the same as it:
-/// half the outer diameter of a parent that is a cylinder, and otherwise the
-/// radius the model gives the fin's `root_le` anchor.
-fn root_radius_mm(parent: &EvalComponent, fin: &EvalComponent) -> f64 {
-    match &parent.shape {
-        EvalShape::BodyTube { od, .. }
-        | EvalShape::InnerTube { od, .. }
-        | EvalShape::Coupler { od, .. }
-        | EvalShape::Tank { od, .. } => mm(0.5 * od),
-        _ => fin
-            .anchors
-            .iter()
-            .find(|a| a.name == "root_le")
-            .map_or(0.0, |a| mm(a.r)),
-    }
-}
-
-/// Fin part frame to body frame for each fin of the set, in model order.
-/// This is the fin producer's placement ([`crate::produce::fin`]) and must
-/// stay the same as it, so that a slot is where its tab goes: cant about the
-/// span axis through the root mid-chord, out to the root radius, roll about
-/// the body axis, then along to the root leading edge's station.
-fn fin_frames(c: &EvalComponent, fins: &EvalFinCommon, root_chord: f64, root: f64) -> Vec<Mat34> {
-    let station = mm(c.x_fore);
-    let pivot = 0.5 * root_chord;
-    let cant = snap_angle(fins.cant);
-    let canted = if cant == 0.0 {
-        IDENTITY
-    } else {
-        compose(
-            &translation([pivot, 0.0, 0.0]),
-            &compose(&rot_y(cant), &translation([-pivot, 0.0, 0.0])),
-        )
-    };
-    let on_root = compose(&translation([0.0, root, 0.0]), &canted);
-    let one = |roll: f64, offset: [f64; 3]| {
-        let shift = translation([
-            snap_mm(station + mm(offset[0])),
-            mm(offset[1]),
-            mm(offset[2]),
-        ]);
-        compose(&shift, &compose(&rot_x(snap_angle(roll)), &on_root))
-    };
-    // The model lists one instance per fin; a model that does not is spread
-    // evenly round the body from its first roll.
-    let count = fins.count.max(1);
-    if c.instances.len() == count as usize {
-        return c
-            .instances
-            .iter()
-            .map(|i| one(c.roll + i.roll, i.offset))
-            .collect();
-    }
-    let start = c.roll + c.instances.first().map_or(0.0, |i| i.roll);
-    (0..count)
-        .map(|k| one(start + TAU * f64::from(k) / f64::from(count), [0.0; 3]))
-        .collect()
 }
 
 /// The cutter of one slot: the tab's box in the fin's part frame, grown by

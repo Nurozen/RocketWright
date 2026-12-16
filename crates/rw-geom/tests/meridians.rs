@@ -9,11 +9,11 @@ mod common;
 use std::f64::consts::PI;
 
 use common::{close, comp, model};
-use rw_geom::meridian::{nose_meridian, tank_meridian, transition_meridian};
+use rw_geom::meridian::{Cavity, nose_meridian, tank_meridian, transition_meridian};
 use rw_geom::mesh::meridian_polygon;
 use rw_geom::sample::Refine;
 use rw_geom::segments::{Contour2, Point2, Seg2};
-use rw_geom::{ComponentGeometry, build, component_contours, contours_supported};
+use rw_geom::{ComponentGeometry, build, contours_supported};
 use rw_model::{EndCap, EvalShape, EvalShoulder, NoseShape};
 use serde_json::{Value, json};
 
@@ -31,6 +31,17 @@ const SHAPES: [(&str, NoseShape, f64); 9] = [
     ("power", NoseShape::Power, 0.75),
     ("haack", NoseShape::Haack, 0.0),
 ];
+
+/// The contours of a part whose regions all close, with the model's
+/// cavity ([`Cavity::Model`]).
+fn component_contours(s: &EvalShape, tol: f64) -> Vec<Contour2> {
+    rw_geom::component_contours(s, tol, Cavity::Model).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The same with the plain analytic offset ([`Cavity::Offset`]).
+fn offset_contours(s: &EvalShape, tol: f64) -> Vec<Contour2> {
+    rw_geom::component_contours(s, tol, Cavity::Offset).unwrap_or_else(|e| panic!("{e}"))
+}
 
 fn shape(v: Value) -> EvalShape {
     serde_json::from_value(v).expect("shape")
@@ -279,7 +290,9 @@ fn at_display_stations(v: &Value) -> Vec<Contour2> {
             thickness,
             shoulder.as_ref(),
             fixed,
-        ),
+            Cavity::Model,
+        )
+        .expect("closes"),
         EvalShape::Transition {
             shape,
             shape_param,
@@ -299,14 +312,16 @@ fn at_display_stations(v: &Value) -> Vec<Contour2> {
             fore_shoulder.as_ref(),
             aft_shoulder.as_ref(),
             fixed,
-        ),
+            Cavity::Model,
+        )
+        .expect("closes"),
         EvalShape::Tank {
             length,
             od,
             wall,
             end_cap,
             ..
-        } => tank_meridian(length, od, wall, end_cap, fixed),
+        } => tank_meridian(length, od, wall, end_cap, fixed).expect("closes"),
         other => panic!("{other:?}"),
     }
 }
@@ -401,9 +416,9 @@ fn typed_outer_wall_matches_meridian_polygon() {
 #[test]
 fn typed_cavity_within_r3_4() {
     // R3.4: the exported volume is within 2 x tolerance x surface area of
-    // the model's. The typed cavity is the exact offset of the wall carried
-    // to the end planes; the model's is the offset of a polyline held at its
-    // end radius, so the two differ a little, by design.
+    // the model's. Both cavities are the wall's offset held at its radius
+    // where it stops short of an end plane; the model's offsets a polyline
+    // of the wall, so the two differ a little on a curved wall.
     let measure = |what: &str, v: &Value| -> (f64, f64, f64) {
         let contours = component_contours(&shape(v.clone()), TOL);
         check_all(&contours, what);
@@ -450,23 +465,26 @@ fn typed_cavity_within_r3_4() {
         "kit nose: {typed} vs {model_mm3}"
     );
 
-    // The kit boattail: a frustum less the frustum 2.5 mm inside it along
-    // the normal, which is 2.5 sqrt(60^2 + 19^2) / 60 = 2.6224 mm across the
-    // axis. The model holds the cavity's radius over the last 0.755 mm of
-    // the aft end where the typed cavity runs on to the end plane, so the
-    // typed part is larger by that sliver (about 15.6 mm^3).
+    // The kit boattail: a frustum less the model's cavity, which is the
+    // frustum 2.5 mm inside it along the normal (2.5 sqrt(60^2 + 19^2) / 60
+    // = 2.6224 mm across the axis) up to where the wall's aft end moved
+    // along the normal lies, 2.5 x 19 / h = 0.755 mm before the aft plane,
+    // and that radius held over the last 0.755 mm.
     let (typed, model_mm3, _) = measure("kit boattail", &kit_boattail());
     let frustum = |r0: f64, r1: f64, h: f64| PI * h / 3.0 * (r0 * r0 + r0 * r1 + r1 * r1);
-    let drop = 2.5 * (60.0_f64 * 60.0 + 19.0 * 19.0).sqrt() / 60.0;
-    let closed = frustum(49.0, 30.0, 60.0) - frustum(49.0 - drop, 30.0 - drop, 60.0);
+    let h = (60.0_f64 * 60.0 + 19.0 * 19.0).sqrt();
+    let drop = 2.5 * h / 60.0;
+    let (short, r_end) = (2.5 * 19.0 / h, 30.0 - 2.5 * 60.0 / h);
+    let closed = frustum(49.0, 30.0, 60.0)
+        - frustum(49.0 - drop, r_end, 60.0 - short)
+        - PI * r_end * r_end * short;
     assert!(
         (typed - closed).abs() < 1.0e-6,
         "kit boattail: {typed} vs {closed}"
     );
-    let sliver = typed - model_mm3;
     assert!(
-        sliver > 14.0 && sliver < 17.0,
-        "kit boattail sliver {sliver} mm^3"
+        (typed - model_mm3).abs() < 1.0e-3,
+        "kit boattail: {typed} vs the model's {model_mm3}"
     );
 
     // The split noses, summed over their parts.
@@ -592,10 +610,11 @@ fn ogive_cavity_is_concentric_arc() {
     let on = |p: Point2| ((p[0] - inner_c[0]).hypot(p[1] - inner_c[1]) - inner_r).abs();
     assert!(on(tip) < 1.0e-12 && on(*inner_to) < 1.0e-12);
     // An ogive transition that narrows aft: its cavity is one concentric arc
-    // from end plane to end plane.
+    // from the fore plane to where the wall's aft end drawn in lies, then,
+    // as the model holds it, that radius to the aft plane.
     let v = transition("ogive", 1.0, 0.098, 0.06, false);
     let c = &component_contours(&shape(v), TOL)[0];
-    assert_eq!(kinds(c), "ALAL");
+    assert_eq!(kinds(c), "ALLAL");
     let segs = path(c).1;
     let (
         Seg2::Arc {
@@ -608,20 +627,24 @@ fn ogive_cavity_is_concentric_arc() {
             radius: r1,
             ..
         },
-    ) = (&segs[0], &segs[2])
+    ) = (&segs[0], &segs[3])
     else {
         panic!("not arcs");
     };
     assert_eq!(c0, c1);
     assert!((r1 - r0 - 0.0025).abs() < 1.0e-15);
     assert_eq!(path(c).0[0], 0.0);
-    assert_eq!(segs[0].end().unwrap()[0], 0.06);
+    let held = segs[0].end().unwrap();
+    assert!(held[0] < 0.06);
+    assert_eq!(segs[1].end().unwrap(), [0.06, held[1]]);
 }
 
 #[test]
-fn kit_boattail_is_four_lines() {
-    // Two cones and two planes when turned about the axis.
-    let contours = component_contours(&shape(kit_boattail()), TOL);
+fn kit_boattail_offset_is_four_lines() {
+    // Plan deviation 34, the form the export takes for the kit boattail:
+    // two cones and two planes when turned about the axis, the cavity one
+    // line from end plane to end plane.
+    let contours = offset_contours(&shape(kit_boattail()), TOL);
     assert_eq!(contours.len(), 1);
     let c = &contours[0];
     assert_eq!(kinds(c), "LLLL");
@@ -644,13 +667,71 @@ fn kit_boattail_is_four_lines() {
     }
     assert_eq!(corners[2], [0.06, 0.03]);
     assert_eq!(corners[3], [0.0, 0.049]);
+    // The model holds the cavity's radius over the last 0.755 mm of the aft
+    // end, so the offset part is larger by that sliver (about 15.6 mm^3),
+    // inside R3.4's bound even at the finest tolerance (0.001 mm).
+    let typed = volume(c) * 1.0e9;
+    let model = display(&kit_boattail(), 0.0).volume * 1.0e9;
+    let sliver = typed - model;
+    assert!(sliver > 14.0 && sliver < 17.0, "sliver {sliver} mm^3");
+    assert!(
+        sliver < 2.0 * 0.001 * area(c) * 1.0e6,
+        "sliver {sliver} mm^3"
+    );
+    // The same part widening aft is its mirror image.
+    let widening = json!({
+        "type": "transition", "shape": "conical", "shape_param": 0.0,
+        "length": 0.06, "fore_od": 0.06, "aft_od": 0.098, "thickness": 0.0025
+    });
+    let w = &offset_contours(&shape(widening), TOL)[0];
+    assert_eq!(kinds(w), "LLLL");
+    assert!(close(volume(w), volume(c), 1.0e-12));
+    // An ogive transition that narrows aft: one concentric arc from end
+    // plane to end plane.
+    let v = transition("ogive", 1.0, 0.098, 0.06, false);
+    let c = &offset_contours(&shape(v), TOL)[0];
+    assert_eq!(kinds(c), "ALAL");
+}
+
+#[test]
+fn kit_boattail_is_five_lines() {
+    // Two cones, the short bore the model holds at the aft end, and two
+    // planes when turned about the axis.
+    let contours = component_contours(&shape(kit_boattail()), TOL);
+    assert_eq!(contours.len(), 1);
+    let c = &contours[0];
+    assert_eq!(kinds(c), "LLLLL");
+    let h = (0.06_f64 * 0.06 + 0.019 * 0.019).sqrt();
+    let drop = 0.0025 * h / 0.06;
+    // The model's cavity: the parallel line to where the wall's aft end
+    // moved along the normal lies, then that radius held to the aft plane.
+    let aft = [0.06 - 0.0025 * 0.019 / h, 0.03 - 0.0025 * 0.06 / h];
+    let (start, segs) = path(c);
+    let mut corners = vec![start];
+    corners.extend(segs.iter().map(|s| s.end().unwrap()));
+    let want = [
+        [0.0, 0.049 - drop],
+        aft,
+        [0.06, aft[1]],
+        [0.06, 0.03],
+        [0.0, 0.049],
+        [0.0, 0.049 - drop],
+    ];
+    for (got, want) in corners.iter().zip(want) {
+        assert!(
+            (got[0] - want[0]).abs() < 1.0e-15 && (got[1] - want[1]).abs() < 1.0e-15,
+            "{got:?} vs {want:?}"
+        );
+    }
+    assert_eq!(corners[3], [0.06, 0.03]);
+    assert_eq!(corners[4], [0.0, 0.049]);
     // The same part widening aft is its mirror image.
     let widening = json!({
         "type": "transition", "shape": "conical", "shape_param": 0.0,
         "length": 0.06, "fore_od": 0.06, "aft_od": 0.098, "thickness": 0.0025
     });
     let w = &component_contours(&shape(widening), TOL)[0];
-    assert_eq!(kinds(w), "LLLL");
+    assert_eq!(kinds(w), "LLLLL");
     assert!(close(volume(w), volume(c), 1.0e-12));
 }
 
@@ -918,15 +999,25 @@ fn transitions_in_both_directions() {
             let what = format!("{name} {param} shoulders {shoulders}");
             let (a, b) = (
                 component_contours(&shape(narrowing.clone()), TOL),
-                component_contours(&shape(widening), TOL),
+                component_contours(&shape(widening.clone()), TOL),
             );
-            // Mirror images: the same regions, the same volumes.
+            // Mirror images: the same regions, and each the model's volume.
             assert_eq!(a.len(), b.len(), "{what}");
             check_all(&a, &what);
             check_all(&b, &what);
             let typed: f64 = a.iter().map(volume).sum();
             let mirrored: f64 = b.iter().map(volume).sum();
-            assert!(close(typed, mirrored, 1.0e-9), "{what}");
+            for (v, contours, got) in [(&narrowing, &a, typed), (&widening, &b, mirrored)] {
+                let model = display(v, 0.0).volume;
+                let bound = 2.0 * TOL * contours.iter().map(area).sum::<f64>();
+                assert!((got - model).abs() <= bound, "{what}: {got} vs {model}");
+            }
+            // The same volume both ways, but where the wall turns tighter
+            // than its thickness at a blunt narrow end: the model walks its
+            // offset fore to aft either way, which is not a mirror there.
+            if !matches!(name, "power" | "haack" | "ellipsoid") {
+                assert!(close(typed, mirrored, 1.0e-9), "{what}");
+            }
             if !shoulders {
                 assert_eq!(a.len(), 1, "{what}");
             }
@@ -1138,8 +1229,10 @@ fn degenerate_shaped_parts_give_nothing() {
             0.098,
             0.0,
             None,
-            Refine::Tol(TOL)
+            Refine::Tol(TOL),
+            Cavity::Model
         )
+        .expect("closes")
         .is_empty()
     );
     assert!(
@@ -1150,8 +1243,10 @@ fn degenerate_shaped_parts_give_nothing() {
             f64::INFINITY,
             0.0,
             None,
-            Refine::Tol(TOL)
+            Refine::Tol(TOL),
+            Cavity::Model
         )
+        .expect("closes")
         .is_empty()
     );
     assert!(
@@ -1162,8 +1257,10 @@ fn degenerate_shaped_parts_give_nothing() {
             0.098,
             f64::NAN,
             None,
-            Refine::Tol(TOL)
+            Refine::Tol(TOL),
+            Cavity::Model
         )
+        .expect("closes")
         .is_empty()
     );
     let bad = EvalShoulder {
@@ -1180,11 +1277,17 @@ fn degenerate_shaped_parts_give_nothing() {
             0.098,
             0.0,
             Some(&bad),
-            Refine::Tol(TOL)
+            Refine::Tol(TOL),
+            Cavity::Model
         )
+        .expect("closes")
         .is_empty()
     );
-    assert!(tank_meridian(0.5, 0.1, f64::NAN, EndCap::Flat, Refine::Tol(TOL)).is_empty());
+    assert!(
+        tank_meridian(0.5, 0.1, f64::NAN, EndCap::Flat, Refine::Tol(TOL))
+            .expect("closes")
+            .is_empty()
+    );
     // A shape parameter that is not finite is the shape's default.
     let default = nose_meridian(
         NoseShape::Ogive,
@@ -1194,7 +1297,9 @@ fn degenerate_shaped_parts_give_nothing() {
         0.0,
         None,
         Refine::Tol(TOL),
-    );
+        Cavity::Model,
+    )
+    .expect("closes");
     assert_eq!(
         default,
         nose_meridian(
@@ -1204,8 +1309,10 @@ fn degenerate_shaped_parts_give_nothing() {
             0.098,
             0.0,
             None,
-            Refine::Tol(TOL)
+            Refine::Tol(TOL),
+            Cavity::Model
         )
+        .expect("closes")
     );
     // A shoulder of no length is no shoulder.
     let mut v = kit_nose();
@@ -1241,4 +1348,183 @@ fn meridians_serialize_and_are_the_same_on_every_call() {
         }
         assert_eq!(component_contours(&s, TOL), contours);
     }
+}
+
+#[test]
+fn short_ogive_ends_where_the_model_does() {
+    // C1/G1: a tangent ogive 20 mm long on an 80 mm base. The circle of
+    // (A.4) through the tip has rho = (L^2 + R^2) / (2 R) = 25 mm; the
+    // model's radius function (A.5) runs on it to L^2 / R = 10 mm at the
+    // base plane, not to 40 mm. The wall is that arc, and the region closes.
+    let v = json!({
+        "type": "nose_cone", "shape": "ogive", "shape_param": 1.0,
+        "length": 0.02, "od": 0.08, "thickness": 0.002,
+        "shoulder": { "length": 0.01, "od": 0.014, "thickness": 0.001, "capped": false }
+    });
+    let contours = component_contours(&shape(v.clone()), TOL);
+    check_all(&contours, "short ogive");
+    let g = display(&v, 0.0);
+    let end = g.outer.iter().find(|p| p.x == 0.02).expect("base station");
+    assert!((end.r - 0.01).abs() < 1.0e-15, "{}", end.r);
+    let top = contours
+        .iter()
+        .flat_map(|c| polygon(c, 64))
+        .filter(|p| (p[0] - 0.02).abs() < 1.0e-12)
+        .map(|p| p[1])
+        .fold(0.0, f64::max);
+    assert!((top - 0.01).abs() < 1.0e-12, "{top}");
+    // The model's volume, summed over the shell and the loose shoulder.
+    let typed: f64 = contours.iter().map(volume).sum();
+    let bound = 2.0 * TOL * contours.iter().map(area).sum::<f64>();
+    assert!((typed - g.volume).abs() <= bound, "{typed} vs {}", g.volume);
+    // The same arc on an ogive transition of G1: 98 mm to 54 mm in 20 mm.
+    let v = json!({
+        "type": "transition", "shape": "ogive", "shape_param": 1.0,
+        "length": 0.02, "fore_od": 0.098, "aft_od": 0.054, "thickness": 0.002
+    });
+    let contours = component_contours(&shape(v.clone()), TOL);
+    check_all(&contours, "short ogive transition");
+    let typed: f64 = contours.iter().map(volume).sum();
+    let bound = 2.0 * TOL * contours.iter().map(area).sum::<f64>();
+    let model = display(&v, 0.0).volume;
+    assert!((typed - model).abs() <= bound, "{typed} vs {model}");
+}
+
+#[test]
+fn steep_transition_keeps_the_model_bore() {
+    // C4: a cone from 40 mm to 100 mm in 20 mm, wall 4 mm. The model holds
+    // the radius of the wall's fore end moved 4 mm along the normal,
+    // 20 - 4 x 20 / h = 17.78 mm (bore 35.56 mm), up to the fore plane; the
+    // export does the same, not the 12.79 mm the parallel line reaches.
+    let v = json!({
+        "type": "transition", "shape": "conical", "shape_param": 0.0,
+        "length": 0.02, "fore_od": 0.04, "aft_od": 0.1, "thickness": 0.004
+    });
+    let h = (0.02_f64 * 0.02 + 0.03 * 0.03).sqrt();
+    let want = 0.02 - 0.004 * 0.02 / h;
+    let g = display(&v, 0.0);
+    assert!((g.inner[0].r - want).abs() < 1.0e-12, "{:?}", g.inner[0]);
+    let contours = component_contours(&shape(v), TOL);
+    assert_eq!(contours.len(), 1);
+    let (start, _) = path(&contours[0]);
+    assert_eq!(start[0], 0.0);
+    assert!((start[1] - want).abs() < 1.0e-15, "{start:?}");
+    // And its volume is the model's (27,608 mm^3), within R3.4.
+    let typed = volume(&contours[0]);
+    let bound = 2.0 * TOL * area(&contours[0]);
+    assert!(
+        (typed - g.volume).abs() <= bound.min(1.0e-12),
+        "{} vs {}",
+        typed * 1.0e9,
+        g.volume * 1.0e9
+    );
+}
+
+#[test]
+fn hemispherical_nose_is_an_arc() {
+    // C12: an ellipsoid nose as long as its base radius is a quarter circle
+    // (A.6 with l_n = r_1), so its wall is one arc centred on the axis at
+    // the base plane, which a B-rep backend sweeps into a sphere. Its cavity
+    // is the concentric arc, as the model's offset of a circle is.
+    let r = 0.05;
+    for t in [0.0, 0.002] {
+        let v = nose("ellipsoid", 0.0, t, Value::Null);
+        let mut v = v;
+        v["length"] = json!(r);
+        v["od"] = json!(2.0 * r);
+        let contours = component_contours(&shape(v.clone()), TOL);
+        assert_eq!(contours.len(), 1);
+        check_all(&contours, "hemisphere");
+        let arcs: Vec<(Point2, f64)> = path(&contours[0])
+            .1
+            .iter()
+            .filter_map(|s| match s {
+                Seg2::Arc { center, radius, .. } => Some((*center, *radius)),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !path(&contours[0])
+                .1
+                .iter()
+                .any(|s| matches!(s, Seg2::Sampled { .. }))
+        );
+        if t == 0.0 {
+            assert_eq!(arcs, [([r, 0.0], r)]);
+        } else {
+            assert_eq!(arcs.len(), 2, "{arcs:?}");
+            assert!(arcs.contains(&([r, 0.0], r)));
+            assert!(arcs.contains(&([r, 0.0], r - t)));
+        }
+        // A half ball less the concentric one, 2/3 pi (r^3 - (r - t)^3),
+        // when it is hollow.
+        let inner = if t > 0.0 { (r - t).powi(3) } else { 0.0 };
+        let closed = 2.0 / 3.0 * PI * (r.powi(3) - inner);
+        let typed = volume(&contours[0]);
+        assert!(close(typed, closed, 1.0e-9), "{typed} vs {closed}");
+        let model = display(&v, 0.0).volume;
+        let bound = 2.0 * TOL * area(&contours[0]);
+        assert!((typed - model).abs() <= bound, "{typed} vs {model}");
+    }
+    // A transition whose length is its radius change: a quarter torus.
+    let v = json!({
+        "type": "transition", "shape": "ellipsoid", "shape_param": 0.0,
+        "length": 0.02, "fore_od": 0.06, "aft_od": 0.1, "thickness": 0.002
+    });
+    let contours = component_contours(&shape(v), TOL);
+    let outer = path(&contours[0])
+        .1
+        .iter()
+        .find_map(|s| match s {
+            Seg2::Arc { center, radius, .. } if *radius == 0.02 => Some(*center),
+            _ => None,
+        })
+        .expect("an arc of the wall");
+    assert_eq!(outer, [0.02, 0.03]);
+}
+
+#[test]
+fn model_volume_twin_is_the_models() {
+    // The deterministic twin of `profile.rs`'s volume, which the export
+    // holds a shaped part to, gives the model's own number over every shape,
+    // from a disc to a needle, solid and hollow, with and without shoulders,
+    // both ways round for a transition.
+    use rw_geom::meridian::model_volume;
+    let shapes = [
+        ("conical", 0.0),
+        ("ogive", 1.0),
+        ("ogive", 0.3),
+        ("ellipsoid", 0.0),
+        ("parabolic", 0.5),
+        ("power", 0.5),
+        ("haack", 1.0 / 3.0),
+    ];
+    let mut checked = 0;
+    for (name, param) in shapes {
+        for len in [0.0015, 0.015, 0.03, 0.3] {
+            for t in [0.0, 0.001, 0.006] {
+                let sh = json!({ "length": 0.01, "od": 0.056, "thickness": 0.002, "capped": true });
+                let mut parts = vec![nose(name, param, t, sh)];
+                parts[0]["length"] = json!(len);
+                parts[0]["od"] = json!(0.06);
+                for (fore, aft) in [(0.03, 0.06), (0.06, 0.03)] {
+                    let mut v = transition(name, param, fore, aft, true);
+                    v["length"] = json!(len);
+                    v["thickness"] = json!(t);
+                    parts.push(v);
+                }
+                for v in parts {
+                    let twin = model_volume(&shape(v.clone())).expect("a shaped part");
+                    let model = display(&v, 0.0).volume;
+                    assert!(
+                        (twin - model).abs() <= 1.0e-12 * model.abs() + 1.0e-18,
+                        "{v}: {twin} vs {model}"
+                    );
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 7 * 4 * 3 * 3);
+    assert_eq!(model_volume(&shape(tank("flat", 0.5, 0.005))), None);
 }

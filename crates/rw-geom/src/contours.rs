@@ -29,10 +29,13 @@
 //! takes whatever else it needs from [`crate::det`] too, never from the
 //! platform's `sin`, `cos`, `acos` or `powf`.
 
-use rw_model::{EvalFinCommon, EvalShape};
+use rw_model::{EvalComponent, EvalFinCommon, EvalShape};
 
 use crate::det;
-use crate::meridian::{nose_meridian, tank_meridian, transition_meridian};
+use crate::meridian::{
+    Cavity, MeridianError, model_outer, model_radius_at, nose_meridian, tank_meridian,
+    transition_meridian,
+};
 use crate::sample::Refine;
 use crate::section_typed::{above, quarter_steps};
 use crate::segments::{Contour2, Point2, Seg2};
@@ -81,6 +84,9 @@ pub fn tube_contour(x0: f64, len: f64, od: f64, id: f64) -> Option<Contour2> {
 /// `max_dev` is at most half of `tol`, which leaves a mesh backend the other
 /// half to thin the samples with.
 ///
+/// `cavity` is the form of a shelled nose's or transition's cavity ends
+/// ([`Cavity`]); every other kind ignores it.
+///
 /// Answered: `nose_cone`, `transition` and `tank` (see [`crate::meridian`]),
 /// `body_tube`, `inner_tube`, `coupler`, `centering_ring`, `bulkhead`,
 /// `engine_block`, `launch_lug`, one tube of a `tube_fin_set` and
@@ -88,10 +94,17 @@ pub fn tube_contour(x0: f64, len: f64, od: f64, id: f64) -> Option<Contour2> {
 /// empty result means the part has no material. Every other kind gives an
 /// empty list: kinds that are not solids of revolution (planar fins, see
 /// [`fin_outline`]) or have no shape of their own.
+///
+/// Errors: a region of a nose, transition or tank section that does not
+/// close ([`MeridianError`]). Then no region is given: a caller never
+/// exports part of a part.
 /// cite: n/a dispatch to the typed contour of each kind (shapes cite their equations)
-#[must_use]
-pub fn component_contours(shape: &EvalShape, tol: f64) -> Vec<Contour2> {
-    match shape {
+pub fn component_contours(
+    shape: &EvalShape,
+    tol: f64,
+    cavity: Cavity,
+) -> Result<Vec<Contour2>, MeridianError> {
+    Ok(match shape {
         EvalShape::BodyTube { length, od, id }
         | EvalShape::InnerTube { length, od, id, .. }
         | EvalShape::Coupler { length, od, id }
@@ -119,7 +132,8 @@ pub fn component_contours(shape: &EvalShape, tol: f64) -> Vec<Contour2> {
             *thickness,
             shoulder.as_ref(),
             Refine::Tol(tol),
-        ),
+            cavity,
+        )?,
         EvalShape::Transition {
             shape,
             shape_param,
@@ -139,14 +153,15 @@ pub fn component_contours(shape: &EvalShape, tol: f64) -> Vec<Contour2> {
             fore_shoulder.as_ref(),
             aft_shoulder.as_ref(),
             Refine::Tol(tol),
-        ),
+            cavity,
+        )?,
         EvalShape::Tank {
             length,
             od,
             wall,
             end_cap,
             ..
-        } => tank_meridian(*length, *od, *wall, *end_cap, Refine::Tol(tol)),
+        } => tank_meridian(*length, *od, *wall, *end_cap, Refine::Tol(tol))?,
         EvalShape::RailButton {
             od,
             id,
@@ -164,7 +179,7 @@ pub fn component_contours(shape: &EvalShape, tol: f64) -> Vec<Contour2> {
         | EvalShape::Streamer { .. }
         | EvalShape::ShockCord { .. }
         | EvalShape::MassComponent { .. } => Vec::new(),
-    }
+    })
 }
 
 /// True when [`component_contours`] knows the meridian of this kind, so an
@@ -260,8 +275,9 @@ fn rail_button_contours(
 /// at equal steps of the ellipse's parameter, refined until its `max_dev` is
 /// at most half of `tol`.
 ///
-/// A freeform outline is the model's points, turned counter-clockwise, with
-/// the root run between its first and last points; the tab's offset is
+/// A freeform outline is the model's points ([`freeform_points`]: repeated
+/// points and an explicit closing point dropped), turned counter-clockwise,
+/// with the root run between its first and last points; the tab's offset is
 /// measured from `x = 0`, as the points are.
 ///
 /// Answered: `trapezoidal_fin_set`, `elliptical_fin_set` and
@@ -288,6 +304,95 @@ pub fn fin_outline(shape: &EvalShape, tol: f64) -> Option<Contour2> {
         EvalShape::FreeformFinSet { fins, points } => freeform_outline(fins, points),
         _ => None,
     }
+}
+
+/// A freeform fin's points as the model reads them: a point within a
+/// nanometre of the one before it is dropped, and so is a last point back on
+/// the first (an outline closed explicitly). The order is the model's.
+/// cite: n/a polygon normalisation, no physics
+#[must_use]
+pub fn freeform_points(points: &[Point2]) -> Vec<Point2> {
+    let mut p: Vec<Point2> = Vec::with_capacity(points.len());
+    for q in points {
+        if !p.last().is_some_and(|l| merged(*l, *q)) {
+            p.push(*q);
+        }
+    }
+    while p.len() > 1 && merged(p[0], p[p.len() - 1]) {
+        p.pop();
+    }
+    p
+}
+
+/// The run of a fin's root along its chord, metres from the root leading
+/// edge: `[0, root_chord]` for a trapezoid or an ellipse, and for a freeform
+/// fin the least and greatest `x` of its points on the root (`y` within a
+/// nanometre of 0), as the model takes its root. Its middle is the pivot of
+/// the fin's cant and the station at which the model finds the radius the
+/// fin stands at ([`host_radius`]). One rule for the outline, the fin, its
+/// slot and its merge. `None` for any other kind, or a freeform fin with no
+/// point on the root.
+/// cite: n/a root chord of a planform, no physics
+#[must_use]
+pub fn fin_root(shape: &EvalShape) -> Option<[f64; 2]> {
+    match shape {
+        EvalShape::TrapezoidalFinSet { root_chord, .. }
+        | EvalShape::EllipticalFinSet { root_chord, .. } => Some([0.0, *root_chord]),
+        EvalShape::FreeformFinSet { points, .. } => {
+            let on_root = freeform_points(points)
+                .into_iter()
+                .filter(|p| p[1].abs() <= MERGE)
+                .map(|p| p[0]);
+            let lo = on_root.clone().fold(f64::INFINITY, f64::min);
+            let hi = on_root.fold(f64::NEG_INFINITY, f64::max);
+            (lo <= hi).then_some([lo, hi])
+        }
+        _ => None,
+    }
+}
+
+/// The outer radius, metres, of the body `c` sits on at the body-frame
+/// station `x`, as the model finds it for drawing and mass: on `c`'s
+/// parent's outline ([`crate::meridian::model_outer`]) when that reaches
+/// `x`; else on the first nose cone, body tube or transition before `c` in
+/// `components` (model order) that does; else the radius of `c`'s
+/// `root_le` or `fore` anchor; else 0. A fin set stands at it at the middle
+/// of its root ([`fin_root`]); a launch lug, a tube fin set and a rail
+/// button at the middle of their length.
+/// cite: n/a placement from the model's outline, no physics
+#[must_use]
+pub fn host_radius(components: &[EvalComponent], c: &EvalComponent, x: f64) -> f64 {
+    let at = |p: &EvalComponent| model_radius_at(&model_outer(&p.shape), x - p.x_fore);
+    let before = components
+        .iter()
+        .position(|p| p.id == c.id)
+        .map_or(components, |k| &components[..k]);
+    let parent = c
+        .parent
+        .as_deref()
+        .and_then(|id| before.iter().find(|p| p.id == id))
+        .and_then(at);
+    parent
+        .or_else(|| {
+            before
+                .iter()
+                .filter(|p| {
+                    matches!(
+                        p.shape,
+                        EvalShape::NoseCone { .. }
+                            | EvalShape::BodyTube { .. }
+                            | EvalShape::Transition { .. }
+                    )
+                })
+                .find_map(at)
+        })
+        .or_else(|| {
+            c.anchors
+                .iter()
+                .find(|a| a.name == "root_le" || a.name == "fore")
+                .map(|a| a.r)
+        })
+        .unwrap_or(0.0)
 }
 
 /// The run of an outline along the root from `[x0, 0]` to `[x1, 0]`, both
@@ -407,6 +512,7 @@ fn elliptical_outline(
 /// outline starts and ends on the root, so the root run is the closing edge
 /// between its last and first points.
 fn freeform_outline(fins: &EvalFinCommon, points: &[Point2]) -> Option<Contour2> {
+    let points = &freeform_points(points)[..];
     let n = points.len();
     if n < 3 || !points.iter().all(|q| q[0].is_finite() && q[1].is_finite()) {
         return None;
@@ -680,25 +786,35 @@ mod tests {
         ];
         for s in &shapes {
             assert!(contours_supported(s), "{s:?}");
-            assert_eq!(component_contours(s, 1.0e-5), want, "{s:?}");
+            assert_eq!(
+                component_contours(s, 1.0e-5, Cavity::Offset),
+                Ok(want.clone()),
+                "{s:?}"
+            );
         }
         let disc = EvalShape::Bulkhead { length, od };
         assert!(contours_supported(&disc));
         assert_eq!(
-            component_contours(&disc, 1.0e-5),
-            vec![tube_contour(0.0, length, od, 0.0).expect("disc")]
+            component_contours(&disc, 1.0e-5, Cavity::Offset),
+            Ok(vec![tube_contour(0.0, length, od, 0.0).expect("disc")])
         );
         // A supported kind with no wall has no material.
         let no_wall = EvalShape::BodyTube { length, od, id: od };
         assert!(contours_supported(&no_wall));
-        assert!(component_contours(&no_wall, 1.0e-5).is_empty());
+        assert_eq!(
+            component_contours(&no_wall, 1.0e-5, Cavity::Offset),
+            Ok(Vec::new())
+        );
     }
 
     #[test]
     fn contours_fins_are_not_meridians() {
         let s = fin(Some(KIT_TAB), KIT);
         assert!(!contours_supported(&s));
-        assert!(component_contours(&s, 1.0e-5).is_empty());
+        assert_eq!(
+            component_contours(&s, 1.0e-5, Cavity::Offset),
+            Ok(Vec::new())
+        );
         assert_eq!(
             fin_outline(
                 &EvalShape::BodyTube {

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use rw_geom::fins::{elliptical_planform, polygon_area_signed};
 use rw_geom::section::{rounded_plate_factor, section_plate_volume};
-use rw_geom::section_typed::quarter_steps;
+use rw_geom::section_typed::{PLANFORM_SHARE, quarter_steps};
 use rw_model::{
     EvalFinCommon, EvalFinTab, EvalOptions, EvalShape, EvaluatedModel, FinCrossSection, SourceSet,
     eval, parse_source_with_warnings,
@@ -499,7 +499,11 @@ mod fin_sections {
         // station of an elliptical fin too.
         let (tree, _) = fin(elliptical(common(FinCrossSection::Airfoil, 0.003, None)));
         let sections = section_of(&tree);
-        assert_eq!(sections.len(), quarter_steps(0.08, TOL / 1000.0) + 1);
+        // Stations a quarter of the tolerance apart along the ellipse (C7).
+        assert_eq!(
+            sections.len(),
+            quarter_steps(0.08, PLANFORM_SHARE * TOL / 1000.0) + 1
+        );
         for s in sections {
             assert_eq!(kinds(&s.contour), ["line", "sampled", "sampled"]);
         }
@@ -794,5 +798,56 @@ fn fin_loft_trees_are_what_the_producer_builds() {
             text.len(),
             solid.triangles.len()
         );
+    }
+}
+
+/// C11: the rectangle of the review, closed explicitly (its last point is
+/// its first) and with a repeated corner.
+fn closed_freeform(fins: EvalFinCommon) -> EvalShape {
+    EvalShape::FreeformFinSet {
+        fins,
+        points: vec![
+            [0.0, 0.0],
+            [0.0, 0.04],
+            [0.0, 0.04],
+            [0.1, 0.04],
+            [0.1, 0.0],
+            [0.0, 0.0],
+        ],
+    }
+}
+
+#[test]
+fn fin_closed_freeform_outline_keeps_its_root_tab_and_pivot() {
+    // The model drops a repeated point and a closing point (its freeform
+    // check and planform), so its root runs 0 to 100 mm. The export builds
+    // the tab on that root, holds the model's volume, and cants the fin
+    // about the root's middle.
+    for section in [FinCrossSection::Square, FinCrossSection::Rounded] {
+        let model = kit_with(closed_freeform(common(
+            section,
+            0.006,
+            Some([0.005, 0.06, 0.02]),
+        )));
+        let part = produced(&model);
+        let solid = meshed(&part.bodies[0]);
+        // The tab hangs 5 mm under the root over 20 to 80 mm.
+        assert_eq!(solid.bbox.min[1], -5.0, "{section:?}");
+        assert_eq!([solid.bbox.min[0], solid.bbox.max[0]], [0.0, 100.0]);
+        within_bound(&solid, model_volume(&model), "closed freeform");
+    }
+    let cant = 5.0_f64.to_radians();
+    let placed = |cant: f64| {
+        let mut fins = common(FinCrossSection::Square, 0.006, None);
+        fins.cant = cant;
+        produced(&kit_with(closed_freeform(fins))).instances
+    };
+    for (canted, straight) in placed(cant).iter().zip(placed(0.0)) {
+        // The middle of the root is where it is without cant.
+        let mid = [50.0, 0.0, 0.0];
+        let (a, b) = (apply(canted, mid), apply(&straight, mid));
+        for k in 0..3 {
+            assert!((a[k] - b[k]).abs() < 1e-9, "{a:?} vs {b:?}");
+        }
     }
 }

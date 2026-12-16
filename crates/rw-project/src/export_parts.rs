@@ -11,8 +11,10 @@
 //! 3. [`compute`] evaluates and checks every solid and produces every
 //!    file's bytes. A kernel panic is caught here, per solid, and becomes an
 //!    error naming the component (R4.6): the session and the sidecar live on.
-//!    A merged solid is also checked for parts that only touch, and its
-//!    connected-part count becomes the plan's expected solid count. A DXF
+//!    A merged solid is also checked for parts that only touch. Then each
+//!    solid's evaluation settles the plan (`ExportPlan::settle`): its part
+//!    and shell counts become the expected ones, and a part a cut lifted
+//!    off the bed rests on it again, in every format alike. A DXF
 //!    or SVG file is the plan's flat outline of its one solid, written
 //!    after that solid is checked like any other; its writer's census
 //!    becomes `files[].entities` (R5.3, R5.4, R6.1). A STEP file is the
@@ -35,15 +37,16 @@
 //! exports (`ork`, `rasp`, `glb`, `csv`) make their bytes in
 //! `session/interop_cmd.rs` and share steps 2 and 4.
 
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
 use rw_api::{
-    ApiError, ApiErrorCode, ExportEntityCount, ExportFileIn, ExportFormat,
+    ApiError, ApiErrorCode, ExportApproval, ExportEntityCount, ExportFileIn, ExportFormat,
     ExportFormatAvailability, ExportInstances, ExportOptionsUsed, ExportOut, ExportPlacement,
     ExportSkipped, ExportedFile, ExportedSolid,
 };
-use rw_model::EvaluatedModel;
+use rw_model::{EvalShape, EvaluatedModel, Severity};
 use rw_solid::{
     BuildCaps, ExportPlan, Instances, MeshOptions, MeshSolid, PartFormat, PartRequest, Placement,
     PlannedSolid, SolidError, SolidErrorKind,
@@ -264,6 +267,9 @@ pub(crate) fn api_error(e: &SolidError) -> ApiError {
             ),
             "export a component that has a solid of its own (see model_get)",
         ),
+        // A shape the format or the model has no answer for: the message says
+        // what to change, so it is the caller's to fix, not a fault to report.
+        SolidErrorKind::Unsupported => err(ApiErrorCode::InvalidInput, named(&e.message)),
         SolidErrorKind::ZeroThickness => with_hint(
             err(
                 ApiErrorCode::InvalidInput,
@@ -294,7 +300,6 @@ pub(crate) fn api_error(e: &SolidError) -> ApiError {
         | SolidErrorKind::Kernel
         | SolidErrorKind::KernelPanic
         | SolidErrorKind::CheckFailed
-        | SolidErrorKind::Unsupported
         | SolidErrorKind::Brep => {
             let subject = match (id, e.node.as_deref()) {
                 (Some(id), Some(node)) if node != id => format!("`{id}` (node {node})"),
@@ -324,24 +329,199 @@ pub(crate) fn plan_parts(
     step: bool,
 ) -> Result<ExportPlan, ApiError> {
     let request = part_request(i)?;
-    rw_solid::plan(model, &request, BuildCaps { step }).map_err(|e| {
-        let mut out = api_error(&e);
-        if e.kind == SolidErrorKind::UnknownComponent {
-            let ids: Vec<&str> = model
-                .components
-                .iter()
-                .filter(|c| !c.cut)
-                .map(|c| c.id.as_str())
-                .collect();
-            out.hint = Some(format!("components: {}", ids.join(", ")));
+    rw_solid::plan(model, &request, BuildCaps { step })
+        .map_err(|e| {
+            let mut out = api_error(&e);
+            if e.kind == SolidErrorKind::UnknownComponent {
+                let ids: Vec<&str> = model
+                    .components
+                    .iter()
+                    .filter(|c| !c.cut)
+                    .map(|c| c.id.as_str())
+                    .collect();
+                out.hint = Some(format!("components: {}", ids.join(", ")));
+            }
+            // A part that is not flat, or a merge, asked of an outline format:
+            // name the kinds that are flat (R5.5).
+            if e.kind == SolidErrorKind::WrongFormat && is_outline(i.format) {
+                out.hint = Some(flat_kinds_hint());
+            }
+            out
+        })
+        .and_then(|plan| refuse_model_errors(model, &plan).map(|()| plan))
+}
+
+/// The component a diagnostic's path points into: `ring_aft` for
+/// `/c/ring_aft/id`.
+fn component_of(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/c/")?;
+    Some(rest.split('/').next().unwrap_or(rest)).filter(|id| !id.is_empty())
+}
+
+/// True for a fin set that may carry a tab, which cuts a slot in its parent.
+const fn fin_set(shape: &EvalShape) -> bool {
+    matches!(
+        shape,
+        EvalShape::TrapezoidalFinSet { .. }
+            | EvalShape::EllipticalFinSet { .. }
+            | EvalShape::FreeformFinSet { .. }
+    )
+}
+
+/// Every component the solids of `ids` are built from: each one, its
+/// ancestors (they place it, and a host's radius seats a fin), its cut
+/// children and theirs (subtracted from it), and the fin sets mounted on
+/// it (their tabs cut its slots).
+fn depends_on<'a>(model: &'a EvaluatedModel, ids: &[&'a str]) -> BTreeSet<&'a str> {
+    let parent = |id: &str| {
+        model
+            .components
+            .iter()
+            .find(|c| c.id == id)
+            .and_then(|c| c.parent.as_deref())
+    };
+    let mut deps = BTreeSet::new();
+    let mut expanded = BTreeSet::new();
+    let mut todo: Vec<&'a str> = ids.to_vec();
+    while let Some(id) = todo.pop() {
+        if !expanded.insert(id) {
+            continue;
         }
-        // A part that is not flat, or a merge, asked of an outline format:
-        // name the kinds that are flat (R5.5).
-        if e.kind == SolidErrorKind::WrongFormat && is_outline(i.format) {
-            out.hint = Some(flat_kinds_hint());
+        deps.insert(id);
+        // A parent chain longer than the model has components is a loop.
+        let mut at = parent(id);
+        for _ in 0..model.components.len() {
+            let Some(p) = at else { break };
+            deps.insert(p);
+            at = parent(p);
         }
-        out
-    })
+        for c in &model.components {
+            if c.parent.as_deref() != Some(id) {
+                continue;
+            }
+            if c.cut {
+                todo.push(c.id.as_str());
+            } else if fin_set(&c.shape) {
+                deps.insert(c.id.as_str());
+            }
+        }
+    }
+    deps
+}
+
+/// Refuses an export, its dry run and its preview when the model's
+/// evaluation has an error on a component the solids are built from
+/// ([`depends_on`]). The evaluator puts a stand-in in place of a value it
+/// could not read (a zero bore for `id = "38 kg"`), so the part would be
+/// one the model never meant. Warnings never refuse, and an error on a
+/// component the solids do not depend on does not either. The error
+/// carries the model's own diagnostics.
+pub(crate) fn refuse_model_errors(
+    model: &EvaluatedModel,
+    plan: &ExportPlan,
+) -> Result<(), ApiError> {
+    let ids: Vec<&str> = plan
+        .solids
+        .iter()
+        .flat_map(|s| s.component_ids.iter().map(String::as_str))
+        .collect();
+    let deps = depends_on(model, &ids);
+    let found: Vec<&rw_model::Diagnostic> = model
+        .diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .filter(|d| {
+            d.path
+                .as_deref()
+                .and_then(component_of)
+                .is_some_and(|id| deps.contains(id))
+        })
+        .collect();
+    let Some(first) = found.first() else {
+        return Ok(());
+    };
+    let mut named: Vec<&str> = Vec::new();
+    for d in &found {
+        if let Some(id) = d.path.as_deref().and_then(component_of)
+            && !named.contains(&id)
+        {
+            named.push(id);
+        }
+    }
+    let list: Vec<String> = named.iter().map(|id| format!("`{id}`")).collect();
+    let mut e = with_hint(
+        err(
+            ApiErrorCode::InvalidInput,
+            format!(
+                "the model has an error in {}, which this export is built from ({}: {}); nothing written",
+                list.join(", "),
+                first.code,
+                first.message
+            ),
+        ),
+        "fix the model first (design_check lists every error), then export again",
+    );
+    e.diagnostics = found.into_iter().cloned().collect();
+    Err(e)
+}
+
+/// How many instances the one component of a solid has, when more than
+/// one; `None` for a merge.
+fn instance_count(model: &EvaluatedModel, ids: &[String]) -> Option<u32> {
+    let [id] = ids else { return None };
+    let n = model
+        .components
+        .iter()
+        .find(|c| &c.id == id)?
+        .instances
+        .len();
+    u32::try_from(n).ok().filter(|&n| n > 1)
+}
+
+/// Refuses a write the person did not approve (A3): when the call carries
+/// the `approval` of a dry run, the model and the file names must still be
+/// the ones it reported. `names` are the bare names this export writes.
+pub(crate) fn check_approved(
+    i: &ExportFileIn,
+    model_hash: &str,
+    names: &[String],
+) -> Result<(), ApiError> {
+    let Some(approved) = &i.approved else {
+        return Ok(());
+    };
+    let hint = "preview the export again (dry_run) and approve what it reports";
+    if approved.model_hash != model_hash {
+        return Err(with_hint(
+            err(
+                ApiErrorCode::Conflict,
+                "the model changed after this export was approved; nothing written",
+            ),
+            hint,
+        ));
+    }
+    if approved.files != names {
+        return Err(with_hint(
+            err(
+                ApiErrorCode::Conflict,
+                format!(
+                    "this export writes {}, but the approved one wrote {}; nothing written",
+                    names.join(", "),
+                    approved.files.join(", ")
+                ),
+            ),
+            hint,
+        ));
+    }
+    Ok(())
+}
+
+/// What an export reports as its `approval`: the model it read and the bare
+/// names of the files it wrote, or would write.
+pub(crate) fn approval(model_hash: &str, names: Vec<String>) -> ExportApproval {
+    ExportApproval {
+        model_hash: model_hash.to_string(),
+        files: names,
+    }
 }
 
 /// Runs `work` for one solid. A panic inside it (the mesh kernel is a
@@ -445,11 +625,13 @@ fn threemf_bytes(
 /// components in a 3MF file; `writable` is the build's format list for the
 /// report.
 ///
-/// A merged solid (R2.3) gets two things here that only its evaluation can
-/// give: the check for parts that touch without sharing volume, which is an
-/// error naming the two; and its expected solid count, written back into
-/// the plan, since parts of a merge that do not touch stay separate and the
-/// export still succeeds.
+/// A merged solid (R2.3) is also checked for parts that touch without
+/// sharing volume, an error naming the two. Then every solid's evaluation
+/// is written back into the plan ([`ExportPlan::settle`]): its part and
+/// shell counts, which a cut that splits a part or seals a hole inside it
+/// changes, and in `print` placement a part a cut pulled off the bed moved
+/// back onto it. Every file, STEP's included, is made from the settled
+/// plan and meshes.
 pub(crate) fn compute(
     model: &EvaluatedModel,
     plan: &mut ExportPlan,
@@ -479,11 +661,9 @@ pub(crate) fn compute(
             }
             Ok(mesh)
         })?;
-        if merged {
-            solid.expect = rw_solid::fuse::expect_after(solid.expect, mesh.parts);
-        }
         meshes.push(mesh);
     }
+    plan.settle(&mut meshes).map_err(|e| api_error(&e))?;
     let plan = &*plan;
 
     let mut triangles: Vec<Option<u64>> = vec![None; plan.solids.len()];
@@ -652,6 +832,7 @@ pub(crate) fn compute(
                 name: solid.name.clone(),
                 component_ids: solid.component_ids.clone(),
                 instance: solid.instance,
+                instance_count: instance_count(model, &solid.component_ids),
                 size_mm,
                 min_mm,
                 max_mm,
@@ -676,9 +857,12 @@ pub(crate) fn compute(
     // export (R6.4). Sizes are the file frame's, as reported.
     let facts: Vec<rw_solid::diag::SolidFacts> = solids
         .iter()
-        .map(|s| rw_solid::diag::SolidFacts {
+        .zip(&plan.solids)
+        .map(|(s, settled)| rw_solid::diag::SolidFacts {
             size_mm: s.size_mm,
             parts: s.parts,
+            // The evaluated mesh's count (`ExportPlan::settle`).
+            shells: settled.expect.shells,
         })
         .collect();
     let warned = part_format(format).map_or_else(Default::default, |f| {
@@ -828,13 +1012,101 @@ pub(crate) fn targets(
                 }
             };
             let shown = layout::rel_path(root, &abs).unwrap_or_else(|| abs.display().to_string());
+            if let Some(why) = protected(root, &abs) {
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::InvalidInput,
+                        format!("`{what}` is {why}; nothing written"),
+                    ),
+                    "export into a folder of its own, e.g. exports/",
+                ));
+            }
             Ok(Target {
                 abs: Some(abs),
                 shown,
                 what,
             })
         })
-        .collect()
+        .collect::<Result<Vec<Target>, ApiError>>()
+        .and_then(one_file_each)
+}
+
+/// Why `abs` is never an export's destination, if it is not (A7): the
+/// project's sources and manifest (the model would be replaced by a mesh),
+/// its library, its session state under `.rw/` (the lock, the history), and
+/// a repository's `.git/`. Names are compared without case, as a disk that
+/// ignores case (macOS by default) resolves them; a path outside the
+/// project is checked for `.rw/` and `.git/` only.
+fn protected(root: &Path, abs: &Path) -> Option<&'static str> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let rel = layout::rel_path(&root, abs).map(|r| r.to_lowercase());
+    let segments: Vec<String> = match &rel {
+        Some(rel) => rel.split('/').map(String::from).collect(),
+        None => abs
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect(),
+    };
+    if segments.iter().any(|s| s == ".rw") {
+        return Some("in .rw/, the project's session state");
+    }
+    if segments.iter().any(|s| s == ".git") {
+        return Some("in .git/, a repository's own files");
+    }
+    let rel = rel?;
+    if rel == layout::MANIFEST || rel == layout::MANIFEST_JSON {
+        return Some("the project's manifest");
+    }
+    if segments.first().is_some_and(|s| s == "lib") {
+        return Some("in lib/, the project's library");
+    }
+    if layout::is_source(&rel) {
+        return Some("a project source file");
+    }
+    None
+}
+
+/// Refuses targets that are one file on disk (A6): the same path once
+/// links are followed, the same existing file, or two names in one folder
+/// that differ only in case (one file on a disk that ignores case). Each
+/// would replace the other and lose a part.
+fn one_file_each(list: Vec<Target>) -> Result<Vec<Target>, ApiError> {
+    #[cfg(unix)]
+    let inode = |p: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+    };
+    #[cfg(not(unix))]
+    let inode = |_: &Path| None::<(u64, u64)>;
+    let folded = |p: &Path| {
+        let dir = p
+            .parent()
+            .map(|d| d.canonicalize().unwrap_or_else(|_| d.to_path_buf()));
+        let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+        (dir, name)
+    };
+    for (k, a) in list.iter().enumerate() {
+        let Some(pa) = &a.abs else { continue };
+        for b in &list[k + 1..] {
+            let Some(pb) = &b.abs else { continue };
+            let same = pa == pb
+                || folded(pa) == folded(pb)
+                || inode(pa).is_some_and(|x| inode(pb) == Some(x));
+            if same {
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::InvalidInput,
+                        format!(
+                            "`{}` and `{}` are one file on this disk, so one part would replace the other; nothing written",
+                            a.what, b.what
+                        ),
+                    ),
+                    "remove the link or the file with the clashing name, or export to an empty folder",
+                ));
+            }
+        }
+    }
+    Ok(list)
 }
 
 /// Writes the computed files to their targets, unless `dry_run`, and returns
@@ -912,10 +1184,14 @@ pub(crate) fn export_rocket(
         }
         out
     })?;
+    refuse_model_errors(model, &plan)?;
     let names: Vec<String> = plan.files.iter().map(|f| f.name.clone()).collect();
+    check_approved(i, &model.model_hash, &names)?;
     let targets = targets(root, target, &names, i.allow_outside, true)?;
     let computed = compute(model, &mut plan, i.format, writable)?;
-    deliver(computed, &targets, i.dry_run)
+    let mut out = deliver(computed, &targets, i.dry_run)?;
+    out.approval = Some(approval(&model.model_hash, names));
+    Ok(out)
 }
 
 /// A part export, start to finish: plan, place the files, compute, write.
@@ -931,10 +1207,17 @@ pub(crate) fn export(
 ) -> Result<ExportOut, ApiError> {
     let mut plan = plan_parts(model, i, step)?;
     let names: Vec<String> = plan.files.iter().map(|f| f.name.clone()).collect();
+    check_approved(i, &model.model_hash, &names)?;
     let targets = targets(root, target, &names, i.allow_outside, true)?;
     let computed = compute(model, &mut plan, i.format, writable)?;
-    deliver(computed, &targets, i.dry_run)
+    let mut out = deliver(computed, &targets, i.dry_run)?;
+    out.approval = Some(approval(&model.model_hash, names));
+    Ok(out)
 }
 
+#[cfg(test)]
+mod delivery;
+#[cfg(test)]
+mod evaluated;
 #[cfg(test)]
 mod tests;

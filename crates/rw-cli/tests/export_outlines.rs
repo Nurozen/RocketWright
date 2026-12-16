@@ -157,7 +157,8 @@ fn fins_and_ring_export_as_dxf() {
     assert_eq!(
         v["solids"],
         json!([
-            {"name": "fins", "component_ids": ["fins"],
+            // One fin of the kit's set of three (`count = 3`).
+            {"name": "fins", "component_ids": ["fins"], "instance_count": 3,
              "size_mm": [100.0, 84.0, 0.0], "min_mm": [0.0, 0.0, 0.0], "max_mm": [100.0, 84.0, 0.0],
              "volume_mm3": 17520.0, "parts": 1, "cuts": 0, "tab_slots": 0},
             {"name": "ring_fwd", "component_ids": ["ring_fwd"],
@@ -190,7 +191,7 @@ fn fins_and_ring_export_as_svg() {
     let lines: Vec<&str> = human.lines().collect();
     assert_eq!(lines.len(), 2, "{human}");
     assert!(
-        lines[0].starts_with("wrote out/fins.svg: 100 x 84 mm ("),
+        lines[0].starts_with("wrote out/fins.svg: 100 x 84 mm, 1 of 3 ("),
         "{human}"
     );
     assert!(

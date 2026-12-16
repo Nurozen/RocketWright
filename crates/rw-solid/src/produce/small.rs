@@ -16,14 +16,15 @@
 //! when the model gives one, and otherwise the parent's outer radius (plus
 //! half the tube's diameter for a lug or a tube fin).
 
-use rw_geom::contours::component_contours;
 use rw_geom::det;
+use rw_geom::meridian::{model_outer, model_radius_at};
 use rw_model::{EvalComponent, EvalShape};
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::sample::ARC_END_TOL_MM;
 use crate::place::rest_for;
 use crate::plan::Topology;
+use crate::produce::revolved::meridian;
 use crate::produce::{Part, ProduceCtx, on_body_axis};
 use crate::tree::{
     Mat34, Node, Op, compose, contour_box, contour_mm, contour_moved, mm, quarter_turns_y, rot_x,
@@ -61,7 +62,7 @@ pub fn rail_button(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Part, Soli
         return Err(wrong_kind("rail_button", c));
     };
     let rest = rest_for(&c.shape)?;
-    let contours = component_contours(&c.shape, ctx.tolerance_mm / 1000.0);
+    let contours = meridian(ctx, c)?;
     if contours.is_empty() {
         return Err(SolidError::new(
             SolidErrorKind::NotExportable,
@@ -151,32 +152,35 @@ const Z_TO_Y: Mat34 = [
     [0.0, -1.0, 0.0, 0.0],
 ];
 
-/// The outer radius of the body `c` stands on, millimetres, at `c`'s fore
-/// end: half the outer diameter of a parent that is a cylinder, and
-/// otherwise the radius the model gives `c`'s `fore` anchor less
-/// `anchor_lift_mm` (the model puts a lug's and a tube fin's anchors on the
-/// tube's axis, half its diameter out). 0 with no parent and no anchor.
-/// cite: n/a parent surface radius from stated diameters, no physics
+/// The outer radius of the body `c` stands on, millimetres, where the model
+/// stands it (`rw_geom::contours::host_radius`): on the parent's outline
+/// at the middle of `c`'s length, so a lug, a tube fin or a rail button on
+/// a nose or a transition sits on the surface under its middle. Where the
+/// parent's outline does not reach that station, the radius the model
+/// gives `c`'s `fore` anchor less `anchor_lift_mm` (the model puts a lug's
+/// and a tube fin's anchors on the tube's axis, half its diameter out). 0
+/// with no parent and no anchor.
+/// cite: n/a parent surface radius from the model's outline, no physics
 #[must_use]
 pub fn host_radius_mm(parent: Option<&EvalComponent>, c: &EvalComponent) -> f64 {
-    match parent.map(|p| &p.shape) {
-        Some(
-            EvalShape::BodyTube { od, .. }
-            | EvalShape::InnerTube { od, .. }
-            | EvalShape::Coupler { od, .. }
-            | EvalShape::Tank { od, .. },
-        ) => mm(0.5 * od),
-        _ => {
-            let lift = match &c.shape {
-                EvalShape::LaunchLug { od, .. } | EvalShape::TubeFinSet { od, .. } => mm(0.5 * od),
-                _ => 0.0,
-            };
-            c.anchors
-                .iter()
-                .find(|a| a.name == "fore")
-                .map_or(0.0, |a| snap_mm(mm(a.r) - lift))
+    let middle = match &c.shape {
+        EvalShape::LaunchLug { length, .. } | EvalShape::TubeFinSet { length, .. } => {
+            c.x_fore + 0.5 * length
         }
+        _ => 0.5 * (c.x_fore + c.x_aft),
+    };
+    if let Some(r) = parent.and_then(|p| model_radius_at(&model_outer(&p.shape), middle - p.x_fore))
+    {
+        return mm(r);
     }
+    let lift = match &c.shape {
+        EvalShape::LaunchLug { od, .. } | EvalShape::TubeFinSet { od, .. } => mm(0.5 * od),
+        _ => 0.0,
+    };
+    c.anchors
+        .iter()
+        .find(|a| a.name == "fore")
+        .map_or(0.0, |a| snap_mm(mm(a.r) - lift))
 }
 
 /// The parent of `c` in the model, if it has one.
@@ -252,7 +256,7 @@ fn tube_part(
     instances: Vec<Mat34>,
 ) -> Result<Part, SolidError> {
     let rest = rest_for(&c.shape)?;
-    let contours = component_contours(&c.shape, ctx.tolerance_mm / 1000.0);
+    let contours = meridian(ctx, c)?;
     let Some(contour) = contours.first() else {
         return Err(SolidError::new(
             SolidErrorKind::NotExportable,

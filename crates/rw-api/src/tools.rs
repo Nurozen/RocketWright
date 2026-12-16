@@ -89,6 +89,7 @@ pub struct FieldChange {
 // ---- project ---------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectCreateIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -104,6 +105,7 @@ pub struct ProjectCreateIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectRenameIn {
     /// The new name: at most 255 bytes once trimmed.
     pub name: String,
@@ -178,6 +180,7 @@ pub struct ModelGetOut {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ModelPatchIn {
     #[schemars(length(min = 1))]
     pub ops: Vec<PatchOp>,
@@ -189,6 +192,7 @@ pub struct ModelPatchIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ComponentAddIn {
     #[schemars(extend("pattern" = rw_model::ID_PATTERN))]
     pub id: String,
@@ -198,6 +202,7 @@ pub struct ComponentAddIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ComponentRemoveIn {
     pub id: String,
     /// More components to remove in the same step (one undo).
@@ -211,6 +216,7 @@ pub struct ComponentRemoveIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ComponentMoveIn {
     pub id: String,
     pub attach: Attach,
@@ -442,6 +448,7 @@ pub struct RunListIn {
 
 /// `run_delete`: one flight or visual run.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RunDeleteIn {
     /// The run: <sim>/<run-id>, rw:run/<run-id>, or its full run id. A sim
     /// id or a shortened run id is refused: deleting takes an exact name.
@@ -584,6 +591,7 @@ pub struct HistoryTagIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryRestoreIn {
     pub version: String,
     #[serde(default)]
@@ -600,6 +608,7 @@ pub enum ImportKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ImportFileIn {
     pub path: String,
     pub kind: ImportKind,
@@ -746,6 +755,7 @@ pub enum ExportPlacement {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ExportFileIn {
     pub format: ExportFormat,
     /// Output path, project-relative (or absolute inside the project). A part
@@ -803,6 +813,28 @@ pub struct ExportFileIn {
     /// `path` may then be omitted; the result's paths are bare file names.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
+    /// The `approval` of the dry run the person approved, sent back as it
+    /// came. The export then writes only if the model and its files are
+    /// still the ones that dry run reported; otherwise it is a `conflict`
+    /// error and nothing is written. Optional: without it the export writes
+    /// what the current model gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved: Option<ExportApproval>,
+}
+
+/// What a dry run computed, for binding the write the person approves to
+/// it: the model it read and the files it would write. A dry run returns it
+/// as `approval`; the write sends it back as `approved`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportApproval {
+    /// The evaluated model's `model_hash`.
+    #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
+    pub model_hash: String,
+    /// The bare names of the files, in the order written (`fins-1.stl`,
+    /// `fins-2.stl`; `rocket.glb` for a whole-rocket export), whatever
+    /// folder or file `path` names.
+    pub files: Vec<String>,
 }
 
 impl ExportFileIn {
@@ -845,6 +877,12 @@ pub struct ExportedSolid {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1))]
     pub instance: Option<u32>,
+    /// How many instances the component has, when more than one: with
+    /// `instances: one` the solid is one of them (`fins` is 1 of 3).
+    /// Absent for a merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 2))]
+    pub instance_count: Option<u32>,
     /// Bounding-box size `[x, y, z]` in millimetres.
     pub size_mm: [f64; 3],
     /// Bounding-box minimum `[x, y, z]` in the file's frame, millimetres,
@@ -986,6 +1024,10 @@ pub struct ExportOut {
     /// without the STEP backend. Reported by part exports and dry runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writable_formats: Vec<ExportFormat>,
+    /// The model and files this export read and wrote (or, on a dry run,
+    /// would write). Send it back as `approved` to write exactly this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ExportApproval>,
 }
 
 // ---- ThrustCurve (opt-in network) -------------------------------------------
@@ -1081,6 +1123,7 @@ pub enum ThrustcurveFormat {
 /// (as `import_file` does with a local file), recording its sha256 and its
 /// source under `rocketwright.toml [lib]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ThrustcurveFetchIn {
     /// A ThrustCurve motor id (from `thrustcurve_search`), or a designation
     /// (`C6`, `Estes C6-5`) that matches exactly one motor.
@@ -1213,6 +1256,7 @@ pub struct EngineSimulateIn {
 // ---- CFD -------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CfdImportIn {
     /// A CSV file (one step) or a directory of `<prefix>_t<seconds>.csv`
     /// steps (R6.15); absolute or relative to the project.

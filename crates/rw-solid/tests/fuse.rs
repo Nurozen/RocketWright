@@ -10,7 +10,8 @@ use rw_geom::segments::circle_segments;
 use rw_model::{
     EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
 };
-use rw_solid::fuse::{Merged, check_merged, expect_after, merge};
+use rw_solid::fuse::{Merged, check_merged, merge};
+use rw_solid::mesh::check::shell_count;
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::place::Rest;
 use rw_solid::produce::ProduceCtx;
@@ -275,7 +276,7 @@ fn fuse_kit_fin_can_stands_on_its_aft_end() {
     let m = merged(&model, &["body", "fins"]);
     let (placed, place, solid) = printed(&m);
     assert_eq!(solid.parts, 1);
-    assert_eq!(expect_after(m.expect, solid.parts), Topology::SIMPLE);
+    assert_eq!(counted(&solid), Topology::SIMPLE);
 
     // On the bed, centred, 240 mm tall.
     assert_eq!(solid.bbox.min[2], 0.0);
@@ -399,7 +400,7 @@ fn fuse_kit_two_rings_merged_are_two_parts() {
     let (_, place, solid) = printed(&m);
     assert_eq!(solid.parts, 2);
     assert_eq!(
-        expect_after(m.expect, solid.parts),
+        counted(&solid),
         Topology {
             solids: 2,
             shells: 2
@@ -431,7 +432,7 @@ fn fuse_kit_bulkhead_and_both_rings_are_three_parts() {
     let (_, _, solid) = printed(&m);
     assert_eq!(solid.parts, 3);
     assert_eq!(
-        expect_after(m.expect, solid.parts),
+        counted(&solid),
         Topology {
             solids: 3,
             shells: 3
@@ -609,7 +610,7 @@ fn fuse_kit_lug_rib_joins_the_body_and_keeps_the_bore_clear() {
     assert_eq!(design.parts, 1);
     let (_, _, solid) = printed(&m);
     assert_eq!(solid.parts, 1);
-    assert_eq!(expect_after(m.expect, solid.parts), Topology::SIMPLE);
+    assert_eq!(counted(&solid), Topology::SIMPLE);
 
     // The rib fills the corner beside the line where the lug meets the
     // tube, outside both; without it that corner is empty.
@@ -666,4 +667,13 @@ fn fuse_kit_button_base_reaches_into_the_body() {
     // The disc stops short of the body's bore.
     let bore = radial_probe(roll, [x - 4.0, x + 4.0], [46.5, 46.95], [-1.0, 1.0]);
     assert_eq!(shared_volume(&m.tree, bore, &opts), 0.0);
+}
+
+/// The topology of an evaluated solid, as `ExportPlan::settle` counts it:
+/// its connected parts and its closed shells.
+fn counted(solid: &MeshSolid) -> Topology {
+    Topology {
+        solids: solid.parts,
+        shells: shell_count(&solid.positions, &solid.triangles).expect("shells"),
+    }
 }

@@ -24,13 +24,15 @@
 //! 2. [`Merged::place`] gives the transform into the file's frame, and
 //!    [`Merged::coaxial_radius_mm`] the radius the segment count comes from.
 //! 3. After the mesh backend has evaluated the placed tree,
-//!    [`check_merged`] turns a line contact into its typed error, and
-//!    [`expect_after`] fills the connected-part count into the expected
-//!    topology.
+//!    [`check_merged`] turns a line contact into its typed error, and the
+//!    export takes the expected topology from the mesh
+//!    ([`crate::plan::ExportPlan::settle`]): its connected parts and its
+//!    shells, sealed cavities a cut made among them.
 //!
 //! A child of any other kind (a tube fin, a ring inside a tube) is merged as
 //! it is.
 
+use rw_geom::contours::fin_root;
 use rw_model::{EvalComponent, EvalShape};
 
 use crate::error::{SolidError, SolidErrorKind};
@@ -129,9 +131,8 @@ pub struct Merged {
     /// member).
     pub tab_slots: u32,
     /// Expected topology before evaluation: one solid, and one shell plus
-    /// the members' sealed cavities. The caller replaces it with
-    /// [`expect_after`] once the mesh evaluation has counted the connected
-    /// parts.
+    /// the members' sealed cavities. An export replaces it with the
+    /// evaluated mesh's counts ([`crate::plan::ExportPlan::settle`]).
     pub expect: Topology,
     /// The largest radius about the body axis among the members,
     /// millimetres: what the solid's segment count is taken from. `None`
@@ -161,19 +162,6 @@ impl Merged {
 #[must_use]
 pub fn merged_name(first_id: &str) -> String {
     format!("{first_id}{MERGED_SUFFIX}")
-}
-
-/// The expected topology of a merged solid once its mesh evaluation has
-/// found `parts` connected parts (`MeshSolid::parts`): that many solids, and
-/// the sealed cavities `planned` (from [`Merged::expect`]) already counted.
-/// cite: n/a bookkeeping of solid and shell counts, no physics
-#[must_use]
-pub fn expect_after(planned: Topology, parts: u32) -> Topology {
-    let cavities = planned.shells.saturating_sub(planned.solids);
-    Topology {
-        solids: parts,
-        shells: parts.saturating_add(cavities),
-    }
 }
 
 /// Unions the components `ids` (already expanded with children, in selection
@@ -403,19 +391,23 @@ fn extension(
     id: &str,
 ) -> Option<Node> {
     let depth = snap_mm(fuse_depth_mm(wall_mm(&parent.shape)));
-    let (fins, root) = match &child.shape {
-        EvalShape::TrapezoidalFinSet {
-            fins, root_chord, ..
-        }
-        | EvalShape::EllipticalFinSet {
-            fins, root_chord, ..
-        } => (fins, [0.0, mm(*root_chord)]),
-        EvalShape::FreeformFinSet { fins, points } => {
-            // The root is the run of the outline on the fin's base line.
-            let on_root = points.iter().filter(|p| mm(p[1]) == 0.0).map(|p| mm(p[0]));
-            let lo = on_root.clone().fold(f64::INFINITY, f64::min);
-            let hi = on_root.fold(f64::NEG_INFINITY, f64::max);
-            (fins, [lo, hi])
+    match &child.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => {
+            // The root as the fin, its outline and its slot take it
+            // (`rw_geom::contours::fin_root`): a freeform outline normalised
+            // once (repeated and closing points dropped), its points on the
+            // base line (C11).
+            let [lo, hi] = fin_root(&child.shape)?;
+            root_drop(
+                &child.id,
+                [mm(lo), mm(hi)],
+                mm(fins.thickness),
+                depth,
+                frame,
+                id,
+            )
         }
         EvalShape::RailButton { od, .. } => {
             let base = if child.radial > 0.0 {
@@ -424,7 +416,7 @@ fn extension(
                 host_radius_mm(Some(parent), child)
             };
             let gap = (base - host_radius_mm(Some(parent), child)).max(0.0);
-            return base_drop(&child.id, mm(0.5 * od), snap_mm(gap + depth), frame, id);
+            base_drop(&child.id, mm(0.5 * od), snap_mm(gap + depth), frame, id)
         }
         EvalShape::LaunchLug {
             length,
@@ -438,11 +430,10 @@ fn extension(
                 bore: mm(0.5 * bore.min(*od)).max(0.0),
             };
             let surface = host_radius_mm(Some(parent), child);
-            return lug_rib(&child.id, &lug, surface - depth, frame, id);
+            lug_rib(&child.id, &lug, surface - depth, frame, id)
         }
-        _ => return None,
-    };
-    root_drop(&child.id, root, mm(fins.thickness), depth, frame, id)
+        _ => None,
+    }
 }
 
 /// The block under a fin's root, in the fin's part frame (chord along +X
@@ -977,31 +968,8 @@ mod tests {
     }
 
     #[test]
-    fn fuse_names_and_topology() {
+    fn fuse_names() {
         assert_eq!(merged_name("body"), "body-merged");
-        let planned = Topology {
-            solids: 1,
-            shells: 1,
-        };
-        assert_eq!(
-            expect_after(planned, 3),
-            Topology {
-                solids: 3,
-                shells: 3
-            }
-        );
-        // A sealed tank among the members keeps its cavity.
-        let with_cavity = Topology {
-            solids: 1,
-            shells: 2,
-        };
-        assert_eq!(
-            expect_after(with_cavity, 2),
-            Topology {
-                solids: 2,
-                shells: 3
-            }
-        );
     }
 
     #[test]
@@ -1074,6 +1042,32 @@ mod tests {
             "instances": [], "anchors": [], "shape": shape
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn fuse_freeform_root_is_the_normalised_one() {
+        // C11: an outline that closes on its first point, repeats a point
+        // and puts its root's trailing point a fraction of a nanometre off
+        // the base line has the root `fin_root` gives, 0 to 100 mm, as its
+        // fin and its slot have.
+        let body = component(
+            "body",
+            None,
+            json!({ "type": "body_tube", "length": 0.24, "od": 0.098, "id": 0.0965 }),
+        );
+        let fins = component(
+            "fins",
+            Some("body"),
+            json!({ "type": "freeform_fin_set", "count": 3, "thickness": 0.003,
+                "cross_section": "square", "cant": 0.0, "fillet_radius": 0.0,
+                "points": [[0.0, 0.0], [0.02, 0.05], [0.02, 0.05], [0.08, 0.05],
+                    [0.1, 4.0e-10], [0.0, 0.0]] }),
+        );
+        assert_eq!(fin_root(&fins.shape), Some([0.0, 0.1]));
+        let block = extension(&body, &fins, &IDENTITY, "fins/fuse").expect("a block");
+        let b = bounds(&block, &IDENTITY).unwrap();
+        assert_eq!([b.min[0], b.max[0]], [0.0, 100.0]);
+        assert_eq!([b.min[1], b.max[1]], [-0.375, 0.0]);
     }
 
     #[test]

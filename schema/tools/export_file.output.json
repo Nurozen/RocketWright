@@ -84,6 +84,17 @@
         "$ref": "#/$defs/ExportFormat"
       },
       "description": "The formats this build can write. `step` is missing from a build\nwithout the STEP backend. Reported by part exports and dry runs."
+    },
+    "approval": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExportApproval"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The model and files this export read and wrote (or, on a dry run,\nwould write). Send it back as `approved` to write exactly this."
     }
   },
   "required": [
@@ -184,6 +195,15 @@
           "format": "uint32",
           "minimum": 1,
           "description": "The instance number, from 1, when the solid is one of several\ninstances of its component (`fins-2` is instance 2 of `fins`)."
+        },
+        "instance_count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 2,
+          "description": "How many instances the component has, when more than one: with\n`instances: one` the solid is one of them (`fins` is 1 of 3).\nAbsent for a merge."
         },
         "size_mm": {
           "type": "array",
@@ -470,6 +490,29 @@
         "svg"
       ],
       "description": "A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold\nthe whole rocket or a run; `stl` holds the whole rocket, or parts when\n`components` is given; `3mf` (one file, one object per solid), `step`\n(exact solids), `dxf` and `svg` (the 1:1 outline of a flat part, in\nmillimetres) hold parts only. `step` is listed in every build; one without\nthe STEP backend answers \"this build cannot write STEP\"."
+    },
+    "ExportApproval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model_hash": {
+          "type": "string",
+          "description": "The evaluated model's `model_hash`.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The bare names of the files, in the order written (`fins-1.stl`,\n`fins-2.stl`; `rocket.glb` for a whole-rocket export), whatever\nfolder or file `path` names."
+        }
+      },
+      "required": [
+        "model_hash",
+        "files"
+      ],
+      "description": "What a dry run computed, for binding the write the person approves to\nit: the model it read and the files it would write. A dry run returns it\nas `approval`; the write sends it back as `approved`."
     }
   }
 }

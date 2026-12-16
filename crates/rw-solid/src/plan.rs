@@ -14,10 +14,15 @@ use rw_model::{AnchorKind, ComponentType, Diagnostic, EvalComponent, EvaluatedMo
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::fuse::merge;
+use crate::mesh::MeshSolid;
+use crate::mesh::check::shell_count;
+use crate::mesh::eval::body_axis_radius_mm;
 use crate::outline::{is_flat, outline};
-use crate::place::{Placement, Rest, bed_offsets, print_place_tree};
+use crate::place::{Placement, Rest, bed_offsets, print_place_tree, real_bounds, rest_shift};
 use crate::produce::{ProduceCtx, apply_cuts, apply_tab_slots, exportable, produce};
-use crate::tree::{Bbox, IDENTITY, Mat34, Node, Op, Region2, bounds, contour_box, mm, snap_mm};
+use crate::tree::{
+    Bbox, IDENTITY, Mat34, Node, Op, Region2, bounds, compose, mm, snap_mm, translation,
+};
 
 /// Default chord tolerance (R3.2), millimetres.
 pub const DEFAULT_TOLERANCE_MM: f64 = 0.01;
@@ -168,11 +173,14 @@ impl Default for ExportOptions {
 }
 
 /// How many solids and shells a finished solid is expected to have. The
-/// B-rep guards and the STEP read-back compare against these counts.
+/// B-rep guards and the STEP read-back compare against these counts. A
+/// producer gives its guess; [`ExportPlan::settle`] replaces it with the
+/// evaluated mesh's counts before anything is written, since a cut can split
+/// a part or seal a hole inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Topology {
-    /// Connected solids: 1, except a merge whose parts do not touch, where
-    /// the caller fills in the count the mesh evaluation found.
+    /// Connected solids: 1, or more for a part a cut goes right through and
+    /// a merge whose parts do not touch.
     pub solids: u32,
     /// Closed shells over all the solids: one per solid plus one per sealed
     /// cavity (a tank alone has 2). A total, so a merge of a sealed tank
@@ -208,8 +216,9 @@ pub struct PlannedSolid {
     pub tree: Node,
     /// Moves the tree into the file's frame: the identity for `design`
     /// placement; for `print`, the part stood or laid on `z = 0` and centred
-    /// on the X and Y origin. A 3MF build-item offset is not part of it
-    /// ([`PlannedFile::offsets_mm`]).
+    /// on the X and Y origin, by its planned box until
+    /// [`ExportPlan::settle`] corrects it for a box a cut changed. A 3MF
+    /// build-item offset is not part of it ([`PlannedFile::offsets_mm`]).
     pub place: Mat34,
     /// Segment count for every revolve about the body axis in this solid:
     /// the count of the largest coaxial radius in its file (R3.2).
@@ -220,8 +229,11 @@ pub struct PlannedSolid {
     pub tab_slots: u32,
     /// The flat outline, when the part is flat (R5.3): millimetres, origin at
     /// the lower-left corner of its bounding box, a fin's tab at the bottom.
+    /// Read from this solid's own tree, so it holds this instance's cuts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outline: Option<Region2>,
+    /// The producer's expected counts until [`ExportPlan::settle`], the
+    /// evaluated mesh's after it.
     pub expect: Topology,
 }
 
@@ -316,10 +328,13 @@ pub const REASON_NO_STEP: &str = "This build cannot write STEP";
 /// - With `merge`, the whole selection, children included, is one solid
 ///   named `<first-id>-merged` ([`crate::fuse::merge`]): every instance of
 ///   every component, children extended into parents that are also
-///   selected, and no slot for a fin set that is in the merge. Its
-///   [`PlannedSolid::expect`] counts one solid until the caller has
-///   evaluated it ([`crate::fuse::expect_after`]), and the caller must run
-///   [`crate::fuse::check_merged`] on the evaluated mesh.
+///   selected, and no slot for a fin set that is in the merge. The caller
+///   must run [`crate::fuse::check_merged`] on the evaluated mesh.
+///
+/// Every solid is planned before evaluation: its expected counts are the
+/// producer's and its `print` placement rests its planned box. The caller
+/// evaluates every solid and then calls [`ExportPlan::settle`], which takes
+/// both from the evaluated meshes.
 ///
 /// Files (R7.2): one per solid, named after it, except 3MF, which holds every
 /// solid in one file named after the first id (or the merged solid), the
@@ -673,9 +688,10 @@ impl ExportPlan {
     /// [`ExportPlan::solids`] order: its tree's bounds once placed
     /// ([`crate::tree::bounds`] of [`PlannedSolid::place`]), moved by its
     /// 3MF build-item offset. Nothing is evaluated, so for a curved outline
-    /// the box may be a little larger than the mesh's; for a revolve stood
-    /// on the bed it is the mesh's box. `None` for a solid with no bounds or
-    /// in no file.
+    /// the box may be a little larger than the mesh's, and a cut that takes
+    /// off a face is not seen ([`ExportPlan::settle`] is what sees it). For
+    /// a revolve stood on the bed it is the mesh's box. `None` for a solid
+    /// with no bounds or in no file.
     /// cite: n/a bounding boxes moved by build-item offsets, no physics
     #[must_use]
     pub fn placed_bounds(&self) -> Vec<Option<Bbox>> {
@@ -699,6 +715,96 @@ impl ExportPlan {
                 })
             })
             .collect()
+    }
+
+    /// Takes from each solid's evaluation what only the evaluation knows,
+    /// and is the one place every export path takes it (STL, 3MF, STEP,
+    /// DXF and SVG, the preview, the dry run, the whole rocket).
+    /// `meshes[k]` is the mesh backend's evaluation of
+    /// `self.solids[k].placed()`; call this once, after every solid is
+    /// evaluated and before any file is encoded.
+    ///
+    /// - [`PlannedSolid::expect`] becomes the mesh's: its connected parts
+    ///   and its closed shells. A cut that splits a part, or seals a hole
+    ///   inside it, changes both, as does a merge of parts that do not touch
+    ///   (findings C9, C10, deviation 37). The STEP guard then holds the
+    ///   exact solid to an independent evaluation instead of to the
+    ///   producer's guess.
+    /// - In `print` placement, a solid that a cut has pulled away from a
+    ///   face of its planned box ([`crate::place::real_bounds`]) is moved
+    ///   back onto the bed and centred (R2.5, finding C6): the shift goes
+    ///   into [`PlannedSolid::place`], so STEP lowers the same placement,
+    ///   and into the mesh, which is moved by it. A 3MF file of several
+    ///   solids is laid out again from the real boxes. A solid whose box no
+    ///   cut changed is not touched, so its bytes stay what they were.
+    ///
+    /// Errors: `meshes` not one per solid; a mesh whose shells cannot be
+    /// counted (the check of [`crate::mesh::evaluate`] already passed it, so
+    /// this does not happen), named after the solid's first component.
+    /// cite: n/a bookkeeping of evaluated counts and boxes, no physics
+    pub fn settle(&mut self, meshes: &mut [MeshSolid]) -> Result<(), SolidError> {
+        if meshes.len() != self.solids.len() {
+            return Err(SolidError::new(
+                SolidErrorKind::InvalidTree,
+                "the export has a different number of meshes and planned solids",
+            ));
+        }
+        let print = self.options.placement == Placement::Print;
+        let tolerance_mm = self.options.tolerance_mm;
+        let mut boxes = Vec::with_capacity(meshes.len());
+        for (solid, mesh) in self.solids.iter_mut().zip(meshes.iter_mut()) {
+            let named = |e: SolidError| match (e.component.is_some(), solid.component_ids.first()) {
+                (false, Some(id)) => e.for_component(id.clone()),
+                _ => e,
+            };
+            let shells = shell_count(&mesh.positions, &mesh.triangles).map_err(named)?;
+            let planned = bounds(&solid.tree, &solid.place).ok_or_else(|| {
+                named(SolidError::new(
+                    SolidErrorKind::InvalidTree,
+                    "the solid has no bounds to place on the bed",
+                ))
+            })?;
+            solid.expect = Topology {
+                solids: mesh.parts,
+                shells,
+            };
+            let mut real = real_bounds(&planned, &mesh.bbox, tolerance_mm);
+            if print {
+                let shift = rest_shift(&planned, &real);
+                if shift != [0.0; 3] {
+                    solid.place = compose(&translation(shift), &solid.place);
+                    for v in solid.place.iter_mut().flatten() {
+                        *v += 0.0;
+                    }
+                    let by = |p: [f64; 3]| [0, 1, 2].map(|a| p[a] + shift[a]);
+                    for p in &mut mesh.positions {
+                        *p = by(*p);
+                    }
+                    mesh.bbox = Bbox {
+                        min: by(mesh.bbox.min),
+                        max: by(mesh.bbox.max),
+                    };
+                    real = Bbox {
+                        min: by(real.min),
+                        max: by(real.max),
+                    };
+                }
+            }
+            boxes.push(real);
+        }
+        if print {
+            for file in &mut self.files {
+                if file.solids.len() > 1 {
+                    let held: Vec<Bbox> = file
+                        .solids
+                        .iter()
+                        .filter_map(|&k| boxes.get(k).copied())
+                        .collect();
+                    file.offsets_mm = bed_offsets(&held)?;
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -870,13 +976,17 @@ fn component_solids(
     let kind = component.shape.component_type();
     let part = produce(ctx, component)?;
     // The flat outline is what DXF and SVG write, so there it must exist;
-    // for a mesh or STEP it only feeds a preview and may be missing.
-    let flat = if !is_flat(kind) {
-        None
-    } else if format.is_outline() {
-        Some(outline(ctx, component).map_err(named)?)
-    } else {
-        outline(ctx, component).ok()
+    // for a mesh or STEP it only feeds a preview and may be missing. Each
+    // solid's is read from that solid's own tree, so an instance's outline
+    // holds the cuts its solid holds (C2).
+    let flat_of = |tree: &Node| -> Result<Option<Region2>, SolidError> {
+        if !is_flat(kind) {
+            Ok(None)
+        } else if format.is_outline() {
+            outline(ctx, component, tree).map(Some).map_err(named)
+        } else {
+            Ok(outline(ctx, component, tree).ok())
+        }
     };
 
     let instances = match options.instances {
@@ -888,15 +998,13 @@ fn component_solids(
     // A part that rests as built (a fin, a rail button) is printed as the
     // producer made it, in its part frame.
     let as_built = options.placement == Placement::Print && part.rest == Rest::AsBuilt;
-    // One count for every solid of the part: that of its largest radius
-    // about the body axis, or about its own axis when it is off the body's
-    // (R3.2).
-    let segments_of = |tree: &Node| {
-        part.coaxial_radius_mm
-            .or_else(|| own_radius_mm(tree))
-            .map_or(MIN_CIRCLE_SEGMENTS, |r| {
-                circle_segments(r, options.tolerance_mm)
-            })
+    // The radius a solid's count is taken from (R3.2): the largest about
+    // the body axis of the part and of every operand in its tree, a cutter
+    // larger than the part included (C8), or about its own axis when it is
+    // a lone revolve off the body's.
+    let radius_of = |tree: &Node| match (part.coaxial_radius_mm, body_axis_radius_mm(tree)) {
+        (Some(own), Some(tree)) => Some(own.max(tree)),
+        (own, tree) => own.or(tree),
     };
     let mut solids = Vec::with_capacity(instances * part.bodies.len());
     for i in 0..instances {
@@ -920,6 +1028,7 @@ fn component_solids(
             } else {
                 (tree, 0)
             };
+            let flat = flat_of(&tree)?;
             let tree = if as_built {
                 let (Some(flat_part), Some(m)) = (part.bodies.get(k), part.instances.get(i)) else {
                     return Err(named(no_body()));
@@ -936,7 +1045,10 @@ fn component_solids(
                 Placement::Design => IDENTITY,
                 Placement::Print => print_place_tree(part.rest, &tree).map_err(named)?,
             };
-            let segments = segments_of(&tree);
+            let radius = radius_of(&tree);
+            let segments = radius.map_or(MIN_CIRCLE_SEGMENTS, |r| {
+                circle_segments(r, options.tolerance_mm)
+            });
             solids.push((
                 PlannedSolid {
                     name,
@@ -947,10 +1059,10 @@ fn component_solids(
                     segments,
                     cuts,
                     tab_slots,
-                    outline: flat.clone(),
+                    outline: flat,
                     expect: *expect,
                 },
-                part.coaxial_radius_mm,
+                part.coaxial_radius_mm.and(radius),
             ));
         }
     }
@@ -1017,8 +1129,12 @@ fn merged_solid(
             _ => e,
         }
     })?;
-    let radius = merged.coaxial_radius_mm;
-    let segments = radius.map_or(MIN_CIRCLE_SEGMENTS, |r| {
+    // Every operand about the body axis counts, cutters included (C8).
+    let axis = body_axis_radius_mm(&merged.tree);
+    let radius = merged
+        .coaxial_radius_mm
+        .map(|r| axis.map_or(r, |a| r.max(a)));
+    let segments = radius.or(axis).map_or(MIN_CIRCLE_SEGMENTS, |r| {
         circle_segments(r, options.tolerance_mm)
     });
     Ok((
@@ -1135,20 +1251,6 @@ fn no_body() -> SolidError {
     )
 }
 
-/// The largest radius of a tree that is one revolve under transforms alone
-/// (a tube off the body axis), also when cuts or slots have been taken out
-/// of it: the mesh backend revolves a lone revolve with the file's segment
-/// count, and one under a difference with the count of its own radius, so
-/// either way this radius gives the count the solid is built with.
-fn own_radius_mm(tree: &Node) -> Option<f64> {
-    match &tree.op {
-        Op::Transform { child, .. } => own_radius_mm(child),
-        Op::Difference { base, .. } => own_radius_mm(base),
-        Op::Revolve { profile } => Some(contour_box(profile).1[1]),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1256,37 +1358,6 @@ mod tests {
             e.message,
             "the tolerance must be from 0.001 mm to 1 mm, not 2 mm"
         );
-    }
-
-    #[test]
-    fn plan_own_radius_is_that_of_a_lone_revolve() {
-        let ring = Node::new(
-            "lug",
-            Some("lug"),
-            Op::Revolve {
-                profile: Contour2::Circle {
-                    center: [0.0, 4.5],
-                    r: 0.5,
-                },
-            },
-        );
-        assert_eq!(own_radius_mm(&ring), Some(5.0));
-        assert_eq!(
-            own_radius_mm(&ring.clone().moved(quarter_turns_y(1))),
-            Some(5.0)
-        );
-        // A cut or a slot leaves the revolve's radius what it was.
-        let cut = Node::new(
-            "lug/cut",
-            Some("lug"),
-            Op::Difference {
-                base: Box::new(ring.clone().moved(quarter_turns_y(1))),
-                cutters: vec![ring.clone()],
-            },
-        );
-        assert_eq!(own_radius_mm(&cut), Some(5.0));
-        let union = Node::new("u", None, Op::Union(vec![ring]));
-        assert_eq!(own_radius_mm(&union), None);
     }
 
     #[test]

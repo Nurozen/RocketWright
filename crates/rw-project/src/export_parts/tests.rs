@@ -822,13 +822,14 @@ fn export_parts_solid_errors_become_api_errors() {
         (K::WrongFormat, ApiErrorCode::InvalidInput),
         (K::NoSharedVolume, ApiErrorCode::InvalidInput),
         (K::StepUnavailable, ApiErrorCode::InvalidInput),
+        (K::ZeroThickness, ApiErrorCode::InvalidInput),
+        (K::Unsupported, ApiErrorCode::InvalidInput),
         (K::NotImplemented, ApiErrorCode::NotImplemented),
         (K::FormatUnavailable, ApiErrorCode::NotImplemented),
         (K::InvalidTree, ApiErrorCode::Internal),
         (K::Kernel, ApiErrorCode::Internal),
         (K::KernelPanic, ApiErrorCode::Internal),
         (K::CheckFailed, ApiErrorCode::Internal),
-        (K::Unsupported, ApiErrorCode::Internal),
         (K::Brep, ApiErrorCode::Internal),
     ] {
         let e = of(kind);

@@ -521,3 +521,141 @@ mod cut {
         );
     }
 }
+
+/// The kit with the vents replaced by a recess and a cut of that recess:
+/// `tool` is a cut inner tube (od 70, id 50, 3 deep) into the forward ring's
+/// fore face, and `pin` is a cut disc of diameter 8, 3 long, attached to the
+/// tool's inner anchor 30 mm off the axis, so inside the tool's wall.
+fn kit_nested_cut() -> EvaluatedModel {
+    let vents = &KIT[KIT.find("[c.vents]").unwrap()..KIT.find("[c.boattail]").unwrap()];
+    let tables = "[c.tool]\ntype = \"inner_tube\"\nname = \"Recess\"\n\
+         attach = { to = \"ring_fwd.fore\", at = \"fore\" }\ncut = true\n\
+         length = \"3 mm\"\nod = \"70 mm\"\nid = \"50 mm\"\n\n\
+         [c.pin]\ntype = \"bulkhead\"\nname = \"Pin\"\n\
+         attach = { to = \"tool.inner\", at = \"fore\", radial = \"30 mm\" }\ncut = true\n\
+         length = \"3 mm\"\nod = \"8 mm\"\n\n";
+    model_of(&KIT.replacen(vents, tables, 1))
+}
+
+mod nested_cut {
+    use super::*;
+
+    /// C5: a cut of a cut. The model gives it no single meaning: mass
+    /// subtracts both (`rw-mass` scales every cut by -1 whatever its
+    /// parent), and the viewport's cut preview leaves `pin` out (its parent
+    /// is a cutter, which is not drawn). Neither the forward ring less the
+    /// recess (what the export made, silently dropping `pin`) nor the ring
+    /// less the recess with a post left standing is the model's solid, so
+    /// the export refuses it with a typed error naming `pin`.
+    #[test]
+    fn cut_of_a_cut_is_a_typed_error_naming_it() {
+        let model = kit_nested_cut();
+        assert!(
+            model
+                .diagnostics
+                .iter()
+                .all(|d| !d.code.starts_with("RW-E")),
+            "{:#?}",
+            model.diagnostics
+        );
+        assert_eq!(
+            component(&model, "tool").parent.as_deref(),
+            Some("ring_fwd")
+        );
+        assert_eq!(component(&model, "pin").parent.as_deref(), Some("tool"));
+        let err = cut_children(
+            &ctx(&model),
+            component(&model, "ring_fwd"),
+            ring_tree(&model),
+        )
+        .unwrap_err();
+        assert_eq!(err.kind, SolidErrorKind::Unsupported, "{err}");
+        assert_eq!(err.component.as_deref(), Some("pin"), "{err}");
+        assert!(err.message.contains("`tool`"), "{err}");
+    }
+}
+
+/// The kit with a small disc (diameter 10, 6 long) 40 mm off the axis in
+/// the body tube, and the vents replaced by a disc of diameter 80 on the
+/// rocket's axis, cut from the small one, fore faces flush.
+fn kit_large_cutter() -> EvaluatedModel {
+    let vents = &KIT[KIT.find("[c.vents]").unwrap()..KIT.find("[c.boattail]").unwrap()];
+    let tables = "[c.post]\ntype = \"bulkhead\"\nname = \"Post\"\n\
+         attach = { to = \"body.fore\", at = \"fore\", offset = \"20 mm\", radial = \"40 mm\" }\n\
+         length = \"6 mm\"\nod = \"10 mm\"\n\n\
+         [c.vents]\ntype = \"bulkhead\"\nname = \"Big cut\"\n\
+         attach = { to = \"post.fore\", at = \"fore\" }\ncut = true\n\
+         length = \"6 mm\"\nod = \"80 mm\"\n\n";
+    model_of(&KIT.replacen(vents, tables, 1))
+}
+
+mod segments {
+    use super::*;
+    use rw_solid::place::Placement;
+    use rw_solid::plan::{PartFormat, PartRequest};
+    use rw_solid::{BuildCaps, plan};
+
+    /// C8: the cutter's radius (40) is eight times the part's (5). Its
+    /// polygon must hold the tolerance as the part's own does, so no
+    /// material is left inside the cutter's true circle by more than the
+    /// tolerance: every vertex and every edge midpoint of the result is at
+    /// least `40 - tolerance` from the axis.
+    #[test]
+    fn cut_by_a_larger_cutter_holds_the_tolerance_on_the_cutter() {
+        let model = kit_large_cutter();
+        assert!(
+            model
+                .diagnostics
+                .iter()
+                .all(|d| !d.code.starts_with("RW-E")),
+            "{:#?}",
+            model.diagnostics
+        );
+        assert_eq!(component(&model, "vents").parent.as_deref(), Some("post"));
+        for tol in [0.005, 0.01, 0.05] {
+            let p = plan(
+                &model,
+                &PartRequest {
+                    components: vec!["post".to_string()],
+                    format: PartFormat::Stl,
+                    placement: Some(Placement::Design),
+                    tolerance: Some(tol / 1000.0),
+                    ..PartRequest::default()
+                },
+                BuildCaps::default(),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            let s = &p.solids[0];
+            assert_eq!(s.cuts, 1);
+            let solid = evaluate(
+                &s.placed(),
+                &MeshOptions {
+                    tolerance_mm: tol,
+                    segments: s.segments,
+                },
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+            let r = |p: [f64; 3]| p[1].hypot(p[2]);
+            let mut nearest = f64::MAX;
+            for t in &solid.triangles {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    let (a, b) = (solid.positions[a as usize], solid.positions[b as usize]);
+                    let mid = [
+                        0.5 * (a[0] + b[0]),
+                        0.5 * (a[1] + b[1]),
+                        0.5 * (a[2] + b[2]),
+                    ];
+                    nearest = nearest.min(r(a)).min(r(mid));
+                }
+            }
+            assert!(
+                nearest >= 40.0 - tol - 1.0e-9,
+                "tolerance {tol}: material {nearest} from the axis, inside the cutter's \
+                 radius 40 by {} ({} segments; {} hold the tolerance at radius 40)",
+                40.0 - nearest,
+                s.segments,
+                circle_segments(40.0, tol)
+            );
+        }
+    }
+}

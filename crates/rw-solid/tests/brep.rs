@@ -25,7 +25,6 @@ mod case;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rw_geom::contours::component_contours;
 use rw_geom::sample::sample_adaptive;
 use rw_model::{
     EvalComponent, EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
@@ -35,6 +34,7 @@ use rw_solid::brep::{
 };
 use rw_solid::fuse::merge;
 use rw_solid::produce::cut::cut_children;
+use rw_solid::produce::revolved::section;
 use rw_solid::produce::slot::tab_slots;
 use rw_solid::produce::{ProduceCtx, produce};
 use rw_solid::tree::{
@@ -341,10 +341,11 @@ fn produced(model: &EvaluatedModel, id: &str) -> Node {
     part.body_at(0, 0).expect(id)
 }
 
-/// A kit component's typed meridian from `rw-geom`, revolved: what a shell
-/// producer builds, without waiting for it.
+/// A kit component's typed meridian, revolved: the section a shell producer
+/// builds (`rw_solid::produce::revolved::section`, which chooses the cavity
+/// form), without the rest of the producer.
 fn meridian(model: &EvaluatedModel, id: &str) -> Node {
-    let contours = component_contours(&component(model, id).shape, TOL * 1.0e-3);
+    let contours = section(component(model, id), TOL).expect("closes");
     assert_eq!(contours.len(), 1, "{id} is one connected region");
     revolve(id, contour_mm(&contours[0]))
 }
@@ -1970,7 +1971,9 @@ fn brep_kit_nose_meridian_lowers_to_exact_surfaces_built_tip_to_base() {
     assert!(!segs.iter().any(|s| matches!(s, BrepSeg::Spline { .. })));
 }
 
-/// B5 `boattail`: the reference file is `Plane:2, Cone:2`.
+/// B5 `boattail`: the reference file is `Plane:2, Cone:2`. Its cavity is
+/// the plain offset of the outer cone (plan deviation 34), which holds the
+/// model's volume within R3.4, so there is no short bore at the aft end.
 #[test]
 fn brep_kit_boattail_meridian_lowers_to_planes_and_cones() {
     let program = lowered(&meridian(&kit(), "boattail"));

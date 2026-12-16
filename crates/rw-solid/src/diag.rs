@@ -20,7 +20,8 @@ use rw_model::{EvalComponent, EvalShape, EvaluatedModel};
 
 use crate::place::Placement;
 use crate::plan::{ExportPlan, PartFormat, PlannedSolid};
-use crate::tree::{IDENTITY, bounds};
+use crate::produce::revolved::section;
+use crate::tree::{contour_box, contour_mm, contour_moved, mm};
 
 macro_rules! codes {
     ($( $konst:ident = $code:literal, $slug:literal, $summary:literal; )*) => {
@@ -68,13 +69,17 @@ pub fn warning(code: &str, component: Option<&str>, message: impl Into<String>) 
 }
 
 /// What the evaluation of one planned solid found, in the order of
-/// [`ExportPlan::solids`].
+/// [`ExportPlan::solids`]: never the plan's guess, since a cut can split a
+/// part or seal a hole inside it (findings C9, C10).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SolidFacts {
     /// Size in the file's frame, millimetres.
     pub size_mm: [f64; 3],
     /// Connected parts of the checked solid.
     pub parts: u32,
+    /// Closed shells of the checked solid, over all its parts: one each,
+    /// plus one per sealed cavity.
+    pub shells: u32,
 }
 
 /// The warnings of one export and what it only approximates.
@@ -229,19 +234,22 @@ fn split_bodies(model: &EvaluatedModel, plan: &ExportPlan, out: &mut Vec<Diagnos
         let Some(c) = model.components.iter().find(|c| c.id == id) else {
             continue;
         };
-        // Its bodies fore to aft, with their extent along the axis. The
-        // tree of a body on the axis is in the body frame, whatever the
-        // placement.
+        // Its bodies fore to aft, with their extent along the axis in the
+        // body frame: body `n` is region `n` of the section the producer
+        // revolved (`produce::revolved::section`), read from the section
+        // and not from the planned tree, which a placement or a cut moves.
+        let Ok(regions) = section(c, plan.options.tolerance_mm) else {
+            continue;
+        };
+        let station = mm(c.x_fore);
         let mut bodies: Vec<(&str, f64, f64)> = plan
             .solids
             .iter()
-            .filter(|s| {
-                s.instance == solid.instance
-                    && s.component_ids[..] == [id.to_string()]
-                    && part_number(s).is_some()
-            })
+            .filter(|s| s.instance == solid.instance && s.component_ids[..] == [id.to_string()])
             .filter_map(|s| {
-                bounds(&s.tree, &IDENTITY).map(|b| (s.name.as_str(), b.min[0], b.max[0]))
+                let region = regions.get(usize::try_from(part_number(s)?).ok()?.checked_sub(1)?)?;
+                let (lo, hi) = contour_box(&contour_moved(&contour_mm(region), [station, 0.0]));
+                Some((s.name.as_str(), lo[0], hi[0]))
             })
             .collect();
         bodies.sort_by(|a, b| a.1.total_cmp(&b.1));
@@ -301,11 +309,13 @@ fn split_bodies(model: &EvaluatedModel, plan: &ExportPlan, out: &mut Vec<Diagnos
 /// - Too big (`RW-W301`): in `print` placement, a solid larger than the bed
 ///   along any axis. Not for DXF or SVG, which are drawings for a cutter.
 /// - Loose parts (`RW-W302`): a solid with more than one connected part
-///   (a merge whose parts do not all touch), and a component written as
-///   separate bodies, naming each joint.
+///   (a merge whose parts do not all touch, a part a cut goes right
+///   through), and a component written as separate bodies, naming each
+///   joint.
 /// - Flat outline (`RW-W303`): a DXF or SVG of a fin whose section is not
 ///   square, which is also listed in `approximated`.
-/// - Sealed cavity (`RW-W304`): a solid with more closed shells than solids.
+/// - Sealed cavity (`RW-W304`): a solid whose evaluation has more closed
+///   shells than parts, a cavity its producer made or one a cut sealed.
 ///
 /// cite: n/a export warnings, rule table of R6.2
 #[must_use]
@@ -387,20 +397,31 @@ pub fn export_warnings(
     // RW-W302.
     for (solid, f) in plan.solids.iter().zip(facts) {
         if f.parts > 1 {
+            // A merge whose members do not touch, or one part that its
+            // cuts go right through: the pieces stay in its one file.
+            let (why, hint) = if solid.component_ids.len() > 1 {
+                (
+                    apart(&solid.component_ids),
+                    "export them without merge, one part each, or move them so they overlap",
+                )
+            } else if solid.cuts > 0 {
+                (
+                    " because its cuts go right through it; the pieces are written together in one file".to_string(),
+                    "move or shrink the cut in the model if the part should stay in one piece",
+                )
+            } else {
+                (
+                    String::new(),
+                    "glue them on assembly, or change the model so they overlap",
+                )
+            };
             out.diagnostics.push(
                 warning(
                     W_LOOSE_PARTS,
                     solid.component_ids.first().map(String::as_str),
-                    format!(
-                        "`{}` is {} separate pieces{}",
-                        solid.name,
-                        f.parts,
-                        apart(&solid.component_ids)
-                    ),
+                    format!("`{}` is {} separate pieces{why}", solid.name, f.parts),
                 )
-                .with_hint(
-                    "export them without merge, one part each, or move them so they overlap",
-                ),
+                .with_hint(hint),
             );
         }
     }
@@ -436,8 +457,8 @@ pub fn export_warnings(
 
     // RW-W304.
     if !outline {
-        for solid in &plan.solids {
-            let cavities = solid.expect.shells.saturating_sub(solid.expect.solids);
+        for (solid, f) in plan.solids.iter().zip(facts) {
+            let cavities = f.shells.saturating_sub(f.parts);
             if cavities > 0 {
                 out.diagnostics.push(
                     warning(
@@ -532,8 +553,8 @@ pub fn step_volume(
     }
 }
 
-/// Why a solid is in pieces, after its count: the merged components that are
-/// apart. One component in pieces (a cut went through it) has no such reason.
+/// Why a merged solid is in pieces, after its count: the components that
+/// are apart.
 fn apart(ids: &[String]) -> String {
     match ids {
         [] | [_] => String::new(),

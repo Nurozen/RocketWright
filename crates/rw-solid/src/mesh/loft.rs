@@ -8,18 +8,34 @@
 //! How each segment is sampled, the same way in every section so that
 //! vertex `i` of one faces vertex `i` of the next:
 //! - a line gives its end point;
-//! - an arc takes the most steps any section's arc needs at the tolerance;
+//! - an arc takes the most steps any section's arc needs at the section
+//!   share of the tolerance (below);
 //! - a sampled segment keeps a subset of its points, the same indexes in
 //!   every section, chosen so that every section's polyline stays within the
-//!   tolerance less that section's own `max_dev`. The points that reach
+//!   section share less that section's own `max_dev`. The points that reach
 //!   furthest along either axis of a section are always kept, so the mesh is
 //!   exactly as large as the tree says;
 //! - full circles take the count of the largest.
 //!
+//! A point of a triangle can be off the model's surface three ways at
+//! once: by the producer's span stations (a curved planform is a chord
+//! between two of them; `rw_geom::section_typed::PLANFORM_SHARE` of the
+//! tolerance), by the chord of a section's polyline, and by a band's twist.
+//! So the tolerance is shared: the sections take [`SECTION_SHARE`] of it and
+//! the twist the rest, [`TWIST_SHARE`] at most. A sampled segment whose own
+//! `max_dev` is above the section share keeps every point and leaves the
+//! twist that much less (C7).
+//!
 //! A band between two sections whose chords differ is twisted: its true
 //! surface is ruled, and two flat triangles stand off from it by a quarter
-//! of the twist. Where that is more than half the tolerance the band is cut
-//! into equal steps along the span, with vertices on the ruled lines.
+//! of the twist's part along the surface normal at the quad's centre. Where
+//! that is more than half the tolerance the band is cut into equal steps
+//! along the span, with vertices on the ruled lines, as many as the band's
+//! worst quad asks for. The surface normal turns along the span (a tapered
+//! wedge or a fin near a pointed tip steepens towards the tip), so every
+//! step is then measured again by its own quads and halved until each one
+//! holds the bound (C7). A loft that would need more than
+//! [`MAX_LOFT_ROWS`] rows is a typed error, never a coarser mesh.
 //!
 //! Points that coincide in a section (the two ends of a flat that has no
 //! length) are one vertex, and the triangles that would have no area are
@@ -31,6 +47,7 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 use rw_geom::det;
+use rw_geom::section_typed::PLANFORM_SHARE;
 use rw_geom::segments::circle_segments;
 
 use crate::error::{SolidError, SolidErrorKind};
@@ -42,12 +59,20 @@ use crate::tree::{Contour2, LoftSection, Point2, Seg2, apply, is_rigid};
 /// How far a section's frame may be from exactly rigid.
 const RIGID_TOL: f64 = 1.0e-9;
 
-/// Most equal steps one band is cut into along the span.
-const MAX_SPAN_STEPS: usize = 64;
+/// Most rows of vertices a loft may have, its sections and every step
+/// between them counted. A loft that needs more to hold the tolerance is an
+/// [`SolidErrorKind::Unsupported`] error.
+pub const MAX_LOFT_ROWS: usize = 1 << 14;
+
+/// The share of the tolerance a section's polyline may stray from its true
+/// outline by: half, which is what `rw-geom` leaves a mesh backend to thin
+/// its samples with.
+const SECTION_SHARE: f64 = 0.5;
 
 /// The share of the tolerance a flat triangle may stand off from the ruled
-/// surface of a twisted band.
-const TWIST_SHARE: f64 = 0.5;
+/// surface of a twisted band, at most: what the sections and the producer's
+/// stations leave.
+const TWIST_SHARE: f64 = 1.0 - SECTION_SHARE - PLANFORM_SHARE;
 
 /// The closed, outward-wound mesh of a loft through `sections`, sampled at
 /// `tol_mm`. Fewer than two sections, sections whose segment lists do not
@@ -75,7 +100,14 @@ pub fn loft_mesh(sections: &[LoftSection], tol_mm: f64) -> Result<RawMesh, Solid
             .validate(ARC_END_TOL_MM)
             .map_err(|e| invalid(format!("a loft section is not a closed outline: {e}")))?;
     }
-    let mut rings = section_rings(sections, tol_mm)?;
+    let (mut rings, section_dev) = section_rings(sections, SECTION_SHARE * tol_mm)?;
+    // What the sections leave of the tolerance for the twist.
+    let twist_budget = ((1.0 - PLANFORM_SHARE) * tol_mm - section_dev).min(TWIST_SHARE * tol_mm);
+    if twist_budget.is_nan() || twist_budget <= 0.0 {
+        return Err(invalid(
+            "a loft section is sampled no closer than the tolerance, which leaves nothing for its bands",
+        ));
+    }
     let count = rings[0].len();
     if count < 3 {
         return Err(invalid("a loft section has fewer than three points"));
@@ -114,13 +146,13 @@ pub fn loft_mesh(sections: &[LoftSection], tol_mm: f64) -> Result<RawMesh, Solid
         .collect();
     let mut positions: Vec<[f64; 3]> = Vec::new();
     let mut ids: Vec<Vec<u32>> = Vec::with_capacity(section_rows.len());
+    let mut rows = section_rows.len();
     for (k, row) in section_rows.iter().enumerate() {
         if k > 0 {
             let before = &section_rows[k - 1];
-            let steps = span_steps(before, row, tol_mm);
-            for j in 1..steps {
-                let step = between(before, row, j as f64 / steps as f64);
-                ids.push(step.vertices(&mut positions)?);
+            let steps = span_steps(before, row, twist_budget, &mut rows)?;
+            for f in &steps[1..steps.len() - 1] {
+                ids.push(between(before, row, *f).vertices(&mut positions)?);
             }
         }
         ids.push(row.vertices(&mut positions)?);
@@ -231,13 +263,14 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// Equal steps the band from `a` to `b` is cut into along the span. A quad
-/// of the band with corners `a0 a1 b1 b0` is flat when its two edges along
-/// the sections are equal; their difference is its twist, and a flat
-/// triangle stands off from the ruled surface by a quarter of the twist's
-/// part along the quad's normal. Cutting the band into `m` steps divides
-/// that by `m`.
-fn span_steps(a: &Row, b: &Row, tol_mm: f64) -> usize {
+/// How far the two flat triangles of the band's quads stand off from its
+/// ruled surface at most. A quad with corners `a0 a1 b1 b0` is the bilinear
+/// patch through them, flat when its two edges along the sections are
+/// equal; their difference is its twist `t`. Each triangle is off the patch
+/// by `t / 4` at the middle of the diagonal they share, and the patch's
+/// normal there is the cross product of the diagonals, so the distance is a
+/// quarter of `t`'s part along that normal.
+fn band_standoff(a: &Row, b: &Row) -> f64 {
     let n = a.points.len();
     let mut worst = 0.0_f64;
     for i in 0..n {
@@ -251,18 +284,73 @@ fn span_steps(a: &Row, b: &Row, tol_mm: f64) -> usize {
             worst = worst.max(0.25 * dot(twist, normal).abs() / length);
         }
     }
-    let steps = (worst / (TWIST_SHARE * tol_mm)).ceil();
-    if steps.is_finite() && steps > 1.0 {
-        // `steps` is a whole number above 1, capped before the cast.
-        steps.min(MAX_SPAN_STEPS as f64) as usize
+    worst
+}
+
+/// The fractions of the way from `a` to `b`, from 0 to 1, at which the band
+/// between them has a row, so that every step holds `budget_mm`
+/// ([`band_standoff`]). The band is first cut into as many equal steps as
+/// its worst quad asks for; a step that still stands off further (the
+/// surface turned within it) is halved until it does not. `rows` counts the
+/// rows of the whole loft and grows by each row added here; past
+/// [`MAX_LOFT_ROWS`] the loft is an error.
+fn span_steps(a: &Row, b: &Row, budget_mm: f64, rows: &mut usize) -> Result<Vec<f64>, SolidError> {
+    let too_many = || {
+        SolidError::new(
+            SolidErrorKind::Unsupported,
+            format!(
+                "the loft needs more than {MAX_LOFT_ROWS} rows along its span to stay within \
+                 the tolerance: export it at a coarser tolerance"
+            ),
+        )
+    };
+    let first = (band_standoff(a, b) / budget_mm).ceil();
+    let first = if first.is_finite() && first > 1.0 {
+        // A whole number above 1, capped before the cast.
+        first.min(MAX_LOFT_ROWS as f64) as usize
     } else {
         1
+    };
+    let mut out = vec![0.0];
+    // Steps still to measure, the first one last so that it is taken first.
+    let mut todo: Vec<(f64, f64)> = (0..first)
+        .rev()
+        .map(|j| (j as f64 / first as f64, (j + 1) as f64 / first as f64))
+        .collect();
+    while let Some((f0, f1)) = todo.pop() {
+        // The ends of the band are its sections, exactly.
+        let lower = (f0 > 0.0).then(|| between(a, b, f0));
+        let upper = (f1 < 1.0).then(|| between(a, b, f1));
+        let standoff = band_standoff(lower.as_ref().unwrap_or(a), upper.as_ref().unwrap_or(b));
+        if standoff <= budget_mm {
+            out.push(f1);
+            if f1 < 1.0 {
+                *rows += 1;
+                if *rows > MAX_LOFT_ROWS {
+                    return Err(too_many());
+                }
+            }
+            continue;
+        }
+        let mid = 0.5 * (f0 + f1);
+        if !(mid > f0 && mid < f1) || *rows + todo.len() + 2 > MAX_LOFT_ROWS {
+            return Err(too_many());
+        }
+        todo.push((mid, f1));
+        todo.push((f0, mid));
     }
+    Ok(out)
 }
 
 /// Every section as a closed polygon (the start point first and not
-/// repeated at the end), all with the same number of points.
-fn section_rings(sections: &[LoftSection], tol_mm: f64) -> Result<Vec<Vec<Point2>>, SolidError> {
+/// repeated at the end), all with the same number of points, sampled at
+/// `tol_mm`; and how far any section's polygon is from its true outline at
+/// most: `tol_mm`, or more where a sampled segment's own `max_dev` is (it
+/// then keeps every point), 0 for lines alone.
+fn section_rings(
+    sections: &[LoftSection],
+    tol_mm: f64,
+) -> Result<(Vec<Vec<Point2>>, f64), SolidError> {
     let mismatch = || invalid("the sections of a loft do not share one segment list");
     let mut paths: Vec<(Point2, &[Seg2])> = Vec::with_capacity(sections.len());
     let mut circles: Vec<(Point2, f64)> = Vec::new();
@@ -278,14 +366,16 @@ fn section_rings(sections: &[LoftSection], tol_mm: f64) -> Result<Vec<Vec<Point2
             .map(|(_, r)| circle_segments(*r, tol_mm))
             .max()
             .unwrap_or(0);
-        return Ok(circles
+        let rings = circles
             .iter()
             .map(|(center, r)| circle_ring(*center, *r, n))
-            .collect());
+            .collect();
+        return Ok((rings, tol_mm));
     }
     if !circles.is_empty() || paths.iter().any(|(_, segs)| segs.len() != paths[0].1.len()) {
         return Err(mismatch());
     }
+    let mut dev = 0.0_f64;
     let mut rings: Vec<Vec<Point2>> = paths.iter().map(|(start, _)| vec![*start]).collect();
     let mut at: Vec<Point2> = paths.iter().map(|(start, _)| *start).collect();
     for k in 0..paths[0].1.len() {
@@ -307,6 +397,7 @@ fn section_rings(sections: &[LoftSection], tol_mm: f64) -> Result<Vec<Vec<Point2
                     }
                     steps = steps.max(segment_points(*from, s, tol_mm)?.len());
                 }
+                dev = dev.max(tol_mm);
                 segs.iter()
                     .zip(&at)
                     .map(|(s, from)| match s {
@@ -333,6 +424,9 @@ fn section_rings(sections: &[LoftSection], tol_mm: f64) -> Result<Vec<Vec<Point2
                     }
                 }
                 let keep = shared_subset(&lists, tol_mm);
+                dev = lists
+                    .iter()
+                    .fold(dev, |d, (_, max_dev)| d.max(tol_mm).max(*max_dev));
                 lists
                     .iter()
                     .map(|(points, _)| keep[1..].iter().map(|i| points[*i]).collect())
@@ -350,7 +444,7 @@ fn section_rings(sections: &[LoftSection], tol_mm: f64) -> Result<Vec<Vec<Point2
     for ring in &mut rings {
         ring.pop();
     }
-    Ok(rings)
+    Ok((rings, dev))
 }
 
 /// A circle as `n` points, counter-clockwise from +u of its centre, one
@@ -648,7 +742,7 @@ mod tests {
             r,
         };
         let ((positions, _), volume) = lofted(&[at(0.0, circle(10.0)), at(20.0, circle(5.0))]);
-        let n = circle_segments(10.0, TOL) as usize;
+        let n = circle_segments(10.0, SECTION_SHARE * TOL) as usize;
         assert_eq!(positions.len(), 2 * n);
         // The cone frustum, from inside: pi h (R^2 + R r + r^2) / 3.
         let exact = std::f64::consts::PI * 20.0 * 175.0 / 3.0;
@@ -700,7 +794,7 @@ mod tests {
         // Two radii: the larger arc sets the count for both.
         let ((positions, _), _) =
             lofted(&[at(0.0, stadium(10.0, 8.0)), at(8.0, stadium(4.0, 2.0))]);
-        let half = circle_segments(8.0, TOL) as usize / 2;
+        let half = circle_segments(8.0, SECTION_SHARE * TOL) as usize / 2;
         assert_eq!(positions.len(), 2 * (2 * half + 2));
     }
 

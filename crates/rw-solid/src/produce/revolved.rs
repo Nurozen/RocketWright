@@ -8,14 +8,44 @@
 //! revolve in the body frame.
 
 use rw_geom::contours::component_contours;
+use rw_geom::segments::Contour2;
 use rw_model::EvalComponent;
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::sample::ARC_END_TOL_MM;
 use crate::place::rest_for;
 use crate::plan::Topology;
+use crate::produce::shell::cavity_form;
 use crate::produce::{Part, ProduceCtx, axis_instances, on_body_axis};
 use crate::tree::{Node, Op, contour_box, contour_mm, contour_moved, mm};
+
+/// The typed meridian of `c` at the context's tolerance; see [`section`].
+pub(crate) fn meridian(
+    ctx: &ProduceCtx<'_>,
+    c: &EvalComponent,
+) -> Result<Vec<Contour2>, SolidError> {
+    section(c, ctx.tolerance_mm)
+}
+
+/// The typed meridian section of `c` at the chord tolerance `tol_mm`,
+/// metres, fore end at `x = 0` (`rw_geom::contours::component_contours`):
+/// what every producer of a solid of revolution revolves, and so what the
+/// mesh, the B-rep and the outline of the part are made of. A shelled nose
+/// cone or transition gets the cavity form its part is given once, whatever
+/// the tolerance ([`crate::produce::shell::cavity_form`]). A region of the
+/// section that does not close is an [`SolidErrorKind::InvalidTree`] error
+/// naming the component: no region of a part is ever exported without the
+/// others.
+/// cite: n/a dispatch to rw-geom's typed meridians (the shapes cite their equations there)
+pub fn section(c: &EvalComponent, tol_mm: f64) -> Result<Vec<Contour2>, SolidError> {
+    component_contours(&c.shape, tol_mm / 1000.0, cavity_form(c)).map_err(|e| {
+        SolidError::new(
+            SolidErrorKind::InvalidTree,
+            format!("its section cannot be built: {e}"),
+        )
+        .for_component(c.id.clone())
+    })
+}
 
 /// The part of a component that is a solid of revolution about its own
 /// axis: one revolve per connected region of its meridian section
@@ -26,7 +56,7 @@ use crate::tree::{Node, Op, contour_box, contour_mm, contour_moved, mm};
 /// cite: n/a revolve of rw-geom's typed meridian (the shapes cite their equations there)
 pub fn revolved_part(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Part, SolidError> {
     let rest = rest_for(&c.shape)?;
-    let contours = component_contours(&c.shape, ctx.tolerance_mm / 1000.0);
+    let contours = meridian(ctx, c)?;
     if contours.is_empty() {
         return Err(SolidError::new(
             SolidErrorKind::NotExportable,

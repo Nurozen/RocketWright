@@ -13,17 +13,23 @@
 //!
 //! What is typed:
 //! - a conical wall is one line; a tangent or secant ogive one circular arc
-//!   ([`crate::nose_det::ogive_arc`]); every other shape is sampled on the
+//!   ([`crate::nose_det::ogive_arc`]), and so is an ellipsoid as long as its
+//!   radius change (a quarter circle); every other shape is sampled on the
 //!   curve, as finely as the tolerance asks;
 //! - the cavity of a shell is the offset of that same segment by the wall
 //!   thickness, measured normal to the wall: a parallel line, a concentric
-//!   arc, or samples of the offset curve. Where the offset stops short of an
-//!   end plane it is carried on to it (a line straight on, an arc along its
-//!   circle, a sampled curve along its end tangent), or, where that cannot
-//!   reach the plane above the axis, held at its radius. Where it passes the
-//!   axis the tip is solid. The display's cavity is the offset of a polyline
-//!   held at its end radius instead, so the two differ by a sliver at an end
-//!   the wall does not meet squarely;
+//!   arc, or samples of the offset curve. Where it passes the axis the tip
+//!   is solid. Its ends come in two forms ([`Cavity`]): the plain offset,
+//!   carried on to an end plane it stops short of (a line straight on, an
+//!   arc along its circle, a sampled curve along its end tangent), and the
+//!   model's cavity (`profile.rs`), held at its radius up to that plane. The
+//!   caller chooses (`rw_solid`'s producers: the plain offset unless it
+//!   leaves the model's volume by more than R3.4 allows);
+//! - the wall ends where the model's radius function ends. A secant or
+//!   tangent ogive shorter than its radius change (a tangent one with
+//!   `len < rise`) has its circle's centre on the wrong side for (A.5) to
+//!   reach the stated base: the model draws the arc from the tip to the
+//!   radius (A.5) gives at the base plane, and so does this;
 //! - a shoulder is a tube on the end plane, with its bore and its cap; a
 //!   tank's cavity is the model's own smaller capsule.
 //!
@@ -34,12 +40,12 @@
 //!
 //! Determinism: `+ - * /`, comparisons and [`crate::det`] only.
 
-use rw_model::{EndCap, EvalShoulder, NoseShape};
+use rw_model::{EndCap, EvalShape, EvalShoulder, NoseShape};
 
 use crate::det;
 use crate::nose_det::{effective_param, ellipsoid_radius, ogive_arc, shape_radius, shape_tangent};
 use crate::sample::{Refine, Samples, sample};
-use crate::segments::{Contour2, Point2, Seg2};
+use crate::segments::{Contour2, ContourError, Point2, Seg2};
 
 /// Points closer than this on both axes are one point: the nanometre an
 /// exported part is rounded to (the same grid as `contours.rs`). Two radii
@@ -82,6 +88,46 @@ fn dist(a: Point2, b: Point2) -> f64 {
 fn cross(a: Point2, b: Point2, c: Point2) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 }
+
+/// Why one region of a meridian section is not a contour.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RegionFault {
+    /// The closed path fails [`Contour2::validate`].
+    Contour(ContourError),
+    /// The path runs clockwise or encloses no area.
+    NoArea,
+    /// A segment of the path has no end point.
+    NoEnd,
+}
+
+/// A meridian that could not be built: one of its regions does not close
+/// into a counter-clockwise contour of positive area. No region of the part
+/// is given, so a caller never exports what is left of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeridianError {
+    /// The region, counted from 1, fore to aft.
+    pub region: usize,
+    /// How many regions the section has.
+    pub regions: usize,
+    pub fault: RegionFault,
+}
+
+impl std::fmt::Display for MeridianError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "region {} of {} of the section ",
+            self.region, self.regions
+        )?;
+        match &self.fault {
+            RegionFault::Contour(e) => write!(f, "does not close: {e}"),
+            RegionFault::NoArea => f.write_str("encloses no area"),
+            RegionFault::NoEnd => f.write_str("has a segment with no end point"),
+        }
+    }
+}
+
+impl std::error::Error for MeridianError {}
 
 /// The sampling a curve gets: the tolerance's share, or the count as given.
 fn curve_refine(refine: Refine) -> Refine {
@@ -260,9 +306,10 @@ impl Chain {
 
     /// The chain closed back to its start as a contour: the end is drawn
     /// onto the start when it is within [`MERGE`] of it and joined by a line
-    /// otherwise, and lines that run straight on are made one. `None` when
-    /// what is left is not a valid counter-clockwise path of positive area.
-    fn closed(mut self) -> Option<Contour2> {
+    /// otherwise, and lines that run straight on are made one. An error
+    /// when what is left is not a valid counter-clockwise path of positive
+    /// area.
+    fn closed(mut self) -> Result<Contour2, RegionFault> {
         let mut start = self.start;
         loop {
             let end = self.end();
@@ -276,11 +323,11 @@ impl Chain {
             // Within a nanometre: the last segment ends on the start itself.
             let n = self.segs.len();
             let before = if n >= 2 {
-                self.segs[n - 2].end()?
+                self.segs[n - 2].end().ok_or(RegionFault::NoEnd)?
             } else {
                 start
             };
-            match self.segs.last_mut()? {
+            match self.segs.last_mut().ok_or(RegionFault::NoEnd)? {
                 Seg2::Line { to } => {
                     if same(before, start) {
                         // The line would have no length left.
@@ -290,7 +337,9 @@ impl Chain {
                     *to = start;
                 }
                 Seg2::Arc { to, .. } => *to = start,
-                Seg2::Sampled { points, .. } => *points.last_mut()? = start,
+                Seg2::Sampled { points, .. } => {
+                    *points.last_mut().ok_or(RegionFault::NoEnd)? = start;
+                }
             }
             break;
         }
@@ -299,7 +348,7 @@ impl Chain {
         let mut from = start; // where the last segment of `out` starts
         let mut at = start;
         for seg in self.segs {
-            let to = seg.end()?;
+            let to = seg.end().ok_or(RegionFault::NoEnd)?;
             if let (Some(Seg2::Line { to: last }), Seg2::Line { .. }) = (out.last_mut(), &seg)
                 && cross(from, at, to) == 0.0
             {
@@ -316,14 +365,19 @@ impl Chain {
             && let (Some(Seg2::Line { to: first }), Some(Seg2::Line { .. })) =
                 (out.first(), out.last())
         {
-            let before = out[out.len() - 2].end()?;
+            let before = out[out.len() - 2].end().ok_or(RegionFault::NoEnd)?;
             if cross(before, start, *first) == 0.0 {
                 out.pop();
                 start = before;
             }
         }
         let contour = Contour2::Path { start, segs: out };
-        (contour.validate(ARC_TOL).is_ok() && twice_area(&contour) > 0.0).then_some(contour)
+        contour.validate(ARC_TOL).map_err(RegionFault::Contour)?;
+        if twice_area(&contour) > 0.0 {
+            Ok(contour)
+        } else {
+            Err(RegionFault::NoArea)
+        }
     }
 }
 
@@ -393,7 +447,7 @@ impl Piece {
 
     /// The closed contour of the piece: aft along `lower`, out across the
     /// aft plane, fore along `upper`, in across the fore plane.
-    fn closed(self) -> Option<Contour2> {
+    fn closed(self) -> Result<Contour2, RegionFault> {
         let mut path = self.lower;
         path.extend(self.upper.reversed());
         path.closed()
@@ -402,8 +456,9 @@ impl Piece {
 
 /// Joins pieces that follow each other fore to aft into connected regions
 /// and closes each. Two neighbours are one region when the radii they cover
-/// in their common plane overlap by more than [`MERGE`].
-fn assemble(pieces: Vec<Piece>) -> Vec<Contour2> {
+/// in their common plane overlap by more than [`MERGE`]. A region that does
+/// not close fails the whole section: none is left out.
+fn assemble(pieces: Vec<Piece>) -> Result<Vec<Contour2>, MeridianError> {
     let mut regions: Vec<Piece> = Vec::new();
     for piece in pieces {
         let joined = regions.last_mut().filter(|region| {
@@ -419,7 +474,18 @@ fn assemble(pieces: Vec<Piece>) -> Vec<Contour2> {
             None => regions.push(piece),
         }
     }
-    regions.into_iter().filter_map(Piece::closed).collect()
+    let count = regions.len();
+    regions
+        .into_iter()
+        .enumerate()
+        .map(|(k, piece)| {
+            piece.closed().map_err(|fault| MeridianError {
+                region: k + 1,
+                regions: count,
+                fault,
+            })
+        })
+        .collect()
 }
 
 /// A shoulder tube standing aft of the plane `x = xb`: its wall, its bore
@@ -465,6 +531,19 @@ fn shoulder_finite(sh: Option<&EvalShoulder>) -> bool {
     sh.is_none_or(|s| s.length.is_finite() && s.od.is_finite() && s.thickness.is_finite())
 }
 
+/// How the cavity of a shelled nose or transition meets the end planes the
+/// offset of its wall stops short of (see the module text).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cavity {
+    /// The analytic offset, its end segments carried on to the end planes:
+    /// a conical wall's cavity is one cone, an ogive's one concentric arc.
+    Offset,
+    /// The model's cavity (`profile.rs`): the offset held at its radius
+    /// from where it stops up to the end plane, as mass and the display
+    /// have it. A conical wall's cavity gains a cylinder at its narrow end.
+    Model,
+}
+
 /// The shaped wall of a nose or transition in tip coordinates: `xi` from 0
 /// at the narrow end to `len`, the radius rising from `r0` by `rise`.
 #[derive(Debug, Clone, Copy)]
@@ -475,6 +554,9 @@ struct Wall {
     len: f64,
     r0: f64,
     rise: f64,
+    /// The narrow end is the fore one: the part is not flipped once built.
+    tip_fore: bool,
+    cavity: Cavity,
 }
 
 /// What kind of segment a wall is.
@@ -497,12 +579,21 @@ impl Wall {
                 // An arc that stays within a nanometre of its chord is the
                 // cone to the last digit an export keeps.
                 Some((c, rho))
-                    if (self.len * self.len + self.rise * self.rise) / (8.0 * rho) >= MERGE =>
+                    if {
+                        let drop = self.aft()[1] - self.r0;
+                        (self.len * self.len + drop * drop) / (8.0 * rho) >= MERGE
+                    } =>
                 {
                     WallKind::Arc([c[0], self.r0 + c[1]], rho)
                 }
                 _ => WallKind::Line,
             },
+            // An ellipse whose axes are equal is a circle: a quarter of it,
+            // centred on the base plane at the narrow radius (A.6), so that
+            // a backend can sweep it into a sphere or torus exactly.
+            NoseShape::Ellipsoid if (self.len - self.rise).abs() <= MERGE => {
+                WallKind::Arc([self.len, self.r0], self.len)
+            }
             // The straight members of the two series.
             NoseShape::Parabolic if self.param == 0.0 => WallKind::Line,
             NoseShape::Power if self.param == 0.0 || self.param == 1.0 => WallKind::Line,
@@ -545,8 +636,20 @@ impl Wall {
         [0.0, self.radius(0.0)]
     }
 
+    /// The wall's aft end: where the model's radius function ends. That is
+    /// the stated radius, to within [`MERGE`], except on an ogive too short
+    /// for its radius change (see the module text), which ends below it.
     fn aft(&self) -> Point2 {
-        [self.len, self.r0 + self.rise]
+        let stated = self.r0 + self.rise;
+        let r = self.radius(self.len);
+        [
+            self.len,
+            if (r - stated).abs() <= MERGE {
+                stated
+            } else {
+                r
+            },
+        ]
     }
 
     /// The outer wall, fore to aft.
@@ -578,15 +681,20 @@ impl Wall {
         if t <= 0.0 {
             return None;
         }
-        match self.kind() {
-            WallKind::Line => self.line_cavity(t),
-            WallKind::Arc(center, radius) => self.arc_cavity(t, center, radius),
-            WallKind::Curve => self.curve_cavity(t, refine),
+        match (self.kind(), self.cavity) {
+            (WallKind::Line, Cavity::Model) => self.line_cavity(t),
+            (WallKind::Line, Cavity::Offset) => self.line_offset(t),
+            (WallKind::Arc(center, radius), Cavity::Model) => self.arc_cavity(t, center, radius),
+            (WallKind::Arc(center, radius), Cavity::Offset) => self.arc_offset(t, center, radius),
+            (WallKind::Curve, Cavity::Model) => self.curve_cavity(t, refine),
+            (WallKind::Curve, Cavity::Offset) => self.curve_offset(t, refine),
         }
     }
 
-    /// The line parallel to a straight wall, `t` inside it.
-    fn line_cavity(&self, t: f64) -> Option<Chain> {
+    /// The line parallel to a straight wall, `t` inside it, carried on
+    /// straight to the fore plane where it reaches it above the axis: one
+    /// line from end plane to end plane on an ordinary frustum.
+    fn line_offset(&self, t: f64) -> Option<Chain> {
         let (a, b) = (self.fore(), self.aft());
         let h = det::hypot(self.len, b[1] - a[1]);
         // The wall's thickness measured across the axis.
@@ -615,8 +723,11 @@ impl Wall {
         Some(chain)
     }
 
-    /// The arc concentric with an ogive wall, `t` inside it.
-    fn arc_cavity(&self, t: f64, center: Point2, radius: f64) -> Option<Chain> {
+    /// The arc concentric with an ogive wall, `t` inside it, carried along
+    /// its circle to the fore plane where it gets there above the axis.
+    /// `None` where the circle does not reach the aft plane; the model's
+    /// form ([`Self::arc_cavity`]) answers that wall.
+    fn arc_offset(&self, t: f64, center: Point2, radius: f64) -> Option<Chain> {
         let rho = radius - t;
         let [c, cy] = center;
         // The centre is at or aft of the aft plane, this far from it.
@@ -661,8 +772,9 @@ impl Wall {
     }
 
     /// Samples of the curve `t` inside a sampled wall, cut to the part of it
-    /// that bounds the cavity.
-    fn curve_cavity(&self, t: f64, refine: Refine) -> Option<Chain> {
+    /// that bounds the cavity (after the axis, or past the corner at the
+    /// wall's fore end), carried along its end tangents to the end planes.
+    fn curve_offset(&self, t: f64, refine: Refine) -> Option<Chain> {
         let q = |u: f64| self.offset(u, t);
         let (a, b) = (self.fore(), self.aft());
         let step = |i: usize| i as f64 / SCAN as f64;
@@ -748,6 +860,210 @@ impl Wall {
         Some(chain)
     }
 
+    /// The line parallel to a straight wall, `t` inside it, as the model
+    /// holds it: from the axis where it crosses it (a solid tip), or held at
+    /// the radius of the wall's fore end moved `t` along the normal up to
+    /// the fore plane; cut at the aft plane.
+    fn line_cavity(&self, t: f64) -> Option<Chain> {
+        let (a, b) = (self.fore(), self.aft());
+        let (dx, dr) = (self.len, b[1] - a[1]);
+        let h = det::hypot(dx, dr);
+        // The wall's fore end moved `t` along the inward normal; the line
+        // runs from there at the wall's slope.
+        let s = [t * dr / h, a[1] - t * dx / h];
+        if s[0] >= self.len {
+            // The offset starts past the aft plane: the model holds its
+            // radius over the whole length.
+            return (s[1] > MERGE).then(|| {
+                let mut chain = Chain::new([0.0, s[1]]);
+                chain.line([self.len, s[1]]);
+                chain
+            });
+        }
+        let r_aft = s[1] + (self.len - s[0]) * dr / dx;
+        if r_aft <= MERGE {
+            return None;
+        }
+        let mut chain;
+        if s[1] <= 0.0 {
+            // The line meets the axis: a solid tip.
+            chain = Chain::new([0.0, 0.0]);
+            chain.line([s[0] - s[1] * dx / dr, 0.0]);
+        } else {
+            chain = Chain::new([0.0, s[1]]);
+            chain.line(s);
+        }
+        chain.line([self.len, r_aft]);
+        Some(chain)
+    }
+
+    /// The arc concentric with an ogive wall, `t` inside it, as the model
+    /// holds it: from the axis where it crosses it (a solid tip), or held at
+    /// the radius of the wall's fore end drawn `t` towards the centre up to
+    /// the fore plane; cut at the aft plane.
+    fn arc_cavity(&self, t: f64, center: Point2, radius: f64) -> Option<Chain> {
+        let rho = radius - t;
+        let [c, cy] = center;
+        if rho <= 0.0 {
+            return None;
+        }
+        // The wall's fore end drawn in towards the centre.
+        let a = self.fore();
+        let s = [c - c * (rho / radius), cy + (a[1] - cy) * (rho / radius)];
+        if s[0] >= self.len {
+            return (s[1] > MERGE).then(|| {
+                let mut chain = Chain::new([0.0, s[1]]);
+                chain.line([self.len, s[1]]);
+                chain
+            });
+        }
+        // The centre is at or aft of the aft plane, this far from it; `s`
+        // is on the circle fore of the plane, so the circle reaches it.
+        let past = c - self.len;
+        let r_aft = cy + det::sqrt((rho * rho - past * past).max(0.0));
+        if r_aft <= MERGE {
+            return None;
+        }
+        let mut chain;
+        if s[1] <= 0.0 {
+            // The arc meets the axis: a solid tip.
+            chain = Chain::new([0.0, 0.0]);
+            chain.line([c - det::sqrt((rho * rho - cy * cy).max(0.0)), 0.0]);
+        } else {
+            chain = Chain::new([0.0, s[1]]);
+            chain.line(s);
+        }
+        chain.push(Seg2::Arc {
+            to: [self.len, r_aft],
+            center,
+            radius: rho,
+            ccw: false,
+        });
+        Some(chain)
+    }
+
+    /// Samples of the curve `t` inside a sampled wall, cut to the part of it
+    /// that bounds the cavity, and held at its radius from an end of it that
+    /// stops short of an end plane up to that plane, as the model holds it.
+    ///
+    /// Where the wall turns tighter than its thickness at a blunt narrow end
+    /// the offset doubles back on itself. The model walks its offset fore to
+    /// aft and keeps only points that move aft: with the narrow end fore,
+    /// that bridges the loop with a line from where it starts to where the
+    /// offset passes that station again; with it aft, the cavity ends where
+    /// the loop starts and is held from there to the end plane.
+    fn curve_cavity(&self, t: f64, refine: Refine) -> Option<Chain> {
+        let q = |u: f64| self.offset(u, t);
+        let b = self.aft();
+        let step = |i: usize| i as f64 / SCAN as f64;
+        let grid: Vec<Point2> = (0..=SCAN).map(|i| q(step(i))).collect();
+        if grid[SCAN][1] <= MERGE {
+            return None;
+        }
+        // Where the cavity begins: after the offset last lies under the
+        // axis (a solid tip).
+        let below = |p: Point2| p[1] <= 0.0;
+        let i_axis = (0..=SCAN).rev().find(|i| below(grid[*i]));
+        let on_axis = i_axis.is_some();
+        let u0 = match i_axis {
+            None => 0.0,
+            Some(SCAN) => return None,
+            Some(i) => bisect(step(i), step(i + 1), |u| below(q(u))).1,
+        };
+        let first = q(u0);
+        if first[0] >= self.len {
+            // The offset starts past the aft plane: the model holds its
+            // radius over the whole length.
+            return (!on_axis && first[1] > MERGE).then(|| {
+                let mut chain = Chain::new([0.0, first[1]]);
+                chain.line([self.len, first[1]]);
+                chain
+            });
+        }
+        // A loop at the narrow end: where it starts to come back (`u_m`, the
+        // station nearest the tip) and where it has passed `first` again.
+        let i_from = (0..=SCAN).find(|i| step(*i) > u0)?;
+        let mut start = u0;
+        let mut bridge = None;
+        if !on_axis && grid[i_from][0] < first[0] {
+            let i_turn = (i_from..SCAN)
+                .find(|i| grid[*i + 1][0] >= grid[*i][0])
+                .unwrap_or(SCAN);
+            let lo = if i_turn > i_from {
+                step(i_turn - 1)
+            } else {
+                u0
+            };
+            let u_m = nearest_tip(&q, lo, step((i_turn + 1).min(SCAN)));
+            if self.tip_fore {
+                match (i_turn..=SCAN).find(|i| grid[*i][0] > first[0]) {
+                    Some(i) => {
+                        let u_b = bisect(step(i - 1).max(u_m), step(i), |u| q(u)[0] <= first[0]).1;
+                        bridge = Some(first);
+                        start = u_b;
+                    }
+                    // It never comes back: the model holds the narrow
+                    // radius over the whole length.
+                    None => {
+                        return (first[1] > MERGE).then(|| {
+                            let mut chain = Chain::new([0.0, first[1]]);
+                            chain.line([self.len, first[1]]);
+                            chain
+                        });
+                    }
+                }
+            } else {
+                start = u_m;
+            }
+        }
+        // Where it ends: at the aft plane, or inside the corner at the
+        // wall's aft end.
+        let done = |p: Point2| p[0] >= self.len || dist(p, b) < INSIDE * t;
+        let i_from = (0..=SCAN).find(|i| step(*i) > start)?;
+        let u1 = match (i_from..=SCAN).find(|i| done(grid[*i])) {
+            None => 1.0,
+            Some(i) => bisect(step(i - 1).max(start), step(i), |u| !done(q(u))).0,
+        };
+        if u1 <= start {
+            return None;
+        }
+        let (mut s, mut e) = (q(start), q(u1));
+        if on_axis {
+            s[1] = 0.0;
+        }
+        // Onto the aft plane when within a nanometre of it, else held at its
+        // radius.
+        if self.len - e[0] <= MERGE {
+            e[0] = self.len;
+        }
+        let r_aft = e[1];
+        if !(r_aft > MERGE && s[1] >= 0.0 && e[1] > 0.0) {
+            return None;
+        }
+        let mut samples = pinned(sample(q, start, u1, curve_refine(refine)), s, e);
+        let mut chain;
+        if on_axis {
+            chain = Chain::new([0.0, 0.0]);
+            chain.line(s);
+        } else if let Some(f) = bridge {
+            // Held to the loop, then across it.
+            chain = Chain::new([0.0, f[1]]);
+            chain.line(f);
+            chain.line(s);
+        } else if s[0] <= MERGE {
+            s[0] = 0.0;
+            samples.points[0] = s;
+            chain = Chain::new(s);
+        } else {
+            // Held at its radius back to the fore plane.
+            chain = Chain::new([0.0, s[1]]);
+            chain.line(s);
+        }
+        chain.push(samples.into_seg());
+        chain.line([self.len, r_aft]);
+        Some(chain)
+    }
+
     /// The wall and its cavity as one piece, in tip coordinates.
     fn piece(&self, t: f64, refine: Refine) -> Piece {
         let upper = self.upper(refine);
@@ -756,6 +1072,26 @@ impl Wall {
             None => Piece::solid(upper),
         }
     }
+}
+
+/// The parameter in `lo..hi` where the offset `q` comes nearest the tip
+/// plane (least `x`), by golden-section search: `q`'s `x` falls and then
+/// rises over the bracket.
+fn nearest_tip(q: &impl Fn(f64) -> Point2, mut lo: f64, mut hi: f64) -> f64 {
+    // 1 / golden ratio.
+    const G: f64 = 0.618_033_988_749_894_9;
+    for _ in 0..BISECTIONS {
+        let (m1, m2) = (hi - G * (hi - lo), lo + G * (hi - lo));
+        if !(lo < m1 && m1 < m2 && m2 < hi) {
+            break;
+        }
+        if q(m1)[0] <= q(m2)[0] {
+            hi = m2;
+        } else {
+            lo = m1;
+        }
+    }
+    0.5 * (lo + hi)
 }
 
 /// Closes in on where `pred` turns from true (at `lo`) to false (at `hi`):
@@ -778,7 +1114,8 @@ fn bisect(mut lo: f64, mut hi: f64, pred: impl Fn(f64) -> bool) -> (f64, f64) {
 /// Meridian of a nose cone of base diameter `od` and length `len`, tip at
 /// `x = 0`: the typed sibling of [`crate::profile::nose_profile`]. `thickness`
 /// is the wall of a shell, measured normal to the surface (0 for a solid
-/// nose); the shoulder stands on the base plane.
+/// nose); the shoulder stands on the base plane. `cavity` gives the form
+/// of the cavity's ends ([`Cavity`]).
 ///
 /// One closed contour per connected region of the section, fore to aft; see
 /// the module text for the segments and for the cavity. A hollow nose whose
@@ -786,9 +1123,9 @@ fn bisect(mut lo: f64, mut hi: f64, pred: impl Fn(f64) -> bool) -> (f64, f64) {
 /// inner wall, the step to the shoulder bore, the bore, the shoulder's aft
 /// face, the shoulder wall, the base step and the outer wall back to the
 /// tip. Empty when the nose has no length or diameter, or an input is not
-/// finite.
+/// finite; an error, and no region, when a region does not close.
 /// cite: niskanen-2009 sec A.1 p 110-113
-#[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn nose_meridian(
     shape: NoseShape,
     param: f64,
@@ -797,12 +1134,13 @@ pub fn nose_meridian(
     thickness: f64,
     shoulder: Option<&EvalShoulder>,
     refine: Refine,
-) -> Vec<Contour2> {
+    cavity: Cavity,
+) -> Result<Vec<Contour2>, MeridianError> {
     let base = 0.5 * od;
     let finite =
         len.is_finite() && base.is_finite() && thickness.is_finite() && shoulder_finite(shoulder);
     if !(finite && len > MERGE && base > MERGE) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let wall = Wall {
         shape,
@@ -810,6 +1148,8 @@ pub fn nose_meridian(
         len,
         r0: 0.0,
         rise: base,
+        tip_fore: true,
+        cavity,
     };
     let mut pieces = vec![wall.piece(thickness, refine)];
     pieces.extend(shoulder_ok(shoulder).and_then(|s| shoulder_piece(len, s)));
@@ -825,12 +1165,14 @@ pub fn nose_meridian(
 /// `x = len`.
 ///
 /// One closed contour per connected region of the section, fore to aft; see
-/// the module text. A conical shell without shoulders is four lines: the
-/// cavity is the one line parallel to the wall, from end plane to end plane.
+/// the module text. A conical shell without shoulders is four lines with
+/// [`Cavity::Offset`] (the cavity is the one line parallel to the wall, from
+/// end plane to end plane) and five with [`Cavity::Model`] (that line from
+/// the plane at its wide end, then the radius it has where the wall's narrow
+/// end moved along the normal lies, held to the plane at its narrow end).
 /// Empty when the transition has no length or no diameter, or an input is
-/// not finite.
+/// not finite; an error, and no region, when a region does not close.
 /// cite: niskanen-2009 sec A.7 p 113
-#[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn transition_meridian(
     shape: NoseShape,
@@ -842,7 +1184,8 @@ pub fn transition_meridian(
     fore_shoulder: Option<&EvalShoulder>,
     aft_shoulder: Option<&EvalShoulder>,
     refine: Refine,
-) -> Vec<Contour2> {
+    cavity: Cavity,
+) -> Result<Vec<Contour2>, MeridianError> {
     let (rf, ra) = (0.5 * fore_od, 0.5 * aft_od);
     let (small, big) = (rf.min(ra), rf.max(ra));
     let finite = len.is_finite()
@@ -851,7 +1194,7 @@ pub fn transition_meridian(
         && shoulder_finite(fore_shoulder)
         && shoulder_finite(aft_shoulder);
     if !(finite && len > MERGE && big > MERGE && small >= 0.0) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let wall = Wall {
         shape,
@@ -859,6 +1202,8 @@ pub fn transition_meridian(
         len,
         r0: small,
         rise: big - small,
+        tip_fore: ra >= rf,
+        cavity,
     };
     let body = wall.piece(thickness, refine);
     let mut pieces = Vec::with_capacity(3);
@@ -871,6 +1216,372 @@ pub fn transition_meridian(
     pieces.push(if ra >= rf { body } else { body.flipped(len) });
     pieces.extend(shoulder_ok(aft_shoulder).and_then(|s| shoulder_piece(len, s)));
     assemble(pieces)
+}
+
+/// The model's own volume of one nose cone or transition, cubic metres:
+/// what `profile.rs` gives `ComponentGeometry.volume` (and so mass), worked
+/// the same way step for step with [`crate::det`]'s math, so that it agrees
+/// with the model to a few parts in 1e16 and is the same on every target.
+/// The outer solid is the shape's curve integrated on a tip-clustered grid
+/// with one Richardson step, plus the shoulders' cylinders; the cavity is
+/// the offset of the 800-segment polyline of the curve (only points that
+/// move aft kept, held at its end radii, a solid tip from where it crosses
+/// the axis) and the shoulders' bores; the volume is their difference, never
+/// below zero.
+///
+/// `None` for any other kind, and for a part the model gives no profile.
+/// cite: niskanen-2009 sec A.1 p 110-113
+#[must_use]
+pub fn model_volume(shape: &EvalShape) -> Option<f64> {
+    match shape {
+        EvalShape::NoseCone {
+            shape,
+            shape_param,
+            length,
+            od,
+            thickness,
+            shoulder,
+        } => {
+            let base = 0.5 * od;
+            let f = |xi: f64| shape_radius(*shape, *shape_param, *length, base, xi);
+            let sh = shoulder_ok(shoulder.as_ref());
+            let mut cav = if *thickness > 0.0 {
+                let curve = model_curve(&f, *length, true, MODEL_FINE);
+                model_shell_cavity(&curve, *thickness, 0.0, *length)
+            } else {
+                Vec::new()
+            };
+            if let Some(s) = sh {
+                model_aft_bore(&mut cav, *length, s);
+            }
+            let enclosed = model_curve_volume(&f, *length) + model_shoulder_volume(sh);
+            Some((enclosed - polyline_volume(&cav)).max(0.0))
+        }
+        EvalShape::Transition {
+            shape,
+            shape_param,
+            length,
+            fore_od,
+            aft_od,
+            thickness,
+            fore_shoulder,
+            aft_shoulder,
+        } => {
+            let (rf, ra) = (0.5 * fore_od, 0.5 * aft_od);
+            let (small, big) = (rf.min(ra), rf.max(ra));
+            let f = |xi: f64| small + shape_radius(*shape, *shape_param, *length, big - small, xi);
+            let (shf, sha) = (
+                shoulder_ok(fore_shoulder.as_ref()),
+                shoulder_ok(aft_shoulder.as_ref()),
+            );
+            let mut cav = if *thickness > 0.0 {
+                let curve = model_curve(&f, *length, ra >= rf, MODEL_FINE);
+                model_shell_cavity(&curve, *thickness, 0.0, *length)
+            } else {
+                Vec::new()
+            };
+            if let Some(s) = sha {
+                model_aft_bore(&mut cav, *length, s);
+            }
+            if let Some(s) = shf {
+                let mut rev: Vec<Point2> = cav.iter().rev().map(|p| [-p[0], p[1]]).collect();
+                model_aft_bore(&mut rev, 0.0, s);
+                cav = rev.into_iter().rev().map(|p| [-p[0], p[1]]).collect();
+            }
+            let enclosed = model_curve_volume(&f, *length)
+                + model_shoulder_volume(shf)
+                + model_shoulder_volume(sha);
+            Some((enclosed - polyline_volume(&cav)).max(0.0))
+        }
+        _ => None,
+    }
+}
+
+/// The outline `r(x)` the model draws a body part with and places parts on
+/// it by: `profile.rs`'s `outer`, worked the same way with
+/// [`crate::det`]'s math. `x` is metres from the component's fore end (a
+/// transition's fore shoulder before it, at `x < 0`), fore to aft, with
+/// vertical steps at shoulders. A nose cone and a transition are their
+/// curve at 40 segments crowded towards the tip, with their shoulders; a
+/// tube, coupler, ring, bulkhead or engine block its outer line; a tank its
+/// capsule with 20 segments a head. Empty for any other kind, and for a
+/// part with no length or diameter.
+/// cite: niskanen-2009 sec A.1 p 110-113
+#[must_use]
+pub fn model_outer(shape: &EvalShape) -> Vec<Point2> {
+    let mut outer = match shape {
+        EvalShape::NoseCone {
+            shape,
+            shape_param,
+            length,
+            od,
+            shoulder,
+            ..
+        } => {
+            let base = 0.5 * od;
+            let f = |xi: f64| shape_radius(*shape, *shape_param, *length, base, xi);
+            let mut p = model_curve(&f, *length, true, MODEL_OUTER);
+            if let Some(s) = shoulder_ok(shoulder.as_ref()) {
+                p.push([*length, 0.5 * s.od]);
+                p.push([*length + s.length, 0.5 * s.od]);
+            }
+            p
+        }
+        EvalShape::Transition {
+            shape,
+            shape_param,
+            length,
+            fore_od,
+            aft_od,
+            fore_shoulder,
+            aft_shoulder,
+            ..
+        } => {
+            let (rf, ra) = (0.5 * fore_od, 0.5 * aft_od);
+            let (small, big) = (rf.min(ra), rf.max(ra));
+            let f = |xi: f64| small + shape_radius(*shape, *shape_param, *length, big - small, xi);
+            let mut p = Vec::new();
+            if let Some(s) = shoulder_ok(fore_shoulder.as_ref()) {
+                p.push([-s.length, 0.5 * s.od]);
+                p.push([0.0, 0.5 * s.od]);
+            }
+            p.extend(model_curve(&f, *length, ra >= rf, MODEL_OUTER));
+            if let Some(s) = shoulder_ok(aft_shoulder.as_ref()) {
+                p.push([*length, 0.5 * s.od]);
+                p.push([*length + s.length, 0.5 * s.od]);
+            }
+            p
+        }
+        EvalShape::BodyTube { length, od, .. }
+        | EvalShape::InnerTube { length, od, .. }
+        | EvalShape::Coupler { length, od, .. }
+        | EvalShape::CenteringRing { length, od, .. }
+        | EvalShape::EngineBlock { length, od, .. }
+        | EvalShape::Bulkhead { length, od } => {
+            let ro = 0.5 * od.max(0.0);
+            if ro <= 0.0 || *length <= 0.0 {
+                return Vec::new();
+            }
+            vec![[0.0, ro], [*length, ro]]
+        }
+        EvalShape::Tank {
+            length,
+            od,
+            end_cap,
+            ..
+        } => {
+            let r = 0.5 * od;
+            if r <= 0.0 || *length <= 0.0 {
+                return Vec::new();
+            }
+            let h = dome_height(*end_cap, r, *length);
+            if h <= 0.0 {
+                return vec![[0.0, r], [*length, r]];
+            }
+            let dome = |xi: f64| ellipsoid_radius(h, r, xi);
+            let mut p = model_curve(&dome, h, true, MODEL_OUTER / 2);
+            let aft = model_curve(&dome, h, false, MODEL_OUTER / 2)
+                .into_iter()
+                .map(|q| [q[0] + *length - h, q[1]]);
+            if *length - 2.0 * h > 0.0 {
+                p.extend(aft);
+            } else {
+                p.extend(aft.skip(1));
+            }
+            p
+        }
+        _ => Vec::new(),
+    };
+    outer.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-15 && (a[1] - b[1]).abs() < 1e-15);
+    outer
+}
+
+/// The radius of a [`model_outer`] outline at `x`, as the model reads it:
+/// along the segment that holds `x` (1e-12 m of slack), the larger radius
+/// at a vertical step. `None` beyond its ends.
+/// cite: n/a interpolation of a profile polyline
+#[must_use]
+pub fn model_radius_at(outer: &[Point2], x: f64) -> Option<f64> {
+    let (first, last) = (outer.first()?, outer.last()?);
+    if x < first[0] - 1e-12 || x > last[0] + 1e-12 {
+        return None;
+    }
+    let mut best: Option<f64> = None;
+    for w in outer.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if x >= a[0].min(b[0]) - 1e-12 && x <= a[0].max(b[0]) + 1e-12 {
+            let r = if (b[0] - a[0]).abs() < 1e-15 {
+                a[1].max(b[1])
+            } else {
+                a[1] + (x - a[0]) / (b[0] - a[0]) * (b[1] - a[1])
+            };
+            best = Some(best.map_or(r, |q: f64| q.max(r)));
+        }
+    }
+    best.or(Some(first[1]))
+}
+
+/// Segments of the curve in the outline the model draws.
+const MODEL_OUTER: usize = 40;
+
+/// Segments of the polyline the model offsets for its cavity's volume.
+const MODEL_FINE: usize = 800;
+
+/// Half the segments the model integrates a shape's curve with.
+const MODEL_CURVE: usize = 1024;
+
+/// `pi dx (r0^2 + r0 r1 + r1^2) / 3` summed along a polyline `[x, r]`.
+fn polyline_volume(points: &[Point2]) -> f64 {
+    points
+        .windows(2)
+        .map(|w| {
+            let (a, b) = (w[0], w[1]);
+            std::f64::consts::PI * (b[0] - a[0]) * (a[1] * a[1] + a[1] * b[1] + b[1] * b[1]) / 3.0
+        })
+        .sum()
+}
+
+/// The enclosed volume under the curve `r(xi)`, `xi` in `0..len`: frusta on
+/// `xi = len u^2` for `2N` and `N` segments, then `(4 V_2N - V_N) / 3`.
+fn model_curve_volume(r: &impl Fn(f64) -> f64, len: f64) -> f64 {
+    if len <= 0.0 {
+        return 0.0;
+    }
+    let fine: Vec<Point2> = (0..=2 * MODEL_CURVE)
+        .map(|k| {
+            let u = k as f64 / (2 * MODEL_CURVE) as f64;
+            let xi = len * u * u;
+            [xi, r(xi)]
+        })
+        .collect();
+    let coarse: Vec<Point2> = fine.iter().step_by(2).copied().collect();
+    (4.0 * polyline_volume(&fine) - polyline_volume(&coarse)) / 3.0
+}
+
+/// The curve sampled at `xi = len u^2` and placed fore to aft, the tip fore
+/// or aft.
+fn model_curve(r: &impl Fn(f64) -> f64, len: f64, tip_fore: bool, n: usize) -> Vec<Point2> {
+    let mut pts: Vec<Point2> = (0..=n)
+        .map(|k| {
+            let u = k as f64 / n as f64;
+            let xi = len * u * u;
+            let x = if tip_fore { xi } else { len - xi };
+            [x, r(xi).max(0.0)]
+        })
+        .collect();
+    if !tip_fore {
+        pts.reverse();
+    }
+    pts
+}
+
+/// Each point moved `t` along the inward normal of its neighbours' chord,
+/// from where the offset last crosses the axis, keeping only points that
+/// move aft.
+fn model_offset(c: &[Point2], t: f64) -> Vec<Point2> {
+    let n = c.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    let raw: Vec<Point2> = (0..n)
+        .map(|i| {
+            let (a, b) = (c[i.saturating_sub(1)], c[(i + 1).min(n - 1)]);
+            let (dx, dr) = (b[0] - a[0], b[1] - a[1]);
+            let l = det::hypot(dx, dr);
+            if l == 0.0 {
+                return [c[i][0], c[i][1] - t];
+            }
+            [c[i][0] + t * dr / l, c[i][1] - t * dx / l]
+        })
+        .collect();
+    let mut out: Vec<Point2> = Vec::new();
+    let start = match raw.iter().rposition(|p| p[1] <= 0.0) {
+        Some(k) if k + 1 >= n => return Vec::new(),
+        Some(k) => {
+            let (a, b) = (raw[k], raw[k + 1]);
+            let s = a[1] / (a[1] - b[1]);
+            out.push([a[0] + s * (b[0] - a[0]), 0.0]);
+            k + 1
+        }
+        None => 0,
+    };
+    for p in &raw[start..] {
+        if out.last().is_none_or(|l| p[0] > l[0]) {
+            out.push(*p);
+        }
+    }
+    out
+}
+
+/// Piecewise-linear `r` at `x`, held at the end radii beyond the ends.
+fn model_interp(poly: &[Point2], x: f64) -> f64 {
+    match poly {
+        [] => 0.0,
+        [p] => p[1],
+        _ => {
+            if x <= poly[0][0] {
+                return poly[0][1];
+            }
+            for w in poly.windows(2) {
+                if x <= w[1][0] {
+                    let dx = w[1][0] - w[0][0];
+                    if dx <= 0.0 {
+                        return w[1][1];
+                    }
+                    return w[0][1] + (x - w[0][0]) / dx * (w[1][1] - w[0][1]);
+                }
+            }
+            poly[poly.len() - 1][1]
+        }
+    }
+}
+
+/// The offset of the curve, clipped to `x0..x1` and held beyond its ends.
+fn model_shell_cavity(curve: &[Point2], t: f64, x0: f64, x1: f64) -> Vec<Point2> {
+    let off = model_offset(curve, t);
+    if off.is_empty() {
+        return Vec::new();
+    }
+    let mut xs: Vec<f64> = Vec::new();
+    if off[0][1] != 0.0 {
+        xs.push(x0);
+    }
+    xs.extend(off.iter().map(|p| p[0]).filter(|&x| x >= x0 && x <= x1));
+    xs.push(x1);
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-15);
+    xs.iter()
+        .map(|&x| [x, model_interp(&off, x).max(0.0)])
+        .collect()
+}
+
+/// A shoulder's bore appended to a cavity at `x_base`, closed if capped.
+fn model_aft_bore(cav: &mut Vec<Point2>, x_base: f64, sh: &EvalShoulder) {
+    let rs = 0.5 * sh.od;
+    let bore = rs - sh.thickness;
+    let end = x_base + sh.length;
+    if sh.thickness <= 0.0 || bore <= 0.0 {
+        if cav.last().is_some_and(|p| p[1] > 0.0) {
+            cav.push([x_base, 0.0]);
+        }
+        return;
+    }
+    if cav.last().is_none_or(|p| p[1] == 0.0) {
+        cav.push([x_base, 0.0]);
+    }
+    cav.push([x_base, bore]);
+    if sh.capped {
+        let xe = (end - sh.thickness).max(x_base);
+        cav.push([xe, bore]);
+        cav.push([xe, 0.0]);
+    } else {
+        cav.push([end, bore]);
+    }
+}
+
+fn model_shoulder_volume(sh: Option<&EvalShoulder>) -> f64 {
+    sh.map_or(0.0, |s| {
+        std::f64::consts::PI * (0.5 * s.od) * (0.5 * s.od) * s.length
+    })
 }
 
 /// Height of a tank head: none, the radius, or half the radius (a 2:1
@@ -931,18 +1642,17 @@ fn capsule(len: f64, r: f64, h: f64, refine: Refine) -> Chain {
 /// the outer wall. The cavity is sealed. Empty when the tank has no length
 /// or diameter, or an input is not finite.
 /// cite: niskanen-2009 eq A.6 p 111
-#[must_use]
 pub fn tank_meridian(
     len: f64,
     od: f64,
     wall: f64,
     end_cap: EndCap,
     refine: Refine,
-) -> Vec<Contour2> {
+) -> Result<Vec<Contour2>, MeridianError> {
     let r = 0.5 * od;
     let finite = len.is_finite() && r.is_finite() && wall.is_finite();
     if !(finite && len > MERGE && r > MERGE) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let refine = match refine {
         Refine::Count(n) => Refine::Count((n / 2).max(1)),
@@ -1092,10 +1802,10 @@ mod tests {
         for p in [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]] {
             c.line(p);
         }
-        assert!(c.closed().is_none());
+        assert!(c.closed().is_err());
         let mut c = Chain::new([0.0, 0.0]);
         c.line([1.0, 0.0]);
-        assert!(c.closed().is_none());
+        assert!(c.closed().is_err());
     }
 
     fn wall(shape: NoseShape, len: f64, r0: f64, rise: f64) -> Wall {
@@ -1105,7 +1815,64 @@ mod tests {
             len,
             r0,
             rise,
+            tip_fore: true,
+            cavity: Cavity::Model,
         }
+    }
+
+    fn offset_wall(shape: NoseShape, len: f64, r0: f64, rise: f64) -> Wall {
+        Wall {
+            cavity: Cavity::Offset,
+            ..wall(shape, len, r0, rise)
+        }
+    }
+
+    #[test]
+    fn offset_cavity_carries_its_ends_on_to_the_end_planes() {
+        let t = 0.0025;
+        // A frustum: one line from end plane to end plane (deviation 34).
+        let (len, r0, rise) = (0.06, 0.03, 0.019);
+        let h = det::hypot(len, rise);
+        let c = offset_wall(NoseShape::Conical, len, r0, rise)
+            .cavity(t, Refine::Tol(1.0e-5))
+            .expect("cavity");
+        assert!(near(c.start, [0.0, r0 - t * h / len]));
+        assert_eq!(c.segs.len(), 1);
+        assert!(near(c.end(), [len, r0 + rise - t * h / len]));
+        // A cone to a point: the same solid tip as the model's.
+        let w = offset_wall(NoseShape::Conical, 0.18, 0.0, 0.049);
+        let model = Wall {
+            cavity: Cavity::Model,
+            ..w
+        };
+        let (a, b) = (
+            w.cavity(t, Refine::Tol(1.0e-5)).expect("cavity"),
+            model.cavity(t, Refine::Tol(1.0e-5)).expect("cavity"),
+        );
+        assert_eq!((a.start, a.segs.len()), (b.start, b.segs.len()));
+        for (p, q) in a.segs.iter().zip(&b.segs) {
+            assert!(near(p.end().unwrap(), q.end().unwrap()), "{p:?} vs {q:?}");
+        }
+        // An ogive on a wide narrow end runs along its circle to the fore
+        // plane: one arc.
+        let w = offset_wall(NoseShape::Ogive, 0.06, 0.03, 0.019);
+        let WallKind::Arc(center, radius) = w.kind() else {
+            panic!("not an arc");
+        };
+        let c = w.cavity(t, Refine::Tol(1.0e-5)).expect("cavity");
+        assert_eq!(c.segs.len(), 1);
+        assert_eq!(c.start[0], 0.0);
+        let on = (dist(c.start, center) - (radius - t)).abs();
+        assert!(on < 1.0e-15, "{on}");
+        // A parabola: carried back along its tangent to the fore plane.
+        let w = offset_wall(NoseShape::Parabolic, 0.06, 0.03, 0.019);
+        let c = w.cavity(t, Refine::Tol(1.0e-5)).expect("cavity");
+        assert_eq!(c.start[0], 0.0);
+        let s = c.segs[0].end().unwrap();
+        assert!(near(s, w.offset(0.0, t)), "{s:?}");
+        let d = w.tangent(0.0);
+        assert!((cross(c.start, s, [s[0] + d[0], s[1] + d[1]])).abs() < 1.0e-15);
+        assert!(near(c.end(), [0.06, 0.049 - t]));
     }
 
     fn near(a: Point2, b: Point2) -> bool {
@@ -1126,15 +1893,30 @@ mod tests {
         assert_eq!(c.segs.len(), 2);
         assert!(near(c.segs[0].end().unwrap(), [t * h / r, 0.0]));
         assert!(near(c.end(), [len, r - t * h / len]));
-        // A frustum: one line from end plane to end plane.
+        // A frustum, as the model's cavity (`profile.rs`): the wall's fore
+        // end moved `t` along the normal lies aft of the fore plane, so the
+        // radius there is held to the plane; the line is cut at the aft
+        // plane.
         let (len, r0, rise) = (0.06, 0.03, 0.019);
         let h = det::hypot(len, rise);
         let c = wall(NoseShape::Conical, len, r0, rise)
             .line_cavity(t)
             .expect("cavity");
-        assert!(near(c.start, [0.0, r0 - t * h / len]));
-        assert_eq!(c.segs.len(), 1);
+        let s = [t * rise / h, r0 - t * len / h];
+        assert!(near(c.start, [0.0, s[1]]));
+        assert_eq!(c.segs.len(), 2);
+        assert!(near(c.segs[0].end().unwrap(), s));
         assert!(near(c.end(), [len, r0 + rise - t * h / len]));
+        // A wall so steep and thick that its offset starts past the aft
+        // plane: the model holds that radius over the whole length.
+        let (len, r0, rise) = (0.001, 0.015, 0.015);
+        let h = det::hypot(len, rise);
+        let c = wall(NoseShape::Conical, len, r0, rise)
+            .line_cavity(0.006)
+            .expect("cavity");
+        let s1 = r0 - 0.006 * len / h;
+        assert!(near(c.start, [0.0, s1]) && near(c.end(), [len, s1]));
+        assert_eq!(c.segs.len(), 1);
         // A steep frustum whose narrow end is about a wall thickness wide:
         // the line would pass the axis before the fore plane, so the cavity
         // keeps the radius it has where the wall's end is `t` away.
@@ -1183,20 +1965,22 @@ mod tests {
         assert_eq!(c.segs.len(), 2);
         assert_eq!(arc_of(&c), (center, radius - t));
         assert_eq!(c.segs[0].end().unwrap()[1], 0.0);
-        // On a wide narrow end the arc runs along its circle to the fore
-        // plane: further than the wall's own end drawn in, which is `t`
-        // along the normal and so behind the plane.
+        // On a wide narrow end the wall's own end drawn in lies aft of the
+        // fore plane: the model holds its radius up to the plane.
         let w = wall(NoseShape::Ogive, 0.06, 0.03, 0.019);
         let WallKind::Arc(center, radius) = w.kind() else {
             panic!("not an arc");
         };
         let c = w.cavity(t, Refine::Tol(1.0e-5)).expect("cavity");
-        assert_eq!(c.segs.len(), 1);
+        assert_eq!(c.segs.len(), 2);
         assert_eq!(arc_of(&c), (center, radius - t));
-        assert_eq!(c.start[0], 0.0);
-        let on = (dist(c.start, center) - (radius - t)).abs();
+        let s = c.segs[0].end().unwrap();
+        assert_eq!(c.start, [0.0, s[1]]);
+        let on = (dist(s, center) - (radius - t)).abs();
         assert!(on < 1.0e-15, "{on}");
-        assert!(c.start[1] < 0.03 && c.start[1] > 0.03 - 2.0 * t);
+        // On the ray from the centre through the wall's fore end.
+        assert!(cross(center, [0.0, 0.03], s).abs() < 1.0e-18);
+        assert!(s[0] > 0.0 && s[1] < 0.03 && s[1] > 0.03 - t);
         // A quarter circle stands straight up from its narrow end, so its
         // concentric arc never reaches the fore plane: the cavity keeps the
         // narrow radius up to it.
@@ -1236,17 +2020,17 @@ mod tests {
         assert!(near(c.segs[0].end().unwrap(), [t, 0.03]));
         assert!(near(c.end(), [0.06, 0.049 - t]));
         assert_eq!((c.segs.len(), sampled(&c)), (2, 1));
-        // A parabola leaves its narrow end at an angle: the offset is
-        // carried back along its tangent to the fore plane, and cut at the
-        // aft plane, which it reaches squarely.
+        // A parabola leaves its narrow end at an angle: the offset starts
+        // aft of the fore plane and, as in the model, its radius is held up
+        // to the plane; it is cut at the aft plane, which it reaches
+        // squarely.
         let w = wall(NoseShape::Parabolic, 0.06, 0.03, 0.019);
         let c = w.cavity(t, Refine::Tol(1.0e-5)).expect("cavity");
         assert_eq!((c.segs.len(), sampled(&c)), (2, 1));
-        assert_eq!(c.start[0], 0.0);
         let s = c.segs[0].end().unwrap();
         assert!(near(s, w.offset(0.0, t)), "{s:?}");
-        let d = w.tangent(0.0);
-        assert!((cross(c.start, s, [s[0] + d[0], s[1] + d[1]])).abs() < 1.0e-15);
+        assert!(s[0] > 0.0);
+        assert_eq!(c.start, [0.0, s[1]]);
         assert!(near(c.end(), [0.06, 0.049 - t]));
         // A wall as thick as the part leaves nothing.
         assert!(
@@ -1266,7 +2050,9 @@ mod tests {
             Piece { lower, upper }
         };
         let count = |a: (f64, f64), b: (f64, f64)| {
-            assemble(vec![tube(0.0, 1.0, a.0, a.1), tube(1.0, 2.0, b.0, b.1)]).len()
+            assemble(vec![tube(0.0, 1.0, a.0, a.1), tube(1.0, 2.0, b.0, b.1)])
+                .expect("closed")
+                .len()
         };
         // Overlap, by a lot or by a little more than a nanometre.
         assert_eq!(count((0.4, 0.5), (0.3, 0.45)), 1);
@@ -1277,7 +2063,8 @@ mod tests {
         assert_eq!(count((0.4, 0.5), (0.2, 0.3)), 2);
         assert_eq!(count((0.2, 0.3), (0.4, 0.5)), 2);
         // Joined, the steps in the shared plane are part of the outline.
-        let one = assemble(vec![tube(0.0, 1.0, 0.4, 0.5), tube(1.0, 2.0, 0.3, 0.45)]);
+        let one =
+            assemble(vec![tube(0.0, 1.0, 0.4, 0.5), tube(1.0, 2.0, 0.3, 0.45)]).expect("closed");
         let (start, segs) = path(&one[0]);
         let mut corners = vec![start];
         corners.extend(segs.iter().filter_map(Seg2::end));
@@ -1295,6 +2082,45 @@ mod tests {
                 [0.0, 0.4],
             ]
         );
+    }
+
+    #[test]
+    fn a_region_that_does_not_close_fails_the_section() {
+        // Two pieces apart, the second upside down (its outer wall under its
+        // cavity): no contour of the first is given without the second.
+        let piece = |x0: f64, x1: f64, lo: f64, hi: f64| {
+            let mut lower = Chain::new([x0, lo]);
+            lower.line([x1, lo]);
+            let mut upper = Chain::new([x0, hi]);
+            upper.line([x1, hi]);
+            Piece { lower, upper }
+        };
+        let e = assemble(vec![piece(0.0, 1.0, 0.4, 0.5), piece(1.0, 2.0, 0.2, 0.1)])
+            .expect_err("the second region runs clockwise");
+        assert_eq!(
+            e,
+            MeridianError {
+                region: 2,
+                regions: 2,
+                fault: RegionFault::NoArea
+            }
+        );
+        assert_eq!(
+            e.to_string(),
+            "region 2 of 2 of the section encloses no area"
+        );
+        // An arc whose end is off its circle does not close either.
+        let mut upper = Chain::new([0.0, 1.0]);
+        upper.push(Seg2::Arc {
+            to: [1.0, 3.0],
+            center: [1.0, 0.0],
+            radius: 1.0,
+            ccw: false,
+        });
+        let mut lower = Chain::new([0.0, 0.0]);
+        lower.line([1.0, 0.0]);
+        let e = assemble(vec![Piece { lower, upper }]).expect_err("off its circle");
+        assert!(matches!(e.fault, RegionFault::Contour(_)), "{e}");
     }
 
     #[test]
@@ -1349,6 +2175,6 @@ mod tests {
         assert_eq!(fore.lower.start, [-0.04, 0.0]);
         assert_eq!(fore.lower.end(), [0.0, 0.047 - 0.0015]);
         assert_eq!(fore.upper.start, [-0.04, 0.047]);
-        assert!(fore.closed().is_some());
+        assert!(fore.closed().is_ok());
     }
 }

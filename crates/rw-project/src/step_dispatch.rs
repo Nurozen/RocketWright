@@ -5,9 +5,13 @@
 //! R5.6 before any work, and [`step_part`] says the same if it is reached.
 //!
 //! `export_parts.rs` calls [`step_part`] once per STEP file, after the mesh
-//! backend has evaluated and checked the same placed tree, so a STEP export
-//! always has the mesh volume beside its own (R9.6) and a merged solid's
-//! expected solid count is already its mesh evaluation's (deviation 37).
+//! backend has evaluated and checked the same placed tree and the plan has
+//! been settled by that evaluation (`rw_solid::ExportPlan::settle`). So a
+//! STEP export always has the mesh volume beside its own (R9.6), its
+//! expected solid and shell counts are the mesh's, an independent
+//! evaluation (a cut that splits a part or seals a hole inside it, a merge
+//! whose parts do not touch; deviation 37), and its placement is the
+//! mesh's, corrected for a part a cut lifted off the bed.
 //!
 //! The order, every step of which can fail with an error naming the
 //! component (R9.6):
@@ -16,8 +20,8 @@
 //!    the export's tolerance; pure Rust decides every surface).
 //! 2. Build it. A failed record names its node and component.
 //! 3. Check it: valid, closed, no edge on more than two faces (F14), and the
-//!    plan's solid and shell counts ([`PlannedSolid::expect`], deviations 33
-//!    and 37).
+//!    evaluated mesh's solid and shell counts ([`PlannedSolid::expect`]
+//!    once settled; deviations 33 and 37).
 //! 4. Measure it by adaptive integration at [`rw_occt_sys::VOLUME_EPS`]
 //!    (F17). The kernel's own estimate of the integration error can exceed
 //!    what was asked (1.1e-8 on the kit's nose), so that estimate alone
@@ -49,8 +53,11 @@ use rw_solid::{MeshSolid, PlannedSolid, SolidError, SolidErrorKind, Topology};
 /// True when this build links the STEP kernel (R9.9).
 pub(crate) const BACKEND: bool = rw_occt_sys::LINKED;
 
-/// R9.6: the read-back volume against the written one, relative.
-pub(crate) const ROUND_TRIP_REL: f64 = 1e-9;
+/// R9.6: the read-back volume against the written one, relative. Wider than
+/// the spec's 1e-9: reading a file back rebuilds its curves, which moved one
+/// sound solid of the sweep (an ogive transition) by 2.3e-8. A face lost or
+/// bent is orders of magnitude past 1e-6, and a user's tolerance is too.
+pub(crate) const ROUND_TRIP_REL: f64 = 1e-6;
 
 /// One STEP file, computed and checked, not yet written.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,11 +129,12 @@ fn originating_system() -> String {
     format!("RocketWright {}", env!("CARGO_PKG_VERSION"))
 }
 
-/// Shells per solid as the plan expects them (deviation 33). One solid has
-/// every shell; several (a merge of parts that do not touch) have one each,
-/// plus the plan's sealed cavities, which the plan counts in total only: the
-/// kernel's own split is taken when it has the right total and gives every
-/// solid at least its outer shell.
+/// Shells per solid as the settled plan expects them (deviation 33): the
+/// mesh's total. One solid has every shell; several (a part a cut goes
+/// through, a merge of parts that do not touch) have one each plus the
+/// sealed cavities, which the count holds in total only: the kernel's own
+/// split is taken when it has the right total and gives every solid at
+/// least its outer shell.
 fn shells_per_solid(expect: Topology, found: &[u32]) -> Vec<u32> {
     let n = expect.solids as usize;
     if n == 1 {

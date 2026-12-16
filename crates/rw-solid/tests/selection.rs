@@ -10,11 +10,12 @@ use rw_model::{
     EvalComponent, EvalInstance, EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval,
     parse_source_with_warnings,
 };
+use rw_solid::diag::{SolidFacts, export_warnings};
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::place::{Rest, rest_for};
 use rw_solid::plan::{BED_GAP_MM, children_of};
 use rw_solid::produce::{EXPORTABLE, ProduceCtx, produce};
-use rw_solid::tree::{IDENTITY, Op, apply, bounds};
+use rw_solid::tree::{IDENTITY, Node, Op, apply, bounds, translation};
 use rw_solid::{
     Bbox, BuildCaps, ExportPlan, Instances, PartFormat, PartRequest, Placement, PlannedSolid,
     SolidErrorKind, plan,
@@ -753,4 +754,61 @@ fn place_rest_is_the_part_frame_of_every_producer() {
         assert_eq!(s.place[2][2], 1.0, "{}", s.name);
         assert!(b.min[2] <= 0.0, "{}", s.name);
     }
+}
+
+#[test]
+fn split_joints_are_read_from_the_section_not_the_placed_tree() {
+    // case3's nose: its shell and its shoulder share no material. The
+    // loose-parts warning names the joint where the model puts it, from
+    // the section the producer revolved, so a tree a placement or a cut
+    // has moved (here: every tree shifted 500 mm along X) says the same.
+    let model = model_of(CASE3);
+    let p = planned(
+        &model,
+        &PartRequest {
+            components: ids(&["nose_cone"]),
+            ..PartRequest::default()
+        },
+    );
+    assert_eq!(names(&p), ["nose_cone-part1", "nose_cone-part2"]);
+    let facts = vec![
+        SolidFacts {
+            size_mm: [10.0, 10.0, 10.0],
+            parts: 1,
+            shells: 1,
+        };
+        2
+    ];
+    let loose = |p: &ExportPlan| -> String {
+        let w = export_warnings(&model, p, &facts, PartFormat::Stl);
+        let d: Vec<_> = w
+            .diagnostics
+            .iter()
+            .filter(|d| d.code == "RW-W302")
+            .collect();
+        assert_eq!(d.len(), 1, "{:#?}", w.diagnostics);
+        d[0].message.clone()
+    };
+    let before = loose(&p);
+    let nose = component(&model, "nose_cone");
+    let base = nose.x_aft * 1000.0;
+    let at: f64 = before
+        .split("meet at x = ")
+        .nth(1)
+        .and_then(|r| r.split(' ').next())
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| panic!("{before}"));
+    assert!((at - base).abs() < 1.0e-6, "{before} (base at {base} mm)");
+    let mut moved = p.clone();
+    for s in &mut moved.solids {
+        s.tree = Node::new(
+            format!("{}/moved", s.name),
+            Some(&s.name),
+            Op::Transform {
+                m: translation([500.0, 0.0, 0.0]),
+                child: Box::new(s.tree.clone()),
+            },
+        );
+    }
+    assert_eq!(loose(&moved), before);
 }

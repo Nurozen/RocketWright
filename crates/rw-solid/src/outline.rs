@@ -2,7 +2,9 @@
 //! follows, for the parts that are cut from sheet.
 //!
 //! - A ring, bulkhead or engine block is its outer circle, its bore, and one
-//!   contour per cut-child instance that passes through it. Circles the model
+//!   contour per cutter that passes through it, read from the very solid
+//!   tree its mesh and STEP file are made of, so every instance's outline
+//!   holds that instance's own cuts and no other's. Circles the model
 //!   defines as circles stay [`Contour2::Circle`], so a writer emits a
 //!   `CIRCLE` entity or an arc command and never a polygon.
 //! - A fin is one closed outline of planform plus tab. Its cross-section is
@@ -16,12 +18,14 @@
 //! # Callers
 //!
 //! [`outline`] is the one entry point; it takes what a planner holds (the
-//! evaluated model and the chord tolerance in a [`ProduceCtx`], and the
-//! component found by its id) and gives the [`Region2`] of the component's
-//! first instance.
+//! evaluated model and the chord tolerance in a [`ProduceCtx`], the
+//! component found by its id, and the solid tree of one of its instances in
+//! the body frame, cuts and slots made) and gives that solid's [`Region2`].
 //!
-//! - `plan.rs` calls it for each selected flat component and stores the
-//!   result in [`crate::plan::PlannedSolid::outline`]. For DXF and SVG an
+//! - `plan.rs` calls it for each solid of a flat component, with the tree it
+//!   puts in [`crate::plan::PlannedSolid::tree`] (before a part that rests as
+//!   built is carried back to its part frame), and stores the result in
+//!   [`crate::plan::PlannedSolid::outline`]. For DXF and SVG an
 //!   error ends the plan (naming the component with
 //!   [`SolidError::for_component`] when it is not named yet); for the other
 //!   formats the outline only feeds a preview, so an error leaves `None`.
@@ -50,8 +54,11 @@
 //!
 //! "Touches" means within [`CUT_REACH_MM`], the margin the cut producer
 //! uses. A cut instance that removes nothing from this instance (clear of
-//! the disc along the axis, outside its rim, or inside its bore) is left
-//! out, as [`crate::produce::cut::cut_children`] leaves it out.
+//! the disc along the axis, outside its rim, or inside its bore) is not in
+//! the tree, since [`crate::produce::cut::cut_children`] leaves it out; one
+//! that is there anyway is left out here by the same test. Cutters in the
+//! tree are already extended past the faces they reach, so a hole through
+//! the disc runs past both of its faces.
 //!
 //! [`Contour2::Circle`]: crate::tree::Contour2::Circle
 
@@ -60,10 +67,11 @@ use rw_geom::det;
 use rw_model::{ComponentType, EvalComponent};
 
 use crate::error::{SolidError, SolidErrorKind};
+use crate::produce::ProduceCtx;
 use crate::produce::cut::CUT_REACH_MM;
-use crate::produce::{Part, ProduceCtx, produce};
 use crate::tree::{
-    Contour2, Mat34, Op, Point2, Region2, Seg2, contour_box, contour_mm, contour_moved, snap_mm,
+    Contour2, IDENTITY, Mat34, Node, Op, Point2, Region2, Seg2, compose, contour_box, contour_mm,
+    contour_moved, snap_mm,
 };
 
 /// The kinds that are flat parts (R5.3). DXF or SVG of any other kind is an
@@ -93,29 +101,39 @@ fn flat_kind_names() -> String {
         .join(", ")
 }
 
-/// The flat outline of the first instance of `component` (R5.3): a fin's
+/// The flat outline of `solid`, one instance of `component` (R5.3): a fin's
 /// planform plus tab, or a disc's outer circle, bore and through holes, in
 /// millimetres with the origin at the lower-left corner of the box. Sampled
 /// curves are asked of `rw-geom` at `ctx.tolerance_mm`.
 ///
+/// `solid` is the instance's tree in the body frame with its cuts and slots
+/// made ([`crate::produce::apply_cuts`], [`crate::produce::apply_tab_slots`]):
+/// a disc's outline is read from it, so it holds exactly the holes its
+/// solid holds. A fin's outline is its planform, the same at every
+/// instance; a fin with a cut child is refused.
+///
 /// Errors, each naming the component it is about:
 /// - a kind that is not flat: [`SolidErrorKind::WrongFormat`], naming the
 ///   supported kinds ([`FLAT_KINDS`]);
-/// - a fin with no single outline, or a disc with no material:
-///   [`SolidErrorKind::NotExportable`];
+/// - a fin with no single outline: [`SolidErrorKind::NotExportable`];
+/// - a disc whose tree is not a revolved rectangle under shifts, with
+///   differences only: [`SolidErrorKind::WrongFormat`];
 /// - a cut the region cannot hold (see the module text):
 ///   [`SolidErrorKind::Unsupported`];
-/// - a cut child with no solid: the producer's error, naming the child.
 ///
 /// cite: n/a outline of rw-geom's typed contours (they cite their definitions there)
-pub fn outline(ctx: &ProduceCtx<'_>, component: &EvalComponent) -> Result<Region2, SolidError> {
+pub fn outline(
+    ctx: &ProduceCtx<'_>,
+    component: &EvalComponent,
+    solid: &Node,
+) -> Result<Region2, SolidError> {
     let kind = component.shape.component_type();
     let region = match kind {
         ComponentType::TrapezoidalFinSet
         | ComponentType::EllipticalFinSet
         | ComponentType::FreeformFinSet => fin_region(ctx, component),
         ComponentType::CenteringRing | ComponentType::Bulkhead | ComponentType::EngineBlock => {
-            disc_region(ctx, component)
+            disc_region(component, solid)
         }
         _ => Err(SolidError::new(
             SolidErrorKind::WrongFormat,
@@ -197,18 +215,6 @@ fn shift_only(m: &Mat34) -> bool {
     (0..3).all(|i| (0..3).all(|j| m[i][j] == if i == j { 1.0 } else { 0.0 }))
 }
 
-/// The rectangle of each body of a revolved part, or `None` when a body is
-/// not a revolve of a rectangle.
-fn rectangles(part: &Part) -> Option<Vec<[f64; 4]>> {
-    part.bodies
-        .iter()
-        .map(|b| match &b.op {
-            Op::Revolve { profile } => rectangle(profile),
-            _ => None,
-        })
-        .collect()
-}
-
 /// One round hole, relative to the disc's centre.
 struct Hole {
     center: Point2,
@@ -221,97 +227,119 @@ fn unsupported(message: String) -> SolidError {
     SolidError::new(SolidErrorKind::Unsupported, message)
 }
 
-fn disc_region(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Region2, SolidError> {
-    let part = produce(ctx, c)?;
+/// The rectangle of a revolve under shifts alone, and the shift: a flat disc
+/// or a straight round cutter where the tree puts it. `None` for anything
+/// else (a turn, a union, a difference, a profile that is not a rectangle).
+fn shifted_rectangle(node: &Node) -> Option<(Mat34, [f64; 4])> {
+    let mut m = IDENTITY;
+    let mut at = node;
+    loop {
+        match &at.op {
+            Op::Transform { m: own, child } => {
+                m = compose(&m, own);
+                at = child;
+            }
+            Op::Revolve { profile } => {
+                return shift_only(&m).then(|| rectangle(profile).map(|r| (m, r)))?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The base of a solid under its differences, and every cutter of them,
+/// innermost difference first, each with its name: its id less the id of
+/// the difference it is in (`vents-2` for `ring_fwd/cut/vents-2`).
+fn base_and_cutters(solid: &Node) -> (&Node, Vec<(String, &Node)>) {
+    let mut levels: Vec<Vec<(String, &Node)>> = Vec::new();
+    let mut base = solid;
+    while let Op::Difference {
+        base: inner,
+        cutters,
+    } = &base.op
+    {
+        let prefix = format!("{}/", base.id);
+        levels.push(
+            cutters
+                .iter()
+                .map(|c| {
+                    let name = c.id.strip_prefix(&prefix).unwrap_or(&c.id).to_string();
+                    (name, c)
+                })
+                .collect(),
+        );
+        base = inner;
+    }
+    (base, levels.into_iter().rev().flatten().collect())
+}
+
+fn disc_region(c: &EvalComponent, solid: &Node) -> Result<Region2, SolidError> {
     let not_flat = || {
         SolidError::new(
             SolidErrorKind::WrongFormat,
             "the part is not one flat disc, so it has no flat outline",
         )
     };
-    let rects = rectangles(&part).ok_or_else(not_flat)?;
-    let [rect] = rects.as_slice() else {
-        return Err(not_flat());
-    };
-    let Some(m) = part.instances.first() else {
-        return Err(SolidError::new(
-            SolidErrorKind::NotExportable,
-            "the part has no instance",
-        ));
-    };
-    if !shift_only(m) {
-        return Err(not_flat());
-    }
+    let (base, cutters) = base_and_cutters(solid);
+    let (m, rect) = shifted_rectangle(base).ok_or_else(not_flat)?;
     let [x0, x1, bore, outer] = [rect[0] + m[0][3], rect[1] + m[0][3], rect[2], rect[3]];
     let axis = [m[1][3], m[2][3]];
 
     let mut holes: Vec<Hole> = Vec::new();
-    for kid in cut_kids(ctx, c) {
-        let cutter = produce(ctx, kid).map_err(|e| {
-            let message = format!("this cut of {} has no solid: {}", c.id, e.message);
-            let mut e = SolidError { message, ..e };
-            if e.component.is_none() {
-                e.component = Some(kid.id.clone());
-            }
-            e
-        })?;
-        let not_round = || {
-            unsupported(format!(
-                "the cut {} is not a round hole parallel to the axis, which DXF and SVG cannot show",
-                kid.id
-            ))
+    for (name, cutter) in cutters {
+        let Some((k, s)) = shifted_rectangle(cutter) else {
+            let cut = cutter.source.as_deref().unwrap_or(&name);
+            return Err(unsupported(format!(
+                "the cut {cut} of {} is not a round hole parallel to the axis, which DXF and \
+                 SVG cannot show",
+                c.id
+            )));
         };
-        let shapes = rectangles(&cutter).ok_or_else(not_round)?;
-        for (n, k) in cutter.instances.iter().enumerate() {
-            if !shift_only(k) {
-                return Err(not_round());
-            }
-            for s in &shapes {
-                let name = format!("{}-{}", kid.id, n + 1);
-                let (cx0, cx1) = (s[0] + k[0][3], s[1] + k[0][3]);
-                let center = [snap_mm(k[1][3] - axis[0]), snap_mm(k[2][3] - axis[1])];
-                let d = det::hypot(center[0], center[1]);
-                let r = s[3];
-                // Removes nothing from this instance: left out.
-                if cx1 <= x0 + CUT_REACH_MM
-                    || cx0 >= x1 - CUT_REACH_MM
-                    || d >= outer + r - CUT_REACH_MM
-                    || d + r <= bore + CUT_REACH_MM
-                {
-                    continue;
-                }
-                if cx0 > x0 + CUT_REACH_MM || cx1 < x1 - CUT_REACH_MM {
-                    return Err(unsupported(format!(
-                        "the cut {name} does not pass through the part, so DXF and SVG cannot show it"
-                    )));
-                }
-                if s[2] > 0.0 {
-                    return Err(unsupported(format!(
-                        "the cut {name} is a ring and would leave an island, which a flat outline cannot hold"
-                    )));
-                }
-                if d + r > outer - CUT_REACH_MM {
-                    return Err(unsupported(format!(
-                        "the hole {name} reaches the outer edge, so the outline is not a disc with holes"
-                    )));
-                }
-                if bore > 0.0 && d - r < bore + CUT_REACH_MM {
-                    return Err(unsupported(format!(
-                        "the hole {name} overlaps the bore, so the outline is not a disc with holes"
-                    )));
-                }
-                if let Some(h) = holes.iter().find(|h| {
-                    det::hypot(h.center[0] - center[0], h.center[1] - center[1])
-                        < h.r + r + CUT_REACH_MM
-                }) {
-                    return Err(unsupported(format!(
-                        "the holes {} and {name} overlap, so the outline is not a disc with holes",
-                        h.name
-                    )));
-                }
-                holes.push(Hole { center, r, name });
-            }
+        // The cutter as the solid subtracts it: extended past every face of
+        // the part it reaches (`produce::cut`), so a hole through the part
+        // runs past both its faces.
+        let (cx0, cx1) = (s[0] + k[0][3], s[1] + k[0][3]);
+        let center = [snap_mm(k[1][3] - axis[0]), snap_mm(k[2][3] - axis[1])];
+        let d = det::hypot(center[0], center[1]);
+        let r = s[3];
+        // Removes nothing from this instance: left out, as the cut producer
+        // leaves it out.
+        if cx1 <= x0 + CUT_REACH_MM
+            || cx0 >= x1 - CUT_REACH_MM
+            || d >= outer + r - CUT_REACH_MM
+            || d + r <= bore + CUT_REACH_MM
+        {
+            continue;
         }
+        if cx0 > x0 + CUT_REACH_MM || cx1 < x1 - CUT_REACH_MM {
+            return Err(unsupported(format!(
+                "the cut {name} does not pass through the part, so DXF and SVG cannot show it"
+            )));
+        }
+        if s[2] > 0.0 {
+            return Err(unsupported(format!(
+                "the cut {name} is a ring and would leave an island, which a flat outline cannot hold"
+            )));
+        }
+        if d + r > outer - CUT_REACH_MM {
+            return Err(unsupported(format!(
+                "the hole {name} reaches the outer edge, so the outline is not a disc with holes"
+            )));
+        }
+        if bore > 0.0 && d - r < bore + CUT_REACH_MM {
+            return Err(unsupported(format!(
+                "the hole {name} overlaps the bore, so the outline is not a disc with holes"
+            )));
+        }
+        if let Some(h) = holes.iter().find(|h| {
+            det::hypot(h.center[0] - center[0], h.center[1] - center[1]) < h.r + r + CUT_REACH_MM
+        }) {
+            return Err(unsupported(format!(
+                "the holes {} and {name} overlap, so the outline is not a disc with holes",
+                h.name
+            )));
+        }
+        holes.push(Hole { center, r, name });
     }
 
     // The disc's centre sits at (outer, outer): the box starts at 0.

@@ -491,8 +491,8 @@ fn plan_merge_is_one_solid_named_after_the_first_id() {
     assert_eq!(s.expect.solids, 1);
     let solid = meshed(s);
     assert_eq!(solid.parts, 2);
-    let after = rw_solid::fuse::expect_after(s.expect, solid.parts);
-    assert_eq!((after.solids, after.shells), (2, 2));
+    let shells = rw_solid::mesh::check::shell_count(&solid.positions, &solid.triangles).unwrap();
+    assert_eq!((solid.parts, shells), (2, 2));
     within_bound(&solid, 30_253.5 + 34_834.0);
 
     // One 3MF file is named as the solid is.

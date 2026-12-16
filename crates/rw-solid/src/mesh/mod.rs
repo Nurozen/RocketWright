@@ -43,7 +43,9 @@ pub struct MeshOptions {
     /// Segments in a full turn for every [`crate::tree::Op::Revolve`] about
     /// the body axis of the tree. All coaxial solids in one file share this
     /// count: that of the largest coaxial radius among them
-    /// ([`crate::plan::PlannedSolid::segments`]). At least 3.
+    /// ([`crate::plan::PlannedSolid::segments`]), every operand of each
+    /// tree counted, cutters included ([`eval::body_axis_radius_mm`]).
+    /// At least 3.
     ///
     /// The body frame is that of the first node, from the root down, that is
     /// not an [`crate::tree::Op::Transform`]. So the placement that

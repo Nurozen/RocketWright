@@ -38,7 +38,7 @@
 
 use std::f64::consts::TAU;
 
-use rw_geom::contours::fin_outline;
+use rw_geom::contours::{fin_outline, fin_root, host_radius};
 use rw_geom::section_typed::{section_contour, section_params_between, span_stations};
 use rw_model::{EvalComponent, EvalFinCommon, EvalShape, FinCrossSection};
 
@@ -174,7 +174,7 @@ fn fin_set_into(
         id: c.id.clone(),
         bodies: vec![body],
         expect: vec![Topology::SIMPLE],
-        instances: fin_instances(ctx, c, fins, 0.5 * (root[0] + root[1])),
+        instances: fin_instances(c, fins, 0.5 * (root[0] + root[1]), root_radius_mm(ctx, c)),
         rest: Rest::AsBuilt,
         coaxial_radius_mm: None,
     })
@@ -218,18 +218,12 @@ fn square_fin(c: &EvalComponent, outline: &Contour2, thickness: f64) -> Result<N
     ))
 }
 
-/// The ends of the root run along the chord, millimetres: 0 and the root
-/// chord, and for a freeform outline its first and last points.
+/// The ends of the root run along the chord, millimetres
+/// (`rw_geom::contours::fin_root`, the rule the outline and the model take
+/// the root by): 0 and the root chord, and for a freeform outline the least
+/// and greatest `x` of its points on the root.
 fn root_run_mm(shape: &EvalShape) -> [f64; 2] {
-    match shape {
-        EvalShape::TrapezoidalFinSet { root_chord, .. }
-        | EvalShape::EllipticalFinSet { root_chord, .. } => [0.0, mm(*root_chord)],
-        EvalShape::FreeformFinSet { points, .. } => match (points.first(), points.last()) {
-            (Some(a), Some(b)) => [mm(a[0].min(b[0])), mm(a[0].max(b[0]))],
-            _ => [0.0, 0.0],
-        },
-        _ => [0.0, 0.0],
-    }
+    fin_root(shape).map_or([0.0, 0.0], |[a, b]| [mm(a), mm(b)])
 }
 
 /// One station of a shaped fin, millimetres.
@@ -700,28 +694,32 @@ fn planform_prism(
     ))
 }
 
-/// The outer radius of the body the fin stands on, millimetres: half the
-/// outer diameter of a parent that is a cylinder, and otherwise the radius
-/// the model gives the fin's `root_le` anchor (its parent's surface at the
-/// root leading edge).
+/// The radius the fins of `c` stand at, millimetres: the outer radius of
+/// the body they sit on at the middle of their root, as the model finds it
+/// for drawing and mass (`rw_geom::contours::host_radius`). On a cone it is
+/// the cone's radius there, not its base radius.
 fn root_radius_mm(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> f64 {
-    let parent = c
-        .parent
-        .as_deref()
-        .and_then(|p| ctx.model.components.iter().find(|q| q.id == p));
-    match parent.map(|p| &p.shape) {
-        Some(
-            EvalShape::BodyTube { od, .. }
-            | EvalShape::InnerTube { od, .. }
-            | EvalShape::Coupler { od, .. }
-            | EvalShape::Tank { od, .. },
-        ) => mm(0.5 * od),
-        _ => c
-            .anchors
-            .iter()
-            .find(|a| a.name == "root_le")
-            .map_or(0.0, |a| mm(a.r)),
-    }
+    let mid = fin_root(&c.shape).map_or(0.0, |[a, b]| 0.5 * (a + b));
+    mm(host_radius(&ctx.model.components, c, c.x_fore + mid))
+}
+
+/// Where each fin of the set `c` goes: its part frame to the body frame, in
+/// model order, and the radius its root stands at, millimetres. The fin
+/// producer, its slot ([`crate::produce::slot`]) and so a merge all place
+/// the fin by this one rule. `None` for a component that is not a fin set.
+pub(crate) fn fin_placement(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Option<(Vec<Mat34>, f64)> {
+    let fins = match &c.shape {
+        EvalShape::TrapezoidalFinSet { fins, .. }
+        | EvalShape::EllipticalFinSet { fins, .. }
+        | EvalShape::FreeformFinSet { fins, .. } => fins,
+        _ => return None,
+    };
+    let root = root_run_mm(&c.shape);
+    let radius = root_radius_mm(ctx, c);
+    Some((
+        fin_instances(c, fins, 0.5 * (root[0] + root[1]), radius),
+        radius,
+    ))
 }
 
 /// Part frame to body frame for each fin of the set, in model order: cant
@@ -729,12 +727,7 @@ fn root_radius_mm(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> f64 {
 /// roll about the body axis, then along to the root leading edge's station.
 /// Positive cant turns the chord from +X towards -Z on a fin at roll 0
 /// (docs/frames.md). Every angle is rounded and its rotation rebuilt here.
-fn fin_instances(
-    ctx: &ProduceCtx<'_>,
-    c: &EvalComponent,
-    fins: &EvalFinCommon,
-    pivot: f64,
-) -> Vec<Mat34> {
+fn fin_instances(c: &EvalComponent, fins: &EvalFinCommon, pivot: f64, radius: f64) -> Vec<Mat34> {
     let station = mm(c.x_fore);
     let cant = snap_angle(fins.cant);
     let canted = if cant == 0.0 {
@@ -745,7 +738,7 @@ fn fin_instances(
             &compose(&rot_y(cant), &translation([-pivot, 0.0, 0.0])),
         )
     };
-    let on_root = compose(&translation([0.0, root_radius_mm(ctx, c), 0.0]), &canted);
+    let on_root = compose(&translation([0.0, radius, 0.0]), &canted);
     let one = |roll: f64, offset: [f64; 3]| {
         let shift = translation([
             snap_mm(station + mm(offset[0])),

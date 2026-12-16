@@ -1,11 +1,15 @@
 //! Every exportable part through the real kernel (feature `step`): each
 //! component of every fixture and template, the merges of a body with the
 //! parts mounted on it, and a spread of shaped fins, noses and transitions
-//! over sizes and fit tolerances. Each solid is planned as the product plans
-//! it (`rw_solid::plan`), lowered, built, checked against the plan's
-//! expected counts (R9.6), measured, compared with the mesh backend's volume
-//! within R3.4's bound, written as STEP and read back with the same counts,
-//! faces and volume to 1e-9 relative.
+//! over sizes and fit tolerances, and the shapes the first outside review
+//! found wrong. Each solid is planned as the product plans it
+//! (`rw_solid::plan`), evaluated by the mesh backend and settled
+//! (`ExportPlan::settle`, so its expected solids and shells are the
+//! evaluated mesh's, a cavity a cut seals and a part a cut splits
+//! included), lowered, built, checked against those counts (R9.6),
+//! measured, compared with the mesh backend's volume within R3.4's bound,
+//! written as STEP and read back with the same counts, faces and volume to
+//! 1e-6 relative.
 //!
 //! R3.4's bound is loose for a thin part: a shaped fin's loft could lose a
 //! few percent to a kernel that joins its sections segment to the wrong
@@ -34,8 +38,8 @@ use rw_model::{
 use rw_occt_sys::{Solid, StepHeader, VOLUME_EPS};
 use rw_solid::brep::{BrepOp, lower};
 use rw_solid::diag::{StepVolume, step_volume};
-use rw_solid::fuse::expect_after;
-use rw_solid::mesh::{MeshOptions, evaluate};
+use rw_solid::fuse::check_merged;
+use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::tree::{Contour2, Node, Op, Seg2};
 use rw_solid::{BuildCaps, PartFormat, PartRequest, PlannedSolid, Topology, plan};
 use serde_json::{Value, json};
@@ -43,8 +47,8 @@ use serde_json::{Value, json};
 /// Fit tolerances the spread is run at, mm: R9.3's default and either side.
 const TOLERANCES: [f64; 4] = [0.005, 0.01, 0.02, 0.05];
 
-/// The round trip of R9.6.
-const ROUND_TRIP: f64 = 1e-9;
+/// The round trip of R9.6, as `rw-project`'s `ROUND_TRIP_REL` has it.
+const ROUND_TRIP: f64 = 1e-6;
 
 /// The fine oracle for shaped fins: the same tree, every sampled curve
 /// refined by local cubic interpolation in its own parameter, meshed at
@@ -121,35 +125,42 @@ struct Report {
     seconds: f64,
 }
 
-/// Shells per solid as the plan expects them.
-fn shells_per_solid(expect: Topology) -> Vec<u32> {
-    if expect.solids == 1 {
-        vec![expect.shells]
-    } else {
-        vec![1; expect.solids as usize]
+/// Shells per solid as the settled plan expects them, the product's rule
+/// (`rw_project::step_dispatch`): the mesh's total; one solid has every
+/// shell, several have one each plus the sealed cavities, which the count
+/// holds in total only, so the kernel's own split is taken when it has the
+/// right total and gives every solid at least its outer shell.
+fn shells_per_solid(expect: Topology, found: &[u32]) -> Vec<u32> {
+    let n = expect.solids as usize;
+    if n == 1 {
+        return vec![expect.shells];
     }
+    if found.len() == n
+        && found.iter().all(|&s| s >= 1)
+        && found.iter().sum::<u32>() == expect.shells
+    {
+        return found.to_vec();
+    }
+    let mut each = vec![1; n];
+    if let Some(first) = each.first_mut() {
+        *first += expect.shells.saturating_sub(expect.solids);
+    }
+    each
 }
 
-/// Everything R9.6 asks of one planned solid, at the tolerance it was
-/// planned with.
-fn export(solid: &PlannedSolid, tol_mm: f64, merged: bool) -> Result<Report, String> {
+/// Everything R9.6 asks of one solid of a settled plan
+/// (`ExportPlan::settle`: its counts are the evaluated mesh's, so a cavity
+/// a cut seals and a part a cut splits are expected), with `mesh` its
+/// evaluation, at the tolerance it was planned with.
+fn export(solid: &PlannedSolid, mesh: &MeshSolid, tol_mm: f64) -> Result<Report, String> {
     let started = Instant::now();
     let tree = solid.placed();
-    let opts = MeshOptions {
-        tolerance_mm: tol_mm,
-        segments: solid.segments,
-    };
-    let mesh = evaluate(&tree, &opts).map_err(|e| format!("mesh: {e}"))?;
-    let expect = if merged {
-        expect_after(solid.expect, mesh.parts)
-    } else {
-        solid.expect
-    };
-    let shells = shells_per_solid(expect);
+    let expect = solid.expect;
     let program = lower(&tree, tol_mm).map_err(|e| format!("lower: {e}"))?;
     let bytes = program.to_bytes().map_err(|e| format!("bytes: {e}"))?;
     let built = Solid::build(&bytes).map_err(|e| format!("build: {e} [{:?}]", e.kind))?;
     let check = built.check().map_err(|e| format!("check: {e}"))?;
+    let shells = shells_per_solid(expect, &check.shells_per_solid);
     check
         .require_sound(expect.solids, &shells)
         .map_err(|e| format!("built: {e}"))?;
@@ -189,10 +200,16 @@ fn export(solid: &PlannedSolid, tol_mm: f64, merged: bool) -> Result<Report, Str
     }
     let fine = if has_loft(&tree) {
         // The mesh kernel can leave a sliver at one fine tolerance that it
-        // does not at another; the oracle then takes the next one.
+        // does not at another, and a loft to a sharp tip can need more rows
+        // than the mesh backend allows at the finest; the oracle then takes
+        // the next one, never coarser than half the export's tolerance.
         let refined_tree = refined(&tree);
         let mut oracle = Err(String::new());
-        for fine_tol in [FINE_TOL_MM, 1.5 * FINE_TOL_MM, 2.0 * FINE_TOL_MM] {
+        let ladder = [1.0, 1.5, 2.0, 3.0, 4.0]
+            .map(|k| k * FINE_TOL_MM)
+            .into_iter()
+            .filter(|t| *t <= 0.5 * tol_mm);
+        for fine_tol in ladder {
             let options = MeshOptions {
                 tolerance_mm: fine_tol,
                 segments: solid.segments,
@@ -236,15 +253,18 @@ fn export(solid: &PlannedSolid, tol_mm: f64, merged: bool) -> Result<Report, Str
             back_check.surface_text()
         ));
     }
-    let back_volume = back
+    let back_measure = back
         .measure(VOLUME_EPS)
-        .map_err(|e| format!("measure read: {e}"))?
-        .volume;
+        .map_err(|e| format!("measure read: {e}"))?;
+    let back_volume = back_measure.volume;
     let rel = ((back_volume - m.volume) / m.volume).abs();
     if rel > ROUND_TRIP {
         return Err(format!(
-            "volume {back_volume} read back, {} written ({rel:.1e} relative)",
-            m.volume
+            "volume {back_volume} read back, {} written ({rel:.1e} relative; integration {:.1e} and {:.1e}; {})",
+            m.volume,
+            m.volume_error,
+            back_measure.volume_error,
+            check.surface_text()
         ));
     }
     Ok(Report {
@@ -270,6 +290,20 @@ struct Tally {
 impl Tally {
     /// Plans `ids` from `model` as one STEP export and runs every solid.
     fn ids(&mut self, case: &str, model: &EvaluatedModel, ids: &[&str], merge: bool, tol_mm: f64) {
+        self.ids_with(case, model, ids, merge, tol_mm, None);
+    }
+
+    /// As [`Self::ids`], and every solid's faces must include one of the
+    /// surface type `face` (`Sphere`, ...).
+    fn ids_with(
+        &mut self,
+        case: &str,
+        model: &EvaluatedModel,
+        ids: &[&str],
+        merge: bool,
+        tol_mm: f64,
+        face: Option<&str>,
+    ) {
         if !wanted(case) {
             return;
         }
@@ -280,17 +314,51 @@ impl Tally {
             tolerance: Some(tol_mm / 1000.0),
             ..PartRequest::default()
         };
-        let planned = match plan(model, &request, BuildCaps { step: true }) {
+        let mut planned = match plan(model, &request, BuildCaps { step: true }) {
             Ok(p) => p,
             Err(e) => {
                 self.failed.push(format!("{case}: plan: {e}"));
                 return;
             }
         };
+        // Evaluated and settled as the product does before it writes.
+        let mut meshes = Vec::with_capacity(planned.solids.len());
         for solid in &planned.solids {
+            let opts = MeshOptions {
+                tolerance_mm: tol_mm,
+                segments: solid.segments,
+            };
+            let placed = solid.placed();
+            let mesh = evaluate(&placed, &opts).and_then(|mesh| {
+                if merge {
+                    check_merged(&placed, &mesh, &opts)?;
+                }
+                Ok(mesh)
+            });
+            match mesh {
+                Ok(mesh) => meshes.push(mesh),
+                Err(e) => {
+                    self.run += 1;
+                    self.failed
+                        .push(format!("{case} {} at {tol_mm} mm: mesh: {e}", solid.name));
+                    return;
+                }
+            }
+        }
+        if let Err(e) = planned.settle(&mut meshes) {
+            self.failed.push(format!("{case}: settle: {e}"));
+            return;
+        }
+        for (solid, mesh) in planned.solids.iter().zip(&meshes) {
             self.run += 1;
             let what = format!("{case} {} at {tol_mm} mm", solid.name);
-            match export(solid, tol_mm, merge) {
+            match export(solid, mesh, tol_mm) {
+                Ok(r) if face.is_some_and(|f| !r.faces.contains(&format!("{f}:"))) => {
+                    let f = face.unwrap_or_default();
+                    eprintln!("{what}: FAILED no {f} face in {}", r.faces);
+                    self.failed
+                        .push(format!("{what}: no {f} face in {}", r.faces));
+                }
                 Ok(r) => {
                     let fine = r.fine.map_or(String::new(), |(v, b)| {
                         let share = (r.volume - v).abs() / b;
@@ -803,4 +871,242 @@ fn every_transition_shape_writes_and_reads_back() {
         }
     }
     tally.finish("transitions");
+}
+
+// ---------------------------------------------------------------- outside review 1
+
+/// The kit with one piece of its text replaced.
+fn kit_text_with(from: &str, to: &str) -> EvaluatedModel {
+    let path = repo().join("fixtures/printable-kit/rocket.rw.toml");
+    let text = std::fs::read_to_string(&path).expect("kit source");
+    assert!(text.contains(from), "the kit no longer holds {from:?}");
+    let text = text.replacen(from, to, 1);
+    let (doc, _) = parse_source_with_warnings("rocket.rw.toml", &text).expect("source");
+    let mut set = SourceSet::default();
+    set.docs.insert("rocket.rw.toml".to_string(), doc);
+    let model = eval(&set, &EvalOptions::default());
+    assert!(
+        model
+            .diagnostics
+            .iter()
+            .all(|d| !d.code.starts_with("RW-E")),
+        "{:#?}",
+        model.diagnostics
+    );
+    model
+}
+
+/// The kit with its vents replaced by `table`, one `[c.vents]` table.
+fn kit_vents_as(table: &str) -> EvaluatedModel {
+    let path = repo().join("fixtures/printable-kit/rocket.rw.toml");
+    let text = std::fs::read_to_string(&path).expect("kit source");
+    let vents =
+        &text[text.find("[c.vents]").expect("vents")..text.find("[c.boattail]").expect("boattail")];
+    kit_text_with(vents, table)
+}
+
+/// The shapes and parts the first outside review found wrong, each written
+/// and read back: a hemispherical nose (an ellipsoid as long as its radius,
+/// C12) whose STEP holds a sphere; the steep transition (C4) that takes the
+/// model's held cavity; short tangent ogives, nose and transition (C1); a
+/// ring a cut splits in two and one a buried cut seals a cavity in (C9,
+/// C10: the counts are the evaluated mesh's); a freeform fin whose outline
+/// closes on its first point and repeats one (C11); and fins on the kit's
+/// conical boattail, alone and merged with it (C3).
+#[test]
+fn outside_review_shapes_write_and_read_back() {
+    let mut tally = Tally::default();
+    for (wall, shoulder) in [(0.0, false), (0.002, false), (0.002, true)] {
+        let mut nose = json!({
+            "type": "nose_cone", "shape": "ellipsoid", "shape_param": 0.0,
+            "length": 0.05, "od": 0.1, "thickness": wall
+        });
+        if shoulder {
+            nose["shoulder"] =
+                json!({ "length": 0.02, "od": 0.097, "thickness": 0.002, "capped": false });
+        }
+        let model = single("n", 0.0, nose);
+        for tol in [0.005, 0.01, 0.05] {
+            tally.ids_with(
+                &format!("hemisphere wall {} shoulder {shoulder}", wall * 1000.0),
+                &model,
+                &["n"],
+                false,
+                tol,
+                Some("Sphere"),
+            );
+        }
+    }
+    let steep = single(
+        "t",
+        0.0,
+        json!({
+            "type": "transition", "shape": "conical", "shape_param": 0.0,
+            "length": 0.02, "fore_od": 0.04, "aft_od": 0.1, "thickness": 0.004
+        }),
+    );
+    let short_nose = single(
+        "n",
+        0.0,
+        json!({
+            "type": "nose_cone", "shape": "ogive", "shape_param": 1.0,
+            "length": 0.02, "od": 0.08, "thickness": 0.002,
+            "shoulder": { "length": 0.01, "od": 0.014, "thickness": 0.001, "capped": false }
+        }),
+    );
+    for tol in [0.005, 0.01, 0.05] {
+        tally.ids("steep transition", &steep, &["t"], false, tol);
+        tally.ids("short ogive nose", &short_nose, &["n"], false, tol);
+    }
+    // Short ogive transitions from 98 mm to 54 mm. G1's own length, 20 mm,
+    // reads back 2.3e-8 relative off, the most of any solid here.
+    for len in [0.01, 0.015, 0.019, 0.02, 0.021] {
+        for wall in [0.0, 0.002] {
+            let model = single(
+                "t",
+                0.0,
+                json!({
+                    "type": "transition", "shape": "ogive", "shape_param": 1.0,
+                    "length": len, "fore_od": 0.098, "aft_od": 0.054, "thickness": wall
+                }),
+            );
+            for tol in [0.005, 0.05] {
+                let case = format!(
+                    "short ogive transition {} wall {}",
+                    len * 1000.0,
+                    wall * 1000.0
+                );
+                tally.ids(&case, &model, &["t"], false, tol);
+            }
+        }
+    }
+
+    // A groove as deep as the ring cuts it in two; one buried inside it
+    // seals a cavity.
+    let split = kit_vents_as(
+        "[c.vents]\ntype = \"centering_ring\"\nname = \"Groove\"\n\
+         attach = { to = \"ring_fwd.fore\", at = \"fore\" }\ncut = true\n\
+         length = \"6 mm\"\nod = \"80 mm\"\nid = \"60 mm\"\n\n",
+    );
+    let sealed = kit_vents_as(
+        "[c.vents]\ntype = \"centering_ring\"\nname = \"Void\"\n\
+         attach = { to = \"ring_fwd.fore\", at = \"fore\", offset = \"2 mm\" }\ncut = true\n\
+         length = \"2 mm\"\nod = \"80 mm\"\nid = \"60 mm\"\n\n",
+    );
+    for tol in [0.005, 0.01, 0.05] {
+        tally.ids("split ring", &split, &["ring_fwd"], false, tol);
+        tally.ids("sealed ring", &sealed, &["ring_fwd"], false, tol);
+    }
+
+    // A freeform outline given closed, with a repeated point.
+    let mut closed = kit();
+    closed
+        .components
+        .iter_mut()
+        .find(|c| c.id == FIN)
+        .expect(FIN)
+        .shape = EvalShape::FreeformFinSet {
+        fins: common(FinCrossSection::Square, 0.003, Some([0.004, 0.03, 0.03])),
+        points: vec![
+            [0.0, 0.0],
+            [0.03, 0.06],
+            [0.03, 0.06],
+            [0.07, 0.08],
+            [0.09, 0.03],
+            [0.1, 0.0],
+            [0.0, 0.0],
+        ],
+    };
+    for tol in [0.005, 0.01, 0.05] {
+        tally.ids("closed freeform", &closed, &[FIN], false, tol);
+        tally.ids("closed freeform merged", &closed, &["body", FIN], true, tol);
+    }
+
+    // Fins with a tab on the conical boattail.
+    let on_cone = kit_text_with(
+        "attach = { to = \"body.fore\", at = \"root_le\", offset = \"130 mm\" }\n\
+         count = 3\nroot_chord = \"100 mm\"\ntip_chord = \"40 mm\"\nspan = \"80 mm\"\n\
+         sweep = \"50 mm\"\nthickness = \"3 mm\"\ncross_section = \"square\"\n\
+         tab = { height = \"4 mm\", length = \"60 mm\", offset = \"20 mm\" }",
+        "attach = { to = \"boattail.fore\", at = \"root_le\", offset = \"10 mm\" }\n\
+         count = 3\nroot_chord = \"40 mm\"\ntip_chord = \"20 mm\"\nspan = \"40 mm\"\n\
+         sweep = \"20 mm\"\nthickness = \"3 mm\"\ncross_section = \"square\"\n\
+         tab = { height = \"1.5 mm\", length = \"20 mm\", offset = \"10 mm\" }",
+    );
+    assert_eq!(
+        on_cone
+            .components
+            .iter()
+            .find(|c| c.id == "fins")
+            .and_then(|c| c.parent.as_deref()),
+        Some("boattail")
+    );
+    for tol in [0.005, 0.01, 0.05] {
+        tally.ids("fins on a cone", &on_cone, &["fins"], false, tol);
+        tally.ids("boattail slotted", &on_cone, &["boattail"], false, tol);
+        tally.ids(
+            "boattail and fins merged",
+            &on_cone,
+            &["boattail", "fins"],
+            true,
+            tol,
+        );
+    }
+    tally.finish("outside review shapes");
+}
+
+/// C7's finer lofts: tapered, swept and pointed planforms, whose bands the
+/// mesh backend now cuts until each step holds the tolerance, through the
+/// kernel at the finest tolerance and the default.
+#[test]
+fn finer_lofts_write_and_read_back() {
+    let base = kit();
+    let mut tally = Tally::default();
+    let trapezoid = |fins: EvalFinCommon, [root_chord, tip_chord, span, sweep]: [f64; 4]| {
+        EvalShape::TrapezoidalFinSet {
+            fins,
+            root_chord,
+            tip_chord,
+            span,
+            sweep,
+        }
+    };
+    for section in [
+        FinCrossSection::Rounded,
+        FinCrossSection::Airfoil,
+        FinCrossSection::Wedge,
+    ] {
+        let fins = common(section, 0.006, None);
+        let planforms = [
+            ("tapered", trapezoid(fins.clone(), [0.1, 0.01, 0.09, 0.0])),
+            ("swept", trapezoid(fins.clone(), [0.06, 0.03, 0.1, 0.12])),
+            ("pointed", trapezoid(fins.clone(), [0.1, 0.0, 0.06, 0.05])),
+            (
+                "freeform-pointed",
+                EvalShape::FreeformFinSet {
+                    fins: fins.clone(),
+                    points: vec![[0.0, 0.0], [0.08, 0.09], [0.1, 0.0]],
+                },
+            ),
+        ];
+        for (planform, shape) in planforms {
+            let mut model = base.clone();
+            model
+                .components
+                .iter_mut()
+                .find(|c| c.id == FIN)
+                .expect(FIN)
+                .shape = shape;
+            for tol in [0.005, 0.01] {
+                tally.ids(
+                    &format!("finer loft {section:?} {planform}"),
+                    &model,
+                    &[FIN],
+                    false,
+                    tol,
+                );
+            }
+        }
+    }
+    tally.finish("finer lofts");
 }

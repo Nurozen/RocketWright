@@ -396,7 +396,8 @@ cut a hole in that part, such as a vent, a wire pass, or a cluster mount:
 `cut = true`, an `od`, and the ring's `length`. Make the cutter exactly as
 long as the part it cuts, because the mass removes the cutter's whole volume.
 Without an `od` the cutter takes its parent's bore, and a ring parent has
-none (`RW-E061`). `rw export ork` leaves these cuts out and lists them under
+none (`RW-E061`). Attach every cutter to the part itself: a cut attached
+inside another cut stops that part's export. `rw export ork` leaves these cuts out and lists them under
 `skipped`.
 
 ## Commands
@@ -912,9 +913,13 @@ Quote them; never work out a part's size or volume yourself.
   `svg` are the 1:1 cutting outline of a flat part: a fin, centering ring,
   bulkhead, or engine block. A shaped fin section written as an outline
   keeps only the planform (`RW-W303`). Parachutes, streamers, shock cords,
-  and mass components have no solid; they are listed as `skipped` with the
-  reason.
+  and mass components have no solid, and a cut is part of what it cuts:
+  naming one with `--component` fails the whole export and writes nothing.
+  Brought in by `--children` (or with no `--component`), they are listed as
+  `skipped` with the reason.
 - **Files.** One file per solid, named after the component: `fins.stl`.
+  A fin set exports one fin unless you pass `--instances all` (the default
+  is `one`), and the line says so: `fins.stl: 100 x 84 x 3 mm, 1 of 3`.
   `--instances all` writes each fin of a set (`fins-1`, `fins-2`, ...).
   A part made of separate bodies is written one file per body
   (`nose-part1`, `nose-part2`) with `RW-W302`. Several files need a folder:
@@ -936,9 +941,13 @@ Quote them; never work out a part's size or volume yourself.
 - **Cuts and slots.** Cut children are subtracted from their parent. Fin
   tabs cut slots into the parent they enter; `--no-tab-slots` leaves them
   out, and `--slot-clearance "0.2 mm"` widens each side for a printed fit.
-- **Placement.** `--placement print` (the default) lays each solid flat on
-  the bed, resting on z = 0. `--placement design` keeps the rocket's frame,
-  so parts exported one by one line up again in CAD.
+- **Placement.** `--placement print` (the default) sets each solid on the
+  bed, resting on z = 0 and centred: a fin lies flat and a rail button
+  stands on its base; a nose cone, tube, ring, bulkhead or other round part
+  stands upright on its aft end (a nose on its shoulder, tip up), a
+  transition on its larger end, and a merged fin can on its aft end.
+  `--placement design` keeps the rocket's frame, so parts exported one by
+  one line up again in CAD.
 - **Tolerance.** `--tolerance` is the largest gap between a curved surface
   and its facets (default `0.01 mm`).
 - **Warnings** never block the export: `RW-W300` a wall thinner than
@@ -946,6 +955,13 @@ Quote them; never work out a part's size or volume yourself.
   256 mm each way), `RW-W302` loose parts, `RW-W303` a flat outline of a
   shaped fin, `RW-W304` a sealed cavity, `RW-W305` a STEP volume that
   differs from the mesh. An error writes nothing.
+- **Refused.** An export, its dry run and its preview fail when the model
+  has an error on the part or on what it is built from (its parents, its
+  cuts, the fins that slot into it): the error lists the model's own
+  diagnostics. Fix them first; an error elsewhere in the model does not
+  stop the export. A path that is a project source, `rocketwright.toml`,
+  or under `lib/`, `.rw/` or `.git/` is refused, as are two files that
+  would land on one (a link, or names that differ only in case).
 
 `--json` adds every solid's `size_mm`, `min_mm`, `max_mm`, `volume_mm3`,
 `parts`, `cuts`, and `tab_slots` (for STEP also `faces` and
@@ -963,9 +979,12 @@ rw export step parts/nose.step --component nose
 
 Over MCP, `export_file` takes the same options as fields: `components`,
 `include_children`, `merge`, `instances`, `placement`, `tolerance`,
-`tab_slots`, `slot_clearance`, `min_wall`, `bed`, and `dry_run`. It always
-asks the user first, a dry run too (the approval card says it writes
-nothing). In the app, the person can also use File > Export parts… or
+`tab_slots`, `slot_clearance`, `min_wall`, `bed`, and `dry_run`. A field
+it does not have (`dryRun`) is an error, never ignored. It always asks the
+user first, a dry run too (the approval card says it writes nothing). Each
+result carries `approval`; sending it back as `approved` writes only what
+that dry run reported, and a changed model or file list is a `conflict`
+with nothing written. In the app, the person can also use File > Export parts… or
 Export part… in the part's menu.
 
 ### Motors from ThrustCurve

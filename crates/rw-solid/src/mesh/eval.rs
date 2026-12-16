@@ -23,7 +23,7 @@ use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::check::{bounds, check_closed, part_count, signed_volume, surface_area};
 use crate::mesh::kernel::{MIN_REVOLVE_SEGMENTS, Solid};
 use crate::mesh::{MeshOptions, MeshSolid, loft, sample};
-use crate::tree::{IDENTITY, Mat34, Node, Op, compose, is_rigid};
+use crate::tree::{IDENTITY, Mat34, Node, Op, compose, contour_box, is_rigid};
 
 /// How far a transform's rotation may be from exactly rigid.
 const RIGID_TOL: f64 = 1.0e-9;
@@ -154,6 +154,54 @@ fn build_in(node: &Node, opts: &MeshOptions, frame: Option<Mat34>) -> Result<Sol
     built.map_err(|e| e.in_node(node))
 }
 
+/// The largest radius, millimetres, of the revolves in `node` that
+/// [`build`] samples with [`MeshOptions::segments`]: those about the tree's
+/// body axis, found by the same walk (transforms at the root move the whole
+/// solid; below the first other node, a revolve is about the body axis when
+/// the transforms down to it keep the X axis where it is). Every operand
+/// counts: a base, a cutter of a difference, a member of a union or an
+/// intersection, at any depth. `None` when the tree has no such revolve.
+///
+/// A segment count taken from this radius
+/// (`rw_geom::segments::circle_segments`) holds every such revolve within
+/// the chord tolerance, so a planner that sizes
+/// [`MeshOptions::segments`] by it cannot leave a cutter larger than its
+/// part coarser than the tolerance (C8).
+/// cite: n/a tree walk mirroring the evaluator's frame rule, no physics
+#[must_use]
+pub fn body_axis_radius_mm(node: &Node) -> Option<f64> {
+    let mut largest = None;
+    axis_radius_in(node, None, &mut largest);
+    largest
+}
+
+fn axis_radius_in(node: &Node, frame: Option<Mat34>, largest: &mut Option<f64>) {
+    let body = frame.unwrap_or(IDENTITY);
+    match &node.op {
+        Op::Revolve { profile } => {
+            if keeps_body_axis(&body) {
+                let r = contour_box(profile).1[1];
+                *largest = Some(largest.map_or(r, |known: f64| known.max(r)));
+            }
+        }
+        Op::Transform { m, child } => {
+            axis_radius_in(child, frame.map(|f| compose(&f, m)), largest);
+        }
+        Op::Union(nodes) | Op::Intersection(nodes) => {
+            for n in nodes {
+                axis_radius_in(n, Some(body), largest);
+            }
+        }
+        Op::Difference { base, cutters } => {
+            axis_radius_in(base, Some(body), largest);
+            for n in cutters {
+                axis_radius_in(n, Some(body), largest);
+            }
+        }
+        Op::Extrude { .. } | Op::Loft { .. } | Op::Mesh { .. } => {}
+    }
+}
+
 /// True when `m` leaves the X axis where it is, as a line: its direction
 /// stays along X (either way) and it is not shifted sideways.
 fn keeps_body_axis(m: &Mat34) -> bool {
@@ -187,5 +235,60 @@ mod tests {
         assert!(!keeps_body_axis(&translation([0.0, 0.0, -49.0])));
         assert!(!keeps_body_axis(&quarter_turns_y(1)));
         assert!(!keeps_body_axis(&rot_z(0.01)));
+    }
+
+    fn disc(id: &str, r: f64) -> Node {
+        Node::new(
+            id,
+            Some(id),
+            Op::Revolve {
+                profile: crate::tree::Contour2::Circle {
+                    center: [0.0, r - 0.5],
+                    r: 0.5,
+                },
+            },
+        )
+    }
+
+    #[test]
+    fn eval_body_axis_radius_counts_every_operand_the_evaluator_counts() {
+        let small = disc("small", 5.0);
+        // A lone revolve under transforms at the root is about its own axis.
+        assert_eq!(body_axis_radius_mm(&small), Some(5.0));
+        assert_eq!(
+            body_axis_radius_mm(&small.clone().moved(quarter_turns_y(1))),
+            Some(5.0)
+        );
+        // Off the axis under a difference: its own count, not the file's.
+        let beside = small.clone().moved(translation([0.0, 40.0, 0.0]));
+        let cut = |cutters: Vec<Node>| {
+            Node::new(
+                "cut",
+                Some("small"),
+                Op::Difference {
+                    base: Box::new(beside.clone()),
+                    cutters,
+                },
+            )
+        };
+        assert_eq!(body_axis_radius_mm(&cut(vec![])), None);
+        // C8: a cutter on the axis larger than the part sets the radius.
+        let big = disc("big", 40.0);
+        assert_eq!(body_axis_radius_mm(&cut(vec![big.clone()])), Some(40.0));
+        assert_eq!(
+            body_axis_radius_mm(&cut(vec![big.clone()]).moved(quarter_turns_y(1))),
+            Some(40.0)
+        );
+        // Shifted along X or turned end for end, it is still on the axis;
+        // shifted sideways, it is not.
+        let along = big.clone().moved(translation([12.0, 0.0, 0.0]));
+        assert_eq!(body_axis_radius_mm(&cut(vec![along])), Some(40.0));
+        let aside = big.clone().moved(translation([0.0, 1.0, 0.0]));
+        assert_eq!(body_axis_radius_mm(&cut(vec![aside])), None);
+        // Members of a union, and operands deeper down.
+        let union = Node::new("u", None, Op::Union(vec![disc("a", 3.0), cut(vec![big])]));
+        assert_eq!(body_axis_radius_mm(&union), Some(40.0));
+        let lofted = Node::new("l", None, Op::Loft { sections: vec![] });
+        assert_eq!(body_axis_radius_mm(&lofted), None);
     }
 }

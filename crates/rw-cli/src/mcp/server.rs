@@ -612,13 +612,19 @@ impl ServerHandler for RwServer {
             serde_json::to_value(&ctx).unwrap_or(Value::Null),
         );
         // App-decided approval (D6): only calls Lecturn proxied are gated. The
-        // refusal for an outside path comes first and covers every agent path.
-        let gate = approval::refuse_outside(def, &args, ctx.origin)
-            .map(approval::Gate::Refuse)
-            .or_else(|| {
-                m.get(meta::LECTURN_APPROVAL)
-                    .and_then(|a| approval::gate(def, &args, a))
-            });
+        // input is validated first, so the approval card describes exactly
+        // the call that runs: one the tool would refuse (a misspelled
+        // `dryRun`, A9) is refused before anyone is asked. The refusal for an
+        // outside path comes next and covers every agent path.
+        let gate = match dispatch::command(def.name, args.clone()) {
+            Err(e) => Some(approval::Gate::Refuse(e)),
+            Ok(_) => approval::refuse_outside(def, &args, ctx.origin)
+                .map(approval::Gate::Refuse)
+                .or_else(|| {
+                    m.get(meta::LECTURN_APPROVAL)
+                        .and_then(|a| approval::gate(def, &args, a))
+                }),
+        };
         let outcome = match gate {
             Some(approval::Gate::Refuse(e)) => Err(e),
             Some(approval::Gate::Ask(reason)) => {

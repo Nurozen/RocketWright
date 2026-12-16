@@ -109,6 +109,11 @@ pub struct Client {
     w: UnixStream,
     r: BufReader<UnixStream>,
     next: u64,
+    /// The owner's name and version from its `initialize` answer.
+    owner: String,
+    /// The owner's `tools/list`, fetched once on the first call
+    /// ([`Client::check_owner_knows`]).
+    tools: Option<Vec<Value>>,
 }
 
 impl Client {
@@ -120,7 +125,13 @@ impl Client {
             s.try_clone()
                 .map_err(|e| err(ApiErrorCode::Io, e.to_string(), None))?,
         );
-        Ok(Client { w: s, r, next: 1 })
+        Ok(Client {
+            w: s,
+            r,
+            next: 1,
+            owner: "the project's owner".into(),
+            tools: None,
+        })
     }
 
     fn send(&mut self, v: &Value) -> Result<(), ApiError> {
@@ -188,7 +199,7 @@ impl Client {
     /// Connects and completes the MCP handshake.
     fn open(sock: &Path) -> Result<Client, ApiError> {
         let mut c = Client::connect(sock)?;
-        c.request(
+        let init = c.request(
             "initialize",
             json!({
                 "protocolVersion": PROTOCOL_VERSION.to_string(),
@@ -196,12 +207,70 @@ impl Client {
                 "clientInfo": {"name": "rocketwright-cli", "version": env!("CARGO_PKG_VERSION")},
             }),
         )?;
+        if let Some(v) = init.pointer("/serverInfo/version").and_then(Value::as_str) {
+            c.owner = format!("the project's owner (RocketWright {v})");
+        }
         c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
         Ok(c)
     }
 
+    /// Refuses a call whose arguments name a field the owner's own schema
+    /// for the tool does not have. An owner from an older build ignores a
+    /// field it does not know, so a newer CLI's `dry_run` or part options
+    /// would be dropped and the call would do something else (a dry run
+    /// would write). The owner's `tools/list` says what it knows; a tool it
+    /// does not list (a CLI-only command) is left to the owner to answer.
+    fn check_owner_knows(&mut self, name: &str, args: &Value) -> Result<(), ApiError> {
+        let Some(given) = args.as_object().filter(|a| !a.is_empty()) else {
+            return Ok(());
+        };
+        if self.tools.is_none() {
+            let list = self.request("tools/list", json!({}))?;
+            let tools = list
+                .get("tools")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            self.tools = Some(tools);
+        }
+        let Some(tool) = self
+            .tools
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .find(|t| t.get("name").and_then(Value::as_str) == Some(name))
+        else {
+            return Ok(());
+        };
+        let known = tool
+            .pointer("/inputSchema/properties")
+            .and_then(Value::as_object);
+        let unknown: Vec<&str> = given
+            .keys()
+            .filter(|k| !known.is_some_and(|p| p.contains_key(k.as_str())))
+            .map(String::as_str)
+            .collect();
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        let list: Vec<String> = unknown.iter().map(|k| format!("`{k}`")).collect();
+        Err(err(
+            ApiErrorCode::Conflict,
+            format!(
+                "{} does not know {} of `{name}`, so it would ignore {}; nothing was sent",
+                self.owner,
+                list.join(", "),
+                if unknown.len() == 1 { "it" } else { "them" }
+            ),
+            Some(
+                "restart the RocketWright app (or `rocketwright mcp`) that owns this project so it runs this version, or close it to run this from the CLI",
+            ),
+        ))
+    }
+
     /// Calls a tool; returns its structured content or its `ApiError`.
     fn call_tool(&mut self, name: &str, args: Value, ctx: &CallCtx) -> Result<Value, ApiError> {
+        self.check_owner_knows(name, &args)?;
         let r = self.request(
             "tools/call",
             json!({"name": name, "arguments": args, "_meta": cli_meta(ctx)}),
@@ -356,7 +425,97 @@ pub fn run_with(
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::net::UnixListener;
+    use std::sync::{Arc, Mutex};
+
     use super::*;
+
+    /// An owner from an older build: it lists `export_file` with the fields
+    /// it knows, records every `tools/call` it gets, and answers each with
+    /// an empty success.
+    fn old_owner(
+        known: &[&str],
+    ) -> (
+        PathBuf,
+        Arc<Mutex<Vec<Value>>>,
+        rw_project::testutil::TempDir,
+    ) {
+        let dir = rw_project::testutil::TempDir::new("fwd-old-owner");
+        let sock = dir.path().join("s.sock");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let properties: Map<String, Value> = known
+            .iter()
+            .map(|k| ((*k).to_string(), json!({})))
+            .collect();
+        std::thread::spawn(move || {
+            let Ok((stream, _)) = listener.accept() else {
+                return;
+            };
+            let mut w = stream.try_clone().unwrap();
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else { return };
+                let v: Value = serde_json::from_str(&line).unwrap();
+                let result = match v["method"].as_str() {
+                    Some("initialize") => {
+                        json!({"protocolVersion": "2025-11-25", "capabilities": {},
+                               "serverInfo": {"name": "rocketwright", "version": "0.9.0"}})
+                    }
+                    Some("tools/list") => json!({"tools": [
+                        {"name": "export_file", "inputSchema": {"type": "object", "properties": properties}},
+                    ]}),
+                    Some("tools/call") => {
+                        seen.lock().unwrap().push(v["params"].clone());
+                        json!({"content": [], "structuredContent": {}, "isError": false})
+                    }
+                    _ => continue,
+                };
+                let out = json!({"jsonrpc": "2.0", "id": v["id"], "result": result});
+                writeln!(w, "{out}").unwrap();
+            }
+        });
+        (sock, calls, dir)
+    }
+
+    /// A1: a newer CLI never sends an older owner a field it would ignore.
+    /// The old `export_file` had no `dry_run` and no part options: it would
+    /// write the whole rocket over the file the dry run only named.
+    #[test]
+    fn an_owner_that_does_not_know_a_field_is_never_sent_the_call() {
+        let (sock, calls, _dir) = old_owner(&["format", "path", "config", "run", "allow_outside"]);
+        let ctx = cli_ctx(None);
+        let dry =
+            json!({"format": "stl", "path": "fins.stl", "components": ["fins"], "dry_run": true});
+        let e = forward(&sock, "export_file", dry, &ctx).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::Conflict, "{e:?}");
+        assert!(
+            e.message.contains("`dry_run`") && e.message.contains("`components`"),
+            "{e:?}"
+        );
+        assert!(e.message.contains("0.9.0"), "{e:?}");
+        assert!(
+            calls.lock().unwrap().is_empty(),
+            "nothing reached the owner"
+        );
+    }
+
+    #[test]
+    fn an_owner_that_knows_every_field_gets_the_call() {
+        let (sock, calls, _dir) = old_owner(&["format", "path", "config", "run", "allow_outside"]);
+        let ctx = cli_ctx(None);
+        let mut c = Client::open(&sock).unwrap();
+        c.call_tool(
+            "export_file",
+            json!({"format": "glb", "path": "out/r.glb"}),
+            &ctx,
+        )
+        .unwrap();
+        // A tool the owner does not list is the owner's to answer.
+        c.call_tool("component_move", json!({"id": "fins"}), &ctx)
+            .unwrap();
+        assert_eq!(calls.lock().unwrap().len(), 2);
+    }
 
     #[test]
     fn a_dry_run_export_runs_as_a_read() {

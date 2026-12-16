@@ -5,9 +5,11 @@
 //! area`, summed over the parts of a component that splits.
 //!
 //! Every volume test states the difference it measured. The typed cavity is
-//! the exact offset of the wall carried to the end planes, where the model's
-//! is the offset of a polyline held at its end radius, so the two differ by
-//! a sliver by design; the bound takes it up with room to spare.
+//! the exact offset of the wall carried on to the end planes wherever that
+//! holds the model's volume within R3.4 at the finest tolerance, and the
+//! model's own form, held at its radius where it stops short of an end
+//! plane, where it does not (`produce::shell::cavity_form`). The model
+//! offsets a polyline, and holds its radius, so the two differ by a sliver.
 //!
 //! The kit parts are `fixtures/printable-kit`'s; the split noses are
 //! `fixtures/case3`'s (a gap between shell and shoulder) and
@@ -17,6 +19,7 @@
 
 use std::f64::consts::PI;
 
+use rw_geom::meridian::Cavity;
 use rw_geom::segments::circle_segments;
 use rw_model::{
     EvalComponent, EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval,
@@ -25,9 +28,10 @@ use rw_model::{
 use rw_solid::mesh::check::shell_count;
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::place::Rest;
-use rw_solid::produce::shell::{nose_cone, tank, transition};
-use rw_solid::produce::{Part, ProduceCtx};
-use rw_solid::tree::{IDENTITY, Op};
+use rw_solid::produce::revolved::section;
+use rw_solid::produce::shell::{cavity_form, nose_cone, tank, transition};
+use rw_solid::produce::{Part, ProduceCtx, produce};
+use rw_solid::tree::{Contour2, IDENTITY, Op};
 use rw_solid::{SolidError, SolidErrorKind, Topology};
 use serde_json::{Value, json};
 
@@ -250,7 +254,9 @@ fn shell_kit_nose_is_one_solid_of_110002_mm3() {
 // tolerance of 0.01 mm. Against a closed form the difference is the mesh's
 // own (inscribed polygons). Against the model it also holds the typed
 // cavity's difference from the model's polyline cavity: -1.08 mm^3 for the
-// kit nose and +15.60 mm^3 for the kit boattail before meshing.
+// kit nose's curved wall, and +15.60 mm^3 for the kit boattail, whose
+// cavity is the plain offset (one cone, plan deviation 34) where the model
+// holds its radius over the last 0.755 mm.
 const KIT_NOSE_CLOSED: f64 = -48.746;
 const KIT_NOSE_MODEL: f64 = -49.825;
 const KIT_BOATTAIL_CLOSED: f64 = -10.209;
@@ -274,7 +280,8 @@ fn shell_kit_boattail_is_one_solid_with_the_typed_cavity() {
     assert_eq!([b.min[1], b.max[1]], [-49.0, 49.0]);
 
     // A frustum less the frustum 2.5 mm inside it along the normal, which is
-    // 2.5 sqrt(60^2 + 19^2) / 60 = 2.6224 mm across the axis.
+    // 2.5 sqrt(60^2 + 19^2) / 60 = 2.6224 mm across the axis: the plain
+    // offset, which holds the model's volume within R3.4 (C4, deviation 34).
     let drop = 2.5 * (60.0_f64 * 60.0 + 19.0 * 19.0).sqrt() / 60.0;
     let closed = frustum(49.0, 30.0, 60.0) - frustum(49.0 - drop, 30.0 - drop, 60.0);
     let d = within_r3_4("kit boattail against its closed form", &solids, closed);
@@ -285,8 +292,8 @@ fn shell_kit_boattail_is_one_solid_with_the_typed_cavity() {
         0.01,
     );
     // The model holds its cavity's radius over the last 0.755 mm of the aft
-    // end, where the typed cavity runs on to the end plane: the export is
-    // larger by that sliver, about 15.6 mm^3 before meshing.
+    // end, where the offset runs on to the end plane: the export is larger
+    // by that sliver, about 15.6 mm^3 before meshing.
     let d = within_r3_4(
         "kit boattail against the model",
         &solids,
@@ -696,4 +703,340 @@ fn shell_producers_refuse_other_kinds_and_empty_parts() {
     (*fore_od, *aft_od) = (0.0, 0.0);
     let e = transition(&ctx, &thin).unwrap_err();
     assert_eq!(e.kind, SolidErrorKind::NotExportable, "{e}");
+}
+
+/// The outcome of one exported case: `Ok` with the measured difference to
+/// the model (mm^3) when it exported inside R3.4's bound, `Err` with what
+/// went wrong otherwise. A typed error that names the component is a
+/// refusal, which a part the model cannot describe may give: `Ok(Err)`
+/// with its message.
+fn exported_or_named(
+    model: &EvaluatedModel,
+    id: &str,
+    producer: Producer,
+    tol: f64,
+) -> Result<Result<f64, String>, String> {
+    let ctx = ProduceCtx {
+        model,
+        tolerance_mm: tol,
+    };
+    let named = |e: &SolidError| {
+        e.component.as_deref() == Some(id)
+            && !matches!(
+                e.kind,
+                SolidErrorKind::KernelPanic | SolidErrorKind::NotImplemented
+            )
+    };
+    let part = match producer(&ctx, component(model, id)) {
+        Ok(part) => part,
+        Err(e) if named(&e) => return Ok(Err(e.to_string())),
+        Err(e) => return Err(format!("unnamed error: {e:?}")),
+    };
+    let radius = part.coaxial_radius_mm.ok_or("not on the body axis")?;
+    let opts = MeshOptions {
+        tolerance_mm: tol,
+        segments: circle_segments(radius, tol),
+    };
+    let (mut volume, mut area) = (0.0, 0.0);
+    for (k, expect) in part.expect.iter().enumerate() {
+        let body = part.body_at(k, 0).ok_or("no body")?;
+        let solid = evaluate(&body, &opts).map_err(|e| format!("mesh: {e}"))?;
+        if solid.parts != expect.solids {
+            return Err(format!(
+                "{} solids, expected {}",
+                solid.parts, expect.solids
+            ));
+        }
+        let shells = shell_count(&solid.positions, &solid.triangles).map_err(|e| e.to_string())?;
+        if shells != expect.shells {
+            return Err(format!("{shells} shells, expected {}", expect.shells));
+        }
+        volume += solid.volume;
+        area += solid.area;
+    }
+    let reference = model_volume(model, id);
+    let bound = 2.0 * tol * area;
+    let difference = volume - reference;
+    if difference.abs() <= bound {
+        Ok(Ok(difference))
+    } else {
+        Err(format!(
+            "mesh {volume:.3} mm^3 against the model's {reference:.3}: {difference:+.3}, bound {bound:.3}"
+        ))
+    }
+}
+
+/// The shapes the sweeps run over, with the shape parameters that change
+/// their kind of segment (line, arc, sampled curve) or their tip.
+const SWEEP_SHAPES: [(&str, f64); 11] = [
+    ("conical", 0.0),
+    ("ogive", 1.0),
+    ("ogive", 0.5),
+    ("ogive", 0.1),
+    ("ellipsoid", 0.0),
+    ("parabolic", 1.0),
+    ("parabolic", 0.5),
+    ("power", 0.5),
+    ("power", 0.25),
+    ("haack", 0.0),
+    ("haack", 1.0 / 3.0),
+];
+
+/// Length over radius change, from a disc to a needle.
+const SWEEP_RATIOS: [f64; 9] = [0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 2.0, 5.0, 10.0];
+
+/// Chord tolerance of the sweeps, mm: coarser than the default to keep the
+/// sweep quick; R3.4's bound tightens with it.
+const SWEEP_TOL: f64 = 0.02;
+
+/// One case of a sweep: what it is, its model, and whether it may be
+/// refused by name rather than exported.
+type SweepCase = (String, EvaluatedModel, bool);
+
+/// Runs every case through the dispatcher (`produce`), prints the refusals
+/// and fails with every case that neither exported inside R3.4's bound nor
+/// failed by name, and with every refusal of a case that may not be refused.
+fn sweep(cases: Vec<SweepCase>) -> usize {
+    let (mut failures, mut refused, mut worst) = (Vec::new(), Vec::new(), 0.0_f64);
+    let total = cases.len();
+    for (what, model, may_refuse) in cases {
+        match exported_or_named(&model, "s", produce, SWEEP_TOL) {
+            Ok(Ok(d)) => worst = worst.max(d.abs()),
+            Ok(Err(e)) if may_refuse => refused.push(format!("{what}: {e}")),
+            Ok(Err(e)) => failures.push(format!("{what}: refused: {e}")),
+            Err(e) => failures.push(format!("{what}: {e}")),
+        }
+    }
+    println!(
+        "{total} cases, {} refused by name, worst difference {worst:.3} mm^3",
+        refused.len()
+    );
+    for r in &refused {
+        println!("refused: {r}");
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {total} cases failed:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    refused.len()
+}
+
+#[test]
+fn shell_nose_sweep_exports_the_model_or_fails_by_name() {
+    // C1/G1: every nose shape from a disc (length 0.05 radius) to a needle
+    // (10 radii), solid and hollow, with no shoulder, one that overlaps the
+    // wall, a capped one, and one narrower than the bore.
+    let base = 0.03;
+    let shoulders = [
+        Value::Null,
+        json!({ "length": 0.01, "od": 0.057, "thickness": 0.002, "capped": false }),
+        json!({ "length": 0.01, "od": 0.057, "thickness": 0.002, "capped": true }),
+        json!({ "length": 0.01, "od": 0.014, "thickness": 0.001, "capped": false }),
+    ];
+    let mut cases = Vec::new();
+    for (shape, param) in SWEEP_SHAPES {
+        for ratio in SWEEP_RATIOS {
+            for thickness in [0.0, 0.001, 0.006] {
+                for (k, shoulder) in shoulders.iter().enumerate() {
+                    let what = format!(
+                        "{shape} {param:.3} nose, length {:.1} mm, wall {} mm, shoulder {k}",
+                        ratio * base * 1000.0,
+                        thickness * 1000.0
+                    );
+                    let s = json!({
+                        "type": "nose_cone", "shape": shape, "shape_param": param,
+                        "length": ratio * base, "od": 2.0 * base, "thickness": thickness,
+                        "shoulder": shoulder
+                    });
+                    cases.push((what, single("s", 0.0, s), false));
+                }
+            }
+        }
+    }
+    sweep(cases);
+}
+
+#[test]
+fn shell_transition_sweep_exports_the_model_or_fails_by_name() {
+    // The same over transitions that widen and narrow aft, from 30 mm to
+    // 60 mm, with shoulders on both ends that overlap the wall or stand
+    // clear of it.
+    let (small, big) = (0.015, 0.03);
+    let mut cases = Vec::new();
+    for (shape, param) in SWEEP_SHAPES {
+        for ratio in SWEEP_RATIOS {
+            for thickness in [0.0, 0.001, 0.006] {
+                for widening in [true, false] {
+                    let (rf, ra) = if widening { (small, big) } else { (big, small) };
+                    for loose in [None, Some(false), Some(true)] {
+                        let shoulder = |r: f64| match loose {
+                            None => Value::Null,
+                            Some(false) => json!({
+                                "length": 0.01, "od": 2.0 * r - 0.002,
+                                "thickness": 0.002, "capped": false
+                            }),
+                            Some(true) => json!({
+                                "length": 0.01, "od": r,
+                                "thickness": 0.001, "capped": false
+                            }),
+                        };
+                        let what = format!(
+                            "{shape} {param:.3} transition {} to {} mm, length {:.2} mm, wall {} mm, shoulders {loose:?}",
+                            rf * 2000.0,
+                            ra * 2000.0,
+                            ratio * (big - small) * 1000.0,
+                            thickness * 1000.0
+                        );
+                        let s = json!({
+                            "type": "transition", "shape": shape, "shape_param": param,
+                            "length": ratio * (big - small), "fore_od": 2.0 * rf,
+                            "aft_od": 2.0 * ra, "thickness": thickness,
+                            "fore_shoulder": shoulder(rf), "aft_shoulder": shoulder(ra)
+                        });
+                        // A narrowing part no longer than its wall, with a
+                        // blunt narrow end, is one the model's own cavity
+                        // pokes out of (its volume is then wrong, down to
+                        // none): it may be refused by name.
+                        let stubby = !widening && ratio * (big - small) <= thickness;
+                        cases.push((what, single("s", 0.0, s), stubby));
+                    }
+                }
+            }
+        }
+    }
+    sweep(cases);
+}
+
+#[test]
+fn shell_short_tangent_ogive_keeps_its_wall() {
+    // C1 and G1 as the reviewers gave them: a tangent ogive 20 mm long on an
+    // 80 mm base, its wall 2 mm, with a 14 mm shoulder that stands clear of
+    // the bore, and with one that overlaps the wall. The model's radius
+    // function runs on the circle through the tip to 20^2/40 = 10 mm at the
+    // base (nose.rs, A.5); the export holds that and the model's volume.
+    for shoulder in [
+        json!({ "length": 0.01, "od": 0.014, "thickness": 0.001, "capped": false }),
+        json!({ "length": 0.01, "od": 0.078, "thickness": 0.001, "capped": false }),
+    ] {
+        let s = json!({
+            "type": "nose_cone", "shape": "ogive", "shape_param": 1.0,
+            "length": 0.02, "od": 0.08, "thickness": 0.002, "shoulder": shoulder
+        });
+        let model = single("n", 0.0, s);
+        let part = produced(&model, "n", nose_cone);
+        let solids = meshed(&part);
+        within_r3_4(
+            "short tangent ogive against the model",
+            &solids,
+            model_volume(&model, "n"),
+        );
+    }
+    // The ogive transition of G1: 20 mm long, 98 mm to 54 mm.
+    let s = json!({
+        "type": "transition", "shape": "ogive", "shape_param": 1.0,
+        "length": 0.02, "fore_od": 0.098, "aft_od": 0.054, "thickness": 0.002
+    });
+    let model = single("t", 0.0, s);
+    let part = produced(&model, "t", transition);
+    let solids = meshed(&part);
+    within_r3_4(
+        "short ogive transition against the model",
+        &solids,
+        model_volume(&model, "t"),
+    );
+}
+
+#[test]
+fn shell_hemispherical_nose_lowers_to_spheres() {
+    // C12: an ellipsoid nose as long as its base radius is a quarter circle,
+    // so its B-rep has an exact sphere for its wall, and a concentric one
+    // for its cavity when hollow, and no surface of revolution at all.
+    use rw_solid::brep::{Surface, lower};
+    for (t, spheres) in [(0.0, 1), (0.002, 2)] {
+        let s = json!({
+            "type": "nose_cone", "shape": "ellipsoid", "shape_param": 0.0,
+            "length": 0.05, "od": 0.1, "thickness": t, "shoulder": null
+        });
+        let model = single("dome", 0.0, s);
+        let part = produced(&model, "dome", nose_cone);
+        let body = part.body_at(0, 0).expect("body");
+        let program = lower(&body, TOL).unwrap_or_else(|e| panic!("{e}"));
+        let surfaces: Vec<Surface> = program
+            .primitives()
+            .expect("primitives")
+            .into_iter()
+            .flat_map(|p| p.surfaces)
+            .collect();
+        let count = |k: Surface| surfaces.iter().filter(|s| **s == k).count();
+        assert_eq!(count(Surface::Sphere), spheres, "{surfaces:?}");
+        assert_eq!(count(Surface::Revolution), 0, "{surfaces:?}");
+        let solids = meshed(&part);
+        within_r3_4(
+            "hemisphere against the model",
+            &solids,
+            model_volume(&model, "dome"),
+        );
+    }
+}
+
+#[test]
+fn shell_cavity_form_is_the_offset_unless_it_leaves_the_bound() {
+    // C4 and plan deviation 34: the kit boattail keeps the plain offset, one
+    // cone (its sliver of +15.6 mm^3 is inside the bound even at the finest
+    // tolerance, 0.001 mm, about 63 mm^3).
+    let model = kit();
+    let boattail = component(&model, "boattail");
+    assert_eq!(cavity_form(boattail), Cavity::Offset);
+    // The reviewer's steep transition, 40 mm to 100 mm in 20 mm with a 4 mm
+    // wall: the offset's bore at the fore plane is 25.58 mm where the
+    // model's is 35.56 mm, about 840 mm^3 off against a bound near 340, so
+    // it takes the model's held cavity and exports the model's volume.
+    let steep = json!({
+        "type": "transition", "shape": "conical", "shape_param": 0.0,
+        "length": 0.02, "fore_od": 0.04, "aft_od": 0.1, "thickness": 0.004
+    });
+    let model = single("t", 0.0, steep);
+    let t = component(&model, "t");
+    assert_eq!(cavity_form(t), Cavity::Model);
+    let h = (20.0_f64 * 20.0 + 30.0 * 30.0).sqrt();
+    let bore = 20.0 - 4.0 * 20.0 / h;
+    for tol in [0.001, TOL, 0.1] {
+        let contours = section(t, tol).expect("closes");
+        let Contour2::Path { start, .. } = &contours[0] else {
+            panic!("not a path");
+        };
+        assert!((start[1] * 1000.0 - bore).abs() < 1.0e-9, "{start:?}");
+    }
+    let solids = meshed(&produced(&model, "t", transition));
+    within_r3_4(
+        "steep transition against the model",
+        &solids,
+        model_volume(&model, "t"),
+    );
+    // A blunt transition widening aft, whose offset loops at its narrow end
+    // and lands 640 mm^3 off the model: inside the default tolerance's
+    // bound, not the finest one's, so it takes the model's form and exports
+    // at 0.005 mm too.
+    let blunt = json!({
+        "type": "transition", "shape": "haack", "shape_param": 0.0,
+        "length": 0.08, "fore_od": 0.05, "aft_od": 0.09, "thickness": 0.0025
+    });
+    let model = single("b", 0.2, blunt);
+    assert_eq!(cavity_form(component(&model, "b")), Cavity::Model);
+    let ctx = ProduceCtx {
+        model: &model,
+        tolerance_mm: 0.005,
+    };
+    transition(&ctx, component(&model, "b")).expect("exports at 0.005 mm");
+    // One part, one shape: the form does not move with the tolerance, and a
+    // finer export of the kit boattail is the same four lines.
+    for tol in [0.001, 0.003, TOL, 0.1, 1.0] {
+        let contours = section(boattail, tol).expect("closes");
+        let Contour2::Path { segs, .. } = &contours[0] else {
+            panic!("not a path");
+        };
+        assert_eq!(segs.len(), 4, "tolerance {tol}");
+    }
 }

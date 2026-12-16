@@ -236,14 +236,16 @@ fn the_gold_four_match_their_closed_forms() {
             "{stem}: product"
         );
 
-        // A plain export of the same part prints its faces.
+        // A plain export of the same part prints its faces, then, for one
+        // of a set (the fins), how many of the set it holds (G4).
         let mut plain = vec!["export", "step", path.as_str()];
         plain.extend_from_slice(args);
         let o = rw(t.path(), &plain);
         assert!(o.status.success(), "{}", stderr(&o));
         let line = String::from_utf8_lossy(&o.stdout);
         assert!(
-            line.contains(&format!(", {total} faces (")),
+            line.contains(&format!(", {total} faces ("))
+                || line.contains(&format!(", {total} faces, 1 of ")),
             "{stem}: {line}"
         );
     }

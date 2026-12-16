@@ -252,3 +252,64 @@ fn a_full_part_export_result_validates_and_round_trips() {
         ])
     );
 }
+
+/// A9: a field a tool does not have is an error, never ignored, on every
+/// tool that takes `dry_run`: a misspelled `dryRun` would otherwise turn a
+/// dry run into a write. The schema says so too (`additionalProperties:
+/// false`), so a client that validates first learns it before calling.
+#[test]
+fn every_tool_with_a_dry_run_refuses_a_field_it_does_not_have() {
+    let mut checked = Vec::new();
+    for entry in rw_api::schema_registry() {
+        let name = entry.name.to_string();
+        let Some(tool) = name
+            .strip_prefix("tools/")
+            .and_then(|n| n.strip_suffix(".input"))
+        else {
+            continue;
+        };
+        let s = entry.schema().as_value().clone();
+        if s.pointer("/properties/dry_run").is_none() {
+            continue;
+        }
+        assert_eq!(s["additionalProperties"], json!(false), "{tool}");
+        checked.push(tool.to_string());
+    }
+    for tool in ["export_file", "import_file", "model_patch", "component_add"] {
+        assert!(checked.iter().any(|t| t == tool), "{tool}: {checked:?}");
+    }
+    let wrong =
+        json!({"format": "stl", "components": ["fins"], "path": "fins.stl", "dryRun": true});
+    let e = serde_json::from_value::<ExportFileIn>(wrong).unwrap_err();
+    assert!(e.to_string().contains("dryRun"), "{e}");
+}
+
+/// A3: the approval a dry run reports round-trips as the write's input.
+#[test]
+fn the_approval_of_a_dry_run_is_the_input_of_its_write() {
+    let out: ExportOut = serde_json::from_value(json!({
+        "path": "fins.stl", "bytes": 1, "sha256": SHA, "dry_run": true,
+        "approval": {"model_hash": SHA, "files": ["fins.stl"]},
+    }))
+    .unwrap();
+    let approval = out.approval.clone().unwrap();
+    let i: ExportFileIn = serde_json::from_value(json!({
+        "format": "stl", "components": ["fins"], "path": "out/",
+        "approved": serde_json::to_value(&approval).unwrap(),
+    }))
+    .unwrap();
+    assert_eq!(i.approved, Some(approval));
+    // Optional: a call without it reads as before.
+    let plain: ExportFileIn =
+        serde_json::from_value(json!({"format": "glb", "path": "r.glb"})).unwrap();
+    assert_eq!(plain.approved, None);
+    let input = schema("tools/export_file.input");
+    assert!(
+        !input["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "approved"),
+        "{input}"
+    );
+}

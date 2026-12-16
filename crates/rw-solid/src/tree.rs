@@ -480,7 +480,7 @@ fn box_of(points: impl IntoIterator<Item = [f64; 3]>) -> Option<Bbox> {
 }
 
 /// The box around the solid `node` builds, once it is moved by `m`, without
-/// evaluating it: what a print placement is computed from.
+/// evaluating it: what a print placement is planned from.
 ///
 /// It is the box of the true solid, and equals the box of the evaluated mesh
 /// in the cases a placement relies on: an extrude or loft of straight
@@ -489,7 +489,9 @@ fn box_of(points: impl IntoIterator<Item = [f64; 3]>) -> Option<Bbox> {
 /// (shifts, quarter turns) and with a segment count that is a multiple of 4.
 /// Elsewhere it is never smaller than the solid: a revolve turned to any
 /// other angle, or an outline with arcs, takes the corners of its own box.
-/// A difference has the box of its base and an intersection the overlap of
+/// A difference has the box of its base, so a cut that takes off a face is
+/// not seen here: an export corrects the placement from the evaluated mesh
+/// ([`crate::plan::ExportPlan::settle`]). An intersection has the overlap of
 /// its operands' boxes. `None` for a tree that holds no solid (an empty
 /// boolean or mesh) or a value that is not finite.
 /// cite: n/a bounding box of swept outlines, elementary geometry

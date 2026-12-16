@@ -158,8 +158,9 @@ fn exports_one_kit_part_to_stl() {
     );
     assert_eq!(
         v["solids"],
+        // One fin of the kit's set of three (`count = 3`).
         json!([{
-            "name": "fins", "component_ids": ["fins"],
+            "name": "fins", "component_ids": ["fins"], "instance_count": 3,
             "size_mm": [100.0, 84.0, 3.0],
             "min_mm": [-50.0, -42.0, 0.0], "max_mm": [50.0, 42.0, 3.0],
             "volume_mm3": 17520.0, "parts": 1, "triangles": 28,
@@ -286,7 +287,7 @@ fn dry_run_writes_no_history() {
     assert!(o.status.success(), "{}", stderr(&o));
     let human = String::from_utf8_lossy(&o.stdout);
     assert!(
-        human.starts_with("would write out/fins.stl: 100 x 84 x 3 mm ("),
+        human.starts_with("would write out/fins.stl: 100 x 84 x 3 mm, 1 of 3 ("),
         "{human}"
     );
     // The whole-rocket dry run goes the same way.
@@ -643,7 +644,7 @@ fn several_components_write_a_file_each() {
         "{human}"
     );
     assert!(
-        lines[1].starts_with("wrote out/fins.stl: 100 x 84 x 3 mm ("),
+        lines[1].starts_with("wrote out/fins.stl: 100 x 84 x 3 mm, 1 of 3 ("),
         "{human}"
     );
     assert!(
@@ -1065,7 +1066,10 @@ fn children_to_3mf_write_one_file() {
     let lines: Vec<&str> = human.lines().collect();
     assert_eq!(lines.len(), 2, "{human}");
     assert!(lines[0].starts_with("wrote exports/kit.3mf: "), "{human}");
-    assert!(lines[0].contains(" mm, 3 cuts, 3 tab slots ("), "{human}");
+    assert!(
+        lines[0].contains(" mm, 3 cuts, 3 tab slots, fins 1 of 3, fins_airfoil 1 of 3 ("),
+        "{human}"
+    );
     assert!(lines[1].starts_with("skipped chute: "), "{human}");
     // The same export again gives the same bytes.
     let again = stdout_json(&rw(t.path(), &with_json));

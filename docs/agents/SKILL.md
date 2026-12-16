@@ -84,7 +84,10 @@ provider:
 - Imports, exports, network fetches, and large jobs may need the user's
   approval. Do not retry a refused or unapproved call unless the user asks.
 - To export parts for printing, cutting, or CAD, call rw_export_file with
-  components and a format (stl, 3mf, step, dxf, or svg). Quote the sizes,
+  components and a format (stl, 3mf, step, dxf, or svg). Name only parts
+  with a solid: a parachute, streamer, shock cord, mass, or cut fails the
+  whole call (children of a named part are skipped with a reason). A fin
+  set exports one fin unless you pass instances: all. Quote the sizes,
   volumes, and warnings it returns. The files stay inside the project; for
   anywhere else, point the person at Export parts… in the File menu.
 - The motor library is built in and works offline. Only when the user asks

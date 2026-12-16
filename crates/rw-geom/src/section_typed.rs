@@ -66,6 +66,11 @@ use crate::segments::{Contour2, Point2, Seg2};
 /// exported part is rounded to.
 const MERGE: f64 = 1.0e-9;
 
+/// The share of the tolerance a curved planform's stations may stray from
+/// it by between them. A mesh backend lofting through the stations keeps the
+/// other three quarters for its sections and the twist of its bands.
+pub const PLANFORM_SHARE: f64 = 0.25;
+
 /// The share of the tolerance a pointed end is cut back by along the span.
 const POINT_CUT: f64 = 0.1;
 
@@ -729,7 +734,14 @@ fn elliptical_stations(root_chord: f64, span: f64, tol: f64) -> Option<SpanStati
     if !(root_chord.is_finite() && span.is_finite() && root_chord > MERGE && span > MERGE) {
         return None;
     }
-    let n = quarter_steps((0.5 * root_chord).max(span), clean_tol(tol));
+    // The ruled surface between two stations is a chord of the planform's
+    // curve, and a loft through the stations samples the sections and the
+    // twist of its bands with the rest of the tolerance: the stations take
+    // a quarter of it (C7).
+    let n = quarter_steps(
+        (0.5 * root_chord).max(span),
+        clean_tol(PLANFORM_SHARE * tol),
+    );
     // The tip has no chord: the last station is on the ellipse a little
     // below it.
     let cut = (POINT_CUT * clean_tol(tol)).min(0.5 * span);
@@ -1348,7 +1360,7 @@ mod tests {
         };
         let s = span_stations(&shape, TOL).unwrap();
         assert!(s.planform.is_empty());
-        let n = quarter_steps(span.max(0.5 * c), TOL);
+        let n = quarter_steps(span.max(0.5 * c), PLANFORM_SHARE * TOL);
         assert_eq!(s.stations.len(), n + 1);
         assert_eq!(
             s.stations[0],

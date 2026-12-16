@@ -140,6 +140,53 @@ pub fn print_place_tree(rest: Rest, tree: &Node) -> Result<Mat34, SolidError> {
     print_place(rest, &stood)
 }
 
+/// The box a solid really fills, for placing it (findings C6): per face,
+/// the planned box's (`planned`, [`crate::tree::bounds`] of the placed
+/// tree, which takes a difference's box from its base and so cannot see a
+/// cut), unless the evaluated mesh's face (`evaluated`) lies inside it by
+/// more than `tolerance_mm`. The mesh samples every curve inscribed and
+/// within the tolerance (R3.2), so a face it pulls in by more than that was
+/// cut away, and only such a face is taken from the mesh: a part a cut
+/// leaves whole keeps its planned box to the last bit, and with it its
+/// placement and bytes.
+/// cite: n/a bounding box selection, no physics
+#[must_use]
+pub fn real_bounds(planned: &Bbox, evaluated: &Bbox, tolerance_mm: f64) -> Bbox {
+    // The planned box is exact to the rounding of the tree (1e-6 mm).
+    let reach = tolerance_mm + 1.0e-6;
+    let mut real = *planned;
+    for a in 0..3 {
+        if evaluated.min[a] > planned.min[a] + reach {
+            real.min[a] = evaluated.min[a];
+        }
+        if evaluated.max[a] < planned.max[a] - reach {
+            real.max[a] = evaluated.max[a];
+        }
+    }
+    real
+}
+
+/// The shift that puts `real` ([`real_bounds`]) where `print` placement
+/// puts a box: resting on `z = 0`, centred on the X and Y origin, for a
+/// solid that [`print_place`] already placed by its `planned` box. Zero on
+/// every axis whose faces are the planned ones, so an uncut part does not
+/// move at all.
+/// cite: n/a print placement, no physics
+#[must_use]
+pub fn rest_shift(planned: &Bbox, real: &Bbox) -> [f64; 3] {
+    let moved = |a: usize| real.min[a] != planned.min[a] || real.max[a] != planned.max[a];
+    let mut shift = [0.0; 3];
+    for (a, s) in shift.iter_mut().enumerate().take(2) {
+        if moved(a) {
+            *s = -0.5 * (real.min[a] + real.max[a]) + 0.0;
+        }
+    }
+    if real.min[2] != planned.min[2] {
+        shift[2] = -real.min[2] + 0.0;
+    }
+    shift
+}
+
 /// Where each of several solids sits on the bed of one 3MF file: offsets
 /// along +X, in order, that leave [`crate::plan::BED_GAP_MM`] between
 /// neighbouring boxes. `boxes` holds each placed solid's bounds. The first
@@ -387,6 +434,47 @@ mod tests {
         assert_eq!(bed_offsets(&[]).unwrap(), Vec::<[f64; 3]>::new());
         assert_eq!(bed_offsets(&boxes[..1]).unwrap(), [[0.0; 3]]);
         assert!(bed_offsets(&[b(f64::NAN, 1.0)]).is_err());
+    }
+
+    #[test]
+    fn place_real_bounds_take_only_faces_a_cut_moved() {
+        // A Ø94 x 6 part stood on the bed, as planned.
+        let planned = Bbox {
+            min: [-47.0, -47.0, 0.0],
+            max: [47.0, 47.0, 6.0],
+        };
+        // Its mesh at 0.01 mm: the polygon falls short of the circle by up
+        // to the tolerance, which is no cut.
+        let faceted = Bbox {
+            min: [-46.995, -47.0, 0.0],
+            max: [46.99, 46.995, 6.0],
+        };
+        let real = real_bounds(&planned, &faceted, 0.01);
+        assert_eq!(real, planned);
+        assert_eq!(rest_shift(&planned, &real), [0.0; 3]);
+        // The aft 3 mm cut off (now off the bed) and one side notched.
+        let cut = Bbox {
+            min: [-46.995, -47.0, 3.0],
+            max: [46.33, 46.995, 6.0],
+        };
+        let real = real_bounds(&planned, &cut, 0.01);
+        assert_eq!(
+            real,
+            Bbox {
+                min: [-47.0, -47.0, 3.0],
+                max: [46.33, 47.0, 6.0],
+            }
+        );
+        let shift = rest_shift(&planned, &real);
+        assert_eq!(shift[1], 0.0, "Y kept its planned faces");
+        assert_eq!(shift[2], -3.0);
+        assert!((shift[0] - 0.335).abs() < 1.0e-12, "{shift:?}");
+        // A mesh past the planned box is never taken.
+        let wide = Bbox {
+            min: [-48.0, -48.0, -1.0],
+            max: [48.0, 48.0, 7.0],
+        };
+        assert_eq!(real_bounds(&planned, &wide, 0.01), planned);
     }
 
     #[test]

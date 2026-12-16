@@ -94,6 +94,10 @@ impl Session {
     }
 
     pub(super) fn export_file(&mut self, i: &ExportFileIn) -> Result<ExportOut, ApiError> {
+        // A read-only session writes no file; its dry runs still answer.
+        if !i.dry_run {
+            self.require_writable()?;
+        }
         export_gate(i)?;
         let target = export_path(i)?;
         let (model, _) = self.evaluated(i.config.as_deref())?;
@@ -120,6 +124,8 @@ impl Session {
                 writable_formats(),
             );
         }
+        let name = whole_rocket_name(i.format);
+        export_parts::check_approved(i, &model.model_hash, std::slice::from_ref(&name))?;
         let mut skipped = Vec::new();
         let mut approximated = Vec::new();
         let bytes = match i.format {
@@ -196,7 +202,6 @@ impl Session {
         // Compute, then write. A dry run with no path names the file it would
         // write and checks no folder (R7.1); with a path it still must land
         // inside the project.
-        let name = whole_rocket_name(i.format);
         let targets = export_parts::targets(
             &self.root,
             target,
@@ -215,9 +220,14 @@ impl Session {
                 },
                 ..ExportOut::default()
             },
-            files: vec![FileBytes { name, bytes }],
+            files: vec![FileBytes {
+                name: name.clone(),
+                bytes,
+            }],
         };
-        export_parts::deliver(computed, &targets, i.dry_run)
+        let mut out = export_parts::deliver(computed, &targets, i.dry_run)?;
+        out.approval = Some(export_parts::approval(&model.model_hash, vec![name]));
+        Ok(out)
     }
 }
 
