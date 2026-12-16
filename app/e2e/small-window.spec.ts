@@ -172,6 +172,11 @@ for (const size of SIZES) {
     );
     expect(phraseLines.length).toBeGreaterThan(2);
     for (const p of phraseLines) expect(p.lines, `"${p.text}" on one line`).toBe(1);
+    // The header: the size on one line, the volume on the next, and no separator left at a line's end.
+    const summary = await flyout.getByTestId("quick-export.summary.line").evaluateAll((els) => els.map((el) => ({ text: el.textContent ?? "", top: el.getBoundingClientRect().top })));
+    expect(summary.map((l) => l.text)).toEqual([expect.stringMatching(/ mm$/), expect.stringMatching(/ mm³( each)?$/)]);
+    expect(summary[1]!.top, "the volume under the size").toBeGreaterThan(summary[0]!.top);
+    for (const l of summary) expect(l.text).not.toMatch(/·/);
     // Beside the menu it opened from, never over it.
     const menu = await page.locator('[role="menu"]').boundingBox();
     expect(menu).not.toBeNull();

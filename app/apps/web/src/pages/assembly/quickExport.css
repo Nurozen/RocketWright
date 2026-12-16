@@ -74,6 +74,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.rw-qx__summary .rw-qx__summary-line {
+  display: block;
+}
+
 .rw-qx__busy {
   flex: none;
   align-self: flex-start;
@@ -182,12 +186,13 @@
   align-items: center;
   gap: 6px;
   margin: -6px 0 0;
-  color: var(--rw-success);
+  color: var(--rw-text-secondary);
   font-size: var(--rw-font-size-secondary);
 }
 
-.rw-qx__fit[data-fits="partial"] {
-  color: var(--rw-warning);
+/* Each phrase of the verdict carries its own tone (FitPhrases): "Size fits" stays in the success colour beside loose pieces in the warning colour. */
+.rw-qx__fit .rw-fit-part > svg {
+  vertical-align: -4px;
 }
 
 .rw-qx__note {

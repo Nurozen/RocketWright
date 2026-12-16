@@ -104,6 +104,7 @@ async function mount(store: AppStore, client: RpcLike | null, writeParts: WriteP
 
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const flyout = () => q("quick-export")!;
+const summaryLines = () => [...document.querySelectorAll<HTMLElement>('[data-testid="quick-export.summary.line"]')].map((l) => l.textContent);
 const files = () => [...document.querySelectorAll<HTMLElement>('[data-testid="quick-export.file"]')].map((f) => f.dataset["file"]);
 const primary = () => q("quick-export.choose-folder") as HTMLButtonElement;
 const click = (id: string) => act(async () => q(id)!.click());
@@ -119,7 +120,7 @@ describe("the Quick export flyout", () => {
     await answer(calls[0], finsDry(false));
     expect(flyout().dataset["state"]).toBe("ready");
     expect(flyout().dataset["component"]).toBe("fins");
-    expect(q("quick-export.summary")!.textContent).toBe("100.0 × 84.0 × 3.0 mm · 17,520.0 mm³");
+    expect(summaryLines()).toEqual(["100.0 × 84.0 × 3.0 mm", "17,520.0 mm³"]);
     expect(flyout().textContent).toContain("Print orientation · Tolerance 0.01 mm");
     expect(files()).toEqual(["fins.stl"]);
     expect(q("quick-export.instances")!.dataset["value"]).toBe("one");
@@ -142,7 +143,9 @@ describe("the Quick export flyout", () => {
     await answer(calls[1], finsDry(true));
     expect(flyout().dataset["state"]).toBe("ready");
     expect(q("quick-export.instances")!.dataset["value"]).toBe("all");
-    expect(q("quick-export.summary")!.textContent).toBe("100.0 × 84.0 × 3.0 mm · 17,520.0 mm³ each");
+    // Size on one line, volume on the next: no separator is left hanging at a line's end.
+    expect(summaryLines()).toEqual(["100.0 × 84.0 × 3.0 mm", "17,520.0 mm³ each"]);
+    expect(q("quick-export.summary")!.textContent).not.toContain("·");
     expect(files()).toEqual(["fins-1.stl", "fins-2.stl", "fins-3.stl"]);
     expect(primary().textContent).toBe("Choose folder…");
     expect(primary().dataset["state"]).toBe("choose-folder");
@@ -366,14 +369,38 @@ describe("in a browser", () => {
   });
 });
 
+describe("its bed line", () => {
+  const fitTones = () => [...q("quick-export.fit")!.querySelectorAll<HTMLElement>(".rw-fit-part")].map((p) => [p.dataset.tone, p.textContent]);
+
+  it("says the part fits in the good tone", async () => {
+    const { client, calls } = fakeClient();
+    await mount(kitStore(), client, async () => null);
+    await answer(calls[0], finsDry(false));
+    expect(q("quick-export.fit")!.dataset.fits).toBe("true");
+    expect(fitTones()).toEqual([["good", "Fits the 256 × 256 × 256 mm bed"]]);
+  });
+
+  it("keeps a size that fits in the good tone beside loose pieces in the warning tone", async () => {
+    const { client, calls } = fakeClient();
+    await mount(kitStore(), client, async () => null);
+    await answer(calls[0], finsDry(false, { solids: [{ ...fin(null), parts: 2 }] }));
+    expect(q("quick-export.fit")!.dataset.fits).toBe("partial");
+    expect(q("quick-export.fit")!.textContent).toBe("Size fits the 256 × 256 × 256 mm bed · 2 separate pieces");
+    expect(fitTones()).toEqual([
+      ["good", "Size fits the 256 × 256 × 256 mm bed"],
+      ["warning", "2 separate pieces"],
+    ]);
+  });
+});
+
 describe("its words", () => {
   it("reads sizes and defaults from the answer only", () => {
     expect(quickSummary(null)).toBeNull();
-    expect(quickSummary(finsDry(true))).toBe("100.0 × 84.0 × 3.0 mm · 17,520.0 mm³ each");
+    expect(quickSummary(finsDry(true))).toEqual(["100.0 × 84.0 × 3.0 mm", "17,520.0 mm³ each"]);
     const mixed = finsDry(true);
     mixed.solids![2] = { ...mixed.solids![2]!, size_mm: [90, 84, 3], volume_mm3: 1000 };
-    expect(quickSummary(mixed)).toBe("3 solids · 36,040.0 mm³ in all");
-    expect(quickSummary(finsDry(false, { path: "fins.dxf" }))).toBe("100.0 × 84.0 mm · 17,520.0 mm³");
+    expect(quickSummary(mixed)).toEqual(["3 solids", "36,040.0 mm³ in all"]);
+    expect(quickSummary(finsDry(false, { path: "fins.dxf" }))).toEqual(["100.0 × 84.0 mm", "17,520.0 mm³"]);
     expect(quickSettings(finsDry(false, { options: { ...OPTIONS, placement: "design", tolerance_mm: 0.05 } }))).toBe("Design position · Tolerance 0.05 mm");
     expect(instanceCount(COMPONENTS[1] as never)).toBe(3);
     expect(instanceCount(undefined)).toBe(1);

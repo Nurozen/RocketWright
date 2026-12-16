@@ -416,16 +416,41 @@ export function looseWords(fit: Extract<BedFit, { fits: true }>, hanging: number
 }
 
 /**
+ * One phrase of a bed verdict and its tone: `good` for what fits, `warning`
+ * for what does not or may not (pieces that hang, or may). A verdict is
+ * shown as its phrases joined by ` · `, each in its own tone, so a size that
+ * fits never reads as part of a warning beside it.
+ */
+export interface FitPart {
+  text: string;
+  tone: "good" | "warning";
+}
+
+/** The phrases of a verdict as one line of text. */
+export function fitPartsText(parts: readonly FitPart[]): string {
+  return parts.map((p) => p.text).join(" · ");
+}
+
+/**
+ * The bed verdict when the size fits, as phrases (`fitsText` in words): the
+ * size's verdict in the good tone, and the loose pieces, when some hang or
+ * may, in the warning tone.
+ */
+export function fitsParts(fit: Extract<BedFit, { fits: true }>, hanging: number | null = null): FitPart[] {
+  const bed = `the ${fmtBed(fit.bedMm)} mm bed`;
+  const loose = looseWords(fit, hanging);
+  if (loose !== null && loose.hangs !== false) return [{ text: `Size fits ${bed}`, tone: "good" }, { text: loose.text, tone: "warning" }];
+  const lead: FitPart = { text: `${fit.solids > 1 ? "Every part fits" : "Fits"} ${bed}`, tone: "good" };
+  return loose === null ? [lead] : [lead, { text: loose.text, tone: "good" }];
+}
+
+/**
  * The bed verdict in words when the size fits: `Fits the 256 × 256 × 256 mm
  * bed`, `Every part fits the … bed`; with loose pieces, `Size fits the …
  * bed` and what is known of the pieces, never a bare "Fits".
  */
 export function fitsText(fit: Extract<BedFit, { fits: true }>, hanging: number | null = null): string {
-  const bed = `the ${fmtBed(fit.bedMm)} mm bed`;
-  const loose = looseWords(fit, hanging);
-  if (loose !== null && loose.hangs !== false) return `Size fits ${bed} · ${loose.text}`;
-  const lead = `${fit.solids > 1 ? "Every part fits" : "Fits"} ${bed}`;
-  return loose === null ? lead : `${lead} · ${loose.text}`;
+  return fitPartsText(fitsParts(fit, hanging));
 }
 
 /** The row length in the engine's `RW-W306` (`… lie in one row 670 mm long along X …`), as it wrote it. */
@@ -437,7 +462,16 @@ const ROW_MM = /\bin one row (\d+(?:\.\d+)?) mm long\b/;
  * and when only the row is too long, that each part fits but the row does not.
  */
 export function bedLineText(fit: BedFit, solids: number): string {
-  if (fit.fits) return fitsText(fit);
+  return fitPartsText(bedLineParts(fit, solids));
+}
+
+/** The Files view's bed line as phrases (`bedLineText` in words); a bed the parts do not fit is one warning. */
+export function bedLineParts(fit: BedFit, solids: number): FitPart[] {
+  if (fit.fits) return fitsParts(fit);
+  return [{ text: overText(fit, solids), tone: "warning" }];
+}
+
+function overText(fit: Extract<BedFit, { fits: false }>, solids: number): string {
   const bed = `the ${fmtBed(fit.bedMm)} mm bed`;
   const over = fit.warnings.filter((d) => d.code === BED_WARNING).length;
   if (over > 0) return solids > 1 ? `${over} of ${solids} parts ${over === 1 ? "is" : "are"} larger than ${bed}` : `Larger than ${bed}`;
@@ -671,11 +705,21 @@ export function destinationOf(out: ExportOut, written: readonly string[] | undef
   return dirName(first);
 }
 
-/** A folder for reading: its last three names, ` / `-separated, after an ellipsis when there were more. */
-export function folderLabel(folder: string): string {
+/** How many names a folder's path has (`folderLabel`'s most). */
+export function folderDepth(folder: string): number {
+  return folder.split(/[/\\]/).filter((p) => p !== "").length;
+}
+
+/**
+ * A folder for reading: its names, ` / `-separated; with `keep`, only the
+ * last `keep` names after an ellipsis, the path shortened from the front
+ * where the whole does not fit.
+ */
+export function folderLabel(folder: string, keep = Number.POSITIVE_INFINITY): string {
   const parts = folder.split(/[/\\]/).filter((p) => p !== "");
-  const tail = parts.slice(-3).join(" / ");
-  return parts.length > 3 ? `… / ${tail}` : tail === "" ? folder : tail;
+  const n = Math.max(1, keep);
+  const tail = parts.slice(-n).join(" / ");
+  return parts.length > n ? `… / ${tail}` : tail === "" ? folder : tail;
 }
 
 /** The settings an export used, in words, from `ExportOut.options` (defaults filled in by the sidecar). */

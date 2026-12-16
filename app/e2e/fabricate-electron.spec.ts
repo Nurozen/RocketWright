@@ -190,6 +190,16 @@ test.describe.serial("component export on the desktop", () => {
     await expect(page.locator('[data-testid="fabricate.result"][data-state="written"]')).toBeVisible({ timeout: 120_000 });
     await expect(page.getByTestId("fabricate.files")).toHaveAttribute("data-state", "written");
     await expect(row).toHaveAttribute("data-status", "written");
+    // The folder line: as much of the path as fits, shortened from the front only, never clipped; the whole path is its tooltip.
+    const folderLine = page.getByTestId("fabricate.result.folder");
+    const whole = (await folderLine.getAttribute("title")) ?? "";
+    expect(whole.endsWith("/outside")).toBe(true);
+    const label = await folderLine.getByTestId("folder-path").evaluate((el) => ({ text: el.textContent ?? "", clipped: el.scrollWidth > el.clientWidth + 1 }));
+    expect(label.clipped, `"${label.text}" shows whole`).toBe(false);
+    const shown = label.text.replace(/^… \/ /, "").split(" / ");
+    const names = whole.split("/").filter((n) => n !== "");
+    expect(names.slice(-shown.length), "the label's names are the path's last ones").toEqual(shown);
+    if (!label.text.startsWith("… / ")) expect(shown).toEqual(names);
     const [save] = await dialogs.waitForCalls("showSaveDialog", 1, 10_000);
     expect(JSON.stringify(save!.options)).toContain('"stl"');
 
@@ -312,6 +322,10 @@ test.describe.serial("component export on the desktop", () => {
     await expect(preview).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
     await expect(preview).toHaveAttribute("data-placement", "print");
     await expect(preview).toHaveAttribute("data-solids", "1");
+    // Units stay millimetres here, and the control says why rather than reading as dimmed.
+    const units = page.getByTestId("toolbar.units");
+    await expect(units).toHaveAccessibleName("Units locked to mm: exported parts are measured in millimetres");
+    await expect(units).toHaveAttribute("title", "Units locked to mm: exported parts are measured in millimetres");
 
     // The probe reads the drawn geometry's own bounds and the bounds of the dry run the page holds.
     const read = await page.evaluate(() => {

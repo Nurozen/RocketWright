@@ -25,6 +25,7 @@ import { buildPreviewScene, solidBounds, type Bounds, type PreviewScene } from "
 import { usePreviewUi, type PreviewUi } from "./previewUi.ts";
 import { PreviewView, type PreviewBackend } from "./previewView.ts";
 import { bedVerdict } from "./warningCopy.ts";
+import { FitPhrases } from "./FitPhrases.tsx";
 import { labelBesideLine, labelOnLeader, labelSize } from "./overlayPlace.ts";
 import "./preview.css";
 
@@ -289,8 +290,7 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
           <>
             {" · "}
             <span className="rw-fab-3d__fit" data-testid="fabricate.preview.fit" data-fits={verdict.state === "fits" ? "true" : verdict.state === "loose" ? "partial" : "false"}>
-              <Icon name={verdict.fits ? "check-circle" : "alert"} size={14} />
-              {verdict.text}
+              <FitPhrases parts={verdict.parts} iconSize={14} />
             </span>
           </>
         )}

@@ -20,11 +20,12 @@ import { Banner } from "../../ui/Banner.tsx";
 import { useMenuClose } from "../../ui/Menu.tsx";
 import { Phrases } from "../../ui/Phrases.tsx";
 import { latestWins, type LatestWins } from "../fabricate/dryRun.ts";
-import { approvedOut, bedFit, componentIndex, dryRunParams, EXPORT_CONFLICT, exportFileRequest, fileNamesOf, fitsText, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
+import { approvedOut, bedFit, componentIndex, dryRunParams, EXPORT_CONFLICT, exportFileRequest, fileNamesOf, fitsParts, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
 import { ExportWarning } from "../fabricate/ExportWarning.tsx";
 import { fetchPreview } from "../fabricate/previewFetch.ts";
 import { renderSolidThumbs } from "../../render/solidThumbs.ts";
 import { iconFor } from "./ComponentTree.tsx";
+import { FitPhrases } from "../fabricate/FitPhrases.tsx";
 import { instanceCount, openExportPart, QUICK_DEFAULT, QUICK_FORMAT_DESCRIPTION, quickRequest, quickSettings, quickSummary, type QuickChoice } from "./quickExport.ts";
 import "./quickExport.css";
 
@@ -252,8 +253,17 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
           </span>
           <div className="rw-qx__title">
             <h3 className="rw-qx__name">{component?.name ?? id}</h3>
+            {/* Size on one line, volume on the next: never a separator left at a line's end. */}
             <p className="rw-qx__summary" data-testid="quick-export.summary">
-              {summary === null ? (state === "error" ? "Cannot be exported" : "Working out the size…") : <Phrases text={summary} />}
+              {summary === null
+                ? state === "error"
+                  ? "Cannot be exported"
+                  : "Working out the size…"
+                : summary.map((line, k) => (
+                    <span key={k} className="rw-qx__summary-line rw-phrase" data-testid="quick-export.summary.line">
+                      {line}
+                    </span>
+                  ))}
             </p>
           </div>
           {state === "computing" && <Icon name="spinner" size={16} className="rw-spin rw-qx__busy" />}
@@ -268,9 +278,8 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
         {fit !== null && fit.fits && (
           // Loose pieces are never a bare "fits": the size fits, and the line says the part is in pieces.
           <p className="rw-qx__fit" data-testid="quick-export.fit" data-fits={fit.loose.length > 0 ? "partial" : "true"}>
-            <Icon name={fit.loose.length > 0 ? "alert" : "check-circle"} size={16} />
             <span>
-              <Phrases text={fitsText(fit)} />
+              <FitPhrases parts={fitsParts(fit)} />
             </span>
           </p>
         )}

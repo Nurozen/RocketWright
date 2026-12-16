@@ -524,6 +524,12 @@ h2 {
   background: transparent;
 }
 
+/* Units that cannot change here (LockedUnits): the value at full contrast, its tooltip says why. */
+.rw-select--locked {
+  color: var(--rw-text-primary);
+  cursor: default;
+}
+
 .rw-chip[aria-checked="true"] {
   border-color: var(--rw-accent);
   background: var(--rw-accent-fill);

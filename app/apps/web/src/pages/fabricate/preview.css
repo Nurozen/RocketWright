@@ -50,19 +50,9 @@
   pointer-events: none;
 }
 
-/* The engine's bed verdict after the bed's size: Fits in the success colour; a bed warning, or loose pieces (partial), in the warning colour. */
-.rw-fab-3d__fit {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--rw-success);
+/* The engine's bed verdict after the bed's size: each phrase in its own tone (FitPhrases), "Size fits" in the success colour and only loose pieces or a bed warning in the warning colour. */
+.rw-fab-3d__fit .rw-fit-part {
   white-space: nowrap;
-  vertical-align: bottom;
-}
-
-.rw-fab-3d__fit[data-fits="false"],
-.rw-fab-3d__fit[data-fits="partial"] {
-  color: var(--rw-warning);
 }
 
 .rw-fab-3d__coarse {

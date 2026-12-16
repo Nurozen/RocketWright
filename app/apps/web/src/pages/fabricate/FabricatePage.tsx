@@ -16,19 +16,19 @@ import { selectedComponentIds } from "../../state/slices/selection.ts";
 import { Icon } from "../../shell/Icon.tsx";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
-import { Phrases } from "../../ui/Phrases.tsx";
 import { ExportWarnings } from "./ExportWarning.tsx";
+import { FitPhrases } from "./FitPhrases.tsx";
+import { FolderPath } from "./FolderPath.tsx";
 import { useFabricateDryRun } from "./fabricateDryRun.ts";
 import { FilesTable } from "./FilesTable.tsx";
 import { useRowThumbs } from "./rowThumbs.ts";
 import {
   bedFit,
-  bedLineText,
+  bedLineParts,
   componentIndex,
   destinationOf,
   fileNamesOf,
   fileRows,
-  folderLabel,
   pageState,
   pageSubtitle,
   pageTitle,
@@ -119,13 +119,12 @@ function BedLine({ store }: { store: AppStore }) {
   const fit = bedFit(out);
   if (fit === null) return null;
   const loose = fit.fits && fit.loose.length > 0;
-  const text = bedLineText(fit, (out?.solids ?? []).length);
-  const tone = fit.fits && !loose ? "success" : "warning";
+  const parts = bedLineParts(fit, (out?.solids ?? []).length);
+  const tone = parts.every((p) => p.tone === "good") ? "success" : "warning";
   return (
     <p className="rw-fab-note rw-fab-bedline" data-testid="fabricate.bed-fit" data-fits={fit.fits ? (loose ? "partial" : "true") : "false"} data-tone={tone}>
-      <Icon name={tone === "success" ? "check-circle" : "alert"} size={16} />
       <span>
-        <Phrases text={text} />
+        <FitPhrases parts={parts} />
       </span>
     </p>
   );
@@ -175,10 +174,10 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
           <h1 className="rw-page-title" data-testid="page.title">
             {pageTitle({ merge: false, written: files })}
           </h1>
-          {/* The label may be shortened: the whole path is its tooltip and what a screen reader reads. */}
+          {/* The label shows as much of the path as fits, shortened from the front: the whole path is its tooltip and what a screen reader reads. */}
           <p className="rw-fab__subtitle" data-testid="fabricate.result.folder" data-path={folder} title={folder}>
             <Icon name="folder" size={16} />
-            <span aria-hidden="true">{folderLabel(folder)}</span>
+            <FolderPath folder={folder} className="rw-fab__folder" />
             <span className="rw-visually-hidden">{folder}</span>
           </p>
         </div>

@@ -7,7 +7,7 @@
  */
 import type { schema } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
-import { bedFit, bedLineText, componentIndex, fitsText, type ExportOut } from "./model.ts";
+import { bedFit, bedLineParts, bedLineText, componentIndex, fitsParts, fitsText, type ExportOut } from "./model.ts";
 import { bedVerdict, listWords, namedText, solidName, warningCopy, warningText, warningTitle, type WarningNames } from "./warningCopy.ts";
 
 type Comp = schema.EvalComponent;
@@ -163,7 +163,7 @@ describe("the bed verdict", () => {
   it("fits when the engine raised no bed warning where it looked (print placement, a solid)", () => {
     const o = solo({});
     expect(bedFit(o)).toEqual({ fits: true, bedMm: [256, 256, 256], solids: 1, loose: [] });
-    expect(bedVerdict(o, { index, out: o })).toEqual({ fits: true, state: "fits", text: "Fits" });
+    expect(bedVerdict(o, { index, out: o })).toEqual({ fits: true, state: "fits", text: "Fits", parts: [{ text: "Fits", tone: "good" }] });
     // The bed is a setting: it reads as entered, not as a measured size.
     expect(fitsText({ fits: true, bedMm: [256, 256, 256], solids: 1, loose: [] })).toBe("Fits the 256 × 256 × 256 mm bed");
     expect(fitsText({ fits: true, bedMm: [200, 200, 180.5], solids: 3, loose: [] })).toBe("Every part fits the 200 × 200 × 180.5 mm bed");
@@ -176,7 +176,7 @@ describe("the bed verdict", () => {
     // Sizes under the bed, and still the engine's warning: the app never compares.
     const o = solo({ diagnostics: [w("RW-W301", "`body` is 98 x 98 x 240 mm, larger than the 200 x 200 x 200 mm bed along z")] });
     expect(bedFit(o)?.fits).toBe(false);
-    expect(bedVerdict(o, { index, out: o })).toEqual({ fits: false, state: "over", text: "Body tube is larger than the print bed." });
+    expect(bedVerdict(o, { index, out: o })).toEqual({ fits: false, state: "over", text: "Body tube is larger than the print bed.", parts: [{ text: "Body tube is larger than the print bed.", tone: "warning" }] });
   });
 
   it("never answers loose pieces with a bare Fits: the size fits, and what is known of the pieces", () => {
@@ -184,15 +184,18 @@ describe("the bed verdict", () => {
     const fit = bedFit(o);
     expect(fit).toMatchObject({ fits: true, loose: [{ name: "body", parts: 2 }] });
     // Unread pieces: only the engine's count.
-    expect(bedVerdict(o, { index, out: o })).toEqual({ fits: false, state: "loose", text: "Size fits · 2 separate pieces" });
+    // The size fits in the good tone; only the pieces, which may hang, are the warning.
+    expect(bedVerdict(o, { index, out: o })).toEqual({ fits: false, state: "loose", text: "Size fits · 2 separate pieces", parts: [{ text: "Size fits", tone: "good" }, { text: "2 separate pieces", tone: "warning" }] });
     // One piece hangs above the bed (the preview's meshes say so).
-    expect(bedVerdict(o, { index, out: o }, 1)).toEqual({ fits: false, state: "loose", text: "Size fits · 1 of 2 pieces hangs above the bed" });
+    expect(bedVerdict(o, { index, out: o }, 1)).toEqual({ fits: false, state: "loose", text: "Size fits · 1 of 2 pieces hangs above the bed", parts: [{ text: "Size fits", tone: "good" }, { text: "1 of 2 pieces hangs above the bed", tone: "warning" }] });
     // Every piece rests on the bed: it fits, and the pieces are named.
-    expect(bedVerdict(o, { index, out: o }, 0)).toEqual({ fits: true, state: "fits", text: "Fits · 2 separate pieces, all on the bed" });
+    expect(bedVerdict(o, { index, out: o }, 0)).toEqual({ fits: true, state: "fits", text: "Fits · 2 separate pieces, all on the bed", parts: [{ text: "Fits", tone: "good" }, { text: "2 separate pieces, all on the bed", tone: "good" }] });
     if (fit?.fits !== true) throw new Error("expected a fit");
     expect(fitsText(fit)).toBe("Size fits the 256 × 256 × 256 mm bed · 2 separate pieces");
     expect(fitsText(fit, 2)).toBe("Size fits the 256 × 256 × 256 mm bed · 2 of 2 pieces hang above the bed");
     expect(fitsText(fit, 0)).toBe("Fits the 256 × 256 × 256 mm bed · 2 separate pieces, all on the bed");
+    expect(fitsParts(fit, 1)).toEqual([{ text: "Size fits the 256 × 256 × 256 mm bed", tone: "good" }, { text: "1 of 2 pieces hangs above the bed", tone: "warning" }]);
+    expect(fitsParts(fit, 0).map((p) => p.tone)).toEqual(["good", "good"]);
   });
 
   it("a plate whose row of parts is longer than the bed does not fit, though each part does", () => {
@@ -201,6 +204,7 @@ describe("the bed verdict", () => {
     const fit = bedFit(o);
     expect(fit?.fits).toBe(false);
     expect(bedLineText(fit!, 7)).toBe("Each part fits the 256 × 256 × 256 mm bed, but side by side they make a row 670 mm long");
+    expect(bedLineParts(fit!, 7)).toEqual([{ text: "Each part fits the 256 × 256 × 256 mm bed, but side by side they make a row 670 mm long", tone: "warning" }]);
     const verdict = bedVerdict(o, { index, out: o });
     expect(verdict).toMatchObject({ fits: false, state: "over" });
     expect(verdict!.text).not.toMatch(/fits/i);

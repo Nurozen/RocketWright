@@ -35,22 +35,24 @@ export function instanceCount(component: DeepReadonly<schema.EvalComponent> | un
 }
 
 /**
- * The line under the part's name: `100 × 84 × 3 mm · 17,520.0 mm³ each` when
- * every solid is alike, one solid's size and volume when there is one, and a
- * count with the total volume when they differ. Null before an answer.
+ * The lines under the part's name: its size, then its volume
+ * (`100 × 84 × 3 mm`, `17,520.0 mm³ each`) when every solid is alike, one
+ * solid's size and volume when there is one, and a count, then the total
+ * volume, when they differ. Two lines, so no separator is left hanging where
+ * one phrase wraps. Null before an answer.
  */
-export function quickSummary(out: ExportOut | null): string | null {
+export function quickSummary(out: ExportOut | null): readonly [string, string] | null {
   const solids = out?.solids ?? [];
   const first = solids[0];
   if (out === null || first === undefined) return null;
   const flat = isFlatFile(out.path);
   const size = (s: typeof first) => fmtSize(flat ? s.size_mm.slice(0, 2) : s.size_mm);
-  const one = `${size(first)} mm · ${fmtVolume(first.volume_mm3)} mm³`;
-  if (solids.length === 1) return one;
+  const volume = `${fmtVolume(first.volume_mm3)} mm³`;
+  if (solids.length === 1) return [`${size(first)} mm`, volume];
   const alike = solids.every((s) => size(s) === size(first) && fmtVolume(s.volume_mm3) === fmtVolume(first.volume_mm3));
-  if (alike) return `${one} each`;
+  if (alike) return [`${size(first)} mm`, `${volume} each`];
   const total = solids.reduce((v, s) => v + s.volume_mm3, 0);
-  return `${solids.length} solids · ${fmtVolume(total)} mm³ in all`;
+  return [`${solids.length} solids`, `${fmtVolume(total)} mm³ in all`];
 }
 
 /** The defaults the export will use, in words: `Print orientation · Tolerance 0.01 mm`. */

@@ -107,6 +107,8 @@ async function mountReplaceable(store: AppStore, client: RpcLike, exportParts: E
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const qa = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 const button = () => q("fabricate.export") as HTMLButtonElement;
+/** Each phrase of a bed verdict with its tone. */
+const tones = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>(".rw-fit-part")].map((p) => [p.dataset.tone, p.textContent]);
 const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 
 describe("with no component chosen", () => {
@@ -669,6 +671,7 @@ describe("what the page says", () => {
     await mount(store, client);
     await act(async () => calls[0]!.resolve(kitDry()));
     expect(q("fabricate.bed-fit")?.textContent).toBe("Every part fits the 256 × 256 × 256 mm bed");
+    expect(tones(q("fabricate.bed-fit")!)).toEqual([["good", "Every part fits the 256 × 256 × 256 mm bed"]]);
     expect(q("fabricate.bed-fit")?.dataset.fits).toBe("true");
     // Rows and the bed say sizes to one precision.
     expect(qa("fabricate.files.row").map((r) => r.querySelectorAll("td")[2]?.textContent)).toEqual(["98.0 × 98.0 × 240.0", "100.0 × 84.0 × 3.0", "94.0 × 94.0 × 6.0"]);
@@ -680,6 +683,11 @@ describe("what the page says", () => {
     await act(async () => calls.at(-1)!.resolve(ringsMerged()));
     expect(q("fabricate.bed-fit")?.textContent).toBe("Size fits the 256 × 256 × 256 mm bed · 2 separate pieces");
     expect(q("fabricate.bed-fit")?.dataset.fits).toBe("partial");
+    // The size fits in the good tone; only the loose pieces are the warning.
+    expect(tones(q("fabricate.bed-fit")!)).toEqual([
+      ["good", "Size fits the 256 × 256 × 256 mm bed"],
+      ["warning", "2 separate pieces"],
+    ]);
 
     // Larger than the bed: said here too, and the warning below says which.
     await act(async () => store.getState().fabricate.setPanel({ merge: false }));
@@ -694,6 +702,7 @@ describe("what the page says", () => {
     expect(q("fabricate.bed-fit")?.textContent).toBe("Each part fits the 256 × 256 × 256 mm bed, but side by side they make a row 312 mm long");
     expect(q("fabricate.bed-fit")?.dataset.fits).toBe("false");
     expect(q("fabricate.bed-fit")?.dataset.tone).toBe("warning");
+    expect(tones(q("fabricate.bed-fit")!).map(([t]) => t)).toEqual(["warning"]);
 
     // Design position: the engine does not check the bed, and the line says nothing.
     await act(async () => store.getState().fabricate.setPanel({ placement: "design" }));
@@ -718,21 +727,68 @@ describe("what the page says", () => {
     expect(q("page.title")?.textContent).toBe("Forward ring + Aft ring, merged");
   });
 
-  it("a shortened folder path carries the whole path as its tooltip and accessible name", async () => {
+  async function showResult(folder: string): Promise<HTMLElement> {
     const store = storeWithKit();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
-    const folder = "/Users/someone/Documents/rockets/kit/exports/stl";
     const exportParts = vi.fn<ExportParts>(async (): Promise<ExportFileResult> => ({ canceled: false, out: kitDry({ dry_run: false }), written: [`${folder}/body.stl`] }));
     await mount(store, client, exportParts);
     await act(async () => calls[0]!.resolve(kitDry({ approval: { model_hash: "a".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"], options_digest: "d".repeat(64) } })));
     await act(async () => button().click());
     await settle();
-    const el = q("fabricate.result.folder")!;
-    expect(el.title).toBe(folder);
-    const shown = el.querySelector('span[aria-hidden="true"]')?.textContent;
-    expect(shown).toBe("… / kit / exports / stl");
-    // What a screen reader reads: the whole path, not the shortened label.
-    expect(el.querySelector(".rw-visually-hidden")?.textContent).toBe(folder);
+    return q("fabricate.result.folder")!;
+  }
+
+  /** A line `line` px wide, and text 7 px a character: what fits is measured, as in a window. */
+  function layout(line: number): () => void {
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get(this: HTMLElement) { return this.classList.contains("rw-fab__folder") ? line : 0; } });
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return { width: (this.textContent ?? "").length * 7, height: 16, x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, toJSON: () => ({}) } as DOMRect;
+    });
+    return () => {
+      // The stub shadows jsdom's own, which lives further up the chain.
+      delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      rect.mockRestore();
+    };
+  }
+
+  const folder = "/Users/someone/Documents/rockets/kit/exports/stl";
+
+  it("the folder line shows the whole path while it fits, the whole path its tooltip and accessible name", async () => {
+    const restore = layout(1000);
+    try {
+      const el = await showResult(folder);
+      expect(el.title).toBe(folder);
+      expect(el.querySelector('span[aria-hidden="true"]')?.textContent).toBe("Users / someone / Documents / rockets / kit / exports / stl");
+      expect(el.querySelector(".rw-visually-hidden")?.textContent).toBe(folder);
+    } finally {
+      restore();
+    }
+  });
+
+  it("a folder line too long for its width is shortened from the front only, keeping as many names as fit", async () => {
+    // 200 px holds 28 characters: "… / rockets / kit / exports / stl" (33) does not, "… / kit / exports / stl" (23) does.
+    const restore = layout(200);
+    try {
+      const el = await showResult(folder);
+      const shown = el.querySelector('span[aria-hidden="true"]')?.textContent ?? "";
+      expect(shown).toBe("… / kit / exports / stl");
+      expect(shown.endsWith("stl")).toBe(true);
+      // What a screen reader reads, and the tooltip: the whole path, not the shortened label.
+      expect(el.title).toBe(folder);
+      expect(el.querySelector(".rw-visually-hidden")?.textContent).toBe(folder);
+    } finally {
+      restore();
+    }
+  });
+
+  it("a short folder path is never shortened", async () => {
+    const restore = layout(200);
+    try {
+      const el = await showResult("/x/kit-stl");
+      expect(el.querySelector('span[aria-hidden="true"]')?.textContent).toBe("x / kit-stl");
+    } finally {
+      restore();
+    }
   });
 });

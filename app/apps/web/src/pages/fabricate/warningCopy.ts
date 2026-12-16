@@ -16,7 +16,7 @@
  */
 import type { schema } from "@rw/contracts";
 import type { DeepReadonly } from "../../state/types.ts";
-import { bedFit, looseWords, nameOf, type ComponentIndex, type ExportOut } from "./model.ts";
+import { bedFit, fitPartsText, looseWords, nameOf, type ComponentIndex, type ExportOut, type FitPart } from "./model.ts";
 
 export type ExportDiagnostic = DeepReadonly<schema.Diagnostic>;
 
@@ -249,13 +249,15 @@ export function warningText(c: WarningCopy): string {
  * read from the preview meshes, `pieces.ts`; null when not read).
  * `state` is `fits`, `loose` (the size fits; pieces hang, or may) or `over`.
  */
-export function bedVerdict(out: ExportOut | null, names: WarningNames, hanging: number | null = null): { fits: boolean; state: "fits" | "loose" | "over"; text: string } | null {
+export function bedVerdict(out: ExportOut | null, names: WarningNames, hanging: number | null = null): { fits: boolean; state: "fits" | "loose" | "over"; text: string; parts: FitPart[] } | null {
   const fit = bedFit(out);
   if (fit === null) return null;
-  if (!fit.fits) return { fits: false, state: "over", text: fit.warnings.map((d) => warningCopy(d, names).lead).join(" ") };
+  const verdict = (fits: boolean, state: "fits" | "loose" | "over", parts: FitPart[]) => ({ fits, state, text: fitPartsText(parts), parts });
+  if (!fit.fits) return verdict(false, "over", [{ text: fit.warnings.map((d) => warningCopy(d, names).lead).join(" "), tone: "warning" }]);
   const loose = looseWords(fit, hanging);
-  const lead = fit.solids > 1 ? "Every part fits" : "Fits";
-  if (loose === null) return { fits: true, state: "fits", text: lead };
-  if (loose.hangs === false) return { fits: true, state: "fits", text: `${lead} · ${loose.text}` };
-  return { fits: false, state: "loose", text: `Size fits · ${loose.text}` };
+  const lead: FitPart = { text: fit.solids > 1 ? "Every part fits" : "Fits", tone: "good" };
+  if (loose === null) return verdict(true, "fits", [lead]);
+  if (loose.hangs === false) return verdict(true, "fits", [lead, { text: loose.text, tone: "good" }]);
+  // The size fits whatever the pieces do: only the pieces that hang, or may, are the warning.
+  return verdict(false, "loose", [{ text: "Size fits", tone: "good" }, { text: loose.text, tone: "warning" }]);
 }

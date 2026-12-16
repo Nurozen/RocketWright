@@ -49,6 +49,18 @@
   white-space: nowrap;
 }
 
+.rw-fab__subtitle > svg {
+  flex: none;
+}
+
+/* The folder's label takes the line's width, so what fits is measured against the line (FolderPath). */
+.rw-fab__folder {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .rw-fab__body {
   display: flex;
   flex-direction: column;
@@ -544,16 +556,16 @@
   color: var(--rw-danger);
 }
 
-/* The Files view's bed verdict: the text stays readable, the icon carries the tone. */
-.rw-fab-bedline > svg {
-  flex: none;
+/* The Files view's bed verdict: the text stays readable, each phrase's icon carries its tone (FitPhrases). */
+.rw-fab-bedline .rw-fit-part {
+  color: inherit;
 }
 
-.rw-fab-bedline[data-tone="success"] > svg {
+.rw-fab-bedline .rw-fit-part[data-tone="good"] > svg {
   color: var(--rw-success);
 }
 
-.rw-fab-bedline[data-tone="warning"] > svg {
+.rw-fab-bedline .rw-fit-part[data-tone="warning"] > svg {
   color: var(--rw-warning);
 }
 

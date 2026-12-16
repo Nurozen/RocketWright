@@ -6,11 +6,14 @@
  * only while a preview is on screen.
  */
 import type { ViewId } from "@rw/contracts";
-import { Icon } from "../../shell/Icon.tsx";
-import { ViewportToolbar, type ViewChip } from "../../shell/ViewportToolbar.tsx";
+import { LockedUnits, ViewportToolbar, type ViewChip } from "../../shell/ViewportToolbar.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { VIEW_IDS, VIEW_LABELS } from "../../viewport/views.ts";
 import { usePreviewUi, type PreviewUi } from "./previewUi.ts";
+
+/** Why the previews' Units stay mm: what the files hold. */
+export const OUTLINE_UNITS = "outlines are drawn 1:1 in millimetres";
+export const PART_UNITS = "exported parts are measured in millimetres";
 
 const chipToView = (chip: ViewChip): ViewId => VIEW_IDS.find((v) => VIEW_LABELS[v] === chip) ?? "iso";
 
@@ -43,15 +46,12 @@ export function PreviewToolbar({ store, ui }: { store: AppStore; ui: PreviewUi }
           <Check testId="fabricate.toolbar.dimensions" label="Dimensions" on={look.dimensions} set={(dimensions) => ui.set({ dimensions })} />
         </div>
         <span className="rw-toolbar__label">Units</span>
-        <button type="button" className="rw-select" data-testid="toolbar.units" disabled title="Outlines are drawn 1:1 in millimetres">
-          mm
-          <Icon name="chevron-down" size={16} />
-        </button>
+        <LockedUnits units="mm" reason={OUTLINE_UNITS} />
       </div>
     );
   }
   return (
-    <ViewportToolbar view={VIEW_LABELS[look.view] as ViewChip} units="mm" onViewChange={(chip) => ui.set({ view: chipToView(chip) })}>
+    <ViewportToolbar view={VIEW_LABELS[look.view] as ViewChip} units="mm" unitsLocked={PART_UNITS} onViewChange={(chip) => ui.set({ view: chipToView(chip) })}>
       {placement === "print" && <Check testId="fabricate.toolbar.bed" label="Print bed" on={look.bed} set={(bed) => ui.set({ bed })} />}
       <Check testId="fabricate.toolbar.shadows" label="Shadows" on={look.shadows} set={(shadows) => ui.set({ shadows })} />
       <Check testId="fabricate.toolbar.dimensions" label="Dimensions" on={look.dimensions} set={(dimensions) => ui.set({ dimensions })} />
