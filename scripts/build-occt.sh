@@ -4,6 +4,13 @@
 # mode. Nothing of OpenCascade is committed and nothing is patched.
 #
 #   scripts/build-occt.sh [static] [shared]      (no argument: both)
+#   scripts/build-occt.sh source <dir> [BUILD_INFO...]
+#
+# `source` puts the pinned source archive in <dir> as
+# opencascade-<tag>-source.tar.gz: the PIN's tarball when its sha256 matches,
+# else `git archive` of the PIN's commit. This is the corresponding source a
+# release publishes beside its binaries (LGPL-2.1 section 6). Each BUILD_INFO
+# named must be from a build of that same pinned source, not a modified one.
 #
 # The STEP backend (the `step` feature) finds the result through ONE variable:
 #
@@ -56,6 +63,12 @@
 #   RW_OCCT_JOBS           parallel compile jobs (default: every CPU)
 #   RW_OCCT_KEEP_BUILD=1   keep third_party/occt/build/<kind>/ after install
 #   RW_OCCT_FETCH=git      skip the tarball and take the git path
+#   RW_OCCT_SOURCE=<dir>   build this source tree instead of the pinned one,
+#                          with the same options (to relink RocketWright with
+#                          a modified OpenCascade). BUILD_INFO records it as
+#                          modified; the stamp never matches, so every run
+#                          rebuilds, and a later run without it rebuilds the
+#                          pinned source.
 #   RW_OCCT_MIN_FREE_GIB   refuse to start a kind with less free disk (default
 #                          3; 0 switches the check off)
 #   FORCE=1                rebuild even when the stamp matches
@@ -127,7 +140,27 @@ VERSION="$(printf '%s' "${TAG#V}" | tr '_' '.')"
 TARBALL="$SRC_DIR/occt-$TAG.tar.gz"
 GIT_REPO="$SRC_DIR/git"
 
+# A modified source tree (RW_OCCT_SOURCE), as an absolute path.
+MODIFIED_SRC=""
+if [[ -n "${RW_OCCT_SOURCE:-}" ]]; then
+  [[ -d "$RW_OCCT_SOURCE" ]] || die "RW_OCCT_SOURCE '$RW_OCCT_SOURCE' is not a folder"
+  MODIFIED_SRC="$(cd "$RW_OCCT_SOURCE" && pwd)"
+  [[ -f "$MODIFIED_SRC/CMakeLists.txt" ]] ||
+    die "RW_OCCT_SOURCE '$MODIFIED_SRC' has no CMakeLists.txt (it must be an OpenCascade source tree)"
+fi
+
 # ---- kinds -------------------------------------------------------------------
+MODE=build
+if [[ "${1:-}" == source ]]; then
+  MODE=source
+  shift
+  [[ $# -ge 1 ]] || die "usage: scripts/build-occt.sh source <dir> [BUILD_INFO...]"
+  [[ -z "$MODIFIED_SRC" ]] || die "source: RW_OCCT_SOURCE is set; only the pinned source is published"
+  SOURCE_OUT="$1"
+  shift
+  BUILD_INFOS=("$@")
+  set --
+fi
 KINDS=()
 for arg in "$@"; do
   case "$arg" in
@@ -257,6 +290,9 @@ key_of() {
     printf 'system=%s %s\n' "$OS" "$(uname -m)"
     printf 'kind=%s\n' "$1"
     printf '%s\n' "${OPTS[@]}"
+    if [[ -n "$MODIFIED_SRC" ]]; then
+      printf 'source=modified %s\n' "$MODIFIED_SRC"
+    fi
   } | sha256_stdin
 }
 
@@ -312,6 +348,62 @@ fetch_git_commit() {
   mv "$tmp" "$GIT_REPO"
 }
 
+# Writes the pinned source archive to $1 and sets SOURCE_HOW: the PIN's
+# tarball when it is here or downloads with the PIN's sha256, else a
+# `git archive` of the PIN's commit (gzip -n, so the bytes are the same each
+# time). Either way it is the pinned commit's tree.
+pinned_archive() {
+  local out="$1"
+  if [[ "${RW_OCCT_FETCH:-}" != git ]] && { have_tarball || download_tarball; }; then
+    cp -f "$TARBALL" "$out"
+    SOURCE_HOW="tarball sha256 $SHA256"
+  else
+    have_git_commit || fetch_git_commit
+    git -C "$GIT_REPO" archive --format=tar --prefix="OCCT-$TAG/" "$COMMIT" | gzip -n -9 >"$out"
+    SOURCE_HOW="git commit $COMMIT"
+  fi
+}
+
+# Checks that a BUILD_INFO is from a build of the pinned, unmodified source.
+check_build_info() {
+  local info="$1" got
+  [[ -f "$info" ]] || die "source: no BUILD_INFO at $info"
+  got="$(sed -n 's/^tag=//p' "$info")"
+  [[ "$got" == "$TAG" ]] || die "source: $info is from tag '$got', the PIN says $TAG"
+  got="$(sed -n 's/^commit=//p' "$info")"
+  [[ "$got" == "$COMMIT" ]] || die "source: $info is from commit '$got', the PIN says $COMMIT"
+  got="$(sed -n 's/^source=//p' "$info")"
+  case "$got" in
+    "tarball sha256 $SHA256" | "git commit $COMMIT") ;;
+    *) die "source: $info was built from '$got', not the pinned source; a release must not ship it" ;;
+  esac
+  [[ "$(sed -n 's/^modified=//p' "$info")" != yes ]] ||
+    die "source: $info is a modified build; a release must not ship it"
+}
+
+publish_source() {
+  local info name part
+  for info in ${BUILD_INFOS[@]+"${BUILD_INFOS[@]}"}; do
+    check_build_info "$info"
+  done
+  mkdir -p "$SOURCE_OUT"
+  name="opencascade-$TAG-source.tar.gz"
+  part="$SOURCE_OUT/.$name.part.$$"
+  pinned_archive "$part"
+  # A sanity check on the archive: a source tree with its top-level CMakeLists.txt.
+  local listing
+  listing="$(tar -tzf "$part")" || { rm -f "$part"; die "source: $name is not a gzip tar"; }
+  grep -qE '^[^/]+/CMakeLists\.txt$' <<<"$listing" ||
+    { rm -f "$part"; die "source: $name has no top-level CMakeLists.txt"; }
+  mv -f "$part" "$SOURCE_OUT/$name"
+  say "source: $SOURCE_OUT/$name ($SOURCE_HOW; sha256 $(sha256_of "$SOURCE_OUT/$name"); ${#BUILD_INFOS[@]} BUILD_INFO checked)"
+}
+
+if [[ "$MODE" == source ]]; then
+  publish_source
+  exit 0
+fi
+
 # Unpacks the pinned source into $1 (which must not exist) and sets SOURCE_HOW.
 unpack_source() {
   local dest="$1"
@@ -354,7 +446,8 @@ check_install() {
   local prefix="$1" kind="$2" tk ext
   local header="$prefix/include/opencascade/Standard_Version.hxx"
   [[ -f "$header" ]] || die "$kind: no headers in $prefix/include/opencascade"
-  grep -q "define OCC_VERSION_COMPLETE \"$VERSION\"" "$header" ||
+  # A modified tree may carry another version number; the pinned one may not.
+  [[ -n "$MODIFIED_SRC" ]] || grep -q "define OCC_VERSION_COMPLETE \"$VERSION\"" "$header" ||
     die "$kind: the headers in $prefix are not OpenCascade $VERSION"
   for tk in $LICENCE_TEXTS; do
     [[ -f "$prefix/$LICENCE_DIR/$tk" ]] || die "$kind: missing $prefix/$LICENCE_DIR/$tk"
@@ -444,7 +537,7 @@ build_kind() {
   local key
   key="$(key_of "$kind")"
 
-  if [[ -z "${FORCE:-}" && -f "$stamp" && "$(sed -n 's/^key=//p' "$stamp")" == "$key" ]]; then
+  if [[ -z "${FORCE:-}" && -z "$MODIFIED_SRC" && -f "$stamp" && "$(sed -n 's/^key=//p' "$stamp")" == "$key" ]]; then
     check_install "$prefix" "$kind"
     touch "$stamp"
     say "$kind: current ($prefix)"
@@ -474,13 +567,21 @@ build_kind() {
   mkdir -p "$work"
   : >"$log"
 
-  unpack_source "$work/src"
+  # A modified tree is configured where it is (the build is out of source).
+  local src="$work/src"
+  if [[ -n "$MODIFIED_SRC" ]]; then
+    src="$MODIFIED_SRC"
+    SOURCE_HOW="modified tree $MODIFIED_SRC"
+    say "$kind: building a MODIFIED OpenCascade from $MODIFIED_SRC (RW_OCCT_SOURCE)"
+  else
+    unpack_source "$src"
+  fi
   say "$kind: source from $SOURCE_HOW"
   local source_kib
-  source_kib="$(kib_of "$work/src")"
+  source_kib="$(kib_of "$src")"
 
   set_options "$kind"
-  cmake -S "$work/src" -B "$work/cmake" -G "Unix Makefiles" \
+  cmake -S "$src" -B "$work/cmake" -G "Unix Makefiles" \
     "${OPTS[@]}" "-DINSTALL_DIR=$staging" >>"$log" 2>&1 ||
     { tail -n 40 "$log" >&2; die "$kind: configure failed (log: $log)"; }
   # Upstream's release default defines No_Exception, which removes the checks
@@ -501,7 +602,7 @@ build_kind() {
   local text
   mkdir -p "$staging/$LICENCE_DIR"
   for text in $LICENCE_TEXTS; do
-    [[ -f "$staging/$LICENCE_DIR/$text" ]] || cp "$work/src/$text" "$staging/$LICENCE_DIR/$text"
+    [[ -f "$staging/$LICENCE_DIR/$text" ]] || cp "$src/$text" "$staging/$LICENCE_DIR/$text"
   done
 
   check_install "$staging" "$kind"
@@ -510,9 +611,15 @@ build_kind() {
   build_kib="$(kib_of "$work/cmake")"
   install_kib="$(kib_of "$staging")"
   seconds=$((SECONDS - started))
+  local modified=no
+  [[ -z "$MODIFIED_SRC" ]] || modified=yes
   {
-    printf 'OpenCascade %s, built by scripts/build-occt.sh\n' "$VERSION"
-    printf 'tag=%s\ncommit=%s\nsource=%s\n' "$TAG" "$COMMIT" "$SOURCE_HOW"
+    if [[ "$modified" == yes ]]; then
+      printf 'OpenCascade, MODIFIED (not the pinned %s), built by scripts/build-occt.sh\n' "$VERSION"
+    else
+      printf 'OpenCascade %s, built by scripts/build-occt.sh\n' "$VERSION"
+    fi
+    printf 'tag=%s\ncommit=%s\nsource=%s\nmodified=%s\n' "$TAG" "$COMMIT" "$SOURCE_HOW" "$modified"
     printf 'kind=%s\n' "$kind"
     printf 'system=%s %s\n' "$OS" "$(uname -m)"
     printf 'compiler=%s\n' "$("$cxx" --version | sed -n 1p)"
@@ -521,7 +628,9 @@ build_kind() {
     printf 'wall_seconds=%s\n' "$seconds"
     printf 'source_kib=%s\nbuild_kib=%s\ninstall_kib=%s\n' "$source_kib" "$build_kib" "$install_kib"
     printf 'libraries=%s\n' "$(lib_count "$staging" "$kind")"
-    printf 'options=%s\n' "${OPTS[*]}"
+    # Shell-quoted (printf %q), so the options come back whole:
+    #   eval "set -- $(sed -n 's/^options=//p' BUILD_INFO)"; cmake ... "$@"
+    printf 'options=%s\n' "$(printf '%q ' "${OPTS[@]}" | sed 's/ $//')"
   } >"$staging/BUILD_INFO"
 
   if [[ -z "${RW_OCCT_KEEP_BUILD:-}" ]]; then

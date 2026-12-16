@@ -403,12 +403,49 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Only what the OpenCascade source step runs. First, because checkout
+      # cleans the folder it checks out into.
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            scripts/build-occt.sh
+            third_party/occt/PIN
+          sparse-checkout-cone-mode: false
+
       - name: Download
         uses: actions/download-artifact@v8
         with:
           pattern: release-*
           merge-multiple: true
           path: release
+
+      - name: Download OpenCascade builds
+        uses: actions/download-artifact@v8
+        with:
+          pattern: occt-*
+          path: ${{ runner.temp }}/occt
+
+      # LGPL-2.1 section 6: every binary here links OpenCascade statically, so
+      # its corresponding source goes out from the same place, as an asset
+      # (listed in SHA256SUMS below; NOTICE.md names it). The script writes
+      # the PIN's archive (sha256-checked, or `git archive` of the pinned
+      # commit) and first checks that each OpenCascade build of this run was
+      # of that pinned, unmodified source.
+      - name: OpenCascade source
+        run: |
+          infos=()
+          for packed in "$RUNNER_TEMP"/occt/*/occt-static.tar.gz; do
+            [[ -f "$packed" ]] || continue
+            dir="${packed%/*}"
+            tar -xzf "$packed" -C "$dir" static/BUILD_INFO
+            infos+=("$dir/static/BUILD_INFO")
+          done
+          if [[ ${#infos[@]} -eq 0 ]]; then
+            echo "::error::No OpenCascade build in this run, so no source to publish beside the binaries."
+            exit 1
+          fi
+          scripts/build-occt.sh source release "${infos[@]}"
 
       - name: Checksums
         working-directory: release
@@ -444,6 +481,9 @@ jobs:
             fi
             if compgen -G "release/rocketwright-kit-*.tar.gz" >/dev/null; then
               echo "- CLI kit (macOS Apple Silicon): \`$(basename release/rocketwright-kit-*.tar.gz)\`: \`bin/rocketwright\` (also \`bin/rw\`, native CEA and STEP export), the headless renderer, and the agent docs"
+            fi
+            if compgen -G "release/opencascade-*-source.tar.gz" >/dev/null; then
+              echo "- \`$(basename release/opencascade-*-source.tar.gz)\`: the source of OpenCascade (LGPL-2.1 with the Open CASCADE exception), which the app and the kit link for STEP export; NOTICE.md says how to relink with your own build"
             fi
             echo "- \`SHA256SUMS\`: \`shasum -a 256 -c SHA256SUMS\`"
             [[ -z "$linux_why" ]] || echo "- No Linux desktop build this time: $linux_why."

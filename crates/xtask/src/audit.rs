@@ -21,7 +21,10 @@
 //!   build-provenance marker (its file bytes are read, it is never run);
 //! - **ork**: an `.ork` file is tracked (or untracked and not ignored);
 //! - **motor-provenance**: a file under `lib/motors/` has a sha256 that its
-//!   nearest `PROVENANCE.md` does not list.
+//!   nearest `PROVENANCE.md` does not list;
+//! - **panic**: a profile that can build `rw-cli` has `panic = "abort"` (from
+//!   the manifest, `.cargo/config.toml`, the environment, `--config` or
+//!   rustflags), which would let a kernel panic kill the sidecar (R4.6).
 //!
 //! `--self-test` builds a good and a bad fixture repository in a temp dir and
 //! checks that the good one passes and the bad one trips every check (and that
@@ -153,11 +156,12 @@ pub enum Check {
     Doubles,
     Ork,
     MotorProvenance,
+    Panic,
     Io,
 }
 
 impl Check {
-    pub const ALL: [Check; 7] = [
+    pub const ALL: [Check; 8] = [
         Check::Denylist,
         Check::Citation,
         Check::Notice,
@@ -165,6 +169,7 @@ impl Check {
         Check::Doubles,
         Check::Ork,
         Check::MotorProvenance,
+        Check::Panic,
     ];
 
     pub fn name(self) -> &'static str {
@@ -176,6 +181,7 @@ impl Check {
             Check::Doubles => "doubles",
             Check::Ork => "ork",
             Check::MotorProvenance => "motor-provenance",
+            Check::Panic => "panic",
             Check::Io => "io",
         }
     }
@@ -232,6 +238,7 @@ pub fn run(root: &Path, scope: Scope) -> Vec<Finding> {
         out.extend(check_notice(root, &files, &texts));
         out.extend(check_cargo_tree(root));
         out.extend(check_release_commands(&texts));
+        out.extend(check_panic_profiles(&texts));
         out.extend(check_binary_provenance(root, &audit_target_dir(root)));
         out.extend(check_ork(&files));
         out.extend(check_motor_provenance(root, &files));
@@ -1263,6 +1270,298 @@ pub fn check_release_commands(texts: &BTreeMap<String, String>) -> Vec<Finding> 
     out
 }
 
+// ---- panic strategy ----------------------------------------------------------------
+
+/// Files whose lines run cargo: the same set `check_release_commands` reads,
+/// plus the CI workflows.
+fn is_command_file(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file == "Makefile"
+        || file.ends_with(".mk")
+        || file == "package.json"
+        || path.starts_with("scripts/")
+        || path.starts_with(".github/")
+}
+
+/// The command files' lines, with `\` continuations joined: `(path:line, text)`.
+fn command_lines(texts: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (path, text) in texts.iter().filter(|(p, _)| is_command_file(p)) {
+        let mut start = 0;
+        let mut acc = String::new();
+        for (i, line) in text.lines().enumerate() {
+            if acc.is_empty() {
+                start = i + 1;
+            }
+            match line.trim_end().strip_suffix('\\') {
+                Some(head) => {
+                    acc.push_str(head);
+                    acc.push(' ');
+                }
+                None => {
+                    acc.push_str(line);
+                    out.push((format!("{path}:{start}"), std::mem::take(&mut acc)));
+                }
+            }
+        }
+        if !acc.is_empty() {
+            out.push((format!("{path}:{start}"), acc));
+        }
+    }
+    out
+}
+
+/// A command that builds only for wasm32, never the CLI.
+fn wasm_only(line: &str) -> bool {
+    line.contains("wasm32")
+        && !line.contains("rw-cli")
+        && !line.contains("--workspace")
+        && !line.contains("--all")
+}
+
+/// The value after a key: `=`, `:`, spaces and quotes skipped.
+fn value_after(rest: &str) -> &str {
+    rest.trim_start_matches(|c: char| c.is_whitespace() || "=:\"'\\".contains(c))
+}
+
+/// The profile names `--profile <name>` or `--profile=<name>` builds on this line.
+fn profiles_named(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some(i) = rest.find("--profile") {
+        rest = &rest[i + "--profile".len()..];
+        let Some(arg) = rest.strip_prefix('=').or_else(|| rest.strip_prefix(' ')) else {
+            continue;
+        };
+        let arg = arg.trim_start().trim_start_matches(['"', '\'']);
+        let end = arg
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(arg.len());
+        if end > 0 {
+            out.push(&arg[..end]);
+        }
+    }
+    out
+}
+
+/// Profiles that set `panic = "abort"` from the environment or `--config` on
+/// this line: `CARGO_PROFILE_<NAME>_PANIC=abort`, `profile.<name>.panic="abort"`.
+fn env_abort_profiles(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some(i) = rest.find("CARGO_PROFILE_") {
+        rest = &rest[i + "CARGO_PROFILE_".len()..];
+        let name_end = rest
+            .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+            .unwrap_or(rest.len());
+        if let Some(name) = rest[..name_end].strip_suffix("_PANIC")
+            && value_after(&rest[name_end..]).starts_with("abort")
+        {
+            out.push(name.to_ascii_lowercase().replace('_', "-"));
+        }
+    }
+    let mut rest = line;
+    while let Some(i) = rest.find("profile.") {
+        rest = &rest[i + "profile.".len()..];
+        let name_end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(rest.len());
+        if let Some(after) = rest[name_end..].strip_prefix(".panic")
+            && value_after(after).starts_with("abort")
+        {
+            out.push(rest[..name_end].to_string());
+        }
+    }
+    out
+}
+
+/// One profile's own `panic` and `inherits`, with where `panic` is set.
+#[derive(Default)]
+struct ProfileSetting {
+    panic: Option<(String, String)>,
+    inherits: Option<String>,
+}
+
+/// `path:line` of `[profile.<name>]` in `text` (or the path alone).
+fn profile_location(path: &str, text: &str, name: &str) -> String {
+    let header = format!("[profile.{name}]");
+    match text.lines().position(|l| l.trim() == header) {
+        Some(i) => format!("{path}:{}", i + 1),
+        None => path.to_string(),
+    }
+}
+
+/// `panic = "abort"` makes a panic end the process. The export runs each solid
+/// under `catch_unwind` and reports a kernel panic as an error naming the
+/// component (R4.6); in a binary that aborts, the same panic kills the
+/// sidecar and the app's session with it. So every profile that can build
+/// `rw-cli` must unwind: `dev`, `release`, `test` and `bench` always, and a
+/// custom profile unless every command that names it builds only for wasm32.
+/// Profiles come from the root manifest and `.cargo/config.toml` (which wins),
+/// `inherits` chains are followed, and command lines that set
+/// `CARGO_PROFILE_<NAME>_PANIC`, `--config profile.<name>.panic` or
+/// `-C panic=abort` in rustflags count too.
+pub fn check_panic_profiles(texts: &BTreeMap<String, String>) -> Vec<Finding> {
+    const BUILTIN: [&str; 4] = ["dev", "release", "test", "bench"];
+    let mut out = Vec::new();
+    let mut settings: BTreeMap<String, ProfileSetting> = BTreeMap::new();
+    for path in ["Cargo.toml", ".cargo/config", ".cargo/config.toml"] {
+        let Some(text) = texts.get(path) else {
+            continue;
+        };
+        let doc: toml::Table = match text.parse() {
+            Ok(d) => d,
+            Err(e) => {
+                out.push(finding(Check::Panic, path, format!("cannot parse: {e}")));
+                continue;
+            }
+        };
+        if let Some(profiles) = doc.get("profile").and_then(toml::Value::as_table) {
+            for (name, table) in profiles {
+                let s = settings.entry(name.clone()).or_default();
+                if let Some(p) = table.get("panic").and_then(toml::Value::as_str) {
+                    s.panic = Some((p.to_string(), profile_location(path, text, name)));
+                }
+                if let Some(i) = table.get("inherits").and_then(toml::Value::as_str) {
+                    s.inherits = Some(i.to_string());
+                }
+            }
+        }
+        if path.starts_with(".cargo/") {
+            let mut flags: Vec<(String, &toml::Value)> = Vec::new();
+            if let Some(v) = doc.get("build").and_then(|b| b.get("rustflags")) {
+                flags.push(("build".into(), v));
+            }
+            if let Some(targets) = doc.get("target").and_then(toml::Value::as_table) {
+                for (t, table) in targets {
+                    if let Some(v) = table.get("rustflags") {
+                        flags.push((format!("target.{t}"), v));
+                    }
+                }
+            }
+            for (key, v) in flags {
+                let joined = match v {
+                    toml::Value::String(s) => s.clone(),
+                    toml::Value::Array(a) => a
+                        .iter()
+                        .filter_map(toml::Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => String::new(),
+                };
+                if joined.replace(' ', "").contains("panic=abort") && !key.contains("wasm32") {
+                    out.push(finding(
+                        Check::Panic,
+                        path,
+                        format!(
+                            "`{key}.rustflags` passes `-C panic=abort`, which reaches rw-cli; a kernel panic would kill the sidecar instead of failing the export (R4.6)"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    // Built-in parents: `test` inherits `dev`, `bench` inherits `release`.
+    let parent = |name: &str| -> Option<String> {
+        match settings.get(name).and_then(|s| s.inherits.clone()) {
+            Some(p) => Some(p),
+            None => match name {
+                "test" => Some("dev".into()),
+                "bench" => Some("release".into()),
+                _ => None,
+            },
+        }
+    };
+    let lines = command_lines(texts);
+    let mut names: BTreeSet<String> = settings.keys().cloned().collect();
+    names.extend(BUILTIN.iter().map(|s| s.to_string()));
+    let mut reported = BTreeSet::new();
+    for name in &names {
+        // Where the effective `panic` comes from, following `inherits`.
+        let mut seen = BTreeSet::new();
+        let mut at = name.clone();
+        let abort_at = loop {
+            if !seen.insert(at.clone()) {
+                out.push(finding(
+                    Check::Panic,
+                    "Cargo.toml",
+                    format!("profile `{name}` inherits in a cycle"),
+                ));
+                break None;
+            }
+            if let Some((p, loc)) = settings.get(&at).and_then(|s| s.panic.clone()) {
+                break (p == "abort").then(|| (loc, at.clone()));
+            }
+            match parent(&at) {
+                Some(p) => at = p,
+                None => break None,
+            }
+        };
+        let Some((loc, set_on)) = abort_at else {
+            continue;
+        };
+        if BUILTIN.contains(&name.as_str()) {
+            // `bench` inherits `release`: one finding where the abort is set.
+            if reported.insert(loc.clone()) {
+                out.push(finding(
+                    Check::Panic,
+                    loc,
+                    format!(
+                        "profile `{set_on}` has `panic = \"abort\"`, and `{name}` builds rw-cli with it: the export's catch_unwind (R4.6) needs it to unwind"
+                    ),
+                ));
+            }
+            continue;
+        }
+        let uses: Vec<&(String, String)> = lines
+            .iter()
+            .filter(|(_, l)| profiles_named(l).contains(&name.as_str()))
+            .collect();
+        if uses.is_empty() {
+            out.push(finding(
+                Check::Panic,
+                loc,
+                format!(
+                    "profile `{name}` has `panic = \"abort\"` and no command builds it for wasm32 only; a profile that can build rw-cli must unwind (R4.6)"
+                ),
+            ));
+        }
+        for (use_at, _) in uses.iter().filter(|(_, l)| !wasm_only(l)) {
+            out.push(finding(
+                Check::Panic,
+                use_at.clone(),
+                format!(
+                    "this command builds with profile `{name}`, which has `panic = \"abort\"`, and not for wasm32 only; a profile that can build rw-cli must unwind (R4.6)"
+                ),
+            ));
+        }
+    }
+
+    for (at, line) in &lines {
+        if wasm_only(line) {
+            continue;
+        }
+        for name in env_abort_profiles(line) {
+            out.push(finding(
+                Check::Panic,
+                at.clone(),
+                format!(
+                    "sets profile `{name}` to `panic = \"abort\"` for a build that is not wasm32 only; rw-cli must unwind (R4.6)"
+                ),
+            ));
+        }
+        if line.replace(' ', "").contains("panic=abort") {
+            out.push(finding(
+                Check::Panic,
+                at.clone(),
+                "passes `-C panic=abort` to a build that is not wasm32 only; rw-cli must unwind (R4.6)",
+            ));
+        }
+    }
+    out
+}
+
 /// The cargo target dir the audit inspects for `root`: `$CARGO_TARGET_DIR`
 /// (relative to `root`) for this repository, `<root>/target` for any other
 /// root (the self-test fixtures).
@@ -1834,6 +2133,162 @@ pub fn physics(a: f64) -> f64 {
         );
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].location, "rw-aero");
+    }
+
+    fn panic_findings(files: &[(&str, &str)]) -> Vec<Finding> {
+        let texts: BTreeMap<String, String> = files
+            .iter()
+            .map(|(p, t)| (p.to_string(), t.to_string()))
+            .collect();
+        check_panic_profiles(&texts)
+    }
+
+    const WASM_PROFILE: &str =
+        "[profile.wasm]\ninherits = \"release\"\nopt-level = \"z\"\npanic = \"abort\"\n";
+    const WASM_BUILD: &str =
+        "cargo build -p rw-wasm --profile wasm --target wasm32-unknown-unknown\n";
+
+    #[test]
+    fn a_wasm_only_abort_profile_passes() {
+        let f = panic_findings(&[
+            ("Cargo.toml", WASM_PROFILE),
+            ("scripts/build-wasm.sh", WASM_BUILD),
+            (
+                "docs/dev/solid-kernel.md",
+                "Never set `panic = \"abort\"`.\n",
+            ),
+        ]);
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
+    fn the_profiles_that_build_the_cli_must_unwind() {
+        for name in ["release", "dev", "test", "bench"] {
+            let manifest = format!("[workspace]\n\n[profile.{name}]\npanic = \"abort\"\n");
+            let f = panic_findings(&[("Cargo.toml", &manifest)]);
+            assert_eq!(f.len(), 1, "{name}: {f:?}");
+            assert_eq!(f[0].check, Check::Panic);
+            assert_eq!(f[0].location, "Cargo.toml:3", "{name}");
+            assert!(f[0].message.contains(name), "{f:?}");
+        }
+        // Cargo's own config file sets profiles too, and wins over the manifest.
+        let f = panic_findings(&[
+            ("Cargo.toml", "[profile.release]\npanic = \"unwind\"\n"),
+            (
+                ".cargo/config.toml",
+                "[profile.release]\npanic = \"abort\"\n",
+            ),
+        ]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].location, ".cargo/config.toml:1");
+        let f = panic_findings(&[
+            ("Cargo.toml", "[profile.release]\npanic = \"abort\"\n"),
+            (
+                ".cargo/config.toml",
+                "[profile.release]\npanic = \"unwind\"\n",
+            ),
+        ]);
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
+    fn a_custom_abort_profile_must_build_only_wasm() {
+        // Inherited abort, used for the CLI.
+        let f = panic_findings(&[
+            (
+                "Cargo.toml",
+                &format!("{WASM_PROFILE}[profile.dist]\ninherits = \"wasm\"\n"),
+            ),
+            ("scripts/build-wasm.sh", WASM_BUILD),
+            (
+                "Makefile",
+                "dist:\n\tcargo build -p rw-cli \\\n\t  --profile dist\n",
+            ),
+        ]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].message.contains("`dist`"), "{f:?}");
+        // An abort profile that no command builds could build anything.
+        let f = panic_findings(&[("Cargo.toml", WASM_PROFILE)]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        // The wasm profile used for a native build.
+        let f = panic_findings(&[
+            ("Cargo.toml", WASM_PROFILE),
+            ("scripts/build-wasm.sh", WASM_BUILD),
+            (
+                ".github/workflows/x.yml",
+                "run: cargo build --profile=wasm --workspace\n",
+            ),
+        ]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].location, ".github/workflows/x.yml:1");
+        // An inherits cycle is reported, not followed forever.
+        let f = panic_findings(&[(
+            "Cargo.toml",
+            "[profile.a]\ninherits = \"b\"\n[profile.b]\ninherits = \"a\"\n",
+        )]);
+        assert!(f.iter().all(|f| f.check == Check::Panic), "{f:?}");
+    }
+
+    #[test]
+    fn abort_from_the_environment_or_rustflags_is_refused() {
+        let cases = [
+            (
+                "Makefile",
+                "release:\n\tCARGO_PROFILE_RELEASE_PANIC=abort cargo build --release\n",
+            ),
+            (
+                "scripts/x.sh",
+                "export CARGO_PROFILE_RELEASE_PANIC='abort'\n",
+            ),
+            (
+                "scripts/x.sh",
+                "cargo build --config 'profile.release.panic=\"abort\"'\n",
+            ),
+            (
+                "scripts/x.sh",
+                "RUSTFLAGS=\"-C panic=abort\" cargo build -p rw-cli\n",
+            ),
+            (".github/workflows/r.yml", "  RUSTFLAGS: -Cpanic=abort\n"),
+            (
+                ".cargo/config.toml",
+                "[build]\nrustflags = [\"-C\", \"panic=abort\"]\n",
+            ),
+            (
+                ".cargo/config.toml",
+                "[target.aarch64-apple-darwin]\nrustflags = [\"-Cpanic=abort\"]\n",
+            ),
+        ];
+        for (path, text) in cases {
+            let f = panic_findings(&[(path, text)]);
+            assert_eq!(f.len(), 1, "{path}: {text}: {f:?}");
+            assert_eq!(f[0].check, Check::Panic);
+        }
+        // wasm32 only: fine.
+        for (path, text) in [
+            (
+                ".cargo/config.toml",
+                "[target.wasm32-unknown-unknown]\nrustflags = [\"-C\", \"panic=abort\"]\n",
+            ),
+            (
+                "scripts/x.sh",
+                "RUSTFLAGS=\"-C panic=abort\" cargo build -p rw-wasm --target wasm32-unknown-unknown\n",
+            ),
+            (
+                "scripts/x.sh",
+                "CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release\n",
+            ),
+        ] {
+            let f = panic_findings(&[(path, text)]);
+            assert!(f.is_empty(), "{path}: {text}: {f:?}");
+        }
+    }
+
+    #[test]
+    fn this_repository_unwinds() {
+        let root = repo_root();
+        let files = list_files(&root).unwrap();
+        let f = check_panic_profiles(&read_texts(&root, &files));
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]

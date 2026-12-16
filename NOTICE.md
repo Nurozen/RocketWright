@@ -145,22 +145,35 @@ The OpenCascade in a RocketWright release is the unmodified upstream
 release named in `third_party/occt/PIN` at the release's tag: today tag
 `V8_0_2`, commit `83f9abe9477af36e4ca218e1468068aed052779f` of
 <https://github.com/Open-Cascade-SAS/OCCT>. That commit is the exact
-corresponding source; the PIN also records GitHub's archive of the tag
+corresponding source. Each release publishes it beside its binaries, from
+the same release page, as the asset `opencascade-V8_0_2-source.tar.gz`
+(listed in the release's `SHA256SUMS`): GitHub's archive of the tag that the
+PIN records
 (<https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V8_0_2.tar.gz>,
-sha256 `4b3ecaa559cd4f772a8a763668ca692bf79a36b05c41e8871139eb8d4625de9c`).
+sha256 `4b3ecaa559cd4f772a8a763668ca692bf79a36b05c41e8871139eb8d4625de9c`),
+or, should GitHub no longer serve those bytes, `git archive` of the pinned
+commit. Before publishing, the release job checks that each OpenCascade
+build in the release was of that pinned, unmodified source;
+`scripts/build-occt.sh source <dir>` writes the same archive.
 `scripts/build-occt.sh` is the complete build recipe (configure options,
 compiler flags, the toolkits built), and each install records them in
-`BUILD_INFO`. RocketWright's own source, the C++ shim included, is public
+`BUILD_INFO` (the release jobs print it in their logs). RocketWright's own source, the C++ shim included, is public
 under AGPL-3.0-or-later at <https://github.com/Nurozen/RocketWright>; the
 release tag `v<version>` is the source of that release.
 
 To run RocketWright with a modified OpenCascade (LGPL-2.1 section 6):
 
 1. Check out RocketWright at the release tag and build your OpenCascade
-   into `<root>/static` (or `<root>/shared`) with upstream's Unix install
-   layout (`include/opencascade/`, `lib/`). For the release's configuration,
-   pass CMake the options `scripts/build-occt.sh` passes for the pinned
-   source (the `options=` line of its `BUILD_INFO`).
+   with the release's configuration:
+   `RW_OCCT_SOURCE=<your source tree> RW_OCCT_ROOT=<root> scripts/build-occt.sh static`
+   (or `shared`). It configures your tree with the options the release
+   used, installs into `<root>/static` with upstream's Unix layout
+   (`include/opencascade/`, `lib/`), and records the build as modified in
+   `<root>/static/BUILD_INFO`. To run CMake yourself instead, the `options=`
+   line of a `BUILD_INFO` is shell-quoted:
+   `eval "set -- $(sed -n 's/^options=//p' BUILD_INFO)"`, then
+   `cmake -S <your source tree> -B <build> "$@" -DINSTALL_DIR=<root>/static`,
+   `cmake --build <build>` and `cmake --install <build>`.
 2. Relink: `RW_OCCT_ROOT=<root> cargo build --release -p rw-cli --features
    step --bin rocketwright` (the kit's binary: `--features cea,step`; add
    `RW_OCCT_LINK=shared` to load OpenCascade as shared libraries instead,

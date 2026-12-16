@@ -140,7 +140,14 @@ fn good_fixture() -> Files {
     ));
     f.push((
         "Makefile".into(),
-        "release:\n\tcargo build --release\ntest:\n\tcargo test --features doubles\n".into(),
+        "release:\n\tcargo build --release\ntest:\n\tcargo test --features doubles\n\
+         wasm:\n\tcargo build -p rw-aero --profile wasm --target wasm32-unknown-unknown\n"
+            .into(),
+    ));
+    // Panic: an aborting profile that only wasm32 builds use is allowed.
+    f.push((
+        ".cargo/config.toml".into(),
+        "[profile.wasm]\ninherits = \"release\"\npanic = \"abort\"\n".into(),
     ));
     f.push((
         "tests/oracle/denylist.or.txt".into(),
@@ -251,6 +258,11 @@ fn bad_fixture() -> Files {
         "Makefile".into(),
         "release:\n\tcargo build --release --features rw-aero/doubles\n".into(),
     ));
+    // Panic: the release profile aborts, so a kernel panic would kill the sidecar.
+    f.push((
+        ".cargo/config.toml".into(),
+        "[profile.release]\npanic = \"abort\"\n".into(),
+    ));
     motor(
         &mut f,
         "RW_T2G.rse",
@@ -338,6 +350,7 @@ fn self_test_in(base: &Path) -> Result<(), String> {
         (Check::Doubles, 4), // default feature, release command, doubles binary, unmarked binary
         (Check::Ork, 1),     // tracked .ork (the ignored cache copy is fine)
         (Check::MotorProvenance, 1), // wrong sha256
+        (Check::Panic, 1),   // release profile aborts (bench inherits it: one finding)
     ];
     for (check, n) in expect {
         let got = bf.iter().filter(|f| f.check == check).count();

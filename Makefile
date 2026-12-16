@@ -192,6 +192,7 @@ occt:
 # never replaces a folder it did not make, and an install path with spaces works.
 check-scripts:
 	scripts/step/build-occt-test.sh
+	scripts/build-occt-recipe-test.sh
 
 # Prerequisites run left to right (no -j): Rust, schema drift, wasm, then TS
 # (schema-check and check-ts vendor Lecturn first when its stamp is stale).
