@@ -98,6 +98,7 @@ check-rust:
 	$(CARGO) test --workspace
 	$(CARGO) test -p rw-liquid --features acceptance
 	$(MAKE) solid-wasm-test
+	$(MAKE) check-scripts
 	$(MAKE) audit
 	$(MAKE) docs-check
 
@@ -175,19 +176,22 @@ $(LECTURN_STAMP): vendor/lecturn/PIN scripts/vendor-lecturn.sh app/packages/ui/g
 # sha256, else the pinned commit by git) and builds it into one prefix per
 # link kind under RW_OCCT_ROOT, the one variable the linking build scripts
 # read. Needs a C++17 compiler and cmake; nothing else in the repo needs this
-# target. Each prefix's .stamp is the make stamp and also holds the script's
-# key (the pin plus every configure option): the rule re-runs when PIN or the
-# script changes, and the script rebuilds only when the key changed.
+# target. The script decides what is current: each prefix's .stamp holds its
+# key (the pin plus every configure option), and a kind whose key matches is
+# a no-op. The stamps are not make targets, so RW_OCCT_ROOT may hold spaces
+# (make splits target names on them); every recipe here quotes it.
 #   OCCT_KINDS=static   build one kind (default: static shared)
 #   FORCE=1             rebuild
 RW_OCCT_ROOT ?= $(CURDIR)/third_party/occt/install
 OCCT_KINDS ?= static shared
-OCCT_STAMPS := $(foreach kind,$(OCCT_KINDS),$(RW_OCCT_ROOT)/$(kind)/.stamp)
-.PHONY: occt occt-force
-occt: $(OCCT_STAMPS)
-occt-force:
-$(OCCT_STAMPS): third_party/occt/PIN scripts/build-occt.sh $(if $(FORCE),occt-force)
-	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" scripts/build-occt.sh $(notdir $(patsubst %/.stamp,%,$@))
+.PHONY: occt check-scripts
+occt:
+	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" $(if $(FORCE),FORCE=1) scripts/build-occt.sh $(OCCT_KINDS)
+
+# Shell tests of the scripts that act on folders outside target/: build-occt.sh
+# never replaces a folder it did not make, and an install path with spaces works.
+check-scripts:
+	scripts/step/build-occt-test.sh
 
 # Prerequisites run left to right (no -j): Rust, schema drift, wasm, then TS
 # (schema-check and check-ts vendor Lecturn first when its stamp is stale).

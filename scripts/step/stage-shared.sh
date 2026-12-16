@@ -38,6 +38,14 @@ libdir=$(cd "$1" 2> /dev/null && pwd -P) || die "no lib dir $1"
 shift
 os=$(uname -s)
 
+# The run paths (LC_RPATH) of one Mach-O file, one per line, whole: `otool -l`
+# prints `path <path> (offset <n>)`, and a path may hold spaces.
+rpaths_of() {
+  local out
+  out=$(otool -l "$1")
+  awk '/cmd LC_RPATH/ { getline; getline; sub(/^[ \t]*path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print }' <<< "$out"
+}
+
 # The OpenCascade libraries one file names, one per line.
 deps_of() {
   local out
@@ -92,8 +100,7 @@ $(deps_of "$libdir/$n")"
   # 2. Relative run paths only.
   case "$os" in
     Darwin)
-      out=$(otool -l "$exe")
-      rpaths=$(awk '/cmd LC_RPATH/ { getline; getline; print $2 }' <<< "$out")
+      rpaths=$(rpaths_of "$exe")
       changed=0
       while IFS= read -r p; do
         [ -n "$p" ] || continue
@@ -102,8 +109,7 @@ $(deps_of "$libdir/$n")"
           *) install_name_tool -delete_rpath "$p" "$exe" 2> /dev/null; changed=1 ;;
         esac
       done <<< "$rpaths"
-      out=$(otool -l "$exe")
-      if ! awk '/cmd LC_RPATH/ { getline; getline; print $2 }' <<< "$out" | grep -qx '@loader_path'; then
+      if ! rpaths_of "$exe" | grep -qx '@loader_path'; then
         install_name_tool -add_rpath @loader_path "$exe"
         changed=1
       fi
@@ -122,10 +128,12 @@ $(deps_of "$libdir/$n")"
   # 3. The proof.
   case "$os" in
     Darwin)
-      out=$(otool -l "$exe")
-      bad=$(awk '/cmd LC_RPATH/ { getline; getline; print $2 }' <<< "$out" | grep -v -e '^@loader_path' -e '^@executable_path' || true)
+      bad=$(rpaths_of "$exe" | grep -v -e '^@loader_path' -e '^@executable_path' || true)
       [ -z "$bad" ] || die "$exe still searches $(echo "$bad" | tr '\n' ' ')"
-      for f in "$exe" $(for n in $seen; do echo "$dest/$n"; done); do
+      # The library names hold no spaces; $dest may.
+      files=("$exe")
+      for n in $seen; do files+=("$dest/$n"); done
+      for f in "${files[@]}"; do
         out=$(otool -L "$f")
         while IFS= read -r n; do
           [ -n "$n" ] || continue

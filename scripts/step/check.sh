@@ -9,7 +9,7 @@
 # 2. Runs the crate's tests twice: the ten reference solids (tests/cases.rs,
 #    trees lowered by rw-solid), the failure probes, the kit's lowered
 #    programs, a subprocess test that the kernel prints nothing, and the
-#    sweep of every exportable part (tests/sweep.rs: 2,331 solids, each
+#    sweep of every exportable part (tests/sweep.rs: over 2,000 solids, each
 #    against its mesh's volume, R9.6). Each run is its own process writing
 #    the ten STEP files to <out>/run1 and <out>/run2; the two must hold the
 #    same file list and the same bytes (the kernel keeps process-wide

@@ -43,6 +43,12 @@
 # Stamp: each prefix gets a .stamp holding a key (the pin plus every configure
 # option). A run whose key matches does nothing, so `make occt` twice is a
 # no-op and a CI job that restored the prefix from its cache skips the build.
+# The stamp is also how the script knows a prefix is its own: it refuses to
+# replace a prefix that is not empty and has no stamp (RW_OCCT_ROOT may point
+# anywhere, and a folder named `static` or `shared` there may be the user's).
+# A build installs into a staging folder beside the prefix and swaps it in
+# only once the install has passed its checks, so an interrupted run leaves
+# the old install, or none, never half of one.
 # After a successful install the build tree (about 1.2 GB with its copy of
 # the source) is deleted; the 45 MB tarball stays.
 #
@@ -388,6 +394,36 @@ check_install() {
   fi
 }
 
+# True when $1 is a stamp this script wrote: one line, `key=<sha256>`.
+our_stamp() {
+  [[ -f "$1" ]] && grep -Eqx 'key=[0-9a-f]{64}' "$1"
+}
+
+# Refuses to go on when the prefix holds anything this script did not make:
+# a prefix is replaced only when it is missing, empty, or carries our stamp.
+check_prefix_ours() {
+  local kind="$1" prefix="$2"
+  [[ -e "$prefix" || -L "$prefix" ]] || return 0
+  [[ -d "$prefix" && ! -L "$prefix" ]] ||
+    die "$kind: $prefix is not a folder this script made; refusing to replace it (move it, or set RW_OCCT_ROOT elsewhere)"
+  if [[ -z "$(ls -A "$prefix")" ]] || our_stamp "$prefix/.stamp"; then
+    return 0
+  fi
+  die "$kind: $prefix is not empty and has no .stamp from this script; refusing to replace it (move it, or set RW_OCCT_ROOT elsewhere)"
+}
+
+# The marker file of a staging folder, so a leftover one from an interrupted
+# run is recognised and removed, and nothing else is.
+STAGING_MARK=".rw-occt-staging"
+
+remove_leftover_staging() {
+  local kind="$1" old
+  for old in "$ROOT/.$kind.staging."*; do
+    [[ -d "$old" && ! -L "$old" && -f "$old/$STAGING_MARK" ]] || continue
+    rm -rf "$old"
+  done
+}
+
 check_free_disk() {
   [[ "$MIN_FREE_GIB" != 0 ]] || return 0
   mkdir -p "$BUILD_DIR"
@@ -414,6 +450,8 @@ build_kind() {
     say "$kind: current ($prefix)"
     return 0
   fi
+  # Before any tool, download or build: a prefix that is not ours stops here.
+  check_prefix_ours "$kind" "$prefix"
 
   need cmake "https://cmake.org; brew install cmake, apt-get install cmake"
   need make "Xcode command line tools, or apt-get install build-essential"
@@ -425,7 +463,14 @@ build_kind() {
   local started=$SECONDS
   say "$kind: building OpenCascade $VERSION ($TAG, $COMMIT) with $JOBS jobs"
   say "$kind: log $log"
-  rm -rf "$prefix" "$work"
+  # The install goes to a staging folder beside the prefix (same disk, so the
+  # swap is a rename); the prefix is touched only once it has passed.
+  mkdir -p "$ROOT"
+  remove_leftover_staging "$kind"
+  local staging="$ROOT/.$kind.staging.$$"
+  mkdir "$staging"
+  : >"$staging/$STAGING_MARK"
+  rm -rf "$work"
   mkdir -p "$work"
   : >"$log"
 
@@ -436,7 +481,7 @@ build_kind() {
 
   set_options "$kind"
   cmake -S "$work/src" -B "$work/cmake" -G "Unix Makefiles" \
-    "${OPTS[@]}" "-DINSTALL_DIR=$prefix" >>"$log" 2>&1 ||
+    "${OPTS[@]}" "-DINSTALL_DIR=$staging" >>"$log" 2>&1 ||
     { tail -n 40 "$log" >&2; die "$kind: configure failed (log: $log)"; }
   # Upstream's release default defines No_Exception, which removes the checks
   # the shim's error reporting relies on. Refuse a build that has it.
@@ -454,16 +499,16 @@ build_kind() {
   # Upstream's two licence texts travel with every install; upstream's own
   # install step puts them here, and this covers a version that does not.
   local text
-  mkdir -p "$prefix/$LICENCE_DIR"
+  mkdir -p "$staging/$LICENCE_DIR"
   for text in $LICENCE_TEXTS; do
-    [[ -f "$prefix/$LICENCE_DIR/$text" ]] || cp "$work/src/$text" "$prefix/$LICENCE_DIR/$text"
+    [[ -f "$staging/$LICENCE_DIR/$text" ]] || cp "$work/src/$text" "$staging/$LICENCE_DIR/$text"
   done
 
-  check_install "$prefix" "$kind"
+  check_install "$staging" "$kind"
 
   local build_kib install_kib seconds
   build_kib="$(kib_of "$work/cmake")"
-  install_kib="$(kib_of "$prefix")"
+  install_kib="$(kib_of "$staging")"
   seconds=$((SECONDS - started))
   {
     printf 'OpenCascade %s, built by scripts/build-occt.sh\n' "$VERSION"
@@ -475,15 +520,27 @@ build_kind() {
     printf 'jobs=%s\n' "$JOBS"
     printf 'wall_seconds=%s\n' "$seconds"
     printf 'source_kib=%s\nbuild_kib=%s\ninstall_kib=%s\n' "$source_kib" "$build_kib" "$install_kib"
-    printf 'libraries=%s\n' "$(lib_count "$prefix" "$kind")"
+    printf 'libraries=%s\n' "$(lib_count "$staging" "$kind")"
     printf 'options=%s\n' "${OPTS[*]}"
-  } >"$prefix/BUILD_INFO"
+  } >"$staging/BUILD_INFO"
 
   if [[ -z "${RW_OCCT_KEEP_BUILD:-}" ]]; then
     rm -rf "$work"
   fi
-  # Last, so an interrupted run never looks finished.
-  printf 'key=%s\n' "$key" >"$stamp"
+  # The stamp goes in last, then the swap: an interrupted run never leaves a
+  # prefix that looks finished. The old prefix is ours (checked above). The
+  # libraries' run paths are relative, so the rename moves a working install
+  # (upstream's CMake package files under lib/cmake name the staging folder;
+  # nothing here reads them).
+  rm -f "$staging/$STAGING_MARK"
+  printf 'key=%s\n' "$key" >"$staging/.stamp"
+  check_prefix_ours "$kind" "$prefix"
+  local old="$ROOT/.$kind.old.$$"
+  if [[ -e "$prefix" ]]; then
+    mv "$prefix" "$old"
+  fi
+  mv "$staging" "$prefix"
+  rm -rf "$old"
   say "$kind: installed $(lib_count "$prefix" "$kind") libraries in $prefix ($((seconds / 60)) min $((seconds % 60)) s; source $((source_kib / 1024)) MiB, build tree $((build_kib / 1024)) MiB, install $((install_kib / 1024)) MiB)"
 }
 

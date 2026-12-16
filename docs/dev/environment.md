@@ -482,8 +482,14 @@ in `third_party/occt/PIN`. Why, and how to move the pin:
   there is committed.
 - A second `make occt` does nothing: each install's `.stamp` holds the pin
   and every configure option. `FORCE=1` rebuilds.
-- `RW_OCCT_ROOT` moves the install; `RW_OCCT_LINK=shared` links the shared
-  libraries instead of the static archives. The build scripts read both.
+- `RW_OCCT_ROOT` moves the install (a path with spaces works);
+  `RW_OCCT_LINK=shared` links the shared libraries instead of the static
+  archives. The build scripts read both. The script replaces a
+  `<root>/static` or `<root>/shared` folder only when it is missing, empty,
+  or carries its own `.stamp`; anything else stops it before it fetches or
+  builds. It installs into a staging folder beside the prefix and swaps it
+  in once the install passes its checks. `make check-scripts` (part of
+  `check-rust`) tests both rules without building anything.
 - `make bin-step` builds the debug CLI with STEP into
   `target/rw-step/rocketwright`. `make dev` runs the plain sidecar, so its
   Fabricate tab shows STEP disabled. To try STEP in the app, run `make
