@@ -343,7 +343,7 @@ for (const need of ["bin/rocketwright", "NOTICE.md", "LICENSES/OpenCascade-LGPL-
   if (!existsSync(join(unpacked, need))) die(`resources lack ${need}`);
 }
 if (occtLink === "shared") {
-  const libs = readdirSync(join(unpacked, "bin")).filter((f) => /^libTK/.test(f));
+  const libs = readdirSync(join(unpacked, "bin")).filter((f) => f.startsWith("libTK"));
   if (libs.length === 0) die("resources/bin lacks the shared OpenCascade libraries");
   // The packaged binary starts from where it ships, with no loader path set.
   const v = spawnSync(join(unpacked, "bin/rocketwright"), ["--version"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin" } });

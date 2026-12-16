@@ -392,10 +392,10 @@ pub fn export_warnings(
                     W_LOOSE_PARTS,
                     solid.component_ids.first().map(String::as_str),
                     format!(
-                        "`{}` is {} separate pieces: {} do not all touch",
+                        "`{}` is {} separate pieces{}",
                         solid.name,
                         f.parts,
-                        solid.component_ids.join(", ")
+                        apart(&solid.component_ids)
                     ),
                 )
                 .with_hint(
@@ -529,6 +529,19 @@ pub fn step_volume(
             "{numbers}: past the tolerance by more than {}% of the part, so the exact solid has lost or gained material",
             100.0 * STEP_VOLUME_BROKEN_REL
         ))
+    }
+}
+
+/// Why a solid is in pieces, after its count: the merged components that are
+/// apart. One component in pieces (a cut went through it) has no such reason.
+fn apart(ids: &[String]) -> String {
+    match ids {
+        [] | [_] => String::new(),
+        [a, b] => format!(" because `{a}` and `{b}` do not touch"),
+        [most @ .., last] => {
+            let most: Vec<String> = most.iter().map(|id| format!("`{id}`")).collect();
+            format!(" because {} and `{last}` do not all touch", most.join(", "))
+        }
     }
 }
 

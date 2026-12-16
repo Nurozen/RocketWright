@@ -211,10 +211,9 @@ fn loose_parts_flags_a_merge_that_does_not_touch() {
     assert_eq!(w[0]["path"], "/c/ring_fwd");
     let m = w[0]["message"].as_str().unwrap();
     assert!(
-        m.contains("ring_fwd-merged") && m.contains("2 separate pieces"),
+        m == "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch",
         "{m}"
     );
-    assert!(m.contains("ring_fwd, ring_aft"), "{m}");
 
     // A merge whose parts touch is one piece and draws no warning.
     let v = dry(
