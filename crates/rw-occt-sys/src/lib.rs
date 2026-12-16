@@ -29,6 +29,7 @@
 
 #[cfg(feature = "step")]
 mod ffi;
+pub mod part21;
 #[cfg(feature = "step")]
 mod shim;
 

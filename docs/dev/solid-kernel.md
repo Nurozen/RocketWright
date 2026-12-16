@@ -87,7 +87,8 @@ Around the adapter:
 - **Panics.** `export_parts.rs` runs each solid under `catch_unwind` and
   turns a kernel panic into an export error naming the component. This only
   works because the native release profile unwinds; only the `wasm` profile
-  aborts. Never set `panic = "abort"` on a profile that builds the sidecar.
+  aborts. `cargo xtask audit` (check `panic`) refuses `panic = "abort"` on
+  any profile that can build the sidecar.
 - **Output check.** `mesh/check.rs` checks every solid on the positions as
   written: each directed edge once and its reverse once, no triangle with a
   repeated index or zero area, positive signed volume. STL is rounded to f32
@@ -110,21 +111,34 @@ Around the adapter:
 same order, and any step can fail with an error naming the component:
 
 1. Lower the placed tree to a B-rep program at the export's tolerance.
+   A sampled curve becomes a spline through some of its samples, refined
+   until it holds the tolerance between and beyond them (the lowering
+   module's doc gives the rule); where refining reaches its stated ceiling
+   the export is refused in plain words, never as an internal error.
 2. Build it.
 3. Check it: valid, closed, no edge on more than two faces, and the solid
    and shell counts of the settled plan (`ExportPlan::settle`): the parts
-   and closed shells of the same tree's mesh, counted independently, so a
-   merge whose parts do not touch, a part a cut splits and a cavity a cut
-   seals are all expected. Several solids take the kernel's split of the
-   shells when its total is the mesh's.
+   of the same tree's mesh and the closed shells of each
+   (`PlannedSolid::shells_per_solid`), counted independently, so a merge
+   whose parts do not touch, a part a cut splits and a cavity a cut seals
+   are all expected. Each solid's shells are compared, both lists sorted,
+   not only the total.
 4. Measure the volume and compare it with the mesh of the same tree. Past
    the tolerance it warns (`RW-W305`). Past 1% it is an error: a fuse that
    lost most of a solid still passes every count check.
 5. Write it with a fixed header: the file name, the epoch as time stamp, no
    author or organisation, so two runs give the same bytes.
-6. Read the bytes back and compare counts, faces per surface type, and
-   volume to 1e-6. Reading rebuilds the curves, which moves a sound solid by
-   up to 2.3e-8 in the sweep.
+6. Read the bytes back with none of the reader's repairs that change
+   geometry or topology, so the check sees the file as written, and compare
+   counts, faces per surface type, and volume to 1e-6. Reading rebuilds the curves, which
+   moves a sound solid by up to 2.3e-8 in the sweep.
+
+Identical solids of one export (the instances of a fin set, one file each)
+are built, checked and read back once; the others are only written again
+under their own names. The kernel's solid is held only for the length of
+that export and on its thread. Between calls the session keeps the last
+export's bytes, so a dry run followed by the write of the same plan builds
+once.
 
 Also:
 
@@ -138,9 +152,14 @@ Also:
   wrong one: a twisted solid, valid and closed but short of its volume.
   Instead the shim checks that each lateral face joins the two edges it was
   asked to, and refuses the loft otherwise.
-- A merge whose parts touch only along a line or at a point is an error
-  ("these parts share no volume"), since the welded mesh would fail the
-  output check.
+- A merge joins what the model mounts: fins, lugs and buttons are extended
+  into their parent by the fuse depth along its surface, tapered and curved
+  ones included, and an inner part whose outer surface fits a bore (a
+  coupler, ring or bulkhead in a tube, a mount in its rings) gets a band
+  that reaches the fuse depth into both. Parts that only touch with no such
+  rule (a nose shoulder inside the next tube), or touch only along a line or
+  at a point, are an error ("these parts share no volume"), since the welded
+  mesh would fail the output check.
 - `crates/rw-occt-sys/tests/sweep.rs` exports every exportable part of the
   fixtures, a spread of fins, noses and transitions, and the shapes the
   outside review found wrong, each settled as the product settles it, and
@@ -198,8 +217,12 @@ looks like as a solid. These rules fill the gaps.
   at the finest tolerance an export may ask (0.001 mm), and so at every
   one; the kit boattail's differs by a sliver, 0.755 mm of bore at its aft
   plane, about 15.6 mm^3. A steep or thick wall whose offset runs far past
-  an end plane, or a blunt narrow end whose offset loops, takes the model's
-  form. Deciding at the default tolerance would let a blunt transition pass
+  an end plane, an offset that would weld on a shoulder the model holds
+  apart, or a blunt end whose offset crosses itself at any tolerance takes
+  the model's form. A mesh would fill a crossing section by its winding
+  and a face cannot be made of it, so a part whose chosen section still
+  crosses itself (the model's own cavity folds over a bend tighter than the
+  wall) is refused by name in every format. Deciding at the default tolerance would let a blunt transition pass
   with the offset there and then be refused at a finer one. The choice
   ignores the requested tolerance, so a part has one shape in every export
   and format; the volume check at the export's own tolerance then still
@@ -267,9 +290,13 @@ fetches the commit with git and checks its id.
 - Licence: LGPL-2.1 with the Open CASCADE exception. It is linked as a
   library and never vendored, and its source is never read to write
   RocketWright code. Both licence texts are in `LICENSES/` and ship with the
-  app and the kit. Static linking is fine while RocketWright's source and
-  the pinned OpenCascade source are public, since a user can relink. If the
-  source ever stops being public, ship shared mode instead.
+  app and the kit. Static linking is fine while RocketWright's source is
+  public, since a user can relink (`NOTICE.md` gives the recipe;
+  `RW_OCCT_SOURCE` builds a modified tree with the release's options). Each
+  release publishes the pinned OpenCascade source beside its binaries
+  (`opencascade-<tag>-source.tar.gz`, from `scripts/build-occt.sh source`),
+  since a link to upstream's server is not access "from the same place". If
+  RocketWright's source ever stops being public, ship shared mode instead.
 
 To move the pin: change `tag`, `commit` and `sha256` together, run
 `make occt` (the stamp holds the pin, so it rebuilds), then `make

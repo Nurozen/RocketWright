@@ -265,7 +265,12 @@ pub(crate) fn api_error(e: &SolidError) -> ApiError {
                     None => e.message.clone(),
                 },
             ),
-            "export a component that has a solid of its own (see model_get)",
+            if e.in_cut() {
+                "give that cut a length and a diameter, or delete it: a part is never exported \
+                 without its cuts"
+            } else {
+                "export a component that has a solid of its own (see model_get)"
+            },
         ),
         // A shape the format or the model has no answer for: the message says
         // what to change, so it is the caller's to fix, not a fault to report.
@@ -286,7 +291,7 @@ pub(crate) fn api_error(e: &SolidError) -> ApiError {
         // The message names the two parts itself.
         SolidErrorKind::NoSharedVolume => with_hint(
             err(ApiErrorCode::InvalidInput, named(&e.message)),
-            "export them without merge, as one part each; a merge joins parts that overlap or are parent and child",
+            "export them without merge, as one part each; a merge fuses fins, lugs, buttons and inner parts that fit a bore into their parent, but other parts that only touch, such as a nose shoulder inside the next tube, cannot be joined",
         ),
         SolidErrorKind::StepUnavailable => with_hint(
             err(ApiErrorCode::InvalidInput, STEP_UNAVAILABLE),
@@ -323,32 +328,54 @@ pub(crate) fn api_error(e: &SolidError) -> ApiError {
 
 /// The plan for a part export: its solids, files, filled options and what
 /// was skipped. `step` says whether this build has the STEP backend.
+///
+/// The model is checked first: an evaluation error in anything the
+/// selection is built from refuses the export, its dry run and its preview
+/// with the model's own diagnostics, before a producer can fail on the
+/// stand-in value with an error of its own. The plan is checked again for
+/// what it brought (children, skipped parts) and for file names that are
+/// not plain names.
 pub(crate) fn plan_parts(
     model: &EvaluatedModel,
     i: &ExportFileIn,
     step: bool,
 ) -> Result<ExportPlan, ApiError> {
     let request = part_request(i)?;
-    rw_solid::plan(model, &request, BuildCaps { step })
-        .map_err(|e| {
-            let mut out = api_error(&e);
-            if e.kind == SolidErrorKind::UnknownComponent {
-                let ids: Vec<&str> = model
-                    .components
-                    .iter()
-                    .filter(|c| !c.cut)
-                    .map(|c| c.id.as_str())
-                    .collect();
-                out.hint = Some(format!("components: {}", ids.join(", ")));
-            }
-            // A part that is not flat, or a merge, asked of an outline format:
-            // name the kinds that are flat (R5.5).
-            if e.kind == SolidErrorKind::WrongFormat && is_outline(i.format) {
-                out.hint = Some(flat_kinds_hint());
-            }
-            out
-        })
-        .and_then(|plan| refuse_model_errors(model, &plan).map(|()| plan))
+    let mut asked: Vec<&str> = i.components.iter().map(String::as_str).collect();
+    if i.include_children {
+        asked.extend(descendants(model, &asked));
+    }
+    refuse_model_errors(model, Scope::Parts(&asked))?;
+    let plan = rw_solid::plan(model, &request, BuildCaps { step }).map_err(|e| {
+        let mut out = api_error(&e);
+        if e.kind == SolidErrorKind::UnknownComponent {
+            let ids: Vec<&str> = model
+                .components
+                .iter()
+                .filter(|c| !c.cut)
+                .map(|c| c.id.as_str())
+                .collect();
+            out.hint = Some(format!("components: {}", ids.join(", ")));
+        }
+        // A part that is not flat, or a merge, asked of an outline format:
+        // name the kinds that are flat (R5.5).
+        if e.kind == SolidErrorKind::WrongFormat && is_outline(i.format) {
+            out.hint = Some(flat_kinds_hint());
+        }
+        out
+    })?;
+    refuse_model_errors(model, Scope::Parts(&planned_ids(&plan)))?;
+    plain_file_names(&plan)?;
+    Ok(plan)
+}
+
+/// Every id a plan holds: its solids' components and what it skipped.
+fn planned_ids(plan: &ExportPlan) -> Vec<&str> {
+    plan.solids
+        .iter()
+        .flat_map(|s| s.component_ids.iter().map(String::as_str))
+        .chain(plan.skipped.iter().map(|s| s.id.as_str()))
+        .collect()
 }
 
 /// The component a diagnostic's path points into: `ring_aft` for
@@ -368,93 +395,128 @@ const fn fin_set(shape: &EvalShape) -> bool {
     )
 }
 
-/// Every component the solids of `ids` are built from: each one, its
-/// ancestors (they place it, and a host's radius seats a fin), its cut
-/// children and theirs (subtracted from it), and the fin sets mounted on
-/// it (their tabs cut its slots).
-fn depends_on<'a>(model: &'a EvaluatedModel, ids: &[&'a str]) -> BTreeSet<&'a str> {
-    let parent = |id: &str| {
-        model
-            .components
-            .iter()
-            .find(|c| c.id == id)
-            .and_then(|c| c.parent.as_deref())
-    };
-    let mut deps = BTreeSet::new();
-    let mut expanded = BTreeSet::new();
-    let mut todo: Vec<&'a str> = ids.to_vec();
+/// Every component inside or on `ids`, at any depth: what
+/// `include_children` may bring, cut or not, with a solid or not.
+fn descendants<'a>(model: &'a EvaluatedModel, ids: &[&str]) -> Vec<&'a str> {
+    let mut out: Vec<&'a str> = Vec::new();
+    let mut todo: Vec<String> = ids.iter().map(|s| (*s).to_string()).collect();
     while let Some(id) = todo.pop() {
-        if !expanded.insert(id) {
+        for c in &model.components {
+            if c.parent.as_deref() == Some(id.as_str()) && !out.contains(&c.id.as_str()) {
+                out.push(c.id.as_str());
+                todo.push(c.id.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Every component the solids of `ids` are built from:
+/// - each one, its cut children and theirs (subtracted from it), and the fin
+///   sets mounted on it (their tabs cut its slots);
+/// - for each of those, what places it and sizes it: its containment
+///   parents (a host's radius seats a fin, a parent's bore sizes a ring),
+///   and the component its `attach.to` names, each of these again with its
+///   own parents and target, transitively.
+fn depends_on<'a>(model: &'a EvaluatedModel, ids: &[&str]) -> BTreeSet<&'a str> {
+    let find = |id: &str| model.components.iter().find(|c| c.id == id);
+    // The component `attach.to` names: `mount` for `mount.fore`.
+    let target = |c: &'a rw_model::EvalComponent| -> Option<&'a str> {
+        let to = c.attach.as_ref()?.to.as_str();
+        let id = to.rsplit_once('.').map_or(to, |(id, _)| id);
+        find(id).or_else(|| find(to)).map(|t| t.id.as_str())
+    };
+    let mut deps: BTreeSet<&'a str> = BTreeSet::new();
+    let mut built: BTreeSet<&'a str> = BTreeSet::new();
+    let mut placed: BTreeSet<&'a str> = BTreeSet::new();
+    let mut todo_built: Vec<&'a str> = ids
+        .iter()
+        .filter_map(|id| find(id))
+        .map(|c| c.id.as_str())
+        .collect();
+    let mut todo_placed: Vec<&'a str> = Vec::new();
+    while let Some(id) = todo_built.pop() {
+        if !built.insert(id) {
             continue;
         }
         deps.insert(id);
-        // A parent chain longer than the model has components is a loop.
-        let mut at = parent(id);
-        for _ in 0..model.components.len() {
-            let Some(p) = at else { break };
-            deps.insert(p);
-            at = parent(p);
-        }
+        todo_placed.push(id);
         for c in &model.components {
-            if c.parent.as_deref() != Some(id) {
-                continue;
+            if c.parent.as_deref() == Some(id) && (c.cut || fin_set(&c.shape)) {
+                todo_built.push(c.id.as_str());
             }
-            if c.cut {
-                todo.push(c.id.as_str());
-            } else if fin_set(&c.shape) {
-                deps.insert(c.id.as_str());
-            }
+        }
+    }
+    while let Some(id) = todo_placed.pop() {
+        if !placed.insert(id) {
+            continue;
+        }
+        deps.insert(id);
+        let Some(c) = find(id) else { continue };
+        if let Some(p) = c.parent.as_deref().and_then(find) {
+            todo_placed.push(p.id.as_str());
+        }
+        if let Some(t) = target(c) {
+            todo_placed.push(t);
         }
     }
     deps
 }
 
+/// What an export holds, for the model check ([`refuse_model_errors`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Scope<'a> {
+    /// The whole rocket: every component, those it would skip included.
+    Rocket,
+    /// These components and everything they are built from ([`depends_on`]).
+    Parts(&'a [&'a str]),
+}
+
 /// Refuses an export, its dry run and its preview when the model's
-/// evaluation has an error on a component the solids are built from
-/// ([`depends_on`]). The evaluator puts a stand-in in place of a value it
-/// could not read (a zero bore for `id = "38 kg"`), so the part would be
-/// one the model never meant. Warnings never refuse, and an error on a
-/// component the solids do not depend on does not either. The error
+/// evaluation has an error in what it holds. The evaluator puts a
+/// stand-in in place of a value it could not read (a zero bore for
+/// `id = "38 kg"`, a zero offset for `"134 kg"`), so the part would be one
+/// the model never meant. An error that names no component (a missing
+/// include, a parameter) always refuses; one on a component refuses when
+/// the export holds it ([`Scope`]). Warnings never refuse. The error
 /// carries the model's own diagnostics.
 pub(crate) fn refuse_model_errors(
     model: &EvaluatedModel,
-    plan: &ExportPlan,
+    scope: Scope<'_>,
 ) -> Result<(), ApiError> {
-    let ids: Vec<&str> = plan
-        .solids
-        .iter()
-        .flat_map(|s| s.component_ids.iter().map(String::as_str))
-        .collect();
-    let deps = depends_on(model, &ids);
+    let deps = match scope {
+        Scope::Rocket => None,
+        Scope::Parts(ids) => Some(depends_on(model, ids)),
+    };
     let found: Vec<&rw_model::Diagnostic> = model
         .diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)
-        .filter(|d| {
-            d.path
-                .as_deref()
-                .and_then(component_of)
-                .is_some_and(|id| deps.contains(id))
+        .filter(|d| match d.path.as_deref().and_then(component_of) {
+            Some(id) => deps.as_ref().is_none_or(|deps| deps.contains(id)),
+            None => true,
         })
         .collect();
     let Some(first) = found.first() else {
         return Ok(());
     };
-    let mut named: Vec<&str> = Vec::new();
+    let mut named: Vec<String> = Vec::new();
     for d in &found {
-        if let Some(id) = d.path.as_deref().and_then(component_of)
-            && !named.contains(&id)
-        {
-            named.push(id);
+        let what = match d.path.as_deref() {
+            Some(p) => component_of(p).map_or_else(|| p.to_string(), str::to_string),
+            None => "the project".to_string(),
+        };
+        let what = format!("`{what}`");
+        if !named.contains(&what) {
+            named.push(what);
         }
     }
-    let list: Vec<String> = named.iter().map(|id| format!("`{id}`")).collect();
     let mut e = with_hint(
         err(
             ApiErrorCode::InvalidInput,
             format!(
                 "the model has an error in {}, which this export is built from ({}: {}); nothing written",
-                list.join(", "),
+                named.join(", "),
                 first.code,
                 first.message
             ),
@@ -478,13 +540,15 @@ fn instance_count(model: &EvaluatedModel, ids: &[String]) -> Option<u32> {
     u32::try_from(n).ok().filter(|&n| n > 1)
 }
 
-/// Refuses a write the person did not approve (A3): when the call carries
-/// the `approval` of a dry run, the model and the file names must still be
-/// the ones it reported. `names` are the bare names this export writes.
+/// Refuses a write the person did not approve: when the call
+/// carries the `approval` of a dry run, the model, the file names and the
+/// resolved options ([`options_digest`]) must still be the ones it
+/// reported. `names` are the bare names this export writes.
 pub(crate) fn check_approved(
     i: &ExportFileIn,
     model_hash: &str,
     names: &[String],
+    digest: &str,
 ) -> Result<(), ApiError> {
     let Some(approved) = &i.approved else {
         return Ok(());
@@ -512,16 +576,69 @@ pub(crate) fn check_approved(
             hint,
         ));
     }
+    if approved.options_digest != digest {
+        return Err(with_hint(
+            err(
+                ApiErrorCode::Conflict,
+                "this export's options are not the approved ones (format, parts, placement, tolerance, slots or another option changed); nothing written",
+            ),
+            hint,
+        ));
+    }
     Ok(())
 }
 
-/// What an export reports as its `approval`: the model it read and the bare
-/// names of the files it wrote, or would write.
-pub(crate) fn approval(model_hash: &str, names: Vec<String>) -> ExportApproval {
+/// What an export reports as its `approval`: the model it read, the bare
+/// names of the files it wrote, or would write, and the digest of its
+/// resolved options.
+pub(crate) fn approval(model_hash: &str, names: Vec<String>, digest: String) -> ExportApproval {
     ExportApproval {
         model_hash: model_hash.to_string(),
         files: names,
+        options_digest: digest,
     }
+}
+
+/// The options an export resolved, as it reports them.
+fn options_used(o: &rw_solid::ExportOptions) -> ExportOptionsUsed {
+    ExportOptionsUsed {
+        placement: match o.placement {
+            Placement::Print => ExportPlacement::Print,
+            Placement::Design => ExportPlacement::Design,
+        },
+        tolerance_mm: o.tolerance_mm,
+        tab_slots: o.tab_slots,
+        slot_clearance_mm: o.slot_clearance_mm,
+        instances: match o.instances {
+            Instances::One => ExportInstances::One,
+            Instances::All => ExportInstances::All,
+        },
+        merge: o.merge,
+        include_children: o.include_children,
+        min_wall_mm: o.min_wall_mm,
+        bed_mm: o.bed_mm,
+    }
+}
+
+/// The digest an approval binds the write to: the format, the parts
+/// asked for, the configuration and run the export read, and every option
+/// as the export resolved it (defaults filled in). Where the files go
+/// (`path`, `allow_outside`) is not in it: the person picks that after the
+/// dry run.
+pub(crate) fn options_digest(
+    i: &ExportFileIn,
+    config: Option<&str>,
+    run: Option<&str>,
+    options: Option<&ExportOptionsUsed>,
+) -> String {
+    let v = serde_json::json!({
+        "format": i.format.name(),
+        "components": i.components,
+        "config": config,
+        "run": run,
+        "options": options,
+    });
+    sha256_hex(v.to_string().as_bytes())
 }
 
 /// Runs `work` for one solid. A panic inside it (the mesh kernel is a
@@ -672,6 +789,7 @@ pub(crate) fn compute(
     // An outline file's frame is the drawing's: its box, from the origin.
     let mut drawn: Vec<Option<[f64; 2]>> = vec![None; plan.solids.len()];
     let mut offsets = vec![[0.0_f64; 3]; plan.solids.len()];
+    let mut last_step = step_dispatch::LastBuilt::default();
     let mut files = Vec::with_capacity(plan.files.len());
     let mut listed = Vec::with_capacity(plan.files.len());
     for file in &plan.files {
@@ -705,7 +823,7 @@ pub(crate) fn compute(
                         rw_solid::write::svg(region, tolerance_mm)
                     }
                 })?;
-                let (lo, hi) = rw_solid::tree::contour_box(&region.outer);
+                let (lo, hi) = region.bbox();
                 drawn[index] = Some([hi[0] - lo[0], hi[1] - lo[1]]);
                 entities = written
                     .entities
@@ -759,7 +877,13 @@ pub(crate) fn compute(
                     product: &product,
                 };
                 let mut part = guarded(solid, || {
-                    step_dispatch::step_part(solid, &meshes[index], tolerance_mm, names)
+                    step_dispatch::step_part(
+                        solid,
+                        &meshes[index],
+                        tolerance_mm,
+                        names,
+                        &mut last_step,
+                    )
                 })?;
                 let bytes = std::mem::take(&mut part.bytes);
                 exact[index] = Some(part);
@@ -832,7 +956,7 @@ pub(crate) fn compute(
                 name: solid.name.clone(),
                 component_ids: solid.component_ids.clone(),
                 instance: solid.instance,
-                instance_count: instance_count(model, &solid.component_ids),
+                instance_count: instance_count(model, &solid.component_ids).filter(|_| !merged),
                 size_mm,
                 min_mm,
                 max_mm,
@@ -881,7 +1005,6 @@ pub(crate) fn compute(
     let mut approximated = plan.approximated.clone();
     approximated.extend(warned.approximated);
 
-    let o = &plan.options;
     let out = ExportOut {
         skipped: plan.skipped.iter().map(|s| s.id.clone()).collect(),
         approximated,
@@ -896,23 +1019,7 @@ pub(crate) fn compute(
                 reason: s.reason.clone(),
             })
             .collect(),
-        options: Some(ExportOptionsUsed {
-            placement: match o.placement {
-                Placement::Print => ExportPlacement::Print,
-                Placement::Design => ExportPlacement::Design,
-            },
-            tolerance_mm: o.tolerance_mm,
-            tab_slots: o.tab_slots,
-            slot_clearance_mm: o.slot_clearance_mm,
-            instances: match o.instances {
-                Instances::One => ExportInstances::One,
-                Instances::All => ExportInstances::All,
-            },
-            merge: o.merge,
-            include_children: o.include_children,
-            min_wall_mm: o.min_wall_mm,
-            bed_mm: o.bed_mm,
-        }),
+        options: Some(options_used(&plan.options)),
         formats: plan
             .formats
             .iter()
@@ -944,21 +1051,117 @@ fn absolute(root: &Path, path: &Path) -> PathBuf {
     }
 }
 
+/// Where a write to `path` (relative to `root`, or absolute) lands on disk:
+/// its folder as the disk resolves it, every `..` taken and every link of
+/// an existing folder followed, then the file's own name. A folder that
+/// does not exist yet is taken as written, as the write creates it (a `..`
+/// after it climbs back out of it). `None` when the path names no file (it
+/// ends in `..`).
+///
+/// Every check of a destination (inside the project, the project's own
+/// files, two names that are one file) runs on this path, so `x/../rocket.rw.toml`
+/// and a link into the project are the files they reach.
+fn landing(root: &Path, path: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let abs = absolute(root, path);
+    let Some(Component::Normal(name)) = abs.components().next_back() else {
+        return None;
+    };
+    let mut at = PathBuf::new();
+    for c in abs.parent()?.components() {
+        match c {
+            Component::Prefix(_) | Component::RootDir => at.push(c.as_os_str()),
+            Component::CurDir => {}
+            // `at` is already resolved, so its parent is the disk's.
+            Component::ParentDir => {
+                at.pop();
+            }
+            Component::Normal(n) => {
+                at.push(n);
+                if let Ok(real) = at.canonicalize() {
+                    at = real;
+                }
+            }
+        }
+    }
+    at.push(name);
+    Some(at)
+}
+
+/// `abs` with its `.` and `..` taken by name alone, for display.
+fn lexical(abs: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in abs.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// True when `name` is one plain file name: not empty, not `.` or `..`,
+/// and no separator or control character. A file name made from a
+/// component id must be one, or the file would land outside its folder.
+fn plain_file_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name
+            .chars()
+            .any(|c| c == '/' || c == '\\' || c == ':' || c.is_control())
+}
+
+/// Refuses a plan whose file names are not plain file names: a component
+/// id from a hand-edited source (`[c."../x"]`) names its files, and a write
+/// would leave the folder it was given. Runs on every plan, so a dry run
+/// and a preview refuse it too.
+fn plain_file_names(plan: &ExportPlan) -> Result<(), ApiError> {
+    for file in &plan.files {
+        if plain_file_name(&file.name) {
+            continue;
+        }
+        let id = file
+            .solids
+            .first()
+            .and_then(|&k| plan.solids.get(k))
+            .and_then(|s| s.component_ids.first())
+            .map_or(file.name.as_str(), String::as_str);
+        return Err(with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                format!(
+                    "the component id `{id}` cannot name a file: `{}` is not one plain file name; nothing written",
+                    file.name.escape_debug()
+                ),
+            ),
+            "give the component an id of lowercase letters, digits and `_` (e.g. `ring_fwd`), then export again",
+        ));
+    }
+    Ok(())
+}
+
 /// Where each of `names` goes for a call that gave `path`.
 ///
 /// - No path (a dry run): the bare names, and no folder is checked (R7.1).
-/// - A part export (`parts`) to a folder, one that exists or a path ending
-///   in `/`: each file by its own name inside it.
+/// - A folder, one that exists or a path ending in `/`: each file by its
+///   own name inside it, for parts and the whole rocket alike, so a dry run
+///   and the write name the same file.
 /// - Otherwise the path is the one file. Several files then are an error:
 ///   the number of solids, not the path, decides the layout (R7.2).
 ///
-/// Every target must land inside the project unless `allow_outside`.
+/// Every target is checked where it lands on disk ([`landing`]): inside the
+/// project unless `allow_outside`, and never one of the project's own
+/// files ([`protected`]).
 pub(crate) fn targets(
     root: &Path,
     path: Option<&str>,
     names: &[String],
     allow_outside: bool,
-    parts: bool,
 ) -> Result<Vec<Target>, ApiError> {
     let Some(given) = path else {
         return Ok(names
@@ -971,10 +1174,9 @@ pub(crate) fn targets(
             .collect());
     };
     let as_given = Path::new(given);
-    let folder = parts
-        && (given.ends_with('/')
-            || given.ends_with(std::path::MAIN_SEPARATOR)
-            || absolute(root, as_given).is_dir());
+    let folder = given.ends_with('/')
+        || given.ends_with(std::path::MAIN_SEPARATOR)
+        || absolute(root, as_given).is_dir();
     if !folder && names.len() > 1 {
         return Err(with_hint(
             err(
@@ -988,31 +1190,53 @@ pub(crate) fn targets(
             "pass a folder: one that exists, or a path ending in `/` (e.g. exports/); or export as 3mf, one file with an object per solid",
         ));
     }
+    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     names
         .iter()
         .map(|name| {
             let (path, what) = if folder {
+                if !plain_file_name(name) {
+                    return Err(internal(&format!(
+                        "`{}` is not one plain file name",
+                        name.escape_debug()
+                    )));
+                }
                 let p = as_given.join(name);
                 let what = p.display().to_string();
                 (p, what)
             } else {
                 (as_given.to_path_buf(), given.to_string())
             };
-            let abs = match layout::resolve_inside(root, &path) {
-                Some(abs) => abs,
-                None if allow_outside => absolute(root, &path),
-                None => {
-                    return Err(with_hint(
-                        err(
-                            ApiErrorCode::InvalidInput,
-                            format!("`{what}` is outside the project; nothing written"),
-                        ),
-                        "export inside the project (e.g. exports/rocket.glb); to save it anywhere else, use File > Export in the app",
-                    ));
-                }
+            let Some(abs) = landing(root, &path) else {
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::InvalidInput,
+                        format!("`{what}` names a folder, not a file; nothing written"),
+                    ),
+                    "pass a file path (e.g. exports/rocket.glb) or a folder ending in `/`",
+                ));
             };
-            let shown = layout::rel_path(root, &abs).unwrap_or_else(|| abs.display().to_string());
-            if let Some(why) = protected(root, &abs) {
+            let inside = abs.starts_with(&real_root) && abs != real_root;
+            if !inside && !allow_outside {
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::InvalidInput,
+                        format!("`{what}` is outside the project; nothing written"),
+                    ),
+                    "export inside the project (e.g. exports/rocket.glb); to save it anywhere else, use File > Export in the app",
+                ));
+            }
+            // A link at the file itself is replaced by the write, not
+            // followed; it is still refused when it points at a file no
+            // export may replace, which is what the person would expect.
+            let linked = abs
+                .symlink_metadata()
+                .is_ok_and(|m| m.file_type().is_symlink())
+                .then(|| abs.canonicalize().ok())
+                .flatten();
+            let why = protected(&real_root, &abs)
+                .or_else(|| linked.as_deref().and_then(|l| protected(&real_root, l)));
+            if let Some(why) = why {
                 return Err(with_hint(
                     err(
                         ApiErrorCode::InvalidInput,
@@ -1021,6 +1245,12 @@ pub(crate) fn targets(
                     "export into a folder of its own, e.g. exports/",
                 ));
             }
+            let shown = if inside {
+                layout::rel_path(&real_root, &abs).unwrap_or_else(|| abs.display().to_string())
+            } else {
+                // Outside the project: the path as written, its `..` taken.
+                lexical(&absolute(root, &path)).display().to_string()
+            };
             Ok(Target {
                 abs: Some(abs),
                 shown,
@@ -1034,12 +1264,12 @@ pub(crate) fn targets(
 /// Why `abs` is never an export's destination, if it is not (A7): the
 /// project's sources and manifest (the model would be replaced by a mesh),
 /// its library, its session state under `.rw/` (the lock, the history), and
-/// a repository's `.git/`. Names are compared without case, as a disk that
-/// ignores case (macOS by default) resolves them; a path outside the
-/// project is checked for `.rw/` and `.git/` only.
+/// a repository's `.git/`. `root` and `abs` are resolved paths
+/// ([`landing`]). Names are compared without case, as a disk that ignores
+/// case (macOS by default) resolves them; a path outside the project is
+/// checked for `.rw/` and `.git/` only.
 fn protected(root: &Path, abs: &Path) -> Option<&'static str> {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let rel = layout::rel_path(&root, abs).map(|r| r.to_lowercase());
+    let rel = layout::rel_path(root, abs).map(|r| r.to_lowercase());
     let segments: Vec<String> = match &rel {
         Some(rel) => rel.split('/').map(String::from).collect(),
         None => abs
@@ -1160,59 +1390,133 @@ pub(crate) fn deliver(
     Ok(out)
 }
 
-/// The whole rocket as closed solids (R7.5), start to finish: every
-/// component with a solid, where the model puts it, every instance, cuts
-/// and tab slots applied ([`rw_solid::plan::plan_rocket`]); then the part
-/// export's own targets, compute and delivery. One file: `rocket.stl`, every
-/// solid's triangles under one header, or `rocket.3mf`, one object per
-/// solid. A path that is a folder takes that name inside it.
-pub(crate) fn export_rocket(
-    root: &Path,
-    model: &EvaluatedModel,
-    i: &ExportFileIn,
-    target: Option<&str>,
-    step: bool,
+/// A part export (or the whole rocket as STL or 3MF) planned, checked and
+/// placed, with nothing built yet: [`prepare`] makes it under the session
+/// lock, [`PartJob::compute`] builds every solid and file without it (a
+/// STEP build can take a minute), and [`PartJob::finish`] writes.
+#[derive(Debug, Clone)]
+pub(crate) struct PartJob {
+    model: EvaluatedModel,
+    plan: ExportPlan,
+    format: ExportFormat,
+    targets: Vec<Target>,
+    names: Vec<String>,
+    digest: String,
+    dry_run: bool,
     writable: Vec<ExportFormat>,
-) -> Result<ExportOut, ApiError> {
-    let request = part_request(i)?;
-    let mut plan = rw_solid::plan::plan_rocket(model, &request, BuildCaps { step }).map_err(|e| {
-        let mut out = api_error(&e);
-        if e.kind == SolidErrorKind::NotExportable && e.component.is_none() {
-            out.hint = Some(
-                "add a nose cone, body tube or fin set; parachutes, streamers, shock cords and mass components have no solid".into(),
-            );
-        }
-        out
-    })?;
-    refuse_model_errors(model, &plan)?;
-    let names: Vec<String> = plan.files.iter().map(|f| f.name.clone()).collect();
-    check_approved(i, &model.model_hash, &names)?;
-    let targets = targets(root, target, &names, i.allow_outside, true)?;
-    let computed = compute(model, &mut plan, i.format, writable)?;
-    let mut out = deliver(computed, &targets, i.dry_run)?;
-    out.approval = Some(approval(&model.model_hash, names));
-    Ok(out)
 }
 
-/// A part export, start to finish: plan, place the files, compute, write.
-/// `target` is the call's path (`None` on a dry run that gave none), `step`
-/// whether this build has the STEP backend, `writable` its format list.
-pub(crate) fn export(
+/// Plans, checks and places a part export, or with no `components` the
+/// whole rocket as STL or 3MF (R7.5: every component with a solid, where
+/// the model puts it, every instance, cuts and tab slots applied, in one
+/// file, `rocket.stl` or `rocket.3mf`). `target` is the call's path (`None`
+/// on a dry run that gave none), `step` whether this build has the STEP
+/// backend, `writable` its format list. Nothing is built and nothing is
+/// written.
+pub(crate) fn prepare(
     root: &Path,
     model: &EvaluatedModel,
     i: &ExportFileIn,
     target: Option<&str>,
     step: bool,
     writable: Vec<ExportFormat>,
-) -> Result<ExportOut, ApiError> {
-    let mut plan = plan_parts(model, i, step)?;
+) -> Result<PartJob, ApiError> {
+    let plan = if i.components.is_empty() {
+        let request = part_request(i)?;
+        // The whole rocket holds every component, and what it would skip.
+        refuse_model_errors(model, Scope::Rocket)?;
+        let plan = rw_solid::plan::plan_rocket(model, &request, BuildCaps { step }).map_err(|e| {
+            let mut out = api_error(&e);
+            if e.kind == SolidErrorKind::NotExportable && e.component.is_none() {
+                out.hint = Some(
+                    "add a nose cone, body tube or fin set; parachutes, streamers, shock cords and mass components have no solid".into(),
+                );
+            }
+            out
+        })?;
+        plain_file_names(&plan)?;
+        plan
+    } else {
+        plan_parts(model, i, step)?
+    };
     let names: Vec<String> = plan.files.iter().map(|f| f.name.clone()).collect();
-    check_approved(i, &model.model_hash, &names)?;
-    let targets = targets(root, target, &names, i.allow_outside, true)?;
-    let computed = compute(model, &mut plan, i.format, writable)?;
-    let mut out = deliver(computed, &targets, i.dry_run)?;
-    out.approval = Some(approval(&model.model_hash, names));
-    Ok(out)
+    let digest = options_digest(
+        i,
+        model.config.as_deref(),
+        None,
+        Some(&options_used(&plan.options)),
+    );
+    check_approved(i, &model.model_hash, &names, &digest)?;
+    let targets = targets(root, target, &names, i.allow_outside)?;
+    Ok(PartJob {
+        model: model.clone(),
+        plan,
+        format: i.format,
+        targets,
+        names,
+        digest,
+        dry_run: i.dry_run,
+        writable,
+    })
+}
+
+impl PartJob {
+    /// True when the job writes files (not a dry run).
+    pub(crate) const fn writes(&self) -> bool {
+        !self.dry_run
+    }
+
+    /// What identifies the job's bytes: the model, the format and the plan,
+    /// whose every tree carries the tolerance and placement. Two jobs with
+    /// one key compute the same files, so a dry run's answer serves the
+    /// write that follows it.
+    pub(crate) fn key(&self) -> String {
+        let plan = serde_json::to_string(&self.plan).unwrap_or_default();
+        sha256_hex(format!("{}\n{}\n{plan}", self.model.model_hash, self.format.name()).as_bytes())
+    }
+
+    /// Builds and checks every solid and produces every file's bytes
+    /// ([`compute`]). Needs no session: it reads the job's own copy of the
+    /// model.
+    pub(crate) fn compute(&self) -> Result<Computed, ApiError> {
+        let mut plan = self.plan.clone();
+        compute(&self.model, &mut plan, self.format, self.writable.clone())
+    }
+
+    /// Writes `computed` to the job's targets, unless it is a dry run, and
+    /// reports it with its approval.
+    pub(crate) fn finish(self, computed: Computed) -> Result<ExportOut, ApiError> {
+        let mut out = deliver(computed, &self.targets, self.dry_run)?;
+        out.approval = Some(approval(&self.model.model_hash, self.names, self.digest));
+        Ok(out)
+    }
+}
+
+/// The bytes of one export kept for the next call (performance): a dry run
+/// followed by the write of the same plan builds once. One entry; an export
+/// larger than [`EXPORT_CACHE_MAX_BYTES`] is not kept.
+#[derive(Debug, Default)]
+pub(crate) struct ExportCache {
+    entry: Option<(String, Computed)>,
+}
+
+/// The largest export [`ExportCache`] keeps, bytes over all its files.
+pub(crate) const EXPORT_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+impl ExportCache {
+    /// The computed export for `key`, if it is the one kept.
+    pub(crate) fn get(&self, key: &str) -> Option<Computed> {
+        self.entry
+            .as_ref()
+            .filter(|(k, _)| k == key)
+            .map(|(_, c)| c.clone())
+    }
+
+    /// Keeps `computed` under `key`, replacing the entry.
+    pub(crate) fn put(&mut self, key: String, computed: &Computed) {
+        let size: usize = computed.files.iter().map(|f| f.bytes.len()).sum();
+        self.entry = (size <= EXPORT_CACHE_MAX_BYTES).then(|| (key, computed.clone()));
+    }
 }
 
 #[cfg(test)]

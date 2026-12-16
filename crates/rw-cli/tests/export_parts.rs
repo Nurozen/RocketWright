@@ -1064,7 +1064,10 @@ fn children_to_3mf_write_one_file() {
     assert!(o.status.success(), "{}", stderr(&o));
     let human = String::from_utf8_lossy(&o.stdout);
     let lines: Vec<&str> = human.lines().collect();
-    assert_eq!(lines.len(), 2, "{human}");
+    // The file line, the skipped parachute, and RW-W306: ten parts in a
+    // row along X are longer than the default bed.
+    assert_eq!(lines.len(), 3, "{human}");
+    assert!(lines[2].starts_with("RW-W306 warning"), "{human}");
     assert!(lines[0].starts_with("wrote exports/kit.3mf: "), "{human}");
     assert!(
         lines[0].contains(" mm, 3 cuts, 3 tab slots, fins 1 of 3, fins_airfoil 1 of 3 ("),
@@ -1613,6 +1616,64 @@ fn allow_outside_writes_outside_the_project() {
     assert_eq!(v["sha256"], solid::sha256_hex(&bytes).as_str());
     assert_eq!(solid::read_stl(&bytes).unwrap().parts, 1);
     assert!(!t.path().join("fins.stl").exists());
+}
+
+/// `--allow-outside` is no way around the project's own
+/// files: a path whose `..` lands back on the model is the model, from the
+/// project or from a folder in it, for a part and for the whole rocket.
+#[test]
+fn allow_outside_never_replaces_the_model_through_dotdot() {
+    let t = TempProject::fixture(KIT);
+    std::fs::create_dir_all(t.path().join("sub")).unwrap();
+    let model = std::fs::read(t.path().join("rocket.rw.toml")).unwrap();
+    let manifest = std::fs::read(t.path().join("rocketwright.toml")).unwrap();
+    for args in [
+        &[
+            "export",
+            "stl",
+            "configs/../rocket.rw.toml",
+            "--component",
+            "fins",
+            "--allow-outside",
+        ][..],
+        &["export", "glb", "sub/../rocket.rw.toml", "--allow-outside"][..],
+        &[
+            "export",
+            "3mf",
+            "sub/../rocketwright.toml",
+            "--allow-outside",
+        ][..],
+    ] {
+        let o = rw(t.path(), args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
+        assert!(stderr(&o).contains("nothing written"), "{}", stderr(&o));
+    }
+    // From a folder inside the project, `..` reaches the root.
+    let o = Command::cargo_bin("rocketwright")
+        .unwrap()
+        .env("RW_CLOCK", "2026-10-16T12:00:00Z")
+        .env("RW_MOTOR_CACHE", "")
+        .current_dir(t.path().join("sub"))
+        .args([
+            "export",
+            "stl",
+            "../rocket.rw.toml",
+            "--component",
+            "nose",
+            "--allow-outside",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    assert!(stderr(&o).contains("project source"), "{}", stderr(&o));
+    assert_eq!(
+        std::fs::read(t.path().join("rocket.rw.toml")).unwrap(),
+        model
+    );
+    assert_eq!(
+        std::fs::read(t.path().join("rocketwright.toml")).unwrap(),
+        manifest
+    );
 }
 
 /// R6.3, deviation 37: a merge whose parts touch only along a line is

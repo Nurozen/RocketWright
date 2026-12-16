@@ -747,3 +747,66 @@ fn closing_the_app_leaves_a_project_held_only_by_its_agent_openable() {
     assert!(terminal.wait_exit().success());
     wait_agent_only(&p.0, true);
 }
+
+/// An owner from an older build (one whose `export_file` has no
+/// `dry_run` and no part options) is never sent a call with a field it
+/// would ignore: through the relay the dry run would write the whole rocket
+/// over the path. The relay refuses it with the CLI forwarding's own check
+/// and sends what the owner does know.
+#[test]
+fn an_older_owner_is_never_relayed_a_field_it_would_ignore() {
+    use std::io::Write;
+    use std::os::unix::net::UnixListener;
+    use std::sync::{Arc, Mutex};
+
+    let p = TempProject::new();
+    let sock = p.0.join("old.sock");
+    let listener = UnixListener::bind(&sock).unwrap();
+    let _lock = rw_project::ProjectLock::acquire(&p.0, Some(&sock)).unwrap();
+    let calls = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let seen = Arc::clone(&calls);
+    std::thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut w = stream.try_clone().unwrap();
+        let known = json!({"format": {}, "path": {}, "config": {}, "run": {}, "allow_outside": {}});
+        for line in BufReader::new(stream).lines() {
+            let Ok(line) = line else { return };
+            let v: Value = serde_json::from_str(&line).unwrap();
+            let result = match v["method"].as_str() {
+                Some("initialize") => json!({"protocolVersion": "2025-11-25", "capabilities": {},
+                    "serverInfo": {"name": "rocketwright", "version": "0.9.0"}}),
+                Some("tools/list") => json!({"tools": [
+                    {"name": "export_file", "inputSchema": {"type": "object", "properties": known}},
+                ]}),
+                Some("tools/call") => {
+                    seen.lock().unwrap().push(v["params"].clone());
+                    json!({"content": [], "structuredContent": {"old": true}, "isError": false})
+                }
+                _ => continue,
+            };
+            let out = json!({"jsonrpc": "2.0", "id": v["id"], "result": result});
+            writeln!(w, "{out}").unwrap();
+        }
+    });
+    let mut relay = Inst::started(&p.0, &[]);
+    let dry = json!({"format": "stl", "path": "fins.stl", "components": ["fins"], "dry_run": true});
+    let r = relay.rpc.tool("export_file", dry);
+    assert_eq!(r["isError"], true, "{r}");
+    let e = &r["_meta"]["rw/error"];
+    assert_eq!(e["code"], "conflict", "{r}");
+    let msg = e["message"].as_str().unwrap();
+    assert!(msg.contains("`dry_run`") && msg.contains("0.9.0"), "{msg}");
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "nothing reached the owner"
+    );
+    // A call the old owner knows goes through unchanged.
+    let glb = json!({"format": "glb", "path": "out/r.glb"});
+    let ok = relay.rpc.ok("export_file", glb.clone());
+    assert_eq!(ok["old"], true);
+    let got = calls.lock().unwrap().clone();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0]["arguments"], glb);
+}

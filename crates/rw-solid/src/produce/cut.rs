@@ -33,6 +33,7 @@ use rw_geom::det;
 use rw_model::EvalComponent;
 
 use crate::error::{SolidError, SolidErrorKind};
+use crate::mesh::sample::contour_polygon;
 use crate::produce::{ProduceCtx, produce};
 use crate::tree::{
     Bbox, Contour2, IDENTITY, Mat34, Node, Op, Point2, Seg2, bounds, compose, contour_box, snap_mm,
@@ -89,8 +90,11 @@ const AXIS_TILT_TOL: f64 = 1.0e-9;
 ///
 /// Errors: a cut child that has no solid (a kind that is not exportable, a
 /// disc with no diameter, a producer that is not built yet) fails the whole
-/// part with the producer's error kind, naming the cut child as the
-/// component; a cut is never dropped silently. A cut child that has a cut
+/// part with the producer's error kind, naming the parent (the part asked
+/// for) as the component and the cut in the message ("its cut `vents` has
+/// no solid: ...") and as the node (`<tree.id>/cut/<node>`, the node the
+/// producer named or else the child's id, so [`SolidError::in_cut`] holds);
+/// a cut is never dropped silently. A cut child that has a cut
 /// child of its own (a cut attached to a cut tube's inner anchor) is
 /// [`SolidErrorKind::Unsupported`], naming that inner cut: the model gives
 /// it no single meaning (mass takes its volume off the rocket as for any
@@ -148,13 +152,17 @@ pub fn cut_children(
             )
             .for_component(inner.id.clone()));
         }
+        // The part asked for is the parent: the error names it, and says
+        // which of its cuts failed.
         let part = produce(ctx, child).map_err(|e| {
-            let message = format!("this cut of {} has no solid: {}", parent.id, e.message);
-            let mut e = SolidError { message, ..e };
-            if e.component.is_none() {
-                e.component = Some(child.id.clone());
+            let message = format!("its cut `{}` has no solid: {}", child.id, e.message);
+            let node = format!("{}/cut/{}", tree.id, e.node.as_deref().unwrap_or(&child.id));
+            SolidError {
+                message,
+                component: Some(parent.id.clone()),
+                node: Some(node),
+                ..e
             }
-            e
         })?;
         for (n, m) in part.instances.iter().enumerate() {
             let mut applied = false;
@@ -183,7 +191,7 @@ pub fn cut_children(
 }
 
 /// What bounds the parent: none of its material lies outside these.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Extent {
     /// Its box in the body frame.
     bbox: Bbox,
@@ -192,7 +200,7 @@ struct Extent {
 }
 
 /// The radial bounds of a revolve about an axis along X.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Ring {
     /// Where the axis crosses the body frame's YZ plane.
     axis: [f64; 2],
@@ -200,6 +208,10 @@ struct Ring {
     inner: f64,
     /// The largest radius of the meridian.
     outer: f64,
+    /// The meridian as a polygon with body-frame `x` (see [`meridian_in_body`]):
+    /// the outer surface and the bore station by station, which a tapered
+    /// or curved part needs to tell where a cutter meets them.
+    outline: Vec<Point2>,
 }
 
 impl Extent {
@@ -211,6 +223,7 @@ impl Extent {
                 axis: [m[1][3], m[2][3]],
                 inner: lo[1].max(0.0),
                 outer: hi[1],
+                outline: meridian_in_body(&m, profile),
             }
         });
         Some(Extent { bbox, ring })
@@ -306,18 +319,196 @@ fn cutter(
 /// at one edge), so it is refused rather than written as a part that
 /// fails the check. A cutter on the parent's axis has its faces pushed past
 /// the parent's instead ([`extended`]).
+///
+/// It is judged station by station over the run of the axis the cutter and
+/// the parent share, not against the parent's largest and smallest
+/// radius: on a tapered or curved part a cutter whose far side reaches the
+/// part's largest radius somewhere else, or crosses the wall where they
+/// meet, cuts an ordinary notch. Touching means the gap between the two
+/// surfaces stays within the reach over a length of the axis, or comes to
+/// it at a station and turns back without crossing.
 fn tangent_to(extent: &Extent, to_body: &Mat34, profile: &Contour2) -> Option<&'static str> {
-    let ring = extent.ring?;
-    let (_, hi) = contour_box(profile);
+    let ring = extent.ring.as_ref()?;
     let offset = [to_body[1][3] - ring.axis[0], to_body[2][3] - ring.axis[1]];
     let off_axis = det::hypot(offset[0], offset[1]);
     if off_axis <= CUT_REACH_MM {
         return None;
     }
-    if ring.inner > 0.0 && (off_axis - (ring.inner + hi[1])).abs() <= CUT_REACH_MM {
+    let cutter = meridian_in_body(to_body, profile);
+    let gaps = gaps(ring, &cutter, off_axis);
+    // The bore, where the part has one: the cutter's near side against it.
+    let bore: Vec<Gap> = gaps
+        .iter()
+        .filter(|g| g.bore.is_some())
+        .map(|g| Gap {
+            ends: g.bore.unwrap_or_default(),
+            ..*g
+        })
+        .collect();
+    if touches(&bore) {
         return Some("bore");
     }
-    ((off_axis + hi[1] - ring.outer).abs() <= CUT_REACH_MM).then_some("outer surface")
+    touches(&gaps).then_some("outer surface")
+}
+
+/// The meridian `profile` of a revolve along X as a polygon, its `x` moved
+/// into the body frame by `to_body` (which keeps X, either way round).
+/// Curves are sampled at a tenth of [`CUT_REACH_MM`], so the polygon is
+/// within that of the surface. Empty when the profile does not sample.
+fn meridian_in_body(to_body: &Mat34, profile: &Contour2) -> Vec<Point2> {
+    contour_polygon(profile, 0.1 * CUT_REACH_MM)
+        .map(|poly| {
+            poly.into_iter()
+                .map(|p| [to_body[0][0].signum() * p[0] + to_body[0][3], p[1]])
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The gap between a cutter beside the parent's axis and the parent, over
+/// one stretch of the axis between two corners of either meridian, at the
+/// stretch's two ends. On a stretch both meridians are straight, so each
+/// gap runs straight between its ends.
+#[derive(Debug, Clone, Copy)]
+struct Gap {
+    /// The stretch, body-frame `x`.
+    span: [f64; 2],
+    /// The parent's outer radius less the cutter's far side.
+    ends: [f64; 2],
+    /// The cutter's near side less the parent's bore, where the part has a
+    /// bore over this stretch.
+    bore: Option<[f64; 2]>,
+    /// The cutter's near side less the parent's outer radius: at least 0
+    /// where the cutter stands clear beside the part.
+    clear: [f64; 2],
+    /// The parent's bore less the cutter's far side, where the part has a
+    /// bore: at least 0 where the cutter lies inside it.
+    inside: Option<[f64; 2]>,
+}
+
+/// The [`Gap`]s over the run of the axis the two meridians share, fore to
+/// aft; `off_axis` is the cutter's axis from the parent's.
+fn gaps(ring: &Ring, cutter: &[Point2], off_axis: f64) -> Vec<Gap> {
+    let span = |poly: &[Point2]| {
+        poly.iter()
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], p| {
+                [lo.min(p[0]), hi.max(p[0])]
+            })
+    };
+    let (a, b) = (span(&ring.outline), span(cutter));
+    let (lo, hi) = (a[0].max(b[0]), a[1].min(b[1]));
+    if hi.is_nan() || lo.is_nan() || hi <= lo {
+        return Vec::new();
+    }
+    let mut xs: Vec<f64> = ring
+        .outline
+        .iter()
+        .chain(cutter)
+        .map(|p| p[0])
+        .filter(|x| *x > lo && *x < hi)
+        .chain([lo, hi])
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    xs.dedup();
+    let mut out = Vec::with_capacity(xs.len());
+    for w in xs.windows(2) {
+        let [x0, x1] = [w[0], w[1]];
+        let mid = 0.5 * (x0 + x1);
+        let (Some(outer), Some(far)) = (
+            edge_at(&ring.outline, mid, true),
+            edge_at(cutter, mid, true),
+        ) else {
+            continue;
+        };
+        let ends = [x0, x1].map(|x| line_at(outer, x) - (off_axis + line_at(far, x)));
+        let inner =
+            edge_at(&ring.outline, mid, false).filter(|inner| line_at(*inner, mid) > CUT_REACH_MM);
+        let bore =
+            inner.map(|inner| [x0, x1].map(|x| (off_axis - line_at(far, x)) - line_at(inner, x)));
+        let clear = [x0, x1].map(|x| (off_axis - line_at(far, x)) - line_at(outer, x));
+        let inside =
+            inner.map(|inner| [x0, x1].map(|x| line_at(inner, x) - (off_axis + line_at(far, x))));
+        out.push(Gap {
+            span: [x0, x1],
+            ends,
+            bore,
+            clear,
+            inside,
+        });
+    }
+    out
+}
+
+/// The edge of the closed polygon `poly` that crosses the station `x` with
+/// the greatest (`upper`) or least radius there, as its two ends; `None`
+/// when no edge crosses it.
+fn edge_at(poly: &[Point2], x: f64, upper: bool) -> Option<[Point2; 2]> {
+    let n = poly.len();
+    let mut best: Option<([Point2; 2], f64)> = None;
+    for i in 0..n {
+        let (p, q) = (poly[i], poly[(i + 1) % n]);
+        if !(p[0].min(q[0]) < x && x < p[0].max(q[0])) {
+            continue;
+        }
+        let y = line_at([p, q], x);
+        if best.is_none_or(|(_, b)| if upper { y > b } else { y < b }) {
+            best = Some(([p, q], y));
+        }
+    }
+    best.map(|(e, _)| e)
+}
+
+/// The radius of the line through `e` at the station `x`.
+fn line_at(e: [Point2; 2], x: f64) -> f64 {
+    let [p, q] = e;
+    p[1] + (x - p[0]) * (q[1] - p[1]) / (q[0] - p[0])
+}
+
+/// True when the gaps, fore to aft, touch: within [`CUT_REACH_MM`] of
+/// nothing over more than that length of the axis, or within it over a
+/// shorter run (a station) with the gap on the same side just before and
+/// just after it, so the surfaces meet there without crossing. A gap that
+/// passes through nothing, as where a cutter crosses a tapered wall, does
+/// not touch.
+fn touches(gaps: &[Gap]) -> bool {
+    let near = |g: f64| g.abs() <= CUT_REACH_MM;
+    // The gap at each end of each stretch, with a break where two stretches
+    // do not join.
+    let mut samples: Vec<Option<(f64, f64)>> = Vec::with_capacity(3 * gaps.len());
+    for (k, g) in gaps.iter().enumerate() {
+        if k > 0 && gaps[k - 1].span[1] != g.span[0] {
+            samples.push(None);
+        }
+        samples.push(Some((g.span[0], g.ends[0])));
+        samples.push(Some((g.span[1], g.ends[1])));
+    }
+    let is_near = |s: &Option<(f64, f64)>| s.is_some_and(|(_, g)| near(g));
+    let mut i = 0;
+    while i < samples.len() {
+        if !is_near(&samples[i]) {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j + 1 < samples.len() && is_near(&samples[j + 1]) {
+            j += 1;
+        }
+        let (Some((x0, _)), Some((x1, _))) = (samples[i], samples[j]) else {
+            return false;
+        };
+        if x1 - x0 > CUT_REACH_MM {
+            return true;
+        }
+        let before = i.checked_sub(1).and_then(|k| samples[k]);
+        let after = samples.get(j + 1).copied().flatten();
+        if let (Some((_, b)), Some((_, a))) = (before, after)
+            && (b > 0.0) == (a > 0.0)
+        {
+            return true;
+        }
+        i = j + 1;
+    }
+    false
 }
 
 /// True when the boxes share no volume worth the name along some axis.
@@ -359,16 +550,25 @@ fn extended(extent: &Extent, to_body: &Mat34, profile: &Contour2) -> Option<Cont
         out = pushed(&out, 0, hi[0], to);
     }
 
-    let Some(ring) = extent.ring else {
+    let Some(ring) = &extent.ring else {
         return Some(out);
     };
     let offset = [to_body[1][3] - ring.axis[0], to_body[2][3] - ring.axis[1]];
     let off_axis = det::hypot(offset[0], offset[1]);
     if off_axis > CUT_REACH_MM {
         // Another axis: no face of the cutter can lie in the parent's outer
-        // surface or bore. Its reach is at most its largest radius.
+        // surface or bore. Its reach is at most its largest radius; where
+        // the parent tapers, it is judged at the stations the two share.
         let beside = off_axis - hi[1] >= ring.outer - CUT_REACH_MM;
         let in_bore = off_axis + hi[1] <= ring.inner + CUT_REACH_MM;
+        let along = gaps(ring, &meridian_in_body(to_body, profile), off_axis);
+        let all = |f: &dyn Fn(&Gap) -> bool| !along.is_empty() && along.iter().all(f);
+        let beside = beside || all(&|g| g.clear.iter().all(|c| *c >= -CUT_REACH_MM));
+        let in_bore = in_bore
+            || all(&|g| {
+                g.inside
+                    .is_some_and(|i| i.iter().all(|c| *c >= -CUT_REACH_MM))
+            });
         return (!beside && !in_bore).then_some(out);
     }
     if hi[1] <= ring.inner + CUT_REACH_MM || lo[1] >= ring.outer - CUT_REACH_MM {
@@ -698,7 +898,8 @@ mod tests {
             Some(Ring {
                 axis: [12.0, -5.0],
                 inner: 19.0,
-                outer: 47.0
+                outer: 47.0,
+                outline: vec![[314.0, 19.0], [320.0, 19.0], [320.0, 47.0], [314.0, 47.0]],
             })
         );
         let cut = Node::new(

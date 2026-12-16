@@ -17,12 +17,12 @@ use crate::fuse::merge;
 use crate::mesh::MeshSolid;
 use crate::mesh::check::shell_count;
 use crate::mesh::eval::body_axis_radius_mm;
-use crate::outline::{is_flat, outline};
-use crate::place::{Placement, Rest, bed_offsets, print_place_tree, real_bounds, rest_shift};
-use crate::produce::{ProduceCtx, apply_cuts, apply_tab_slots, exportable, produce};
-use crate::tree::{
-    Bbox, IDENTITY, Mat34, Node, Op, Region2, bounds, compose, mm, snap_mm, translation,
+use crate::outline::{Outline, is_flat, outline};
+use crate::place::{
+    Placement, Rest, bed_offsets, flat_floor, print_place_tree, real_bounds, rest_shift,
 };
+use crate::produce::{ProduceCtx, apply_cuts, apply_tab_slots, exportable, produce};
+use crate::tree::{Bbox, IDENTITY, Mat34, Node, Op, bounds, compose, mm, snap_mm, translation};
 
 /// Default chord tolerance (R3.2), millimetres.
 pub const DEFAULT_TOLERANCE_MM: f64 = 0.01;
@@ -39,6 +39,9 @@ pub const DEFAULT_BED_MM: [f64; 3] = [256.0, 256.0, 256.0];
 /// Gap between the bounding boxes of neighbouring solids on the bed of one
 /// 3MF file (R2.5), millimetres.
 pub const BED_GAP_MM: f64 = 10.0;
+/// How far above `z = 0` a piece's lowest point may be and still be on the
+/// bed in `print` placement, millimetres: a micrometre.
+pub const ON_BED_MM: f64 = 1.0e-3;
 
 /// A file format a part can be exported to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -229,12 +232,32 @@ pub struct PlannedSolid {
     pub tab_slots: u32,
     /// The flat outline, when the part is flat (R5.3): millimetres, origin at
     /// the lower-left corner of its bounding box, a fin's tab at the bottom.
-    /// Read from this solid's own tree, so it holds this instance's cuts.
+    /// Read from this solid's own tree, so it holds this instance's cuts,
+    /// and every piece when a cut goes right through it (C9).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outline: Option<Region2>,
+    pub outline: Option<Outline>,
     /// The producer's expected counts until [`ExportPlan::settle`], the
     /// evaluated mesh's after it.
     pub expect: Topology,
+    /// Closed shells of each connected solid of the evaluated mesh, in
+    /// ascending order: one per solid plus the sealed cavities inside
+    /// its material ([`mesh_pieces`]). Empty until [`ExportPlan::settle`];
+    /// after it, `expect.solids` entries summing to `expect.shells`. The
+    /// STEP guard holds the exact solid's own list, sorted, to this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shells_per_solid: Vec<u32>,
+    /// In `print` placement, after [`ExportPlan::settle`]: how many of the
+    /// solid's connected pieces do not reach the bed (lowest point more
+    /// than a micrometre above `z = 0`). The pieces of one solid keep their
+    /// places relative to each other (finding C9), so all but the lowest
+    /// can hang in the air. Zero before `settle` and in `design` placement.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pieces_off_bed: u32,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 impl PlannedSolid {
@@ -612,6 +635,7 @@ pub fn plan_rocket(
             }
             Err(e)
                 if e.kind == SolidErrorKind::NotExportable
+                    && !e.in_cut()
                     && e.component.as_deref().is_none_or(|id| id == component.id) =>
             {
                 skipped.push(Skipped {
@@ -732,7 +756,8 @@ impl ExportPlan {
     ///   producer's guess.
     /// - In `print` placement, a solid that a cut has pulled away from a
     ///   face of its planned box ([`crate::place::real_bounds`]) is moved
-    ///   back onto the bed and centred (R2.5, finding C6): the shift goes
+    ///   back onto the bed and centred (R2.5, finding C6), a planar bottom
+    ///   face to the micrometre at any tolerance: the shift goes
     ///   into [`PlannedSolid::place`], so STEP lowers the same placement,
     ///   and into the mesh, which is moved by it. A 3MF file of several
     ///   solids is laid out again from the real boxes. A solid whose box no
@@ -758,6 +783,15 @@ impl ExportPlan {
                 _ => e,
             };
             let shells = shell_count(&mesh.positions, &mesh.triangles).map_err(named)?;
+            let pieces = mesh_pieces(&mesh.positions, &mesh.triangles).map_err(named)?;
+            let mut each: Vec<u32> = pieces.iter().map(|p| p.shells).collect();
+            each.sort_unstable();
+            if each.len() != mesh.parts as usize || each.iter().sum::<u32>() != shells {
+                return Err(named(SolidError::new(
+                    SolidErrorKind::CheckFailed,
+                    "the solid's shells could not be shared out among its pieces",
+                )));
+            }
             let planned = bounds(&solid.tree, &solid.place).ok_or_else(|| {
                 named(SolidError::new(
                     SolidErrorKind::InvalidTree,
@@ -768,7 +802,10 @@ impl ExportPlan {
                 solids: mesh.parts,
                 shells,
             };
-            let mut real = real_bounds(&planned, &mesh.bbox, tolerance_mm);
+            solid.shells_per_solid = each;
+            solid.pieces_off_bed = 0;
+            let floor = flat_floor(&mesh.positions, &mesh.triangles, mesh.bbox.min[2]);
+            let mut real = real_bounds(&planned, &mesh.bbox, tolerance_mm, floor);
             if print {
                 let shift = rest_shift(&planned, &real);
                 if shift != [0.0; 3] {
@@ -789,6 +826,9 @@ impl ExportPlan {
                         max: by(real.max),
                     };
                 }
+                let off = |p: &MeshPiece| p.min_z + shift[2] > ON_BED_MM;
+                solid.pieces_off_bed =
+                    u32::try_from(pieces.iter().filter(|p| off(p)).count()).unwrap_or(u32::MAX);
             }
             boxes.push(real);
         }
@@ -806,6 +846,178 @@ impl ExportPlan {
         }
         Ok(())
     }
+}
+
+/// One connected solid of an evaluated mesh: what [`mesh_pieces`] finds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeshPiece {
+    /// Closed shells that bound it: its outside, plus one per sealed
+    /// cavity inside its material.
+    pub shells: u32,
+    /// Its lowest `z`, millimetres.
+    pub min_z: f64,
+}
+
+/// The connected solids of a closed mesh (finding C10), one entry per
+/// outer shell in the order of each one's first triangle, with the sealed
+/// cavities each one holds.
+///
+/// Shells are joined as [`crate::mesh::check::shell_count`] joins them: two
+/// triangles are in one shell when one has an edge and the other the same
+/// edge reversed. A shell whose signed volume is positive bounds a solid
+/// from outside; any other is a cavity, and belongs to the smallest outer
+/// shell around it: the one of least volume whose winding number at a
+/// corner of the cavity is one. Winding numbers are sums of the solid
+/// angles of the triangles (Van Oosterom and Strackee), so a piece that sits
+/// in another's bore (two rings a cut separates) is not inside it.
+///
+/// Errors: an index out of range, an edge with no reversed twin, or a
+/// cavity no outer shell holds; the check of [`crate::mesh::evaluate`] has
+/// already passed every mesh this is asked about, so they do not happen.
+/// cite: n/a connected components and winding numbers of a closed mesh, no physics
+pub fn mesh_pieces(
+    positions: &[[f64; 3]],
+    triangles: &[[u32; 3]],
+) -> Result<Vec<MeshPiece>, SolidError> {
+    let failed = |m: &str| SolidError::new(SolidErrorKind::CheckFailed, m.to_string());
+    let corner = |i: u32| positions.get(i as usize).copied();
+    let n = triangles.len();
+    if triangles.iter().flatten().any(|&i| corner(i).is_none()) {
+        return Err(failed("a triangle names a vertex the mesh does not have"));
+    }
+    // Directed edges, sorted, so a twin is found by search.
+    let mut edges: Vec<(u64, usize)> = Vec::with_capacity(n * 3);
+    for (t, [a, b, c]) in triangles.iter().enumerate() {
+        for (from, to) in [(a, b), (b, c), (c, a)] {
+            edges.push(((u64::from(*from) << 32) | u64::from(*to), t));
+        }
+    }
+    edges.sort_unstable();
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for &(key, t) in &edges {
+        let twin = key.rotate_left(32);
+        let at = edges.partition_point(|(k, _)| *k < twin);
+        let Some(&(k, other)) = edges.get(at) else {
+            return Err(failed(
+                "the mesh is not closed: an edge has no opposite edge",
+            ));
+        };
+        if k != twin {
+            return Err(failed(
+                "the mesh is not closed: an edge has no opposite edge",
+            ));
+        }
+        let (a, b) = (root(&mut parent, t), root(&mut parent, other));
+        if a != b {
+            parent[a.max(b)] = a.min(b);
+        }
+    }
+    // Shells in the order of their first triangle.
+    struct Shell {
+        triangles: Vec<usize>,
+        six_volume: f64,
+        min: [f64; 3],
+        max: [f64; 3],
+    }
+    let mut slot = vec![usize::MAX; n];
+    let mut shells: Vec<Shell> = Vec::new();
+    for (t, tri) in triangles.iter().enumerate() {
+        let r = root(&mut parent, t);
+        let [a, b, c] = tri.map(|i| corner(i).unwrap_or_default());
+        if slot[r] == usize::MAX {
+            slot[r] = shells.len();
+            shells.push(Shell {
+                triangles: Vec::new(),
+                six_volume: 0.0,
+                min: a,
+                max: a,
+            });
+        }
+        let s = &mut shells[slot[r]];
+        s.triangles.push(t);
+        for p in [a, b, c] {
+            for (k, v) in p.iter().enumerate() {
+                s.min[k] = s.min[k].min(*v);
+                s.max[k] = s.max[k].max(*v);
+            }
+        }
+    }
+    // Each volume is measured from the shell's own first corner, so a small
+    // shell far from the origin keeps its sign.
+    for s in &mut shells {
+        let o = triangles[s.triangles[0]].map(|i| corner(i).unwrap_or_default())[0];
+        let rel = |p: [f64; 3]| [p[0] - o[0], p[1] - o[1], p[2] - o[2]];
+        s.six_volume = s
+            .triangles
+            .iter()
+            .map(|&t| {
+                let [a, b, c] = triangles[t].map(|i| rel(corner(i).unwrap_or_default()));
+                triple(a, b, c)
+            })
+            .sum();
+    }
+    let outer: Vec<usize> = (0..shells.len())
+        .filter(|&k| shells[k].six_volume > 0.0)
+        .collect();
+    let mut pieces: Vec<MeshPiece> = outer
+        .iter()
+        .map(|&k| MeshPiece {
+            shells: 1,
+            min_z: shells[k].min[2],
+        })
+        .collect();
+    for cavity in (0..shells.len()).filter(|&k| shells[k].six_volume <= 0.0) {
+        let p = corner(triangles[shells[cavity].triangles[0]][0]).unwrap_or_default();
+        let holds = |k: usize| {
+            let s = &shells[k];
+            if (0..3).any(|a| p[a] < s.min[a] || p[a] > s.max[a]) {
+                return false;
+            }
+            let mut omega = 0.0;
+            for &t in &s.triangles {
+                let [a, b, c] = triangles[t].map(|i| {
+                    let q = corner(i).unwrap_or_default();
+                    [q[0] - p[0], q[1] - p[1], q[2] - p[2]]
+                });
+                let (la, lb, lc) = (len(a), len(b), len(c));
+                let den = la * lb * lc + dot(a, b) * lc + dot(a, c) * lb + dot(b, c) * la;
+                omega += 2.0 * rw_geom::det::atan2(triple(a, b, c), den);
+            }
+            (omega / (4.0 * std::f64::consts::PI)).abs() > 0.5
+        };
+        let owner = (0..outer.len())
+            .filter(|&j| holds(outer[j]))
+            .min_by(|&x, &y| {
+                shells[outer[x]]
+                    .six_volume
+                    .total_cmp(&shells[outer[y]].six_volume)
+            });
+        let Some(j) = owner else {
+            return Err(failed("a shell is inside out and no solid encloses it"));
+        };
+        pieces[j].shells += 1;
+    }
+    Ok(pieces)
+}
+
+fn triple(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+    a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+        + a[2] * (b[0] * c[1] - b[1] * c[0])
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn len(a: [f64; 3]) -> f64 {
+    rw_geom::det::sqrt(dot(a, a))
 }
 
 /// The first selected id.
@@ -885,10 +1097,12 @@ fn with_children<'a>(
             }
             match produce(ctx, child) {
                 Ok(_) => out.push(child),
-                Err(e) if e.kind == SolidErrorKind::NotExportable => skipped.push(Skipped {
-                    id: child.id.clone(),
-                    reason: sentence(&e.message),
-                }),
+                Err(e) if e.kind == SolidErrorKind::NotExportable && !e.in_cut() => {
+                    skipped.push(Skipped {
+                        id: child.id.clone(),
+                        reason: sentence(&e.message),
+                    })
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -979,7 +1193,7 @@ fn component_solids(
     // for a mesh or STEP it only feeds a preview and may be missing. Each
     // solid's is read from that solid's own tree, so an instance's outline
     // holds the cuts its solid holds (C2).
-    let flat_of = |tree: &Node| -> Result<Option<Region2>, SolidError> {
+    let flat_of = |tree: &Node| -> Result<Option<Outline>, SolidError> {
         if !is_flat(kind) {
             Ok(None)
         } else if format.is_outline() {
@@ -1061,6 +1275,8 @@ fn component_solids(
                     tab_slots,
                     outline: flat,
                     expect: *expect,
+                    shells_per_solid: Vec::new(),
+                    pieces_off_bed: 0,
                 },
                 part.coaxial_radius_mm.and(radius),
             ));
@@ -1149,6 +1365,8 @@ fn merged_solid(
             tab_slots: merged.tab_slots,
             outline: None,
             expect: merged.expect,
+            shells_per_solid: Vec::new(),
+            pieces_off_bed: 0,
         },
         radius,
     ))
@@ -1236,7 +1454,13 @@ fn filled_options(request: &PartRequest) -> Result<ExportOptions, SolidError> {
         tolerance_mm,
         tab_slots: request.tab_slots.unwrap_or(true),
         slot_clearance_mm,
-        instances: request.instances,
+        // A merge holds every instance of every member (R2.4), whatever was
+        // asked, and its options say so.
+        instances: if request.merge {
+            Instances::All
+        } else {
+            request.instances
+        },
         merge: request.merge,
         include_children: request.include_children,
         min_wall_mm,
@@ -1383,10 +1607,13 @@ mod tests {
             tab_slots: 0,
             outline: None,
             expect: Topology::SIMPLE,
+            shells_per_solid: Vec::new(),
+            pieces_off_bed: 0,
         };
         assert_eq!(solid.placed(), tree.clone().moved(quarter_turns_y(1)));
         let json = serde_json::to_string(&solid).unwrap();
         assert!(!json.contains("instance") && !json.contains("outline"));
+        assert!(!json.contains("shells_per_solid") && !json.contains("pieces_off_bed"));
         assert_eq!(serde_json::from_str::<PlannedSolid>(&json).unwrap(), solid);
         let design = PlannedSolid {
             place: IDENTITY,

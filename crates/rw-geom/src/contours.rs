@@ -306,16 +306,31 @@ pub fn fin_outline(shape: &EvalShape, tol: f64) -> Option<Contour2> {
     }
 }
 
-/// A freeform fin's points as the model reads them: a point within a
-/// nanometre of the one before it is dropped, and so is a last point back on
-/// the first (an outline closed explicitly). The order is the model's.
+/// Points within this height of the root line are on it, metres: the
+/// model's own rule (its freeform check, RW-E061, takes a first or last
+/// point within a nanometre of `y = 0` as on the root). One rule for the
+/// root of every fin: [`freeform_points`], [`root_extent`] and so
+/// [`fin_root`], the outline, the loft's stations, the tab, the slot, the
+/// cant's pivot and the radius the fin stands at.
+pub const ROOT_TOL: f64 = MERGE;
+
+/// A freeform fin's points as the model reads them: a point within
+/// [`ROOT_TOL`] of the root line is put on it (`y = 0` exactly), a point
+/// within a nanometre of the one before it is dropped, and so is a last
+/// point back on the first (an outline closed explicitly). The order is the
+/// model's.
 /// cite: n/a polygon normalisation, no physics
 #[must_use]
 pub fn freeform_points(points: &[Point2]) -> Vec<Point2> {
     let mut p: Vec<Point2> = Vec::with_capacity(points.len());
     for q in points {
-        if !p.last().is_some_and(|l| merged(*l, *q)) {
-            p.push(*q);
+        let q = if q[1].abs() <= ROOT_TOL {
+            [q[0], 0.0]
+        } else {
+            *q
+        };
+        if !p.last().is_some_and(|l| merged(*l, q)) {
+            p.push(q);
         }
     }
     while p.len() > 1 && merged(p[0], p[p.len() - 1]) {
@@ -324,29 +339,34 @@ pub fn freeform_points(points: &[Point2]) -> Vec<Point2> {
     p
 }
 
+/// The least and greatest `x` of the points of `poly` on the root (`y`
+/// within [`ROOT_TOL`] of 0), or `None` when none is. The model's root of a
+/// planform polygon: its middle is the pivot of the fin's cant
+/// (`frames::fin_pivot_x`) and the station of the radius the fin stands at.
+/// cite: n/a root chord of a planform, no physics
+#[must_use]
+pub fn root_extent(poly: &[Point2]) -> Option<[f64; 2]> {
+    let on_root = poly.iter().filter(|p| p[1].abs() <= ROOT_TOL).map(|p| p[0]);
+    let lo = on_root.clone().fold(f64::INFINITY, f64::min);
+    let hi = on_root.fold(f64::NEG_INFINITY, f64::max);
+    (lo <= hi).then_some([lo, hi])
+}
+
 /// The run of a fin's root along its chord, metres from the root leading
 /// edge: `[0, root_chord]` for a trapezoid or an ellipse, and for a freeform
-/// fin the least and greatest `x` of its points on the root (`y` within a
-/// nanometre of 0), as the model takes its root. Its middle is the pivot of
-/// the fin's cant and the station at which the model finds the radius the
-/// fin stands at ([`host_radius`]). One rule for the outline, the fin, its
-/// slot and its merge. `None` for any other kind, or a freeform fin with no
-/// point on the root.
+/// fin the [`root_extent`] of its points (every point on the root, not only
+/// the first and last), as the model takes its root. Its middle is the
+/// pivot of the fin's cant and the station at which the model finds the
+/// radius the fin stands at ([`host_radius`]). One rule for the outline,
+/// the fin, its tab, its slot and its merge. `None` for any other kind, or
+/// a freeform fin with no point on the root.
 /// cite: n/a root chord of a planform, no physics
 #[must_use]
 pub fn fin_root(shape: &EvalShape) -> Option<[f64; 2]> {
     match shape {
         EvalShape::TrapezoidalFinSet { root_chord, .. }
         | EvalShape::EllipticalFinSet { root_chord, .. } => Some([0.0, *root_chord]),
-        EvalShape::FreeformFinSet { points, .. } => {
-            let on_root = freeform_points(points)
-                .into_iter()
-                .filter(|p| p[1].abs() <= MERGE)
-                .map(|p| p[0]);
-            let lo = on_root.clone().fold(f64::INFINITY, f64::min);
-            let hi = on_root.fold(f64::NEG_INFINITY, f64::max);
-            (lo <= hi).then_some([lo, hi])
-        }
+        EvalShape::FreeformFinSet { points, .. } => root_extent(&freeform_points(points)),
         _ => None,
     }
 }
@@ -509,12 +529,19 @@ fn elliptical_outline(
 }
 
 /// A freeform planform with the tab cut into its root run. The model's
-/// outline starts and ends on the root, so the root run is the closing edge
-/// between its last and first points.
+/// outline starts and ends on the root, so its root run is the run of
+/// points on the root through the closing edge between its last and first
+/// points, which may hold more points than those two (a point on the root
+/// in between). Its ends are the ends of the fin's root ([`fin_root`]),
+/// which the tab, its slot and the model take, unless the outline also
+/// comes down to the root elsewhere; a tab must then lie within this run.
 fn freeform_outline(fins: &EvalFinCommon, points: &[Point2]) -> Option<Contour2> {
-    let points = &freeform_points(points)[..];
+    let mut points = freeform_points(points);
     let n = points.len();
     if n < 3 || !points.iter().all(|q| q[0].is_finite() && q[1].is_finite()) {
+        return None;
+    }
+    if points[0][1] != 0.0 || points[n - 1][1] != 0.0 {
         return None;
     }
     let twice_area: f64 = (0..n)
@@ -524,29 +551,52 @@ fn freeform_outline(fins: &EvalFinCommon, points: &[Point2]) -> Option<Contour2>
         })
         .sum();
     // Counter-clockwise, the root run is travelled from the leading edge to
-    // the trailing edge: from the first point to the last when the points
-    // were given clockwise, and from the last to the first otherwise.
-    let (le, te, rest): (Point2, Point2, Vec<Point2>) = if twice_area < 0.0 {
-        (
-            points[0],
-            points[n - 1],
-            points[1..n - 1].iter().rev().copied().collect(),
-        )
-    } else {
-        (points[n - 1], points[0], points[1..n - 1].to_vec())
-    };
-    if le[1].abs() > MERGE || te[1].abs() > MERGE {
+    // the trailing edge.
+    if twice_area < 0.0 {
+        points.reverse();
+    }
+    // The run on the root through the closing edge: back from the last
+    // point and on from the first while the points stay on the root.
+    let on_root = |q: &Point2| q[1] == 0.0;
+    let mut start = n - 1;
+    while start > 1 && on_root(&points[start - 1]) {
+        start -= 1;
+    }
+    let mut end = 0;
+    while end + 1 < start && on_root(&points[end + 1]) {
+        end += 1;
+    }
+    let run: Vec<Point2> = points[start..]
+        .iter()
+        .chain(&points[..=end])
+        .copied()
+        .collect();
+    // Along the root the run only goes aft; one that turns back is no root.
+    if run.windows(2).any(|w| !above(w[1][0], w[0][0])) {
         return None;
     }
-    let has_tab = fins
+    let (le, te) = (run[0], run[run.len() - 1]);
+    let tab = fins
         .tab
         .as_ref()
-        .is_some_and(|t| t.height > 0.0 && t.length > 0.0);
-    if has_tab && !above(te[0] - le[0], MERGE) {
-        return None;
+        .filter(|t| t.height > 0.0 && t.length > 0.0);
+    if let Some(t) = tab {
+        if !above(te[0] - le[0], MERGE) {
+            return None;
+        }
+        // An outline cut down to the root line elsewhere too has more root
+        // than this run (the model's root is all of it). A tab may then
+        // hang only from this run, not past its ends, where the outline
+        // goes up from the root and comes back down to it.
+        let whole = root_extent(&points).is_some_and(|[lo, hi]| lo == le[0] && hi == te[0]);
+        // Written so that a value that is not a number is not within.
+        let within = t.offset >= le[0] - MERGE && t.offset + t.length <= te[0] + MERGE;
+        if !whole && !within {
+            return None;
+        }
     }
     let mut p = root_run(fins, le[0], te[0])?;
-    p.extend(rest);
+    p.extend_from_slice(&points[end + 1..start]);
     closed_polygon(&p)
 }
 
@@ -1126,5 +1176,102 @@ mod tests {
 
     fn corners_contour(p: &[Point2]) -> Contour2 {
         closed_polygon(p).expect("polygon")
+    }
+
+    #[test]
+    fn fin_outline_freeform_root_is_every_point_on_it() {
+        // A third point on the root, the outline coming back along it
+        // from the trailing edge. The root runs 0 to 100 mm, as the model
+        // takes it, and the tab at 70 to 90 mm hangs from it.
+        let cw = [
+            [0.0, 0.0],
+            [0.01, 0.04],
+            [0.04, 0.04],
+            [0.1, 0.0],
+            [0.05, 0.0],
+        ];
+        let ccw: Vec<Point2> = cw.iter().rev().copied().collect();
+        let fore = [
+            [0.05, 0.0],
+            [0.0, 0.0],
+            [0.06, 0.04],
+            [0.09, 0.04],
+            [0.1, 0.0],
+        ];
+        let tab = Some([0.004, 0.02, 0.07]);
+        let b = 0.07 + 0.02;
+        let want = [
+            [0.0, 0.0],
+            [0.07, 0.0],
+            [0.07, -0.004],
+            [b, -0.004],
+            [b, 0.0],
+            [0.1, 0.0],
+            [0.04, 0.04],
+            [0.01, 0.04],
+        ];
+        for points in [&cw[..], &ccw[..]] {
+            assert_eq!(fin_root(&freeform(tab, points)), Some([0.0, 0.1]));
+            let outline = fin_outline(&freeform(tab, points), 1e-5).expect("outline");
+            assert_eq!(outline.validate(0.0), Ok(()));
+            assert_eq!(corners(&outline), want);
+        }
+        let outline = fin_outline(&freeform(tab, &fore), 1e-5).expect("point by the LE");
+        assert_eq!(corners(&outline)[..6], want[..6]);
+        // Without a tab the outline is the planform, the extra point gone.
+        let bare = fin_outline(&freeform(None, &cw), 1e-5).expect("bare");
+        assert_eq!(
+            corners(&bare),
+            [[0.0, 0.0], [0.1, 0.0], [0.04, 0.04], [0.01, 0.04]]
+        );
+    }
+
+    #[test]
+    fn fin_root_within_a_nanometre_is_on_the_root() {
+        // Root ends 0.0000008 mm above the root line, which the model
+        // accepts. The root, the outline and the pivot put them on it.
+        let lifted = [[0.0, 8e-10], [0.0, 0.04], [0.1, 0.04], [0.1, 8e-10]];
+        let shape = freeform(Some([0.005, 0.06, 0.02]), &lifted);
+        assert_eq!(fin_root(&shape), Some([0.0, 0.1]));
+        let outline = fin_outline(&shape, 1e-5).expect("outline");
+        assert!(
+            corners(&outline)
+                .iter()
+                .all(|p| p[1] == 0.0 || p[1].abs() >= 0.004)
+        );
+        assert!((area(&outline) - 0.1 * 0.04 - 0.005 * 0.06).abs() < 1e-12);
+        // One end lifted: the model's pivot is the middle of the root, as
+        // the export's is.
+        let one = [[0.0, 0.0], [0.0, 0.04], [0.1, 0.04], [0.1, 4e-10]];
+        assert_eq!(fin_root(&freeform(None, &one)), Some([0.0, 0.1]));
+        assert_eq!(root_extent(&one), Some([0.0, 0.1]));
+        // Past a nanometre a point is off the root.
+        let off = [[0.0, 0.0], [0.0, 0.04], [0.1, 0.04], [0.1, 2e-9]];
+        assert_eq!(root_extent(&off), Some([0.0, 0.0]));
+    }
+
+    #[test]
+    fn fin_outline_cut_to_the_root_twice_keeps_a_tab_on_one_run() {
+        // An outline that comes down to the root line twice (a U cut from
+        // the root up): the model's root is 0 to 100 mm. A tab under the
+        // closing run is cut into it; one past that run, under the cut, is
+        // no single outline.
+        let u = [
+            [0.0, 0.0],
+            [0.0, 0.04],
+            [0.1, 0.04],
+            [0.1, 0.0],
+            [0.07, 0.0],
+            [0.07, 0.02],
+            [0.03, 0.02],
+            [0.03, 0.0],
+        ];
+        assert_eq!(fin_root(&freeform(None, &u)), Some([0.0, 0.1]));
+        assert!(fin_outline(&freeform(None, &u), 1e-5).is_some());
+        assert!(fin_outline(&freeform(Some([0.004, 0.02, 0.005]), &u), 1e-5).is_some());
+        assert_eq!(
+            fin_outline(&freeform(Some([0.004, 0.06, 0.02]), &u), 1e-5),
+            None
+        );
     }
 }

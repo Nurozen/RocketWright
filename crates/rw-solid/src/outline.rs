@@ -20,7 +20,7 @@
 //! [`outline`] is the one entry point; it takes what a planner holds (the
 //! evaluated model and the chord tolerance in a [`ProduceCtx`], the
 //! component found by its id, and the solid tree of one of its instances in
-//! the body frame, cuts and slots made) and gives that solid's [`Region2`].
+//! the body frame, cuts and slots made) and gives that solid's [`Outline`].
 //!
 //! - `plan.rs` calls it for each solid of a flat component, with the tree it
 //!   puts in [`crate::plan::PlannedSolid::tree`] (before a part that rests as
@@ -37,18 +37,26 @@
 //!   census into `files[].entities`. A missing outline for an outline format
 //!   is a planner bug, reported as an internal error.
 //!
-//! # Holes that are not plain holes
+//! # Holes, pieces, and what a drawing cannot hold
 //!
-//! A region is one outer contour with separate holes inside it, so a cut
-//! that would change the outer contour or merge contours is refused with a
-//! typed error, never drawn wrong or dropped (R1.3):
+//! A drawing ([`Outline`]) is one region per separate piece: an outer
+//! contour and the holes inside it. A part a cut goes right through (a
+//! ring cutter that leaves the middle of a ring as a ring of its own) is
+//! one drawing of every piece, the inner pieces inside the holes of the
+//! outer ones (finding C9), as its mesh is one file of every piece. Every
+//! contour of a disc is a circle: its rim, its bore, and each cutter's
+//! outer and inner circle. Where those circles leave material is read from
+//! the solid, not assumed, so a cutter that swallows the bore widens it and
+//! one wider than the rim narrows the rim. What a set of circles cannot
+//! draw is refused with a typed error, never drawn wrong or dropped (R1.3):
 //!
-//! - a hole that reaches or breaks the outer edge, overlaps (or touches) the
-//!   bore, or overlaps another hole: [`SolidErrorKind::Unsupported`];
-//! - a cut that does not pass right through (a blind pocket), is not round
-//!   and parallel to the body axis (a cutter turned off the axis, a fin, a
-//!   cone), or is a ring that would leave an island: [`SolidErrorKind::Unsupported`]
-//!   too, since the 2D formats cannot hold it;
+//! - a hole that crosses or touches the outer edge, the bore, or another
+//!   hole (circles that cross, so a contour that is not a circle):
+//!   [`SolidErrorKind::Unsupported`];
+//! - a cut that does not pass right through (a blind pocket), or is not
+//!   round and parallel to the body axis (a cutter turned off the axis, a
+//!   fin, a cone): [`SolidErrorKind::Unsupported`] too, since the 2D
+//!   formats cannot hold it;
 //! - a cut child of a fin set: [`SolidErrorKind::Unsupported`]; a fin
 //!   outline does not show cuts.
 //!
@@ -65,6 +73,7 @@
 use rw_geom::contours::fin_outline;
 use rw_geom::det;
 use rw_model::{ComponentType, EvalComponent};
+use serde::{Deserialize, Serialize};
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::produce::ProduceCtx;
@@ -73,6 +82,54 @@ use crate::tree::{
     Contour2, IDENTITY, Mat34, Node, Op, Point2, Region2, Seg2, compose, contour_box, contour_mm,
     contour_moved, snap_mm,
 };
+
+/// The flat drawing of one solid: one region per separate piece, the
+/// outermost first. A part in one piece is one region; a part a cut goes
+/// right through has an inner piece inside a hole of an outer one
+/// (finding C9). Millimetres, origin at the lower-left corner of the whole
+/// drawing's box.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Outline {
+    pub pieces: Vec<Region2>,
+}
+
+impl Outline {
+    /// A drawing of one piece.
+    /// cite: n/a constructor, no physics
+    #[must_use]
+    pub fn one(region: Region2) -> Outline {
+        Outline {
+            pieces: vec![region],
+        }
+    }
+
+    /// The box of the whole drawing: of every piece's outer contour.
+    /// `([0, 0], [0, 0])` for a drawing with no piece, which [`outline`]
+    /// never gives.
+    /// cite: n/a bounding box, no physics
+    #[must_use]
+    pub fn bbox(&self) -> (Point2, Point2) {
+        let mut boxes = self.pieces.iter().map(|p| contour_box(&p.outer));
+        let Some(first) = boxes.next() else {
+            return ([0.0; 2], [0.0; 2]);
+        };
+        boxes.fold(first, |(lo, hi), (l, h)| {
+            (
+                [lo[0].min(l[0]), lo[1].min(l[1])],
+                [hi[0].max(h[0]), hi[1].max(h[1])],
+            )
+        })
+    }
+
+    /// Every contour in drawing order, each piece's outer contour (`true`)
+    /// followed by its holes (`false`).
+    /// cite: n/a iteration, no physics
+    pub fn contours(&self) -> impl Iterator<Item = (bool, &Contour2)> {
+        self.pieces.iter().flat_map(|p| {
+            std::iter::once((true, &p.outer)).chain(p.holes.iter().map(|h| (false, h)))
+        })
+    }
+}
 
 /// The kinds that are flat parts (R5.3). DXF or SVG of any other kind is an
 /// error that names these.
@@ -102,8 +159,9 @@ fn flat_kind_names() -> String {
 }
 
 /// The flat outline of `solid`, one instance of `component` (R5.3): a fin's
-/// planform plus tab, or a disc's outer circle, bore and through holes, in
-/// millimetres with the origin at the lower-left corner of the box. Sampled
+/// planform plus tab, or a disc's outer circle, bore and through holes (and,
+/// when a cut splits it, every piece), in millimetres with the origin at the
+/// lower-left corner of the box. Sampled
 /// curves are asked of `rw-geom` at `ctx.tolerance_mm`.
 ///
 /// `solid` is the instance's tree in the body frame with its cuts and slots
@@ -126,7 +184,7 @@ pub fn outline(
     ctx: &ProduceCtx<'_>,
     component: &EvalComponent,
     solid: &Node,
-) -> Result<Region2, SolidError> {
+) -> Result<Outline, SolidError> {
     let kind = component.shape.component_type();
     let region = match kind {
         ComponentType::TrapezoidalFinSet
@@ -162,7 +220,7 @@ fn cut_kids<'a>(ctx: &ProduceCtx<'a>, parent: &EvalComponent) -> Vec<&'a EvalCom
         .collect()
 }
 
-fn fin_region(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Region2, SolidError> {
+fn fin_region(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Outline, SolidError> {
     if let Some(kid) = cut_kids(ctx, c).first() {
         return Err(SolidError::new(
             SolidErrorKind::Unsupported,
@@ -180,10 +238,10 @@ fn fin_region(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> Result<Region2, SolidE
     };
     let contour = contour_mm(&contour);
     let (lo, _) = contour_box(&contour);
-    Ok(Region2 {
+    Ok(Outline::one(Region2 {
         outer: snapped(&contour_moved(&contour, [-lo[0], -lo[1]])),
         holes: Vec::new(),
-    })
+    }))
 }
 
 /// The box of a revolve profile when it is an axis-aligned rectangle of
@@ -215,12 +273,14 @@ fn shift_only(m: &Mat34) -> bool {
     (0..3).all(|i| (0..3).all(|j| m[i][j] == if i == j { 1.0 } else { 0.0 }))
 }
 
-/// One round hole, relative to the disc's centre.
-struct Hole {
+/// One circle of a disc's drawing, relative to the disc's centre: its rim,
+/// its bore, or one circle of a cutter.
+struct Circle {
     center: Point2,
     r: f64,
-    /// `<cut id>-<instance>` for messages.
-    name: String,
+    /// What it is, for messages: `None` for the rim and the bore, the
+    /// cutter's `<cut id>-<instance>` otherwise.
+    cut: Option<String>,
 }
 
 fn unsupported(message: String) -> SolidError {
@@ -273,7 +333,7 @@ fn base_and_cutters(solid: &Node) -> (&Node, Vec<(String, &Node)>) {
     (base, levels.into_iter().rev().flatten().collect())
 }
 
-fn disc_region(c: &EvalComponent, solid: &Node) -> Result<Region2, SolidError> {
+fn disc_region(c: &EvalComponent, solid: &Node) -> Result<Outline, SolidError> {
     let not_flat = || {
         SolidError::new(
             SolidErrorKind::WrongFormat,
@@ -285,7 +345,22 @@ fn disc_region(c: &EvalComponent, solid: &Node) -> Result<Region2, SolidError> {
     let [x0, x1, bore, outer] = [rect[0] + m[0][3], rect[1] + m[0][3], rect[2], rect[3]];
     let axis = [m[1][3], m[2][3]];
 
-    let mut holes: Vec<Hole> = Vec::new();
+    // The rim, the bore, then each cutter's outer and inner circle. A
+    // cutter is an annulus `(inner, outer)` about its centre (a disc has an
+    // inner radius of 0).
+    let mut circles = vec![Circle {
+        center: [0.0, 0.0],
+        r: outer,
+        cut: None,
+    }];
+    if bore > 0.0 {
+        circles.push(Circle {
+            center: [0.0, 0.0],
+            r: bore,
+            cut: None,
+        });
+    }
+    let mut annuli: Vec<(Point2, f64, f64)> = Vec::new();
     for (name, cutter) in cutters {
         let Some((k, s)) = shifted_rectangle(cutter) else {
             let cut = cutter.source.as_deref().unwrap_or(&name);
@@ -308,6 +383,7 @@ fn disc_region(c: &EvalComponent, solid: &Node) -> Result<Region2, SolidError> {
             || cx0 >= x1 - CUT_REACH_MM
             || d >= outer + r - CUT_REACH_MM
             || d + r <= bore + CUT_REACH_MM
+            || (s[2] > 0.0 && d + outer <= s[2] - CUT_REACH_MM)
         {
             continue;
         }
@@ -316,52 +392,140 @@ fn disc_region(c: &EvalComponent, solid: &Node) -> Result<Region2, SolidError> {
                 "the cut {name} does not pass through the part, so DXF and SVG cannot show it"
             )));
         }
+        circles.push(Circle {
+            center,
+            r,
+            cut: Some(name.clone()),
+        });
         if s[2] > 0.0 {
-            return Err(unsupported(format!(
-                "the cut {name} is a ring and would leave an island, which a flat outline cannot hold"
-            )));
+            circles.push(Circle {
+                center,
+                r: s[2],
+                cut: Some(name),
+            });
         }
-        if d + r > outer - CUT_REACH_MM {
-            return Err(unsupported(format!(
-                "the hole {name} reaches the outer edge, so the outline is not a disc with holes"
-            )));
-        }
-        if bore > 0.0 && d - r < bore + CUT_REACH_MM {
-            return Err(unsupported(format!(
-                "the hole {name} overlaps the bore, so the outline is not a disc with holes"
-            )));
-        }
-        if let Some(h) = holes.iter().find(|h| {
-            det::hypot(h.center[0] - center[0], h.center[1] - center[1]) < h.r + r + CUT_REACH_MM
-        }) {
-            return Err(unsupported(format!(
-                "the holes {} and {name} overlap, so the outline is not a disc with holes",
-                h.name
-            )));
-        }
-        holes.push(Hole { center, r, name });
+        annuli.push((center, s[2], r));
     }
 
-    // The disc's centre sits at (outer, outer): the box starts at 0.
-    let at = |p: Point2| [snap_mm(outer + p[0]), snap_mm(outer + p[1])];
-    let mut inner = Vec::with_capacity(holes.len() + 1);
-    if bore > 0.0 {
-        inner.push(Contour2::Circle {
-            center: at([0.0, 0.0]),
-            r: bore,
-        });
+    // No two circles may cross or touch: then every region between them is
+    // bounded by whole circles.
+    for (j, b) in circles.iter().enumerate() {
+        for (i, a) in circles[..j].iter().enumerate() {
+            let d = det::hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]);
+            let clear = d >= a.r + b.r + CUT_REACH_MM
+                || d + b.r <= a.r - CUT_REACH_MM
+                || d + a.r <= b.r - CUT_REACH_MM;
+            if clear {
+                continue;
+            }
+            return Err(unsupported(match (&a.cut, &b.cut) {
+                (Some(x), Some(y)) if x == y => format!(
+                    "the cut {x} is a ring too thin to draw, so the outline is not a disc with holes"
+                ),
+                (Some(x), Some(y)) => format!(
+                    "the holes {x} and {y} overlap, so the outline is not a disc with holes"
+                ),
+                // The rim is the first circle, the bore the second.
+                (None, Some(x)) if i == 0 => format!(
+                    "the hole {x} reaches the outer edge, so the outline is not a disc with holes"
+                ),
+                (None, Some(x)) => format!(
+                    "the hole {x} overlaps the bore, so the outline is not a disc with holes"
+                ),
+                // Circles are listed rim, bore, cutters, so `a` comes first.
+                (Some(_) | None, None) => {
+                    "the part's bore reaches its rim, so it has no flat outline".to_string()
+                }
+            }));
+        }
     }
-    inner.extend(holes.iter().map(|h| Contour2::Circle {
-        center: at(h.center),
-        r: h.r,
-    }));
-    Ok(Region2 {
-        outer: Contour2::Circle {
-            center: at([0.0, 0.0]),
-            r: outer,
-        },
-        holes: inner,
-    })
+
+    // Material: inside the rim, outside the bore and outside every cutter's
+    // annulus. Between circles that do not cross it changes only at a
+    // circle, so it is read just inside and just outside each one.
+    let inside =
+        |p: Point2, center: Point2, r: f64| det::hypot(p[0] - center[0], p[1] - center[1]) < r;
+    let material = |p: Point2| {
+        inside(p, [0.0, 0.0], outer)
+            && !(bore > 0.0 && inside(p, [0.0, 0.0], bore))
+            && !annuli
+                .iter()
+                .any(|&(center, r_in, r_out)| inside(p, center, r_out) && !inside(p, center, r_in))
+    };
+    let step = 0.5 * CUT_REACH_MM;
+    // `Some(true)`: the circle bounds a piece from outside; `Some(false)`:
+    // it bounds a hole; `None`: it has the same side both ways and is no
+    // contour (a hole inside another, a bore a cutter swallowed).
+    let role: Vec<Option<bool>> = circles
+        .iter()
+        .map(|k| {
+            let at = |r: f64| [k.center[0] + r, k.center[1]];
+            match (material(at(k.r - step)), material(at(k.r + step))) {
+                (true, false) => Some(true),
+                (false, true) => Some(false),
+                _ => None,
+            }
+        })
+        .collect();
+    // Each kept circle's parent: the smallest kept circle around it.
+    let holds = |a: &Circle, b: &Circle| {
+        let d = det::hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]);
+        a.r > b.r && d + b.r < a.r
+    };
+    let kept: Vec<usize> = (0..circles.len()).filter(|&k| role[k].is_some()).collect();
+    let parent: Vec<Option<usize>> = (0..circles.len())
+        .map(|k| {
+            kept.iter()
+                .copied()
+                .filter(|&p| p != k && holds(&circles[p], &circles[k]))
+                .min_by(|&x, &y| circles[x].r.total_cmp(&circles[y].r))
+        })
+        .collect();
+    let depth = |mut k: usize| {
+        let mut n = 0;
+        while let Some(p) = parent[k] {
+            n += 1;
+            k = p;
+        }
+        n
+    };
+    let mut outers: Vec<usize> = kept
+        .iter()
+        .copied()
+        .filter(|&k| role[k] == Some(true))
+        .collect();
+    outers.sort_by_key(|&k| depth(k));
+    if outers.is_empty() {
+        return Err(SolidError::new(
+            SolidErrorKind::NotExportable,
+            "its cuts leave nothing of the part to draw",
+        ));
+    }
+
+    // The drawing's box starts at 0: for a disc whose rim is a contour,
+    // the rim's centre sits at (outer, outer).
+    let lo = outers.iter().fold([f64::INFINITY; 2], |lo, &k| {
+        let c = &circles[k];
+        [lo[0].min(c.center[0] - c.r), lo[1].min(c.center[1] - c.r)]
+    });
+    let at = |p: Point2| [snap_mm(p[0] - lo[0]), snap_mm(p[1] - lo[1])];
+    let contour = |k: usize| Contour2::Circle {
+        center: at(circles[k].center),
+        r: circles[k].r,
+    };
+    let pieces: Vec<Region2> = outers
+        .iter()
+        .map(|&o| Region2 {
+            outer: contour(o),
+            holes: kept
+                .iter()
+                .copied()
+                .filter(|&h| role[h] == Some(false) && parent[h] == Some(o))
+                .map(contour)
+                .collect(),
+        })
+        .collect();
+    Ok(Outline { pieces })
 }
 
 /// The contour with every point on the 1e-6 mm grid, so that a shift by the

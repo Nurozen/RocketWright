@@ -142,6 +142,7 @@ file and fails when:
 | `doubles` | Any workspace member other than `xtask` builds with the `doubles` feature on in its normal (non-dev) dependency graph, or a release command line in a Makefile, `.cargo/`, `scripts/`, or `package.json` enables it, or a built binary on disk (`target/release/rocketwright`, the dev-app `target/rw-plain/rocketwright`, `dist/kit/bin/rocketwright`) carries a build-provenance marker listing `doubles`, or no marker at all (a stale build: rebuild or delete it). Turn doubles on only from `[dev-dependencies]` or test commands. |
 | `ork` | Any `.ork` file is tracked, or untracked and not ignored (`tests/oracle/cache/` is ignored). |
 | `motor-provenance` | A file under `lib/motors/` (other than `.md`) has a sha256 that its nearest `PROVENANCE.md` does not contain. |
+| `panic` | A profile that can build `rw-cli` has `panic = "abort"`, so a kernel panic would end the sidecar instead of failing the export (R4.6). `dev`, `release`, `test` and `bench` must unwind; a custom profile may abort only when every command naming it (`--profile <name>` in a Makefile, `scripts/`, `.github/` or `package.json`) builds for wasm32 alone. Profiles come from the root `Cargo.toml` and `.cargo/config.toml`, with `inherits` followed; `CARGO_PROFILE_<NAME>_PANIC=abort`, `--config profile.<name>.panic`, and `-C panic=abort` in rustflags (outside a wasm32 build or `[target.wasm32-*]`) count too. |
 
 Options:
 

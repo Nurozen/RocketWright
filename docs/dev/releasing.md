@@ -62,6 +62,7 @@ Assets:
 | `RocketWright-<v>-mac-arm64.dmg`, `.zip` | macos-15, `make package` | required: no release without it |
 | `RocketWright-<v>-linux-x86_64.AppImage` | ubuntu-24.04, `make package` | published when it builds; never run by CI |
 | `rocketwright-kit-<v>-macos-arm64.tar.gz` | macos-15, `RW_KIT_NO_DATA=1 make kit` | published when it builds; native CEA and STEP; no `data/` (CI has no OpenRocket checkout or oracle cache) |
+| `opencascade-<tag>-source.tar.gz` | the publish job, `scripts/build-occt.sh source release <BUILD_INFO>...` | required: the corresponding source of the OpenCascade every binary links (LGPL-2.1 section 6); the PIN's archive, or `git archive` of the pinned commit. The job fails if any OpenCascade build of the run was not of that pinned, unmodified source |
 | `SHA256SUMS` | the publish job | over every asset above |
 
 The release notes list the downloads, name any asset that failed to build,
@@ -77,7 +78,11 @@ a tag run sees only caches saved on `main`, so the first release after a pin
 change builds). Each hands the install to its runner's app and kit jobs as a
 one-day artifact (`occt-macos`, `occt-linux`), so those jobs build nothing of
 OpenCascade. The Linux OpenCascade job is separate so its failure drops only
-the AppImage.
+the AppImage. The publish job reads each artifact's `BUILD_INFO` and
+publishes the pinned source beside the binaries; `NOTICE.md` names that
+asset and gives the relink recipe (`RW_OCCT_SOURCE` builds a modified tree
+with the release's options; `make check-scripts` tests both without
+building OpenCascade).
 
 ## The packaged app (`make package`)
 

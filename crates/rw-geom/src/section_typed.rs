@@ -837,7 +837,8 @@ impl Band {
     }
 }
 
-/// The outline without repeated points, counter-clockwise. `None` when
+/// The outline without repeated points
+/// ([`crate::contours::freeform_points`]), counter-clockwise. `None` when
 /// fewer than three corners remain, a value is not finite, a corner is
 /// below the root line, or the outline has no area.
 fn clean_outline(points: &[Point2]) -> Option<Vec<Point2>> {
@@ -847,16 +848,9 @@ fn clean_outline(points: &[Point2]) -> Option<Vec<Point2>> {
     {
         return None;
     }
-    let near = |a: Point2, b: Point2| (a[0] - b[0]).abs() <= MERGE && (a[1] - b[1]).abs() <= MERGE;
-    let mut poly: Vec<Point2> = Vec::with_capacity(points.len());
-    for p in points {
-        if !poly.last().is_some_and(|l| near(*l, *p)) {
-            poly.push(*p);
-        }
-    }
-    while poly.len() > 1 && near(poly[0], poly[poly.len() - 1]) {
-        poly.pop();
-    }
+    // The model's points: those within a nanometre of the root put on it,
+    // so the root station is at `y = 0` exactly, as the outline's is.
+    let mut poly = crate::contours::freeform_points(points);
     let n = poly.len();
     if n < 3 {
         return None;

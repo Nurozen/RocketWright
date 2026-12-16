@@ -1,4 +1,4 @@
-{"version":1,"ops":[
+{"version":2,"ops":[
   {"mark":{"node":"fins_airfoil/loft","component":"fins_airfoil"}},
   {"wire":{"frame":[[1.0,0.0,0.0,0.0],[0.0,0.0,-1.0,0.0],[0.0,1.0,0.0,0.0]],"start":[1.5,-1.5],"segs":[{"line":{"to":[198.5,-1.5]}},{"arc":{"to":[198.5,1.5],"center":[198.5,0.0],"mid":[200.0,0.0],"radius":1.5,"ccw":true,"reversed":false}},{"line":{"to":[1.5,1.5]}},{"arc":{"to":[1.5,-1.5],"center":[1.5,0.0],"mid":[0.0,0.0],"radius":1.5,"ccw":true,"reversed":false}}]}},
   {"wire":{"frame":[[1.0,0.0,0.0,0.0],[0.0,0.0,-1.0,100.0],[0.0,1.0,0.0,0.0]],"start":[1.5,-1.5],"segs":[{"line":{"to":[198.5,-1.5]}},{"arc":{"to":[198.5,1.5],"center":[198.5,0.0],"mid":[200.0,0.0],"radius":1.5,"ccw":true,"reversed":false}},{"line":{"to":[1.5,1.5]}},{"arc":{"to":[1.5,-1.5],"center":[1.5,0.0],"mid":[0.0,0.0],"radius":1.5,"ccw":true,"reversed":false}}]}},

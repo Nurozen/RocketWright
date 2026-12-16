@@ -131,13 +131,14 @@ mod quiet {
             ErrorKind::Read,
             13,
         )?;
-        // A spline whose check points are moved off the curve.
+        // A spline whose samples are further from their curve than the
+        // tolerance: no fit can hold it.
         let mut off = program.clone();
         for op in &mut off.ops {
             if let BrepOp::Wire { segs, .. } = op {
                 for seg in segs {
-                    if let BrepSeg::Spline { check, .. } = seg {
-                        check.iter_mut().for_each(|p| p[1] += 1.0);
+                    if let BrepSeg::Spline { dev, tol, .. } = seg {
+                        *dev = 2.0 * *tol;
                     }
                 }
             }

@@ -25,7 +25,7 @@
 
 use rw_api::{ApiError, ApiErrorCode, ExportFileIn, ExportFormat};
 use rw_model::EvaluatedModel;
-use rw_solid::{MeshOptions, Region2};
+use rw_solid::{MeshOptions, outline::Outline};
 use rw_units::QLength;
 use serde::{Deserialize, Serialize};
 
@@ -255,12 +255,12 @@ fn preview_once(
 /// Several outlines in one SVG, each file's drawing in a row from the left,
 /// [`OUTLINE_GAP_MM`] apart and top-aligned, at 1:1. Each `<path>` is the
 /// writer's own, moved by a `translate`; only the page around them is new.
-fn side_by_side(drawings: &[(&Region2, String)]) -> Result<String, ApiError> {
+fn side_by_side(drawings: &[(&Outline, String)]) -> Result<String, ApiError> {
     let mut x = 0.0_f64;
     let mut height = 0.0_f64;
     let mut body = String::new();
     for (region, text) in drawings {
-        let (lo, hi) = rw_solid::tree::contour_box(&region.outer);
+        let (lo, hi) = region.bbox();
         let (w, h) = (hi[0] - lo[0], hi[1] - lo[1]);
         let path = text
             .find("<path")

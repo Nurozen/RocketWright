@@ -130,7 +130,9 @@ int32_t rwocc_measure(const RwSolid* solid, double eps, RwMeasure* out);
 /* The shape as the bytes of a STEP file. Free `*out` with rwocc_bytes_free. */
 int32_t rwocc_write_step(const RwSolid* solid, const RwStepHeader* header, uint8_t** out, size_t* len);
 
-/* The shape a STEP file holds, or null. */
+/* The shape a STEP file holds, or null. Nothing the file says is repaired:
+ * the reader only adds what a kernel needs and STEP does not hold (an edge
+ * at a pole, curves in each face's parameters). */
 RwSolid* rwocc_read_step(const uint8_t* bytes, size_t len);
 
 /* Null is allowed. */

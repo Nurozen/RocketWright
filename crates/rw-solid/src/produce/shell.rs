@@ -33,10 +33,12 @@ use rw_model::{ComponentType, EvalComponent, EvalShape};
 use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::sample::{ARC_END_TOL_MM, contour_polygon};
 use crate::place::rest_for;
-use crate::plan::{MIN_TOLERANCE_MM, Topology};
+use crate::plan::{MAX_TOLERANCE_MM, MIN_TOLERANCE_MM, Topology};
 use crate::produce::revolved::meridian;
 use crate::produce::{Part, ProduceCtx, axis_instances, on_body_axis};
-use crate::tree::{Contour2, Node, Op, Point2, contour_box, contour_mm, contour_moved, mm};
+use crate::tree::{
+    Contour2, Node, Op, Point2, contour_box, contour_crossing, contour_mm, contour_moved, mm,
+};
 
 /// A nose cone with its shoulder, built tip to base.
 ///
@@ -133,6 +135,9 @@ fn shell_part(
                 format!("the meridian is not a closed outline once in millimetres: {e}"),
             )
             .at_node(id));
+        }
+        if let Some(at) = contour_crossing(&profile) {
+            return Err(crossing_error(c, at).at_node(id));
         }
         let polygon = contour_polygon(&profile, ctx.tolerance_mm).map_err(|e| e.at_node(&id))?;
         match section_topology(&polygon) {
@@ -257,8 +262,10 @@ fn misfit(
 /// planes, is the shape a designer draws: an ordinary boattail's cavity is
 /// one cone, with no short bore where the model holds the cavity's radius
 /// over the last fraction of a millimetre. It is chosen whenever its section
-/// closes and holds the model's volume within R3.4's bound at the finest
-/// tolerance an export may ask ([`MIN_TOLERANCE_MM`]), so at every one.
+/// closes, leaves the model's pieces, never crosses itself
+/// ([`offset_never_crosses`]) and holds the model's volume within R3.4's
+/// bound at the finest tolerance an export may ask ([`MIN_TOLERANCE_MM`]),
+/// so at every one.
 /// Where it does not (a steep or thick wall whose offset runs far past an
 /// end plane, a blunt narrow end whose offset loops, a short ogive whose
 /// circle misses the aft plane) the part takes [`Cavity::Model`], the
@@ -280,13 +287,77 @@ pub fn cavity_form(c: &EvalComponent) -> Cavity {
     ) {
         return Cavity::Offset;
     }
-    let plain = component_contours(&c.shape, MIN_TOLERANCE_MM / 1000.0, Cavity::Offset);
+    let tol = MIN_TOLERANCE_MM / 1000.0;
+    let plain = component_contours(&c.shape, tol, Cavity::Offset);
+    let held = component_contours(&c.shape, tol, Cavity::Model);
     let holds = plain.ok().is_some_and(|contours| {
         !contours.is_empty()
+            && held.is_ok_and(|held| same_pieces(&contours, &held))
             && sections_swept(&contours, MIN_TOLERANCE_MM)
                 .is_ok_and(|(v, a, r)| misfit(c, v, a, r, MIN_TOLERANCE_MM).is_none())
     });
-    if holds { Cavity::Offset } else { Cavity::Model }
+    if holds && offset_never_crosses(&c.shape) {
+        Cavity::Offset
+    } else {
+        Cavity::Model
+    }
+}
+
+/// Tolerances, mm, from the finest an export may ask to the coarsest, at
+/// which the plain offset is sampled to see whether it crosses itself.
+const CROSSING_TOLERANCES_MM: [f64; 5] = [MIN_TOLERANCE_MM, 0.01, 0.1, 0.3, MAX_TOLERANCE_MM];
+
+/// True when the plain offset section of `shape` crosses itself at none of
+/// [`CROSSING_TOLERANCES_MM`]. The offset of a wall thicker than a blunt
+/// bend loops back on itself there: a mesh fills the loop by its winding
+/// and a face cannot be made of it, so such an offset is never chosen,
+/// however little volume the loop holds.
+fn offset_never_crosses(shape: &EvalShape) -> bool {
+    CROSSING_TOLERANCES_MM.iter().all(|&tol| {
+        component_contours(shape, tol / 1000.0, Cavity::Offset)
+            .is_ok_and(|contours| contours.iter().all(|c| contour_crossing(c).is_none()))
+    })
+}
+
+/// The refusal of a section that crosses itself at `at` (mm, body frame):
+/// the model's own cavity folds over a bend tighter than the wall is thick,
+/// so no format can hold it as the model has it.
+fn crossing_error(c: &EvalComponent, at: Point2) -> SolidError {
+    SolidError::new(
+        SolidErrorKind::Unsupported,
+        format!(
+            "its section crosses itself {:.3} mm from the axis at station {:.3} mm, where the \
+             inside of the wall folds over a bend tighter than the wall is thick, so it cannot be \
+             built as one solid and nothing was written; a thinner wall or a less blunt shape \
+             can be exported",
+            at[1], at[0]
+        ),
+    )
+    .for_component(c.id.clone())
+}
+
+/// True when two sections of one part are the same connected pieces: as
+/// many regions, each over the same run of the axis (a shoulder joined to
+/// the wall in one and standing apart in the other is one region against
+/// two). The plain offset may stand in for the model's cavity only when it
+/// leaves the part in the pieces the model has: a volume within the
+/// bound can still weld on a shoulder the model holds apart, or part one
+/// it joins.
+fn same_pieces(a: &[Contour2], b: &[Contour2]) -> bool {
+    let runs = |cs: &[Contour2]| -> Vec<[f64; 2]> {
+        cs.iter()
+            .map(|c| {
+                let (lo, hi) = contour_box(c);
+                [lo[0], hi[0]]
+            })
+            .collect()
+    };
+    let (ra, rb) = (runs(a), runs(b));
+    ra.len() == rb.len()
+        && ra
+            .iter()
+            .zip(&rb)
+            .all(|(p, q)| (p[0] - q[0]).abs() <= 1.0e-9 && (p[1] - q[1]).abs() <= 1.0e-9)
 }
 
 /// R3.4 at the export's tolerance (see [`misfit`]). A part that cannot hold

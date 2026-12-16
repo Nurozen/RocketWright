@@ -395,8 +395,9 @@ cut a hole in that part, such as a vent, a wire pass, or a cluster mount:
 `attach = { to = "ring_fwd.fore", at = "fore", radial = "33 mm" }` with
 `cut = true`, an `od`, and the ring's `length`. Make the cutter exactly as
 long as the part it cuts, because the mass removes the cutter's whole volume.
-Without an `od` the cutter takes its parent's bore, and a ring parent has
-none (`RW-E061`). Attach every cutter to the part itself: a cut attached
+A cutter with no `od` does not cut the ring: it stays in the tube around
+the ring and takes the tube's bore, as a part placed against the ring
+does. Attach every cutter to the part itself: a cut attached
 inside another cut stops that part's export. `rw export ork` leaves these cuts out and lists them under
 `skipped`.
 
@@ -936,8 +937,12 @@ Quote them; never work out a part's size or volume yourself.
   `--component`.
 - **Selection.** Repeat `--component` for several parts. `--children` adds
   the parts mounted on and inside each one. `--merge` unions the selection
-  into one solid, named after the first component (`body-merged`); parts
-  that share no volume cannot be merged and the export fails.
+  into one solid, named after the first component (`body-merged`). Fins,
+  lugs and buttons fuse into the part they are mounted on, and an inner
+  part that fits a bore (a coupler, ring or bulkhead in a tube, a motor
+  mount in its rings) fuses into the part round it. Parts that only touch
+  (a nose shoulder inside the next tube) share no volume, cannot be merged,
+  and the export fails.
 - **Cuts and slots.** Cut children are subtracted from their parent. Fin
   tabs cut slots into the parent they enter; `--no-tab-slots` leaves them
   out, and `--slot-clearance "0.2 mm"` widens each side for a printed fit.
@@ -952,16 +957,26 @@ Quote them; never work out a part's size or volume yourself.
   and its facets (default `0.01 mm`).
 - **Warnings** never block the export: `RW-W300` a wall thinner than
   `--min-wall` (default `0.8 mm`), `RW-W301` larger than `--bed` (default
-  256 mm each way), `RW-W302` loose parts, `RW-W303` a flat outline of a
-  shaped fin, `RW-W304` a sealed cavity, `RW-W305` a STEP volume that
-  differs from the mesh. An error writes nothing.
+  256 mm each way), `RW-W302` loose parts (a cut right through a part
+  keeps its pieces in one file, or one drawing, where the design has them,
+  so in print placement some may hang above the bed), `RW-W303` a flat
+  outline of a shaped fin, `RW-W304` a sealed cavity, `RW-W305` a STEP
+  volume that differs from the mesh, `RW-W306` a 3MF whose parts, laid in
+  one row along X, are longer than the bed. An error writes nothing.
 - **Refused.** An export, its dry run and its preview fail when the model
-  has an error on the part or on what it is built from (its parents, its
-  cuts, the fins that slot into it): the error lists the model's own
-  diagnostics. Fix them first; an error elsewhere in the model does not
-  stop the export. A path that is a project source, `rocketwright.toml`,
-  or under `lib/`, `.rw/` or `.git/` is refused, as are two files that
-  would land on one (a link, or names that differ only in case).
+  has an error on the part or on what it is built from: its parents, the
+  part it is attached to (and what that one is attached to), its cuts, the
+  fins that slot into it, and with `--children` every part it brings, a
+  part with no solid included. The whole rocket fails on any error, and so
+  does every export on an error that names no part (a missing include).
+  The error lists the model's own diagnostics. Fix them first; an error on
+  a part the export neither holds nor depends on does not stop it. A path
+  is checked where it lands, its `..` and links followed, `--allow-outside`
+  or not: a project source, `rocketwright.toml`, or anything under `lib/`,
+  `.rw/` or `.git/` is refused, as are two files that would land on one (a
+  link, or names that differ only in case), and a component id that is not
+  a plain file name. Any export to a folder writes its file inside it
+  (`rw export glb out/` writes `out/rocket.glb`).
 
 `--json` adds every solid's `size_mm`, `min_mm`, `max_mm`, `volume_mm3`,
 `parts`, `cuts`, and `tab_slots` (for STEP also `faces` and
@@ -983,8 +998,9 @@ Over MCP, `export_file` takes the same options as fields: `components`,
 it does not have (`dryRun`) is an error, never ignored. It always asks the
 user first, a dry run too (the approval card says it writes nothing). Each
 result carries `approval`; sending it back as `approved` writes only what
-that dry run reported, and a changed model or file list is a `conflict`
-with nothing written. In the app, the person can also use File > Export parts… or
+that dry run reported, and a changed model, file list or option (format,
+parts, placement, tolerance, slots, any other) is a `conflict` with nothing
+written. A dry run followed by its write builds the parts once. In the app, the person can also use File > Export parts… or
 Export part… in the part's menu.
 
 ### Motors from ThrustCurve
@@ -1190,4 +1206,5 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W303` | `export-flat-outline` | warning | A fin with a shaped cross-section was written as a flat outline (DXF or SVG), which carries the planform only. |
 | `RW-W304` | `export-sealed-cavity` | warning | An exported part encloses a sealed cavity, which a printer fills with support or trapped material. |
 | `RW-W305` | `export-step-volume-mismatch` | warning | A STEP solid's volume differs from the mesh of the same part by more than the tolerance allows. |
+| `RW-W306` | `export-bed-row` | warning | The solids of one 3MF file in print placement are laid out in one row along X that is longer than the printer bed (`bed`, 256 x 256 x 256 mm unless set). |
 <!-- /generated:diagnostics -->

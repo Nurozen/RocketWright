@@ -393,3 +393,138 @@ height = "10 mm"
     assert!((r(&lug.instances[0]) - off[1].hypot(off[2]) * 1000.0).abs() < 1e-6);
     rail_button(&ctx(&model), component(&model, "button")).unwrap();
 }
+
+/// A lug, a tube fin set and a rail button whose middle lies past the
+/// end of the tube they are on stand where the model's geometry (viewport
+/// and mass) stands them, fore or aft of the tube, with a body part after
+/// the tube in model order or none. The model takes the first body part
+/// before the component that reaches its middle, and failing that its
+/// `fore` anchor's radius as the surface, to which a lug and a tube fin add
+/// half their diameter.
+#[test]
+fn small_parts_past_the_end_of_their_tube_stand_where_the_model_puts_them() {
+    let parts = |at: &str, offset: &str| {
+        format!(
+            r#"
+[c.tubes]
+type = "tube_fin_set"
+attach = {{ to = "body.{at}", at = "fore", offset = "{offset}" }}
+count = 3
+length = "40 mm"
+od = "12 mm"
+id = "10 mm"
+
+[c.lug]
+type = "launch_lug"
+attach = {{ to = "body.{at}", at = "fore", offset = "{offset}" }}
+length = "40 mm"
+od = "10 mm"
+id = "8 mm"
+
+[c.button]
+type = "rail_button"
+attach = {{ to = "body.{at}", at = "fore", offset = "{offset}" }}
+od = "11 mm"
+id = "6 mm"
+height = "10 mm"
+"#
+        )
+    };
+    let body = r#"
+schema = 1
+name = "Overhang"
+
+[c.nose]
+type = "nose_cone"
+shape = "conical"
+length = "100 mm"
+od = "60 mm"
+thickness = "2 mm"
+
+[c.body]
+type = "body_tube"
+attach = { to = "nose.aft" }
+length = "200 mm"
+od = "60 mm"
+id = "57 mm"
+"#;
+    let boattail = r#"
+[c.boattail]
+type = "transition"
+attach = { to = "body.aft" }
+shape = "conical"
+length = "60 mm"
+fore_od = "60 mm"
+aft_od = "40 mm"
+thickness = "2 mm"
+"#;
+    let cases = [
+        ("aft, -10 mm", parts("aft", "-10 mm"), ""),
+        ("aft, 0 mm", parts("aft", "0 mm"), ""),
+        (
+            "aft, -10 mm, a boattail first",
+            parts("aft", "-10 mm"),
+            boattail,
+        ),
+        ("fore, -30 mm", parts("fore", "-30 mm"), ""),
+    ];
+    for (what, parts, before) in cases {
+        let model = evaluated(what, &format!("{body}{before}{parts}"));
+        let r = |m: &rw_solid::tree::Mat34| (m[1][3] * m[1][3] + m[2][3] * m[2][3]).sqrt();
+        for id in ["tubes", "lug"] {
+            let c = component(&model, id);
+            let part = produce(&ctx(&model), c).unwrap_or_else(|e| panic!("{what} {id}: {e}"));
+            let g = geometry(&model, id);
+            assert_eq!(part.instances.len(), g.instances.len(), "{what} {id}");
+            for (m, i) in part.instances.iter().zip(&g.instances) {
+                let want = i.offset[1].hypot(i.offset[2]) * 1000.0;
+                assert!(
+                    (r(m) - want).abs() < 1e-6,
+                    "{what} {id}: export {} mm, model {want} mm",
+                    r(m)
+                );
+            }
+        }
+        // The whole rocket in the body frame holds them there too.
+        let whole = rw_solid::plan::plan_rocket(
+            &model,
+            &rw_solid::PartRequest {
+                format: rw_solid::PartFormat::Stl,
+                placement: Some(rw_solid::place::Placement::Design),
+                ..rw_solid::PartRequest::default()
+            },
+            rw_solid::BuildCaps::default(),
+        )
+        .unwrap_or_else(|e| panic!("{what}: {e}"));
+        for id in ["tubes", "lug", "button"] {
+            let g = geometry(&model, id);
+            let mut got: Option<rw_solid::tree::Bbox> = None;
+            for s in whole.solids.iter().filter(|s| s.component_ids == [id]) {
+                let b = rw_solid::tree::bounds(&s.tree, &s.place).expect("bounds");
+                got = Some(got.map_or(b, |a| rw_solid::tree::Bbox {
+                    min: [0, 1, 2].map(|k| a.min[k].min(b.min[k])),
+                    max: [0, 1, 2].map(|k| a.max[k].max(b.max[k])),
+                }));
+            }
+            let got = got.unwrap_or_else(|| panic!("{what}: no {id} in the whole rocket"));
+            for k in 0..3 {
+                for (a, b) in [(got.min[k], g.bbox.min[k]), (got.max[k], g.bbox.max[k])] {
+                    assert!(
+                        (a - b * 1000.0).abs() < 0.05,
+                        "{what} {id} whole rocket: {got:?} against the model's {:?}",
+                        g.bbox
+                    );
+                }
+            }
+        }
+        let c = component(&model, "button");
+        let part = produce(&ctx(&model), c).unwrap_or_else(|e| panic!("{what} button: {e}"));
+        let g = geometry(&model, "button");
+        let base = g.bbox.min[1] * 1000.0;
+        assert!(
+            (part.instances[0][1][3] - base).abs() < 1e-6,
+            "{what} button: export {} mm, model {base} mm",
+            part.instances[0][1][3]
+        );
+    }
+}

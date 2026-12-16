@@ -380,6 +380,73 @@ fn cross2(a: Point2, b: Point2) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
 
+/// Where a contour with sampled curves crosses itself, if it does: the first
+/// proper crossing of two of its edges that do not share a vertex, with a
+/// sampled curve taken as the polyline through its samples and an arc left
+/// out (its chord is not its curve). Contours with no sampled curve give
+/// `None`. A mesh fills such a section by its winding and a face cannot be
+/// made of it, so a section that crosses itself is never built (the plain
+/// offset of a wall thicker than the bend it follows folds over this way).
+/// cite: n/a segment intersection by orientation tests, elementary geometry
+#[must_use]
+pub fn contour_crossing(contour: &Contour2) -> Option<Point2> {
+    let Contour2::Path { start, segs } = contour else {
+        return None;
+    };
+    if !segs.iter().any(|s| matches!(s, Seg2::Sampled { .. })) {
+        return None;
+    }
+    // Edges as (from, to, kept), in wire order.
+    let mut edges: Vec<(Point2, Point2, bool)> = Vec::new();
+    let mut at = *start;
+    for seg in segs {
+        match seg {
+            Seg2::Line { to } => {
+                edges.push((at, *to, true));
+                at = *to;
+            }
+            Seg2::Arc { to, .. } => {
+                edges.push((at, *to, false));
+                at = *to;
+            }
+            Seg2::Sampled { points, .. } => {
+                for p in points.iter().skip(1) {
+                    edges.push((at, *p, true));
+                    at = *p;
+                }
+            }
+        }
+    }
+    let n = edges.len();
+    let orient = |a: Point2, b: Point2, c: Point2| {
+        cross2([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]])
+    };
+    let lo = |e: &(Point2, Point2, bool)| e.0[0].min(e.1[0]);
+    let hi = |e: &(Point2, Point2, bool)| e.0[0].max(e.1[0]);
+    let mut order: Vec<usize> = (0..n).filter(|&i| edges[i].2).collect();
+    order.sort_by(|&i, &j| lo(&edges[i]).total_cmp(&lo(&edges[j])));
+    for (k, &i) in order.iter().enumerate() {
+        let (a, b, _) = edges[i];
+        for &j in &order[k + 1..] {
+            if lo(&edges[j]) > hi(&edges[i]) {
+                break;
+            }
+            let gap = i.abs_diff(j);
+            if gap <= 1 || gap == n - 1 {
+                continue;
+            }
+            let (c, d, _) = edges[j];
+            let (o1, o2) = (orient(a, b, c), orient(a, b, d));
+            let (o3, o4) = (orient(c, d, a), orient(c, d, b));
+            if o1 * o2 < 0.0 && o3 * o4 < 0.0 {
+                let t = o3 / (o3 - o4);
+                return Some([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+            }
+        }
+    }
+    None
+}
+
 /// True when the direction `d` from an arc's centre points at the arc that
 /// runs from direction `a` to direction `b`, counter-clockwise when `ccw`.
 fn on_arc(a: Point2, b: Point2, d: Point2, ccw: bool) -> bool {

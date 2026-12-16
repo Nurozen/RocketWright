@@ -10,7 +10,7 @@
         "string",
         "null"
       ],
-      "description": "Output path, project-relative (or absolute inside the project). A part\nexport of several solids to `stl`, `step`, `dxf` or `svg` needs a\ndirectory (existing, or ending in `/`). Optional only with `dry_run`."
+      "description": "Output path, project-relative (or absolute inside the project). A part\nexport of several solids to `stl`, `step`, `dxf` or `svg` needs a\ndirectory (existing, or ending in `/`); any export to a directory\nwrites its file, or files, inside it. Optional only with `dry_run`."
     },
     "config": {
       "type": [
@@ -34,7 +34,7 @@
       "items": {
         "type": "string"
       },
-      "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl` and `csv` hold. Every\noption below except `dry_run` needs `components`."
+      "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold. Every\noption below except `dry_run` needs `components`."
     },
     "include_children": {
       "type": "boolean",
@@ -171,7 +171,7 @@
           "type": "null"
         }
       ],
-      "description": "The `approval` of the dry run the person approved, sent back as it\ncame. The export then writes only if the model and its files are\nstill the ones that dry run reported; otherwise it is a `conflict`\nerror and nothing is written. Optional: without it the export writes\nwhat the current model gives."
+      "description": "The `approval` of the dry run the person approved, sent back as it\ncame. The export then writes only if the model, its files and its\noptions are still the ones that dry run reported; otherwise it is a\n`conflict` error and nothing is written. Optional: without it the export writes\nwhat the current model gives."
     }
   },
   "required": [
@@ -194,7 +194,7 @@
         "dxf",
         "svg"
       ],
-      "description": "A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold\nthe whole rocket or a run; `stl` holds the whole rocket, or parts when\n`components` is given; `3mf` (one file, one object per solid), `step`\n(exact solids), `dxf` and `svg` (the 1:1 outline of a flat part, in\nmillimetres) hold parts only. `step` is listed in every build; one without\nthe STEP backend answers \"this build cannot write STEP\"."
+      "description": "A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold\nthe whole rocket or a run; `stl` and `3mf` (one file, one object per\nsolid) hold the whole rocket, or parts when `components` is given;\n`step` (exact solids), `dxf` and `svg` (the 1:1 outline of a flat part,\nin millimetres) hold parts only. `step` is listed in every build; one without\nthe STEP backend answers \"this build cannot write STEP\"."
     },
     "ExportInstances": {
       "type": "string",
@@ -227,13 +227,19 @@
             "type": "string"
           },
           "description": "The bare names of the files, in the order written (`fins-1.stl`,\n`fins-2.stl`; `rocket.glb` for a whole-rocket export), whatever\nfolder or file `path` names."
+        },
+        "options_digest": {
+          "type": "string",
+          "description": "Opaque: a digest of the options the dry run resolved (format, parts,\nconfiguration, placement, tolerance, slots and every other option,\ndefaults filled in). Send it back unchanged.",
+          "pattern": "^[0-9a-f]{64}$"
         }
       },
       "required": [
         "model_hash",
-        "files"
+        "files",
+        "options_digest"
       ],
-      "description": "What a dry run computed, for binding the write the person approves to\nit: the model it read and the files it would write. A dry run returns it\nas `approval`; the write sends it back as `approved`."
+      "description": "What a dry run computed, for binding the write the person approves to\nit: the model it read, the files it would write and the options it\nresolved. A dry run returns it\nas `approval`; the write sends it back as `approved`."
     }
   }
 }

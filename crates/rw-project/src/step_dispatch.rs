@@ -37,8 +37,16 @@
 //!    stamp, no author or organisation, `RocketWright <version>` as the
 //!    originating system, and the product named after the component and
 //!    the solid (`Fins (fins)`).
-//! 6. Read the bytes back: the same counts, the same faces per surface type,
-//!    and the same volume to [`ROUND_TRIP_REL`].
+//! 6. Read the bytes back, with none of the reader's repairs that change
+//!    geometry or topology (`Solid::read_step`), so the check sees the file
+//!    as written and not a healed copy: the same counts, the same faces per
+//!    surface type, and the same volume to [`ROUND_TRIP_REL`].
+//!
+//! A solid whose program, tolerance and expected counts are those of the
+//! last one built in the same export ([`LastBuilt`]: the instances of a fin
+//! set, laid on the bed one per file) skips steps 2 to 4 and 6: it is
+//! written again under its own names, and its volume judged against its own
+//! mesh.
 
 // Without the kernel only the gate and its error are reached; the helpers
 // stay compiled, and tested, in every build.
@@ -129,28 +137,17 @@ fn originating_system() -> String {
     format!("RocketWright {}", env!("CARGO_PKG_VERSION"))
 }
 
-/// Shells per solid as the settled plan expects them (deviation 33): the
-/// mesh's total. One solid has every shell; several (a part a cut goes
-/// through, a merge of parts that do not touch) have one each plus the
-/// sealed cavities, which the count holds in total only: the kernel's own
-/// split is taken when it has the right total and gives every solid at
-/// least its outer shell.
-fn shells_per_solid(expect: Topology, found: &[u32]) -> Vec<u32> {
-    let n = expect.solids as usize;
-    if n == 1 {
+/// Shells per solid as the settled plan expects them (deviation 33):
+/// the mesh's own count for each of its connected solids (one each plus the
+/// sealed cavities inside it), which the kernel's solids must match one for
+/// one, in any order ([`rw_occt_sys::Check::require_sound`] compares them
+/// sorted). Only a plan that was never settled has no list; its one solid
+/// holds every shell.
+fn planned_shells(expect: Topology, planned: &[u32]) -> Vec<u32> {
+    if planned.is_empty() && expect.solids == 1 {
         return vec![expect.shells];
     }
-    if found.len() == n
-        && found.iter().all(|&s| s >= 1)
-        && found.iter().sum::<u32>() == expect.shells
-    {
-        return found.to_vec();
-    }
-    let mut each = vec![1; n];
-    if let Some(first) = each.first_mut() {
-        *first += expect.shells.saturating_sub(expect.solids);
-    }
-    each
+    planned.to_vec()
 }
 
 /// The faces per surface type as `ExportOut` lists them: the kernel's type
@@ -164,44 +161,100 @@ fn census(names: &[&str], counts: &[u32]) -> BTreeMap<String, u32> {
         .collect()
 }
 
+/// The last exact solid [`step_part`] built in one export, checked,
+/// measured and read back once: the instances of a fin set laid on the bed
+/// one per file are the same placed tree, so the same program, and each
+/// after the first is only written again under its own names. Keyed by the
+/// program's bytes, the tolerance and the counts the plan expects, so
+/// anything else builds afresh. The export's `compute` owns it and drops it
+/// when it returns, on the thread that built the solid: the kernel's handle
+/// never outlives the export or reaches another thread. Bytes kept between
+/// exports are the session's (`ExportCache`), never a kernel solid.
+#[derive(Default)]
+pub(crate) struct LastBuilt {
+    #[cfg(feature = "step")]
+    built: Option<Built>,
+}
+
+#[cfg(feature = "step")]
+struct Built {
+    program: Vec<u8>,
+    tolerance_bits: u64,
+    expect: Topology,
+    shells: Vec<u32>,
+    solid: rw_occt_sys::Solid,
+    check: rw_occt_sys::Check,
+    measured: rw_occt_sys::Measure,
+}
+
 /// The STEP file of `solid`, whose placed tree `mesh` is the mesh backend's
 /// evaluation of, at `tolerance_mm` (the export's fit tolerance). Nothing is
 /// written. Every failure is a [`SolidError`] naming the node and component
 /// when the kernel knows them; the caller names the solid's first component
-/// otherwise.
+/// otherwise. A solid the same as the one in `last` (see [`LastBuilt`]) is
+/// not built, checked or read back again: its file differs only in its
+/// names.
 #[cfg(feature = "step")]
 pub(crate) fn step_part(
     solid: &PlannedSolid,
     mesh: &MeshSolid,
     tolerance_mm: f64,
     names: StepNames<'_>,
+    last: &mut LastBuilt,
 ) -> Result<StepPart, SolidError> {
     use rw_occt_sys::{SURFACE_TYPES, Solid, StepHeader, VOLUME_EPS};
 
     let program = rw_solid::brep::lower(&solid.placed(), tolerance_mm)?;
     let bytes = program.to_bytes()?;
-    let built =
-        Solid::build(&bytes).map_err(|e| kernel_error("could not build the exact solid", e))?;
-    let check = built
-        .check()
-        .map_err(|e| kernel_error("could not check the exact solid", e))?;
     let expect = solid.expect;
-    let shells = shells_per_solid(expect, &check.shells_per_solid);
-    check
-        .require_sound(expect.solids, &shells)
-        .map_err(|e| kernel_error("the exact solid failed its check", e))?;
-    let measured = built
-        .measure(VOLUME_EPS)
-        .map_err(|e| kernel_error("could not measure the exact solid", e))?;
-    if !(measured.volume.is_finite() && measured.volume > 0.0) {
-        return Err(SolidError::new(
-            SolidErrorKind::Brep,
-            format!(
-                "the exact solid measures {} mm^3, not a positive volume",
-                measured.volume
-            ),
-        ));
-    }
+    let shells = planned_shells(expect, &solid.shells_per_solid);
+    let same = |b: &Built| {
+        b.program == bytes
+            && b.tolerance_bits == tolerance_mm.to_bits()
+            && b.expect == expect
+            && b.shells == shells
+    };
+    #[cfg(test)]
+    let same = |b: &Built| same(b) && tests::reuse_allowed();
+    let prior = last.built.take().filter(|b| same(b));
+    let fresh = prior.is_none();
+    let built = match prior {
+        Some(built) => built,
+        None => {
+            #[cfg(test)]
+            tests::count_build();
+            let built = Solid::build(&bytes)
+                .map_err(|e| kernel_error("could not build the exact solid", e))?;
+            let check = built
+                .check()
+                .map_err(|e| kernel_error("could not check the exact solid", e))?;
+            check
+                .require_sound(expect.solids, &shells)
+                .map_err(|e| kernel_error("the exact solid failed its check", e))?;
+            let measured = built
+                .measure(VOLUME_EPS)
+                .map_err(|e| kernel_error("could not measure the exact solid", e))?;
+            if !(measured.volume.is_finite() && measured.volume > 0.0) {
+                return Err(SolidError::new(
+                    SolidErrorKind::Brep,
+                    format!(
+                        "the exact solid measures {} mm^3, not a positive volume",
+                        measured.volume
+                    ),
+                ));
+            }
+            Built {
+                program: bytes,
+                tolerance_bits: tolerance_mm.to_bits(),
+                expect,
+                shells,
+                solid: built,
+                check,
+                measured,
+            }
+        }
+    };
+    let (check, measured) = (&built.check, built.measured);
     let volume_bound_mm3 = 2.0 * tolerance_mm * mesh.area;
     #[cfg(test)]
     let judged = tests::volume_hook(measured.volume, volume_bound_mm3);
@@ -217,45 +270,47 @@ pub(crate) fn step_part(
         ..StepHeader::default()
     };
     let step = built
+        .solid
         .write_step(&header)
         .map_err(|e| kernel_error("could not write the STEP file", e))?;
-    drop(built);
 
-    let back = Solid::read_step(&step)
-        .map_err(|e| kernel_error("the STEP file it wrote does not read back", e))?;
-    let again = back
-        .check()
-        .map_err(|e| kernel_error("could not check the STEP file it wrote", e))?;
-    again
-        .require_sound(expect.solids, &shells)
-        .map_err(|e| kernel_error("the STEP file it wrote reads back unsound", e))?;
-    if again.surfaces != check.surfaces {
-        return Err(SolidError::new(
-            SolidErrorKind::Brep,
-            format!(
-                "the STEP file reads back with faces {}, not the {} written",
-                again.surface_text(),
-                check.surface_text()
-            ),
-        ));
-    }
-    let back_volume = back
-        .measure(VOLUME_EPS)
-        .map_err(|e| kernel_error("could not measure the STEP file it wrote", e))?
-        .volume;
-    let rel = ((back_volume - measured.volume) / measured.volume).abs();
-    // A NaN fails too.
-    if rel.is_nan() || rel > ROUND_TRIP_REL {
-        return Err(SolidError::new(
-            SolidErrorKind::Brep,
-            format!(
-                "the STEP file reads back as {back_volume} mm^3, not the {} mm^3 written ({rel:.1e} relative, limit {ROUND_TRIP_REL:e})",
-                measured.volume
-            ),
-        ));
+    if fresh {
+        let back = Solid::read_step(&step)
+            .map_err(|e| kernel_error("the STEP file it wrote does not read back", e))?;
+        let again = back
+            .check()
+            .map_err(|e| kernel_error("could not check the STEP file it wrote", e))?;
+        again
+            .require_sound(expect.solids, &built.shells)
+            .map_err(|e| kernel_error("the STEP file it wrote reads back unsound", e))?;
+        if again.surfaces != check.surfaces {
+            return Err(SolidError::new(
+                SolidErrorKind::Brep,
+                format!(
+                    "the STEP file reads back with faces {}, not the {} written",
+                    again.surface_text(),
+                    check.surface_text()
+                ),
+            ));
+        }
+        let back_volume = back
+            .measure(VOLUME_EPS)
+            .map_err(|e| kernel_error("could not measure the STEP file it wrote", e))?
+            .volume;
+        let rel = ((back_volume - measured.volume) / measured.volume).abs();
+        // A NaN fails too.
+        if rel.is_nan() || rel > ROUND_TRIP_REL {
+            return Err(SolidError::new(
+                SolidErrorKind::Brep,
+                format!(
+                    "the STEP file reads back as {back_volume} mm^3, not the {} mm^3 written ({rel:.1e} relative, limit {ROUND_TRIP_REL:e})",
+                    measured.volume
+                ),
+            ));
+        }
     }
 
-    Ok(StepPart {
+    let part = StepPart {
         bytes: step,
         solids: check.solids,
         faces: check.faces,
@@ -266,7 +321,10 @@ pub(crate) fn step_part(
         mesh_volume_mm3: mesh.volume,
         volume_bound_mm3,
         volume_warning,
-    })
+    };
+    // Kept only once it passed everything, read-back included.
+    last.built = Some(built);
+    Ok(part)
 }
 
 /// Without the backend: the stable error of R5.6. The session refuses STEP
@@ -277,6 +335,7 @@ pub(crate) fn step_part(
     _mesh: &MeshSolid,
     _tolerance_mm: f64,
     _names: StepNames<'_>,
+    _last: &mut LastBuilt,
 ) -> Result<StepPart, SolidError> {
     Err(SolidError::new(
         SolidErrorKind::StepUnavailable,
@@ -284,18 +343,33 @@ pub(crate) fn step_part(
     ))
 }
 
+/// What a spline that cannot hold the tolerance is told to do: true for
+/// every such part, since its mesh was built and checked before STEP was
+/// tried, and another tolerance is another set of samples.
+pub(crate) const SPLINE_FIT_ADVICE: &str = "this curve cannot be written as an exact spline \
+     within the tolerance, so nothing was written; export the part as STL or 3MF, \
+     or try another tolerance, which samples the curve afresh";
+
 /// A kernel failure as the solid layer's error: an unsound solid is a failed
-/// check (as R4.8 is for meshes), anything else a B-rep failure. The node
-/// and component are the kernel's, from the program's marks.
+/// check (as R4.8 is for meshes); a spline that strays from its curve even
+/// through every sample (the walker's ceiling) is a shape this format has
+/// no answer for at this tolerance, the caller's to change; anything else a
+/// B-rep failure. The node and component are the kernel's, from the
+/// program's marks.
 #[cfg(feature = "step")]
 fn kernel_error(what: &str, e: rw_occt_sys::Error) -> SolidError {
     let kind = match e.kind {
         rw_occt_sys::ErrorKind::Unsound => SolidErrorKind::CheckFailed,
+        rw_occt_sys::ErrorKind::SplineFit => SolidErrorKind::Unsupported,
         _ => SolidErrorKind::Brep,
     };
     let mut message = format!("{what}: {}", e.message);
     if let Some(record) = e.record {
         message.push_str(&format!(" (program record {record})"));
+    }
+    if kind == SolidErrorKind::Unsupported {
+        message.push_str("; ");
+        message.push_str(SPLINE_FIT_ADVICE);
     }
     let mut out = SolidError::new(kind, message);
     out.node = e.node;
@@ -313,6 +387,19 @@ mod tests {
         /// What a test does to the exact volume before it is judged against
         /// the mesh's: `(scale, bounds added)`.
         static VOLUME: Cell<(f64, f64)> = const { Cell::new((1.0, 0.0)) };
+        /// How many exact solids [`step_part`] built on this thread.
+        static BUILDS: Cell<usize> = const { Cell::new(0) };
+        /// Whether [`step_part`] may write the last solid again.
+        static REUSE: Cell<bool> = const { Cell::new(true) };
+    }
+
+    pub(super) fn reuse_allowed() -> bool {
+        REUSE.with(Cell::get)
+    }
+
+    /// Called where [`step_part`] builds a solid afresh.
+    pub(super) fn count_build() {
+        BUILDS.with(|b| b.set(b.get() + 1));
     }
 
     /// Called where the exact volume is judged: the measured volume, as a
@@ -337,34 +424,47 @@ mod tests {
     }
 
     #[test]
-    fn one_solid_holds_every_shell() {
+    fn an_unsettled_solid_holds_every_shell() {
         let expect = Topology {
             solids: 1,
             shells: 2,
         };
-        assert_eq!(shells_per_solid(expect, &[1]), [2]);
+        assert_eq!(planned_shells(expect, &[]), [2]);
+        assert_eq!(planned_shells(expect, &[2]), [2]);
     }
 
+    /// The guard holds each solid's shells to the mesh's, not only the
+    /// total. The plan's list is sorted, the kernel's in its own order.
+    #[cfg(feature = "step")]
     #[test]
-    fn several_solids_take_the_kernels_split_when_it_adds_up() {
+    fn each_solid_has_the_shells_the_mesh_gave_it() {
         let expect = Topology {
-            solids: 3,
+            solids: 2,
             shells: 4,
         };
-        assert_eq!(shells_per_solid(expect, &[1, 2, 1]), [1, 2, 1]);
-        // A split that does not add up is not believed; the check fails.
-        assert_eq!(shells_per_solid(expect, &[1, 1, 1]), [2, 1, 1]);
-        assert_eq!(shells_per_solid(expect, &[0, 3, 1]), [2, 1, 1]);
-        assert_eq!(
-            shells_per_solid(
-                Topology {
-                    solids: 2,
-                    shells: 2
-                },
-                &[1]
-            ),
-            [1, 1]
-        );
+        let shells = planned_shells(expect, &[1, 3]);
+        let check = |found: Vec<u32>| rw_occt_sys::Check {
+            valid: true,
+            closed: true,
+            solids: 2,
+            shells: found.iter().sum(),
+            shells_per_solid: found,
+            faces: 12,
+            edges: 18,
+            free_edges: 0,
+            nonmanifold_edges: 0,
+            surfaces: [0; rw_occt_sys::SURFACE_TYPES.len()],
+        };
+        check(vec![3, 1])
+            .require_sound(expect.solids, &shells)
+            .expect("the same split, in the kernel's order");
+        let e = check(vec![2, 2])
+            .require_sound(expect.solids, &shells)
+            .expect_err("the same total, split otherwise");
+        assert_eq!(e.kind, rw_occt_sys::ErrorKind::Unsound);
+        assert!(e.message.contains("[2, 2] where [1, 3]"), "{}", e.message);
+        let e = kernel_error("the exact solid failed its check", e);
+        assert_eq!(e.kind, SolidErrorKind::CheckFailed);
     }
 
     #[test]
@@ -524,6 +624,198 @@ mod tests {
             solid.faces_by_surface.values().sum::<u32>(),
             solid.faces.unwrap()
         );
+    }
+
+    /// The three instances of a fin set, each its own file laid on the bed,
+    /// are one solid built, checked and read back once. The files differ
+    /// only in their names, and each is the bytes a fresh build writes.
+    #[cfg(feature = "step")]
+    #[test]
+    fn identical_instances_are_built_once() {
+        use rw_api::{
+            CallCtx, Command, ExportFileIn, ExportFormat, ExportInstances, Origin, Response,
+        };
+        let ctx = CallCtx {
+            origin: Origin::Cli,
+            thread: None,
+            tool_call: None,
+            label: None,
+        };
+        // Each in a fresh session, whose export cache is empty.
+        let export = |tag: &str| {
+            let (d, mut s) = kit_session(tag);
+            let i = ExportFileIn {
+                format: ExportFormat::Step,
+                components: vec!["fins".to_string()],
+                instances: Some(ExportInstances::All),
+                path: Some("set/".to_string()),
+                ..ExportFileIn::default()
+            };
+            let before = BUILDS.with(Cell::get);
+            match s.execute(&Command::ExportFile(i), &ctx) {
+                Ok(Response::ExportFile(o)) => assert_eq!(o.files.len(), 3, "{o:?}"),
+                other => panic!("{other:?}"),
+            }
+            let files: Vec<Vec<u8>> = (1..=3)
+                .map(|n| {
+                    std::fs::read(d.path().join(format!("set/fins-{n}.step"))).expect("written")
+                })
+                .collect();
+            (BUILDS.with(Cell::get) - before, files)
+        };
+        let (builds, set) = export("step-instances");
+        assert_eq!(builds, 1, "one build for three instances");
+        let first = String::from_utf8(set[0].clone()).expect("text");
+        for n in [2, 3] {
+            let text = String::from_utf8(set[n - 1].clone()).expect("text");
+            assert!(text.contains(&format!("fins-{n}")), "names fins-{n}");
+            assert_eq!(
+                text.replace(&format!("fins-{n}"), "fins-1"),
+                first,
+                "fins-{n}"
+            );
+        }
+        // The solid is not kept past its export: the same set exported
+        // again in another session builds once more.
+        let (builds, again) = export("step-instances-again");
+        assert_eq!(builds, 1, "a kernel solid outlived its export");
+        assert!(again == set);
+        // Every instance built afresh writes the same bytes.
+        REUSE.with(|r| r.set(false));
+        let (builds, fresh) = export("step-instances-fresh");
+        REUSE.with(|r| r.set(true));
+        assert_eq!(builds, 3);
+        assert!(fresh == set, "the instances built afresh differ");
+    }
+
+    /// A fresh session on a project of one rocket file, `rocket`, with the
+    /// kit's project file.
+    #[cfg(feature = "step")]
+    fn project_session(tag: &str, rocket: &str) -> (crate::testutil::TempDir, crate::Session) {
+        let d = crate::testutil::TempDir::new(tag);
+        let kit =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
+        std::fs::copy(
+            kit.join("rocketwright.toml"),
+            d.path().join("rocketwright.toml"),
+        )
+        .unwrap();
+        std::fs::write(d.path().join("rocket.rw.toml"), rocket).unwrap();
+        std::fs::create_dir_all(d.path().join("configs")).unwrap();
+        std::fs::copy(
+            kit.join("configs/default.rw.toml"),
+            d.path().join("configs/default.rw.toml"),
+        )
+        .unwrap();
+        let s = crate::Session::open(d.path(), crate::SessionOptions::writer()).unwrap();
+        (d, s)
+    }
+
+    /// A dry run of one component in design placement, as `format`, at
+    /// `tolerance` (text with its unit).
+    #[cfg(feature = "step")]
+    fn design_dry_run(
+        s: &mut crate::Session,
+        id: &str,
+        format: rw_api::ExportFormat,
+        tolerance: &str,
+    ) -> Result<rw_api::ExportOut, rw_api::ApiError> {
+        use rw_api::{CallCtx, Command, ExportFileIn, ExportPlacement, Origin, Response};
+        let ctx = CallCtx {
+            origin: Origin::Cli,
+            thread: None,
+            tool_call: None,
+            label: None,
+        };
+        let i = ExportFileIn {
+            format,
+            components: vec![id.to_string()],
+            placement: Some(ExportPlacement::Design),
+            tolerance: Some(rw_units::QLength::text(tolerance)),
+            dry_run: true,
+            ..ExportFileIn::default()
+        };
+        match s.execute(&Command::ExportFile(i), &ctx) {
+            Ok(Response::ExportFile(o)) => Ok(o),
+            Err(e) => Err(e),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A spline fitted through too few samples can stray between them (2.9
+    /// mm past a blunt power nose's tip at a 1 mm tolerance) or miss a check
+    /// point. Each of these parts writes, and its exact box is within the
+    /// tolerance of its mesh's, at every tolerance asked.
+    #[cfg(feature = "step")]
+    #[test]
+    fn blunt_power_curves_hold_the_tolerance_along_their_length() {
+        use rw_api::ExportFormat;
+        let rocket = r#"
+[c.nose]
+type = "nose_cone"
+name = "Nose"
+shape = "power"
+shape_param = 0.1
+length = "20 mm"
+od = "50 mm"
+
+[c.tr]
+type = "transition"
+name = "Transition"
+attach = { to = "nose.base" }
+shape = "power"
+shape_param = 0.3
+length = "80 mm"
+fore_od = "50 mm"
+aft_od = "70 mm"
+thickness = "2 mm"
+"#;
+        let hollow = r#"
+[c.hollow]
+type = "nose_cone"
+name = "Hollow nose"
+shape = "power"
+shape_param = 0.1
+length = "40 mm"
+od = "70 mm"
+thickness = "2 mm"
+"#;
+        let (_d, mut solid) = project_session("step-blunt", rocket);
+        let (_e, mut shell) = project_session("step-blunt-shell", hollow);
+        let cases = [
+            ("nose", "1 mm"),
+            ("nose", "0.01 mm"),
+            ("tr", "0.01 mm"),
+            ("tr", "0.5 mm"),
+            ("hollow", "0.01 mm"),
+            ("hollow", "0.1 mm"),
+            ("hollow", "0.5 mm"),
+        ];
+        for (id, tol) in cases {
+            let s = if id == "hollow" {
+                &mut shell
+            } else {
+                &mut solid
+            };
+            let tol_mm: f64 = tol.trim_end_matches(" mm").parse().unwrap();
+            let step = design_dry_run(s, id, ExportFormat::Step, tol)
+                .unwrap_or_else(|e| panic!("{id} at {tol}: {e:?}"));
+            let stl = design_dry_run(s, id, ExportFormat::Stl, tol)
+                .unwrap_or_else(|e| panic!("{id} at {tol} as STL: {e:?}"));
+            let (a, b) = (&step.solids[0], &stl.solids[0]);
+            for k in 0..3 {
+                for (exact, mesh) in [(a.min_mm[k], b.min_mm[k]), (a.max_mm[k], b.max_mm[k])] {
+                    assert!(
+                        (exact - mesh).abs() <= tol_mm + 1e-6,
+                        "{id} at {tol}: STEP box {:?}..{:?} against the mesh's {:?}..{:?}",
+                        a.min_mm,
+                        a.max_mm,
+                        b.min_mm,
+                        b.max_mm
+                    );
+                }
+            }
+        }
     }
 
     /// Deviation 37: three parts merged that do not touch are three solids

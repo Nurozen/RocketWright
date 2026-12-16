@@ -6,6 +6,9 @@
 #
 #   scripts/step/shared.sh [<out dir>]     (default target/step/shared)
 #
+# The out folder must be new, empty, or one this script stamped (see
+# out-dir.sh).
+#
 # 1. Builds, with RW_OCCT_LINK=shared and in a target dir of its own
 #    (target/rw-occt-shared, so the static builds in target/ are not
 #    rebuilt), the release test binaries check.sh runs (rw-occt-sys's
@@ -43,12 +46,19 @@ cd "$root"
 cargo=${CARGO:-cargo}
 target=${CARGO_TARGET_DIR:-$root/target}
 case "$target" in /*) ;; *) target=$root/$target ;; esac
-out=${1:-$target/step/shared}
+default_out=$target/step/shared
+out=${1:-$default_out}
 occt_root=${RW_OCCT_ROOT:-$root/third_party/occt/install}
 shared_target=$target/rw-occt-shared
 
 say() { printf 'step-shared: %s\n' "$*"; }
 die() { printf 'step-shared: %s\n' "$*" >&2; exit 1; }
+
+# The out folder is checked to be this script's before anything in it is
+# deleted.
+# shellcheck source=scripts/step/out-dir.sh
+. "$root/scripts/step/out-dir.sh"
+out=$(claim_out_dir "$out" scripts/step/shared.sh "$default_out") || exit 1
 
 for kind in static shared; do
   [ -f "$occt_root/$kind/include/opencascade/Standard_Version.hxx" ] \
@@ -57,8 +67,6 @@ done
 command -v node > /dev/null || die "needs node (reads cargo's JSON messages)"
 libdir=$(cd "$occt_root/shared/lib" && pwd -P)
 
-mkdir -p "$out"
-out=$(cd "$out" && pwd -P)
 rm -rf "$out/reloc" "$out/shared" "$out/static"
 mkdir -p "$out/reloc" "$out/shared" "$out/static"
 report=$out/report.md

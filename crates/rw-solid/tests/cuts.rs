@@ -512,13 +512,29 @@ mod cut {
             ring_tree(&model),
         )
         .unwrap_err();
+        // The part asked for is the ring: the error names it, and its cut.
         assert_eq!(err.kind, SolidErrorKind::NotExportable);
-        assert_eq!(err.component.as_deref(), Some("vents"));
+        assert_eq!(err.component.as_deref(), Some("ring_fwd"));
+        assert_eq!(err.node.as_deref(), Some("ring_fwd/cut/vents"));
         assert!(
-            err.message
-                .starts_with("this cut of ring_fwd has no solid: "),
+            err.message.starts_with("its cut `vents` has no solid: "),
             "{err}"
         );
+        assert!(err.in_cut());
+        // The whole rocket refuses too: the ring has a solid, so it is not
+        // left out as a part that has none.
+        let whole = rw_solid::plan::plan_rocket(
+            &model,
+            &rw_solid::PartRequest {
+                format: rw_solid::PartFormat::Stl,
+                ..rw_solid::PartRequest::default()
+            },
+            rw_solid::BuildCaps::default(),
+        )
+        .unwrap_err();
+        assert_eq!(whole.kind, SolidErrorKind::NotExportable);
+        assert_eq!(whole.component.as_deref(), Some("ring_fwd"));
+        assert!(whole.in_cut(), "{whole}");
     }
 }
 
@@ -656,6 +672,114 @@ mod segments {
                 s.segments,
                 circle_segments(40.0, tol)
             );
+        }
+    }
+
+    /// A transition, its fore end at 0, and a cut bulkhead on it: `parent`
+    /// and `cut` hold their shape and attach lines.
+    fn on_transition(parent: &str, cut: &str) -> EvaluatedModel {
+        model_of(&format!(
+            "schema = 1\nname = \"Taper\"\n\n[c.t]\ntype = \"transition\"\nshape = \"conical\"\n{parent}\n\n\
+             [c.notch]\ntype = \"bulkhead\"\ncut = true\n{cut}\n"
+        ))
+    }
+
+    /// The transition with its cuts, meshed: the cut count and the solid.
+    fn cut_transition(model: &EvaluatedModel) -> Result<(u32, MeshSolid), rw_solid::SolidError> {
+        let t = component(model, "t");
+        assert_eq!(
+            component(model, "notch").parent.as_deref(),
+            Some("t"),
+            "{:#?}",
+            model.diagnostics
+        );
+        let part = produce(&ctx(model), t).unwrap_or_else(|e| panic!("{e}"));
+        let tree = part.body_at(0, 0).unwrap();
+        let (cut, count) = cut_children(&ctx(model), t, tree)?;
+        let opts = MeshOptions {
+            tolerance_mm: TOL,
+            segments: circle_segments(45.0, TOL),
+        };
+        let solid = evaluate(&cut, &opts).unwrap_or_else(|e| panic!("{e}"));
+        stl(&solid, "t").unwrap_or_else(|e| panic!("{e}"));
+        Ok((count, solid))
+    }
+
+    #[test]
+    fn tangency_is_judged_where_cutter_and_wall_meet() {
+        // A solid cone 40 mm to 80 mm in 100 mm, and a 10 mm cut
+        // 35 mm out from 60 mm to 80 mm: its far side (40 mm) only equals
+        // the cone's radius at 100 mm, past the cutter; over the cutter the
+        // wall runs from 32 mm to 36 mm, so it is an open notch. Narrowing
+        // aft, the same notch from 20 mm to 40 mm.
+        let solid_cone = |fore: u32, aft: u32| {
+            format!(
+                "length = \"100 mm\"\nfore_od = \"{fore} mm\"\naft_od = \"{aft} mm\"\nthickness = \"0 mm\""
+            )
+        };
+        let notch = |at: u32, radial: &str, od: &str| {
+            format!(
+                "attach = {{ to = \"t.fore\", at = \"fore\", offset = \"{at} mm\", radial = \"{radial} mm\" }}\n\
+                 length = \"20 mm\"\nod = \"{od} mm\""
+            )
+        };
+        let whole = {
+            let model = on_transition(&solid_cone(40, 80), &notch(60, "35", "10"));
+            let part = produce(&ctx(&model), component(&model, "t")).unwrap();
+            evaluate(
+                &part.body_at(0, 0).unwrap(),
+                &MeshOptions {
+                    tolerance_mm: TOL,
+                    segments: circle_segments(45.0, TOL),
+                },
+            )
+            .unwrap()
+            .volume
+        };
+        for (cone, at) in [((40, 80), 60), ((80, 40), 20)] {
+            let model = on_transition(&solid_cone(cone.0, cone.1), &notch(at, "35", "10"));
+            let (count, solid) = cut_transition(&model)
+                .unwrap_or_else(|e| panic!("{cone:?}: an open notch is refused: {e}"));
+            assert_eq!(count, 1, "{cone:?}");
+            assert_eq!(solid.parts, 1, "{cone:?}");
+            assert!(
+                solid.volume < whole - 100.0,
+                "{cone:?}: {} of {whole}",
+                solid.volume
+            );
+        }
+        // The other surface: a 2 mm wall, and a 20 mm cut 28 mm out, whose
+        // near side (18 mm) is the bore's least radius, at the fore end;
+        // from 60 mm to 80 mm the bore is far wider, and the cut opens the
+        // wall through.
+        let hollow =
+            "length = \"100 mm\"\nfore_od = \"40 mm\"\naft_od = \"80 mm\"\nthickness = \"2 mm\"";
+        let model = on_transition(hollow, &notch(60, "28", "20"));
+        let t = component(&model, "t");
+        let section = rw_solid::produce::revolved::section(t, TOL).unwrap();
+        let (lo, _) = contour_box(&section[0]);
+        // The section is in metres.
+        let radial = lo[1] * 1000.0 + 10.0;
+        let model = on_transition(hollow, &notch(60, &format!("{radial}"), "20"));
+        let (count, solid) = cut_transition(&model)
+            .unwrap_or_else(|e| panic!("a cut through a tapered wall is refused: {e}"));
+        assert_eq!((count, solid.parts), (1, 1));
+        // Where the wall does run along the cutter, it is still refused: a
+        // 10 mm cut 30 mm out along a 70 mm aft shoulder (radius 35 mm),
+        // and one 38 mm out whose near side runs along the 33 mm bore of a
+        // 2 mm thick shoulder.
+        let shouldered = |wall: &str| {
+            format!(
+                "{}\naft_shoulder = {{ length = \"30 mm\", od = \"70 mm\", thickness = \"{wall} mm\" }}",
+                solid_cone(40, 80)
+            )
+        };
+        for (wall, radial, face) in [("0", "30", "outer surface"), ("2", "38", "bore")] {
+            let model = on_transition(&shouldered(wall), &notch(105, radial, "10"));
+            let err = cut_transition(&model).unwrap_err();
+            assert_eq!(err.kind, SolidErrorKind::ZeroThickness, "{err}");
+            assert_eq!(err.component.as_deref(), Some("t"), "{err}");
+            assert!(err.message.contains(face), "{err}");
         }
     }
 }

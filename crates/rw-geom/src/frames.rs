@@ -44,18 +44,13 @@ pub fn rotate_about_y(v: [f64; 3], angle: f64) -> [f64; 3] {
     [c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]]
 }
 
-/// Root mid-chord station of a fin set (the cant pivot).
+/// Root mid-chord station of a fin set (the cant pivot): the middle of its
+/// planform's points on the root ([`crate::contours::root_extent`], within
+/// a nanometre of it, as the model's freeform check takes the root), or 0
+/// when none is.
 /// cite: n/a fin reference point
 pub fn fin_pivot_x(fin: &FinGeometry) -> f64 {
-    let xs = fin
-        .planform
-        .iter()
-        .filter(|p| p[1].abs() < 1e-12)
-        .map(|p| p[0]);
-    let (lo, hi) = xs.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), x| {
-        (a.min(x), b.max(x))
-    });
-    if lo.is_finite() { 0.5 * (lo + hi) } else { 0.0 }
+    crate::contours::root_extent(&fin.planform).map_or(0.0, |[lo, hi]| 0.5 * (lo + hi))
 }
 
 /// Component-local position of planform point (x, y) at thickness offset z

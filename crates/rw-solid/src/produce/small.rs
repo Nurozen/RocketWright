@@ -13,9 +13,11 @@
 //!
 //! Where the parts sit follows the model's geometry (`rw_geom::build`), so an
 //! export sits where the viewport draws the part: the component's `radial`
-//! when the model gives one, and otherwise the parent's outer radius (plus
-//! half the tube's diameter for a lug or a tube fin).
+//! when the model gives one, and otherwise the radius of the surface the
+//! model stands it on (`surface_radius_mm`, also past the end of its
+//! parent), plus half the tube's diameter for a lug or a tube fin.
 
+use rw_geom::contours::host_radius;
 use rw_geom::det;
 use rw_geom::meridian::{model_outer, model_radius_at};
 use rw_model::{EvalComponent, EvalShape};
@@ -152,23 +154,31 @@ const Z_TO_Y: Mat34 = [
     [0.0, -1.0, 0.0, 0.0],
 ];
 
-/// The outer radius of the body `c` stands on, millimetres, where the model
-/// stands it (`rw_geom::contours::host_radius`): on the parent's outline
-/// at the middle of `c`'s length, so a lug, a tube fin or a rail button on
-/// a nose or a transition sits on the surface under its middle. Where the
-/// parent's outline does not reach that station, the radius the model
-/// gives `c`'s `fore` anchor less `anchor_lift_mm` (the model puts a lug's
-/// and a tube fin's anchors on the tube's axis, half its diameter out). 0
-/// with no parent and no anchor.
-/// cite: n/a parent surface radius from the model's outline, no physics
-#[must_use]
-pub fn host_radius_mm(parent: Option<&EvalComponent>, c: &EvalComponent) -> f64 {
-    let middle = match &c.shape {
+/// The station of the middle of `c`'s length, metres: where the model
+/// finds the surface a lug, a tube fin or a rail button stands on.
+fn middle_of(c: &EvalComponent) -> f64 {
+    match &c.shape {
         EvalShape::LaunchLug { length, .. } | EvalShape::TubeFinSet { length, .. } => {
             c.x_fore + 0.5 * length
         }
         _ => 0.5 * (c.x_fore + c.x_aft),
-    };
+    }
+}
+
+/// The outer radius of the parent's own surface under the middle of `c`,
+/// millimetres: the parent's outline at that station
+/// (`rw_geom::meridian::model_outer`), so a lug, a tube fin or a rail
+/// button on a nose or a transition has the surface under its middle. Where
+/// the parent's outline does not reach that station, the radius the model
+/// gives `c`'s `fore` anchor less `anchor_lift_mm` (the model puts a lug's
+/// and a tube fin's anchors on the tube's axis, half its diameter out). 0
+/// with no parent and no anchor. This is the surface a merge reaches into;
+/// where `c` stands is [`surface_radius_mm`], the model's own rule, which
+/// differs where `c`'s middle lies past the end of its parent.
+/// cite: n/a parent surface radius from the model's outline, no physics
+#[must_use]
+pub fn host_radius_mm(parent: Option<&EvalComponent>, c: &EvalComponent) -> f64 {
+    let middle = middle_of(c);
     if let Some(r) = parent.and_then(|p| model_radius_at(&model_outer(&p.shape), middle - p.x_fore))
     {
         return mm(r);
@@ -183,33 +193,42 @@ pub fn host_radius_mm(parent: Option<&EvalComponent>, c: &EvalComponent) -> f64 
         .map_or(0.0, |a| snap_mm(mm(a.r) - lift))
 }
 
-/// The parent of `c` in the model, if it has one.
-fn parent_of<'a>(ctx: &ProduceCtx<'a>, c: &EvalComponent) -> Option<&'a EvalComponent> {
-    let id = c.parent.as_deref()?;
-    ctx.model.components.iter().find(|p| p.id == id)
+/// The radius, millimetres, of the surface the model stands `c` on, as the
+/// viewport and mass place it (`rw_geom::contours::host_radius` at the
+/// middle of `c`'s length): the parent's outline there; past its end the
+/// first nose, tube or transition before `c` in model order that reaches
+/// it; failing that the radius of `c`'s `fore` anchor as the model gives
+/// it (on a lug's or a tube fin's axis, so the model then stands the tube
+/// another half diameter out); else 0. One rule for a lug, a tube fin
+/// set and a rail button, in a part alone and in the whole rocket.
+/// cite: n/a placement from the model's outline, no physics
+#[must_use]
+pub fn surface_radius_mm(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> f64 {
+    snap_mm(mm(host_radius(&ctx.model.components, c, middle_of(c))))
 }
 
 /// How far a rail button's foot is from the body axis, millimetres: the
 /// component's `radial` when the model gives one, and otherwise the outer
-/// radius of the body it stands on.
+/// radius of the body the model stands it on ([`surface_radius_mm`]).
 /// cite: n/a placement from the model, no physics
 #[must_use]
 pub fn button_base_radius_mm(ctx: &ProduceCtx<'_>, c: &EvalComponent) -> f64 {
     if c.radial > 0.0 {
         mm(c.radial)
     } else {
-        host_radius_mm(parent_of(ctx, c), c)
+        surface_radius_mm(ctx, c)
     }
 }
 
 /// How far a lug's or a tube fin's axis is from the body axis, millimetres:
 /// the component's `radial` when the model gives one, and otherwise the
-/// parent's outer radius plus half the tube's outer diameter `od` (metres).
+/// radius the model stands it on ([`surface_radius_mm`]) plus half the
+/// tube's outer diameter `od` (metres).
 fn tube_axis_radius_mm(ctx: &ProduceCtx<'_>, c: &EvalComponent, od: f64) -> f64 {
     if c.radial > 0.0 {
         return mm(c.radial);
     }
-    snap_mm(host_radius_mm(parent_of(ctx, c), c) + mm(0.5 * od))
+    snap_mm(surface_radius_mm(ctx, c) + mm(0.5 * od))
 }
 
 /// Part frame to body frame for each tube, in model order: the shift

@@ -4,6 +4,9 @@
 #
 #   scripts/step/binary.sh [<out dir>]     (default target/step/binary)
 #
+# The out folder must be new, empty, or one this script stamped (see
+# out-dir.sh).
+#
 # 1. Builds `rocketwright` in release with `--features step`, then without,
 #    and copies each aside (the plain build last, so target/release holds
 #    what a plain `cargo build --release` leaves). Each `--version` must name
@@ -28,7 +31,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$root"
-out=${1:-$root/target/step/binary}
+default_out=$root/target/step/binary
+out=${1:-$default_out}
 link=${RW_OCCT_LINK:-static}
 cargo=${CARGO:-cargo}
 budget=20000000
@@ -36,9 +40,13 @@ budget=20000000
 say() { printf 'step-binary: %s\n' "$*"; }
 die() { printf 'step-binary: %s\n' "$*" >&2; exit 1; }
 
-mkdir -p "$out"
-out=$(cd "$out" && pwd -P)
-rm -f "$out"/rocketwright-* "$out"/*.txt
+# The out folder is checked to be this script's before anything in it is
+# deleted, and only the files this script writes are removed.
+# shellcheck source=scripts/step/out-dir.sh
+. "$root/scripts/step/out-dir.sh"
+out=$(claim_out_dir "$out" scripts/step/binary.sh "$default_out") || exit 1
+for kind in step plain; do rm -f "$out/rocketwright-$kind" "$out/rocketwright-$kind.stripped"; done
+for name in libs-step libs-plain unexpected added export-stdout export-stderr; do rm -f "$out/$name.txt"; done
 report=$out/report.md
 : > "$report"
 note() { printf '%s\n' "$*" | tee -a "$report"; }

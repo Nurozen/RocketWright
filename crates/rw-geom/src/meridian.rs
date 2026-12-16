@@ -1151,7 +1151,8 @@ pub fn nose_meridian(
         tip_fore: true,
         cavity,
     };
-    let mut pieces = vec![wall.piece(thickness, refine)];
+    let f = |xi: f64| shape_radius(shape, param, len, base, xi);
+    let mut pieces = vec![wall.piece(model_wall(&f, len, true, thickness), refine)];
     pieces.extend(shoulder_ok(shoulder).and_then(|s| shoulder_piece(len, s)));
     assemble(pieces)
 }
@@ -1205,7 +1206,8 @@ pub fn transition_meridian(
         tip_fore: ra >= rf,
         cavity,
     };
-    let body = wall.piece(thickness, refine);
+    let f = |xi: f64| small + shape_radius(shape, param, len, big - small, xi);
+    let body = wall.piece(model_wall(&f, len, ra >= rf, thickness), refine);
     let mut pieces = Vec::with_capacity(3);
     pieces.extend(
         shoulder_ok(fore_shoulder)
@@ -1473,6 +1475,18 @@ fn model_curve(r: &impl Fn(f64) -> f64, len: f64, tip_fore: bool, n: usize) -> V
         pts.reverse();
     }
     pts
+}
+
+/// The wall `t` of a shaped part whose radius is `r(xi)`, or 0 where the
+/// model leaves it no cavity: where the model's offset, walked fore to aft,
+/// ends under the axis ([`model_offset`] is empty). A transition that
+/// narrows aft to a point (or to less than its wall, along the normal) is
+/// solid in the model however thin its wall, and so in every export;
+/// the narrow end fore gives a solid tip instead, which the cavity forms
+/// draw themselves.
+fn model_wall(r: &impl Fn(f64) -> f64, len: f64, tip_fore: bool, t: f64) -> f64 {
+    let hollow = t > 0.0 && !model_offset(&model_curve(r, len, tip_fore, MODEL_FINE), t).is_empty();
+    if hollow { t } else { 0.0 }
 }
 
 /// Each point moved `t` along the inward normal of its neighbours' chord,
@@ -2038,6 +2052,75 @@ mod tests {
                 .cavity(0.03, Refine::Tol(1.0e-5))
                 .is_none()
         );
+    }
+
+    #[test]
+    fn transition_closing_to_a_point_has_the_models_cavity() {
+        // The model walks its offset fore to aft and leaves no cavity
+        // when the offset ends under the axis, which a transition closing
+        // to a point at its aft end always does, at every wall: it is
+        // solid. Closing to a point at its fore end it is a shell with a
+        // solid tip, like a nose.
+        let shapes = [
+            (NoseShape::Conical, 0.0),
+            (NoseShape::Ogive, 1.0),
+            (NoseShape::Ogive, 0.5),
+            (NoseShape::Ellipsoid, 0.0),
+            (NoseShape::Power, 0.5),
+            (NoseShape::Haack, 0.0),
+            (NoseShape::Parabolic, 0.5),
+        ];
+        let refine = Refine::Tol(1.0e-5);
+        let shoulder = EvalShoulder {
+            length: 0.01,
+            od: 0.016,
+            thickness: 0.001,
+            capped: false,
+        };
+        for (shape, param) in shapes {
+            for (len, od) in [(0.03, 0.02), (0.06, 0.098)] {
+                for t in [0.0005, 0.002, 0.008] {
+                    for cavity in [Cavity::Offset, Cavity::Model] {
+                        let what = format!("{shape:?} {param} {len} {od} wall {t} {cavity:?}");
+                        let narrowing = |t: f64| {
+                            transition_meridian(
+                                shape,
+                                param,
+                                len,
+                                od,
+                                0.0,
+                                t,
+                                Some(&shoulder),
+                                None,
+                                refine,
+                                cavity,
+                            )
+                        };
+                        assert_eq!(narrowing(t), narrowing(0.0), "{what}");
+                        // Widening from a point: the model has a cavity, and
+                        // so has the export.
+                        let model = |thickness: f64| EvalShape::Transition {
+                            shape,
+                            shape_param: param,
+                            length: len,
+                            fore_od: 0.0,
+                            aft_od: od,
+                            thickness,
+                            fore_shoulder: None,
+                            aft_shoulder: None,
+                        };
+                        let hollow =
+                            model_volume(&model(t)).unwrap() < model_volume(&model(0.0)).unwrap();
+                        let widening = |t: f64| {
+                            transition_meridian(
+                                shape, param, len, 0.0, od, t, None, None, refine, cavity,
+                            )
+                        };
+                        assert_eq!(widening(t) != widening(0.0), hollow, "{what}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

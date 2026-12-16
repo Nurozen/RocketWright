@@ -189,6 +189,9 @@ pub struct Session {
     jobs: JobQueue,
     /// Liquid engine designs by engine content (M4.6).
     liquid: crate::liquid::DesignCache,
+    /// The bytes of the last part export, for a write of the plan a dry run
+    /// just built.
+    export_cache: crate::export_parts::ExportCache,
 }
 
 impl std::fmt::Debug for Session {
@@ -346,6 +349,7 @@ impl Session {
             runs,
             jobs,
             liquid: crate::liquid::DesignCache::default(),
+            export_cache: crate::export_parts::ExportCache::default(),
         };
         s.model = s.evaluate(&s.store, &EvalOptions::default());
         s.report = s.check(&s.model, &s.known);
@@ -1554,10 +1558,11 @@ fn value_of(snap: &Snapshot) -> Value {
 mod cfd_cmd;
 mod engine_cmd;
 mod import;
-mod interop_cmd;
+pub(crate) mod interop_cmd;
 mod phases;
 mod runs_cmd;
 mod visual_cmd;
+pub use interop_cmd::export_file_shared;
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 
 #[cfg(test)]

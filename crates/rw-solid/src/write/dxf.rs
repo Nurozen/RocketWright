@@ -22,9 +22,10 @@
 
 use crate::error::SolidError;
 use crate::mesh::sample::contour_polygon;
-use crate::tree::{Contour2, Region2, contour_box};
+use crate::outline::Outline;
+use crate::tree::Contour2;
 use crate::write::TextFile;
-use crate::write::svg::{check_region, num, tally};
+use crate::write::svg::{check_outline, num, tally};
 
 /// Layer of the outer contour.
 pub const LAYER_OUTLINE: &str = "OUTLINE";
@@ -153,30 +154,28 @@ impl Dxf {
     }
 }
 
-/// The region as a DXF file, with curves other than circles sampled at
+/// The drawing as a DXF file, with curves other than circles sampled at
 /// `tol_mm`, and the count of entities per layer and kind.
 ///
 /// The file is a complete AC1015 drawing (see the module text) whose model
 /// space holds exactly one entity per contour: a `CIRCLE` for a
 /// [`Contour2::Circle`] and a closed `LWPOLYLINE` for a path, its arcs and
-/// sampled curves turned into vertices within `tol_mm`. The outer contour is
-/// on [`LAYER_OUTLINE`] and every hole on [`LAYER_HOLES`]. `$EXTMIN` and
-/// `$EXTMAX` are the outer contour's box. An invalid region or tolerance is
+/// sampled curves turned into vertices within `tol_mm`. Every piece's outer
+/// contour is on [`LAYER_OUTLINE`] and every hole on [`LAYER_HOLES`], piece
+/// by piece, outer contour first. `$EXTMIN` and `$EXTMAX` are the box of
+/// the whole drawing. An invalid region or tolerance is
 /// an error; nothing is written half way.
 /// cite: n/a file format encoding (DXF AC1015), no physics
-pub fn dxf(region: &Region2, tol_mm: f64) -> Result<TextFile, SolidError> {
-    check_region(region, tol_mm)?;
-    let (lo, hi) = contour_box(&region.outer);
+pub fn dxf(outline: &Outline, tol_mm: f64) -> Result<TextFile, SolidError> {
+    check_outline(outline, tol_mm)?;
+    let (lo, hi) = outline.bbox();
 
     // Entities first, so `$HANDSEED` is known when the header is written.
     let mut census = Vec::new();
     let mut ents = Dxf { out: String::new() };
     let mut next = FIRST_ENTITY;
-    for (k, c) in std::iter::once(&region.outer)
-        .chain(&region.holes)
-        .enumerate()
-    {
-        let layer = if k == 0 { LAYER_OUTLINE } else { LAYER_HOLES };
+    for (is_outer, c) in outline.contours() {
+        let layer = if is_outer { LAYER_OUTLINE } else { LAYER_HOLES };
         match c {
             Contour2::Circle { center, r } => {
                 ents.g(0, "CIRCLE")
@@ -553,10 +552,10 @@ fn objects(d: &mut Dxf, lo: [f64; 2], hi: [f64; 2]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::Seg2;
+    use crate::tree::{Region2, Seg2};
 
-    fn ring() -> Region2 {
-        Region2 {
+    fn ring() -> Outline {
+        Outline::one(Region2 {
             outer: Contour2::Circle {
                 center: [47.0, 47.0],
                 r: 47.0,
@@ -565,7 +564,7 @@ mod tests {
                 center: [47.0, 47.0],
                 r: 19.0,
             }],
-        }
+        })
     }
 
     #[test]
@@ -609,7 +608,7 @@ mod tests {
             },
             holes: vec![],
         };
-        let f = dxf(&square, 0.01).unwrap();
+        let f = dxf(&Outline::one(square), 0.01).unwrap();
         assert!(f.text.contains(" 90\n4\n 70\n1\n"), "{}", f.text);
         assert_eq!(f.entities.len(), 1);
         assert_eq!(f.entities[0].kind, KIND_LWPOLYLINE);

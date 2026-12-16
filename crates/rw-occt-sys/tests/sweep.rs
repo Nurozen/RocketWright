@@ -41,11 +41,15 @@ use rw_solid::diag::{StepVolume, step_volume};
 use rw_solid::fuse::check_merged;
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::tree::{Contour2, Node, Op, Seg2};
-use rw_solid::{BuildCaps, PartFormat, PartRequest, PlannedSolid, Topology, plan};
+use rw_solid::{BuildCaps, PartFormat, PartRequest, PlannedSolid, SolidErrorKind, Topology, plan};
 use serde_json::{Value, json};
 
 /// Fit tolerances the spread is run at, mm: R9.3's default and either side.
 const TOLERANCES: [f64; 4] = [0.005, 0.01, 0.02, 0.05];
+
+/// What the exact box may differ from the mesh's beyond the tolerance, mm:
+/// the 1e-6 mm grid of the tree and the kernel's own box.
+const BOX_SLACK_MM: f64 = 1.0e-5;
 
 /// The round trip of R9.6, as `rw-project`'s `ROUND_TRIP_REL` has it.
 const ROUND_TRIP: f64 = 1e-6;
@@ -126,26 +130,15 @@ struct Report {
 }
 
 /// Shells per solid as the settled plan expects them, the product's rule
-/// (`rw_project::step_dispatch`): the mesh's total; one solid has every
-/// shell, several have one each plus the sealed cavities, which the count
-/// holds in total only, so the kernel's own split is taken when it has the
-/// right total and gives every solid at least its outer shell.
-fn shells_per_solid(expect: Topology, found: &[u32]) -> Vec<u32> {
-    let n = expect.solids as usize;
-    if n == 1 {
+/// (`rw_project::step_dispatch`): the mesh's count for each of its
+/// solids, which the kernel's must match solid for solid
+/// (`Check::require_sound` compares them sorted). Only an unsettled plan
+/// has no list; its one solid holds every shell.
+fn planned_shells(expect: Topology, planned: &[u32]) -> Vec<u32> {
+    if planned.is_empty() && expect.solids == 1 {
         return vec![expect.shells];
     }
-    if found.len() == n
-        && found.iter().all(|&s| s >= 1)
-        && found.iter().sum::<u32>() == expect.shells
-    {
-        return found.to_vec();
-    }
-    let mut each = vec![1; n];
-    if let Some(first) = each.first_mut() {
-        *first += expect.shells.saturating_sub(expect.solids);
-    }
-    each
+    planned.to_vec()
 }
 
 /// Everything R9.6 asks of one solid of a settled plan
@@ -160,7 +153,7 @@ fn export(solid: &PlannedSolid, mesh: &MeshSolid, tol_mm: f64) -> Result<Report,
     let bytes = program.to_bytes().map_err(|e| format!("bytes: {e}"))?;
     let built = Solid::build(&bytes).map_err(|e| format!("build: {e} [{:?}]", e.kind))?;
     let check = built.check().map_err(|e| format!("check: {e}"))?;
-    let shells = shells_per_solid(expect, &check.shells_per_solid);
+    let shells = planned_shells(expect, &solid.shells_per_solid);
     check
         .require_sound(expect.solids, &shells)
         .map_err(|e| format!("built: {e}"))?;
@@ -189,6 +182,19 @@ fn export(solid: &PlannedSolid, mesh: &MeshSolid, tol_mm: f64) -> Result<Report,
     let m = built
         .measure(VOLUME_EPS)
         .map_err(|e| format!("measure: {e}"))?;
+    // R9.3 along every curve, not only at its samples: the exact box is
+    // within the tolerance of the mesh's, whose vertices are on the model.
+    // A spline that strays between samples (2.9 mm past a blunt nose's tip
+    // at 1 mm) moves it.
+    for k in 0..3 {
+        let (lo, hi) = (m.min[k] - mesh.bbox.min[k], m.max[k] - mesh.bbox.max[k]);
+        if lo.abs().max(hi.abs()) > tol_mm + BOX_SLACK_MM {
+            return Err(format!(
+                "exact box {:?}..{:?} is past the tolerance of the mesh's {:?}..{:?}",
+                m.min, m.max, mesh.bbox.min, mesh.bbox.max
+            ));
+        }
+    }
     // R9.6, through the product's own judgement: in the test suite a
     // warning (`RW-W305`) fails as an error does. The kernel's estimate of
     // its own integration error is reported, never judged.
@@ -283,6 +289,12 @@ fn export(solid: &PlannedSolid, mesh: &MeshSolid, tol_mm: f64) -> Result<Report,
 struct Tally {
     run: usize,
     failed: Vec<String>,
+    /// Whether a section the model cannot give at all is a typed refusal
+    /// rather than a failure: the plan's wall bound (a wall the model's
+    /// cavity cannot hold at this tolerance) and a section whose wall folds
+    /// over itself, both refused by the plan in every format.
+    typed_refusals: bool,
+    refused: Vec<String>,
     /// The largest share of its bound the fine oracle's difference took.
     fine_worst: f64,
 }
@@ -317,7 +329,18 @@ impl Tally {
         let mut planned = match plan(model, &request, BuildCaps { step: true }) {
             Ok(p) => p,
             Err(e) => {
-                self.failed.push(format!("{case}: plan: {e}"));
+                let typed = (e.kind == SolidErrorKind::CheckFailed
+                    && e.message
+                        .contains("cannot be built as the model describes it"))
+                    || (e.kind == SolidErrorKind::Unsupported
+                        && e.message.contains("crosses itself"));
+                if self.typed_refusals && typed {
+                    eprintln!("{case} at {tol_mm} mm: refused by the plan: {e}");
+                    self.refused
+                        .push(format!("{case} at {tol_mm} mm: plan: {e}"));
+                } else {
+                    self.failed.push(format!("{case}: plan: {e}"));
+                }
                 return;
             }
         };
@@ -388,9 +411,10 @@ impl Tally {
 
     fn finish(self, what: &str) {
         eprintln!(
-            "{what}: {} solids, {} failed, worst fine-oracle difference {:.0}% of its bound",
+            "{what}: {} solids, {} failed, {} refused, worst fine-oracle difference {:.0}% of its bound",
             self.run,
             self.failed.len(),
+            self.refused.len(),
             100.0 * self.fine_worst
         );
         assert!(
@@ -871,6 +895,99 @@ fn every_transition_shape_writes_and_reads_back() {
         }
     }
     tally.finish("transitions");
+}
+
+/// Every member of every shape family, at the parameters that bend it
+/// most: blunt power series (0.05 is nearly a flat disc with a rounded
+/// rim), every parabola and Haack curve, short and long ogives.
+const SHAPE_PARAMS: [(&str, f64); 20] = [
+    ("conical", 0.0),
+    ("ellipsoid", 0.0),
+    ("ogive", 0.1),
+    ("ogive", 0.5),
+    ("ogive", 1.0),
+    ("parabolic", 0.0),
+    ("parabolic", 0.25),
+    ("parabolic", 0.5),
+    ("parabolic", 0.75),
+    ("parabolic", 1.0),
+    ("power", 0.05),
+    ("power", 0.1),
+    ("power", 0.2),
+    ("power", 0.3),
+    ("power", 0.5),
+    ("power", 0.75),
+    ("power", 1.0),
+    ("haack", 0.0),
+    ("haack", 1.0 / 3.0),
+    ("haack", 2.0 / 3.0),
+];
+
+/// The tolerances a request may ask, mm, from the finest the panel allows
+/// to the coarsest.
+const WIDE_TOLERANCES: [f64; 6] = [0.001, 0.01, 0.1, 0.3, 0.5, 1.0];
+
+/// Every spline holds the tolerance along its whole length (each solid's
+/// exact box against its mesh's, in [`export`]), refined where it strayed
+/// and never refused for a valid curve, for every shape and parameter,
+/// hollow and solid, at every tolerance from 0.001 to 1 mm. Noses short and blunt (20 by 50 mm,
+/// power 0.1) and long (150 mm), transitions widening and narrowing.
+/// The one refusals are a section the model cannot give, both from the plan
+/// and so in every format: the wall bound, and a hollow section whose inside
+/// folds over a bend tighter than the wall; each is printed.
+#[test]
+fn every_shape_param_holds_the_tolerance_from_0_001_to_1_mm() {
+    let mut tally = Tally {
+        typed_refusals: true,
+        ..Tally::default()
+    };
+    for (shape, param) in SHAPE_PARAMS {
+        // (length, outer diameter) in metres; hollow with a 2 mm wall.
+        for (len, od) in [(0.02, 0.05), (0.15, 0.05)] {
+            for thickness in [0.0, 0.002] {
+                let model = single(
+                    "n",
+                    0.0,
+                    json!({
+                        "type": "nose_cone", "shape": shape, "shape_param": param,
+                        "length": len, "od": od, "thickness": thickness
+                    }),
+                );
+                for tol in WIDE_TOLERANCES {
+                    let case = format!(
+                        "wide nose {shape} {param:.3} {}x{} wall {}",
+                        len * 1000.0,
+                        od * 1000.0,
+                        thickness * 1000.0
+                    );
+                    tally.ids(&case, &model, &["n"], false, tol);
+                }
+            }
+        }
+        for (fore_od, aft_od) in [(0.05, 0.07), (0.07, 0.05)] {
+            for thickness in [0.0, 0.002] {
+                let model = single(
+                    "t",
+                    0.2,
+                    json!({
+                        "type": "transition", "shape": shape, "shape_param": param,
+                        "length": 0.08, "fore_od": fore_od, "aft_od": aft_od,
+                        "thickness": thickness
+                    }),
+                );
+                for tol in WIDE_TOLERANCES {
+                    let case = format!(
+                        "wide transition {shape} {param:.3} {}-{} wall {}",
+                        fore_od * 1000.0,
+                        aft_od * 1000.0,
+                        thickness * 1000.0
+                    );
+                    tally.ids(&case, &model, &["t"], false, tol);
+                }
+            }
+        }
+    }
+    tally.finish("every shape parameter, 0.001 to 1 mm");
 }
 
 // ---------------------------------------------------------------- outside review 1

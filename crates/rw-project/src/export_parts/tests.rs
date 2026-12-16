@@ -699,12 +699,12 @@ fn export_parts_several_files_need_a_folder() {
     let shown = |t: Vec<Target>| -> Vec<String> { t.into_iter().map(|t| t.shown).collect() };
 
     // No path: bare names, nothing checked.
-    let bare = targets(root, None, &two, false, true).unwrap();
+    let bare = targets(root, None, &two, false).unwrap();
     assert!(bare.iter().all(|t| t.abs.is_none()));
     assert_eq!(shown(bare), two);
 
     // One file for two solids is the error.
-    let e = targets(root, Some("out/fins.stl"), &two, false, true).unwrap_err();
+    let e = targets(root, Some("out/fins.stl"), &two, false).unwrap_err();
     assert_eq!(e.code, ApiErrorCode::InvalidInput);
     assert_eq!(
         e.message,
@@ -714,7 +714,7 @@ fn export_parts_several_files_need_a_folder() {
 
     // A folder: one that exists, or a path ending in `/` (made on write).
     for folder in ["parts", "parts/", "new/"] {
-        let t = targets(root, Some(folder), &two, false, true).unwrap();
+        let t = targets(root, Some(folder), &two, false).unwrap();
         let dir = folder.trim_end_matches('/');
         assert_eq!(
             shown(t),
@@ -724,23 +724,24 @@ fn export_parts_several_files_need_a_folder() {
     assert!(!root.join("new").exists(), "placing files creates nothing");
     // The project root itself is a folder like any other.
     let abs = root.display().to_string();
-    let t = targets(root, Some(&abs), &two, false, true).unwrap();
+    let t = targets(root, Some(&abs), &two, false).unwrap();
     assert_eq!(shown(t), two);
 
     // One solid: the path is the file, unless it is a folder.
     let one = names(&["fins.stl"]);
-    let t = targets(root, Some("out/tail.stl"), &one, false, true).unwrap();
+    let t = targets(root, Some("out/tail.stl"), &one, false).unwrap();
     assert_eq!(shown(t), ["out/tail.stl"]);
-    let t = targets(root, Some("parts"), &one, false, true).unwrap();
+    let t = targets(root, Some("parts"), &one, false).unwrap();
     assert_eq!(shown(t), ["parts/fins.stl"]);
-    // A whole-rocket export never reads its path as a folder.
-    let t = targets(root, Some("parts"), &names(&["rocket.glb"]), false, false).unwrap();
-    assert_eq!(shown(t), ["parts"]);
+    // A whole-rocket export takes a folder the same way: its one file
+    // inside it, so a dry run and the write name the same file.
+    let t = targets(root, Some("parts"), &names(&["rocket.glb"]), false).unwrap();
+    assert_eq!(shown(t), ["parts/rocket.glb"]);
 
     // Outside the project: refused, unless the person's own export allows it.
-    let e = targets(root, Some("/tmp/rw-ep-elsewhere/"), &two, false, true).unwrap_err();
+    let e = targets(root, Some("/tmp/rw-ep-elsewhere/"), &two, false).unwrap_err();
     assert!(e.message.contains("outside the project; nothing written"));
-    let t = targets(root, Some("/tmp/rw-ep-elsewhere/"), &two, true, true).unwrap();
+    let t = targets(root, Some("/tmp/rw-ep-elsewhere/"), &two, true).unwrap();
     assert_eq!(
         shown(t),
         [
@@ -858,6 +859,18 @@ fn export_parts_solid_errors_become_api_errors() {
         api_error(&bare).message,
         "the tolerance must be from 0.001 mm to 1 mm"
     );
+    // A part whose cut has no solid: the part has one, so the hint is about
+    // the cut.
+    let own = of(K::NotExportable).hint.unwrap();
+    assert!(own.contains("solid of its own"), "{own}");
+    let cut = SolidError::new(K::NotExportable, "its cut `vents` has no solid: no volume")
+        .for_component("ring_fwd")
+        .at_node("ring_fwd/cut/vents");
+    let e = api_error(&cut);
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    let hint = e.hint.unwrap();
+    assert!(hint.starts_with("give that cut a length"), "{hint}");
+    assert!(!hint.contains("solid of its own"), "{hint}");
 }
 
 /// The entries of a 3MF zip, by name.
@@ -1512,4 +1525,110 @@ fn export_parts_outlines_need_flat_parts() {
     let e = compute(&model, &mut plan, ExportFormat::Dxf, Vec::new()).unwrap_err();
     assert_eq!(e.code, ApiErrorCode::Internal);
     assert!(e.message.contains("no flat outline"), "{}", e.message);
+}
+
+// ---- build without the lock, once per plan -------
+
+/// A write that follows its dry run reuses the bytes the dry run built: the
+/// kernel does not run again. Another plan (another tolerance) builds.
+#[test]
+fn a_write_after_its_dry_run_reuses_the_built_bytes() {
+    let d = kit("ep-cache");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let dry = export(
+        &mut s,
+        ExportFileIn {
+            dry_run: true,
+            ..stl_of("fins", None)
+        },
+    )
+    .unwrap();
+    panic_in(Some("fins"));
+    let wrote = export(&mut s, stl_of("fins", Some("out/fins.stl")));
+    let other = export(
+        &mut s,
+        ExportFileIn {
+            tolerance: Some(QLength::text("0.5 mm")),
+            ..stl_of("fins", Some("out/coarse.stl"))
+        },
+    );
+    panic_in(None);
+    let wrote = wrote.unwrap();
+    assert_eq!(wrote.sha256, dry.sha256);
+    assert_eq!(wrote.files[0].path, "out/fins.stl");
+    assert_eq!(wrote.approval, dry.approval);
+    assert_eq!(
+        std::fs::read(d.path().join("out/fins.stl"))
+            .map(|b| sha256_hex(&b))
+            .unwrap(),
+        dry.sha256
+    );
+    let e = other.unwrap_err();
+    assert!(e.message.contains("injected kernel panic"), "{e:?}");
+    assert!(!d.path().join("out/coarse.stl").exists());
+}
+
+/// The single-writer rule holds across the unlocked build: a write whose
+/// model changed while its solids were built is refused, and writes
+/// nothing; a dry run still answers.
+#[test]
+fn a_model_change_during_the_build_refuses_the_write() {
+    use crate::session::interop_cmd::ExportStart;
+    let d = kit("ep-race");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let start = |s: &mut Session, dry_run: bool| match s
+        .export_start(&ExportFileIn {
+            dry_run,
+            ..stl_of("fins", Some("out/fins.stl"))
+        })
+        .unwrap()
+    {
+        ExportStart::Parts(t) => t,
+        ExportStart::Done(_) => panic!("a part export is a job"),
+    };
+    let mut write = start(&mut s, false);
+    let mut dry = start(&mut s, true);
+    let w = write.compute().unwrap();
+    let dr = dry.compute().unwrap();
+    // Someone edits the model while the solids are built.
+    let ops = [rw_model::PatchOp::Replace {
+        path: "/c/fins/span".into(),
+        value: serde_json::json!("70 mm"),
+    }];
+    s.patch(&ops, false, &ctx(), "model_patch", "span".into())
+        .unwrap();
+    let e = s.export_end(write, w).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::Conflict, "{e:?}");
+    assert!(!d.path().join("out").exists());
+    assert!(s.export_end(dry, dr).unwrap().dry_run);
+}
+
+/// The sidecar's path: the shared session is locked to plan and to write,
+/// not while the solids are built, and gives what the session gives.
+#[test]
+fn a_shared_session_export_matches_the_locked_one() {
+    let d = kit("ep-shared");
+    let shared = Session::open_shared(d.path(), SessionOptions::writer()).unwrap();
+    let i = ExportFileIn {
+        dry_run: true,
+        ..stl_of("ring_fwd", None)
+    };
+    let a = crate::session::export_file_shared(&shared, &i).unwrap();
+    let b = export(&mut shared.lock().unwrap(), i).unwrap();
+    assert_eq!(a, b);
+    let o = crate::session::export_file_shared(&shared, &stl_of("ring_fwd", Some("out/r.stl")))
+        .unwrap();
+    assert!(d.path().join("out/r.stl").is_file());
+    assert_eq!(o.sha256, a.sha256);
+    // Whole-rocket formats answer in one piece.
+    let g = ExportFileIn {
+        format: ExportFormat::Glb,
+        dry_run: true,
+        ..ExportFileIn::default()
+    };
+    assert!(
+        crate::session::export_file_shared(&shared, &g)
+            .unwrap()
+            .dry_run
+    );
 }

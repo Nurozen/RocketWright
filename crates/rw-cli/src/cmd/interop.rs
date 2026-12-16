@@ -157,14 +157,18 @@ fn export_tool_args(a: &ExportArgs) -> Result<Value, ApiError> {
     if a.no_tab_slots {
         args["tab_slots"] = json!(false);
     }
-    for (key, value) in [
-        ("instances", &a.instances),
-        ("placement", &a.placement),
-        ("tolerance", &a.tolerance),
-        ("slot_clearance", &a.slot_clearance),
-        ("min_wall", &a.min_wall),
+    for (key, value) in [("instances", &a.instances), ("placement", &a.placement)] {
+        if let Some(v) = value {
+            args[key] = json!(v);
+        }
+    }
+    for (key, flag, value) in [
+        ("tolerance", "--tolerance", &a.tolerance),
+        ("slot_clearance", "--slot-clearance", &a.slot_clearance),
+        ("min_wall", "--min-wall", &a.min_wall),
     ] {
         if let Some(v) = value {
+            length_flag(flag, v)?;
             args[key] = json!(v);
         }
     }
@@ -175,12 +179,35 @@ fn export_tool_args(a: &ExportArgs) -> Result<Value, ApiError> {
                 "--bed takes three lengths, <x>,<y>,<z> (e.g. 256mm,256mm,256mm), not `{bed}`"
             )));
         }
+        for side in &sides {
+            length_flag("--bed", side)?;
+        }
         args["bed"] = json!(sides);
     }
     if a.dry_run {
         args["dry_run"] = json!(true);
     }
     Ok(args)
+}
+
+/// Refuses a length flag the session would not read, in the words `rw set`
+/// uses for the same mistake (`RW-E021 unit-missing` for a bare number).
+/// Only the text is checked here; the range is the session's.
+fn length_flag(flag: &str, text: &str) -> Result<(), ApiError> {
+    match rw_units::parse_for(text, rw_units::DimKind::Length) {
+        // A unit of another kind passes the schema; the session names it
+        // by its field (`` `min_wall`: expected a unit of m, found kg ``).
+        Ok(_) | Err(rw_units::UnitError::DimensionMismatch { .. }) => Ok(()),
+        Err(e) => {
+            let example = match e {
+                rw_units::UnitError::UnitMissing { .. } => format!("{} mm", text.trim()),
+                _ => "0.2 mm".to_string(),
+            };
+            let mut err = usage(format!("{flag} `{text}`: {e}"));
+            err.hint = Some(format!("write a value with a unit, e.g. \"{example}\""));
+            Err(err)
+        }
+    }
 }
 
 /// `98 x 98 x 240 mm`: the box around the solids named in `names` (all of
@@ -595,5 +622,79 @@ mod tests {
             "{}",
             export_human(&both)
         );
+    }
+
+    /// A length flag without a unit is refused in the
+    /// words `rw set` uses for the same mistake, before the call is sent.
+    #[test]
+    fn a_length_flag_without_a_unit_says_it_needs_one() {
+        let dry = |a: ExportArgs| {
+            export_tool_args(&ExportArgs {
+                format: "stl".into(),
+                components: vec!["body".into()],
+                dry_run: true,
+                ..a
+            })
+        };
+        for (a, flag) in [
+            (
+                ExportArgs {
+                    tolerance: Some("0.02".into()),
+                    ..ExportArgs::default()
+                },
+                "--tolerance `0.02`",
+            ),
+            (
+                ExportArgs {
+                    min_wall: Some("1".into()),
+                    ..ExportArgs::default()
+                },
+                "--min-wall `1`",
+            ),
+            (
+                ExportArgs {
+                    slot_clearance: Some("0.2".into()),
+                    ..ExportArgs::default()
+                },
+                "--slot-clearance `0.2`",
+            ),
+            (
+                ExportArgs {
+                    bed: Some("200,200mm,200mm".into()),
+                    ..ExportArgs::default()
+                },
+                "--bed `200`",
+            ),
+        ] {
+            let e = dry(a).unwrap_err();
+            assert!(e.message.starts_with(flag), "{}", e.message);
+            assert!(
+                e.message.contains("unit-missing: a length needs a unit"),
+                "{}",
+                e.message
+            );
+            let hint = e.hint.unwrap();
+            assert!(
+                hint.starts_with("write a value with a unit, e.g. \""),
+                "{hint}"
+            );
+        }
+        // A unit of another kind is the session's to name, by its field.
+        assert!(
+            dry(ExportArgs {
+                tolerance: Some("0.02 kg".into()),
+                ..ExportArgs::default()
+            })
+            .is_ok()
+        );
+        // With a unit, or `0`, the flags pass to the session as typed.
+        let v = dry(ExportArgs {
+            tolerance: Some("0.02mm".into()),
+            min_wall: Some("0".into()),
+            ..ExportArgs::default()
+        })
+        .unwrap();
+        assert_eq!(v["tolerance"], "0.02mm");
+        assert_eq!(v["min_wall"], "0");
     }
 }

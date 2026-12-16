@@ -223,7 +223,9 @@ impl RunStore {
         ));
         let _ = std::fs::remove_dir_all(&tmp);
         let written = (|| {
-            std::fs::create_dir_all(&tmp)?;
+            // Created exclusively: never into a folder or link that
+            // appeared at this name.
+            std::fs::create_dir(&tmp)?;
             let mut m = serde_json::to_string_pretty(manifest).map_err(std::io::Error::other)?;
             m.push('\n');
             std::fs::write(tmp.join(MANIFEST_FILE), m)?;

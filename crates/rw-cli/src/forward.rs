@@ -207,65 +207,27 @@ impl Client {
                 "clientInfo": {"name": "rocketwright-cli", "version": env!("CARGO_PKG_VERSION")},
             }),
         )?;
-        if let Some(v) = init.pointer("/serverInfo/version").and_then(Value::as_str) {
-            c.owner = format!("the project's owner (RocketWright {v})");
-        }
+        c.owner = owner_name(&init);
         c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
         Ok(c)
     }
 
-    /// Refuses a call whose arguments name a field the owner's own schema
-    /// for the tool does not have. An owner from an older build ignores a
-    /// field it does not know, so a newer CLI's `dry_run` or part options
-    /// would be dropped and the call would do something else (a dry run
-    /// would write). The owner's `tools/list` says what it knows; a tool it
-    /// does not list (a CLI-only command) is left to the owner to answer.
+    /// Refuses a call the owner would misread ([`owner_knows`]); the owner's
+    /// `tools/list` is fetched once, on the first call.
     fn check_owner_knows(&mut self, name: &str, args: &Value) -> Result<(), ApiError> {
-        let Some(given) = args.as_object().filter(|a| !a.is_empty()) else {
+        if args.as_object().is_none_or(Map::is_empty) {
             return Ok(());
-        };
+        }
         if self.tools.is_none() {
             let list = self.request("tools/list", json!({}))?;
-            let tools = list
-                .get("tools")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            self.tools = Some(tools);
+            self.tools = Some(listed_tools(&list));
         }
-        let Some(tool) = self
-            .tools
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .find(|t| t.get("name").and_then(Value::as_str) == Some(name))
-        else {
-            return Ok(());
-        };
-        let known = tool
-            .pointer("/inputSchema/properties")
-            .and_then(Value::as_object);
-        let unknown: Vec<&str> = given
-            .keys()
-            .filter(|k| !known.is_some_and(|p| p.contains_key(k.as_str())))
-            .map(String::as_str)
-            .collect();
-        if unknown.is_empty() {
-            return Ok(());
-        }
-        let list: Vec<String> = unknown.iter().map(|k| format!("`{k}`")).collect();
-        Err(err(
-            ApiErrorCode::Conflict,
-            format!(
-                "{} does not know {} of `{name}`, so it would ignore {}; nothing was sent",
-                self.owner,
-                list.join(", "),
-                if unknown.len() == 1 { "it" } else { "them" }
-            ),
-            Some(
-                "restart the RocketWright app (or `rocketwright mcp`) that owns this project so it runs this version, or close it to run this from the CLI",
-            ),
-        ))
+        owner_knows(
+            &self.owner,
+            self.tools.as_deref().unwrap_or_default(),
+            name,
+            args,
+        )
     }
 
     /// Calls a tool; returns its structured content or its `ApiError`.
@@ -285,6 +247,75 @@ impl Client {
         }
         Ok(r.get("structuredContent").cloned().unwrap_or(Value::Null))
     }
+}
+
+/// The tools a `tools/list` result lists.
+pub(crate) fn listed_tools(result: &Value) -> Vec<Value> {
+    result
+        .get("tools")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The owner's name for an error, from its `initialize` result:
+/// `the project's owner (RocketWright 0.9.0)`.
+pub(crate) fn owner_name(initialize: &Value) -> String {
+    match initialize
+        .pointer("/serverInfo/version")
+        .and_then(Value::as_str)
+    {
+        Some(v) => format!("the project's owner (RocketWright {v})"),
+        None => "the project's owner".into(),
+    }
+}
+
+/// Refuses a call whose arguments name a field the owner's own schema for
+/// the tool does not have. An owner from an older build ignores a
+/// field it does not know, so a newer front's `dry_run` or part options
+/// would be dropped and the call would do something else (a dry run would
+/// write). `tools` is the owner's `tools/list`; a tool it does not list (a
+/// CLI-only command) is left to the owner to answer. The one check for
+/// every front that passes calls to an owner: the CLI's forwarding and the
+/// MCP relay.
+pub(crate) fn owner_knows(
+    owner: &str,
+    tools: &[Value],
+    name: &str,
+    args: &Value,
+) -> Result<(), ApiError> {
+    let Some(given) = args.as_object().filter(|a| !a.is_empty()) else {
+        return Ok(());
+    };
+    let Some(tool) = tools
+        .iter()
+        .find(|t| t.get("name").and_then(Value::as_str) == Some(name))
+    else {
+        return Ok(());
+    };
+    let known = tool
+        .pointer("/inputSchema/properties")
+        .and_then(Value::as_object);
+    let unknown: Vec<&str> = given
+        .keys()
+        .filter(|k| !known.is_some_and(|p| p.contains_key(k.as_str())))
+        .map(String::as_str)
+        .collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<String> = unknown.iter().map(|k| format!("`{k}`")).collect();
+    Err(err(
+        ApiErrorCode::Conflict,
+        format!(
+            "{owner} does not know {} of `{name}`, so it would ignore {}; nothing was sent",
+            list.join(", "),
+            if unknown.len() == 1 { "it" } else { "them" }
+        ),
+        Some(
+            "restart the RocketWright app (or `rocketwright mcp`) that owns this project so it runs this version, or close it to run this from the CLI",
+        ),
+    ))
 }
 
 /// Runs a tool on the live owner over its socket, as `origin = cli`.

@@ -530,8 +530,9 @@ fn brep_revolved_sampled_curve_lowers_to_fit_points_check_points_and_tolerance()
     else {
         panic!("{:?}", case.tree.op);
     };
-    let Some(Seg2::Sampled { points, .. }) =
-        segs.iter().find(|s| matches!(s, Seg2::Sampled { .. }))
+    let Some(Seg2::Sampled {
+        points, max_dev, ..
+    }) = segs.iter().find(|s| matches!(s, Seg2::Sampled { .. }))
     else {
         panic!("no sampled segment");
     };
@@ -549,14 +550,18 @@ fn brep_revolved_sampled_curve_lowers_to_fit_points_check_points_and_tolerance()
         fit,
         params: fit_params,
         check,
+        check_params,
         tol,
+        dev,
         reversed,
     } = splines[0]
     else {
         unreachable!()
     };
-    // The fit tolerance is the one asked for.
+    // The fit tolerance is the one asked for, and the samples' own
+    // deviation goes with them.
     assert_eq!(*tol, 0.02);
+    assert_eq!(dev, max_dev);
     // Alternate samples are fit points, with the first and the last; the
     // samples between are check points. Every sample is one or the other.
     let last = points.len() - 1;
@@ -595,9 +600,14 @@ fn brep_revolved_sampled_curve_lowers_to_fit_points_check_points_and_tolerance()
         let turned: Vec<(Point2, f64)> = source.iter().rev().map(|(p, t)| (*p, -t + 0.0)).collect();
         assert_eq!(lowered_pairs, turned);
     }
-    for p in check {
+    // Each check point is a sample with its own chord-length parameter, so
+    // fit and check points together are every sample, in one order.
+    assert_eq!(check_params.len(), check.len());
+    for (p, t) in check.iter().zip(check_params) {
         let i = points.iter().position(|q| q == p).expect("a sample");
         assert!(!is_fit(i));
+        let want = (run[i] / total * 1.0e12).round() / 1.0e12;
+        assert_eq!(*t, if same_way { want } else { -want + 0.0 });
     }
     // The wire runs counter-clockwise, so it reaches the tip at the end of
     // the spline, and the spline is flagged as built against the wire.
@@ -740,7 +750,9 @@ fn brep_extrude_keeps_lines_arcs_and_samples_as_plane_cylinder_and_spline() {
         fit,
         params,
         check,
+        check_params,
         tol,
+        dev,
         reversed,
     } = &segs[0]
     else {
@@ -749,7 +761,9 @@ fn brep_extrude_keeps_lines_arcs_and_samples_as_plane_cylinder_and_spline() {
     assert_eq!(fit, &[[0.0, 0.0], [10.0, -0.6], [20.0, 0.0]]);
     assert_eq!(params, &[0.0, 0.5, 1.0]);
     assert_eq!(check, &[[5.0, -0.4], [15.0, -0.4]]);
-    assert_eq!((*tol, *reversed), (TOL, false));
+    // Chord-length parameters over all five samples.
+    assert_eq!(check_params, &[0.250298805208, 0.749701194792]);
+    assert_eq!((*tol, *dev, *reversed), (TOL, 0.002, false));
     use Surface::{Cylinder, Extrusion, Plane};
     assert_eq!(
         program.primitives().unwrap()[0].surfaces,
@@ -843,18 +857,23 @@ fn brep_loft_stations_share_parameters_and_lower_to_a_ruled_loft() {
                     fit: fa,
                     params: pa,
                     check: ca,
+                    check_params: qa,
                     tol: ta,
                     reversed: ra,
+                    ..
                 },
                 BrepSeg::Spline {
                     fit: fb,
                     params: pb,
                     check: cb,
+                    check_params: qb,
                     tol: tb,
                     reversed: rb,
+                    ..
                 },
             ) => {
                 assert_eq!(pa, pb);
+                assert_eq!(qa, qb, "the sections share their check parameters too");
                 assert_eq!((fa.len(), ca.len()), (5, 4));
                 assert_eq!((fb.len(), cb.len()), (5, 4));
                 assert_eq!((*ta, *tb), (TOL, TOL));
@@ -1281,7 +1300,9 @@ fn brep_check_refuses_programs_a_walker_cannot_run() {
                 fit: vec![[4.0, 0.0], [2.0, 3.0], [0.0, 0.0]],
                 params: vec![0.0, 1.0],
                 check: vec![],
+                check_params: vec![],
                 tol: TOL,
+                dev: 0.0,
                 reversed: false,
             },
         ]);
@@ -1324,7 +1345,7 @@ impl Bytes {
     }
     fn header(records: u32) -> Self {
         let mut out = Bytes(b"RWBP".to_vec());
-        out = out.u32(1).u32(records);
+        out = out.u32(2).u32(records);
         out
     }
 }
@@ -1332,7 +1353,7 @@ impl Bytes {
 #[test]
 fn brep_bytes_follow_the_documented_layout() {
     assert_eq!(BREP_MAGIC, *b"RWBP");
-    assert_eq!(BREP_VERSION, 1);
+    assert_eq!(BREP_VERSION, 2);
     let frame = translation([1.0, 2.0, 3.0]);
     let program = BrepProgram {
         version: BREP_VERSION,
@@ -1362,7 +1383,9 @@ fn brep_bytes_follow_the_documented_layout() {
                         fit: vec![[0.0, 0.0], [-1.0, 2.0], [0.0, 4.0]],
                         params: vec![-1.0, -0.5, 0.0],
                         check: vec![[-0.75, 1.0]],
+                        check_params: vec![-0.75],
                         tol: 0.01,
+                        dev: 0.002,
                         reversed: true,
                     },
                 ],
@@ -1406,15 +1429,17 @@ fn brep_bytes_follow_the_documented_layout() {
                 .u32(2)
                 .u32(3)
                 .f64s(&[0.0, 4.0, 0.0, 0.0, 2.5, 3.5, 4.0])
-                // 3 spline: flags (1 reversed), nf, nc, tol, fit, params, check.
+                // 3 spline: flags (1 reversed), nf, nc, tol, dev, fit,
+                // params, check, check params.
                 .u32(3)
                 .u32(1)
                 .u32(3)
                 .u32(1)
-                .f64s(&[0.01])
+                .f64s(&[0.01, 0.002])
                 .f64s(&[0.0, 0.0, -1.0, 2.0, 0.0, 4.0])
                 .f64s(&[-1.0, -0.5, 0.0])
-                .f64s(&[-0.75, 1.0]),
+                .f64s(&[-0.75, 1.0])
+                .f64s(&[-0.75]),
         )
         // 3 circle: frame, center, r.
         .record(3, Bytes::default().mat(&frame).f64s(&[1.0, 1.5, 0.25]))
@@ -1440,7 +1465,7 @@ fn brep_bytes_follow_the_documented_layout() {
         unify.to_bytes().unwrap(),
         [
             0x52, 0x57, 0x42, 0x50, // "RWBP"
-            1, 0, 0, 0, // version 1
+            2, 0, 0, 0, // version 2
             1, 0, 0, 0, // one record
             12, 0, 0, 0, // unify
             0, 0, 0, 0, // no payload
@@ -1499,7 +1524,7 @@ fn brep_from_bytes_refuses_what_a_walker_refuses() {
     other[0] = b'X';
     refused(&other);
     let mut other = good.clone();
-    other[4] = 2;
+    other[4] = 1;
     refused(&other);
     // Cut short anywhere.
     for len in 0..good.len() {
@@ -1543,8 +1568,47 @@ fn brep_from_bytes_refuses_what_a_walker_refuses() {
             .u32(0)
             .u32(u32::MAX)
             .u32(0)
-            .f64s(&[0.01]),
+            .f64s(&[0.01, 0.0]),
     ));
+    // A spline's check points are samples strictly between its fit points,
+    // in order, at no fit point's parameter; its deviation is 0 or more.
+    // The bytes read; the program's check refuses them, as the walker does.
+    let spline = |dev: f64, check_params: &[f64]| {
+        wire(
+            Bytes::default()
+                .u32(3)
+                .u32(0)
+                .u32(3)
+                .u32(check_params.len() as u32)
+                .f64s(&[0.01, dev])
+                .f64s(&[0.0, 0.0, 2.0, 2.0, 0.0, 0.0])
+                .f64s(&[0.0, 0.5, 1.0])
+                .f64s(&vec![1.0; 2 * check_params.len()])
+                .f64s(check_params),
+        )
+    };
+    let checked = |bytes: Vec<u8>| BrepProgram::from_bytes(&bytes).unwrap().check();
+    // The program check wants one solid on the stack: only the wire's own
+    // rules are looked at here.
+    let wire_rule = |bytes: Vec<u8>| match checked(bytes) {
+        Ok(()) => None,
+        Err(e) => Some(e.message),
+    };
+    let fine = wire_rule(spline(0.002, &[0.25, 0.75])).unwrap_or_default();
+    assert!(!fine.contains("spline"), "{fine}");
+    for (dev, check_params) in [
+        (-0.001, [0.25, 0.75]),
+        (0.0, [0.75, 0.25]),
+        (0.0, [0.25, 0.5]),
+        (0.0, [0.0, 0.75]),
+        (0.0, [0.25, 1.25]),
+    ] {
+        let message = wire_rule(spline(dev, &check_params)).unwrap_or_default();
+        assert!(
+            message.contains("spline segment 0"),
+            "{dev} {check_params:?}: {message}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------- fixture
@@ -1794,7 +1858,7 @@ fn brep_byte_fixture_is_pinned() {
     assert_eq!(BrepProgram::from_bytes(&committed).unwrap(), program);
     assert_eq!(
         &committed[..12],
-        [0x52, 0x57, 0x42, 0x50, 1, 0, 0, 0, 38, 0, 0, 0]
+        [0x52, 0x57, 0x42, 0x50, 2, 0, 0, 0, 38, 0, 0, 0]
     );
 }
 
@@ -1981,4 +2045,51 @@ fn brep_kit_boattail_meridian_lowers_to_planes_and_cones() {
         census(&program),
         counts(&[(Surface::Plane, 2), (Surface::Cone, 2)])
     );
+}
+
+/// A hollow section whose inner curve folds over itself (the plain offset of
+/// a 2 mm wall round a bend tighter than that: a power 0.05 transition, 50
+/// to 70 mm) is never left to the kernel as an invalid face. The producers
+/// refuse such a part first (`shells.rs`); the lowering still names the
+/// section if one reaches it. The same section with the fold taken out
+/// lowers.
+#[test]
+fn a_section_that_crosses_itself_is_not_lowered() {
+    let profile = |inner: Vec<Point2>| {
+        let n = inner.len();
+        path(
+            [200.0, 25.0],
+            vec![
+                line([202.0, 25.0]),
+                Seg2::Sampled {
+                    params: (0..n).map(|k| k as f64 / (n - 1) as f64).collect(),
+                    points: inner,
+                    max_dev: 0.01,
+                },
+                line([280.0, 35.0]),
+                line([205.0, 33.705506]),
+                line([200.0, 32.5]),
+                line([200.0, 25.0]),
+            ],
+        )
+    };
+    let folded = vec![
+        [202.0, 25.0],
+        [202.031017, 31.639542],
+        [201.855523, 31.306153],
+        [201.867889, 31.220364],
+        [205.172698, 31.712976],
+        [280.0, 33.0],
+    ];
+    let e = lower(&revolve("t", profile(folded)), 0.1).expect_err("a folded section");
+    assert_eq!(e.kind, SolidErrorKind::InvalidTree, "{e}");
+    assert_eq!(e.node.as_deref(), Some("t"));
+    assert!(e.message.contains("crosses itself near (202.0"), "{e}");
+    let plain = vec![
+        [202.0, 25.0],
+        [202.5, 31.2],
+        [205.172698, 31.712976],
+        [280.0, 33.0],
+    ];
+    lower(&revolve("t", profile(plain)), 0.1).expect("the section without its fold");
 }

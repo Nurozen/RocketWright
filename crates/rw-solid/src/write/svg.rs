@@ -17,7 +17,8 @@
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::sample::{ARC_END_TOL_MM, segment_points};
-use crate::tree::{Contour2, Point2, Region2, Seg2, contour_box};
+use crate::outline::Outline;
+use crate::tree::{Contour2, Point2, Seg2};
 use crate::write::dxf::{LAYER_HOLES, LAYER_OUTLINE};
 use crate::write::{EntityCount, TextFile};
 
@@ -46,30 +47,44 @@ pub(crate) fn num(v: f64) -> String {
     if s == "-0" { "0".to_string() } else { s }
 }
 
-/// Checks the region before a writer uses it: finite tolerance, valid closed
-/// contours.
-pub(crate) fn check_region(region: &Region2, tol_mm: f64) -> Result<(), SolidError> {
+/// Checks the drawing before a writer uses it: finite tolerance, at least
+/// one piece, valid closed contours.
+pub(crate) fn check_outline(outline: &Outline, tol_mm: f64) -> Result<(), SolidError> {
     if !(tol_mm.is_finite() && tol_mm > 0.0) {
         return Err(SolidError::new(
             SolidErrorKind::InvalidRequest,
             format!("the chord tolerance must be a positive length, not {tol_mm} mm"),
         ));
     }
-    for (k, c) in std::iter::once(&region.outer)
-        .chain(&region.holes)
-        .enumerate()
-    {
-        c.validate(ARC_END_TOL_MM).map_err(|e| {
-            let which = if k == 0 {
-                "the outer contour".to_string()
-            } else {
-                format!("hole {k}")
-            };
-            SolidError::new(
-                SolidErrorKind::InvalidTree,
-                format!("{which} of the outline is not a closed outline: {e}"),
-            )
-        })?;
+    if outline.pieces.is_empty() {
+        return Err(SolidError::new(
+            SolidErrorKind::InvalidTree,
+            "the outline has no piece to draw",
+        ));
+    }
+    let several = outline.pieces.len() > 1;
+    for (n, region) in outline.pieces.iter().enumerate() {
+        for (k, c) in std::iter::once(&region.outer)
+            .chain(&region.holes)
+            .enumerate()
+        {
+            c.validate(ARC_END_TOL_MM).map_err(|e| {
+                let which = if k == 0 {
+                    "the outer contour".to_string()
+                } else {
+                    format!("hole {k}")
+                };
+                let of = if several {
+                    format!(" of piece {}", n + 1)
+                } else {
+                    String::new()
+                };
+                SolidError::new(
+                    SolidErrorKind::InvalidTree,
+                    format!("{which}{of} of the outline is not a closed outline: {e}"),
+                )
+            })?;
+        }
     }
     Ok(())
 }
@@ -92,28 +107,27 @@ pub(crate) fn tally(census: &mut Vec<EntityCount>, layer: &str, kind: &str) {
     census.sort_by(|a, b| (&a.layer, &a.kind).cmp(&(&b.layer, &b.kind)));
 }
 
-/// The region as an SVG document, with sampled curves at `tol_mm`, and the
+/// The drawing as an SVG document, with sampled curves at `tol_mm`, and the
 /// count of subpaths per layer (`OUTLINE`, `HOLES`) and kind
 /// ([`KIND_CIRCLE`], [`KIND_PATH`]).
 ///
-/// One `<path>` holds every contour as a closed subpath, outer first, so
-/// `fill-rule="evenodd"` makes the holes holes. A [`Contour2::Circle`] is two
+/// One `<path>` holds every contour of every piece as a closed subpath,
+/// each piece's outer contour before its holes, so `fill-rule="evenodd"`
+/// makes the holes holes and a piece inside another's hole a piece. The
+/// page is the box of the whole drawing. A [`Contour2::Circle`] is two
 /// half-circle arc commands; a line is `L`; an arc is `A` with its own
 /// radius; a sampled curve is lines through the points that keep it within
 /// `tol_mm`. An invalid region or tolerance is an error; nothing is
 /// written half way.
 /// cite: n/a file format encoding (W3C SVG 1.1 paths, sec 8.3), no physics
-pub fn svg(region: &Region2, tol_mm: f64) -> Result<TextFile, SolidError> {
-    check_region(region, tol_mm)?;
-    let (lo, hi) = contour_box(&region.outer);
+pub fn svg(outline: &Outline, tol_mm: f64) -> Result<TextFile, SolidError> {
+    check_outline(outline, tol_mm)?;
+    let (lo, hi) = outline.bbox();
     let page = |p: Point2| format!("{},{}", num(p[0] - lo[0]), num(hi[1] - p[1]));
     let mut census = Vec::new();
-    let mut subpaths = Vec::with_capacity(1 + region.holes.len());
-    for (k, c) in std::iter::once(&region.outer)
-        .chain(&region.holes)
-        .enumerate()
-    {
-        let layer = if k == 0 { LAYER_OUTLINE } else { LAYER_HOLES };
+    let mut subpaths = Vec::new();
+    for (is_outer, c) in outline.contours() {
+        let layer = if is_outer { LAYER_OUTLINE } else { LAYER_HOLES };
         let mut d = String::new();
         match c {
             Contour2::Circle { center, r } => {
@@ -193,6 +207,7 @@ pub fn svg(region: &Region2, tol_mm: f64) -> Result<TextFile, SolidError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tree::Region2;
 
     #[test]
     fn svg_numbers_are_short_and_stable() {
@@ -229,7 +244,7 @@ mod tests {
             },
             holes: vec![],
         };
-        let f = svg(&region, 0.01).unwrap();
+        let f = svg(&Outline::one(region), 0.01).unwrap();
         assert!(
             f.text
                 .contains("d=\"M 0,1 L 2,1 A 1,1 0 0 0 1,0 A 1,1 0 0 0 0,1 Z\""),
@@ -251,7 +266,7 @@ mod tests {
             },
             holes: vec![],
         };
-        let e = svg(&region, 0.0).unwrap_err();
+        let e = svg(&Outline::one(region), 0.0).unwrap_err();
         assert_eq!(e.kind, SolidErrorKind::InvalidRequest);
     }
 }

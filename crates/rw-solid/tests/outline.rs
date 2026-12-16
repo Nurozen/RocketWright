@@ -14,7 +14,7 @@
 use rw_model::{
     EvalComponent, EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
 };
-use rw_solid::outline::outline;
+use rw_solid::outline::{Outline, outline};
 use rw_solid::produce::{ProduceCtx, apply_cuts, produce};
 use rw_solid::tree::{Contour2, Region2, Seg2};
 use rw_solid::write::dxf::dxf;
@@ -60,7 +60,7 @@ fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
 
 /// The outline of the first instance of `id`, read from its solid with its
 /// cuts made, as the planner reads it.
-fn outline_of(model: &EvaluatedModel, id: &str) -> Result<Region2, SolidError> {
+fn outline_of(model: &EvaluatedModel, id: &str) -> Result<Outline, SolidError> {
     let ctx = ProduceCtx {
         model,
         tolerance_mm: TOL,
@@ -72,8 +72,15 @@ fn outline_of(model: &EvaluatedModel, id: &str) -> Result<Region2, SolidError> {
     outline(&ctx, c, &tree)
 }
 
-fn region(model: &EvaluatedModel, id: &str) -> Region2 {
+fn drawing(model: &EvaluatedModel, id: &str) -> Outline {
     outline_of(model, id).unwrap_or_else(|e| panic!("{id}: {e}"))
+}
+
+/// The one piece of a part's drawing.
+fn region(model: &EvaluatedModel, id: &str) -> Region2 {
+    let d = drawing(model, id);
+    assert_eq!(d.pieces.len(), 1, "{id}: {d:?}");
+    d.pieces.into_iter().next().unwrap()
 }
 
 fn circle(c: &Contour2) -> ([f64; 2], f64) {
@@ -235,16 +242,100 @@ fn outline_surface_kinds_never_become_a_ring_cut() {
     assert_eq!(region(&m, "ring_fwd").holes.len(), 1, "only the bore");
 }
 
+/// C9: a ring cutter right through the ring leaves two rings;
+/// the drawing holds both, the inner one inside the outer one's hole.
 #[test]
-fn outline_ring_cutter_that_would_leave_an_island_is_unsupported() {
-    let m = kit_vents(
-        "[c.vents]\ntype = \"centering_ring\"\nname = \"Groove\"\n\
-         attach = { to = \"ring_fwd.fore\", at = \"fore\" }\ncut = true\n\
-         length = \"6 mm\"\nod = \"70 mm\"\nid = \"60 mm\"\n\n",
+fn outline_ring_cutter_that_splits_the_part_draws_every_piece() {
+    let m = kit_vents(GROOVE);
+    let d = drawing(&m, "ring_fwd");
+    assert_eq!(d.pieces.len(), 2, "{d:?}");
+    let [outer, inner] = &d.pieces[..] else {
+        unreachable!()
+    };
+    assert_eq!(circle(&outer.outer), ([47.0, 47.0], 47.0));
+    assert_eq!(
+        outer.holes.iter().map(circle).collect::<Vec<_>>(),
+        [([47.0, 47.0], 35.0)]
     );
-    let e = outline_of(&m, "ring_fwd").unwrap_err();
-    assert_eq!(e.kind, SolidErrorKind::Unsupported, "{e}");
-    assert!(e.message.contains("island"), "{e}");
+    assert_eq!(circle(&inner.outer), ([47.0, 47.0], 30.0));
+    assert_eq!(
+        inner.holes.iter().map(circle).collect::<Vec<_>>(),
+        [([47.0, 47.0], 19.0)]
+    );
+    assert_eq!(d.bbox(), ([0.0, 0.0], [94.0, 94.0]));
+}
+
+/// The neighbours of C9: a ring cutter off the axis leaves a round island
+/// with a hole where the bore is not; one that swallows the bore widens it;
+/// one wider than the rim narrows the rim; a disc inside another's hole is
+/// no contour.
+#[test]
+fn outline_draws_what_every_round_through_cut_leaves() {
+    // An island off the axis: a 20/10 ring cut at 30 mm.
+    let m = kit_vents(&cut_table("centering_ring", "20 mm", Some("10 mm"), 30.0));
+    let d = drawing(&m, "ring_fwd");
+    assert_eq!(d.pieces.len(), 2, "{d:?}");
+    assert_eq!(
+        d.pieces[0].holes.len(),
+        2,
+        "the bore and the ring cut's outside"
+    );
+    let (c, r) = circle(&d.pieces[1].outer);
+    assert_eq!(r, 5.0);
+    assert!(close((c[0] - 47.0).hypot(c[1] - 47.0), 30.0), "{c:?}");
+    let (c2, r2) = circle(&d.pieces[0].holes[1]);
+    assert_eq!((c2, r2), (c, 10.0), "the island sits in the cut's hole");
+    assert!(d.pieces[1].holes.is_empty());
+
+    // A disc that swallows the bore: one ring with a 30 mm hole.
+    let m = kit_vents(&cut_table("bulkhead", "60 mm", None, 0.0));
+    let r = region(&m, "ring_fwd");
+    assert_eq!(circle(&r.outer), ([47.0, 47.0], 47.0));
+    assert_eq!(
+        r.holes.iter().map(circle).collect::<Vec<_>>(),
+        [([47.0, 47.0], 30.0)]
+    );
+
+    // A ring cut wider than the rim: the rim shrinks to 40 mm, and the
+    // drawing's box starts at its edge.
+    let m = kit_vents(&cut_table("centering_ring", "120 mm", Some("80 mm"), 0.0));
+    let r = region(&m, "ring_fwd");
+    assert_eq!(circle(&r.outer), ([40.0, 40.0], 40.0));
+    assert_eq!(
+        r.holes.iter().map(circle).collect::<Vec<_>>(),
+        [([40.0, 40.0], 19.0)]
+    );
+}
+
+/// A cut ring right through the part, `od` and `id` given (`id` `None`
+/// for a disc), `radial` millimetres off the axis.
+fn cut_table(kind: &str, od: &str, id: Option<&str>, radial: f64) -> String {
+    let id = id.map_or(String::new(), |id| format!("id = \"{id}\"\n"));
+    format!(
+        "[c.vents]\ntype = \"{kind}\"\nname = \"Cut\"\n\
+         attach = {{ to = \"ring_fwd.fore\", at = \"fore\", radial = \"{radial} mm\" }}\n\
+         cut = true\nlength = \"6 mm\"\nod = \"{od}\"\n{id}\n"
+    )
+}
+
+/// The coaxial groove of finding C9: od 70, id 60, through the 6 mm ring.
+const GROOVE: &str = "[c.vents]\ntype = \"centering_ring\"\nname = \"Groove\"\n\
+    attach = { to = \"ring_fwd.fore\", at = \"fore\" }\ncut = true\n\
+    length = \"6 mm\"\nod = \"70 mm\"\nid = \"60 mm\"\n\n";
+
+/// Circles that cross are still refused: a ring cut off the axis that
+/// crosses the rim, and one that crosses the bore.
+#[test]
+fn outline_ring_cutter_that_crosses_a_contour_is_unsupported() {
+    for (radial, what) in [(40.0, "outer edge"), (22.0, "bore")] {
+        let m = kit_vents(&cut_table("centering_ring", "20 mm", Some("10 mm"), radial));
+        let e = outline_of(&m, "ring_fwd").unwrap_err();
+        assert_eq!(e.kind, SolidErrorKind::Unsupported, "{e}");
+        assert!(e.message.contains(what), "{radial}: {e}");
+    }
+    // Coaxial circles never cross: a 100/90 ring cut leaves a 90 mm disc.
+    let m = kit_vents(&cut_table("centering_ring", "100 mm", Some("90 mm"), 0.0));
+    assert_eq!(circle(&region(&m, "ring_fwd").outer), ([45.0, 45.0], 45.0));
 }
 
 #[test]
@@ -257,8 +348,8 @@ fn outline_cut_that_misses_the_part_is_left_out() {
 
 // ---------------------------------------------------------------- DXF
 
-fn kit_file(id: &str, write: fn(&Region2, f64) -> Result<TextFile, SolidError>) -> TextFile {
-    write(&region(&kit(), id), TOL).unwrap_or_else(|e| panic!("{id}: {e}"))
+fn kit_file(id: &str, write: fn(&Outline, f64) -> Result<TextFile, SolidError>) -> TextFile {
+    write(&drawing(&kit(), id), TOL).unwrap_or_else(|e| panic!("{id}: {e}"))
 }
 
 #[test]
@@ -331,6 +422,63 @@ fn svg_ring_fwd_is_one_compound_path_of_five_arc_circles() {
     // of the page (y down).
     assert!(t.contains("d=\"M 0,47 A 47,47 0 1 0 94,47 A 47,47 0 1 0 0,47 Z M 28,47 A 19,19"));
     assert!(t.contains("M 38,14 A 9,9 0 1 0 56,14"), "{t}");
+}
+
+/// C9: the split ring as DXF and SVG: one drawing of both rings,
+/// each ring's outside on `OUTLINE` and its hole on `HOLES`; the page is
+/// the whole drawing.
+#[test]
+fn dxf_and_svg_of_a_split_ring_hold_every_piece() {
+    let d = drawing(&kit_vents(GROOVE), "ring_fwd");
+    let f = dxf(&d, TOL).unwrap();
+    assert_eq!(
+        f.entities,
+        [row("HOLES", "CIRCLE", 2), row("OUTLINE", "CIRCLE", 2)]
+    );
+    assert_eq!(f.text.matches("\nCIRCLE\n").count(), 4);
+    assert_eq!(header_value(&f.text, "$EXTMAX"), "94.0");
+    for r in ["47.0", "35.0", "30.0", "19.0"] {
+        assert!(f.text.contains(&format!(" 40\n{r}\n")), "{r}");
+    }
+    let f = svg(&d, TOL).unwrap();
+    assert_eq!(
+        f.entities,
+        [row("HOLES", "CIRCLE", 2), row("OUTLINE", "CIRCLE", 2)]
+    );
+    let t = &f.text;
+    assert!(
+        t.contains(r#"width="94mm" height="94mm" viewBox="0 0 94 94""#),
+        "{t}"
+    );
+    assert_eq!(t.matches("<path").count(), 1);
+    assert_eq!(t.matches('M').count(), 4);
+    assert!(
+        t.contains("Z M 12,47 A 35,35") && t.contains("Z M 17,47 A 30,30"),
+        "{t}"
+    );
+}
+
+/// The plan of a split ring as DXF and SVG is the drawing of both pieces.
+#[test]
+fn outline_plan_of_a_split_ring_is_one_file_of_both_pieces() {
+    use rw_solid::plan::{PartFormat, PartRequest};
+    use rw_solid::{BuildCaps, plan};
+    let model = kit_vents(GROOVE);
+    for format in [PartFormat::Dxf, PartFormat::Svg] {
+        let p = plan(
+            &model,
+            &PartRequest {
+                components: vec!["ring_fwd".to_string()],
+                format,
+                ..PartRequest::default()
+            },
+            BuildCaps::default(),
+        )
+        .unwrap_or_else(|e| panic!("{format:?}: {e}"));
+        assert_eq!(p.files.len(), 1);
+        let d = p.solids[0].outline.as_ref().unwrap();
+        assert_eq!(d.pieces.len(), 2);
+    }
 }
 
 #[test]
@@ -436,7 +584,9 @@ fn outline_of_every_instance_holds_that_instance_s_own_cuts() {
         .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(p.solids.len(), 2);
         for s in &p.solids {
-            let r = s.outline.as_ref().expect("a ring has an outline");
+            let d = s.outline.as_ref().expect("a ring has an outline");
+            assert_eq!(d.pieces.len(), 1);
+            let r = &d.pieces[0];
             let mesh = evaluate(
                 &s.placed(),
                 &MeshOptions {

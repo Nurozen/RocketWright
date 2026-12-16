@@ -94,6 +94,20 @@ impl Session {
     }
 
     pub(super) fn export_file(&mut self, i: &ExportFileIn) -> Result<ExportOut, ApiError> {
+        match self.export_start(i)? {
+            ExportStart::Done(out) => Ok(*out),
+            ExportStart::Parts(mut ticket) => {
+                let computed = ticket.compute()?;
+                self.export_end(ticket, computed)
+            }
+        }
+    }
+
+    /// The first half of an export, under the session lock: the checks,
+    /// the model, and for parts (and the whole rocket as STL or 3MF) the
+    /// planned, placed job with the cached bytes of the same plan, if any.
+    /// Every other format is computed and written here.
+    pub(crate) fn export_start(&mut self, i: &ExportFileIn) -> Result<ExportStart, ApiError> {
         // A read-only session writes no file; its dry runs still answer.
         if !i.dry_run {
             self.require_writable()?;
@@ -104,35 +118,72 @@ impl Session {
         // Parts, and the whole rocket as STL or 3MF: planned, evaluated,
         // checked and written by the solid layer's driver (R7.5). The other
         // whole-rocket formats and runs keep the writers below.
-        if !i.components.is_empty() {
-            return export_parts::export(
+        if !i.components.is_empty() || matches!(i.format, ExportFormat::Stl | ExportFormat::ThreeMf)
+        {
+            let job = export_parts::prepare(
                 &self.root,
                 &model,
                 i,
                 target,
                 STEP_BACKEND,
                 writable_formats(),
-            );
+            )?;
+            let key = job.key();
+            return Ok(ExportStart::Parts(Box::new(ExportTicket {
+                cached: self.export_cache.get(&key),
+                seen: self.model.model_hash.clone(),
+                job,
+                key,
+            })));
         }
-        if matches!(i.format, ExportFormat::Stl | ExportFormat::ThreeMf) {
-            return export_parts::export_rocket(
-                &self.root,
-                &model,
-                i,
-                target,
-                STEP_BACKEND,
-                writable_formats(),
-            );
+        self.export_whole(i, &model, target)
+            .map(|out| ExportStart::Done(Box::new(out)))
+    }
+
+    /// The second half of a part export, under the session lock again: a
+    /// write checks that the session may still write and that the model is
+    /// the one the job was planned from (it may have changed while the
+    /// solids were built without the lock), keeps the bytes for the next
+    /// call of the same plan, then writes.
+    pub(crate) fn export_end(
+        &mut self,
+        ticket: Box<ExportTicket>,
+        computed: export_parts::Computed,
+    ) -> Result<ExportOut, ApiError> {
+        let ExportTicket { job, key, seen, .. } = *ticket;
+        if job.writes() {
+            self.require_writable()?;
+            if self.model.model_hash != seen {
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::Conflict,
+                        "the model changed while this export was being built; nothing written",
+                    ),
+                    "export again: it builds the model as it is now",
+                ));
+            }
         }
+        self.export_cache.put(key, &computed);
+        job.finish(computed)
+    }
+
+    /// A whole-rocket export other than STL or 3MF (`ork`, `rasp`, `glb`)
+    /// or a run's `csv`: its bytes, then where they go, then the write.
+    fn export_whole(
+        &mut self,
+        i: &ExportFileIn,
+        model: &rw_model::EvaluatedModel,
+        target: Option<&str>,
+    ) -> Result<ExportOut, ApiError> {
         let name = whole_rocket_name(i.format);
-        export_parts::check_approved(i, &model.model_hash, std::slice::from_ref(&name))?;
+        let mut run_read: Option<String> = None;
         let mut skipped = Vec::new();
         let mut approximated = Vec::new();
         let bytes = match i.format {
             ExportFormat::Ork => {
                 let disk = self.disk_lib()?;
                 let (bytes, left_out, approx) =
-                    interop::ork(&model, self.store.sources(), &self.library, &disk);
+                    interop::ork(model, self.store.sources(), &self.library, &disk);
                 skipped = left_out;
                 approximated = approx;
                 bytes
@@ -170,7 +221,7 @@ impl Session {
                 interop::rasp(&curves).into_bytes()
             }
             ExportFormat::Glb => {
-                rw_geom::mesh_glb(&rw_geom::build(&model), &rw_geom::MeshOptions::default())
+                rw_geom::mesh_glb(&rw_geom::build(model), &rw_geom::MeshOptions::default())
             }
             ExportFormat::Csv => {
                 let r = i.run.as_deref().ok_or_else(|| {
@@ -186,6 +237,7 @@ impl Session {
                     )
                 })?;
                 let p = self.runs.dir(&m.sim, &m.run_id).join(runs::SERIES_FILE);
+                run_read = Some(m.run_id.clone());
                 std::fs::read(&p).map_err(|e| io_err(runs::SERIES_FILE, e))?
             }
             // The whole rocket as STL or 3MF went to the solid layer above;
@@ -199,15 +251,20 @@ impl Session {
                 return Err(not_available_yet(&format!("{} export", i.format.name())));
             }
         };
+        // The approval binds the run the export read, not the ref it was
+        // given (a sim's latest run changes).
+        let digest =
+            export_parts::options_digest(i, model.config.as_deref(), run_read.as_deref(), None);
+        export_parts::check_approved(i, &model.model_hash, std::slice::from_ref(&name), &digest)?;
         // Compute, then write. A dry run with no path names the file it would
         // write and checks no folder (R7.1); with a path it still must land
-        // inside the project.
+        // inside the project, and a folder takes the file inside it, as a
+        // part export's does.
         let targets = export_parts::targets(
             &self.root,
             target,
             std::slice::from_ref(&name),
             i.allow_outside,
-            false,
         )?;
         let computed = Computed {
             out: ExportOut {
@@ -226,9 +283,65 @@ impl Session {
             }],
         };
         let mut out = export_parts::deliver(computed, &targets, i.dry_run)?;
-        out.approval = Some(export_parts::approval(&model.model_hash, vec![name]));
+        out.approval = Some(export_parts::approval(
+            &model.model_hash,
+            vec![name],
+            digest,
+        ));
         Ok(out)
     }
+}
+
+/// How an export call goes on after [`Session::export_start`].
+#[derive(Debug)]
+pub(crate) enum ExportStart {
+    /// Answered: a whole-rocket or run export, written (or not, on a dry
+    /// run) already.
+    Done(Box<ExportOut>),
+    /// A part export to build ([`ExportTicket`]).
+    Parts(Box<ExportTicket>),
+}
+
+/// A part export planned under the session lock, to build without it and
+/// finish under it again ([`Session::export_end`]).
+#[derive(Debug)]
+pub(crate) struct ExportTicket {
+    pub(crate) job: export_parts::PartJob,
+    /// The job's cache key ([`export_parts::PartJob::key`]).
+    pub(crate) key: String,
+    /// The session's model hash when the job was planned.
+    pub(crate) seen: String,
+    /// The bytes of the same plan, kept from the last export.
+    pub(crate) cached: Option<export_parts::Computed>,
+}
+
+impl ExportTicket {
+    /// Builds the export's bytes, or takes the kept ones; needs no session.
+    pub(crate) fn compute(&mut self) -> Result<export_parts::Computed, ApiError> {
+        match self.cached.take() {
+            Some(c) => Ok(c),
+            None => self.job.compute(),
+        }
+    }
+}
+
+/// `export_file` on a shared session (the sidecar): planned under the
+/// session lock, built without it, and written under it again, so a long
+/// build (STEP) does not hold every other call. The write re-checks the
+/// model under the lock ([`Session::export_end`]): one writer, and nothing
+/// written from a model that changed meanwhile.
+pub fn export_file_shared(
+    s: &super::SharedSession,
+    i: &ExportFileIn,
+) -> Result<ExportOut, ApiError> {
+    let lock = || s.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let start = lock().export_start(i)?;
+    let mut ticket = match start {
+        ExportStart::Done(out) => return Ok(*out),
+        ExportStart::Parts(t) => t,
+    };
+    let computed = ticket.compute()?;
+    lock().export_end(ticket, computed)
 }
 
 /// True when the STEP backend is linked into this build (feature `step`).

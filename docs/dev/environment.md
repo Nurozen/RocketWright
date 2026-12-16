@@ -490,6 +490,12 @@ in `third_party/occt/PIN`. Why, and how to move the pin:
   builds. It installs into a staging folder beside the prefix and swaps it
   in once the install passes its checks. `make check-scripts` (part of
   `check-rust`) tests both rules without building anything.
+- `RW_OCCT_SOURCE=<dir> make occt OCCT_KINDS=static` builds a local (for
+  example modified) OpenCascade tree with the same options instead of the
+  pinned source. `BUILD_INFO` records it as `modified=yes`, it never counts
+  as current, and the next run without it rebuilds the pinned source; a
+  release refuses such a build. `BUILD_INFO`'s `options=` line is
+  shell-quoted (`printf %q`) so it can be passed back to CMake whole.
 - `make bin-step` builds the debug CLI with STEP into
   `target/rw-step/rocketwright`. `make dev` runs the plain sidecar, so its
   Fabricate tab shows STEP disabled. To try STEP in the app, run `make

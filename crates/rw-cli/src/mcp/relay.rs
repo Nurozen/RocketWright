@@ -361,6 +361,41 @@ pub struct State {
     arrivals: u64,
     /// The current upstream has sent a line (so it answered `initialize`).
     answered: bool,
+    /// The current upstream's name for errors, from its `initialize` answer.
+    owner: Option<String>,
+    /// The current upstream's `tools/list`, once it has answered the
+    /// relay's own request for it.
+    tools: Option<Vec<Value>>,
+    /// The id of the relay's `tools/list` request waiting for its answer.
+    tools_asked: Option<String>,
+    /// `tools/call` lines waiting for the upstream's tool list, in order.
+    held: Vec<Held>,
+}
+
+/// A client `tools/call` the relay holds until it knows the owner's tools.
+#[derive(Debug, Clone)]
+struct Held {
+    line: String,
+    /// Already resent once (a read lost with an earlier upstream).
+    retried: bool,
+}
+
+/// What one relayed line makes the relay send.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Sends {
+    /// Lines for the upstream (the owner).
+    pub up: Vec<String>,
+    /// Lines for the client.
+    pub client: Vec<String>,
+}
+
+/// True for a `tools/call` with arguments: the calls an owner from another
+/// build could misread, so the relay checks them against its tool list.
+fn needs_owner_check(method: &str, v: &Value) -> bool {
+    method == "tools/call"
+        && v.pointer("/params/arguments")
+            .and_then(Value::as_object)
+            .is_some_and(|a| !a.is_empty())
 }
 
 fn id_key(id: &Value) -> String {
@@ -388,7 +423,13 @@ fn classify(method: &str, v: &Value) -> (String, bool) {
 /// The JSON-RPC response for a request lost with the upstream.
 fn lost_response(req: &Inflight, mutating: bool) -> String {
     let err = rw_api::ApiError::unavailable(&req.what, mutating);
-    let data = serde_json::to_value(&err).unwrap_or(Value::Null);
+    error_response(req, &err)
+}
+
+/// The JSON-RPC response that answers `req` with `err`: a tool error
+/// result for a `tools/call`, like the owner's own, else a JSON-RPC error.
+fn error_response(req: &Inflight, err: &rw_api::ApiError) -> String {
+    let data = serde_json::to_value(err).unwrap_or(Value::Null);
     if req.method == "tools/call" {
         // A tool error result, like the owner's own (`rw/error` in `_meta`),
         // echoing the request's Lecturn keys.
@@ -409,7 +450,7 @@ fn lost_response(req: &Inflight, mutating: bool) -> String {
             Value::String(super::presentation::summary(
                 &req.what,
                 &Value::Null,
-                Err(&err),
+                Err(err),
             )),
         );
         json!({"jsonrpc": "2.0", "id": req.id, "result": {
@@ -425,13 +466,19 @@ fn lost_response(req: &Inflight, mutating: bool) -> String {
 }
 
 impl State {
-    /// Records a client line; returns the line to send upstream.
-    pub fn from_client(&mut self, line: String) -> String {
+    /// Records a client line; returns what to send upstream (the line,
+    /// unless it is held for the owner check) and any answer the relay
+    /// gives the client itself.
+    pub fn from_client(&mut self, line: String) -> Sends {
+        let pass = |line: String| Sends {
+            up: vec![line],
+            client: Vec::new(),
+        };
         let Ok(mut v) = serde_json::from_str::<Value>(&line) else {
-            return line;
+            return pass(line);
         };
         let Some(method) = v.get("method").and_then(Value::as_str).map(str::to_owned) else {
-            return line;
+            return pass(line);
         };
         let id = v.get("id").cloned();
         let mut changed = false;
@@ -473,41 +520,143 @@ impl State {
         } else {
             line
         };
-        if let Some(id) = id {
-            let (what, read_only) = classify(&method, &v);
+        let mut sends = Sends::default();
+        if method == "tools/call"
+            && id.is_some()
+            && (!self.held.is_empty() || needs_owner_check(&method, &v))
+        {
+            // Checked against the owner's tools; held, in order, until
+            // the owner has listed them.
+            self.held.push(Held {
+                line,
+                retried: false,
+            });
+            self.release(&mut sends);
+            return sends;
+        }
+        self.send_up(line, &v, false, &mut sends);
+        sends
+    }
+
+    /// Sends a client line upstream, recording it as in flight when it is a
+    /// request.
+    fn send_up(&mut self, line: String, v: &Value, retried: bool, sends: &mut Sends) {
+        if let (Some(id), Some(method)) = (v.get("id"), v.get("method").and_then(Value::as_str)) {
+            let (what, read_only) = classify(method, v);
             self.arrivals += 1;
             self.inflight.insert(
-                id_key(&id),
+                id_key(id),
                 Inflight {
-                    id,
-                    method,
+                    id: id.clone(),
+                    method: method.to_owned(),
                     line: line.clone(),
                     what,
                     read_only,
-                    retried: false,
+                    retried,
                     resend: false,
                     order: self.arrivals,
                 },
             );
         }
-        line
+        sends.up.push(line);
     }
 
-    /// Records an upstream line; returns it unless it answers the relay.
-    pub fn from_upstream(&mut self, line: String) -> Option<String> {
+    /// Lets the held `tools/call` lines go once the owner's tools are known:
+    /// each passes, or is answered with the owner check's refusal and never
+    /// reaches the owner (the CLI's own check, `forward::owner_knows`).
+    /// Until then, asks the owner for its tools, once.
+    fn release(&mut self, sends: &mut Sends) {
+        let Some(tools) = self.tools.clone() else {
+            if self.tools_asked.is_none() && !self.held.is_empty() {
+                let id = self.next_id();
+                self.tools_asked = Some(id_key(&id));
+                sends.up.push(
+                    json!({"jsonrpc": "2.0", "id": id, "method": "tools/list", "params": {}})
+                        .to_string(),
+                );
+            }
+            return;
+        };
+        let owner = self
+            .owner
+            .clone()
+            .unwrap_or_else(|| crate::forward::owner_name(&Value::Null));
+        for held in std::mem::take(&mut self.held) {
+            let Ok(v) = serde_json::from_str::<Value>(&held.line) else {
+                sends.up.push(held.line);
+                continue;
+            };
+            let name = v
+                .pointer("/params/name")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let args = v
+                .pointer("/params/arguments")
+                .cloned()
+                .unwrap_or(Value::Null);
+            // As the CLI does before it forwards: the call is first checked
+            // against this build's own schema (a misspelled `dryRun` is the
+            // caller's mistake, not the owner's), then against the owner's.
+            let checked = match super::dispatch::command(name, args.clone()) {
+                Err(e) if e.code != rw_api::ApiErrorCode::NotFound => Err(e),
+                _ => crate::forward::owner_knows(&owner, &tools, name, &args),
+            };
+            match checked {
+                Ok(()) => self.send_up(held.line, &v, held.retried, sends),
+                Err(e) => {
+                    let (what, read_only) = classify("tools/call", &v);
+                    let req = Inflight {
+                        id: v.get("id").cloned().unwrap_or(Value::Null),
+                        method: "tools/call".into(),
+                        line: held.line,
+                        what,
+                        read_only,
+                        retried: held.retried,
+                        resend: false,
+                        order: 0,
+                    };
+                    sends.client.push(error_response(&req, &e));
+                }
+            }
+        }
+    }
+
+    /// Records an upstream line; returns it for the client unless it
+    /// answers the relay, and the held calls the owner's tool list lets go.
+    pub fn from_upstream(&mut self, line: String) -> Sends {
         self.answered = true;
+        let mut sends = Sends::default();
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
-            return Some(line);
+            sends.client.push(line);
+            return sends;
         };
         if v.get("method").is_none()
             && let Some(id) = v.get("id")
         {
+            if let Some(result) = v.get("result")
+                && result.get("serverInfo").is_some()
+            {
+                self.owner = Some(crate::forward::owner_name(result));
+            }
+            if self.tools_asked.as_deref() == Some(id_key(id).as_str()) {
+                self.tools_asked = None;
+                // An owner that cannot list its tools is left to answer
+                // each call itself, as the CLI leaves a tool it does not list.
+                self.tools = Some(
+                    v.get("result")
+                        .map(crate::forward::listed_tools)
+                        .unwrap_or_default(),
+                );
+                self.release(&mut sends);
+                return sends;
+            }
             if id.as_str().is_some_and(|s| s.starts_with(RELAY_ID_PREFIX)) {
-                return None;
+                return sends;
             }
             self.inflight.remove(&id_key(id));
         }
-        Some(line)
+        sends.client.push(line);
+        sends
     }
 
     /// True when the client this relay serves is a Lecturn agent's tool process.
@@ -559,16 +708,43 @@ impl State {
 
     /// Lines that bring a new upstream to the client's session state: the
     /// handshake, the subscriptions, then the requests being resent.
+    ///
+    /// The new upstream may be another build: its tools are asked for
+    /// again, and a resent `tools/call` with arguments is held for the
+    /// owner check like a new one.
     pub fn replay(&mut self) -> Vec<String> {
         self.answered = false;
+        self.owner = None;
+        self.tools = None;
+        self.tools_asked = None;
         let mut out = self.handshake();
         let mut resend: Vec<&mut Inflight> =
             self.inflight.values_mut().filter(|r| r.resend).collect();
         resend.sort_by_key(|r| r.order);
+        let mut held = Vec::new();
+        let mut moved = Vec::new();
         for req in resend {
             req.resend = false;
-            out.push(req.line.clone());
+            let checked = serde_json::from_str::<Value>(&req.line)
+                .is_ok_and(|v| needs_owner_check(&req.method, &v));
+            if checked || !held.is_empty() && req.method == "tools/call" {
+                held.push(Held {
+                    line: req.line.clone(),
+                    retried: req.retried,
+                });
+                moved.push(id_key(&req.id));
+            } else {
+                out.push(req.line.clone());
+            }
         }
+        for k in moved {
+            self.inflight.remove(&k);
+        }
+        held.append(&mut self.held);
+        self.held = held;
+        let mut sends = Sends::default();
+        self.release(&mut sends);
+        out.append(&mut sends.up);
         out
     }
 
@@ -689,10 +865,19 @@ where
                 if line.trim().is_empty() {
                     continue;
                 }
-                let line = state.from_client(line);
+                let sends = state.from_client(line);
                 // A write to a dead upstream is noticed by its reader (EOF);
                 // the request is in flight and gets its error then.
-                let _ = write_line(&mut up, &line).await;
+                for line in &sends.up {
+                    let _ = write_line(&mut up, line).await;
+                }
+                let mut gone = false;
+                for line in &sends.client {
+                    gone |= write_line(&mut out, line).await.is_err();
+                }
+                if gone {
+                    break;
+                }
             }
             msg = upstream.recv() => {
                 let Some((g, line)) = msg else { break };
@@ -701,9 +886,15 @@ where
                 }
                 match line {
                     Some(line) => {
-                        if let Some(line) = state.from_upstream(line)
-                            && write_line(&mut out, &line).await.is_err()
-                        {
+                        let sends = state.from_upstream(line);
+                        for line in &sends.up {
+                            let _ = write_line(&mut up, line).await;
+                        }
+                        let mut gone = false;
+                        for line in &sends.client {
+                            gone |= write_line(&mut out, line).await.is_err();
+                        }
+                        if gone {
                             break;
                         }
                         silent_since = None;
@@ -789,12 +980,26 @@ mod tests {
         serde_json::from_str(s).unwrap()
     }
 
+    /// The one line a client line sends upstream.
+    fn up(s: Sends) -> String {
+        assert!(s.client.is_empty(), "{s:?}");
+        assert_eq!(s.up.len(), 1, "{s:?}");
+        s.up.into_iter().next().unwrap()
+    }
+
+    /// The line an upstream line gives the client, if any.
+    fn back(s: Sends) -> Option<String> {
+        assert!(s.up.is_empty(), "{s:?}");
+        assert!(s.client.len() <= 1, "{s:?}");
+        s.client.into_iter().next()
+    }
+
     #[test]
     fn initialize_names_the_relay_and_is_recorded() {
         let mut st = State::default();
-        let out = st.from_client(
+        let out = up(st.from_client(
             r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"lecturn","version":"1"}}}"#.into(),
-        );
+        ));
         assert_eq!(v(&out)["params"]["clientInfo"]["name"], RELAY_CLIENT);
         assert_eq!(v(&out)["params"]["clientInfo"]["title"], "lecturn");
         assert_eq!(v(&out)["params"]["clientInfo"]["version"], "1");
@@ -802,7 +1007,7 @@ mod tests {
         assert_eq!(v(&out)["id"], 1);
         st.from_client(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.into());
         let line = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#.to_string();
-        assert_eq!(st.from_upstream(line.clone()), Some(line));
+        assert_eq!(back(st.from_upstream(line.clone())), Some(line));
         assert!(st.inflight.is_empty());
         assert!(st.initialized);
     }
@@ -811,10 +1016,10 @@ mod tests {
     fn other_lines_pass_through_byte_for_byte() {
         let mut st = State::default();
         let line = r#"{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{"name":"x","_meta":{"lecturn/approval":{"approved":true}}}}"#;
-        assert_eq!(st.from_client(line.into()), line);
-        assert_eq!(st.from_client("not json".into()), "not json");
+        assert_eq!(up(st.from_client(line.into())), line);
+        assert_eq!(up(st.from_client("not json".into())), "not json");
         let note = r#"{"jsonrpc":"2.0","method":"notifications/resources/updated","params":{"uri":"rw://project/model"}}"#;
-        assert_eq!(st.from_upstream(note.into()).as_deref(), Some(note));
+        assert_eq!(back(st.from_upstream(note.into())).as_deref(), Some(note));
     }
 
     #[test]
@@ -859,7 +1064,7 @@ mod tests {
         // The relay's own responses never reach the client.
         for r in [&replay[0], &replay[2]] {
             let line = json!({"jsonrpc": "2.0", "id": r["id"], "result": {}}).to_string();
-            assert_eq!(st.from_upstream(line), None);
+            assert_eq!(back(st.from_upstream(line)), None);
         }
     }
 
@@ -869,14 +1074,14 @@ mod tests {
         st.from_client(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"clientInfo":{"name":"c","version":"0"}}}"#.into());
         st.from_upstream(r#"{"jsonrpc":"2.0","id":0,"result":{}}"#.into());
         st.from_client(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.into());
-        let read = st.from_client(
+        let read = up(st.from_client(
             r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"model_get","arguments":{}}}"#
                 .into(),
-        );
-        let res = st.from_client(
+        ));
+        let res = up(st.from_client(
             r#"{"jsonrpc":"2.0","id":10,"method":"resources/read","params":{"uri":"rw://project/model"}}"#
                 .into(),
-        );
+        ));
         assert!(st.fail_inflight().is_empty(), "reads are not failed");
         let replay = st.replay();
         assert_eq!(replay.len(), 4, "{replay:?}");
@@ -885,7 +1090,7 @@ mod tests {
         assert_eq!(st.replay().len(), 2, "resent once per loss");
         // The new upstream answers the handshake, then goes away too.
         let hello = r#"{"jsonrpc":"2.0","id":"rw-relay:2","result":{}}"#;
-        assert_eq!(st.from_upstream(hello.into()), None);
+        assert_eq!(back(st.from_upstream(hello.into())), None);
         // Lost again: unavailable, no outcome (nothing could have changed).
         let errs: Vec<Value> = st.fail_inflight().iter().map(|l| v(l)).collect();
         assert_eq!(errs.len(), 2);
@@ -902,19 +1107,19 @@ mod tests {
         st.from_client(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"clientInfo":{"name":"c","version":"0"}}}"#.into());
         st.from_upstream(r#"{"jsonrpc":"2.0","id":0,"result":{}}"#.into());
         st.from_client(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.into());
-        let read = st.from_client(
+        let read = up(st.from_client(
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"model_get","arguments":{}}}"#
                 .into(),
-        );
+        ));
         assert!(st.fail_inflight().is_empty());
         assert_eq!(st.replay().last(), Some(&read));
         // A dying owner's backlog: the connection closes without a word, so
         // it processed nothing. The read is resent again, uncharged, and so
         // is a mutation the client sent meanwhile.
-        let patch = st.from_client(
+        let patch = up(st.from_client(
             r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"model_patch","arguments":{}}}"#
                 .into(),
-        );
+        ));
         assert!(!st.answered());
         assert!(st.fail_inflight().is_empty(), "nothing is lost");
         let replay = st.replay();
@@ -922,7 +1127,7 @@ mod tests {
         // The next upstream answers, then dies: the read has had its retry
         // and the mutation may have run.
         let hello = r#"{"jsonrpc":"2.0","id":"rw-relay:2","result":{}}"#;
-        assert_eq!(st.from_upstream(hello.into()), None);
+        assert_eq!(back(st.from_upstream(hello.into())), None);
         assert!(st.answered());
         let errs: Vec<Value> = st.fail_inflight().iter().map(|l| v(l)).collect();
         assert_eq!(errs.len(), 2);
@@ -956,5 +1161,142 @@ mod tests {
         let replay = st.replay();
         assert_eq!(replay.len(), 1);
         assert_eq!(v(&replay[0])["id"], 7);
+    }
+
+    /// An owner's answers: `initialize` naming its version, and a
+    /// `tools/list` whose `export_file` knows `known`.
+    fn owner_lists(st: &mut State, list_id: &Value, known: &[&str]) -> Sends {
+        let props: serde_json::Map<String, Value> = known
+            .iter()
+            .map(|k| ((*k).to_string(), json!({})))
+            .collect();
+        st.from_upstream(
+            json!({"jsonrpc": "2.0", "id": list_id, "result": {"tools": [
+                {"name": "export_file", "inputSchema": {"type": "object", "properties": props}},
+            ]}})
+            .to_string(),
+        )
+    }
+
+    fn hello(st: &mut State) {
+        up(st.from_client(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"clientInfo":{"name":"c","version":"0"}}}"#.into()));
+        back(st.from_upstream(
+            r#"{"jsonrpc":"2.0","id":0,"result":{"serverInfo":{"name":"rocketwright","version":"0.9.0"}}}"#.into(),
+        ));
+        up(st.from_client(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.into()));
+    }
+
+    const DRY: &str = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"export_file","arguments":{"format":"stl","path":"fins.stl","components":["fins"],"dry_run":true},"_meta":{"lecturn/context":{"threadId":"t"}}}}"#;
+
+    /// An owner from an older build is never sent a call with a
+    /// field it would ignore (a dry run would write); the relay answers it
+    /// with the CLI's own refusal.
+    #[test]
+    fn an_owner_that_does_not_know_a_field_is_never_sent_the_call() {
+        let mut st = State::default();
+        hello(&mut st);
+        let first = st.from_client(DRY.into());
+        assert!(first.client.is_empty());
+        assert_eq!(first.up.len(), 1, "only the relay's own tools/list");
+        let ask = v(&first.up[0]);
+        assert_eq!(ask["method"], "tools/list");
+        // A second call waits behind the first, in order.
+        let glb = r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"export_file","arguments":{"format":"glb","path":"r.glb"}}}"#;
+        assert_eq!(st.from_client(glb.into()), Sends::default());
+        let sends = owner_lists(
+            &mut st,
+            &ask["id"],
+            &["format", "path", "config", "run", "allow_outside"],
+        );
+        assert_eq!(sends.up, [glb.to_string()], "the call the owner knows goes");
+        assert_eq!(sends.client.len(), 1);
+        let e = v(&sends.client[0]);
+        assert_eq!(e["id"], 5);
+        assert_eq!(e["result"]["isError"], true);
+        let err = &e["result"]["_meta"]["rw/error"];
+        assert_eq!(err["code"], "conflict");
+        let msg = err["message"].as_str().unwrap();
+        assert!(
+            msg.contains("`dry_run`") && msg.contains("`components`"),
+            "{msg}"
+        );
+        assert!(msg.contains("0.9.0"), "{msg}");
+        assert!(msg.contains("nothing was sent"), "{msg}");
+        assert_eq!(e["result"]["_meta"]["lecturn/context"]["threadId"], "t");
+        assert!(!st.inflight.contains_key("5"), "never in flight");
+        assert!(st.inflight.contains_key("6"));
+        // The list is asked once: the next call is checked at once.
+        let again = st.from_client(DRY.replace("\"id\":5", "\"id\":7"));
+        assert!(again.up.is_empty());
+        assert_eq!(v(&again.client[0])["id"], 7);
+        // A call with no arguments needs no check.
+        let get = r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"model_get","arguments":{}}}"#;
+        assert_eq!(up(st.from_client(get.into())), get);
+    }
+
+    #[test]
+    fn an_owner_that_knows_every_field_gets_the_call_unchanged() {
+        let mut st = State::default();
+        hello(&mut st);
+        let first = st.from_client(DRY.into());
+        let ask = v(&first.up[0]);
+        let all = [
+            "format",
+            "path",
+            "config",
+            "run",
+            "allow_outside",
+            "components",
+            "dry_run",
+        ];
+        let sends = owner_lists(&mut st, &ask["id"], &all);
+        assert_eq!(sends.up, [DRY.to_string()], "byte for byte");
+        assert!(sends.client.is_empty());
+        // A tool neither this build nor the owner lists is the owner's to
+        // answer.
+        let other = r#"{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"future_tool","arguments":{"id":"fins"}}}"#;
+        assert_eq!(up(st.from_client(other.into())), other);
+        // A misspelled field is the caller's mistake, refused as this
+        // build's schema refuses it (as the CLI does before it forwards).
+        let typo = r#"{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"export_file","arguments":{"format":"stl","components":["fins"],"path":"fins.stl","dryRun":true}}}"#;
+        let sends = st.from_client(typo.into());
+        assert!(sends.up.is_empty());
+        let e = &v(&sends.client[0])["result"]["_meta"]["rw/error"];
+        assert_eq!(e["code"], "invalid_input");
+        assert!(e["message"].as_str().unwrap().contains("dryRun"), "{e}");
+    }
+
+    /// A new upstream may be another build: its tools are asked for again,
+    /// and a held or resent call is checked against them.
+    #[test]
+    fn a_new_upstream_is_checked_again() {
+        let mut st = State::default();
+        hello(&mut st);
+        let first = st.from_client(DRY.into());
+        let ask = v(&first.up[0]);
+        let all = [
+            "format",
+            "path",
+            "config",
+            "run",
+            "allow_outside",
+            "components",
+            "dry_run",
+        ];
+        owner_lists(&mut st, &ask["id"], &all);
+        // The export in flight is lost with the owner (outcome unknown); a
+        // call still held, waiting for a tool list, is held again for the
+        // new owner and never resent unchecked.
+        let held = DRY.replace("\"id\":5", "\"id\":11");
+        st.tools = None;
+        st.from_client(held.clone());
+        assert_eq!(st.fail_inflight().len(), 1, "the export in flight is lost");
+        let replay = st.replay();
+        let last = v(replay.last().unwrap());
+        assert_eq!(last["method"], "tools/list", "{replay:?}");
+        assert!(!replay.contains(&held), "held, not resent");
+        let sends = owner_lists(&mut st, &last["id"], &["format", "path"]);
+        assert!(sends.up.is_empty());
+        assert_eq!(v(&sends.client[0])["id"], 11);
     }
 }

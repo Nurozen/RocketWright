@@ -211,7 +211,8 @@ fn loose_parts_flags_a_merge_that_does_not_touch() {
     assert_eq!(w[0]["path"], "/c/ring_fwd");
     let m = w[0]["message"].as_str().unwrap();
     assert!(
-        m == "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch",
+        m == "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch; \
+              the pieces keep their places in the design, so 1 of them hangs above the bed",
         "{m}"
     );
 
@@ -353,7 +354,13 @@ fn warnings_do_not_block() {
         .iter()
         .map(|d| d["code"].as_str().unwrap().to_string())
         .collect();
-    assert_eq!(codes, ["RW-W300", "RW-W300", "RW-W301", "RW-W302"], "{v}");
+    // RW-W306: the shell and the shoulder side by side are wider than the
+    // 100 mm bed.
+    assert_eq!(
+        codes,
+        ["RW-W300", "RW-W300", "RW-W301", "RW-W302", "RW-W306"],
+        "{v}"
+    );
     let path = v["path"].as_str().unwrap();
     assert_eq!(path, "out/nose.3mf");
     assert_ne!(v["dry_run"], true);

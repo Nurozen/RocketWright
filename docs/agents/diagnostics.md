@@ -103,3 +103,4 @@ an export, and `rw check` never reports them.
 | `RW-W303` | `export-flat-outline` | warning | A fin with a shaped cross-section was written as a flat outline (DXF or SVG), which carries the planform only. |
 | `RW-W304` | `export-sealed-cavity` | warning | An exported part encloses a sealed cavity, which a printer fills with support or trapped material. |
 | `RW-W305` | `export-step-volume-mismatch` | warning | A STEP solid's volume differs from the mesh of the same part by more than the tolerance allows. |
+| `RW-W306` | `export-bed-row` | warning | The solids of one 3MF file in print placement are laid out in one row along X that is longer than the printer bed (`bed`, 256 x 256 x 256 mm unless set). |

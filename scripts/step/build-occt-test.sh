@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # `make check-scripts`: scripts/build-occt.sh never replaces a folder it did
-# not make, and an install root with spaces works through make.
+# not make, an install root with spaces works through make, and the STEP
+# check scripts never delete from an out folder they did not make.
 #
 # Nothing here builds or downloads OpenCascade: git, curl and cmake are
 # stubs that fail, and the free-disk floor stops a run that gets past the
@@ -108,6 +109,50 @@ if [[ -f "$install/static/.stamp" ]]; then
 else
   pass "no OpenCascade install here; the live spaces case is skipped"
 fi
+
+# 6. The STEP check scripts never delete what they did not make: a
+#    folder with files and no stamp of theirs is refused before cargo runs,
+#    with every file kept; a new folder is made and stamped. Cargo is a stub
+#    that fails, so nothing is built.
+printf '#!/bin/sh\necho "stub cargo called" >&2\nexit 97\n' >"$STUBS/cargo"
+chmod +x "$STUBS/cargo"
+for script in check binary shared; do
+  foreign="$TMP/out $script"
+  mkdir -p "$foreign/run1" "$foreign/reloc"
+  printf 'mine\n' >"$foreign/run1/keep.step"
+  printf 'mine\n' >"$foreign/reloc/keep.txt"
+  printf 'mine\n' >"$foreign/rocketwright-notes.txt"
+  set +e
+  OUT="$(env PATH="$STUBS:$PATH" CARGO="$STUBS/cargo" "$REPO/scripts/step/$script.sh" "$foreign" 2>&1)"
+  STATUS=$?
+  set -e
+  kept=$(find "$foreign" -type f | wc -l | tr -d ' ')
+  if [[ $STATUS -ne 0 && $kept -eq 3 && ! -e "$foreign/.rw-step-out" && "$OUT" == *"refusing to use"* && "$OUT" != *"stub cargo"* ]]; then
+    pass "step/$script.sh refuses a folder it did not make, untouched"
+  else
+    fail "step/$script.sh with a foreign folder (status $STATUS, $kept of 3 files kept): $OUT"
+  fi
+  # Another script's stamp is not this one's.
+  printf 'scripts/step/other.sh\n' >"$foreign/.rw-step-out"
+  set +e
+  OUT="$(env PATH="$STUBS:$PATH" CARGO="$STUBS/cargo" "$REPO/scripts/step/$script.sh" "$foreign" 2>&1)"
+  STATUS=$?
+  set -e
+  if [[ $STATUS -ne 0 && "$OUT" == *"refusing to use"* && "$(cat "$foreign/.rw-step-out")" == "scripts/step/other.sh" ]]; then
+    pass "step/$script.sh refuses a folder another script stamped"
+  else
+    fail "step/$script.sh with another script's stamp (status $STATUS): $OUT"
+  fi
+  fresh="$TMP/fresh $script/out"
+  set +e
+  OUT="$(env PATH="$STUBS:$PATH" CARGO="$STUBS/cargo" "$REPO/scripts/step/$script.sh" "$fresh" 2>&1)"
+  set -e
+  if [[ "$(cat "$fresh/.rw-step-out" 2>/dev/null)" == "scripts/step/$script.sh" && "$OUT" != *"refusing"* ]]; then
+    pass "step/$script.sh makes and stamps a new folder"
+  else
+    fail "step/$script.sh with a new folder: $OUT"
+  fi
+done
 
 if [[ $fails -ne 0 ]]; then
   printf 'build-occt-test: %d failed\n' "$fails" >&2

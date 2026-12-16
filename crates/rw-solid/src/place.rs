@@ -149,21 +149,58 @@ pub fn print_place_tree(rest: Rest, tree: &Node) -> Result<Mat34, SolidError> {
 /// cut away, and only such a face is taken from the mesh: a part a cut
 /// leaves whole keeps its planned box to the last bit, and with it its
 /// placement and bytes.
+///
+/// The face the part stands on is the exception: when the mesh's
+/// lowest face is planar (`flat_floor`, [`flat_floor`]) it is exact, not
+/// sampled, so a cut that took the planned bottom face away by any depth
+/// over the tree's rounding (1e-6 mm), however much less than the
+/// tolerance, gives the bottom of the real box. A curved bottom keeps the
+/// rule above, so the exact solid (STEP) never dips below the bed.
 /// cite: n/a bounding box selection, no physics
 #[must_use]
-pub fn real_bounds(planned: &Bbox, evaluated: &Bbox, tolerance_mm: f64) -> Bbox {
-    // The planned box is exact to the rounding of the tree (1e-6 mm).
-    let reach = tolerance_mm + 1.0e-6;
+pub fn real_bounds(planned: &Bbox, evaluated: &Bbox, tolerance_mm: f64, flat_floor: bool) -> Bbox {
     let mut real = *planned;
     for a in 0..3 {
-        if evaluated.min[a] > planned.min[a] + reach {
+        if evaluated.min[a] > planned.min[a] + reach(a == 2 && flat_floor, tolerance_mm) {
             real.min[a] = evaluated.min[a];
         }
-        if evaluated.max[a] < planned.max[a] - reach {
+        if evaluated.max[a] < planned.max[a] - reach(false, tolerance_mm) {
             real.max[a] = evaluated.max[a];
         }
     }
     real
+}
+
+/// How far a mesh face may lie inside the planned box and still be taken
+/// as the planned face: the tolerance, or for an exact (planar) face only
+/// the rounding of the tree. The planned box is exact to that rounding
+/// (1e-6 mm).
+fn reach(exact: bool, tolerance_mm: f64) -> f64 {
+    if exact {
+        ROUNDING_MM
+    } else {
+        tolerance_mm + ROUNDING_MM
+    }
+}
+
+/// The rounding of every length in a solid tree, millimetres.
+const ROUNDING_MM: f64 = 1.0e-6;
+
+/// True when the mesh's lowest face is planar: some triangle has all three
+/// corners within the tree's rounding of `z_min`, the lowest `z` of the
+/// mesh. A curved bottom (a dome, a cone's tip, the side of a revolve) is
+/// met by a vertex or an edge at most, never by a whole triangle, except
+/// where it has a flat facet; parts stand on their axis or lie flat
+/// (R2.5), so a facet of a revolve never faces the bed.
+/// cite: n/a mesh face test, no physics
+#[must_use]
+pub fn flat_floor(positions: &[[f64; 3]], triangles: &[[u32; 3]], z_min: f64) -> bool {
+    let on = |i: u32| {
+        positions
+            .get(i as usize)
+            .is_some_and(|p| (p[2] - z_min).abs() <= ROUNDING_MM)
+    };
+    triangles.iter().any(|t| t.iter().all(|&i| on(i)))
 }
 
 /// The shift that puts `real` ([`real_bounds`]) where `print` placement
@@ -449,7 +486,7 @@ mod tests {
             min: [-46.995, -47.0, 0.0],
             max: [46.99, 46.995, 6.0],
         };
-        let real = real_bounds(&planned, &faceted, 0.01);
+        let real = real_bounds(&planned, &faceted, 0.01, true);
         assert_eq!(real, planned);
         assert_eq!(rest_shift(&planned, &real), [0.0; 3]);
         // The aft 3 mm cut off (now off the bed) and one side notched.
@@ -457,7 +494,7 @@ mod tests {
             min: [-46.995, -47.0, 3.0],
             max: [46.33, 46.995, 6.0],
         };
-        let real = real_bounds(&planned, &cut, 0.01);
+        let real = real_bounds(&planned, &cut, 0.01, true);
         assert_eq!(
             real,
             Bbox {
@@ -474,7 +511,45 @@ mod tests {
             min: [-48.0, -48.0, -1.0],
             max: [48.0, 48.0, 7.0],
         };
-        assert_eq!(real_bounds(&planned, &wide, 0.01), planned);
+        assert_eq!(real_bounds(&planned, &wide, 0.01, true), planned);
+        // A bottom face 0.5 mm up at a 1 mm tolerance is taken when it is
+        // planar and only then; a top face is never taken inside the tolerance.
+        let shallow = Bbox {
+            min: [-47.0, -47.0, 0.5],
+            max: [47.0, 47.0, 5.5],
+        };
+        assert_eq!(real_bounds(&planned, &shallow, 1.0, true).min[2], 0.5);
+        assert_eq!(real_bounds(&planned, &shallow, 1.0, false), planned);
+        assert_eq!(real_bounds(&planned, &shallow, 1.0, true).max[2], 6.0);
+    }
+
+    #[test]
+    fn place_flat_floor_needs_a_whole_triangle_on_the_lowest_plane() {
+        let positions = [
+            [0.0, 0.0, 0.5],
+            [1.0, 0.0, 0.5],
+            [0.0, 1.0, 0.5],
+            [0.0, 0.0, 2.0],
+        ];
+        assert!(flat_floor(&positions, &[[0, 1, 2], [0, 1, 3]], 0.5));
+        // A tip: the lowest point is one vertex.
+        assert!(!flat_floor(&positions, &[[0, 1, 3], [1, 2, 3]], 0.5));
+        // Within the rounding of the tree, and not past it.
+        let noisy = [
+            [0.0, 0.0, 0.5],
+            [1.0, 0.0, 0.5 + 5.0e-7],
+            [0.0, 1.0, 0.5 + 2.0e-6],
+        ];
+        assert!(!flat_floor(&noisy, &[[0, 1, 2]], 0.5));
+        assert!(flat_floor(
+            &noisy[..2]
+                .iter()
+                .chain(&[[0.0, 1.0, 0.5]])
+                .copied()
+                .collect::<Vec<_>>(),
+            &[[0, 1, 2]],
+            0.5
+        ));
     }
 
     #[test]

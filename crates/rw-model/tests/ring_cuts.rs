@@ -156,41 +156,33 @@ od = "10 mm"
     assert!(!comp(&m, "in_ring").aero);
 }
 
-/// Side effect: a ring, bulkhead or engine block's `od` defaults to its
-/// parent's bore. A tube has one; a ring has none, so the same cut that took
-/// the tube's bore before D10 must now give `od`.
+/// A ring, bulkhead or engine block's `od` defaults to its parent's bore. A
+/// tube has one; a ring has none, so a cut with no `od` placed against a
+/// ring resolves as it did before D10: in the tube, with the tube's bore,
+/// and a project written then stays valid. With an `od` it cuts the ring.
 #[test]
-fn a_ring_cut_with_no_od_is_a_geometry_error() {
-    let plain = evaluate(&rocket(
-        r#"
+fn a_ring_cut_with_no_od_resolves_as_before() {
+    let text = |cut: bool, od: &str| {
+        rocket(&format!(
+            r#"
 [c.disc]
 type = "bulkhead"
-attach = { to = "ring.fore", at = "fore" }
+attach = {{ to = "ring.fore", at = "fore" }}
+cut = {cut}
 length = "6 mm"
-"#,
-    ));
-    assert!(plain.diagnostics.is_empty(), "{:#?}", plain.diagnostics);
-    assert!(
-        (od(comp(&plain, "disc")) - 0.050).abs() < 1e-12,
-        "tube bore"
-    );
-
-    let cut = evaluate(&rocket(
-        r#"
-[c.disc]
-type = "bulkhead"
-attach = { to = "ring.fore", at = "fore" }
-cut = true
-length = "6 mm"
-"#,
-    ));
-    assert_eq!(
-        codes(&cut),
-        vec![("RW-E061".to_string(), "/c/disc/od".to_string())]
-    );
-    let d = &cut.diagnostics[0];
-    assert!(d.message.contains("this parent has none"), "{}", d.message);
-    assert_eq!(comp(&cut, "disc").parent.as_deref(), Some("ring"));
+{od}
+"#
+        ))
+    };
+    for cut in [false, true] {
+        let m = evaluate(&text(cut, ""));
+        assert!(m.diagnostics.is_empty(), "{cut}: {:#?}", m.diagnostics);
+        assert!((od(comp(&m, "disc")) - 0.050).abs() < 1e-12, "tube bore");
+        assert_eq!(comp(&m, "disc").parent.as_deref(), Some("body"), "{cut}");
+    }
+    let sized = evaluate(&text(true, "od = \"8 mm\""));
+    assert!(sized.diagnostics.is_empty(), "{:#?}", sized.diagnostics);
+    assert_eq!(comp(&sized, "disc").parent.as_deref(), Some("ring"));
 }
 
 /// Side effect: `radial = "inner"` rests a part against its parent's bore
@@ -246,10 +238,12 @@ od = "8 mm"
     );
 }
 
-/// Side effect: a part placed against a ring cut's anchor resolves to the
-/// ring. A second cut is taken; a real part is refused with `RW-E030`.
+/// A second cut placed against a ring cut's anchor lands in the ring with
+/// it. A part that is not a cut, placed there, resolves as it did before
+/// D10: the ring's sibling in the tube, with the tube's bore as its `od`,
+/// and no diagnostic.
 #[test]
-fn only_another_cut_may_be_placed_against_a_ring_cut() {
+fn a_part_placed_against_a_ring_cut_resolves_as_before() {
     let m = evaluate(&rocket(
         r#"
 [c.vent]
@@ -270,14 +264,12 @@ od = "6 mm"
 type = "bulkhead"
 attach = { to = "vent.aft", at = "fore" }
 length = "2 mm"
-od = "10 mm"
 "#,
     ));
-    assert_eq!(
-        codes(&m),
-        vec![("RW-E030".to_string(), "/c/shelf/attach/to".to_string())]
-    );
+    assert!(m.diagnostics.is_empty(), "{:#?}", m.diagnostics);
     assert_eq!(comp(&m, "vent2").parent.as_deref(), Some("ring"));
+    assert_eq!(comp(&m, "shelf").parent.as_deref(), Some("body"));
+    assert!((od(comp(&m, "shelf")) - 0.050).abs() < 1e-12, "tube bore");
 }
 
 /// `RW-E057` keeps its meaning: a cut with nothing to cut from. A ring with

@@ -37,13 +37,13 @@ fn export_format_names_are_the_wire_names() {
     }
     assert_eq!(ExportFormat::from_name("three_mf"), None);
     assert_eq!(ExportFormat::from_name("STL"), None, "names are lower case");
-    // STL is the one format that holds either.
+    // STL and 3MF hold either: the whole rocket, or chosen parts.
     let both: Vec<&str> = ExportFormat::ALL
         .iter()
         .filter(|f| f.holds_parts() && f.holds_whole_rocket())
         .map(|f| f.name())
         .collect();
-    assert_eq!(both, ["stl"]);
+    assert_eq!(both, ["stl", "3mf"]);
     // The schema is a plain enum of exactly these names.
     let input = schema("tools/export_file.input");
     assert_eq!(input["$defs"]["ExportFormat"]["enum"], json!(names));
@@ -284,14 +284,20 @@ fn every_tool_with_a_dry_run_refuses_a_field_it_does_not_have() {
     assert!(e.to_string().contains("dryRun"), "{e}");
 }
 
-/// A3: the approval a dry run reports round-trips as the write's input.
+/// The approval a dry run reports round-trips as the write's
+/// input, its options digest included; an approval without the digest is
+/// not one.
 #[test]
 fn the_approval_of_a_dry_run_is_the_input_of_its_write() {
     let out: ExportOut = serde_json::from_value(json!({
         "path": "fins.stl", "bytes": 1, "sha256": SHA, "dry_run": true,
-        "approval": {"model_hash": SHA, "files": ["fins.stl"]},
+        "approval": {"model_hash": SHA, "files": ["fins.stl"], "options_digest": SHA},
     }))
     .unwrap();
+    let bare = json!({"format": "stl", "components": ["fins"], "path": "out/",
+        "approved": {"model_hash": SHA, "files": ["fins.stl"]}});
+    assert!(serde_json::from_value::<ExportFileIn>(bare.clone()).is_err());
+    assert!(!common::errors(&schema("tools/export_file.input"), &bare).is_empty());
     let approval = out.approval.clone().unwrap();
     let i: ExportFileIn = serde_json::from_value(json!({
         "format": "stl", "components": ["fins"], "path": "out/",

@@ -630,10 +630,10 @@ pub struct ImportOut {
 }
 
 /// A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold
-/// the whole rocket or a run; `stl` holds the whole rocket, or parts when
-/// `components` is given; `3mf` (one file, one object per solid), `step`
-/// (exact solids), `dxf` and `svg` (the 1:1 outline of a flat part, in
-/// millimetres) hold parts only. `step` is listed in every build; one without
+/// the whole rocket or a run; `stl` and `3mf` (one file, one object per
+/// solid) hold the whole rocket, or parts when `components` is given;
+/// `step` (exact solids), `dxf` and `svg` (the 1:1 outline of a flat part,
+/// in millimetres) hold parts only. `step` is listed in every build; one without
 /// the STEP backend answers "this build cannot write STEP".
 // Variants carry no doc comments so the schema stays a plain `enum`.
 #[derive(
@@ -717,7 +717,7 @@ impl ExportFormat {
     }
 
     /// True when the format can hold the whole rocket or a run with no
-    /// `components`: every format but `3mf`, `step`, `dxf` and `svg`.
+    /// `components`: every format but `step`, `dxf` and `svg`.
     #[must_use]
     pub const fn holds_whole_rocket(self) -> bool {
         matches!(
@@ -727,6 +727,7 @@ impl ExportFormat {
                 | ExportFormat::Glb
                 | ExportFormat::Stl
                 | ExportFormat::Csv
+                | ExportFormat::ThreeMf
         )
     }
 }
@@ -760,7 +761,8 @@ pub struct ExportFileIn {
     pub format: ExportFormat,
     /// Output path, project-relative (or absolute inside the project). A part
     /// export of several solids to `stl`, `step`, `dxf` or `svg` needs a
-    /// directory (existing, or ending in `/`). Optional only with `dry_run`.
+    /// directory (existing, or ending in `/`); any export to a directory
+    /// writes its file, or files, inside it. Optional only with `dry_run`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -774,7 +776,7 @@ pub struct ExportFileIn {
     pub allow_outside: bool,
     /// Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),
     /// each as its own closed solid in millimetres. Empty means the whole
-    /// rocket, which only `ork`, `rasp`, `glb`, `stl` and `csv` hold. Every
+    /// rocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold. Every
     /// option below except `dry_run` needs `components`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<String>,
@@ -814,16 +816,17 @@ pub struct ExportFileIn {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
     /// The `approval` of the dry run the person approved, sent back as it
-    /// came. The export then writes only if the model and its files are
-    /// still the ones that dry run reported; otherwise it is a `conflict`
-    /// error and nothing is written. Optional: without it the export writes
+    /// came. The export then writes only if the model, its files and its
+    /// options are still the ones that dry run reported; otherwise it is a
+    /// `conflict` error and nothing is written. Optional: without it the export writes
     /// what the current model gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved: Option<ExportApproval>,
 }
 
 /// What a dry run computed, for binding the write the person approves to
-/// it: the model it read and the files it would write. A dry run returns it
+/// it: the model it read, the files it would write and the options it
+/// resolved. A dry run returns it
 /// as `approval`; the write sends it back as `approved`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -835,6 +838,11 @@ pub struct ExportApproval {
     /// `fins-2.stl`; `rocket.glb` for a whole-rocket export), whatever
     /// folder or file `path` names.
     pub files: Vec<String>,
+    /// Opaque: a digest of the options the dry run resolved (format, parts,
+    /// configuration, placement, tolerance, slots and every other option,
+    /// defaults filled in). Send it back unchanged.
+    #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
+    pub options_digest: String,
 }
 
 impl ExportFileIn {
@@ -1024,8 +1032,9 @@ pub struct ExportOut {
     /// without the STEP backend. Reported by part exports and dry runs.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writable_formats: Vec<ExportFormat>,
-    /// The model and files this export read and wrote (or, on a dry run,
-    /// would write). Send it back as `approved` to write exactly this.
+    /// The model, files and options this export read and wrote (or, on a
+    /// dry run, would write). Send it back as `approved` to write these
+    /// files from this model with these options.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ExportApproval>,
 }

@@ -208,7 +208,8 @@ impl Check {
 
     /// R9.6's check of a built or read solid: valid, closed, no free edge,
     /// no edge on more than two faces (F14), and `solids` solids of
-    /// `shells_per_solid` shells each. The counts come from the plan
+    /// `shells_per_solid` shells each, solid for solid in any order (both
+    /// lists are compared sorted). The counts come from the plan
     /// (deviations 33 and 37); a merge of parts that do not touch expects
     /// several solids.
     pub fn require_sound(&self, solids: u32, shells_per_solid: &[u32]) -> Result<()> {
@@ -230,11 +231,17 @@ impl Check {
                 "{} solids where {solids} were expected",
                 self.solids
             ));
-        } else if self.shells_per_solid != shells_per_solid {
-            wrong.push(format!(
-                "shells per solid {:?} where {shells_per_solid:?} were expected",
-                self.shells_per_solid
-            ));
+        } else {
+            // Solid for solid, in any order: the kernel's order is its own.
+            let mut found = self.shells_per_solid.clone();
+            let mut want = shells_per_solid.to_vec();
+            found.sort_unstable();
+            want.sort_unstable();
+            if found != want {
+                wrong.push(format!(
+                    "shells per solid {found:?} where {want:?} were expected"
+                ));
+            }
         }
         if wrong.is_empty() {
             Ok(())
@@ -331,7 +338,11 @@ impl Solid {
         Solid::take(unsafe { ffi::rwocc_build(program.as_ptr(), program.len()) })
     }
 
-    /// The shape a STEP file holds.
+    /// The shape a STEP file holds, as the file has it: the reader adds
+    /// what the kernel needs and a STEP file never holds (the edge at a
+    /// pole, curves in each face's parameters) and repairs nothing that
+    /// would change the file's geometry or topology (no self-intersection,
+    /// small-face or split-face fixes).
     pub fn read_step(bytes: &[u8]) -> Result<Solid> {
         let _kernel = kernel();
         // SAFETY: a slice and its length.
@@ -384,7 +395,9 @@ impl Solid {
     }
 
     /// The shape as the bytes of an AP214 STEP file in millimetres, one
-    /// product.
+    /// product. Any character of a header field outside printable ASCII is
+    /// written as ISO 10303-21's `\X2\` or `\X4\` directive
+    /// ([`crate::part21::encode`]).
     pub fn write_step(&self, header: &StepHeader<'_>) -> Result<Vec<u8>> {
         let c = |s: &str| {
             CString::new(s)
@@ -422,6 +435,8 @@ impl Solid {
         // SAFETY: the shim's buffer of `len` bytes, freed right after the copy.
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec();
         unsafe { ffi::rwocc_bytes_free(ptr) };
-        Ok(bytes)
+        // The writer copies the names byte for byte; the file's strings are
+        // put in the standard's alphabet here.
+        Ok(crate::part21::encode(&bytes))
     }
 }

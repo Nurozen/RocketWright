@@ -7,7 +7,8 @@
 //! of disjoint solids, a bow-tie outline, an open outline, a profile across
 //! its axis, a face whose holes touch, an arc through three points on a
 //! line, and (in place of the spike's oversized fillet, which the program
-//! has no record for) a spline that misses its check points. Then the
+//! has no record for) a spline that cannot be fitted within its tolerance
+//! even through every sample. Then the
 //! program format's own refusals, unreadable STEP and a bad volume request.
 //!
 //! The programs are written as `rw_solid::brep` operations, not lowered
@@ -249,11 +250,16 @@ fn probe_10_arc_through_three_points_on_a_line_is_an_error() {
     still_works();
 }
 
-/// The spline rule (plan step 6.2, deviation 35): a fit that strays from a
-/// check point by more than the tolerance is a typed error naming the node.
+/// The spline rule (plan step 6.2, deviation 35): a fit that strays from
+/// its samples is refined with them until it holds the tolerance along its
+/// whole length; only a spline through every sample that still strays is a
+/// typed error naming the node.
 #[test]
-fn probe_11_spline_that_misses_its_check_points_is_an_error() {
+fn probe_11_a_spline_that_misses_is_refined_up_to_its_ceiling() {
     let curve = |x: f64| [x, 1.0 + 0.25 * x * x];
+    // Five samples half a unit apart: the polyline through them is 0.0156
+    // from the parabola (its curvature, 0.5, times 0.5^2 / 8), so `dev`
+    // 0.02 bounds it, and a tolerance of 0.05 leaves the spline 0.03.
     let spline = |check_dy: f64| BrepSeg::Spline {
         fit: [2.0, 1.0, 0.0].map(curve).to_vec(),
         params: vec![0.0, 0.5, 1.0],
@@ -263,10 +269,12 @@ fn probe_11_spline_that_misses_its_check_points_is_an_error() {
                 [x, y + check_dy]
             })
             .to_vec(),
-        tol: 0.01,
+        check_params: vec![0.25, 0.75],
+        tol: 0.05,
+        dev: 0.02,
         reversed: false,
     };
-    let program = |check_dy: f64| {
+    let program = |seg: BrepSeg, end: Point2| {
         vec![
             mark("blade"),
             BrepOp::Wire {
@@ -274,8 +282,8 @@ fn probe_11_spline_that_misses_its_check_points_is_an_error() {
                 start: [0., 0.],
                 segs: vec![
                     BrepSeg::Line { to: [2., 0.] },
-                    BrepSeg::Line { to: curve(2.0) },
-                    spline(check_dy),
+                    BrepSeg::Line { to: end },
+                    seg,
                     BrepSeg::Line { to: [0., 0.] },
                 ],
             },
@@ -285,20 +293,158 @@ fn probe_11_spline_that_misses_its_check_points_is_an_error() {
     };
     // A parabola through three points is the parabola: the check points
     // are on it, and its area is exact.
-    let solid = build(program(0.0)).expect("an exact fit builds");
+    let solid = build(program(spline(0.0), curve(2.0))).expect("an exact fit builds");
     let v = solid.measure(VOLUME_EPS).expect("volume").volume;
     let area = 2.0 + 0.25 * 8.0 / 3.0;
     assert!((v - area).abs() < 1e-9, "volume {v} against {area}");
-    // Within the tolerance still builds; past it is refused.
-    build(program(0.009)).expect("within the tolerance");
+    // Samples past the tolerance from the fit through the others are not
+    // an error: they become fit points, and the spline passes through
+    // them. Their lift is in the volume.
+    let lifted = build(program(spline(0.06), curve(2.0))).expect("refined to every sample");
+    let v = lifted.measure(VOLUME_EPS).expect("volume").volume;
+    assert!(
+        v > area + 0.03,
+        "the spline goes through the lifted samples: {v}"
+    );
+
+    // A corner: no cubic through its nine samples follows it, so the spline
+    // is held to the chords by their middles until it does.
+    let corner: Vec<Point2> = (0..=8)
+        .map(|k| {
+            let s = 0.25 * f64::from(k);
+            if s <= 1.0 {
+                [2.0 - s, 2.0]
+            } else {
+                [1.0, 3.0 - s]
+            }
+        })
+        .collect();
+    let corner_spline = |params: Vec<f64>, dev: f64| BrepSeg::Spline {
+        fit: corner.iter().step_by(2).copied().collect(),
+        params: params.iter().step_by(2).copied().collect(),
+        check: corner.iter().skip(1).step_by(2).copied().collect(),
+        check_params: params.iter().skip(1).step_by(2).copied().collect(),
+        tol: 0.001,
+        dev,
+        reversed: false,
+    };
+    let corner_program = |seg: BrepSeg| {
+        vec![
+            mark("blade"),
+            BrepOp::Wire {
+                frame: IDENTITY,
+                start: [0., 0.],
+                segs: vec![
+                    BrepSeg::Line { to: [2., 0.] },
+                    BrepSeg::Line { to: [2., 2.] },
+                    seg,
+                    BrepSeg::Line { to: [0., 0.] },
+                ],
+            },
+            BrepOp::Face { holes: 0 },
+            BrepOp::Prism { dir: [0., 0., 1.] },
+        ]
+    };
+    let even: Vec<f64> = (0..=8).map(|k| f64::from(k) / 8.0).collect();
+    let solid = build(corner_program(corner_spline(even.clone(), 0.0)))
+        .expect("held to its chords at the corner");
+    // Within 0.001 of the polyline everywhere: the outline's area, 2.5, to
+    // that tolerance times the corner's length.
+    let v = solid.measure(VOLUME_EPS).expect("volume").volume;
+    assert!((v - 2.5).abs() < 0.001 * 2.0, "volume {v}");
+
+    // The ceiling a program can reach: samples further from their curve
+    // than the tolerance leave the spline nothing to hold.
     let message = refused(
-        "spline off its check points",
-        program(0.02),
+        "samples past the tolerance",
+        corner_program(corner_spline(even.clone(), 0.002)),
         ErrorKind::SplineFit,
         1,
         "blade",
     );
-    assert!(message.contains("over the 0.01 mm tolerance"), "{message}");
+    assert!(
+        message.contains("leaves nothing of the 0.001 mm tolerance"),
+        "{message}"
+    );
+    still_works();
+}
+
+/// A spline in a revolved profile stays on its side of the axis between its
+/// samples, not only at them (a face that crosses its axis can pass the
+/// kernel's own check). Every sample here is above the axis, but a cubic
+/// through them swings below it after the steep drop; the walker refines it
+/// until it stays above, and the solid is the polyline's to the tolerance.
+#[test]
+fn a_revolved_spline_does_not_cross_its_axis_between_samples() {
+    // A steep drop to just above the axis, then along it to the tip.
+    let samples: Vec<Point2> = vec![
+        [10.0, 10.0],
+        [8.0, 10.0],
+        [6.0, 10.0],
+        [5.0, 5.0],
+        [4.0, 0.02],
+        [2.0, 0.02],
+        [0.0, 0.0],
+    ];
+    let n = samples.len();
+    let params: Vec<f64> = (0..n).map(|k| k as f64 / (n - 1) as f64).collect();
+    let fit_at = [0, 2, 4, 6];
+    let check_at = [1, 3, 5];
+    let tol = 0.05;
+    let seg = BrepSeg::Spline {
+        fit: fit_at.iter().map(|&k| samples[k]).collect(),
+        params: fit_at.iter().map(|&k| params[k]).collect(),
+        check: check_at.iter().map(|&k| samples[k]).collect(),
+        check_params: check_at.iter().map(|&k| params[k]).collect(),
+        tol,
+        dev: 0.0,
+        reversed: false,
+    };
+    let ops = vec![
+        mark("nose"),
+        BrepOp::Wire {
+            frame: IDENTITY,
+            start: [0.0, 0.0],
+            segs: vec![
+                BrepSeg::Line { to: [10.0, 0.0] },
+                BrepSeg::Line { to: [10.0, 10.0] },
+                seg,
+            ],
+        },
+        BrepOp::Face { holes: 0 },
+        BrepOp::Revolve {
+            origin: [0.0, 0.0, 0.0],
+            dir: [1.0, 0.0, 0.0],
+        },
+    ];
+    let solid = build(ops).expect("refined until it holds");
+    solid
+        .check()
+        .expect("check")
+        .require_sound(1, &[1])
+        .expect("one sound solid");
+    // The polyline revolved: a frustum per chord.
+    let polyline: f64 = samples
+        .windows(2)
+        .map(|w| {
+            let (h, a, b) = ((w[0][0] - w[1][0]).abs(), w[0][1], w[1][1]);
+            std::f64::consts::PI * h * (a * a + a * b + b * b) / 3.0
+        })
+        .sum();
+    let m = solid.measure(VOLUME_EPS).expect("measure");
+    // Within the tolerance of the polyline along a profile about 26 long,
+    // at radii up to 10.
+    let bound = std::f64::consts::TAU * 10.0 * tol * 26.0;
+    assert!(
+        (m.volume - polyline).abs() < bound,
+        "volume {} against the polyline's {polyline}",
+        m.volume
+    );
+    assert!(
+        m.min[0] > -tol,
+        "the nose reaches x = {} past its tip",
+        m.min[0]
+    );
     still_works();
 }
 
@@ -317,7 +463,7 @@ fn programs_the_format_refuses() {
     magic[0] = b'X';
     program_error("wrong magic", &magic);
     let mut version = good.clone();
-    version[4] = 2;
+    version[4] = 1;
     program_error("another version", &version);
     program_error("cut short", &good[..good.len() - 1]);
     let mut trailing = good.clone();

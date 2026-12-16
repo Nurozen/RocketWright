@@ -5,6 +5,10 @@
 #
 #   scripts/step/check.sh [<out dir>]     (default target/step)
 #
+# The out folder must be new, empty, or one this script stamped (see
+# out-dir.sh); in it the script replaces only its own run1/, run2/, probe/,
+# logs and report.
+#
 # 1. Lints the crate with the feature on.
 # 2. Runs the crate's tests twice: the ten reference solids (tests/cases.rs,
 #    trees lowered by rw-solid), the failure probes, the kit's lowered
@@ -37,7 +41,10 @@
 #    (tests/export_parts.rs), which must hold in both builds, and the CLI's
 #    STEP cases (tests/export_step.rs: closed forms to 1e-6, faces per
 #    surface type, R9.1's header, byte-identical exports, one case per STEP
-#    error). Debug profile, so it shares the build `make bin-step` makes.
+#    error), and the CLI's merge sweep (tests/export_merges.rs: every
+#    template's and fixture's fin set, lug, button and inner part merged, in
+#    STL, 3MF and STEP). Debug profile, so it shares the build `make
+#    bin-step` makes.
 #
 # Reads RW_OCCT_ROOT and RW_OCCT_LINK as the crate's build script does. The
 # report goes to stdout and, in CI, to the job summary.
@@ -45,7 +52,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
 cd "$root"
-out=${1:-$root/target/step}
+default_out=$root/target/step
+out=${1:-$default_out}
 link=${RW_OCCT_LINK:-static}
 cargo=${CARGO:-cargo}
 budget=20000000
@@ -53,8 +61,11 @@ budget=20000000
 say() { printf 'step: %s\n' "$*"; }
 die() { printf 'step: %s\n' "$*" >&2; exit 1; }
 
-mkdir -p "$out"
-out=$(cd "$out" && pwd -P)
+# The out folder is checked to be this script's before anything in it is
+# deleted.
+# shellcheck source=scripts/step/out-dir.sh
+. "$root/scripts/step/out-dir.sh"
+out=$(claim_out_dir "$out" scripts/step/check.sh "$default_out") || exit 1
 rm -rf "$out/run1" "$out/run2" "$out/probe"
 mkdir -p "$out/probe"
 report=$out/report.md
@@ -228,6 +239,8 @@ say "the product with the step feature"
 "$cargo" test -p rw-cli --features step --test export_parts
 "$cargo" test -p rw-cli --features step --test export_step 2>&1 | tee "$out/export_step.log"
 grep -q '^test result: ok\. [1-9]' "$out/export_step.log" || die "the CLI's STEP tests ran nothing"
+"$cargo" test -p rw-cli --features step --test export_merges 2>&1 | tee "$out/export_merges.log"
+grep -q '^test result: ok\. [1-9]' "$out/export_merges.log" || die "the CLI's merge sweep ran nothing"
 say "STEP exports through the session and the CLI"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi

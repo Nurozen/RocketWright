@@ -88,8 +88,11 @@ provider:
   with a solid: a parachute, streamer, shock cord, mass, or cut fails the
   whole call (children of a named part are skipped with a reason). A fin
   set exports one fin unless you pass instances: all. Quote the sizes,
-  volumes, and warnings it returns. The files stay inside the project; for
-  anywhere else, point the person at Export parts… in the File menu.
+  volumes, and warnings it returns. A model error in what a part is built
+  from (its parents, what it is attached to, its cuts and slotted fins)
+  refuses the export with those diagnostics: fix them first. The files
+  stay inside the project; for anywhere else, point the person at Export
+  parts… in the File menu.
 - The motor library is built in and works offline. Only when the user asks
   for ThrustCurve, or for a real motor the library lacks, search
   thrustcurve.org with rw_thrustcurve_search, then download one motor file

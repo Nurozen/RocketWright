@@ -28,11 +28,12 @@ use rw_model::{
 use rw_solid::mesh::check::shell_count;
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::place::Rest;
+use rw_solid::plan::plan;
 use rw_solid::produce::revolved::section;
 use rw_solid::produce::shell::{cavity_form, nose_cone, tank, transition};
 use rw_solid::produce::{Part, ProduceCtx, produce};
-use rw_solid::tree::{Contour2, IDENTITY, Op};
-use rw_solid::{SolidError, SolidErrorKind, Topology};
+use rw_solid::tree::{Contour2, IDENTITY, Op, contour_crossing, contour_mm};
+use rw_solid::{BuildCaps, PartFormat, PartRequest, SolidError, SolidErrorKind, Topology};
 use serde_json::{Value, json};
 
 /// The default chord tolerance, millimetres.
@@ -802,7 +803,11 @@ fn sweep(cases: Vec<SweepCase>) -> usize {
     for (what, model, may_refuse) in cases {
         match exported_or_named(&model, "s", produce, SWEEP_TOL) {
             Ok(Ok(d)) => worst = worst.max(d.abs()),
-            Ok(Err(e)) if may_refuse => refused.push(format!("{what}: {e}")),
+            // A section whose wall folds over itself, in the model's own
+            // cavity too, is refused in every format whatever the case.
+            Ok(Err(e)) if may_refuse || e.contains("crosses itself") => {
+                refused.push(format!("{what}: {e}"));
+            }
             Ok(Err(e)) => failures.push(format!("{what}: refused: {e}")),
             Err(e) => failures.push(format!("{what}: {e}")),
         }
@@ -1038,5 +1043,146 @@ fn shell_cavity_form_is_the_offset_unless_it_leaves_the_bound() {
             panic!("not a path");
         };
         assert_eq!(segs.len(), 4, "tolerance {tol}");
+    }
+}
+
+#[test]
+fn shell_cavity_form_keeps_the_models_separate_shoulder() {
+    // A conical transition 30 mm to 90 mm in 40 mm, wall 1.5 mm, with a
+    // 27 mm shoulder 1.5 mm thick on its narrow end. The model's bore there
+    // is 13.8 mm in radius, 0.3 mm clear of the shoulder: two solids. The
+    // plain offset's bore (13.125 mm) would overlap the shoulder and weld
+    // it on while staying inside the volume bound. The export keeps the
+    // model's two solids, at either end, narrowing or widening aft.
+    let shoulder = json!({ "length": 0.02, "od": 0.027, "thickness": 0.0015, "capped": false });
+    for widening in [true, false] {
+        let (fore, aft) = if widening { (0.03, 0.09) } else { (0.09, 0.03) };
+        let (fs, a_s) = if widening {
+            (shoulder.clone(), Value::Null)
+        } else {
+            (Value::Null, shoulder.clone())
+        };
+        let s = json!({
+            "type": "transition", "shape": "conical", "shape_param": 0.0,
+            "length": 0.04, "fore_od": fore, "aft_od": aft, "thickness": 0.0015,
+            "fore_shoulder": fs, "aft_shoulder": a_s
+        });
+        let model = single("t", 0.0, s);
+        let what = format!("widening {widening}");
+        assert_eq!(cavity_form(component(&model, "t")), Cavity::Model, "{what}");
+        let part = produced(&model, "t", transition);
+        assert_eq!(part.bodies.len(), 2, "{what}: the shoulder is welded on");
+        let solids = meshed(&part);
+        within_r3_4(&what, &solids, model_volume(&model, "t"));
+    }
+    // The kit's own boattail still takes the plain offset.
+    assert_eq!(cavity_form(component(&kit(), "boattail")), Cavity::Offset);
+}
+
+#[test]
+fn shell_transition_closing_to_a_point_is_as_solid_as_the_model() {
+    // A transition narrowing aft to a point is solid in the model
+    // (its offset ends under the axis), whatever its wall: 20 mm to a point
+    // in 30 mm with an 8 mm wall (3,141.59 mm^3), and 98 mm to a point in
+    // 60 mm with a 2 mm wall, which was refused. Both export solid, as one
+    // cone; at the finest tolerance too.
+    for (od, len, wall, shape) in [
+        (0.02, 0.03, 0.008, "conical"),
+        (0.098, 0.06, 0.002, "conical"),
+        (0.098, 0.06, 0.002, "ogive"),
+        (0.098, 0.06, 0.0005, "haack"),
+    ] {
+        let s = json!({
+            "type": "transition", "shape": shape, "shape_param": if shape == "ogive" { 1.0 } else { 0.0 },
+            "length": len, "fore_od": od, "aft_od": 0.0, "thickness": wall
+        });
+        let model = single("t", 0.0, s.clone());
+        let mut solid = s;
+        solid["thickness"] = json!(0.0);
+        let what = format!("{shape} {od} to a point, wall {wall}");
+        let reference = model_volume(&model, "t");
+        assert_eq!(
+            reference,
+            model_volume(&single("t", 0.0, solid.clone()), "t"),
+            "{what}: the model is solid"
+        );
+        let t = component(&model, "t");
+        let solid_model = single("t", 0.0, solid);
+        for tol in [0.001, TOL, 0.1] {
+            assert_eq!(
+                section(t, tol),
+                section(component(&solid_model, "t"), tol),
+                "{what} at {tol}"
+            );
+        }
+        let solids = meshed(&produced(&model, "t", transition));
+        within_r3_4(&what, &solids, reference);
+    }
+}
+
+#[test]
+fn shell_blunt_offset_that_crosses_itself_is_never_taken() {
+    // A hollow power 0.05 transition (nearly a flat disc with a rounded
+    // rim), 80 mm long, 2 mm wall: its plain offset loops back on itself
+    // near the blunt end, which a mesh would fill by winding and a face
+    // cannot be made of. The part takes the model's cavity, widening or
+    // narrowing aft; that one folds over too, so the part is refused by
+    // name at every tolerance, in STL, 3MF and STEP alike (every format
+    // revolves this one section).
+    let blunt = |param: f64, fore: f64, aft: f64| {
+        single(
+            "t",
+            0.2,
+            json!({
+                "type": "transition", "shape": "power", "shape_param": param,
+                "length": 0.08, "fore_od": fore, "aft_od": aft, "thickness": 0.002
+            }),
+        )
+    };
+    let crossing = |t: &EvalComponent, tol: f64| {
+        section(t, tol)
+            .expect("closes")
+            .iter()
+            .map(contour_mm)
+            .find_map(|c| contour_crossing(&c))
+    };
+    for (fore, aft) in [(0.05, 0.07), (0.07, 0.05)] {
+        let what = format!("{}-{}", fore * 1000.0, aft * 1000.0);
+        let model = blunt(0.05, fore, aft);
+        let t = component(&model, "t");
+        assert_eq!(cavity_form(t), Cavity::Model, "{what}");
+        for tol in [0.001, 0.01, 0.1, 0.3, 0.5, 1.0] {
+            assert!(crossing(t, tol).is_some(), "{what} at {tol}");
+            let ctx = ProduceCtx {
+                model: &model,
+                tolerance_mm: tol,
+            };
+            let e = transition(&ctx, t).unwrap_err();
+            assert_eq!(e.kind, SolidErrorKind::Unsupported, "{what} at {tol}: {e}");
+            assert_eq!(e.component.as_deref(), Some("t"));
+            assert!(e.message.contains("crosses itself"), "{e}");
+            for format in [PartFormat::Stl, PartFormat::ThreeMf, PartFormat::Step] {
+                let request = PartRequest {
+                    components: vec!["t".to_string()],
+                    format,
+                    tolerance: Some(tol / 1000.0),
+                    ..PartRequest::default()
+                };
+                let planned = plan(&model, &request, BuildCaps { step: true }).unwrap_err();
+                assert_eq!(planned, e, "{what} at {tol} as {format:?}");
+            }
+        }
+        // A less blunt member of the family exports, its section clear of
+        // itself at every tolerance.
+        let model = blunt(0.2, fore, aft);
+        let t = component(&model, "t");
+        for tol in [0.001, 0.01, 0.1, 1.0] {
+            assert_eq!(crossing(t, tol), None, "{what} power 0.2 at {tol}");
+            let outcome = exported_or_named(&model, "t", transition, tol);
+            assert!(
+                matches!(outcome, Ok(Ok(_))),
+                "{what} power 0.2 at {tol}: {outcome:?}"
+            );
+        }
     }
 }

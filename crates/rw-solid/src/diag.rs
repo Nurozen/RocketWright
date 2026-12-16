@@ -40,6 +40,7 @@ codes! {
     W_FLAT_OUTLINE = "RW-W303", "export-flat-outline", "A fin with a shaped cross-section was written as a flat outline (DXF or SVG), which carries the planform only.";
     W_SEALED_CAVITY = "RW-W304", "export-sealed-cavity", "An exported part encloses a sealed cavity, which a printer fills with support or trapped material.";
     W_STEP_VOLUME = "RW-W305", "export-step-volume-mismatch", "A STEP solid's volume differs from the mesh of the same part by more than the tolerance allows.";
+    W_BED_ROW = "RW-W306", "export-bed-row", "The solids of one 3MF file in print placement are laid out in one row along X that is longer than the printer bed (`bed`, 256 x 256 x 256 mm unless set).";
 }
 
 /// Looks a code up in [`CODES`].
@@ -311,11 +312,16 @@ fn split_bodies(model: &EvaluatedModel, plan: &ExportPlan, out: &mut Vec<Diagnos
 /// - Loose parts (`RW-W302`): a solid with more than one connected part
 ///   (a merge whose parts do not all touch, a part a cut goes right
 ///   through), and a component written as separate bodies, naming each
-///   joint.
+///   joint. In `print` placement it says when pieces keep their design
+///   places above the bed ([`PlannedSolid::pieces_off_bed`]); a DXF or SVG
+///   draws the pieces together.
 /// - Flat outline (`RW-W303`): a DXF or SVG of a fin whose section is not
 ///   square, which is also listed in `approximated`.
 /// - Sealed cavity (`RW-W304`): a solid whose evaluation has more closed
 ///   shells than parts, a cavity its producer made or one a cut sealed.
+/// - Bed row (`RW-W306`): in `print` placement, a file of several solids
+///   (3MF) whose row along +X (R2.5) is longer than the bed, naming the
+///   bed and the row's length.
 ///
 /// cite: n/a export warnings, rule table of R6.2
 #[must_use]
@@ -399,6 +405,11 @@ pub fn export_warnings(
         if f.parts > 1 {
             // A merge whose members do not touch, or one part that its
             // cuts go right through: the pieces stay in its one file.
+            let together = if outline {
+                "the pieces are drawn together in one drawing"
+            } else {
+                "the pieces are written together in one file"
+            };
             let (why, hint) = if solid.component_ids.len() > 1 {
                 (
                     apart(&solid.component_ids),
@@ -406,7 +417,7 @@ pub fn export_warnings(
                 )
             } else if solid.cuts > 0 {
                 (
-                    " because its cuts go right through it; the pieces are written together in one file".to_string(),
+                    format!(" because its cuts go right through it; {together}"),
                     "move or shrink the cut in the model if the part should stay in one piece",
                 )
             } else {
@@ -415,11 +426,31 @@ pub fn export_warnings(
                     "glue them on assembly, or change the model so they overlap",
                 )
             };
+            // In print placement the pieces keep their places relative to
+            // each other, so only the lowest is sure to reach the bed.
+            let hang = match solid.pieces_off_bed {
+                0 => String::new(),
+                _ if outline || o.placement != Placement::Print => String::new(),
+                1 => {
+                    "; the pieces keep their places in the design, so 1 of them hangs above the bed"
+                        .to_string()
+                }
+                n => format!(
+                    "; the pieces keep their places in the design, so {n} of them hang above the bed"
+                ),
+            };
+            let hint = if hang.is_empty() {
+                hint.to_string()
+            } else {
+                format!(
+                    "{hint}; to print them, export the pieces as separate parts or add supports"
+                )
+            };
             out.diagnostics.push(
                 warning(
                     W_LOOSE_PARTS,
                     solid.component_ids.first().map(String::as_str),
-                    format!("`{}` is {} separate pieces{why}", solid.name, f.parts),
+                    format!("`{}` is {} separate pieces{why}{hang}", solid.name, f.parts),
                 )
                 .with_hint(hint),
             );
@@ -473,6 +504,47 @@ pub fn export_warnings(
                     )
                     .with_hint(
                         "a printer fills it with infill or traps support inside; print it in parts, or add a drain hole as a cut in the model",
+                    ),
+                );
+            }
+        }
+    }
+    // RW-W306.
+    if o.placement == Placement::Print && !outline {
+        let boxes = plan.placed_bounds();
+        for file in plan.files.iter().filter(|f| f.solids.len() > 1) {
+            let row = file
+                .solids
+                .iter()
+                .filter_map(|&k| boxes.get(k).copied().flatten())
+                .fold(None, |row: Option<(f64, f64)>, b| {
+                    Some(row.map_or((b.min[0], b.max[0]), |(lo, hi)| {
+                        (lo.min(b.min[0]), hi.max(b.max[0]))
+                    }))
+                });
+            let Some((lo, hi)) = row else { continue };
+            let length = hi - lo;
+            if length > o.bed_mm[0] + 1.0e-6 {
+                let first = file
+                    .solids
+                    .first()
+                    .and_then(|&k| plan.solids.get(k))
+                    .and_then(|s| s.component_ids.first())
+                    .map(String::as_str);
+                out.diagnostics.push(
+                    warning(
+                        W_BED_ROW,
+                        first,
+                        format!(
+                            "the {} solids of {} lie in one row {} mm long along X, longer than the {} mm bed",
+                            file.solids.len(),
+                            file.name,
+                            mm_text(length),
+                            size_text(o.bed_mm)
+                        ),
+                    )
+                    .with_hint(
+                        "pass bed with your printer's size, move some parts to the next plate in your slicer, or export fewer parts per file; the file is written anyway",
                     ),
                 );
             }

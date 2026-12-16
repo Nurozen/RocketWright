@@ -851,3 +851,144 @@ fn fin_closed_freeform_outline_keeps_its_root_tab_and_pivot() {
         }
     }
 }
+
+/// A freeform outline whose root ends sit `lift` metres above the root
+/// line, within the nanometre the model accepts as on it (RW-E061), at
+/// either end or both.
+fn lifted_freeform(fins: EvalFinCommon, lift: [f64; 2]) -> EvalShape {
+    EvalShape::FreeformFinSet {
+        fins,
+        points: vec![[0.0, lift[0]], [0.0, 0.04], [0.1, 0.04], [0.1, lift[1]]],
+    }
+}
+
+/// A root with a third point on it, the outline coming back along the
+/// root from its trailing edge (`[(0,0),(10,40),(40,40),(100,0),(50,0)]`
+/// mm), given either way round, and its mirror with the extra point by the
+/// leading edge.
+fn collinear_root_cases() -> Vec<(&'static str, Vec<[f64; 2]>)> {
+    let cw = vec![
+        [0.0, 0.0],
+        [0.01, 0.04],
+        [0.04, 0.04],
+        [0.1, 0.0],
+        [0.05, 0.0],
+    ];
+    let ccw: Vec<[f64; 2]> = cw.iter().rev().copied().collect();
+    let fore = vec![
+        [0.05, 0.0],
+        [0.0, 0.0],
+        [0.06, 0.04],
+        [0.09, 0.04],
+        [0.1, 0.0],
+    ];
+    vec![
+        ("clockwise", cw),
+        ("counter-clockwise", ccw),
+        ("point by the LE", fore),
+    ]
+}
+
+/// Each placed fin's corners, as the model places them (`rw_geom::frames`)
+/// and as the export's instances do, are one point.
+fn placed_like_the_model(model: &EvaluatedModel, part: &Part) {
+    let geometry = rw_geom::build(model);
+    let g = geometry.components.iter().find(|g| g.id == FIN).expect(FIN);
+    let f = g.fins.as_ref().expect("a fin set");
+    let c = model.components.iter().find(|c| c.id == FIN).expect(FIN);
+    assert_eq!(g.instances.len(), part.instances.len());
+    for (inst, m) in g.instances.iter().zip(&part.instances) {
+        for p in &f.planform {
+            for z in [-0.001, 0.0, 0.001] {
+                let want = rw_geom::frames::fin_point_body(f, inst, p[0], p[1], z).map(|v| v * 1e3);
+                let got = apply(m, [(p[0] - c.x_fore) * 1e3, p[1] * 1e3, z * 1e3]);
+                for k in 0..3 {
+                    assert!(
+                        (want[k] - got[k]).abs() < 1e-6,
+                        "corner {p:?} z {z}: model {want:?}, export {got:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fin_root_within_a_nanometre_keeps_its_tab_in_every_section() {
+    // 0.0000008 mm above the root at both ends, at one end, at the other.
+    for lift in [[8e-10, 8e-10], [8e-10, 0.0], [0.0, 8e-10], [4e-10, 1e-9]] {
+        for section in SECTIONS {
+            let model = kit_with(lifted_freeform(
+                common(section, 0.003, Some([0.005, 0.06, 0.02])),
+                lift,
+            ));
+            let part = produced(&model);
+            let solid = meshed(&part.bodies[0]);
+            let what = format!("{section:?} lifted {lift:?}");
+            assert_eq!(solid.bbox.min[1], -5.0, "{what}: the tab is lost");
+            assert_eq!(
+                [solid.bbox.min[0], solid.bbox.max[0]],
+                [0.0, 100.0],
+                "{what}"
+            );
+            within_bound(&solid, model_volume(&model), &what);
+        }
+    }
+}
+
+#[test]
+fn fin_cant_pivots_where_the_model_pivots() {
+    // Only the trailing end lifted 0.0000004 mm; and a collinear point on
+    // the root. The model and the export turn the fin about one point.
+    let mut shapes: Vec<(String, Vec<[f64; 2]>)> = vec![
+        (
+            "trailing end lifted".into(),
+            vec![[0.0, 0.0], [0.0, 0.04], [0.1, 0.04], [0.1, 4e-10]],
+        ),
+        (
+            "leading end lifted".into(),
+            vec![[0.0, 4e-10], [0.0, 0.04], [0.1, 0.04], [0.1, 0.0]],
+        ),
+    ];
+    shapes.extend(
+        collinear_root_cases()
+            .into_iter()
+            .map(|(n, p)| (n.to_string(), p)),
+    );
+    for (_, points) in shapes {
+        for cant in [5.0_f64.to_radians(), -0.07] {
+            let mut fins = common(FinCrossSection::Square, 0.003, None);
+            fins.cant = cant;
+            let model = kit_with(EvalShape::FreeformFinSet {
+                fins,
+                points: points.clone(),
+            });
+            let part = produced(&model);
+            placed_like_the_model(&model, &part);
+        }
+    }
+}
+
+#[test]
+fn fin_collinear_root_point_keeps_the_whole_root_and_its_tab() {
+    // The tab at 70 to 90 mm hangs from the root's aft half, which the
+    // first and last points alone (0 to 50 mm) leave out.
+    for (name, points) in collinear_root_cases() {
+        for section in SECTIONS {
+            let model = kit_with(EvalShape::FreeformFinSet {
+                fins: common(section, 0.003, Some([0.004, 0.02, 0.07])),
+                points: points.clone(),
+            });
+            let part = produced(&model);
+            let solid = meshed(&part.bodies[0]);
+            let what = format!("{name} {section:?}");
+            assert_eq!(solid.bbox.min[1], -4.0, "{what}");
+            assert_eq!(
+                [solid.bbox.min[0], solid.bbox.max[0]],
+                [0.0, 100.0],
+                "{what}"
+            );
+            within_bound(&solid, model_volume(&model), &what);
+        }
+    }
+}

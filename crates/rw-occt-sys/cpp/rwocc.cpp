@@ -65,6 +65,7 @@
 #include <gp_Circ.hxx>
 #include <gp_Pln.hxx>
 #include <gp_Trsf.hxx>
+#include <gp_Vec.hxx>
 
 #include <algorithm>
 #include <cmath>
@@ -189,7 +190,7 @@ std::string num(double v) {
 
 // ---------------------------------------------------------------- the format
 
-const uint32_t VERSION = 1;
+const uint32_t VERSION = 2;
 
 enum : uint32_t {
   MARK = 1,
@@ -238,6 +239,9 @@ const char* record_name(uint32_t code) {
   }
 }
 
+// No record.
+const size_t NONE = static_cast<size_t>(-1);
+
 struct Pt {
   double u, v;
 };
@@ -273,9 +277,9 @@ struct Seg {
   uint32_t kind = 0;
   bool ccw = false, reversed = false;
   Pt to{}, center{}, mid{};
-  double radius = 0, tol = 0;
+  double radius = 0, tol = 0, dev = 0;
   std::vector<Pt> fit, check;
-  std::vector<double> params;
+  std::vector<double> params, check_params;
 
   // Where the wire leaves the segment.
   Pt end() const { return kind == SEG_SPLINE ? (reversed ? fit.front() : fit.back()) : to; }
@@ -291,6 +295,11 @@ struct Rec {
   uint32_t count = 0; // face holes, loft sections, fuse and common operands, cutters
   V3 origin{}, dir{}; // revolve, prism
   Mat m{};            // transform
+  // Filled by the paper run. A wire: the revolve that sweeps its face, and
+  // the loft it is a section of (NONE when there is none). A loft: its
+  // sections' records, first section first.
+  size_t revolve = NONE, loft = NONE;
+  std::vector<size_t> sections;
 };
 
 // Reads little-endian fields by copying bytes; nothing is aligned.
@@ -381,9 +390,11 @@ Seg read_seg(Reader& in) {
       uint32_t nf = in.u32();
       uint32_t nc = in.u32();
       s.tol = in.f64();
+      s.dev = in.f64();
       if (nf < 2) bad_program("a spline needs two or more fit points");
-      if (nf > in.left() / 24 || nc > in.left() / 16) bad_program("the record's payload is shorter than its content needs");
+      if (nf > in.left() / 24 || nc > in.left() / 24) bad_program("the record's payload is shorter than its content needs");
       if (!(s.tol > 0.0)) bad_program("a spline needs a positive tolerance");
+      if (!(s.dev >= 0.0)) bad_program("a spline's sample deviation is negative");
       s.fit.reserve(nf);
       for (uint32_t i = 0; i < nf; i++) s.fit.push_back(in.pt());
       s.params.reserve(nf);
@@ -392,6 +403,16 @@ Seg read_seg(Reader& in) {
         if (!(s.params[i] > s.params[i - 1])) bad_program("a spline's parameters do not increase");
       s.check.reserve(nc);
       for (uint32_t i = 0; i < nc; i++) s.check.push_back(in.pt());
+      s.check_params.reserve(nc);
+      for (uint32_t i = 0; i < nc; i++) s.check_params.push_back(in.f64());
+      // Every check point lies strictly between two fit points, and no two
+      // samples share a parameter.
+      for (uint32_t i = 0; i < nc; i++) {
+        const double t = s.check_params[i];
+        if (i > 0 && !(t > s.check_params[i - 1])) bad_program("a spline's check parameters do not increase");
+        if (!(t > s.params.front() && t < s.params.back())) bad_program("a spline's check point lies outside its fit points");
+        if (std::binary_search(s.params.begin(), s.params.end(), t)) bad_program("a spline's check point has a fit point's parameter");
+      }
       break;
     }
     default:
@@ -477,7 +498,7 @@ bool same_section(const Rec& a, const Rec& b) {
   for (size_t i = 0; i < a.segs.size(); i++) {
     const Seg &s = a.segs[i], &t = b.segs[i];
     if (s.kind != t.kind || s.ccw != t.ccw || s.reversed != t.reversed) return false;
-    if (s.kind == SEG_SPLINE && s.params != t.params) return false;
+    if (s.kind == SEG_SPLINE && (s.params != t.params || s.check_params != t.check_params)) return false;
   }
   return true;
 }
@@ -540,17 +561,25 @@ std::vector<Rec> parse(const uint8_t* bytes, size_t len, Where& where) {
         stack.push_back(Slot{K_FACE, outer.wire});
         break;
       }
-      case REVOLVE:
+      case REVOLVE: {
+        size_t outer = pop(stack, K_FACE, "a face").wire;
+        recs[outer].revolve = i;
+        stack.push_back(Slot{K_SOLID, 0});
+        break;
+      }
       case PRISM:
         pop(stack, K_FACE, "a face");
         stack.push_back(Slot{K_SOLID, 0});
         break;
       case LOFT: {
         size_t first = 0;
+        r.sections.assign(r.count, NONE);
         for (uint32_t k = 0; k < r.count; k++) {
           size_t w = pop(stack, K_WIRE, "a wire for each section").wire;
           if (k == 0) first = w;
           if (!same_section(recs[first], recs[w])) bad_program("its sections do not share one segment list");
+          recs[w].loft = i;
+          r.sections[r.count - 1 - k] = w;
         }
         stack.push_back(Slot{K_SOLID, 0});
         break;
@@ -599,38 +628,263 @@ TopoDS_Edge edge_of(BRepBuilderAPI_MakeEdge&& make, size_t seg, const char* what
   return make.Edge();
 }
 
-// The interpolating spline of a segment, checked against its check points:
-// the curve passes through each fit point at its parameter, and no check
-// point may be further from it than the segment's tolerance (plan D35).
-occ::handle<Geom_BSplineCurve> spline_of(const Mat& frame, const Seg& s, size_t seg) {
-  const int nf = static_cast<int>(s.fit.size());
+// ---------------------------------------------------------------- splines
+//
+// A spline segment holds every sample of its curve: the fit points and, in
+// between, the check points, each at its parameter. The samples are on the
+// model's curve, and the polyline through them is within `dev` of it, so a
+// spline that stays within `tol - dev` of that polyline is within `tol` of
+// the curve. The walker interpolates the fit points, then measures the
+// spline (plan D35, R9.3):
+//
+// - each check point, a sample, may be at most `tol` from the spline;
+// - along the spline, at a quarter, a half and three quarters of the way
+//   between the parameters of each two neighbouring samples, the spline may
+//   be at most `tol - dev` from the polyline;
+// - a spline in a revolved wire stays on its samples' side of the axis.
+//
+// Where the spline misses between two neighbouring fit points, the check
+// point half way between them (by count) becomes a fit point too, and the
+// spline is fitted again. Where it misses between two neighbouring fit
+// points with nothing between them, the middle of their chord, at the
+// middle of their parameters, becomes a fit point: it is on the polyline,
+// so within `dev` of the curve, and it holds the spline to the chord
+// where the samples are too sparse for a cubic (a long straight run next
+// to a tight bend swings the spline far off both). The sections of one
+// loft share their parameters, so a point added to one section is added
+// to all of them, and they keep sharing their fit points. The ceiling: a
+// miss between two neighbouring fit points whose chord has been halved
+// MAX_SPLITS times, or whose parameters have no number between them. That
+// is a RWOCC_SPLINE_FIT failure.
+
+// Most halvings of the chord between two neighbouring samples: a span
+// 1/1024 of its chord long is far finer than any tolerance needs.
+const int MAX_SPLITS = 10;
+
+// One point a spline segment is fitted through or checked against, in the
+// curve's own order: a sample of the curve (depth 0), or the middle of a
+// chord between two, halved `depth` times.
+struct Sample {
+  gp_Pnt p;
+  double t;
+  int depth;
+};
+
+// The samples of a spline segment in space, fit and check points merged by
+// parameter (the parse made them strictly increasing), and which are fit
+// points.
+void samples_of(const Mat& frame, const Seg& s, std::vector<Sample>& out, std::vector<char>& fit) {
+  out.clear();
+  fit.clear();
+  size_t f = 0, c = 0;
+  while (f < s.fit.size() || c < s.check.size()) {
+    const bool take_fit = c == s.check.size() || (f < s.fit.size() && s.params[f] < s.check_params[c]);
+    if (take_fit) {
+      out.push_back(Sample{pnt(frame.at(s.fit[f])), s.params[f], 0});
+      fit.push_back(1);
+      f++;
+    } else {
+      out.push_back(Sample{pnt(frame.at(s.check[c])), s.check_params[c], 0});
+      fit.push_back(0);
+      c++;
+    }
+  }
+}
+
+// Distance from p to the segment from a to b.
+double chord_distance(const gp_Pnt& p, const gp_Pnt& a, const gp_Pnt& b) {
+  const gp_Vec ab(a, b), ap(a, p);
+  const double len2 = ab.SquareMagnitude();
+  double w = len2 > 0.0 ? ap.Dot(ab) / len2 : 0.0;
+  w = std::min(1.0, std::max(0.0, w));
+  return p.Distance(gp_Pnt(a.XYZ() + w * ab.XYZ()));
+}
+
+// The side of a revolve's axis a revolved wire lies on: points on that side
+// have a positive `side`.
+struct Side {
+  bool on = false;
+  gp_Pnt origin;
+  gp_Vec across;
+  double side(const gp_Pnt& p) const { return gp_Vec(origin, p).Dot(across); }
+};
+
+// The cubic (or lower) spline through the samples marked fit, at their
+// parameters.
+occ::handle<Geom_BSplineCurve> interpolate(const std::vector<Sample>& samples, const std::vector<char>& fit, size_t seg) {
+  const int nf = static_cast<int>(std::count(fit.begin(), fit.end(), 1));
   occ::handle<NCollection_HArray1<gp_Pnt>> points = new NCollection_HArray1<gp_Pnt>(1, nf);
   occ::handle<NCollection_HArray1<double>> params = new NCollection_HArray1<double>(1, nf);
-  for (int i = 0; i < nf; i++) {
-    points->SetValue(i + 1, pnt(frame.at(s.fit[i])));
-    params->SetValue(i + 1, s.params[i]);
+  int k = 1;
+  for (size_t i = 0; i < samples.size(); i++) {
+    if (!fit[i]) continue;
+    points->SetValue(k, samples[i].p);
+    params->SetValue(k, samples[i].t);
+    k++;
   }
-  GeomAPI_Interpolate fit(points, params, false, FIT_CONFUSION);
-  fit.Perform();
-  if (!fit.IsDone()) bad_geometry("segment " + std::to_string(seg) + ": no spline passes through its " + std::to_string(nf) + " fit points");
-  occ::handle<Geom_BSplineCurve> curve = fit.Curve();
+  GeomAPI_Interpolate make(points, params, false, FIT_CONFUSION);
+  make.Perform();
+  if (!make.IsDone()) bad_geometry("segment " + std::to_string(seg) + ": no spline passes through its " + std::to_string(nf) + " fit points");
+  return make.Curve();
+}
 
-  const gp_Pnt first = curve->StartPoint(), last = curve->EndPoint();
-  for (size_t k = 0; k < s.check.size(); k++) {
-    const gp_Pnt p = pnt(frame.at(s.check[k]));
-    double d = std::min(p.Distance(first), p.Distance(last));
-    GeomAPI_ProjectPointOnCurve foot(p, curve);
-    if (foot.NbPoints() > 0) d = std::min(d, foot.LowerDistance());
-    if (!(d <= s.tol))
-      fail(RWOCC_SPLINE_FIT, "segment " + std::to_string(seg) + ": the spline through " + std::to_string(nf) + " fit points is " +
-                               num(d) + " mm from check point " + std::to_string(k) + ", over the " + num(s.tol) + " mm tolerance");
+// How far a spline misses, and where.
+struct Miss {
+  double by = 0.0;  // the distance found
+  double may = 0.0; // what it may be
+  std::string what; // what was measured
+};
+
+// Marks the spans (index of the fit point that starts each) where `curve`
+// misses its samples, and keeps the worst miss relative to its bound.
+void misses(const occ::handle<Geom_BSplineCurve>& curve, const std::vector<Sample>& samples, const std::vector<char>& fit,
+            const Seg& s, const Side& axis, std::vector<char>& bad, Miss& worst) {
+  const size_t n = samples.size();
+  const double budget = s.tol - s.dev;
+  auto miss = [&](size_t span, double by, double may, const char* what) {
+    bad[span] = 1;
+    if (worst.may <= 0.0 || by / std::max(may, 1e-300) > worst.by / std::max(worst.may, 1e-300)) worst = Miss{by, may, what};
+  };
+  size_t span = 0;
+  for (size_t i = 0; i + 1 < n; i++) {
+    if (i > 0 && fit[i]) span = i;
+    const double t0 = samples[i].t, t1 = samples[i + 1].t;
+    // A check point, a sample of the curve: the spline near its parameter
+    // must come within the tolerance of it. (A chord's middle is always a
+    // fit point.)
+    if (i > 0 && !fit[i]) {
+      const gp_Pnt& p = samples[i].p;
+      double d = p.Distance(curve->Value(samples[i].t));
+      GeomAPI_ProjectPointOnCurve foot(p, curve, samples[i - 1].t, t1);
+      if (foot.NbPoints() > 0) d = std::min(d, foot.LowerDistance());
+      if (!(d <= s.tol)) miss(span, d, s.tol, "from a sample of the curve");
+    }
+    for (double w : {0.25, 0.5, 0.75}) {
+      const gp_Pnt q = curve->Value(t0 + w * (t1 - t0));
+      double d = HUGE_VAL;
+      const size_t lo = i >= 2 ? i - 2 : 0, hi = std::min(n - 2, i + 2);
+      for (size_t c = lo; c <= hi; c++) d = std::min(d, chord_distance(q, samples[c].p, samples[c + 1].p));
+      if (!(d <= budget)) miss(span, d, budget, "from the polyline through the samples");
+      if (axis.on && axis.side(q) < -AXIS_TOL) miss(span, -axis.side(q), 0.0, "across the axis it is revolved about");
+    }
   }
-  return curve;
+}
+
+// Fits one spline segment of each record in `group` (one record, or every
+// section of a loft) with one shared choice of fit points, refined until
+// every spline holds its samples. Returns the curves, in group order.
+std::vector<occ::handle<Geom_BSplineCurve>> fit_splines(const std::vector<const Rec*>& group, const std::vector<Side>& axes, size_t seg) {
+  std::vector<std::vector<Sample>> samples(group.size());
+  std::vector<char> fit, own;
+  for (size_t g = 0; g < group.size(); g++) {
+    samples_of(group[g]->frame, group[g]->segs[seg], samples[g], g == 0 ? fit : own);
+    if (g > 0 && (own != fit || samples[g].size() != samples[0].size()))
+      bad_program("the sections of a loft do not split segment " + std::to_string(seg) + " into the same fit and check points");
+  }
+  const size_t samples_in = fit.size();
+  {
+    // Samples further from their curve than the whole tolerance leave the
+    // spline nothing: no fit through them can be shown to hold it.
+    const Seg& s = group[0]->segs[seg];
+    if (!(s.dev < s.tol))
+      fail(RWOCC_SPLINE_FIT, "segment " + std::to_string(seg) + ": the samples of the curve may be " + num(s.dev) +
+                                 " mm off it, which leaves nothing of the " + num(s.tol) + " mm tolerance for the spline");
+  }
+  std::vector<occ::handle<Geom_BSplineCurve>> curves(group.size());
+  for (;;) {
+    const size_t n = fit.size();
+    std::vector<char> bad(n, 0);
+    Miss worst;
+    for (size_t g = 0; g < group.size(); g++) {
+      curves[g] = interpolate(samples[g], fit, seg);
+      misses(curves[g], samples[g], fit, group[g]->segs[seg], axes[g], bad, worst);
+    }
+    if (std::find(bad.begin(), bad.end(), 1) == bad.end()) return curves;
+    // Refine every span that missed: its middle check point becomes a fit
+    // point, or, with none, the middle of its chord is added as one.
+    std::vector<size_t> split; // spans (by first index) whose chord is halved
+    for (size_t a = 0; a < n; a++) {
+      if (!bad[a]) continue;
+      size_t b = a + 1;
+      while (b < n && !fit[b]) b++;
+      if (b - a > 1) {
+        fit[a + (b - a) / 2] = 1;
+        continue;
+      }
+      const Sample &p = samples[0][a], &q = samples[0][b];
+      const double mid = 0.5 * (p.t + q.t);
+      if (std::max(p.depth, q.depth) >= MAX_SPLITS || !(mid > p.t && mid < q.t)) {
+        const Seg& s = group[0]->segs[seg];
+        std::string bound = worst.may > 0.0 ? ", over the " + num(worst.may) + " mm it may be" : "";
+        if (worst.may > 0.0 && s.dev > 0.0)
+          bound += " (the " + num(s.tol) + " mm tolerance less the " + num(s.dev) + " mm the samples may be off the curve)";
+        fail(RWOCC_SPLINE_FIT, "segment " + std::to_string(seg) + ": the spline through all " + std::to_string(samples_in) +
+                                   " samples of the curve, refined as far as it goes, is " + num(worst.by) + " mm " + worst.what + bound);
+      }
+      split.push_back(a);
+    }
+    if (split.empty()) continue;
+    // Insert from the end, so the indices before stay put.
+    for (size_t k = split.size(); k-- > 0;) {
+      const size_t a = split[k];
+      for (std::vector<Sample>& list : samples) {
+        const Sample &p = list[a], &q = list[a + 1];
+        const Sample m{gp_Pnt(0.5 * (p.p.XYZ() + q.p.XYZ())), 0.5 * (p.t + q.t), std::max(p.depth, q.depth) + 1};
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(a) + 1, m);
+      }
+      fit.insert(fit.begin() + static_cast<std::ptrdiff_t>(a) + 1, 1);
+    }
+  }
+}
+
+// The side of the axis the revolve `rev` sweeps wire record `w` about, from
+// the wire's samples, fit and check points alike.
+Side side_of(const Rec& w, const Rec& rev) {
+  Side out;
+  out.origin = pnt(rev.origin);
+  const V3 a = cross(w.frame.col(2), rev.dir);
+  out.across = gp_Vec(a.x, a.y, a.z);
+  double far = 0.0;
+  auto see = [&](Pt p) {
+    const double d = out.side(pnt(w.frame.at(p)));
+    if (std::fabs(d) > std::fabs(far)) far = d;
+  };
+  see(w.start);
+  for (const Seg& s : w.segs) {
+    for (Pt p : s.fit) see(p);
+    for (Pt p : s.check) see(p);
+    if (s.kind != SEG_SPLINE) see(s.to);
+  }
+  if (std::fabs(far) > AXIS_TOL) {
+    out.on = true;
+    if (far < 0.0) out.across.Reverse();
+  }
+  return out;
+}
+
+// The fitted curves of every spline segment of wire record `i`, by segment
+// (null for the others); for a loft's section, every section of that loft
+// is fitted with it. `fitted` holds them by record.
+void fit_record(const std::vector<Rec>& recs, size_t i, std::vector<std::vector<occ::handle<Geom_BSplineCurve>>>& fitted) {
+  if (!fitted[i].empty()) return;
+  std::vector<size_t> group = recs[i].loft == NONE ? std::vector<size_t>{i} : recs[recs[i].loft].sections;
+  std::vector<const Rec*> members;
+  std::vector<Side> axes;
+  for (size_t g : group) {
+    members.push_back(&recs[g]);
+    axes.push_back(recs[g].revolve == NONE ? Side{} : side_of(recs[g], recs[recs[g].revolve]));
+    fitted[g].assign(recs[g].segs.size(), occ::handle<Geom_BSplineCurve>());
+  }
+  for (size_t seg = 0; seg < recs[i].segs.size(); seg++) {
+    if (recs[i].segs[seg].kind != SEG_SPLINE) continue;
+    std::vector<occ::handle<Geom_BSplineCurve>> curves = fit_splines(members, axes, seg);
+    for (size_t g = 0; g < group.size(); g++) fitted[group[g]][seg] = curves[g];
+  }
 }
 
 // A closed wire from a wire record. The wire's corners are shared vertices,
 // so it is closed by construction and not by a tolerance.
-TopoDS_Wire wire_of(const Rec& r, std::vector<TopoDS_Edge>& edges) {
+TopoDS_Wire wire_of(const Rec& r, const std::vector<occ::handle<Geom_BSplineCurve>>& curves, std::vector<TopoDS_Edge>& edges) {
   const size_t n = r.segs.size();
   std::vector<Pt> at(n + 1);
   at[0] = r.start;
@@ -655,8 +909,7 @@ TopoDS_Wire wire_of(const Rec& r, std::vector<TopoDS_Edge>& edges) {
       edge = edge_of(BRepBuilderAPI_MakeEdge(arc.Value(), s.reversed ? to : from, s.reversed ? from : to), i, "an arc");
       if (s.reversed) edge.Reverse();
     } else {
-      occ::handle<Geom_BSplineCurve> curve = spline_of(r.frame, s, i);
-      edge = edge_of(BRepBuilderAPI_MakeEdge(curve, s.reversed ? to : from, s.reversed ? from : to), i, "a spline");
+      edge = edge_of(BRepBuilderAPI_MakeEdge(curves[i], s.reversed ? to : from, s.reversed ? from : to), i, "a spline");
       if (s.reversed) edge.Reverse();
     }
     wire.Add(edge);
@@ -713,6 +966,7 @@ std::vector<V3> control_points(const Rec& r) {
   for (const Seg& s : r.segs) {
     if (s.kind == SEG_SPLINE) {
       for (Pt p : s.fit) out.push_back(r.frame.at(p));
+      for (Pt p : s.check) out.push_back(r.frame.at(p));
     } else {
       if (s.kind == SEG_ARC) out.push_back(r.frame.at(s.mid));
       out.push_back(r.frame.at(s.to));
@@ -820,6 +1074,7 @@ TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
     return out;
   };
   where = Where{};
+  std::vector<std::vector<occ::handle<Geom_BSplineCurve>>> fitted(recs.size());
   for (size_t i = 0; i < recs.size(); i++) {
     const Rec& r = recs[i];
     where.record = static_cast<uint32_t>(i);
@@ -830,7 +1085,8 @@ TopoDS_Shape run(const std::vector<Rec>& recs, Where& where) {
         break;
       case WIRE: {
         std::vector<TopoDS_Edge> edges;
-        TopoDS_Wire w = wire_of(r, edges);
+        fit_record(recs, i, fitted);
+        TopoDS_Wire w = wire_of(r, fitted[i], edges);
         stack.push_back(Item{K_WIRE, w, &r, std::move(edges)});
         break;
       }
@@ -986,6 +1242,18 @@ void check(const TopoDS_Shape& shape, RwCheck& out, uint32_t* shells_per_solid, 
 
 occ::handle<TCollection_HAsciiString> text(const char* s) { return new TCollection_HAsciiString(s ? s : ""); }
 
+// The read-back's shape fixing: the reader's defaults with every repair
+// that would change the file's geometry or topology turned off.
+DE_ShapeFixParameters read_back_fixes() {
+  DE_ShapeFixParameters p = DESTEP_Parameters::GetDefaultShapeFixParameters();
+  using M = DE_ShapeFixParameters::FixMode;
+  for (M* mode : {&p.FixSelfIntersectionMode, &p.FixIntersectingWiresMode, &p.FixLoopWiresMode, &p.FixSelfIntersectingEdgeMode,
+                  &p.FixIntersectingEdgesMode, &p.FixNonAdjacentIntersectingEdgesMode, &p.FixSmallAreaWireMode,
+                  &p.RemoveSmallAreaFaceMode, &p.FixSplitFaceMode, &p.FixSmallMode})
+    *mode = M::NotFix;
+  return p;
+}
+
 } // namespace
 
 extern "C" {
@@ -1086,6 +1354,16 @@ RwSolid* rwocc_read_step(const uint8_t* bytes, size_t len) {
     DESTEP_Parameters params;
     STEPControl_Reader reader;
     if (reader.ReadStream("memory", params, is) != IFSelect_RetDone) fail(RWOCC_READ, "the bytes are not a STEP file the kernel can read");
+    // The reader's shape processing stays on for what a STEP file never
+    // holds and the kernel needs (the edge at a pole, a seam's second
+    // curve, curves in each face's parameters): read without any of it,
+    // a revolved face's wire does not close and its volume comes out
+    // negative. Off are the repairs that change what the file says, which
+    // are also most of the read's time (resolving self-intersections cost
+    // minutes on a long freeform outline): crossing or looping wires and
+    // edges, and small faces or wires dropped or faces split. A file with
+    // such a fault then reads back with it, and the check sees it.
+    reader.SetShapeFixParameters(read_back_fixes());
     reader.TransferRoots();
     if (reader.NbShapes() < 1) fail(RWOCC_READ, "the STEP file holds no shape");
     TopoDS_Shape shape = reader.OneShape();

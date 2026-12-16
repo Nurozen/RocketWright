@@ -21,14 +21,17 @@
 //! takes that part as its parent with `inner` containment, so mass, the cut
 //! preview and the part export all remove the hole from the ring and not from
 //! the tube around it. It applies to the kinds the `inner` rule allows inside
-//! a body tube, and to a target that is not a cut itself; any other cut, and
-//! every non-cut child, resolves as above. What follows from the new parent:
+//! a body tube, to a cutter that gives its own `od` when its kind would take
+//! it from the parent's bore (these three parents have none), and to a
+//! target that is not a cut itself. Any other cut, and every non-cut child,
+//! resolves as above, so a project written before D10 resolves as it did:
 //!
-//! - `od` and `radial = "inner"` default from the parent's bore, and these
-//!   three parents have none: a ring, bulkhead or engine block used as the
-//!   cutter must give `od`, else `RW-E061`.
-//! - a part attached to such a cut's anchor becomes the cut's sibling, a
-//!   child of the ring. A second cut passes; anything else is `RW-E030`.
+//! - a ring cut with no `od` stays in the tube around the ring and takes the
+//!   tube's bore, as it always did;
+//! - a second cut placed against a ring cut's anchor lands in the ring with
+//!   it; a part that is not a cut (or a cut with no `od`), placed there,
+//!   resolves as if the ring cut were where it was before D10 (the ring's
+//!   sibling in the tube);
 //! - the ring gains a child, so the cut follows the ring in tree order and
 //!   falls under the ring's subtree override.
 
@@ -37,7 +40,7 @@ use std::collections::BTreeMap;
 use crate::anchors::{default_at, type_has_anchor};
 use crate::containment::{BODY, CONTAINERS, allowed, can_be_root, natural_kind, parents_of};
 use crate::diag::{self, Diagnostic};
-use crate::types::{AnchorKind, Component, ComponentType, anchor_kind};
+use crate::types::{AnchorKind, Component, ComponentKind, ComponentType, anchor_kind};
 
 /// One component's place in the tree.
 #[derive(Debug, Clone, PartialEq)]
@@ -80,6 +83,17 @@ const CUT_PARENTS: &[ComponentType] = &[
     ComponentType::Bulkhead,
     ComponentType::EngineBlock,
 ];
+
+/// True for a component whose `od` is left to default from its parent's
+/// bore: a centering ring, bulkhead or engine block with no `od`.
+fn od_from_bore(kind: &ComponentKind) -> bool {
+    match kind {
+        ComponentKind::CenteringRing(c) => c.od.is_none(),
+        ComponentKind::Bulkhead(c) => c.od.is_none(),
+        ComponentKind::EngineBlock(c) => c.od.is_none(),
+        _ => false,
+    }
+}
 
 fn names(ts: &[ComponentType]) -> String {
     ts.iter().map(|t| t.name()).collect::<Vec<_>>().join(", ")
@@ -300,25 +314,39 @@ pub fn derive(components: &BTreeMap<String, Component>, diags: &mut Vec<Diagnost
 
     // Parents and containment, targets first.
     let order = tree.order.clone();
+    // The parent and containment each D10 cut would have had without D10:
+    // a part that is not a cut (or a cut that D10 leaves out, with no
+    // `od`), placed against such a cut's anchor, resolves through these, as
+    // it did before.
+    let mut plain: BTreeMap<String, (Option<String>, AnchorKind)> = BTreeMap::new();
     for id in &order {
         let Some((tid, tanchor)) = tree.nodes[id].target.clone() else {
             continue;
         };
         let ty = tree.nodes[id].ty;
-        let tnode = tree.nodes[&tid].clone();
+        let mut tnode = tree.nodes[&tid].clone();
+        if (!components[id].cut || od_from_bore(&components[id].kind))
+            && let Some((p, k)) = plain.get(&tid)
+        {
+            tnode.parent.clone_from(p);
+            tnode.containment = *k;
+        }
         let akind = anchor_kind(&tanchor);
         // D10: a cut names the ring, bulkhead or engine block it removes
         // material from. A target that is itself a cut is only a position
-        // reference and resolves by the rules below.
+        // reference and resolves by the rules below. A cut whose `od` would
+        // come from its parent's bore resolves by those rules too: these
+        // parents have no bore.
         let cuts_solid = |pid: &str, pty: ComponentType| {
             components[id].cut
                 && CUT_PARENTS.contains(&pty)
                 && !components[pid].cut
+                && !od_from_bore(&components[id].kind)
                 && allowed(ComponentType::BodyTube, ty, AnchorKind::Inner)
         };
-        let (parent, kind) = if cuts_solid(&tid, tnode.ty)
-            || (akind == AnchorKind::Inner && CONTAINERS.contains(&tnode.ty))
-        {
+        let d10 = cuts_solid(&tid, tnode.ty);
+        // The rules other than D10.
+        let (parent, kind) = if akind == AnchorKind::Inner && CONTAINERS.contains(&tnode.ty) {
             (tid.clone(), AnchorKind::Inner)
         } else if akind == AnchorKind::Surface && BODY.contains(&tnode.ty) {
             (tid.clone(), AnchorKind::Surface)
@@ -329,6 +357,12 @@ pub fn derive(components: &BTreeMap<String, Component>, diags: &mut Vec<Diagnost
                 tnode.parent.clone().unwrap_or(tid.clone()),
                 natural_kind(ty),
             )
+        };
+        let (parent, kind) = if d10 {
+            plain.insert(id.clone(), (Some(parent), kind));
+            (tid.clone(), AnchorKind::Inner)
+        } else {
+            (parent, kind)
         };
         let pty = tree.nodes[&parent].ty;
         // The cut pair is not in the rule table, which lists what may sit
@@ -568,44 +602,76 @@ mod tests {
         assert!(t.children("plate").is_empty());
     }
 
-    /// Side effect: a part placed against a ring cut's anchor becomes the
-    /// cut's sibling, so its parent is the ring. A second cut is accepted
-    /// there; a real part is `RW-E030`, where it used to land in the tube.
+    /// Only cuts take a ring cut's parent the new way: a second cut placed
+    /// against a ring cut's anchor lands in the ring with it, and a real
+    /// part placed there resolves as it did before D10, as the ring's
+    /// sibling in the tube, with no diagnostic (an old project stays valid).
     #[test]
-    fn a_part_attached_to_a_ring_cut_lands_in_the_ring() {
+    fn a_part_attached_to_a_ring_cut_resolves_as_before() {
         let c = with_solids(json!({
             "vent": hole("ring.fore", true),
             "vent2": hole("vent.fore", true),
-            "shelf": hole("vent.fore", false),
+            "shelf": {"type": "bulkhead", "attach": {"to": "vent.fore", "at": "aft"}, "length": "3 mm"},
+            "pipe": {"type": "inner_tube", "attach": {"to": "vent.aft", "at": "fore"},
+                "length": "10 mm", "od": "10 mm"},
+            "in_block": hole("block.fore", true),
+            "by_block_cut": hole("in_block.fore", false),
         }));
         let mut d = Vec::new();
         let t = derive(&c, &mut d);
-        assert_eq!(
-            parent_of(&t, "vent2"),
-            (Some("ring".to_string()), AnchorKind::Inner)
-        );
-        assert_eq!(
-            parent_of(&t, "shelf"),
-            (Some("ring".to_string()), AnchorKind::Inner)
-        );
-        let got: Vec<(&str, &str, &str)> = d
-            .iter()
-            .map(|x| {
-                (
-                    x.code.as_str(),
-                    x.path.as_deref().unwrap(),
-                    x.message.as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            got,
-            vec![(
-                "RW-E030",
-                "/c/shelf/attach/to",
-                "a bulkhead cannot sit in a centering_ring (inner containment)"
-            )]
-        );
+        assert!(d.is_empty(), "{d:?}");
+        for (id, parent) in [
+            ("vent", "ring"),
+            ("vent2", "ring"),
+            ("shelf", "body"),
+            ("pipe", "body"),
+            ("in_block", "block"),
+            ("by_block_cut", "mount"),
+        ] {
+            assert_eq!(
+                parent_of(&t, id),
+                (Some(parent.to_string()), AnchorKind::Inner),
+                "{id}"
+            );
+        }
+    }
+
+    /// A ring cut with no `od` takes its parent's bore, and a ring has
+    /// none: such a cut resolves as it did before D10, in the tube around
+    /// the ring, so an old project stays valid. With an `od` it cuts the
+    /// ring.
+    #[test]
+    fn a_ring_cut_without_od_resolves_as_before() {
+        let bare = |to: &str| {
+            json!({"type": "bulkhead", "attach": {"to": to, "at": "fore"}, "cut": true,
+                "length": "3 mm"})
+        };
+        let c = with_solids(json!({
+            "bare": bare("ring.fore"),
+            "bare_block": bare("block.fore"),
+            "bare_ring": {"type": "centering_ring", "attach": {"to": "plate.fore", "at": "fore"},
+                "cut": true, "length": "3 mm", "id": "4 mm"},
+            "sized": hole("ring.aft", true),
+            "after_bare": hole("bare.fore", true),
+            "bare_after_sized": bare("sized.fore"),
+        }));
+        let mut d = Vec::new();
+        let t = derive(&c, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        for (id, parent) in [
+            ("bare", "body"),
+            ("bare_block", "mount"),
+            ("bare_ring", "body"),
+            ("sized", "ring"),
+            ("after_bare", "body"),
+            ("bare_after_sized", "body"),
+        ] {
+            assert_eq!(
+                parent_of(&t, id),
+                (Some(parent.to_string()), AnchorKind::Inner),
+                "{id}"
+            );
+        }
     }
 
     /// A cut in a tube that another cut is placed against is a position

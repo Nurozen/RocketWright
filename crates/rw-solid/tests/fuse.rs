@@ -577,12 +577,20 @@ fn fuse_kit_lug_rib_joins_the_body_and_keeps_the_bore_clear() {
         panic!("a merge is a union");
     };
     let ids: Vec<&str> = operands.iter().map(|n| n.id.as_str()).collect();
-    assert_eq!(ids, ["body/slotted", "lug/instance-1", "lug/fuse-1"]);
-    assert_eq!(operands[2].source.as_deref(), Some("lug"));
+    assert_eq!(ids, ["body/slotted", "lug/fused-1"]);
+    // The lug and its rib are one operand, fused before the tube (the
+    // exact kernel cannot fuse the lug's tangent line with the tube).
+    let Op::Union(lug_and_rib) = &operands[1].op else {
+        panic!("the lug and its rib are a union");
+    };
+    let ids: Vec<&str> = lug_and_rib.iter().map(|n| n.id.as_str()).collect();
+    assert_eq!(ids, ["lug/instance-1", "lug/fuse-1"]);
+    assert_eq!(operands[1].source.as_deref(), Some("lug"));
+    assert_eq!(lug_and_rib[1].source.as_deref(), Some("lug"));
     // The rib in its own frame: the lug's 40 mm, 5 mm wide (half the lug's
     // 10 mm), from 1 mm inside the body's 49 mm surface up to the middle of
     // the lug's wall under its axis, 54 - 4.5 mm out.
-    let Op::Transform { m: frame, child } = &operands[2].op else {
+    let Op::Transform { m: frame, child } = &lug_and_rib[1].op else {
         panic!("the rib is placed by one transform");
     };
     let b = bounds(child, &IDENTITY).unwrap();
@@ -590,7 +598,7 @@ fn fuse_kit_lug_rib_joins_the_body_and_keeps_the_bore_clear() {
     assert_eq!(b.max, [280.0, 49.5, 2.5]);
     // It points from the body axis through the lug's axis (to the grid the
     // lug's shift is rounded to).
-    let Op::Transform { m: lug, .. } = &operands[1].op else {
+    let Op::Transform { m: lug, .. } = &lug_and_rib[0].op else {
         panic!("the lug is placed by one transform");
     };
     let axis = apply(frame, [260.0, 54.0, 0.0]);
@@ -617,7 +625,12 @@ fn fuse_kit_lug_rib_joins_the_body_and_keeps_the_bore_clear() {
     let corner = radial_probe(roll, [245.0, 275.0], [49.05, 49.2], [1.8, 2.4]);
     let filled = shared_volume(&m.tree, corner.clone(), &opts);
     assert!((filled - 30.0 * 0.15 * 0.6).abs() < 1e-6, "{filled}");
-    assert_eq!(shared_volume(&first_operands(&m, 2), corner, &opts), 0.0);
+    let without_rib = Node::new(
+        "some",
+        None,
+        Op::Union(vec![operands[0].clone(), lug_and_rib[0].clone()]),
+    );
+    assert_eq!(shared_volume(&without_rib, corner, &opts), 0.0);
     // The lug's bore stays clear along its whole length.
     let bore = radial_probe(roll, [240.5, 279.5], [51.0, 57.0], [-2.0, 2.0]);
     assert_eq!(shared_volume(&m.tree, bore, &opts), 0.0);
@@ -675,5 +688,544 @@ fn counted(solid: &MeshSolid) -> Topology {
     Topology {
         solids: solid.parts,
         shells: shell_count(&solid.positions, &solid.triangles).expect("shells"),
+    }
+}
+
+// ------------------------------------------------- tapered and curved parents
+
+/// The kit with `extra` appended, `n` components in all.
+fn kit_plus(extra: &str, n: usize) -> EvaluatedModel {
+    model_of(&format!("{KIT}{extra}"), n)
+}
+
+fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a rw_model::EvalComponent {
+    model.components.iter().find(|c| c.id == id).unwrap()
+}
+
+/// The outer radius the model draws `id` with at the body-frame station
+/// `x`, millimetres (`rw_geom::meridian::model_outer`).
+fn surface_mm(model: &EvaluatedModel, id: &str, x: f64) -> f64 {
+    let c = component(model, id);
+    let outer = rw_geom::meridian::model_outer(&c.shape);
+    1000.0 * rw_geom::meridian::model_radius_at(&outer, x / 1000.0 - c.x_fore).expect("on the part")
+}
+
+/// The node `id` anywhere in `tree`.
+fn find<'a>(tree: &'a Node, id: &str) -> Option<&'a Node> {
+    if tree.id == id {
+        return Some(tree);
+    }
+    match &tree.op {
+        Op::Transform { child, .. } => find(child, id),
+        Op::Union(nodes) | Op::Intersection(nodes) => nodes.iter().find_map(|n| find(n, id)),
+        Op::Difference { base, cutters } => {
+            find(base, id).or_else(|| cutters.iter().find_map(|n| find(n, id)))
+        }
+        _ => None,
+    }
+}
+
+/// `node` alone as a tree a probe can be intersected with.
+fn alone(node: &Node) -> Node {
+    Node::new("alone", None, Op::Union(vec![node.clone()]))
+}
+
+/// The roll of the first point an instance transform moves, about the
+/// body axis.
+fn roll_of_instance(m: &Merged, id: &str) -> f64 {
+    let node = find(&m.tree, id).unwrap_or_else(|| panic!("no node {id}"));
+    let Op::Transform { m: frame, .. } = &node.op else {
+        panic!("{id} is placed by one transform");
+    };
+    roll_of(apply(frame, [0.0, 0.0, 0.0]))
+}
+
+/// The extension `ext` of a merge never goes deeper into its parent than the
+/// fuse depth `depth` below the parent's surface `s(x)`, at each station of
+/// `stations` (a window of 1 mm, its top `0.05 mm` under the shallowest
+/// `s - depth` in it); and the merged solid fills the 0.1 mm just above the
+/// surface at each station of `fill` (where the part stands off it).
+#[allow(clippy::too_many_arguments)]
+fn follows_the_parent(
+    m: &Merged,
+    model: &EvaluatedModel,
+    parent: &str,
+    ext: &str,
+    roll: f64,
+    depth: f64,
+    stations: &[f64],
+    fill: &[f64],
+) {
+    let opts = options(m);
+    let s = |x: f64| surface_mm(model, parent, x);
+    let window = |x: f64| [x - 0.5, x + 0.5];
+    let ext_node = find(&m.tree, ext).unwrap_or_else(|| panic!("no extension {ext}"));
+    for &x in stations {
+        let low = s(x - 0.5).min(s(x + 0.5));
+        let deep = radial_probe(
+            roll,
+            window(x),
+            [low - 2.4, low - depth - 0.05],
+            [-0.5, 0.5],
+        );
+        let v = shared_volume(&alone(ext_node), deep, &opts);
+        assert_eq!(v, 0.0, "{ext} reaches deeper than {depth} mm at {x} mm");
+    }
+    for &x in fill {
+        let high = s(x - 0.5).max(s(x + 0.5));
+        let gap = radial_probe(roll, window(x), [high + 0.05, high + 0.15], [-0.5, 0.5]);
+        let v = shared_volume(&m.tree, gap, &opts);
+        assert!(
+            (v - 0.1).abs() < 1e-6,
+            "{ext}: the gap over the surface at {x} mm is filled {v} of 0.1 mm^3"
+        );
+    }
+}
+
+/// One part, and files a slicer takes, in both placements.
+fn one_part(m: &Merged) {
+    let opts = options(m);
+    let design = meshed(&m.tree, &opts);
+    check_merged(&m.tree, &design, &opts).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(design.parts, 1, "{}", m.name);
+    stl(&design, &m.name).unwrap_or_else(|e| panic!("{e}"));
+    let (_, _, solid) = printed(m);
+    assert_eq!(solid.parts, 1, "{}", m.name);
+    stl(&solid, &m.name).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// A conical transition 100 mm long, 100 mm to 50 mm across with a
+/// 2 mm wall, after the kit's boattail (station 480 mm), and a 40 mm lug
+/// 10 mm behind its fore end.
+const TAPERED_LUG: &str = r#"
+[c.tr]
+type = "transition"
+name = "Taper"
+attach = { to = "boattail.aft" }
+shape = "conical"
+length = "100 mm"
+fore_od = "100 mm"
+aft_od = "50 mm"
+thickness = "2 mm"
+
+[c.tlug]
+type = "launch_lug"
+name = "Taper lug"
+attach = { to = "tr.fore", at = "fore", offset = "10 mm" }
+length = "40 mm"
+od = "10 mm"
+id = "8 mm"
+"#;
+
+#[test]
+fn fuse_lug_rib_follows_a_tapered_parent() {
+    let model = kit_plus(TAPERED_LUG, 16);
+    let m = merged(&model, &["tr", "tlug"]);
+    one_part(&m);
+    let roll = roll_of_instance(&m, "tlug/instance-1");
+    // The model stands the lug's axis 52.5 mm out, so it meets the cone
+    // (47.5 mm at station 490) at its fore end; aft of that the cone falls
+    // away to 37.5 mm, and the rib must reach down to it all the way. The
+    // old rib, at the cone's radius in the lug's middle, went 2.7 mm into
+    // the bore at the fore end and stopped short of the cone aft.
+    let axis = component(&model, "tlug").radial * 1000.0;
+    assert!((axis - 52.5).abs() < 1e-9, "{axis}");
+    follows_the_parent(
+        &m,
+        &model,
+        "tr",
+        "tlug/fuse-1",
+        roll,
+        1.0,
+        &[491.0, 500.0, 510.0, 520.0, 529.0],
+        &[495.0, 505.0, 515.0, 529.0],
+    );
+    // The lug's bore stays clear.
+    let bore = || radial_probe(roll, [490.5, 529.5], [axis - 3.6, axis + 3.6], [-1.5, 1.5]);
+    let opts = options(&m);
+    let lug_bore = shared_volume(&m.tree, bore(), &opts);
+    // Fore of its middle the lug is in the cone's wall, as the model has it.
+    let wall_only = shared_volume(
+        &alone(find(&m.tree, "tr").expect("the transition")),
+        bore(),
+        &opts,
+    );
+    assert!(
+        (lug_bore - wall_only).abs() < 1e-6,
+        "{lug_bore} {wall_only}"
+    );
+}
+
+#[test]
+fn fuse_lug_rib_follows_a_curved_parent() {
+    // An ogive transition narrowing aft, 120 mm long, 100 mm to 60 mm
+    // across with a 2 mm wall, and a lug 20 mm behind its fore end.
+    let extra = r#"
+[c.og]
+type = "transition"
+name = "Ogive flare"
+attach = { to = "boattail.aft" }
+shape = "ogive"
+shape_param = 1.0
+length = "120 mm"
+fore_od = "100 mm"
+aft_od = "60 mm"
+thickness = "2 mm"
+
+[c.olug]
+type = "launch_lug"
+name = "Flare lug"
+attach = { to = "og.fore", at = "fore", offset = "20 mm" }
+length = "40 mm"
+od = "10 mm"
+id = "8 mm"
+"#;
+    let model = kit_plus(extra, 16);
+    let m = merged(&model, &["og", "olug"]);
+    one_part(&m);
+    let roll = roll_of_instance(&m, "olug/instance-1");
+    let s = |x: f64| surface_mm(&model, "og", x);
+    let bottom = component(&model, "olug").radial * 1000.0 - 5.0;
+    // Where the lug stands off the curve, the rib fills the gap.
+    let fill: Vec<f64> = [501.0, 510.0, 520.0, 530.0, 539.0]
+        .into_iter()
+        .filter(|&x| s(x - 0.5).max(s(x + 0.5)) + 0.2 < bottom)
+        .collect();
+    assert!(!fill.is_empty(), "the lug stands off the curve somewhere");
+    follows_the_parent(
+        &m,
+        &model,
+        "og",
+        "olug/fuse-1",
+        roll,
+        1.0,
+        &[501.0, 510.0, 520.0, 530.0, 539.0],
+        &fill,
+    );
+}
+
+/// Three square fins 10 mm behind the boattail's fore end; `tab` is their
+/// tab table (or nothing).
+fn boattail_fins(tab: &str) -> String {
+    boattail_fins_as("square", "0 deg", tab)
+}
+
+/// [`boattail_fins`] with the given section and cant.
+fn boattail_fins_as(section: &str, cant: &str, tab: &str) -> String {
+    format!(
+        r#"
+[c.bfins]
+type = "trapezoidal_fin_set"
+name = "Boattail fins"
+attach = {{ to = "boattail.fore", at = "root_le", offset = "10 mm" }}
+count = 3
+root_chord = "40 mm"
+tip_chord = "20 mm"
+span = "30 mm"
+sweep = "10 mm"
+thickness = "3 mm"
+cross_section = "{section}"
+cant = "{cant}"
+{tab}
+"#
+    )
+}
+
+#[test]
+fn fuse_fin_root_follows_a_boattail() {
+    let model = kit_plus(&boattail_fins(""), 15);
+    let m = merged(&model, &["boattail", "bfins"]);
+    one_part(&m);
+    // The root runs from station 430 to 470 mm at the cone's radius at its
+    // middle, 39.5 mm: the leading edge is in the wall, the trailing edge
+    // stands 3 mm off the cone.
+    for k in 1..=3 {
+        let roll = roll_of_instance(&m, &format!("bfins/instance-{k}"));
+        follows_the_parent(
+            &m,
+            &model,
+            "boattail",
+            &format!("bfins/fuse-{k}"),
+            roll,
+            1.0,
+            &[431.0, 440.0, 450.0, 460.0, 469.0],
+            &[455.0, 462.0, 469.0],
+        );
+    }
+}
+
+#[test]
+fn fuse_button_base_follows_a_boattail() {
+    let extra = r#"
+[c.bbtn]
+type = "rail_button"
+name = "Boattail button"
+attach = { to = "boattail.fore", at = "fore", offset = "25 mm" }
+od = "11 mm"
+id = "6 mm"
+height = "10 mm"
+"#;
+    let model = kit_plus(extra, 15);
+    let m = merged(&model, &["boattail", "bbtn"]);
+    one_part(&m);
+    let roll = roll_of_instance(&m, "bbtn/instance-1");
+    let c = component(&model, "bbtn");
+    let middle = 500.0 * (c.x_fore + c.x_aft);
+    // The flat foot meets the cone at its middle; aft of that the cone
+    // falls away under the foot's edge.
+    follows_the_parent(
+        &m,
+        &model,
+        "boattail",
+        "bbtn/fuse-1",
+        roll,
+        1.0,
+        &[middle - 4.5, middle, middle + 4.5],
+        &[middle + 4.5],
+    );
+}
+
+#[test]
+fn fuse_tabbed_fins_on_a_boattail_merge_in_every_tab_position() {
+    // Every tab height, offset and length on a boattail passes the mesh
+    // check.
+    let mut failed = Vec::new();
+    for length in [10.0, 20.0, 30.0] {
+        for offset in [0.0, 5.0, 10.0, 15.0, 20.0] {
+            if offset + length > 40.0 {
+                continue;
+            }
+            for height in [1.0, 2.0, 3.0, 4.0, 5.0] {
+                let tab = format!(
+                    r#"tab = {{ height = "{height} mm", length = "{length} mm", offset = "{offset} mm" }}"#
+                );
+                let model = kit_plus(&boattail_fins(&tab), 15);
+                let m = merged(&model, &["boattail", "bfins"]);
+                let opts = options(&m);
+                for placement in [Placement::Design, Placement::Print] {
+                    let placed = m.tree.clone().moved(m.place(placement).unwrap());
+                    let result = evaluate(&placed, &opts).and_then(|solid| {
+                        check_merged(&placed, &solid, &opts)?;
+                        stl(&solid, &m.name)?;
+                        Ok(solid.parts)
+                    });
+                    match result {
+                        Ok(1) => {}
+                        Ok(n) => failed.push(format!(
+                            "h {height} off {offset} len {length} {placement:?}: {n} parts"
+                        )),
+                        Err(e) => failed.push(format!(
+                            "h {height} off {offset} len {length} {placement:?}: {e}"
+                        )),
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} failed:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+}
+
+// ------------------------------------------------------------ inner children
+
+#[test]
+fn fuse_inner_children_that_fit_the_bore_are_one_part_with_it() {
+    // R2.3: a coupler, a ring or a bulkhead whose outer diameter is the
+    // body's bore only touches it; the merge reaches it into the wall. A
+    // motor mount whose outer diameter is the rings' bore joins them the
+    // same way.
+    let model = kit();
+    for ids in [
+        &["body", "coupler"][..],
+        &["body", "ring_fwd"],
+        &["body", "bulkhead"],
+        &["mount", "ring_fwd"],
+        &["ring_aft", "mount"],
+        &["body", "mount", "ring_fwd", "ring_aft"],
+        &[
+            "body",
+            "lug",
+            "bulkhead",
+            "coupler",
+            "fins",
+            "fins_airfoil",
+            "mount",
+            "ring_fwd",
+            "button",
+            "ring_aft",
+            "boattail",
+        ],
+    ] {
+        let m = merged(&model, ids);
+        let opts = options(&m);
+        let solid = evaluate(&m.tree, &opts).unwrap_or_else(|e| panic!("{ids:?}: {e}"));
+        check_merged(&m.tree, &solid, &opts).unwrap_or_else(|e| panic!("{ids:?}: {e}"));
+        assert_eq!(solid.parts, 1, "{ids:?}");
+        stl(&solid, &m.name).unwrap_or_else(|e| panic!("{ids:?}: {e}"));
+    }
+    // The coupler reaches 1 mm into the body's 2 mm wall, along its 30 mm,
+    // and no further: the body's outer surface is untouched.
+    let m = merged(&model, &["body", "coupler"]);
+    let band = find(&m.tree, "coupler/fuse").expect("the coupler's band");
+    let b = bounds(band, &IDENTITY).unwrap();
+    assert_eq!([b.min[0], b.max[0]], [280.0, 310.0]);
+    assert_eq!(b.max[1], 48.0);
+    // Rings that do not touch each other stay two parts.
+    let m = merged(&model, &["ring_fwd", "ring_aft"]);
+    assert!(find(&m.tree, "ring_fwd/fuse").is_none());
+}
+
+#[test]
+fn fuse_a_shoulder_that_only_touches_the_next_tube_is_still_refused() {
+    // The nose's shoulder sits in the body's bore, but the body is the
+    // nose's axial child, not an inner part: no rule joins them.
+    let model = kit();
+    let m = merged(&model, &["nose", "body"]);
+    let opts = options(&m);
+    let solid = meshed(&m.tree, &opts);
+    let e = check_merged(&m.tree, &solid, &opts).unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::NoSharedVolume, "{e}");
+    assert!(e.message.starts_with("`nose` and `body`: "), "{e}");
+}
+
+#[test]
+fn fuse_shaped_and_canted_fin_roots_follow_a_boattail() {
+    // A fin that reaches into its parent through its own loft (a shaped
+    // section, or cant) is cut back on a tapered parent: down to the cone
+    // aft, where the root stands off it, and never deeper than the fuse
+    // depth below it; the tab stays as the model has it.
+    let tab = r#"tab = { height = "4 mm", length = "20 mm", offset = "10 mm" }"#;
+    for (section, cant) in [
+        ("rounded", "0 deg"),
+        ("airfoil", "0 deg"),
+        ("wedge", "0 deg"),
+        ("square", "2 deg"),
+        ("rounded", "2 deg"),
+    ] {
+        for tab in ["", tab] {
+            let model = kit_plus(&boattail_fins_as(section, cant, tab), 15);
+            let m = merged(&model, &["boattail", "bfins"]);
+            one_part(&m);
+            let opts = options(&m);
+            let boattail = alone(find(&m.tree, "boattail").expect("the boattail"));
+            let s = |x: f64| surface_mm(&model, "boattail", x);
+            let fill: &[f64] = if section == "square" || section == "rounded" {
+                &[455.0, 462.0, 469.0]
+            } else {
+                &[455.0, 460.0]
+            };
+            for k in 1..=3 {
+                // The fin's frame: its root's middle (the cant's pivot) is in
+                // the plane through the axis at `roll`, and a canted root
+                // leaves that plane by `side(x)` at the station `x`.
+                let name = format!("bfins/instance-{k}");
+                let Some(Node {
+                    op: Op::Transform { m: frame, .. },
+                    ..
+                }) = find(&m.tree, &name)
+                else {
+                    panic!("{name} is placed by one transform");
+                };
+                let roll = roll_of(apply(frame, [20.0, 0.0, 0.0]));
+                let side = |x: f64| {
+                    let p = apply(frame, [x - 430.0, 0.0, 0.0]);
+                    -p[1] * roll.sin() + p[2] * roll.cos()
+                };
+                for &x in fill {
+                    let high = s(x - 0.5);
+                    let z = side(x);
+                    let gap = radial_probe(
+                        roll,
+                        [x - 0.5, x + 0.5],
+                        [high + 0.05, high + 0.15],
+                        [z - 0.5, z + 0.5],
+                    );
+                    let v = shared_volume(&m.tree, gap, &opts);
+                    assert!(
+                        (v - 0.1).abs() < 1e-6,
+                        "{section} {cant} `{tab}` fin {k} at {x}: {v}"
+                    );
+                }
+                // Where the root stands off the cone, under the fuse depth
+                // there is only the boattail's own wall (and the tab, from
+                // station 440 to 460 mm, where the model has it).
+                let deep_at: &[f64] = if tab.is_empty() {
+                    &[452.0, 460.0, 469.0]
+                } else {
+                    &[462.0, 469.0]
+                };
+                for &x in deep_at {
+                    let low = s(x + 0.5);
+                    let z = side(x);
+                    let deep = || {
+                        radial_probe(
+                            roll,
+                            [x - 0.5, x + 0.5],
+                            [low - 2.4, low - 1.05],
+                            [z - 1.0, z + 1.0],
+                        )
+                    };
+                    let all = shared_volume(&m.tree, deep(), &opts);
+                    let wall = shared_volume(&boattail, deep(), &opts);
+                    assert!(
+                        (all - wall).abs() < 1e-6,
+                        "{section} {cant} `{tab}` fin {k} at {x}: {all} {wall}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn fuse_rounded_fins_flush_with_an_end_of_the_tube_are_one_part() {
+    // The most common fin can, rounded fins with their
+    // trailing edge on the tube's aft end. The rounded end of a loft carried
+    // down into the wall would touch the end plane along a line, tangent to
+    // it; below the root the loft's end is squared off by a block.
+    const KIT_ATTACH: &str = r#"attach = { to = "body.fore", at = "root_le", offset = "130 mm" }"#;
+    for (section, at, notch) in [
+        (
+            "rounded",
+            r#"attach = { to = "body.aft", at = "root_te" }"#,
+            Some("end-te"),
+        ),
+        (
+            "rounded",
+            r#"attach = { to = "body.fore", at = "root_le" }"#,
+            Some("end-le"),
+        ),
+        (
+            "rounded",
+            r#"attach = { to = "body.aft", at = "root_te", offset = "-1 mm" }"#,
+            None,
+        ),
+        (
+            "airfoil",
+            r#"attach = { to = "body.aft", at = "root_te" }"#,
+            Some("end-te"),
+        ),
+        (
+            "wedge",
+            r#"attach = { to = "body.aft", at = "root_te" }"#,
+            Some("end-te"),
+        ),
+    ] {
+        let text = KIT.replacen(KIT_ATTACH, at, 1).replacen(
+            r#"cross_section = "square""#,
+            &format!(r#"cross_section = "{section}""#),
+            1,
+        );
+        for tab in [TAB, ""] {
+            let model = model_of(&text.replacen(TAB, tab, 1), 14);
+            let m = merged(&model, &["body", "fins"]);
+            let notched = notch.and_then(|n| find(&m.tree, &format!("fins/{n}")));
+            assert_eq!(notched.is_some(), notch.is_some(), "{section} {at}");
+            one_part(&m);
+        }
     }
 }

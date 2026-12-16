@@ -15,11 +15,14 @@
 //!   circle a cylinder. Nothing is faceted. [`BrepProgram::primitives`]
 //!   names the surface each segment sweeps.
 //! - **One spline per sampled segment** (deviation 35). When a segment has
-//!   five samples or more, the spline is fitted through every other sample
-//!   (the first and last always), and the samples between are check points:
-//!   the shim measures the spline's distance from each and fails when one
-//!   is further than the fit tolerance. A shorter segment is fitted through
-//!   all of its samples and has no check points. In a loft the fit points
+//!   five samples or more, the spline is first fitted through every other
+//!   sample (the first and last always), and the samples between are check
+//!   points. A shorter segment is fitted through all of its samples and has
+//!   no check points. Every sample goes into the program, with its
+//!   parameter and the segment's own `max_dev`, so the shim can hold the
+//!   spline to the tolerance along its whole length and against the model's
+//!   curve, not only at the samples, and refine it where it misses (see
+//!   **spline** below). In a loft the fit points
 //!   keep the samples' own parameters, which the sections share, so they
 //!   share fit points too and each side of a shaped fin is one spline face.
 //!   Everywhere else (a revolve, an extrude) they take their chord-length
@@ -55,7 +58,7 @@
 //! crate depends on the shim: `rw-project` hands it
 //! [`BrepProgram::to_bytes`].
 //!
-//! # Byte format, version 1
+//! # Byte format, version 2
 //!
 //! A walker can be written from this section alone. Lengths are
 //! millimetres; spline parameters have no unit; there are no angles.
@@ -159,7 +162,7 @@
 //! |------|------|--------|
 //! | 1 | line   | `pt to` |
 //! | 2 | arc    | `u32 flags`, `pt to`, `pt center`, `pt mid`, `f64 radius` |
-//! | 3 | spline | `u32 flags`, `u32 nf` (2 or more), `u32 nc`, `f64 tol`, `nf` × `pt` fit points, `nf` × `f64` parameters, `nc` × `pt` check points |
+//! | 3 | spline | `u32 flags`, `u32 nf` (2 or more), `u32 nc`, `f64 tol`, `f64 dev`, `nf` × `pt` fit points, `nf` × `f64` parameters, `nc` × `pt` check points, `nc` × `f64` check parameters |
 //!
 //! - **line**: the straight edge from the current point to `to`.
 //! - **arc**: the circular edge from the current point to `to`, passing
@@ -180,9 +183,40 @@
 //!   the first fit point is the current point and the last is where the
 //!   segment ends. Set: the last fit point is the current point, the first
 //!   is where the segment ends, and the edge is put in the wire reversed.
-//!   After fitting, the walker measures the distance from each check point
-//!   to the curve and fails, naming the marked node, when one is more than
-//!   `tol` away.
+//!
+//!   The fit and check points together are the samples of one curve of the
+//!   model, in the order of their parameters, which increase strictly over
+//!   all of them: each check point lies strictly between the first and the
+//!   last fit point and shares no parameter with a fit point. `dev` (0 or
+//!   more) bounds how far the polyline through the samples is from the
+//!   model's curve, so a spline within `tol - dev` of that polyline is
+//!   within `tol` of the curve. After fitting, the walker measures the
+//!   spline:
+//!
+//!   - each check point may be at most `tol` from the spline;
+//!   - at a quarter, a half and three quarters of the way between the
+//!     parameters of each two neighbouring samples, the spline may be at
+//!     most `tol - dev` from the polyline through the samples (its chords
+//!     there and up to two either side);
+//!   - in a wire that a revolve sweeps, the spline may not cross to the
+//!     other side of the axis from the sample furthest from it.
+//!
+//!   Where the spline misses anywhere between two neighbouring fit points
+//!   with check points between them, the check point half way between
+//!   them (the `k / 2`-th of `k`) becomes a fit point too, at its own
+//!   parameter, and the spline is fitted again. Where it misses between
+//!   two neighbouring fit points with no check point between them, the
+//!   middle of their chord, at the middle of their parameters, becomes a
+//!   fit point: it is on the polyline, so within `dev` of the curve, and
+//!   it holds the spline to the chord where the samples are too sparse
+//!   for a cubic. The sections of one loft are refined together, so they
+//!   keep the same fit points. The ceiling, where the walker fails with
+//!   its spline-fit code, names the marked node and says how far the
+//!   spline is from what: `dev` not under `tol` (nothing is left of the
+//!   tolerance for the spline), or a miss between two neighbouring fit
+//!   points whose chord has already been halved 10 times or whose
+//!   parameters have no number between them. The sections of one loft
+//!   carry the same check parameters as well as the same parameters.
 //!
 //! All other flag bits are zero.
 //!
@@ -203,11 +237,13 @@ use crate::error::{SolidError, SolidErrorKind};
 use crate::mesh::sample::ARC_END_TOL_MM;
 use crate::tree::{
     Contour2, IDENTITY, LoftSection, Mat34, Node, Op, Point2, Region2, Seg2, apply, contour_box,
-    is_rigid,
+    contour_crossing, is_rigid,
 };
 
 /// The program format this build writes. The shim refuses any other.
-pub const BREP_VERSION: u32 = 1;
+/// Version 2 put every sample of a spline in the program: its check points'
+/// parameters and the samples' own deviation.
+pub const BREP_VERSION: u32 = 2;
 
 /// The first four bytes of a serialised program.
 pub const BREP_MAGIC: [u8; 4] = *b"RWBP";
@@ -284,15 +320,21 @@ pub enum BrepSeg {
         reversed: bool,
     },
     /// One spline edge interpolated through `fit` at `params`, running from
-    /// the first fit point to the last. The shim measures the spline's
-    /// distance from every point of `check` and fails with a typed error
-    /// when one is further than `tol`. The wire enters at the first fit
-    /// point, or with `reversed` at the last (R9.4).
+    /// the first fit point to the last. `check` are the other samples of
+    /// the same curve, at `check_params`; `dev` bounds how far the polyline
+    /// through all the samples is from the model's curve. The shim holds
+    /// the spline within `tol` of that curve along its whole length,
+    /// refining the fit with check points where it misses, and fails with
+    /// a typed error only when every sample of a span is a fit point (the
+    /// module's **spline** rules). The wire enters at the first fit point,
+    /// or with `reversed` at the last (R9.4).
     Spline {
         fit: Vec<Point2>,
         params: Vec<f64>,
         check: Vec<Point2>,
+        check_params: Vec<f64>,
         tol: f64,
+        dev: f64,
         reversed: bool,
     },
 }
@@ -468,13 +510,15 @@ fn write_seg(out: &mut Out, seg: &BrepSeg) -> Result<(), SolidError> {
             fit,
             params,
             check,
+            check_params,
             tol,
+            dev,
             reversed,
         } => {
-            if params.len() != fit.len() {
+            if params.len() != fit.len() || check_params.len() != check.len() {
                 return Err(SolidError::new(
                     SolidErrorKind::Brep,
-                    "a spline needs one parameter per fit point",
+                    "a spline needs one parameter per fit point and per check point",
                 ));
             }
             out.u32(code::SEG_SPLINE);
@@ -482,9 +526,11 @@ fn write_seg(out: &mut Out, seg: &BrepSeg) -> Result<(), SolidError> {
             out.count(fit.len())?;
             out.count(check.len())?;
             out.f64(*tol);
+            out.f64(*dev);
             fit.iter().for_each(|p| out.pt(*p));
             params.iter().for_each(|t| out.f64(*t));
             check.iter().for_each(|p| out.pt(*p));
+            check_params.iter().for_each(|t| out.f64(*t));
         }
     }
     Ok(())
@@ -655,11 +701,14 @@ fn read_seg(input: &mut In<'_>) -> Result<BrepSeg, SolidError> {
             let nf = input.u32()?;
             let nc = input.u32()?;
             let tol = input.f64()?;
+            let dev = input.f64()?;
             Ok(BrepSeg::Spline {
                 fit: input.many(nf, 16, In::pt)?,
                 params: input.many(nf, 8, In::f64)?,
                 check: input.many(nc, 16, In::pt)?,
+                check_params: input.many(nc, 8, In::f64)?,
                 tol,
+                dev,
                 reversed: flags & code::SPLINE_REVERSED != 0,
             })
         }
@@ -827,24 +876,45 @@ fn check_wire(op: &BrepOp) -> Result<(), String> {
                         fit,
                         params,
                         check,
+                        check_params,
                         tol,
+                        dev,
                         reversed,
                     } => {
-                        if fit.len() < 2 || params.len() != fit.len() {
+                        if fit.len() < 2
+                            || params.len() != fit.len()
+                            || check_params.len() != check.len()
+                        {
                             return Err(format!(
-                                "spline segment {k} needs two or more fit points and one parameter for each"
+                                "spline segment {k} needs two or more fit points and one parameter for each fit and check point"
                             ));
                         }
                         if !(fit.iter().all(|p| finite(p))
                             && check.iter().all(|p| finite(p))
                             && finite(params)
-                            && tol.is_finite())
+                            && finite(check_params)
+                            && tol.is_finite()
+                            && dev.is_finite())
                         {
                             return Err(format!("segment {k} is not finite"));
                         }
-                        if *tol <= 0.0 || params.windows(2).any(|w| w[1] <= w[0]) {
+                        if *tol <= 0.0 || *dev < 0.0 || params.windows(2).any(|w| w[1] <= w[0]) {
                             return Err(format!(
-                                "spline segment {k} needs increasing parameters and a positive tolerance"
+                                "spline segment {k} needs increasing parameters, a positive tolerance and a deviation of 0 or more"
+                            ));
+                        }
+                        // Each check point strictly between the first and
+                        // last fit point, in order, at no fit point's
+                        // parameter: one curve's samples.
+                        let (first, last) = (params[0], params[params.len() - 1]);
+                        if check_params.windows(2).any(|w| w[1] <= w[0])
+                            || check_params.iter().any(|t| {
+                                !(*t > first && *t < last)
+                                    || params.binary_search_by(|p| p.total_cmp(t)).is_ok()
+                            })
+                        {
+                            return Err(format!(
+                                "spline segment {k}'s check points are not samples between its fit points"
                             ));
                         }
                         let enters = if *reversed {
@@ -908,17 +978,17 @@ fn sections_match(a: &BrepOp, b: &BrepOp) -> bool {
                     (
                         BrepSeg::Spline {
                             params: a,
-                            check: ca,
+                            check_params: ca,
                             reversed: ra,
                             ..
                         },
                         BrepSeg::Spline {
                             params: b,
-                            check: cb,
+                            check_params: cb,
                             reversed: rb,
                             ..
                         },
-                    ) => a == b && ca.len() == cb.len() && ra == rb,
+                    ) => a == b && ca == cb && ra == rb,
                     _ => false,
                 })
         }
@@ -1399,11 +1469,13 @@ fn chord_length(points: &[Point2]) -> Option<Vec<f64>> {
 }
 
 /// A sampled segment as one spline: every other sample a fit point, the
-/// first and last always, and the samples between check points. A segment
-/// too short for that is fitted through all its samples. With
-/// [`Fit::ChordLength`] the fit points take their chord-length parameters
-/// over all the samples, or the given ones where those do not increase.
-fn spline_of(points: &[Point2], params: &[f64], tol_mm: f64, fit: Fit) -> BrepSeg {
+/// first and last always, and the samples between check points, each with
+/// its parameter. A segment too short for that is fitted through all its
+/// samples. With [`Fit::ChordLength`] the samples take their chord-length
+/// parameters over all the samples, or the given ones where those do not
+/// increase. `max_dev` is the segment's own bound on its polyline's
+/// distance from the model's curve.
+fn spline_of(points: &[Point2], params: &[f64], max_dev: f64, tol_mm: f64, fit: Fit) -> BrepSeg {
     let own;
     let params = match fit {
         Fit::Shared => params,
@@ -1431,7 +1503,12 @@ fn spline_of(points: &[Point2], params: &[f64], tol_mm: f64, fit: Fit) -> BrepSe
             .map(|i| params[i])
             .collect(),
         check: pick(false),
+        check_params: (0..=last)
+            .filter(|i| !is_fit(*i))
+            .map(|i| params[i])
+            .collect(),
         tol: tol_mm,
+        dev: max_dev,
         reversed: false,
     }
 }
@@ -1439,12 +1516,19 @@ fn spline_of(points: &[Point2], params: &[f64], tol_mm: f64, fit: Fit) -> BrepSe
 /// Turns a spline's own direction round: the same curve from its other
 /// end. A parameter `t` becomes `-t`, which is exact and keeps the list
 /// increasing; `+ 0.0` keeps a zero positive.
-fn flip_spline(fit: &mut [Point2], params: &mut [f64], check: &mut [Point2]) {
+fn flip_spline(
+    fit: &mut [Point2],
+    params: &mut [f64],
+    check: &mut [Point2],
+    check_params: &mut [f64],
+) {
     fit.reverse();
     check.reverse();
-    params.reverse();
-    for t in params.iter_mut() {
-        *t = -*t + 0.0;
+    for list in [params, check_params] {
+        list.reverse();
+        for t in list.iter_mut() {
+            *t = -*t + 0.0;
+        }
     }
 }
 
@@ -1537,9 +1621,11 @@ impl Wire {
                             ccw: *ccw,
                             reversed: false,
                         },
-                        Seg2::Sampled { points, params, .. } => {
-                            spline_of(points, params, tol_mm, fit)
-                        }
+                        Seg2::Sampled {
+                            points,
+                            params,
+                            max_dev,
+                        } => spline_of(points, params, *max_dev, tol_mm, fit),
                     };
                     at = seg_end(&lowered);
                     out.push(lowered);
@@ -1599,15 +1685,19 @@ impl Wire {
                     mut fit,
                     mut params,
                     mut check,
+                    mut check_params,
                     tol,
+                    dev,
                     reversed,
                 } => {
-                    flip_spline(&mut fit, &mut params, &mut check);
+                    flip_spline(&mut fit, &mut params, &mut check, &mut check_params);
                     BrepSeg::Spline {
                         fit,
                         params,
                         check,
+                        check_params,
                         tol,
+                        dev,
                         reversed,
                     }
                 }
@@ -1636,10 +1726,11 @@ impl Wire {
                         fit,
                         params,
                         check,
+                        check_params,
                         reversed,
                         ..
                     } => {
-                        flip_spline(fit, params, check);
+                        flip_spline(fit, params, check, check_params);
                         *reversed = true;
                     }
                 }
@@ -1680,6 +1771,14 @@ fn count(n: usize, what: &str) -> Result<u32, SolidError> {
 }
 
 fn lower_revolve(profile: &Contour2, tol_mm: f64) -> Result<Vec<BrepOp>, SolidError> {
+    // The producers refuse a section that crosses itself; a face cannot be
+    // made of one.
+    if let Some(at) = contour_crossing(profile) {
+        return Err(invalid(format!(
+            "a revolved section crosses itself near ({:.3}, {:.3})",
+            at[0], at[1]
+        )));
+    }
     let mut wire = Wire::counter_clockwise(profile, tol_mm)?;
     if contour_box(profile).0[1] < -AXIS_TOL_MM {
         return Err(invalid(
@@ -1924,13 +2023,26 @@ mod tests {
     fn spline_fit_takes_alternate_samples_and_always_both_ends() {
         let points = |n: usize| -> Vec<Point2> { (0..n).map(|i| [i as f64, 0.0]).collect() };
         let params = |n: usize| -> Vec<f64> { (0..n).map(|i| 0.5 * i as f64).collect() };
-        let split = |n: usize| match spline_of(&points(n), &params(n), 0.01, Fit::Shared) {
+        let split = |n: usize| match spline_of(&points(n), &params(n), 0.002, 0.01, Fit::Shared) {
             BrepSeg::Spline {
-                fit, params, check, ..
+                fit,
+                params,
+                check,
+                check_params,
+                dev,
+                ..
             } => {
                 assert_eq!(fit.len(), params.len());
-                // A parameter stays with its point.
+                assert_eq!(check.len(), check_params.len());
+                assert_eq!(dev, 0.002, "the samples' own deviation goes with them");
+                // A parameter stays with its point, fit or check.
                 assert!(fit.iter().zip(&params).all(|(p, t)| *t == 0.5 * p[0]));
+                assert!(
+                    check
+                        .iter()
+                        .zip(&check_params)
+                        .all(|(p, t)| *t == 0.5 * p[0])
+                );
                 (
                     fit.iter().map(|p| p[0] as usize).collect::<Vec<_>>(),
                     check.iter().map(|p| p[0] as usize).collect::<Vec<_>>(),
@@ -1951,10 +2063,12 @@ mod tests {
         let mut fit = vec![[0.0, 0.0], [1.0, 1.0], [2.0, 4.0]];
         let mut params = vec![0.0, 0.25, 1.0];
         let mut check = vec![[0.5, 0.25], [1.5, 2.25]];
-        flip_spline(&mut fit, &mut params, &mut check);
+        let mut check_params = vec![0.125, 0.5];
+        flip_spline(&mut fit, &mut params, &mut check, &mut check_params);
         assert_eq!(fit, [[2.0, 4.0], [1.0, 1.0], [0.0, 0.0]]);
         assert_eq!(params, [-1.0, -0.25, 0.0]);
         assert!(params[2].is_sign_positive());
         assert_eq!(check, [[1.5, 2.25], [0.5, 0.25]]);
+        assert_eq!(check_params, [-0.5, -0.125]);
     }
 }
