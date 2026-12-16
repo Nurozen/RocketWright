@@ -16,6 +16,11 @@ them to understand an approach. Never copy their code or translate it line by
 line. Re-implement from the theory and cite the published source (paper,
 report, thesis) the method comes from.
 
+OpenCascade (LGPL-2.1 with the Open CASCADE exception) is linked as a library
+for STEP export (crates/rw-occt-sys). Call it from its public API
+documentation only: never read its source to write RocketWright code, and
+never copy any of it into the repository.
+
 MIT, BSD, and Apache-2.0 code (RocketPy, NASA CEA, Lecturn) may be reused:
 keep a "// Ported from <Project> (<License>) <path>[:<fn>]" note on the ported
 code and add a NOTICE.md row in the same change.

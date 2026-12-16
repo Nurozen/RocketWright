@@ -130,6 +130,35 @@ The old design stays in the history.
 `.eng`), a 3D model (`.glb`), a 3D print mesh (`.stl`) or one flown run's flight
 data (`.csv`), to wherever you choose.
 
+## Exporting parts
+
+**File > Export parts…** opens the **Fabricate** tab, which writes single parts
+for a 3D printer, a laser cutter or CAD. **Export part…** in a part's tree menu
+or in the inspector opens it with that part chosen. While it is open, its panel
+covers the agent pane.
+
+Pick the parts and a format: STL (3D print mesh), 3MF (3D print project), STEP
+(CAD solid with exact surfaces), or DXF and SVG (a 1:1 cutting outline, for fins,
+centering rings, bulkheads and engine blocks). A format a part cannot take is
+disabled, with the reason. The settings cover the rest: include children, merge
+into one solid, one fin or every fin of a set, print orientation or design
+position, tolerance, tab slots and their clearance, minimum wall and bed size.
+
+The centre shows exactly what will be written, updated as you change anything.
+**Files** lists each file with its size and volume, and **3D preview** shows the
+solids (for DXF and SVG, the outline at 1:1). Thin walls, parts larger than the
+bed and other problems show as warnings; they never block the export, and the
+button then reads **Export anyway…**. Cut holes
+and fin-tab slots are already in the parts.
+
+**Export…** asks for a file, or **Choose folder…** for a folder when there are
+several files, and asks before replacing any. When it is done, **Show in
+folder** opens the destination.
+
+For one part with the defaults, use **Quick export** in the part's tree menu. It
+shows the part's size, the files it will write and the formats, then goes
+straight to the save dialog. **Options…** opens Fabricate with the same choices.
+
 ## Preferences
 
 **Settings** (the gear in the header, or Cmd-,) sets the default units for new
@@ -161,4 +190,5 @@ stays where it was.
 typed paths in place of the native pickers and no Recent list, native menu, or
 reopening of the last project. New projects default to `~/RocketWright`, and
 exports stay inside the project, in `exports/` unless you type another path
-there.
+there. A browser exports one file at a time and cannot write STEP: choose one
+part, merge them, or use the desktop app.

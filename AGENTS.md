@@ -102,6 +102,11 @@ projects. Details: [docs/dev/clean-room.md](docs/dev/clean-room.md).
 - OpenRocket, openMotor, JSBSim, and OpenSCAD (GPL/LGPL) may be read to
   understand an approach. Never copy their code or translate it line by line.
   Re-implement from the theory and cite the published source.
+- OpenCascade (LGPL-2.1 with the Open CASCADE exception) is linked as a
+  library for STEP export (`crates/rw-occt-sys`, feature `step`, on in the
+  shipped app and kit); it is never vendored. Call it from its public API
+  documentation; never read its source to write RocketWright code, and never
+  copy any of it into the repository. Its licence texts are in `LICENSES/`.
 - MIT, BSD, and Apache-2.0 code (RocketPy, NASA CEA, Lecturn) may be reused:
   put `// Ported from <Project> (<License>) <path>[:<fn>]` on the ported code
   and add a row to `NOTICE.md` in the same change.

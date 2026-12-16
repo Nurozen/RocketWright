@@ -3,8 +3,14 @@
 RocketWright implements rocket physics from published literature and from
 permissively licensed code (RocketPy, NASA CEA, Lecturn). It contains no code
 copied or translated from GPL or LGPL projects (OpenRocket, openMotor, JSBSim,
-OpenSCAD). OpenRocket also serves as the parity oracle: an isolated harness
-runs it and exports numbers as JSON. This page is the policy and the procedure
+OpenSCAD, OpenCascade). OpenRocket also serves as the parity oracle: an
+isolated harness runs it and exports numbers as JSON. OpenCascade
+(LGPL-2.1 with the Open CASCADE exception) is linked as a library for STEP
+export, in the shipped app and kit: the shim in `crates/rw-occt-sys` calls its
+public API, written from its API documentation. Its source is not read to
+write RocketWright code, it is never vendored, and no LGPL source is copied
+into RocketWright (`NOTICE.md`, "STEP kernel", says where its source is and
+how to relink). This page is the policy and the procedure
 for spec R8 and Acceptance 7. The brief every builder agent gets is in
 [`builder-brief.md`](builder-brief.md).
 

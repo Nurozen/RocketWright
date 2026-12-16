@@ -388,6 +388,17 @@ A material given as a sheet (mass per area) weighs the same for every
 section. `.ork` has no wedge section: `rw export ork` writes it as airfoil
 and lists the fin set under `approximated` in its result.
 
+A part with `cut = true` is a cutter: it removes its own volume from its
+parent in the mass, the 3D view, and part exports. Attach a cutter to a
+`centering_ring`, `bulkhead`, or `engine_block` (by any of its anchors) to
+cut a hole in that part, such as a vent, a wire pass, or a cluster mount:
+`attach = { to = "ring_fwd.fore", at = "fore", radial = "33 mm" }` with
+`cut = true`, an `od`, and the ring's `length`. Make the cutter exactly as
+long as the part it cuts, because the mass removes the cutter's whole volume.
+Without an `od` the cutter takes its parent's bore, and a ring parent has
+none (`RW-E061`). `rw export ork` leaves these cuts out and lists them under
+`skipped`.
+
 ## Commands
 
 | Command | Use it to |
@@ -415,7 +426,8 @@ and lists the fin set under `approximated` in its result.
 | `rw motor thrustcurve fetch <motor id\|designation> [--format eng\|rse] [--dry-run]` | download that motor's data file into `lib/motors/` as `rw motor import` does (sha256, strict check), recording its source under `[lib.source]`; refs `lib:motors/<Maker>_<designation>.eng#<designation>` |
 | `rw lib search [--kind material]` | search the project library and the built-in parts presets (`preset:<catalog>/<part>`, openrocket-database, Apache-2.0) |
 | `rw import ork <file.ork> [<dir>] [--display-units key=unit,...]` | import an OpenRocket design: a new project in `<dir>` (with those display units, in the same step), or (inside a project) replace its model as one step |
-| `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write `ork`, `rasp` (the configuration's motors), `glb`, `stl` (mm), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app |
+| `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` (mm), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app |
+| `rw export <format> [<path>] --component <id> [--dry-run]` | write parts for printing, cutting, or CAD: `stl`, `3mf`, `step`, `dxf`, or `svg`, each part a closed solid in mm (see [Exporting parts](#6-export-parts-for-printing-cutting-or-cad)); in the app, File > Export parts… |
 | `rw history log`, `rw history show <version>` | list steps, show one |
 | `rw history compare <a> <b> [--visual] [--breakdown]` | metric deltas with units, components removed/changed/added, and the edits between versions; `--breakdown` adds each component's mass and CG and each aero term's CNa and CP (before -> after, absolute change, percent) |
 | `rw history tag <name> [<version>]` | name a revision (`rev:01`) |
@@ -567,7 +579,7 @@ name your host lists.
 | `cfd_import` | `rw cfd import` | `{"path":"fixtures/cfd","study":"tank"}`; writes `runs/cfd.<id>/<run>/`, `provenance` `cfd`; needs the user's approval |
 | `project_validate`, `schema_get` | `rw validate`, `rw schema` | |
 | `project_rename` | | `{"name":"Solstice"}`; one step, both files; runs read as outdated afterwards |
-| `import_file`, `export_file` | `rw import ork`, `rw motor import`, `rw export` | need the user's approval; `export_file` stays inside the project, so point the person at File > Export for anything else |
+| `import_file`, `export_file` | `rw import ork`, `rw motor import`, `rw export` | need the user's approval; `export_file` stays inside the project, so point the person at File > Export for anything else. With `components` it exports parts and takes the `rw export` part options as fields; `dry_run: true` writes nothing but still asks |
 
 App-only tools (they act on the live window the user sees):
 
@@ -875,6 +887,75 @@ rw check --strict
 rw fmt --check
 rw validate
 ```
+
+### 6. Export parts for printing, cutting, or CAD
+
+`rw export` with `--component` writes parts instead of the whole rocket.
+Each part is a closed solid in millimetres. Preview with `--dry-run`: it
+computes everything, writes nothing, and the path may be left out. Then
+write:
+
+```rw
+rw export stl --component fins --dry-run
+rw export stl parts/ --component fins --instances all
+rw export 3mf parts/fin-can.3mf --component body --component fins --merge
+rw export dxf parts/ --component ring_fore --component ring_aft
+```
+
+Each line printed names a file, the part's size, the bytes, and the sha256.
+Quote them; never work out a part's size or volume yourself.
+
+- **Formats.** `stl` (a 3D print mesh) and `3mf` (a 3D print project, every
+  solid in one file) take any part with a solid. `step` is the exact solid
+  for CAD: a tube is two cylinders and two planes, not triangles. `dxf` and
+  `svg` are the 1:1 cutting outline of a flat part: a fin, centering ring,
+  bulkhead, or engine block. A shaped fin section written as an outline
+  keeps only the planform (`RW-W303`). Parachutes, streamers, shock cords,
+  and mass components have no solid; they are listed as `skipped` with the
+  reason.
+- **Files.** One file per solid, named after the component: `fins.stl`.
+  `--instances all` writes each fin of a set (`fins-1`, `fins-2`, ...).
+  A part made of separate bodies is written one file per body
+  (`nose-part1`, `nose-part2`) with `RW-W302`. Several files need a folder:
+  a path that is one, or ends in `/`.
+- **Selection.** Repeat `--component` for several parts. `--children` adds
+  the parts mounted on and inside each one. `--merge` unions the selection
+  into one solid, named after the first component (`body-merged`); parts
+  that share no volume cannot be merged and the export fails.
+- **Cuts and slots.** Cut children are subtracted from their parent. Fin
+  tabs cut slots into the parent they enter; `--no-tab-slots` leaves them
+  out, and `--slot-clearance "0.2 mm"` widens each side for a printed fit.
+- **Placement.** `--placement print` (the default) lays each solid flat on
+  the bed, resting on z = 0. `--placement design` keeps the rocket's frame,
+  so parts exported one by one line up again in CAD.
+- **Tolerance.** `--tolerance` is the largest gap between a curved surface
+  and its facets (default `0.01 mm`).
+- **Warnings** never block the export: `RW-W300` a wall thinner than
+  `--min-wall` (default `0.8 mm`), `RW-W301` larger than `--bed` (default
+  256 mm each way), `RW-W302` loose parts, `RW-W303` a flat outline of a
+  shaped fin, `RW-W304` a sealed cavity, `RW-W305` a STEP volume that
+  differs from the mesh. An error writes nothing.
+
+`--json` adds every solid's `size_mm`, `min_mm`, `max_mm`, `volume_mm3`,
+`parts`, `cuts`, and `tab_slots` (for STEP also `faces` and
+`faces_by_surface`), the `options` used, and `formats`: which part formats
+this selection can take, and why not.
+
+STEP needs a build with the STEP backend. The desktop app and the release
+kit have it, and `rocketwright --version` lists `step` under its features.
+Any other build answers "this build cannot write STEP", and
+`writable_formats` in `--json` leaves `step` out:
+
+```rw norun
+rw export step parts/nose.step --component nose
+```
+
+Over MCP, `export_file` takes the same options as fields: `components`,
+`include_children`, `merge`, `instances`, `placement`, `tolerance`,
+`tab_slots`, `slot_clearance`, `min_wall`, `bed`, and `dry_run`. It always
+asks the user first, a dry run too (the approval card says it writes
+nothing). In the app, the person can also use File > Export parts… or
+Export part… in the part's menu.
 
 ### Motors from ThrustCurve
 
