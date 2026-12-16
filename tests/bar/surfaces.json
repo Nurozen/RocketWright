@@ -68,7 +68,7 @@
     "pane": "visible",
     "checks": [
       "A context menu opens on a part tree row.",
-      "It offers Rename, Duplicate, Move to and Delete.",
+      "It offers Rename, Duplicate, Move to, Export part…, Quick export and Delete.",
       "Delete is drawn in the danger colour."
     ]
   },
