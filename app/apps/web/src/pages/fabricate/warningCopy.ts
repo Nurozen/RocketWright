@@ -145,6 +145,15 @@ const READERS: Readonly<Record<string, Reader>> = {
         remedy: "Glue them on assembly, or make them overlap in the model.",
       };
     }
+    // One part its own cuts go right through: `ring_fwd` is 2 separate pieces because its cuts go right through it; the pieces are written together in one file
+    const cut = /^`([^`]+)` is (\d+) separate pieces because its cuts go right through it\b/.exec(d.message);
+    if (cut !== null) {
+      return {
+        lead: `${solidName(names, cut[1]!)} comes out as ${Number(cut[2])} separate pieces.`,
+        detail: "Its cuts go right through it, so the file holds the pieces together.",
+        remedy: "Move or shrink the cut in the model if it should stay in one piece.",
+      };
+    }
     // A merge whose parts do not touch: `ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch
     const m = /^`([^`]+)` is (\d+) separate pieces(?: because (.+) do not (all )?touch)?$/.exec(d.message);
     if (m === null) return null;

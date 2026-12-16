@@ -455,6 +455,61 @@ describe("part export (R7.2, R7.4)", () => {
     expect(t.dialog.showMessageBox).not.toHaveBeenCalled();
   });
 
+  describe("bound to the dry run the person approved (A3)", () => {
+    const HASH = "a".repeat(64);
+    const APPROVED = { model_hash: HASH, files: NAMES };
+    const conflictError = () => Object.assign(new Error("export.file: api_error: the model changed after this export was approved; nothing written"), { code: "api_error", api: { code: "conflict", message: "the model changed after this export was approved; nothing written" } });
+
+    it("passes the approval on to the sidecar, a copy the page cannot change", async () => {
+      const files = [...NAMES];
+      const request = exportRequest({ ...PART, approved: { model_hash: HASH, files } });
+      files.push("fins-4.stl");
+      expect(request.approved).toEqual(APPROVED);
+      expect(exportFileParams(request, "/out/")).toEqual({ projectId: "p", format: "stl", path: "/out/", allow_outside: true, components: ["fins"], instances: "all", approved: APPROVED });
+      const exportFile = writer();
+      const t = setup({ exportFile });
+      vi.mocked(t.dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: ["/out"] });
+      await expect(t.call(c.exportFile, { ...PART, approved: APPROVED })).resolves.toMatchObject({ canceled: false });
+      expect(exportFile.mock.calls[0]![0].approved).toEqual(APPROVED);
+    });
+
+    it.each([
+      ["an approval that is not an object", { approved: "yes" }],
+      ["an approval with another field", { approved: { ...APPROVED, path: "/etc" } }],
+      ["an approval with no hash", { approved: { files: NAMES } }],
+      ["a hash that is not the model's form", { approved: { ...APPROVED, model_hash: "ABC" } }],
+      ["files that are not bare names", { approved: { ...APPROVED, files: ["../fins-1.stl", "fins-2.stl", "fins-3.stl"] } }],
+      ["no files", { approved: { ...APPROVED, files: [] } }],
+      ["files of another format", { approved: { ...APPROVED, files: ["fins-1.step"] }, fileNames: ["fins-1.step"] }],
+      ["approved files other than the ones main asks about replacing", { approved: { ...APPROVED, files: ["fins-1.stl", "fins-2.stl"] } }],
+      ["the approved files in another order", { approved: { ...APPROVED, files: ["fins-2.stl", "fins-1.stl", "fins-3.stl"] } }],
+      ["an approval with no file names to ask about", { approved: APPROVED, fileNames: undefined }],
+    ])("refuses %s before any dialog", async (_what, bad) => {
+      const exportFile = writer();
+      const t = setup({ exportFile });
+      await expect(t.call(c.exportFile, { ...PART, ...bad })).rejects.toThrow(TypeError);
+      expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
+      expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
+      expect(exportFile).not.toHaveBeenCalled();
+    });
+
+    it("answers a refused write as nothing written, with the sidecar's words, and never writes again by itself", async () => {
+      const exportFile = vi.fn<NonNullable<DesktopServices<FakeWindow>["exportFile"]>>(() => Promise.reject(conflictError()));
+      const t = setup({ exportFile });
+      vi.mocked(t.dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: ["/out"] });
+      await expect(t.call(c.exportFile, { ...PART, approved: APPROVED })).resolves.toEqual({ canceled: true, conflict: "the model changed after this export was approved; nothing written" });
+      expect(exportFile).toHaveBeenCalledOnce();
+      // Nothing written, so nothing to show in a folder.
+      await expect(t.call(c.showInFolder, "/out/fins-1.stl")).rejects.toThrow(/not a file this app exported/);
+    });
+
+    it("still rejects any other failure", async () => {
+      const t = setup({ exportFile: vi.fn<NonNullable<DesktopServices<FakeWindow>["exportFile"]>>(() => Promise.reject(Object.assign(new Error("export.file: api_error: no"), { code: "api_error", api: { code: "invalid_input", message: "no" } }))) });
+      vi.mocked(t.dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: ["/out"] });
+      await expect(t.call(c.exportFile, { ...PART, approved: APPROVED })).rejects.toThrow(/no/);
+    });
+  });
+
   it("names what it wrote from the folder it chose, whatever path the sidecar reports", async () => {
     const t = setup({ exportFile: writer({ ...PARTS, files: [file("../../etc/fins-1.stl"), file("/elsewhere/fins-2.stl")] }) });
     vi.mocked(t.dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: ["/out"] });

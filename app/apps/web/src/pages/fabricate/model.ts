@@ -99,16 +99,39 @@ export function dirName(path: string): string {
   return i < 0 ? "" : path.slice(0, i);
 }
 
-/** What main needs to write it: the dry run's file names say file or folder (R7.2), and the first names the save dialog. */
+/**
+ * What main needs to write it: the dry run's file names say file or folder
+ * (R7.2), and the first names the save dialog. The dry run's `approval`
+ * binds the write to it (finding A3): if the design or its files change
+ * before the write, nothing is written and the result says `conflict`.
+ */
 export function exportFileRequest(projectId: string, request: ExportPartOptions & { format: PartFormat }, dry: ExportOut): ExportFileRequest {
   const fileNames = fileNamesOf(dry);
-  return { projectId, ...request, fileNames, ...(fileNames[0] === undefined ? {} : { defaultName: fileNames[0] }) };
+  const approval = dry.approval;
+  return {
+    projectId,
+    ...request,
+    fileNames,
+    ...(fileNames[0] === undefined ? {} : { defaultName: fileNames[0] }),
+    ...(approval == null ? {} : { approved: { model_hash: approval.model_hash, files: [...approval.files] } }),
+  };
 }
 
 /** The part options of a request, under the names `export_file` takes them; main's file names and default name are not among them. */
 export function partOptionsOf(request: ExportFileRequest): ExportPartOptions {
   return Object.fromEntries(EXPORT_PART_OPTIONS.flatMap((k) => (request[k] === undefined ? [] : [[k, request[k]]]))) as ExportPartOptions;
 }
+
+/** What a write sends beside the path: the part options and the approval it is bound to (A3). */
+export function writeArgsOf(request: ExportFileRequest): ExportPartOptions & { approved?: schema.ExportApproval } {
+  return { ...partOptionsOf(request), ...(request.approved === undefined ? {} : { approved: request.approved }) };
+}
+
+/** What the panel says when a write was refused because the design changed after the dry run the person approved (A3). */
+export const EXPORT_CONFLICT = "The design changed after you pressed Export, so nothing was written. The files below are worked out again from the design as it is now: check them, then export again.";
+
+/** The same for quick export, whose flyout is gone by then: Fabricate opens on the part with the fresh answer. */
+export const QUICK_EXPORT_CONFLICT = "The design changed after you pressed Export, so nothing was written. Fabricate shows what it would write now: check it, then export again.";
 
 export function fileNamesOf(out: ExportOut): string[] {
   const files = out.files ?? [];

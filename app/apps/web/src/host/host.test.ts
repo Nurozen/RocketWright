@@ -2,6 +2,7 @@ import type { DesktopBridge, DesktopCommand, ProjectInfo, RecentProject } from "
 import { describe, expect, it, vi } from "vitest";
 import { browserExportRefusal, createBrowserHost, createPathPrompts } from "./browserHost.ts";
 import { createElectronHost } from "./electronHost.ts";
+import { RpcCallError } from "../state/rpc.ts";
 import { hostFor, type PathPrompt, type PathPromptRequest } from "./HostApi.ts";
 
 const PROJECT: ProjectInfo = { projectId: "p1", dir: "/work/rocket", name: "Rocket" };
@@ -278,6 +279,16 @@ describe("export", () => {
     expect(write).not.toHaveBeenCalled();
     expect(browserExportRefusal("stl", ["nose.stl"])).toBeNull();
     expect(browserExportRefusal("ork", undefined)).toBeNull();
+  });
+
+  it("in a browser, a write the design outran (A3) is nothing written, with the sidecar's words; other failures still throw", async () => {
+    const host = createBrowserHost(() => Promise.resolve("exports/nose.stl"));
+    const part = { projectId: "p1", format: "stl" as const, fileNames: ["nose.stl"], approved: { model_hash: "e".repeat(64), files: ["nose.stl"] } };
+    const refused = vi.fn<(path: string) => Promise<typeof OUT>>(() => Promise.reject(new RpcCallError("api_error", "the model changed", { code: "conflict", message: "the model changed after this export was approved; nothing written" })));
+    expect(await host.exportFile(part, refused)).toEqual({ canceled: true, conflict: "the model changed after this export was approved; nothing written" });
+    expect(refused).toHaveBeenCalledOnce();
+    const failed = vi.fn<(path: string) => Promise<typeof OUT>>(() => Promise.reject(new RpcCallError("api_error", "no", { code: "invalid_input", message: "no" })));
+    await expect(host.exportFile(part, failed)).rejects.toThrow("no");
   });
 
   it("writes nothing when a browser's prompt is cancelled", async () => {

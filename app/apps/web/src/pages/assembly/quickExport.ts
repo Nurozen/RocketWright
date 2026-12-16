@@ -69,7 +69,7 @@ export function quickSettings(out: ExportOut | null): string | null {
  * picks the tree selection, so the part is set once the page has changed
  * (and not at all when the person stayed to keep unsaved typing).
  */
-export function openExportPart(store: AppStore, id: string, choice?: QuickChoice): void {
+export function openExportPart(store: AppStore, id: string, choice?: QuickChoice, conflict?: string): void {
   void store
     .getState()
     .ui.goToPage("fabricate")
@@ -78,5 +78,7 @@ export function openExportPart(store: AppStore, id: string, choice?: QuickChoice
       if (s.ui.page !== "fabricate") return;
       s.fabricate.setComponents([id]);
       if (choice !== undefined) s.fabricate.setPanel({ format: choice.format, instances: choice.instances });
+      // A quick export the design outran (A3): the panel says nothing was written over a fresh dry run.
+      if (conflict !== undefined) s.fabricate.exportConflict(conflict);
     });
 }

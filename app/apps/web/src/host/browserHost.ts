@@ -8,6 +8,7 @@
  * `useSyncExternalStore` and answers through `submit` and `cancel`.
  */
 import type { DesktopPrefs, PickFileOptions, PickFolderOptions, SaveCsvRequest, SaveCsvResult } from "@rw/contracts";
+import { exportConflictOf } from "@rw/contracts";
 import type { HostApi, PathPrompt, PathPromptKind, PathPromptRequest } from "./HostApi.ts";
 
 function request(kind: PathPromptKind, fallbackTitle: string, options: PickFolderOptions & PickFileOptions = {}): PathPromptRequest {
@@ -58,7 +59,15 @@ export function createBrowserHost(prompt: PathPrompt): HostApi {
       const refused = browserExportRefusal(format, fileNames);
       if (refused !== null) throw new Error(refused);
       const path = await prompt({ ...request("save", "Export", { defaultPath: `exports/${defaultName ?? "export"}` }), hint: IN_PROJECT_HINT });
-      return path === null ? { canceled: true } : { canceled: false, out: await writeInProject(path) };
+      if (path === null) return { canceled: true };
+      try {
+        return { canceled: false, out: await writeInProject(path) };
+      } catch (e) {
+        // The design changed after the dry run the write is bound to (A3): nothing was written, and the page asks again.
+        const conflict = exportConflictOf(e);
+        if (conflict !== null) return { canceled: true, conflict };
+        throw e;
+      }
     },
     saveCsv: downloadCsv,
     recents: () => Promise.resolve([]),

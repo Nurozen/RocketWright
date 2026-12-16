@@ -214,6 +214,45 @@ describe("the Quick export flyout", () => {
     expect(writeParts.mock.calls[0]![0]).toEqual({ projectId: "p", format: "stl", components: ["fins"], instances: "all", fileNames: ["fins-1.stl", "fins-2.stl", "fins-3.stl"], defaultName: "fins-1.stl" });
   });
 
+  it("binds the write to the dry run on screen (finding A3), and on a refused write opens Fabricate on the part with a fresh dry run and says why", async () => {
+    const { client, calls } = fakeClient();
+    const store = kitStore();
+    const approval = { model_hash: "e".repeat(64), files: ["fins-1.stl", "fins-2.stl", "fins-3.stl"] };
+    const writeParts = vi.fn<WriteParts>(async () => ({ canceled: true, conflict: "the model changed after this export was approved; nothing written" }));
+    await mount(store, client, writeParts);
+    await answer(calls[0], finsDry(false));
+    await click("quick-export.instances.all");
+    await answer(calls[1], finsDry(true, { approval }));
+    await act(async () => primary().click());
+    await act(async () => new Promise((r) => setTimeout(r, 0)));
+    expect(writeParts).toHaveBeenCalledOnce();
+    expect(writeParts.mock.calls[0]![0].approved).toEqual(approval);
+    // Nothing written, nothing retried: Fabricate shows the part with the flyout's choices, the message, and a dry run to come.
+    expect(store.getState().ui.page).toBe("fabricate");
+    const fab = store.getState().fabricate;
+    expect(fab.components).toEqual(["fins"]);
+    expect(fab.panel).toMatchObject({ format: "stl", instances: "all" });
+    expect(fab.conflict).toContain("nothing was written");
+    expect(fab.dry.status).toBe("computing");
+    expect(fab.redo).toBe(1);
+  });
+
+  it("a write that went through, or a cancelled dialog, leaves the page alone", async () => {
+    for (const result of [{ canceled: true as const }, null]) {
+      const { client, calls } = fakeClient();
+      const store = kitStore();
+      await mount(store, client, async () => result);
+      await answer(calls[0], finsDry(false));
+      await act(async () => primary().click());
+      await act(async () => new Promise((r) => setTimeout(r, 0)));
+      expect(store.getState().ui.page).not.toBe("fabricate");
+      expect(store.getState().fabricate.conflict).toBeNull();
+      await act(async () => root?.unmount());
+      root = null;
+      clearQuickAnswer();
+    }
+  });
+
   it("cannot write without the window's writer, and says so", async () => {
     const { client, calls } = fakeClient();
     await mount(kitStore(), client, null);

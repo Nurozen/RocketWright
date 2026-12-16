@@ -20,11 +20,13 @@ import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { Chip, ChipBox } from "../../ui/Chip.tsx";
 import { MenuButton } from "../../ui/Menu.tsx";
+import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { useFabricateDryRun, useFabricateRequestKey } from "./fabricateDryRun.ts";
 import {
   approvedOut,
   baseName,
+  EXPORT_CONFLICT,
   componentIndex,
   contourWords,
   exportFileRequest,
@@ -283,6 +285,7 @@ function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike 
   const format = useAppState(store, (s) => s.fabricate.panel.format);
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const modelThumbs = useAppState(store, (s) => s.thumbs.urls);
+  const conflict = useAppState(store, (s) => s.fabricate.conflict);
   // The same `export.preview` call the Files rows' pictures come from: no second request.
   const solidThumbs = useRowThumbs(store, client);
   const index = componentIndex(evaluated);
@@ -377,6 +380,11 @@ function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike 
           </span>
         )}
       </div>
+      {conflict !== null && (
+        <Banner tone="warning" className="rw-fab-conflict" testId="fabricate.conflict">
+          {conflict}
+        </Banner>
+      )}
       {body}
     </section>
   );
@@ -623,12 +631,15 @@ export function ExportPartsFooter({ store, exportParts, refusal = null }: { stor
     f.exportStarted();
     let done: ExportFileResult | null = null;
     try {
+      // Bound to `answered` (A3): if the design changes before the write, nothing is written and `done.conflict` says so.
       done = await exportParts(exportFileRequest(projectId, request, answered));
     } finally {
-      const end = store.getState().fabricate.exportEnded;
-      if (done === null) end(null, false);
-      else if (done.canceled) end(null, true);
-      else end({ out: done.out, written: done.written ?? null, subject, format: request.format }, false);
+      const fab = store.getState().fabricate;
+      if (done === null) fab.exportEnded(null, false);
+      // Never a second write by itself: the dry run is asked again, and the person presses Export again for a fresh dialog.
+      else if (done.canceled && done.conflict !== undefined) fab.exportConflict(EXPORT_CONFLICT);
+      else if (done.canceled) fab.exportEnded(null, true);
+      else fab.exportEnded({ out: done.out, written: done.written ?? null, subject, format: request.format }, false);
     }
   };
   return (

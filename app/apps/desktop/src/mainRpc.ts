@@ -74,9 +74,12 @@ export type HostAnswer = Omit<HostResponse, "requestId">;
 /** An IF10 error response. */
 export class MainRpcError extends Error {
   readonly code: RpcError["code"];
+  /** The sidecar's own error, for `api_error` (its `code` tells a `conflict` from a failure). */
+  readonly api: RpcError["api"];
   constructor(method: string, error: RpcError) {
     super(`${method}: ${error.code}: ${error.message}`);
     this.code = error.code;
+    this.api = error.api;
   }
 }
 

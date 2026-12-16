@@ -32,6 +32,8 @@ export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
     exporting: false,
     cancelled: false,
     result: null,
+    conflict: null,
+    redo: 0,
     enter(from: PageId): void {
       // The panel's chips start from the tree selection; with nothing selected they keep the last choice.
       const picked = selectedComponentIds(ctx.get().selection.refs);
@@ -41,13 +43,14 @@ export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
         // Coming back shows the options, not the last export's result.
         result: null,
         cancelled: false,
+        conflict: null,
       });
     },
     setComponents(ids: readonly string[]): void {
-      ctx.patch("fabricate", { components: [...new Set(ids)], result: null, cancelled: false });
+      ctx.patch("fabricate", { components: [...new Set(ids)], result: null, cancelled: false, conflict: null });
     },
     setPanel(patch): void {
-      ctx.patch("fabricate", (f) => ({ panel: { ...f.panel, ...patch }, cancelled: false }));
+      ctx.patch("fabricate", (f) => ({ panel: { ...f.panel, ...patch }, cancelled: false, conflict: null }));
     },
     setView(view): void {
       ctx.patch("fabricate", { view });
@@ -56,13 +59,17 @@ export function createFabricateSlice(ctx: SliceCtx): FabricateSlice {
       ctx.patch("fabricate", { dry });
     },
     exportStarted(): void {
-      ctx.patch("fabricate", { exporting: true, cancelled: false });
+      ctx.patch("fabricate", { exporting: true, cancelled: false, conflict: null });
     },
     exportEnded(result, cancelled): void {
       ctx.patch("fabricate", { exporting: false, result, cancelled: result === null && cancelled });
     },
     clearResult(): void {
       ctx.patch("fabricate", { result: null, cancelled: false });
+    },
+    exportConflict(message: string): void {
+      // The answer on screen named what was refused: it is worked out again (`fabricateDryRun.ts` reads `redo`), and the button waits for it.
+      ctx.patch("fabricate", (f) => ({ exporting: false, result: null, cancelled: false, conflict: message, redo: f.redo + 1, dry: { ...f.dry, status: "computing" as const, error: null, key: null } }));
     },
   };
 }

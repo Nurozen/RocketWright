@@ -4,19 +4,19 @@
     {
       "name": "cfd_import",
       "title": "Import CFD data",
-      "input": "sha256:f31f5909e3f7288529ca5dbf221bc8c519c898c4b6ea0902f3abeeef8a445b22",
+      "input": "sha256:7a33072c2db4697d5e9ad8f8018c9d6f07539bf13deba23c916909820f3f8e6f",
       "output": "sha256:31bf37ee00599b7fee52d1a81d4c4a4e53a067c30bab8852bac0ffd20e76b0bb"
     },
     {
       "name": "component_add",
       "title": "Add component",
-      "input": "sha256:5395c63c6ab33bc8752960aa45d3686dddde6e61c18234f7e38530361eaad4c3",
+      "input": "sha256:c6529fd722fb7b1f8ce8583d447bccfb2351e2f4f76fede6080e1fd5a5a075de",
       "output": "sha256:71ae9fde90bb846788e65cfb7b328edddab63a36326580d3e8c9a0de55ab997b"
     },
     {
       "name": "component_remove",
       "title": "Remove component",
-      "input": "sha256:f8a650bd9a5b80b93458a879d29114060408001dfa6884a77a3412e2fef6e185",
+      "input": "sha256:181ad18e5346b7a73cadcd76b69d41bb188573efa8317a980b9d8eccf539b1e1",
       "output": "sha256:0e60070b31fa85f98ddd5c9587dd075bd79d49f86ac664d6863dc65fe2a0d063"
     },
     {
@@ -40,8 +40,8 @@
     {
       "name": "export_file",
       "title": "Export file",
-      "input": "sha256:1892cfbf83c5b0c72f8bdb502624b341431f0a13db44edb896bd4ca533ce3dd0",
-      "output": "sha256:1f748a05903e4c502b9c41d496a7ef0fb5adeed492cf5d1ba8da7e8c6ae44ad2"
+      "input": "sha256:8bb4577b6ce67d7723e2519b2a515727f026c73fc64bdb047a5feebf2256df35",
+      "output": "sha256:8336036c446c53f4baa28293df737b73cdaa2caa87218cc8d95bf187d31b8958"
     },
     {
       "name": "history_compare",
@@ -58,7 +58,7 @@
     {
       "name": "history_restore",
       "title": "Restore version",
-      "input": "sha256:df67c6bb59bf10012d88db3fec344c048638c35ba2dc3781cf8bac57e10ee3fd",
+      "input": "sha256:508e1853c65926c43e174ac47c0def4f650c1885a3e9746e0eb539d8000d914e",
       "output": "sha256:90e08a69f42d57d0809260e47e63781207033287653de782c160aff09b7ebb19"
     },
     {
@@ -76,7 +76,7 @@
     {
       "name": "import_file",
       "title": "Import file",
-      "input": "sha256:2c89643064141e23a4f0959ed5778f14f0e5938d5f7458092207e4dc720d62f1",
+      "input": "sha256:fb223f97a88435feb8a6bf93c31e34c9fa26f176b032d19a2d32901c1c3df7ef",
       "output": "sha256:5d80f8ca9ccfe6592ef868a4f63ab928b418b34568be2dfbd3753ff5eabf1ad6"
     },
     {
@@ -112,7 +112,7 @@
     {
       "name": "model_patch",
       "title": "Edit model",
-      "input": "sha256:b87b32e1d74b93f2c2e2424d82f9bc25b6239395565b5d006a3c0433f469f3cc",
+      "input": "sha256:757152a1518a64199cf4442b14feb2f8cb92a3d42e3148842034ea56594f11db",
       "output": "sha256:ee2edf2f8e898343640008f5acfa072c593fae1b3221b522a70255aa8b926bbc"
     },
     {
@@ -130,13 +130,13 @@
     {
       "name": "project_create",
       "title": "Create project",
-      "input": "sha256:8765e6913ee83b0524410d2ce56a196ecc4085f87e899f3c7a29dabf5bc4b9c9",
+      "input": "sha256:6036be994e171e4516cd80250acfb704b2bf439fd5c622f5f9e8b3f6a5f79a19",
       "output": "sha256:893bc1f1eb27219bbda7b9f70935508695213b2516e81ef343e21169ee135d6d"
     },
     {
       "name": "project_rename",
       "title": "Rename project",
-      "input": "sha256:d384168a207baf8d63cefb9c38bc1d4defd09ac3ff93bd627824dbeb239cc18d",
+      "input": "sha256:cbf9533f9575b7eda5856274110640959bbc730b7fe65d278691548501c9c0e5",
       "output": "sha256:2d8f07fe70739ca01ee521edfe054c9bbd2aeebf2b5357e20070263f36129d44"
     },
     {
@@ -161,7 +161,7 @@
     {
       "name": "run_delete",
       "title": "Delete run",
-      "input": "sha256:e0e3f0f099486b28834756df3bc31ac3456dbef339c83f4e81662ddd1718bc70",
+      "input": "sha256:2858ff17150d94ced8af2ee9dacae514d8bf907e3ce612b4727d4ec11b90bcaf",
       "output": "sha256:e7f301f258735f4a240f209ed01d3d35691c28da775d01e2e4a18d5f33e9b56d"
     },
     {
@@ -198,7 +198,7 @@
     {
       "name": "thrustcurve_fetch",
       "title": "Download motor",
-      "input": "sha256:c487cc0ba41dd52baf8c4f2f690ce6f434cde4ee64186412605b65da009111dc",
+      "input": "sha256:2287c55fa711e670c602e04ae82301b40d82e4b8a58003e45c4ce4dea2ce9c34",
       "output": "sha256:d287a2192053c937e673f19043efd3be79d850fcd0b1a05e76291ae5312fc9ba"
     },
     {

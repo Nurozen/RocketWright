@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { ExportFileRequest, ExportFileResult, ProjectInfo, RecentProject, schema } from "@rw/contracts";
-import { destinationOf, fileNamesOf, partOptionsOf } from "../pages/fabricate/model.ts";
+import { destinationOf, fileNamesOf, QUICK_EXPORT_CONFLICT, writeArgsOf } from "../pages/fabricate/model.ts";
 import type { HostApi } from "../host/HostApi.ts";
 import { discardDirtyFields } from "../state/dirtyFields.ts";
 import type { RpcLike } from "../state/rpc.ts";
@@ -306,7 +306,8 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
         return;
       }
       const { projectId, format } = request;
-      const options = partOptionsOf(request);
+      // The part options and the approval the write is bound to (A3).
+      const options = writeArgsOf(request);
       let answer: ExportFileResult | null = null;
       // `perform` shows a failure itself; whatever happened, the panel hears that it ended.
       perform(
@@ -317,6 +318,8 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
             setStatus("Exporting…");
             answer = await host.exportFile(request, (path) => rpc.call("export.file", { projectId, format, path, ...options }));
             if (opts?.notice === true && !answer.canceled) setNotice(partsExportedNotice(answer.out, answer.written));
+            // The flyout that asked is gone: say here that nothing was written (A3).
+            else if (opts?.notice === true && answer.canceled && answer.conflict !== undefined) setNotice({ tone: "warning", text: QUICK_EXPORT_CONFLICT });
           } finally {
             const settled = answer;
             queueMicrotask(() => resolve(settled));

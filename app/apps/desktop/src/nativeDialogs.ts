@@ -18,7 +18,7 @@
  * `createConsentDialogs` is the native dialog behind the agent's project tools
  * (R1.3, D10, D11). The host channel brings it the request; no page is involved.
  */
-import { DESKTOP_INVOKE_CHANNELS, DIALOG_UNSAFE_NAME, DIALOG_UNSAFE_TEXT, EXPORT_FILE_NAMES_MAX, EXPORT_FILE_TYPES, EXPORT_PART_OPTIONS, PROJECT_TOOL_REQUEST_MAX, PROJECT_TOOL_REQUEST_MAX_LINES, type DesktopBoot, type DesktopDirtyAnswer, type DesktopFlushResult, type DisplayUnits, type ExportFileRequest, type ExportFileResult, type ExportPartOptions, type FileFilter, type HostDecline, type HostRequest, type RpcParams, type SaveCsvRequest, type schema } from "@rw/contracts";
+import { DESKTOP_INVOKE_CHANNELS, DIALOG_UNSAFE_NAME, DIALOG_UNSAFE_TEXT, EXPORT_FILE_NAMES_MAX, EXPORT_FILE_TYPES, EXPORT_PART_OPTIONS, exportConflictOf, PROJECT_TOOL_REQUEST_MAX, PROJECT_TOOL_REQUEST_MAX_LINES, type DesktopBoot, type DesktopDirtyAnswer, type DesktopFlushResult, type DisplayUnits, type ExportFileRequest, type ExportFileResult, type ExportPartOptions, type FileFilter, type HostDecline, type HostRequest, type RpcParams, type SaveCsvRequest, type schema } from "@rw/contracts";
 import { basename, isAbsolute, join, sep } from "node:path";
 import type { HostAnswer } from "./mainRpc.ts";
 import { prefsPatch, type Preferences } from "./preferences.ts";
@@ -156,6 +156,25 @@ function bareFileName(v: unknown, extension: string): v is string {
 }
 
 /**
+ * The dry run's `approval`, sent back as `approved` (finding A3): exactly
+ * `{model_hash, files}`, the hash as the sidecar writes it and the files as
+ * bare names with the format's extension. Anything else refuses the request:
+ * an approval main cannot read would let a write go unbound.
+ */
+function approvedOf(v: unknown, extension: string): schema.ExportApproval {
+  if (!isRecord(v)) throw new TypeError("exportFile: approved must be the dry run's approval");
+  const extra = Object.keys(v).filter((k) => k !== "model_hash" && k !== "files");
+  if (extra.length > 0) throw new TypeError(`exportFile: approved has unknown field ${extra[0]!}`);
+  const { model_hash: hash, files } = v;
+  if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) throw new TypeError("exportFile: approved.model_hash must be the model's hash");
+  if (!Array.isArray(files) || files.length === 0 || files.length > EXPORT_FILE_NAMES_MAX || !files.every((n) => bareFileName(n, extension))) throw new TypeError("exportFile: approved.files must be bare file names with the format's extension");
+  return { model_hash: hash, files: [...(files as string[])] };
+}
+
+/** Same names in the same order. */
+const sameNames = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((n, i) => n === b[i]);
+
+/**
  * The page's export request. It names what to export, never where: only the
  * dialog answers that. Each known option is checked and copied; a malformed
  * one refuses the whole request rather than being dropped, because an export
@@ -182,6 +201,12 @@ export function exportRequest(v: unknown): ExportFileRequest {
     if (new Set(names.map((n: string) => n.toLowerCase())).size !== names.length) throw new TypeError("exportFile: fileNames repeat a name");
     fileNames = [...(names as string[])];
   }
+  let approved: schema.ExportApproval | undefined;
+  if (v.approved !== undefined && v.approved !== null) {
+    approved = approvedOf(v.approved, EXPORT_FILE_TYPES[format].extension);
+    // Main asks before replacing `fileNames`: they must be the files the person approved, or the prompt would ask about other files than the ones written.
+    if (fileNames === undefined || !sameNames(fileNames, approved.files)) throw new TypeError("exportFile: fileNames must be the approved files");
+  }
   return {
     projectId: v.projectId,
     format,
@@ -190,17 +215,19 @@ export function exportRequest(v: unknown): ExportFileRequest {
     ...(defaultName !== undefined ? { defaultName } : {}),
     ...(options as ExportPartOptions),
     ...(fileNames !== undefined ? { fileNames } : {}),
+    ...(approved !== undefined ? { approved } : {}),
   };
 }
 
 /**
  * The `export.file` params main sends for a checked request: its fields by
  * name, the path main chose, and `allow_outside`, which only main's socket may
- * set (D11). The page's `defaultName` and `fileNames` stay here.
+ * set (D11). The page's `defaultName` and `fileNames` stay here; `approved`
+ * goes on, so the sidecar writes only what the person approved (A3).
  */
 export function exportFileParams(request: ExportFileRequest, path: string): RpcParams<"export.file"> {
-  const { projectId, format, config, run } = request;
-  const params: RpcParams<"export.file"> = { projectId, format, path, allow_outside: true, ...(config === undefined ? {} : { config }), ...(run === undefined ? {} : { run }) };
+  const { projectId, format, config, run, approved } = request;
+  const params: RpcParams<"export.file"> = { projectId, format, path, allow_outside: true, ...(config === undefined ? {} : { config }), ...(run === undefined ? {} : { run }), ...(approved === undefined ? {} : { approved: { model_hash: approved.model_hash, files: [...approved.files] } }) };
   for (const key of EXPORT_PART_OPTIONS) {
     const value = request[key];
     if (value !== undefined) Object.assign(params, { [key]: value });
@@ -334,7 +361,15 @@ export function registerDesktopServices<W extends WindowLike>(deps: DesktopServi
     }
     // A trailing separator tells the sidecar this is a folder even before it exists.
     const target = folder === null ? path! : folder.endsWith(sep) ? folder : `${folder}${sep}`;
-    const out = await deps.exportFile(request, target);
+    let out: schema.ExportOut;
+    try {
+      out = await deps.exportFile(request, target);
+    } catch (e) {
+      // The design changed while the dialog was open (A3): nothing was written. The page asks again; main never retries.
+      const conflict = exportConflictOf(e);
+      if (conflict !== null) return { canceled: true, conflict };
+      throw e;
+    }
     // Main names what it wrote from what it chose, never from a path the page or sidecar could steer elsewhere.
     const paths = folder === null ? [target] : (out.files ?? [{ path: out.path }]).map((f) => join(folder, basename(f.path)));
     remember(paths);

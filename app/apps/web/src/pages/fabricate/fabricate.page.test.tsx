@@ -405,6 +405,79 @@ describe("exporting", () => {
   });
 });
 
+describe("a write bound to the dry run the person approved (finding A3)", () => {
+  const APPROVAL = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"] };
+
+  it("sends the approval of the answer on screen, with its file names", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    const asked: ExportFileRequest[] = [];
+    await mount(store, client, async (r) => {
+      asked.push(r);
+      return { canceled: true };
+    });
+    await act(async () => calls[0]!.resolve(kitDry({ approval: APPROVAL })));
+    await act(async () => button().click());
+    await settle();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.approved).toEqual(APPROVAL);
+    expect(asked[0]!.fileNames).toEqual(APPROVAL.files);
+  });
+
+  it("a refused write says the design changed and nothing was written, asks the dry run again, and never writes by itself", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    const asked: ExportFileRequest[] = [];
+    const answers: ExportFileResult[] = [{ canceled: true, conflict: "the model changed after this export was approved; nothing written" }];
+    const exportParts = vi.fn<ExportParts>(async (r) => {
+      asked.push(r);
+      return answers.shift() ?? { canceled: true };
+    });
+    await mount(store, client, exportParts);
+    await act(async () => calls[0]!.resolve(kitDry({ approval: APPROVAL })));
+    expect(q("fabricate.conflict")).toBeNull();
+    await act(async () => button().click());
+    await settle();
+    expect(exportParts).toHaveBeenCalledOnce();
+    // In words, over the summary; no result, no cancelled state.
+    const banner = q("fabricate.conflict");
+    expect(banner?.textContent).toContain("The design changed after you pressed Export, so nothing was written.");
+    expect(q("fabricate.result")).toBeNull();
+    expect(q("fabricate-page")?.dataset.state).toBe("computing");
+    // The same request on the same model is asked again, and the button waits for that answer.
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.params).toMatchObject({ components: ["body"], dry_run: true });
+    expect(calls[1]!.params).not.toHaveProperty("approved");
+    expect(button().disabled).toBe(true);
+    const fresh = { model_hash: "f".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"] };
+    await act(async () => calls[1]!.resolve(kitDry({ approval: fresh, bytes: 7 })));
+    expect(button().disabled).toBe(false);
+    // What it found shows, with the message still there until the person acts.
+    expect(q("fabricate.conflict")).not.toBeNull();
+    expect(exportParts).toHaveBeenCalledOnce();
+    // Export again sends the new answer's approval; the message goes once a new export starts.
+    await act(async () => button().click());
+    await settle();
+    expect(asked.map((r) => r.approved?.model_hash)).toEqual([APPROVAL.model_hash, fresh.model_hash]);
+    expect(q("fabricate.conflict")).toBeNull();
+  });
+
+  it("a change of selection clears the message", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    await mount(store, client, async () => ({ canceled: true, conflict: "changed" }));
+    await act(async () => calls[0]!.resolve(kitDry({ approval: APPROVAL })));
+    await act(async () => button().click());
+    await settle();
+    expect(q("fabricate.conflict")).not.toBeNull();
+    await act(async () => store.getState().fabricate.setComponents(["fins"]));
+    expect(q("fabricate.conflict")).toBeNull();
+  });
+});
+
 describe("the button and the dry run it writes (finding A2)", () => {
   it("with the page replaced by History Compare, the panel keeps asking, and the button waits for the answer to what it shows", async () => {
     const store = storeWithKit();

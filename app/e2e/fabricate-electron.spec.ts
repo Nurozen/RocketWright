@@ -7,6 +7,9 @@
  *   the dry run's size;
  * - all three fins from the tree's Quick export, into a folder, as three files;
  * - the 3D preview of `body` draws a solid whose bounding box is the dry run's;
+ * - the design changes while the save dialog is open (finding A3): nothing
+ *   is written, the panel says why over a fresh dry run, and the next export
+ *   writes the new design through a fresh dialog;
  * - a 200 mm bed in Advanced warns that `body` is too big and leaves the
  *   button enabled (R6.4: warnings never block).
  *
@@ -18,7 +21,7 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { REPO_ROOT } from "./bar/paths.ts";
@@ -243,6 +246,56 @@ test.describe.serial("component export on the desktop", () => {
       expect(statSync(join(folder, name)).size, name).toBe(bySha.get(name)!.bytes);
       expect(createHash("sha256").update(bytes).digest("hex"), name).toBe(bySha.get(name)!.sha256);
     }
+  });
+
+  test("a design change while the save dialog is open writes nothing, says so, and the next export writes the new design", async () => {
+    test.setTimeout(240_000);
+    const before = dryRun(bin, project, ["stl", "nose.stl", "--component", "nose"]);
+    await pick(page, "nose");
+    await openFabricate(page);
+    await expect(page.getByTestId("fabricate.chip")).toHaveAttribute("data-id", "nose");
+    await page.getByTestId("fabricate.format.stl").click();
+    await expect(page.getByTestId("fabricate-page")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
+    const row = page.getByTestId("fabricate.files.row");
+    await expect(row).toHaveAttribute("data-bytes", String(before.files[0]!.bytes));
+    const exportButton = page.getByTestId("fabricate.export");
+    await expect(exportButton).toBeEnabled();
+
+    // The person is still choosing where to save when the design changes under them: a tool call through the sidecar that owns the project.
+    await dialogs.sync();
+    const asked = dialogs.calls("showSaveDialog").length;
+    const saved = join(outside, "nose-changed.stl");
+    await dialogs.enqueueHeld("showSaveDialog", "design-changes", { canceled: false, filePath: saved });
+    await exportButton.click();
+    await dialogs.waitForCalls("showSaveDialog", asked + 1, 30_000);
+    execFileSync(bin, ["-C", project, "call", "--label", "Shorter nose", "model_patch", JSON.stringify({ ops: [{ op: "replace", path: "/c/nose/length", value: "170 mm" }] })], { encoding: "utf8" });
+    await dialogs.release("design-changes");
+
+    // Nothing written, and the panel says so in words over a dry run of the design as it is now.
+    const conflict = page.getByTestId("fabricate.conflict");
+    await expect(conflict).toBeVisible({ timeout: 120_000 });
+    await expect(conflict).toContainText("design changed");
+    await expect(conflict).toContainText("nothing was written");
+    expect(existsSync(saved)).toBe(false);
+    await expect(page.locator('[data-testid="fabricate.result"]')).toHaveCount(0);
+    const after = dryRun(bin, project, ["stl", "nose.stl", "--component", "nose"]);
+    expect(after.files[0]!.sha256).not.toBe(before.files[0]!.sha256);
+    await expect(page.getByTestId("fabricate-page")).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
+    await expect(row).toHaveAttribute("data-bytes", String(after.files[0]!.bytes));
+    // Never written by itself: no second dialog until the person presses Export again.
+    await dialogs.sync();
+    expect(dialogs.calls("showSaveDialog")).toHaveLength(asked + 1);
+
+    // Export again: a fresh dialog, and the file is the new design's.
+    await dialogs.enqueue("showSaveDialog", { canceled: false, filePath: saved });
+    await expect(exportButton).toBeEnabled();
+    await exportButton.click();
+    await expect(page.locator('[data-testid="fabricate.result"][data-state="written"]')).toBeVisible({ timeout: 120_000 });
+    await dialogs.waitForCalls("showSaveDialog", asked + 2, 10_000);
+    const bytes = readFileSync(saved);
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe(after.files[0]!.sha256);
+    await page.getByTestId("fabricate.done").click();
+    await expect(page.getByTestId("fabricate.panel")).toHaveCount(0);
   });
 
   test("the 3D preview of body spans the dry run's size", async () => {

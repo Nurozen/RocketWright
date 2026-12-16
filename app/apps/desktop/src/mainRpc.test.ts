@@ -6,7 +6,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { RPC_VERSION, type HostShow, type LecturnStatus, type ProjectInfo } from "@rw/contracts";
+import { exportConflictOf, RPC_VERSION, type HostShow, type LecturnStatus, type ProjectInfo } from "@rw/contracts";
 import { acceptUpgrade, type WsConnection } from "@rw/contracts/ws";
 import { SEED_PROJECT_ID, startMockServer, type MockServer } from "@rw/contracts/mock";
 import { connectMainRpc, LONG_RPC_METHODS, LONG_RPC_TIMEOUT_MS, MainRpcError, type MainRpc, type MainRpcOptions } from "./mainRpc.ts";
@@ -211,6 +211,15 @@ describe("main RPC client (B6)", () => {
     const err = await rpc.call("embed.target", { projectId: "nope" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(MainRpcError);
     expect((err as MainRpcError).code).toBe("not_found");
+    expect((err as MainRpcError).api).toBeUndefined();
+  });
+
+  it("keeps the sidecar's own error, so main can tell a refused export (A3) from a failure", () => {
+    const err = new MainRpcError("export.file", { code: "api_error", message: "the model changed", api: { code: "conflict", message: "the model changed after this export was approved; nothing written" } });
+    expect(err.code).toBe("api_error");
+    expect(err.api?.code).toBe("conflict");
+    expect(exportConflictOf(err)).toBe("the model changed after this export was approved; nothing written");
+    expect(exportConflictOf(new MainRpcError("export.file", { code: "api_error", message: "no", api: { code: "invalid_input", message: "no" } }))).toBeNull();
   });
 
   it("fails pending and later calls once the socket closes", async () => {

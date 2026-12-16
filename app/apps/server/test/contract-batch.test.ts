@@ -99,12 +99,41 @@ describe("contract batch (U13)", () => {
       expect(r, key).toMatchObject({ ok: false, error: { code: "api_error", message: `\`${key}\` does not apply to glb, which holds the whole rocket` } });
     }
     // The part formats are in the contract; a malformed option never reaches the sidecar.
-    for (const format of ["3mf", "step", "dxf", "svg"] as const) {
+    // 3MF holds the whole rocket like STL (one object per solid); the others need chosen parts.
+    expect(await c.call("export.file", { projectId, format: "3mf", dry_run: true })).toMatchObject({ path: "rocket.3mf", dry_run: true });
+    for (const format of ["step", "dxf", "svg"] as const) {
       expect(await c.request("export.file", { projectId, format, dry_run: true }), format).toMatchObject({ ok: false, error: { code: "api_error" } });
     }
     for (const bad of [{ components: "fins" }, { instances: "two" }, { placement: "upright" }, { tolerance: 0.05 }, { bed: ["200 mm", "200 mm"] }, { tab_slots: "no" }]) {
       expect(await c.request("export.file", { projectId, format: "stl", dry_run: true, ...(bad as object) }), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
     }
+  });
+
+  it("export.file passes the approved dry run through, and the sidecar refuses a write the design has outrun (A3)", async () => {
+    const request = { projectId, format: "stl" as const, components: ["fins"] };
+    const dry = await c.call("export.file", { ...request, dry_run: true });
+    const approval = dry.approval;
+    expect(approval, "a dry run reports what it approves").toMatchObject({ model_hash: expect.stringMatching(/^[0-9a-f]{64}$/), files: (dry.files ?? []).map((f) => f.path.split("/").at(-1)) });
+    // A design that changed since: the sidecar's `conflict`, and nothing written.
+    const stale = { model_hash: "0".repeat(64), files: approval!.files };
+    const refused = await c.request("export.file", { ...request, path: "exports/stale/", approved: stale });
+    expect(refused).toMatchObject({ ok: false, error: { code: "api_error", api: { code: "conflict" } } });
+    expect(existsSync(join(dir, "exports/stale"))).toBe(false);
+    // Files other than the approved ones: refused the same way.
+    const other = await c.request("export.file", { ...request, path: "exports/other/", approved: { ...approval!, files: ["elsewhere.stl"] } });
+    expect(other).toMatchObject({ ok: false, error: { code: "api_error", api: { code: "conflict" } } });
+    expect(existsSync(join(dir, "exports/other"))).toBe(false);
+    // The approved request writes.
+    const out = await c.call("export.file", { ...request, path: "exports/approved/", approved: approval! });
+    expect(out.approval).toEqual(approval);
+    expect(existsSync(join(dir, "exports/approved", approval!.files[0]!))).toBe(true);
+    // A malformed approval never reaches the sidecar.
+    for (const bad of [{ approved: "yes" }, { approved: { ...approval!, extra: 1 } }, { approved: { files: approval!.files } }, { approved: { ...approval!, model_hash: "ABC" } }, { approved: { ...approval!, files: [3] } }]) {
+      expect(await c.request("export.file", { ...request, path: "exports/bad/", ...(bad as object) } as never), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    }
+    expect(existsSync(join(dir, "exports/bad"))).toBe(false);
+    // A preview writes nothing, so an approval is dropped there like `path`.
+    expect(await c.request("export.preview", { ...request, approved: approval! } as never)).toMatchObject({ ok: true });
   });
 
   it("export.preview checks the request as a dry run and forwards it to the sidecar's internal export_preview", async () => {

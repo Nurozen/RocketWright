@@ -95,6 +95,32 @@ describe("the panel's export", () => {
     expect(banner("project-actions.notice")).toContain("Exported 3 files to /o.");
   });
 
+  it("writes through the sidecar with the approval the request is bound to (A3)", async () => {
+    const approved = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl"] };
+    const exportFile = vi.fn<HostApi["exportFile"]>(async (_r, write) => (await write("exports/"), { canceled: false, out: { path: "exports/body.stl", bytes: 1, sha256: "0".repeat(64) } }));
+    const h = harness(exportFile);
+    await mount(h.Probe);
+    await act(async () => void (await h.actions().exportParts({ ...REQUEST, approved })));
+    expect(h.calls).toEqual([{ method: "export.file", params: { projectId: "a", format: "stl", path: "exports/", components: ["body"], include_children: true, approved } }]);
+  });
+
+  it("a write the design outran answers with the conflict, and a Quick export says in words that nothing was written", async () => {
+    const refused: ExportFileResult = { canceled: true, conflict: "the model changed after this export was approved; nothing written" };
+    const h = harness(async () => refused);
+    await mount(h.Probe);
+    let result: ExportFileResult | null = null;
+    await act(async () => {
+      result = await h.actions().exportParts(REQUEST);
+    });
+    expect(result).toEqual(refused);
+    // The panel says it itself; no failure banner either way.
+    expect(banner("project-actions.notice")).toBeNull();
+    expect(banner("project-actions.error")).toBeNull();
+    await act(async () => void (await h.actions().exportParts(REQUEST, { notice: true })));
+    expect(banner("project-actions.notice")).toContain("The design changed after you pressed Export, so nothing was written.");
+    expect(h.actions().running.current).toBe(false);
+  });
+
   it("names the one file a Quick export wrote", () => {
     const out = { path: "/o/fins.stl", bytes: 1, sha256: "0".repeat(64), files: [{ path: "/o/fins.stl", bytes: 1, sha256: "0".repeat(64) }] };
     expect(partsExportedNotice(out, ["/o/fins.stl"])).toEqual({ tone: "success", text: "Exported to /o/fins.stl." });

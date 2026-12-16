@@ -218,16 +218,34 @@ export function exportFileArgs(p: JsonObject): schema.ExportFileIn {
     if (!Array.isArray(bed) || bed.length !== 3) throw new RpcFail("invalid_params", "bed: expected three lengths, [x, y, z]");
     out.bed = [length(bed[0], "bed"), length(bed[1], "bed"), length(bed[2], "bed")];
   }
+  const approved = p.approved;
+  if (approved !== undefined && approved !== null) out.approved = exportApproval(approved);
   if (dryRun) out.dry_run = true;
   return out;
 }
 
 /**
+ * `approved`: the dry run's `approval` sent back (finding A3), exactly
+ * `{model_hash, files}`. Checked here as strictly as the other options, so a
+ * malformed one is refused at the socket instead of reaching the sidecar.
+ */
+function exportApproval(v: unknown): schema.ExportApproval {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new RpcFail("invalid_params", "approved: expected the dry run's approval, {model_hash, files}");
+  const o = v as Record<string, unknown>;
+  const extra = Object.keys(o).find((k) => k !== "model_hash" && k !== "files");
+  if (extra !== undefined) throw new RpcFail("invalid_params", `approved: unknown field ${extra}`);
+  if (typeof o.model_hash !== "string" || !/^[0-9a-f]{64}$/.test(o.model_hash)) throw new RpcFail("invalid_params", "approved.model_hash: expected the model's hash");
+  const files = o.files;
+  if (!Array.isArray(files) || !files.every((f) => typeof f === "string" && f !== "")) throw new RpcFail("invalid_params", "approved.files: expected an array of file names");
+  return { model_hash: o.model_hash, files: [...(files as string[])] };
+}
+
+/**
  * `export.preview` params: the same checks as a dry run of `export.file`, less what only a write uses.
- * `path`, `allow_outside` and `dry_run` are dropped rather than refused, so the page can send its dry-run request as it is.
+ * `path`, `allow_outside`, `dry_run` and `approved` are dropped rather than refused, so the page can send its dry-run request as it is.
  */
 export function exportPreviewArgs(p: JsonObject): ExportPreviewIn {
-  const { path: _path, allow_outside: _outside, dry_run: _dry, ...rest } = exportFileArgs({ ...p, dry_run: true });
+  const { path: _path, allow_outside: _outside, dry_run: _dry, approved: _approved, ...rest } = exportFileArgs({ ...p, dry_run: true });
   return rest;
 }
 

@@ -16,7 +16,7 @@ import { FabricatePage } from "../pages/fabricate/FabricatePage.tsx";
 import { FabricatePreview } from "../pages/fabricate/FabricatePreview.tsx";
 import { createPreviewUi } from "../pages/fabricate/previewUi.ts";
 import { PreviewToolbar } from "../pages/fabricate/PreviewToolbar.tsx";
-import { partOptionsOf, type ExportRefusal } from "../pages/fabricate/model.ts";
+import { writeArgsOf, type ExportRefusal } from "../pages/fabricate/model.ts";
 import { browserExportRefusal } from "../host/browserHost.ts";
 import { ComparePage } from "../pages/compare/ComparePage.tsx";
 import { componentsSlots, createComponentsUi } from "../pages/components/ComponentsPage.tsx";
@@ -193,7 +193,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
       exportParts ??
       (async (request) => {
         if (host === undefined) return null;
-        const options = partOptionsOf(request);
+        const options = writeArgsOf(request);
         try {
           return await host.exportFile(request, (path) => client.call("export.file", { projectId: request.projectId, format: request.format, path, ...options }));
         } catch (e) {

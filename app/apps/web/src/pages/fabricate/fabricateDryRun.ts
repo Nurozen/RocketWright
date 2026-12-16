@@ -10,7 +10,7 @@
  * live (finding A2). They share one runner per store: one request at a time,
  * never one each.
  */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type { RpcParams } from "@rw/contracts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
@@ -66,6 +66,9 @@ export function useFabricateDryRun(store: AppStore, client: RpcLike | null): voi
   const projectId = useAppState(store, (s) => s.project.projectId);
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const key = useFabricateRequestKey(store);
+  // A write refused as `conflict` (A3) bumps `redo`: the same request on the same model is asked again, since the answer on screen named what was refused.
+  const redo = useAppState(store, (s) => s.fabricate.redo);
+  const asked = useRef(redo);
   useEffect(() => {
     if (client === null) return;
     const s = acquire(store, client);
@@ -90,6 +93,11 @@ export function useFabricateDryRun(store: AppStore, client: RpcLike | null): voi
     }
     // Back with the same question answered: nothing to ask.
     if (f.dry.key === key && f.dry.status === "ready") return;
+    if (asked.current !== redo) {
+      asked.current = redo;
+      // The runner skips a key it asked last; forget it so this one goes out (or joins the one already out).
+      r.request(null, null);
+    }
     r.request(key, { projectId, ...dryRunParams(request) });
-  }, [store, client, key, projectId, evaluated]);
+  }, [store, client, key, projectId, evaluated, redo]);
 }

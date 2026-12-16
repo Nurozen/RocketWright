@@ -5,7 +5,7 @@
  * channel names match. A browser page has no `rwDesktop`; `W/host/HostApi.ts`
  * is the only web code that knows the difference.
  */
-import type { ExportFileIn, ExportFormat, ExportOut } from "./generated/types.ts";
+import type { ExportApproval, ExportFileIn, ExportFormat, ExportOut } from "./generated/types.ts";
 import type { ProjectInfo } from "./rpc.ts";
 import type { DisplayUnits } from "./projectTools.ts";
 
@@ -161,6 +161,19 @@ export const EXPORT_PART_OPTIONS = ["components", "include_children", "merge", "
 export type ExportPartOption = (typeof EXPORT_PART_OPTIONS)[number];
 export type ExportPartOptions = { [K in ExportPartOption]?: NonNullable<ExportFileIn[K]> };
 
+/**
+ * The sidecar's words when a write bound to `approved` was refused because
+ * the design or its files changed after that dry run (an `api_error` whose
+ * sidecar code is `conflict`, finding A3); null for any other error.
+ */
+export function exportConflictOf(e: unknown): string | null {
+  if (typeof e !== "object" || e === null) return null;
+  const { code, api } = e as { code?: unknown; api?: unknown };
+  if (code !== "api_error" || typeof api !== "object" || api === null) return null;
+  const a = api as { code?: unknown; message?: unknown };
+  return a.code === "conflict" ? (typeof a.message === "string" && a.message !== "" ? a.message : "the design changed; nothing written") : null;
+}
+
 /** At most this many file names in `ExportFileRequest.fileNames`. */
 export const EXPORT_FILE_NAMES_MAX = 256;
 
@@ -181,10 +194,28 @@ export interface ExportFileRequest extends ExportPartOptions {
    * the sidecar refuses several solids to one file path (R7.2).
    */
   fileNames?: string[];
+  /**
+   * The `approval` of the dry run the person looked at when they pressed
+   * Export (finding A3), sent back as it came. The sidecar then writes only
+   * if the model and the file names are still that dry run's, else nothing
+   * is written and the result says `conflict`. Main checks that the names it
+   * asks about replacing (`fileNames`) are these. Part exports only; File >
+   * Export leaves it out.
+   */
+  approved?: ExportApproval;
 }
 
 export type ExportFileResult =
-  | { canceled: true }
+  | {
+      canceled: true;
+      /**
+       * Set when nothing was written because the design (or the files it
+       * gives) changed after the dry run `approved` names: the sidecar's
+       * message. The page runs its dry run again and asks anew; nothing
+       * retries the write by itself.
+       */
+      conflict?: string;
+    }
   | {
       canceled: false;
       out: ExportOut;

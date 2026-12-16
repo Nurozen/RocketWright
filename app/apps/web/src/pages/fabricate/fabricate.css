@@ -97,6 +97,12 @@
   border-color: var(--rw-danger);
 }
 
+/* A write refused because the design changed (A3): above the fresh summary, in the warning colour. */
+.rw-fab-conflict {
+  flex: none;
+  border-color: var(--rw-warning);
+}
+
 .rw-fab-skipnote {
   display: grid;
   gap: 4px;

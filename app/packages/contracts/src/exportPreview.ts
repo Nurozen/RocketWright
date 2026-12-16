@@ -7,8 +7,8 @@
  * in step with the Rust type.
  *
  * The request is the Fabricate panel's dry-run request (`ExportFileIn`); the
- * preview writes nothing, so `path`, `allow_outside` and `dry_run` do not
- * apply and the server drops them. The meshes are the solids the export
+ * preview writes nothing, so `path`, `allow_outside`, `dry_run` and
+ * `approved` do not apply and the server drops them. The meshes are the solids the export
  * would write, at the request's tolerance, in its placement and in
  * millimetres. Every number the page shows still comes from the dry run's
  * `ExportOut`; the preview is geometry only.
@@ -16,7 +16,7 @@
 import type { ExportFileIn } from "./generated/types.ts";
 
 /** `export.preview` params beside `projectId`: a dry-run request less what only a write uses. */
-export type ExportPreviewIn = Omit<ExportFileIn, "path" | "allow_outside" | "dry_run">;
+export type ExportPreviewIn = Omit<ExportFileIn, "path" | "allow_outside" | "dry_run" | "approved">;
 
 /** One solid the export would write. */
 export interface ExportPreviewSolid {

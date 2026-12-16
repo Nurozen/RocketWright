@@ -23,6 +23,7 @@ import {
   pageSubtitle,
   pageTitle,
   partOptionsOf,
+  writeArgsOf,
   partRequest,
   primaryAction,
   resultCounts,
@@ -65,6 +66,24 @@ describe("the panel's request", () => {
     const r = exportFileRequest("p", request, kitDry());
     expect(r).toEqual({ projectId: "p", format: "stl", components: ["body"], include_children: true, fileNames: ["body.stl", "fins.stl", "ring_fwd.stl"], defaultName: "body.stl" });
     expect(partOptionsOf(r)).toEqual({ components: ["body"], include_children: true });
+    expect(writeArgsOf(r)).toEqual({ components: ["body"], include_children: true });
+  });
+
+  it("binds the write to the dry run it came from (finding A3): its approval goes to main and on to the sidecar", () => {
+    const request = partRequest(["body"], { ...DEFAULT_PANEL, includeChildren: true })!;
+    const approval = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"] };
+    const dry = kitDry({ approval });
+    const r = exportFileRequest("p", request, dry);
+    expect(r.approved).toEqual(approval);
+    // A copy: nothing the page does to the answer later changes what was approved.
+    expect(r.approved).not.toBe(dry.approval);
+    expect(r.approved!.files).not.toBe(approval.files);
+    expect(r.fileNames).toEqual(approval.files);
+    // The part options alone are not the binding; the write sends both.
+    expect(partOptionsOf(r)).toEqual({ components: ["body"], include_children: true });
+    expect(writeArgsOf(r)).toEqual({ components: ["body"], include_children: true, approved: approval });
+    // The request the dry runs are keyed by never holds it, so a new answer is never mistaken for another request.
+    expect(request).not.toHaveProperty("approved");
   });
 });
 

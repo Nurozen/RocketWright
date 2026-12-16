@@ -258,6 +258,16 @@ export interface FabricateSlice {
   exportEnded(result: FabricateResult | null, cancelled: boolean): void;
   /** Export again…: back to the panel's options. */
   clearResult(): void;
+  /**
+   * Why the last write wrote nothing although the person chose where: the
+   * design changed after the dry run it was bound to (finding A3). Shown
+   * over the fresh dry run until the next export or change.
+   */
+  conflict: string | null;
+  /** Bumped by `exportConflict`: the dry run is asked again even for the same request and model. */
+  redo: number;
+  /** A write came back `conflict`: nothing was written; say so and ask the dry run again. */
+  exportConflict(message: string): void;
 }
 
 export type FabricateView = "files" | "preview";

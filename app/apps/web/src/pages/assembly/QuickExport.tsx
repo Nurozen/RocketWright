@@ -19,7 +19,7 @@ import { useAppState, type AppStore } from "../../state/store.ts";
 import { Banner } from "../../ui/Banner.tsx";
 import { useMenuClose } from "../../ui/Menu.tsx";
 import { latestWins, type LatestWins } from "../fabricate/dryRun.ts";
-import { approvedOut, bedFit, componentIndex, dryRunParams, exportFileRequest, fileNamesOf, fitsText, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
+import { approvedOut, bedFit, componentIndex, dryRunParams, EXPORT_CONFLICT, exportFileRequest, fileNamesOf, fitsText, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
 import { ExportWarning } from "../fabricate/ExportWarning.tsx";
 import { fetchPreview } from "../fabricate/previewFetch.ts";
 import { renderSolidThumbs } from "../../render/solidThumbs.ts";
@@ -230,9 +230,15 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
     // Only the finished answer to this request on the model as it is now names the files (finding A2).
     const approved = approvedOut(dry, requestKey(request, store.getState().project.snapshot?.evaluated?.model_hash ?? null));
     if (action.disabled || blocked !== null || approved === null || projectId === null || writeParts === null) return;
+    // Bound to `approved` (A3): a design change before the write refuses it, and nothing is written.
     const write = exportFileRequest(projectId, request, approved);
     close();
-    void writeParts(write, { notice: true }).catch((e: unknown) => console.error("quick export", e));
+    void writeParts(write, { notice: true })
+      .then((done) => {
+        // Never a second write by itself: Fabricate opens on the part with a fresh dry run, and the person exports again from there.
+        if (done?.canceled === true && done.conflict !== undefined) openExportPart(store, id, choice, EXPORT_CONFLICT);
+      })
+      .catch((e: unknown) => console.error("quick export", e));
   };
 
   return (
