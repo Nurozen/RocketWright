@@ -18,7 +18,7 @@
  * `createConsentDialogs` is the native dialog behind the agent's project tools
  * (R1.3, D10, D11). The host channel brings it the request; no page is involved.
  */
-import { DESKTOP_INVOKE_CHANNELS, DIALOG_UNSAFE_NAME, DIALOG_UNSAFE_TEXT, EXPORT_FILE_NAMES_MAX, EXPORT_FILE_TYPES, EXPORT_PART_OPTIONS, exportConflictOf, PROJECT_TOOL_REQUEST_MAX, PROJECT_TOOL_REQUEST_MAX_LINES, type DesktopBoot, type DesktopDirtyAnswer, type DesktopFlushResult, type DisplayUnits, type ExportFileRequest, type ExportFileResult, type ExportPartOptions, type FileFilter, type HostDecline, type HostRequest, type RpcParams, type SaveCsvRequest, type schema } from "@rw/contracts";
+import { APPROVAL_HASH, copyApproval, DESKTOP_INVOKE_CHANNELS, DIALOG_UNSAFE_NAME, DIALOG_UNSAFE_TEXT, EXPORT_APPROVAL_FIELDS, EXPORT_FILE_NAMES_MAX, EXPORT_FILE_TYPES, EXPORT_PART_OPTIONS, exportConflictOf, PROJECT_EXPORT_FORMATS, PROJECT_TOOL_REQUEST_MAX, PROJECT_TOOL_REQUEST_MAX_LINES, type DesktopBoot, type DesktopDirtyAnswer, type DesktopFlushResult, type DisplayUnits, type ExportFileRequest, type ExportFileResult, type ExportPartOptions, type FileFilter, type HostDecline, type HostRequest, type RpcParams, type SaveCsvRequest, type schema } from "@rw/contracts";
 import { basename, isAbsolute, join, sep } from "node:path";
 import type { HostAnswer } from "./mainRpc.ts";
 import { prefsPatch, type Preferences } from "./preferences.ts";
@@ -156,19 +156,21 @@ function bareFileName(v: unknown, extension: string): v is string {
 }
 
 /**
- * The dry run's `approval`, sent back as `approved` (finding A3): exactly
- * `{model_hash, files}`, the hash as the sidecar writes it and the files as
- * bare names with the format's extension. Anything else refuses the request:
- * an approval main cannot read would let a write go unbound.
+ * The dry run's `approval`, sent back as `approved`: its
+ * `model_hash`, `files` and, from a sidecar that binds the options,
+ * `options_digest`; the hash and digest as the sidecar writes them and the
+ * files as bare names with the format's extension. Anything else refuses the
+ * request: an approval main cannot read would let a write go unbound.
  */
 function approvedOf(v: unknown, extension: string): schema.ExportApproval {
   if (!isRecord(v)) throw new TypeError("exportFile: approved must be the dry run's approval");
-  const extra = Object.keys(v).filter((k) => k !== "model_hash" && k !== "files");
+  const extra = Object.keys(v).filter((k) => !(EXPORT_APPROVAL_FIELDS as readonly string[]).includes(k));
   if (extra.length > 0) throw new TypeError(`exportFile: approved has unknown field ${extra[0]!}`);
-  const { model_hash: hash, files } = v;
-  if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) throw new TypeError("exportFile: approved.model_hash must be the model's hash");
+  const { model_hash: hash, files, options_digest: digest } = v;
+  if (typeof hash !== "string" || !APPROVAL_HASH.test(hash)) throw new TypeError("exportFile: approved.model_hash must be the model's hash");
   if (!Array.isArray(files) || files.length === 0 || files.length > EXPORT_FILE_NAMES_MAX || !files.every((n) => bareFileName(n, extension))) throw new TypeError("exportFile: approved.files must be bare file names with the format's extension");
-  return { model_hash: hash, files: [...(files as string[])] };
+  if (typeof digest !== "string" || !APPROVAL_HASH.test(digest)) throw new TypeError("exportFile: approved.options_digest must be the dry run's digest");
+  return copyApproval(v as unknown as schema.ExportApproval);
 }
 
 /** Same names in the same order. */
@@ -179,6 +181,14 @@ const sameNames = (a: readonly string[], b: readonly string[]): boolean => a.len
  * dialog answers that. Each known option is checked and copied; a malformed
  * one refuses the whole request rather than being dropped, because an export
  * that silently lost `components` would write the whole rocket instead.
+ *
+ * A part export (a part format, or any part option) must carry the approval
+ * of its dry run: main asks before replacing the files that
+ * approval names, and the sidecar writes only those, so the prompt cannot ask
+ * about other files than the ones written. `fileNames`, when sent, must be
+ * the approved files. A whole-rocket export (File > Export) writes one file
+ * through the save dialog, which asks before replacing it, and takes no
+ * `fileNames`.
  */
 export function exportRequest(v: unknown): ExportFileRequest {
   if (!isRecord(v) || typeof v.projectId !== "string" || typeof v.format !== "string" || !Object.hasOwn(EXPORT_FILE_TYPES, v.format)) throw new TypeError("exportFile: expected a project and a format");
@@ -204,9 +214,13 @@ export function exportRequest(v: unknown): ExportFileRequest {
   let approved: schema.ExportApproval | undefined;
   if (v.approved !== undefined && v.approved !== null) {
     approved = approvedOf(v.approved, EXPORT_FILE_TYPES[format].extension);
-    // Main asks before replacing `fileNames`: they must be the files the person approved, or the prompt would ask about other files than the ones written.
-    if (fileNames === undefined || !sameNames(fileNames, approved.files)) throw new TypeError("exportFile: fileNames must be the approved files");
+    // Main asks before replacing the approved files: names sent beside them must be the same, or the page and main would mean different files.
+    if (fileNames !== undefined && !sameNames(fileNames, approved.files)) throw new TypeError("exportFile: fileNames must be the approved files");
+    fileNames = [...approved.files];
   }
+  const part = !(PROJECT_EXPORT_FORMATS as readonly string[]).includes(format) || Object.keys(options).length > 0;
+  if (part && approved === undefined) throw new TypeError("exportFile: a part export needs the approval of its dry run");
+  if (!part && fileNames !== undefined) throw new TypeError("exportFile: file names are for a part export; the rocket is one file");
   return {
     projectId: v.projectId,
     format,
@@ -227,7 +241,7 @@ export function exportRequest(v: unknown): ExportFileRequest {
  */
 export function exportFileParams(request: ExportFileRequest, path: string): RpcParams<"export.file"> {
   const { projectId, format, config, run, approved } = request;
-  const params: RpcParams<"export.file"> = { projectId, format, path, allow_outside: true, ...(config === undefined ? {} : { config }), ...(run === undefined ? {} : { run }), ...(approved === undefined ? {} : { approved: { model_hash: approved.model_hash, files: [...approved.files] } }) };
+  const params: RpcParams<"export.file"> = { projectId, format, path, allow_outside: true, ...(config === undefined ? {} : { config }), ...(run === undefined ? {} : { run }), ...(approved === undefined ? {} : { approved: copyApproval(approved) }) };
   for (const key of EXPORT_PART_OPTIONS) {
     const value = request[key];
     if (value !== undefined) Object.assign(params, { [key]: value });
@@ -336,7 +350,8 @@ export function registerDesktopServices<W extends WindowLike>(deps: DesktopServi
   handle(c.pickFile, (win, options) => pickOne(win, options, ["openFile"]));
   handle(c.exportFile, async (win, raw): Promise<ExportFileResult> => {
     const request = exportRequest(raw);
-    const names = request.fileNames ?? [];
+    // A part export's names are its approval's: the files the sidecar will write, and the ones the replace prompt asks about.
+    const names = request.approved?.files ?? request.fileNames ?? [];
     // The page's dry run said how many files: several need a folder (R7.2).
     const toFolder = names.length > 1;
     const type = EXPORT_FILE_TYPES[request.format];

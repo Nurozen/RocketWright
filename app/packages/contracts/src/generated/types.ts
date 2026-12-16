@@ -1910,7 +1910,8 @@ export type EventKind =
 
 /**
  * What a dry run computed, for binding the write the person approves to
- * it: the model it read and the files it would write. A dry run returns it
+ * it: the model it read, the files it would write and the options it
+ * resolved. A dry run returns it
  * as `approval`; the write sends it back as `approved`.
  */
 export interface ExportApproval {
@@ -1924,6 +1925,12 @@ export interface ExportApproval {
    * folder or file `path` names.
    */
   files: string[];
+  /**
+   * Opaque: a digest of the options the dry run resolved (format, parts,
+   * configuration, placement, tolerance, slots and every other option,
+   * defaults filled in). Send it back unchanged.
+   */
+  options_digest: string;
 }
 
 /**
@@ -1941,7 +1948,8 @@ export interface ExportFileIn {
   /**
    * Output path, project-relative (or absolute inside the project). A part
    * export of several solids to `stl`, `step`, `dxf` or `svg` needs a
-   * directory (existing, or ending in `/`). Optional only with `dry_run`.
+   * directory (existing, or ending in `/`); any export to a directory
+   * writes its file, or files, inside it. Optional only with `dry_run`.
    */
   path?: string | null;
   config?: string | null;
@@ -1957,7 +1965,7 @@ export interface ExportFileIn {
   /**
    * Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),
    * each as its own closed solid in millimetres. Empty means the whole
-   * rocket, which only `ork`, `rasp`, `glb`, `stl` and `csv` hold. Every
+   * rocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold. Every
    * option below except `dry_run` needs `components`.
    */
   components?: string[];
@@ -2011,9 +2019,9 @@ export interface ExportFileIn {
   dry_run?: boolean;
   /**
    * The `approval` of the dry run the person approved, sent back as it
-   * came. The export then writes only if the model and its files are
-   * still the ones that dry run reported; otherwise it is a `conflict`
-   * error and nothing is written. Optional: without it the export writes
+   * came. The export then writes only if the model, its files and its
+   * options are still the ones that dry run reported; otherwise it is a
+   * `conflict` error and nothing is written. Optional: without it the export writes
    * what the current model gives.
    */
   approved?: ExportApproval | null;
@@ -2021,10 +2029,10 @@ export interface ExportFileIn {
 
 /**
  * A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold
- * the whole rocket or a run; `stl` holds the whole rocket, or parts when
- * `components` is given; `3mf` (one file, one object per solid), `step`
- * (exact solids), `dxf` and `svg` (the 1:1 outline of a flat part, in
- * millimetres) hold parts only. `step` is listed in every build; one without
+ * the whole rocket or a run; `stl` and `3mf` (one file, one object per
+ * solid) hold the whole rocket, or parts when `components` is given;
+ * `step` (exact solids), `dxf` and `svg` (the 1:1 outline of a flat part,
+ * in millimetres) hold parts only. `step` is listed in every build; one without
  * the STEP backend answers "this build cannot write STEP".
  */
 export type ExportFormat = "ork" | "rasp" | "glb" | "stl" | "csv" | "3mf" | "step" | "dxf" | "svg";
@@ -2129,8 +2137,9 @@ export interface ExportOut {
    */
   writable_formats?: ExportFormat[];
   /**
-   * The model and files this export read and wrote (or, on a dry run,
-   * would write). Send it back as `approved` to write exactly this.
+   * The model, files and options this export read and wrote (or, on a
+   * dry run, would write). Send it back as `approved` to write these
+   * files from this model with these options.
    */
   approval?: ExportApproval | null;
 }

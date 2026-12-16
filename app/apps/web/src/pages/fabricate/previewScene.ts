@@ -150,7 +150,22 @@ function unionBounds(list: readonly Bounds[]): Bounds {
   return { min, max };
 }
 
-/** The printer bed: a slab with its top just under z = 0, a 10 mm grid and 50 mm major lines, `centre` its middle (file frame). */
+/** At most this many grid lines run across the bed along each axis, whatever its size, so a huge bed cannot flood the scene. */
+export const BED_GRID_MAX_LINES = 120;
+
+/**
+ * The grid's spacing for a bed `span` mm across (its longer side): 10 mm,
+ * or 50, 250, ... mm when 10 would draw more than `BED_GRID_MAX_LINES` lines,
+ * so a bed of any size the engine accepts (it takes every finite positive
+ * length) draws a bounded grid. Every fifth line is a major one.
+ */
+export function bedGridStep(span: number): number {
+  let step = 10;
+  while (span / step > BED_GRID_MAX_LINES && Number.isFinite(step)) step *= 5;
+  return step;
+}
+
+/** The printer bed: a slab with its top just under z = 0, a grid (`bedGridStep`) with every fifth line major, `centre` its middle (file frame). */
 export function bedMesh(bedMm: readonly number[], centre: Vec3): THREE.Group {
   const w = bedMm[0] ?? 0;
   const d = bedMm[1] ?? 0;
@@ -166,8 +181,9 @@ export function bedMesh(bedMm: readonly number[], centre: Vec3): THREE.Group {
   const top = -BED_DROP_MM + 0.02;
   const x0 = centre[0] - w / 2;
   const y0 = centre[1] - d / 2;
-  for (let i = 1; i * 10 < w - 1e-6; i++) (i % 5 === 0 ? major : minor).push(x0 + i * 10, y0, top, x0 + i * 10, y0 + d, top);
-  for (let j = 1; j * 10 < d - 1e-6; j++) (j % 5 === 0 ? major : minor).push(x0, y0 + j * 10, top, x0 + w, y0 + j * 10, top);
+  const step = bedGridStep(Math.max(w, d));
+  for (let i = 1; i <= BED_GRID_MAX_LINES && i * step < w - 1e-6; i++) (i % 5 === 0 ? major : minor).push(x0 + i * step, y0, top, x0 + i * step, y0 + d, top);
+  for (let j = 1; j <= BED_GRID_MAX_LINES && j * step < d - 1e-6; j++) (j % 5 === 0 ? major : minor).push(x0, y0 + j * step, top, x0 + w, y0 + j * step, top);
   for (const [pts, color] of [
     [minor, BED_GRID_MINOR],
     [major, BED_GRID_MAJOR],

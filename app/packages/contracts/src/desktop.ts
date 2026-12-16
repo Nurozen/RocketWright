@@ -174,6 +174,22 @@ export function exportConflictOf(e: unknown): string | null {
   return a.code === "conflict" ? (typeof a.message === "string" && a.message !== "" ? a.message : "the design changed; nothing written") : null;
 }
 
+/**
+ * The fields an export approval may carry: the model and the files,
+ * and the digest of the options the dry run resolved, which binds the
+ * write to the same geometry. Each side that checks an approval takes
+ * exactly these and copies them with `copyApproval`.
+ */
+export const EXPORT_APPROVAL_FIELDS = ["model_hash", "files", "options_digest"] as const;
+
+/** The hash and digest forms an approval carries: lower-case sha256 hex. */
+export const APPROVAL_HASH = /^[0-9a-f]{64}$/;
+
+/** A fresh copy of an approval with every field it carries, so a later change to the original cannot reach the write. */
+export function copyApproval(a: ExportApproval): ExportApproval {
+  return { model_hash: a.model_hash, files: [...a.files], options_digest: a.options_digest };
+}
+
 /** At most this many file names in `ExportFileRequest.fileNames`. */
 export const EXPORT_FILE_NAMES_MAX = 256;
 
@@ -239,10 +255,10 @@ export const EXPORT_FILE_TYPES: Record<ExportFormat, { label: string; descriptio
   glb: { label: "3D model", description: "A .glb model of the rocket.", extension: "glb" },
   stl: { label: "3D print mesh", description: "An .stl mesh of the rocket.", extension: "stl" },
   csv: { label: "Flight data", description: "One flown run as a .csv table.", extension: "csv" },
-  "3mf": { label: "3MF parts", description: "Chosen parts in one .3mf file, one object per solid.", extension: "3mf" },
-  step: { label: "STEP solids", description: "Chosen parts as exact .step solids for CAD.", extension: "step" },
-  dxf: { label: "DXF outline", description: "The 1:1 outline of a flat part as a .dxf drawing.", extension: "dxf" },
-  svg: { label: "SVG outline", description: "The 1:1 outline of a flat part as an .svg drawing.", extension: "svg" },
+  "3mf": { label: "3D print project", description: "Chosen parts in one .3mf file, one object per solid.", extension: "3mf" },
+  step: { label: "CAD solid", description: "Chosen parts as exact .step solids for CAD.", extension: "step" },
+  dxf: { label: "Cutting outline (DXF)", description: "The 1:1 outline of a flat part as a .dxf drawing.", extension: "dxf" },
+  svg: { label: "Cutting outline (SVG)", description: "The 1:1 outline of a flat part as an .svg drawing.", extension: "svg" },
 };
 
 /** What File > Export offers: the whole rocket or a run. The other formats hold chosen parts and need a selection. */

@@ -109,13 +109,23 @@ describe("contract batch (U13)", () => {
     }
   });
 
+  it("export.file refuses a field it does not know instead of dropping it, and writes nothing", async () => {
+    const path = join(dir, "exports/misspelled.stl");
+    // `dryRun` for `dry_run`: dropped, it would make this a write over `path`.
+    const r = await c.request("export.file", { projectId, format: "stl", components: ["fins"], path: "exports/misspelled.stl", dryRun: true } as never);
+    expect(r).toMatchObject({ ok: false, error: { code: "invalid_params", message: "dryRun: unknown field" } });
+    expect(existsSync(path)).toBe(false);
+    expect(await c.request("export.preview", { projectId, format: "stl", components: ["fins"], merged: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    expect(await c.request("render", { projectId, view: "iso", scale: 2 } as never)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+  });
+
   it("export.file passes the approved dry run through, and the sidecar refuses a write the design has outrun (A3)", async () => {
     const request = { projectId, format: "stl" as const, components: ["fins"] };
     const dry = await c.call("export.file", { ...request, dry_run: true });
     const approval = dry.approval;
-    expect(approval, "a dry run reports what it approves").toMatchObject({ model_hash: expect.stringMatching(/^[0-9a-f]{64}$/), files: (dry.files ?? []).map((f) => f.path.split("/").at(-1)) });
+    expect(approval, "a dry run reports what it approves").toMatchObject({ model_hash: expect.stringMatching(/^[0-9a-f]{64}$/), files: (dry.files ?? []).map((f) => f.path.split("/").at(-1)), options_digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
     // A design that changed since: the sidecar's `conflict`, and nothing written.
-    const stale = { model_hash: "0".repeat(64), files: approval!.files };
+    const stale = { ...approval!, model_hash: "0".repeat(64) };
     const refused = await c.request("export.file", { ...request, path: "exports/stale/", approved: stale });
     expect(refused).toMatchObject({ ok: false, error: { code: "api_error", api: { code: "conflict" } } });
     expect(existsSync(join(dir, "exports/stale"))).toBe(false);
@@ -128,7 +138,7 @@ describe("contract batch (U13)", () => {
     expect(out.approval).toEqual(approval);
     expect(existsSync(join(dir, "exports/approved", approval!.files[0]!))).toBe(true);
     // A malformed approval never reaches the sidecar.
-    for (const bad of [{ approved: "yes" }, { approved: { ...approval!, extra: 1 } }, { approved: { files: approval!.files } }, { approved: { ...approval!, model_hash: "ABC" } }, { approved: { ...approval!, files: [3] } }]) {
+    for (const bad of [{ approved: "yes" }, { approved: { ...approval!, extra: 1 } }, { approved: { files: approval!.files } }, { approved: { model_hash: approval!.model_hash, files: approval!.files } }, { approved: { ...approval!, model_hash: "ABC" } }, { approved: { ...approval!, files: [3] } }]) {
       expect(await c.request("export.file", { ...request, path: "exports/bad/", ...(bad as object) } as never), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
     }
     expect(existsSync(join(dir, "exports/bad"))).toBe(false);

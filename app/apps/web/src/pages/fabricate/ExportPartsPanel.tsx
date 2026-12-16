@@ -32,7 +32,6 @@ import {
   exportFileRequest,
   fileNamesOf,
   fileRows,
-  fmtMm,
   formatCards,
   formatLabel,
   formatReasons,
@@ -496,8 +495,13 @@ function Options({ store, client, refusal }: { store: AppStore; client: RpcLike 
                     value={panel.bed?.[i] ?? null}
                     fallback={bed?.[i] ?? ""}
                     onCommit={(v) => {
+                      // An emptied field goes back to the default, as every other field here does: the bed is one setting, so the whole bed is the sidecar's again. Its other sides are never "what the last answer used", which would keep a custom bed for good.
+                      if (v === null) {
+                        set({ bed: null });
+                        return;
+                      }
                       const next = [...(bed ?? ["", "", ""])] as [string, string, string];
-                      next[i] = v ?? (used === null ? "" : fmtMm(used.bed_mm[i] ?? 0));
+                      next[i] = v;
                       set({ bed: next.every((b) => b !== "") ? next : null });
                     }}
                   />

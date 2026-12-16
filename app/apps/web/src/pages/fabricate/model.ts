@@ -9,7 +9,7 @@
  * the app is wording: component names from the model, counts of rows, and
  * millimetres formatted for reading.
  */
-import { EXPORT_PART_OPTIONS, PART_EXPORT_FORMATS, type ExportFileRequest, type ExportPartOptions, type schema } from "@rw/contracts";
+import { copyApproval, EXPORT_FILE_TYPES, EXPORT_PART_OPTIONS, PART_EXPORT_FORMATS, type ExportFileRequest, type ExportPartOptions, type schema } from "@rw/contracts";
 import type { DeepReadonly } from "../../state/types.ts";
 
 export type PartFormat = (typeof PART_EXPORT_FORMATS)[number]["format"];
@@ -113,7 +113,7 @@ export function exportFileRequest(projectId: string, request: ExportPartOptions 
     ...request,
     fileNames,
     ...(fileNames[0] === undefined ? {} : { defaultName: fileNames[0] }),
-    ...(approval == null ? {} : { approved: { model_hash: approval.model_hash, files: [...approval.files] } }),
+    ...(approval == null ? {} : { approved: copyApproval(approval as schema.ExportApproval) }),
   };
 }
 
@@ -146,8 +146,19 @@ export function fmtMm(v: number): string {
   return (Object.is(r, -0) ? 0 : r).toLocaleString("en-US", { maximumFractionDigits: 3, useGrouping: false });
 }
 
+/**
+ * A size in millimetres as every size on screen reads it: one decimal, always
+ * (`98.0`, `6.0`, `224.9`), so a column, a caption and a dimension line never
+ * mix whole millimetres with thousandths. Settings the person types
+ * (tolerance, clearance) keep `fmtMm`.
+ */
+export function fmtLength(v: number): string {
+  const r = Math.round(v * 10) / 10;
+  return (Object.is(r, -0) ? 0 : r).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1, useGrouping: false });
+}
+
 export function fmtSize(size: readonly number[]): string {
-  return size.map(fmtMm).join(" × ");
+  return size.map(fmtLength).join(" × ");
 }
 
 /** A file the export draws flat (DXF, SVG): its size is the outline's two, the zero depth left out. */
@@ -278,10 +289,25 @@ function rowLabel(index: ComponentIndex, solid: OutSolid | undefined, file: OutF
   return part === null ? name : `${name}, part ${part[1]}`;
 }
 
+/**
+ * The ids `ExportOut.approximated` names. Each line starts with the id it is
+ * about (`fins_airfoil: airfoil section written as its flat planform`), so
+ * a line is matched by that id, never by a substring: `fins` is not
+ * `fins_airfoil`.
+ */
+export function approximatedIds(lines: readonly string[] | null | undefined): Set<string> {
+  const ids = new Set<string>();
+  for (const line of lines ?? []) {
+    const i = line.indexOf(":");
+    if (i > 0) ids.add(line.slice(0, i).trim());
+  }
+  return ids;
+}
+
 /** One row per file, or per solid of a file that holds several (a 3MF). */
 export function fileRows(out: ExportOut, index: ComponentIndex, written: boolean): FileRow[] {
   const solids = new Map((out.solids ?? []).map((s) => [s.name, s]));
-  const approximated = out.approximated ?? [];
+  const approximated = approximatedIds(out.approximated);
   const listed: readonly OutFile[] = out.files ?? [];
   const files: readonly OutFile[] = listed.length > 0 ? listed : [{ path: out.path, bytes: out.bytes, sha256: out.sha256 }];
   return files.flatMap((f, fi) => {
@@ -291,7 +317,7 @@ export function fileRows(out: ExportOut, index: ComponentIndex, written: boolean
       const componentId = solid?.component_ids[0] ?? f.component_ids?.[0] ?? "";
       const parts = solid?.parts ?? null;
       const ids = solid?.component_ids ?? f.component_ids ?? [];
-      const status: RowStatus = written ? "written" : parts !== null && parts > 1 ? "loose" : ids.some((id) => approximated.some((line) => line.includes(id))) ? "approximated" : "ready";
+      const status: RowStatus = written ? "written" : parts !== null && parts > 1 ? "loose" : ids.some((id) => approximated.has(id)) ? "approximated" : "ready";
       return {
         key: `${fi}:${si}`,
         componentId,
@@ -340,7 +366,18 @@ export function warningsOf(out: ExportOut | null): NonNullable<ExportOut["diagno
  * found some, and nothing (null) where it did not look. The app never
  * compares sizes itself.
  */
-export type BedFit = { fits: true; bedMm: readonly number[]; solids: number } | { fits: false; bedMm: readonly number[]; warnings: NonNullable<ExportOut["diagnostics"]> };
+export type BedFit = { fits: true; bedMm: readonly number[]; solids: number; loose: LooseSolid[] } | { fits: false; bedMm: readonly number[]; warnings: NonNullable<ExportOut["diagnostics"]> };
+
+/**
+ * A solid the engine reports as several separate pieces (`parts`). In print
+ * placement the solid as a whole stands on the bed, so a piece that is not
+ * under the rest would print in mid-air: its size fitting the bed is then
+ * not the whole answer.
+ */
+export interface LooseSolid {
+  name: string;
+  parts: number;
+}
 
 export const BED_WARNING = "RW-W301";
 
@@ -350,18 +387,55 @@ export function bedFit(out: ExportOut | null): BedFit | null {
   const names = fileNamesOf(out);
   if (names.length > 0 && names.every(isFlatFile)) return null;
   const over = warningsOf(out).filter((d) => d.code === BED_WARNING);
-  return over.length === 0 ? { fits: true, bedMm: o.bed_mm, solids: (out.solids ?? []).length } : { fits: false, bedMm: o.bed_mm, warnings: over };
+  if (over.length > 0) return { fits: false, bedMm: o.bed_mm, warnings: over };
+  const loose = (out.solids ?? []).flatMap((s) => (s.parts != null && s.parts > 1 ? [{ name: s.name, parts: s.parts }] : []));
+  return { fits: true, bedMm: o.bed_mm, solids: (out.solids ?? []).length, loose };
 }
 
-/** The bed verdict in words when it fits: `Fits the 256 × 256 × 256 mm bed`, `Every part fits the … bed`. */
-export function fitsText(fit: Extract<BedFit, { fits: true }>): string {
-  return `${fit.solids > 1 ? "Every part fits" : "Fits"} the ${fmtSize(fit.bedMm)} mm bed`;
+/**
+ * What is known of loose pieces on the bed: how many there are, and, when
+ * the preview's meshes were read (`hanging`, see `pieces.ts`), how many of
+ * them do not rest on it. Null when nothing is loose.
+ */
+export function looseWords(fit: Extract<BedFit, { fits: true }>, hanging: number | null): { text: string; hangs: boolean | null } | null {
+  const pieces = fit.loose.reduce((n, s) => n + s.parts, 0);
+  if (fit.loose.length === 0) return null;
+  if (hanging === null) return { text: `${pieces} separate pieces`, hangs: null };
+  if (hanging === 0) return { text: `${pieces} separate pieces, all on the bed`, hangs: false };
+  return { text: `${hanging} of ${pieces} pieces ${hanging === 1 ? "hangs" : "hang"} above the bed`, hangs: true };
 }
 
-/** The page's heading: what is shown, or what was written. */
-export function pageTitle(o: { merge: boolean; written: number | null }): string {
+/**
+ * The bed verdict in words when the size fits: `Fits the 256.0 × 256.0 ×
+ * 256.0 mm bed`, `Every part fits the … bed`; with loose pieces, `Size fits
+ * the … bed` and what is known of the pieces, never a bare "Fits".
+ */
+export function fitsText(fit: Extract<BedFit, { fits: true }>, hanging: number | null = null): string {
+  const bed = `the ${fmtSize(fit.bedMm)} mm bed`;
+  const loose = looseWords(fit, hanging);
+  if (loose !== null && loose.hangs !== false) return `Size fits ${bed} · ${loose.text}`;
+  const lead = `${fit.solids > 1 ? "Every part fits" : "Fits"} ${bed}`;
+  return loose === null ? lead : `${lead} · ${loose.text}`;
+}
+
+/**
+ * The page's heading: what was written; over a 3D preview or an outline, the
+ * part it shows (`Nose cone`, `Forward ring + Aft ring, merged`, mockup 05);
+ * over the Files table, `Export preview` or `Merged preview`.
+ */
+export function pageTitle(o: { merge: boolean; written: number | null; subject?: string | null | undefined }): string {
   if (o.written !== null) return `${plural(o.written, "file")} written`;
+  if (o.subject != null && o.subject !== "") return o.merge ? `${o.subject}, merged` : o.subject;
   return o.merge ? "Merged preview" : "Export preview";
+}
+
+/** The line under a preview's heading, which names the part already: how it is placed and what it writes (`Design position · 1 STEP file`). */
+export function previewSubtitle(out: ExportOut | null, format: string, files: number | null): string {
+  const flat = format === "dxf" || format === "svg";
+  const placement = out?.options?.placement;
+  const how = flat ? "Drawn 1:1" : placement === "design" ? "Design position" : placement === "print" ? "Print orientation" : null;
+  const count = files === null ? null : `${files} ${formatLabel(format)} ${files === 1 ? "file" : "files"}`;
+  return [how, count].filter((x): x is string => x !== null).join(" · ");
 }
 
 /** The line under the heading: `Body tube and children · 10 STL files`. */
@@ -380,13 +454,10 @@ export interface FormatCard {
   reason: string | null;
 }
 
-const FORMAT_DESCRIPTION: Record<PartFormat, string> = {
-  stl: "3D print mesh",
-  "3mf": "3D print project",
-  step: "CAD solid",
-  dxf: "1:1 outline drawing",
-  svg: "1:1 outline, vector",
-};
+/** R7.4's name for each part format: the label every dialog and menu uses. */
+export function formatDescription(format: PartFormat): string {
+  return EXPORT_FILE_TYPES[format].label;
+}
 
 /**
  * Why the window's host will not write an export it is asked for, or null
@@ -411,7 +482,7 @@ export function formatCards(out: ExportOut | null, refusal: ExportRefusal | null
     const hostRefuses = sidecarCan ? (refusal?.(format, undefined) ?? null) : null;
     const writable = sidecarCan && hostRefuses === null;
     const reason = writable ? null : (hostRefuses ?? availability?.reason ?? (buildCan ? null : `This build cannot write ${label}`));
-    return { format, label, description: FORMAT_DESCRIPTION[format], writable, reason };
+    return { format, label, description: formatDescription(format), writable, reason };
   });
 }
 

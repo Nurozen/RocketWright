@@ -14,7 +14,7 @@ import { OVERLAY_SELECTOR } from "../embed/bridge.ts";
 import { Banner } from "./Banner.tsx";
 import { Menu, MenuButton, useMenuClose, type MenuEntry } from "./Menu.tsx";
 import { Modal } from "./Modal.tsx";
-import { caretAt, placeFloating, Popover } from "./Popover.tsx";
+import { caretAt, floatingView, MIN_REGION_HEIGHT, placeFloating, Popover } from "./Popover.tsx";
 import { RadioCardGroup } from "./RadioCard.tsx";
 import { SideSheet } from "./SideSheet.tsx";
 import { StatStrip } from "./StatStrip.tsx";
@@ -502,7 +502,7 @@ function QuickPanel({ onSave }: { onSave: () => void }) {
 }
 
 describe("Menu panel item (R7.4 Quick export)", () => {
-  function Harness({ onClose = () => {}, onSave = () => {} }: { onClose?: () => void; onSave?: () => void }) {
+  function Harness({ onClose = () => {}, onSave = () => {}, within }: { onClose?: () => void; onSave?: () => void; within?: string }) {
     const [open, setOpen] = useState(true);
     const items: MenuEntry[] = [
       { id: "rename", label: "Rename" },
@@ -510,11 +510,13 @@ describe("Menu panel item (R7.4 Quick export)", () => {
         id: "quick",
         label: "Quick export",
         panel: <QuickPanel onSave={onSave} />,
+        panelWithin: within,
       },
     ];
     return (
       <>
         <button id="behind">Behind</button>
+        <div id="viewport" />
         <Menu
           open={open}
           anchor={{ x: 40, y: 60 }}
@@ -556,6 +558,27 @@ describe("Menu panel item (R7.4 Quick export)", () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("stays inside the region it is given, its height capped to it, so it hangs over no toolbar below", () => {
+    render(<Harness within="#viewport" />);
+    const proto = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 360, height: 400, right: 360, bottom: 400, x: 0, y: 0, toJSON: () => ({}) });
+    // Its own rect, not a spy: a second spy on the stubbed prototype method would re-mock every element.
+    Object.defineProperty(q("#viewport"), "getBoundingClientRect", { value: () => ({ left: 300, top: 50, width: 700, height: 500, right: 1000, bottom: 550 }) });
+    click(item("quick"));
+    expect(panel()!.style.left).toBe("362px");
+    expect(panel()!.style.top).toBe("58px");
+    expect(panel()!.style.maxHeight).toBe("484px");
+    proto.mockRestore();
+  });
+
+  it("keeps to the window without a region, or when the region is gone", () => {
+    render(<Harness within="#nowhere" />);
+    const proto = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 360, height: 400, right: 360, bottom: 400, x: 0, y: 0, toJSON: () => ({}) });
+    click(item("quick"));
+    expect(panel()!.style.top).toBe("8px");
+    expect(panel()!.style.maxHeight).toBe(`${window.innerHeight - 16}px`);
+    proto.mockRestore();
   });
 
   it("ArrowRight opens it with focus inside; its keys stay its own; Escape goes back to the item", () => {
@@ -670,6 +693,28 @@ describe("placeFloating", () => {
 
   it("keeps a pointer menu near the window corner on screen", () => {
     expect(placeFloating({ left: 990, top: 790, right: 990, bottom: 790 }, size, view)).toEqual({ x: 792, y: 486 });
+  });
+
+  it("keeps inside a region of the window: a flyout beside a low row moves up clear of what is below the region", () => {
+    const region = { left: 240, top: 40, width: 700, height: 560 };
+    // Beside a list whose top is low in the region: moved up to end a margin above the region's bottom (600).
+    expect(placeFloating({ left: 20, top: 450, right: 230, bottom: 700 }, size, region, { side: "right", gap: 2 })).toEqual({ x: 248, y: 292 });
+    // Never above the region's top either.
+    expect(placeFloating({ left: 20, top: 0, right: 230, bottom: 100 }, size, region, { side: "right", gap: 2 }).y).toBe(48);
+    expect(placeFloating({ left: 300, top: 10, right: 340, bottom: 30 }, size, region).y).toBe(48);
+  });
+});
+
+describe("floatingView", () => {
+  const win = { width: 1000, height: 800 };
+  it("is the region, cut to the window, when the surface fits it", () => {
+    expect(floatingView({ left: 240, top: 40, right: 1100, bottom: 600 }, 400, win, 8)).toEqual({ left: 240, top: 40, width: 760, height: 560 });
+  });
+  it("is the window without a region, and on an axis the region is too narrow or too short for", () => {
+    expect(floatingView(null, 400, win, 8)).toEqual({ left: 0, top: 0, width: 1000, height: 800 });
+    // Too narrow for the surface: across is the window, down is still the region.
+    expect(floatingView({ left: 700, top: 40, right: 1000, bottom: 600 }, 400, win, 8)).toEqual({ left: 0, top: 40, width: 1000, height: 560 });
+    expect(floatingView({ left: 200, top: 40, right: 1000, bottom: 40 + MIN_REGION_HEIGHT - 1 }, 400, win, 8)).toEqual({ left: 200, top: 0, width: 800, height: 800 });
   });
 });
 

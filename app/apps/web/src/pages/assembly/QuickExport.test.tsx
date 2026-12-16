@@ -6,6 +6,7 @@
  * menu. Every number on screen is the fake's `ExportOut`.
  */
 import type { ExportFileRequest, schema } from "@rw/contracts";
+import { DEFAULT_PANEL, partRequest } from "../fabricate/model.ts";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +17,7 @@ import { clearQuickAnswer, clearQuickPictures, QuickExport, QuickExportContext, 
 import { browserExportRefusal } from "../../host/browserHost.ts";
 import { clearPreviews } from "../fabricate/previewFetch.ts";
 import type { ExportRefusal } from "../fabricate/model.ts";
-import { instanceCount, quickSettings, quickSummary } from "./quickExport.ts";
+import { instanceCount, quickRequest, quickSettings, quickSummary } from "./quickExport.ts";
 
 vi.mock("../../embed/EmbedPane.tsx", () => ({ EmbedPane: () => null }));
 // No WebGPU here: a solid's picture is its name.
@@ -118,7 +119,7 @@ describe("the Quick export flyout", () => {
     await answer(calls[0], finsDry(false));
     expect(flyout().dataset["state"]).toBe("ready");
     expect(flyout().dataset["component"]).toBe("fins");
-    expect(q("quick-export.summary")!.textContent).toBe("100 × 84 × 3 mm · 17,520.0 mm³");
+    expect(q("quick-export.summary")!.textContent).toBe("100.0 × 84.0 × 3.0 mm · 17,520.0 mm³");
     expect(flyout().textContent).toContain("Print orientation · Tolerance 0.01 mm");
     expect(files()).toEqual(["fins.stl"]);
     expect(q("quick-export.instances")!.dataset["value"]).toBe("one");
@@ -141,7 +142,7 @@ describe("the Quick export flyout", () => {
     await answer(calls[1], finsDry(true));
     expect(flyout().dataset["state"]).toBe("ready");
     expect(q("quick-export.instances")!.dataset["value"]).toBe("all");
-    expect(q("quick-export.summary")!.textContent).toBe("100 × 84 × 3 mm · 17,520.0 mm³ each");
+    expect(q("quick-export.summary")!.textContent).toBe("100.0 × 84.0 × 3.0 mm · 17,520.0 mm³ each");
     expect(files()).toEqual(["fins-1.stl", "fins-2.stl", "fins-3.stl"]);
     expect(primary().textContent).toBe("Choose folder…");
     expect(primary().dataset["state"]).toBe("choose-folder");
@@ -217,8 +218,10 @@ describe("the Quick export flyout", () => {
   it("binds the write to the dry run on screen (finding A3), and on a refused write opens Fabricate on the part with a fresh dry run and says why", async () => {
     const { client, calls } = fakeClient();
     const store = kitStore();
-    const approval = { model_hash: "e".repeat(64), files: ["fins-1.stl", "fins-2.stl", "fins-3.stl"] };
+    const approval = { model_hash: "e".repeat(64), files: ["fins-1.stl", "fins-2.stl", "fins-3.stl"], options_digest: "d".repeat(64) };
     const writeParts = vi.fn<WriteParts>(async () => ({ canceled: true, conflict: "the model changed after this export was approved; nothing written" }));
+    // Options left over from an earlier Fabricate session must not reach the request Fabricate shows.
+    store.getState().fabricate.setPanel({ includeChildren: true, placement: "design", merge: true, bed: ["300", "300", "300"] });
     await mount(store, client, writeParts);
     await answer(calls[0], finsDry(false));
     await click("quick-export.instances.all");
@@ -231,7 +234,8 @@ describe("the Quick export flyout", () => {
     expect(store.getState().ui.page).toBe("fabricate");
     const fab = store.getState().fabricate;
     expect(fab.components).toEqual(["fins"]);
-    expect(fab.panel).toMatchObject({ format: "stl", instances: "all" });
+    expect(fab.panel).toEqual({ ...DEFAULT_PANEL, format: "stl", instances: "all" });
+    expect(partRequest(fab.components, fab.panel)).toEqual(quickRequest("fins", { format: "stl", instances: "all" }));
     expect(fab.conflict).toContain("nothing was written");
     expect(fab.dry.status).toBe("computing");
     expect(fab.redo).toBe(1);
@@ -261,16 +265,19 @@ describe("the Quick export flyout", () => {
     expect(primary().title).toBe("This build cannot write files.");
   });
 
-  it("Options… opens Fabricate with the part and the flyout's choices", async () => {
+  it("Options… opens Fabricate on exactly the flyout's request, whatever the panel held before", async () => {
     const { client, calls } = fakeClient();
     const store = kitStore();
+    store.getState().fabricate.setPanel({ includeChildren: true, placement: "design", tolerance: "0.05", tabSlots: false, minWall: "2", format: "3mf" });
     await mount(store, client, async () => null);
     await answer(calls[0], finsDry(false));
     await click("quick-export.instances.all");
     await click("quick-export.options");
     expect(store.getState().ui.page).toBe("fabricate");
     expect(store.getState().fabricate.components).toEqual(["fins"]);
-    expect(store.getState().fabricate.panel).toMatchObject({ format: "stl", instances: "all" });
+    const fab = store.getState().fabricate;
+    expect(fab.panel).toEqual({ ...DEFAULT_PANEL, format: "stl", instances: "all" });
+    expect(partRequest(fab.components, fab.panel)).toEqual(quickRequest("fins", { format: "stl", instances: "all" }));
   });
 
   it("shows the last answer at once when opened again on the same model", async () => {
@@ -362,11 +369,11 @@ describe("in a browser", () => {
 describe("its words", () => {
   it("reads sizes and defaults from the answer only", () => {
     expect(quickSummary(null)).toBeNull();
-    expect(quickSummary(finsDry(true))).toBe("100 × 84 × 3 mm · 17,520.0 mm³ each");
+    expect(quickSummary(finsDry(true))).toBe("100.0 × 84.0 × 3.0 mm · 17,520.0 mm³ each");
     const mixed = finsDry(true);
     mixed.solids![2] = { ...mixed.solids![2]!, size_mm: [90, 84, 3], volume_mm3: 1000 };
     expect(quickSummary(mixed)).toBe("3 solids · 36,040.0 mm³ in all");
-    expect(quickSummary(finsDry(false, { path: "fins.dxf" }))).toBe("100 × 84 mm · 17,520.0 mm³");
+    expect(quickSummary(finsDry(false, { path: "fins.dxf" }))).toBe("100.0 × 84.0 mm · 17,520.0 mm³");
     expect(quickSettings(finsDry(false, { options: { ...OPTIONS, placement: "design", tolerance_mm: 0.05 } }))).toBe("Design position · Tolerance 0.05 mm");
     expect(instanceCount(COMPONENTS[1] as never)).toBe(3);
     expect(instanceCount(undefined)).toBe(1);

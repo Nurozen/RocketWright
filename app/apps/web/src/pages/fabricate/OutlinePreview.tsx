@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { RpcLike } from "../../state/rpc.ts";
-import { fmtMm, layerCounts, type ExportOut } from "./model.ts";
+import { fmtLength, layerCounts, type ExportOut } from "./model.ts";
 import { usePreviewRequest } from "./previewFetch.ts";
 import { usePreviewUi, type PreviewUi } from "./previewUi.ts";
 import "./preview.css";
@@ -232,45 +232,37 @@ export function sheetCallouts(box: { x: number; y: number; w: number; h: number 
 }
 
 /** Height (px) kept clear at the sheet's foot for its `1:1 · Millimetres` caption. */
-const CAPTION_PX = 36;
-/** The legend's inset from the sheet's top right corner (px), as `preview.css` places it, and the air kept beside it. */
-const LEGEND_INSET = { top: 14, right: 16, air: 10 };
+export const CAPTION_PX = 36;
+/** The layers legend sits in the sheet's foot, right, this far from the bottom edge (px), with this much air above it (`preview.css`). */
+export const LEGEND_INSET = { bottom: 8, air: 10 };
+
+/** The foot of the sheet (px): the caption's strip, or the legend's when it wraps taller. */
+export function sheetFoot(legend: { w: number; h: number }): number {
+  return Math.max(CAPTION_PX, legend.h > 0 ? legend.h + LEGEND_INSET.bottom + LEGEND_INSET.air : 0);
+}
 
 /**
  * Where the drawing goes on a `stage` px sheet (R7.4, mockup 06): as large as
- * the old 22 % border allowed, centred, with its callouts clear of the caption
- * and of the layers legend in the top right corner. When the centred drawing
- * would run under the legend it goes beside it or below it, whichever leaves
- * it larger, so a tall ring, a wide fin and a long strip all stay apart from
- * it. Returns the SVG viewBox (mm) that puts it there and the scale (px/mm).
+ * a 22 % border around it allows, and centred on the sheet above its foot,
+ * where the caption and the layers legend sit, so nothing ever pushes it
+ * aside (a corner legend would shove a ring left of centre).
+ * The drawing itself is centred, not the drawing with its callouts, which
+ * reach further on the right and below; the room left for them is the same on
+ * both sides. Returns the SVG viewBox (mm) that puts it there and the scale
+ * (px/mm).
  */
 export function sheetView(box: { x: number; y: number; w: number; h: number }, stage: { w: number; h: number }, legend: { w: number; h: number }, m: SheetMargins): { view: { x: number; y: number; w: number; h: number }; scale: number } {
   const bw = Math.max(box.w, 1e-6);
   const bh = Math.max(box.h, 1e-6);
   const pad = Math.max(bw, bh) * 0.22;
   const cap = Math.min(stage.w / (bw + 2 * pad), stage.h / (bh + 2 * pad));
-  type Region = { x0: number; y0: number; x1: number; y1: number };
-  const fit = (r: Region) => {
-    const s = Math.max(1e-6, Math.min(cap, (r.x1 - r.x0 - m.left - m.right) / bw, (r.y1 - r.y0 - m.top - m.bottom) / bh));
-    const cw = bw * s + m.left + m.right;
-    const ch = bh * s + m.top + m.bottom;
-    const cx0 = r.x0 + (r.x1 - r.x0 - cw) / 2;
-    const cy0 = r.y0 + (r.y1 - r.y0 - ch) / 2;
-    return { s, ox: cx0 + m.left, oy: cy0 + m.top, rect: { x0: cx0, y0: cy0, x1: cx0 + cw, y1: cy0 + ch } };
-  };
-  const foot = stage.h - CAPTION_PX;
-  const centred = fit({ x0: 0, y0: 0, x1: stage.w, y1: foot });
-  const lx0 = stage.w - LEGEND_INSET.right - legend.w - LEGEND_INSET.air;
-  const ly1 = LEGEND_INSET.top + legend.h + LEGEND_INSET.air;
-  const underLegend = legend.w > 0 && legend.h > 0 && centred.rect.x1 > lx0 && centred.rect.y0 < ly1;
-  let best = centred;
-  if (underLegend) {
-    const beside = fit({ x0: 0, y0: 0, x1: lx0, y1: foot });
-    const below = fit({ x0: 0, y0: ly1, x1: stage.w, y1: foot });
-    best = beside.s >= below.s ? beside : below;
-  }
-  const s = best.s;
-  return { view: { x: box.x - best.ox / s, y: box.y - best.oy / s, w: stage.w / s, h: stage.h / s }, scale: s };
+  const area = { w: stage.w, h: Math.max(0, stage.h - sheetFoot(legend)) };
+  const mx = Math.max(m.left, m.right);
+  const my = Math.max(m.top, m.bottom);
+  const s = Math.max(1e-6, Math.min(cap, (area.w - 2 * mx) / bw, (area.h - 2 * my) / bh));
+  const ox = (area.w - bw * s) / 2;
+  const oy = (area.h - bh * s) / 2;
+  return { view: { x: box.x - ox / s, y: box.y - oy / s, w: stage.w / s, h: stage.h / s }, scale: s };
 }
 
 const OUTLINE_COLOR = "var(--rw-accent)";
@@ -329,13 +321,13 @@ export function OutlinePreview({ store, client, ui }: { store: AppStore; client:
   const state = svgText === null && req.phase === "ready" ? "error" : req.phase === "error" ? "error" : shown !== null && shown.key === req.key && req.phase === "ready" && drawing !== null ? "ready" : "loading";
 
   // The sheet: the drawing with room round it for the callouts, clear of the legend and the caption.
-  const heightLabel = look.dimensions && one !== undefined ? `${fmtMm(one.size_mm[1] ?? 0)} mm` : null;
+  const heightLabel = look.dimensions && one !== undefined ? `${fmtLength(one.size_mm[1] ?? 0)} mm` : null;
   const sheet = useMemo(() => (drawing === null ? null : sheetView(drawing.box, px, legendPx, calloutMargins(heightLabel))), [drawing, px, legendPx, heightLabel]);
   const view = sheet?.view ?? null;
   const scale = sheet?.scale ?? 1;
   const u = (p: number) => p / scale; // screen px to drawing mm
   const { outer: outerCircles, marks } = drawing === null ? { outer: [], marks: [] } : outlineCircles(drawing);
-  const sizes: readonly [string, string] | null = heightLabel === null || one === undefined ? null : [`${fmtMm(one.size_mm[0] ?? 0)} mm`, heightLabel];
+  const sizes: readonly [string, string] | null = heightLabel === null || one === undefined ? null : [`${fmtLength(one.size_mm[0] ?? 0)} mm`, heightLabel];
   const callouts = drawing === null ? null : sheetCallouts(drawing.box, scale, outerCircles, sizes);
 
   return (

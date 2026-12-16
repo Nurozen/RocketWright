@@ -6,13 +6,15 @@
  * result once written. Every number on screen is the fake's `ExportOut`.
  */
 import { encodePreviewSolid, type ExportFileRequest, type ExportFileResult, type schema } from "@rw/contracts";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RpcLike } from "../../state/rpc.ts";
 import { createAppStore, type AppStore } from "../../state/store.ts";
 import { ExportPartsBody, ExportPartsFooter, type ExportParts } from "./ExportPartsPanel.tsx";
 import { FabricatePage } from "./FabricatePage.tsx";
+import type { FabricatePreviewProps } from "./FabricatePage.tsx";
+import { usePreviewRequest } from "./previewFetch.ts";
 import { kitDry, KIT_COMPONENTS, ringsMerged } from "./fixtures.ts";
 import { browserExportRefusal } from "../../host/browserHost.ts";
 import type { ExportRefusal } from "./model.ts";
@@ -64,14 +66,14 @@ afterEach(async () => {
   clearRowThumbs();
 });
 
-async function mount(store: AppStore, client: RpcLike, exportParts: ExportParts = async () => null, refusal: ExportRefusal | null = null) {
+async function mount(store: AppStore, client: RpcLike, exportParts: ExportParts = async () => null, refusal: ExportRefusal | null = null, renderPreview?: (p: FabricatePreviewProps) => ReactNode) {
   const host = document.createElement("div");
   document.body.append(host);
   await act(async () => {
     root = createRoot(host);
     root.render(
       <>
-        <FabricatePage store={store} client={client} showInFolder={async () => undefined} />
+        <FabricatePage store={store} client={client} showInFolder={async () => undefined} renderPreview={renderPreview} />
         <div data-testid="panel">
           <ExportPartsBody store={store} client={client} refusal={refusal} />
           <ExportPartsFooter store={store} exportParts={exportParts} refusal={refusal} />
@@ -140,7 +142,7 @@ describe("a chosen part", () => {
       ["fins.stl", "ready", "1484"],
       ["ring_fwd.stl", "ready", "103884"],
     ]);
-    expect(rows[0]!.textContent).toContain("98 × 98 × 240");
+    expect(rows[0]!.textContent).toContain("98.0 × 98.0 × 240.0");
     expect(rows[0]!.textContent).toContain("143,645.5");
     expect(q("fabricate.files")?.dataset.state).toBe("ready");
     expect(q("fabricate.subtitle")?.textContent).toBe("Body tube and children · 3 STL files");
@@ -216,7 +218,7 @@ describe("a chosen part", () => {
     expect(q("fabricate.files")).toBeNull();
     // What the table said is on the card, readable by the bar tooling.
     const card = q("fabricate.summary.file")!;
-    expect([card.dataset.file, card.dataset.status, card.dataset.bytes, card.dataset.component, card.dataset.size]).toEqual(["ring_fwd.stl", "ready", "103884", "ring_fwd", "94 × 94 × 6.002"]);
+    expect([card.dataset.file, card.dataset.status, card.dataset.bytes, card.dataset.component, card.dataset.size]).toEqual(["ring_fwd.stl", "ready", "103884", "ring_fwd", "94.0 × 94.0 × 6.0"]);
     // Files view still lists it.
     await act(async () => store.getState().fabricate.setView("files"));
     expect(qa("fabricate.files.row")).toHaveLength(1);
@@ -271,11 +273,11 @@ describe("a chosen part", () => {
     expect(qa("fabricate.files.row")).toHaveLength(3);
   });
 
-  it("asks one STL preview for the rows' thumbnails once the dry run answers, and not again for another format", async () => {
+  it("asks one preview for the rows' thumbnails once the dry run answers, and not again for a format with the same solids", async () => {
     const store = storeWithKit();
     const { client, calls, previews } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
-    store.getState().fabricate.setPanel({ includeChildren: true, format: "3mf" });
+    store.getState().fabricate.setPanel({ includeChildren: true, format: "step" });
     await mount(store, client);
     expect(previews).toEqual([]);
     await act(async () => calls[0]!.resolve(kitDry()));
@@ -291,6 +293,38 @@ describe("a chosen part", () => {
     expect(Number(table?.dataset.previewBytes)).toBeGreaterThan(0);
     expect(table?.dataset.previewTriangles).toBe("3");
     expect(qa("fabricate.files.thumb").every((t) => t.dataset.source !== "solid")).toBe(true);
+  });
+
+  it("serves the 3D preview and the thumbnails from one call, and a bed or wall change refetches no mesh", async () => {
+    const store = storeWithKit();
+    const { client, calls, previews } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    store.getState().fabricate.setPanel({ includeChildren: true, format: "3mf" });
+    store.getState().fabricate.setView("preview");
+    const Probe = ({ store: s, client: c }: FabricatePreviewProps) => {
+      const req = usePreviewRequest(s, c);
+      return <div data-testid="probe" data-phase={req.phase} />;
+    };
+    await mount(store, client, undefined, null, (p) => <Probe {...p} />);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    await settle();
+    // 3MF keeps its bed layout; the rows' pictures are of the same answer.
+    expect(previews).toEqual([{ projectId: "p", format: "3mf", components: ["body"], include_children: true }]);
+    expect(q("probe")?.dataset.phase).toBe("ready");
+    expect(q("fabricate.files")?.dataset.previewTriangles).toBe("3");
+    // The bed and the thinnest wall judge the solids, never shape them.
+    await act(async () => store.getState().fabricate.setPanel({ bed: ["180", "180", "180"], minWall: "1.2" }));
+    expect(q("probe")?.dataset.phase).toBe("ready");
+    await act(async () => calls.at(-1)!.resolve(kitDry()));
+    await settle();
+    expect(previews).toHaveLength(1);
+    expect(calls.at(-1)!.params).toMatchObject({ bed: ["180 mm", "180 mm", "180 mm"], min_wall: "1.2 mm" });
+    // A change that does shape them asks once, for both.
+    await act(async () => store.getState().fabricate.setPanel({ format: "stl" }));
+    await act(async () => calls.at(-1)!.resolve(kitDry()));
+    await settle();
+    expect(previews).toHaveLength(2);
+    expect(previews[1]).toMatchObject({ format: "stl" });
   });
 
   it("a model change asks again", async () => {
@@ -334,7 +368,7 @@ describe("the summary's file card", () => {
     await act(async () => calls[0]!.resolve({ ...one, path: "ring_fwd.dxf", skipped: [], skipped_reasons: [], files: [{ ...one.files![2]!, path: "ring_fwd.dxf", entities }], solids: [one.solids![2]!] }));
     const card = q("fabricate.summary.file")!;
     expect(card.textContent).toContain("Forward ring · 1 outline, 4 holes");
-    expect(card.textContent).toContain("Size (X × Y)94 × 94 mm");
+    expect(card.textContent).toContain("Size (X × Y)94.0 × 94.0 mm");
     expect(card.textContent).toContain("OUTLINE1 circle");
     expect(card.textContent).toContain("HOLES4 circles");
     expect(card.textContent).not.toContain("connected solid");
@@ -406,7 +440,7 @@ describe("exporting", () => {
 });
 
 describe("a write bound to the dry run the person approved (finding A3)", () => {
-  const APPROVAL = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"] };
+  const APPROVAL = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"], options_digest: "d".repeat(64) };
 
   it("sends the approval of the answer on screen, with its file names", async () => {
     const store = storeWithKit();
@@ -451,7 +485,7 @@ describe("a write bound to the dry run the person approved (finding A3)", () => 
     expect(calls[1]!.params).toMatchObject({ components: ["body"], dry_run: true });
     expect(calls[1]!.params).not.toHaveProperty("approved");
     expect(button().disabled).toBe(true);
-    const fresh = { model_hash: "f".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"] };
+    const fresh = { model_hash: "f".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"], options_digest: "d".repeat(64) };
     await act(async () => calls[1]!.resolve(kitDry({ approval: fresh, bytes: 7 })));
     expect(button().disabled).toBe(false);
     // What it found shows, with the message still there until the person acts.
@@ -591,5 +625,106 @@ describe("the panel's controls", () => {
     expect(q("fabricate.instances")?.textContent).toContain("Required for merge");
     expect(q("fabricate.tab-slots")).toBeNull();
     expect(document.body.textContent).toContain("No slots needed for merged fins.");
+  });
+});
+
+/** Types `value` into an input as a person does, then presses Enter. */
+async function typeIn(el: HTMLElement, value: string): Promise<void> {
+  const input = el as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+}
+
+describe("what the page says", () => {
+  it("an emptied bed field restores the default bed, so the request carries none", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    await act(async () => q("fabricate.advanced")!.click());
+    await typeIn(q("fabricate.bed.x")!, "300");
+    expect(store.getState().fabricate.panel.bed).toEqual(["300", "256", "256"]);
+    expect(calls[1]!.params).toMatchObject({ bed: ["300 mm", "256 mm", "256 mm"] });
+    await act(async () => calls[1]!.resolve(kitDry({ options: { ...kitDry().options!, bed_mm: [300, 256, 256] } })));
+    // Each field, X or another, brings back the default, never the custom value the last answer used.
+    for (const axis of ["x", "y"]) {
+      await typeIn(q(`fabricate.bed.${axis}`)!, "300");
+      expect(store.getState().fabricate.panel.bed).not.toBeNull();
+      await typeIn(q(`fabricate.bed.${axis}`)!, "");
+      expect(store.getState().fabricate.panel.bed, axis).toBeNull();
+    }
+    const last = calls.at(-1)!;
+    expect(last.params).not.toHaveProperty("bed");
+  });
+
+  it("the Files view says whether the parts fit the bed, and loose pieces are not a bare fit", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    store.getState().fabricate.setPanel({ includeChildren: true });
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    expect(q("fabricate.bed-fit")?.textContent).toBe("Every part fits the 256.0 × 256.0 × 256.0 mm bed");
+    expect(q("fabricate.bed-fit")?.dataset.fits).toBe("true");
+    // Rows and the bed say sizes to one precision.
+    expect(qa("fabricate.files.row").map((r) => r.querySelectorAll("td")[2]?.textContent)).toEqual(["98.0 × 98.0 × 240.0", "100.0 × 84.0 × 3.0", "94.0 × 94.0 × 6.0"]);
+
+    await act(async () => {
+      store.getState().fabricate.setComponents(["ring_fwd", "ring_aft"]);
+      store.getState().fabricate.setPanel({ merge: true, includeChildren: false });
+    });
+    await act(async () => calls.at(-1)!.resolve(ringsMerged()));
+    expect(q("fabricate.bed-fit")?.textContent).toBe("Size fits the 256.0 × 256.0 × 256.0 mm bed · 2 separate pieces");
+    expect(q("fabricate.bed-fit")?.dataset.fits).toBe("partial");
+
+    // Larger than the bed: said here too, and the warning below says which.
+    await act(async () => store.getState().fabricate.setPanel({ merge: false }));
+    await act(async () => calls.at(-1)!.resolve(kitDry({ diagnostics: [{ code: "RW-W301", severity: "warning", path: "/c/body", message: "`body` is 98 x 98 x 240 mm, larger than the 200 x 200 x 200 mm bed along z" }], options: { ...kitDry().options!, bed_mm: [200, 200, 200] } })));
+    expect(q("fabricate.bed-fit")?.textContent).toBe("1 of 3 parts are larger than the 200.0 × 200.0 × 200.0 mm bed");
+    expect(q("fabricate.bed-fit")?.dataset.fits).toBe("false");
+
+    // Design position: the engine does not check the bed, and the line says nothing.
+    await act(async () => store.getState().fabricate.setPanel({ placement: "design" }));
+    await act(async () => calls.at(-1)!.resolve(kitDry({ options: { ...kitDry().options!, placement: "design" } })));
+    expect(q("fabricate.bed-fit")).toBeNull();
+  });
+
+  it("over a preview the heading names the part, and the Files view keeps Export preview", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["ring_fwd"]);
+    await mount(store, client);
+    await act(async () => calls[0]!.resolve(kitDry()));
+    expect(q("page.title")?.textContent).toBe("Export preview");
+    await act(async () => store.getState().fabricate.setView("preview"));
+    expect(q("page.title")?.textContent).toBe("Forward ring");
+    expect(q("fabricate.subtitle")?.textContent).toBe("Print orientation · 3 STL files");
+    await act(async () => store.getState().fabricate.setPanel({ format: "dxf" }));
+    expect(q("page.title")?.textContent).toBe("Forward ring");
+    await act(async () => store.getState().fabricate.setComponents(["ring_fwd", "ring_aft"]));
+    await act(async () => store.getState().fabricate.setPanel({ format: "stl", merge: true }));
+    expect(q("page.title")?.textContent).toBe("Forward ring + Aft ring, merged");
+  });
+
+  it("a shortened folder path carries the whole path as its tooltip and accessible name", async () => {
+    const store = storeWithKit();
+    const { client, calls } = fakeClient();
+    store.getState().fabricate.setComponents(["body"]);
+    const folder = "/Users/someone/Documents/rockets/kit/exports/stl";
+    const exportParts = vi.fn<ExportParts>(async (): Promise<ExportFileResult> => ({ canceled: false, out: kitDry({ dry_run: false }), written: [`${folder}/body.stl`] }));
+    await mount(store, client, exportParts);
+    await act(async () => calls[0]!.resolve(kitDry({ approval: { model_hash: "a".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"], options_digest: "d".repeat(64) } })));
+    await act(async () => button().click());
+    await settle();
+    const el = q("fabricate.result.folder")!;
+    expect(el.title).toBe(folder);
+    const shown = el.querySelector('span[aria-hidden="true"]')?.textContent;
+    expect(shown).toBe("… / kit / exports / stl");
+    // What a screen reader reads: the whole path, not the shortened label.
+    expect(el.querySelector(".rw-visually-hidden")?.textContent).toBe(folder);
   });
 });

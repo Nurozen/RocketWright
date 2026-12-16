@@ -41,6 +41,8 @@ export interface MenuItem {
    * the whole menu.
    */
   panel?: ReactNode | undefined;
+  /** A selector for the region the panel stays inside, clear of what is around it (Quick export: the viewport, above its toolbar and the history strip); the window when absent or not on screen. */
+  panelWithin?: string | undefined;
 }
 
 export interface MenuDivider {
@@ -162,6 +164,7 @@ function MenuList({ entries, label, testId, listRef, close, back }: MenuListProp
             {open && nested && entry.submenu === undefined && (
               <MenuPanel
                 content={entry.panel}
+                within={entry.panelWithin}
                 label={entry.label}
                 testId={testId === undefined ? undefined : `${testId}.${entry.id}`}
                 focus={sub.focus}
@@ -211,12 +214,12 @@ export function useMenuClose(): () => void {
 
 const isEditable = (t: EventTarget | null): boolean => t instanceof HTMLElement && (t.isContentEditable || t.closest("input, textarea, select") !== null);
 
-function MenuPanel({ content, label, testId, focus, close, back }: { content: MenuItem["panel"]; label: string; testId: string | undefined; focus: boolean; close: () => void; back: (trigger: HTMLElement | null) => void }) {
+function MenuPanel({ content, within, label, testId, focus, close, back }: { content: MenuItem["panel"]; within: string | undefined; label: string; testId: string | undefined; focus: boolean; close: () => void; back: (trigger: HTMLElement | null) => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const trigger = (): HTMLElement | null => ref.current?.previousElementSibling as HTMLElement | null;
   // Beside the whole list, top to top (mockup 10): a panel is taller than a submenu, and hung from its item it would run off the window.
   const list = (): HTMLElement | null => ref.current?.parentElement?.closest<HTMLElement>('[role="menu"]') ?? trigger();
-  useAnchoredPosition(ref, list, { side: "right", gap: 2, margin: 8 });
+  useAnchoredPosition(ref, list, { side: "right", gap: 2, margin: 8, within: within === undefined ? undefined : () => document.querySelector(within) });
   useEffect(() => {
     const el = ref.current;
     if (focus && el !== null) (tabbables(el)[0] ?? el).focus();

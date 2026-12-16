@@ -71,7 +71,7 @@ export function treeMenuItems(store: AppStore, components: readonly Part[], id: 
   if (ops.length === 0) return ops;
   const exports: MenuEntry[] = [
     { id: "export-part", testId: "export-part", label: "Export part…", icon: <Icon name="document" size={16} />, onSelect: () => openExportPart(store, id) },
-    { id: "quick-export", testId: "quick-export", label: "Quick export", icon: <Icon name="file" size={16} />, panel: <QuickExport store={store} id={id} /> },
+    { id: "quick-export", testId: "quick-export", label: "Quick export", icon: <Icon name="file" size={16} />, panel: <QuickExport store={store} id={id} />, panelWithin: '[data-rw-region="viewport"]' },
     { kind: "divider", id: "divider-export" },
   ];
   const at = ops.findIndex((e) => e.id === "delete");

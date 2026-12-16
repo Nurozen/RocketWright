@@ -36,24 +36,56 @@ interface Box {
   bottom: number;
 }
 
-function clamp(value: number, size: number, limit: number, margin: number): number {
-  return Math.max(margin, Math.min(value, limit - size - margin));
+function clamp(value: number, size: number, start: number, limit: number, margin: number): number {
+  return Math.max(start + margin, Math.min(value, limit - size - margin));
 }
 
-/** Top-left of a surface next to `anchor`: flipped when only the other side has room, then kept inside the window. */
-export function placeFloating(anchor: Box, surface: { width: number; height: number }, view: { width: number; height: number }, placement: Placement = {}): { x: number; y: number } {
+/** The area a surface stays inside: the window (`left` and `top` 0), or a region of it. */
+export interface View {
+  width: number;
+  height: number;
+  left?: number | undefined;
+  top?: number | undefined;
+}
+
+/** Top-left of a surface next to `anchor`: flipped when only the other side has room, then kept inside `view`. */
+export function placeFloating(anchor: Box, surface: { width: number; height: number }, view: View, placement: Placement = {}): { x: number; y: number } {
   const { side = "bottom", align = "start", gap = 4, margin = 8 } = placement;
+  const left = view.left ?? 0;
+  const top = view.top ?? 0;
+  const right = left + view.width;
+  const bottom = top + view.height;
   if (side === "right") {
     const after = anchor.right + gap;
     const before = anchor.left - gap - surface.width;
-    const flip = after + surface.width > view.width - margin && before >= margin;
-    return { x: clamp(flip ? before : after, surface.width, view.width, margin), y: clamp(anchor.top, surface.height, view.height, margin) };
+    const flip = after + surface.width > right - margin && before >= left + margin;
+    return { x: clamp(flip ? before : after, surface.width, left, right, margin), y: clamp(anchor.top, surface.height, top, bottom, margin) };
   }
   const below = anchor.bottom + gap;
   const above = anchor.top - gap - surface.height;
-  const flip = below + surface.height > view.height - margin && above >= margin;
+  const flip = below + surface.height > bottom - margin && above >= top + margin;
   const x = align === "end" ? anchor.right - surface.width : anchor.left;
-  return { x: clamp(x, surface.width, view.width, margin), y: clamp(flip ? above : below, surface.height, view.height, margin) };
+  return { x: clamp(x, surface.width, left, right, margin), y: clamp(flip ? above : below, surface.height, top, bottom, margin) };
+}
+
+/** Below this height a region is too short to hold a surface, which then keeps to the window. */
+export const MIN_REGION_HEIGHT = 200;
+
+/**
+ * The area a surface of `width` stays inside, each axis on its own: across,
+ * `region` when the surface fits it, else the window; down, `region` when it
+ * is tall enough to use, else the window. The window without a region.
+ */
+export function floatingView(region: Box | null, width: number, window: { width: number; height: number }, margin: number): Required<View> {
+  const whole = { left: 0, top: 0, width: window.width, height: window.height };
+  if (region === null) return whole;
+  const left = Math.max(0, region.left);
+  const top = Math.max(0, region.top);
+  const w = Math.min(window.width, region.right) - left;
+  const h = Math.min(window.height, region.bottom) - top;
+  const across = w >= width + 2 * margin ? { left, width: w } : { left: 0, width: window.width };
+  const down = h >= MIN_REGION_HEIGHT ? { top, height: h } : { top: 0, height: window.height };
+  return { ...across, ...down };
 }
 
 /**
@@ -73,6 +105,8 @@ export interface AnchoredOptions extends Placement {
   clearOf?: HTMLElement | null | undefined;
   /** Moved to `caretAt`, and hidden when it returns null. */
   caret?: RefObject<HTMLElement | null> | undefined;
+  /** A region the surface stays inside, height capped to it (`floatingView`); the window when absent. */
+  within?: (() => Element | null) | undefined;
 }
 
 /**
@@ -87,11 +121,13 @@ export function useAnchoredPosition(surfaceRef: RefObject<HTMLElement | null>, a
     if (surface === null || at === null) return;
     const margin = placement?.margin ?? 8;
     const zoom = surface.currentCSSZoom || 1;
-    surface.style.maxHeight = `${(window.innerHeight - 2 * margin) / zoom}px`;
+    const region = placement?.within?.()?.getBoundingClientRect() ?? null;
+    const view = floatingView(region, surface.getBoundingClientRect().width, { width: window.innerWidth, height: window.innerHeight }, margin);
+    surface.style.maxHeight = `${(view.height - 2 * margin) / zoom}px`;
     const box: Box = at instanceof HTMLElement ? at.getBoundingClientRect() : { left: at.x, top: at.band?.top ?? at.y, right: at.x, bottom: at.band?.bottom ?? at.y };
     const clear = placement?.clearOf?.getBoundingClientRect().right;
     const { width, height } = surface.getBoundingClientRect();
-    const { x, y } = placeFloating(clear === undefined ? box : { left: box.left, top: box.top, bottom: box.bottom, right: Math.max(box.right, clear) }, { width, height }, { width: window.innerWidth, height: window.innerHeight }, placement);
+    const { x, y } = placeFloating(clear === undefined ? box : { left: box.left, top: box.top, bottom: box.bottom, right: Math.max(box.right, clear) }, { width, height }, view, placement);
     surface.style.left = `${x / zoom}px`;
     surface.style.top = `${y / zoom}px`;
     const caret = placement?.caret?.current;

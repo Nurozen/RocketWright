@@ -428,8 +428,8 @@
         "code": "RW-W302",
         "severity": "warning",
         "path": "/c/ring_fwd",
-        "message": "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch",
-        "hint": "export them without merge, one part each, or move them so they overlap"
+        "message": "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch; the pieces keep their places in the design, so 1 of them hangs above the bed",
+        "hint": "export them without merge, one part each, or move them so they overlap; to print them, export the pieces as separate parts or add supports"
       }
     ]
   },
@@ -514,8 +514,8 @@
         "code": "RW-W302",
         "severity": "warning",
         "path": "/c/ring_fwd",
-        "message": "`ring_fwd-merged` is 3 separate pieces because `ring_fwd`, `ring_aft` and `nose` do not all touch",
-        "hint": "export them without merge, one part each, or move them so they overlap"
+        "message": "`ring_fwd-merged` is 3 separate pieces because `ring_fwd`, `ring_aft` and `nose` do not all touch; the pieces keep their places in the design, so 2 of them hang above the bed",
+        "hint": "export them without merge, one part each, or move them so they overlap; to print them, export the pieces as separate parts or add supports"
       }
     ]
   },

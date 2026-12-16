@@ -21,14 +21,18 @@ import { useFabricateDryRun } from "./fabricateDryRun.ts";
 import { FilesTable } from "./FilesTable.tsx";
 import { useRowThumbs } from "./rowThumbs.ts";
 import {
+  bedFit,
   componentIndex,
   destinationOf,
   fileNamesOf,
   fileRows,
+  fitsText,
+  fmtSize,
   folderLabel,
   pageState,
   pageSubtitle,
   pageTitle,
+  previewSubtitle,
   PICK_PARTS,
   skippedLine,
   skippedParts,
@@ -104,6 +108,29 @@ function Notes({ store, written }: { store: AppStore; written: boolean }) {
   );
 }
 
+/**
+ * Whether the parts fit the print bed, under the Files table (R6.2): the
+ * engine's verdict in print placement (`bedFit`), the 3D preview's caption
+ * in words. Nothing where the engine does not check (design position, an
+ * outline); a part larger than the bed also has its warning below.
+ */
+function BedLine({ store }: { store: AppStore }) {
+  const out = useAppState(store, (s) => (s.fabricate.dry.status === "ready" ? s.fabricate.dry.out : null));
+  const fit = bedFit(out);
+  if (fit === null) return null;
+  const solids = (out?.solids ?? []).length;
+  const over = fit.fits ? 0 : fit.warnings.length;
+  const loose = fit.fits && fit.loose.length > 0;
+  const text = fit.fits ? fitsText(fit) : solids > 1 ? `${over} of ${solids} parts are larger than the ${fmtSize(fit.bedMm)} mm bed` : `Larger than the ${fmtSize(fit.bedMm)} mm bed`;
+  const tone = fit.fits && !loose ? "success" : "warning";
+  return (
+    <p className="rw-fab-note rw-fab-bedline" data-testid="fabricate.bed-fit" data-fits={fit.fits ? (loose ? "partial" : "true") : "false"} data-tone={tone}>
+      <Icon name={tone === "success" ? "check-circle" : "alert"} size={16} />
+      {text}
+    </p>
+  );
+}
+
 function Warnings({ store }: { store: AppStore }) {
   const out = useAppState(store, (s) => s.fabricate.dry.out);
   return <ExportWarnings store={store} out={out} testId="fabricate.warning" className="rw-fab-banner" />;
@@ -148,9 +175,11 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
           <h1 className="rw-page-title" data-testid="page.title">
             {pageTitle({ merge: false, written: files })}
           </h1>
+          {/* The label may be shortened: the whole path is its tooltip and what a screen reader reads. */}
           <p className="rw-fab__subtitle" data-testid="fabricate.result.folder" data-path={folder} title={folder}>
             <Icon name="folder" size={16} />
-            {folderLabel(folder)}
+            <span aria-hidden="true">{folderLabel(folder)}</span>
+            <span className="rw-visually-hidden">{folder}</span>
           </p>
         </div>
         {showInFolder !== undefined && first !== undefined && (
@@ -171,14 +200,17 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
   } else {
     const out = dry.out;
     const files = out === null || dry.status === "error" ? null : fileNamesOf(out).length;
+    const subject = subjectOf(index, components, panel.includeChildren);
+    // Over a preview the heading names the part it shows (mockup 05).
+    const previewShown = shownView !== "files" && components.length > 0;
     head = (
       <>
         <div className="rw-fab__titles">
           <h1 className="rw-page-title" data-testid="page.title">
-            {pageTitle({ merge: panel.merge, written: null })}
+            {pageTitle({ merge: panel.merge, written: null, subject: previewShown ? subject : null })}
           </h1>
           <p className="rw-fab__subtitle" data-testid="fabricate.subtitle">
-            {components.length === 0 ? "Nothing chosen" : pageSubtitle(subjectOf(index, components, panel.includeChildren), panel.format, files)}
+            {components.length === 0 ? "Nothing chosen" : previewShown ? previewSubtitle(out, panel.format, files) : pageSubtitle(subject, panel.format, files)}
           </p>
         </div>
         <ViewToggle store={store} flat={flat} />
@@ -218,6 +250,7 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
               {table}
             </div>
           )}
+          {dry.status !== "error" && shownView === "files" && <BedLine store={store} />}
           {dry.status !== "error" && <Notes store={store} written={false} />}
           {dry.status !== "error" && <Warnings store={store} />}
         </>

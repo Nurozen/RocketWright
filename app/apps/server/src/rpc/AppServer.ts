@@ -86,7 +86,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { cfdImportArgs, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -699,11 +699,7 @@ export class AppServer {
 
     "engine.simulate": (_c, params) => this.hostOf(params).engineSimulate(str(params, "engine"), optStr(params, "duration")),
 
-    "cfd.import": (_c, params) => {
-      const study = optStr(params, "study");
-      if (params.dry_run !== undefined && typeof params.dry_run !== "boolean") throw new RpcFail("invalid_params", "dry_run: expected a boolean");
-      return this.hostOf(params).cfdImport({ path: str(params, "path"), ...(study === undefined ? {} : { study }), ...(params.dry_run === true ? { dry_run: true } : {}) });
-    },
+    "cfd.import": (_c, params) => this.hostOf(params).cfdImport(cfdImportArgs(params)),
 
     "cfd.list": (_c, params) => this.hostOf(params).cfdList(),
 
@@ -735,7 +731,7 @@ export class AppServer {
 
     "motor.search": (_c, params) => this.hostOf(params).tool<schema.MotorSearchOut>("motor_search", { ...motorSearchArgs(params) }),
 
-    "motor.show": (_c, params) => this.hostOf(params).tool<schema.MotorShowOut>("motor_show", { id: str(params, "id") }),
+    "motor.show": (_c, params) => this.hostOf(params).tool<schema.MotorShowOut>("motor_show", { ...motorShowArgs(params) }),
 
     "run.delete": (_c, params) => this.hostOf(params).deleteRun(str(params, "run"), optBool(params, "dry_run") ?? false),
 

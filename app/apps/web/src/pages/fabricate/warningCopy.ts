@@ -16,7 +16,7 @@
  */
 import type { schema } from "@rw/contracts";
 import type { DeepReadonly } from "../../state/types.ts";
-import { bedFit, nameOf, type ComponentIndex, type ExportOut } from "./model.ts";
+import { bedFit, looseWords, nameOf, type ComponentIndex, type ExportOut } from "./model.ts";
 
 export type ExportDiagnostic = DeepReadonly<schema.Diagnostic>;
 
@@ -145,21 +145,26 @@ const READERS: Readonly<Record<string, Reader>> = {
         remedy: "Glue them on assembly, or make them overlap in the model.",
       };
     }
+    // In print placement the pieces keep their places, so some hang: `…; the pieces keep their places in the design, so 1 of them hangs above the bed`
+    const hangs = /; the pieces keep their places in the design, so (\d+) of them hangs? above the bed$/.exec(d.message);
+    const message = hangs === null ? d.message : d.message.slice(0, hangs.index);
+    const hanging = hangs === null ? "" : ` ${hangs[1]!} of them ${Number(hangs[1]) === 1 ? "hangs" : "hang"} above the bed: the pieces keep their places in the design.`;
+    const supports = hangs === null ? "" : " To print it as it is, add supports.";
     // One part its own cuts go right through: `ring_fwd` is 2 separate pieces because its cuts go right through it; the pieces are written together in one file
-    const cut = /^`([^`]+)` is (\d+) separate pieces because its cuts go right through it\b/.exec(d.message);
+    const cut = /^`([^`]+)` is (\d+) separate pieces because its cuts go right through it\b/.exec(message);
     if (cut !== null) {
       return {
         lead: `${solidName(names, cut[1]!)} comes out as ${Number(cut[2])} separate pieces.`,
-        detail: "Its cuts go right through it, so the file holds the pieces together.",
-        remedy: "Move or shrink the cut in the model if it should stay in one piece.",
+        detail: `Its cuts go right through it, so the file holds the pieces together.${hanging}`,
+        remedy: `Move or shrink the cut in the model if it should stay in one piece.${supports}`,
       };
     }
     // A merge whose parts do not touch: `ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch
-    const m = /^`([^`]+)` is (\d+) separate pieces(?: because (.+) do not (all )?touch)?$/.exec(d.message);
+    const m = /^`([^`]+)` is (\d+) separate pieces(?: because (.+) do not (all )?touch)?$/.exec(message);
     if (m === null) return null;
     const n = Number(m[2]);
     const apart = m[3] === undefined ? [] : quoted(m[3]);
-    const pieces = `The file will hold ${n} separate pieces.`;
+    const pieces = `The file will hold ${n} separate pieces.${hanging}`;
     if (apart.length >= 2) {
       const who = listWords(apart.map((id) => idName(names, id)));
       return {
@@ -171,7 +176,7 @@ const READERS: Readonly<Record<string, Reader>> = {
     return {
       lead: `${solidName(names, m[1]!)} comes out as ${n} separate pieces.`,
       detail: pieces,
-      remedy: "Change the model so the pieces overlap if it should print as one.",
+      remedy: `Change the model so the pieces overlap if it should print as one.${supports}`,
     };
   },
   // `fins`: the DXF outline holds the planform only, not its airfoil section
@@ -228,11 +233,18 @@ export function warningText(c: WarningCopy): string {
  * The bed caption's verdict (R6.2): "Fits" where the engine checked the bed
  * and raised no `RW-W301`, else each bed warning's lead; null where the
  * engine does not check (design position, an outline). Never the app's own
- * comparison of sizes.
+ * comparison of sizes. A solid of loose pieces is never a bare "Fits": its
+ * size fits, and the caption says what is known of the pieces (`hanging`,
+ * read from the preview meshes, `pieces.ts`; null when not read).
+ * `state` is `fits`, `loose` (the size fits; pieces hang, or may) or `over`.
  */
-export function bedVerdict(out: ExportOut | null, names: WarningNames): { fits: boolean; text: string } | null {
+export function bedVerdict(out: ExportOut | null, names: WarningNames, hanging: number | null = null): { fits: boolean; state: "fits" | "loose" | "over"; text: string } | null {
   const fit = bedFit(out);
   if (fit === null) return null;
-  if (fit.fits) return { fits: true, text: fit.solids > 1 ? "Every part fits" : "Fits" };
-  return { fits: false, text: fit.warnings.map((d) => warningCopy(d, names).lead).join(" ") };
+  if (!fit.fits) return { fits: false, state: "over", text: fit.warnings.map((d) => warningCopy(d, names).lead).join(" ") };
+  const loose = looseWords(fit, hanging);
+  const lead = fit.solids > 1 ? "Every part fits" : "Fits";
+  if (loose === null) return { fits: true, state: "fits", text: lead };
+  if (loose.hangs === false) return { fits: true, state: "fits", text: `${lead} · ${loose.text}` };
+  return { fits: false, state: "loose", text: `Size fits · ${loose.text}` };
 }

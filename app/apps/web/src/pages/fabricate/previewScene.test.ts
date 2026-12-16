@@ -14,11 +14,11 @@ import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PANEL } from "./model.ts";
 import { dimensionLabels, previewCaption } from "./PartPreview.tsx";
-import { calloutMargins, circleOf, layerLines, OutlineShapes, outlineCircles, parseOutlineSvg, pxPerMm, sheetView, subpaths } from "./OutlinePreview.tsx";
+import { CAPTION_PX, calloutMargins, circleOf, LEGEND_INSET, sheetFoot, layerLines, OutlineShapes, outlineCircles, parseOutlineSvg, pxPerMm, sheetView, subpaths } from "./OutlinePreview.tsx";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { previewRequest } from "./previewFetch.ts";
-import { buildPreviewScene, dimensionLines, filesOf, layoutFiles, partsWorldBox, solidBounds, type Vec3 } from "./previewScene.ts";
+import { previewRequest, solidsRequest } from "./previewFetch.ts";
+import { BED_GRID_MAX_LINES, bedGridStep, bedMesh, buildPreviewScene, dimensionLines, filesOf, layoutFiles, partsWorldBox, solidBounds, type Vec3 } from "./previewScene.ts";
 import { previewPose } from "./previewView.ts";
 
 /** A closed ring (annulus) about +Z: `seg` segments, outer `r1`, inner `r0`, from z0 to z1, centred at (cx, cy). */
@@ -88,6 +88,27 @@ describe("previewScene", () => {
     expect(scene.solids.map((s) => s.name)).toEqual(["ring_fwd"]);
     expect(scene.decor.getObjectByName("rw-fab-origin")).toBeUndefined();
     scene.dispose();
+  });
+
+  it("draws a bounded number of grid lines at any bed size", () => {
+    const lines = (bed: readonly number[]) => {
+      const g = bedMesh(bed, [0, 0, 0]);
+      let n = 0;
+      g.traverse((o) => {
+        if (o instanceof THREE.LineSegments) n += (o.geometry.getAttribute("position")?.count ?? 0) / 2;
+      });
+      return n;
+    };
+    // An ordinary bed keeps its 10 mm grid: 25 + 21 lines inside 256 x 220.
+    expect(lines([256, 220, 250])).toBe(25 + 21);
+    for (const bed of [[1e5, 1e5, 1e5], [1e11, 1e11, 1e11], [1e11, 0.5, 10], [Number.MAX_VALUE, 200, 200]]) {
+      const n = lines(bed);
+      expect(n, JSON.stringify(bed)).toBeLessThanOrEqual(2 * BED_GRID_MAX_LINES);
+      expect(n, JSON.stringify(bed)).toBeGreaterThan(0);
+    }
+    expect(bedGridStep(256)).toBe(10);
+    expect(bedGridStep(5000)).toBe(50);
+    expect(bedGridStep(1e11) * BED_GRID_MAX_LINES).toBeGreaterThanOrEqual(1e11);
   });
 
   it("marks the origin in design placement and draws no bed", () => {
@@ -193,15 +214,27 @@ describe("preview request and wording", () => {
     expect(previewRequest([], DEFAULT_PANEL)).toBeNull();
   });
 
+  it("leaves out what shapes no solid, so the 3D view and the thumbnails ask one question", () => {
+    const judged = { ...DEFAULT_PANEL, bed: ["180", "180", "180"] as [string, string, string], minWall: "1.2" };
+    for (const format of ["stl", "3mf", "step", "dxf"] as const) {
+      expect(previewRequest(["body"], { ...judged, format })).toEqual(previewRequest(["body"], { ...DEFAULT_PANEL, format }));
+      expect(previewRequest(["body"], { ...judged, format })).not.toHaveProperty("bed");
+    }
+    expect(previewRequest(["body"], { ...judged, tolerance: "0.05" })).toMatchObject({ tolerance: "0.05 mm" });
+    expect(solidsRequest(["body"], { ...judged, format: "step" })).toEqual(previewRequest(["body"], { ...DEFAULT_PANEL, format: "stl" }));
+    expect(solidsRequest(["body"], { ...judged, format: "dxf" })?.format).toBe("stl");
+    expect(solidsRequest(["body"], { ...judged, format: "3mf" })).toEqual(previewRequest(["body"], { ...judged, format: "3mf" }));
+  });
+
   it("captions the bed with the dry run's size, or the design origin", () => {
-    expect(previewCaption("print", [256, 256, 256], true)).toBe("Print bed · 256 × 256 × 256 mm");
+    expect(previewCaption("print", [256, 256, 256], true)).toBe("Print bed · 256.0 × 256.0 × 256.0 mm");
     expect(previewCaption("print", [256, 256, 256], false)).toContain("hidden");
     expect(previewCaption("design", [256, 256, 256], false)).toContain("origin at the nose tip");
   });
 
   it("labels the dimension lines with the dry run's size_mm, not the mesh's", () => {
     const s = { name: "body-merged", component_ids: ["body", "fins"], size_mm: [194.8, 224.925, 240], min_mm: [0, 0, 0], max_mm: [0, 0, 0], volume_mm3: 1, parts: 1, cuts: 0, tab_slots: 0 };
-    expect(dimensionLabels(s)).toEqual(["X 194.8 mm", "Y 224.925 mm", "Z 240 mm"]);
+    expect(dimensionLabels(s)).toEqual(["X 194.8 mm", "Y 224.9 mm", "Z 240.0 mm"]);
     expect(dimensionLabels(undefined)).toEqual([]);
   });
 });
@@ -294,33 +327,50 @@ describe("OutlinePreview", () => {
     return { x0: x0 - m.left, y0: y0 - m.top, x1: x0 + box.w * r.scale + m.right, y1: y0 + box.h * r.scale + m.bottom };
   };
   const stage = { w: 820, h: 495 };
-  const legend = { w: 272, h: 92 };
-  const legendBox = { x0: stage.w - 16 - legend.w, y1: 14 + legend.h };
-  const clear = (a: { x0: number; y0: number; x1: number; y1: number }) => a.x1 <= legendBox.x0 || a.y0 >= legendBox.y1;
-
-  it.each([
+  /** The legend as one row in the sheet's foot, and as two rows when it wraps on a narrow sheet. */
+  const legend = { w: 520, h: 26 };
+  const BOXES = [
     ["a ring", { x: 0, y: 0, w: 94, h: 94 }],
     ["a fin", { x: 0, y: 0, w: 100, h: 84 }],
     ["a long strip", { x: 0, y: 0, w: 300, h: 20 }],
     ["a tall strip", { x: 0, y: 0, w: 20, h: 300 }],
-  ])("keeps %s and its callouts clear of the legend and inside the sheet", (_, box) => {
-    const m = calloutMargins("94 mm");
-    const r = sheetView(box, stage, legend, m);
-    const s = onScreen(box, r, m);
-    expect(clear(s)).toBe(true);
-    expect(s.x0).toBeGreaterThanOrEqual(-1e-6);
-    expect(s.x1).toBeLessThanOrEqual(stage.w + 1e-6);
-    expect(s.y0).toBeGreaterThanOrEqual(-1e-6);
-    expect(s.y1).toBeLessThanOrEqual(stage.h - 36 + 1e-6);
-    // The viewBox has the stage's proportions, so one drawing millimetre is the same on both axes.
-    expect(r.view.w / r.view.h).toBeCloseTo(stage.w / stage.h, 9);
+    ["a ring off the origin", { x: -47, y: 12, w: 94, h: 94 }],
+  ] as const;
+  const SHEETS = [stage, { w: 1400, h: 900 }, { w: 1100, h: 620 }, { w: 640, h: 480 }, { w: 420, h: 300 }];
+
+  it.each(BOXES)("keeps %s and its callouts above the foot's caption and legend, inside the sheet", (_, box) => {
+    const m = calloutMargins("94.0 mm");
+    for (const sheet of SHEETS) {
+      for (const l of [legend, { w: 300, h: 48 }]) {
+        const r = sheetView(box, sheet, l, m);
+        const s = onScreen(box, r, m);
+        const foot = sheet.h - sheetFoot(l);
+        expect(s.x0, JSON.stringify(sheet)).toBeGreaterThanOrEqual(-1e-6);
+        expect(s.x1).toBeLessThanOrEqual(sheet.w + 1e-6);
+        expect(s.y0).toBeGreaterThanOrEqual(-1e-6);
+        expect(s.y1, JSON.stringify([sheet, l])).toBeLessThanOrEqual(foot + 1e-6);
+        // The viewBox has the stage's proportions, so one drawing millimetre is the same on both axes.
+        expect(r.view.w / r.view.h).toBeCloseTo(sheet.w / sheet.h, 9);
+      }
+    }
   });
 
-  it("leaves a drawing the legend does not reach where it is, centred", () => {
-    const box = { x: 0, y: 0, w: 94, h: 94 };
-    const m = calloutMargins("94 mm");
-    const free = sheetView(box, stage, { w: 0, h: 0 }, m);
-    const small = sheetView(box, stage, { w: 40, h: 20 }, m);
-    expect(small).toEqual(free);
+  it.each(BOXES)("centres %s itself, not its callouts, at every sheet size", (_, box) => {
+    // The callouts reach further right and below than left and above: centring them would put the ring left of centre.
+    const m = calloutMargins("94.0 mm");
+    for (const sheet of SHEETS) {
+      const r = sheetView(box, sheet, legend, m);
+      const x0 = (box.x - r.view.x) * r.scale;
+      const y0 = (box.y - r.view.y) * r.scale;
+      expect(x0 + (box.w * r.scale) / 2, JSON.stringify(sheet)).toBeCloseTo(sheet.w / 2, 6);
+      expect(y0 + (box.h * r.scale) / 2, JSON.stringify(sheet)).toBeCloseTo((sheet.h - sheetFoot(legend)) / 2, 6);
+    }
+  });
+
+  it("gives the foot the caption's strip, or the legend's when it wraps taller", () => {
+    expect(sheetFoot({ w: 0, h: 0 })).toBe(CAPTION_PX);
+    expect(sheetFoot({ w: 120, h: 12 })).toBe(CAPTION_PX);
+    expect(sheetFoot(legend)).toBe(26 + LEGEND_INSET.bottom + LEGEND_INSET.air);
+    expect(sheetFoot({ w: 300, h: 48 })).toBe(48 + LEGEND_INSET.bottom + LEGEND_INSET.air);
   });
 });

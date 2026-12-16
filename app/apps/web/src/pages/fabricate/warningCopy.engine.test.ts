@@ -178,10 +178,10 @@ describe("the warning copy reads the engine's own words", () => {
 
   it("RW-W302 a merge whose parts do not touch", { timeout: 180_000 }, () => {
     const two = copies("loose-merge").find((c) => c.code === "RW-W302")!;
-    expect(two.text).toBe("Forward ring and Aft ring don't touch. The file will hold 2 separate pieces. Turn off Merge to write one file each.");
+    expect(two.text).toBe("Forward ring and Aft ring don't touch. The file will hold 2 separate pieces. 1 of them hangs above the bed: the pieces keep their places in the design. Turn off Merge to write one file each.");
     const three = copies("loose-merge-three").find((c) => c.code === "RW-W302")!;
     expect(three.lead).toBe("Forward ring, Aft ring and Nose cone don't all touch.");
-    expect(three.detail).toBe("The file will hold 3 separate pieces.");
+    expect(three.detail).toBe("The file will hold 3 separate pieces. 2 of them hang above the bed: the pieces keep their places in the design.");
   });
 
   it("RW-W302 a part its own cuts split: one file of pieces, and the cut to change", { timeout: 180_000 }, () => {

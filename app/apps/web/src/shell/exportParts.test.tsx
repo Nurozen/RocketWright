@@ -96,7 +96,7 @@ describe("the panel's export", () => {
   });
 
   it("writes through the sidecar with the approval the request is bound to (A3)", async () => {
-    const approved = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl"] };
+    const approved = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl"], options_digest: "d".repeat(64) };
     const exportFile = vi.fn<HostApi["exportFile"]>(async (_r, write) => (await write("exports/"), { canceled: false, out: { path: "exports/body.stl", bytes: 1, sha256: "0".repeat(64) } }));
     const h = harness(exportFile);
     await mount(h.Probe);

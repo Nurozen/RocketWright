@@ -2,17 +2,22 @@
  * The Fabricate view model (R7.4): the panel's request, and everything shown
  * read from `ExportOut` alone (R6.1, deviation 14).
  */
+import { EXPORT_FILE_TYPES } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
+import { QUICK_FORMAT_DESCRIPTION } from "../assembly/quickExport.ts";
 import { kitDry, KIT_COMPONENTS, ringsMerged } from "./fixtures.ts";
 import {
   approvedOut,
+  approximatedIds,
   componentIndex,
   contourWords,
   DEFAULT_PANEL,
   destinationOf,
   exportFileRequest,
   fileRows,
+  fmtLength,
   fmtMm,
+  fmtSize,
   fmtVolume,
   formatCards,
   formatReasons,
@@ -22,6 +27,7 @@ import {
   pageState,
   pageSubtitle,
   pageTitle,
+  previewSubtitle,
   partOptionsOf,
   writeArgsOf,
   partRequest,
@@ -71,7 +77,7 @@ describe("the panel's request", () => {
 
   it("binds the write to the dry run it came from (finding A3): its approval goes to main and on to the sidecar", () => {
     const request = partRequest(["body"], { ...DEFAULT_PANEL, includeChildren: true })!;
-    const approval = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"] };
+    const approval = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"], options_digest: "d".repeat(64) };
     const dry = kitDry({ approval });
     const r = exportFileRequest("p", request, dry);
     expect(r.approved).toEqual(approval);
@@ -91,9 +97,9 @@ describe("the Files view, from ExportOut only", () => {
   it("has one row per file with its component, file, size, volume and status", () => {
     const rows = fileRows(kitDry(), index, false);
     expect(rows.map((r) => [r.label, r.file, r.size, r.volume, r.status, r.bytes])).toEqual([
-      ["Body tube", "body.stl", "98 × 98 × 240", "143,645.5", "ready", 66684],
-      ["Fins", "fins.stl", "100 × 84 × 3", "17,520.0", "ready", 1484],
-      ["Forward ring", "ring_fwd.stl", "94 × 94 × 6.002", "30,250.6", "ready", 103884],
+      ["Body tube", "body.stl", "98.0 × 98.0 × 240.0", "143,645.5", "ready", 66684],
+      ["Fins", "fins.stl", "100.0 × 84.0 × 3.0", "17,520.0", "ready", 1484],
+      ["Forward ring", "ring_fwd.stl", "94.0 × 94.0 × 6.0", "30,250.6", "ready", 103884],
     ]);
   });
 
@@ -129,10 +135,10 @@ describe("the Files view, from ExportOut only", () => {
       ],
     });
     expect(fileRows(out, index, false).map((r) => [r.size, r.solid])).toEqual([
-      ["100 × 84", "fins"],
-      ["94 × 94", "ring_fwd"],
+      ["100.0 × 84.0", "fins"],
+      ["94.0 × 94.0", "ring_fwd"],
     ]);
-    expect(fileRows(kitDry(), index, false)[0]?.size).toBe("98 × 98 × 240");
+    expect(fileRows(kitDry(), index, false)[0]?.size).toBe("98.0 × 98.0 × 240.0");
   });
 
   it("gives a 3MF one row per solid it holds", () => {
@@ -141,6 +147,34 @@ describe("the Files view, from ExportOut only", () => {
       ["body.3mf", "Body tube"],
       ["body.3mf", "Fins"],
     ]);
+  });
+
+  it("marks a row Approximated by the id the engine names, never by a substring of it", () => {
+    // The kit's square fins beside its airfoil fins as DXF: only the airfoil fins are approximated.
+    const out = kitDry({
+      files: [
+        { path: "fins.dxf", bytes: 1, sha256: "e".repeat(64), component_ids: ["fins"], solids: ["fins"] },
+        { path: "fins_airfoil.dxf", bytes: 1, sha256: "f".repeat(64), component_ids: ["fins_airfoil"], solids: ["fins_airfoil"] },
+      ],
+      solids: [
+        { name: "fins", component_ids: ["fins"], size_mm: [100, 84, 0], min_mm: [0, 0, 0], max_mm: [100, 84, 0], volume_mm3: 1, parts: 1 },
+        { name: "fins_airfoil", component_ids: ["fins_airfoil"], size_mm: [100, 80, 0], min_mm: [0, 0, 0], max_mm: [100, 80, 0], volume_mm3: 1, parts: 1 },
+      ],
+      approximated: ["fins_airfoil: airfoil section written as its flat planform"],
+    });
+    expect(fileRows(out, index, false).map((r) => [r.file, r.status])).toEqual([
+      ["fins.dxf", "ready"],
+      ["fins_airfoil.dxf", "approximated"],
+    ]);
+    // The other way round, and a prefix pair of ids: `body` is not `body_aft`.
+    expect([...approximatedIds(["body_aft: x", "ring: y: z", "no id here", ": empty"])]).toEqual(["body_aft", "ring"]);
+    const bodies = kitDry({ approximated: ["body_aft: something"] });
+    expect(fileRows(bodies, index, false).every((r) => r.status === "ready")).toBe(true);
+  });
+
+  it("formats every size to one decimal, so a column never mixes precisions", () => {
+    expect([fmtLength(6.001714), fmtLength(98), fmtLength(224.934554), fmtLength(-0.01), fmtLength(1e11)]).toEqual(["6.0", "98.0", "224.9", "0.0", "100000000000.0"]);
+    expect(fmtSize([224.934554, 194.799, 240])).toBe("224.9 × 194.8 × 240.0");
   });
 
   it("says what was left out and why, in the sidecar's words", () => {
@@ -153,6 +187,14 @@ describe("the Files view, from ExportOut only", () => {
     expect(pageTitle({ merge: false, written: null })).toBe("Export preview");
     expect(pageTitle({ merge: true, written: null })).toBe("Merged preview");
     expect(pageTitle({ merge: false, written: 10 })).toBe("10 files written");
+    // Over a preview the heading names the part (mockup 05).
+    expect(pageTitle({ merge: false, written: null, subject: "Nose cone" })).toBe("Nose cone");
+    expect(pageTitle({ merge: true, written: null, subject: "Forward ring + Aft ring" })).toBe("Forward ring + Aft ring, merged");
+    expect(pageTitle({ merge: false, written: 2, subject: "Nose cone" })).toBe("2 files written");
+    expect(previewSubtitle(kitDry({ options: { ...kitDry().options!, placement: "design" } }), "step", 1)).toBe("Design position · 1 STEP file");
+    expect(previewSubtitle(kitDry(), "stl", 3)).toBe("Print orientation · 3 STL files");
+    expect(previewSubtitle(kitDry(), "dxf", 1)).toBe("Drawn 1:1 · 1 DXF file");
+    expect(previewSubtitle(null, "stl", null)).toBe("");
     expect(pageSubtitle(subjectOf(index, ["body"], true), "stl", 10)).toBe("Body tube and children · 10 STL files");
     expect(pageSubtitle(subjectOf(index, ["ring_fwd", "ring_aft"], false), "stl", 1)).toBe("Forward ring + Aft ring · 1 STL file");
     expect(subjectOf(index, ["body", "fins", "chute"], false)).toBe("3 components");
@@ -188,6 +230,13 @@ describe("the format cards", () => {
 
   it("offer every format before the first answer", () => {
     expect(formatCards(null).every((c) => c.writable)).toBe(true);
+  });
+
+  it("name each format as R7.4 does, the same words the save dialog and quick export use", () => {
+    const names = { stl: "3D print mesh", "3mf": "3D print project", step: "CAD solid", dxf: "Cutting outline (DXF)", svg: "Cutting outline (SVG)" };
+    expect(Object.fromEntries(formatCards(null).map((c) => [c.format, c.description]))).toEqual(names);
+    expect(QUICK_FORMAT_DESCRIPTION).toEqual(names);
+    for (const [format, label] of Object.entries(names)) expect(EXPORT_FILE_TYPES[format as keyof typeof names].label).toBe(label);
   });
 });
 
@@ -250,7 +299,7 @@ describe("the page's state and the result", () => {
       "One instance per fin set",
       "Print orientation · Tolerance 0.01 mm",
       "Cut tab slots · 0 mm clearance per side",
-      "Minimum wall 0.8 mm · Bed 256 × 256 × 256 mm",
+      "Minimum wall 0.8 mm · Bed 256.0 × 256.0 × 256.0 mm",
     ]);
   });
 

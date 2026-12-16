@@ -50,7 +50,7 @@
   pointer-events: none;
 }
 
-/* The engine's bed verdict after the bed's size: Fits in the success colour, a bed warning in the warning colour. */
+/* The engine's bed verdict after the bed's size: Fits in the success colour; a bed warning, or loose pieces (partial), in the warning colour. */
 .rw-fab-3d__fit {
   display: inline-flex;
   align-items: center;
@@ -60,7 +60,8 @@
   vertical-align: bottom;
 }
 
-.rw-fab-3d__fit[data-fits="false"] {
+.rw-fab-3d__fit[data-fits="false"],
+.rw-fab-3d__fit[data-fits="partial"] {
   color: var(--rw-warning);
 }
 
@@ -195,14 +196,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The layers legend in the sheet's foot, right of the caption: one row that wraps, never over the drawing (`sheetFoot`). */
 .rw-fab-sheet__legend {
   position: absolute;
-  top: 14px;
   right: 16px;
-  display: grid;
-  gap: 6px;
-  min-width: 200px;
-  padding: 10px 12px;
+  bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 4px;
+  max-width: calc(100% - 190px);
+  padding: 5px 10px;
   border: var(--rw-hairline) solid var(--rw-line);
   border-radius: var(--rw-radius);
   background: color-mix(in srgb, var(--rw-panel) 92%, transparent);
@@ -210,7 +216,7 @@
 }
 
 .rw-fab-sheet__legend-title {
-  margin: 0 0 2px;
+  margin: 0;
   color: var(--rw-text-secondary);
 }
 

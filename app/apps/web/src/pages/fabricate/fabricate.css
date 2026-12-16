@@ -544,6 +544,19 @@
   color: var(--rw-danger);
 }
 
+/* The Files view's bed verdict: the text stays readable, the icon carries the tone. */
+.rw-fab-bedline > svg {
+  flex: none;
+}
+
+.rw-fab-bedline[data-tone="success"] > svg {
+  color: var(--rw-success);
+}
+
+.rw-fab-bedline[data-tone="warning"] > svg {
+  color: var(--rw-warning);
+}
+
 .rw-fab-kv dt {
   color: var(--rw-text-secondary);
 }

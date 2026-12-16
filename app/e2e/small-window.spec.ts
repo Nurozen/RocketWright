@@ -8,7 +8,8 @@
  *   rows, and a row too narrow for its tabs scrolls with the active one kept
  *   in view;
  * - the Export parts panel and Quick export reach every control by
- *   scrolling, and their primary button is always in sight.
+ *   scrolling, and their primary button is always in sight; Quick export
+ *   stays inside the viewport, clear of its toolbar and the history strip.
  * The same holds at the default window.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -150,6 +151,14 @@ for (const size of SIZES) {
     await expect(flyout).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
     const primary = page.getByTestId("quick-export.choose-folder");
     expect(await fullyHit(primary)).toBe(true);
+    // It stays inside the viewport's height, clear of the view toolbar and the history strip below.
+    const [box, viewport, toolbar, history] = await Promise.all(
+      [page.getByTestId("tree.context-menu.quick-export.panel"), page.locator('[data-rw-region="viewport"]'), page.getByTestId("viewport-toolbar"), page.getByTestId("history-strip")].map((l) => l.boundingBox()),
+    );
+    expect(box && viewport && toolbar && history).not.toBeNull();
+    expect(box!.y).toBeGreaterThanOrEqual(viewport!.y);
+    expect(box!.y + box!.height).toBeLessThanOrEqual(viewport!.y + viewport!.height + 0.5);
+    for (const below of [toolbar!, history!]) expect(box!.y + box!.height, "above the toolbar and the history strip").toBeLessThanOrEqual(below.y + 0.5);
     const controls = flyout.locator("button:visible");
     const n = await controls.count();
     expect(n).toBeGreaterThan(5);

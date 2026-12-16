@@ -1,8 +1,9 @@
 /**
  * One `export.preview` call per question (R7.4, deviation 14): the Files
  * rows' thumbnails (`rowThumbs.ts`) and the 3D preview (`PartPreview.tsx`)
- * ask for the same solids, so they share the answer instead of making the
- * sidecar, which runs one command at a time, mesh the selection twice.
+ * ask the same request (`solidsRequest`), so they share the answer instead of
+ * making the sidecar, which runs one command at a time, mesh the selection
+ * twice. Options that change no geometry are left out of it.
  *
  * Keyed by the request and the model hash (`requestKey`); a failed call is
  * forgotten, so the next visit asks again. The last few answers are kept so
@@ -66,10 +67,29 @@ export interface PreviewRequestState {
 
 const IDLE: PreviewRequestState = { phase: "idle", answer: null, key: null, changedAt: 0, error: null };
 
-/** The preview request for the panel's state: solids as STL (the same solids STL, 3MF and STEP write; 3MF keeps its bed layout), or the outline for DXF and SVG. */
+/**
+ * The panel less what only judges the solids: the bed and the thinnest wall
+ * feed the dry run's warnings, never a mesh (`rw-solid` `diag.rs`; 3MF lays
+ * its solids out by their own sizes, not the bed's). Left out of the preview
+ * request, so changing them asks nothing new.
+ */
+export function geometryPanel(panel: PanelOptions): PanelOptions {
+  return { ...panel, minWall: null, bed: null };
+}
+
+/**
+ * The solids the export writes, as one preview: STL for STL and STEP (the
+ * same solids under the same names), 3MF for 3MF (its bed layout). The 3D
+ * preview and the row thumbnails both ask this, so one call serves both.
+ */
+export function solidsRequest(components: readonly string[], panel: PanelOptions): ReturnType<typeof partRequest> {
+  return partRequest(components, { ...geometryPanel(panel), format: panel.format === "3mf" ? "3mf" : "stl" });
+}
+
+/** The preview request for the panel's state: the solids (`solidsRequest`), or the outline for DXF and SVG. */
 export function previewRequest(components: readonly string[], panel: PanelOptions): ReturnType<typeof partRequest> {
   const flat = panel.format === "dxf" || panel.format === "svg";
-  return partRequest(components, flat || panel.format === "3mf" ? panel : { ...panel, format: "stl" });
+  return flat ? partRequest(components, geometryPanel(panel)) : solidsRequest(components, panel);
 }
 
 /**
@@ -103,7 +123,8 @@ export function usePreviewRequest(store: AppStore, client: RpcLike): PreviewRequ
       return;
     }
     if (dryStatus !== "ready") {
-      setState((prev) => ({ ...prev, phase: "loading", key, changedAt, error: null }));
+      // A change the preview does not ask about (the bed, the thinnest wall) keeps the answer on show.
+      setState((prev) => (prev.phase === "ready" && prev.key === key ? prev : { ...prev, phase: "loading", key, changedAt, error: null }));
       return;
     }
     let live = true;

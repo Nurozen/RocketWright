@@ -2,10 +2,27 @@
 
 .rw-qx {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 12px;
   width: 320px;
+  min-height: 0;
   font-size: var(--rw-font-size-body);
+}
+
+/* The menu panel holding the flyout is capped to the viewport's height (Menu `panelWithin`): its body scrolls, its foot (Choose folder…) stays in sight. */
+.rw-ui-menu-panel:has(> .rw-qx) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.rw-qx__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .rw-qx__head {
@@ -169,6 +186,10 @@
   font-size: var(--rw-font-size-secondary);
 }
 
+.rw-qx__fit[data-fits="partial"] {
+  color: var(--rw-warning);
+}
+
 .rw-qx__note {
   margin-top: -6px;
 }
@@ -219,6 +240,7 @@
 
 .rw-qx__foot {
   display: flex;
+  flex: none;
   justify-content: space-between;
   gap: 8px;
 }

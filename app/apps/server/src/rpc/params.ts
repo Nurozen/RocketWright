@@ -1,5 +1,5 @@
 /** Runtime checks for IF10 request params (the wire is untrusted JSON). */
-import { EXPORT_FILE_TYPES, PROJECT_TEMPLATES, type ExportPreviewIn, type JsonObject, type PageId, type PatchOp, type ProjectTemplate, type schema } from "@rw/contracts";
+import { APPROVAL_HASH, copyApproval, EXPORT_APPROVAL_FIELDS, EXPORT_FILE_TYPES, PROJECT_TEMPLATES, type ExportPreviewIn, type JsonObject, type PageId, type PatchOp, type ProjectCreateParams, type ProjectTemplate, type schema } from "@rw/contracts";
 import type { ProjectCreateArgs } from "../project/create.ts";
 import { RpcFail } from "./errors.ts";
 
@@ -26,6 +26,25 @@ export function optBool(p: JsonObject, key: string): boolean | undefined {
   return v;
 }
 
+/**
+ * Refuses a field the method does not take. The builders
+ * below copy only the fields they know into a fresh object for the sidecar,
+ * so without this a misspelled option (`dryRun` for `dry_run`) would be
+ * dropped before Rust's `deny_unknown_fields` saw it, and the request would
+ * run without it: an export meant as a dry run would write. An absent
+ * (`undefined`) field is not a field.
+ */
+export function onlyFields(p: JsonObject, fields: readonly string[], where = ""): void {
+  const extra = Object.keys(p).find((k) => p[k] !== undefined && !fields.includes(k));
+  if (extra !== undefined) throw new RpcFail("invalid_params", `${where}${extra}: unknown field`);
+}
+
+/** The field names of a params type, from an object that must name every one of them: a field added to the contract fails to compile until it is listed. */
+const fieldsOf = <T>(all: Record<keyof T, true>): readonly string[] => Object.keys(all);
+
+/** Every project method names its project. */
+const PROJECT = ["projectId"] as const;
+
 export function patchOps(p: JsonObject): PatchOp[] {
   const ops = p.ops;
   if (!Array.isArray(ops) || ops.length === 0 || !ops.every((o) => isObject(o) && typeof o.op === "string" && typeof o.path === "string")) {
@@ -48,6 +67,7 @@ function projectName(p: JsonObject): string {
 
 /** `project.create` params. */
 export function projectCreateArgs(p: JsonObject): ProjectCreateArgs {
+  onlyFields(p, fieldsOf<ProjectCreateParams>({ name: true, location: true, template: true, source: true, displayUnits: true }));
   const out: ProjectCreateArgs = { name: projectName(p) };
   const location = optStr(p, "location");
   if (location !== undefined) out.location = location;
@@ -57,6 +77,7 @@ export function projectCreateArgs(p: JsonObject): ProjectCreateArgs {
   }
   if (p.source !== undefined && p.source !== null) {
     if (!isObject(p.source)) throw new RpcFail("invalid_params", "source: expected {ork}");
+    onlyFields(p.source, ["ork"], "source.");
     out.ork = str(p.source, "ork");
   }
   if (p.displayUnits !== undefined && p.displayUnits !== null) {
@@ -81,6 +102,7 @@ const U32_MAX = 0xffff_ffff;
 
 /** `library.search` params: optional query, kind, manufacturer, component_type, limit (1..500), and offset. */
 export function libraryQuery(p: JsonObject): LibraryQuery {
+  onlyFields(p, [...PROJECT, ...fieldsOf<schema.LibrarySearchIn>({ query: true, kind: true, manufacturer: true, component_type: true, limit: true, offset: true })]);
   const out: LibraryQuery = {};
   for (const key of ["query", "manufacturer", "component_type"] as const) {
     const value = p[key];
@@ -105,6 +127,7 @@ export function libraryQuery(p: JsonObject): LibraryQuery {
 
 /** `motor.thrustcurveSearch` params: optional strings and a limit (1..100). */
 export function thrustcurveSearchQuery(p: JsonObject): { query?: string; manufacturer?: string; diameter?: string; impulse_class?: string; limit?: number } {
+  onlyFields(p, [...PROJECT, "query", "manufacturer", "diameter", "impulse_class", "limit"]);
   const out: { query?: string; manufacturer?: string; diameter?: string; impulse_class?: string; limit?: number } = {};
   for (const k of ["query", "manufacturer", "diameter", "impulse_class"] as const) {
     const v = p[k];
@@ -121,6 +144,7 @@ export function thrustcurveSearchQuery(p: JsonObject): { query?: string; manufac
 
 /** `motor.thrustcurveFetch` params: a motor id or designation, optional manufacturer, format eng|rse, dry_run. */
 export function thrustcurveFetchQuery(p: JsonObject): { motor: string; manufacturer?: string; format?: "eng" | "rse"; dry_run?: boolean } {
+  onlyFields(p, [...PROJECT, "motor", "manufacturer", "format", "dry_run"]);
   const out: { motor: string; manufacturer?: string; format?: "eng" | "rse"; dry_run?: boolean } = { motor: str(p, "motor") };
   const manufacturer = optStr(p, "manufacturer");
   if (manufacturer !== undefined) out.manufacturer = manufacturer;
@@ -132,8 +156,9 @@ export function thrustcurveFetchQuery(p: JsonObject): { motor: string; manufactu
   return out;
 }
 
-/** `component.remove` params for the sidecar's `component_remove`. */
+/** `component.remove` params for the sidecar's `component_remove`; `label` names the history step. */
 export function componentRemoveArgs(p: JsonObject): schema.ComponentRemoveIn {
+  onlyFields(p, [...PROJECT, "label", ...fieldsOf<schema.ComponentRemoveIn>({ id: true, also: true, recursive: true, dry_run: true })]);
   const out: schema.ComponentRemoveIn = { id: str(p, "id") };
   if (p.also !== undefined && p.also !== null) {
     if (!Array.isArray(p.also) || !p.also.every((v) => typeof v === "string")) throw new RpcFail("invalid_params", "also: expected an array of part ids");
@@ -148,6 +173,7 @@ const IMPORT_KINDS: readonly schema.ImportKind[] = ["ork", "motor"];
 
 /** `import.file` params. `path` may be anywhere: an import only reads it (D18). */
 export function importFileArgs(p: JsonObject): schema.ImportFileIn {
+  onlyFields(p, [...PROJECT, ...fieldsOf<schema.ImportFileIn>({ path: true, kind: true, dry_run: true })]);
   const kind = p.kind;
   if (typeof kind !== "string" || !(IMPORT_KINDS as readonly string[]).includes(kind)) throw new RpcFail("invalid_params", `kind: expected ${IMPORT_KINDS.join("|")}`);
   const out: schema.ImportFileIn = { path: str(p, "path"), kind: kind as schema.ImportKind };
@@ -178,12 +204,36 @@ function optLength(p: JsonObject, key: string): string | 0 | undefined {
   return v === undefined || v === null ? undefined : length(v, key);
 }
 
+const EXPORT_FILE_FIELDS = [
+  ...PROJECT,
+  ...fieldsOf<schema.ExportFileIn>({
+    format: true,
+    path: true,
+    config: true,
+    run: true,
+    allow_outside: true,
+    components: true,
+    include_children: true,
+    merge: true,
+    instances: true,
+    placement: true,
+    tolerance: true,
+    tab_slots: true,
+    slot_clearance: true,
+    min_wall: true,
+    bed: true,
+    dry_run: true,
+    approved: true,
+  }),
+];
+
 /**
  * `export.file` params; whether this socket may set `allow_outside` is the handler's call.
  * The part options pass through as given: the sidecar decides which apply and what they default to.
  * Only a dry run may leave `path` out, since it writes nothing.
  */
 export function exportFileArgs(p: JsonObject): schema.ExportFileIn {
+  onlyFields(p, EXPORT_FILE_FIELDS);
   const format = p.format;
   if (typeof format !== "string" || !(EXPORT_FORMATS as readonly string[]).includes(format)) throw new RpcFail("invalid_params", `format: expected ${EXPORT_FORMATS.join("|")}`);
   const dryRun = optBool(p, "dry_run") === true;
@@ -225,19 +275,20 @@ export function exportFileArgs(p: JsonObject): schema.ExportFileIn {
 }
 
 /**
- * `approved`: the dry run's `approval` sent back (finding A3), exactly
- * `{model_hash, files}`. Checked here as strictly as the other options, so a
+ * `approved`: the dry run's `approval` sent back: its
+ * `model_hash`, `files` and, from a sidecar that binds the options,
+ * `options_digest`. Checked here as strictly as the other options, so a
  * malformed one is refused at the socket instead of reaching the sidecar.
  */
 function exportApproval(v: unknown): schema.ExportApproval {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new RpcFail("invalid_params", "approved: expected the dry run's approval, {model_hash, files}");
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new RpcFail("invalid_params", "approved: expected the dry run's approval, {model_hash, files, options_digest}");
   const o = v as Record<string, unknown>;
-  const extra = Object.keys(o).find((k) => k !== "model_hash" && k !== "files");
-  if (extra !== undefined) throw new RpcFail("invalid_params", `approved: unknown field ${extra}`);
-  if (typeof o.model_hash !== "string" || !/^[0-9a-f]{64}$/.test(o.model_hash)) throw new RpcFail("invalid_params", "approved.model_hash: expected the model's hash");
+  onlyFields(o as JsonObject, EXPORT_APPROVAL_FIELDS, "approved.");
+  if (typeof o.model_hash !== "string" || !APPROVAL_HASH.test(o.model_hash)) throw new RpcFail("invalid_params", "approved.model_hash: expected the model's hash");
   const files = o.files;
   if (!Array.isArray(files) || !files.every((f) => typeof f === "string" && f !== "")) throw new RpcFail("invalid_params", "approved.files: expected an array of file names");
-  return { model_hash: o.model_hash, files: [...(files as string[])] };
+  if (typeof o.options_digest !== "string" || !APPROVAL_HASH.test(o.options_digest)) throw new RpcFail("invalid_params", "approved.options_digest: expected the dry run's digest");
+  return copyApproval(o as unknown as schema.ExportApproval);
 }
 
 /**
@@ -261,6 +312,7 @@ function optDimension(p: JsonObject, key: "width" | "height"): number | undefine
 
 /** `render` params for the sidecar's `render`. */
 export function renderArgs(p: JsonObject): schema.RenderIn {
+  onlyFields(p, [...PROJECT, ...fieldsOf<schema.RenderIn>({ view: true, config: true, explode: true, compare: true, width: true, height: true, scheme: true })]);
   const view = p.view;
   if (typeof view !== "string" || !(RENDER_VIEWS as readonly string[]).includes(view)) throw new RpcFail("invalid_params", `view: expected ${RENDER_VIEWS.join("|")}`);
   const out: schema.RenderIn = { view: view as schema.View };
@@ -285,6 +337,7 @@ export function renderArgs(p: JsonObject): schema.RenderIn {
 
 /** `motor.search` params: blanks are ignored; quantities are unit strings (or `0`), as in `rw motor search`. */
 export function motorSearchArgs(p: JsonObject): schema.MotorSearchIn {
+  onlyFields(p, [...PROJECT, ...fieldsOf<schema.MotorSearchIn>({ query: true, class: true, diameter: true, min_impulse: true, max_impulse: true, limit: true })]);
   const out: schema.MotorSearchIn = {};
   for (const k of ["query", "class"] as const) {
     const v = p[k];
@@ -304,4 +357,18 @@ export function motorSearchArgs(p: JsonObject): schema.MotorSearchIn {
     out.limit = p.limit;
   }
   return out;
+}
+
+/** `motor.show` params for the sidecar's `motor_show`. */
+export function motorShowArgs(p: JsonObject): { id: string } {
+  onlyFields(p, [...PROJECT, "id"]);
+  return { id: str(p, "id") };
+}
+
+/** `cfd.import` params for the sidecar's `cfd_import`. */
+export function cfdImportArgs(p: JsonObject): { path: string; study?: string; dry_run?: boolean } {
+  onlyFields(p, [...PROJECT, "path", "study", "dry_run"]);
+  const study = optStr(p, "study");
+  if (p.dry_run !== undefined && typeof p.dry_run !== "boolean") throw new RpcFail("invalid_params", "dry_run: expected a boolean");
+  return { path: str(p, "path"), ...(study === undefined ? {} : { study }), ...(p.dry_run === true ? { dry_run: true } : {}) };
 }

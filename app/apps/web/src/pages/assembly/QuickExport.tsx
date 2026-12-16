@@ -243,50 +243,54 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
 
   return (
     <div className="rw-qx" data-testid="quick-export" data-state={state} data-component={id} data-files={out === null ? undefined : names.length} data-warnings={warnings.length}>
-      <header className="rw-qx__head">
-        <span className="rw-qx__thumb-box" data-testid="quick-export.picture" data-source={picture.state}>
-          <PartThumb url={picture.url ?? thumb} icon={component === undefined ? "fin-set" : iconFor(component)} size={52} width={72} testId="quick-export.thumbnail" className="rw-qx__thumb" />
-        </span>
-        <div className="rw-qx__title">
-          <h3 className="rw-qx__name">{component?.name ?? id}</h3>
-          <p className="rw-qx__summary" data-testid="quick-export.summary">
-            {summary ?? (state === "error" ? "Cannot be exported" : "Working out the size…")}
+      {/* The body scrolls and the foot stays: the flyout keeps inside the viewport (`panelWithin`), short on a small window. */}
+      <div className="rw-qx__body">
+        <header className="rw-qx__head">
+          <span className="rw-qx__thumb-box" data-testid="quick-export.picture" data-source={picture.state}>
+            <PartThumb url={picture.url ?? thumb} icon={component === undefined ? "fin-set" : iconFor(component)} size={52} width={72} testId="quick-export.thumbnail" className="rw-qx__thumb" />
+          </span>
+          <div className="rw-qx__title">
+            <h3 className="rw-qx__name">{component?.name ?? id}</h3>
+            <p className="rw-qx__summary" data-testid="quick-export.summary">
+              {summary ?? (state === "error" ? "Cannot be exported" : "Working out the size…")}
+            </p>
+          </div>
+          {state === "computing" && <Icon name="spinner" size={16} className="rw-spin rw-qx__busy" />}
+        </header>
+        {count > 1 && <Instances count={count} value={choice.instances ?? out?.options?.instances ?? null} allRefused={allRefused} onChange={(v) => setChoice((c) => ({ ...c, instances: v }))} />}
+        <Formats format={choice.format} out={out} refusal={refusal} onChange={(format) => setChoice((c) => ({ ...c, format }))} />
+        {settings !== null && <p className="rw-qx__settings">{settings}</p>}
+        {fit !== null && fit.fits && (
+          // Loose pieces are never a bare "fits": the size fits, and the line says the part is in pieces.
+          <p className="rw-qx__fit" data-testid="quick-export.fit" data-fits={fit.loose.length > 0 ? "partial" : "true"}>
+            <Icon name={fit.loose.length > 0 ? "alert" : "check-circle"} size={16} />
+            {fitsText(fit)}
           </p>
-        </div>
-        {state === "computing" && <Icon name="spinner" size={16} className="rw-spin rw-qx__busy" />}
-      </header>
-      {count > 1 && <Instances count={count} value={choice.instances ?? out?.options?.instances ?? null} allRefused={allRefused} onChange={(v) => setChoice((c) => ({ ...c, instances: v }))} />}
-      <Formats format={choice.format} out={out} refusal={refusal} onChange={(format) => setChoice((c) => ({ ...c, format }))} />
-      {settings !== null && <p className="rw-qx__settings">{settings}</p>}
-      {fit !== null && fit.fits && (
-        <p className="rw-qx__fit" data-testid="quick-export.fit" data-fits="true">
-          <Icon name="check-circle" size={16} />
-          {fitsText(fit)}
-        </p>
-      )}
-      {refused !== null && (
-        <p className="rw-qx__note" data-tone="danger" data-testid="quick-export.refused">
-          {refused}
-        </p>
-      )}
-      {dry.status === "error" && (
-        <Banner tone="danger" className="rw-qx__banner" testId="quick-export.error">
-          {dry.error}
-        </Banner>
-      )}
-      {warnings.map((w, i) => (
-        <ExportWarning key={`${w.code}:${i}`} d={w} names={{ index: componentIndex(evaluated), out }} testId="quick-export.warning" className="rw-qx__banner" />
-      ))}
-      {names.length > 0 && (
-        <ul className="rw-qx__files" aria-label="Files to write" data-stale={state === "computing" || undefined}>
-          {names.map((n) => (
-            <li key={n} data-testid="quick-export.file" data-file={n}>
-              <Icon name="document" size={16} />
-              <span>{n}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+        )}
+        {refused !== null && (
+          <p className="rw-qx__note" data-tone="danger" data-testid="quick-export.refused">
+            {refused}
+          </p>
+        )}
+        {dry.status === "error" && (
+          <Banner tone="danger" className="rw-qx__banner" testId="quick-export.error">
+            {dry.error}
+          </Banner>
+        )}
+        {warnings.map((w, i) => (
+          <ExportWarning key={`${w.code}:${i}`} d={w} names={{ index: componentIndex(evaluated), out }} testId="quick-export.warning" className="rw-qx__banner" />
+        ))}
+        {names.length > 0 && (
+          <ul className="rw-qx__files" aria-label="Files to write" data-stale={state === "computing" || undefined}>
+            {names.map((n) => (
+              <li key={n} data-testid="quick-export.file" data-file={n}>
+                <Icon name="document" size={16} />
+                <span>{n}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       <footer className="rw-qx__foot">
         <button
           type="button"

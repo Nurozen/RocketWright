@@ -283,7 +283,7 @@ describe("export", () => {
 
   it("in a browser, a write the design outran (A3) is nothing written, with the sidecar's words; other failures still throw", async () => {
     const host = createBrowserHost(() => Promise.resolve("exports/nose.stl"));
-    const part = { projectId: "p1", format: "stl" as const, fileNames: ["nose.stl"], approved: { model_hash: "e".repeat(64), files: ["nose.stl"] } };
+    const part = { projectId: "p1", format: "stl" as const, fileNames: ["nose.stl"], approved: { model_hash: "e".repeat(64), files: ["nose.stl"], options_digest: "d".repeat(64) } };
     const refused = vi.fn<(path: string) => Promise<typeof OUT>>(() => Promise.reject(new RpcCallError("api_error", "the model changed", { code: "conflict", message: "the model changed after this export was approved; nothing written" })));
     expect(await host.exportFile(part, refused)).toEqual({ canceled: true, conflict: "the model changed after this export was approved; nothing written" });
     expect(refused).toHaveBeenCalledOnce();

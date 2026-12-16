@@ -18,7 +18,8 @@ import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { AXIS_COLORS, gizmoAxes, type GizmoAxis } from "../../viewport/gizmo.ts";
-import { componentIndex, fmtMm, fmtSize, type ExportOut } from "./model.ts";
+import { bedFit, componentIndex, fmtLength, fmtSize, type ExportOut } from "./model.ts";
+import { hangingPieces } from "./pieces.ts";
 import { usePreviewRequest } from "./previewFetch.ts";
 import { buildPreviewScene, solidBounds, type Bounds, type PreviewScene } from "./previewScene.ts";
 import { usePreviewUi, type PreviewUi } from "./previewUi.ts";
@@ -64,7 +65,7 @@ export function previewCaption(placement: "print" | "design", bedMm: readonly nu
 /** The dimension labels for the one solid shown: the dry run's size along X, Y and Z. */
 export function dimensionLabels(solid: OutSolid | undefined): string[] {
   if (solid === undefined) return [];
-  return solid.size_mm.map((v, k) => `${AXIS_NAME[k]} ${fmtMm(v)} mm`);
+  return solid.size_mm.map((v, k) => `${AXIS_NAME[k]} ${fmtLength(v)} mm`);
 }
 
 interface Overlay {
@@ -194,7 +195,12 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
   const state = backend === "none" ? "disabled" : req.phase === "error" || buildError !== null ? "error" : ready ? "ready" : "loading";
   const bedShown = placement === "print" && look.bed && bedMm !== null;
   const caption = previewCaption(placement, bedMm, bedShown);
-  const verdict = useMemo(() => bedVerdict(out, { index: componentIndex(evaluated), out }), [out, evaluated]);
+  // Loose pieces: which of them rest on the bed is read from the meshes on show, once they answer this request.
+  const hanging = useMemo(() => {
+    const fit = bedFit(out);
+    return fit === null || !fit.fits || req.phase !== "ready" ? null : hangingPieces(fit.loose, answer?.preview.solids);
+  }, [out, answer, req.phase]);
+  const verdict = useMemo(() => bedVerdict(out, { index: componentIndex(evaluated), out }, hanging), [out, evaluated, hanging]);
   const solidCount = answer?.preview.solids.length ?? 0;
 
   // The bar tooling's probe: reads, never drives.
@@ -282,7 +288,7 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
         {verdict !== null && (
           <>
             {" · "}
-            <span className="rw-fab-3d__fit" data-testid="fabricate.preview.fit" data-fits={verdict.fits ? "true" : "false"}>
+            <span className="rw-fab-3d__fit" data-testid="fabricate.preview.fit" data-fits={verdict.state === "fits" ? "true" : verdict.state === "loose" ? "partial" : "false"}>
               <Icon name={verdict.fits ? "check-circle" : "alert"} size={14} />
               {verdict.text}
             </span>

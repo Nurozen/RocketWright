@@ -4,12 +4,14 @@
  * batch, rendered offscreen (`render/solidThumbs.ts`). Keyed by solid name
  * (`ExportOut.solids[].name`, which `FileRow.solid` carries).
  *
- * The preview is asked as STL whatever the chosen format: STL, 3MF and STEP
- * write the same solids under the same names (a STEP preview is the mesh
- * backend's solids anyway), and a DXF or SVG preview carries an outline, not
- * solids. So switching formats asks nothing new, and the written result
- * reuses the dry run's pictures. Asked only once the dry run has answered,
- * so a request the sidecar refuses is never previewed.
+ * The preview is the 3D preview's own request (`solidsRequest`): STL for
+ * STL, STEP, DXF and SVG (the same solids under the same names; a DXF or SVG
+ * preview carries an outline, not solids), 3MF for 3MF. Each picture frames
+ * its solid alone, so 3MF's bed layout does not show. One call serves the
+ * rows and the 3D view; switching among STL, STEP and the outlines asks
+ * nothing new, and the written result reuses the dry run's pictures. Asked
+ * only once the dry run has answered, so a request the sidecar refuses is
+ * never previewed.
  *
  * When there is no picture (no WebGPU, a failed preview, a solid with an
  * empty mesh) the table keeps the model's part thumbnail.
@@ -21,7 +23,7 @@ import { renderSolidThumbs } from "../../render/solidThumbs.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { partRequest, requestKey } from "./model.ts";
-import { clearPreviews, fetchPreview } from "./previewFetch.ts";
+import { clearPreviews, fetchPreview, solidsRequest } from "./previewFetch.ts";
 
 export interface RowThumbs {
   /** `loading` while asked or rendering; `ready` with pictures; `fallback` when none could be made. */
@@ -55,9 +57,9 @@ export function clearRowThumbs(): void {
   clearPreviews();
 }
 
-/** The preview request behind the row thumbnails: the panel's request, as STL. */
+/** The preview call behind the row thumbnails: `solidsRequest`, the 3D preview's request. */
 export function thumbsParams(projectId: string, request: NonNullable<ReturnType<typeof partRequest>>): RpcParams<"export.preview"> {
-  return { projectId, ...request, format: "stl" };
+  return { projectId, ...request };
 }
 
 async function fetchThumbs(client: RpcLike, key: string, params: RpcParams<"export.preview">, onPartial: (t: RowThumbs) => void): Promise<RowThumbs> {
@@ -88,7 +90,7 @@ export function useRowThumbs(store: AppStore, client: RpcLike | null): RowThumbs
   const panel = useAppState(store, (s) => s.fabricate.panel);
   const hash = useAppState(store, (s) => s.project.snapshot?.evaluated?.model_hash ?? null);
   const answered = useAppState(store, (s) => s.fabricate.dry.status === "ready" || s.fabricate.result !== null);
-  const request = useMemo(() => partRequest(components, { ...panel, format: "stl" }), [components, panel]);
+  const request = useMemo(() => solidsRequest(components, panel), [components, panel]);
   const key = projectId === null ? null : requestKey(request, hash);
   const [thumbs, setThumbs] = useState<{ key: string | null; value: RowThumbs }>({ key: null, value: NO_THUMBS });
   useEffect(() => {
