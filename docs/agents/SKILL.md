@@ -83,6 +83,16 @@ provider:
   artifacts/, so nothing there changes the model or its history.
 - Imports, exports, network fetches, and large jobs may need the user's
   approval. Do not retry a refused or unapproved call unless the user asks.
+- To export parts for printing, cutting, or CAD, call rw_export_file with
+  components and a format (stl, 3mf, step, dxf, or svg). Name only parts
+  with a solid: a parachute, streamer, shock cord, mass, or cut fails the
+  whole call (children of a named part are skipped with a reason). A fin
+  set exports one fin unless you pass instances: all. Quote the sizes,
+  volumes, and warnings it returns. A model error in what a part is built
+  from (its parents, what it is attached to, its cuts and slotted fins)
+  refuses the export with those diagnostics: fix them first. The files
+  stay inside the project; for anywhere else, point the person at Export
+  parts… in the File menu.
 - The motor library is built in and works offline. Only when the user asks
   for ThrustCurve, or for a real motor the library lacks, search
   thrustcurve.org with rw_thrustcurve_search, then download one motor file
@@ -206,6 +216,11 @@ rw run summary baseline --fields apogee,max_velocity,time_to_apogee
   simulate tool's mc above 1 returns not_implemented. Fly explicit
   variations (`rw check --strict --set <path>=<value> --sim quick`, or one sim
   per case) and compare them with `rw diff run`.
+- **Parts for printing or cutting**: `rw export stl parts/ --component fins`
+  writes a part as a closed solid in mm (also `3mf`, `step`, `dxf`, `svg`);
+  with no `--component`, `stl` and `3mf` hold the whole rocket, every part a
+  closed solid where the model puts it. Preview with `--dry-run` and quote
+  the sizes and warnings it prints (the briefing's worked edit 6).
 - **Substituted motor** (RW-W103, after `rw import`): keep the generic curve
   with `rw set configs.<id>.motors.<mount>.accept_substitution=true`; the
   strict check is then clean.

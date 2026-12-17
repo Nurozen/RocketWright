@@ -14,7 +14,7 @@
  */
 import type { Manifold, ManifoldToplevel } from "manifold-3d";
 import * as THREE from "three/webgpu";
-import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
+import { CREASE_ANGLE, meshGeometry } from "../render/meshGeometry.ts";
 import { loadManifold, toManifold, weldedTriangles } from "../render/section.ts";
 
 export interface CutPartReport {
@@ -38,7 +38,7 @@ export interface CutReport {
 export const EMPTY_CUT_REPORT: CutReport = { cutters: 0, applied: 0, failed: [], parts: {} };
 
 /** Normals are smoothed across edges flatter than this (tube walls stay round, cut faces crisp). */
-const CREASE = Math.PI / 5;
+const CREASE = CREASE_ANGLE;
 
 /** The cutter nodes (top-level `extras.rw_cut`) of a parsed GLB scene. */
 export function cutterNodes(scene: THREE.Object3D): THREE.Object3D[] {
@@ -58,19 +58,13 @@ function meshesOf(node: THREE.Object3D): THREE.Mesh[] {
   return out;
 }
 
-/** Manifold mesh → geometry in `inverse` space (the mesh's own local frame), creased normals. */
+/** Manifold mesh → geometry in `inverse` space (the mesh's own local frame), creased normals (`meshGeometry`, shared with the Fabricate preview). */
 function toGeometry(m: Manifold, inverse: THREE.Matrix4): THREE.BufferGeometry {
   const mesh = m.getMesh();
   const n = mesh.vertProperties.length / mesh.numProp;
   const pos = new Float32Array(n * 3);
   for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) pos[v * 3 + k] = mesh.vertProperties[v * mesh.numProp + k] ?? 0;
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  g.setIndex(new THREE.BufferAttribute(new Uint32Array(mesh.triVerts), 1));
-  g.applyMatrix4(inverse);
-  const out = toCreasedNormals(g, CREASE);
-  g.dispose();
-  return out;
+  return meshGeometry(pos, new Uint32Array(mesh.triVerts), { transform: inverse, creaseAngle: CREASE });
 }
 
 /**

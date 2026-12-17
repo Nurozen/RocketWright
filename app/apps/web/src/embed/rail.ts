@@ -11,7 +11,8 @@ import type { PageId, RwRef, ThreadBinding } from "@rw/contracts";
 import { entityOf, pageOfRef } from "../state/entities.ts";
 import type { AppState } from "../state/types.ts";
 import type { AppStore } from "../state/store.ts";
-import { activeRailKey, appDataOf, embedRailThreads, listedOn, paneOf, type RailThread } from "./threads.ts";
+import { chatCovered } from "../state/slices/fabricate.ts";
+import { activeRailKey, appDataOf, embedRailThreads, listedOn, paneOf, railKey, type RailThread } from "./threads.ts";
 
 /**
  * Threads the rail lists on `page`, newest first: the project's Lecturn
@@ -22,7 +23,19 @@ import { activeRailKey, appDataOf, embedRailThreads, listedOn, paneOf, type Rail
  */
 export function railThreads(s: AppState, page: PageId = s.ui.page): RailThread[] {
   if (!lecturnRail(s)) return [];
-  return embedRailThreads(s.chat.lecturn.threads ?? []).filter((t) => listedOn(t.binding, page, pageOfRef));
+  const on = threadPageOf(page);
+  return embedRailThreads(s.chat.lecturn.threads ?? []).filter((t) => listedOn(t.binding, on, pageOfRef));
+}
+
+/** The page whose threads `page` lists and binds new ones to: Fabricate counts as Assembly (deviation 19). */
+export function threadPageOf(page: PageId): PageId {
+  return page === "fabricate" ? "assembly" : page;
+}
+
+/** The page a rail thread is listed on by its own binding (an unbound thread is listed everywhere: null). */
+function bindingPage(t: RailThread): PageId | null {
+  if (t.binding === null) return null;
+  return "page" in t.binding ? threadPageOf(t.binding.page) : pageOfRef(t.binding.artifact);
 }
 
 /** The rail lists Lecturn's threads: the embed is mounted as the pane. */
@@ -87,7 +100,7 @@ async function newEmbedThread(store: AppStore, binding: ThreadBinding, title: st
 
 /** `+ New thread` and the empty pane's Start a chat: a thread bound to the current page. */
 export function newPageThread(store: AppStore, title?: string): Promise<void> {
-  return newEmbedThread(store, { page: store.getState().ui.page }, title ?? "New thread");
+  return newEmbedThread(store, { page: threadPageOf(store.getState().ui.page) }, title ?? "New thread");
 }
 
 /**
@@ -106,11 +119,12 @@ export async function openArtifactThread(store: AppStore, ref: RwRef, title?: st
 /**
  * Keeps the pane on one of the page's threads: when the selected thread is
  * not listed on the page, the newest page thread opens. A page without
- * threads keeps what the pane shows.
+ * threads keeps what the pane shows, and so does a page whose panel covers
+ * the pane (Fabricate): closing it returns to the chat as it was.
  */
 export async function ensurePageThread(store: AppStore): Promise<void> {
   const s = store.getState();
-  if (!lecturnRail(s) || s.chat.lecturn.threads === null || paneOf(store) === null) return;
+  if (!lecturnRail(s) || s.chat.lecturn.threads === null || paneOf(store) === null || chatCovered(s)) return;
   const listed = railThreads(s);
   const selected = selectedRailId(s);
   // A thread the list does not name yet (just made) is left alone until it does.
@@ -118,6 +132,40 @@ export async function ensurePageThread(store: AppStore): Promise<void> {
   if (selected !== null && listed.some((t) => t.id === selected)) return;
   const first = listed[0];
   if (first !== undefined) await openThread(store, first.id);
+}
+
+/**
+ * Leaves a page that covers the chat (Fabricate) for the page it was opened
+ * from, so the chat shows again; with `threadId`, that thread opens and the
+ * page is the one it was opened from when the thread is listed there, else
+ * the page its binding names.
+ */
+export async function uncoverChat(store: AppStore, threadId?: string): Promise<void> {
+  const s = store.getState();
+  const back = s.fabricate.previous ?? "assembly";
+  if (threadId === undefined) {
+    if (chatCovered(s)) await navigatePage(store, back);
+    return;
+  }
+  const entry = embedRailThreads(s.chat.lecturn.threads ?? []).find((t) => t.id === threadId || t.threadId === threadId);
+  const target = entry === undefined || listedOn(entry.binding, threadPageOf(back), pageOfRef) ? back : (bindingPage(entry) ?? back);
+  // Opened first, so the page change keeps it: `ensurePageThread` leaves a thread listed on the new page alone.
+  await openThread(store, entry?.id ?? threadId);
+  if (chatCovered(store.getState()) || store.getState().ui.page !== target) await navigatePage(store, target);
+}
+
+/**
+ * The thread the covered chat would show an approval card in: the open
+ * thread when it waits on one, else the newest waiting thread; null when
+ * none waits (the panel's header badge, R7.4).
+ */
+export function awaitingApproval(s: AppState): RailThread | null {
+  const threads = s.chat.lecturn.threads ?? [];
+  const waiting = threads.filter((t) => t.state === "awaiting-approval");
+  if (waiting.length === 0) return null;
+  const pick = waiting.find((t) => t.threadId === s.chat.lecturn.activeThreadId) ?? [...waiting].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0]!;
+  const key = railKey(pick);
+  return embedRailThreads(threads).find((r) => r.id === key) ?? null;
 }
 
 /** Switches page and rebinds the agent pane to that page's threads. */

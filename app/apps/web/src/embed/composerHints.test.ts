@@ -45,6 +45,7 @@ describe("embedComposerPlaceholder (checklists *.composer.placeholder)", () => {
       assembly: "Ask about this design…",
       components: "Ask about this design…",
       configurations: "Ask about this configuration…",
+      fabricate: "Ask about this design…",
       results: "Ask about these results…",
       liquid: "Ask about this design…",
       "propulsion-sim": "Ask about this simulation…",

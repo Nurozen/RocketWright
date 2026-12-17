@@ -16,9 +16,9 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import type { TokenReport } from "../visual-tokens.ts";
-import { CHECKLIST_DIR, CRITIC_PROMPT_PATH, embedAssetsDir, exemplarDir, isPageId, readJson, reviewsDir, stableStringify, SURFACE_CRITIC_PROMPT_PATH, usabilityBarDir, type PageId, type SurfaceId } from "./paths.ts";
+import { CHECKLIST_DIR, CRITIC_PROMPT_PATH, embedAssetsDir, exemplarDir, isPageId, readJson, reviewsDir, stableStringify, usabilityBarDir, type PageId, type SurfaceId } from "./paths.ts";
 import { MILESTONES, loadRegions, type Checklist, type Milestone } from "./spec.ts";
-import { surfaceSpec } from "./surfaces.ts";
+import { surfacePromptPath, surfaceSpec, type SidecarKind } from "./surfaces.ts";
 
 /** Path fragments a packet input may never come from (clean-room rules, builder brief). */
 export const DENIED_PATH_FRAGMENTS = [
@@ -188,11 +188,16 @@ export interface SurfacePacketInput {
   out: string;
   /** Overrides the usability bar directory (tests). */
   bar?: string;
+  /** The sidecar build the capture ran on, recorded in the manifest. */
+  sidecar?: SidecarKind;
+  /** Sections appended to the critic prompt (deviation 38's known difference). */
+  notes?: string[];
 }
 
 export interface SurfacePacketManifest {
   surface: SurfaceId;
   title: string;
+  sidecar?: SidecarKind;
   files: Record<string, string>;
   references: Record<"mockup.png" | "existing.png", { source: string; role: string }>;
 }
@@ -218,7 +223,9 @@ export function buildSurfacePacket(input: SurfacePacketInput): SurfacePacketMani
 
   for (const r of refs) copyFileSync(r.path, join(input.out, r.file));
   copyFileSync(input.capture, join(input.out, "capture.png"));
-  copyFileSync(SURFACE_CRITIC_PROMPT_PATH, join(input.out, "critic-prompt.md"));
+  const prompt = readFileSync(surfacePromptPath(spec), "utf8");
+  const notes = input.notes ?? [];
+  writeFileSync(join(input.out, "critic-prompt.md"), notes.length === 0 ? prompt : `${prompt.trimEnd()}\n\n${notes.map((n) => n.trim()).join("\n\n")}\n`);
   writeFileSync(join(input.out, "checks.json"), `${JSON.stringify({ surface: input.surface, checks: spec.checks }, null, 2)}\n`);
 
   const files: Record<string, string> = {};
@@ -226,6 +233,7 @@ export function buildSurfacePacket(input: SurfacePacketInput): SurfacePacketMani
   const manifest: SurfacePacketManifest = {
     surface: input.surface,
     title: spec.title,
+    ...(input.sidecar === undefined ? {} : { sidecar: input.sidecar }),
     files,
     references: {
       "mockup.png": { source: refs[0]!.source, role: refs[0]!.role },

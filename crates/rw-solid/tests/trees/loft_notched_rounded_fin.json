@@ -1,0 +1,176 @@
+{
+  "name": "loft_notched_rounded_fin",
+  "options": {
+    "tolerance_mm": 0.01,
+    "segments": 32
+  },
+  "tree": {
+    "id": "fins_airfoil",
+    "source": "fins_airfoil",
+    "op": {
+      "intersection": [
+        {
+          "id": "fins_airfoil/loft",
+          "source": "fins_airfoil",
+          "op": {
+            "loft": {
+              "sections": [
+                {
+                  "frame": [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, -1.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0]
+                  ],
+                  "contour": {
+                    "path": {
+                      "start": [1.5, -1.5],
+                      "segs": [
+                        {
+                          "line": {
+                            "to": [198.5, -1.5]
+                          }
+                        },
+                        {
+                          "arc": {
+                            "to": [198.5, 1.5],
+                            "center": [198.5, 0.0],
+                            "radius": 1.5,
+                            "ccw": true
+                          }
+                        },
+                        {
+                          "line": {
+                            "to": [1.5, 1.5]
+                          }
+                        },
+                        {
+                          "arc": {
+                            "to": [1.5, -1.5],
+                            "center": [1.5, 0.0],
+                            "radius": 1.5,
+                            "ccw": true
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "frame": [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 0.0, -1.0, 100.0],
+                    [0.0, 1.0, 0.0, 0.0]
+                  ],
+                  "contour": {
+                    "path": {
+                      "start": [1.5, -1.5],
+                      "segs": [
+                        {
+                          "line": {
+                            "to": [198.5, -1.5]
+                          }
+                        },
+                        {
+                          "arc": {
+                            "to": [198.5, 1.5],
+                            "center": [198.5, 0.0],
+                            "radius": 1.5,
+                            "ccw": true
+                          }
+                        },
+                        {
+                          "line": {
+                            "to": [1.5, 1.5]
+                          }
+                        },
+                        {
+                          "arc": {
+                            "to": [1.5, -1.5],
+                            "center": [1.5, 0.0],
+                            "radius": 1.5,
+                            "ccw": true
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "fins_airfoil/outline",
+          "source": "fins_airfoil",
+          "op": {
+            "transform": {
+              "m": [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, -4.0]
+              ],
+              "child": {
+                "id": "fins_airfoil/outline/plate",
+                "source": "fins_airfoil",
+                "op": {
+                  "extrude": {
+                    "region": {
+                      "outer": {
+                        "path": {
+                          "start": [200.0, 0.0],
+                          "segs": [
+                            {
+                              "line": {
+                                "to": [200.0, 100.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [150.0, 100.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [150.0, 50.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [50.0, 50.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [50.0, 100.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [0.0, 100.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [0.0, 0.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [200.0, 0.0]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "height": 8.0
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

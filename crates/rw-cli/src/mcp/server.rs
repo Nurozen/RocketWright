@@ -21,8 +21,8 @@ use rw_project::SharedSession;
 use serde_json::{Map, Value, json};
 
 use super::{
-    PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, approval, catalog, dispatch, meta, picture,
-    presentation, resources, series, store,
+    PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS, approval, catalog, dispatch, export_preview,
+    meta, picture, presentation, resources, series, store,
 };
 
 /// Resources a successful mutation changes (contract-fixture mode; with a
@@ -501,6 +501,33 @@ impl RwServer {
     }
 }
 
+impl RwServer {
+    /// `export_preview` (internal, unlisted; R7.4): the meshes or outline a
+    /// part export would write, for the desktop app. Writes nothing.
+    fn call_export_preview(
+        &self,
+        request: &CallToolRequestParams,
+        context: &RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        let (_, mut m) = self.ctx(request, context);
+        let args = Value::Object(request.arguments.clone().unwrap_or_default());
+        let session = self.hub.session().cloned();
+        let outcome = tokio::task::block_in_place(|| {
+            export_preview::call(session.as_ref(), args).and_then(|p| export_preview::result(&p))
+        });
+        let mut result = match outcome {
+            Ok(r) => r,
+            Err(e) => {
+                let v = api_error_value(&e);
+                m.insert(meta::ERROR.into(), v.clone());
+                CallToolResult::error(vec![ContentBlock::text(v.to_string())])
+            }
+        };
+        result.meta = Some(MetaObject(m));
+        result
+    }
+}
+
 /// The server's MCP `instructions` (agent-facing: rw: refs in plain text, CPW2A).
 pub const INSTRUCTIONS: &str = "RocketWright project sidecar. Write rw: references as plain \
      text (rw:c/fins), never inside backticks or code blocks, so they render as links. Tool, \
@@ -552,13 +579,18 @@ impl ServerHandler for RwServer {
             return Ok(self.call_picture(&request, &context).into());
         }
         // Internal: never for a call Lecturn proxied (it answers as unknown).
-        if request.name == store::NAME
+        if (request.name == store::NAME || request.name == export_preview::NAME)
             && !self
                 .ctx(&request, &context)
                 .1
                 .contains_key(meta::LECTURN_CONTEXT)
         {
-            return Ok(self.call_store(&request, &context).into());
+            return Ok(if request.name == store::NAME {
+                self.call_store(&request, &context)
+            } else {
+                self.call_export_preview(&request, &context)
+            }
+            .into());
         }
         // Socket clients (CLI forwarding, D4) may also run CLI-only commands.
         let def: Option<&'static CommandDef> = catalog::mcp_command(&request.name).or_else(|| {
@@ -580,13 +612,19 @@ impl ServerHandler for RwServer {
             serde_json::to_value(&ctx).unwrap_or(Value::Null),
         );
         // App-decided approval (D6): only calls Lecturn proxied are gated. The
-        // refusal for an outside path comes first and covers every agent path.
-        let gate = approval::refuse_outside(def, &args, ctx.origin)
-            .map(approval::Gate::Refuse)
-            .or_else(|| {
-                m.get(meta::LECTURN_APPROVAL)
-                    .and_then(|a| approval::gate(def, &args, a))
-            });
+        // input is validated first, so the approval card describes exactly
+        // the call that runs: one the tool would refuse (a misspelled
+        // `dryRun`, A9) is refused before anyone is asked. The refusal for an
+        // outside path comes next and covers every agent path.
+        let gate = match dispatch::command(def.name, args.clone()) {
+            Err(e) => Some(approval::Gate::Refuse(e)),
+            Ok(_) => approval::refuse_outside(def, &args, ctx.origin)
+                .map(approval::Gate::Refuse)
+                .or_else(|| {
+                    m.get(meta::LECTURN_APPROVAL)
+                        .and_then(|a| approval::gate(def, &args, a))
+                }),
+        };
         let outcome = match gate {
             Some(approval::Gate::Refuse(e)) => Err(e),
             Some(approval::Gate::Ask(reason)) => {

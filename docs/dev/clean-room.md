@@ -3,8 +3,14 @@
 RocketWright implements rocket physics from published literature and from
 permissively licensed code (RocketPy, NASA CEA, Lecturn). It contains no code
 copied or translated from GPL or LGPL projects (OpenRocket, openMotor, JSBSim,
-OpenSCAD). OpenRocket also serves as the parity oracle: an isolated harness
-runs it and exports numbers as JSON. This page is the policy and the procedure
+OpenSCAD, OpenCascade). OpenRocket also serves as the parity oracle: an
+isolated harness runs it and exports numbers as JSON. OpenCascade
+(LGPL-2.1 with the Open CASCADE exception) is linked as a library for STEP
+export, in the shipped app and kit: the shim in `crates/rw-occt-sys` calls its
+public API, written from its API documentation. Its source is not read to
+write RocketWright code, it is never vendored, and no LGPL source is copied
+into RocketWright (`NOTICE.md`, "STEP kernel", says where its source is and
+how to relink). This page is the policy and the procedure
 for spec R8 and Acceptance 7. The brief every builder agent gets is in
 [`builder-brief.md`](builder-brief.md).
 
@@ -136,6 +142,7 @@ file and fails when:
 | `doubles` | Any workspace member other than `xtask` builds with the `doubles` feature on in its normal (non-dev) dependency graph, or a release command line in a Makefile, `.cargo/`, `scripts/`, or `package.json` enables it, or a built binary on disk (`target/release/rocketwright`, the dev-app `target/rw-plain/rocketwright`, `dist/kit/bin/rocketwright`) carries a build-provenance marker listing `doubles`, or no marker at all (a stale build: rebuild or delete it). Turn doubles on only from `[dev-dependencies]` or test commands. |
 | `ork` | Any `.ork` file is tracked, or untracked and not ignored (`tests/oracle/cache/` is ignored). |
 | `motor-provenance` | A file under `lib/motors/` (other than `.md`) has a sha256 that its nearest `PROVENANCE.md` does not contain. |
+| `panic` | A profile that can build `rw-cli` has `panic = "abort"`, so a kernel panic would end the sidecar instead of failing the export (R4.6). `dev`, `release`, `test` and `bench` must unwind; a custom profile may abort only when every command naming it (`--profile <name>` in a Makefile, `scripts/`, `.github/` or `package.json`) builds for wasm32 alone. Profiles come from the root `Cargo.toml` and `.cargo/config.toml`, with `inherits` followed; `CARGO_PROFILE_<NAME>_PANIC=abort`, `--config profile.<name>.panic`, and `-C panic=abort` in rustflags (outside a wasm32 build or `[target.wasm32-*]`) count too. |
 
 Options:
 

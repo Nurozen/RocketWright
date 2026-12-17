@@ -95,6 +95,13 @@ if [ -n "$gf_v" ]; then ok "gfortran $gf_v"
 else warn "gfortran missing ($cea_need)" "brew install gcc"; fi
 if [ -n "$cm_v" ] && version_ge "$cm_v" "$WANT_CMAKE"; then ok "cmake $cm_v"
 else warn "cmake '${cm_v:-missing}', want >= $WANT_CMAKE ($cea_need)" "brew install cmake"; fi
+# OpenCascade for the STEP backend (R9.9, D16): built once from the pinned
+# source by `make occt`; RW_OCCT_ROOT as crates/rw-occt-sys reads it.
+occt_root=${RW_OCCT_ROOT:-$PWD/third_party/occt/install}
+step_need="STEP export: make package, make kit, make check-step, --features step; make check-fast and make dev work without it"
+occt_v=$(sed -n 's/^#define OCC_VERSION_COMPLETE "\(.*\)"$/\1/p' "$occt_root/static/include/opencascade/Standard_Version.hxx" 2>/dev/null)
+if [ -n "$occt_v" ]; then ok "OpenCascade $occt_v (static, $occt_root)"
+else warn "no static OpenCascade install under $occt_root ($step_need)" "make occt OCCT_KINDS=static  (pinned source, about 25 min; needs a C++17 compiler and cmake)"; fi
 pt_v=$(pdftotext -v 2>&1 | awk 'NR==1{print $3}')
 if [ -n "$pt_v" ]; then ok "pdftotext $pt_v"
 else warn "pdftotext missing (maintainers: equations from the cited literature PDFs)" "brew install poppler"; fi

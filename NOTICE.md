@@ -14,6 +14,13 @@ GPL-licensed material in the repository is test data derived from OpenRocket
 (the parity goldens and case fixtures, credited under "Vendored code and data"
 below), distributed under OpenRocket's GPL-3.0-or-later.
 
+RocketWright makes use of facilities provided by the Open CASCADE Technology
+software. The desktop app and the CLI kit link OpenCascade (LGPL-2.1 with the
+Open CASCADE exception) as a library for STEP export. OpenCascade's source is
+not in this repository, is not read to write RocketWright's code, and none of
+it is copied into RocketWright's source. Where its source is and how to relink
+RocketWright against a modified OpenCascade: "STEP kernel" below.
+
 This file lists third-party code and data that RocketWright reuses or ships,
 with its license and attribution. License texts the upstream licenses require
 to be passed on are in [`LICENSES/`](LICENSES/), one file per upstream (NASA
@@ -67,9 +74,9 @@ Only permissively licensed projects (MIT, BSD, Apache-2.0) are ported.
 ## Rust and npm dependencies
 
 Crate and package licenses are recorded by their own manifests
-(`Cargo.lock`, `app/pnpm-lock.yaml`). Only MIT, Apache-2.0, BSD, ISC, Zlib,
-CC0, Unlicense, MPL-2.0 (unmodified), and OFL (fonts) dependencies are allowed,
-except the two proprietary agent-provider SDKs below. Both resolve in
+(`Cargo.lock`, `app/pnpm-lock.yaml`). Only MIT, Apache-2.0, BSD, BSL-1.0, ISC,
+Zlib, CC0, Unlicense, MPL-2.0 (unmodified), and OFL (fonts) dependencies are
+allowed, except the two proprietary agent-provider SDKs below. Both resolve in
 `app/pnpm-lock.yaml`, neither is in this repository, and neither is part of a
 RocketWright release build:
 
@@ -85,3 +92,101 @@ with the operating system's trust store, so no root certificate bundle ships.
 `Cargo.lock` also lists `webpki-root-certs` (CDLA-Permissive-2.0) as a
 dependency of `rustls-platform-verifier` on targets RocketWright does not
 build; it is not compiled into macOS or Linux builds.
+
+### Part export kernel
+
+`rw-solid` builds exported parts with the mesh boolean kernel `manifold-rust`,
+a pure-Rust port of the Manifold library, and `rw-geom` and `rw-solid` take
+their trigonometry from `libm` so every platform computes the same bits. Of
+these crates `rw-wasm` links `libm` only, through `rw-geom`. The versions are
+the ones `Cargo.lock` pins. BSL-1.0, the Boost Software License, is
+permissive: it asks only that its text accompany copies of the source, and it
+is allowed here for `clipper2-rust`.
+
+| Crate | License | Upstream | Brought in by |
+|---|---|---|---|
+| `manifold-rust` 0.19.8 (pinned exactly, `parallel` feature off) | Apache-2.0 | <https://github.com/larsbrubaker/manifold-rust> | `crates/rw-solid/` |
+| `clipper2-rust` 2.0.2 | BSL-1.0 | <https://github.com/larsbrubaker/clipper2-rust> | `manifold-rust` |
+| `dashu-int` 0.5.1, `dashu-ratio` 0.5.1, `dashu-base` 0.5.1 | MIT OR Apache-2.0 | <https://github.com/cmpute/dashu> | `manifold-rust` |
+| `num-modular` 0.6.5 | Apache-2.0 | <https://github.com/cmpute/num-modular> | `dashu-int` |
+| `static_assertions` 1.1.0 | MIT OR Apache-2.0 | <https://github.com/nvzqz/static-assertions-rs> | `dashu-int` |
+| `rustc-hash` 2.1.4 | Apache-2.0 OR MIT | <https://github.com/rust-lang/rustc-hash> | `manifold-rust` |
+| `num-traits` 0.2.19, `cfg-if` 1.0.5, `rustversion` 1.0.23, `autocfg` 1.5.1 (already dependencies of other crates here) | MIT OR Apache-2.0 | their crates.io pages | `manifold-rust` and the crates above |
+| `libm` 0.2.16 (default features off) | MIT | <https://github.com/rust-lang/compiler-builtins> | `crates/rw-geom/`, `crates/rw-solid/` |
+
+### STEP kernel
+
+STEP export is the cargo feature `step`, off by default for contributors and
+on in every binary a release ships: the desktop app's `bin/rocketwright`
+(`make package`) and the CLI kit's (`make kit`). With it, `crates/rw-occt-sys`
+compiles a C++ shim written for RocketWright and links OpenCascade as a
+library, static by default or shared with `RW_OCCT_LINK=shared`; releases
+link it statically. OpenCascade's source is not in this repository:
+`make occt` (`scripts/build-occt.sh`) fetches the release pinned in
+`third_party/occt/PIN`, builds it unmodified, and installs its two licence
+texts beside the libraries (`share/doc/opencascade/`). It is the one LGPL
+component RocketWright links, an exception to the list above; none of its
+code is copied into RocketWright's own source, and a build without the
+feature contains none of it. Its licence texts, taken unchanged from the
+pinned source archive, are
+[LICENSES/OpenCascade-LGPL-2.1.txt](LICENSES/OpenCascade-LGPL-2.1.txt) and
+[LICENSES/OpenCascade-LGPL-exception-1.0.txt](LICENSES/OpenCascade-LGPL-exception-1.0.txt);
+the app (beside `bin/rocketwright`, `Contents/Resources/` on macOS) and the
+kit (`LICENSES/`) ship them with this file.
+
+| Component | Version | License | Upstream | Brought in by |
+|---|---|---|---|---|
+| Open CASCADE Technology (OCCT), Copyright (c) OPEN CASCADE SAS | 8.0.2 (tag `V8_0_2`, commit `83f9abe9477af36e4ca218e1468068aed052779f`) | LGPL-2.1-only with the Open CASCADE exception 1.0 (upstream `LICENSE_LGPL_21.txt`, `OCCT_LGPL_EXCEPTION.txt`) | <https://github.com/Open-Cascade-SAS/OCCT> | `crates/rw-occt-sys/` with feature `step` |
+| `cc` 1.8.0, with `shlex` 2.0.1 and `find-msvc-tools` 0.1.14 (build-time only; already build dependencies of `blake3`) | MIT OR Apache-2.0 | <https://github.com/rust-lang/cc-rs> | `crates/rw-occt-sys/build.rs` |
+
+#### OpenCascade's source and relinking
+
+The OpenCascade in a RocketWright release is the unmodified upstream
+release named in `third_party/occt/PIN` at the release's tag: today tag
+`V8_0_2`, commit `83f9abe9477af36e4ca218e1468068aed052779f` of
+<https://github.com/Open-Cascade-SAS/OCCT>. That commit is the exact
+corresponding source. Each release publishes it beside its binaries, from
+the same release page, as the asset `opencascade-V8_0_2-source.tar.gz`
+(listed in the release's `SHA256SUMS`): GitHub's archive of the tag that the
+PIN records
+(<https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/V8_0_2.tar.gz>,
+sha256 `4b3ecaa559cd4f772a8a763668ca692bf79a36b05c41e8871139eb8d4625de9c`),
+or, should GitHub no longer serve those bytes, `git archive` of the pinned
+commit. Before publishing, the release job checks that each OpenCascade
+build in the release was of that pinned, unmodified source;
+`scripts/build-occt.sh source <dir>` writes the same archive.
+`scripts/build-occt.sh` is the complete build recipe (configure options,
+compiler flags, the toolkits built), and each install records them in
+`BUILD_INFO` (the release jobs print it in their logs). RocketWright's own source, the C++ shim included, is public
+under AGPL-3.0-or-later at <https://github.com/Nurozen/RocketWright>; the
+release tag `v<version>` is the source of that release.
+
+To run RocketWright with a modified OpenCascade (LGPL-2.1 section 6):
+
+1. Check out RocketWright at the release tag and build your OpenCascade
+   with the release's configuration:
+   `RW_OCCT_SOURCE=<your source tree> RW_OCCT_ROOT=<root> scripts/build-occt.sh static`
+   (or `shared`). Keep your source tree outside `third_party/occt/build/`
+   and outside `<root>/static` and `<root>/shared`: the script clears and
+   replaces those folders, so it refuses a tree inside them (a copy kept
+   with `RW_OCCT_KEEP_BUILD=1` included) before it touches anything. Start
+   from the release's source asset, or from
+   `scripts/build-occt.sh source <dir>`, unpacked in a folder of your own.
+   It configures your tree with the options the release
+   used, installs into `<root>/static` with upstream's Unix layout
+   (`include/opencascade/`, `lib/`), and records the build as modified in
+   `<root>/static/BUILD_INFO`. To run CMake yourself instead, the `options=`
+   line of a `BUILD_INFO` is shell-quoted:
+   `eval "set -- $(sed -n 's/^options=//p' BUILD_INFO)"`, then
+   `cmake -S <your source tree> -B <build> "$@" -DINSTALL_DIR=<root>/static`,
+   `cmake --build <build>` and `cmake --install <build>`.
+2. Relink: `RW_OCCT_ROOT=<root> cargo build --release -p rw-cli --features
+   step --bin rocketwright` (the kit's binary: `--features cea,step`; add
+   `RW_OCCT_LINK=shared` to load OpenCascade as shared libraries instead,
+   placed beside the binary).
+3. Replace `bin/rocketwright` in the kit, or
+   `RocketWright.app/Contents/Resources/bin/rocketwright` in the app (on
+   Linux, the AppImage's `resources/bin/rocketwright` after
+   `--appimage-extract`). A changed macOS app must be signed again to open;
+   an ad-hoc signature is enough on your own Mac:
+   `codesign --force --deep --sign - RocketWright.app`.

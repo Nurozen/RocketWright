@@ -211,6 +211,37 @@ fn always_tools_ask_and_name_the_path() {
     assert!(why("import_file", json!({"path": "motors/c6.eng"})).is_some());
 }
 
+/// Deviation 11: an agent's export dry run still asks, and the card says it
+/// computes the export and writes nothing, in the same plain prose.
+#[test]
+fn an_export_dry_run_asks_and_says_it_writes_nothing() {
+    let parts = why(
+        "export_file",
+        json!({"format": "3mf", "path": "exports/", "components": ["body"], "dry_run": true}),
+    );
+    assert_eq!(
+        parts.as_deref(),
+        Some(r#"Dry run computes the export to "exports/", writes nothing"#)
+    );
+    let bare = why(
+        "export_file",
+        json!({"format": "stl", "components": ["fins"], "dry_run": true}),
+    );
+    assert_eq!(
+        bare.as_deref(),
+        Some("Dry run computes the export and writes nothing")
+    );
+    for r in [parts.unwrap(), bare.unwrap()] {
+        assert!(!r.contains("export_file") && !r.contains('`') && !r.contains('>'));
+        assert!(r.chars().count() <= 60, "{r}: over 60 characters");
+    }
+    // `dry_run: false` is an ordinary export.
+    assert_eq!(
+        why("export_file", json!({"path": "out.svg", "dry_run": false})).as_deref(),
+        Some(r#"Export writes "out.svg", outside the model"#)
+    );
+}
+
 /// CPW1R5A: the approval card shows the reason to the user, so it is plain
 /// prose: no tool ids, no comparison operators or code quotes, short.
 #[test]
@@ -431,18 +462,48 @@ fn always_and_network_calls_are_gated() {
     let r = call(
         &mut s.rpc,
         "import_file",
-        json!({"path": "https://thrustcurve.org/c6.eng"}),
+        json!({"path": "https://thrustcurve.org/c6.eng", "kind": "motor"}),
         Some(unapproved()),
     );
     assert_gated(&r, "Network access to thrustcurve.org");
     let r = call(
         &mut s.rpc,
         "export_file",
+        json!({"format": "glb", "path": "exports/out.glb"}),
+        Some(unapproved()),
+    );
+    assert_gated(&r, r#"Export writes "exports/out.glb", outside the model"#);
+    assert!(!p.0.join("exports/out.glb").exists());
+    // The card describes only a call that would run (A9): input the tool
+    // refuses is refused first, with no card.
+    let r = call(
+        &mut s.rpc,
+        "export_file",
         json!({"path": "exports/out.svg"}),
         Some(unapproved()),
     );
-    assert_gated(&r, r#"Export writes "exports/out.svg", outside the model"#);
-    assert!(!p.0.join("exports/out.svg").exists());
+    assert!(r["_meta"].get("lecturn/approval-required").is_none(), "{r}");
+    assert_eq!(r["_meta"]["rw/error"]["code"], "invalid_input", "{r}");
+    assert!(s.stop().success());
+}
+
+/// Deviation 11 through the sidecar: the dry run is gated with its own
+/// wording and nothing runs or is written before approval.
+#[test]
+fn an_export_dry_run_is_gated_with_its_own_wording() {
+    let p = TempProject::fixture("fixtures/printable-kit");
+    let mut s = Sidecar::started(&p.0);
+    let r = call(
+        &mut s.rpc,
+        "export_file",
+        json!({"format": "stl", "path": "exports/", "components": ["fins"], "dry_run": true}),
+        Some(unapproved()),
+    );
+    assert_gated(
+        &r,
+        r#"Dry run computes the export to "exports/", writes nothing"#,
+    );
+    assert!(!p.0.join("exports").exists());
     assert!(s.stop().success());
 }
 
@@ -564,5 +625,40 @@ fn project_create_without_lecturn_meta_keeps_the_conflict() {
         assert!(!message.contains("rw_project_new"), "{r}");
     }
     assert_eq!(wet["_meta"]["rw/error"], dry["_meta"]["rw/error"]);
+    assert!(s.stop().success());
+}
+
+/// A9: a misspelled `dryRun` is not a dry run. It is refused as an unknown
+/// field before any approval card is shown, so the card never describes a
+/// call that differs from the one that would run; approved or not, and on
+/// a plain MCP call, nothing is written. The internal `export_preview`
+/// reads the same input and refuses it too.
+#[test]
+fn a_misspelled_dry_run_is_refused_before_anyone_approves_it() {
+    let p = TempProject::fixture("fixtures/printable-kit");
+    let mut s = Sidecar::started(&p.0);
+    let args = json!({"format": "stl", "components": ["fins"], "path": "fins.stl", "dryRun": true});
+    for approval in [
+        Some(unapproved()),
+        Some(json!({"approved": true, "requestId": "r1"})),
+        None,
+    ] {
+        let r = call(&mut s.rpc, "export_file", args.clone(), approval.clone());
+        assert_eq!(r["isError"], true, "{r}");
+        assert!(r["_meta"].get("lecturn/approval-required").is_none(), "{r}");
+        assert_eq!(r["_meta"]["rw/error"]["code"], "invalid_input", "{r}");
+        let message = r["_meta"]["rw/error"]["message"].as_str().unwrap();
+        assert!(message.contains("dryRun"), "{r}");
+        assert!(
+            !p.0.join("fins.stl").exists(),
+            "{approval:?}: nothing written"
+        );
+    }
+    let r = s.rpc.result(
+        "tools/call",
+        json!({"name": "export_preview", "arguments": {"format": "stl", "components": ["fins"], "dryRun": true}}),
+    );
+    assert_eq!(r["isError"], true, "{r}");
+    assert_eq!(r["_meta"]["rw/error"]["code"], "invalid_input", "{r}");
     assert!(s.stop().success());
 }

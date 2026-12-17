@@ -10,11 +10,16 @@
  * `dialog.showX` is looked up on every call, so a test can stub it after this
  * registers (Playwright's `app.evaluate`).
  *
+ * Exports (D18, R7.2, R7.4): the page names what, never where. Main checks
+ * every option against `EXPORT_PART_OPTIONS`, asks for a file, or for a folder
+ * when the page's dry run named several files (and asks before replacing any
+ * already there), and reveals in the file manager only paths it wrote.
+ *
  * `createConsentDialogs` is the native dialog behind the agent's project tools
  * (R1.3, D10, D11). The host channel brings it the request; no page is involved.
  */
-import { DESKTOP_INVOKE_CHANNELS, DIALOG_UNSAFE_NAME, DIALOG_UNSAFE_TEXT, EXPORT_FILE_TYPES, PROJECT_TOOL_REQUEST_MAX, PROJECT_TOOL_REQUEST_MAX_LINES, type DesktopBoot, type DesktopDirtyAnswer, type DesktopFlushResult, type DisplayUnits, type ExportFileRequest, type FileFilter, type HostDecline, type HostRequest, type SaveCsvRequest, type schema } from "@rw/contracts";
-import { basename, isAbsolute, join } from "node:path";
+import { APPROVAL_HASH, copyApproval, DESKTOP_INVOKE_CHANNELS, DIALOG_UNSAFE_NAME, DIALOG_UNSAFE_TEXT, EXPORT_APPROVAL_FIELDS, EXPORT_FILE_NAMES_MAX, EXPORT_FILE_TYPES, EXPORT_PART_OPTIONS, exportConflictOf, PROJECT_EXPORT_FORMATS, PROJECT_TOOL_REQUEST_MAX, PROJECT_TOOL_REQUEST_MAX_LINES, type DesktopBoot, type DesktopDirtyAnswer, type DesktopFlushResult, type DisplayUnits, type ExportFileRequest, type ExportFileResult, type ExportPartOptions, type FileFilter, type HostDecline, type HostRequest, type RpcParams, type SaveCsvRequest, type schema } from "@rw/contracts";
+import { basename, isAbsolute, join, sep } from "node:path";
 import type { HostAnswer } from "./mainRpc.ts";
 import { prefsPatch, type Preferences } from "./preferences.ts";
 import type { Recents } from "./recents.ts";
@@ -30,11 +35,25 @@ interface SaveOptions {
   title?: string;
   defaultPath?: string;
   filters?: FileFilter[];
+  /** Linux asks before replacing a file only with `showOverwriteConfirmation`; macOS and Windows always ask. */
+  properties?: ("showOverwriteConfirmation" | "createDirectory")[];
+}
+
+export interface ReplaceBoxOptions {
+  type: "warning";
+  title: string;
+  message: string;
+  detail: string;
+  buttons: string[];
+  defaultId: number;
+  cancelId: number;
+  noLink: boolean;
 }
 
 export interface DialogLike<W> {
   showOpenDialog(window: W, options: OpenOptions): Promise<{ canceled: boolean; filePaths: string[] }>;
   showSaveDialog(window: W, options: SaveOptions): Promise<{ canceled: boolean; filePath?: string | undefined }>;
+  showMessageBox(window: W, options: ReplaceBoxOptions): Promise<{ response?: number }>;
 }
 
 export interface WindowLike {
@@ -58,14 +77,19 @@ export interface DesktopServices<W extends WindowLike> {
   boot: () => DesktopBoot;
   /**
    * Writes the export over main's role-bound socket (D11, D18), to the path the
-   * person chose in the save dialog. Absent without an app server.
+   * person chose in the save dialog, or into the folder they chose (`path`
+   * then ends in a separator). Absent without an app server.
    */
   exportFile?: (request: ExportFileRequest, path: string) => Promise<schema.ExportOut>;
+  /** Whether anything (a link included) is at `path`, for the replace prompt of a folder export. */
+  exists: (path: string) => Promise<boolean>;
+  /** `shell.showItemInFolder`; called only with a path an export of this launch wrote. */
+  showItemInFolder: (path: string) => void;
   /** Writes a Results CSV to the path the person chose. Outside the project, so never through the sidecar. */
   writeText: (path: string, text: string) => Promise<void>;
   /** A hidden run: no dialog can be answered, so every picker reads as cancelled. */
   headless?: boolean;
-  /** `--hidden-save-dir`: a hidden run writes a Results CSV here under its default name, so an e2e can read the real file. */
+  /** `--hidden-save-dir`: a hidden run writes a Results CSV or an export here under its default name (a folder export into it), so an e2e can read the real files. */
   hiddenSaveDir?: string;
   /** Starts a new instance of the app and ends this one (R3.3, D19). */
   relaunch: () => void;
@@ -105,20 +129,150 @@ function dialogOptions(options: unknown, documents: () => string): { title?: str
   };
 }
 
-/** The page's export request. It names what to export, never where: only the save dialog answers that. */
-function exportRequest(v: unknown): ExportFileRequest {
+const OPTION_TEXT_MAX = 128;
+
+/** A short non-empty string with no control, bidi or invisible character, which a dialog could show as something else. */
+const plain = (v: unknown, max = OPTION_TEXT_MAX): v is string => typeof v === "string" && v !== "" && v.length <= max && !DIALOG_UNSAFE_NAME.test(v);
+
+/** A length option: a unit string such as `"0.2 mm"`, or a bare 0. The sidecar checks the value. */
+const isLength = (v: unknown): v is string | 0 => v === 0 || plain(v, 32);
+
+const PART_OPTION_CHECKS: { [K in keyof ExportPartOptions]-?: (v: unknown) => boolean } = {
+  components: (v) => Array.isArray(v) && v.length <= EXPORT_FILE_NAMES_MAX && v.every((id) => plain(id)),
+  include_children: (v) => typeof v === "boolean",
+  merge: (v) => typeof v === "boolean",
+  instances: (v) => v === "one" || v === "all",
+  placement: (v) => v === "print" || v === "design",
+  tolerance: isLength,
+  tab_slots: (v) => typeof v === "boolean",
+  slot_clearance: isLength,
+  min_wall: isLength,
+  bed: (v) => Array.isArray(v) && v.length === 3 && v.every(isLength),
+};
+
+/** A name main will write in a folder: bare, with the format's extension, and nothing a dialog could misshow. */
+function bareFileName(v: unknown, extension: string): v is string {
+  return plain(v, 255) && v !== "." && v !== ".." && !/[/\\:]/.test(v) && v.toLowerCase().endsWith(`.${extension}`);
+}
+
+/**
+ * The dry run's `approval`, sent back as `approved`: its
+ * `model_hash`, `files` and, from a sidecar that binds the options,
+ * `options_digest`; the hash and digest as the sidecar writes them and the
+ * files as bare names with the format's extension. Anything else refuses the
+ * request: an approval main cannot read would let a write go unbound.
+ */
+function approvedOf(v: unknown, extension: string): schema.ExportApproval {
+  if (!isRecord(v)) throw new TypeError("exportFile: approved must be the dry run's approval");
+  const extra = Object.keys(v).filter((k) => !(EXPORT_APPROVAL_FIELDS as readonly string[]).includes(k));
+  if (extra.length > 0) throw new TypeError(`exportFile: approved has unknown field ${extra[0]!}`);
+  const { model_hash: hash, files, options_digest: digest } = v;
+  if (typeof hash !== "string" || !APPROVAL_HASH.test(hash)) throw new TypeError("exportFile: approved.model_hash must be the model's hash");
+  if (!Array.isArray(files) || files.length === 0 || files.length > EXPORT_FILE_NAMES_MAX || !files.every((n) => bareFileName(n, extension))) throw new TypeError("exportFile: approved.files must be bare file names with the format's extension");
+  if (typeof digest !== "string" || !APPROVAL_HASH.test(digest)) throw new TypeError("exportFile: approved.options_digest must be the dry run's digest");
+  return copyApproval(v as unknown as schema.ExportApproval);
+}
+
+/** Same names in the same order. */
+const sameNames = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((n, i) => n === b[i]);
+
+/**
+ * The page's export request. It names what to export, never where: only the
+ * dialog answers that. Each known option is checked and copied; a malformed
+ * one refuses the whole request rather than being dropped, because an export
+ * that silently lost `components` would write the whole rocket instead.
+ *
+ * A part export (a part format, or any part option) must carry the approval
+ * of its dry run: main asks before replacing the files that
+ * approval names, and the sidecar writes only those, so the prompt cannot ask
+ * about other files than the ones written. `fileNames`, when sent, must be
+ * the approved files. A whole-rocket export (File > Export) writes one file
+ * through the save dialog, which asks before replacing it, and takes no
+ * `fileNames`.
+ */
+export function exportRequest(v: unknown): ExportFileRequest {
   if (!isRecord(v) || typeof v.projectId !== "string" || typeof v.format !== "string" || !Object.hasOwn(EXPORT_FILE_TYPES, v.format)) throw new TypeError("exportFile: expected a project and a format");
+  const format = v.format as schema.ExportFormat;
   const config = text(v.config);
   const run = text(v.run);
   const defaultName = text(v.defaultName);
+  const options: Record<string, unknown> = {};
+  for (const key of EXPORT_PART_OPTIONS) {
+    const value = v[key];
+    if (value === undefined || value === null) continue;
+    if (!PART_OPTION_CHECKS[key](value)) throw new TypeError(`exportFile: ${key} is malformed`);
+    options[key] = Array.isArray(value) ? [...(value as unknown[])] : value;
+  }
+  let fileNames: string[] | undefined;
+  if (v.fileNames !== undefined && v.fileNames !== null) {
+    const extension = EXPORT_FILE_TYPES[format].extension;
+    const names = v.fileNames;
+    if (!Array.isArray(names) || names.length > EXPORT_FILE_NAMES_MAX || !names.every((n) => bareFileName(n, extension))) throw new TypeError("exportFile: fileNames must be bare file names with the format's extension");
+    if (new Set(names.map((n: string) => n.toLowerCase())).size !== names.length) throw new TypeError("exportFile: fileNames repeat a name");
+    fileNames = [...(names as string[])];
+  }
+  let approved: schema.ExportApproval | undefined;
+  if (v.approved !== undefined && v.approved !== null) {
+    approved = approvedOf(v.approved, EXPORT_FILE_TYPES[format].extension);
+    // Main asks before replacing the approved files: names sent beside them must be the same, or the page and main would mean different files.
+    if (fileNames !== undefined && !sameNames(fileNames, approved.files)) throw new TypeError("exportFile: fileNames must be the approved files");
+    fileNames = [...approved.files];
+  }
+  const part = !(PROJECT_EXPORT_FORMATS as readonly string[]).includes(format) || Object.keys(options).length > 0;
+  if (part && approved === undefined) throw new TypeError("exportFile: a part export needs the approval of its dry run");
+  if (!part && fileNames !== undefined) throw new TypeError("exportFile: file names are for a part export; the rocket is one file");
   return {
     projectId: v.projectId,
-    format: v.format as schema.ExportFormat,
+    format,
     ...(config !== undefined ? { config } : {}),
     ...(run !== undefined ? { run } : {}),
     ...(defaultName !== undefined ? { defaultName } : {}),
+    ...(options as ExportPartOptions),
+    ...(fileNames !== undefined ? { fileNames } : {}),
+    ...(approved !== undefined ? { approved } : {}),
   };
 }
+
+/**
+ * The `export.file` params main sends for a checked request: its fields by
+ * name, the path main chose, and `allow_outside`, which only main's socket may
+ * set (D11). The page's `defaultName` and `fileNames` stay here; `approved`
+ * goes on, so the sidecar writes only what the person approved (A3).
+ */
+export function exportFileParams(request: ExportFileRequest, path: string): RpcParams<"export.file"> {
+  const { projectId, format, config, run, approved } = request;
+  const params: RpcParams<"export.file"> = { projectId, format, path, allow_outside: true, ...(config === undefined ? {} : { config }), ...(run === undefined ? {} : { run }), ...(approved === undefined ? {} : { approved: copyApproval(approved) }) };
+  for (const key of EXPORT_PART_OPTIONS) {
+    const value = request[key];
+    if (value !== undefined) Object.assign(params, { [key]: value });
+  }
+  return params;
+}
+
+/** The replace prompt's button order: Cancel first, so Return and Escape both refuse. */
+export const REPLACE_CANCEL_BUTTON = 0;
+export const REPLACE_ACCEPT_BUTTON = 1;
+/** How many names the replace prompt lists before "and N more". */
+const REPLACE_LISTED = 8;
+
+function replaceBox(folder: string, names: readonly string[]): ReplaceBoxOptions {
+  const listed = names.slice(0, REPLACE_LISTED).join("\n");
+  const more = names.length > REPLACE_LISTED ? `\nand ${names.length - REPLACE_LISTED} more` : "";
+  const one = names.length === 1;
+  return {
+    type: "warning",
+    title: "RocketWright",
+    message: one ? `Replace ${names[0]!}?` : `Replace ${names.length} files?`,
+    detail: `${one ? "A file with this name is" : "Files with these names are"} already in ${folder}:\n\n${listed}${more}\n\nReplacing overwrites ${one ? "it" : "them"}.`,
+    buttons: ["Cancel", "Replace"],
+    defaultId: REPLACE_CANCEL_BUTTON,
+    cancelId: REPLACE_CANCEL_BUTTON,
+    noLink: true,
+  };
+}
+
+/** How many written paths main remembers for Show in folder; the oldest go first. */
+export const WRITTEN_PATHS_MAX = 1024;
 
 /** The page's CSV: what to write and a default name, never where. */
 function saveCsvRequest(v: unknown): SaveCsvRequest {
@@ -162,22 +316,83 @@ export function registerDesktopServices<W extends WindowLike>(deps: DesktopServi
     return r.canceled ? null : (r.filePaths[0] ?? null);
   };
 
+  // Paths an export of this launch wrote, oldest first: Show in folder reveals only these.
+  const written = new Set<string>();
+  const remember = (paths: readonly string[]): void => {
+    for (const p of paths) {
+      written.delete(p);
+      written.add(p);
+    }
+    for (const p of written) {
+      if (written.size <= WRITTEN_PATHS_MAX) break;
+      written.delete(p);
+    }
+  };
+
+  /** Where a folder export goes: the folder, then a confirm when any named file is already there. Null: not this time. */
+  const exportFolder = async (win: W, request: ExportFileRequest, names: readonly string[]): Promise<string | null> => {
+    const type = EXPORT_FILE_TYPES[request.format];
+    const r = await dialog.showOpenDialog(win, { title: `Choose a folder for ${names.length} ${type.label} files`, defaultPath: documents(), properties: ["openDirectory", "createDirectory"] });
+    const folder = r.canceled ? undefined : text(r.filePaths[0]);
+    if (folder === undefined) return null;
+    const present: string[] = [];
+    for (const name of names) if (await deps.exists(join(folder, name))) present.push(name);
+    if (present.length > 0) {
+      const answer = await dialog.showMessageBox(win, replaceBox(folder, present));
+      if (answer.response !== REPLACE_ACCEPT_BUTTON) return null;
+    }
+    return folder;
+  };
+
   const c = DESKTOP_INVOKE_CHANNELS;
   handle(c.boot, () => deps.boot());
   handle(c.pickFolder, (win, options) => pickOne(win, options, ["openDirectory", "createDirectory"]));
   handle(c.pickFile, (win, options) => pickOne(win, options, ["openFile"]));
-  handle(c.exportFile, async (win, raw) => {
+  handle(c.exportFile, async (win, raw): Promise<ExportFileResult> => {
     const request = exportRequest(raw);
-    if (headless) return { canceled: true };
-    if (deps.exportFile === undefined) throw new Error("exportFile: the app server is not connected");
+    // A part export's names are its approval's: the files the sidecar will write, and the ones the replace prompt asks about.
+    const names = request.approved?.files ?? request.fileNames ?? [];
+    // The page's dry run said how many files: several need a folder (R7.2).
+    const toFolder = names.length > 1;
     const type = EXPORT_FILE_TYPES[request.format];
     // A bare name, so the dialog opens in Documents whatever the page sent.
-    const name = basename(request.defaultName ?? `export.${type.extension}`);
-    const options = { title: `Export ${type.label}`, defaultPath: name, filters: [{ name: type.label, extensions: [type.extension] }] };
-    const r = await dialog.showSaveDialog(win, dialogOptions(options, documents));
-    const path = r.canceled ? undefined : text(r.filePath);
-    if (path === undefined) return { canceled: true };
-    return { canceled: false, out: await deps.exportFile(request, path) };
+    const name = basename(request.defaultName ?? names[0] ?? `export.${type.extension}`) || `export.${type.extension}`;
+    if (headless && deps.hiddenSaveDir === undefined) return { canceled: true };
+    if (deps.exportFile === undefined) throw new Error("exportFile: the app server is not connected");
+    let folder: string | null = null;
+    let path: string | undefined;
+    if (headless) {
+      // Nobody can answer a dialog: the hidden save folder is the answer, and nothing is asked before replacing.
+      if (toFolder) folder = deps.hiddenSaveDir!;
+      else path = join(deps.hiddenSaveDir!, name);
+    } else if (toFolder) {
+      folder = await exportFolder(win, request, names);
+      if (folder === null) return { canceled: true };
+    } else {
+      const options = { title: `Export ${type.label}`, defaultPath: name, filters: [{ name: type.label, extensions: [type.extension] }] };
+      const r = await dialog.showSaveDialog(win, { ...dialogOptions(options, documents), properties: ["showOverwriteConfirmation", "createDirectory"] });
+      path = r.canceled ? undefined : text(r.filePath);
+      if (path === undefined) return { canceled: true };
+    }
+    // A trailing separator tells the sidecar this is a folder even before it exists.
+    const target = folder === null ? path! : folder.endsWith(sep) ? folder : `${folder}${sep}`;
+    let out: schema.ExportOut;
+    try {
+      out = await deps.exportFile(request, target);
+    } catch (e) {
+      // The design changed while the dialog was open (A3): nothing was written. The page asks again; main never retries.
+      const conflict = exportConflictOf(e);
+      if (conflict !== null) return { canceled: true, conflict };
+      throw e;
+    }
+    // Main names what it wrote from what it chose, never from a path the page or sidecar could steer elsewhere.
+    const paths = folder === null ? [target] : (out.files ?? [{ path: out.path }]).map((f) => join(folder, basename(f.path)));
+    remember(paths);
+    return { canceled: false, out, written: paths };
+  });
+  handle(c.showInFolder, (_win, path) => {
+    if (typeof path !== "string" || !written.has(path)) throw new Error("showInFolder: not a file this app exported");
+    if (!headless) deps.showItemInFolder(path);
   });
   handle(c.saveCsv, async (win, raw) => {
     const request = saveCsvRequest(raw);

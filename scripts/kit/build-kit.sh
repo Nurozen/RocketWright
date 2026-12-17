@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # B3 kit (M2.11, D8, D20): `make kit` -> dist/kit/
 #
-#   bin/rocketwright           release CLI with native CEA (`--features cea`; generic motor
-#                              library and templates built in)
+#   bin/rocketwright           release CLI with native CEA and the STEP backend
+#                              (`--features cea,step`, D16; generic motor library and
+#                              templates built in; OpenCascade linked statically, or with
+#                              RW_OCCT_LINK=shared its libraries beside it in bin/)
 #   bin/rw -> rocketwright
 #   bin/rocketwright-render    launcher for the unsigned renderer app below
 #   lib/RocketWright Render.app  electron-builder --dir build of apps/desktop/src/render-main.ts
@@ -15,13 +17,17 @@
 #                              time), case1-generic.ork (the cached variant,
 #                              tests/oracle/cache/), case1-generic.json (the golden)
 #   LICENSE, NOTICE.md         the project licence (AGPL-3.0-or-later) and third-party notices
-#   LICENSES/                  the repo's LICENSES/ texts plus NASA CEA's LICENSE and NOTICE
-#                              (for the CEA databases)
+#   LICENSES/                  the repo's LICENSES/ texts (OpenCascade's LGPL-2.1 and its
+#                              exception among them) plus NASA CEA's LICENSE and NOTICE (for
+#                              the CEA databases)
 #
 # The .ork files are data only and never committed (D8; dist/ and the cache are
 # gitignored). Any missing input fails the build, naming the file. Last, scripts/kit/test-kit.sh
-# designs a custom N2O(L)/IPA(L) engine with the kit binary through native CEA.
-# Needs gfortran and cmake (the CEA build; docs/dev/environment.md).
+# designs a custom N2O(L)/IPA(L) engine with the kit binary through native CEA and
+# exports a STEP part.
+# Needs gfortran and cmake (the CEA build; docs/dev/environment.md) and the
+# OpenCascade install `make occt` builds (RW_OCCT_ROOT and RW_OCCT_LINK, as
+# crates/rw-occt-sys reads them).
 #
 # Env overrides:
 #   RW_OPENROCKET   OpenRocket checkout (default: ../openrocket, then ../../openrocket)
@@ -31,6 +37,8 @@
 #   RW_KIT_SKIP_APP=1  keep an existing renderer app (faster rebuilds of bin/docs/data)
 #   RW_KIT_NO_DATA=1   no data/ dir and none of its inputs (the release kit built in CI,
 #                      which has no OpenRocket checkout and no oracle cache)
+#   RW_OCCT_ROOT       the OpenCascade install root (default third_party/occt/install)
+#   RW_OCCT_LINK       static (default) or shared (R9.9: libraries staged beside bin/)
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -76,6 +84,16 @@ done
 for tool in gfortran cmake; do
   command -v "$tool" >/dev/null || missing+=("$tool on PATH (native CEA build: brew install gcc cmake)")
 done
+# The STEP backend (D16) links OpenCascade statically by default. With
+# RW_OCCT_LINK=shared (R9.9) its libraries are staged beside bin/rocketwright.
+occt_root=${RW_OCCT_ROOT:-$root/third_party/occt/install}
+occt_link=${RW_OCCT_LINK:-static}
+case "$occt_link" in
+  static | shared) ;;
+  *) missing+=("RW_OCCT_LINK=static or shared (got '$occt_link')") ;;
+esac
+[ -f "$occt_root/$occt_link/include/opencascade/Standard_Version.hxx" ] \
+  || missing+=("$occt_root/$occt_link (the OpenCascade install for --features step: make occt OCCT_KINDS=$occt_link)")
 if [ ${#missing[@]} -gt 0 ]; then
   printf 'make kit: missing input:\n' >&2
   printf '  %s\n' "${missing[@]}" >&2
@@ -83,11 +101,17 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 # ---- CLI ----------------------------------------------------------------------------------
-echo "make kit: building the release CLI (--features cea)"
-"$cargo" build -q --release -p rw-cli --features cea --bin rocketwright
-bin=$target/release/rocketwright
-[ -x "$bin" ] || die "no CLI at $bin"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/rw-kit.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+echo "make kit: building the release CLI (--features cea,step)"
+"$cargo" build -q --release -p rw-cli --features cea,step --bin rocketwright
+[ -x "$target/release/rocketwright" ] || die "no CLI at $target/release/rocketwright"
+# Copied aside at once: another cargo build in this target dir (a plain
+# release build) may replace target/release/rocketwright while the app builds.
+bin=$tmp/rocketwright
+cp "$target/release/rocketwright" "$bin"
 case "$("$bin" --version)" in *cea*) ;; *) die "$bin was not built with native CEA ($("$bin" --version))" ;; esac
+case "$("$bin" --version)" in *step*) ;; *) die "$bin was not built with the STEP backend ($("$bin" --version))" ;; esac
 
 # ---- renderer app (D20: unsigned electron-builder --dir) ----------------------------------
 app_out=$out/lib/$app_name.app
@@ -96,14 +120,14 @@ if [ "${RW_KIT_SKIP_APP:-}" = 1 ] && [ -d "$app_out" ]; then
 else
   echo "make kit: building the web bundle and the renderer app"
   "$root/scripts/build-wasm.sh" >/dev/null
-  pnpm --dir "$root/app" --filter @rw/web build >/dev/null 2>&1 || die "web bundle build failed (pnpm --dir app --filter @rw/web build)"
+  # From inside app/, so pnpm resolves app/package.json's packageManager version.
+  (cd "$root/app" && pnpm --filter @rw/web build) >/dev/null 2>&1 || die "web bundle build failed (cd app && pnpm --filter @rw/web build)"
   desktop=$root/app/apps/desktop
   electron_dist=$desktop/node_modules/electron/dist
   [ -d "$electron_dist" ] || die "no Electron at $electron_dist (run pnpm --dir app install)"
   builder=$desktop/node_modules/.bin/electron-builder
   [ -x "$builder" ] || die "no electron-builder at $builder (run pnpm --dir app install)"
-  stage=$(mktemp -d "${TMPDIR:-/tmp}/rw-kit-app.XXXXXX")
-  trap 'rm -rf "$stage"' EXIT
+  stage=$tmp/app
   mkdir -p "$stage/app/src"
   # render-main.ts and its local imports only (Electron 44 strips the types; asar is off).
   for f in render-main.ts capture.ts render-request.ts serve.ts; do
@@ -156,6 +180,12 @@ cp -R "$root/LICENSES" "$out/LICENSES"
 cp "$root/third_party/cea/LICENSE.txt" "$out/LICENSES/NASA-CEA-Apache-2.0.txt"
 cp "$root/third_party/cea/NOTICE.txt" "$out/LICENSES/NASA-CEA-NOTICE.txt"
 cp "$bin" "$out/bin/rocketwright"
+if [ "$occt_link" = shared ]; then
+  # The libraries the binary loads, beside it, and its run path left relative
+  # only; fails on a statically linked binary.
+  "$root/scripts/step/stage-shared.sh" "$occt_root/shared/lib" "$out/bin/rocketwright" \
+    || die "staging the shared OpenCascade libraries beside $out/bin/rocketwright failed"
+fi
 # The CEA databases this build compiled, installed relocatably beside bin/.
 "$cargo" run -q --release -p rw-cea-sys --features cea --bin rw-cea-probe -- --install-data "$out" >/dev/null \
   || die "installing the CEA databases into $out/share/rocketwright/cea failed"

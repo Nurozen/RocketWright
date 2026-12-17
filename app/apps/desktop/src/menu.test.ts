@@ -34,7 +34,7 @@ describe("the native menu", () => {
   it("sends the project commands to the page, labelled from the one table", () => {
     const actions = fakeActions();
     const t = buildMenuTemplate(state(), actions);
-    for (const id of ["project.new", "project.open", "project.openSample", "file.import", "file.export", "project.rename", "project.close", "help.quickStart", "app.settings"] as const) {
+    for (const id of ["project.new", "project.open", "project.openSample", "file.import", "file.export", "file.exportParts", "project.rename", "project.close", "help.quickStart", "app.settings"] as const) {
       const item = byId(t, id);
       expect(item.label).toBe(APP_COMMANDS.find((c) => c.id === id)!.label);
       click(item);
@@ -102,9 +102,17 @@ describe("the native menu", () => {
     expect(vi.mocked(actions.edit).mock.calls).toEqual([["undo"], ["redo"]]);
   });
 
+  it("offers Export parts… as its own File item, right after Export…", () => {
+    const file = menu(buildMenuTemplate(state(), fakeActions()), "File");
+    const ids = file.map((i) => i.id);
+    expect(ids.indexOf("file.exportParts")).toBe(ids.indexOf("file.export") + 1);
+    expect(byId(file, "file.exportParts").label).toBe("Export parts…");
+    expect(byId(file, "file.exportParts").accelerator).toBeUndefined();
+  });
+
   it("only offers project-bound items with a project open", () => {
     const t = buildMenuTemplate(state({ projectOpen: false }), fakeActions());
-    for (const id of ["project.close", "project.rename", "file.export", "view.tab:design"]) expect(byId(t, id).enabled, id).toBe(false);
+    for (const id of ["project.close", "project.rename", "file.export", "file.exportParts", "view.tab:design"]) expect(byId(t, id).enabled, id).toBe(false);
     expect(byId(t, "app.settings").enabled, "default units are settable from Welcome").not.toBe(false);
     expect(byId(t, "project.new").enabled).toBeUndefined();
     expect(byId(t, "file.import").enabled, "an .ork starts a new project (D17)").toBeUndefined();

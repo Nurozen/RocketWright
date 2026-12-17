@@ -1,0 +1,30 @@
+[package]
+name = "rw-solid"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+rw-model.workspace = true
+rw-geom.workspace = true
+serde.workspace = true
+libm.workspace = true
+# The mesh boolean kernel (Apache-2.0, pure Rust). Pinned exactly: exported
+# files are compared by sha256, and its dependency `clipper2-rust` floats at
+# `^2.0.0`, so `Cargo.lock` is part of the pin. No features: `parallel` would
+# bring `rayon` into a pure crate. Only this manifest may name it, and only
+# `src/mesh/kernel.rs` may use it (`cargo xtask audit`, layering).
+manifold-rust = "=0.19.8"
+
+[dev-dependencies]
+serde_json.workspace = true
+
+# The module of the native-against-wasm32 identity test (R4.7): `make
+# solid-wasm` builds this example for wasm32-unknown-unknown, and as a
+# `cdylib` the build keeps its three exported entry points. See
+# tests/wasm_native.rs.
+[[example]]
+name = "wasm_eval"
+crate-type = ["cdylib"]

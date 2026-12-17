@@ -1,0 +1,32 @@
+name = "Nested instances"
+
+[c.body]
+type = "body_tube"
+name = "Body tube"
+material = "cardboard"
+length = "200 mm"
+od = "66 mm"
+id = "64 mm"
+
+[c.tubes]
+type = "inner_tube"
+name = "Clustered tubes"
+attach = { to = "body.inner", at = "fore", offset = "100 mm" }
+instances = { count = 3, pattern = "cluster", scale = "26 mm" }
+material = "cardboard"
+length = "80 mm"
+od = "20 mm"
+thickness = "0.5 mm"
+
+[c.blocks]
+type = "engine_block"
+name = "Engine blocks"
+attach = { to = "tubes.inner", at = "fore", offset = "5 mm" }
+instances = { count = 2, pattern = "linear", spacing = "40 mm" }
+material = "cardboard"
+length = "6 mm"
+od = "19 mm"
+id = "12 mm"
+
+[materials.cardboard]
+density = "680 kg/m^3"

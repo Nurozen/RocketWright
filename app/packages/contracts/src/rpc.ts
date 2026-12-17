@@ -44,6 +44,10 @@ import type {
 } from "./generated/types.ts";
 import type { BrokerArgs, BrokerCapabilities, BrokerRequest, BrokerResponse, PageId, TestHookOp } from "./broker.ts";
 import type { DisplayUnits, HostRequest, HostResponse, HostShow, ProjectTemplate } from "./projectTools.ts";
+import type { ExportPreview, ExportPreviewIn } from "./exportPreview.ts";
+
+// The preview's hand-written twin of the sidecar's internal result (not in `schema/`) travels with IF10.
+export * from "./exportPreview.ts";
 
 export const RPC_VERSION = "rw-rpc/1" as const;
 /** WebSocket path on the server. */
@@ -279,6 +283,14 @@ export interface RpcMethods {
    * except on Electron main's role-bound socket (D11, D18).
    */
   "export.file": { params: P & ExportFileIn; result: ExportOut };
+  /**
+   * The sidecar's internal `export_preview` (unlisted, never the agent's):
+   * the meshes of the solids a part export would write, or the 1:1 outline
+   * as SVG for `dxf` and `svg` (R7.4). Takes the same request as the
+   * Fabricate panel's dry run; `path`, `allow_outside` and `dry_run` are
+   * dropped, since nothing is written. Read only: no file, no history step.
+   */
+  "export.preview": { params: P & ExportPreviewIn; result: ExportPreview };
   /** The sidecar's `render`. */
   "render": { params: P & RenderIn; result: RenderResult };
   /** The sidecar's `motor_search`: built-in, project `lib/` and imported motors. */
@@ -368,6 +380,7 @@ export const RPC_METHODS = [
   "component.remove",
   "import.file",
   "export.file",
+  "export.preview",
   "render",
   "motor.search",
   "motor.show",

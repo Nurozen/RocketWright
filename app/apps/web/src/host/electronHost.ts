@@ -9,6 +9,8 @@ export function createElectronHost(bridge: DesktopBridge): HostApi {
     pickFolder: (options) => bridge.pickFolder(options),
     pickFile: (options) => bridge.pickFile(options),
     exportFile: (request) => bridge.exportFile(request),
+    // Only a bridge that has it: a page offers Show in folder when the host does.
+    ...(bridge.showInFolder === undefined ? {} : { showInFolder: (path: string) => bridge.showInFolder?.(path) ?? Promise.resolve() }),
     saveCsv: (request) => bridge.saveCsv(request),
     recents: () => bridge.recents(),
     removeRecent: (dir) => bridge.removeRecent(dir),

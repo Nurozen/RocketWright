@@ -15,11 +15,13 @@ say so before breaking it.
 ## Where code lives
 
 - `crates/`: the Rust workspace. Pure crates (`rw-model`, `rw-units`,
-  `rw-geom`, `rw-mass`, `rw-aero`, `rw-atmos`, `rw-motor`, `rw-sim`,
-  `rw-thermo`, `rw-liquid`, `rw-check`, `rw-draw`, `rw-ork`, `rw-api`,
-  `rw-wasm`) do no I/O; native crates (`rw-project`, `rw-cli`, `rw-cea-sys`,
-  `xtask`) own files, processes, and NASA CEA. `rw-cli` is the CLI, MCP
-  server, and app sidecar.
+  `rw-geom`, `rw-solid`, `rw-mass`, `rw-aero`, `rw-atmos`, `rw-motor`,
+  `rw-sim`, `rw-thermo`, `rw-liquid`, `rw-check`, `rw-draw`, `rw-ork`,
+  `rw-api`, `rw-wasm`) do no I/O; native crates (`rw-project`, `rw-cli`,
+  `rw-cea-sys`, `xtask`) own files, processes, and NASA CEA. `rw-cli` is the
+  CLI, MCP server, and app sidecar. `rw-solid` builds exportable parts as
+  closed solids; it alone depends on the mesh boolean kernel, and `rw-api`
+  and `rw-wasm` never reach it.
 - `app/`: the pnpm workspace. `apps/desktop` (Electron main), `apps/server`
   (app server child, Lecturn connection), `apps/web` (UI), `packages/`
   (contracts, UI tokens, rw-wasm, the bar-only `bar-agent`), `e2e/`
@@ -100,6 +102,11 @@ projects. Details: [docs/dev/clean-room.md](docs/dev/clean-room.md).
 - OpenRocket, openMotor, JSBSim, and OpenSCAD (GPL/LGPL) may be read to
   understand an approach. Never copy their code or translate it line by line.
   Re-implement from the theory and cite the published source.
+- OpenCascade (LGPL-2.1 with the Open CASCADE exception) is linked as a
+  library for STEP export (`crates/rw-occt-sys`, feature `step`, on in the
+  shipped app and kit); it is never vendored. Call it from its public API
+  documentation; never read its source to write RocketWright code, and never
+  copy any of it into the repository. Its licence texts are in `LICENSES/`.
 - MIT, BSD, and Apache-2.0 code (RocketPy, NASA CEA, Lecturn) may be reused:
   put `// Ported from <Project> (<License>) <path>[:<fn>]` on the ported code
   and add a row to `NOTICE.md` in the same change.

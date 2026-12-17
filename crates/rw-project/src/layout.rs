@@ -138,6 +138,30 @@ pub fn is_source(rel: &str) -> bool {
     doc_kind(rel).is_some()
 }
 
+/// True when `seg`, a top-level folder under exactly this name, never
+/// holds sources (`runs`, `renders`, `target`, ...).
+pub fn is_output_dir(seg: &str) -> bool {
+    OUTPUT_DIRS.contains(&seg)
+}
+
+/// True when a write to project-relative `rel` may replace a source file
+/// on a disk that ignores case: [`is_source`] with the file name compared
+/// without case, and hidden and temporary names kept (a manifest may name
+/// any file as the model, and a name is temporary only by a rule of
+/// spelling). `output_top` says whether the top folder, as the disk names
+/// it, is one that never holds sources ([`is_output_dir`]); the caller
+/// decides it, because `Target/` is a source folder and `target/` is not.
+pub fn may_be_source(rel: &str, output_top: bool) -> bool {
+    let segs: Vec<&str> = rel.split('/').collect();
+    if segs.len() > MAX_DEPTH || segs.iter().any(|s| s.is_empty()) {
+        return false;
+    }
+    if segs.len() > 1 && output_top {
+        return false;
+    }
+    doc_kind(&rel.to_lowercase()).is_some()
+}
+
 /// True when a project-relative path is a library file.
 pub fn is_lib_file(rel: &str) -> bool {
     let segs: Vec<&str> = rel.split('/').collect();
@@ -204,6 +228,30 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) -> std::io
         }
     }
     Ok(())
+}
+
+/// The size and modification time of every source and library file under
+/// `root`, by project-relative path: what [`read_project`] would read,
+/// without reading it.
+pub fn stat_project(
+    root: &Path,
+) -> std::io::Result<BTreeMap<String, (u64, Option<std::time::SystemTime>)>> {
+    let mut paths = Vec::new();
+    walk(root, root, 1, &mut paths)?;
+    let mut out = BTreeMap::new();
+    for rel in paths {
+        if !(is_source(&rel) || is_lib_file(&rel)) {
+            continue;
+        }
+        match std::fs::metadata(root.join(&rel)) {
+            Ok(m) => {
+                out.insert(rel, (m.len(), m.modified().ok()));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
 }
 
 /// Reads every source and library file under `root`.

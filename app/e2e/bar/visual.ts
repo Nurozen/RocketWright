@@ -35,13 +35,19 @@
  * seeded profile with a frozen clock and no test hooks, driven to the surface
  * by DOM clicks. A surface without a script is
  * reported as not built, and nothing is captured for it. Output goes to
- * `<out>/<surface>/` with a critic packet (`buildSurfacePacket`).
+ * `<out>/<surface>/` with a critic packet (`buildSurfacePacket`) and
+ * `manifest.json` (commit, surface, sidecar kind, capture sha256; read by the
+ * component-export bar's `gate.py b3`). Each surface runs on the sidecar its
+ * `sidecar` field names (`chooseSidecar`), and native save and folder dialogs
+ * answer into a hidden save folder (`--hidden-save-dir`, `RW_BAR_SAVE_DIR`).
  *
  * The Makefile builds the web bundle and the sidecar (`RW_SIDECAR_BIN`) first.
  * Exit 1 when any gated row fails or a capture script fails; exit 3 when the
- * only shortfall is a surface that is not built yet.
+ * only shortfall is a surface that is not built yet (or, with
+ * `RW_BAR_NO_STEP=1`, `s-fab-step`, reported unmet).
  */
 import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -50,7 +56,7 @@ import { buildPacket, buildSurfacePacket } from "./packet.ts";
 import { isPageId, isSurfaceId, REPO_ROOT, stableStringify, SURFACES, type PageId, type SurfaceId } from "./paths.ts";
 import { gateReport, type RowsMode } from "./shell-rows.ts";
 import { MILESTONES, type Milestone } from "./spec.ts";
-import { surfaceFailures, surfaceSpec, type SurfaceBoot, type SurfaceMeasure, type SurfacePane, type SurfaceSeed, type SurfaceSpec } from "./surfaces.ts";
+import { chooseSidecar, NO_STEP_NOTE, surfaceFailures, surfaceSpec, type SidecarChoice, type SidecarKind, type SurfaceBoot, type SurfaceMeasure, type SurfacePane, type SurfaceSeed, type SurfaceSpec } from "./surfaces.ts";
 import { lecturnEnv } from "../lecturn-env.ts";
 import { PROJECT_NAME, SCRATCH, seedTemp } from "../live.ts";
 
@@ -147,11 +153,16 @@ export function surfaceScript(id: SurfaceId, dir = SURFACE_CAPTURE_DIR): string 
   return existsSync(p) ? p : null;
 }
 
-/** Desktop arguments for one surface: a seeded profile, and either no project or the sample open (`project`). */
-export function surfaceDesktopArgs(id: SurfaceId, outDir: string, drive: string, project: string | null): string[] {
+/**
+ * Desktop arguments for one surface: a seeded profile, and either no project or
+ * the sample open (`project`). `saves`: the hidden window answers save and
+ * folder dialogs into this folder instead of cancelling (an export writes there).
+ */
+export function surfaceDesktopArgs(id: SurfaceId, outDir: string, drive: string, project: string | null, saves: string | null = null): string[] {
   return [
     join(DESKTOP, "src/main.ts"),
     ...(project === null ? ["--zero-project"] : ["--project", project]),
+    ...(saves === null ? [] : ["--hidden-save-dir", saves]),
     "--drive",
     drive,
     "--timeout-ms",
@@ -170,6 +181,8 @@ export interface SurfaceFixture {
   documents: string;
   /** The open project's folder (`project` boot), else null. */
   project: string | null;
+  /** The hidden save folder (empty at start): where a capture's exports land. */
+  saves: string;
 }
 
 const DAY_MS = 86_400_000;
@@ -197,7 +210,9 @@ export function seedSurfaceFixture(
   const documents = join(scratch, "Documents");
   const profile = join(scratch, "profile");
   const location = join(documents, "RocketWright");
+  const saves = join(documents, "Exports");
   mkdirSync(location, { recursive: true });
+  mkdirSync(saves);
   mkdirSync(profile);
   const recents = SEEDED_RECENTS.map((r) => {
     const dir = join(location, r.name);
@@ -211,28 +226,70 @@ export function seedSurfaceFixture(
     if (seeded === null) init(project, "Sample rocket", "sample");
     else seeded.write(project);
   }
-  return { scratch, profile, documents, project };
+  return { scratch, profile, documents, project, saves };
 }
 
-/** Writes a surface's `seed` project: the fixture, minus its own seeding files, with the ops applied the way any model edit is (the session is the single writer). */
+/**
+ * Writes a surface's `seed` project: the fixture, minus its own seeding files,
+ * with the ops applied the way any model edit is (the session is the single
+ * writer). A seed with no ops is the fixture as it is: no `model_patch` call,
+ * so the project opens with no recorded step.
+ */
 export function writeSurfaceSeed(seed: SurfaceSeed, dir: string, rw: string, fixtures = join(REPO_ROOT, "fixtures")): void {
   cpSync(join(fixtures, seed.fixture), dir, { recursive: true, filter: (src) => !/\/seed(\.sh|\.expected\.json)$/.test(src) });
+  if (seed.ops.length === 0) return;
   execFileSync(rw, ["-C", dir, "call", "--label", seed.label, "model_patch", JSON.stringify({ ops: seed.ops })], { stdio: ["ignore", "ignore", "pipe"] });
 }
 
-/** What the capture ends with: `not-built` is a surface no step has delivered yet (no script), never a fake capture. */
-export type SurfaceOutcome = "ok" | "failed" | "not-built";
+/**
+ * What the capture ends with: `not-built` is a surface no step has delivered
+ * yet (no script), never a fake capture; `unmet` is `s-fab-step` under
+ * `RW_BAR_NO_STEP=1` (deviation 38).
+ */
+export type SurfaceOutcome = "ok" | "failed" | "not-built" | "unmet";
 
 export const notBuiltLine = (id: SurfaceId): string => `surface ${id}: not built yet (no capture script app/e2e/capture/surfaces/${id}.ts); nothing captured`;
+
+/** `<bin> --version`, one line. */
+export function sidecarVersion(bin: string): string {
+  return execFileSync(bin, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+}
+
+/** The commit the capture is of: `git rev-parse HEAD` of the repository, or `unknown` outside git (which no gate accepts). */
+export function headCommit(repo = REPO_ROOT): string {
+  try {
+    return execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch {
+    return "unknown";
+  }
+}
+
+/** `<surface>/manifest.json`, which `gate.py b3` reads beside `capture.png`. */
+export interface CaptureManifest {
+  commit: string;
+  surface: SurfaceId;
+  sidecar: SidecarKind;
+  /** The plain build stood in for a `step` surface (`RW_BAR_NO_STEP=1`). */
+  no_step: boolean;
+  capture_sha256: string;
+}
+
+/** Writes the capture's manifest; `capture.png` must exist in `dir`. */
+export function writeCaptureManifest(dir: string, m: Omit<CaptureManifest, "capture_sha256">): CaptureManifest {
+  const manifest: CaptureManifest = { ...m, capture_sha256: createHash("sha256").update(readFileSync(join(dir, "capture.png"))).digest("hex") };
+  writeFileSync(join(dir, "manifest.json"), stableStringify(manifest));
+  return manifest;
+}
 
 interface SurfaceProbe extends Omit<Probe, "measure"> {
   measure?: SurfaceMeasure;
   surfacePane?: SurfacePane;
 }
 
-/** Report lines and failures of a finished surface capture. */
-export function surfaceReport(id: SurfaceId, spec: SurfaceSpec, probe: SurfaceProbe): { pass: boolean; lines: string[] } {
+/** Report lines and failures of a finished surface capture. A run that wrote no capture fails, however far it got. */
+export function surfaceReport(id: SurfaceId, spec: SurfaceSpec, probe: SurfaceProbe, captured = probe.capture !== undefined): { pass: boolean; lines: string[] } {
   const failures = surfaceFailures(id, spec, { measure: probe.measure, pane: probe.surfacePane });
+  if (!captured) failures.push(`surface ${id}: no capture written`);
   const lines = [
     `surface ${id} (${spec.title}): ${failures.length === 0 ? "reached" : "FAILED"}`,
     `  state ${JSON.stringify(probe.drive ?? null)}`,
@@ -257,17 +314,31 @@ async function captureSurface(id: SurfaceId, dir: string, packets: boolean): Pro
   const spec = surfaceSpec(id);
   const env = { ...process.env };
   delete env["ELECTRON_RUN_AS_NODE"];
+  let choice: SidecarChoice;
+  try {
+    choice = chooseSidecar(id, spec, env, sidecarVersion);
+  } catch (e) {
+    choice = { kind: "wrong", reason: `surface ${id}: cannot read the sidecar's --version: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  if (choice.kind !== "run") {
+    writeFileSync(join(dir, "report.txt"), `${choice.reason}\n`);
+    (choice.kind === "unmet" ? console.log : console.error)(choice.reason);
+    return choice.kind === "unmet" ? "unmet" : "failed";
+  }
+  const { sidecar, noStep } = choice;
+  const rw = choice.bin;
+  env["RW_SIDECAR_BIN"] = rw;
   const lecturn = lecturnEnv(env, "rw-bar-lecturn-", { scripted: true });
   Object.assign(env, lecturn.env);
-  const rw = env["RW_SIDECAR_BIN"] || "rocketwright";
   const fixture = seedSurfaceFixture(spec.boot, SURFACE_CLOCK_MS, (projectDir, name, template) => {
     execFileSync(rw, ["init", projectDir, `--name=${name}`, `--template=${template}`, "--json"], { stdio: "ignore" });
   }, spec.seed === undefined ? null : { name: spec.seed.name, write: (projectDir) => writeSurfaceSeed(spec.seed!, projectDir, rw) });
   env["RW_SEEDED_PROFILE"] = fixture.profile;
   env["RW_DOCUMENTS_DIR"] = fixture.documents;
   env["RW_BAR_CAPTURE_DIR"] = dir;
+  env["RW_BAR_SAVE_DIR"] = fixture.saves;
   try {
-    const run = await runPage(surfaceDesktopArgs(id, dir, drive, fixture.project), env, 480_000);
+    const run = await runPage(surfaceDesktopArgs(id, dir, drive, fixture.project, fixture.saves), env, 480_000);
     let probe: SurfaceProbe;
     try {
       probe = JSON.parse(readFileSync(join(dir, "probe.json"), "utf8")) as SurfaceProbe;
@@ -284,10 +355,15 @@ async function captureSurface(id: SurfaceId, dir: string, packets: boolean): Pro
       return "failed";
     }
     if (probe.drive !== undefined) writeFileSync(join(dir, "drive.json"), stableStringify(probe.drive));
-    const { pass, lines } = surfaceReport(id, spec, probe);
-    if (packets && pass && probe.capture !== undefined) {
+    const { pass, lines } = surfaceReport(id, spec, probe, probe.capture !== undefined && existsSync(join(dir, "capture.png")));
+    lines.push(`  sidecar ${sidecar}${noStep ? " (RW_BAR_NO_STEP=1: the plain build stands in; critics are told)" : ""} ${rw}`);
+    if (pass) {
+      const manifest = writeCaptureManifest(dir, { commit: headCommit(), surface: id, sidecar, no_step: noStep });
+      lines.push(`  manifest commit ${manifest.commit.slice(0, 12)}, capture sha256 ${manifest.capture_sha256.slice(0, 12)}`);
+    }
+    if (packets && pass) {
       const out = join(dir, "packet");
-      buildSurfacePacket({ surface: id, capture: join(dir, "capture.png"), out });
+      buildSurfacePacket({ surface: id, capture: join(dir, "capture.png"), out, sidecar, ...(noStep ? { notes: [NO_STEP_NOTE] } : {}) });
       lines.push(`  packet ${out}`);
     }
     const text = lines.join("\n");
@@ -489,7 +565,7 @@ async function main(argv: string[]): Promise<number> {
   for (const id of surfaces) {
     const outcome = await captureSurface(id, join(out, id), packets);
     if (outcome === "failed") failed++;
-    else if (outcome === "not-built") notBuilt++;
+    else if (outcome === "not-built" || outcome === "unmet") notBuilt++;
   }
   // A request for an undelivered surface did not produce what was asked, so it is never exit 0; 3 tells it apart from a failed capture.
   if (failed > 0) return 1;

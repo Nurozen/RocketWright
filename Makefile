@@ -45,14 +45,17 @@ RW_TARGET = $(abspath $(or $(CARGO_TARGET_DIR),target))
 RW_DEBUG_BIN = $(RW_TARGET)/debug/rocketwright
 RW_PLAIN_BIN = $(RW_TARGET)/rw-plain/rocketwright
 RW_DOUBLES_BIN = $(RW_TARGET)/rw-doubles/rocketwright
-# $(call install_bin,<dest>,<want doubles: yes|no>): copies the fresh
-# target/debug build to <dest> atomically, after checking its --version names
-# (or does not name) `doubles`, so a concurrent cargo build of the other
-# feature set cannot slip in.
+RW_STEP_BIN = $(RW_TARGET)/rw-step/rocketwright
+# $(call install_bin,<dest>,<want doubles: yes|no>[,<feature it must name>]):
+# copies the fresh target/debug build to <dest> atomically, after checking its
+# --version names (or does not name) `doubles`, and names the third argument
+# when one is given, so a concurrent cargo build of another feature set
+# cannot slip in.
 define install_bin
 	@v=$$("$(RW_DEBUG_BIN)" --version) || exit 1; \
 	case "$$v" in *doubles*) has=yes ;; *) has=no ;; esac; \
 	if [ "$$has" != "$(2)" ]; then echo "make: $(RW_DEBUG_BIN) is '$$v' (want doubles=$(2)); rerun" >&2; exit 1; fi; \
+	if [ -n "$(3)" ]; then case "$$v" in *"$(3)"*) ;; *) echo "make: $(RW_DEBUG_BIN) is '$$v' (want $(3)); rerun" >&2; exit 1 ;; esac; fi; \
 	mkdir -p "$(dir $(1))" && cp "$(RW_DEBUG_BIN)" "$(1).tmp.$$$$" && mv -f "$(1).tmp.$$$$" "$(1)"
 endef
 
@@ -69,7 +72,7 @@ endef
 
 .PHONY: help env-check check check-fast check-rust check-ts check-cea schema schema-check merge-gate audit docs-check test-gpu \
 	e2e wasm dev bombadil bombadil-replay bombadil-campaign parity cea-tables cea-data seed-fixture \
-	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles vendor-lecturn
+	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
 
 help:
 	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity"
@@ -94,6 +97,8 @@ check-rust:
 	$(CARGO) clippy --workspace --all-targets -- -D warnings
 	$(CARGO) test --workspace
 	$(CARGO) test -p rw-liquid --features acceptance
+	$(MAKE) solid-wasm-test
+	$(MAKE) check-scripts
 	$(MAKE) audit
 	$(MAKE) docs-check
 
@@ -102,6 +107,14 @@ check-rust:
 bin-plain:
 	$(CARGO) build -q -p rw-cli --bin rocketwright
 	$(call install_bin,$(RW_PLAIN_BIN),no)
+
+# The plain CLI with the STEP backend (`--features step`, R9.9) at
+# RW_STEP_BIN, for the STEP bar captures and anything that exports STEP.
+# Needs the OpenCascade install `make occt` builds; fails unless --version
+# names `step`.
+bin-step:
+	$(CARGO) build -q -p rw-cli --features step --bin rocketwright
+	$(call install_bin,$(RW_STEP_BIN),no,step)
 
 # The `doubles` CLI at RW_DOUBLES_BIN, which every TS suite and e2e spec
 # shares through RW_SIDECAR_BIN (their own cargo fallbacks only run outside make).
@@ -158,6 +171,29 @@ $(LECTURN_STAMP): vendor/lecturn/PIN scripts/vendor-lecturn.sh app/packages/ui/g
 	  *) echo "make: LECTURN_INSTALL must be update, frozen or none" >&2; exit 2 ;; \
 	esac
 
+# OpenCascade for the `step` feature (R9.9): scripts/build-occt.sh fetches the
+# pristine upstream source pinned in third_party/occt/PIN (tarball checked by
+# sha256, else the pinned commit by git) and builds it into one prefix per
+# link kind under RW_OCCT_ROOT, the one variable the linking build scripts
+# read. Needs a C++17 compiler and cmake; nothing else in the repo needs this
+# target. The script decides what is current: each prefix's .stamp holds its
+# key (the pin plus every configure option), and a kind whose key matches is
+# a no-op. The stamps are not make targets, so RW_OCCT_ROOT may hold spaces
+# (make splits target names on them); every recipe here quotes it.
+#   OCCT_KINDS=static   build one kind (default: static shared)
+#   FORCE=1             rebuild
+RW_OCCT_ROOT ?= $(CURDIR)/third_party/occt/install
+OCCT_KINDS ?= static shared
+.PHONY: occt check-scripts
+occt:
+	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" $(if $(FORCE),FORCE=1) scripts/build-occt.sh $(OCCT_KINDS)
+
+# Shell tests of the scripts that act on folders outside target/: build-occt.sh
+# never replaces a folder it did not make, and an install path with spaces works.
+check-scripts:
+	scripts/step/build-occt-test.sh
+	scripts/build-occt-recipe-test.sh
+
 # Prerequisites run left to right (no -j): Rust, schema drift, wasm, then TS
 # (schema-check and check-ts vendor Lecturn first when its stamp is stale).
 check-fast: check-rust schema-check wasm check-ts
@@ -186,6 +222,55 @@ check-cea:
 	$(CARGO) clippy -p rw-cli --features cea --all-targets -- -D warnings && \
 	$(CARGO) test -p rw-cli --features cea --test liquid_flow
 
+# The STEP kernel (plan 6.2, 6.3a, R9.6, R9.9), what the CI `step` job runs:
+# scripts/step/check.sh lints rw-occt-sys with the `step` feature, runs its
+# tests twice (the ten reference solids, the failure probes, the kit's
+# lowered programs, the subprocess check that the kernel prints nothing) and
+# requires the two runs' STEP files to agree byte for byte, then measures and
+# runs the linked probe, then lints and tests STEP export through rw-project
+# and the CLI (tests/export_step.rs). Needs the OpenCascade install `make occt` builds
+# (RW_OCCT_ROOT, RW_OCCT_LINK). Required on macOS and in CI; elsewhere it
+# skips with a message when the install is missing.
+.PHONY: check-step
+check-step:
+	@if [ ! -f "$(RW_OCCT_ROOT)/$${RW_OCCT_LINK:-static}/include/opencascade/Standard_Version.hxx" ]; then \
+	  if [ "$$(uname)" = Darwin ] || [ -n "$${CI:-}" ]; then \
+	    echo "check-step: no OpenCascade install under $(RW_OCCT_ROOT); run make occt" >&2; exit 1; \
+	  fi; \
+	  echo "check-step: skipped (no OpenCascade install; non-gating outside macOS)"; exit 0; \
+	fi; \
+	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" CARGO="$(CARGO)" scripts/step/check.sh
+
+# The STEP backend with OpenCascade as shared libraries (R9.9, the
+# RW_OCCT_LINK=shared option): scripts/step/shared.sh builds the STEP tests
+# and the CLI that way in target/rw-occt-shared, moves them with the
+# OpenCascade libraries (scripts/step/stage-shared.sh) into
+# target/step/shared/reloc, shows the loader finding every library there
+# (otool -L and dyld, or ldd), runs the tests from there, and requires the
+# ten reference solids and the seven B5 exports to be byte-identical to the
+# static build's. Needs both installs `make occt` builds. Not part of any
+# gate; the `step-shared` CI job runs it by hand (workflow_dispatch).
+.PHONY: check-step-shared
+check-step-shared:
+	CARGO="$(CARGO)" scripts/step/shared.sh
+
+# The ten reference solids of tests/cases.rs alone (R9.11), on OpenCascade or,
+# with RW_STEP_KERNEL_CANDIDATE=/path/to/lib<name>.a, on another B-rep kernel
+# that implements the C ABI of crates/rw-occt-sys/include/rwocc.h: the crate
+# then links that library instead of the shim and OpenCascade (the doc of
+# crates/rw-occt-sys/src/lib.rs). A candidate skips only the test that the
+# pinned OpenCascade is linked. Release profile, as check-step builds it.
+# Not part of any gate.
+.PHONY: step-kernel-cases
+step-kernel-cases:
+	@if [ -z "$(RW_STEP_KERNEL_CANDIDATE)" ] && \
+	    [ ! -f "$(RW_OCCT_ROOT)/$${RW_OCCT_LINK:-static}/include/opencascade/Standard_Version.hxx" ]; then \
+	  echo "step-kernel-cases: no OpenCascade install under $(RW_OCCT_ROOT); run make occt or set RW_STEP_KERNEL_CANDIDATE" >&2; exit 1; \
+	fi
+	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" $(if $(RW_STEP_KERNEL_CANDIDATE),RW_STEP_KERNEL_CANDIDATE="$(RW_STEP_KERNEL_CANDIDATE)") \
+	  $(CARGO) test -p rw-occt-sys --features step --release --test cases -- --test-threads=1 --nocapture \
+	  $(if $(RW_STEP_KERNEL_CANDIDATE),--skip links_the_pinned_kernel)
+
 merge-gate: check-fast e2e
 
 # Clean-room and purity gate (M1.3, docs/dev/clean-room.md).
@@ -205,6 +290,36 @@ docs-check: bin-plain
 # asserting the wasm-bindgen CLI equals the crate pin.
 wasm:
 	scripts/build-wasm.sh
+
+# Part export gives the same bytes on wasm32 as natively. `solid-wasm` builds
+# crates/rw-solid/examples/wasm_eval.rs as a bare wasm32 module: no
+# wasm-bindgen, and the dev profile, which builds the boolean kernel at
+# opt-level 3 exactly as the native tests have it. `solid-wasm-test` then runs
+# crates/rw-solid/tests/wasm_native.rs with the module's path: under Node
+# (scripts/solid-wasm-run.mjs) the module evaluates the committed trees of
+# crates/rw-solid/tests/trees/, and every hash must equal the native one.
+# RW_SOLID_WASM_REQUIRED=1 makes a missing module a failure; a bare
+# `cargo test` has neither variable and prints that the comparison was skipped.
+SOLID_WASM = $(RW_TARGET)/wasm32-unknown-unknown/debug/examples/wasm_eval.wasm
+.PHONY: solid-wasm solid-wasm-test
+solid-wasm:
+	$(CARGO) build -p rw-solid --example wasm_eval --target wasm32-unknown-unknown
+solid-wasm-test: solid-wasm
+	RW_SOLID_WASM="$(SOLID_WASM)" RW_SOLID_WASM_REQUIRED=1 $(CARGO) test -p rw-solid --test wasm_native -- --nocapture
+
+# rw-solid's mesh kernel (the manifold-rust port) against upstream C++
+# Manifold (R7.8). scripts/kernel-diff/run.sh fetches the manifold-3d npm
+# package at a pinned version and integrity into target/kernel-diff/ (never a
+# dependency of the workspace or of app/), evaluates the trees of
+# crates/rw-solid/tests/trees/ with rw-solid (examples/kernel_diff.rs), runs
+# the same booleans on the same leaf meshes upstream
+# (scripts/kernel-diff/compare.mjs), and fails when volume, area, bounding box
+# or shell count differ past the tolerances stated there. Rerun it whenever
+# the manifold-rust pin moves. Needs node, and the network on its first run.
+# Not part of any gate.
+.PHONY: kernel-diff
+kernel-diff:
+	CARGO="$(CARGO)" scripts/kernel-diff/run.sh
 
 # M1.9 GPU gate; needs a logged-in GUI session (not part of check-fast).
 test-gpu:
@@ -310,10 +425,19 @@ bar:
 # (tests/bar/surfaces.json, app/e2e/capture/surfaces/) into
 # dist/bar-visual/<surface>/ with a critic packet; a surface no step has built
 # yet is reported, not captured, and the run exits non-zero.
+# A surface whose sidecar is `step` runs on RW_SIDECAR_STEP_BIN and a `plain`
+# one on RW_SIDECAR_PLAIN_BIN (docs/dev/bar-tooling.md); each defaults to
+# RW_STEP_BIN (`make bin-step`) and RW_PLAIN_BIN when that file exists, and
+# a relative value is taken from the repository root, so one run captures
+# both kinds.
 # Needs a GUI session (Electron window).
+bar_abs = p=$(1); [ -z "$$p" ] || [ "$${p\#/}" != "$$p" ] || p="$$PWD/$$p"; printf %s "$$p"
 bar-visual: vendor-lecturn wasm bin-plain
 	$(PNPM) --filter @rw/web build
-	$(lecturn_env) RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" node app/e2e/bar/visual.ts $(if $(SURFACES),--surfaces "$(SURFACES)",) $(if $(PAGES),--pages "$(PAGES)",$(if $(SURFACES),,--pages 01)) --rows "$(or $(ROWS),shell)" \
+	$(lecturn_env) RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(DEV_SIDECAR)}" \
+	  RW_SIDECAR_STEP_BIN="$$($(call bar_abs,"$${RW_SIDECAR_STEP_BIN:-$(wildcard $(RW_STEP_BIN))}"))" \
+	  RW_SIDECAR_PLAIN_BIN="$$($(call bar_abs,"$${RW_SIDECAR_PLAIN_BIN:-$(wildcard $(RW_PLAIN_BIN))}"))" \
+	  node app/e2e/bar/visual.ts $(if $(SURFACES),--surfaces "$(SURFACES)",) $(if $(PAGES),--pages "$(PAGES)",$(if $(SURFACES),,--pages 01)) --rows "$(or $(ROWS),shell)" \
 	  $(if $(filter 1 true yes,$(FIDELITY)),--fidelity,) $(if $(BC),--bc "$(BC)",) $(if $(MILESTONE),--milestone "$(MILESTONE)",)
 # B2 parity scoreboard (M1.16): report mode exits 0; GATE=1 fails on any
 # non-passing toleranced generic-matrix row. CASE=1|2..7, KEYS=apogee_m,...
@@ -369,18 +493,23 @@ bar-b2-live:
 	  $(if $(OUT),--out "$(OUT)",) $(if $(PROVIDER),--provider $(PROVIDER),) $(if $(MODEL),--model "$(MODEL)",) \
 	  $(if $(TRIALS),--trials $(TRIALS),) $(if $(PATHS),--paths $(PATHS),) $(if $(TIMEOUT_MIN),--timeout-min $(TIMEOUT_MIN),)
 # B3 kit (M2.11, D8, D20): dist/kit/ with the release CLI built with native
-# CEA (+ `rw` symlink) and its relocatable databases (share/rocketwright/cea/),
-# the unsigned electron-builder `rocketwright-render` app, the skill docs, and
+# CEA and the STEP backend (`--features cea,step`, D16) (+ `rw` symlink) and
+# its relocatable databases (share/rocketwright/cea/), the unsigned
+# electron-builder `rocketwright-render` app, the skill docs, and
 # dist/kit/data/ (the example .ork from ../openrocket, the cached variant from
 # tests/oracle/cache/, the case-1 golden; the first two are maintainer-only
-# inputs, docs/dev/environment.md). Fails naming any missing input.
+# inputs, docs/dev/environment.md). Fails naming any missing input, including
+# the OpenCascade install `make occt` builds.
 # Ends with scripts/kit/test-kit.sh: the kit binary designs a custom
-# N2O(L)/IPA(L) engine through native CEA with no env and no repo paths.
+# N2O(L)/IPA(L) engine through native CEA and exports a STEP part, with no env
+# and no repo paths.
 #   RW_KIT_NO_DATA=1  no data/ (the release kit: CI has neither .ork input)
 kit:
 	CARGO="$(CARGO)" scripts/kit/build-kit.sh
 
-# Desktop release (docs/dev/releasing.md): the release CLI (no doubles), the
+# Desktop release (docs/dev/releasing.md): the release CLI (no doubles, with
+# the STEP backend: `--features step`, D16; needs the OpenCascade install
+# `make occt` builds, and package.ts fails unless --version names `step`), the
 # WASM core and the web bundle, then scripts/desktop/package.ts stages the app
 # (bundled main and server, a clean install of the vendored Lecturn kit with
 # @cursor/sdk left out) and runs electron-builder for this host into
@@ -389,6 +518,6 @@ kit:
 #   VERSION=x.y.z the app version (default app/apps/desktop/package.json)
 #   SIGNED=1      sign and notarize (macOS; the CSC_* and APPLE_API_* env, see the doc)
 package: vendor-lecturn wasm
-	$(CARGO) build --release -p rw-cli --bin rocketwright
+	$(CARGO) build --release -p rw-cli --features step --bin rocketwright
 	$(PNPM) --filter @rw/web build
 	node scripts/desktop/package.ts $(if $(TARGETS),--targets "$(TARGETS)",) $(if $(VERSION),--version "$(VERSION)",) $(if $(SIGNED),--signed,)

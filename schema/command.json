@@ -491,7 +491,7 @@
         "command",
         "input"
       ],
-      "description": "Export ork/rasp/glb/stl/csv (rw export)."
+      "description": "Export the rocket or a run (ork/rasp/glb/stl/csv) or parts (stl/3mf/step/dxf/svg) (rw export)."
     },
     {
       "type": "object",
@@ -603,6 +603,7 @@
   "$defs": {
     "ProjectCreateIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": [
@@ -645,6 +646,7 @@
     },
     "ProjectRenameIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "name": {
           "type": "string",
@@ -709,6 +711,7 @@
     },
     "ModelPatchIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "ops": {
           "type": "array",
@@ -850,6 +853,7 @@
     },
     "ComponentAddIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "id": {
           "type": "string",
@@ -3619,6 +3623,7 @@
     },
     "ComponentRemoveIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "id": {
           "type": "string"
@@ -3646,6 +3651,7 @@
     },
     "ComponentMoveIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "id": {
           "type": "string"
@@ -4058,6 +4064,7 @@
     },
     "RunDeleteIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "run": {
           "type": "string",
@@ -4182,6 +4189,7 @@
     },
     "HistoryRestoreIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "version": {
           "type": "string"
@@ -4197,6 +4205,7 @@
     },
     "ImportFileIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "path": {
           "type": "string"
@@ -4223,13 +4232,17 @@
     },
     "ExportFileIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "format": {
           "$ref": "#/$defs/ExportFormat"
         },
         "path": {
-          "type": "string",
-          "description": "Output path, project-relative (or absolute inside the project)."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Output path, project-relative (or absolute inside the project). A part\nexport of several solids to `stl`, `step`, `dxf` or `svg` needs a\ndirectory (existing, or ending in `/`); any export to a directory\nwrites its file, or files, inside it. Optional only with `dry_run`."
         },
         "config": {
           "type": [
@@ -4247,11 +4260,154 @@
         "allow_outside": {
           "type": "boolean",
           "description": "Reserved for the person's own export: `rw export --allow-outside` and\nthe app's File > Export. Refused on an agent's call."
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold.\n`include_children`, `merge`, `instances`, `placement` and `bed` choose\nor place parts and need `components`; `tolerance`, `tab_slots`,\n`slot_clearance` and `min_wall` also apply to the whole rocket as\n`stl` or `3mf`; `dry_run` and `approved` apply to every export."
+        },
+        "include_children": {
+          "type": "boolean",
+          "description": "Also export the parts mounted on and inside each selected component."
+        },
+        "merge": {
+          "type": "boolean",
+          "description": "Union the whole selection into one solid, named after the first id."
+        },
+        "instances": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportInstances"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default `one`."
+        },
+        "placement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportPlacement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Default `print`."
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default); `\"0.001 mm\"` to `\"1 mm\"`."
+        },
+        "tab_slots": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Cut a slot in a parent for each fin tab that enters it. Default true."
+        },
+        "slot_clearance": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Clearance added to each side of a tab slot, e.g. `\"0.2 mm\"`; default\n`0`, at most `\"2 mm\"`."
+        },
+        "min_wall": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Walls, plates and fins thinner than this are reported as a warning.\nDefault `\"0.8 mm\"`."
+        },
+        "bed": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+              },
+              {
+                "const": 0
+              }
+            ],
+            "x-unit-dimension": "length",
+            "x-expr": true
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Printer bed `[x, y, z]`; a solid larger than it in `print` placement\nis reported as a warning. Default `\"256 mm\"` each way."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Compute the export and return the full result, but write nothing.\n`path` may then be omitted; the result's paths are bare file names."
+        },
+        "approved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExportApproval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The `approval` of the dry run the person approved, sent back as it\ncame. The export then writes only if the model, its files and its\noptions are still the ones that dry run reported; otherwise it is a\n`conflict` error and nothing is written. Optional: without it the export writes\nwhat the current model gives."
         }
       },
       "required": [
-        "format",
-        "path"
+        "format"
       ]
     },
     "ExportFormat": {
@@ -4261,8 +4417,58 @@
         "rasp",
         "glb",
         "stl",
-        "csv"
-      ]
+        "csv",
+        "3mf",
+        "step",
+        "dxf",
+        "svg"
+      ],
+      "description": "A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold\nthe whole rocket or a run; `stl` and `3mf` (one file, one object per\nsolid) hold the whole rocket, or parts when `components` is given;\n`step` (exact solids), `dxf` and `svg` (the 1:1 outline of a flat part,\nin millimetres) hold parts only. `step` is listed in every build; one without\nthe STEP backend answers \"this build cannot write STEP\"."
+    },
+    "ExportInstances": {
+      "type": "string",
+      "enum": [
+        "one",
+        "all"
+      ],
+      "description": "Which instances of a multi-instance component (a fin set) a part export\nwrites: `one` instance, or `all`, each as its own solid named `<id>-<n>`\nfrom 1."
+    },
+    "ExportPlacement": {
+      "type": "string",
+      "enum": [
+        "print",
+        "design"
+      ],
+      "description": "The frame a part export's solids are written in. `print`: ready for the\nprinter, each solid resting on z = 0 and centred on the X and Y origin.\n`design`: the rocket's body frame, untouched, so parts exported\nseparately reassemble in CAD."
+    },
+    "ExportApproval": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model_hash": {
+          "type": "string",
+          "description": "The evaluated model's `model_hash`.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The bare names of the files, in the order written (`fins-1.stl`,\n`fins-2.stl`; `rocket.glb` for a whole-rocket export), whatever\nfolder or file `path` names."
+        },
+        "options_digest": {
+          "type": "string",
+          "description": "Opaque: a digest of the options the dry run resolved (format, parts,\nconfiguration, placement, tolerance, slots and every other option,\ndefaults filled in). Send it back unchanged.",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "model_hash",
+        "files",
+        "options_digest"
+      ],
+      "description": "What a dry run computed, for binding the write the person approves to\nit: the model it read, the files it would write and the options it\nresolved. A dry run returns it\nas `approval`; the write sends it back as `approved`."
     },
     "SchemaGetIn": {
       "type": "object",
@@ -4321,6 +4527,7 @@
     },
     "CfdImportIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "path": {
           "type": "string",
@@ -4403,6 +4610,7 @@
     },
     "ThrustcurveFetchIn": {
       "type": "object",
+      "additionalProperties": false,
       "properties": {
         "motor": {
           "type": "string",

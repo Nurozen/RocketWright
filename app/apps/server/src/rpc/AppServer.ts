@@ -58,6 +58,7 @@ import {
   type BrokerCapabilities,
   type BrokerOp,
   type BrokerResponse,
+  type ExportPreview,
   type JsonObject,
   type MutationOut,
   type ProjectInfo,
@@ -85,7 +86,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { componentRemoveArgs, exportFileArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -561,6 +562,8 @@ export class AppServer {
       }
       const params = frame.params ?? {};
       if (!isObject(params)) throw new RpcFail("invalid_params", "params must be an object");
+      // Here, for every method: a handler reads only the fields it knows, so an unknown one would otherwise be dropped silently.
+      checkFields(method as RpcMethod, params);
       const h = this.handlers[method as RpcMethod] as Handler<RpcMethod>;
       const result = await h(conn, params, (fn) => deferred.push(fn));
       conn.send({ kind: "response", id, ok: true, result } as ServerFrame);
@@ -698,11 +701,7 @@ export class AppServer {
 
     "engine.simulate": (_c, params) => this.hostOf(params).engineSimulate(str(params, "engine"), optStr(params, "duration")),
 
-    "cfd.import": (_c, params) => {
-      const study = optStr(params, "study");
-      if (params.dry_run !== undefined && typeof params.dry_run !== "boolean") throw new RpcFail("invalid_params", "dry_run: expected a boolean");
-      return this.hostOf(params).cfdImport({ path: str(params, "path"), ...(study === undefined ? {} : { study }), ...(params.dry_run === true ? { dry_run: true } : {}) });
-    },
+    "cfd.import": (_c, params) => this.hostOf(params).cfdImport(cfdImportArgs(params)),
 
     "cfd.list": (_c, params) => this.hostOf(params).cfdList(),
 
@@ -722,14 +721,19 @@ export class AppServer {
       const args = exportFileArgs(params);
       // Writing outside the project needs main's role-bound socket (D11); the page's token alone must not write anywhere (D18).
       if (args.allow_outside === true && conn.role !== "main") throw new RpcFail("forbidden", "export.file: allow_outside is refused on this socket");
-      return this.hostOf(params).tool<schema.ExportOut>("export_file", { ...args, path: expandHome(args.path) });
+      // A dry run may come without a path (it writes nothing); the part options pass through as checked.
+      const path = args.path === undefined || args.path === null ? {} : { path: expandHome(args.path) };
+      return this.hostOf(params).tool<schema.ExportOut>("export_file", { ...args, ...path });
     },
+
+    // Read only and never the agent's: the sidecar's unlisted `export_preview` meshes the solids a dry run would report.
+    "export.preview": (_c, params) => this.hostOf(params).tool<ExportPreview>("export_preview", { ...exportPreviewArgs(params) }),
 
     render: (_c, params) => this.hostOf(params).tool<schema.RenderResult>("render", { ...renderArgs(params) }),
 
     "motor.search": (_c, params) => this.hostOf(params).tool<schema.MotorSearchOut>("motor_search", { ...motorSearchArgs(params) }),
 
-    "motor.show": (_c, params) => this.hostOf(params).tool<schema.MotorShowOut>("motor_show", { id: str(params, "id") }),
+    "motor.show": (_c, params) => this.hostOf(params).tool<schema.MotorShowOut>("motor_show", { ...motorShowArgs(params) }),
 
     "run.delete": (_c, params) => this.hostOf(params).deleteRun(str(params, "run"), optBool(params, "dry_run") ?? false),
 

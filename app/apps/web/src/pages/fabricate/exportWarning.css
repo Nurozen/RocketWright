@@ -1,0 +1,20 @@
+/* An export warning (mockup 08): a tinted banner, its lead in the warning colour. */
+.rw-ui-banner.rw-export-warning {
+  align-items: flex-start;
+  border-color: var(--rw-warning);
+  background: color-mix(in srgb, var(--rw-warning) 7%, var(--rw-panel));
+  line-height: 1.45;
+}
+
+.rw-export-warning .rw-ui-banner__icon {
+  padding-top: 1px;
+}
+
+.rw-export-warning .rw-ui-banner__text {
+  padding: 5px 0;
+}
+
+.rw-export-warning__lead {
+  color: var(--rw-warning);
+  font-weight: var(--rw-font-weight-strong);
+}

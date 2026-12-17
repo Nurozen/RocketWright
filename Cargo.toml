@@ -5,6 +5,7 @@ members = [
     "crates/rw-units",
     "crates/rw-model",
     "crates/rw-geom",
+    "crates/rw-solid",
     "crates/rw-mass",
     "crates/rw-aero",
     "crates/rw-atmos",
@@ -20,15 +21,19 @@ members = [
     "crates/rw-project",
     "crates/rw-cli",
     "crates/rw-cea-sys",
+    "crates/rw-occt-sys",
     # wasm + tooling
     "crates/rw-wasm",
     "crates/xtask",
 ]
 # rw-cea-sys needs gfortran + the vendored CEA build; build it explicitly with -p.
+# rw-occt-sys is inert without its `step` feature, which needs a C++ compiler
+# and the OpenCascade install `make occt` builds; test it with -p as well.
 default-members = [
     "crates/rw-units",
     "crates/rw-model",
     "crates/rw-geom",
+    "crates/rw-solid",
     "crates/rw-mass",
     "crates/rw-aero",
     "crates/rw-atmos",
@@ -57,6 +62,7 @@ license = "AGPL-3.0-or-later"
 rw-units = { path = "crates/rw-units" }
 rw-model = { path = "crates/rw-model" }
 rw-geom = { path = "crates/rw-geom" }
+rw-solid = { path = "crates/rw-solid" }
 rw-mass = { path = "crates/rw-mass" }
 rw-aero = { path = "crates/rw-aero" }
 rw-atmos = { path = "crates/rw-atmos" }
@@ -84,6 +90,11 @@ gltf-json = { version = "1.4.1", features = ["names", "extras"] }
 csv = "1.4.0"
 quick-xml = { version = "0.42.0", features = ["serialize"] }
 json-patch = "4.2.0"
+# Pure-Rust math for part export (rw-geom `det.rs`, rw-solid): the same bits on
+# macOS arm64, Linux x86_64 and wasm32, which platform sin/cos/acos/powf are not.
+# No default features: the `arch` paths are left out so every target runs the
+# same code.
+libm = { version = "0.2.16", default-features = false }
 
 # wasm
 wasm-bindgen = "=0.2.129" # must equal `wasm-bindgen --version` (asserted by make wasm / env-check)
@@ -116,8 +127,28 @@ proptest = { version = "1.11.0", default-features = false, features = ["std"] } 
 uom = { version = "0.38.0", default-features = false, features = ["f64", "si", "std"] } # rw-units cross-check
 assert_cmd = "2.2.2" # rw-cli end-to-end tests (dev-dependency only)
 
-# manifold3d 0.4.1 (native-only section cuts) is intentionally absent: workspace
-# dependencies cannot be `optional`; a crate that needs it declares it directly.
+# `manifold-rust` (the mesh boolean kernel behind part export) is intentionally
+# absent: `crates/rw-solid/Cargo.toml` is the only manifest that may name it
+# (`cargo xtask audit`, layering), so it is declared there with its exact pin.
+
+# Part export runs the boolean kernel inside `rocketwright`. Unoptimised it is
+# too slow for `make dev`, the e2e specs and the kernel's own tests, so the dev
+# and test profiles build it, its arithmetic dependencies and `rw-solid` at
+# full speed. Everything else stays at the dev default.
+[profile.dev.package.rw-solid]
+opt-level = 3
+[profile.dev.package.manifold-rust]
+opt-level = 3
+[profile.dev.package.clipper2-rust]
+opt-level = 3
+[profile.dev.package.dashu-base]
+opt-level = 3
+[profile.dev.package.dashu-int]
+opt-level = 3
+[profile.dev.package.dashu-ratio]
+opt-level = 3
+[profile.dev.package.num-modular]
+opt-level = 3
 
 # `make wasm` (M1.32): size-tuned build of rw-wasm (budget 1.5 MB, asserted
 # by scripts/build-wasm.sh). Native release builds are unaffected.

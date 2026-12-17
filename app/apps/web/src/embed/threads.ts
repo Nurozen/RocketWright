@@ -34,7 +34,7 @@ export interface RailThread {
   subtitle?: string;
 }
 
-const PAGE_IDS: readonly PageId[] = ["assembly", "components", "configurations", "results", "liquid", "propulsion-sim"];
+const PAGE_IDS: readonly PageId[] = ["assembly", "components", "configurations", "fabricate", "results", "liquid", "propulsion-sim"];
 const isPageId = (v: string): v is PageId => (PAGE_IDS as readonly string[]).includes(v);
 
 /** `{"page":…}` / `{"artifact":…}` appData, or null when absent or not RocketWright's. */

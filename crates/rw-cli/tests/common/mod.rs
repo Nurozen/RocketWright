@@ -54,6 +54,79 @@ pub fn repo_root() -> PathBuf {
         .unwrap()
 }
 
+/// True when `RW_BLESS=1`: goldens are rewritten instead of compared.
+pub fn blessing() -> bool {
+    std::env::var("RW_BLESS").ok().as_deref() == Some("1")
+}
+
+/// Compares `actual` with the text golden `dir/name`, or writes it with
+/// `RW_BLESS=1`.
+pub fn golden(dir: &Path, name: &str, actual: &str) {
+    let p = dir.join(name);
+    if blessing() {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(&p, actual).unwrap();
+        return;
+    }
+    let want = std::fs::read_to_string(&p)
+        .unwrap_or_else(|_| panic!("missing golden {name}; run with RW_BLESS=1"));
+    assert_eq!(actual, want, "golden {name} differs (RW_BLESS=1 to update)");
+}
+
+/// The committed list of part-export sha256 goldens, shared by the test
+/// binaries that export parts: one line `<sha256>  <owner>:<key>` per file,
+/// sorted. Each test owns the lines of its `owner` and compares only those;
+/// `RW_BLESS=1` rewrites only those and keeps every other owner's lines.
+pub fn export_goldens_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/export/sha256.txt")
+}
+
+/// Holds `actual` (key to sha256) against `owner`'s lines of
+/// [`export_goldens_path`]. On a mismatch the message lists every line
+/// that differs, is missing or is extra.
+pub fn export_goldens(owner: &str, actual: &std::collections::BTreeMap<String, String>) {
+    let path = export_goldens_path();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let prefix = format!("{owner}:");
+    let mut kept: Vec<String> = Vec::new();
+    let mut want = std::collections::BTreeMap::new();
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let (sha, key) = line
+            .split_once("  ")
+            .unwrap_or_else(|| panic!("bad golden line `{line}` in {}", path.display()));
+        match key.strip_prefix(&prefix) {
+            Some(k) => {
+                want.insert(k.to_string(), sha.to_string());
+            }
+            None => kept.push(line.to_string()),
+        }
+    }
+    if blessing() {
+        kept.extend(actual.iter().map(|(k, sha)| format!("{sha}  {prefix}{k}")));
+        kept.sort_by(|a, b| a[66..].cmp(&b[66..]));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, kept.join("\n") + "\n").unwrap();
+        return;
+    }
+    let mut wrong = Vec::new();
+    for (k, sha) in actual {
+        match want.get(k) {
+            Some(w) if w == sha => {}
+            Some(w) => wrong.push(format!("changed {owner}:{k}: committed {w}, got {sha}")),
+            None => wrong.push(format!("new {owner}:{k}: {sha}")),
+        }
+    }
+    for k in want.keys().filter(|k| !actual.contains_key(*k)) {
+        wrong.push(format!("gone {owner}:{k}"));
+    }
+    assert!(
+        wrong.is_empty(),
+        "part-export bytes differ from {} (RW_BLESS=1 rewrites this owner's lines after a reviewed change):\n{}",
+        path.display(),
+        wrong.join("\n")
+    );
+}
+
 /// A short temp project dir (Unix socket paths are limited to ~104 bytes).
 pub struct TempProject(pub PathBuf);
 impl TempProject {
@@ -240,7 +313,9 @@ impl Sidecar {
 
     /// Starts with extra environment variables (test hooks).
     pub fn start_env(project: &Path, env: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rocketwright"))
+        // Read at run time, as `Command::cargo_bin` does, so a relocated test
+        // binary runs the relocated `rocketwright` (`make check-step-shared`).
+        let mut child = Command::new(assert_cmd::cargo::cargo_bin("rocketwright"))
             .args(["mcp", "--project"])
             .arg(project)
             .envs(env.iter().copied())

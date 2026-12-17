@@ -1,0 +1,4 @@
+# A small model with one tank of each end cap, for the part-export sweep
+# (crates/rw-cli/tests/export_parts.rs).
+format = 1
+name = "Tanks"

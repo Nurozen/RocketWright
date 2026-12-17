@@ -1,7 +1,8 @@
 import type { DesktopBridge, DesktopCommand, ProjectInfo, RecentProject } from "@rw/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { createBrowserHost, createPathPrompts } from "./browserHost.ts";
+import { browserExportRefusal, createBrowserHost, createPathPrompts } from "./browserHost.ts";
 import { createElectronHost } from "./electronHost.ts";
+import { RpcCallError } from "../state/rpc.ts";
 import { hostFor, type PathPrompt, type PathPromptRequest } from "./HostApi.ts";
 
 const PROJECT: ProjectInfo = { projectId: "p1", dir: "/work/rocket", name: "Rocket" };
@@ -266,6 +267,28 @@ describe("export", () => {
     expect(write.mock.calls).toEqual([["exports/typed.ork"]]);
     expect(asked[0]).toMatchObject({ kind: "save", title: "Export", defaultPath: "exports/a.ork" });
     expect(asked[0]?.hint).toContain("inside the project");
+  });
+
+  it("in a browser, refuses STEP and several files before asking anything", async () => {
+    const prompt = vi.fn<PathPrompt>(() => Promise.resolve("exports/x"));
+    const write = vi.fn<(path: string) => Promise<typeof OUT>>(() => Promise.resolve(OUT));
+    const host = createBrowserHost(prompt);
+    await expect(host.exportFile({ projectId: "p1", format: "step", fileNames: ["nose.step"] }, write)).rejects.toThrow("STEP export needs the desktop app");
+    await expect(host.exportFile({ projectId: "p1", format: "stl", fileNames: ["fins-1.stl", "fins-2.stl", "fins-3.stl"] }, write)).rejects.toThrow("writes 3 files");
+    expect(prompt).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(browserExportRefusal("stl", ["nose.stl"])).toBeNull();
+    expect(browserExportRefusal("ork", undefined)).toBeNull();
+  });
+
+  it("in a browser, a write the design outran (A3) is nothing written, with the sidecar's words; other failures still throw", async () => {
+    const host = createBrowserHost(() => Promise.resolve("exports/nose.stl"));
+    const part = { projectId: "p1", format: "stl" as const, fileNames: ["nose.stl"], approved: { model_hash: "e".repeat(64), files: ["nose.stl"], options_digest: "d".repeat(64) } };
+    const refused = vi.fn<(path: string) => Promise<typeof OUT>>(() => Promise.reject(new RpcCallError("api_error", "the model changed", { code: "conflict", message: "the model changed after this export was approved; nothing written" })));
+    expect(await host.exportFile(part, refused)).toEqual({ canceled: true, conflict: "the model changed after this export was approved; nothing written" });
+    expect(refused).toHaveBeenCalledOnce();
+    const failed = vi.fn<(path: string) => Promise<typeof OUT>>(() => Promise.reject(new RpcCallError("api_error", "no", { code: "invalid_input", message: "no" })));
+    await expect(host.exportFile(part, failed)).rejects.toThrow("no");
   });
 
   it("writes nothing when a browser's prompt is cancelled", async () => {

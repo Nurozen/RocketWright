@@ -18,6 +18,7 @@ rw-api.workspace = true
 rw-check.workspace = true
 rw-model.workspace = true
 rw-liquid.workspace = true
+rw-solid.workspace = true
 rw-units.workspace = true
 schemars.workspace = true
 jsonschema.workspace = true

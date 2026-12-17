@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DESKTOP_INVOKE_CHANNELS, type DesktopBoot, type DisplayUnits, type HostRequest } from "@rw/contracts";
-import { CONSENT_ACCEPT_BUTTON, CONSENT_CANCEL_BUTTON, CONSENT_DEADLINE_MS, createConsentDialogs, registerDesktopServices, type ConsentBoxOptions, type ConsentDialogLike, type DesktopServices, type DialogLike, type HandlerIpc } from "./nativeDialogs.ts";
+import { CONSENT_ACCEPT_BUTTON, CONSENT_CANCEL_BUTTON, CONSENT_DEADLINE_MS, createConsentDialogs, exportFileParams, exportRequest, registerDesktopServices, REPLACE_ACCEPT_BUTTON, REPLACE_CANCEL_BUTTON, WRITTEN_PATHS_MAX, type ConsentBoxOptions, type ConsentDialogLike, type DesktopServices, type DialogLike, type HandlerIpc } from "./nativeDialogs.ts";
 import type { Preferences } from "./preferences.ts";
 import type { Recents } from "./recents.ts";
 
@@ -11,7 +11,7 @@ interface FakeWindow {
   isDestroyed(): boolean;
 }
 
-function setup(opts: { headless?: boolean; window?: FakeWindow | null; exportFile?: DesktopServices<FakeWindow>["exportFile"]; hiddenSaveDir?: string; writeText?: DesktopServices<FakeWindow>["writeText"] } = {}) {
+function setup(opts: { headless?: boolean; window?: FakeWindow | null; exportFile?: DesktopServices<FakeWindow>["exportFile"]; hiddenSaveDir?: string; writeText?: DesktopServices<FakeWindow>["writeText"]; existing?: string[] } = {}) {
   const writeText = opts.writeText ?? vi.fn<DesktopServices<FakeWindow>["writeText"]>(() => Promise.resolve());
   const handlers = new Map<string, Handler>();
   const ipc: HandlerIpc = {
@@ -22,7 +22,11 @@ function setup(opts: { headless?: boolean; window?: FakeWindow | null; exportFil
   const dialog: DialogLike<FakeWindow> = {
     showOpenDialog: vi.fn<DialogLike<FakeWindow>["showOpenDialog"]>(() => Promise.resolve({ canceled: false, filePaths: ["/picked"] })),
     showSaveDialog: vi.fn<DialogLike<FakeWindow>["showSaveDialog"]>(() => Promise.resolve({ canceled: false, filePath: "/saved" })),
+    showMessageBox: vi.fn<DialogLike<FakeWindow>["showMessageBox"]>(() => Promise.resolve({ response: REPLACE_CANCEL_BUTTON })),
   };
+  const existing = new Set(opts.existing ?? []);
+  const exists = vi.fn<DesktopServices<FakeWindow>["exists"]>((path) => Promise.resolve(existing.has(path)));
+  const showItemInFolder = vi.fn<DesktopServices<FakeWindow>["showItemInFolder"]>();
   const relaunch = vi.fn<() => void>();
   const setDirty = vi.fn<(dirty: boolean) => void>();
   const flushDone = vi.fn<(result: { id: number; problems: string[] }) => void>();
@@ -55,6 +59,8 @@ function setup(opts: { headless?: boolean; window?: FakeWindow | null; exportFil
     flushDone,
     dirtyAnswer,
     writeText,
+    exists,
+    showItemInFolder,
     ...(opts.headless !== undefined ? { headless: opts.headless } : {}),
     ...(opts.exportFile !== undefined ? { exportFile: opts.exportFile } : {}),
     ...(opts.hiddenSaveDir !== undefined ? { hiddenSaveDir: opts.hiddenSaveDir } : {}),
@@ -65,11 +71,11 @@ function setup(opts: { headless?: boolean; window?: FakeWindow | null; exportFil
     return Promise.resolve().then(() => handler({ sender: win.webContents }, ...args));
   };
   const callAs = (sender: unknown, channel: string, ...args: unknown[]): Promise<unknown> => Promise.resolve().then(() => handlers.get(channel)!({ sender }, ...args));
-  return { handlers, win, dialog, recents, boot, relaunch, prefs, openProviders, setDirty, flushDone, dirtyAnswer, writeText, documentsCalls, setDocuments: (d: string) => (documents = d), call, callAs, dispose };
+  return { handlers, win, dialog, recents, boot, relaunch, prefs, openProviders, setDirty, flushDone, dirtyAnswer, writeText, exists, showItemInFolder, documentsCalls, setDocuments: (d: string) => (documents = d), call, callAs, dispose };
 }
 
 const c = DESKTOP_INVOKE_CHANNELS;
-const OWNED = [c.boot, c.pickFolder, c.pickFile, c.saveCsv, c.exportFile, c.recents, c.removeRecent, c.setActiveProject, c.setDirty, c.flushDone, c.dirtyAnswer, c.relaunch, c.prefs, c.setPrefs, c.openProviders];
+const OWNED = [c.boot, c.pickFolder, c.pickFile, c.saveCsv, c.exportFile, c.showInFolder, c.recents, c.removeRecent, c.setActiveProject, c.setDirty, c.flushDone, c.dirtyAnswer, c.relaunch, c.prefs, c.setPrefs, c.openProviders];
 
 describe("sender check", () => {
   it("registers the services it owns and removes them", () => {
@@ -87,6 +93,8 @@ describe("sender check", () => {
     expect(t.recents.list).not.toHaveBeenCalled();
     expect(t.recents.see).not.toHaveBeenCalled();
     expect(t.recents.remove).not.toHaveBeenCalled();
+    expect(t.dialog.showMessageBox).not.toHaveBeenCalled();
+    expect(t.showItemInFolder).not.toHaveBeenCalled();
   });
 
   it("refuses every call before the window exists, and after it is destroyed", async () => {
@@ -272,8 +280,8 @@ describe("export (D18)", () => {
     const exportFile = writer();
     const t = setup({ exportFile });
     const request = { projectId: "p", format: "glb", defaultName: "Rocket.glb", path: "/etc/page-supplied", allow_outside: true };
-    await expect(t.call(c.exportFile, request)).resolves.toEqual({ canceled: false, out: OUT });
-    expect(t.dialog.showSaveDialog).toHaveBeenCalledWith(t.win, { title: "Export 3D model", defaultPath: "/docs/Rocket.glb", filters: [{ name: "3D model", extensions: ["glb"] }] });
+    await expect(t.call(c.exportFile, request)).resolves.toEqual({ canceled: false, out: OUT, written: ["/saved"] });
+    expect(t.dialog.showSaveDialog).toHaveBeenCalledWith(t.win, { title: "Export 3D model", defaultPath: "/docs/Rocket.glb", filters: [{ name: "3D model", extensions: ["glb"] }], properties: ["showOverwriteConfirmation", "createDirectory"] });
     expect(exportFile.mock.calls).toEqual([[{ projectId: "p", format: "glb", defaultName: "Rocket.glb" }, "/saved"]]);
   });
 
@@ -310,6 +318,300 @@ describe("export (D18)", () => {
 
   it("says so when there is no server to write through", async () => {
     await expect(setup().call(c.exportFile, { projectId: "p", format: "ork" })).rejects.toThrow("not connected");
+  });
+});
+
+describe("part export (R7.2, R7.4)", () => {
+  const file = (path: string) => ({ path, bytes: 10, sha256: "s" });
+  const PARTS = { path: "fins-1.stl", bytes: 10, sha256: "s", files: [file("fins-1.stl"), file("fins-2.stl"), file("fins-3.stl")] };
+  const NAMES = ["fins-1.stl", "fins-2.stl", "fins-3.stl"];
+  const HASH = "a".repeat(64);
+  const DIGEST = "b".repeat(64);
+  /** The dry run's approval of `files`, which a part export carries. */
+  const approval = (files: readonly string[]) => ({ model_hash: HASH, files: [...files], options_digest: DIGEST });
+  const PART = { projectId: "p", format: "stl", components: ["fins"], instances: "all", fileNames: NAMES, approved: approval(NAMES) } as const;
+  const writer = (out: object = PARTS) => vi.fn<NonNullable<DesktopServices<FakeWindow>["exportFile"]>>(() => Promise.resolve(out as never));
+
+  it("copies each part option by name and drops everything else, path and allow_outside included", () => {
+    const request = exportRequest({
+      projectId: "p",
+      format: "3mf",
+      components: ["nose", "fins"],
+      include_children: true,
+      merge: false,
+      instances: "one",
+      placement: "design",
+      tolerance: "0.05 mm",
+      tab_slots: false,
+      slot_clearance: 0,
+      min_wall: "1 mm",
+      bed: ["220 mm", "220 mm", "250 mm"],
+      fileNames: ["nose.3mf"],
+      approved: approval(["nose.3mf"]),
+      path: "/etc/passwd",
+      allow_outside: false,
+      dry_run: true,
+      extra: 1,
+    });
+    expect(request).toEqual({ projectId: "p", format: "3mf", components: ["nose", "fins"], include_children: true, merge: false, instances: "one", placement: "design", tolerance: "0.05 mm", tab_slots: false, slot_clearance: 0, min_wall: "1 mm", bed: ["220 mm", "220 mm", "250 mm"], fileNames: ["nose.3mf"], approved: approval(["nose.3mf"]) });
+    expect(exportFileParams(request, "/out/nose.3mf")).toEqual({ projectId: "p", format: "3mf", path: "/out/nose.3mf", allow_outside: true, components: ["nose", "fins"], include_children: true, merge: false, instances: "one", placement: "design", tolerance: "0.05 mm", tab_slots: false, slot_clearance: 0, min_wall: "1 mm", bed: ["220 mm", "220 mm", "250 mm"], approved: approval(["nose.3mf"]) });
+  });
+
+  it("does not let the page change a checked array after the check", () => {
+    const components = ["fins"];
+    const request = exportRequest({ projectId: "p", format: "stl", components, approved: approval(["fins.stl"]) });
+    components.push("nose");
+    expect(request.components).toEqual(["fins"]);
+  });
+
+  it.each([
+    ["components not a list", { components: "fins" }],
+    ["a component that is not a name", { components: ["fins", 3] }],
+    ["an empty component", { components: [""] }],
+    ["a component with a newline", { components: ["fins\nnose"] }],
+    ["instances", { instances: "many" }],
+    ["placement", { placement: "flat" }],
+    ["a flag that is not a boolean", { merge: "yes" }],
+    ["a length that is a number", { tolerance: 0.01 }],
+    ["a length with a bidi override", { min_wall: "1‮ mm" }],
+    ["a bed of two lengths", { bed: ["1 mm", "1 mm"] }],
+    ["a file name with a folder", { fileNames: ["../fins.stl", "nose.stl"] }],
+    ["a file name with a backslash", { fileNames: ["a\\fins.stl"] }],
+    ["a file name of another format", { fileNames: ["fins.step"] }],
+    ["a file name repeated", { fileNames: ["fins.stl", "FINS.stl"] }],
+    ["file names not a list", { fileNames: "fins.stl" }],
+  ])("refuses %s before any dialog", async (_what, bad) => {
+    const exportFile = writer();
+    const t = setup({ exportFile });
+    await expect(t.call(c.exportFile, { projectId: "p", format: "stl", components: ["fins"], ...bad })).rejects.toThrow(TypeError);
+    expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
+    expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
+    expect(exportFile).not.toHaveBeenCalled();
+  });
+
+  it("asks for a file when the dry run names one, opening on that name", async () => {
+    const exportFile = writer({ path: "/saved", bytes: 1, sha256: "x", files: [file("/saved")] });
+    const t = setup({ exportFile });
+    await expect(t.call(c.exportFile, { projectId: "p", format: "stl", components: ["fins"], fileNames: ["fins.stl"], approved: approval(["fins.stl"]) })).resolves.toMatchObject({ canceled: false, written: ["/saved"] });
+    expect(vi.mocked(t.dialog.showSaveDialog).mock.calls[0]![1]).toMatchObject({ defaultPath: "/docs/fins.stl", properties: ["showOverwriteConfirmation", "createDirectory"] });
+    expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
+    expect(exportFile.mock.calls[0]![1]).toBe("/saved");
+  });
+
+  it("asks for a folder when the dry run names several, and writes into it", async () => {
+    const exportFile = writer();
+    const t = setup({ exportFile });
+    vi.mocked(t.dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: ["/out"] });
+    await expect(t.call(c.exportFile, PART)).resolves.toEqual({ canceled: false, out: PARTS, written: ["/out/fins-1.stl", "/out/fins-2.stl", "/out/fins-3.stl"] });
+    expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
+    expect(t.dialog.showOpenDialog).toHaveBeenCalledWith(t.win, { title: "Choose a folder for 3 3D print mesh files", defaultPath: "/docs", properties: ["openDirectory", "createDirectory"] });
+    expect(vi.mocked(t.exists).mock.calls.map(([p]) => p)).toEqual(["/out/fins-1.stl", "/out/fins-2.stl", "/out/fins-3.stl"]);
+    expect(t.dialog.showMessageBox).not.toHaveBeenCalled();
+    // The trailing separator makes it a folder to the sidecar even before it exists.
+    expect(exportFile.mock.calls).toEqual([[{ projectId: "p", format: "stl", components: ["fins"], instances: "all", fileNames: NAMES, approved: approval(NAMES) }, "/out/"]]);
+  });
+
+  it("asks before replacing files already in the folder, and writes nothing on Cancel", async () => {
+    const exportFile = writer();
+    const t = setup({ exportFile, existing: ["/out/fins-2.stl"] });
+    vi.mocked(t.dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: ["/out"] });
+    await expect(t.call(c.exportFile, PART)).resolves.toEqual({ canceled: true });
+    expect(exportFile).not.toHaveBeenCalled();
+    const box = vi.mocked(t.dialog.showMessageBox).mock.calls[0]![1];
+    expect(box).toMatchObject({ type: "warning", message: "Replace fins-2.stl?", buttons: ["Cancel", "Replace"], defaultId: REPLACE_CANCEL_BUTTON, cancelId: REPLACE_CANCEL_BUTTON });
+    expect(box.detail).toContain("/out");
+    expect(box.detail).not.toContain("fins-1.stl");
+
+    vi.mocked(t.dialog.showMessageBox).mockResolvedValueOnce({});
+    await expect(t.call(c.exportFile, PART)).resolves.toEqual({ canceled: true });
+    expect(exportFile, "a box closed without an answer is not a yes").not.toHaveBeenCalled();
+
+    vi.mocked(t.dialog.showMessageBox).mockResolvedValueOnce({ response: REPLACE_ACCEPT_BUTTON });
+    await expect(t.call(c.exportFile, PART)).resolves.toMatchObject({ canceled: false });
+    expect(exportFile).toHaveBeenCalledOnce();
+  });
+
+  it("lists many replaced files briefly", async () => {
+    const names = Array.from({ length: 12 }, (_, i) => `fins-${i + 1}.stl`);
+    const t = setup({ exportFile: writer(), existing: names.map((n) => `/out/${n}`) });
+    vi.mocked(t.dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: ["/out"] });
+    await t.call(c.exportFile, { ...PART, fileNames: names, approved: approval(names) });
+    const box = vi.mocked(t.dialog.showMessageBox).mock.calls[0]![1];
+    expect(box.message).toBe("Replace 12 files?");
+    expect(box.detail).toContain("and 4 more");
+  });
+
+  it("writes nothing when the folder dialog is cancelled", async () => {
+    const exportFile = writer();
+    const t = setup({ exportFile });
+    vi.mocked(t.dialog.showOpenDialog).mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    await expect(t.call(c.exportFile, PART)).resolves.toEqual({ canceled: true });
+    expect(exportFile).not.toHaveBeenCalled();
+  });
+
+  it("a hidden run with a save folder writes there without any dialog or prompt", async () => {
+    const exportFile = writer();
+    const t = setup({ exportFile, headless: true, hiddenSaveDir: "/hid", existing: ["/hid/fins-1.stl"] });
+    await expect(t.call(c.exportFile, PART)).resolves.toMatchObject({ canceled: false, written: ["/hid/fins-1.stl", "/hid/fins-2.stl", "/hid/fins-3.stl"] });
+    await expect(t.call(c.exportFile, { projectId: "p", format: "3mf", components: ["fins"], fileNames: ["fins.3mf"], approved: approval(["fins.3mf"]) })).resolves.toMatchObject({ canceled: false });
+    expect(exportFile.mock.calls.map(([, path]) => path)).toEqual(["/hid/", "/hid/fins.3mf"]);
+    expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
+    expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
+    expect(t.dialog.showMessageBox).not.toHaveBeenCalled();
+  });
+
+  describe("bound to the dry run the person approved (A3)", () => {
+    const APPROVED = { model_hash: HASH, files: NAMES, options_digest: DIGEST };
+    const conflictError = () => Object.assign(new Error("export.file: api_error: the model changed after this export was approved; nothing written"), { code: "api_error", api: { code: "conflict", message: "the model changed after this export was approved; nothing written" } });
+
+    it("passes the approval on to the sidecar, a copy the page cannot change", async () => {
+      const files = [...NAMES];
+      const request = exportRequest({ ...PART, approved: { model_hash: HASH, files, options_digest: DIGEST } });
+      files.push("fins-4.stl");
+      expect(request.approved).toEqual(APPROVED);
+      expect(exportFileParams(request, "/out/")).toEqual({ projectId: "p", format: "stl", path: "/out/", allow_outside: true, components: ["fins"], instances: "all", approved: APPROVED });
+      const exportFile = writer();
+      const t = setup({ exportFile });
+      vi.mocked(t.dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: ["/out"] });
+      await expect(t.call(c.exportFile, { ...PART, approved: APPROVED })).resolves.toMatchObject({ canceled: false });
+      expect(exportFile.mock.calls[0]![0].approved).toEqual(APPROVED);
+    });
+
+    it.each([
+      ["an approval that is not an object", { approved: "yes" }],
+      ["an approval with another field", { approved: { ...APPROVED, path: "/etc" } }],
+      ["an approval with no hash", { approved: { files: NAMES, options_digest: DIGEST } }],
+      ["an approval with no options digest", { approved: { model_hash: HASH, files: NAMES } }],
+      ["a hash that is not the model's form", { approved: { ...APPROVED, model_hash: "ABC" } }],
+      ["files that are not bare names", { approved: { ...APPROVED, files: ["../fins-1.stl", "fins-2.stl", "fins-3.stl"] } }],
+      ["no files", { approved: { ...APPROVED, files: [] } }],
+      ["files of another format", { approved: { ...APPROVED, files: ["fins-1.step"] }, fileNames: ["fins-1.step"] }],
+      ["approved files other than the ones main asks about replacing", { approved: { ...APPROVED, files: ["fins-1.stl", "fins-2.stl"] } }],
+      ["the approved files in another order", { approved: { ...APPROVED, files: ["fins-2.stl", "fins-1.stl", "fins-3.stl"] } }],
+      ["a part export with no approval", { approved: undefined }],
+    ])("refuses %s before any dialog", async (_what, bad) => {
+      const exportFile = writer();
+      const t = setup({ exportFile });
+      await expect(t.call(c.exportFile, { ...PART, ...bad })).rejects.toThrow(TypeError);
+      expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
+      expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
+      expect(exportFile).not.toHaveBeenCalled();
+    });
+
+    it("keeps an approval's options digest on the way to the sidecar, and refuses a malformed one", () => {
+      const digest = "c".repeat(64);
+      const request = exportRequest({ ...PART, approved: { ...APPROVED, options_digest: digest } });
+      expect(exportFileParams(request, "/out/").approved).toEqual({ ...APPROVED, options_digest: digest });
+      expect(() => exportRequest({ ...PART, approved: { ...APPROVED, options_digest: "nope" } })).toThrow(TypeError);
+    });
+
+    it("asks about replacing the approved files, whatever file names the page sends or leaves out", async () => {
+      // The page names three unrelated files and leaves the approval out: refused before any dialog.
+      const exportFile = writer();
+      const t = setup({ exportFile, existing: ["/out/fins-1.stl"] });
+      vi.mocked(t.dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: ["/out"] });
+      const unrelated = ["a.stl", "b.stl", "c.stl"];
+      await expect(t.call(c.exportFile, { projectId: "p", format: "stl", components: ["fins"], instances: "all", fileNames: unrelated })).rejects.toThrow(/approval/);
+      await expect(t.call(c.exportFile, { projectId: "p", format: "stl", components: ["fins"], instances: "all", fileNames: unrelated, approved: APPROVED })).rejects.toThrow(/approved files/);
+      expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
+      // No names sent: they are the approval's, and the prompt asks about the one already there.
+      await expect(t.call(c.exportFile, { projectId: "p", format: "stl", components: ["fins"], instances: "all", approved: APPROVED })).resolves.toEqual({ canceled: true });
+      expect(vi.mocked(t.dialog.showMessageBox).mock.calls[0]![1].message).toBe("Replace fins-1.stl?");
+      expect(exportFile).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["a part format with no part option", { projectId: "p", format: "step" }],
+      ["a 3MF", { projectId: "p", format: "3mf", fileNames: ["rocket.3mf"] }],
+      ["a whole-rocket format with a part option", { projectId: "p", format: "stl", merge: true }],
+      ["an outline", { projectId: "p", format: "dxf", components: ["ring"], fileNames: ["ring.dxf"] }],
+    ])("refuses %s without an approval, before any dialog", async (_what, request) => {
+      const exportFile = writer();
+      const t = setup({ exportFile });
+      await expect(t.call(c.exportFile, request)).rejects.toThrow(/approval/);
+      expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
+      expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
+      expect(exportFile).not.toHaveBeenCalled();
+    });
+
+    it("refuses file names on a whole-rocket export, which is one file the save dialog asks about", async () => {
+      const exportFile = writer();
+      const t = setup({ exportFile });
+      await expect(t.call(c.exportFile, { projectId: "p", format: "stl", fileNames: ["a.stl", "b.stl"] })).rejects.toThrow(/part export/);
+      expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
+      expect(exportFile).not.toHaveBeenCalled();
+    });
+
+    it("answers a refused write as nothing written, with the sidecar's words, and never writes again by itself", async () => {
+      const exportFile = vi.fn<NonNullable<DesktopServices<FakeWindow>["exportFile"]>>(() => Promise.reject(conflictError()));
+      const t = setup({ exportFile });
+      vi.mocked(t.dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: ["/out"] });
+      await expect(t.call(c.exportFile, { ...PART, approved: APPROVED })).resolves.toEqual({ canceled: true, conflict: "the model changed after this export was approved; nothing written" });
+      expect(exportFile).toHaveBeenCalledOnce();
+      // Nothing written, so nothing to show in a folder.
+      await expect(t.call(c.showInFolder, "/out/fins-1.stl")).rejects.toThrow(/not a file this app exported/);
+    });
+
+    it("still rejects any other failure", async () => {
+      const t = setup({ exportFile: vi.fn<NonNullable<DesktopServices<FakeWindow>["exportFile"]>>(() => Promise.reject(Object.assign(new Error("export.file: api_error: no"), { code: "api_error", api: { code: "invalid_input", message: "no" } }))) });
+      vi.mocked(t.dialog.showOpenDialog).mockResolvedValue({ canceled: false, filePaths: ["/out"] });
+      await expect(t.call(c.exportFile, { ...PART, approved: APPROVED })).rejects.toThrow(/no/);
+    });
+  });
+
+  it("names what it wrote from the folder it chose, whatever path the sidecar reports", async () => {
+    const t = setup({ exportFile: writer({ ...PARTS, files: [file("../../etc/fins-1.stl"), file("/elsewhere/fins-2.stl")] }) });
+    vi.mocked(t.dialog.showOpenDialog).mockResolvedValueOnce({ canceled: false, filePaths: ["/out"] });
+    await expect(t.call(c.exportFile, PART)).resolves.toMatchObject({ written: ["/out/fins-1.stl", "/out/fins-2.stl"] });
+  });
+});
+
+describe("show in folder", () => {
+  const ONE = { projectId: "p", format: "stl", components: ["fins"], approved: { model_hash: "a".repeat(64), files: ["fins.stl"], options_digest: "b".repeat(64) } } as const;
+  const OUT = { path: "/saved/fins.stl", bytes: 1, sha256: "x" };
+  const exportFile = () => vi.fn<NonNullable<DesktopServices<FakeWindow>["exportFile"]>>(() => Promise.resolve(OUT));
+
+  it("reveals a file this launch exported", async () => {
+    const t = setup({ exportFile: exportFile() });
+    vi.mocked(t.dialog.showSaveDialog).mockResolvedValueOnce({ canceled: false, filePath: "/saved/fins.stl" });
+    await t.call(c.exportFile, ONE);
+    await t.call(c.showInFolder, "/saved/fins.stl");
+    expect(t.showItemInFolder.mock.calls).toEqual([["/saved/fins.stl"]]);
+  });
+
+  it("refuses any other path, before and after an export", async () => {
+    const t = setup({ exportFile: exportFile() });
+    for (const path of ["/saved/fins.stl", "/etc/passwd", "", 7, null]) await expect(t.call(c.showInFolder, path)).rejects.toThrow("not a file this app exported");
+    vi.mocked(t.dialog.showSaveDialog).mockResolvedValueOnce({ canceled: false, filePath: "/saved/fins.stl" });
+    await t.call(c.exportFile, ONE);
+    for (const path of ["/saved", "/saved/fins.stl/..", "/saved/../saved/fins.stl", "/saved/other.stl"]) await expect(t.call(c.showInFolder, path)).rejects.toThrow("not a file this app exported");
+    expect(t.showItemInFolder).not.toHaveBeenCalled();
+  });
+
+  it("remembers nothing from a failed export", async () => {
+    const failing = vi.fn<NonNullable<DesktopServices<FakeWindow>["exportFile"]>>(() => Promise.reject(new Error("invalid_input")));
+    const t = setup({ exportFile: failing });
+    await expect(t.call(c.exportFile, ONE)).rejects.toThrow("invalid_input");
+    await expect(t.call(c.showInFolder, "/saved")).rejects.toThrow("not a file this app exported");
+  });
+
+  it("remembers only the latest exports", async () => {
+    const t = setup({ exportFile: exportFile() });
+    for (let i = 0; i <= WRITTEN_PATHS_MAX; i++) {
+      vi.mocked(t.dialog.showSaveDialog).mockResolvedValueOnce({ canceled: false, filePath: `/saved/${i}.stl` });
+      await t.call(c.exportFile, ONE);
+    }
+    await expect(t.call(c.showInFolder, "/saved/0.stl")).rejects.toThrow("not a file this app exported");
+    await t.call(c.showInFolder, "/saved/1.stl");
+    await t.call(c.showInFolder, `/saved/${WRITTEN_PATHS_MAX}.stl`);
+    expect(t.showItemInFolder).toHaveBeenCalledTimes(2);
+  });
+
+  it("opens nothing on a hidden run", async () => {
+    const t = setup({ exportFile: exportFile(), headless: true, hiddenSaveDir: "/hid" });
+    await t.call(c.exportFile, { ...ONE, fileNames: ["fins.stl"] });
+    await t.call(c.showInFolder, "/hid/fins.stl");
+    expect(t.showItemInFolder).not.toHaveBeenCalled();
   });
 });
 

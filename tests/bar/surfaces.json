@@ -68,7 +68,7 @@
     "pane": "visible",
     "checks": [
       "A context menu opens on a part tree row.",
-      "It offers Rename, Duplicate, Move to and Delete.",
+      "It offers Rename, Duplicate, Move to, Export part…, Quick export and Delete.",
       "Delete is drawn in the danger colour."
     ]
   },
@@ -121,6 +121,169 @@
       "New engine and Duplicate are available.",
       "An edited engine reads Modified, needs recompute, in amber.",
       "A result strip shows Isp, chamber and throat diameter next to Compute."
+    ]
+  },
+  "s-fab-bed": {
+    "title": "Fabricate: merged 3MF on the print bed",
+    "boot": "project",
+    "seed": {
+      "fixture": "printable-kit",
+      "name": "printable-kit",
+      "label": "Printable kit",
+      "ops": []
+    },
+    "sidecar": "step",
+    "prompt": "fabricate-critic-prompt.md",
+    "mockup": "04-print-bed.png",
+    "existing": "design-assembly.png",
+    "ready": "[data-testid=\"fabricate.preview\"][data-state=\"ready\"]",
+    "overlay": "[data-testid=\"fabricate.panel\"]",
+    "pane": "overlay",
+    "checks": [
+      "The Fabricate tab under Design is active, and the Export parts panel stands where the agent chat was, with Cancel and a primary action at its foot.",
+      "The panel's chips are body and fins, Merge into one solid is on, and 3MF is the chosen format.",
+      "The 3D preview shows the body tube with its fins as one connected body standing on a printer bed, aft end down, with the bed captioned by printer and size.",
+      "The panel names the one file, body-merged.3mf, with its size in millimetres (about 194.80 × 224.93 × 240 mm) and its volume, so the size can be compared with the bed caption."
+    ]
+  },
+  "s-fab-step": {
+    "title": "Fabricate: nose cone as STEP",
+    "boot": "project",
+    "seed": {
+      "fixture": "printable-kit",
+      "name": "printable-kit",
+      "label": "Printable kit",
+      "ops": []
+    },
+    "sidecar": "step",
+    "prompt": "fabricate-critic-prompt.md",
+    "mockup": "05-step-design.png",
+    "existing": "design-assembly.png",
+    "ready": "[data-testid=\"fabricate.preview\"][data-state=\"ready\"]",
+    "overlay": "[data-testid=\"fabricate.panel\"]",
+    "pane": "overlay",
+    "checks": [
+      "The Fabricate tab under Design is active, and the Export parts panel stands where the agent chat was, with Cancel and a primary action at its foot.",
+      "The chip is nose, STEP is the chosen format, and Placement reads Design position.",
+      "The 3D preview shows the hollow nose cone with its shoulder in design position, with the origin stated (at the nose tip).",
+      "The panel names nose.step with its size (about 220 × 98 × 98 mm), its volume and its faces by surface type, and says when the tolerance applies."
+    ]
+  },
+  "s-fab-outline": {
+    "title": "Fabricate: forward ring as DXF",
+    "boot": "project",
+    "seed": {
+      "fixture": "printable-kit",
+      "name": "printable-kit",
+      "label": "Printable kit",
+      "ops": []
+    },
+    "sidecar": "plain",
+    "prompt": "fabricate-critic-prompt.md",
+    "mockup": "06-ring-dxf.png",
+    "existing": "design-assembly.png",
+    "ready": "[data-testid=\"fabricate.outline\"][data-state=\"ready\"]",
+    "overlay": "[data-testid=\"fabricate.panel\"]",
+    "pane": "overlay",
+    "checks": [
+      "The Fabricate tab under Design is active, and the Export parts panel stands where the agent chat was, with Cancel and a primary action at its foot.",
+      "The chip is ring_fwd and DXF is the chosen format; the STEP row is disabled and the panel says why (this build cannot write STEP).",
+      "The centre shows the ring's cutting outline at 1:1 in millimetres: one outer circle and four hole circles (the motor tube bore and three vents).",
+      "The panel names ring_fwd.dxf with its outline size (about 94 × 94 mm) and its layers: one OUTLINE circle and four HOLES circles."
+    ]
+  },
+  "s-fab-files": {
+    "title": "Fabricate: body and children as STL files",
+    "boot": "project",
+    "seed": {
+      "fixture": "printable-kit",
+      "name": "printable-kit",
+      "label": "Printable kit",
+      "ops": []
+    },
+    "sidecar": "step",
+    "prompt": "fabricate-critic-prompt.md",
+    "mockup": "07-batch-stl.png",
+    "existing": "design-assembly.png",
+    "ready": "[data-testid=\"fabricate.files\"][data-state=\"ready\"]",
+    "overlay": "[data-testid=\"fabricate.panel\"]",
+    "pane": "overlay",
+    "checks": [
+      "The Fabricate tab under Design is active, and the Export parts panel stands where the agent chat was, with Cancel and a primary action at its foot.",
+      "The chip is body with Include children on, STL is the chosen format, and the fin instance and tab slot settings are shown.",
+      "The Files view lists ten STL files, one row each, with component, file name, size in millimetres, volume and a Ready status.",
+      "The parachute is reported as skipped, with the reason (no solid geometry to print), in the table's note or the panel summary.",
+      "The panel's primary action asks for a folder (Choose folder…), since several files will be written."
+    ]
+  },
+  "s-fab-warning": {
+    "title": "Fabricate: merged rings that do not touch",
+    "boot": "project",
+    "seed": {
+      "fixture": "printable-kit",
+      "name": "printable-kit",
+      "label": "Printable kit",
+      "ops": []
+    },
+    "sidecar": "step",
+    "prompt": "fabricate-critic-prompt.md",
+    "mockup": "08-loose-rings.png",
+    "existing": "design-assembly.png",
+    "ready": "[data-testid=\"fabricate-page\"][data-state=\"warning\"]",
+    "overlay": "[data-testid=\"fabricate.panel\"]",
+    "pane": "overlay",
+    "checks": [
+      "The Fabricate tab under Design is active, and the Export parts panel stands where the agent chat was, with Cancel and a primary action at its foot.",
+      "The chips are ring_fwd and ring_aft, Merge into one solid is on, and STL is the chosen format.",
+      "The centre shows the two rings apart from each other in print orientation, and the file row names ring_fwd-merged.stl with its size (about 94 × 94 × 94 mm) and a Loose status.",
+      "A warning in the warning colour says the rings do not touch, so the file holds two disconnected parts, and how to write separate files instead.",
+      "The primary action still exports (Export anyway…); it is not disabled."
+    ]
+  },
+  "s-fab-result": {
+    "title": "Fabricate: export result",
+    "boot": "project",
+    "seed": {
+      "fixture": "printable-kit",
+      "name": "printable-kit",
+      "label": "Printable kit",
+      "ops": []
+    },
+    "sidecar": "step",
+    "prompt": "fabricate-critic-prompt.md",
+    "mockup": "09-project-result.png",
+    "existing": "design-assembly.png",
+    "ready": "[data-testid=\"fabricate.files\"][data-state=\"written\"]",
+    "overlay": "[data-testid=\"fabricate.result\"][data-state=\"written\"]",
+    "pane": "overlay",
+    "checks": [
+      "The Fabricate tab under Design is active; the panel reads Export result, with Done and Export again at its foot.",
+      "The page says how many files were written, shows the destination folder and offers Show in folder.",
+      "Ten rows read Written, each with component, file name, size in millimetres and volume, matching the files the s-fab-files surface lists.",
+      "The panel counts files written, skipped and approximated, names the skipped part (Parachute, chute) with its reason, and repeats the export settings."
+    ]
+  },
+  "s-quick-export": {
+    "title": "Quick export from the tree",
+    "boot": "project",
+    "seed": {
+      "fixture": "printable-kit",
+      "name": "printable-kit",
+      "label": "Printable kit",
+      "ops": []
+    },
+    "sidecar": "step",
+    "prompt": "fabricate-critic-prompt.md",
+    "mockup": "10-tree-shortcut.png",
+    "existing": "design-assembly.png",
+    "ready": "[data-testid=\"tree\"]",
+    "overlay": "[data-testid=\"quick-export\"][data-state=\"ready\"]",
+    "pane": "visible",
+    "checks": [
+      "The Assembly page stays in place with the inspector and the agent chat visible.",
+      "The Fins row's context menu is open with Export part… and Quick export, and the Quick export flyout beside it.",
+      "The flyout names the part with its size per fin (about 100 × 84 × 3 mm) and volume, offers One and All 3 instances with All 3 chosen, and lists the formats.",
+      "It lists the three numbered files (fins-1.stl, fins-2.stl, fins-3.stl) and offers Choose folder… and Options…."
     ]
   }
 }

@@ -1,0 +1,250 @@
+/* Quick export flyout (R7.4, mockup 10), inside the tree menu's panel. */
+
+.rw-qx {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  width: 320px;
+  min-height: 0;
+  font-size: var(--rw-font-size-body);
+}
+
+/* The menu panel holding the flyout is capped to the viewport's height (Menu `panelWithin`): its body scrolls, its foot (Choose folder…) stays in sight. */
+.rw-ui-menu-panel:has(> .rw-qx) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.rw-qx__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.rw-qx__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.rw-qx__thumb {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-bg-canvas);
+}
+
+.rw-qx__thumb-box {
+  display: inline-flex;
+  flex: none;
+}
+
+.rw-qx__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rw-qx__title {
+  flex: 1;
+  min-width: 0;
+}
+
+.rw-qx__name {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--rw-font-size-pane-title);
+  font-weight: var(--rw-font-weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-qx__summary {
+  margin: 2px 0 0;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rw-qx__summary .rw-qx__summary-line {
+  display: block;
+}
+
+.rw-qx__busy {
+  flex: none;
+  align-self: flex-start;
+  color: var(--rw-text-secondary);
+}
+
+.rw-qx__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rw-qx__row-label {
+  color: var(--rw-text-primary);
+}
+
+.rw-qx__seg {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.rw-qx__seg-button {
+  height: 32px;
+  min-width: 52px;
+  padding: 0 12px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: transparent;
+  color: var(--rw-text-primary);
+  white-space: nowrap;
+}
+
+.rw-qx__seg-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rw-qx__seg-button:hover:not([aria-pressed="true"]):not(:disabled) {
+  background: var(--rw-selection-row);
+}
+
+.rw-qx__seg-button[aria-pressed="true"] {
+  border-color: var(--rw-accent);
+  background: var(--rw-accent-fill);
+  color: var(--rw-on-accent);
+}
+
+.rw-qx__formats {
+  display: grid;
+  gap: 4px;
+}
+
+.rw-qx__format {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 10px 0 12px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: transparent;
+  color: var(--rw-text-primary);
+  text-align: left;
+}
+
+.rw-qx__format:hover:not([aria-disabled="true"]):not([aria-checked="true"]) {
+  background: var(--rw-selection-row);
+}
+
+.rw-qx__format[aria-checked="true"] {
+  border-color: var(--rw-accent);
+  background: var(--rw-selection-row);
+  color: var(--rw-accent);
+}
+
+.rw-qx__format[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rw-qx__format-label {
+  flex: none;
+  width: 44px;
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-qx__format-description {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-qx__note,
+.rw-qx__settings {
+  margin: 0;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+/* The engine's bed verdict (no RW-W301 where it checks): a quiet confirmation under the settings. */
+.rw-qx__fit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -6px 0 0;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-qx__note {
+  margin-top: -6px;
+}
+
+.rw-qx__note[data-tone="danger"] {
+  margin-top: 0;
+  color: var(--rw-danger);
+  white-space: normal;
+}
+
+.rw-qx__banner {
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-qx__files {
+  display: grid;
+  gap: 6px;
+  max-height: 148px;
+  margin: 0;
+  padding: 10px 12px;
+  overflow-y: auto;
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-bg-canvas);
+  list-style: none;
+}
+
+.rw-qx__files[data-stale="true"] {
+  opacity: 0.6;
+}
+
+.rw-qx__files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rw-qx__files li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-qx__files li > .rw-icon {
+  flex: none;
+  color: var(--rw-text-secondary);
+}
+
+.rw-qx__foot {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rw-qx__primary {
+  min-width: 140px;
+}

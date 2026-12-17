@@ -89,6 +89,7 @@ pub struct FieldChange {
 // ---- project ---------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectCreateIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -104,6 +105,7 @@ pub struct ProjectCreateIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectRenameIn {
     /// The new name: at most 255 bytes once trimmed.
     pub name: String,
@@ -178,6 +180,7 @@ pub struct ModelGetOut {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ModelPatchIn {
     #[schemars(length(min = 1))]
     pub ops: Vec<PatchOp>,
@@ -189,6 +192,7 @@ pub struct ModelPatchIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ComponentAddIn {
     #[schemars(extend("pattern" = rw_model::ID_PATTERN))]
     pub id: String,
@@ -198,6 +202,7 @@ pub struct ComponentAddIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ComponentRemoveIn {
     pub id: String,
     /// More components to remove in the same step (one undo).
@@ -211,6 +216,7 @@ pub struct ComponentRemoveIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ComponentMoveIn {
     pub id: String,
     pub attach: Attach,
@@ -442,6 +448,7 @@ pub struct RunListIn {
 
 /// `run_delete`: one flight or visual run.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RunDeleteIn {
     /// The run: <sim>/<run-id>, rw:run/<run-id>, or its full run id. A sim
     /// id or a shortened run id is refused: deleting takes an exact name.
@@ -584,6 +591,7 @@ pub struct HistoryTagIn {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryRestoreIn {
     pub version: String,
     #[serde(default)]
@@ -600,6 +608,7 @@ pub enum ImportKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ImportFileIn {
     pub path: String,
     pub kind: ImportKind,
@@ -620,21 +629,142 @@ pub struct ImportOut {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// A file format `export_file` knows. `ork`, `rasp`, `glb` and `csv` hold
+/// the whole rocket or a run; `stl` and `3mf` (one file, one object per
+/// solid) hold the whole rocket, or parts when `components` is given;
+/// `step` (exact solids), `dxf` and `svg` (the 1:1 outline of a flat part,
+/// in millimetres) hold parts only. `step` is listed in every build; one without
+/// the STEP backend answers "this build cannot write STEP".
+// Variants carry no doc comments so the schema stays a plain `enum`.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ExportFormat {
+    #[default]
     Ork,
     Rasp,
     Glb,
     Stl,
     Csv,
+    #[serde(rename = "3mf")]
+    ThreeMf,
+    Step,
+    Dxf,
+    Svg,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+impl ExportFormat {
+    /// Every format, in the order surfaces list them.
+    pub const ALL: [ExportFormat; 9] = [
+        ExportFormat::Ork,
+        ExportFormat::Rasp,
+        ExportFormat::Glb,
+        ExportFormat::Stl,
+        ExportFormat::Csv,
+        ExportFormat::ThreeMf,
+        ExportFormat::Step,
+        ExportFormat::Dxf,
+        ExportFormat::Svg,
+    ];
+
+    /// The wire name: `ork`, `rasp`, `glb`, `stl`, `csv`, `3mf`, `step`,
+    /// `dxf`, `svg`.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            ExportFormat::Ork => "ork",
+            ExportFormat::Rasp => "rasp",
+            ExportFormat::Glb => "glb",
+            ExportFormat::Stl => "stl",
+            ExportFormat::Csv => "csv",
+            ExportFormat::ThreeMf => "3mf",
+            ExportFormat::Step => "step",
+            ExportFormat::Dxf => "dxf",
+            ExportFormat::Svg => "svg",
+        }
+    }
+
+    /// The format with this wire name.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<ExportFormat> {
+        ExportFormat::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    /// True when the format can hold selected components (`components`):
+    /// `stl`, `3mf`, `step`, `dxf`, `svg`.
+    #[must_use]
+    pub const fn holds_parts(self) -> bool {
+        matches!(
+            self,
+            ExportFormat::Stl
+                | ExportFormat::ThreeMf
+                | ExportFormat::Step
+                | ExportFormat::Dxf
+                | ExportFormat::Svg
+        )
+    }
+
+    /// True when the format can hold the whole rocket or a run with no
+    /// `components`: every format but `step`, `dxf` and `svg`.
+    #[must_use]
+    pub const fn holds_whole_rocket(self) -> bool {
+        matches!(
+            self,
+            ExportFormat::Ork
+                | ExportFormat::Rasp
+                | ExportFormat::Glb
+                | ExportFormat::Stl
+                | ExportFormat::Csv
+                | ExportFormat::ThreeMf
+        )
+    }
+}
+
+/// Which instances of a multi-instance component (a fin set) a part export
+/// writes: `one` instance, or `all`, each as its own solid named `<id>-<n>`
+/// from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportInstances {
+    #[default]
+    One,
+    All,
+}
+
+/// The frame a part export's solids are written in. `print`: ready for the
+/// printer, each solid resting on z = 0 and centred on the X and Y origin.
+/// `design`: the rocket's body frame, untouched, so parts exported
+/// separately reassemble in CAD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportPlacement {
+    #[default]
+    Print,
+    Design,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ExportFileIn {
     pub format: ExportFormat,
-    /// Output path, project-relative (or absolute inside the project).
-    pub path: String,
+    /// Output path, project-relative (or absolute inside the project). A part
+    /// export of several solids to `stl`, `step`, `dxf` or `svg` needs a
+    /// directory (existing, or ending in `/`); any export to a directory
+    /// writes its file, or files, inside it. Optional only with `dry_run`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config: Option<String>,
     /// Run ref (CSV export).
@@ -644,10 +774,223 @@ pub struct ExportFileIn {
     /// the app's File > Export. Refused on an agent's call.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_outside: bool,
+    /// Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),
+    /// each as its own closed solid in millimetres. Empty means the whole
+    /// rocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold.
+    /// `include_children`, `merge`, `instances`, `placement` and `bed` choose
+    /// or place parts and need `components`; `tolerance`, `tab_slots`,
+    /// `slot_clearance` and `min_wall` also apply to the whole rocket as
+    /// `stl` or `3mf`; `dry_run` and `approved` apply to every export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<String>,
+    /// Also export the parts mounted on and inside each selected component.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_children: bool,
+    /// Union the whole selection into one solid, named after the first id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub merge: bool,
+    /// Default `one`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instances: Option<ExportInstances>,
+    /// Default `print`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<ExportPlacement>,
+    /// Largest distance between a curved surface and its facets, e.g.
+    /// `"0.01 mm"` (the default); `"0.001 mm"` to `"1 mm"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tolerance: Option<QLength>,
+    /// Cut a slot in a parent for each fin tab that enters it. Default true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_slots: Option<bool>,
+    /// Clearance added to each side of a tab slot, e.g. `"0.2 mm"`; default
+    /// `0`, at most `"2 mm"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot_clearance: Option<QLength>,
+    /// Walls, plates and fins thinner than this are reported as a warning.
+    /// Default `"0.8 mm"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_wall: Option<QLength>,
+    /// Printer bed `[x, y, z]`; a solid larger than it in `print` placement
+    /// is reported as a warning. Default `"256 mm"` each way.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bed: Option<[QLength; 3]>,
+    /// Compute the export and return the full result, but write nothing.
+    /// `path` may then be omitted; the result's paths are bare file names.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    /// The `approval` of the dry run the person approved, sent back as it
+    /// came. The export then writes only if the model, its files and its
+    /// options are still the ones that dry run reported; otherwise it is a
+    /// `conflict` error and nothing is written. Optional: without it the export writes
+    /// what the current model gives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved: Option<ExportApproval>,
 }
 
+/// What a dry run computed, for binding the write the person approves to
+/// it: the model it read, the files it would write and the options it
+/// resolved. A dry run returns it
+/// as `approval`; the write sends it back as `approved`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExportApproval {
+    /// The evaluated model's `model_hash`.
+    #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
+    pub model_hash: String,
+    /// The bare names of the files, in the order written (`fins-1.stl`,
+    /// `fins-2.stl`; `rocket.glb` for a whole-rocket export), whatever
+    /// folder or file `path` names.
+    pub files: Vec<String>,
+    /// Opaque: a digest of the options the dry run resolved (format, parts,
+    /// configuration, placement, tolerance, slots and every other option,
+    /// defaults filled in). Send it back unchanged.
+    #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
+    pub options_digest: String,
+}
+
+impl ExportFileIn {
+    /// The part options this call sets, by field name, `components` first.
+    /// Empty for a whole-rocket or run export, which behaves as it did
+    /// before parts could be exported. `dry_run` is not a part option.
+    #[must_use]
+    pub fn part_options(&self) -> Vec<&'static str> {
+        let set = [
+            ("components", !self.components.is_empty()),
+            ("include_children", self.include_children),
+            ("merge", self.merge),
+            ("instances", self.instances.is_some()),
+            ("placement", self.placement.is_some()),
+            ("tolerance", self.tolerance.is_some()),
+            ("tab_slots", self.tab_slots.is_some()),
+            ("slot_clearance", self.slot_clearance.is_some()),
+            ("min_wall", self.min_wall.is_some()),
+            ("bed", self.bed.is_some()),
+        ];
+        set.into_iter()
+            .filter(|(_, on)| *on)
+            .map(|(n, _)| n)
+            .collect()
+    }
+}
+
+/// One output solid of a part export. Lengths are millimetres, the unit of
+/// the file, and say so in the field name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ExportedSolid {
+    /// The file stem and object name: `<id>`, `<id>-<n>` for one of several
+    /// instances, `<id>-part<n>` for one of a component's separate bodies,
+    /// `<first-id>-merged` for a merge.
+    pub name: String,
+    /// The components whose material is in the solid, first selected first.
+    pub component_ids: Vec<String>,
+    /// The instance number, from 1, when the solid is one of several
+    /// instances of its component (`fins-2` is instance 2 of `fins`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1))]
+    pub instance: Option<u32>,
+    /// How many instances the component has, when more than one: with
+    /// `instances: one` the solid is one of them (`fins` is 1 of 3).
+    /// Absent for a merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 2))]
+    pub instance_count: Option<u32>,
+    /// Bounding-box size `[x, y, z]` in millimetres.
+    pub size_mm: [f64; 3],
+    /// Bounding-box minimum `[x, y, z]` in the file's frame, millimetres,
+    /// after any 3MF build-item offset.
+    pub min_mm: [f64; 3],
+    /// Bounding-box maximum, as `min_mm`.
+    pub max_mm: [f64; 3],
+    /// Enclosed volume in cubic millimetres.
+    pub volume_mm3: f64,
+    /// Connected parts. More than 1 means the solid is loose pieces.
+    pub parts: u32,
+    /// Triangles written (mesh formats only; absent for STEP).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triangles: Option<u64>,
+    /// Cut children subtracted from the solid.
+    #[serde(default)]
+    pub cuts: u32,
+    /// Fin-tab slots cut into the solid.
+    #[serde(default)]
+    pub tab_slots: u32,
+    /// Faces of the exact solid (STEP only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub faces: Option<u32>,
+    /// Faces per surface type (STEP only): `plane`, `cylinder`, `cone`,
+    /// `sphere`, `torus`, `bspline`, ...
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub faces_by_surface: BTreeMap<String, u32>,
+}
+
+/// How many entities of one kind a DXF or SVG file holds on one layer
+/// (`OUTLINE` / `LWPOLYLINE` / 1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExportEntityCount {
+    pub layer: String,
+    pub kind: String,
+    pub count: u32,
+}
+
+/// One file of an export.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ExportedFile {
+    /// Where it was written, as `ExportOut.path`; a bare file name on a dry
+    /// run with no `path`.
+    pub path: String,
+    pub bytes: u64,
+    #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
+    pub sha256: String,
+    /// The components whose material is in the file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub component_ids: Vec<String>,
+    /// Names of the solids the file holds (`ExportOut.solids[].name`), in
+    /// file order: one, except in a 3MF file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub solids: Vec<String>,
+    /// DXF and SVG only: entities per layer and kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entities: Vec<ExportEntityCount>,
+}
+
+/// A part that was asked for, directly or as a child, and left out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExportSkipped {
+    pub id: String,
+    /// One sentence saying why.
+    pub reason: String,
+}
+
+/// The options a part export used, defaults filled in. Lengths are
+/// millimetres.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ExportOptionsUsed {
+    pub placement: ExportPlacement,
+    pub tolerance_mm: f64,
+    pub tab_slots: bool,
+    pub slot_clearance_mm: f64,
+    pub instances: ExportInstances,
+    pub merge: bool,
+    pub include_children: bool,
+    pub min_wall_mm: f64,
+    /// Printer bed `[x, y, z]`.
+    pub bed_mm: [f64; 3],
+}
+
+/// Whether one format can be written for this selection by this build.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExportFormatAvailability {
+    pub format: ExportFormat,
+    pub writable: bool,
+    /// Why not, when `writable` is false ("DXF and SVG need a flat part",
+    /// "this build cannot write STEP").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ExportOut {
+    /// The first file's path (the only one, unless `files` lists more).
     pub path: String,
     pub bytes: u64,
     #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
@@ -661,6 +1004,42 @@ pub struct ExportOut {
     /// cross-section; it is written as airfoil).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub approximated: Vec<String>,
+    /// True when nothing was written (`dry_run`): `path`, `bytes` and
+    /// `sha256` describe the file a real export would write.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    /// Part exports: every file, in the order written. `path`, `bytes` and
+    /// `sha256` above describe the first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ExportedFile>,
+    /// Part exports: every output solid, with its size, bounding box, volume
+    /// and connected-part count in millimetres, so the file can be trusted
+    /// without opening it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub solids: Vec<ExportedSolid>,
+    /// Export warnings (`RW-W300` to `RW-W349`). A warning never blocks the
+    /// export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<Diagnostic>,
+    /// Why each part in `skipped` was left out of a part export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_reasons: Vec<ExportSkipped>,
+    /// Part exports: the options used, defaults filled in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub options: Option<ExportOptionsUsed>,
+    /// Part exports: for this selection, each part format with whether it
+    /// can be written and, if not, why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub formats: Vec<ExportFormatAvailability>,
+    /// The formats this build can write. `step` is missing from a build
+    /// without the STEP backend. Reported by part exports and dry runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writable_formats: Vec<ExportFormat>,
+    /// The model, files and options this export read and wrote (or, on a
+    /// dry run, would write). Send it back as `approved` to write these
+    /// files from this model with these options.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<ExportApproval>,
 }
 
 // ---- ThrustCurve (opt-in network) -------------------------------------------
@@ -756,6 +1135,7 @@ pub enum ThrustcurveFormat {
 /// (as `import_file` does with a local file), recording its sha256 and its
 /// source under `rocketwright.toml [lib]`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct ThrustcurveFetchIn {
     /// A ThrustCurve motor id (from `thrustcurve_search`), or a designation
     /// (`C6`, `Estes C6-5`) that matches exactly one motor.
@@ -888,6 +1268,7 @@ pub struct EngineSimulateIn {
 // ---- CFD -------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CfdImportIn {
     /// A CSV file (one step) or a directory of `<prefix>_t<seconds>.csv`
     /// steps (R6.15); absolute or relative to the project.

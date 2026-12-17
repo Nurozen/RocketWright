@@ -29,7 +29,8 @@ pub struct OrkOut {
     pub xml: String,
     /// Container entries (`thrustcurves/<sha256>.rse`).
     pub files: BTreeMap<String, Vec<u8>>,
-    /// Components that could not be written (e.g. tanks).
+    /// Components that could not be written (tanks; holes cut in a ring,
+    /// bulkhead or engine block).
     pub skipped: Vec<String>,
     /// Components written with the nearest thing the format has, one line
     /// each saying what changed (a wedge fin section becomes "airfoil").
@@ -568,15 +569,27 @@ impl Ctx<'_> {
             }
             EvalShape::Tank { .. } => {}
         }
-        let kids: Vec<String> = c
-            .children
-            .iter()
-            .filter(|k| {
-                self.comp(k)
-                    .is_some_and(|kc| kc.containment != AnchorKind::Axial)
-            })
-            .cloned()
-            .collect();
+        // A ring, bulkhead or engine block holds nothing in this format, so
+        // a hole cut in one (D10) has nowhere to go: it is left out and
+        // reported. A cut in a tube is written as the part it is, as before.
+        let solid = matches!(
+            c.shape,
+            EvalShape::CenteringRing { .. }
+                | EvalShape::Bulkhead { .. }
+                | EvalShape::EngineBlock { .. }
+        );
+        let mut kids: Vec<String> = Vec::new();
+        for k in &c.children {
+            let Some(kc) = self.comp(k) else { continue };
+            if kc.containment == AnchorKind::Axial {
+                continue;
+            }
+            if solid && kc.cut {
+                self.out.skipped.push(k.clone());
+                continue;
+            }
+            kids.push(k.clone());
+        }
         if !kids.is_empty() {
             w.open("subcomponents", &[]);
             for k in kids {

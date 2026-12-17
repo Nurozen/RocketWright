@@ -1,0 +1,73 @@
+/* Chips in a box (ui/Chip.tsx). Colours, type and radii come from @rw/ui/tokens.css only. */
+
+.rw-ui-chipbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 3px 6px 3px 4px;
+  border: var(--rw-hairline) solid var(--rw-ui-edge, var(--rw-line));
+  border-radius: var(--rw-radius);
+  background: var(--rw-bg-canvas);
+}
+
+.rw-ui-chipbox__chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rw-ui-chipbox__empty {
+  padding: 0 4px;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-ui-chipbox__trailing {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.rw-ui-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+  font-size: var(--rw-font-size-body);
+}
+
+.rw-ui-chip__leading {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.rw-ui-chip__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-ui-chip__remove {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-accent);
+}
+
+.rw-ui-chip__remove:hover:not(:disabled) {
+  background: var(--rw-selection-row);
+}

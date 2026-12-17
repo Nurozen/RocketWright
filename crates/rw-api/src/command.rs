@@ -258,7 +258,7 @@ commands! {
     ImportFile = "import_file" (ImportFileIn) -> ImportOut, mcp: true, ToolHints::MUTATE, Approval::Always,
         "Import an .ork or a motor file (rw import ork, rw motor import).";
     ExportFile = "export_file" (ExportFileIn) -> ExportOut, mcp: true, ToolHints::ACT, Approval::Always,
-        "Export ork/rasp/glb/stl/csv (rw export).";
+        "Export the rocket or a run (ork/rasp/glb/stl/csv) or parts (stl/3mf/step/dxf/svg) (rw export).";
     SchemaGet = "schema_get" (SchemaGetIn) -> SchemaGetOut, mcp: true, ToolHints::READ, Approval::Never,
         "A published JSON Schema by name (rw schema).";
     EngineDesign = "engine_design" (EngineDesignIn) -> EngineDesignOut, mcp: true, ToolHints::READ, Approval::Never,

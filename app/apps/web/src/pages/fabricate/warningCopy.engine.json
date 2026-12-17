@@ -1,0 +1,907 @@
+{
+  "thin-wall": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Vent holes"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "body",
+        "component_ids": [
+          "body"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W300",
+        "severity": "warning",
+        "path": "/c/body/id",
+        "message": "`body`: tube wall 2 mm is under the minimum wall of 2.5 mm",
+        "hint": "thicken it if your printer needs it; pass min_wall to set the limit (0 turns the check off)"
+      }
+    ]
+  },
+  "thin-wall-fins-and-plate": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Vent holes"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "fins-1",
+        "component_ids": [
+          "fins"
+        ],
+        "instance": 1
+      },
+      {
+        "name": "fins-2",
+        "component_ids": [
+          "fins"
+        ],
+        "instance": 2
+      },
+      {
+        "name": "fins-3",
+        "component_ids": [
+          "fins"
+        ],
+        "instance": 3
+      },
+      {
+        "name": "ring_fwd",
+        "component_ids": [
+          "ring_fwd"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W300",
+        "severity": "warning",
+        "path": "/c/fins/thickness",
+        "message": "`fins`: fin thickness 3 mm is under the minimum wall of 6.5 mm",
+        "hint": "thicken it if your printer needs it; pass min_wall to set the limit (0 turns the check off)"
+      },
+      {
+        "code": "RW-W300",
+        "severity": "warning",
+        "path": "/c/ring_fwd/length",
+        "message": "`ring_fwd`: plate thickness 6 mm is under the minimum wall of 6.5 mm",
+        "hint": "thicken it if your printer needs it; pass min_wall to set the limit (0 turns the check off)"
+      }
+    ]
+  },
+  "split-nose": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nosecone"
+      },
+      {
+        "id": "recovery_bay",
+        "name": "Recovery bay"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute (stowed)"
+      },
+      {
+        "id": "streamer",
+        "name": "Streamer"
+      },
+      {
+        "id": "airframe",
+        "name": "Airframe tube"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "ebay",
+        "name": "Electronics bay"
+      },
+      {
+        "id": "flight_computer",
+        "name": "Flight computer"
+      },
+      {
+        "id": "fin_can",
+        "name": "Fin can"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "motor_casing",
+        "name": "Motor casing"
+      },
+      {
+        "id": "ring_upper",
+        "name": "Centering ring (upper)"
+      },
+      {
+        "id": "ring_lower",
+        "name": "Centering ring (lower)"
+      }
+    ],
+    "solids": [
+      {
+        "name": "nose-part1",
+        "component_ids": [
+          "nose"
+        ]
+      },
+      {
+        "name": "nose-part2",
+        "component_ids": [
+          "nose"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W300",
+        "severity": "warning",
+        "path": "/c/nose/thickness",
+        "message": "`nose`: shell thickness 0.6 mm is under the minimum wall of 0.8 mm",
+        "hint": "thicken it if your printer needs it; pass min_wall to set the limit (0 turns the check off)"
+      },
+      {
+        "code": "RW-W300",
+        "severity": "warning",
+        "path": "/c/nose/shoulder/thickness",
+        "message": "`nose`: shoulder wall 0.6 mm is under the minimum wall of 0.8 mm",
+        "hint": "thicken it if your printer needs it; pass min_wall to set the limit (0 turns the check off)"
+      },
+      {
+        "code": "RW-W302",
+        "severity": "warning",
+        "path": "/c/nose",
+        "message": "`nose` is 2 separate pieces, written one per solid (nose-part1, nose-part2): its shell (nose-part1) and shoulder (nose-part2) meet at x = 150 mm from the nose tip with no material joining them",
+        "hint": "glue them on assembly, or make them overlap in the model (e.g. a shoulder od past the shell's inner wall, or a thicker shell)"
+      }
+    ]
+  },
+  "too-big": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Vent holes"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "body",
+        "component_ids": [
+          "body"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W301",
+        "severity": "warning",
+        "path": "/c/body",
+        "message": "`body` is 98 x 98 x 240 mm, larger than the 200 x 200 x 200 mm bed along z",
+        "hint": "pass bed with your printer's size, or split the part in the model; the file is written anyway"
+      }
+    ]
+  },
+  "loose-merge": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Vent holes"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "ring_fwd-merged",
+        "component_ids": [
+          "ring_fwd",
+          "ring_aft"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W302",
+        "severity": "warning",
+        "path": "/c/ring_fwd",
+        "message": "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch; the pieces keep their places in the design, so 1 of them hangs above the bed",
+        "hint": "export them without merge, one part each, or move them so they overlap; to print them, export the pieces as separate parts or add supports"
+      }
+    ]
+  },
+  "loose-merge-three": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Vent holes"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "ring_fwd-merged",
+        "component_ids": [
+          "ring_fwd",
+          "ring_aft",
+          "nose"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W301",
+        "severity": "warning",
+        "path": "/c/ring_fwd",
+        "message": "`ring_fwd-merged` is 98 x 98 x 408 mm, larger than the 256 x 256 x 256 mm bed along z",
+        "hint": "pass bed with your printer's size, or split the part in the model; the file is written anyway"
+      },
+      {
+        "code": "RW-W302",
+        "severity": "warning",
+        "path": "/c/ring_fwd",
+        "message": "`ring_fwd-merged` is 3 separate pieces because `ring_fwd`, `ring_aft` and `nose` do not all touch; the pieces keep their places in the design, so 2 of them hang above the bed",
+        "hint": "export them without merge, one part each, or move them so they overlap; to print them, export the pieces as separate parts or add supports"
+      }
+    ]
+  },
+  "cut-split": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Groove"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "ring_fwd",
+        "component_ids": [
+          "ring_fwd"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W302",
+        "severity": "warning",
+        "path": "/c/ring_fwd",
+        "message": "`ring_fwd` is 2 separate pieces because its cuts go right through it; the pieces are written together in one file",
+        "hint": "move or shrink the cut in the model if the part should stay in one piece"
+      }
+    ]
+  },
+  "flat-outline": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Vent holes"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "fins_airfoil",
+        "component_ids": [
+          "fins_airfoil"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W303",
+        "severity": "warning",
+        "path": "/c/fins_airfoil/cross_section",
+        "message": "`fins_airfoil`: the DXF outline holds the planform only, not its airfoil section",
+        "hint": "shape the section after cutting, or export stl, 3mf or step for the shaped fin"
+      }
+    ]
+  },
+  "sealed-cavity": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "cord",
+        "name": "Shock cord"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "wadding",
+        "name": "Wadding"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "mmt",
+        "name": "Inner Tube"
+      },
+      {
+        "id": "block",
+        "name": "Engine block"
+      },
+      {
+        "id": "fins",
+        "name": "Trapezoidal fin set"
+      },
+      {
+        "id": "ring_fore",
+        "name": "Centering ring"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Centering ring"
+      }
+    ],
+    "solids": [
+      {
+        "name": "nose",
+        "component_ids": [
+          "nose"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W304",
+        "severity": "warning",
+        "path": "/c/nose",
+        "message": "`nose` encloses 1 sealed cavity",
+        "hint": "a printer fills it with infill or traps support inside; print it in parts, or add a drain hole as a cut in the model"
+      }
+    ]
+  },
+  "sealed-by-cuts": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Vent holes"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "ring_fwd",
+        "component_ids": [
+          "ring_fwd"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W304",
+        "severity": "warning",
+        "path": "/c/ring_fwd",
+        "message": "`ring_fwd` encloses 3 sealed cavities",
+        "hint": "a printer fills it with infill or traps support inside; print it in parts, or add a drain hole as a cut in the model"
+      }
+    ]
+  },
+  "bed-row": {
+    "components": [
+      {
+        "id": "nose",
+        "name": "Nose cone"
+      },
+      {
+        "id": "body",
+        "name": "Body tube"
+      },
+      {
+        "id": "chute",
+        "name": "Parachute"
+      },
+      {
+        "id": "lug",
+        "name": "Launch lug"
+      },
+      {
+        "id": "bulkhead",
+        "name": "Bulkhead"
+      },
+      {
+        "id": "coupler",
+        "name": "Coupler"
+      },
+      {
+        "id": "fins",
+        "name": "Fins"
+      },
+      {
+        "id": "fins_airfoil",
+        "name": "Airfoil fins"
+      },
+      {
+        "id": "mount",
+        "name": "Motor mount"
+      },
+      {
+        "id": "ring_fwd",
+        "name": "Forward ring"
+      },
+      {
+        "id": "vents",
+        "name": "Vent holes"
+      },
+      {
+        "id": "button",
+        "name": "Rail button"
+      },
+      {
+        "id": "ring_aft",
+        "name": "Aft ring"
+      },
+      {
+        "id": "boattail",
+        "name": "Boattail"
+      }
+    ],
+    "solids": [
+      {
+        "name": "body",
+        "component_ids": [
+          "body"
+        ]
+      },
+      {
+        "name": "coupler",
+        "component_ids": [
+          "coupler"
+        ]
+      },
+      {
+        "name": "bulkhead",
+        "component_ids": [
+          "bulkhead"
+        ]
+      }
+    ],
+    "diagnostics": [
+      {
+        "code": "RW-W306",
+        "severity": "warning",
+        "path": "/c/body",
+        "message": "the 3 solids of body.3mf lie in one row 306 mm long along X, longer than the 256 x 256 x 256 mm bed",
+        "hint": "pass bed with your printer's size, move some parts to the next plate in your slicer, or export fewer parts per file; the file is written anyway"
+      }
+    ]
+  }
+}

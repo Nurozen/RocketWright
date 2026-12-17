@@ -1,0 +1,14 @@
+{"version":2,"ops":[
+  {"mark":{"node":"fins_airfoil/loft","component":"fins_airfoil"}},
+  {"wire":{"frame":[[1.0,0.0,0.0,0.0],[0.0,0.0,-1.0,0.0],[0.0,1.0,0.0,0.0]],"start":[1.5,-1.5],"segs":[{"line":{"to":[198.5,-1.5]}},{"arc":{"to":[198.5,1.5],"center":[198.5,0.0],"mid":[200.0,0.0],"radius":1.5,"ccw":true,"reversed":false}},{"line":{"to":[1.5,1.5]}},{"arc":{"to":[1.5,-1.5],"center":[1.5,0.0],"mid":[0.0,0.0],"radius":1.5,"ccw":true,"reversed":false}}]}},
+  {"wire":{"frame":[[1.0,0.0,0.0,0.0],[0.0,0.0,-1.0,100.0],[0.0,1.0,0.0,0.0]],"start":[1.5,-1.5],"segs":[{"line":{"to":[198.5,-1.5]}},{"arc":{"to":[198.5,1.5],"center":[198.5,0.0],"mid":[200.0,0.0],"radius":1.5,"ccw":true,"reversed":false}},{"line":{"to":[1.5,1.5]}},{"arc":{"to":[1.5,-1.5],"center":[1.5,0.0],"mid":[0.0,0.0],"radius":1.5,"ccw":true,"reversed":false}}]}},
+  {"loft":{"sections":2}},
+  {"mark":{"node":"fins_airfoil/outline/plate","component":"fins_airfoil"}},
+  {"wire":{"frame":[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0]],"start":[200.0,0.0],"segs":[{"line":{"to":[200.0,100.0]}},{"line":{"to":[150.0,100.0]}},{"line":{"to":[150.0,50.0]}},{"line":{"to":[50.0,50.0]}},{"line":{"to":[50.0,100.0]}},{"line":{"to":[0.0,100.0]}},{"line":{"to":[0.0,0.0]}},{"line":{"to":[200.0,0.0]}}]}},
+  {"face":{"holes":0}},
+  {"prism":{"dir":[0.0,0.0,8.0]}},
+  {"mark":{"node":"fins_airfoil/outline","component":"fins_airfoil"}},
+  {"transform":{"m":[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,-4.0]]}},
+  {"mark":{"node":"fins_airfoil","component":"fins_airfoil"}},
+  {"common":{"operands":2}}
+]}

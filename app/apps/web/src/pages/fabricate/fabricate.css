@@ -1,0 +1,639 @@
+/*
+ * The Fabricate tab (R7.4, mockups 04-09): the centre (Files, preview,
+ * result) and the Export parts panel over the agent pane. Colours, type and
+ * radii come only from the custom properties in @rw/ui/tokens.css.
+ */
+
+/* ---- centre -------------------------------------------------------------- */
+
+.rw-fab {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 0 36px 24px;
+  overflow: hidden auto;
+}
+
+.rw-fab__head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: none;
+  min-height: 108px;
+  padding-top: 8px;
+}
+
+.rw-fab__titles {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rw-fab__titles .rw-page-title {
+  margin: 0;
+  font-size: var(--rw-font-size-page-title);
+  font-weight: var(--rw-font-weight-strong);
+  letter-spacing: -0.01em;
+}
+
+.rw-fab__subtitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  overflow: hidden;
+  color: var(--rw-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-fab__subtitle > svg {
+  flex: none;
+}
+
+/* The folder's label takes the line's width, so what fits is measured against the line (FolderPath). */
+.rw-fab__folder {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rw-fab__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+}
+
+.rw-fab__table[data-stale="true"] {
+  opacity: 0.6;
+  transition: opacity 120ms linear;
+}
+
+.rw-fab-empty {
+  display: grid;
+  place-items: center;
+  gap: 12px;
+  min-height: 280px;
+  border: var(--rw-hairline) dashed var(--rw-line);
+  border-radius: var(--rw-radius);
+  color: var(--rw-text-secondary);
+}
+
+.rw-fab-empty p {
+  margin: 0;
+}
+
+.rw-fab-preview {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-height: 320px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius);
+  background: linear-gradient(var(--rw-bg-viewport-top), var(--rw-bg-viewport-bottom));
+}
+
+.rw-fab-banner {
+  flex: none;
+}
+
+.rw-fab-banner[data-tone="warning"] {
+  border-color: var(--rw-warning);
+}
+
+.rw-fab-banner[data-tone="danger"] {
+  border-color: var(--rw-danger);
+}
+
+/* A write refused because the design changed (A3): above the fresh summary, in the warning colour. */
+.rw-fab-conflict {
+  flex: none;
+  border-color: var(--rw-warning);
+}
+
+.rw-fab-skipnote {
+  display: grid;
+  gap: 4px;
+}
+
+/* ---- files table ----------------------------------------------------------- */
+
+/* Each cell paints the row's colour and 1 px past its right edge, so fractional column edges leave no seam. */
+.rw-fab-files tr[data-selected="true"] td {
+  background: var(--rw-selection-row);
+  box-shadow: 1px 0 0 var(--rw-selection-row);
+}
+
+/*
+ * The Files columns fit their contents: file, size, volume and status are
+ * always shown whole ("224.935 × 194.799 × 240"), each at least a set width,
+ * and the component column takes what is left (100 % with no minimum: the
+ * other columns keep their content widths), its name cut only when nothing
+ * else is. No percentage on the other columns, or the table outgrows its box.
+ */
+/* Two classes: ui/table.css's fixed layout may load after this file. */
+.rw-ui-table.rw-fab-files table {
+  table-layout: auto;
+}
+
+.rw-fab-files [data-col="component"] {
+  width: 100%;
+  max-width: 0;
+}
+
+.rw-fab-files td[data-col="file"] .rw-ui-table__cell {
+  min-width: 140px;
+}
+
+.rw-fab-files td[data-col="size"] .rw-ui-table__cell {
+  min-width: 130px;
+}
+
+.rw-fab-files td[data-col="volume"] .rw-ui-table__cell {
+  min-width: 90px;
+}
+
+.rw-fab-files td[data-col="status"] .rw-ui-table__cell {
+  min-width: 76px;
+}
+
+.rw-fab-files__part {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.rw-fab-files__thumb {
+  flex: none;
+}
+
+.rw-fab-files__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rw-fab-files__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rw-fab-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rw-fab-status[data-tone="success"] {
+  color: var(--rw-success);
+}
+
+.rw-fab-status[data-tone="warning"] {
+  color: var(--rw-warning);
+}
+
+.rw-fab-status[data-tone="danger"] {
+  color: var(--rw-danger);
+}
+
+/* ---- segmented controls (view, fin instances) ------------------------------- */
+
+.rw-fab-seg {
+  display: inline-flex;
+  flex: none;
+  gap: 8px;
+}
+
+.rw-fab-seg__button {
+  height: 36px;
+  min-width: 56px;
+  padding: 0 16px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: transparent;
+  color: var(--rw-text-primary);
+  white-space: nowrap;
+}
+
+.rw-fab-seg__button:hover:not([aria-pressed="true"]) {
+  background: var(--rw-panel);
+}
+
+.rw-fab-seg__button[aria-pressed="true"] {
+  border-color: var(--rw-accent);
+  background: var(--rw-accent-fill);
+  color: var(--rw-on-accent);
+}
+
+/* ---- panel ------------------------------------------------------------------ */
+
+.rw-fab-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The mockup's rhythm: 8 px between a section's rows, so the Summary stays above the footer at 1536 x 1024. */
+.rw-fab-panel__section {
+  display: grid;
+  gap: 8px;
+  padding: 12px 24px 14px;
+  border-bottom: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-fab-panel__section:last-child {
+  border-bottom: 0;
+}
+
+.rw-fab-panel__heading {
+  margin: 0;
+  font-size: var(--rw-font-size-body);
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-fab-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.rw-fab-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--rw-accent);
+}
+
+.rw-fab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 34px;
+}
+
+.rw-fab-row__label {
+  flex: 1;
+  min-width: 0;
+}
+
+.rw-fab-row__label--muted {
+  color: var(--rw-text-secondary);
+}
+
+/* A read-only value in the field column (Drawing scale for an outline). */
+.rw-fab-row__field--text {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rw-fab-row__value {
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-fab-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.4;
+}
+
+.rw-fab-note > svg {
+  flex: none;
+}
+
+.rw-fab-note--indent {
+  padding-left: 26px;
+}
+
+.rw-fab-formats {
+  display: grid;
+  gap: 4px;
+}
+
+.rw-fab-format {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 32px;
+  padding: 0 12px 0 14px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: transparent;
+  color: var(--rw-text-primary);
+  text-align: left;
+}
+
+.rw-fab-format:hover:not([aria-disabled="true"]):not([aria-checked="true"]) {
+  background: var(--rw-panel);
+}
+
+.rw-fab-format[aria-checked="true"] {
+  border-color: var(--rw-accent);
+  background: var(--rw-selection-row);
+  color: var(--rw-accent);
+}
+
+.rw-fab-format[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.rw-fab-format__label {
+  flex: none;
+  width: 52px;
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-fab-format__description {
+  flex: 1;
+  min-width: 0;
+}
+
+/*
+ * The panel's field column: a select, and a length with its unit after it,
+ * start at the same x. The select spans the column; a length input is the
+ * column less its unit (8 px gap and the 24 px "mm"), as mockups 04 to 06.
+ */
+.rw-fab-panel {
+  --rw-fab-field-w: 172px;
+}
+
+.rw-fab-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: var(--rw-fab-field-w, 172px);
+}
+
+.rw-fab-select select {
+  width: 100%;
+  height: 34px;
+  padding: 0 32px 0 12px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-bg-canvas);
+  color: var(--rw-text-primary);
+  appearance: none;
+}
+
+.rw-fab-select > svg {
+  position: absolute;
+  right: 10px;
+  pointer-events: none;
+}
+
+.rw-fab-mm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rw-fab-mm__input {
+  width: calc(var(--rw-fab-field-w, 172px) - 32px);
+  height: 34px;
+  padding: 0 12px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-bg-canvas);
+  color: var(--rw-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rw-fab-mm__input:focus {
+  border-color: var(--rw-accent);
+  outline: none;
+}
+
+.rw-fab-mm__unit {
+  width: 24px;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-fab-bed {
+  display: flex;
+  gap: 4px;
+}
+
+.rw-fab-bed .rw-fab-mm {
+  gap: 2px;
+}
+
+.rw-fab-bed .rw-fab-mm__input {
+  width: 56px;
+  padding: 0 6px;
+}
+
+.rw-fab-bed .rw-fab-mm__unit {
+  display: none;
+}
+
+.rw-fab-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: start;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--rw-text-primary);
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-fab-advanced {
+  display: grid;
+  gap: 8px;
+}
+
+/* ---- summary and result ----------------------------------------------------- */
+
+.rw-fab-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rw-fab-line > svg {
+  flex: none;
+}
+
+.rw-fab-line[data-tone="success"] {
+  color: var(--rw-success);
+}
+
+.rw-fab-line[data-tone="warning"] {
+  color: var(--rw-warning);
+}
+
+.rw-fab-line[data-tone="danger"] {
+  color: var(--rw-danger);
+}
+
+/* The heading with, for one file, its count at the right (mockups 04 to 06). */
+.rw-fab-summary__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.rw-fab-summary__count {
+  gap: 6px;
+  font-size: var(--rw-font-size-body);
+}
+
+/* A file the export writes: picture, name and contents, then its numbers; unboxed, as the mockups draw it, so it fits above the footer at 1536 x 1024. */
+.rw-fab-filecard {
+  display: grid;
+  gap: 8px;
+}
+
+.rw-fab-filecard + .rw-fab-filecard {
+  padding-top: 10px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-fab-filecard__head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.rw-fab-filecard__thumb {
+  flex: none;
+}
+
+.rw-fab-filecard__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.rw-fab-filecard__titles {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rw-fab-filecard__name {
+  font-size: var(--rw-font-size-pane-title);
+  font-weight: var(--rw-font-weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.rw-fab-filecard__sub {
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-fab-kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+}
+
+/* A DXF layer name, as the file spells it. */
+.rw-fab-kv .rw-fab-kv__layer {
+  font-family: var(--rw-font-mono);
+  font-size: 11px;
+  align-self: center;
+}
+
+.rw-fab-note[data-tone="danger"] {
+  color: var(--rw-danger);
+}
+
+/* The Files view's bed verdict: the text stays readable, each phrase's icon carries its tone (FitPhrases), and its words line up with the note under it. */
+.rw-fab-bedline .rw-fit-part.rw-phrase {
+  gap: 8px;
+  color: inherit;
+}
+
+.rw-fab-bedline .rw-fit-part[data-tone="good"] > svg {
+  color: var(--rw-success);
+}
+
+.rw-fab-bedline .rw-fit-part[data-tone="warning"] > svg {
+  color: var(--rw-warning);
+}
+
+.rw-fab-kv dt {
+  color: var(--rw-text-secondary);
+}
+
+.rw-fab-kv dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.rw-fab-kv--counts dt {
+  color: var(--rw-text-primary);
+}
+
+.rw-fab-result__done {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--rw-success);
+  font-size: var(--rw-font-size-pane-title);
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-fab-skipped {
+  display: grid;
+  gap: 6px;
+}
+
+.rw-fab-skipped__name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rw-fab-skipped__id {
+  color: var(--rw-text-secondary);
+  font-family: var(--rw-font-mono);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-fab-settings {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rw-fab-primary {
+  min-width: 150px;
+}
+
+.rw-fab-primary:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* The result has room to spare: the mockup's looser rhythm (09). */
+.rw-fab-result .rw-fab-panel__section {
+  gap: 10px;
+  padding: 14px 24px 16px;
+}
+
+.rw-fab-result .rw-fab-kv {
+  row-gap: 10px;
+  margin-top: 6px;
+}

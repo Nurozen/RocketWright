@@ -118,6 +118,29 @@ fn dry_run(out: &Value) -> bool {
     out.get("dry_run").and_then(Value::as_bool) == Some(true)
 }
 
+/// `Saved fins.stl`, `Saved 10 files · 1 skipped`, `Dry run · body.3mf`:
+/// the one file by name, several by count, and for a part export the parts
+/// left out. A whole-rocket export lists no files and reads as it always did.
+fn export_summary(out: &Value) -> String {
+    let base = |p: &str| p.rsplit(['/', '\\']).next().unwrap_or(p).to_string();
+    let files = len(out, "files");
+    let what = if files > 1 {
+        count(files, "file", "files")
+    } else {
+        base(text(out, "path").unwrap_or("file"))
+    };
+    let skipped = if files > 0 { len(out, "skipped") } else { 0 };
+    let mut line = if dry_run(out) {
+        format!("Dry run · {what}")
+    } else {
+        format!("Saved {what}")
+    };
+    if skipped > 0 {
+        line.push_str(&format!(" · {skipped} skipped"));
+    }
+    line
+}
+
 /// `step:5` → `step 5`; other versions as they are.
 fn version(v: &str) -> String {
     v.strip_prefix("step:")
@@ -377,11 +400,7 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
             },
             str::to_string,
         ),
-        "export_file" => {
-            let path = text(out, "path").unwrap_or("file");
-            let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
-            format!("Saved {file}")
-        }
+        "export_file" => export_summary(out),
         "schema_get" => match (
             out.get("schema").filter(|s| !s.is_null()),
             text(args, "name"),
@@ -765,6 +784,33 @@ mod tests {
                 none.clone(),
                 json!({"path": "exports/vehicle.ork", "bytes": 10, "sha256": "x"}),
                 "Saved vehicle.ork",
+            ),
+            (
+                "export_file",
+                none.clone(),
+                json!({"path": "exports/vehicle.ork", "bytes": 10, "sha256": "x", "skipped": ["chute"]}),
+                "Saved vehicle.ork",
+            ),
+            (
+                "export_file",
+                none.clone(),
+                json!({"path": "exports/fins.stl", "bytes": 10, "sha256": "x",
+                    "files": [{"path": "exports/fins.stl", "bytes": 10, "sha256": "x"}]}),
+                "Saved fins.stl",
+            ),
+            (
+                "export_file",
+                none.clone(),
+                json!({"path": "exports/body.stl", "bytes": 10, "sha256": "x", "skipped": ["chute"],
+                    "files": [{"path": "exports/body.stl"}, {"path": "exports/lug.stl"}]}),
+                "Saved 2 files · 1 skipped",
+            ),
+            (
+                "export_file",
+                none.clone(),
+                json!({"path": "body.3mf", "bytes": 10, "sha256": "x", "dry_run": true,
+                    "files": [{"path": "body.3mf"}]}),
+                "Dry run · body.3mf",
             ),
             (
                 "schema_get",

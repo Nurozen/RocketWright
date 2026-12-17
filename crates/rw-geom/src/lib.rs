@@ -14,15 +14,23 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
 pub mod area;
+pub mod contours;
+pub mod det;
 pub mod fins;
 pub mod frames;
 pub mod glb;
+pub mod meridian;
 pub mod mesh;
 pub mod nose;
+pub mod nose_det;
 pub mod profile;
+pub mod sample;
 pub mod section;
+pub mod section_typed;
+pub mod segments;
 pub mod types;
 
+pub use contours::{component_contours, contours_supported, fin_outline, tube_contour};
 pub use frames::explode_dirs;
 pub use types::*;
 
@@ -304,13 +312,11 @@ fn fin_set(
     }
 }
 
-/// Root LE and TE stations of a planform polygon (points on y = 0).
+/// Root LE and TE stations of a planform polygon (points on y = 0, to
+/// within [`contours::ROOT_TOL`]); infinite, and so a NaN middle, when no
+/// point is on the root.
 fn stats_root(poly: &[[f64; 2]]) -> (f64, f64) {
-    poly.iter()
-        .filter(|p| p[1].abs() < 1e-12)
-        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
-            (a.min(p[0]), b.max(p[0]))
-        })
+    contours::root_extent(poly).map_or((f64::INFINITY, f64::NEG_INFINITY), |[a, b]| (a, b))
 }
 
 fn component(c: &EvalComponent, built: &[ComponentGeometry]) -> ComponentGeometry {

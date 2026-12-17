@@ -104,6 +104,8 @@ export function buildMenuTemplate(state: MenuState, actions: MenuActions): MenuI
     // Import stays on with no project: an .ork there starts a new one (D17).
     command("file.import"),
     command("file.export", { enabled: projectOpen }),
+    // Parts of the rocket as solids or outlines (R7.4): the page opens Fabricate with the tree selection.
+    command("file.exportParts", { enabled: projectOpen }),
     SEPARATOR,
     command("project.rename", { enabled: projectOpen }),
     command("project.close", { enabled: projectOpen }),

@@ -12,6 +12,7 @@ that fixes each failure. Optional tools print a warning naming what needs them.
 | Vite+ (`vp`) | 1.x | `make vendor-lecturn` builds the pinned Lecturn with it (see Vendored Lecturn). Install: `curl -fsSL https://vite.plus \| bash`; `. ~/.config/vite-plus/env` puts `vp` on PATH in the current shell |
 | Lecturn checkout | has the commit in `vendor/lecturn/PIN` | `git clone https://github.com/Nurozen/lecturn ../lecturn` from the repo root, or set `LECTURN_REPO`. `git -C ../lecturn fetch` after a re-pin |
 | gfortran, cmake (optional) | GCC 15.2; cmake 3.20 or later | The native CEA build (`rw-cea-sys`, feature `cea`): `make check` (`check-cea`), `make kit`, `make cea-tables` |
+| C++17 compiler, cmake (optional) | Apple clang or GCC; cmake 3.10 or later | STEP export (`rw-occt-sys`, feature `step`): `make occt` builds the pinned OpenCascade, which `make bin-step`, `make check-step`, `make package` and `make kit` need (see OpenCascade below) |
 | pdftotext (poppler, optional) | any | Maintainers: extracting equations from the literature in `citations.toml` |
 | JDK 21 (optional) | 21 | Maintainers: runs OpenRocket for the oracle goldens and `tests/oracle/cache/` (see Maintainer-only inputs). env-check finds it via `$JAVA_HOME`, `/usr/libexec/java_home -v 21`, Homebrew's `openjdk@21`, or `java` on PATH |
 
@@ -278,7 +279,12 @@ tarballs), so a stale or missing kit is vendored first.
 
 `make package` builds the desktop app with electron-builder into
 `dist/desktop/` (macOS dmg and zip, Linux AppImage); CI and the release
-workflow are described in [`releasing.md`](releasing.md).
+workflow are described in [`releasing.md`](releasing.md). It and `make kit`
+build with STEP and need `make occt` first.
+
+`make check-step` runs the STEP kernel's tests and the STEP export suites
+(see OpenCascade below). It is not in `make check-fast`; CI runs it as its own
+job on both runners.
 
 `make docs-check` (`cargo xtask docs-check`, in `check-rust` since M1.56)
 guards the agent briefing in `docs/agents/`. It fails when the generated
@@ -386,6 +392,30 @@ clippy::disallowed_types)]`, and native crates (`rw-project`, `rw-cli`,
 `rw-cea-sys`, `xtask`) opt out with `#![allow(..)]`. A new crate must pick one.
 `rw-cea-sys` is outside `default-members`. Build it with `-p rw-cea-sys`.
 
+`rw-solid` (part export) is pure and is the only crate that may depend on the
+mesh boolean kernel, `manifold-rust`, pinned to one exact version with its
+`parallel` feature off. `cargo xtask audit` fails if another member names the
+kernel in any dependency table, if a pure crate reaches `rayon`, or if `rw-api`
+or `rw-wasm` reaches `rw-solid` at all: the kernel would add about 0.7 MB to
+the WASM build. Call the solid layer from `rw-project`.
+
+`rw-occt-sys` is native and holds the C++ shim over OpenCascade. No pure
+crate and nothing in the wasm build may reach it (`cargo xtask audit`). Its
+`step` feature is off by default, and without it the crate builds no C++ and
+exports only `LINKED = false`, so `rw-project` and `rw-cli` depend on it
+unconditionally and forward their own `step` feature to it.
+
+Exported files are compared by sha256 across macOS arm64, Linux x86_64 and
+wasm32, so code that samples a contour or evaluates a solid uses
+`rw_geom::det` (the pure-Rust `libm`) for `sin`, `cos`, `acos`, `pow` and the
+rest, never the platform's, whose last bits differ between targets.
+
+The kernel is slow unoptimised, so `[profile.dev.package.*]` in the root
+`Cargo.toml` builds it, its arithmetic dependencies and `rw-solid` at
+`opt-level = 3` in the dev and test profiles. A clean build of those crates
+takes about two CPU-minutes on an Apple M4, once per target directory and
+target triple.
+
 ## NASA CEA (`rw-cea-sys`, feature `cea`, RL2)
 
 `third_party/cea` is NASA CEA 3.3.4 vendored at `2f79a64`
@@ -435,6 +465,54 @@ relocation test), then `cargo xtask tables --verify`.
 - Custom reactants (`rw_cea_sys::propellants`): N2O(L) h = 71.02 kJ/mol
   (saturated liquid, 298.15 K) and IPA(L) h = -318.1 kJ/mol (NIST), passed
   in J/mol. Both are absent from `thermo.inp`.
+
+## OpenCascade (`rw-occt-sys`, feature `step`)
+
+STEP export links OpenCascade, built from the pristine upstream source pinned
+in `third_party/occt/PIN`. Why, and how to move the pin:
+[`solid-kernel.md`](solid-kernel.md).
+
+- `make occt` runs `scripts/build-occt.sh`: it fetches the tarball (checked by
+  sha256; on a mismatch it takes the pinned commit from git), then builds a
+  static and a shared install under `third_party/occt/install/`. The static
+  one alone takes about 25 minutes and is all the shipped binaries use:
+  `make occt OCCT_KINDS=static`. It refuses to start with under 3 GiB
+  free (`RW_OCCT_MIN_FREE_GIB`). The build tree (about 1.2 GB) is deleted
+  after install; the 45 MB tarball stays in `third_party/occt/src/`. Nothing
+  there is committed.
+- A second `make occt` does nothing: each install's `.stamp` holds the pin
+  and every configure option. `FORCE=1` rebuilds.
+- `RW_OCCT_ROOT` moves the install (a path with spaces works);
+  `RW_OCCT_LINK=shared` links the shared libraries instead of the static
+  archives. The build scripts read both. The script replaces a
+  `<root>/static` or `<root>/shared` folder only when it is missing, empty,
+  or carries its own `.stamp`; anything else stops it before it fetches or
+  builds. It installs into a staging folder beside the prefix and swaps it
+  in once the install passes its checks. `make check-scripts` (part of
+  `check-rust`) tests both rules without building anything.
+- `RW_OCCT_SOURCE=<dir> make occt OCCT_KINDS=static` builds a local (for
+  example modified) OpenCascade tree with the same options instead of the
+  pinned source. `BUILD_INFO` records it as `modified=yes`, it never counts
+  as current, and the next run without it rebuilds the pinned source; a
+  release refuses such a build. `BUILD_INFO`'s `options=` line is
+  shell-quoted (`printf %q`) so it can be passed back to CMake whole.
+  A source tree inside the folders the script clears or replaces
+  (`third_party/occt/build/`, a `RW_OCCT_KEEP_BUILD` copy there, or an
+  install prefix being built), or one that holds the build folder, is
+  refused before anything is touched: copy it elsewhere first.
+- `make bin-step` builds the debug CLI with STEP into
+  `target/rw-step/rocketwright`. `make dev` runs the plain sidecar, so its
+  Fabricate tab shows STEP disabled. To try STEP in the app, run `make
+  bin-step`, then `RW_SIDECAR_BIN=$PWD/target/rw-step/rocketwright make dev`
+  (the path must be absolute).
+- `make check-step` (`scripts/step/check.sh`) lints the crate with the
+  feature, runs its tests twice in two processes and requires byte-identical
+  STEP files, measures and runs a linked probe, then runs the STEP export
+  suites of `rw-project` and `rw-cli`. Without an install it fails on macOS
+  and in CI, and skips elsewhere. `scripts/step/binary.sh` then checks the
+  stripped release CLI: at most 20 MB larger than without STEP, loading only
+  system libraries.
+- `rocketwright --version` names `step` when the backend is in.
 
 ## Thermo tables (`data/thermo/*.rwtbl`, M4.2-M4.3)
 

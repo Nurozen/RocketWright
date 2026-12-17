@@ -141,10 +141,11 @@ fn exports_write_every_format() {
     ] {
         let cmd = Command::ExportFile(ExportFileIn {
             format,
-            path: path.into(),
+            path: Some(path.into()),
             config: None,
             run: None,
             allow_outside: false,
+            ..Default::default()
         });
         let Response::ExportFile(o) = s.execute(&cmd, &ctx()).unwrap() else {
             panic!()
@@ -159,10 +160,11 @@ fn exports_write_every_format() {
     assert!(!files.files.is_empty(), "motor curves are embedded");
     let csv = Command::ExportFile(ExportFileIn {
         format: ExportFormat::Csv,
-        path: "out/x.csv".into(),
+        path: Some("out/x.csv".into()),
         config: None,
         run: None,
         allow_outside: false,
+        ..Default::default()
     });
     assert!(s.execute(&csv, &ctx()).is_err(), "csv needs a run");
 }
@@ -181,10 +183,11 @@ fn an_ork_export_names_the_parts_it_left_out() {
     let export = |format, path: &str, s: &mut Session| {
         let cmd = Command::ExportFile(ExportFileIn {
             format,
-            path: path.into(),
+            path: Some(path.into()),
             config: None,
             run: None,
             allow_outside: false,
+            ..Default::default()
         });
         match s.execute(&cmd, &ctx()).unwrap() {
             Response::ExportFile(o) => o,
@@ -195,10 +198,15 @@ fn an_ork_export_names_the_parts_it_left_out() {
     assert_eq!(ork.skipped, ["ox_tank"]);
     let as_json = serde_json::to_value(&ork).unwrap();
     assert_eq!(as_json["skipped"], serde_json::json!(["ox_tank"]));
-    // Only .ork drops parts, and an empty list stays off the wire.
+    // The whole rocket as STL holds the tank as a solid (R7.5) and leaves
+    // out only what has no solid; GLB drops nothing, and an empty list stays
+    // off the wire.
     let stl = export(ExportFormat::Stl, "out/rocket.stl", &mut s);
-    assert!(stl.skipped.is_empty());
-    assert!(serde_json::to_value(&stl).unwrap().get("skipped").is_none());
+    assert_eq!(stl.skipped, ["chute"]);
+    assert!(stl.solids.iter().any(|x| x.name.starts_with("ox_tank")));
+    let glb = export(ExportFormat::Glb, "out/rocket.glb", &mut s);
+    assert!(glb.skipped.is_empty());
+    assert!(serde_json::to_value(&glb).unwrap().get("skipped").is_none());
 }
 
 /// REV-core item 2: `export_file` stays inside the project unless the call
@@ -243,6 +251,176 @@ fn export_outside_the_project_needs_allow_outside() {
     )
     .unwrap();
     assert!(abs.is_file());
+}
+
+fn export_json(
+    s: &mut Session,
+    v: serde_json::Value,
+) -> Result<rw_api::ExportOut, rw_api::ApiError> {
+    let i: ExportFileIn = serde_json::from_value(v).unwrap();
+    match s.execute(&Command::ExportFile(i), &ctx())? {
+        Response::ExportFile(o) => Ok(o),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// R5.6: a build without the STEP backend gives one stable error, whatever
+/// else the call asks for, and writes nothing. (A build with the backend
+/// exports STEP instead.)
+#[cfg(not(feature = "step"))]
+#[test]
+fn step_export_without_the_backend_is_the_stable_error() {
+    use serde_json::json;
+    let d = TempDir::new("export-step");
+    fixture_project(d.path());
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    for args in [
+        json!({"format": "step", "path": "out/fins.step", "components": ["fins"]}),
+        json!({"format": "step", "path": "out/rocket.step"}),
+        json!({"format": "step", "components": ["fins"], "merge": true, "dry_run": true}),
+        json!({"format": "step", "dry_run": true}),
+    ] {
+        let e = export_json(&mut s, args.clone()).expect_err(&args.to_string());
+        assert_eq!(e.message, "this build cannot write STEP", "{args}");
+        assert_eq!(e.code, rw_api::ApiErrorCode::InvalidInput, "{args}");
+    }
+    assert!(!d.path().join("out").exists());
+}
+
+/// A part format or option with nothing to apply it to, or an outline of a
+/// part that is not flat, answers a stable error, and none writes anything.
+#[test]
+fn part_exports_answer_stable_errors() {
+    use rw_api::ApiErrorCode::InvalidInput;
+    use serde_json::json;
+    let d = TempDir::new("export-parts-contract");
+    fixture_project(d.path());
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    for (args, code, text) in [
+        // R5.5: DXF and SVG take flat parts only, and hold parts, not the rocket.
+        (
+            json!({"format": "dxf", "path": "out/nose.dxf", "components": ["nose"]}),
+            InvalidInput,
+            "`nose`: DXF and SVG require flat parts",
+        ),
+        (
+            json!({"format": "svg", "path": "out/", "components": ["fins", "body"]}),
+            InvalidInput,
+            "`body`: DXF and SVG require flat parts",
+        ),
+        (
+            json!({"format": "svg", "path": "out/fins.svg"}),
+            InvalidInput,
+            "svg export needs `components`",
+        ),
+        // R7.5: an option that chooses or places parts, asked of the whole
+        // rocket.
+        (
+            json!({"format": "stl", "path": "out/rocket.stl", "merge": true}),
+            InvalidInput,
+            "`merge` needs `components`",
+        ),
+        (
+            json!({"format": "3mf", "path": "out/rocket.3mf", "placement": "print"}),
+            InvalidInput,
+            "`placement` needs `components`",
+        ),
+        (
+            json!({"format": "stl", "path": "out/rocket.stl", "bed": ["200 mm", "200 mm", "180 mm"]}),
+            InvalidInput,
+            "`bed` needs `components`",
+        ),
+        (
+            json!({"format": "glb", "path": "out/rocket.glb", "components": ["fins"]}),
+            InvalidInput,
+            "`components` does not apply to glb",
+        ),
+        (
+            json!({"format": "ork", "path": "out/rocket.ork", "bed": ["200 mm", "200 mm", "180 mm"]}),
+            InvalidInput,
+            "`bed` does not apply to ork",
+        ),
+    ] {
+        let e = export_json(&mut s, args.clone()).expect_err(&args.to_string());
+        assert_eq!(e.code, code, "{args}: {e:?}");
+        assert!(e.message.contains(text), "{args}: {}", e.message);
+        assert!(e.hint.is_some(), "{args}");
+    }
+    assert!(!d.path().join("out").exists(), "an error writes nothing");
+}
+
+/// R7.1: a dry run computes the export and writes nothing; its path may be
+/// left out, and a real write may not leave it out.
+#[test]
+fn an_export_dry_run_writes_nothing_and_needs_no_path() {
+    use serde_json::json;
+    let d = TempDir::new("export-dry");
+    fixture_project(d.path());
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+
+    let dry = export_json(&mut s, json!({"format": "stl", "dry_run": true})).unwrap();
+    assert_eq!(dry.path, "rocket.stl", "a bare file name");
+    assert!(dry.dry_run);
+    assert!(dry.bytes > 84);
+    assert!(!d.path().join("rocket.stl").exists());
+
+    let named = export_json(
+        &mut s,
+        json!({"format": "stl", "path": "out/rocket.stl", "dry_run": true}),
+    )
+    .unwrap();
+    assert_eq!(named.path, "out/rocket.stl");
+    assert_eq!((named.bytes, &named.sha256), (dry.bytes, &dry.sha256));
+    assert!(
+        !d.path().join("out").exists(),
+        "a dry run creates no folder"
+    );
+    // The build says what it can write (R6.1); STEP is not in this one.
+    let names: Vec<&str> = dry.writable_formats.iter().map(|f| f.name()).collect();
+    assert_eq!(
+        names,
+        ["ork", "rasp", "glb", "stl", "csv", "3mf", "dxf", "svg"]
+    );
+
+    // The real export writes the bytes the dry run described, and reports
+    // them as a part export does (R7.5): one file holding every solid.
+    let real = export_json(&mut s, json!({"format": "stl", "path": "out/rocket.stl"})).unwrap();
+    assert_eq!((real.bytes, &real.sha256), (dry.bytes, &dry.sha256));
+    assert!(!real.dry_run);
+    assert_eq!(real.files.len(), 1);
+    assert_eq!(
+        (
+            real.files[0].path.as_str(),
+            real.files[0].bytes,
+            &real.files[0].sha256
+        ),
+        ("out/rocket.stl", real.bytes, &real.sha256)
+    );
+    assert_eq!(real.files[0].solids.len(), real.solids.len());
+    assert_eq!(
+        std::fs::read(d.path().join("out/rocket.stl"))
+            .unwrap()
+            .len() as u64,
+        real.bytes
+    );
+
+    // A dry run still may not point outside the project.
+    let e = export_json(
+        &mut s,
+        json!({"format": "glb", "path": "../escape.glb", "dry_run": true}),
+    )
+    .unwrap_err();
+    assert!(e.message.contains("outside the project"), "{}", e.message);
+
+    for args in [
+        json!({"format": "glb"}),
+        json!({"format": "glb", "path": ""}),
+    ] {
+        let e = export_json(&mut s, args.clone()).expect_err(&args.to_string());
+        assert_eq!(e.code, rw_api::ApiErrorCode::InvalidInput);
+        assert_eq!(e.message, "export needs a path");
+        assert!(e.hint.unwrap().contains("dry_run"));
+    }
 }
 
 #[test]
@@ -298,4 +476,59 @@ fn import_with_no_units_keeps_the_imported_manifest_byte_for_byte() {
         manifest.contains("length = \"mm\"") && manifest.contains("mass = \"g\""),
         "{manifest}"
     );
+}
+
+/// R5.3, R5.4, R7.2: the fixture's flat parts as DXF and SVG through a
+/// session, one file each, with their entities listed per file.
+#[test]
+fn flat_parts_export_as_dxf_and_svg() {
+    use serde_json::json;
+    let d = TempDir::new("export-outlines");
+    fixture_project(d.path());
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    for ext in ["dxf", "svg"] {
+        let o = export_json(
+            &mut s,
+            json!({"format": ext, "path": "out/", "components": ["fins", "ring"]}),
+        )
+        .unwrap();
+        let paths: Vec<&str> = o.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [format!("out/fins.{ext}"), format!("out/ring.{ext}")]
+        );
+        for f in &o.files {
+            let bytes = std::fs::read(d.path().join(&f.path)).unwrap();
+            assert_eq!(f.bytes, bytes.len() as u64);
+            let text = String::from_utf8(bytes).unwrap();
+            if ext == "dxf" {
+                assert!(text.contains("AC1015"), "{}", f.path);
+            } else {
+                assert!(text.contains("fill-rule=\"evenodd\""), "{}", f.path);
+            }
+            assert!(!f.entities.is_empty(), "{}", f.path);
+            assert!(
+                f.entities
+                    .iter()
+                    .any(|e| e.layer == "OUTLINE" && e.count == 1),
+                "{}: {:?}",
+                f.path,
+                f.entities
+            );
+        }
+        // The ring's outer edge and bore are true circles.
+        assert!(
+            o.files[1]
+                .entities
+                .iter()
+                .any(|e| e.layer == "HOLES" && e.kind == "CIRCLE"),
+            "{:?}",
+            o.files[1].entities
+        );
+        for solid in &o.solids {
+            assert_eq!(solid.min_mm, [0.0; 3]);
+            assert_eq!(solid.size_mm[2], 0.0);
+            assert!(solid.volume_mm3 > 0.0);
+        }
+    }
 }

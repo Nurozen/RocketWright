@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type LecturnEnv, lecturnEnv } from "./lecturn-env.ts";
 import { seededCopy, sidecarBinary } from "./live.ts";
 
 const APP = resolve(import.meta.dirname, "..");
@@ -43,6 +44,8 @@ interface SeededRun {
 let report: Report;
 let project = "";
 let bin = "";
+/** Temp Lecturn state even when the caller's environment names none, so a run never finds the developer's own server. */
+let lecturn: LecturnEnv | null = null;
 const runs = new Map<string, SeededRun>();
 
 function electron(): string {
@@ -66,7 +69,8 @@ function readRuns(): void {
 }
 
 function runElectron(query: string): Promise<{ code: number | null; err: string }> {
-  const env: NodeJS.ProcessEnv = { ...process.env, RW_SIDECAR_BIN: bin };
+  lecturn = lecturnEnv(process.env, "rw-page04-lecturn-");
+  const env: NodeJS.ProcessEnv = { ...process.env, ...lecturn.env, RW_SIDECAR_BIN: bin };
   delete env["ELECTRON_RUN_AS_NODE"];
   delete env["RW_TEST_HOOKS"];
   const args = [
@@ -142,6 +146,7 @@ beforeAll(async () => {
 }, 300_000);
 
 afterAll(() => {
+  lecturn?.cleanup();
   if (project) rmSync(dirname(project), { recursive: true, force: true });
 });
 

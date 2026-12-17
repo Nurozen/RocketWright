@@ -9,7 +9,8 @@
  * dedupes.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import type { ExportFileRequest, ProjectInfo, RecentProject, schema } from "@rw/contracts";
+import type { ExportFileRequest, ExportFileResult, ProjectInfo, RecentProject, schema } from "@rw/contracts";
+import { destinationOf, fileNamesOf, QUICK_EXPORT_CONFLICT, writeArgsOf } from "../pages/fabricate/model.ts";
 import type { HostApi } from "../host/HostApi.ts";
 import { discardDirtyFields } from "../state/dirtyFields.ts";
 import type { RpcLike } from "../state/rpc.ts";
@@ -37,6 +38,8 @@ export interface SurfaceHandle {
   reconnect(): void;
   /** Lecturn's providers panel, through this project's own pane bridge (browser mode). */
   openProviders(): void;
+  /** File > Export parts…: the Fabricate tab and its Export parts panel (R7.4). */
+  openFabricate(): void;
 }
 
 export interface ProjectActionsOptions {
@@ -64,6 +67,15 @@ export interface ProjectActions {
   report: (message: string) => void;
   /** Imports a file named by path, whether picked, dropped or typed (D18). */
   importPath: (path: string) => void;
+  /**
+   * Writes a part export from the Fabricate panel (R7.4) as File > Export
+   * does: typed work saved first, under the one action lock, the status and
+   * any failure on the window's banner stack. Null when refused (busy, or a
+   * dialog open), when the person kept editing, or when it failed. With
+   * `notice` (Quick export, whose flyout is gone by then) a written export
+   * is also announced on the banner stack.
+   */
+  exportParts: (request: ExportFileRequest, opts?: { notice?: boolean }) => Promise<ExportFileResult | null>;
   /** Floating banners, for the window's banner stack. */
   banners: ReactNode;
   overlays: ReactNode;
@@ -89,6 +101,15 @@ const SWITCH_WAITING = "That project is open. RocketWright will show it when you
 const listOpen = async (rpc: RpcLike): Promise<readonly ProjectInfo[]> => (await rpc.call("project.list", {})).projects;
 
 const projectNameIn = (projects: readonly ProjectInfo[], projectId: string): string => projects.find((p) => p.projectId === projectId)?.name ?? "That project";
+
+/** A part export written from outside Fabricate (Quick export): `Exported 3 files to /k/exports.`, or the one file's path. */
+export function partsExportedNotice(out: schema.ExportOut, written: readonly string[] | undefined): Notice {
+  const names = fileNamesOf(out);
+  if (names.length <= 1) return exportedNotice({ ...out, path: written?.[0] ?? out.path });
+  const folder = destinationOf(out, written);
+  const n = exportedNotice({ ...out, path: folder === "" ? "the chosen folder" : folder });
+  return { ...n, text: n.text.replace(/^Exported to /, `Exported ${names.length} files to `) };
+}
 
 export function UnsavedPrompt({ question }: { question: UnsavedQuestion }) {
   const keep = () => question.answer(false);
@@ -277,6 +298,40 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
     });
   };
 
+  const exportParts = (request: ExportFileRequest, opts?: { notice?: boolean }): Promise<ExportFileResult | null> =>
+    new Promise((resolve) => {
+      if (anyModalOpen()) {
+        setError(DIALOG_OPEN);
+        resolve(null);
+        return;
+      }
+      const { projectId, format } = request;
+      // The part options and the approval the write is bound to (A3).
+      const options = writeArgsOf(request);
+      let answer: ExportFileResult | null = null;
+      // `perform` shows a failure itself; whatever happened, the panel hears that it ended.
+      perform(
+        async (rpc) => {
+          try {
+            // An export writes what is saved, so typed work has to be saved first.
+            if (!(await mayLeave())) return;
+            setStatus("Exporting…");
+            answer = await host.exportFile(request, (path) => rpc.call("export.file", { projectId, format, path, ...options }));
+            if (opts?.notice === true && !answer.canceled) setNotice(partsExportedNotice(answer.out, answer.written));
+            // The flyout that asked is gone: say here that nothing was written (A3).
+            else if (opts?.notice === true && answer.canceled && answer.conflict !== undefined) setNotice({ tone: "warning", text: QUICK_EXPORT_CONFLICT });
+          } finally {
+            const settled = answer;
+            queueMicrotask(() => resolve(settled));
+          }
+        },
+        () => {
+          setError(ACTION_BUSY);
+          resolve(null);
+        },
+      );
+    });
+
   const commands: CommandHandlers = {
     "file.import": () => {
       if (anyModalOpen()) {
@@ -300,6 +355,12 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
       setError(null);
       setNotice(null);
       setExporting({ ...mounted.exportChoices(), projectId: shown.projectId, projectName: info.current?.name ?? shown.projectId });
+    },
+    "file.exportParts": () => {
+      const mounted = surface.current;
+      if (lifecycle.current.phase !== "project" || mounted === null) return;
+      if (anyModalOpen()) setError(DIALOG_OPEN);
+      else mounted.openFabricate();
     },
     "project.new": () => fromMenu(async () => setDialog({})),
     "project.open": () =>
@@ -436,5 +497,5 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
 
   const actionSettled = useCallback(() => drainPendingSwitch.current(), []);
 
-  return { commands, menu, switchProject, showFromMain, running, actionSettled, report, importPath, banners, overlays };
+  return { commands, menu, switchProject, showFromMain, running, actionSettled, report, importPath, exportParts, banners, overlays };
 }

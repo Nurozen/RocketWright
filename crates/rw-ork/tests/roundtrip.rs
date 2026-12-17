@@ -193,3 +193,132 @@ fn wedge_fin_exports_as_airfoil_and_records_approximation() {
         out.approximated
     );
 }
+
+/// A rocket written in RocketWright's own format, evaluated, with its
+/// source components.
+fn authored(text: &str) -> (EvaluatedModel, BTreeMap<String, rw_model::Component>) {
+    let (doc, warnings) = rw_model::parse_source_with_warnings("rocket.rw.toml", text).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let rw_model::SourceDoc::Rocket(rocket) = &doc else {
+        panic!("not a rocket document");
+    };
+    let source = rocket.c.clone();
+    let mut set = rw_model::SourceSet::default();
+    set.docs.insert("rocket.rw.toml".to_string(), doc);
+    let m = rw_model::eval(&set, &EvalOptions::default());
+    assert!(m.diagnostics.is_empty(), "{:#?}", m.diagnostics);
+    (m, source)
+}
+
+/// A hole cut in a ring, bulkhead or engine block (D10) has no place in the
+/// format: it is left out and listed in `skipped`. A cut in a tube is written
+/// as before.
+#[test]
+fn cuts_in_a_ring_bulkhead_or_engine_block_are_skipped() {
+    let (m, source) = authored(
+        r#"
+[c.nose]
+type = "nose_cone"
+shape = "ogive"
+length = "150 mm"
+od = "54 mm"
+thickness = "2 mm"
+
+[c.body]
+type = "body_tube"
+attach = { to = "nose.base" }
+length = "300 mm"
+od = "54 mm"
+id = "50 mm"
+
+[c.plate]
+type = "bulkhead"
+attach = { to = "body.fore", at = "fore", offset = "100 mm" }
+length = "6 mm"
+
+[c.mount]
+type = "inner_tube"
+attach = { to = "body.aft", at = "aft" }
+length = "100 mm"
+od = "26 mm"
+id = "24 mm"
+
+[c.ring]
+type = "centering_ring"
+attach = { to = "mount.fore", at = "fore" }
+length = "6 mm"
+id = "26 mm"
+
+[c.block]
+type = "engine_block"
+attach = { to = "mount.inner", at = "fore" }
+length = "5 mm"
+od = "24 mm"
+id = "12 mm"
+
+[c.vents]
+type = "bulkhead"
+name = "Ring vents"
+attach = { to = "ring.fore", at = "fore", radial = "19 mm" }
+instances = { count = 3, pattern = "radial" }
+cut = true
+length = "6 mm"
+od = "6 mm"
+
+[c.port]
+type = "bulkhead"
+name = "Plate port"
+attach = { to = "plate.fore", at = "fore" }
+cut = true
+length = "6 mm"
+od = "8 mm"
+
+[c.wire]
+type = "bulkhead"
+name = "Block wire hole"
+attach = { to = "block.fore", at = "fore", radial = "9 mm" }
+cut = true
+length = "5 mm"
+od = "2 mm"
+
+[c.window]
+type = "bulkhead"
+name = "Tube cut"
+attach = { to = "body.fore", at = "fore", offset = "20 mm" }
+cut = true
+length = "6 mm"
+od = "10 mm"
+"#,
+    );
+    let parent = |id: &str| {
+        let c = m.components.iter().find(|c| c.id == id).unwrap();
+        c.parent.clone().unwrap()
+    };
+    assert_eq!(
+        [parent("vents"), parent("port"), parent("wire")],
+        ["ring", "plate", "block"]
+    );
+    assert_eq!(parent("window"), "body");
+
+    let out = write_ork(&m, &source, &|_| None, "RocketWright test");
+    let mut skipped = out.skipped.clone();
+    skipped.sort();
+    assert_eq!(skipped, ["port", "vents", "wire"]);
+    for name in ["Ring vents", "Plate port", "Block wire hole"] {
+        assert!(!out.xml.contains(name), "`{name}` was written");
+    }
+    assert!(out.xml.contains("<name>Tube cut</name>"), "tube cuts stay");
+
+    // What was written reads back as the same parts, minus the three cuts.
+    let (back, _) = eval(out.xml.as_bytes());
+    let mut ids: Vec<&str> = back.components.iter().map(|c| c.id.as_str()).collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        ["block", "body", "mount", "nose", "plate", "ring", "window"]
+    );
+    for id in ["ring", "plate", "block"] {
+        let c = back.components.iter().find(|c| c.id == id).unwrap();
+        assert!(c.children.is_empty(), "{id} has children");
+    }
+}

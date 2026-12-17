@@ -29,21 +29,9 @@ fn rw(project: &Path) -> Command {
     c
 }
 
+/// This file's text goldens, compared by `common::golden`.
 fn golden_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/cli")
-}
-
-/// Compares `actual` with `tests/golden/cli/<name>` (or writes it with RW_BLESS=1).
-fn golden(name: &str, actual: &str) {
-    let p = golden_dir().join(name);
-    if std::env::var("RW_BLESS").ok().as_deref() == Some("1") {
-        std::fs::create_dir_all(golden_dir()).unwrap();
-        std::fs::write(&p, actual).unwrap();
-        return;
-    }
-    let want = std::fs::read_to_string(&p)
-        .unwrap_or_else(|_| panic!("missing golden {name}; run with RW_BLESS=1"));
-    assert_eq!(actual, want, "golden {name} differs (RW_BLESS=1 to update)");
 }
 
 fn stdout(o: &std::process::Output) -> String {
@@ -79,23 +67,23 @@ fn png_size(png: &[u8]) -> (u32, u32) {
 fn goldens_on_fixtures_simple() {
     let p = TempProject::fixture("fixtures/simple");
     let o = run(&p.0, &["check", "--json"], 0);
-    golden("check.simple.json", &stdout(&o));
+    golden(&golden_dir(), "check.simple.json", &stdout(&o));
     let o = run(&p.0, &["check"], 0);
-    golden("check.simple.txt", &stdout(&o));
+    golden(&golden_dir(), "check.simple.txt", &stdout(&o));
     let o = run(&p.0, &["validate", "--json"], 0);
-    golden("validate.simple.json", &stdout(&o));
+    golden(&golden_dir(), "validate.simple.json", &stdout(&o));
     let o = run(&p.0, &["eval", "/name", "--json"], 0);
-    golden("eval.name.simple.json", &stdout(&o));
+    golden(&golden_dir(), "eval.name.simple.json", &stdout(&o));
     let o = run(
         &p.0,
         &["set", "params.fin_span.value=60 mm", "--dry-run", "--json"],
         0,
     );
-    golden("set.dry.simple.json", &stdout(&o));
+    golden(&golden_dir(), "set.dry.simple.json", &stdout(&o));
     let o = run(&p.0, &["motor", "search", "--class", "C"], 0);
-    golden("motor.search.c.txt", &stdout(&o));
+    golden(&golden_dir(), "motor.search.c.txt", &stdout(&o));
     let o = run(&p.0, &["fmt", "--check", "--json"], 0);
-    golden("fmt.check.simple.json", &stdout(&o));
+    golden(&golden_dir(), "fmt.check.simple.json", &stdout(&o));
     // Nothing above wrote a source file: the only step is the snapshot the
     // first writer session (the dry run) recorded.
     let o = run(&p.0, &["history", "log", "--json"], 0);
@@ -108,7 +96,7 @@ fn goldens_on_fixtures_simple() {
 fn schema_needs_no_project() {
     let dir = TempProject::new();
     let o = run(&dir.0, &["schema"], 0);
-    golden("schema.names.txt", &stdout(&o));
+    golden(&golden_dir(), "schema.names.txt", &stdout(&o));
     let o = run(&dir.0, &["schema", "check-delta", "--json"], 0);
     assert_eq!(
         json_out(&o)["schema"]["$id"],
@@ -158,7 +146,7 @@ fn case1_sim_and_diff_run_against_the_golden() {
         ],
         0,
     );
-    golden("diff_run.case1.txt", &stdout(&o));
+    golden(&golden_dir(), "diff_run.case1.txt", &stdout(&o));
     let o = run(
         &p.0,
         &[
@@ -429,7 +417,7 @@ fn render_imgsize_and_manifest() {
 fn render_prints_a_legend_of_what_it_drew() {
     let p = TempProject::fixture("fixtures/case1");
     let o = run(&p.0, &["render", "--view", "profile"], 0);
-    golden("render.legend.case1.txt", &stdout(&o));
+    golden(&golden_dir(), "render.legend.case1.txt", &stdout(&o));
     let text = stdout(&o);
     assert!(
         text.contains(
@@ -1267,4 +1255,62 @@ fn cfd_import_writes_a_cfd_run() {
     let o = run(&p.0, &["cfd", "import", bad.to_str().unwrap()], 2);
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(err.contains("bad_t0.csv:3: 2 fields, expected 4"), "{err}");
+}
+
+/// `fixtures/printable-kit` is geometry only (no materials, motor, or
+/// simulation), so `rw check` passes with exactly two warning codes: one
+/// `RW-W004` for each part that would draw mass from a material, and
+/// `RW-W250` for the parachute that never deploys. The `vents` cut has no
+/// mass of its own, so it gets no `RW-W004`.
+#[test]
+fn printable_kit_check_reports_only_material_and_deploy_warnings() {
+    let p = TempProject::fixture("fixtures/printable-kit");
+    run(&p.0, &["validate"], 0);
+    run(&p.0, &["fmt", "--check"], 0);
+    let v = json_out(&run(&p.0, &["check", "--json"], 0));
+    let diags = v["diagnostics"].as_array().unwrap();
+    let with_code = |code: &str| -> Vec<&str> {
+        let mut paths: Vec<&str> = diags
+            .iter()
+            .filter(|d| d["code"] == code)
+            .map(|d| d["path"].as_str().unwrap())
+            .collect();
+        paths.sort();
+        paths
+    };
+    let other: Vec<&Value> = diags
+        .iter()
+        .filter(|d| d["code"] != "RW-W004" && d["code"] != "RW-W250")
+        .collect();
+    assert!(other.is_empty(), "unexpected diagnostics: {other:#?}");
+    assert!(
+        diags.iter().all(|d| d["severity"] == "warning"),
+        "{diags:#?}"
+    );
+    assert_eq!(
+        with_code("RW-W004"),
+        [
+            "/c/boattail/material",
+            "/c/body/material",
+            "/c/bulkhead/material",
+            "/c/button/material",
+            "/c/chute/material",
+            "/c/coupler/material",
+            "/c/fins/material",
+            "/c/fins_airfoil/material",
+            "/c/lug/material",
+            "/c/mount/material",
+            "/c/nose/material",
+            "/c/ring_aft/material",
+            "/c/ring_fwd/material",
+        ]
+    );
+    assert_eq!(
+        with_code("RW-W250"),
+        ["/configs/default/deploy/chute/event"]
+    );
+    // Warnings only: the strict gate fails, the plain one does not.
+    let h = stdout(&run(&p.0, &["check", "--strict"], 1));
+    assert!(h.contains("RW-W004") && h.contains("RW-W250"), "{h}");
+    assert!(!h.contains("RW-E"), "{h}");
 }

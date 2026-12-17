@@ -1,0 +1,5 @@
+# An instanced child on an instanced parent, for the part-export goldens
+# (crates/rw-cli/tests/export_golden.rs): three clustered tubes, each
+# holding two engine blocks in a line, six blocks in all.
+format = 1
+name = "Nested instances"

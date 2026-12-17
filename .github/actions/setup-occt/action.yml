@@ -1,0 +1,89 @@
+name: Setup OpenCascade
+description: >-
+  The pinned OpenCascade install for the `step` feature, one link kind:
+  restored from the cache, or built from upstream source by
+  scripts/build-occt.sh and saved. Sets RW_OCCT_ROOT and RW_OCCT_LINK for the
+  steps that follow. Needs the repository checked out.
+inputs:
+  link:
+    description: The link kind to provide, static or shared.
+    required: false
+    default: static
+outputs:
+  root:
+    description: The install root (RW_OCCT_ROOT); the prefix is <root>/<link>.
+    value: ${{ steps.key.outputs.root }}
+  cache-hit:
+    description: "'true' when the install came from the cache and nothing was built."
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    # The key holds everything that changes the libraries: runner OS and
+    # architecture, the compiler's version line, the PIN, the build script and
+    # the link kind. The cache only saves time: the PIN's commit is the
+    # durable source, and a miss rebuilds from it.
+    - name: Resolve the cache key
+      id: key
+      shell: bash
+      env:
+        LINK: ${{ inputs.link }}
+      run: |
+        case "$LINK" in
+          static | shared) ;;
+          *) echo "setup-occt: link must be static or shared, got '$LINK'" >&2; exit 1 ;;
+        esac
+        repo="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
+        digest() {
+          if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-16
+        }
+        # The compiler CMake will pick: CXX when set, else c++.
+        compiler="$("${CXX:-c++}" --version | sed -n 1p | tr -cs 'A-Za-z0-9._' '-' | sed 's/^-//; s/-$//')"
+        [[ -n "$compiler" ]] || { echo "setup-occt: no C++ compiler (${CXX:-c++})" >&2; exit 1; }
+        {
+          echo "repo=$repo"
+          echo "root=$repo/third_party/occt/install"
+          echo "compiler=$compiler"
+          echo "pin=$(digest "$repo/third_party/occt/PIN")"
+          echo "script=$(digest "$repo/scripts/build-occt.sh")"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore OpenCascade
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.key.outputs.root }}/${{ inputs.link }}
+        key: occt-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.key.outputs.compiler }}-${{ steps.key.outputs.pin }}-${{ steps.key.outputs.script }}-${{ inputs.link }}
+
+    # On a hit the script finds its stamp, checks the install and returns at
+    # once; on a miss it fetches the pinned source and builds.
+    - name: Build OpenCascade
+      shell: bash
+      env:
+        LINK: ${{ inputs.link }}
+        REPO: ${{ steps.key.outputs.repo }}
+        RW_OCCT_ROOT: ${{ steps.key.outputs.root }}
+      run: |
+        "$REPO/scripts/build-occt.sh" "$LINK"
+        {
+          echo '```'
+          cat "$RW_OCCT_ROOT/$LINK/BUILD_INFO"
+          echo '```'
+        } | tee -a "$GITHUB_STEP_SUMMARY"
+
+    # Saved here, not at the end of the job, so a later failure keeps the build.
+    - name: Save OpenCascade
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: ${{ steps.key.outputs.root }}/${{ inputs.link }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+
+    - name: Export RW_OCCT_ROOT and RW_OCCT_LINK
+      shell: bash
+      env:
+        LINK: ${{ inputs.link }}
+        ROOT: ${{ steps.key.outputs.root }}
+      run: |
+        echo "RW_OCCT_ROOT=$ROOT" >> "$GITHUB_ENV"
+        echo "RW_OCCT_LINK=$LINK" >> "$GITHUB_ENV"

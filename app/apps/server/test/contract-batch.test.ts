@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { decodePreviewSolid, type RpcResult } from "@rw/contracts";
 import { TestClient, makeValidator } from "@rw/contracts/mock/harness";
 import { AppServer } from "../src/rpc/AppServer.ts";
 import { sidecarBin, tempProject } from "./helpers/harness.ts";
@@ -67,6 +68,122 @@ describe("contract batch (U13)", () => {
     expect(await c.request("export.file", { projectId, format: "nope" as never, path: "exports/a" })).toMatchObject({ ok: false, error: { code: "invalid_params" } });
   });
 
+  it("export.file passes dry_run and the part options through to the sidecar", async () => {
+    // A dry run computes the export and writes nothing, so it may name no path: the result is the bare file name.
+    const dry = await c.call("export.file", { projectId, format: "glb", dry_run: true });
+    expect(dry).toMatchObject({ path: "rocket.glb", dry_run: true });
+    expect(dry.bytes).toBeGreaterThan(0);
+    expect(dry.writable_formats).toEqual(expect.arrayContaining(["ork", "glb", "stl"]));
+    expect(existsSync(join(dir, "rocket.glb"))).toBe(false);
+    const named = await c.call("export.file", { projectId, format: "glb", path: "exports/dry.glb", dry_run: true });
+    expect(named).toMatchObject({ path: "exports/dry.glb", bytes: dry.bytes, sha256: dry.sha256, dry_run: true });
+    expect(existsSync(join(dir, "exports/dry.glb"))).toBe(false);
+    // Only a dry run may leave the path out.
+    expect(await c.request("export.file", { projectId, format: "glb" })).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+
+    // Each part option reaches the sidecar, which is the one to say it does not apply to a whole-rocket format.
+    const options = {
+      components: ["fins"],
+      include_children: true,
+      merge: true,
+      instances: "all",
+      placement: "design",
+      tolerance: "0.05 mm",
+      tab_slots: false,
+      slot_clearance: "0.2 mm",
+      min_wall: "1 mm",
+      bed: ["200 mm", "200 mm", "180 mm"],
+    } as const;
+    for (const [key, value] of Object.entries(options)) {
+      const r = await c.request("export.file", { projectId, format: "glb", dry_run: true, [key]: value });
+      expect(r, key).toMatchObject({ ok: false, error: { code: "api_error", message: `\`${key}\` does not apply to glb, which holds the whole rocket` } });
+    }
+    // The part formats are in the contract; a malformed option never reaches the sidecar.
+    // 3MF holds the whole rocket like STL (one object per solid); the others need chosen parts.
+    expect(await c.call("export.file", { projectId, format: "3mf", dry_run: true })).toMatchObject({ path: "rocket.3mf", dry_run: true });
+    for (const format of ["step", "dxf", "svg"] as const) {
+      expect(await c.request("export.file", { projectId, format, dry_run: true }), format).toMatchObject({ ok: false, error: { code: "api_error" } });
+    }
+    for (const bad of [{ components: "fins" }, { instances: "two" }, { placement: "upright" }, { tolerance: 0.05 }, { bed: ["200 mm", "200 mm"] }, { tab_slots: "no" }]) {
+      expect(await c.request("export.file", { projectId, format: "stl", dry_run: true, ...(bad as object) }), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    }
+  });
+
+  it("export.file refuses a field it does not know instead of dropping it, and writes nothing", async () => {
+    const path = join(dir, "exports/misspelled.stl");
+    // `dryRun` for `dry_run`: dropped, it would make this a write over `path`.
+    const r = await c.request("export.file", { projectId, format: "stl", components: ["fins"], path: "exports/misspelled.stl", dryRun: true } as never);
+    expect(r).toMatchObject({ ok: false, error: { code: "invalid_params", message: "dryRun: unknown field" } });
+    expect(existsSync(path)).toBe(false);
+    expect(await c.request("export.preview", { projectId, format: "stl", components: ["fins"], merged: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    expect(await c.request("render", { projectId, view: "iso", scale: 2 } as never)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+  });
+
+  it("export.file passes the approved dry run through, and the sidecar refuses a write the design has outrun (A3)", async () => {
+    const request = { projectId, format: "stl" as const, components: ["fins"] };
+    const dry = await c.call("export.file", { ...request, dry_run: true });
+    const approval = dry.approval;
+    expect(approval, "a dry run reports what it approves").toMatchObject({ model_hash: expect.stringMatching(/^[0-9a-f]{64}$/), files: (dry.files ?? []).map((f) => f.path.split("/").at(-1)), options_digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    // A design that changed since: the sidecar's `conflict`, and nothing written.
+    const stale = { ...approval!, model_hash: "0".repeat(64) };
+    const refused = await c.request("export.file", { ...request, path: "exports/stale/", approved: stale });
+    expect(refused).toMatchObject({ ok: false, error: { code: "api_error", api: { code: "conflict" } } });
+    expect(existsSync(join(dir, "exports/stale"))).toBe(false);
+    // Files other than the approved ones: refused the same way.
+    const other = await c.request("export.file", { ...request, path: "exports/other/", approved: { ...approval!, files: ["elsewhere.stl"] } });
+    expect(other).toMatchObject({ ok: false, error: { code: "api_error", api: { code: "conflict" } } });
+    expect(existsSync(join(dir, "exports/other"))).toBe(false);
+    // The approved request writes.
+    const out = await c.call("export.file", { ...request, path: "exports/approved/", approved: approval! });
+    expect(out.approval).toEqual(approval);
+    expect(existsSync(join(dir, "exports/approved", approval!.files[0]!))).toBe(true);
+    // A malformed approval never reaches the sidecar.
+    for (const bad of [{ approved: "yes" }, { approved: { ...approval!, extra: 1 } }, { approved: { files: approval!.files } }, { approved: { model_hash: approval!.model_hash, files: approval!.files } }, { approved: { ...approval!, model_hash: "ABC" } }, { approved: { ...approval!, files: [3] } }]) {
+      expect(await c.request("export.file", { ...request, path: "exports/bad/", ...(bad as object) } as never), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    }
+    expect(existsSync(join(dir, "exports/bad"))).toBe(false);
+    // A preview writes nothing, so an approval is dropped there like `path`.
+    expect(await c.request("export.preview", { ...request, approved: approval! } as never)).toMatchObject({ ok: true });
+  });
+
+  it("export.preview checks the request as a dry run and forwards it to the sidecar's internal export_preview", async () => {
+    // A malformed option never reaches the sidecar.
+    for (const bad of [{}, { format: "nope" }, { components: "fins" }, { instances: "two" }, { tolerance: 0.05 }, { bed: ["200 mm"] }]) {
+      expect(await c.request("export.preview", { projectId, ...(bad as object) } as never), JSON.stringify(bad)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    }
+    // `path`, `allow_outside` and `dry_run` are dropped, not refused: a preview writes nothing, so a page socket may send its dry-run request as it is.
+    const path = join(outside, "preview.stl");
+    const request = { projectId, format: "stl" as const, components: ["fins"] };
+    const r = await c.request("export.preview", { ...request, path, allow_outside: true, dry_run: true } as never);
+    expect(existsSync(path)).toBe(false);
+    expect(r, JSON.stringify(r).slice(0, 400)).toMatchObject({ ok: true });
+    if (!r.ok) return;
+    const preview = r.result as RpcResult<"export.preview">;
+    const dry = await c.call("export.file", { ...request, dry_run: true });
+    expect(preview.svg).toBeNull();
+    expect(preview.coarsened).toBe(false);
+    expect(preview.solids.length).toBeGreaterThan(0);
+    expect(preview.solids.map((s) => s.name)).toEqual((dry.solids ?? []).map((s) => s.name));
+    for (const [k, s] of preview.solids.entries()) {
+      const { positions, indices } = decodePreviewSolid(s);
+      expect(indices.length, s.name).toBeGreaterThan(0);
+      expect(indices.length / 3, s.name).toBe(dry.solids![k]!.triangles);
+      // The bounds are the dry run's, and the f32 positions reach them.
+      expect(s.min_mm, s.name).toEqual(dry.solids![k]!.min_mm);
+      expect(s.max_mm, s.name).toEqual(dry.solids![k]!.max_mm);
+      for (let a = 0; a < 3; a++) {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let i = a; i < positions.length; i += 3) {
+          lo = Math.min(lo, positions[i]!);
+          hi = Math.max(hi, positions[i]!);
+        }
+        expect(Math.abs(lo - s.min_mm[a]!), s.name).toBeLessThan(1e-3);
+        expect(Math.abs(hi - s.max_mm[a]!), s.name).toBeLessThan(1e-3);
+      }
+    }
+  });
+
   it("motor.search answers the built-in library", async () => {
     const { motors } = await c.call("motor.search", { projectId, query: "C6", limit: 5 });
     expect(motors.length).toBeGreaterThan(0);
@@ -101,6 +218,17 @@ describe("contract batch (U13)", () => {
     const dry = await c.call("component.remove", { projectId, id: leaf.id, dry_run: true });
     expect(dry.dry_run).toBe(true);
     expect(await c.request("component.remove", { projectId, id: "no-such-part" })).toMatchObject({ ok: false, error: { code: "api_error" } });
+  });
+
+  it("a misspelled dry-run flag is refused, never dropped into a real change", async () => {
+    const before = (await c.call("model.get", { projectId })).model!;
+    const part = before.components[0]!;
+    const ops = [{ op: "replace", path: `/c/${part.id}/name`, value: "Renamed by dryRun" }];
+    expect(await c.request("model.patch", { projectId, ops, dryRun: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_params", message: "dryRun: unknown field" } });
+    expect(await c.request("history.restore", { projectId, version: "step:1", dryRun: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    expect(await c.request("run.delete", { projectId, run: "baseline/aaaaaaaaaaaa", dryRun: true } as never)).toMatchObject({ ok: false, error: { code: "invalid_params" } });
+    const after = (await c.call("model.get", { projectId })).model!;
+    expect(after.components.find((x) => x.id === part.id)?.name).toBe(part.name);
   });
 
   it("render draws a 2D view and validates the view", async () => {

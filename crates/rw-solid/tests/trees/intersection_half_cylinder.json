@@ -1,0 +1,98 @@
+{
+  "name": "intersection_half_cylinder",
+  "options": {
+    "tolerance_mm": 0.01,
+    "segments": 136
+  },
+  "tree": {
+    "id": "half",
+    "op": {
+      "intersection": [
+        {
+          "id": "plug",
+          "source": "plug",
+          "op": {
+            "revolve": {
+              "profile": {
+                "path": {
+                  "start": [0.0, 0.0],
+                  "segs": [
+                    {
+                      "line": {
+                        "to": [20.0, 0.0]
+                      }
+                    },
+                    {
+                      "line": {
+                        "to": [20.0, 30.0]
+                      }
+                    },
+                    {
+                      "line": {
+                        "to": [0.0, 30.0]
+                      }
+                    },
+                    {
+                      "line": {
+                        "to": [0.0, 0.0]
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "block/placed",
+          "op": {
+            "transform": {
+              "m": [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, -40.0]
+              ],
+              "child": {
+                "id": "block",
+                "op": {
+                  "extrude": {
+                    "region": {
+                      "outer": {
+                        "path": {
+                          "start": [-5.0, 0.0],
+                          "segs": [
+                            {
+                              "line": {
+                                "to": [25.0, 0.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [25.0, 40.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [-5.0, 40.0]
+                              }
+                            },
+                            {
+                              "line": {
+                                "to": [-5.0, 0.0]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    "height": 80.0
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

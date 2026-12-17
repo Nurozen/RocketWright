@@ -62,6 +62,10 @@ export interface AppShellProps {
   agentEmbed?: ReactNode;
   /** Page controls in the pane's RocketWright strip (`AgentExtras`). */
   agentExtras?: ReactNode;
+  /** A page's panel over the agent pane (`AgentCover`, R7.4); the chat stays mounted under it. */
+  agentCover?: ReactNode;
+  /** The header's undo and redo are off (a panel covers the chat, deviation 19). */
+  undoLocked?: boolean;
   /** What the last check found (R2.6). */
   checkPanel?: CheckPanelModel | undefined;
   /** Rows below the history steps (compare result, run snapshots). */
@@ -101,6 +105,8 @@ export function AppShell({
   agent,
   agentEmbed,
   agentExtras,
+  agentCover,
+  undoLocked = false,
   historyExtra,
   comparing = false,
   compareOpen = false,
@@ -133,7 +139,7 @@ export function AppShell({
         {...(h.onCheckModel ? { onCheckModel: h.onCheckModel } : {})}
         {...(h.onOpenProjects ? { onOpenProjects: h.onOpenProjects } : {})}
         {...(h.onSwitchProject ? { onSwitchProject: h.onSwitchProject } : {})}
-        {...(model.undo !== undefined ? { undo: model.undo, undoBusy: reverting } : {})}
+        {...(model.undo !== undefined ? { undo: model.undo, undoBusy: reverting || undoLocked } : {})}
         {...(h.onUndo ? { onUndo: h.onUndo } : {})}
         {...(h.onRedo ? { onRedo: h.onRedo } : {})}
         {...(h.onOpenSettings ? { onOpenSettings: h.onOpenSettings } : {})}
@@ -183,6 +189,7 @@ export function AppShell({
         provenance={model.provenance ?? null}
         embed={agentEmbed}
         extras={agentExtras}
+        cover={agentCover}
         {...(h.onOpenProviders ? { onOpenSettings: h.onOpenProviders } : {})}
       >
         {agent}

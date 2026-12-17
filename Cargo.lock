@@ -355,6 +355,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "clipper2-rust"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a819bf1ac62433c3cafaa74a58450ddc961539fc17f6a380c7977c68f0660ca5"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "clru"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -506,6 +515,38 @@ dependencies = [
  "darling_core",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "dashu-base"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a64b04cdfc4c8533100fe00304eb9687173bda47b1f1dac8af12ba13712ed49d"
+
+[[package]]
+name = "dashu-int"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6ee98721d5d223e5b64b642dd9588b79d9ef415554b13720308b77d628c3be6"
+dependencies = [
+ "cfg-if",
+ "dashu-base",
+ "num-modular",
+ "num-traits",
+ "rustversion",
+ "static_assertions",
+]
+
+[[package]]
+name = "dashu-ratio"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "727613e0312d442301147d9e45eb2e7c2797230fc6d223a2c51ecf0e98dfeb5e"
+dependencies = [
+ "dashu-base",
+ "dashu-int",
+ "num-traits",
+ "rustversion",
 ]
 
 [[package]]
@@ -2005,6 +2046,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
 
 [[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2024,6 +2071,19 @@ name = "log"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+
+[[package]]
+name = "manifold-rust"
+version = "0.19.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "581bc53a6ec394eadd1a5fa5b79a67c74d445beab5024353aac2d407335e059c"
+dependencies = [
+ "clipper2-rust",
+ "dashu-int",
+ "dashu-ratio",
+ "num-traits",
+ "rustc-hash",
+]
 
 [[package]]
 name = "matrixmultiply"
@@ -2254,6 +2314,12 @@ dependencies = [
  "num-integer",
  "num-traits",
 ]
+
+[[package]]
+name = "num-modular"
+version = "0.6.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd8e500409e6cd603b03e477c26a6caecdc27ac58979a53e881c75eafc079f44"
 
 [[package]]
 name = "num-rational"
@@ -2695,6 +2761,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustc-hash"
+version = "2.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+
+[[package]]
 name = "rustc_version"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2876,6 +2948,7 @@ dependencies = [
  "rw-liquid",
  "rw-model",
  "rw-motor",
+ "rw-occt-sys",
  "rw-project",
  "rw-sim",
  "rw-units",
@@ -2906,6 +2979,7 @@ dependencies = [
 name = "rw-geom"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "rw-model",
  "schemars",
  "serde",
@@ -2960,6 +3034,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rw-occt-sys"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "rw-geom",
+ "rw-model",
+ "rw-solid",
+ "serde_json",
+]
+
+[[package]]
 name = "rw-ork"
 version = "0.1.0"
 dependencies = [
@@ -2990,8 +3075,10 @@ dependencies = [
  "rw-mass",
  "rw-model",
  "rw-motor",
+ "rw-occt-sys",
  "rw-ork",
  "rw-sim",
+ "rw-solid",
  "rw-thermo",
  "rw-units",
  "schemars",
@@ -3000,6 +3087,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "toml_edit",
+ "unicode-normalization",
  "zip",
 ]
 
@@ -3017,6 +3105,18 @@ dependencies = [
  "rw-sim",
  "rw-units",
  "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rw-solid"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "manifold-rust",
+ "rw-geom",
+ "rw-model",
  "serde",
  "serde_json",
 ]
@@ -3343,6 +3443,12 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "static_assertions"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "strict-num"
@@ -4135,6 +4241,7 @@ dependencies = [
  "rw-check",
  "rw-liquid",
  "rw-model",
+ "rw-solid",
  "rw-thermo",
  "rw-units",
  "schemars",

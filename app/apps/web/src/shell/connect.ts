@@ -79,6 +79,7 @@ function navFor(s: AppState, page: PageId): ShellNavSection | null {
     case "assembly":
     case "components":
     case "configurations":
+    case "fabricate":
       return componentsNav(s);
     case "results":
       return runsNav(s);

@@ -57,8 +57,9 @@
  *   page shows Welcome. `RW_SEEDED_PROFILE` (unpackaged) is the profile to use
  *   instead of a fresh temp one: its `recents.json` supplies Recents.
  * - `--hidden-save-dir <dir>` (e2e): a hidden run has nobody to answer a save
- *   dialog, so a Results CSV is written here under its default name instead
- *   of reading as cancelled.
+ *   dialog, so a Results CSV or an export is written here under its default
+ *   name (a several-file export into the folder itself, replacing without
+ *   asking) instead of reading as cancelled.
  * - `--hidden`: the same hidden window without a PNG (captures that only
  *   measure). `--smoke` (`make dev SMOKE=1`) = `--hidden --ready __rwShell
  *   --query page=01` plus a check that the header shows the opened project.
@@ -76,7 +77,7 @@ import { mountEmbedView, captureEmbedView, type EmbedBridge, type EmbedTarget as
 import { DESKTOP_COMMAND_CHANNEL, DESKTOP_DIRTY_CHECK_CHANNEL, DESKTOP_FLUSH_CHANNEL, embedThemeInput, PANE_MAIN_CHANNEL, type DesktopBoot, type EmbedTarget, type ExportFileRequest, type LecturnHostThemeJson, type LecturnThemeJson, type PaneMainMessage } from "@rw/contracts";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, shell, systemPreferences, webContents } from "electron";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -88,7 +89,7 @@ import { captureComposite, createPaneController, droppedCapture, GUEST_WEB_PREFE
 import { connectMainRpc, type MainRpc, type MainRpcOptions } from "./mainRpc.ts";
 import { APP_NAME, createMenuController, linkAction, type MenuController } from "./menu.ts";
 import { bootProjects, buildPreload, PANE_DROP_PRELOAD_SRC, desktopArg, documentsDirOverride, harnessModule, lecturnBaseDirFor, parseDesktopArgs, REPO_ROOT, resolveDevProject, seededProfileDir, startBackend, userDataOverride, waitForHttp, type Backend, type DevProject } from "./backend.ts";
-import { createConsentDialogs, registerDesktopServices } from "./nativeDialogs.ts";
+import { createConsentDialogs, exportFileParams, registerDesktopServices } from "./nativeDialogs.ts";
 import { packagedLayout, packagedServerOptions, userArgv } from "./packaged.ts";
 import { createPreferences, restorableBounds } from "./preferences.ts";
 import { installProtocol, linkInArgv, linkQueue, openFromLink, parseOpenUrl, projectActivator } from "./protocol.ts";
@@ -698,6 +699,16 @@ async function main(): Promise<void> {
     headless: hidden,
     // Outside the project, so this write never goes through the sidecar's single writer.
     writeText: (path, text) => writeFile(path, text, "utf8"),
+    exists: (path) =>
+      lstat(path).then(
+        () => true,
+        (e: unknown) => {
+          // Only "nothing there" reads as free; anything else (no access, a dead mount) asks before replacing.
+          if ((e as NodeJS.ErrnoException).code === "ENOENT" || (e as NodeJS.ErrnoException).code === "ENOTDIR") return false;
+          return true;
+        },
+      ),
+    showItemInFolder: (path) => shell.showItemInFolder(path),
     ...(hiddenSaveDir === undefined ? {} : { hiddenSaveDir }),
     recents,
     relaunch: () => {
@@ -716,8 +727,8 @@ async function main(): Promise<void> {
     ...(mainRpc === null
       ? {}
       : {
-          exportFile: ({ projectId, format, config, run }: ExportFileRequest, path: string) =>
-            mainRpc.call("export.file", { projectId, format, path, allow_outside: true, ...(config === undefined ? {} : { config }), ...(run === undefined ? {} : { run }) }),
+          // Field by field (`exportFileParams`): the page's request never reaches the socket whole.
+          exportFile: (request: ExportFileRequest, path: string) => mainRpc.call("export.file", exportFileParams(request, path)),
         }),
   });
   const shutdown = once(async (code: number): Promise<void> => {

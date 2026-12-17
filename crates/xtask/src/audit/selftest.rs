@@ -19,11 +19,21 @@ fn pf() -> String {
 const DENY_CLASS: &str = "FixtureAeroCalc";
 const ORACLE_DENY_CLASS: &str = "FixtureOracleOnlyName";
 
-fn common(files: &mut Files, aero_toml: &str, project_toml: &str, aero_lib: &str) {
+fn common(
+    files: &mut Files,
+    members: &[&str],
+    aero_toml: &str,
+    project_toml: &str,
+    aero_lib: &str,
+) {
     let mut add = |p: &str, c: &str| files.push((p.to_string(), c.to_string()));
+    let members: Vec<String> = members.iter().map(|m| format!("\"crates/{m}\"")).collect();
     add(
         "Cargo.toml",
-        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/rw-aero\", \"crates/rw-project\"]\n",
+        &format!(
+            "[workspace]\nresolver = \"3\"\nmembers = [{}]\n",
+            members.join(", ")
+        ),
     );
     add(".gitignore", "target/\nCargo.lock\ntests/oracle/cache/\n");
     add("crates/rw-aero/Cargo.toml", aero_toml);
@@ -47,6 +57,37 @@ fn common(files: &mut Files, aero_toml: &str, project_toml: &str, aero_lib: &str
     );
     // Ignored cache: an .ork here is allowed.
     add("tests/oracle/cache/cached.ork", "<ork/>\n");
+}
+
+/// A stand-in package outside `crates/` (a path dependency, so the fixture
+/// builds offline), named like a real third-party crate.
+fn stand_in(files: &mut Files, name: &str, deps: &str) {
+    files.push((
+        format!("third_party/{name}/Cargo.toml"),
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n{deps}"
+        ),
+    ));
+    files.push((
+        format!("third_party/{name}/src/lib.rs"),
+        "//! Stand-in.\n".to_string(),
+    ));
+}
+
+/// The solid crate: the one member that may name the boolean kernel.
+fn solid_crate(files: &mut Files, extra_deps: &str) {
+    files.push((
+        "crates/rw-solid/Cargo.toml".into(),
+        format!(
+            "[package]\nname = \"rw-solid\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+             [dependencies]\n{kernel} = {{ path = \"../../third_party/{kernel}\" }}\n{extra_deps}",
+            kernel = super::KERNEL_CRATE
+        ),
+    ));
+    files.push((
+        "crates/rw-solid/src/lib.rs".into(),
+        "//! Solid layer.\n/// cite: n/a kernel adapter, no physics\npub fn evaluate() {}\n".into(),
+    ));
 }
 
 fn motor(files: &mut Files, name: &str, body: &str, listed_hash: Option<&str>) {
@@ -80,21 +121,33 @@ fn good_fixture() -> Files {
          mod tests {{\n    pub fn helper() {{}}\n}}\n",
         pf = pf()
     );
+    // The native crate reaches the solid layer and, through it, the kernel:
+    // that is the allowed path.
     common(
         &mut f,
+        &["rw-aero", "rw-project"],
         "[package]\nname = \"rw-aero\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[features]\ndoubles = []\n",
         "[package]\nname = \"rw-project\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [dependencies]\nrw-aero = { path = \"../rw-aero\" }\n\n\
+         [dependencies]\nrw-aero = { path = \"../rw-aero\" }\nrw-solid = { path = \"../rw-solid\" }\n\n\
          [dev-dependencies]\nrw-aero = { path = \"../rw-aero\", features = [\"doubles\"] }\n",
         &aero_lib,
     );
+    solid_crate(&mut f, "");
+    stand_in(&mut f, super::KERNEL_CRATE, "");
     f.push((
         "crates/rw-aero/src/types.rs".into(),
         "pub fn eval() { todo!() }\n".into(),
     ));
     f.push((
         "Makefile".into(),
-        "release:\n\tcargo build --release\ntest:\n\tcargo test --features doubles\n".into(),
+        "release:\n\tcargo build --release\ntest:\n\tcargo test --features doubles\n\
+         wasm:\n\tcargo build -p rw-aero --profile wasm --target wasm32-unknown-unknown\n"
+            .into(),
+    ));
+    // Panic: an aborting profile that only wasm32 builds use is allowed.
+    f.push((
+        ".cargo/config.toml".into(),
+        "[profile.wasm]\ninherits = \"release\"\npanic = \"abort\"\n".into(),
     ));
     f.push((
         "tests/oracle/denylist.or.txt".into(),
@@ -133,14 +186,36 @@ fn bad_fixture() -> Files {
          pub fn from_gpl() {{}}\n",
         pf = pf()
     );
+    // Layering: a pure crate on a native one; a second crate that names the
+    // boolean kernel (as a dev-dependency, which no normal tree shows); the
+    // contract crate reaching the solid layer; and a thread pool under the
+    // solid layer.
+    let kernel = super::KERNEL_CRATE;
     common(
         &mut f,
-        "[package]\nname = \"rw-aero\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [features]\ndefault = [\"doubles\"]\ndoubles = []\n\n\
-         [dependencies]\nrw-project = { path = \"../rw-project\" }\n",
+        &["rw-aero", "rw-project", "rw-api"],
+        &format!(
+            "[package]\nname = \"rw-aero\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+             [features]\ndefault = [\"doubles\"]\ndoubles = []\n\n\
+             [dependencies]\nrw-project = {{ path = \"../rw-project\" }}\n\n\
+             [dev-dependencies]\n{kernel} = {{ path = \"../../third_party/{kernel}\" }}\n"
+        ),
         "[package]\nname = \"rw-project\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n",
         &aero_lib,
     );
+    solid_crate(&mut f, "rayon = { path = \"../../third_party/rayon\" }\n");
+    stand_in(&mut f, kernel, "");
+    stand_in(&mut f, "rayon", "");
+    f.push((
+        "crates/rw-api/Cargo.toml".into(),
+        "[package]\nname = \"rw-api\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\nrw-solid = { path = \"../rw-solid\" }\n"
+            .into(),
+    ));
+    f.push((
+        "crates/rw-api/src/lib.rs".into(),
+        "//! Contract crate.\n".into(),
+    ));
     f.push((
         "tests/oracle/denylist.or.txt".into(),
         format!("{ORACLE_DENY_CLASS}\n"),
@@ -161,6 +236,11 @@ fn bad_fixture() -> Files {
             pf = pf()
         ),
     ));
+    // Notice: C++ is scanned too (the STEP kernel's shim is C++).
+    f.push((
+        "crates/rw-project/cpp/shim.cpp".into(),
+        format!("// {pf} somewhere\nint shim() {{ return 0; }}\n", pf = pf()),
+    ));
     f.push((
         "NOTICE.md".into(),
         "# NOTICE\n\n## Ported source code\n\n| Project | License | Upstream | Used in |\n|---|---|---|---|\n| RocketPy | MIT | x | `crates/rw-aero/`, `crates/{gone,rw-aero/src/lib}.rs` |\n".into(),
@@ -177,6 +257,11 @@ fn bad_fixture() -> Files {
     f.push((
         "Makefile".into(),
         "release:\n\tcargo build --release --features rw-aero/doubles\n".into(),
+    ));
+    // Panic: the release profile aborts, so a kernel panic would kill the sidecar.
+    f.push((
+        ".cargo/config.toml".into(),
+        "[profile.release]\npanic = \"abort\"\n".into(),
     ));
     motor(
         &mut f,
@@ -256,11 +341,16 @@ fn self_test_in(base: &Path) -> Result<(), String> {
     let expect = [
         (Check::Denylist, 4), // package root, denylist class, oracle class, file name
         (Check::Citation, 5), // uncited, unknown lit-id, malformed, unclassified crate, non-physics cite
-        (Check::Notice, 4),   // Bogus project, unlisted file, no license, stale NOTICE path
-        (Check::Layering, 1), // rw-aero -> rw-project
-        (Check::Doubles, 4),  // default feature, release command, doubles binary, unmarked binary
-        (Check::Ork, 1),      // tracked .ork (the ignored cache copy is fine)
+        // Bogus project, unlisted file, no license (TypeScript and C++), stale NOTICE path
+        (Check::Notice, 5),
+        // rw-aero -> rw-project; rw-aero names the kernel; rw-api reaches
+        // rw-solid, the kernel, and (once, at the first pure crate that
+        // reaches it) the thread pool
+        (Check::Layering, 5),
+        (Check::Doubles, 4), // default feature, release command, doubles binary, unmarked binary
+        (Check::Ork, 1),     // tracked .ork (the ignored cache copy is fine)
         (Check::MotorProvenance, 1), // wrong sha256
+        (Check::Panic, 1),   // release profile aborts (bench inherits it: one finding)
     ];
     for (check, n) in expect {
         let got = bf.iter().filter(|f| f.check == check).count();

@@ -36,6 +36,7 @@ pub mod descriptions;
 pub mod dispatch;
 #[cfg(feature = "doubles")]
 pub mod doubles;
+pub mod export_preview;
 pub mod meta;
 pub mod picture;
 pub mod presentation;
@@ -96,13 +97,21 @@ pub fn main(opts: McpOptions) -> ExitCode {
     let r = rt.block_on(serve(opts));
     // Stdin's reader may still sit in a blocking read (error paths).
     rt.shutdown_timeout(Duration::from_millis(200));
-    match r {
-        Ok(()) => ExitCode::SUCCESS,
+    let code = match r {
+        Ok(()) => 0,
         Err(e) => {
             eprintln!("rocketwright mcp: {e:#}");
-            ExitCode::from(2)
+            2
         }
-    }
+    };
+    // A tool call still building a part export (a STEP build takes up to a
+    // minute) runs on a worker the runtime no longer waits for: leave
+    // without the exit handlers that would tear the kernel down under it.
+    // Quitting must not wait for the build; its result has no one to go to.
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let _ = std::io::Write::flush(&mut std::io::stderr());
+    rw_project::leave_if_building(code);
+    ExitCode::from(u8::try_from(code).unwrap_or(2))
 }
 
 /// `--list-tools`: the `tools/list` result as one JSON line on stdout.

@@ -181,6 +181,9 @@ pub fn execute(
                 let dl = crate::thrustcurve::download(i)?;
                 to_json(crate::thrustcurve::save(&mut lock(s), i, dl, ctx)?)
             }
+            // An export builds its solids outside the session lock (a STEP
+            // build can take a minute) and writes under it again.
+            Command::ExportFile(i) => to_json(rw_project::session::export_file_shared(s, i)?),
             _ => execute_session(&mut lock(s), cmd, ctx),
         };
     }

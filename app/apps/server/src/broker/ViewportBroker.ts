@@ -266,7 +266,7 @@ export class ViewportBroker {
 // ---- MCP tool definitions ------------------------------------------------------
 
 const VIEW = { type: "string", enum: ["iso", "top", "side", "front", "rear"] } as const;
-const PAGE = { type: "string", enum: ["assembly", "components", "configurations", "results", "liquid", "propulsion-sim"] } as const;
+const PAGE = { type: "string", enum: ["assembly", "components", "configurations", "fabricate", "results", "liquid", "propulsion-sim"] } as const;
 const SIZE = { type: "integer", minimum: 64, maximum: 4096 } as const;
 const VEC3 = { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 } as const;
 const REF = { type: "string", pattern: "^rw:[a-z]+/" } as const;

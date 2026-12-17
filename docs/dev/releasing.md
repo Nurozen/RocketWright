@@ -11,7 +11,9 @@ Runs on every pull request and on pushes to `main`; together the jobs are
 | Rust | ubuntu-24.04 | `make check-rust`: fmt, clippy, tests, `rw-liquid` acceptance, audit, docs-check |
 | Schema, WASM and TypeScript | ubuntu-24.04 | `make schema-check wasm check-ts` |
 | E2E | macos-15 | `make wasm e2e` (Playwright and Electron) |
+| STEP kernel | ubuntu-24.04, macos-15 | OpenCascade from the cache or the pinned source (`setup-occt`), `make check-step`, then `scripts/step/binary.sh`: the stripped release CLI with and without STEP, at most 20 MB apart, loading only system libraries |
 | Check | ubuntu-24.04 | passes only when every job above passed |
+| STEP shared | ubuntu-24.04, macos-15 | by hand only (Run workflow): `make check-step-shared`, OpenCascade as shared libraries; not in `Check` |
 
 Branch protection should require `Check` alone: add a required job to
 `Check`'s `needs` and the ruleset does not change. A hosted macOS runner that
@@ -59,18 +61,35 @@ Assets:
 |---|---|---|
 | `RocketWright-<v>-mac-arm64.dmg`, `.zip` | macos-15, `make package` | required: no release without it |
 | `RocketWright-<v>-linux-x86_64.AppImage` | ubuntu-24.04, `make package` | published when it builds; never run by CI |
-| `rocketwright-kit-<v>-macos-arm64.tar.gz` | macos-15, `RW_KIT_NO_DATA=1 make kit` | published when it builds; no `data/` (CI has no OpenRocket checkout or oracle cache) |
+| `rocketwright-kit-<v>-macos-arm64.tar.gz` | macos-15, `RW_KIT_NO_DATA=1 make kit` | published when it builds; native CEA and STEP; no `data/` (CI has no OpenRocket checkout or oracle cache) |
+| `opencascade-<tag>-source.tar.gz` | the publish job, `scripts/build-occt.sh source release <BUILD_INFO>...` | required: the corresponding source of the OpenCascade every binary links (LGPL-2.1 section 6); the PIN's archive, or `git archive` of the pinned commit. The job fails if any OpenCascade build of the run was not of that pinned, unmodified source |
 | `SHA256SUMS` | the publish job | over every asset above |
 
 The release notes list the downloads, name any asset that failed to build,
 and say whether the macOS app is signed, followed by GitHub's generated
-change list.
+change list. A missing Linux app also raises a `::warning::` on the run, and
+the notes say whether OpenCascade or the app itself failed.
+
+Every binary a release ships carries the STEP backend (`--features step`).
+The `OpenCascade (macOS arm64)` and `OpenCascade (Linux x64)` jobs run
+`.github/actions/setup-occt`: they restore the static install from the cache,
+or build it from `third_party/occt/PIN` (about 20 minutes on either runner;
+a tag run sees only caches saved on `main`, so the first release after a pin
+change builds). Each hands the install to its runner's app and kit jobs as a
+one-day artifact (`occt-macos`, `occt-linux`), so those jobs build nothing of
+OpenCascade. The Linux OpenCascade job is separate so its failure drops only
+the AppImage. The publish job reads each artifact's `BUILD_INFO` and
+publishes the pinned source beside the binaries; `NOTICE.md` names that
+asset and gives the relink recipe (`RW_OCCT_SOURCE` builds a modified tree
+with the release's options; `make check-scripts` tests both without
+building OpenCascade).
 
 ## The packaged app (`make package`)
 
 `make package` builds the release `rocketwright` (no `doubles`, no native
-CEA), the WASM core, and the web bundle, then `scripts/desktop/package.ts`
-stages the app and runs electron-builder for the host into `dist/desktop/`
+CEA, with STEP: `--features step`, so it needs the static OpenCascade
+install `make occt` builds), the WASM core, and the web bundle, then
+`scripts/desktop/package.ts` stages the app and runs electron-builder for the host into `dist/desktop/`
 (macOS: dmg and zip; Linux: AppImage). `TARGETS=dir` builds only the unpacked
 app, `VERSION=x.y.z` sets the version, and `SIGNED=1` signs and notarizes.
 
@@ -79,7 +98,9 @@ app, `VERSION=x.y.z` sets the version, and `SIGNED=1` signs and notarizes.
   paths, the web bundle, the embed theme, and `node_modules/` with a clean
   hoisted install of the vendored `lecturn` and `@lecturn/embed` (the kit's
   pnpm settings and patches). Natives are unpacked into `app.asar.unpacked`.
-- Beside the archive: `bin/rocketwright` and `NOTICE.md`.
+- Beside the archive: `bin/rocketwright`, `LICENSE`, `NOTICE.md`, and
+  `LICENSES/` (OpenCascade's LGPL-2.1 and its exception among them).
+  `make kit` ships the same texts in `dist/kit/`.
 - At runtime (`app/apps/desktop/src/packaged.ts`) the server runs under
   Electron as Node with the shipped `rocketwright`, and the Lecturn sidecar
   keeps its state in `<userData>/lecturn` (`~/Library/Application
@@ -87,9 +108,13 @@ app, `VERSION=x.y.z` sets the version, and `SIGNED=1` signs and notarizes.
   last project, or shows Welcome on first run; a release build never opens a
   `/tmp` copy. Open another project with `open -a RocketWright --args
   --project ~/my-rocket` or a `rocketwright://open?workspace=<dir>` link.
-- The script fails unless the archive has both bundles, the web bundle and
-  the Lecturn packages, the resources have the binary, and
-  (with the switch on) no `@cursor/sdk` is anywhere in the package.
+- The script fails unless the binary's `--version` names `step` (and not
+  `doubles`), the archive has both bundles, the web bundle and the Lecturn
+  packages, the resources have the binary and the OpenCascade licence texts,
+  and (with the switch on) no `@cursor/sdk` is anywhere in the package.
+  With `RW_OCCT_LINK=shared` (a release CLI built the same way) it stages the
+  OpenCascade libraries beside `bin/rocketwright` and checks that the packaged
+  binary starts with them.
 
 Smoke-test a local build without touching `~/.lecturn` or your Electron
 profile:

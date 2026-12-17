@@ -34,7 +34,7 @@ export default async function drive({ page, paneReady }: DriveContext): Promise<
   await waitFor(page, "the part's context menu", (selector: string) => document.querySelector(selector) !== null, MENU);
   const menu = await page.evaluate(readMenu, MENU);
   if (menu === null) throw new Error("capture: the context menu closed");
-  if (menu.items.join() !== "Rename,Duplicate,Move to,Delete") throw new Error(`capture: the menu offers ${menu.items.join()}`);
+  if (menu.items.join() !== "Rename,Duplicate,Move to,Export part…,Quick export,Delete") throw new Error(`capture: the menu offers ${menu.items.join()}`);
   if (menu.dangerous.join() !== "Delete") throw new Error(`capture: drawn in the danger colour: ${menu.dangerous.join()}`);
   await settle(page);
   return { state: { part, menu } };

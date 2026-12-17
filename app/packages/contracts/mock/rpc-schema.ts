@@ -31,6 +31,8 @@ const empty: S = obj({});
 const json: S = {};
 const jsonObject: S = { type: "object" };
 const constant = (c: string): S => ({ const: c });
+const base64: S = { type: "string", pattern: "^[A-Za-z0-9+/]*={0,2}$" };
+const vec3: S = { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 };
 
 
 const snapshotProps: { [k: string]: S } = {
@@ -99,6 +101,21 @@ const $defs: { [k: string]: S } = {
     { requestId: str, tool: { enum: [...PROJECT_TOOLS] }, path: str, name: str, template: { enum: [...PROJECT_TEMPLATES] }, request: str },
     ["requestId", "tool", "path"],
   ),
+  // The preview's hand-written twin (`src/exportPreview.ts`): not a registry type, so spelled out here.
+  ExportPreview: obj({
+    solids: {
+      type: "array",
+      items: obj({
+        name: str,
+        positions_f32_b64: base64,
+        indices_u32_b64: base64,
+        min_mm: vec3,
+        max_mm: vec3,
+      }),
+    },
+    svg: { type: ["string", "null"] },
+    coarsened: { type: "boolean" },
+  }),
   ProjectInspection: obj({ dir: str, state: { enum: ["missing", "empty", "folder", "project"] }, name: { type: ["string", "null"] }, collisions: { type: "array", items: str } }),
 };
 
@@ -134,6 +151,7 @@ export const RESULT_SCHEMAS: { [M in RpcMethod]: S } = {
   "component.remove": reg("tools/component_remove.output"),
   "import.file": reg("tools/import_file.output"),
   "export.file": reg("tools/export_file.output"),
+  "export.preview": def("ExportPreview"),
   render: reg("tools/render.output"),
   "motor.search": reg("tools/motor_search.output"),
   "motor.show": obj({ info: jsonObject, curve: reg("thrust-curve") }),

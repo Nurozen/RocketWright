@@ -17,6 +17,8 @@ export interface InspectorProps {
   noParts?: boolean;
   /** Controls for the selected part, below its cards. */
   actions?: ReactNode;
+  /** Export part… (R7.4): Fabricate with the selected part; without it there is no button. */
+  onExportPart?: (() => void) | undefined;
   /** A card's `›`: opens the selected part in the Components editor. Without it the cards have no chevron. */
   onOpenCard?: () => void;
 }
@@ -56,7 +58,7 @@ function Card({ title, testid, rows, onOpen }: { title: string; testid: string; 
   );
 }
 
-export function Inspector({ view, thumb = null, noParts = false, actions, onOpenCard }: InspectorProps) {
+export function Inspector({ view, thumb = null, noParts = false, actions, onOpenCard, onExportPart }: InspectorProps) {
   const [open, setOpen] = useState(true);
   return (
     <aside
@@ -89,7 +91,16 @@ export function Inspector({ view, thumb = null, noParts = false, actions, onOpen
             <Card title="Attachment" testid="insp.attachment" rows={view.attachment} onOpen={onOpenCard} />
             <Card title="Mass" testid="insp.mass" rows={view.mass} onOpen={onOpenCard} />
             <Card title="Clearance" testid="insp.clearance" rows={view.clearance} onOpen={onOpenCard} />
-            {actions !== undefined && <div className="rw-inspector__actions">{actions}</div>}
+            {(actions !== undefined || onExportPart !== undefined) && (
+              <div className="rw-inspector__actions">
+                {actions}
+                {onExportPart !== undefined && (
+                  <button type="button" className="rw-button" data-testid="insp.export-part" onClick={onExportPart}>
+                    Export part…
+                  </button>
+                )}
+              </div>
+            )}
           </>
         ) : (
           <p className="rw-inspector__empty">{noParts ? `${ADD_FIRST_PART}.` : "Select a part in the tree or the viewport."}</p>

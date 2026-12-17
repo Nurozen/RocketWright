@@ -13,7 +13,8 @@
 //! (`RW-W103 motor-substituted`).
 //!
 //! Export writes `.ork` (zip; our own writer, [`rw_ork::export`]), RASP
-//! `.eng`, GLB, binary STL (millimetres), or a run's series CSV.
+//! `.eng`, GLB, or a run's series CSV. STL and 3MF, of parts or the whole
+//! rocket, are closed solids from [`crate::export_parts`].
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -325,64 +326,6 @@ pub fn rasp(curves: &[ThrustCurve]) -> String {
         s.push_str(";\n");
     }
     s
-}
-
-/// Binary STL of every non-cut component instance, in millimetres, body
-/// frame (+X aft from the nose tip, +Z up).
-pub fn stl(geometry: &rw_geom::Geometry, segments: u32) -> Vec<u8> {
-    let mut tris: Vec<[[f32; 3]; 3]> = Vec::new();
-    for c in geometry.components.iter().filter(|c| !c.cut) {
-        let m = rw_geom::glb::component_mesh(c, segments);
-        let identity = [rw_geom::InstanceGeometry {
-            offset: [0.0; 3],
-            roll: 0.0,
-        }];
-        let insts: &[rw_geom::InstanceGeometry] = if c.instances.is_empty() {
-            &identity
-        } else {
-            &c.instances
-        };
-        for inst in insts {
-            let (s, co) = inst.roll.sin_cos();
-            let place = |p: [f32; 3]| -> [f32; 3] {
-                let (x, y, z) = (f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
-                [
-                    ((x + inst.offset[0]) * 1000.0) as f32,
-                    ((co * y - s * z + inst.offset[1]) * 1000.0) as f32,
-                    ((s * y + co * z + inst.offset[2]) * 1000.0) as f32,
-                ]
-            };
-            for t in m.indices.chunks_exact(3) {
-                tris.push([
-                    place(m.positions[t[0] as usize]),
-                    place(m.positions[t[1] as usize]),
-                    place(m.positions[t[2] as usize]),
-                ]);
-            }
-        }
-    }
-    let mut out = Vec::with_capacity(84 + tris.len() * 50);
-    let mut header = [0u8; 80];
-    let h = b"RocketWright STL (mm, body frame +X aft)";
-    header[..h.len()].copy_from_slice(h);
-    out.extend_from_slice(&header);
-    out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
-    for t in &tris {
-        let u = [t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]];
-        let v = [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]];
-        let n = [
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-        ];
-        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        let n = if l > 0.0 { n.map(|x| x / l) } else { [0.0; 3] };
-        for f in n.iter().chain(t.iter().flatten()) {
-            out.extend_from_slice(&f.to_le_bytes());
-        }
-        out.extend_from_slice(&0u16.to_le_bytes());
-    }
-    out
 }
 
 /// The motor file behind a curve, for embedding in an `.ork`.

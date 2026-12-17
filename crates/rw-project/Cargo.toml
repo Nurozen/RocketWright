@@ -16,11 +16,16 @@ rw-model.workspace = true
 rw-motor.workspace = true
 rw-ork.workspace = true
 rw-sim.workspace = true
+# Part export: plan, mesh evaluation and writers (no I/O there; this crate writes).
+rw-solid.workspace = true
 rw-units.workspace = true
 rw-liquid.workspace = true
 rw-thermo.workspace = true
 # Plain types and propellant definitions always; native CEA with `cea`.
 rw-cea-sys.workspace = true
+# The STEP kernel (R9.8): inert without `step`, which builds its C++ shim and
+# links OpenCascade from the install `make occt` makes.
+rw-occt-sys = { path = "../rw-occt-sys" }
 blake3.workspace = true
 gix.workspace = true
 libc.workspace = true
@@ -32,6 +37,9 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
+# Compares a file name as a disk that ignores Unicode form does (already in
+# the build through gix).
+unicode-normalization = "0.1.25"
 zip.workspace = true
 flate2.workspace = true
 
@@ -39,6 +47,9 @@ flate2.workspace = true
 # Native NASA CEA in the sidecar for propellants outside the shipped tables
 # (plan M4.6): builds third_party/cea (gfortran + cmake).
 cea = ["rw-cea-sys/cea"]
+# Part export as STEP (R9): the exact solid through rw-occt-sys
+# (`src/step_dispatch.rs`). Needs a C++17 compiler and `make occt`.
+step = ["rw-occt-sys/step"]
 
 [dev-dependencies]
 proptest.workspace = true

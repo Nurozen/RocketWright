@@ -870,6 +870,23 @@
   width: 100%;
 }
 
+/* Part actions and Export part… share one row: a taller inspector would push
+   the camera fit (measureInsetHeight) and shrink the model. */
+.rw-inspector__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.rw-inspector__actions > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.rw-inspector__actions .rw-button {
+  justify-content: center;
+  padding: 0 8px;
+}
+
 .rw-part-dialog__list {
   max-height: 160px;
   overflow: auto;

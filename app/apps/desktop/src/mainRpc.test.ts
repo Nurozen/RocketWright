@@ -6,10 +6,10 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { RPC_VERSION, type HostShow, type LecturnStatus, type ProjectInfo } from "@rw/contracts";
+import { exportConflictOf, RPC_VERSION, type HostShow, type LecturnStatus, type ProjectInfo } from "@rw/contracts";
 import { acceptUpgrade, type WsConnection } from "@rw/contracts/ws";
 import { SEED_PROJECT_ID, startMockServer, type MockServer } from "@rw/contracts/mock";
-import { connectMainRpc, MainRpcError, type MainRpc, type MainRpcOptions } from "./mainRpc.ts";
+import { connectMainRpc, LONG_RPC_METHODS, LONG_RPC_TIMEOUT_MS, MainRpcError, type MainRpc, type MainRpcOptions } from "./mainRpc.ts";
 
 const servers: MockServer[] = [];
 const clients: MainRpc[] = [];
@@ -211,6 +211,15 @@ describe("main RPC client (B6)", () => {
     const err = await rpc.call("embed.target", { projectId: "nope" }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(MainRpcError);
     expect((err as MainRpcError).code).toBe("not_found");
+    expect((err as MainRpcError).api).toBeUndefined();
+  });
+
+  it("keeps the sidecar's own error, so main can tell a refused export (A3) from a failure", () => {
+    const err = new MainRpcError("export.file", { code: "api_error", message: "the model changed", api: { code: "conflict", message: "the model changed after this export was approved; nothing written" } });
+    expect(err.code).toBe("api_error");
+    expect(err.api?.code).toBe("conflict");
+    expect(exportConflictOf(err)).toBe("the model changed after this export was approved; nothing written");
+    expect(exportConflictOf(new MainRpcError("export.file", { code: "api_error", message: "no", api: { code: "invalid_input", message: "no" } }))).toBeNull();
   });
 
   it("fails pending and later calls once the socket closes", async () => {
@@ -224,6 +233,27 @@ describe("main RPC client (B6)", () => {
       await expect(hanging).rejects.toThrow(/closed/);
       await until(() => closed === 1);
       await expect(rpc.call("project.list", {})).rejects.toThrow(/closed/);
+    } finally {
+      await fake.stop();
+    }
+  });
+
+  it("gives a part export the long deadline and anything else the usual one", async () => {
+    expect(LONG_RPC_METHODS).toEqual(["export.file", "export.preview"]);
+    expect(LONG_RPC_TIMEOUT_MS).toBeGreaterThan(300_000);
+    const fake = await fakeServer(RPC_VERSION);
+    try {
+      const rpc = await connectMainRpc(fake.url, { requestTimeoutMs: 40, longRequestTimeoutMs: 400 });
+      clients.push(rpc);
+      const started = Date.now();
+      let exportSettled = false;
+      // The fake answers neither.
+      const exporting = rpc.call("export.file", { projectId: "p", format: "stl", components: ["fins"], dry_run: true }).finally(() => (exportSettled = true));
+      exporting.catch(() => undefined);
+      await expect(rpc.call("project.list", {})).rejects.toThrow("project.list: no response within 40 ms");
+      expect(exportSettled, "the export is still waiting after the short deadline").toBe(false);
+      await expect(exporting).rejects.toThrow("export.file: no response within 400 ms");
+      expect(Date.now() - started).toBeGreaterThanOrEqual(390);
     } finally {
       await fake.stop();
     }

@@ -1,0 +1,47 @@
+/* A read-only table (ui/DataTable.tsx). Colours, type and radii come from @rw/ui/tokens.css only. */
+
+.rw-ui-table {
+  overflow: hidden;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius);
+  background: var(--rw-bg-canvas);
+}
+
+.rw-ui-table table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.rw-ui-table th {
+  height: 44px;
+  padding: 0 16px;
+  background: var(--rw-panel);
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+  font-weight: var(--rw-font-weight-regular);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.rw-ui-table td {
+  height: 56px;
+  padding: 0 16px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+  white-space: nowrap;
+}
+
+/* The cell's content clips, not the cell: a clipping cell paints a row's background in pieces, with seams. */
+.rw-ui-table__cell {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rw-ui-table[data-dense="true"] td {
+  height: 44px;
+}
+
+.rw-ui-table [data-numeric="true"] {
+  font-variant-numeric: tabular-nums;
+}

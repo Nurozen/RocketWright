@@ -93,7 +93,8 @@ pub fn refuse_outside(def: &CommandDef, args: &Value, origin: Origin) -> Option<
         message: "the agent cannot save outside the project; nothing written".to_owned(),
         hint: Some(
             "export inside the project (e.g. exports/rocket.glb), and ask the person to use \
-             File > Export to save it anywhere else"
+             File > Export parts… (parts) or File > Export (ork, rasp, glb, stl, csv) to save it \
+             anywhere else"
                 .into(),
         ),
         diagnostics: Vec::new(),
@@ -202,8 +203,19 @@ fn always_reason(tool: &str, args: &Value) -> String {
         let run = args.get("run").and_then(Value::as_str).unwrap_or("a run");
         return format!("Permanently deletes run {run}");
     }
-    let what = action(tool);
     let path = args.get("path").and_then(Value::as_str);
+    // Deviation 11: an agent's dry run still asks, and the card says that
+    // it computes the export and writes no file.
+    if tool == "export_file" && args.get("dry_run").and_then(Value::as_bool) == Some(true) {
+        return match path {
+            Some(p) => format!(
+                "Dry run computes the export to {}, writes nothing",
+                Value::from(p)
+            ),
+            None => "Dry run computes the export and writes nothing".into(),
+        };
+    }
+    let what = action(tool);
     match path {
         Some(p) => format!("{what} {}, outside the model", Value::from(p)),
         None => format!("{what} files outside the model"),

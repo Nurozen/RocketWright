@@ -4,7 +4,7 @@
  * in the Lecturn timeline), the test hooks' reveal-run (`brokerHost.ts`),
  * and the app's own ref links. Pure TS over the store.
  */
-import type { RwRef } from "@rw/contracts";
+import type { PageId, RwRef } from "@rw/contracts";
 import { parseRef } from "@rw/contracts";
 import { navigatePage } from "../embed/rail.ts";
 import { pageOfRef } from "./entities.ts";
@@ -24,12 +24,15 @@ export async function revealRun(store: AppStore, ref: RwRef): Promise<void> {
   await navigatePage(store, "results");
 }
 
+/** Pages that keep their own view of the assembly: a part chosen there stays there (Fabricate keeps its panel up). */
+const STAYS_ON_PAGE: ReadonlySet<PageId> = new Set(["components", "configurations", "fabricate"]);
+
 /**
  * A chip, step link or `lecturn/navigate {ref}` (B12): select the entity
  * where it lives.
  * - `rw:c/<id>`: selects the part and frames it in the assembly viewport
- *   (shown again if the tree's eye hid it; Components and Configurations keep
- *   their own view of the assembly);
+ *   (shown again if the tree's eye hid it; Components, Configurations and
+ *   Fabricate keep their own view of the assembly);
  * - `rw:run/<id>` (and `rw:sim/<id>`): opens Results with that run; a
  *   visual flow study's `rw:sim/<study>` (the run card's view form, CPW1R3A)
  *   opens that study's section view on the Visual flow tier instead;
@@ -48,7 +51,7 @@ export async function openRef(store: AppStore, ref: RwRef, source: SelectionSour
   if (kind === "c" && s.ui.hidden.includes(parsed.ok.id)) s.ui.toggleHidden(parsed.ok.id);
   s.selection.select([ref], kind === "step" || kind === "rev" ? "history" : source);
   const page = pageOfRef(ref);
-  if (page !== null && !(page === "assembly" && (s.ui.page === "components" || s.ui.page === "configurations")) && s.ui.page !== page) {
+  if (page !== null && !(page === "assembly" && STAYS_ON_PAGE.has(s.ui.page)) && s.ui.page !== page) {
     await navigatePage(store, page);
   }
 }

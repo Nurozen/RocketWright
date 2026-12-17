@@ -1,0 +1,78 @@
+/*
+ * A page's panel over the agent pane (R7.4, mockups 04-09): the pane's full
+ * height, header level with the agent head, a body that scrolls, and a footer
+ * band level with the history strip.
+ */
+.rw-agent-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--rw-bg-canvas);
+}
+
+.rw-agent-cover__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  height: 68px;
+  padding: 0 16px 0 24px;
+  border-bottom: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-agent-cover__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--rw-text-primary);
+  font-size: var(--rw-font-size-pane-title);
+  font-weight: var(--rw-font-weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-agent-cover__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: var(--rw-hairline) solid var(--rw-warning);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--rw-warning);
+  font-size: var(--rw-font-size-secondary);
+  white-space: nowrap;
+}
+
+.rw-agent-cover__badge:hover {
+  background: var(--rw-panel);
+}
+
+.rw-agent-cover__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rw-warning);
+}
+
+.rw-agent-cover__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.rw-agent-cover__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex: none;
+  height: calc(var(--rw-history-h) + var(--rw-hairline));
+  padding: 0 24px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}

@@ -25,6 +25,7 @@ export const DESIGN_TABS = [
   { id: "assembly", label: "Assembly" },
   { id: "components", label: "Components" },
   { id: "configurations", label: "Configurations" },
+  { id: "fabricate", label: "Fabricate" },
 ] as const;
 export type DesignTab = (typeof DESIGN_TABS)[number]["id"];
 
@@ -53,6 +54,15 @@ export const BAR_SURFACES = {
   "s-sim-conditions": "04",
   "s-check-issues": "01",
   "s-liquid-editor": "05",
+  // Component export: each starts on Assembly; the `s-fab-*` drives open Fabricate by its tab, and
+  // `s-quick-export` stays on Assembly. Fabricate is not a bar page (BAR_PAGES holds numbered pages only).
+  "s-fab-bed": "01",
+  "s-fab-step": "01",
+  "s-fab-outline": "01",
+  "s-fab-files": "01",
+  "s-fab-warning": "01",
+  "s-fab-result": "01",
+  "s-quick-export": "01",
 } as const satisfies Record<string, BarPage>;
 export type BarSurface = keyof typeof BAR_SURFACES;
 
@@ -65,6 +75,7 @@ export const PAGE_TABS: Readonly<Record<PageId, { tab: TopTab; local: DesignTab 
   assembly: { tab: "design", local: "assembly" },
   components: { tab: "design", local: "components" },
   configurations: { tab: "design", local: "configurations" },
+  fabricate: { tab: "design", local: "fabricate" },
   results: { tab: "results", local: null },
   liquid: { tab: "propulsion", local: null },
   "propulsion-sim": { tab: "simulate", local: null },

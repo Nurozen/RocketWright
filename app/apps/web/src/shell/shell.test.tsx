@@ -77,7 +77,7 @@ describe("AppShell (page 01)", () => {
     for (const id of ["header.project-switcher", "header.save-state", "header.settings", "header.help"]) {
       expect(select(all, `[data-testid="${id}"]`), id).toHaveLength(1);
     }
-    expect(select(all, '[data-testid="workspace.local-tab"]').map((t) => t.text)).toEqual(["Assembly", "Components", "Configurations"]);
+    expect(select(all, '[data-testid="workspace.local-tab"]').map((t) => t.text)).toEqual(["Assembly", "Components", "Configurations", "Fabricate"]);
   });
 
   it("carries every element a page-01 colour binding needs, except later page bodies", () => {

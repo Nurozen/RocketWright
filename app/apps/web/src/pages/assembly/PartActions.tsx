@@ -1,6 +1,7 @@
 /**
- * The controls of the part operations (R2.2): the menu the tree and the
- * inspector share, and the dialogs. Dialogs live at the shell, driven by
+ * The controls of the part operations (R2.2): the inspector's Part actions
+ * menu, the tree's context menu (the same operations, plus what only the tree
+ * offers), and the dialogs. Dialogs live at the shell, driven by
  * `ui.partDialog`, so all three entry points open the same ones.
  */
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
@@ -10,10 +11,13 @@ import { errorText, renameProblem } from "../../shell/projectActions.ts";
 import { RENAME_OUTDATES_RUNS } from "../../shell/RenameProjectDialog.tsx";
 import { useAppState, type AppStore, type DeepReadonly } from "../../state/index.ts";
 import { duplicateRefusal } from "../../state/ops/parts.ts";
+import { chatCovered } from "../../state/slices/fabricate.ts";
 import { Banner } from "../../ui/Banner.tsx";
 import type { MenuEntry } from "../../ui/Menu.tsx";
 import { Modal } from "../../ui/Modal.tsx";
 import { TextField } from "../../ui/TextField.tsx";
+import { QuickExport } from "./QuickExport.tsx";
+import { openExportPart } from "./quickExport.ts";
 import { attachedParts, deleteAlso, deletePart, duplicatePart, movePart, moveTargets, removalPartsOf, renamePart } from "./partOps.ts";
 
 type Part = DeepReadonly<schema.EvalComponent>;
@@ -22,7 +26,11 @@ function report(store: AppStore, title: string, work: Promise<unknown>): void {
   work.catch((e: unknown) => store.getState().ui.setPartDialog({ kind: "error", title, message: errorText(e) }));
 }
 
-/** Rename, Duplicate, Move to and Delete for one part. */
+/**
+ * Rename, Duplicate, Move to and Delete for one part (the inspector's Part
+ * actions). Delete is off while a panel covers the chat (Fabricate,
+ * deviation 19), as the Delete key is.
+ */
 export function partMenuItems(store: AppStore, components: readonly Part[], id: string): MenuEntry[] {
   const part = components.find((c) => c.id === id);
   if (part === undefined) return [];
@@ -44,12 +52,38 @@ export function partMenuItems(store: AppStore, components: readonly Part[], id: 
       label: "Delete",
       icon: <Icon name="trash" size={16} />,
       danger: true,
+      disabled: chatCovered(store.getState()),
       onSelect: () => {
         const also = deleteAlso(store.getState(), id);
         ui().setPartDialog(also.length > 0 ? { kind: "delete", id, also } : { kind: "delete", id });
       },
     },
   ];
+}
+
+/**
+ * Where Quick export stays: the assembly viewport, clear of its toolbar and
+ * the history strip. Only that viewport is tall enough to hold the flyout;
+ * the Components page's profile strip, also a viewport region, is a short
+ * band, so there the flyout keeps to the window.
+ */
+const ASSEMBLY_VIEWPORT = '.rw-asm-viewport[data-rw-region="viewport"]';
+
+/**
+ * The tree's context menu for one part: the part operations, with what only
+ * the tree offers before Delete (R7.4, mockup 10): Export part…, which opens
+ * Fabricate with the part, and the Quick export flyout.
+ */
+export function treeMenuItems(store: AppStore, components: readonly Part[], id: string): MenuEntry[] {
+  const ops = partMenuItems(store, components, id);
+  if (ops.length === 0) return ops;
+  const exports: MenuEntry[] = [
+    { id: "export-part", testId: "export-part", label: "Export part…", icon: <Icon name="document" size={16} />, onSelect: () => openExportPart(store, id) },
+    { id: "quick-export", testId: "quick-export", label: "Quick export", icon: <Icon name="file" size={16} />, panel: <QuickExport store={store} id={id} />, panelWithin: ASSEMBLY_VIEWPORT },
+    { kind: "divider", id: "divider-export" },
+  ];
+  const at = ops.findIndex((e) => e.id === "delete");
+  return [...ops.slice(0, at), ...exports, ...ops.slice(at)];
 }
 
 function RenamePartDialog({ store, part, onClose }: { store: AppStore; part: Part; onClose: () => void }) {

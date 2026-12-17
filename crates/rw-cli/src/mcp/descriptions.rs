@@ -142,9 +142,18 @@ fn when(name: &str) -> &'static str {
              approval."
         }
         "export_file" => {
-            "Export the model or a run (ork, rasp, glb, stl, csv) to a path inside the project (e.g. \
-             exports/rocket.glb). Needs the user's approval. To save anywhere else, ask the person to \
-             use File > Export."
+            "Export the model or a run (ork, rasp, glb, stl, 3mf, csv) to a path inside the project \
+             (e.g. exports/rocket.glb), or chosen parts for fabrication: pass components (ids) with \
+             stl, 3mf, step, dxf or svg to get each as a closed solid in mm (options: \
+             include_children, merge, instances, placement, tolerance, tab_slots, slot_clearance). \
+             Name only parts with a solid: a parachute, streamer, shock cord, mass or cut fails the \
+             whole call (children of a named part are skipped with a reason). instances defaults to \
+             one: one fin of a set, and the solid's instance_count says how many the set has. With \
+             no components, stl and 3mf hold the whole rocket: every part a closed solid in mm where \
+             the model puts it, cuts and fin-tab slots applied, parts with no solid listed in \
+             skipped. dry_run computes the export and returns its files, sizes and warnings without \
+             writing. Needs the user's approval. To save anywhere else, ask the person to use File > \
+             Export parts… for parts, or File > Export for ork, rasp, glb, stl and csv."
         }
         "schema_get" => {
             "Read a published JSON Schema by name (check-report, tools/model_patch.input, ...), or list \

@@ -12,11 +12,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseCustomProperties } from "../../../../packages/ui/src/tokens.ts";
 import { OVERLAY_SELECTOR } from "../embed/bridge.ts";
 import { Banner } from "./Banner.tsx";
-import { Menu, MenuButton, type MenuEntry } from "./Menu.tsx";
+import { Menu, MenuButton, useMenuClose, type MenuEntry } from "./Menu.tsx";
 import { Modal } from "./Modal.tsx";
-import { caretAt, placeFloating, Popover } from "./Popover.tsx";
+import { caretAt, floatingView, MIN_REGION_HEIGHT, placeFloating, Popover } from "./Popover.tsx";
 import { RadioCardGroup } from "./RadioCard.tsx";
 import { SideSheet } from "./SideSheet.tsx";
+import { Phrases } from "./Phrases.tsx";
 import { StatStrip } from "./StatStrip.tsx";
 import { TextField } from "./TextField.tsx";
 
@@ -480,6 +481,127 @@ describe("Menu", () => {
   });
 });
 
+function QuickPanel({ onSave }: { onSave: () => void }) {
+  const close = useMenuClose();
+  return (
+    <div>
+      <p id="size">100 × 84 × 3 mm</p>
+      <input id="name" defaultValue="fins.stl" />
+      <button
+        type="button"
+        id="save"
+        className="rw-button"
+        onClick={() => {
+          onSave();
+          close();
+        }}
+      >
+        Save…
+      </button>
+    </div>
+  );
+}
+
+describe("Menu panel item (R7.4 Quick export)", () => {
+  function Harness({ onClose = () => {}, onSave = () => {}, within }: { onClose?: () => void; onSave?: () => void; within?: string }) {
+    const [open, setOpen] = useState(true);
+    const items: MenuEntry[] = [
+      { id: "rename", label: "Rename" },
+      {
+        id: "quick",
+        label: "Quick export",
+        panel: <QuickPanel onSave={onSave} />,
+        panelWithin: within,
+      },
+    ];
+    return (
+      <>
+        <button id="behind">Behind</button>
+        <div id="viewport" />
+        <Menu
+          open={open}
+          anchor={{ x: 40, y: 60 }}
+          label="Part actions"
+          items={items}
+          testId="menu"
+          onClose={() => {
+            onClose();
+            setOpen(false);
+          }}
+        />
+      </>
+    );
+  }
+  const item = (id: string): HTMLElement => q(`[data-item="${id}"]`);
+  const panel = () => document.querySelector<HTMLElement>('[data-testid="menu.quick.panel"]');
+
+  it("opens a flyout of any content beside its item, as a dialog the overlay scan reports", () => {
+    render(<Harness />);
+    expect(item("quick").getAttribute("aria-haspopup")).toBe("dialog");
+    expect(panel()).toBeNull();
+    click(item("quick"));
+    expect(item("quick").getAttribute("aria-expanded")).toBe("true");
+    expect(panel()?.getAttribute("role")).toBe("dialog");
+    expect(panel()!.matches(OVERLAY_SELECTOR)).toBe(true);
+    expect(q("#size").textContent).toBe("100 × 84 × 3 mm");
+    // Its buttons keep their own styles: the list's row rules reach only its own rows.
+    expect(q("#save").closest("li")).toBe(item("quick").closest("li"));
+  });
+
+  it("a press inside keeps the menu open; its close closes the whole menu", () => {
+    const onClose = vi.fn<() => void>();
+    const onSave = vi.fn<() => void>();
+    render(<Harness onClose={onClose} onSave={onSave} />);
+    click(item("quick"));
+    pointerDown(q("#name"));
+    expect(onClose).not.toHaveBeenCalled();
+    click(q("#save"));
+    expect(onSave).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("stays inside the region it is given, its height capped to it, so it hangs over no toolbar below", () => {
+    render(<Harness within="#viewport" />);
+    const proto = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 360, height: 400, right: 360, bottom: 400, x: 0, y: 0, toJSON: () => ({}) });
+    // Its own rect, not a spy: a second spy on the stubbed prototype method would re-mock every element.
+    Object.defineProperty(q("#viewport"), "getBoundingClientRect", { value: () => ({ left: 300, top: 50, width: 700, height: 500, right: 1000, bottom: 550 }) });
+    click(item("quick"));
+    expect(panel()!.style.left).toBe("362px");
+    expect(panel()!.style.top).toBe("58px");
+    expect(panel()!.style.maxHeight).toBe("484px");
+    proto.mockRestore();
+  });
+
+  it("keeps to the window without a region, or when the region is gone", () => {
+    render(<Harness within="#nowhere" />);
+    const proto = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 360, height: 400, right: 360, bottom: 400, x: 0, y: 0, toJSON: () => ({}) });
+    click(item("quick"));
+    expect(panel()!.style.top).toBe("8px");
+    expect(panel()!.style.maxHeight).toBe(`${window.innerHeight - 16}px`);
+    proto.mockRestore();
+  });
+
+  it("ArrowRight opens it with focus inside; its keys stay its own; Escape goes back to the item", () => {
+    const onClose = vi.fn<() => void>();
+    render(<Harness onClose={onClose} />);
+    item("quick").focus();
+    press("ArrowRight");
+    expect(document.activeElement).toBe(q("#name"));
+    press("ArrowDown");
+    press("Tab");
+    press("ArrowLeft");
+    expect(document.activeElement).toBe(q("#name"));
+    expect(onClose).not.toHaveBeenCalled();
+    press("Escape");
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(item("quick"));
+    expect(onClose).not.toHaveBeenCalled();
+    press("Escape");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("MenuButton", () => {
   const items: MenuEntry[] = [
     { id: "on", label: "On", checked: true },
@@ -572,6 +694,57 @@ describe("placeFloating", () => {
 
   it("keeps a pointer menu near the window corner on screen", () => {
     expect(placeFloating({ left: 990, top: 790, right: 990, bottom: 790 }, size, view)).toEqual({ x: 792, y: 486 });
+  });
+
+  it("keeps inside a region of the window: a flyout beside a low row moves up clear of what is below the region", () => {
+    const region = { left: 240, top: 40, width: 700, height: 560 };
+    // Beside a list whose top is low in the region: moved up to end a margin above the region's bottom (600).
+    expect(placeFloating({ left: 20, top: 450, right: 230, bottom: 700 }, size, region, { side: "right", gap: 2 })).toEqual({ x: 248, y: 292 });
+    // Never above the region's top either.
+    expect(placeFloating({ left: 20, top: 0, right: 230, bottom: 100 }, size, region, { side: "right", gap: 2 }).y).toBe(48);
+    expect(placeFloating({ left: 300, top: 10, right: 340, bottom: 30 }, size, region).y).toBe(48);
+  });
+});
+
+describe("floatingView", () => {
+  const win = { width: 1000, height: 800 };
+  it("is the region, cut to the window, when the surface fits it", () => {
+    expect(floatingView({ left: 240, top: 40, right: 1100, bottom: 600 }, 400, win, 8)).toEqual({ left: 240, top: 40, width: 760, height: 560 });
+  });
+  it("is the window without a region, and on an axis the region is too narrow or too short for", () => {
+    expect(floatingView(null, 400, win, 8)).toEqual({ left: 0, top: 0, width: 1000, height: 800 });
+    // Too narrow for the surface: across is the window, down is still the region.
+    expect(floatingView({ left: 700, top: 40, right: 1000, bottom: 600 }, 400, win, 8)).toEqual({ left: 0, top: 40, width: 1000, height: 560 });
+    expect(floatingView({ left: 200, top: 40, right: 1000, bottom: 40 + MIN_REGION_HEIGHT - 1 }, 400, win, 8)).toEqual({ left: 200, top: 0, width: 800, height: 800 });
+  });
+  it("across, is the window when the region has no room beside the anchor, so the surface never covers what it opened from", () => {
+    // The smallest window: a menu list at x 150..342, the region 261..642, a 354 px flyout. Inside the region it would be pushed back over the list.
+    const narrow = { width: 1024, height: 700 };
+    const region = { left: 261, top: 106, right: 642, bottom: 452 };
+    const list = { left: 150, top: 268, right: 342, bottom: 488 };
+    const view = floatingView(region, 354, narrow, 8, { anchor: list, gap: 2 });
+    expect(view).toEqual({ left: 0, top: 106, width: 1024, height: 346 });
+    const at = placeFloating(list, { width: 354, height: 330 }, view, { side: "right", gap: 2 });
+    expect(at.x).toBeGreaterThanOrEqual(list.right);
+    // With room beside the anchor inside the region, the region holds.
+    expect(floatingView(region, 280, narrow, 8, { anchor: list, gap: 2 })).toEqual({ left: 261, top: 106, width: 381, height: 346 });
+    // Room on the anchor's left inside the region also counts.
+    expect(floatingView({ left: 0, top: 106, right: 642, bottom: 452 }, 300, narrow, 8, { anchor: { left: 400, top: 200, right: 600, bottom: 300 }, gap: 2 }).left).toBe(0);
+  });
+});
+
+describe("Phrases", () => {
+  it("keeps each ` · ` phrase whole, so a unit or an each never starts a line alone, and the text reads the same", () => {
+    render(
+      <p id="line">
+        <Phrases text="100.0 × 84.0 × 3.0 mm · 17,520.0 mm³ each" />
+      </p>,
+    );
+    const line = q("#line");
+    expect(line.textContent).toBe("100.0 × 84.0 × 3.0 mm · 17,520.0 mm³ each");
+    expect([...line.querySelectorAll(".rw-phrase")].map((e) => e.textContent)).toEqual(["100.0 × 84.0 × 3.0 mm", "17,520.0 mm³ each"]);
+    const css = readFileSync(resolve(import.meta.dirname, "ui.css"), "utf8");
+    expect(css).toMatch(/\.rw-phrase \{[^}]*display: inline-block;[^}]*max-width: 100%;/);
   });
 });
 

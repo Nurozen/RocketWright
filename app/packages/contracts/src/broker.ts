@@ -12,7 +12,8 @@ export type ViewId = "iso" | "top" | "side" | "front" | "rear";
 /** What the agent's `plot_render` draws. The Results page has more tabs (R3.5); those stay human-only (D20). */
 export const PLOT_IDS = ["altitude", "velocity", "acceleration", "stability"] as const;
 export type PlotId = (typeof PLOT_IDS)[number];
-export type PageId = "assembly" | "components" | "configurations" | "results" | "liquid" | "propulsion-sim";
+/** State pages. `fabricate` (Design › Fabricate, R7.4) counts as `assembly` for thread bindings and is never saved as the last tab. */
+export type PageId = "assembly" | "components" | "configurations" | "fabricate" | "results" | "liquid" | "propulsion-sim";
 
 /** Op → arguments. */
 export interface BrokerArgs {

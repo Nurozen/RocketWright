@@ -13,6 +13,8 @@ export const TOKENS_PATH = join(BAR_DATA_DIR, "tokens.json");
 export const REGIONS_PATH = join(BAR_DATA_DIR, "regions.json");
 export const CRITIC_PROMPT_PATH = join(BAR_DATA_DIR, "critic-prompt.md");
 export const SURFACE_CRITIC_PROMPT_PATH = join(BAR_DATA_DIR, "surface-critic-prompt.md");
+/** The component-export surfaces' own critic prompt (`s-fab-*`, `s-quick-export`; a surface's `prompt`). */
+export const FABRICATE_CRITIC_PROMPT_PATH = join(BAR_DATA_DIR, "fabricate-critic-prompt.md");
 export const SURFACES_PATH = join(BAR_DATA_DIR, "surfaces.json");
 export const ART_NUMBERS_PATH = join(BAR_DATA_DIR, "art-numbers.txt");
 export const ART_DEFECTS_PATH = join(BAR_DATA_DIR, "art-defects.json");
@@ -30,7 +32,24 @@ export function isPageId(s: string): s is PageId {
  * checklists, region tables and fidelity milestones; a surface has none of
  * those). `tests/bar/surfaces.json` holds each surface's data.
  */
-export const SURFACES = ["s-welcome", "s-new-project", "s-project-menu", "s-add-part", "s-context-menu", "s-sim-conditions", "s-check-issues", "s-liquid-editor"] as const;
+export const SURFACES = [
+  "s-welcome",
+  "s-new-project",
+  "s-project-menu",
+  "s-add-part",
+  "s-context-menu",
+  "s-sim-conditions",
+  "s-check-issues",
+  "s-liquid-editor",
+  // Component export (B3 of the component-export spec): the Fabricate tab and the tree's Quick export.
+  "s-fab-bed",
+  "s-fab-step",
+  "s-fab-outline",
+  "s-fab-files",
+  "s-fab-warning",
+  "s-fab-result",
+  "s-quick-export",
+] as const;
 export type SurfaceId = (typeof SURFACES)[number];
 
 export function isSurfaceId(s: string): s is SurfaceId {

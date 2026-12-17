@@ -12,10 +12,26 @@ export interface ViewportToolbarProps {
   /** With both set, Units is a working select (M1.50); otherwise a static button. */
   unitOptions?: readonly string[];
   onUnitsChange?: (units: string) => void;
+  /** Why Units cannot change here: the control shows `units`, locked, and says why in its tooltip and accessible name. */
+  unitsLocked?: string;
   children?: ReactNode;
 }
 
-export function ViewportToolbar({ view, units, onViewChange, unitOptions, onUnitsChange, children }: ViewportToolbarProps) {
+/**
+ * Units that cannot change here, and why: the value at full contrast, not a
+ * dimmed control that gives no reason. Reachable by keyboard so the reason
+ * is heard, and its tooltip shows on hover (a disabled button shows none).
+ */
+export function LockedUnits({ units, reason }: { units: string; reason: string }) {
+  const why = `Units locked to ${units}: ${reason}`;
+  return (
+    <button type="button" className="rw-select rw-select--locked" data-testid="toolbar.units" aria-disabled="true" aria-label={why} title={why}>
+      {units}
+    </button>
+  );
+}
+
+export function ViewportToolbar({ view, units, onViewChange, unitOptions, onUnitsChange, unitsLocked, children }: ViewportToolbarProps) {
   return (
     <div className="rw-toolbar" data-rw-region="viewport-toolbar" data-testid="viewport-toolbar">
       <span className="rw-toolbar__label">View</span>
@@ -36,7 +52,9 @@ export function ViewportToolbar({ view, units, onViewChange, unitOptions, onUnit
       </div>
       <div className="rw-toolbar__controls">{children}</div>
       <span className="rw-toolbar__label">Units</span>
-      {unitOptions && onUnitsChange ? (
+      {unitsLocked !== undefined ? (
+        <LockedUnits units={units} reason={unitsLocked} />
+      ) : unitOptions && onUnitsChange ? (
         <span className="rw-select rw-select--native">
           <select data-testid="toolbar.units" aria-label="Units" value={units} onChange={(e) => onUnitsChange(e.currentTarget.value)}>
             {unitOptions.map((u) => (

@@ -1,0 +1,50 @@
+{
+  "name": "revolve_line_arc",
+  "options": {
+    "tolerance_mm": 0.01,
+    "segments": 100
+  },
+  "tree": {
+    "id": "nose",
+    "source": "nose",
+    "op": {
+      "revolve": {
+        "profile": {
+          "path": {
+            "start": [0.0, 0.0],
+            "segs": [
+              {
+                "line": {
+                  "to": [60.0, 0.0]
+                }
+              },
+              {
+                "line": {
+                  "to": [60.0, 18.0]
+                }
+              },
+              {
+                "line": {
+                  "to": [40.0, 18.0]
+                }
+              },
+              {
+                "line": {
+                  "to": [40.0, 20.0]
+                }
+              },
+              {
+                "arc": {
+                  "to": [0.0, 0.0],
+                  "center": [40.0, -30.0],
+                  "radius": 50.0,
+                  "ccw": true
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

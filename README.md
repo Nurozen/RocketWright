@@ -27,6 +27,10 @@ with no agent at all.
   [Lecturn](https://github.com/Nurozen/lecturn) agent pane, a 3D viewport,
   and run comparison.
 - **OpenRocket interop**: `rw import ork` and `rw export ork`.
+- **Parts for fabrication**: export any part as a closed solid for 3D
+  printing (STL, 3MF), CAD (STEP, with exact surfaces) or laser cutting (DXF,
+  SVG), with cut holes and fin-tab slots, from `rw export --component` or the
+  app's Fabricate tab.
 
 ## Screenshots
 
@@ -64,6 +68,8 @@ The desktop app now takes a rocket from nothing to a flight without an agent
   or imperial.
 - **Import and export**: `.ork`, `.eng`, and `.rse` in, by menu or by dropping
   them on the window; `.ork`, RASP, CSV, STL, and GLB out.
+- **Fabricate**: export parts as STL, 3MF, STEP, DXF, or SVG, with a preview
+  of every file, its size, and any warnings before anything is written.
 - **Liquid engines**: create, duplicate, delete, and edit engines, including
   the feed graph, then compute them and run the flow views.
 - **Preferences**: default units for new projects, and the window, view, and
@@ -112,6 +118,9 @@ See [`docs/dev/environment.md`](docs/dev/environment.md) for exact versions.
   `vendor/lecturn/PIN`
 - Optional: gfortran and cmake for native NASA CEA (`brew install gcc cmake`);
   needed by `make check` and `make kit`, not by `make check-fast` or `make dev`
+- Optional: a C++17 compiler and cmake for STEP export. `make occt` builds the
+  pinned OpenCascade (about 25 minutes); `make package`, `make kit`, and
+  `make check-step` need it, `make check-fast` and `make dev` do not
 - For the app's agent: a logged-in provider CLI (for example `claude` or
   `codex`). The embedded Lecturn pane runs it and stores no keys; pick the
   provider in the pane's Settings
@@ -200,7 +209,7 @@ client can use `rocketwright mcp --project <dir>` instead.
 Some targets read inputs that are not in this repository:
 
 - `make kit` writes a self-contained `dist/kit/` (the release CLI with native
-  CEA, its CEA databases, the headless 3D renderer app, the agent docs,
+  CEA and STEP export, which needs `make occt` first, its CEA databases, the headless 3D renderer app, the agent docs,
   example data, and `LICENSE`, `NOTICE.md`, and `LICENSES/`) and ends by
   designing a custom N2O(L)/IPA(L) engine with the kit binary.
 - `make parity` imports OpenRocket's example rockets with `rw import ork` and
@@ -226,7 +235,9 @@ never copies or translates GPL or LGPL code. Code from MIT, BSD, or Apache-2.0
 projects (RocketPy, NASA CEA, Lecturn) may be reused with attribution in
 [`NOTICE.md`](NOTICE.md). `cargo xtask audit`, part of every gate, enforces
 this: denylisted names, uncited physics functions, unattributed ports, and
-committed `.ork` files all fail it. Procedure and roles:
+committed `.ork` files all fail it. OpenCascade (LGPL-2.1 with the Open
+CASCADE exception) is linked as a library for STEP export, built from its
+pinned upstream source; none of its source is in this repository. Procedure and roles:
 [`docs/dev/clean-room.md`](docs/dev/clean-room.md).
 
 ## Documentation
@@ -241,13 +252,15 @@ committed `.ork` files all fail it. Procedure and roles:
 - [`docs/dev/parity-log.md`](docs/dev/parity-log.md): OpenRocket parity results
 - [`docs/dev/clean-room.md`](docs/dev/clean-room.md): clean-room rules and audit
 - [`docs/dev/wasm.md`](docs/dev/wasm.md), [`docs/dev/spikes.md`](docs/dev/spikes.md): WASM build, risk spikes
+- [`docs/dev/solid-kernel.md`](docs/dev/solid-kernel.md): part export, its mesh and STEP kernels, the OpenCascade pin
 - [`NOTICE.md`](NOTICE.md): third-party code and data
 
 ## Third-party code
 
 See [`NOTICE.md`](NOTICE.md) for the third-party code and data RocketWright
 reuses or ships, with licenses. The vendored NASA CEA source under
-`third_party/cea/` is Apache-2.0.
+`third_party/cea/` is Apache-2.0. OpenCascade's licence texts are in
+[`LICENSES/`](LICENSES/).
 
 ## License
 

@@ -10,8 +10,10 @@
 //! - **notice**: a `Ported from <Project> (` note names a project that has no
 //!   row in the `NOTICE.md` "Ported source code" table;
 //! - **layering**: a pure crate's normal dependency tree (any target) reaches a
-//!   native crate or a crate that brings fs, clock, randomness, or an async
-//!   runtime (invariant I5);
+//!   native crate or a crate that brings fs, clock, randomness, threads, or an
+//!   async runtime (invariant I5); or a workspace member other than `rw-solid`
+//!   names the mesh boolean kernel in its manifest (any dependency table); or
+//!   `rw-api` or `rw-wasm` reaches `rw-solid` or the kernel at all;
 //! - **doubles**: the `doubles` feature is enabled in a non-test build of any
 //!   workspace member, a release command line turns it on, or a shipped or
 //!   dev-app `rocketwright` binary on disk (`<target>/release/`,
@@ -19,7 +21,10 @@
 //!   build-provenance marker (its file bytes are read, it is never run);
 //! - **ork**: an `.ork` file is tracked (or untracked and not ignored);
 //! - **motor-provenance**: a file under `lib/motors/` has a sha256 that its
-//!   nearest `PROVENANCE.md` does not list.
+//!   nearest `PROVENANCE.md` does not list;
+//! - **panic**: a profile that can build `rw-cli` has `panic = "abort"` (from
+//!   the manifest, `.cargo/config.toml`, the environment, `--config` or
+//!   rustflags), which would let a kernel panic kill the sidecar (R4.6).
 //!
 //! `--self-test` builds a good and a bad fixture repository in a temp dir and
 //! checks that the good one passes and the bad one trips every check (and that
@@ -35,6 +40,7 @@ use std::process::{Command, ExitCode};
 /// Physics crates: every `pub fn` needs a citation.
 pub const PHYSICS_CRATES: &[&str] = &[
     "rw-geom",
+    "rw-solid",
     "rw-mass",
     "rw-aero",
     "rw-atmos",
@@ -59,6 +65,7 @@ pub const NON_PHYSICS_CRATES: &[&str] = &[
     "rw-project",
     "rw-cli",
     "rw-cea-sys",
+    "rw-occt-sys",
     "xtask",
 ];
 
@@ -67,6 +74,7 @@ pub const PURE_CRATES: &[&str] = &[
     "rw-units",
     "rw-model",
     "rw-geom",
+    "rw-solid",
     "rw-mass",
     "rw-aero",
     "rw-atmos",
@@ -87,6 +95,8 @@ pub const PURE_FORBIDDEN_DEPS: &[&str] = &[
     "rw-project",
     "rw-cli",
     "rw-cea-sys",
+    // the STEP kernel's C++ shim: native only, never in the wasm build
+    "rw-occt-sys",
     "xtask",
     // randomness, async runtimes, fs watchers, git
     "rand",
@@ -100,7 +110,23 @@ pub const PURE_FORBIDDEN_DEPS: &[&str] = &[
     "ureq",
     "rustls",
     "ring",
+    // threads: the boolean kernel's `parallel` feature stays off
+    "rayon",
+    "rayon-core",
 ];
+
+/// The mesh boolean kernel behind part export, and the one workspace member
+/// whose manifest may name it. Exported files are compared by sha256, so the
+/// kernel has one pinned version, one caller, and one adapter file
+/// (`crates/rw-solid/src/mesh/kernel.rs`).
+pub const KERNEL_CRATE: &str = "manifold-rust";
+pub const KERNEL_OWNER: &str = "rw-solid";
+
+/// Members that must never reach the solid layer or its kernel, even
+/// transitively: `rw-wasm` because the kernel would add about 0.7 MB to the
+/// in-page build, and `rw-api` because `rw-wasm` links it. `rw-project` and
+/// `rw-cli` may.
+pub const KERNEL_FREE_CRATES: &[&str] = &["rw-api", "rw-wasm"];
 
 /// Always-on denylist entries (package roots), built so this file does not
 /// trip its own scan.
@@ -117,7 +143,8 @@ pub const MOTORS_DIR: &str = "lib/motors/";
 
 /// File extensions treated as source when looking for `Ported from` notes.
 const SOURCE_EXTS: &[&str] = &[
-    "rs", "ts", "tsx", "js", "mjs", "cjs", "py", "sh", "wgsl", "glsl", "f90", "c", "h",
+    "rs", "ts", "tsx", "js", "mjs", "cjs", "py", "sh", "wgsl", "glsl", "f90", "c", "h", "cpp",
+    "hpp", "cc",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -129,11 +156,12 @@ pub enum Check {
     Doubles,
     Ork,
     MotorProvenance,
+    Panic,
     Io,
 }
 
 impl Check {
-    pub const ALL: [Check; 7] = [
+    pub const ALL: [Check; 8] = [
         Check::Denylist,
         Check::Citation,
         Check::Notice,
@@ -141,6 +169,7 @@ impl Check {
         Check::Doubles,
         Check::Ork,
         Check::MotorProvenance,
+        Check::Panic,
     ];
 
     pub fn name(self) -> &'static str {
@@ -152,6 +181,7 @@ impl Check {
             Check::Doubles => "doubles",
             Check::Ork => "ork",
             Check::MotorProvenance => "motor-provenance",
+            Check::Panic => "panic",
             Check::Io => "io",
         }
     }
@@ -208,6 +238,7 @@ pub fn run(root: &Path, scope: Scope) -> Vec<Finding> {
         out.extend(check_notice(root, &files, &texts));
         out.extend(check_cargo_tree(root));
         out.extend(check_release_commands(&texts));
+        out.extend(check_panic_profiles(&texts));
         out.extend(check_binary_provenance(root, &audit_target_dir(root)));
         out.extend(check_ork(&files));
         out.extend(check_motor_provenance(root, &files));
@@ -973,7 +1004,8 @@ fn cargo() -> String {
     std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
 }
 
-fn workspace_members(root: &Path) -> Result<Vec<String>, String> {
+/// `cargo metadata --no-deps`: the workspace members as cargo sees them.
+fn workspace_metadata(root: &Path) -> Result<serde_json::Value, String> {
     let out = Command::new(cargo())
         .current_dir(root)
         .args(["metadata", "--no-deps", "--format-version", "1"])
@@ -985,9 +1017,12 @@ fn workspace_members(root: &Path) -> Result<Vec<String>, String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ));
     }
-    let v: serde_json::Value =
-        serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata output: {e}"))?;
-    let mut names: Vec<String> = v["packages"]
+    serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata output: {e}"))
+}
+
+/// Member names, sorted.
+pub fn member_names(metadata: &serde_json::Value) -> Vec<String> {
+    let mut names: Vec<String> = metadata["packages"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -996,7 +1031,28 @@ fn workspace_members(root: &Path) -> Result<Vec<String>, String> {
         })
         .unwrap_or_default();
     names.sort();
-    Ok(names)
+    names
+}
+
+/// Member name to the packages its manifest names, in every dependency table
+/// (normal, dev, build, any target, optional or not). `cargo tree` flattens
+/// depth and follows only the edges it is asked for, so "who names this
+/// crate" is read from the manifests instead.
+pub fn member_direct_deps(metadata: &serde_json::Value) -> BTreeMap<String, BTreeSet<String>> {
+    let mut map = BTreeMap::new();
+    for p in metadata["packages"].as_array().into_iter().flatten() {
+        let Some(name) = p["name"].as_str() else {
+            continue;
+        };
+        let deps: BTreeSet<String> = p["dependencies"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|d| d["name"].as_str().map(str::to_string))
+            .collect();
+        map.insert(name.to_string(), deps);
+    }
+    map
 }
 
 /// Runs `cargo tree` for `roots` (normal edges, every target).
@@ -1062,7 +1118,48 @@ pub fn layering_findings(trees: &BTreeMap<String, BTreeSet<String>>) -> Vec<Find
                 out.push(finding(
                     Check::Layering,
                     krate.clone(),
-                    format!("pure crate depends on `{bad}` (I5: no native crates, fs, clock, rand, or runtime)"),
+                    format!("pure crate depends on `{bad}` (I5: no native crates, fs, clock, rand, threads, or runtime)"),
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Kernel-layering findings. `direct` is each member's manifest dependencies
+/// ([`member_direct_deps`]); `trees` is the whole reachable set of each
+/// [`KERNEL_FREE_CRATES`] member ([`parse_tree_depth`] of a `cargo tree` run
+/// for that member alone).
+/// - Only [`KERNEL_OWNER`] may name [`KERNEL_CRATE`] in its manifest.
+/// - No member of [`KERNEL_FREE_CRATES`] may reach either of them.
+pub fn kernel_findings(
+    direct: &BTreeMap<String, BTreeSet<String>>,
+    trees: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for (krate, deps) in direct {
+        if krate != KERNEL_OWNER && deps.contains(KERNEL_CRATE) {
+            out.push(finding(
+                Check::Layering,
+                krate.clone(),
+                format!(
+                    "depends directly on `{KERNEL_CRATE}`; only `{KERNEL_OWNER}` may name the boolean kernel (go through `{KERNEL_OWNER}`)"
+                ),
+            ));
+        }
+    }
+    for krate in KERNEL_FREE_CRATES {
+        let Some(deps) = trees.get(*krate) else {
+            continue;
+        };
+        for bad in [KERNEL_OWNER, KERNEL_CRATE] {
+            if deps.contains(bad) {
+                out.push(finding(
+                    Check::Layering,
+                    (*krate).to_string(),
+                    format!(
+                        "reaches `{bad}`; the solid layer and its kernel stay out of `rw-api` and the WASM build (call it from `rw-project`)"
+                    ),
                 ));
             }
         }
@@ -1097,10 +1194,12 @@ pub fn check_cargo_tree(root: &Path) -> Vec<Finding> {
             "workspace manifest is missing",
         )];
     }
-    let members = match workspace_members(root) {
+    let metadata = match workspace_metadata(root) {
         Ok(m) => m,
         Err(e) => return vec![finding(Check::Layering, "Cargo.toml", e)],
     };
+    let members = member_names(&metadata);
+    let direct = member_direct_deps(&metadata);
     let mut out = Vec::new();
     let pure: Vec<&str> = members
         .iter()
@@ -1113,6 +1212,21 @@ pub fn check_cargo_tree(root: &Path) -> Vec<Finding> {
             Err(e) => out.push(finding(Check::Layering, "cargo tree", e)),
         }
     }
+    // One `cargo tree` per kernel-free crate. With several roots cargo prints
+    // a package's dependencies once, under the first root that reaches it, so
+    // the shared listing above can say that some pure crate reaches a package
+    // but not that this one does.
+    let mut kernel_free = BTreeMap::new();
+    for krate in KERNEL_FREE_CRATES {
+        if !members.iter().any(|m| m == krate) {
+            continue;
+        }
+        match cargo_tree(root, &[krate], "{p}", "depth") {
+            Ok(t) => kernel_free.extend(parse_tree_depth(&t)),
+            Err(e) => out.push(finding(Check::Layering, "cargo tree", e)),
+        }
+    }
+    out.extend(kernel_findings(&direct, &kernel_free));
     // Release artifacts are built from members' normal dependency graphs, so no
     // member (xtask aside) may switch `doubles` on outside dev-dependencies.
     let shipped: Vec<&str> = members
@@ -1151,6 +1265,298 @@ pub fn check_release_commands(texts: &BTreeMap<String, String>) -> Vec<Finding> 
                     "release build command enables `doubles`",
                 ));
             }
+        }
+    }
+    out
+}
+
+// ---- panic strategy ----------------------------------------------------------------
+
+/// Files whose lines run cargo: the same set `check_release_commands` reads,
+/// plus the CI workflows.
+fn is_command_file(path: &str) -> bool {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file == "Makefile"
+        || file.ends_with(".mk")
+        || file == "package.json"
+        || path.starts_with("scripts/")
+        || path.starts_with(".github/")
+}
+
+/// The command files' lines, with `\` continuations joined: `(path:line, text)`.
+fn command_lines(texts: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (path, text) in texts.iter().filter(|(p, _)| is_command_file(p)) {
+        let mut start = 0;
+        let mut acc = String::new();
+        for (i, line) in text.lines().enumerate() {
+            if acc.is_empty() {
+                start = i + 1;
+            }
+            match line.trim_end().strip_suffix('\\') {
+                Some(head) => {
+                    acc.push_str(head);
+                    acc.push(' ');
+                }
+                None => {
+                    acc.push_str(line);
+                    out.push((format!("{path}:{start}"), std::mem::take(&mut acc)));
+                }
+            }
+        }
+        if !acc.is_empty() {
+            out.push((format!("{path}:{start}"), acc));
+        }
+    }
+    out
+}
+
+/// A command that builds only for wasm32, never the CLI.
+fn wasm_only(line: &str) -> bool {
+    line.contains("wasm32")
+        && !line.contains("rw-cli")
+        && !line.contains("--workspace")
+        && !line.contains("--all")
+}
+
+/// The value after a key: `=`, `:`, spaces and quotes skipped.
+fn value_after(rest: &str) -> &str {
+    rest.trim_start_matches(|c: char| c.is_whitespace() || "=:\"'\\".contains(c))
+}
+
+/// The profile names `--profile <name>` or `--profile=<name>` builds on this line.
+fn profiles_named(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some(i) = rest.find("--profile") {
+        rest = &rest[i + "--profile".len()..];
+        let Some(arg) = rest.strip_prefix('=').or_else(|| rest.strip_prefix(' ')) else {
+            continue;
+        };
+        let arg = arg.trim_start().trim_start_matches(['"', '\'']);
+        let end = arg
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(arg.len());
+        if end > 0 {
+            out.push(&arg[..end]);
+        }
+    }
+    out
+}
+
+/// Profiles that set `panic = "abort"` from the environment or `--config` on
+/// this line: `CARGO_PROFILE_<NAME>_PANIC=abort`, `profile.<name>.panic="abort"`.
+fn env_abort_profiles(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = line;
+    while let Some(i) = rest.find("CARGO_PROFILE_") {
+        rest = &rest[i + "CARGO_PROFILE_".len()..];
+        let name_end = rest
+            .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+            .unwrap_or(rest.len());
+        if let Some(name) = rest[..name_end].strip_suffix("_PANIC")
+            && value_after(&rest[name_end..]).starts_with("abort")
+        {
+            out.push(name.to_ascii_lowercase().replace('_', "-"));
+        }
+    }
+    let mut rest = line;
+    while let Some(i) = rest.find("profile.") {
+        rest = &rest[i + "profile.".len()..];
+        let name_end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .unwrap_or(rest.len());
+        if let Some(after) = rest[name_end..].strip_prefix(".panic")
+            && value_after(after).starts_with("abort")
+        {
+            out.push(rest[..name_end].to_string());
+        }
+    }
+    out
+}
+
+/// One profile's own `panic` and `inherits`, with where `panic` is set.
+#[derive(Default)]
+struct ProfileSetting {
+    panic: Option<(String, String)>,
+    inherits: Option<String>,
+}
+
+/// `path:line` of `[profile.<name>]` in `text` (or the path alone).
+fn profile_location(path: &str, text: &str, name: &str) -> String {
+    let header = format!("[profile.{name}]");
+    match text.lines().position(|l| l.trim() == header) {
+        Some(i) => format!("{path}:{}", i + 1),
+        None => path.to_string(),
+    }
+}
+
+/// `panic = "abort"` makes a panic end the process. The export runs each solid
+/// under `catch_unwind` and reports a kernel panic as an error naming the
+/// component (R4.6); in a binary that aborts, the same panic kills the
+/// sidecar and the app's session with it. So every profile that can build
+/// `rw-cli` must unwind: `dev`, `release`, `test` and `bench` always, and a
+/// custom profile unless every command that names it builds only for wasm32.
+/// Profiles come from the root manifest and `.cargo/config.toml` (which wins),
+/// `inherits` chains are followed, and command lines that set
+/// `CARGO_PROFILE_<NAME>_PANIC`, `--config profile.<name>.panic` or
+/// `-C panic=abort` in rustflags count too.
+pub fn check_panic_profiles(texts: &BTreeMap<String, String>) -> Vec<Finding> {
+    const BUILTIN: [&str; 4] = ["dev", "release", "test", "bench"];
+    let mut out = Vec::new();
+    let mut settings: BTreeMap<String, ProfileSetting> = BTreeMap::new();
+    for path in ["Cargo.toml", ".cargo/config", ".cargo/config.toml"] {
+        let Some(text) = texts.get(path) else {
+            continue;
+        };
+        let doc: toml::Table = match text.parse() {
+            Ok(d) => d,
+            Err(e) => {
+                out.push(finding(Check::Panic, path, format!("cannot parse: {e}")));
+                continue;
+            }
+        };
+        if let Some(profiles) = doc.get("profile").and_then(toml::Value::as_table) {
+            for (name, table) in profiles {
+                let s = settings.entry(name.clone()).or_default();
+                if let Some(p) = table.get("panic").and_then(toml::Value::as_str) {
+                    s.panic = Some((p.to_string(), profile_location(path, text, name)));
+                }
+                if let Some(i) = table.get("inherits").and_then(toml::Value::as_str) {
+                    s.inherits = Some(i.to_string());
+                }
+            }
+        }
+        if path.starts_with(".cargo/") {
+            let mut flags: Vec<(String, &toml::Value)> = Vec::new();
+            if let Some(v) = doc.get("build").and_then(|b| b.get("rustflags")) {
+                flags.push(("build".into(), v));
+            }
+            if let Some(targets) = doc.get("target").and_then(toml::Value::as_table) {
+                for (t, table) in targets {
+                    if let Some(v) = table.get("rustflags") {
+                        flags.push((format!("target.{t}"), v));
+                    }
+                }
+            }
+            for (key, v) in flags {
+                let joined = match v {
+                    toml::Value::String(s) => s.clone(),
+                    toml::Value::Array(a) => a
+                        .iter()
+                        .filter_map(toml::Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => String::new(),
+                };
+                if joined.replace(' ', "").contains("panic=abort") && !key.contains("wasm32") {
+                    out.push(finding(
+                        Check::Panic,
+                        path,
+                        format!(
+                            "`{key}.rustflags` passes `-C panic=abort`, which reaches rw-cli; a kernel panic would kill the sidecar instead of failing the export (R4.6)"
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    // Built-in parents: `test` inherits `dev`, `bench` inherits `release`.
+    let parent = |name: &str| -> Option<String> {
+        match settings.get(name).and_then(|s| s.inherits.clone()) {
+            Some(p) => Some(p),
+            None => match name {
+                "test" => Some("dev".into()),
+                "bench" => Some("release".into()),
+                _ => None,
+            },
+        }
+    };
+    let lines = command_lines(texts);
+    let mut names: BTreeSet<String> = settings.keys().cloned().collect();
+    names.extend(BUILTIN.iter().map(|s| s.to_string()));
+    let mut reported = BTreeSet::new();
+    for name in &names {
+        // Where the effective `panic` comes from, following `inherits`.
+        let mut seen = BTreeSet::new();
+        let mut at = name.clone();
+        let abort_at = loop {
+            if !seen.insert(at.clone()) {
+                out.push(finding(
+                    Check::Panic,
+                    "Cargo.toml",
+                    format!("profile `{name}` inherits in a cycle"),
+                ));
+                break None;
+            }
+            if let Some((p, loc)) = settings.get(&at).and_then(|s| s.panic.clone()) {
+                break (p == "abort").then(|| (loc, at.clone()));
+            }
+            match parent(&at) {
+                Some(p) => at = p,
+                None => break None,
+            }
+        };
+        let Some((loc, set_on)) = abort_at else {
+            continue;
+        };
+        if BUILTIN.contains(&name.as_str()) {
+            // `bench` inherits `release`: one finding where the abort is set.
+            if reported.insert(loc.clone()) {
+                out.push(finding(
+                    Check::Panic,
+                    loc,
+                    format!(
+                        "profile `{set_on}` has `panic = \"abort\"`, and `{name}` builds rw-cli with it: the export's catch_unwind (R4.6) needs it to unwind"
+                    ),
+                ));
+            }
+            continue;
+        }
+        let uses: Vec<&(String, String)> = lines
+            .iter()
+            .filter(|(_, l)| profiles_named(l).contains(&name.as_str()))
+            .collect();
+        if uses.is_empty() {
+            out.push(finding(
+                Check::Panic,
+                loc,
+                format!(
+                    "profile `{name}` has `panic = \"abort\"` and no command builds it for wasm32 only; a profile that can build rw-cli must unwind (R4.6)"
+                ),
+            ));
+        }
+        for (use_at, _) in uses.iter().filter(|(_, l)| !wasm_only(l)) {
+            out.push(finding(
+                Check::Panic,
+                use_at.clone(),
+                format!(
+                    "this command builds with profile `{name}`, which has `panic = \"abort\"`, and not for wasm32 only; a profile that can build rw-cli must unwind (R4.6)"
+                ),
+            ));
+        }
+    }
+
+    for (at, line) in &lines {
+        if wasm_only(line) {
+            continue;
+        }
+        for name in env_abort_profiles(line) {
+            out.push(finding(
+                Check::Panic,
+                at.clone(),
+                format!(
+                    "sets profile `{name}` to `panic = \"abort\"` for a build that is not wasm32 only; rw-cli must unwind (R4.6)"
+                ),
+            ));
+        }
+        if line.replace(' ', "").contains("panic=abort") {
+            out.push(finding(
+                Check::Panic,
+                at.clone(),
+                "passes `-C panic=abort` to a build that is not wasm32 only; rw-cli must unwind (R4.6)",
+            ));
         }
     }
     out
@@ -1588,6 +1994,108 @@ pub fn physics(a: f64) -> f64 {
     }
 
     #[test]
+    fn rayon_is_forbidden_in_pure_crates() {
+        let t = "0rw-solid v0.1.0 (/x)\n1manifold-rust v0.19.8\n2rayon v1.11.0\n3rayon-core v1.13.0\n0rw-project v0.1.0 (/z)\n1rayon v1.11.0\n";
+        let f = layering_findings(&parse_tree_depth(t));
+        let msgs: Vec<String> = f
+            .iter()
+            .map(|f| format!("{}:{}", f.location, f.message))
+            .collect();
+        assert_eq!(f.len(), 2, "{msgs:?}");
+        assert!(f.iter().all(|f| f.location == "rw-solid"));
+    }
+
+    #[test]
+    fn kernel_layering() {
+        let set = |names: &[&str]| -> BTreeSet<String> {
+            names.iter().map(|s| (*s).to_string()).collect()
+        };
+        let map = |rows: &[(&str, &[&str])]| -> BTreeMap<String, BTreeSet<String>> {
+            rows.iter()
+                .map(|(k, v)| ((*k).to_string(), set(v)))
+                .collect()
+        };
+        // As designed: rw-solid names the kernel, rw-project and rw-cli reach
+        // it through rw-solid, rw-api and rw-wasm do not reach it.
+        let direct = map(&[
+            ("rw-solid", &["manifold-rust", "rw-geom", "serde"]),
+            ("rw-project", &["rw-solid", "rw-api"]),
+            ("rw-cli", &["rw-project"]),
+            ("rw-api", &["rw-geom"]),
+            ("rw-wasm", &["rw-api", "rw-geom"]),
+        ]);
+        let trees = map(&[
+            ("rw-solid", &["manifold-rust", "clipper2-rust", "rw-geom"]),
+            ("rw-api", &["rw-geom", "serde"]),
+            ("rw-wasm", &["rw-api", "rw-geom", "serde"]),
+        ]);
+        assert!(kernel_findings(&direct, &trees).is_empty());
+
+        // A second crate names the kernel (here only as a dev-dependency,
+        // which `cargo tree -e normal` would not show).
+        let direct = map(&[
+            ("rw-solid", &["manifold-rust"]),
+            ("rw-project", &["rw-solid", "manifold-rust"]),
+        ]);
+        let f = kernel_findings(&direct, &BTreeMap::new());
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].location, "rw-project");
+        assert_eq!(f[0].check, Check::Layering);
+
+        // rw-api reaches rw-solid, so rw-wasm reaches both through it.
+        let direct = map(&[("rw-solid", &["manifold-rust"]), ("rw-api", &["rw-solid"])]);
+        let trees = map(&[
+            ("rw-api", &["rw-solid", "manifold-rust"]),
+            ("rw-wasm", &["rw-api", "rw-solid", "manifold-rust"]),
+            ("rw-solid", &["manifold-rust"]),
+        ]);
+        let f = kernel_findings(&direct, &trees);
+        let at = |k: &str| f.iter().filter(|f| f.location == k).count();
+        assert_eq!((f.len(), at("rw-api"), at("rw-wasm")), (4, 2, 2));
+    }
+
+    #[test]
+    fn metadata_members_and_direct_deps() {
+        let meta: serde_json::Value = serde_json::from_str(
+            r#"{"packages":[
+                {"name":"rw-solid","dependencies":[
+                    {"name":"manifold-rust","kind":null},
+                    {"name":"serde_json","kind":"dev"}]},
+                {"name":"rw-geom","dependencies":[
+                    {"name":"libm","kind":null,"rename":"m"},
+                    {"name":"cc","kind":"build"}]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(member_names(&meta), ["rw-geom", "rw-solid"]);
+        let direct = member_direct_deps(&meta);
+        assert!(direct["rw-solid"].contains("manifold-rust"));
+        assert!(direct["rw-solid"].contains("serde_json"));
+        // The real package name, whatever the manifest renames it to, and
+        // build-dependencies too.
+        assert!(direct["rw-geom"].contains("libm"));
+        assert!(direct["rw-geom"].contains("cc"));
+    }
+
+    #[test]
+    fn kernel_crates_are_classified() {
+        assert!(PURE_CRATES.contains(&KERNEL_OWNER));
+        assert!(PHYSICS_CRATES.contains(&KERNEL_OWNER));
+        assert!(KERNEL_FREE_CRATES.iter().all(|c| PURE_CRATES.contains(c)));
+    }
+
+    #[test]
+    fn a_shared_tree_listing_hides_repeats() {
+        // Why `check_cargo_tree` runs one `cargo tree` per kernel-free crate:
+        // in a listing with several roots, rw-wasm's own tree shows rw-check
+        // as already printed, without what rw-check reaches.
+        let shared = "0rw-check v0.1.0 (/c)\n1rw-solid v0.1.0 (/s)\n2manifold-rust v0.19.8\n0rw-wasm v0.1.0 (/w)\n1rw-check v0.1.0 (/c) (*)\n";
+        let direct = BTreeMap::new();
+        assert!(kernel_findings(&direct, &parse_tree_depth(shared)).is_empty());
+        let alone = "0rw-wasm v0.1.0 (/w)\n1rw-check v0.1.0 (/c)\n2rw-solid v0.1.0 (/s)\n3manifold-rust v0.19.8\n";
+        assert_eq!(kernel_findings(&direct, &parse_tree_depth(alone)).len(), 2);
+    }
+
+    #[test]
     fn provenance_markers() {
         let bin = b"\0\x7fELF..RW-BUILD-PROVENANCE:v1;features=cea,doubles;..RW-BUILD-PROVENANCE:v1;features=;";
         assert_eq!(
@@ -1625,6 +2133,162 @@ pub fn physics(a: f64) -> f64 {
         );
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].location, "rw-aero");
+    }
+
+    fn panic_findings(files: &[(&str, &str)]) -> Vec<Finding> {
+        let texts: BTreeMap<String, String> = files
+            .iter()
+            .map(|(p, t)| (p.to_string(), t.to_string()))
+            .collect();
+        check_panic_profiles(&texts)
+    }
+
+    const WASM_PROFILE: &str =
+        "[profile.wasm]\ninherits = \"release\"\nopt-level = \"z\"\npanic = \"abort\"\n";
+    const WASM_BUILD: &str =
+        "cargo build -p rw-wasm --profile wasm --target wasm32-unknown-unknown\n";
+
+    #[test]
+    fn a_wasm_only_abort_profile_passes() {
+        let f = panic_findings(&[
+            ("Cargo.toml", WASM_PROFILE),
+            ("scripts/build-wasm.sh", WASM_BUILD),
+            (
+                "docs/dev/solid-kernel.md",
+                "Never set `panic = \"abort\"`.\n",
+            ),
+        ]);
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
+    fn the_profiles_that_build_the_cli_must_unwind() {
+        for name in ["release", "dev", "test", "bench"] {
+            let manifest = format!("[workspace]\n\n[profile.{name}]\npanic = \"abort\"\n");
+            let f = panic_findings(&[("Cargo.toml", &manifest)]);
+            assert_eq!(f.len(), 1, "{name}: {f:?}");
+            assert_eq!(f[0].check, Check::Panic);
+            assert_eq!(f[0].location, "Cargo.toml:3", "{name}");
+            assert!(f[0].message.contains(name), "{f:?}");
+        }
+        // Cargo's own config file sets profiles too, and wins over the manifest.
+        let f = panic_findings(&[
+            ("Cargo.toml", "[profile.release]\npanic = \"unwind\"\n"),
+            (
+                ".cargo/config.toml",
+                "[profile.release]\npanic = \"abort\"\n",
+            ),
+        ]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].location, ".cargo/config.toml:1");
+        let f = panic_findings(&[
+            ("Cargo.toml", "[profile.release]\npanic = \"abort\"\n"),
+            (
+                ".cargo/config.toml",
+                "[profile.release]\npanic = \"unwind\"\n",
+            ),
+        ]);
+        assert!(f.is_empty(), "{f:?}");
+    }
+
+    #[test]
+    fn a_custom_abort_profile_must_build_only_wasm() {
+        // Inherited abort, used for the CLI.
+        let f = panic_findings(&[
+            (
+                "Cargo.toml",
+                &format!("{WASM_PROFILE}[profile.dist]\ninherits = \"wasm\"\n"),
+            ),
+            ("scripts/build-wasm.sh", WASM_BUILD),
+            (
+                "Makefile",
+                "dist:\n\tcargo build -p rw-cli \\\n\t  --profile dist\n",
+            ),
+        ]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].message.contains("`dist`"), "{f:?}");
+        // An abort profile that no command builds could build anything.
+        let f = panic_findings(&[("Cargo.toml", WASM_PROFILE)]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        // The wasm profile used for a native build.
+        let f = panic_findings(&[
+            ("Cargo.toml", WASM_PROFILE),
+            ("scripts/build-wasm.sh", WASM_BUILD),
+            (
+                ".github/workflows/x.yml",
+                "run: cargo build --profile=wasm --workspace\n",
+            ),
+        ]);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f[0].location, ".github/workflows/x.yml:1");
+        // An inherits cycle is reported, not followed forever.
+        let f = panic_findings(&[(
+            "Cargo.toml",
+            "[profile.a]\ninherits = \"b\"\n[profile.b]\ninherits = \"a\"\n",
+        )]);
+        assert!(f.iter().all(|f| f.check == Check::Panic), "{f:?}");
+    }
+
+    #[test]
+    fn abort_from_the_environment_or_rustflags_is_refused() {
+        let cases = [
+            (
+                "Makefile",
+                "release:\n\tCARGO_PROFILE_RELEASE_PANIC=abort cargo build --release\n",
+            ),
+            (
+                "scripts/x.sh",
+                "export CARGO_PROFILE_RELEASE_PANIC='abort'\n",
+            ),
+            (
+                "scripts/x.sh",
+                "cargo build --config 'profile.release.panic=\"abort\"'\n",
+            ),
+            (
+                "scripts/x.sh",
+                "RUSTFLAGS=\"-C panic=abort\" cargo build -p rw-cli\n",
+            ),
+            (".github/workflows/r.yml", "  RUSTFLAGS: -Cpanic=abort\n"),
+            (
+                ".cargo/config.toml",
+                "[build]\nrustflags = [\"-C\", \"panic=abort\"]\n",
+            ),
+            (
+                ".cargo/config.toml",
+                "[target.aarch64-apple-darwin]\nrustflags = [\"-Cpanic=abort\"]\n",
+            ),
+        ];
+        for (path, text) in cases {
+            let f = panic_findings(&[(path, text)]);
+            assert_eq!(f.len(), 1, "{path}: {text}: {f:?}");
+            assert_eq!(f[0].check, Check::Panic);
+        }
+        // wasm32 only: fine.
+        for (path, text) in [
+            (
+                ".cargo/config.toml",
+                "[target.wasm32-unknown-unknown]\nrustflags = [\"-C\", \"panic=abort\"]\n",
+            ),
+            (
+                "scripts/x.sh",
+                "RUSTFLAGS=\"-C panic=abort\" cargo build -p rw-wasm --target wasm32-unknown-unknown\n",
+            ),
+            (
+                "scripts/x.sh",
+                "CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release\n",
+            ),
+        ] {
+            let f = panic_findings(&[(path, text)]);
+            assert!(f.is_empty(), "{path}: {text}: {f:?}");
+        }
+    }
+
+    #[test]
+    fn this_repository_unwinds() {
+        let root = repo_root();
+        let files = list_files(&root).unwrap();
+        let f = check_panic_profiles(&read_texts(&root, &files));
+        assert!(f.is_empty(), "{f:?}");
     }
 
     #[test]

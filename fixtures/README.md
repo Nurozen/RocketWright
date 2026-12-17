@@ -8,6 +8,7 @@
 | `simple/` | A small three-fin rocket with a part include, params, a variant, and two configurations (M1.54c) |
 | `cfd/` | RW-generated synthetic tank field in the Imported CFD v1 CSV format (R6.15): three steps `tank_t<s>.csv` with velocity and `p`, `T`, `alpha` scalars; see `cfd/PROVENANCE.md` (M5.4) |
 | `research-vehicle/` | The concept-art vehicle (`concepts.md` §4.1) as a real model: four fins, appearance presets, a twist-lock recovery bay, configurations Baseline / Higher altitude / Recovery test, and simulations including Fin revision (M1.54c). It flies the 18 mm generic motors, so it is smaller than the art |
+| `printable-kit/` | The reference kit for component export, geometry only: one of each printable part on a 98 mm airframe (ogive nose with shoulder, body tube, flat fins with tabs, airfoil fins, bulkhead, coupler, motor mount, two centering rings, boattail, launch lug, rail button), a parachute that exports nothing, and `vents`, three cut cylinders on the forward ring. Every part fits a 256 mm bed. It has no materials, motor, or simulation, so `rw check` reports only `RW-W004` (no material) and `RW-W250` (the parachute never deploys) (`crates/rw-cli/tests/cli_e2e.rs`); of the checks in `templates/README.md` it is in the `rw fmt` one only, and it is not in the strict-check table below or the `.ork` round trip |
 
 Every project here evaluates without diagnostics and is in `rw fmt` form; see
 the checks listed in `templates/README.md`.

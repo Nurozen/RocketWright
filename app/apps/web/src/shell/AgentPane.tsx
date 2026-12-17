@@ -7,7 +7,8 @@
  *   body with `children` (the static placeholder picture, a hint or an
  *   error) and the page extras under it.
  * The chat itself (timeline, composer, approvals) is Lecturn's; B17 removed
- * the old one.
+ * the old one. A page's panel (`cover`, `AgentCover`) can sit over all of it
+ * while the chat stays mounted underneath (R7.4).
  */
 import type { ReactNode } from "react";
 import { AgentExtras } from "./AgentExtras.tsx";
@@ -28,12 +29,15 @@ export interface AgentPaneProps {
   provenance?: string | null;
   /** The head's Agent settings button (B12: opens Lecturn's providers panel in the embedded pane). */
   onOpenSettings?: () => void;
+  /** A page's panel over the whole pane (`AgentCover`); the chat stays mounted under it. */
+  cover?: ReactNode;
 }
 
-export function AgentPane({ title, children, embed, extras, provenance = null, onOpenSettings }: AgentPaneProps) {
+export function AgentPane({ title, children, embed, extras, provenance = null, onOpenSettings, cover }: AgentPaneProps) {
   const embedded = embed !== undefined && embed !== null;
+  const covered = cover !== undefined && cover !== null;
   return (
-    <aside className="rw-agent" data-rw-region="agent-pane" data-testid="agent-pane" data-embedded={embedded ? "true" : "false"}>
+    <aside className="rw-agent" data-rw-region="agent-pane" data-testid="agent-pane" data-embedded={embedded ? "true" : "false"} data-covered={covered ? "true" : "false"}>
       <div className="rw-agent__head">
         <Icon name="thread" size={22} />
         <h2 className="rw-agent__title" data-testid="agent.title">
@@ -60,6 +64,7 @@ export function AgentPane({ title, children, embed, extras, provenance = null, o
           {provenance}
         </p>
       )}
+      {covered && cover}
     </aside>
   );
 }

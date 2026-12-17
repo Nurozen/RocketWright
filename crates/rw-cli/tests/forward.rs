@@ -250,6 +250,35 @@ fn cli_write_while_sidecar_live_is_forwarded_as_one_cli_step() {
     assert_eq!(steps(d.path()).len(), 4);
 }
 
+/// A read forwarded to the owner right after a direct edit of the model,
+/// before the owner's watcher has delivered it, sees the edit.
+#[test]
+fn a_forwarded_call_right_after_a_direct_edit_sees_the_edit() {
+    let d = project("fwd-fresh");
+    let _app = Sidecar::start(d.path(), &[]);
+    wait_owned(d.path(), true);
+    std::thread::sleep(Duration::from_millis(500));
+    let p = d.path().join("rocket.rw.toml");
+    for mm in [71, 72, 73] {
+        let text = std::fs::read_to_string(&p).unwrap();
+        let start = text.find("[params.span]").unwrap();
+        let at = start + text[start..].find("value = ").unwrap();
+        let end = at + text[at..].find('\n').unwrap();
+        let edited = format!("{}value = \"{mm} mm\"{}", &text[..at], &text[end..]);
+        // As `sed -i` does: a new file renamed over the old.
+        std::fs::write(d.path().join("rocket.rw.toml.sed"), edited).unwrap();
+        std::fs::rename(d.path().join("rocket.rw.toml.sed"), &p).unwrap();
+        let (code, out, err) =
+            rw_call(d.path(), "model_get", json!({"path": "/params/span/value"}));
+        assert_eq!(code, 0, "{err}");
+        let got = out["value"].as_f64().unwrap();
+        assert!(
+            (got - f64::from(mm) / 1000.0).abs() < 1e-12,
+            "{mm} mm: {out}"
+        );
+    }
+}
+
 #[test]
 fn lock_held_and_socket_unreachable_exits_2_and_writes_nothing() {
     let d = project("fwd-dead");
