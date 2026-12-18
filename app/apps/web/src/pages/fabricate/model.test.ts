@@ -5,7 +5,7 @@
 import { EXPORT_FILE_TYPES } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
 import { QUICK_FORMAT_DESCRIPTION } from "../assembly/quickExport.ts";
-import { kitDry, KIT_COMPONENTS, ringsMerged } from "./fixtures.ts";
+import { approvalOf, kitDry, KIT_COMPONENTS, ringsMerged } from "./fixtures.ts";
 import {
   approvedOut,
   approximatedIds,
@@ -77,7 +77,7 @@ describe("the panel's request", () => {
 
   it("binds the write to the dry run it came from (finding A3): its approval goes to main and on to the sidecar", () => {
     const request = partRequest(["body"], { ...DEFAULT_PANEL, includeChildren: true })!;
-    const approval = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"], options_digest: "d".repeat(64) };
+    const approval = approvalOf(["body.stl", "fins.stl", "ring_fwd.stl"]);
     const dry = kitDry({ approval });
     const r = exportFileRequest("p", request, dry);
     expect(r.approved).toEqual(approval);
@@ -241,23 +241,15 @@ describe("the format cards", () => {
 });
 
 describe("the primary button (R7.4's three states)", () => {
-  it("is disabled with no component chosen, saying to pick parts", () => {
-    expect(primaryAction({ components: 0, current: "k", dry: IDLE_DRY, format: "stl", exporting: false })).toMatchObject({ state: "disabled", disabled: true, reason: "Pick parts in the tree to export them." });
-  });
-
-  it("is disabled by an export error, which it gives as the reason", () => {
-    const dry: DryState = { status: "error", out: null, error: "Component `nope` does not exist.", key: "k" };
-    expect(primaryAction({ components: 1, current: "k", dry, format: "stl", exporting: false })).toMatchObject({ state: "disabled", disabled: true, reason: "Component `nope` does not exist." });
-  });
-
-  it("reads Export anyway… with warnings, which never disable it", () => {
-    expect(primaryAction({ components: 2, current: "k", dry: ready(ringsMerged()), format: "stl", exporting: false })).toMatchObject({ state: "export-anyway", label: "Export anyway…", disabled: false });
-  });
-
-  it("reads Choose folder… for several files and Export… for one", () => {
-    expect(primaryAction({ components: 1, current: "k", dry: ready(), format: "stl", exporting: false })).toMatchObject({ state: "choose-folder", label: "Choose folder…" });
-    const one = kitDry({ files: [kitDry().files![0]!], solids: [kitDry().solids![0]!] });
-    expect(primaryAction({ components: 1, current: "k", dry: ready(one), format: "stl", exporting: false })).toMatchObject({ state: "export", label: "Export…", disabled: false });
+  const one = () => kitDry({ files: [kitDry().files![0]!], solids: [kitDry().solids![0]!] });
+  it.each<{ title: string; components: number; dry: () => DryState; expected: Record<string, unknown> }>([
+    { title: "is disabled with no component chosen, saying to pick parts", components: 0, dry: () => IDLE_DRY, expected: { state: "disabled", disabled: true, reason: "Pick parts in the tree to export them." } },
+    { title: "is disabled by an export error, which it gives as the reason", components: 1, dry: () => ({ status: "error", out: null, error: "Component `nope` does not exist.", key: "k" }), expected: { state: "disabled", disabled: true, reason: "Component `nope` does not exist." } },
+    { title: "reads Export anyway… with warnings, which never disable it", components: 2, dry: () => ready(ringsMerged()), expected: { state: "export-anyway", label: "Export anyway…", disabled: false } },
+    { title: "reads Choose folder… for several files", components: 1, dry: () => ready(), expected: { state: "choose-folder", label: "Choose folder…" } },
+    { title: "reads Export… for one file", components: 1, dry: () => ready(one()), expected: { state: "export", label: "Export…", disabled: false } },
+  ])("$title", ({ components, dry, expected }) => {
+    expect(primaryAction({ components, current: "k", dry: dry(), format: "stl", exporting: false })).toMatchObject(expected);
   });
 
   it("acts only on the finished answer to the request and model it would write now (finding A2)", () => {

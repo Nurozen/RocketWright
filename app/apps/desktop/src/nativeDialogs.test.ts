@@ -331,6 +331,18 @@ describe("part export (R7.2, R7.4)", () => {
   const approval = (files: readonly string[]) => ({ model_hash: HASH, files: [...files], options_digest: DIGEST });
   const PART = { projectId: "p", format: "stl", components: ["fins"], instances: "all", fileNames: NAMES, approved: approval(NAMES) } as const;
   const writer = (out: object = PARTS) => vi.fn<NonNullable<DesktopServices<FakeWindow>["exportFile"]>>(() => Promise.resolve(out as never));
+  /** Asks for `request` and passes on its refusal, having checked that neither dialog opened and nothing was written. */
+  async function refusedBeforeAnyDialog(request: object): Promise<void> {
+    const exportFile = writer();
+    const t = setup({ exportFile });
+    try {
+      await t.call(c.exportFile, request);
+    } finally {
+      expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
+      expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
+      expect(exportFile).not.toHaveBeenCalled();
+    }
+  }
 
   it("copies each part option by name and drops everything else, path and allow_outside included", () => {
     const request = exportRequest({
@@ -381,12 +393,7 @@ describe("part export (R7.2, R7.4)", () => {
     ["a file name repeated", { fileNames: ["fins.stl", "FINS.stl"] }],
     ["file names not a list", { fileNames: "fins.stl" }],
   ])("refuses %s before any dialog", async (_what, bad) => {
-    const exportFile = writer();
-    const t = setup({ exportFile });
-    await expect(t.call(c.exportFile, { projectId: "p", format: "stl", components: ["fins"], ...bad })).rejects.toThrow(TypeError);
-    expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
-    expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
-    expect(exportFile).not.toHaveBeenCalled();
+    await expect(refusedBeforeAnyDialog({ projectId: "p", format: "stl", components: ["fins"], ...bad })).rejects.toThrow(TypeError);
   });
 
   it("asks for a file when the dry run names one, opening on that name", async () => {
@@ -490,12 +497,7 @@ describe("part export (R7.2, R7.4)", () => {
       ["the approved files in another order", { approved: { ...APPROVED, files: ["fins-2.stl", "fins-1.stl", "fins-3.stl"] } }],
       ["a part export with no approval", { approved: undefined }],
     ])("refuses %s before any dialog", async (_what, bad) => {
-      const exportFile = writer();
-      const t = setup({ exportFile });
-      await expect(t.call(c.exportFile, { ...PART, ...bad })).rejects.toThrow(TypeError);
-      expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
-      expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
-      expect(exportFile).not.toHaveBeenCalled();
+      await expect(refusedBeforeAnyDialog({ ...PART, ...bad })).rejects.toThrow(TypeError);
     });
 
     it("keeps an approval's options digest on the way to the sidecar, and refuses a malformed one", () => {
@@ -526,20 +528,11 @@ describe("part export (R7.2, R7.4)", () => {
       ["a whole-rocket format with a part option", { projectId: "p", format: "stl", merge: true }],
       ["an outline", { projectId: "p", format: "dxf", components: ["ring"], fileNames: ["ring.dxf"] }],
     ])("refuses %s without an approval, before any dialog", async (_what, request) => {
-      const exportFile = writer();
-      const t = setup({ exportFile });
-      await expect(t.call(c.exportFile, request)).rejects.toThrow(/approval/);
-      expect(t.dialog.showSaveDialog).not.toHaveBeenCalled();
-      expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
-      expect(exportFile).not.toHaveBeenCalled();
+      await expect(refusedBeforeAnyDialog(request)).rejects.toThrow(/approval/);
     });
 
     it("refuses file names on a whole-rocket export, which is one file the save dialog asks about", async () => {
-      const exportFile = writer();
-      const t = setup({ exportFile });
-      await expect(t.call(c.exportFile, { projectId: "p", format: "stl", fileNames: ["a.stl", "b.stl"] })).rejects.toThrow(/part export/);
-      expect(t.dialog.showOpenDialog).not.toHaveBeenCalled();
-      expect(exportFile).not.toHaveBeenCalled();
+      await expect(refusedBeforeAnyDialog({ projectId: "p", format: "stl", fileNames: ["a.stl", "b.stl"] })).rejects.toThrow(/part export/);
     });
 
     it("answers a refused write as nothing written, with the sidecar's words, and never writes again by itself", async () => {

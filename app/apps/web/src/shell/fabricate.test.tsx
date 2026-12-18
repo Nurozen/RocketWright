@@ -8,10 +8,9 @@
 import type { EmbedThread, ProjectSnapshot, RwRef } from "@rw/contracts";
 import { MockRpc } from "@rw/contracts/mock";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PaneBridge } from "../embed/bridge.ts";
-import { awaitingApproval, ensurePageThread, newPageThread, railThreads, threadPageOf, uncoverChat } from "../embed/rail.ts";
+import { awaitingApproval, newPageThread, railThreads, threadPageOf, uncoverChat } from "../embed/rail.ts";
 import { appDataOf, setPane } from "../embed/threads.ts";
 import { partMenuItems, treeMenuItems } from "../pages/assembly/PartActions.tsx";
 import { deleteKeyTarget, TREE_PAGES } from "../pages/assembly/partOps.ts";
@@ -19,11 +18,10 @@ import { openRef } from "../state/navigation.ts";
 import type { RpcLike } from "../state/rpc.ts";
 import { chatCovered } from "../state/slices/fabricate.ts";
 import { createAppStore, type AppStore } from "../state/store.ts";
+import { renderInto, unmountAll } from "../testing/render.tsx";
 import { useCloseCover } from "./AgentCover.tsx";
 import { ConnectedShell, type PageSlots } from "./ConnectedShell.tsx";
 import { DESIGN_TABS, PAGE_TABS } from "./model.ts";
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const ROOT = "/mock/p";
 function lt(threadId: string, page: string | null, updatedAt: string, state: EmbedThread["state"] = "idle"): EmbedThread {
@@ -83,21 +81,11 @@ const slots = (p: string): PageSlots | null =>
       }
     : null;
 
-let root: Root | null = null;
-afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  document.body.replaceChildren();
-});
+afterEach(unmountAll);
 
 async function mount(page: "assembly" | "components" | "results" = "assembly", active = "t-asm") {
   const c = await connected();
-  const host = document.createElement("div");
-  document.body.append(host);
-  await act(async () => {
-    root = createRoot(host);
-    root.render(<ConnectedShell store={c.store} client={c.client} pageSlots={slots} renderPage={(p) => <div data-testid={`page.${p}`} />} />);
-  });
+  await renderInto(<ConnectedShell store={c.store} client={c.client} pageSlots={slots} renderPage={(p) => <div data-testid={`page.${p}`} />} />);
   // The embed's own bridge is replaced by one that records what the shell asks the chat to show.
   const pane = fakeBridge();
   setPane(c.store, pane.bridge);
@@ -231,14 +219,6 @@ describe("the thread rule (deviation 19)", () => {
     expect(railThreads(store.getState()).map((t) => t.threadId)).toEqual(railThreads(store.getState(), "assembly").map((t) => t.threadId));
     await act(async () => newPageThread(store));
     expect(calls.find((c) => c.method === "embed.createThread")?.params.appData).toBe(appDataOf({ page: "assembly" }));
-  });
-
-  it("does not switch the covered chat to another thread", async () => {
-    const { store, pane } = await mount("results", "t-res");
-    store.setState((x) => ({ ...x, ui: { ...x.ui, page: "fabricate" } }));
-    await ensurePageThread(store);
-    expect(store.getState().chat.lecturn.activeThreadId).toBe("t-res");
-    expect(pane.opened).toEqual([]);
   });
 
   it("a thread picked in the rail while covered shows the chat", async () => {

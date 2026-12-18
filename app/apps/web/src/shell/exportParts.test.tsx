@@ -6,15 +6,14 @@
  */
 import type { ExportFileRequest, ExportFileResult, ProjectInfo } from "@rw/contracts";
 import { act, useRef } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostApi } from "../host/HostApi.ts";
+import { approvalOf } from "../pages/fabricate/fixtures.ts";
 import type { RpcLike } from "../state/rpc.ts";
+import { byTestId, renderInto, unmountAll } from "../testing/render.tsx";
 import { dispatchCommand } from "./commands.ts";
 import type { LifecycleState } from "./lifecycle.ts";
 import { partsExportedNotice, useProjectActions, type ProjectActions, type SurfaceHandle } from "./useProjectActions.tsx";
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const REQUEST: ExportFileRequest = { projectId: "a", format: "stl", components: ["body"], include_children: true, fileNames: ["body.stl", "fins.stl"], defaultName: "body.stl" };
 
@@ -41,23 +40,11 @@ function harness(exportFile: HostApi["exportFile"], flush: () => Promise<string[
   return { calls, openFabricate, Probe, actions: () => box.actions! };
 }
 
-let root: Root | null = null;
-afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  document.body.replaceChildren();
-});
+afterEach(unmountAll);
 
-async function mount(Probe: () => React.JSX.Element) {
-  const el = document.createElement("div");
-  document.body.append(el);
-  await act(async () => {
-    root = createRoot(el);
-    root.render(<Probe />);
-  });
-}
+const mount = (Probe: () => React.JSX.Element) => renderInto(<Probe />);
 
-const banner = (id: string) => document.querySelector(`[data-testid="${id}"]`)?.textContent ?? null;
+const banner = (id: string) => byTestId(id)?.textContent ?? null;
 
 describe("File > Export parts…", () => {
   it("opens the Fabricate tab", async () => {
@@ -69,18 +56,22 @@ describe("File > Export parts…", () => {
 });
 
 describe("the panel's export", () => {
-  it("asks the host with the request, and writes through the sidecar with only the part options", async () => {
+  const approved = approvalOf(["body.stl", "fins.stl"]);
+  it.each<{ title: string; request: ExportFileRequest; bound: Partial<ExportFileRequest> }>([
+    { title: "asks the host with the request, and writes through the sidecar with only the part options", request: REQUEST, bound: {} },
+    { title: "writes through the sidecar with the approval the request is bound to (A3)", request: { ...REQUEST, approved }, bound: { approved } },
+  ])("$title", async ({ request, bound }) => {
     const written: ExportFileResult = { canceled: false, out: { path: "/o/body.stl", bytes: 1, sha256: "0".repeat(64) }, written: ["/o/body.stl"] };
     const exportFile = vi.fn<HostApi["exportFile"]>(async (_r, write) => (await write("exports/"), written));
     const h = harness(exportFile);
     await mount(h.Probe);
     let result: ExportFileResult | null = null;
     await act(async () => {
-      result = await h.actions().exportParts(REQUEST);
+      result = await h.actions().exportParts(request);
     });
     expect(result).toEqual(written);
-    expect(exportFile.mock.calls[0]![0]).toEqual(REQUEST);
-    expect(h.calls).toEqual([{ method: "export.file", params: { projectId: "a", format: "stl", path: "exports/", components: ["body"], include_children: true } }]);
+    expect(exportFile.mock.calls[0]![0]).toEqual(request);
+    expect(h.calls).toEqual([{ method: "export.file", params: { projectId: "a", format: "stl", path: "exports/", components: ["body"], include_children: true, ...bound } }]);
     expect(h.actions().running.current).toBe(false);
   });
 
@@ -93,15 +84,6 @@ describe("the panel's export", () => {
     expect(banner("project-actions.notice")).toBeNull();
     await act(async () => void (await h.actions().exportParts(REQUEST, { notice: true })));
     expect(banner("project-actions.notice")).toContain("Exported 3 files to /o.");
-  });
-
-  it("writes through the sidecar with the approval the request is bound to (A3)", async () => {
-    const approved = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl"], options_digest: "d".repeat(64) };
-    const exportFile = vi.fn<HostApi["exportFile"]>(async (_r, write) => (await write("exports/"), { canceled: false, out: { path: "exports/body.stl", bytes: 1, sha256: "0".repeat(64) } }));
-    const h = harness(exportFile);
-    await mount(h.Probe);
-    await act(async () => void (await h.actions().exportParts({ ...REQUEST, approved })));
-    expect(h.calls).toEqual([{ method: "export.file", params: { projectId: "a", format: "stl", path: "exports/", components: ["body"], include_children: true, approved } }]);
   });
 
   it("a write the design outran answers with the conflict, and a Quick export says in words that nothing was written", async () => {

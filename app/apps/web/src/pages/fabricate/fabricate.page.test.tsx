@@ -5,107 +5,56 @@
  * button, warnings reading Export anyway…, the latest-wins dry run, and the
  * result once written. Every number on screen is the fake's `ExportOut`.
  */
-import { encodePreviewSolid, type ExportFileRequest, type ExportFileResult, type schema } from "@rw/contracts";
+import { encodePreviewSolid, type ExportFileRequest, type ExportFileResult } from "@rw/contracts";
 import { act, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RpcLike } from "../../state/rpc.ts";
-import { createAppStore, type AppStore } from "../../state/store.ts";
+import type { AppStore } from "../../state/store.ts";
+import { allByTestId as qa, byTestId as q, renderInto, unmountAll } from "../../testing/render.tsx";
 import { ExportPartsBody, ExportPartsFooter, type ExportParts } from "./ExportPartsPanel.tsx";
 import { FabricatePage } from "./FabricatePage.tsx";
 import type { FabricatePreviewProps } from "./FabricatePage.tsx";
 import { usePreviewRequest } from "./previewFetch.ts";
-import { kitDry, KIT_COMPONENTS, ringsMerged } from "./fixtures.ts";
+import { approvalOf, fakeExportClient, kitDry, KIT_COMPONENTS, ringsMerged, storeWith } from "./fixtures.ts";
 import { browserExportRefusal } from "../../host/browserHost.ts";
 import type { ExportRefusal } from "./model.ts";
 import { clearRowThumbs } from "./rowThumbs.ts";
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+/** The fake sidecar: `export.preview` answers the kit's three solids, one triangle each. */
+const fakeClient = () => fakeExportClient({ preview: () => ({ solids: ["body", "fins", "ring_fwd"].map((n) => encodePreviewSolid(n, [0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])), svg: null, coarsened: false }), other: {} });
 
-interface Call {
-  params: Record<string, unknown>;
-  resolve: (out: schema.ExportOut) => void;
-  reject: (e: unknown) => void;
-}
-
-/** A client whose `export.file` answers only when the test says so; `export.preview` answers at once with `preview` (the kit's ten solids, one triangle each). */
-function fakeClient() {
-  const calls: Call[] = [];
-  const previews: Record<string, unknown>[] = [];
-  const client = {
-    hello: { coreVersion: "0.0.0-test" },
-    on: () => () => undefined,
-    onClose: () => () => undefined,
-    close: () => undefined,
-    call: (method: string, params: Record<string, unknown>) => {
-      if (method === "export.preview") {
-        previews.push(params);
-        return Promise.resolve({ solids: ["body", "fins", "ring_fwd"].map((n) => encodePreviewSolid(n, [0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2])), svg: null, coarsened: false });
-      }
-      if (method !== "export.file") return Promise.resolve({});
-      return new Promise((resolve, reject) => calls.push({ params, resolve, reject }));
-    },
-  } as unknown as RpcLike;
-  return { client, calls, previews };
-}
-
-function storeWithKit(): AppStore {
-  const store = createAppStore({ loadWasm: async () => ({ coreVersion: () => "0.0.0-test" }) as never });
-  store.setState((s) => ({
-    ...s,
-    project: { ...s.project, projectId: "p", connection: "open", snapshot: { evaluated: { model_hash: "h1", components: KIT_COMPONENTS } } as never },
-  }));
-  return store;
-}
-
-let root: Root | null = null;
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  document.body.replaceChildren();
+  await unmountAll();
   clearRowThumbs();
 });
 
 async function mount(store: AppStore, client: RpcLike, exportParts: ExportParts = async () => null, refusal: ExportRefusal | null = null, renderPreview?: (p: FabricatePreviewProps) => ReactNode) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  await act(async () => {
-    root = createRoot(host);
-    root.render(
-      <>
-        <FabricatePage store={store} client={client} showInFolder={async () => undefined} renderPreview={renderPreview} />
-        <div data-testid="panel">
-          <ExportPartsBody store={store} client={client} refusal={refusal} />
-          <ExportPartsFooter store={store} exportParts={exportParts} refusal={refusal} />
-        </div>
-      </>,
-    );
-  });
+  await renderInto(
+    <>
+      <FabricatePage store={store} client={client} showInFolder={async () => undefined} renderPreview={renderPreview} />
+      <div data-testid="panel">
+        <ExportPartsBody store={store} client={client} refusal={refusal} />
+        <ExportPartsFooter store={store} exportParts={exportParts} refusal={refusal} />
+      </div>
+    </>,
+  );
 }
 
 /** The page and the panel, with the page replaceable as History Compare replaces it; returns the switch. */
 async function mountReplaceable(store: AppStore, client: RpcLike, exportParts: ExportParts): Promise<(page: boolean) => Promise<void>> {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const render = (page: boolean) =>
-    root!.render(
-      <>
-        {page ? <FabricatePage store={store} client={client} showInFolder={async () => undefined} /> : <div data-testid="compare-page" />}
-        <div data-testid="panel">
-          <ExportPartsBody store={store} client={client} />
-          <ExportPartsFooter store={store} exportParts={exportParts} />
-        </div>
-      </>,
-    );
-  await act(async () => {
-    root = createRoot(host);
-    render(true);
-  });
-  return (page) => act(async () => render(page));
+  const view = (page: boolean) => (
+    <>
+      {page ? <FabricatePage store={store} client={client} showInFolder={async () => undefined} /> : <div data-testid="compare-page" />}
+      <div data-testid="panel">
+        <ExportPartsBody store={store} client={client} />
+        <ExportPartsFooter store={store} exportParts={exportParts} />
+      </div>
+    </>
+  );
+  const root = await renderInto(view(true));
+  return (page) => act(async () => root.render(view(page)));
 }
 
-const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-const qa = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 const button = () => q("fabricate.export") as HTMLButtonElement;
 /** Each phrase of a bed verdict with its tone. */
 const tones = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>(".rw-fit-part")].map((p) => [p.dataset.tone, p.textContent]);
@@ -113,7 +62,7 @@ const settle = () => act(async () => void (await new Promise((r) => setTimeout(r
 
 describe("with no component chosen", () => {
   it("sends no request, says to pick parts in the tree, and disables the button", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     await mount(store, client);
     await settle();
@@ -128,7 +77,7 @@ describe("with no component chosen", () => {
 
 describe("a chosen part", () => {
   it("is shown as the dry run answers it: rows, skipped note, formats, and Choose folder…", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     store.getState().fabricate.setPanel({ includeChildren: true });
@@ -164,7 +113,7 @@ describe("a chosen part", () => {
   });
 
   it("an export error is a banner in the error colour and disables the button", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     await mount(store, client);
@@ -179,7 +128,7 @@ describe("a chosen part", () => {
   });
 
   it("warnings show as a banner under the rows and the button reads Export anyway…, still enabled", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["ring_fwd", "ring_aft"]);
     store.getState().fabricate.setPanel({ merge: true });
@@ -209,7 +158,7 @@ describe("a chosen part", () => {
   });
 
   it("under a preview, one ready file is the panel's card alone; a Loose file or several keep their rows", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["ring_fwd"]);
     store.getState().fabricate.setView("preview");
@@ -232,7 +181,7 @@ describe("a chosen part", () => {
   });
 
   it("a merged file with loose parts keeps its row under the preview, as mockup 08", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["ring_fwd", "ring_aft"]);
     store.getState().fabricate.setPanel({ merge: true });
@@ -243,7 +192,7 @@ describe("a chosen part", () => {
   });
 
   it("an outline has no placement to choose: Drawing scale 1:1 · Millimetres stands in its place", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["ring_fwd"]);
     store.getState().fabricate.setPanel({ format: "dxf" });
@@ -258,7 +207,7 @@ describe("a chosen part", () => {
   });
 
   it("changes while a dry run is out send only the latest state, once it returns", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     await mount(store, client);
@@ -276,7 +225,7 @@ describe("a chosen part", () => {
   });
 
   it("asks one preview for the rows' thumbnails once the dry run answers, and not again for a format with the same solids", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls, previews } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     store.getState().fabricate.setPanel({ includeChildren: true, format: "step" });
@@ -298,7 +247,7 @@ describe("a chosen part", () => {
   });
 
   it("serves the 3D preview and the thumbnails from one call, and a bed or wall change refetches no mesh", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls, previews } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     store.getState().fabricate.setPanel({ includeChildren: true, format: "3mf" });
@@ -328,21 +277,11 @@ describe("a chosen part", () => {
     expect(previews).toHaveLength(2);
     expect(previews[1]).toMatchObject({ format: "stl" });
   });
-
-  it("a model change asks again", async () => {
-    const store = storeWithKit();
-    const { client, calls } = fakeClient();
-    store.getState().fabricate.setComponents(["body"]);
-    await mount(store, client);
-    await act(async () => calls[0]!.resolve(kitDry()));
-    await act(async () => store.setState((s) => ({ ...s, project: { ...s.project, snapshot: { evaluated: { model_hash: "h2", components: KIT_COMPONENTS } } as never } })));
-    expect(calls).toHaveLength(2);
-  });
 });
 
 describe("the summary's file card", () => {
   it("a STEP file states its faces by surface type in words", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     store.getState().fabricate.setPanel({ format: "step" });
@@ -357,7 +296,7 @@ describe("the summary's file card", () => {
   });
 
   it("a DXF file gives its size as X × Y and its outline and holes", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["ring_fwd"]);
     store.getState().fabricate.setPanel({ format: "dxf" });
@@ -379,7 +318,7 @@ describe("the summary's file card", () => {
 
 describe("in a browser", () => {
   it("STEP is disabled with the reason, and an export of several files is refused before the save", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     store.getState().fabricate.setPanel({ includeChildren: true });
@@ -396,7 +335,7 @@ describe("in a browser", () => {
 
 describe("exporting", () => {
   it("hands main the dry run's file names, then shows Written rows, the folder and the result", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     store.getState().fabricate.setPanel({ includeChildren: true });
@@ -428,7 +367,7 @@ describe("exporting", () => {
   });
 
   it("a cancelled save dialog leaves the panel as it was", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     await mount(store, client, async () => ({ canceled: true }));
@@ -442,10 +381,10 @@ describe("exporting", () => {
 });
 
 describe("a write bound to the dry run the person approved (finding A3)", () => {
-  const APPROVAL = { model_hash: "e".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"], options_digest: "d".repeat(64) };
+  const APPROVAL = approvalOf(["body.stl", "fins.stl", "ring_fwd.stl"]);
 
   it("sends the approval of the answer on screen, with its file names", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     const asked: ExportFileRequest[] = [];
@@ -462,7 +401,7 @@ describe("a write bound to the dry run the person approved (finding A3)", () => 
   });
 
   it("a refused write says the design changed and nothing was written, asks the dry run again, and never writes by itself", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     const asked: ExportFileRequest[] = [];
@@ -487,7 +426,7 @@ describe("a write bound to the dry run the person approved (finding A3)", () => 
     expect(calls[1]!.params).toMatchObject({ components: ["body"], dry_run: true });
     expect(calls[1]!.params).not.toHaveProperty("approved");
     expect(button().disabled).toBe(true);
-    const fresh = { model_hash: "f".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"], options_digest: "d".repeat(64) };
+    const fresh = approvalOf(["body.stl", "fins.stl", "ring_fwd.stl"], "f");
     await act(async () => calls[1]!.resolve(kitDry({ approval: fresh, bytes: 7 })));
     expect(button().disabled).toBe(false);
     // What it found shows, with the message still there until the person acts.
@@ -501,7 +440,7 @@ describe("a write bound to the dry run the person approved (finding A3)", () => 
   });
 
   it("a change of selection clears the message", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     await mount(store, client, async () => ({ canceled: true, conflict: "changed" }));
@@ -516,7 +455,7 @@ describe("a write bound to the dry run the person approved (finding A3)", () => 
 
 describe("the button and the dry run it writes (finding A2)", () => {
   it("with the page replaced by History Compare, the panel keeps asking, and the button waits for the answer to what it shows", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["fins"]);
     store.getState().fabricate.setPanel({ instances: "all" });
@@ -549,7 +488,7 @@ describe("the button and the dry run it writes (finding A2)", () => {
   });
 
   it("a model change turns the button off until the new model's answer is in", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     const exportParts = vi.fn<ExportParts>(async () => ({ canceled: true }));
@@ -568,7 +507,7 @@ describe("the button and the dry run it writes (finding A2)", () => {
 
 describe("the panel's controls", () => {
   it("a chip's remove drops the component, and the tree selection picks the chips while on Fabricate", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client } = fakeClient();
     store.getState().fabricate.setComponents(["body", "fins"]);
     await mount(store, client);
@@ -580,7 +519,7 @@ describe("the panel's controls", () => {
   });
 
   it("tab slot controls follow the parent a tab would cut, not whether the fins are chosen (finding A11)", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body", "fins"]);
     await mount(store, client);
@@ -600,7 +539,7 @@ describe("the panel's controls", () => {
   });
 
   it("a slot setting whose control is hidden is dropped, not sent (finding A11)", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     store.getState().fabricate.setPanel({ tabSlots: false, slotClearance: "0.3" });
@@ -617,7 +556,7 @@ describe("the panel's controls", () => {
   });
 
   it("Merge locks fin instances to All with the reason, and says no slots are needed", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body", "fins"]);
     await mount(store, client);
@@ -642,7 +581,7 @@ async function typeIn(el: HTMLElement, value: string): Promise<void> {
 
 describe("what the page says", () => {
   it("an emptied bed field restores the default bed, so the request carries none", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     await mount(store, client);
@@ -664,7 +603,7 @@ describe("what the page says", () => {
   });
 
   it("the Files view says whether the parts fit the bed, and loose pieces are not a bare fit", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     store.getState().fabricate.setPanel({ includeChildren: true });
@@ -711,7 +650,7 @@ describe("what the page says", () => {
   });
 
   it("over a preview the heading names the part, and the Files view keeps Export preview", async () => {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["ring_fwd"]);
     await mount(store, client);
@@ -728,12 +667,12 @@ describe("what the page says", () => {
   });
 
   async function showResult(folder: string): Promise<HTMLElement> {
-    const store = storeWithKit();
+    const store = storeWith();
     const { client, calls } = fakeClient();
     store.getState().fabricate.setComponents(["body"]);
     const exportParts = vi.fn<ExportParts>(async (): Promise<ExportFileResult> => ({ canceled: false, out: kitDry({ dry_run: false }), written: [`${folder}/body.stl`] }));
     await mount(store, client, exportParts);
-    await act(async () => calls[0]!.resolve(kitDry({ approval: { model_hash: "a".repeat(64), files: ["body.stl", "fins.stl", "ring_fwd.stl"], options_digest: "d".repeat(64) } })));
+    await act(async () => calls[0]!.resolve(kitDry({ approval: approvalOf(["body.stl", "fins.stl", "ring_fwd.stl"], "a") })));
     await act(async () => button().click());
     await settle();
     return q("fabricate.result.folder")!;
@@ -754,39 +693,22 @@ describe("what the page says", () => {
 
   const folder = "/Users/someone/Documents/rockets/kit/exports/stl";
 
-  it("the folder line shows the whole path while it fits, the whole path its tooltip and accessible name", async () => {
-    const restore = layout(1000);
+  // At 200 px a line holds 28 characters: "… / rockets / kit / exports / stl" (33) does not fit, "… / kit / exports / stl" (23) does.
+  it.each([
+    { title: "the folder line shows the whole path while it fits, the whole path its tooltip and accessible name", line: 1000, path: folder, shown: "Users / someone / Documents / rockets / kit / exports / stl" },
+    { title: "a folder line too long for its width is shortened from the front only, keeping as many names as fit", line: 200, path: folder, shown: "… / kit / exports / stl" },
+    { title: "a short folder path is never shortened", line: 200, path: "/x/kit-stl", shown: "x / kit-stl" },
+  ])("$title", async ({ line, path, shown }) => {
+    const restore = layout(line);
     try {
-      const el = await showResult(folder);
-      expect(el.title).toBe(folder);
-      expect(el.querySelector('span[aria-hidden="true"]')?.textContent).toBe("Users / someone / Documents / rockets / kit / exports / stl");
-      expect(el.querySelector(".rw-visually-hidden")?.textContent).toBe(folder);
-    } finally {
-      restore();
-    }
-  });
-
-  it("a folder line too long for its width is shortened from the front only, keeping as many names as fit", async () => {
-    // 200 px holds 28 characters: "… / rockets / kit / exports / stl" (33) does not, "… / kit / exports / stl" (23) does.
-    const restore = layout(200);
-    try {
-      const el = await showResult(folder);
-      const shown = el.querySelector('span[aria-hidden="true"]')?.textContent ?? "";
-      expect(shown).toBe("… / kit / exports / stl");
-      expect(shown.endsWith("stl")).toBe(true);
+      const el = await showResult(path);
+      const label = el.querySelector('span[aria-hidden="true"]')?.textContent ?? "";
+      expect(label).toBe(shown);
+      // The last name always stays.
+      expect(label.endsWith("stl")).toBe(true);
       // What a screen reader reads, and the tooltip: the whole path, not the shortened label.
-      expect(el.title).toBe(folder);
-      expect(el.querySelector(".rw-visually-hidden")?.textContent).toBe(folder);
-    } finally {
-      restore();
-    }
-  });
-
-  it("a short folder path is never shortened", async () => {
-    const restore = layout(200);
-    try {
-      const el = await showResult("/x/kit-stl");
-      expect(el.querySelector('span[aria-hidden="true"]')?.textContent).toBe("x / kit-stl");
+      expect(el.title).toBe(path);
+      expect(el.querySelector(".rw-visually-hidden")?.textContent).toBe(path);
     } finally {
       restore();
     }

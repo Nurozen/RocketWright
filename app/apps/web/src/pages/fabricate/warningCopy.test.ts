@@ -7,6 +7,7 @@
  */
 import type { schema } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
+import { OPTIONS as KIT_OPTIONS } from "./fixtures.ts";
 import { bedFit, bedLineParts, bedLineText, componentIndex, fitsParts, fitsText, type ExportOut } from "./model.ts";
 import { bedVerdict, listWords, namedText, solidName, warningCopy, warningText, warningTitle, type WarningNames } from "./warningCopy.ts";
 
@@ -14,7 +15,7 @@ type Comp = schema.EvalComponent;
 const comp = (id: string, name: string): Comp => ({ id, name }) as unknown as Comp;
 const index = componentIndex([comp("ring_fwd", "Forward ring"), comp("ring_aft", "Aft ring"), comp("body", "Body tube"), comp("fins", "Fins"), comp("nose", "Nose cone"), comp("lug", "Launch lug")]);
 
-const OPTIONS: schema.ExportOptionsUsed = { placement: "print", tolerance_mm: 0.01, tab_slots: true, slot_clearance_mm: 0, instances: "one", merge: false, include_children: false, min_wall_mm: 0.8, bed_mm: [256, 256, 256] };
+const OPTIONS: schema.ExportOptionsUsed = { ...KIT_OPTIONS, include_children: false };
 
 function out(over: Partial<schema.ExportOut> = {}): ExportOut {
   return {

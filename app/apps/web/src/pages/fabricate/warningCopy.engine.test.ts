@@ -6,8 +6,9 @@
  * back to the engine's wording.
  *
  * With `RW_SIDECAR_BIN` (as `make check-ts` sets it) the dry runs are taken
- * live and must equal `warningCopy.engine.json`, the same answers recorded.
- * Without it the recorded answers stand in. To refresh the recording after
+ * live and must equal `warningCopy.engine.json`, the same answers recorded
+ * (both cut to what the copy reads; see `Answer`). Without it the recorded
+ * answers stand in. To refresh the recording after
  * an engine change:
  *
  *     make bin-doubles
@@ -72,11 +73,23 @@ const CASES: Record<string, Case> = {
   "bed-row": { project: KIT, request: { format: "3mf", components: ["body", "coupler", "bulkhead"] } },
 };
 
-/** What a case's copy needs from the engine: names by id, the solids, and the warnings. */
+/**
+ * What a case's copy reads from the engine, and all the recording keeps:
+ * the names of the components the copy can name (those in a solid, or quoted
+ * in a warning), the solids, and each warning's code, message and hint (the
+ * hint only on the fallback path, which the tests below refuse).
+ */
 interface Answer {
   components: { id: string; name: string }[];
   solids: { name: string; component_ids: string[]; instance?: number | null }[];
-  diagnostics: schema.Diagnostic[];
+  diagnostics: Pick<schema.Diagnostic, "code" | "message" | "hint">[];
+}
+
+/** `components` cut to those `solids` hold or `diagnostics` quote, in the model's order. */
+function namedOnly(components: Answer["components"], solids: Answer["solids"], diagnostics: Answer["diagnostics"]): Answer["components"] {
+  const ids = new Set(solids.flatMap((s) => s.component_ids));
+  for (const d of diagnostics) for (const m of `${d.message} ${d.hint ?? ""}`.matchAll(/`([^`]+)`/g)) ids.add(m[1]!);
+  return components.filter((c) => ids.has(c.id));
 }
 
 function call<T>(bin: string, project: string, tool: string, args: object): T {
@@ -98,11 +111,9 @@ function live(bin: string, c: Case): Answer {
     }
     const out = call<schema.ExportOut>(bin, project, "export_file", { ...c.request, dry_run: true });
     const model = call<{ model: { components: { id: string; name: string }[] } }>(bin, project, "model_get", {});
-    return {
-      components: model.model.components.map(({ id, name }) => ({ id, name })),
-      solids: (out.solids ?? []).map(({ name, component_ids, instance }) => ({ name, component_ids, ...(instance == null ? {} : { instance }) })),
-      diagnostics: (out.diagnostics ?? []).filter((d) => /^RW-W3\d\d$/.test(d.code)),
-    };
+    const solids = (out.solids ?? []).map(({ name, component_ids, instance }) => ({ name, component_ids, ...(instance == null ? {} : { instance }) }));
+    const diagnostics = (out.diagnostics ?? []).filter((d) => /^RW-W3\d\d$/.test(d.code)).map(({ code, message, hint }) => ({ code, message, ...(hint === undefined ? {} : { hint }) }));
+    return { components: namedOnly(model.model.components.map(({ id, name }) => ({ id, name })), solids, diagnostics), solids, diagnostics };
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
@@ -128,7 +139,7 @@ function copies(name: string): { code: string; text: string; fallback: boolean; 
   const out = { path: "", bytes: 0, sha256: "", solids: a.solids } as unknown as ExportOut;
   const names: WarningNames = { index: componentIndex(a.components as unknown as schema.EvalComponent[]), out };
   return a.diagnostics.map((d) => {
-    const c = warningCopy(d, names);
+    const c = warningCopy(d as schema.Diagnostic, names);
     return { code: d.code, text: warningText(c), fallback: c.fallback, lead: c.lead, detail: c.detail, remedy: c.remedy };
   });
 }
@@ -170,13 +181,6 @@ describe("the warning copy reads the engine's own words", () => {
     expect(split.detail).toBe("Each piece is written as its own solid. Its shell and shoulder meet at x = 150 mm from the nose tip with no material joining them.");
   });
 
-  it("RW-W301 too big", { timeout: 180_000 }, () => {
-    const [big] = copies("too-big");
-    expect(big!.code).toBe("RW-W301");
-    expect(big!.lead).toBe("Body tube is larger than the print bed.");
-    expect(big!.detail).toMatch(/^It is [\d.]+ × [\d.]+ × [\d.]+ mm; the bed is 200 × 200 × 200 mm, so it is too long along [XYZ]( and [XYZ])*\.$/);
-  });
-
   it("RW-W302 a merge whose parts do not touch", { timeout: 180_000 }, () => {
     const two = copies("loose-merge").find((c) => c.code === "RW-W302")!;
     expect(two.text).toBe("Forward ring and Aft ring don't touch. The file will hold 2 separate pieces. 1 of them hangs above the bed: the pieces keep their places in the design. Turn off Merge to write one file each.");
@@ -185,26 +189,19 @@ describe("the warning copy reads the engine's own words", () => {
     expect(three.detail).toBe("The file will hold 3 separate pieces. 2 of them hang above the bed: the pieces keep their places in the design.");
   });
 
-  it("RW-W302 a part its own cuts split: one file of pieces, and the cut to change", { timeout: 180_000 }, () => {
-    const [split] = copies("cut-split");
-    expect(split!.code).toBe("RW-W302");
-    expect(split!.lead).toBe("Forward ring comes out as 2 separate pieces.");
-    expect(split!.detail).toBe("Its cuts go right through it, so the file holds the pieces together.");
-    expect(split!.remedy).toBe("Move or shrink the cut in the model if it should stay in one piece.");
-  });
-
-  it("RW-W303 a shaped fin drawn flat", { timeout: 180_000 }, () => {
-    const [flat] = copies("flat-outline");
-    expect(flat!.code).toBe("RW-W303");
-    expect(flat!.lead).toMatch(/^.+ airfoil section is not in the drawing\.$/);
-    expect(flat!.detail).toBe("The DXF outline holds the fin's flat shape only.");
-  });
-
-  it("RW-W306 a plate whose row of parts is longer than the bed", { timeout: 180_000 }, () => {
-    const [row] = copies("bed-row");
-    expect(row!.code).toBe("RW-W306");
-    expect(row!.lead).toMatch(/^Side by side, the 3 parts in body\.3mf make a row [\d.]+ mm long, longer than the print bed\.$/);
-    expect(row!.detail).toBe("The file lays its parts in one row along X; the bed is 256 × 256 × 256 mm.");
+  // One warning a case: its first copy, each part an exact string or a pattern.
+  it.each<{ title: string; name: string; code: string; lead: string | RegExp; detail: string | RegExp; remedy?: string }>([
+    { title: "RW-W301 too big", name: "too-big", code: "RW-W301", lead: "Body tube is larger than the print bed.", detail: /^It is [\d.]+ × [\d.]+ × [\d.]+ mm; the bed is 200 × 200 × 200 mm, so it is too long along [XYZ]( and [XYZ])*\.$/ },
+    { title: "RW-W302 a part its own cuts split: one file of pieces, and the cut to change", name: "cut-split", code: "RW-W302", lead: "Forward ring comes out as 2 separate pieces.", detail: "Its cuts go right through it, so the file holds the pieces together.", remedy: "Move or shrink the cut in the model if it should stay in one piece." },
+    { title: "RW-W303 a shaped fin drawn flat", name: "flat-outline", code: "RW-W303", lead: /^.+ airfoil section is not in the drawing\.$/, detail: "The DXF outline holds the fin's flat shape only." },
+    { title: "RW-W306 a plate whose row of parts is longer than the bed", name: "bed-row", code: "RW-W306", lead: /^Side by side, the 3 parts in body\.3mf make a row [\d.]+ mm long, longer than the print bed\.$/, detail: "The file lays its parts in one row along X; the bed is 256 × 256 × 256 mm." },
+  ])("$title", { timeout: 180_000 }, ({ name, code, lead, detail, remedy }) => {
+    const expectText = (actual: string | null, want: string | RegExp) => (typeof want === "string" ? expect(actual).toBe(want) : expect(actual).toMatch(want));
+    const [first] = copies(name);
+    expect(first!.code).toBe(code);
+    expectText(first!.lead, lead);
+    expectText(first!.detail, detail);
+    if (remedy !== undefined) expect(first!.remedy).toBe(remedy);
   });
 
   it("RW-W304 sealed cavities, from the producer and from cuts", { timeout: 180_000 }, () => {
