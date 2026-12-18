@@ -15,7 +15,7 @@ use serde_json::json;
 /// The kit with a freeform fin set of many points on the body: a build
 /// that takes a while.
 fn slow_kit() -> TempProject {
-    let p = TempProject::fixture("fixtures/printable-kit");
+    let p = TempProject::fixture(KIT);
     let n = 800;
     let mut points = vec!["[\"0 mm\", \"0 mm\"]".to_string()];
     for k in 1..n {

@@ -7,11 +7,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use rw_api::{
-    ApiErrorCode, CallCtx, Command, ExportFileIn, ExportFormat, ExportInstances, ExportOut,
-    ExportPlacement, Origin, Response,
-};
-use rw_project::testutil::TempDir;
+use rw_api::{ApiErrorCode, ExportFileIn, ExportFormat, ExportInstances, ExportPlacement};
+use rw_project::testutil::{TempDir, copy_dir, export_file as export};
 use rw_project::{Session, SessionOptions};
 use rw_solid::mesh::check::{check_closed, signed_volume};
 
@@ -24,15 +21,6 @@ const NO_SOLID: &[&str] = &["templates/empty"];
 /// (R3.2) that a part alone does not: both are within the chord tolerance
 /// of the same surfaces, a few parts in 10^5 on these projects.
 const VOLUME_REL: f64 = 1.0e-4;
-
-fn ctx() -> CallCtx {
-    CallCtx {
-        origin: Origin::Cli,
-        thread: None,
-        tool_call: None,
-        label: None,
-    }
-}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -54,26 +42,6 @@ fn projects() -> Vec<String> {
     }
     out.sort();
     out
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dst = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &dst);
-        } else {
-            std::fs::copy(e.path(), &dst).unwrap();
-        }
-    }
-}
-
-fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, rw_api::ApiError> {
-    match s.execute(&Command::ExportFile(i), &ctx())? {
-        Response::ExportFile(o) => Ok(o),
-        other => panic!("{other:?}"),
-    }
 }
 
 /// The triangles of a binary STL as corner positions.

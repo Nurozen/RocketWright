@@ -36,15 +36,15 @@
 #    only libc++ and libSystem.
 # 6. The product with the feature: lints rw-project and rw-cli with `step`,
 #    runs the session's STEP dispatch tests (src/step_dispatch.rs: one
-#    process exporting twice, a loose merge), the part export's suites of
-#    the session (src/export_parts/tests.rs) and the CLI
+#    process exporting twice, each kit part against its mesh), the part
+#    export's suites of the session (src/export_parts/tests.rs) and the CLI
 #    (tests/export_parts.rs), which must hold in both builds, and the CLI's
 #    STEP cases (tests/export_step.rs: closed forms to 1e-6, faces per
-#    surface type, R9.1's header, byte-identical exports, one case per STEP
-#    error), and the CLI's merge sweep (tests/export_merges.rs: every
-#    template's and fixture's fin set, lug, button and inner part merged, in
-#    STL, 3MF and STEP). Debug profile, so it shares the build `make
-#    bin-step` makes.
+#    surface type, R9.1's header, byte-identical exports, a loose merge, one
+#    case per STEP error), and the CLI's merge sweep
+#    (tests/export_merges.rs: every template's and fixture's fin set, lug,
+#    button and inner part merged, in STL, 3MF and STEP). Debug profile, so
+#    it shares the build `make bin-step` makes.
 #
 # Reads RW_OCCT_ROOT and RW_OCCT_LINK as the crate's build script does. The
 # report goes to stdout and, in CI, to the job summary.

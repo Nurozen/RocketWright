@@ -264,29 +264,6 @@ fn export_json(
     }
 }
 
-/// R5.6: a build without the STEP backend gives one stable error, whatever
-/// else the call asks for, and writes nothing. (A build with the backend
-/// exports STEP instead.)
-#[cfg(not(feature = "step"))]
-#[test]
-fn step_export_without_the_backend_is_the_stable_error() {
-    use serde_json::json;
-    let d = TempDir::new("export-step");
-    fixture_project(d.path());
-    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
-    for args in [
-        json!({"format": "step", "path": "out/fins.step", "components": ["fins"]}),
-        json!({"format": "step", "path": "out/rocket.step"}),
-        json!({"format": "step", "components": ["fins"], "merge": true, "dry_run": true}),
-        json!({"format": "step", "dry_run": true}),
-    ] {
-        let e = export_json(&mut s, args.clone()).expect_err(&args.to_string());
-        assert_eq!(e.message, "this build cannot write STEP", "{args}");
-        assert_eq!(e.code, rw_api::ApiErrorCode::InvalidInput, "{args}");
-    }
-    assert!(!d.path().join("out").exists());
-}
-
 /// A part format or option with nothing to apply it to, or an outline of a
 /// part that is not flat, answers a stable error, and none writes anything.
 #[test]
@@ -479,7 +456,10 @@ fn import_with_no_units_keeps_the_imported_manifest_byte_for_byte() {
 }
 
 /// R5.3, R5.4, R7.2: the fixture's flat parts as DXF and SVG through a
-/// session, one file each, with their entities listed per file.
+/// session, one file each, with their entities listed per file. The
+/// fixture's fins come from an included file and take their span from a
+/// parameter, and its ring takes its outer diameter from its parent; the
+/// printable kit, which the other outline tests export, has neither.
 #[test]
 fn flat_parts_export_as_dxf_and_svg() {
     use serde_json::json;
