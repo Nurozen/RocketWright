@@ -3,16 +3,19 @@
 //! result is held against the kit's closed-form sizes and volumes. The model
 //! is evaluated from the fixture's source, embedded at compile time.
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
 use std::f64::consts::PI;
 
-use rw_geom::segments::circle_segments;
-use rw_model::{
-    EvalComponent, EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval,
-    parse_source_with_warnings,
+use fixtures::{
+    TOL, component, component_mut, ctx, ids, kit, mesh_planned as meshed, planned, request,
+    within_bound,
 };
-use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
+use rw_geom::segments::circle_segments;
+use rw_model::{EvalShape, EvaluatedModel};
 use rw_solid::place::Rest;
-use rw_solid::produce::{ProduceCtx, produce};
+use rw_solid::produce::produce;
 use rw_solid::tree::{IDENTITY, Op, apply, bounds, rot_x, snap_angle};
 use rw_solid::write::stl::stl;
 use rw_solid::{
@@ -20,36 +23,6 @@ use rw_solid::{
     PlannedSolid, SolidErrorKind, Topology, plan,
 };
 use serde_json::Value;
-
-const TOL: f64 = 0.01;
-
-fn kit() -> EvaluatedModel {
-    let text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/printable-kit/rocket.rw.toml"
-    ));
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("kit source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    let model = eval(&set, &EvalOptions::default());
-    assert_eq!(model.components.len(), 14, "{:#?}", model.diagnostics);
-    model
-}
-
-fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
-    model.components.iter().find(|c| c.id == id).expect(id)
-}
-
-fn request(id: &str) -> PartRequest {
-    PartRequest {
-        components: vec![id.to_string()],
-        ..PartRequest::default()
-    }
-}
-
-fn planned(model: &EvaluatedModel, request: &PartRequest) -> ExportPlan {
-    plan(model, request, BuildCaps::default()).unwrap_or_else(|e| panic!("{e}"))
-}
 
 /// The one solid of a plan, checked for the shape every tracer plan has.
 fn one_solid<'a>(p: &'a ExportPlan, id: &str, ext: &str) -> &'a PlannedSolid {
@@ -65,25 +38,6 @@ fn one_solid<'a>(p: &'a ExportPlan, id: &str, ext: &str) -> &'a PlannedSolid {
     assert_eq!(s.instance, None);
     assert_eq!(s.expect, Topology::SIMPLE);
     s
-}
-
-fn meshed(s: &PlannedSolid) -> MeshSolid {
-    let opts = MeshOptions {
-        tolerance_mm: TOL,
-        segments: s.segments,
-    };
-    evaluate(&s.placed(), &opts).unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// R3.4: the mesh volume is within `2 x tolerance x area` of the analytic one.
-fn within_bound(solid: &MeshSolid, analytic: f64) {
-    let bound = 2.0 * TOL * solid.area;
-    let off = (solid.volume - analytic).abs();
-    assert!(
-        off <= bound,
-        "volume {} is {off} from {analytic}, bound {bound}",
-        solid.volume
-    );
 }
 
 /// One of the kit's revolved parts in `print` placement: R8's size within
@@ -185,11 +139,7 @@ fn place_print_rests_exactly_on_the_bed_at_any_station() {
     // still exactly on z = 0, because the part is one revolve in the body
     // frame under one exact quarter turn and one shift.
     let mut model = kit();
-    let c = model
-        .components
-        .iter_mut()
-        .find(|c| c.id == "coupler")
-        .unwrap();
+    let c = component_mut(&mut model, "coupler");
     c.x_fore = 0.280_123_456_7;
     c.x_aft = c.x_fore + 0.030_123_4;
     if let EvalShape::Coupler { length, .. } = &mut c.shape {
@@ -206,23 +156,16 @@ fn place_print_rests_exactly_on_the_bed_at_any_station() {
 }
 
 #[test]
-fn plan_kit_coupler_matches_the_table() {
-    revolved_kit_part("coupler", 94.0, 90.0, 30.0, 17_341.6);
-}
-
-#[test]
-fn plan_kit_bulkhead_matches_the_table() {
-    revolved_kit_part("bulkhead", 94.0, 0.0, 6.0, 41_638.7);
-}
-
-#[test]
-fn plan_kit_mount_matches_the_table() {
-    revolved_kit_part("mount", 38.0, 36.0, 106.0, 12_321.3);
-}
-
-#[test]
-fn plan_kit_ring_aft_matches_the_table() {
-    revolved_kit_part("ring_aft", 94.0, 38.0, 6.0, 34_834.0);
+fn plan_kit_revolved_parts_match_the_table() {
+    // id, od, bore, length (mm), the table's volume (mm^3).
+    for (id, od, bore, length, volume) in [
+        ("coupler", 94.0, 90.0, 30.0, 17_341.6),
+        ("bulkhead", 94.0, 0.0, 6.0, 41_638.7),
+        ("mount", 38.0, 36.0, 106.0, 12_321.3),
+        ("ring_aft", 94.0, 38.0, 6.0, 34_834.0),
+    ] {
+        revolved_kit_part(id, od, bore, length, volume);
+    }
 }
 
 /// The plain tube of the table, without its slots.
@@ -315,7 +258,6 @@ fn plan_kit_ring_fwd_has_its_three_vent_holes() {
 #[test]
 fn plan_several_ids_give_a_solid_and_a_file_each() {
     let model = kit();
-    let ids = |list: &[&str]| -> Vec<String> { list.iter().map(|s| (*s).to_string()).collect() };
     // An id listed twice is taken once; the order is the caller's.
     let r = PartRequest {
         components: ids(&["body", "fins", "ring_fwd", "fins"]),
@@ -396,11 +338,7 @@ fn plan_several_ids_give_a_solid_and_a_file_each() {
     assert_eq!(e.component.as_deref(), Some("body"));
     // So is an error from a part's producer: a coupler with no wall.
     let mut no_wall = kit();
-    let c = no_wall
-        .components
-        .iter_mut()
-        .find(|c| c.id == "coupler")
-        .unwrap();
+    let c = component_mut(&mut no_wall, "coupler");
     if let EvalShape::Coupler { od, id, .. } = &mut c.shape {
         *id = *od;
     }
@@ -564,10 +502,7 @@ fn place_design_keeps_the_body_frame() {
 #[test]
 fn produce_kit_fin_instances_are_rebuilt_from_rounded_angles() {
     let model = kit();
-    let ctx = ProduceCtx {
-        model: &model,
-        tolerance_mm: TOL,
-    };
+    let ctx = ctx(&model);
     let c = component(&model, "fins");
     let part = produce(&ctx, c).unwrap();
     assert_eq!(part.id, "fins");
@@ -609,10 +544,7 @@ fn produce_kit_fin_instances_are_rebuilt_from_rounded_angles() {
 #[test]
 fn produce_kit_revolved_parts_sit_at_their_stations() {
     let model = kit();
-    let ctx = ProduceCtx {
-        model: &model,
-        tolerance_mm: TOL,
-    };
+    let ctx = ctx(&model);
     // id, fore station, aft station, outer radius: R8's stations are from
     // the fore end of `body`, which is 180 mm from the nose tip.
     for (id, fore, aft, r) in [
@@ -661,10 +593,7 @@ fn produce_kit_revolved_parts_sit_at_their_stations() {
 #[test]
 fn produce_a_kind_with_no_solid_says_so() {
     let model = kit();
-    let ctx = ProduceCtx {
-        model: &model,
-        tolerance_mm: TOL,
-    };
+    let ctx = ctx(&model);
     // A shaped fin is a loft (tests/fins.rs).
     let airfoil = produce(&ctx, component(&model, "fins_airfoil")).unwrap();
     assert!(matches!(airfoil.bodies[0].op, Op::Loft { .. }));
@@ -676,11 +605,7 @@ fn produce_a_kind_with_no_solid_says_so() {
 #[test]
 fn produce_a_tube_with_no_wall_is_not_exportable() {
     let mut model = kit();
-    let c = model
-        .components
-        .iter_mut()
-        .find(|c| c.id == "coupler")
-        .unwrap();
+    let c = component_mut(&mut model, "coupler");
     if let EvalShape::Coupler { od, id, .. } = &mut c.shape {
         *id = *od;
     }
@@ -960,10 +885,6 @@ fn plan_is_blind_to_last_bit_noise_in_the_model() {
             let b = serde_json::to_string(&planned(&noisy, &r)).unwrap();
             assert_eq!(a, b, "merged {ids:?}");
         }
-        let ctx = |m| ProduceCtx {
-            model: m,
-            tolerance_mm: TOL,
-        };
         for id in ["fins", "vents"] {
             let a = produce(&ctx(&model), component(&model, id)).unwrap();
             let b = produce(&ctx(&noisy), component(&noisy, id)).unwrap();

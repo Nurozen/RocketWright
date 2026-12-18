@@ -9,75 +9,22 @@
 //! `fixtures/case4`'s. The sources are embedded at compile time. Lengths
 //! here are millimetres unless a value is handed to the model, which is SI.
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
 use std::f64::consts::PI;
 
-use rw_geom::segments::circle_segments;
-use rw_model::{
-    EvalComponent, EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
+use fixtures::{
+    CASE4, TOL, component, component_mut, ctx, geometry, kit, model_of, tube_volume, within_r3_4,
 };
+use rw_geom::segments::circle_segments;
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::place::Rest;
 use rw_solid::produce::small::{host_radius_mm, launch_lug, rail_button, tube_fin_set};
-use rw_solid::produce::{Part, ProduceCtx, produce};
+use rw_solid::produce::{Part, produce};
 use rw_solid::tree::{IDENTITY, Op, apply, contour_box};
 use rw_solid::{SolidErrorKind, Topology};
 use serde_json::json;
-
-/// The default chord tolerance, millimetres.
-const TOL: f64 = 0.01;
-
-fn evaluated(name: &str, text: &str) -> EvaluatedModel {
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect(name);
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    eval(&set, &EvalOptions::default())
-}
-
-fn kit() -> EvaluatedModel {
-    let model = evaluated(
-        "kit",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/printable-kit/rocket.rw.toml"
-        )),
-    );
-    assert_eq!(model.components.len(), 14, "{:#?}", model.diagnostics);
-    model
-}
-
-fn case4() -> EvaluatedModel {
-    evaluated(
-        "case4",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/case4/rocket.rw.toml"
-        )),
-    )
-}
-
-fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
-    model
-        .components
-        .iter()
-        .find(|c| c.id == id)
-        .unwrap_or_else(|| panic!("no component {id}: {:#?}", model.diagnostics))
-}
-
-fn ctx(model: &EvaluatedModel) -> ProduceCtx<'_> {
-    ProduceCtx {
-        model,
-        tolerance_mm: TOL,
-    }
-}
-
-/// The model's own geometry of a component.
-fn geometry(model: &EvaluatedModel, id: &str) -> rw_geom::ComponentGeometry {
-    rw_geom::build(model)
-        .components
-        .into_iter()
-        .find(|g| g.id == id)
-        .expect("geometry")
-}
 
 /// Every instance of every body in the body frame, meshed with the count of
 /// its own largest radius (R3.2: the parts are off the body axis).
@@ -105,27 +52,6 @@ fn own_radius(node: &rw_solid::tree::Node) -> f64 {
         Op::Revolve { profile } => contour_box(profile).1[1],
         other => panic!("not a revolve: {other:?}"),
     }
-}
-
-/// R3.4 over a set of solids: the summed volume is within `2 x tolerance x
-/// summed area` of `reference`. Prints and returns mesh minus reference.
-fn within_r3_4(what: &str, solids: &[MeshSolid], reference: f64) -> f64 {
-    let volume: f64 = solids.iter().map(|s| s.volume).sum();
-    let area: f64 = solids.iter().map(|s| s.area).sum();
-    let bound = 2.0 * TOL * area;
-    let difference = volume - reference;
-    println!(
-        "{what}: mesh {volume:.3} mm^3, reference {reference:.3} mm^3, difference {difference:+.3} mm^3, bound {bound:.1} mm^3"
-    );
-    assert!(
-        difference.abs() <= bound,
-        "{what}: {volume} is {difference} from {reference}, bound {bound}"
-    );
-    difference
-}
-
-fn tube_volume(od: f64, bore: f64, length: f64) -> f64 {
-    PI * 0.25 * (od * od - bore * bore) * length
 }
 
 #[test]
@@ -228,11 +154,7 @@ fn small_kit_button_stands_on_its_base_on_the_body() {
 #[test]
 fn small_button_with_no_neck_is_two_discs() {
     let mut model = kit();
-    let c = model
-        .components
-        .iter_mut()
-        .find(|c| c.id == "button")
-        .unwrap();
+    let c = component_mut(&mut model, "button");
     c.shape = serde_json::from_value(json!({ "type": "rail_button", "od": 0.011,
         "id": 0.0, "height": 0.01, "base_height": 0.0025, "flange_height": 0.0025 }))
     .unwrap();
@@ -250,7 +172,7 @@ fn small_button_with_no_neck_is_two_discs() {
 
 #[test]
 fn small_case4_tube_fins_are_six_tubes_round_the_body() {
-    let model = case4();
+    let model = model_of(CASE4);
     let c = component(&model, "tube_fin_set");
     let part = tube_fin_set(&ctx(&model), c).unwrap();
     assert_eq!(produce(&ctx(&model), c).unwrap(), part);
@@ -299,7 +221,7 @@ fn small_producers_refuse_what_they_cannot_build() {
     }
     // A lug with no wall has no volume.
     let mut model = kit();
-    let c = model.components.iter_mut().find(|c| c.id == "lug").unwrap();
+    let c = component_mut(&mut model, "lug");
     c.shape = serde_json::from_value(
         json!({ "type": "launch_lug", "length": 0.04, "od": 0.01, "id": 0.01 }),
     )
@@ -308,11 +230,7 @@ fn small_producers_refuse_what_they_cannot_build() {
     assert_eq!(e.kind, SolidErrorKind::NotExportable, "{e}");
     assert_eq!(e.component.as_deref(), Some("lug"));
     // A button with no height has none either.
-    let c = model
-        .components
-        .iter_mut()
-        .find(|c| c.id == "button")
-        .unwrap();
+    let c = component_mut(&mut model, "button");
     c.shape = serde_json::from_value(json!({ "type": "rail_button", "od": 0.011,
         "id": 0.006, "height": 0.0, "base_height": 0.0, "flange_height": 0.0 }))
     .unwrap();
@@ -330,8 +248,7 @@ fn small_producers_refuse_what_they_cannot_build() {
 /// base, so its radius at station `x` is `x / 4`.
 #[test]
 fn small_parts_on_a_cone_stand_where_the_model_puts_them() {
-    let model = evaluated(
-        "cone",
+    let model = model_of(
         r#"
 schema = 1
 name = "Cone parts"
@@ -469,7 +386,7 @@ thickness = "2 mm"
         ("fore, -30 mm", parts("fore", "-30 mm"), ""),
     ];
     for (what, parts, before) in cases {
-        let model = evaluated(what, &format!("{body}{before}{parts}"));
+        let model = model_of(&format!("{body}{before}{parts}"));
         let r = |m: &rw_solid::tree::Mat34| (m[1][3] * m[1][3] + m[2][3] * m[2][3]).sqrt();
         for id in ["tubes", "lug"] {
             let c = component(&model, id);

@@ -4,52 +4,17 @@
 //! design places, and the row of a 3MF file that is longer than the bed
 //! (`RW-W306`).
 
-use rw_model::{
-    Diagnostic, EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
-};
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{GROOVE, KIT, SPLIT_BODY, ids, kit_plus, kit_vents, model_ok, settled};
+use rw_model::{Diagnostic, EvaluatedModel};
 use rw_solid::diag::{SolidFacts, W_BED_ROW, W_LOOSE_PARTS, export_warnings};
-use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
-use rw_solid::{BuildCaps, ExportPlan, PartFormat, PartRequest, Placement, plan};
+use rw_solid::{PartFormat, PartRequest, Placement};
 
-const KIT: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/printable-kit/rocket.rw.toml"
-));
-
-fn model_of(text: &str) -> EvaluatedModel {
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("kit source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    let model = eval(&set, &EvalOptions::default());
-    assert!(
-        model
-            .diagnostics
-            .iter()
-            .all(|d| !d.code.starts_with("RW-E")),
-        "{:#?}",
-        model.diagnostics
-    );
-    model
-}
-
-/// The kit with its vents replaced by `cuts`.
-fn kit_vents(cuts: &str) -> EvaluatedModel {
-    let vents = &KIT[KIT.find("[c.vents]").unwrap()..KIT.find("[c.boattail]").unwrap()];
-    model_of(&KIT.replacen(vents, &format!("{cuts}\n"), 1))
-}
-
-/// The coaxial groove of finding C9: the forward ring falls into two rings.
-const GROOVE: &str = "[c.groove]\ntype = \"centering_ring\"\n\
-    attach = { to = \"ring_fwd.fore\", at = \"fore\" }\ncut = true\n\
-    length = \"6 mm\"\nod = \"70 mm\"\nid = \"60 mm\"\n";
-
-/// A 2 mm disc right through the body tube, 10 mm into the coupler.
-const SPLIT_BODY: &str = "[c.split]\ntype = \"bulkhead\"\ncut = true\nod = \"200 mm\"\n\
-    length = \"2 mm\"\nattach = { to = \"coupler.fore\", at = \"fore\", offset = \"10 mm\" }\n";
-
-fn request(ids: &[&str], format: PartFormat) -> PartRequest {
+fn request(list: &[&str], format: PartFormat) -> PartRequest {
     PartRequest {
-        components: ids.iter().map(|s| (*s).to_string()).collect(),
+        components: ids(list),
         format,
         ..PartRequest::default()
     }
@@ -57,20 +22,7 @@ fn request(ids: &[&str], format: PartFormat) -> PartRequest {
 
 /// Plan, evaluate, settle, and the warnings, as the session finds them.
 fn warnings(model: &EvaluatedModel, request: &PartRequest) -> Vec<Diagnostic> {
-    let mut p: ExportPlan =
-        plan(model, request, BuildCaps::default()).unwrap_or_else(|e| panic!("{e}"));
-    let mut meshes: Vec<MeshSolid> = p
-        .solids
-        .iter()
-        .map(|s| {
-            let opts = MeshOptions {
-                tolerance_mm: p.options.tolerance_mm,
-                segments: s.segments,
-            };
-            evaluate(&s.placed(), &opts).unwrap_or_else(|e| panic!("{}: {e}", s.name))
-        })
-        .collect();
-    p.settle(&mut meshes).unwrap_or_else(|e| panic!("{e}"));
+    let (p, meshes) = settled(model, request);
     let facts: Vec<SolidFacts> = p
         .solids
         .iter()
@@ -95,7 +47,7 @@ const HANGS: &str = "keep their places in the design";
 /// mesh format.
 #[test]
 fn loose_pieces_above_the_bed_are_named_in_the_warning() {
-    let model = model_of(&format!("{KIT}\n{SPLIT_BODY}"));
+    let model = kit_plus(SPLIT_BODY);
     for format in [PartFormat::Stl, PartFormat::ThreeMf] {
         let d = warnings(&model, &request(&["body"], format));
         let loose = with(&d, W_LOOSE_PARTS);
@@ -145,7 +97,7 @@ fn loose_pieces_on_the_bed_and_in_a_drawing_do_not_hang() {
 /// ring keeps its place 88 mm above the aft one.
 #[test]
 fn a_merge_of_parts_that_do_not_touch_says_which_hang() {
-    let model = model_of(KIT);
+    let model = model_ok(KIT);
     let mut r = request(&["ring_fwd", "ring_aft"], PartFormat::Stl);
     r.merge = true;
     let d = warnings(&model, &r);
@@ -163,7 +115,7 @@ fn a_merge_of_parts_that_do_not_touch_says_which_hang() {
 /// than the bed is RW-W306, naming the bed and the row's length.
 #[test]
 fn a_row_longer_than_the_bed_is_warned() {
-    let model = model_of(KIT);
+    let model = model_ok(KIT);
     // Ø98 body, Ø94 coupler, Ø94 bulkhead: 98 + 94 + 94 + 2 x 10 = 306 mm.
     let ids = ["body", "coupler", "bulkhead"];
     let d = warnings(&model, &request(&ids, PartFormat::ThreeMf));
@@ -198,7 +150,7 @@ fn a_row_longer_than_the_bed_is_warned() {
 
 #[test]
 fn a_merge_split_by_its_parents_own_shoulder_names_the_parent() {
-    let model = model_of(
+    let model = model_ok(
         "[c.tr]\ntype = \"transition\"\nshape = \"conical\"\nlength = \"100 mm\"\n\
          fore_od = \"100 mm\"\naft_od = \"60 mm\"\nthickness = \"2 mm\"\n\
          aft_shoulder = { length = \"50 mm\", od = \"56 mm\", thickness = \"2 mm\" }\n\

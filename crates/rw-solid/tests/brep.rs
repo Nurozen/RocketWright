@@ -6,8 +6,8 @@
 //!   It fixes the format the native walker reads. `all_ops.json` is the same
 //!   program as text.
 //! - `tests/brep/<name>.json` is a program snapshot: one operation per line.
-//!   `tree_*` are lowered from the committed trees of `tests/trees/`, `kit_*`
-//!   from the printable kit through the producers.
+//!   `tree_*` are lowered from the committed trees (`support/trees.rs`),
+//!   `kit_*` from the printable kit through the producers.
 //!
 //! To accept a change, or to add a snapshot: `RW_BLESS=1 cargo test -p
 //! rw-solid --test brep`, then read the diff. A changed `all_ops.brep`
@@ -19,16 +19,20 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 #[path = "support/case.rs"]
-#[allow(dead_code)]
 mod case;
+#[path = "support/fin.rs"]
+mod fin;
+#[path = "support/fixtures.rs"]
+mod fixtures;
+#[path = "support/trees.rs"]
+mod trees;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use fixtures::{TOL, blessing, component, crate_dir, ctx, kit, polygon, revolve, tree_of, tube};
 use rw_geom::sample::sample_adaptive;
-use rw_model::{
-    EvalComponent, EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
-};
+use rw_model::EvaluatedModel;
 use rw_solid::brep::{
     BREP_MAGIC, BREP_VERSION, BrepOp, BrepProgram, BrepSeg, Primitive, Surface, code, lower,
 };
@@ -36,27 +40,16 @@ use rw_solid::fuse::merge;
 use rw_solid::produce::cut::cut_children;
 use rw_solid::produce::revolved::section;
 use rw_solid::produce::slot::tab_slots;
-use rw_solid::produce::{ProduceCtx, produce};
 use rw_solid::tree::{
     Contour2, IDENTITY, LoftSection, Mat34, Node, Op, Point2, Region2, Seg2, compose, contour_mm,
     quarter_turns_y, rot_z, translation,
 };
 use rw_solid::{BuildCaps, PartRequest, SolidErrorKind, plan};
 
-const TOL: f64 = 0.01;
-
 // ---------------------------------------------------------------- helpers
-
-fn crate_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
 
 fn fixture(name: &str) -> PathBuf {
     crate_dir().join("tests/brep").join(name)
-}
-
-fn blessing() -> bool {
-    std::env::var("RW_BLESS").ok().as_deref() == Some("1")
 }
 
 /// Lowers a tree and holds the program to what every lowered program must
@@ -220,16 +213,6 @@ fn path(start: Point2, segs: Vec<Seg2>) -> Contour2 {
     Contour2::Path { start, segs }
 }
 
-fn polygon(points: &[Point2]) -> Contour2 {
-    let mut segs: Vec<Seg2> = points[1..].iter().map(|p| line(*p)).collect();
-    segs.push(line(points[0]));
-    path(points[0], segs)
-}
-
-fn revolve(id: &str, profile: Contour2) -> Node {
-    node(id, Some(id), Op::Revolve { profile })
-}
-
 fn extrude(id: &str, outer: Contour2, holes: Vec<Contour2>, height: f64) -> Node {
     node(
         id,
@@ -308,37 +291,6 @@ fn ogive_profile() -> Contour2 {
             },
         ],
     )
-}
-
-fn kit() -> EvaluatedModel {
-    let text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/printable-kit/rocket.rw.toml"
-    ));
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("kit source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    eval(&set, &EvalOptions::default())
-}
-
-fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
-    model.components.iter().find(|c| c.id == id).expect(id)
-}
-
-fn ctx(model: &EvaluatedModel) -> ProduceCtx<'_> {
-    ProduceCtx {
-        model,
-        tolerance_mm: TOL,
-    }
-}
-
-/// The one body of a kit component in the body frame as its producer builds
-/// it, before cuts, slots and placement.
-fn produced(model: &EvaluatedModel, id: &str) -> Node {
-    let ctx = ctx(model);
-    let part = produce(&ctx, component(model, id)).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(part.bodies.len(), 1, "{id}");
-    part.body_at(0, 0).expect(id)
 }
 
 /// A kit component's typed meridian, revolved: the section a shell producer
@@ -521,9 +473,7 @@ fn brep_a_clockwise_contour_lowers_to_the_same_program() {
 
 #[test]
 fn brep_revolved_sampled_curve_lowers_to_fit_points_check_points_and_tolerance() {
-    let text =
-        std::fs::read_to_string(crate_dir().join("tests/trees/revolve_sampled.json")).unwrap();
-    let case: case::Case = serde_json::from_str(&text).unwrap();
+    let case = trees::file("revolve_sampled");
     let Op::Revolve {
         profile: Contour2::Path { segs, .. },
     } = &case.tree.op
@@ -657,15 +607,6 @@ fn brep_a_short_sampled_segment_is_fitted_through_all_its_samples() {
     assert_eq!(spline(&[0.0, 1.0, 1.4, 1.3, 1.0, 0.0]), (4, 2));
 }
 
-#[test]
-fn brep_a_profile_below_its_axis_is_refused() {
-    let below = polygon(&[[0.0, -1.0], [10.0, -1.0], [10.0, 5.0], [0.0, 5.0]]);
-    let e = lower(&revolve("tube", below), TOL).unwrap_err();
-    assert_eq!(e.kind, SolidErrorKind::InvalidTree);
-    assert_eq!(e.node.as_deref(), Some("tube"));
-    assert_eq!(e.component.as_deref(), Some("tube"));
-}
-
 // ---------------------------------------------------------------- extrude
 
 #[test]
@@ -771,15 +712,6 @@ fn brep_extrude_keeps_lines_arcs_and_samples_as_plane_cylinder_and_spline() {
             Extrusion, Plane, Plane, Cylinder, Plane, Plane, Plane, Plane
         ]
     );
-}
-
-#[test]
-fn brep_an_extrude_without_height_is_refused() {
-    for height in [0.0, -2.0, f64::NAN] {
-        let e = lower(&disc("pad", [0.0, 0.0], 3.0, height), TOL).unwrap_err();
-        assert_eq!(e.kind, SolidErrorKind::InvalidTree, "{height}");
-        assert_eq!(e.node.as_deref(), Some("pad"));
-    }
 }
 
 // ---------------------------------------------------------------- loft
@@ -983,10 +915,6 @@ fn brep_a_loft_whose_stations_do_not_match_is_refused() {
 
 // ---------------------------------------------------------------- booleans
 
-fn tube(id: &str, x0: f64, x1: f64, ro: f64, ri: f64) -> Node {
-    revolve(id, polygon(&[[x0, ri], [x1, ri], [x1, ro], [x0, ro]]))
-}
-
 #[test]
 fn brep_union_lowers_to_fuse_followed_by_unify() {
     let joined = node(
@@ -1099,15 +1027,6 @@ fn brep_a_boolean_of_one_part_lowers_to_that_part() {
     }
 }
 
-#[test]
-fn brep_an_empty_boolean_is_refused() {
-    for op in [Op::Union(vec![]), Op::Intersection(vec![])] {
-        let e = lower(&node("nothing", Some("body"), op), TOL).unwrap_err();
-        assert_eq!(e.kind, SolidErrorKind::InvalidTree);
-        assert_eq!(e.node.as_deref(), Some("nothing"));
-    }
-}
-
 // ---------------------------------------------------------------- transform
 
 #[test]
@@ -1128,19 +1047,6 @@ fn brep_transform_lowers_to_a_rigid_transform_after_its_child() {
             component: Some("pad".into())
         }
     );
-}
-
-#[test]
-fn brep_a_transform_that_is_not_rigid_is_refused() {
-    let mut scale = IDENTITY;
-    scale[1][1] = 2.0;
-    let mut mirror = IDENTITY;
-    mirror[2][2] = -1.0;
-    for m in [scale, mirror] {
-        let e = lower(&disc("pad", [0.0, 0.0], 5.0, 4.0).moved(m), TOL).unwrap_err();
-        assert_eq!(e.kind, SolidErrorKind::InvalidTree);
-        assert_eq!(e.node.as_deref(), Some("pad/placed"));
-    }
 }
 
 // ---------------------------------------------------------------- refusals
@@ -1189,19 +1095,64 @@ fn brep_a_tolerance_that_is_not_positive_is_refused() {
     }
 }
 
+/// Trees the lowering refuses as invalid, naming the node at fault: a
+/// revolve profile below its axis, an extrude without height, an empty
+/// union or intersection, a transform that is not rigid (a scale, a
+/// mirror), an open contour; and a contour that encloses nothing.
 #[test]
-fn brep_an_open_contour_is_refused_with_the_node_named() {
+fn brep_invalid_trees_are_refused_naming_the_node() {
+    let below = polygon(&[[0.0, -1.0], [10.0, -1.0], [10.0, 5.0], [0.0, 5.0]]);
     let open = path(
         [0.0, 0.0],
         vec![line([10.0, 0.0]), line([10.0, 5.0]), line([0.0, 5.0])],
     );
-    let e = lower(&extrude("plate", open, vec![], 2.0), TOL).unwrap_err();
-    assert_eq!(e.kind, SolidErrorKind::InvalidTree);
-    assert_eq!(e.node.as_deref(), Some("plate"));
-    // A contour that encloses nothing.
     let flat = path([0.0, 0.0], vec![line([10.0, 0.0]), line([0.0, 0.0])]);
-    let e = lower(&extrude("plate", flat, vec![], 2.0), TOL).unwrap_err();
-    assert_eq!(e.kind, SolidErrorKind::InvalidTree);
+    let mut scale = IDENTITY;
+    scale[1][1] = 2.0;
+    let mut mirror = IDENTITY;
+    mirror[2][2] = -1.0;
+    // What, the tree, and the node and component the error names.
+    let mut cases: Vec<(String, Node, Option<&str>, Option<&str>)> = vec![(
+        "a profile below its axis".into(),
+        revolve("tube", below),
+        Some("tube"),
+        Some("tube"),
+    )];
+    for height in [0.0, -2.0, f64::NAN] {
+        let pad = disc("pad", [0.0, 0.0], 3.0, height);
+        cases.push((format!("height {height}"), pad, Some("pad"), None));
+    }
+    for op in [Op::Union(vec![]), Op::Intersection(vec![])] {
+        let what = format!("{op:?}");
+        cases.push((
+            what,
+            node("nothing", Some("body"), op),
+            Some("nothing"),
+            None,
+        ));
+    }
+    for (what, m) in [("a scale", scale), ("a mirror", mirror)] {
+        let placed = disc("pad", [0.0, 0.0], 5.0, 4.0).moved(m);
+        cases.push((what.into(), placed, Some("pad/placed"), None));
+    }
+    let plate = |outer| extrude("plate", outer, vec![], 2.0);
+    cases.push(("an open contour".into(), plate(open), Some("plate"), None));
+    cases.push((
+        "a contour that encloses nothing".into(),
+        plate(flat),
+        None,
+        None,
+    ));
+    for (what, tree, at, component) in cases {
+        let e = lower(&tree, TOL).unwrap_err();
+        assert_eq!(e.kind, SolidErrorKind::InvalidTree, "{what}");
+        if at.is_some() {
+            assert_eq!(e.node.as_deref(), at, "{what}");
+        }
+        if component.is_some() {
+            assert_eq!(e.component.as_deref(), component, "{what}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------- marks
@@ -1867,51 +1818,31 @@ fn brep_byte_fixture_is_pinned() {
 #[test]
 fn brep_snapshots_of_the_committed_trees() {
     let mut seen = 0;
-    let mut entries: Vec<PathBuf> = std::fs::read_dir(crate_dir().join("tests/trees"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .collect();
-    entries.sort();
-    for path in entries {
-        let text = std::fs::read_to_string(&path).unwrap();
-        let case: case::Case = serde_json::from_str(&text).unwrap();
+    for case in trees::cases() {
         let program = lowered(&case.tree);
         snapshot(&format!("tree_{}", case.name), &program);
         seen += 1;
     }
-    assert!(seen >= 8, "{seen} trees");
+    assert_eq!(seen, 13, "{seen} trees");
 }
 
 #[test]
-fn brep_snapshot_kit_body_tube() {
-    let program = lowered(&produced(&kit(), "body"));
-    // Bore, two flat ends, outer wall.
-    assert_eq!(
-        census(&program),
-        counts(&[(Surface::Plane, 2), (Surface::Cylinder, 2)])
-    );
-    snapshot("kit_body_tube", &program);
-}
-
-#[test]
-fn brep_snapshot_kit_ring_fwd() {
-    let program = lowered(&produced(&kit(), "ring_fwd"));
-    assert_eq!(
-        census(&program),
-        counts(&[(Surface::Plane, 2), (Surface::Cylinder, 2)])
-    );
-    snapshot("kit_ring_fwd", &program);
-}
-
-#[test]
-fn brep_snapshot_kit_coupler() {
-    let program = lowered(&produced(&kit(), "coupler"));
-    assert_eq!(
-        census(&program),
-        counts(&[(Surface::Plane, 2), (Surface::Cylinder, 2)])
-    );
-    snapshot("kit_coupler", &program);
+fn brep_snapshot_kit_tubes() {
+    let model = kit();
+    for (id, name) in [
+        ("body", "kit_body_tube"),
+        ("ring_fwd", "kit_ring_fwd"),
+        ("coupler", "kit_coupler"),
+    ] {
+        let program = lowered(&tree_of(&model, id));
+        // Bore, two flat ends, outer wall.
+        assert_eq!(
+            census(&program),
+            counts(&[(Surface::Plane, 2), (Surface::Cylinder, 2)]),
+            "{id}"
+        );
+        snapshot(name, &program);
+    }
 }
 
 /// B5 `fins`: the kit's fin as an export writes it, flat on the bed. The
@@ -1945,7 +1876,7 @@ fn brep_snapshot_kit_ring_with_vents() {
     let (tree, cuts) = cut_children(
         &ctx(&model),
         component(&model, "ring_fwd"),
-        produced(&model, "ring_fwd"),
+        tree_of(&model, "ring_fwd"),
     )
     .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(cuts, 3);
@@ -1969,7 +1900,7 @@ fn brep_snapshot_kit_body_with_slots() {
     let (tree, slots) = tab_slots(
         &ctx(&model),
         component(&model, "body"),
-        produced(&model, "body"),
+        tree_of(&model, "body"),
         0.0,
         &[],
     )
