@@ -281,9 +281,9 @@ fn failed(message: impl Into<String>) -> SolidError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::check::{bounds, part_count, signed_volume, surface_area};
+    use crate::mesh::check::{bounds, part_count, signed_volume};
     use crate::mesh::{MeshOptions, evaluate};
-    use crate::tree::{Contour2, Node, Op, Seg2};
+    use crate::test_support::{self, TETRAHEDRON, cuboid, joined, solid};
 
     const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
 
@@ -484,65 +484,14 @@ mod tests {
             .collect()
     }
 
-    /// A mesh as an evaluated solid, measured but not checked.
-    fn solid(positions: Vec<[f64; 3]>, triangles: Vec<[u32; 3]>) -> MeshSolid {
-        MeshSolid {
-            volume: signed_volume(&positions, &triangles),
-            area: surface_area(&positions, &triangles),
-            bbox: bounds(&positions).unwrap(),
-            parts: part_count(&positions, &triangles).unwrap_or(0),
-            positions,
-            triangles,
-        }
-    }
-
-    /// A box from `min`, `size` along each axis, outward winding.
-    fn cuboid(min: [f64; 3], size: [f64; 3]) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
-        let mut positions = Vec::new();
-        for z in [min[2], min[2] + size[2]] {
-            for y in [min[1], min[1] + size[1]] {
-                for x in [min[0], min[0] + size[0]] {
-                    positions.push([x, y, z]);
-                }
-            }
-        }
-        let triangles = vec![
-            [0, 2, 3],
-            [0, 3, 1],
-            [4, 5, 7],
-            [4, 7, 6],
-            [0, 1, 5],
-            [0, 5, 4],
-            [2, 6, 7],
-            [2, 7, 3],
-            [0, 4, 6],
-            [0, 6, 2],
-            [1, 3, 7],
-            [1, 7, 5],
-        ];
-        (positions, triangles)
-    }
-
     fn box_solid(min: [f64; 3], size: [f64; 3]) -> MeshSolid {
         let (p, t) = cuboid(min, size);
         solid(p, t)
     }
 
-    /// Two meshes as one, the second's indexes moved past the first's.
-    fn joined(
-        (mut p, mut t): (Vec<[f64; 3]>, Vec<[u32; 3]>),
-        (p2, t2): (Vec<[f64; 3]>, Vec<[u32; 3]>),
-    ) -> MeshSolid {
-        let base = u32::try_from(p.len()).unwrap();
-        p.extend(p2);
-        t.extend(t2.iter().map(|tri| tri.map(|i| i + base)));
-        solid(p, t)
-    }
-
     /// A tetrahedron on four points, wound to face out.
     fn tetrahedron(points: [[f64; 3]; 4]) -> MeshSolid {
-        let triangles = vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]];
-        let s = solid(points.to_vec(), triangles);
+        let s = solid(points.to_vec(), TETRAHEDRON.to_vec());
         if s.volume > 0.0 {
             return s;
         }
@@ -552,26 +501,11 @@ mod tests {
 
     /// The 98 x 94 mm tube, 40 mm long, through the real backend.
     fn tube() -> MeshSolid {
-        let node = Node::new(
-            "body",
-            Some("body"),
-            Op::Revolve {
-                profile: Contour2::Path {
-                    start: [0.0, 47.0],
-                    segs: vec![
-                        Seg2::Line { to: [40.0, 47.0] },
-                        Seg2::Line { to: [40.0, 49.0] },
-                        Seg2::Line { to: [0.0, 49.0] },
-                        Seg2::Line { to: [0.0, 47.0] },
-                    ],
-                },
-            },
-        );
         let opts = MeshOptions {
             tolerance_mm: 0.01,
             segments: 156,
         };
-        evaluate(&node, &opts).unwrap()
+        evaluate(&test_support::tube(), &opts).unwrap()
     }
 
     fn object<'a>(name: &'a str, solid: &'a MeshSolid, offset_mm: [f64; 3]) -> ThreeMfObject<'a> {
@@ -921,7 +855,8 @@ mod tests {
         // Two boxes that share one edge and no vertex index: closed as
         // written, but a reader that welds positions finds four triangles on
         // that edge.
-        let edge = joined(cuboid([0.0; 3], unit), cuboid([1.0, 1.0, 0.0], unit));
+        let (p, t) = joined(cuboid([0.0; 3], unit), cuboid([1.0, 1.0, 0.0], unit));
+        let edge = solid(p, t);
         check_closed(&edge.positions, &edge.triangles).unwrap();
         let e = threemf_model(&[object("pair", &edge, [0.0; 3])], &META).unwrap_err();
         assert_eq!(e.kind, SolidErrorKind::CheckFailed);
@@ -944,7 +879,8 @@ mod tests {
 
         // Two boxes that meet at one corner stay closed when welded, as they
         // are to a slicer, and are written as given.
-        let corner = joined(cuboid([0.0; 3], unit), cuboid(unit, unit));
+        let (p, t) = joined(cuboid([0.0; 3], unit), cuboid(unit, unit));
+        let corner = solid(p, t);
         let file = threemf_model(&[object("corner", &corner, [0.0; 3])], &META).unwrap();
         let read = &read_objects(&parse(&file.text))[0];
         assert_eq!(read.positions.len(), 16);

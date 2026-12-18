@@ -8,10 +8,11 @@
 import type { ExportFileRequest, schema } from "@rw/contracts";
 import { DEFAULT_PANEL, partRequest } from "../fabricate/model.ts";
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RpcLike } from "../../state/rpc.ts";
-import { createAppStore, type AppStore } from "../../state/store.ts";
+import type { AppStore } from "../../state/store.ts";
+import { byTestId as q, renderInto, unmountAll } from "../../testing/render.tsx";
+import { approvalOf, fakeExportClient, OPTIONS as KIT_OPTIONS, sha, storeWith, WRITABLE as KIT_WRITABLE, type ExportCall as Call } from "../fabricate/fixtures.ts";
 import { ComponentTreeSlot } from "./AssemblyPage.tsx";
 import { clearQuickAnswer, clearQuickPictures, QuickExport, QuickExportContext, type WriteParts } from "./QuickExport.tsx";
 import { browserExportRefusal } from "../../host/browserHost.ts";
@@ -28,19 +29,15 @@ vi.mock("../../render/solidThumbs.ts", () => ({
   },
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-const sha = (c: string) => c.repeat(64);
-
 const COMPONENTS = [
   { id: "body", name: "Body tube", shape: { type: "body_tube" }, instances: [{}], children: [] },
   { id: "fins", name: "Fins", shape: { type: "trapezoidal_fin_set" }, instances: [{}, {}, {}], attach: { to: "body.aft" }, parent: "body", children: [] },
   { id: "ring", name: "Forward ring", shape: { type: "centering_ring" }, instances: [{}], attach: { to: "body.aft" }, parent: "body", children: [] },
 ] as unknown as schema.EvalComponent[];
 
-const OPTIONS: schema.ExportOptionsUsed = { placement: "print", tolerance_mm: 0.01, tab_slots: true, slot_clearance_mm: 0, instances: "one", merge: false, include_children: false, min_wall_mm: 0.8, bed_mm: [256, 256, 256] };
+const OPTIONS: schema.ExportOptionsUsed = { ...KIT_OPTIONS, include_children: false };
 const ALL_WRITABLE: schema.ExportFormatAvailability[] = ["stl", "3mf", "step", "dxf", "svg"].map((format) => ({ format: format as schema.ExportFormat, writable: true }));
-const WRITABLE: schema.ExportFormat[] = ["ork", "rasp", "glb", "stl", "csv", "3mf", "step", "dxf", "svg"];
+const WRITABLE: schema.ExportFormat[] = [...KIT_WRITABLE, "step", "dxf", "svg"];
 
 const fin = (n: number | null): schema.ExportedSolid => ({ name: n === null ? "fins" : `fins-${n}`, component_ids: ["fins"], instance: n, size_mm: [100, 84, 3], min_mm: [-50, -42, 0], max_mm: [50, 42, 3], volume_mm3: 17520, parts: 1, triangles: 28, cuts: 0, tab_slots: 0 });
 
@@ -51,58 +48,26 @@ function finsDry(all: boolean, over: Partial<schema.ExportOut> = {}): schema.Exp
   return { path: files[0]!.path, bytes: 1484, sha256: files[0]!.sha256, dry_run: true, files, solids, options: { ...OPTIONS, instances: all ? "all" : "one" }, formats: ALL_WRITABLE, writable_formats: WRITABLE, ...over };
 }
 
-interface Call {
-  params: Record<string, unknown>;
-  resolve: (out: schema.ExportOut) => void;
-  reject: (e: unknown) => void;
-}
+/** The fake sidecar: no WebGPU here, so `export.preview` answers a name only. */
+const fakeClient = () => fakeExportClient({ preview: () => ({ solids: [{ name: "fins-1" }], svg: null, coarsened: false }), other: { projects: [] } });
 
-function fakeClient() {
-  const calls: Call[] = [];
-  const previews: Record<string, unknown>[] = [];
-  const client = {
-    call: (method: string, params: Record<string, unknown>) => {
-      if (method === "export.preview") {
-        previews.push(params);
-        return Promise.resolve({ solids: [{ name: "fins-1" }], svg: null, coarsened: false });
-      }
-      if (method !== "export.file") return Promise.resolve({ projects: [] });
-      return new Promise((resolve, reject) => calls.push({ params, resolve, reject }));
-    },
-  } as unknown as RpcLike;
-  return { client, calls, previews };
-}
+const kitStore = (): AppStore => storeWith(COMPONENTS);
 
-function kitStore(): AppStore {
-  const store = createAppStore({ loadWasm: async () => ({ coreVersion: () => "0.0.0-test" }) as never });
-  store.setState((s) => ({ ...s, project: { ...s.project, projectId: "p", connection: "open", snapshot: { evaluated: { model_hash: "h1", components: COMPONENTS } } as never } }));
-  return store;
-}
-
-let root: Root | null = null;
 afterEach(async () => {
-  await act(async () => root?.unmount());
-  root = null;
-  document.body.replaceChildren();
+  await unmountAll();
   clearQuickAnswer();
   clearQuickPictures();
   clearPreviews();
 });
 
 async function mount(store: AppStore, client: RpcLike | null, writeParts: WriteParts | null, id = "fins", refusal: ExportRefusal | null = null) {
-  const host = document.createElement("div");
-  document.body.append(host);
-  await act(async () => {
-    root = createRoot(host);
-    root.render(
-      <QuickExportContext.Provider value={{ client, writeParts, refusal }}>
-        <QuickExport store={store} id={id} />
-      </QuickExportContext.Provider>,
-    );
-  });
+  await renderInto(
+    <QuickExportContext.Provider value={{ client, writeParts, refusal }}>
+      <QuickExport store={store} id={id} />
+    </QuickExportContext.Provider>,
+  );
 }
 
-const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 const flyout = () => q("quick-export")!;
 const summaryLines = () => [...document.querySelectorAll<HTMLElement>('[data-testid="quick-export.summary.line"]')].map((l) => l.textContent);
 const files = () => [...document.querySelectorAll<HTMLElement>('[data-testid="quick-export.file"]')].map((f) => f.dataset["file"]);
@@ -221,7 +186,7 @@ describe("the Quick export flyout", () => {
   it("binds the write to the dry run on screen (finding A3), and on a refused write opens Fabricate on the part with a fresh dry run and says why", async () => {
     const { client, calls } = fakeClient();
     const store = kitStore();
-    const approval = { model_hash: "e".repeat(64), files: ["fins-1.stl", "fins-2.stl", "fins-3.stl"], options_digest: "d".repeat(64) };
+    const approval = approvalOf(["fins-1.stl", "fins-2.stl", "fins-3.stl"]);
     const writeParts = vi.fn<WriteParts>(async () => ({ canceled: true, conflict: "the model changed after this export was approved; nothing written" }));
     // Options left over from an earlier Fabricate session must not reach the request Fabricate shows.
     store.getState().fabricate.setPanel({ includeChildren: true, placement: "design", merge: true, bed: ["300", "300", "300"] });
@@ -254,8 +219,7 @@ describe("the Quick export flyout", () => {
       await act(async () => new Promise((r) => setTimeout(r, 0)));
       expect(store.getState().ui.page).not.toBe("fabricate");
       expect(store.getState().fabricate.conflict).toBeNull();
-      await act(async () => root?.unmount());
-      root = null;
+      await unmountAll();
       clearQuickAnswer();
     }
   });
@@ -288,8 +252,7 @@ describe("the Quick export flyout", () => {
     const store = kitStore();
     await mount(store, client, async () => null);
     await answer(calls[0], finsDry(false));
-    await act(async () => root?.unmount());
-    root = null;
+    await unmountAll();
     await mount(store, client, async () => null);
     expect(flyout().dataset["state"]).toBe("ready");
     expect(calls).toHaveLength(1);
@@ -300,16 +263,11 @@ describe("Quick export in the tree menu", () => {
   it("opens the flyout beside the Fins row's menu", async () => {
     const { client, calls } = fakeClient();
     const store = kitStore();
-    const host = document.createElement("div");
-    document.body.append(host);
-    await act(async () => {
-      root = createRoot(host);
-      root.render(
-        <QuickExportContext.Provider value={{ client, writeParts: async () => null }}>
-          <ComponentTreeSlot store={store} />
-        </QuickExportContext.Provider>,
-      );
-    });
+    await renderInto(
+      <QuickExportContext.Provider value={{ client, writeParts: async () => null }}>
+        <ComponentTreeSlot store={store} />
+      </QuickExportContext.Provider>,
+    );
     const row = document.querySelector<HTMLElement>('[role="treeitem"][data-part="fins"]')!;
     act(() => void row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80, button: 2 })));
     const item = q("tree.context-menu.quick-export")!;
@@ -372,24 +330,25 @@ describe("in a browser", () => {
 describe("its bed line", () => {
   const fitTones = () => [...q("quick-export.fit")!.querySelectorAll<HTMLElement>(".rw-fit-part")].map((p) => [p.dataset.tone, p.textContent]);
 
-  it("says the part fits in the good tone", async () => {
+  it.each([
+    { title: "says the part fits in the good tone", over: {}, fits: "true", text: "Fits the 256 × 256 × 256 mm bed", tones: [["good", "Fits the 256 × 256 × 256 mm bed"]] },
+    {
+      title: "keeps a size that fits in the good tone beside loose pieces in the warning tone",
+      over: { solids: [{ ...fin(null), parts: 2 }] },
+      fits: "partial",
+      text: "Size fits the 256 × 256 × 256 mm bed · 2 separate pieces",
+      tones: [
+        ["good", "Size fits the 256 × 256 × 256 mm bed"],
+        ["warning", "2 separate pieces"],
+      ],
+    },
+  ])("$title", async ({ over, fits, text, tones }) => {
     const { client, calls } = fakeClient();
     await mount(kitStore(), client, async () => null);
-    await answer(calls[0], finsDry(false));
-    expect(q("quick-export.fit")!.dataset.fits).toBe("true");
-    expect(fitTones()).toEqual([["good", "Fits the 256 × 256 × 256 mm bed"]]);
-  });
-
-  it("keeps a size that fits in the good tone beside loose pieces in the warning tone", async () => {
-    const { client, calls } = fakeClient();
-    await mount(kitStore(), client, async () => null);
-    await answer(calls[0], finsDry(false, { solids: [{ ...fin(null), parts: 2 }] }));
-    expect(q("quick-export.fit")!.dataset.fits).toBe("partial");
-    expect(q("quick-export.fit")!.textContent).toBe("Size fits the 256 × 256 × 256 mm bed · 2 separate pieces");
-    expect(fitTones()).toEqual([
-      ["good", "Size fits the 256 × 256 × 256 mm bed"],
-      ["warning", "2 separate pieces"],
-    ]);
+    await answer(calls[0], finsDry(false, over));
+    expect(q("quick-export.fit")!.dataset.fits).toBe(fits);
+    expect(q("quick-export.fit")!.textContent).toBe(text);
+    expect(fitTones()).toEqual(tones);
   });
 });
 

@@ -281,15 +281,6 @@ pub fn read_3mf(bytes: &[u8]) -> Result<Vec<(String, Measured)>, String> {
         .collect()
 }
 
-/// sha256 as lower-case hex.
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

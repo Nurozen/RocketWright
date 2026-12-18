@@ -17,14 +17,17 @@
 //! embedded at compile time. Lengths here are millimetres unless a value is
 //! handed to the model, which is SI.
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
 use std::f64::consts::PI;
 
+use fixtures::{
+    CASE3, RESEARCH_VEHICLE, TOL, component, ctx, ctx_at, geometry, kit, model_of, within_r3_4,
+};
 use rw_geom::meridian::Cavity;
 use rw_geom::segments::circle_segments;
-use rw_model::{
-    EvalComponent, EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval,
-    parse_source_with_warnings,
-};
+use rw_model::{EvalComponent, EvalShape, EvaluatedModel};
 use rw_solid::mesh::check::shell_count;
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::place::Rest;
@@ -36,9 +39,6 @@ use rw_solid::tree::{Contour2, IDENTITY, Op, contour_crossing, contour_mm};
 use rw_solid::{BuildCaps, PartFormat, PartRequest, SolidError, SolidErrorKind, Topology};
 use serde_json::{Value, json};
 
-/// The default chord tolerance, millimetres.
-const TOL: f64 = 0.01;
-
 /// One solid with a sealed cavity: two shells.
 const SEALED: Topology = Topology {
     solids: 1,
@@ -46,47 +46,6 @@ const SEALED: Topology = Topology {
 };
 
 type Producer = fn(&ProduceCtx<'_>, &EvalComponent) -> Result<Part, SolidError>;
-
-fn evaluated(name: &str, text: &str) -> EvaluatedModel {
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect(name);
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    eval(&set, &EvalOptions::default())
-}
-
-fn kit() -> EvaluatedModel {
-    let model = evaluated(
-        "kit",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/printable-kit/rocket.rw.toml"
-        )),
-    );
-    assert_eq!(model.components.len(), 14, "{:#?}", model.diagnostics);
-    model
-}
-
-fn case3() -> EvaluatedModel {
-    evaluated(
-        "case3",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/case3/rocket.rw.toml"
-        )),
-    )
-}
-
-/// The research vehicle's main file alone: its nose needs nothing from the
-/// fin can it includes.
-fn research_vehicle() -> EvaluatedModel {
-    evaluated(
-        "research vehicle",
-        include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/research-vehicle/rocket.rw.toml"
-        )),
-    )
-}
 
 /// A model that holds one component of the given evaluated shape (SI), its
 /// fore end at `x_fore` metres on the body axis.
@@ -106,31 +65,13 @@ fn single(id: &str, x_fore: f64, shape: Value) -> EvaluatedModel {
     model
 }
 
-fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
-    model
-        .components
-        .iter()
-        .find(|c| c.id == id)
-        .unwrap_or_else(|| panic!("no component {id}: {:#?}", model.diagnostics))
-}
-
 /// The model's own volume of a component, mm^3: what mass is computed from.
 fn model_volume(model: &EvaluatedModel, id: &str) -> f64 {
-    let geometry = rw_geom::build(model);
-    let g = geometry
-        .components
-        .iter()
-        .find(|g| g.id == id)
-        .expect("geometry");
-    g.volume * 1.0e9
+    geometry(model, id).volume * 1.0e9
 }
 
 fn produced(model: &EvaluatedModel, id: &str, producer: Producer) -> Part {
-    let ctx = ProduceCtx {
-        model,
-        tolerance_mm: TOL,
-    };
-    let part = producer(&ctx, component(model, id)).unwrap_or_else(|e| panic!("{id}: {e}"));
+    let part = producer(&ctx(model), component(model, id)).unwrap_or_else(|e| panic!("{id}: {e}"));
     assert_eq!(part.id, id);
     assert_eq!(part.bodies.len(), part.expect.len());
     // On the body axis: one instance, no transform, and every body one bare
@@ -171,25 +112,6 @@ fn meshed(part: &Part) -> Vec<MeshSolid> {
         assert_eq!(shells, expect.shells, "{}: shells", part.id);
     }
     solids
-}
-
-/// R3.4 for one component: the summed volume of its solids is within
-/// `2 x tolerance x summed surface area` of `reference`. Prints and returns
-/// the measured difference, mesh minus reference, mm^3.
-fn within_r3_4(what: &str, solids: &[MeshSolid], reference: f64) -> f64 {
-    let volume: f64 = solids.iter().map(|s| s.volume).sum();
-    let area: f64 = solids.iter().map(|s| s.area).sum();
-    let bound = 2.0 * TOL * area;
-    let difference = volume - reference;
-    println!(
-        "{what}: mesh {volume:.3} mm^3, reference {reference:.3} mm^3, difference {difference:+.3} mm^3, bound {bound:.1} mm^3 ({} solid(s))",
-        solids.len()
-    );
-    assert!(
-        difference.abs() <= bound,
-        "{what}: {volume} is {difference} from {reference}, bound {bound}"
-    );
-    difference
 }
 
 /// The measured difference is the stated one, to `slack` mm^3.
@@ -308,75 +230,93 @@ fn shell_kit_boattail_is_one_solid_with_the_typed_cavity() {
     );
 }
 
-#[test]
-fn shell_gapped_nose_is_two_solids_that_sum_to_the_model() {
-    // `fixtures/case3`: the shell ends at 25.5 mm inside and the shoulder is
-    // 24 mm outside, so 1.5 mm of nothing lies between them.
-    let model = case3();
-    let part = produced(&model, "nose_cone", nose_cone);
-    assert_eq!(part.bodies.len(), 2);
-    // The shoulder is capped, but the shell it would close is a body of its
-    // own: a cup and an open shell, no sealed cavity.
-    assert_eq!(part.expect, [Topology::SIMPLE; 2]);
-    assert_eq!(part.coaxial_radius_mm, Some(27.5));
-    let solids = meshed(&part);
-    // Fore to aft: the shell to the base plane, the shoulder from it.
-    let (shell, cup) = (&solids[0].bbox, &solids[1].bbox);
-    assert_eq!([shell.min[0], shell.max[0]], [0.0, 100.0]);
-    assert_eq!([cup.min[0], cup.max[0]], [100.0, 135.0]);
-    assert_eq!([shell.max[1], cup.max[1]], [27.5, 24.0]);
-    // Both took the count of the larger radius, so both are exact there.
-    assert_eq!(solids[0].triangles.len() % 2, 0);
-    // The cup alone is a closed form: a 2 mm tube with a 2 mm cap.
-    let cup_volume = PI * (24.0 * 24.0 * 35.0 - 22.0 * 22.0 * 33.0);
-    within_r3_4(
-        "case3 shoulder cup against its closed form",
-        &solids[1..],
-        cup_volume,
-    );
-
-    let d = within_r3_4(
-        "case3 nose (two solids) against the model",
-        &solids,
-        model_volume(&model, "nose_cone"),
-    );
-    stated("case3 nose against the model", d, CASE3_NOSE_MODEL, 0.01);
+/// A nose whose shell and shoulder are two solids: fore to aft, the shell
+/// to the base plane and the shoulder from it. Each row: the fixture, the
+/// nose's id, its largest radius, the two solids' x-ranges and radii, the
+/// shoulder's label and closed form, and the stated difference of the whole
+/// against the model.
+struct SplitNose {
+    what: &'static str,
+    source: &'static str,
+    id: &'static str,
+    radius: f64,
+    x: [[f64; 2]; 2],
+    radii: [f64; 2],
+    shoulder: (&'static str, f64),
+    model: f64,
 }
 
 #[test]
-fn shell_pinched_nose_is_two_solids_that_sum_to_the_model() {
-    // `fixtures/research-vehicle`: the shell's inner edge and the shoulder's
-    // outer edge are the same 26.4 mm circle, a joint of no width. One
-    // welded mesh would put four triangles on each edge of that circle.
-    let model = research_vehicle();
-    let part = produced(&model, "nose", nose_cone);
-    assert_eq!(part.bodies.len(), 2);
-    assert_eq!(part.expect, [Topology::SIMPLE; 2]);
-    assert_eq!(part.coaxial_radius_mm, Some(27.0));
-    let solids = meshed(&part);
-    let (shell, tube) = (&solids[0].bbox, &solids[1].bbox);
-    assert_eq!([shell.min[0], shell.max[0]], [0.0, 150.0]);
-    assert_eq!([tube.min[0], tube.max[0]], [150.0, 180.0]);
-    assert_eq!([shell.max[1], tube.max[1]], [27.0, 26.4]);
-    // The shoulder is a plain tube: 26.4 mm outside, 0.6 mm wall, 30 mm.
-    let tube_volume = PI * (26.4 * 26.4 - 25.8 * 25.8) * 30.0;
-    within_r3_4(
-        "research shoulder tube against its closed form",
-        &solids[1..],
-        tube_volume,
-    );
+fn shell_split_noses_are_two_solids_that_sum_to_the_model() {
+    let noses = [
+        // `fixtures/case3`: the shell ends at 25.5 mm inside and the
+        // shoulder is 24 mm outside, so 1.5 mm of nothing lies between them.
+        // The shoulder is capped, but the shell it would close is a body of
+        // its own: a cup and an open shell, no sealed cavity. The cup alone
+        // is a closed form: a 2 mm tube with a 2 mm cap.
+        SplitNose {
+            what: "case3",
+            source: CASE3,
+            id: "nose_cone",
+            radius: 27.5,
+            x: [[0.0, 100.0], [100.0, 135.0]],
+            radii: [27.5, 24.0],
+            shoulder: (
+                "shoulder cup",
+                PI * (24.0 * 24.0 * 35.0 - 22.0 * 22.0 * 33.0),
+            ),
+            model: CASE3_NOSE_MODEL,
+        },
+        // `fixtures/research-vehicle` (its main file alone: the nose needs
+        // nothing from the fin can it includes): the shell's inner edge and
+        // the shoulder's outer edge are the same 26.4 mm circle, a joint of
+        // no width. One welded mesh would put four triangles on each edge of
+        // that circle. The shoulder is a plain tube: 26.4 mm outside, 0.6 mm
+        // wall, 30 mm.
+        SplitNose {
+            what: "research",
+            source: RESEARCH_VEHICLE,
+            id: "nose",
+            radius: 27.0,
+            x: [[0.0, 150.0], [150.0, 180.0]],
+            radii: [27.0, 26.4],
+            shoulder: ("shoulder tube", PI * (26.4 * 26.4 - 25.8 * 25.8) * 30.0),
+            model: RESEARCH_NOSE_MODEL,
+        },
+    ];
+    for nose in noses {
+        let what = nose.what;
+        let model = model_of(nose.source);
+        let part = produced(&model, nose.id, nose_cone);
+        assert_eq!(part.bodies.len(), 2, "{what}");
+        assert_eq!(part.expect, [Topology::SIMPLE; 2], "{what}");
+        assert_eq!(part.coaxial_radius_mm, Some(nose.radius), "{what}");
+        let solids = meshed(&part);
+        let (shell, shoulder) = (&solids[0].bbox, &solids[1].bbox);
+        assert_eq!([shell.min[0], shell.max[0]], nose.x[0], "{what}");
+        assert_eq!([shoulder.min[0], shoulder.max[0]], nose.x[1], "{what}");
+        assert_eq!([shell.max[1], shoulder.max[1]], nose.radii, "{what}");
+        // Both took the count of the larger radius, so both are exact there.
+        assert_eq!(solids[0].triangles.len() % 2, 0, "{what}");
+        let (shoulder_what, shoulder_volume) = nose.shoulder;
+        within_r3_4(
+            &format!("{what} {shoulder_what} against its closed form"),
+            &solids[1..],
+            shoulder_volume,
+        );
 
-    let d = within_r3_4(
-        "research nose (two solids) against the model",
-        &solids,
-        model_volume(&model, "nose"),
-    );
-    stated(
-        "research nose against the model",
-        d,
-        RESEARCH_NOSE_MODEL,
-        0.01,
-    );
+        let d = within_r3_4(
+            &format!("{what} nose (two solids) against the model"),
+            &solids,
+            model_volume(&model, nose.id),
+        );
+        stated(
+            &format!("{what} nose against the model"),
+            d,
+            nose.model,
+            0.01,
+        );
+    }
 }
 
 fn tank_shape(end_cap: &str, wall: f64) -> Value {
@@ -671,10 +611,7 @@ fn shell_transition_with_loose_shoulders_is_three_solids() {
 #[test]
 fn shell_producers_refuse_other_kinds_and_empty_parts() {
     let model = kit();
-    let ctx = ProduceCtx {
-        model: &model,
-        tolerance_mm: TOL,
-    };
+    let ctx = ctx(&model);
     // Each producer takes its own kind only.
     let cases: [(Producer, &str); 4] = [
         (nose_cone, "body"),
@@ -717,10 +654,7 @@ fn exported_or_named(
     producer: Producer,
     tol: f64,
 ) -> Result<Result<f64, String>, String> {
-    let ctx = ProduceCtx {
-        model,
-        tolerance_mm: tol,
-    };
+    let ctx = ctx_at(model, tol);
     let named = |e: &SolidError| {
         e.component.as_deref() == Some(id)
             && !matches!(
@@ -1043,10 +977,7 @@ fn shell_cavity_form_is_the_offset_unless_it_leaves_the_bound() {
     });
     let model = single("b", 0.2, blunt);
     assert_eq!(cavity_form(component(&model, "b")), Cavity::Model);
-    let ctx = ProduceCtx {
-        model: &model,
-        tolerance_mm: 0.005,
-    };
+    let ctx = ctx_at(&model, 0.005);
     transition(&ctx, component(&model, "b")).expect("exports at 0.005 mm");
     // One part, one shape: the form does not move with the tolerance, and a
     // finer export of the kit boattail is the same four lines.
@@ -1166,10 +1097,7 @@ fn shell_blunt_offset_that_crosses_itself_is_never_taken() {
         assert_eq!(cavity_form(t), Cavity::Model, "{what}");
         for tol in [0.001, 0.01, 0.1, 0.3, 0.5, 1.0] {
             assert!(crossing(t, tol).is_some(), "{what} at {tol}");
-            let ctx = ProduceCtx {
-                model: &model,
-                tolerance_mm: tol,
-            };
+            let ctx = ctx_at(&model, tol);
             let e = transition(&ctx, t).unwrap_err();
             assert_eq!(e.kind, SolidErrorKind::Unsupported, "{what} at {tol}: {e}");
             assert_eq!(e.component.as_deref(), Some("t"));

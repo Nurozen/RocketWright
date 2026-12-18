@@ -10,7 +10,7 @@ use serde_json::json;
 
 #[test]
 fn export_preview_through_the_sidecar_is_internal_and_writes_nothing() {
-    let p = TempProject::fixture("fixtures/printable-kit");
+    let p = TempProject::fixture(KIT);
     let mut s = Sidecar::started(&p.0);
     let tools = s.rpc.result("tools/list", json!({}));
     assert!(

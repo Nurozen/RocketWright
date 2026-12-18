@@ -3,10 +3,10 @@
 //!
 //! 1. Only `src/mesh/kernel.rs` names the boolean kernel crate, so every
 //!    kernel pitfall has one owner.
-//! 2. Exported bytes must be identical on macOS arm64, Linux x86_64 and
-//!    wasm32, so nothing between a typed contour and a mesh may call the
-//!    platform's `sin`, `cos`, `powf` and the like (their last bits differ by
-//!    host). That code is all of `rw-solid` and the `rw-geom` modules listed
+//! 2. Exported bytes must be identical on macOS arm64 and Linux x86_64
+//!    (`tests/tree_hashes.rs`), so nothing between a typed contour and a
+//!    mesh may call the platform's `sin`, `cos`, `powf` and the like (their
+//!    last bits differ by host). That code is all of `rw-solid` and the `rw-geom` modules listed
 //!    in [`GEOM_MODULES`]; it takes its transcendental math from
 //!    `rw_geom::det`. The scan also stops that code from reaching any other
 //!    `rw-geom` module, where platform math is allowed and kept (display and
@@ -20,8 +20,13 @@
 //! [`GEOM_MODULES`], which puts the new file under the same rule.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use fixtures::crate_dir;
 
 /// The `rw-geom` modules part export may reach: typed segments, the
 /// deterministic math wrapper, the typed contours of components, and what
@@ -54,10 +59,6 @@ const PLATFORM_MATH: &[&str] = &[
 /// that this file does not itself contain it.
 fn kernel_name() -> String {
     ["manifold", "rust"].join("_")
-}
-
-fn crate_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
 fn geom_src() -> PathBuf {

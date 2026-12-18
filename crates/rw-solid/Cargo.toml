@@ -21,10 +21,3 @@ manifold-rust = "=0.19.8"
 [dev-dependencies]
 serde_json.workspace = true
 
-# The module of the native-against-wasm32 identity test (R4.7): `make
-# solid-wasm` builds this example for wasm32-unknown-unknown, and as a
-# `cdylib` the build keeps its three exported entry points. See
-# tests/wasm_native.rs.
-[[example]]
-name = "wasm_eval"
-crate-type = ["cdylib"]

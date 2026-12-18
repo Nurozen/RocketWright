@@ -24,17 +24,16 @@ mod solid;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::process::Output;
 use std::time::{Duration, Instant};
 
 use assert_cmd::Command;
-use common::{Sidecar, TempProject};
+use common::{
+    KIT, Sidecar, TempProject, export_json, files, json_error, rw, sha256_hex, stderr, stdout_json,
+};
 use rw_project::History;
 use rw_project::lock::{LockState, probe};
 use rw_project::testutil::wait_until;
 use serde_json::{Value, json};
-
-const KIT: &str = "fixtures/printable-kit";
 
 /// Whether this build links the STEP backend (`--features step`).
 const STEP: bool = cfg!(feature = "step");
@@ -48,52 +47,6 @@ fn writable_formats() -> Vec<&'static str> {
     .into_iter()
     .filter(|f| STEP || *f != "step")
     .collect()
-}
-
-fn rw(project: &Path, args: &[&str]) -> Output {
-    Command::cargo_bin("rocketwright")
-        .unwrap()
-        .env("RW_CLOCK", "2026-10-16T12:00:00Z")
-        .env_remove("RW_TEST_HOOKS")
-        .env("RW_MOTOR_CACHE", "")
-        .arg("--project")
-        .arg(project)
-        .current_dir(project)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn stderr(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
-}
-
-/// The `error` object of a failed `--json` call.
-fn json_error(o: &Output) -> Value {
-    let v: Value = serde_json::from_slice(&o.stderr)
-        .unwrap_or_else(|e| panic!("stderr is not JSON ({e}): {}", stderr(o)));
-    v["error"].clone()
-}
-
-/// Every file under `dir` outside `.rw/`, relative, sorted.
-fn files(dir: &Path) -> Vec<String> {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.file_name().is_some_and(|n| n == ".rw") {
-                continue;
-            }
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else {
-                out.push(p.strip_prefix(root).unwrap().display().to_string());
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(dir, dir, &mut out);
-    out.sort();
-    out
 }
 
 /// Every file under `dir`, `.rw/` included, with its bytes.
@@ -112,12 +65,6 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut out = BTreeMap::new();
     walk(dir, dir, &mut out);
     out
-}
-
-fn stdout_json(o: &Output) -> Value {
-    assert!(o.status.success(), "{}", stderr(o));
-    serde_json::from_slice(&o.stdout)
-        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {:?}", o.stdout))
 }
 
 fn steps(project: &Path) -> usize {
@@ -816,47 +763,6 @@ fn merge_writes_one_solid_named_after_the_first_id() {
     assert_eq!(v["solids"][0]["cuts"], 3);
 }
 
-/// R1.8, R7.3: `--no-tab-slots` leaves the tube whole, and
-/// `--slot-clearance` grows each slot by that much a side.
-#[test]
-fn tab_slot_flags_change_the_slots() {
-    let t = TempProject::fixture(KIT);
-    let body = |flags: &[&str]| {
-        let mut args = vec!["export", "stl", "--component", "body", "--dry-run"];
-        args.extend_from_slice(flags);
-        args.push("--json");
-        stdout_json(&rw(t.path(), &args))
-    };
-    let volume = |v: &Value| v["solids"][0]["volume_mm3"].as_f64().unwrap();
-
-    let slotted = body(&[]);
-    assert_eq!(slotted["solids"][0]["tab_slots"], 3);
-    assert_eq!(slotted["options"]["tab_slots"], true);
-    assert_eq!(slotted["options"]["slot_clearance_mm"], 0.0);
-
-    let plain = body(&["--no-tab-slots"]);
-    assert_eq!(plain["solids"][0]["tab_slots"], 0);
-    assert_eq!(plain["options"]["tab_slots"], false);
-    // Three slots of 60 x 3 mm through the 2 mm wall.
-    let removed = volume(&plain) - volume(&slotted);
-    assert!((removed - 1_080.0).abs() < 0.5, "{removed}");
-
-    let loose = body(&["--slot-clearance", "0.2mm"]);
-    assert_eq!(loose["solids"][0]["tab_slots"], 3);
-    assert_eq!(loose["options"]["slot_clearance_mm"], 0.2);
-    // Each slot is now 60.4 x 3.4 mm: 143,532.2 mm^3 in closed form.
-    let removed = volume(&plain) - volume(&loose);
-    assert!((removed - 1_232.16).abs() < 0.5, "{removed}");
-    assert!((volume(&loose) - 143_532.2).abs() < 60.0);
-    for v in [&slotted, &plain, &loose] {
-        assert_eq!(v["solids"][0]["size_mm"], json!([98.0, 98.0, 240.0]));
-        assert_eq!(v["solids"][0]["parts"], 1);
-    }
-    // With the option off the clearance has nothing to act on.
-    let both = body(&["--no-tab-slots", "--slot-clearance", "0.2mm"]);
-    assert_eq!(both["sha256"], plain["sha256"]);
-}
-
 /// R5.6, R6.3: this build has no STEP backend, and says so in one stable
 /// sentence whatever else the call asks for. (A build with the backend
 /// exports STEP instead: `tests/export_step.rs`.)
@@ -877,6 +783,15 @@ fn step_without_backend_is_the_stable_error() {
             "--children",
         ],
         &["export", "step", "--component", "fins", "--dry-run"],
+        &[
+            "export",
+            "step",
+            "--component",
+            "fins",
+            "--merge",
+            "--dry-run",
+        ],
+        &["export", "step", "--dry-run"],
         &["export", "STEP", "out/fins.step", "--component", "fins"],
     ] {
         let o = rw(t.path(), args);
@@ -904,21 +819,7 @@ fn step_without_backend_is_the_stable_error() {
     assert_eq!(e["code"], "invalid_input");
     assert!(e["hint"].as_str().unwrap().contains("stl or 3mf"), "{e}");
     assert_eq!(files(t.path()), before, "nothing was written");
-}
-
-/// R5.6: the format names are the contract's, and an unknown one lists them.
-#[test]
-fn an_unknown_format_lists_the_contract_formats() {
-    let t = TempProject::fixture(KIT);
-    let o = rw(t.path(), &["export", "obj", "out/rocket.obj"]);
-    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
-    assert!(
-        stderr(&o).contains(
-            "unknown export format `obj` (ork, rasp, glb, stl, csv, 3mf, step, dxf, svg)"
-        ),
-        "{}",
-        stderr(&o)
-    );
+    assert!(!t.path().join("out").exists(), "no folder was made");
 }
 
 /// R2.1, R7.5: STEP, DXF and SVG hold parts, so they need ids; the whole
@@ -971,7 +872,8 @@ fn a_part_format_or_option_needs_components() {
     assert_eq!(files(t.path()), before);
 }
 
-/// R7.3: flags are checked before the project is touched.
+/// R7.3, R5.6: flags and the format are checked before the project is
+/// touched.
 #[test]
 fn bad_flag_values_are_usage_errors() {
     let t = TempProject::fixture(KIT);
@@ -1013,6 +915,12 @@ fn bad_flag_values_are_usage_errors() {
             "--placement",
         ),
         (&["export", "glb"], "needs a path (or --dry-run"),
+        // R5.6: the format names are the contract's, and an unknown one
+        // lists them.
+        (
+            &["export", "obj", "out/rocket.obj"],
+            "unknown export format `obj` (ork, rasp, glb, stl, csv, 3mf, step, dxf, svg)",
+        ),
     ] {
         let o = rw(t.path(), args);
         assert_eq!(o.status.code(), Some(2), "{args:?}: {}", stderr(&o));
@@ -1295,16 +1203,6 @@ fn expected_names(fixture: &str, id: &str) -> Vec<String> {
     }
 }
 
-/// Runs a part export that must succeed; returns its `--json` output.
-fn export_json(root: &Path, args: &[&str]) -> Value {
-    let mut all = vec!["export"];
-    all.extend_from_slice(args);
-    all.push("--json");
-    let o = rw(root, &all);
-    assert!(o.status.success(), "rw {}: {}", all.join(" "), stderr(&o));
-    serde_json::from_slice(&o.stdout).unwrap()
-}
-
 /// R3.4 for one component: the read-back volume of its solids against the
 /// model's, as a share of the bound.
 fn bound_share(id: &str, measured: &[solid::Measured], analytic: f64) -> f64 {
@@ -1387,7 +1285,7 @@ fn sweep(fixture: &'static str) -> (SweepRow, BTreeMap<String, String>) {
         );
         assert_eq!(path, format!("out/stl/{name}.stl"));
         let bytes = std::fs::read(t.path().join(path)).unwrap();
-        let sha = solid::sha256_hex(&bytes);
+        let sha = sha256_hex(&bytes);
         assert_eq!(file["sha256"], sha.as_str(), "{fixture} {name}");
         let m = solid::read_stl(&bytes).unwrap_or_else(|e| panic!("{fixture} {path}: {e}"));
         assert_eq!(m.parts, 1, "{fixture} {path}: one connected part");
@@ -1465,7 +1363,7 @@ fn sweep(fixture: &'static str) -> (SweepRow, BTreeMap<String, String>) {
             row.slowest = (took, p.id.clone());
         }
         let bytes = std::fs::read(t.path().join(&path)).unwrap();
-        let sha = solid::sha256_hex(&bytes);
+        let sha = sha256_hex(&bytes);
         assert_eq!(v["sha256"], sha.as_str(), "{fixture} {path}");
         let objects = solid::read_3mf(&bytes).unwrap_or_else(|e| panic!("{fixture} {path}: {e}"));
         let stl = &by_id[&p.id];
@@ -1657,7 +1555,7 @@ fn allow_outside_writes_outside_the_project() {
     );
     let bytes = std::fs::read(&target).unwrap();
     let _ = std::fs::remove_dir_all(&outside);
-    assert_eq!(v["sha256"], solid::sha256_hex(&bytes).as_str());
+    assert_eq!(v["sha256"], sha256_hex(&bytes).as_str());
     assert_eq!(solid::read_stl(&bytes).unwrap().parts, 1);
     assert!(!t.path().join("fins.stl").exists());
 }

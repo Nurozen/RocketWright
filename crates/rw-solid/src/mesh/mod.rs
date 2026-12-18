@@ -17,7 +17,7 @@
 //!
 //! Determinism (R4.7): every sine, cosine and arccosine here comes from
 //! `rw_geom::det`, never from the platform, so a tree evaluates to the same
-//! bytes natively and on wasm32.
+//! bytes on every platform.
 
 pub mod check;
 pub mod eval;

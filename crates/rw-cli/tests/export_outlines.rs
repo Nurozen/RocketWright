@@ -12,15 +12,8 @@
 
 mod common;
 
-use std::path::Path;
-use std::process::Output;
-
-use assert_cmd::Command;
-use common::TempProject;
+use common::{KIT, TempProject, files, json_error, rw, sha256_hex, stderr, stdout_json};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
-
-const KIT: &str = "fixtures/printable-kit";
 
 /// The kinds R5.3 calls flat, as the model spells them.
 const FLAT_KINDS: [&str; 6] = [
@@ -31,65 +24,6 @@ const FLAT_KINDS: [&str; 6] = [
     "bulkhead",
     "engine_block",
 ];
-
-fn rw(project: &Path, args: &[&str]) -> Output {
-    Command::cargo_bin("rocketwright")
-        .unwrap()
-        .env("RW_CLOCK", "2026-10-16T12:00:00Z")
-        .env_remove("RW_TEST_HOOKS")
-        .env("RW_MOTOR_CACHE", "")
-        .arg("--project")
-        .arg(project)
-        .current_dir(project)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn stderr(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
-}
-
-fn stdout_json(o: &Output) -> Value {
-    assert!(o.status.success(), "{}", stderr(o));
-    serde_json::from_slice(&o.stdout)
-        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {:?}", o.stdout))
-}
-
-/// The `error` object of a failed `--json` call.
-fn json_error(o: &Output) -> Value {
-    let v: Value = serde_json::from_slice(&o.stderr)
-        .unwrap_or_else(|e| panic!("stderr is not JSON ({e}): {}", stderr(o)));
-    v["error"].clone()
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// Every file under `dir` outside `.rw/`, relative, sorted.
-fn files(dir: &Path) -> Vec<String> {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.file_name().is_some_and(|n| n == ".rw") {
-                continue;
-            }
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else {
-                out.push(p.strip_prefix(root).unwrap().display().to_string());
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(dir, dir, &mut out);
-    out.sort();
-    out
-}
 
 /// `(layer, kind, count)` of each entity row of a listed file.
 fn entities(file: &Value) -> Vec<(String, String, u64)> {
@@ -135,7 +69,7 @@ fn fins_and_ring_export_as_dxf() {
     for f in listed {
         let bytes = std::fs::read(t.path().join(f["path"].as_str().unwrap())).unwrap();
         assert_eq!(f["bytes"].as_u64(), Some(bytes.len() as u64));
-        assert_eq!(f["sha256"].as_str(), Some(sha256(&bytes).as_str()));
+        assert_eq!(f["sha256"].as_str(), Some(sha256_hex(&bytes).as_str()));
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.contains("$ACADVER\n  1\nAC1015"), "{}", f["path"]);
         assert!(text.contains("$INSUNITS\n 70\n4"), "{}", f["path"]);
@@ -489,7 +423,7 @@ fn an_outline_dry_run_writes_nothing_and_matches_the_real_export() {
         ));
         assert_eq!(real["sha256"], dry["sha256"], "{path}");
         let bytes = std::fs::read(t.path().join(path)).unwrap();
-        assert_eq!(dry["sha256"].as_str(), Some(sha256(&bytes).as_str()));
+        assert_eq!(dry["sha256"].as_str(), Some(sha256_hex(&bytes).as_str()));
         assert!(real.get("dry_run").is_none());
     }
 }

@@ -4,21 +4,17 @@
  * outline with its layers: one OUTLINE path and four HOLES paths.
  */
 import { settle, type DriveContext } from "../hooks.ts";
-import { answered, chooseFormat, openFabricate, pickInTree, projectReady, setCheck } from "./fabricate.ts";
+import { answered, chooseFormat, requireChips, setUpPanel } from "./fabricate.ts";
 import { outlineReady, showPreview } from "./fabPreview.ts";
 
 export default async function drive(ctx: DriveContext): Promise<unknown> {
   const { page } = ctx;
-  await projectReady(ctx);
-  await pickInTree(page, ["ring_fwd"]);
-  await openFabricate(page);
-  await setCheck(page, "fabricate.include-children", false);
-  await setCheck(page, "fabricate.merge", false);
+  await setUpPanel(ctx, ["ring_fwd"], { children: false, merge: false });
   // Let the first dry run name the formats this selection can be written in.
   await answered(page, ["ready", "warning"]);
   await chooseFormat(page, "dxf");
   const state = await answered(page, ["ready", "warning"]);
-  if (state.chips.join() !== "ring_fwd") throw new Error(`capture: the chips are ${state.chips.join(", ")}, not ring_fwd`);
+  requireChips(state, ["ring_fwd"]);
   if (state.rows.map((r) => r.file).join() !== "ring_fwd.dxf") throw new Error(`capture: the files are ${state.rows.map((r) => r.file).join(", ")}, not ring_fwd.dxf`);
   const step = await page.evaluate(() => {
     const card = document.querySelector<HTMLElement>('[data-testid="fabricate.format.step"]');

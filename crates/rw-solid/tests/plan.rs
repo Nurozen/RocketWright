@@ -5,36 +5,16 @@
 //! is reported. Every case goes through `plan`, the mesh backend and
 //! `settle`, as the session does.
 
-use rw_model::{EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings};
-use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
-use rw_solid::{BuildCaps, ExportPlan, Instances, PartFormat, PartRequest, Placement, plan};
+#[path = "support/fixtures.rs"]
+mod fixtures;
 
-const KIT: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/printable-kit/rocket.rw.toml"
-));
+use fixtures::{GROOVE, KIT, SPLIT_BODY, ids, kit_plus, kit_vents, model_ok, settled};
+use rw_model::EvaluatedModel;
+use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
+use rw_solid::{BuildCaps, Instances, PartFormat, PartRequest, Placement, plan};
 
 /// How far a face that rests on the bed may be from `z = 0`: a micrometre.
 const ON_BED_MM: f64 = 1.0e-3;
-
-fn model_of(text: &str) -> EvaluatedModel {
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("kit source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    let model = eval(&set, &EvalOptions::default());
-    let errors: Vec<_> = model
-        .diagnostics
-        .iter()
-        .filter(|d| d.code.starts_with("RW-E"))
-        .collect();
-    assert!(errors.is_empty(), "{errors:#?}");
-    model
-}
-
-/// The kit with `extra` appended.
-fn kit_plus(extra: &str) -> EvaluatedModel {
-    model_of(&format!("{KIT}\n{extra}"))
-}
 
 /// A cut disc of diameter `od` and `length` millimetres, flush with the
 /// `face` (`fore` or `aft`) of `target`.
@@ -45,31 +25,12 @@ fn trim(id: &str, target: &str, face: &str, od: f64, length: f64) -> String {
     )
 }
 
-fn request(ids: &[&str], tolerance_mm: f64) -> PartRequest {
+fn request(list: &[&str], tolerance_mm: f64) -> PartRequest {
     PartRequest {
-        components: ids.iter().map(|s| (*s).to_string()).collect(),
+        components: ids(list),
         tolerance: Some(tolerance_mm / 1000.0),
         ..PartRequest::default()
     }
-}
-
-/// `plan`, every solid evaluated, then `settle`: what every export path
-/// writes from.
-fn settled(model: &EvaluatedModel, request: &PartRequest) -> (ExportPlan, Vec<MeshSolid>) {
-    let mut p = plan(model, request, BuildCaps::default()).unwrap_or_else(|e| panic!("{e}"));
-    let mut meshes: Vec<MeshSolid> = p
-        .solids
-        .iter()
-        .map(|s| {
-            let opts = MeshOptions {
-                tolerance_mm: p.options.tolerance_mm,
-                segments: s.segments,
-            };
-            evaluate(&s.placed(), &opts).unwrap_or_else(|e| panic!("{}: {e}", s.name))
-        })
-        .collect();
-    p.settle(&mut meshes).unwrap_or_else(|e| panic!("{e}"));
-    (p, meshes)
 }
 
 fn lowest(mesh: &MeshSolid) -> f64 {
@@ -161,13 +122,6 @@ fn design_placement_keeps_a_trimmed_part_where_the_model_has_it() {
     );
 }
 
-/// The kit with its vents replaced by `cuts` (TOML of one or more cut
-/// components, each attached to `ring_fwd`).
-fn kit_vents(cuts: &str) -> EvaluatedModel {
-    let vents = &KIT[KIT.find("[c.vents]").unwrap()..KIT.find("[c.boattail]").unwrap()];
-    model_of(&KIT.replacen(vents, &format!("{cuts}\n"), 1))
-}
-
 /// A cut disc (bulkhead) in `ring_fwd`: `od`, `length`, `offset` from the
 /// ring's fore face and `radial`, millimetres.
 fn ring_hole(id: &str, od: f64, length: f64, offset: f64, radial: f64) -> String {
@@ -177,11 +131,6 @@ fn ring_hole(id: &str, od: f64, length: f64, offset: f64, radial: f64) -> String
          length = \"{length} mm\"\nod = \"{od} mm\"\n"
     )
 }
-
-/// The coaxial groove of finding C9: the ring falls into two rings.
-const GROOVE: &str = "[c.groove]\ntype = \"centering_ring\"\n\
-    attach = { to = \"ring_fwd.fore\", at = \"fore\" }\ncut = true\n\
-    length = \"6 mm\"\nod = \"70 mm\"\nid = \"60 mm\"\n";
 
 /// X12: the shells of each connected solid come from the mesh, sorted, and
 /// not only their total; a cavity belongs to the piece whose material holds
@@ -247,10 +196,7 @@ fn settle_counts_the_pieces_that_hang_above_the_bed() {
     assert_eq!(p.solids[0].pieces_off_bed, 0);
     // A 2 mm disc right through the body tube: the fore piece starts 2 mm
     // above the aft one.
-    let body = kit_plus(
-        "[c.split]\ntype = \"bulkhead\"\ncut = true\nod = \"200 mm\"\nlength = \"2 mm\"\n\
-         attach = { to = \"coupler.fore\", at = \"fore\", offset = \"10 mm\" }\n",
-    );
+    let body = kit_plus(SPLIT_BODY);
     let (p, meshes) = settled(&body, &request(&["body"], 0.01));
     assert_eq!(p.solids[0].expect.solids, 2);
     assert_eq!(p.solids[0].pieces_off_bed, 1);
@@ -265,7 +211,7 @@ fn settle_counts_the_pieces_that_hang_above_the_bed() {
 /// A merge always holds every instance (R2.4), so its options say so.
 #[test]
 fn a_merge_reports_every_instance() {
-    let model = model_of(KIT);
+    let model = model_ok(KIT);
     let mut r = request(&["fins"], 0.01);
     r.merge = true;
     let p = plan(&model, &r, BuildCaps::default()).unwrap();
@@ -283,7 +229,7 @@ fn a_merge_reports_every_instance() {
 /// with.
 #[test]
 fn a_merge_hands_its_chosen_evaluation_to_the_export() {
-    let model = model_of(KIT);
+    let model = model_ok(KIT);
     let request = PartRequest {
         merge: true,
         ..request(&["body", "fins"], 0.05)

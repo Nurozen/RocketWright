@@ -561,8 +561,8 @@ mod tests {
     }
 
     #[cfg(feature = "step")]
-    fn step_dry_run(s: &mut crate::Session, ids: &[&str], merge: bool) -> rw_api::ExportOut {
-        match step_call(s, ids, merge) {
+    fn step_dry_run(s: &mut crate::Session, ids: &[&str]) -> rw_api::ExportOut {
+        match step_call(s, ids) {
             Ok(o) => o,
             Err(e) => panic!("{e:?}"),
         }
@@ -572,7 +572,6 @@ mod tests {
     fn step_call(
         s: &mut crate::Session,
         ids: &[&str],
-        merge: bool,
     ) -> Result<rw_api::ExportOut, rw_api::ApiError> {
         use rw_api::{CallCtx, Command, ExportFileIn, ExportFormat, Origin, Response};
         let ctx = CallCtx {
@@ -584,7 +583,6 @@ mod tests {
         let i = ExportFileIn {
             format: ExportFormat::Step,
             components: ids.iter().map(|s| s.to_string()).collect(),
-            merge,
             dry_run: true,
             ..ExportFileIn::default()
         };
@@ -607,7 +605,7 @@ mod tests {
     fn the_kit_parts_agree_with_their_meshes() {
         let (_d, mut s) = kit_session("step-agree");
         for id in ["fins", "nose", "ring_fwd"] {
-            let o = step_dry_run(&mut s, &[id], false);
+            let o = step_dry_run(&mut s, &[id]);
             assert!(!codes(&o).contains(&"RW-W305"), "{id}: {:?}", o.diagnostics);
         }
     }
@@ -618,7 +616,7 @@ mod tests {
     #[test]
     fn a_volume_past_the_bound_is_a_warning_naming_both() {
         let (_d, mut s) = kit_session("step-w305");
-        let o = with_volume(1.0, 1.2, || step_dry_run(&mut s, &["ring_fwd"], false));
+        let o = with_volume(1.0, 1.2, || step_dry_run(&mut s, &["ring_fwd"]));
         let d = o
             .diagnostics
             .iter()
@@ -638,10 +636,8 @@ mod tests {
     #[test]
     fn a_solid_that_lost_most_of_its_volume_fails() {
         let (_d, mut s) = kit_session("step-lost");
-        let e = with_volume(360.0 / 12_206.0, 0.0, || {
-            step_call(&mut s, &["fins"], false)
-        })
-        .expect_err("a broken solid exported");
+        let e = with_volume(360.0 / 12_206.0, 0.0, || step_call(&mut s, &["fins"]))
+            .expect_err("a broken solid exported");
         assert_eq!(e.code, rw_api::ApiErrorCode::Internal);
         assert!(e.message.contains("`fins`"), "{}", e.message);
         assert!(
@@ -651,7 +647,7 @@ mod tests {
         );
         assert!(e.message.contains("nothing was written"), "{}", e.message);
         // The hook is put back: the same part exports again.
-        assert!(step_call(&mut s, &["fins"], false).is_ok());
+        assert!(step_call(&mut s, &["fins"]).is_ok());
     }
 
     /// F13 in one process, as the sidecar runs: the kernel's process-wide
@@ -660,9 +656,9 @@ mod tests {
     #[test]
     fn two_exports_in_one_process_are_byte_identical() {
         let (_d, mut s) = kit_session("step-twice");
-        let first = step_dry_run(&mut s, &["ring_fwd"], false);
-        let _other = step_dry_run(&mut s, &["fins"], false);
-        let second = step_dry_run(&mut s, &["ring_fwd"], false);
+        let first = step_dry_run(&mut s, &["ring_fwd"]);
+        let _other = step_dry_run(&mut s, &["fins"]);
+        let second = step_dry_run(&mut s, &["ring_fwd"]);
         assert_eq!(first.sha256, second.sha256);
         assert_eq!(first.bytes, second.bytes);
         let solid = &first.solids[0];
@@ -864,17 +860,5 @@ thickness = "2 mm"
                 }
             }
         }
-    }
-
-    /// Deviation 37: three parts merged that do not touch are three solids
-    /// in one file, the count the mesh evaluation found.
-    #[cfg(feature = "step")]
-    #[test]
-    fn a_loose_merge_is_one_file_of_several_solids() {
-        let (_d, mut s) = kit_session("step-loose");
-        let o = step_dry_run(&mut s, &["bulkhead", "ring_fwd", "ring_aft"], true);
-        assert_eq!(o.files.len(), 1);
-        assert_eq!(o.solids.len(), 1);
-        assert_eq!(o.solids[0].parts, 3);
     }
 }

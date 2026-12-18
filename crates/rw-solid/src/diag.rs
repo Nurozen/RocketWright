@@ -711,14 +711,6 @@ mod tests {
     }
 
     #[test]
-    fn diag_step_volume_within_the_bound_agrees() {
-        assert_eq!(
-            step_volume("ring_fwd", Some("ring_fwd"), 1000.4, 1000.0, 0.5),
-            StepVolume::Agrees
-        );
-    }
-
-    #[test]
     fn diag_step_volume_past_the_bound_warns_with_both_numbers() {
         // 0.6 mm^3 apart, past a 0.5 mm^3 bound, 0.06% of the volume.
         let StepVolume::Warn(d) = step_volume("nose", Some("nose"), 1000.6, 1000.0, 0.5) else {
@@ -733,7 +725,12 @@ mod tests {
     }
 
     #[test]
-    fn diag_step_volume_that_lost_a_gross_share_is_broken() {
+    fn diag_step_volume_agrees_warns_or_is_broken_by_band() {
+        // Within the bound: agrees.
+        assert_eq!(
+            step_volume("ring_fwd", Some("ring_fwd"), 1000.4, 1000.0, 0.5),
+            StepVolume::Agrees
+        );
         // A fuse that kept only a fin's tab passed every count check.
         let StepVolume::Broken(m) = step_volume("fins", Some("fins"), 360.0, 12_206.0, 40.0) else {
             panic!("not broken");

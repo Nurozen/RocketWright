@@ -3,6 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use rw_api::{ApiError, CallCtx, Command, ExportFileIn, ExportOut, Origin, Response};
+
+use crate::Session;
+
 static SEQ: AtomicU32 = AtomicU32::new(0);
 
 /// A temp directory under `/tmp` (short: Unix socket paths are limited to
@@ -44,7 +48,8 @@ pub fn fixture_project(dest: &Path) {
     copy_dir(&fixture_dir(), dest);
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+/// Copies a directory tree.
+pub fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).expect("mkdir");
     for e in std::fs::read_dir(from).expect("read fixture") {
         let e = e.expect("entry");
@@ -54,6 +59,41 @@ fn copy_dir(from: &Path, to: &Path) {
         } else {
             std::fs::copy(e.path(), &dst).expect("copy");
         }
+    }
+}
+
+/// A temp copy of `fixtures/printable-kit`.
+pub fn printable_kit(tag: &str) -> TempDir {
+    let d = TempDir::new(tag);
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
+    copy_dir(&from, d.path());
+    d
+}
+
+/// A temp copy of the printable kit whose model text `edit` has changed.
+pub fn printable_kit_with(tag: &str, edit: impl FnOnce(String) -> String) -> TempDir {
+    let d = printable_kit(tag);
+    let source = d.path().join("rocket.rw.toml");
+    let text = std::fs::read_to_string(&source).expect("read the kit's model");
+    std::fs::write(&source, edit(text)).expect("write the kit's model");
+    d
+}
+
+/// The context of a command typed at the CLI.
+pub fn cli_ctx() -> CallCtx {
+    CallCtx {
+        origin: Origin::Cli,
+        thread: None,
+        tool_call: None,
+        label: None,
+    }
+}
+
+/// `export_file` through `s` from the CLI: its output or its error.
+pub fn export_file(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
+    match s.execute(&Command::ExportFile(i), &cli_ctx())? {
+        Response::ExportFile(o) => Ok(o),
+        other => panic!("{other:?}"),
     }
 }
 

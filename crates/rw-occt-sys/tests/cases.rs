@@ -9,6 +9,8 @@
 #![cfg(feature = "step")]
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+mod support;
+
 use std::f64::consts::PI;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -16,6 +18,7 @@ use std::time::Instant;
 use rw_occt_sys::{Check, Solid, StepHeader, VOLUME_EPS};
 use rw_solid::brep::lower;
 use rw_solid::tree::{Contour2, LoftSection, Mat34, Node, Op, Point2, Region2, Seg2, snap_mm};
+use support::rel;
 
 // ---------------------------------------------------------------- the kit, mm
 
@@ -574,10 +577,6 @@ fn placed(tree: Node) -> (Node, Solid) {
     (tree, solid)
 }
 
-fn rel(got: f64, want: f64) -> f64 {
-    ((got - want) / want).abs()
-}
-
 fn assert_one_closed_solid(what: &str, c: &Check, nonmanifold_edges: u32) {
     assert!(c.valid, "{what}: the kernel calls the shape invalid");
     assert_eq!(c.solids, 1, "{what}: solids");
@@ -704,54 +703,29 @@ fn run(name: &str) {
     );
 }
 
-#[test]
-fn body_with_tab_slots_case() {
-    run("body-with-tab-slots");
+/// One test per case, so each passes or fails (and is filtered) by name.
+macro_rules! cases {
+    ($($test:ident => $name:literal),* $(,)?) => {
+        $(
+            #[test]
+            fn $test() {
+                run($name);
+            }
+        )*
+    };
 }
 
-#[test]
-fn fin_with_tab_case() {
-    run("fin-with-tab");
-}
-
-#[test]
-fn ring_with_vent_holes_case() {
-    run("ring-with-vent-holes");
-}
-
-#[test]
-fn fin_can_merged_case() {
-    run("fin-can-merged");
-}
-
-#[test]
-fn nose_case() {
-    run("nose");
-}
-
-#[test]
-fn fin_airfoil_case() {
-    run("fin-airfoil");
-}
-
-#[test]
-fn boattail_case() {
-    run("boattail");
-}
-
-#[test]
-fn ring_tangent_hole_case() {
-    run("ring-tangent-hole");
-}
-
-#[test]
-fn tube_flush_cut_case() {
-    run("tube-flush-cut");
-}
-
-#[test]
-fn button_on_tube_case() {
-    run("button-on-tube");
+cases! {
+    body_with_tab_slots_case => "body-with-tab-slots",
+    fin_with_tab_case => "fin-with-tab",
+    ring_with_vent_holes_case => "ring-with-vent-holes",
+    fin_can_merged_case => "fin-can-merged",
+    nose_case => "nose",
+    fin_airfoil_case => "fin-airfoil",
+    boattail_case => "boattail",
+    ring_tangent_hole_case => "ring-tangent-hole",
+    tube_flush_cut_case => "tube-flush-cut",
+    button_on_tube_case => "button-on-tube",
 }
 
 /// The closed forms behind four of the reference volumes, so the constants

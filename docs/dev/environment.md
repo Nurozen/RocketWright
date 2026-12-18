@@ -405,10 +405,10 @@ crate and nothing in the wasm build may reach it (`cargo xtask audit`). Its
 exports only `LINKED = false`, so `rw-project` and `rw-cli` depend on it
 unconditionally and forward their own `step` feature to it.
 
-Exported files are compared by sha256 across macOS arm64, Linux x86_64 and
-wasm32, so code that samples a contour or evaluates a solid uses
-`rw_geom::det` (the pure-Rust `libm`) for `sin`, `cos`, `acos`, `pow` and the
-rest, never the platform's, whose last bits differ between targets.
+Exported files are compared by sha256 across macOS arm64 and Linux x86_64,
+so code that samples a contour or evaluates a solid uses `rw_geom::det` (the
+pure-Rust `libm`) for `sin`, `cos`, `acos`, `pow` and the rest, never the
+platform's, whose last bits differ between targets.
 
 The kernel is slow unoptimised, so `[profile.dev.package.*]` in the root
 `Cargo.toml` builds it, its arithmetic dependencies and `rw-solid` at

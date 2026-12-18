@@ -5,38 +5,28 @@
 #![cfg(feature = "step")]
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+mod support;
+
 use rw_occt_sys::{Solid, StepHeader};
-use rw_solid::brep::{BREP_VERSION, BrepOp, BrepProgram, BrepSeg};
+use rw_solid::brep::{BrepOp, BrepSeg};
 use rw_solid::tree::IDENTITY;
 
+/// A unit cube.
 fn cube() -> Solid {
-    let ops = vec![
-        BrepOp::Mark {
-            node: "cube".into(),
-            component: Some("cube".into()),
-        },
-        BrepOp::Wire {
-            frame: IDENTITY,
-            start: [0.0, 0.0],
-            segs: vec![
-                BrepSeg::Line { to: [1.0, 0.0] },
-                BrepSeg::Line { to: [1.0, 1.0] },
-                BrepSeg::Line { to: [0.0, 1.0] },
-                BrepSeg::Line { to: [0.0, 0.0] },
-            ],
-        },
-        BrepOp::Face { holes: 0 },
-        BrepOp::Prism {
-            dir: [0.0, 0.0, 1.0],
-        },
-    ];
-    let bytes = BrepProgram {
-        version: BREP_VERSION,
-        ops,
-    }
-    .to_bytes()
-    .expect("bytes");
-    Solid::build(&bytes).expect("a cube")
+    Solid::build(&support::bytes(support::boxed(
+        "cube",
+        [0.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+    )))
+    .expect("a cube")
+}
+
+/// The bytes of a written file outside the basic alphabet and line breaks.
+fn outside_basic_alphabet(step: &[u8]) -> Vec<u8> {
+    step.iter()
+        .copied()
+        .filter(|b| !((0x20..=0x7E).contains(b) || *b == b'\n' || *b == b'\r'))
+        .collect()
 }
 
 /// The one line of the file that holds `what`.
@@ -58,11 +48,7 @@ fn names_outside_printable_ascii_are_written_as_directives() {
     };
     let step = solid.write_step(&header).expect("write");
     // Nothing but the basic alphabet and line breaks.
-    let bad: Vec<u8> = step
-        .iter()
-        .copied()
-        .filter(|b| !((0x20..=0x7E).contains(b) || *b == b'\n' || *b == b'\r'))
-        .collect();
+    let bad = outside_basic_alphabet(&step);
     assert!(bad.is_empty(), "bytes outside the basic alphabet: {bad:x?}");
     let text = String::from_utf8(step.clone()).expect("ASCII");
     assert!(text.contains("FILE_DESCRIPTION"), "{text}");
@@ -131,12 +117,7 @@ fn a_long_outline_reads_back_without_the_costly_repairs() {
                 dir: [0.0, 0.0, 3.0],
             },
         ];
-        let program = BrepProgram {
-            version: BREP_VERSION,
-            ops,
-        }
-        .to_bytes()
-        .expect("bytes");
+        let program = support::bytes(ops);
         let solid = Solid::build(&program).expect("plate");
         let check = solid.check().expect("check");
         let volume = solid
@@ -242,10 +223,7 @@ fn long_names_and_names_holding_backslashes_read_back_as_given() {
                 ..StepHeader::default()
             })
             .expect("write");
-        let bad = step
-            .iter()
-            .filter(|b| !((0x20..=0x7E).contains(*b) || **b == b'\n' || **b == b'\r'))
-            .count();
+        let bad = outside_basic_alphabet(&step).len();
         let text = String::from_utf8_lossy(&step);
         assert_eq!(bad, 0, "{name}: bytes outside the basic alphabet");
         assert_eq!(

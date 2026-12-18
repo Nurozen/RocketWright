@@ -2,7 +2,12 @@
 //! volume that follows from its sampled polygons alone, so the kernel's
 //! answer is compared with a number and not with another mesh.
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
 use std::f64::consts::PI;
+
+use fixtures::{TOL, polygon, revolve, within_bound};
 
 use rw_geom::segments::circle_segments;
 use rw_solid::mesh::check::{check_closed, part_count, shell_count, signed_volume};
@@ -13,8 +18,6 @@ use rw_solid::tree::{
     rot_y, translation,
 };
 use rw_solid::{SolidError, SolidErrorKind};
-
-const TOL: f64 = 0.01;
 
 fn opts(segments: u32) -> MeshOptions {
     MeshOptions {
@@ -36,34 +39,8 @@ fn close(got: f64, want: f64) {
     );
 }
 
-/// R3.4: the mesh volume is within `2 x tolerance x area` of the analytic one.
-fn within_bound(solid: &MeshSolid, analytic: f64) {
-    let bound = 2.0 * TOL * solid.area;
-    let off = (solid.volume - analytic).abs();
-    assert!(
-        off <= bound,
-        "volume {} is {off} from {analytic}, bound {bound}",
-        solid.volume
-    );
-}
-
-fn path(points: &[[f64; 2]]) -> Contour2 {
-    Contour2::Path {
-        start: points[0],
-        segs: points[1..]
-            .iter()
-            .chain([&points[0]])
-            .map(|p| Seg2::Line { to: *p })
-            .collect(),
-    }
-}
-
 fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Contour2 {
-    path(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
-}
-
-fn revolve(id: &str, profile: Contour2) -> Node {
-    Node::new(id, Some(id), Op::Revolve { profile })
+    polygon(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
 }
 
 /// A box from `min` to `max`, as an extrude moved into place.
@@ -84,7 +61,7 @@ fn block(id: &str, min: [f64; 3], max: [f64; 3]) -> Node {
 
 /// The 98 x 94 mm tube, 40 mm long, of the tree module's own tests.
 fn tube() -> Node {
-    revolve("body", rect(0.0, 47.0, 40.0, 49.0))
+    fixtures::tube("body", 0.0, 40.0, 49.0, 47.0)
 }
 
 fn eval(node: &Node, segments: u32) -> MeshSolid {
@@ -145,7 +122,7 @@ fn revolved_solids_on_the_axis_match_their_closed_forms() {
 
     // A cone: its tip is one vertex on the axis.
     let cone = eval(
-        &revolve("cone", path(&[[0.0, 0.0], [30.0, 0.0], [30.0, 10.0]])),
+        &revolve("cone", polygon(&[[0.0, 0.0], [30.0, 0.0], [30.0, 10.0]])),
         n,
     );
     close(cone.volume, ngon_area(n, 10.0) * 30.0 / 3.0);
@@ -156,7 +133,7 @@ fn revolved_solids_on_the_axis_match_their_closed_forms() {
     let shell = eval(
         &revolve(
             "shell",
-            path(&[[0.0, 10.0], [50.0, 20.0], [50.0, 24.0], [0.0, 12.0]]),
+            polygon(&[[0.0, 10.0], [50.0, 20.0], [50.0, 24.0], [0.0, 12.0]]),
         ),
         n,
     );
@@ -328,7 +305,7 @@ fn extruded_plates_match_their_closed_forms() {
         Some("fins"),
         Op::Extrude {
             region: Region2 {
-                outer: path(&fin),
+                outer: polygon(&fin),
                 holes: vec![],
             },
             height: 3.0,
@@ -597,7 +574,7 @@ fn clockwise_contour_is_corrected() {
             None,
             Op::Extrude {
                 region: Region2 {
-                    outer: path(points),
+                    outer: polygon(points),
                     holes: vec![hole],
                 },
                 height: 4.0,
@@ -605,7 +582,7 @@ fn clockwise_contour_is_corrected() {
         )
     };
     let hole_ccw = rect(5.0, 5.0, 10.0, 10.0);
-    let hole_cw = path(&[[5.0, 5.0], [5.0, 10.0], [10.0, 10.0], [10.0, 5.0]]);
+    let hole_cw = polygon(&[[5.0, 5.0], [5.0, 10.0], [10.0, 10.0], [10.0, 5.0]]);
     let reference = eval(&plate(&ccw, hole_cw.clone()), 32);
     close(reference.volume, (600.0 - 25.0) * 4.0);
     for (outer, hole) in [(&cw, hole_ccw.clone()), (&cw, hole_cw), (&ccw, hole_ccw)] {
@@ -616,12 +593,12 @@ fn clockwise_contour_is_corrected() {
     // A tube wall profile in both directions, and a cone.
     let wall_ccw = [[0.0, 47.0], [40.0, 47.0], [40.0, 49.0], [0.0, 49.0]];
     let wall_cw = [[0.0, 47.0], [0.0, 49.0], [40.0, 49.0], [40.0, 47.0]];
-    let a = eval(&revolve("body", path(&wall_ccw)), 64);
-    let b = eval(&revolve("body", path(&wall_cw)), 64);
+    let a = eval(&revolve("body", polygon(&wall_ccw)), 64);
+    let b = eval(&revolve("body", polygon(&wall_cw)), 64);
     assert_eq!(a, b);
     close(a.volume, (ngon_area(64, 49.0) - ngon_area(64, 47.0)) * 40.0);
     let cone = eval(
-        &revolve("cone", path(&[[30.0, 10.0], [30.0, 0.0], [0.0, 0.0]])),
+        &revolve("cone", polygon(&[[30.0, 10.0], [30.0, 0.0], [0.0, 0.0]])),
         64,
     );
     close(cone.volume, ngon_area(64, 10.0) * 10.0);

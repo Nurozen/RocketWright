@@ -21,13 +21,10 @@ mod common;
 mod solid;
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
-use assert_cmd::Command;
-use common::TempProject;
+use common::{KIT, TempProject, export_json, sha256_hex};
 use serde_json::Value;
 
-const KIT: &str = "fixtures/printable-kit";
 const NESTED: &str = "crates/rw-cli/tests/data/nested";
 
 /// One golden export: a fixture and the arguments after `rw export`. The
@@ -156,42 +153,18 @@ const CASES: &[Case] = &[
     },
 ];
 
-/// Runs `rw export <args> --json` in `root`; it must succeed.
-fn export(root: &Path, args: &[&str]) -> Value {
-    let o = Command::cargo_bin("rocketwright")
-        .unwrap()
-        .env("RW_CLOCK", "2026-10-16T12:00:00Z")
-        .env_remove("RW_TEST_HOOKS")
-        .env("RW_MOTOR_CACHE", "")
-        .arg("--project")
-        .arg(root)
-        .current_dir(root)
-        .arg("export")
-        .args(args)
-        .arg("--json")
-        .output()
-        .unwrap();
-    assert!(
-        o.status.success(),
-        "rw export {}: {}",
-        args.join(" "),
-        String::from_utf8_lossy(&o.stderr)
-    );
-    serde_json::from_slice(&o.stdout).unwrap()
-}
-
 /// Exports one case and checks every file it wrote: the reported sha256 is
 /// the file's, and the file reads back as closed solids, one connected part
 /// each. Returns the `--json` output and each file's sha256 by
 /// `<case>/<file name>`.
 fn run(case: &Case) -> (Value, BTreeMap<String, String>) {
     let t = TempProject::fixture(case.fixture);
-    let v = export(t.path(), case.args);
+    let v = export_json(t.path(), case.args);
     let mut shas = BTreeMap::new();
     for file in v["files"].as_array().unwrap() {
         let path = file["path"].as_str().unwrap();
         let bytes = std::fs::read(t.path().join(path)).unwrap();
-        let sha = solid::sha256_hex(&bytes);
+        let sha = sha256_hex(&bytes);
         assert_eq!(file["sha256"], sha.as_str(), "{}: {path}", case.name);
         let solids = file["solids"].as_array().unwrap().len();
         if path.ends_with(".3mf") {

@@ -18,54 +18,21 @@
 //! section plane is within the tolerance is taken at that distance).
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use rw_geom::section::section_thickness;
-use rw_model::{
-    EvalFinCommon, EvalOptions, EvalShape, EvaluatedModel, FinCrossSection, SourceSet, eval,
-    parse_source_with_warnings,
-};
-use rw_solid::mesh::{MeshOptions, evaluate};
-use rw_solid::produce::{ProduceCtx, produce};
+#[path = "support/fin.rs"]
+mod fin;
+#[path = "support/fixtures.rs"]
+mod fixtures;
 
-const FIN: &str = "fins_airfoil";
+use fin::{FIN, SECTIONS, kit_with_fin_shape};
+use fixtures::{component, ctx_at};
+use rw_geom::section::section_thickness;
+use rw_model::{EvalShape, FinCrossSection};
+use rw_solid::mesh::{MeshOptions, evaluate};
+use rw_solid::produce::produce;
+
 const THICKNESS_M: f64 = 0.006;
 
-const SECTIONS: [FinCrossSection; 4] = [
-    FinCrossSection::Square,
-    FinCrossSection::Rounded,
-    FinCrossSection::Airfoil,
-    FinCrossSection::Wedge,
-];
-
 const TOLERANCES: [f64; 4] = [0.005, 0.01, 0.02, 0.05];
-
-fn kit_with(shape: EvalShape) -> EvaluatedModel {
-    let text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/printable-kit/rocket.rw.toml"
-    ));
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("kit source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    let mut model = eval(&set, &EvalOptions::default());
-    let c = model
-        .components
-        .iter_mut()
-        .find(|c| c.id == FIN)
-        .expect(FIN);
-    c.shape = shape;
-    model
-}
-
-fn common(section: FinCrossSection) -> EvalFinCommon {
-    EvalFinCommon {
-        count: 3,
-        thickness: THICKNESS_M,
-        cross_section: section,
-        cant: 0.0,
-        fillet_radius: 0.0,
-        tab: None,
-    }
-}
 
 /// A planform as the model draws it, millimetres: the shape, and the
 /// leading and trailing edge at a height above the root.
@@ -81,7 +48,7 @@ enum Planform {
 
 impl Planform {
     fn shape(self, section: FinCrossSection) -> EvalShape {
-        let fins = common(section);
+        let fins = fin::common(section, THICKNESS_M, None);
         match self {
             Planform::Trapezoid([root_chord, tip_chord, span, sweep]) => {
                 EvalShape::TrapezoidalFinSet {
@@ -386,13 +353,9 @@ struct Worst {
 
 /// The fin of `plan` and `kind` at `tol`, meshed, and its worst point.
 fn worst(plan: Planform, kind: FinCrossSection, tol: f64) -> Worst {
-    let model = kit_with(plan.shape(kind));
-    let ctx = ProduceCtx {
-        model: &model,
-        tolerance_mm: tol,
-    };
-    let c = model.components.iter().find(|c| c.id == FIN).expect(FIN);
-    let part = produce(&ctx, c).unwrap_or_else(|e| panic!("{e}"));
+    let model = kit_with_fin_shape(plan.shape(kind));
+    let part =
+        produce(&ctx_at(&model, tol), component(&model, FIN)).unwrap_or_else(|e| panic!("{e}"));
     let solid = evaluate(
         &part.bodies[0],
         &MeshOptions {

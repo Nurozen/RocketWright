@@ -177,21 +177,6 @@ pub struct SectionParams {
     pub min_flat: f64,
 }
 
-/// [`section_params_between`] for a fin whose chord is `max_chord` at every
-/// station that matters: the parameters of a fin that keeps its section's
-/// plain form. A `rounded` section gets true arcs, which only a station
-/// whose chord is above the thickness can be drawn with.
-/// cite: n/a sample parameters of a typed section, no physics
-#[must_use]
-pub fn section_params(
-    kind: FinCrossSection,
-    max_chord: f64,
-    thickness: f64,
-    tol: f64,
-) -> SectionParams {
-    section_params_between(kind, max_chord, max_chord, thickness, tol)
-}
-
 /// The parameters every station of one fin shares, for a fin whose chord
 /// runs from `min_chord` to `max_chord` over its stations. `tol` is the
 /// chord tolerance, metres: a sampled curve is refined until its `max_dev`
@@ -201,7 +186,10 @@ pub fn section_params(
 /// A `rounded` fin whose smallest chord leaves a flat shorter than a tenth
 /// of `tol` gets sampled pieces at every station (see the module notes),
 /// each sampled at the same even count of equal steps, so its two ends are
-/// fit points of a spline fitted through alternate samples.
+/// fit points of a spline fitted through alternate samples. A fin of one
+/// chord (`min_chord == max_chord`) keeps its section's plain form: a
+/// `rounded` section gets true arcs, which only a station whose chord is
+/// above the thickness can be drawn with.
 /// cite: n/a sample parameters of a typed section, no physics
 #[must_use]
 pub fn section_params_between(
@@ -1025,6 +1013,7 @@ mod tests {
 
     use super::*;
     use crate::section::section_thickness;
+    use crate::test_support::shoelace;
 
     const TOL: f64 = 1.0e-5;
     const ALL: [FinCrossSection; 4] = [
@@ -1099,13 +1088,6 @@ mod tests {
         out
     }
 
-    fn area(p: &[Point2]) -> f64 {
-        let n = p.len();
-        0.5 * (0..n)
-            .map(|i| p[i][0] * p[(i + 1) % n][1] - p[(i + 1) % n][0] * p[i][1])
-            .sum::<f64>()
-    }
-
     fn kinds(c: &Contour2) -> Vec<&'static str> {
         let Contour2::Path { segs, .. } = c else {
             panic!("not a path");
@@ -1148,7 +1130,7 @@ mod tests {
     fn section_typed_airfoil_is_a_line_and_two_curves() {
         // The kit's airfoil fin at its root: 100 mm chord, 6 mm thick.
         let (c, t) = (0.1, 0.006);
-        let params = section_params(FinCrossSection::Airfoil, c, t, TOL);
+        let params = section_params_between(FinCrossSection::Airfoil, c, c, t, TOL);
         assert!(params.max_dev <= 0.5 * TOL, "{}", params.max_dev);
         assert!(params.samples.len() > 20);
         let contour = section_contour(FinCrossSection::Airfoil, c, t, &params).unwrap();
@@ -1157,7 +1139,7 @@ mod tests {
         let p = polygon(&contour);
         // Counter-clockwise, and the model's 0.68508 of the slab to within
         // the sampling: the polygon is inscribed, so never more.
-        let a = area(&p);
+        let a = shoelace(&p);
         let exact = 0.685_083_333 * c * t;
         assert!(a > 0.0 && a < exact, "{a} against {exact}");
         assert!(exact - a < 2.0 * params.max_dev * 2.0 * c, "{a} {exact}");
@@ -1194,10 +1176,10 @@ mod tests {
                     assert_eq!(pa, pb, "{kind:?}");
                 }
             }
-            assert!(area(&polygon(&root)) > area(&polygon(&tip)));
+            assert!(shoelace(&polygon(&root)) > shoelace(&polygon(&tip)));
         }
         // Parameters for another kind or thickness draw nothing.
-        let params = section_params(FinCrossSection::Wedge, 0.1, t, TOL);
+        let params = section_params_between(FinCrossSection::Wedge, 0.1, 0.1, t, TOL);
         assert!(section_contour(FinCrossSection::Airfoil, 0.1, t, &params).is_none());
         assert!(section_contour(FinCrossSection::Wedge, 0.1, 0.004, &params).is_none());
         assert!(section_contour(FinCrossSection::Wedge, 0.0, t, &params).is_none());
@@ -1207,28 +1189,28 @@ mod tests {
     #[test]
     fn section_typed_square_and_wedge_are_lines() {
         let (c, t) = (0.06, 0.003);
-        let sq = section_params(FinCrossSection::Square, c, t, TOL);
+        let sq = section_params_between(FinCrossSection::Square, c, c, t, TOL);
         let square = section_contour(FinCrossSection::Square, c, t, &sq).unwrap();
         assert_eq!(kinds(&square), ["line"; 4]);
-        assert!((area(&polygon(&square)) - c * t).abs() < 1e-18);
-        let w = section_params(FinCrossSection::Wedge, c, t, TOL);
+        assert!((shoelace(&polygon(&square)) - c * t).abs() < 1e-18);
+        let w = section_params_between(FinCrossSection::Wedge, c, c, t, TOL);
         let wedge = section_contour(FinCrossSection::Wedge, c, t, &w).unwrap();
         assert_eq!(kinds(&wedge), ["line"; 3]);
         assert_eq!(polygon(&wedge), [[0.0, 0.0], [c, -0.5 * t], [c, 0.5 * t]]);
-        assert!((area(&polygon(&wedge)) - 0.5 * c * t).abs() < 1e-18);
+        assert!((shoelace(&polygon(&wedge)) - 0.5 * c * t).abs() < 1e-18);
     }
 
     #[test]
     fn section_typed_rounded_keeps_arcs_while_the_chord_allows() {
         let (c, t) = (0.06, 0.003);
-        let params = section_params(FinCrossSection::Rounded, c, t, TOL);
+        let params = section_params_between(FinCrossSection::Rounded, c, c, t, TOL);
         assert!(!params.sampled_caps && params.samples.is_empty());
         let contour = section_contour(FinCrossSection::Rounded, c, t, &params).unwrap();
         contour.validate(1e-12).unwrap();
         assert_eq!(kinds(&contour), ["line", "arc", "line", "arc"]);
         // The stadium: t c - (1 - pi/4) t^2.
         let stadium = t * c - (1.0 - PI / 4.0) * t * t;
-        assert!((area(&polygon(&contour)) - stadium).abs() < 1e-4 * stadium);
+        assert!((shoelace(&polygon(&contour)) - stadium).abs() < 1e-4 * stadium);
         // Arcs cannot draw a chord at or under the thickness.
         assert!(section_contour(FinCrossSection::Rounded, t, t, &params).is_none());
         assert!(section_contour(FinCrossSection::Rounded, 0.5 * t, t, &params).is_none());
@@ -1255,7 +1237,7 @@ mod tests {
             } else {
                 PI / 4.0 * chord * t
             };
-            let a = area(&polygon(&contour));
+            let a = shoelace(&polygon(&contour));
             // Inscribed, and short by no more than the deviation bound along
             // the outline.
             let around = 2.0 * (chord + t);
@@ -1444,8 +1426,8 @@ mod tests {
         );
         // The outline to cut the loft down to, counter-clockwise.
         assert_eq!(s.planform.len(), 8);
-        assert!(area(&s.planform) > 0.0);
-        assert!((area(&s.planform) - 0.015).abs() < 1e-15);
+        assert!(shoelace(&s.planform) > 0.0);
+        assert!((shoelace(&s.planform) - 0.015).abs() < 1e-15);
     }
 
     #[test]

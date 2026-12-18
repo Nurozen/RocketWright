@@ -16,26 +16,12 @@
 #![cfg(feature = "step")]
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+mod support;
+
 use rw_occt_sys::{ErrorKind, Solid, VOLUME_EPS};
-use rw_solid::brep::{BREP_VERSION, BrepOp, BrepProgram, BrepSeg};
-use rw_solid::tree::{IDENTITY, Mat34, Point2};
-
-fn mark(node: &str) -> BrepOp {
-    BrepOp::Mark {
-        node: node.to_string(),
-        component: Some(format!("{node}-component")),
-    }
-}
-
-fn lines(frame: Mat34, points: &[Point2]) -> BrepOp {
-    let mut segs: Vec<BrepSeg> = points[1..].iter().map(|&to| BrepSeg::Line { to }).collect();
-    segs.push(BrepSeg::Line { to: points[0] });
-    BrepOp::Wire {
-        frame,
-        start: points[0],
-        segs,
-    }
-}
+use rw_solid::brep::{BREP_VERSION, BrepOp, BrepSeg};
+use rw_solid::tree::{IDENTITY, Point2};
+use support::{boxed, bytes, lines, mark};
 
 fn circle(center: Point2, r: f64) -> BrepOp {
     BrepOp::CircleWire {
@@ -43,31 +29,6 @@ fn circle(center: Point2, r: f64) -> BrepOp {
         center,
         r,
     }
-}
-
-/// A box from `a` to `b`, as an extruded rectangle.
-fn boxed(node: &str, a: [f64; 3], b: [f64; 3]) -> Vec<BrepOp> {
-    let frame = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., a[2]]];
-    vec![
-        mark(node),
-        lines(
-            frame,
-            &[[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]],
-        ),
-        BrepOp::Face { holes: 0 },
-        BrepOp::Prism {
-            dir: [0., 0., b[2] - a[2]],
-        },
-    ]
-}
-
-fn bytes(ops: Vec<BrepOp>) -> Vec<u8> {
-    BrepProgram {
-        version: BREP_VERSION,
-        ops,
-    }
-    .to_bytes()
-    .expect("bytes")
 }
 
 fn build(ops: Vec<BrepOp>) -> rw_occt_sys::Result<Solid> {

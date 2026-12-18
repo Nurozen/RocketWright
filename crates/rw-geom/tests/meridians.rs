@@ -8,7 +8,7 @@ mod common;
 
 use std::f64::consts::PI;
 
-use common::{close, comp, model};
+use common::{close, comp, ends, model, path, revolved_volume};
 use rw_geom::meridian::{Cavity, nose_meridian, tank_meridian, transition_meridian};
 use rw_geom::mesh::meridian_polygon;
 use rw_geom::sample::Refine;
@@ -93,13 +93,6 @@ fn display(v: &Value, x_fore: f64) -> ComponentGeometry {
     build(&m).components.remove(0)
 }
 
-fn path(c: &Contour2) -> (Point2, &[Seg2]) {
-    match c {
-        Contour2::Path { start, segs } => (*start, segs),
-        Contour2::Circle { .. } => panic!("not a path"),
-    }
-}
-
 /// Start and sweep angle of an arc from `from` to `to`.
 fn arc_angles(from: Point2, to: Point2, center: Point2, ccw: bool) -> (f64, f64) {
     let a0 = (from[1] - center[1]).atan2(from[0] - center[0]);
@@ -144,19 +137,6 @@ fn polygon(c: &Contour2, arc_steps: usize) -> Vec<Point2> {
     p
 }
 
-/// Volume swept by a counter-clockwise polygon in `(x, r)` turned once about
-/// the x axis (Green's theorem on `V = 2 pi * integral of r dA`).
-fn revolved_volume(p: &[Point2]) -> f64 {
-    let n = p.len();
-    -PI / 3.0
-        * (0..n)
-            .map(|i| {
-                let (a, b) = (p[i], p[(i + 1) % n]);
-                (b[0] - a[0]) * (a[1] * a[1] + a[1] * b[1] + b[1] * b[1])
-            })
-            .sum::<f64>()
-}
-
 /// Surface area swept by the polygon's edges (each a cone frustum).
 fn revolved_area(p: &[Point2]) -> f64 {
     let n = p.len();
@@ -174,6 +154,18 @@ fn volume(c: &Contour2) -> f64 {
 
 fn area(c: &Contour2) -> f64 {
     revolved_area(&polygon(c, 20_000))
+}
+
+/// R3.4: the volume of `contours` is within 2 x tolerance x their surface
+/// area of the model's, `model`. Returns the typed volume and the bound.
+fn within_r34(contours: &[Contour2], model: f64, what: &str) -> (f64, f64) {
+    let typed: f64 = contours.iter().map(volume).sum();
+    let bound = 2.0 * TOL * contours.iter().map(area).sum::<f64>();
+    assert!(
+        (typed - model).abs() <= bound,
+        "{what}: {typed} vs {model}, bound {bound}"
+    );
+    (typed, bound)
 }
 
 fn to_chord(p: Point2, a: Point2, b: Point2) -> f64 {
@@ -424,20 +416,14 @@ fn typed_cavity_within_r3_4() {
     let measure = |what: &str, v: &Value| -> (f64, f64, f64) {
         let contours = component_contours(&shape(v.clone()), TOL);
         check_all(&contours, what);
-        let typed: f64 = contours.iter().map(volume).sum();
-        let surface: f64 = contours.iter().map(area).sum();
         let model = display(v, 0.0).volume;
-        let bound = 2.0 * TOL * surface;
+        let (typed, bound) = within_r34(&contours, model, what);
         println!(
             "{what}: typed {:.4} mm^3, model {:.4} mm^3, difference {:+.4} mm^3, bound {:.2} mm^3",
             typed * 1.0e9,
             model * 1.0e9,
             (typed - model) * 1.0e9,
             bound * 1.0e9
-        );
-        assert!(
-            (typed - model).abs() <= bound,
-            "{what}: {typed} vs {model}, bound {bound}"
         );
         (typed * 1.0e9, model * 1.0e9, bound * 1.0e9)
     };
@@ -651,9 +637,7 @@ fn kit_boattail_offset_is_four_lines() {
     let c = &contours[0];
     assert_eq!(kinds(c), "LLLL");
     let drop = 0.0025 * (0.06_f64 * 0.06 + 0.019 * 0.019).sqrt() / 0.06;
-    let (start, segs) = path(c);
-    let mut corners = vec![start];
-    corners.extend(segs.iter().map(|s| s.end().unwrap()));
+    let corners = ends(c);
     let want = [
         [0.0, 0.049 - drop],
         [0.06, 0.03 - drop],
@@ -708,9 +692,7 @@ fn kit_boattail_is_five_lines() {
     // The model's cavity: the parallel line to where the wall's aft end
     // moved along the normal lies, then that radius held to the aft plane.
     let aft = [0.06 - 0.0025 * 0.019 / h, 0.03 - 0.0025 * 0.06 / h];
-    let (start, segs) = path(c);
-    let mut corners = vec![start];
-    corners.extend(segs.iter().map(|s| s.end().unwrap()));
+    let corners = ends(c);
     let want = [
         [0.0, 0.049 - drop],
         aft,
@@ -755,8 +737,7 @@ fn pinched_nose_splits_in_two() {
     assert!((base_inner[0] - 0.15).abs() < 1.0e-15);
     assert!((base_inner[1] - 0.0264).abs() < 1.0e-12, "{base_inner:?}");
     assert_eq!(shell[2].end().unwrap(), [0.15, 0.027]);
-    let mut tube = vec![path(&contours[1]).0];
-    tube.extend(path(&contours[1]).1.iter().map(|s| s.end().unwrap()));
+    let tube = ends(&contours[1]);
     assert_eq!(
         tube,
         vec![
@@ -774,9 +755,11 @@ fn pinched_nose_splits_in_two() {
     wider["shoulder"]["od"] = json!(0.0528 + 4.0e-9);
     assert_eq!(component_contours(&shape(wider), TOL).len(), 1);
     // The parts sum to the model's volume.
-    let typed: f64 = contours.iter().map(volume).sum();
-    let model = display(&research_nose(), 0.0).volume;
-    assert!((typed - model).abs() <= 2.0 * TOL * contours.iter().map(area).sum::<f64>());
+    within_r34(
+        &contours,
+        display(&research_nose(), 0.0).volume,
+        "research nose",
+    );
 }
 
 #[test]
@@ -797,8 +780,7 @@ fn gapped_nose_splits_in_two() {
     assert_eq!(base_inner[0], 0.1);
     assert!((base_inner[1] - 0.0255).abs() < 1.0e-9, "{base_inner:?}");
     assert_eq!(shell[2].end().unwrap(), [0.1, 0.0275]);
-    let mut cup = vec![path(&contours[1]).0];
-    cup.extend(path(&contours[1]).1.iter().map(|s| s.end().unwrap()));
+    let cup = ends(&contours[1]);
     assert_eq!(
         cup,
         vec![
@@ -973,13 +955,7 @@ fn nose_and_shoulder_arrangements() {
     ] {
         let contours = component_contours(&shape(v.clone()), TOL);
         check_all(&contours, what);
-        let typed: f64 = contours.iter().map(volume).sum();
-        let bound = 2.0 * TOL * contours.iter().map(area).sum::<f64>();
-        let model = display(&v, 0.0).volume;
-        assert!(
-            (typed - model).abs() <= bound,
-            "{what}: {typed} vs {model}, bound {bound}"
-        );
+        within_r34(&contours, display(&v, 0.0).volume, what);
     }
     // A wall thicker than the nose leaves no cavity: the solid nose.
     let solid = component_contours(&shape(nose("ogive", 1.0, 0.0, Value::Null)), TOL);
@@ -1009,10 +985,8 @@ fn transitions_in_both_directions() {
             check_all(&b, &what);
             let typed: f64 = a.iter().map(volume).sum();
             let mirrored: f64 = b.iter().map(volume).sum();
-            for (v, contours, got) in [(&narrowing, &a, typed), (&widening, &b, mirrored)] {
-                let model = display(v, 0.0).volume;
-                let bound = 2.0 * TOL * contours.iter().map(area).sum::<f64>();
-                assert!((got - model).abs() <= bound, "{what}: {got} vs {model}");
+            for (v, contours) in [(&narrowing, &a), (&widening, &b)] {
+                within_r34(contours, display(v, 0.0).volume, &what);
             }
             // The same volume both ways, but where the wall turns tighter
             // than its thickness at a blunt narrow end: the model walks its
@@ -1110,12 +1084,10 @@ fn tanks_keep_the_model_cavity() {
         let v = tank(cap, length, wall);
         let contours = component_contours(&shape(v.clone()), TOL);
         check_all(&contours, cap);
-        let typed: f64 = contours.iter().map(volume).sum();
-        let bound = 2.0 * TOL * contours.iter().map(area).sum::<f64>();
-        let model = display(&v, 0.0).volume;
-        assert!(
-            (typed - model).abs() <= bound,
-            "{cap} {length} {wall}: {typed} vs {model}"
+        within_r34(
+            &contours,
+            display(&v, 0.0).volume,
+            &format!("{cap} {length} {wall}"),
         );
     }
 }
@@ -1133,8 +1105,7 @@ fn rail_button_is_a_spool() {
     let c = component_contours(&s, TOL);
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].validate(0.0), Ok(()));
-    let mut corners = vec![path(&c[0]).0];
-    corners.extend(path(&c[0]).1.iter().map(|s| s.end().unwrap()));
+    let corners = ends(&c[0]);
     assert_eq!(
         corners,
         vec![
@@ -1162,28 +1133,18 @@ fn rail_button_is_a_spool() {
         build(&m).components[0].volume,
         1.0e-12
     ));
-    // No base, no flange, or a neck as wide as the flange: fewer corners.
-    assert_eq!(
-        kinds(&component_contours(&button(0.01, 0.006, 0.008, 0.0, 0.002), TOL)[0]),
-        "LLLLLL"
-    );
-    assert_eq!(
-        kinds(&component_contours(&button(0.01, 0.006, 0.008, 0.002, 0.0), TOL)[0]),
-        "LLLLLL"
-    );
-    assert_eq!(
-        kinds(&component_contours(&button(0.01, 0.01, 0.008, 0.002, 0.002), TOL)[0]),
-        "LLLL"
-    );
-    assert_eq!(
-        kinds(&component_contours(&button(0.01, 0.02, 0.008, 0.002, 0.002), TOL)[0]),
-        "LLLL"
-    );
-    // Heights are held inside the button, as the display holds them.
-    assert_eq!(
-        kinds(&component_contours(&button(0.01, 0.006, 0.008, 0.02, 0.02), TOL)[0]),
-        "LLLL"
-    );
+    for (od, id, height, base, flange, want) in [
+        // No base, no flange, or a neck as wide as the flange: fewer corners.
+        (0.01, 0.006, 0.008, 0.0, 0.002, "LLLLLL"),
+        (0.01, 0.006, 0.008, 0.002, 0.0, "LLLLLL"),
+        (0.01, 0.01, 0.008, 0.002, 0.002, "LLLL"),
+        (0.01, 0.02, 0.008, 0.002, 0.002, "LLLL"),
+        // Heights are held inside the button, as the display holds them.
+        (0.01, 0.006, 0.008, 0.02, 0.02, "LLLL"),
+    ] {
+        let c = component_contours(&button(od, id, height, base, flange), TOL);
+        assert_eq!(kinds(&c[0]), want, "{od} {id} {height} {base} {flange}");
+    }
     // A neck of no diameter joins nothing: two discs, fore to aft.
     let two = component_contours(&button(0.01, 0.0, 0.008, 0.002, 0.003), TOL);
     assert_eq!(two.len(), 2);
@@ -1222,73 +1183,37 @@ fn degenerate_shaped_parts_give_nothing() {
     v["aft_od"] = json!(0.0);
     assert!(none(v));
     assert!(none(tank("flat", 0.0, 0.005)));
-    // Values that are not finite, given directly.
-    assert!(
-        nose_meridian(
-            NoseShape::Ogive,
-            1.0,
-            f64::NAN,
-            0.098,
-            0.0,
-            None,
-            Refine::Tol(TOL),
-            Cavity::Model,
-            0.0,
-        )
-        .expect("closes")
-        .is_empty()
-    );
-    assert!(
-        nose_meridian(
-            NoseShape::Ogive,
-            1.0,
-            0.18,
-            f64::INFINITY,
-            0.0,
-            None,
-            Refine::Tol(TOL),
-            Cavity::Model,
-            0.0,
-        )
-        .expect("closes")
-        .is_empty()
-    );
-    assert!(
-        nose_meridian(
-            NoseShape::Ogive,
-            1.0,
-            0.18,
-            0.098,
-            f64::NAN,
-            None,
-            Refine::Tol(TOL),
-            Cavity::Model,
-            0.0,
-        )
-        .expect("closes")
-        .is_empty()
-    );
+    // Values that are not finite, given directly: length, outer diameter,
+    // wall thickness, and the shoulder's length.
     let bad = EvalShoulder {
         length: f64::NAN,
         od: 0.094,
         thickness: 0.0015,
         capped: false,
     };
-    assert!(
-        nose_meridian(
-            NoseShape::Ogive,
-            1.0,
-            0.18,
-            0.098,
-            0.0,
-            Some(&bad),
-            Refine::Tol(TOL),
-            Cavity::Model,
-            0.0,
-        )
-        .expect("closes")
-        .is_empty()
-    );
+    for (length, od, thickness, shoulder) in [
+        (f64::NAN, 0.098, 0.0, None),
+        (0.18, f64::INFINITY, 0.0, None),
+        (0.18, 0.098, f64::NAN, None),
+        (0.18, 0.098, 0.0, Some(&bad)),
+    ] {
+        assert!(
+            nose_meridian(
+                NoseShape::Ogive,
+                1.0,
+                length,
+                od,
+                thickness,
+                shoulder,
+                Refine::Tol(TOL),
+                Cavity::Model,
+                0.0,
+            )
+            .expect("closes")
+            .is_empty(),
+            "{length} {od} {thickness} {shoulder:?}"
+        );
+    }
     assert!(
         tank_meridian(0.5, 0.1, f64::NAN, EndCap::Flat, Refine::Tol(TOL))
             .expect("closes")
@@ -1382,9 +1307,7 @@ fn short_ogive_ends_where_the_model_does() {
         .fold(0.0, f64::max);
     assert!((top - 0.01).abs() < 1.0e-12, "{top}");
     // The model's volume, summed over the shell and the loose shoulder.
-    let typed: f64 = contours.iter().map(volume).sum();
-    let bound = 2.0 * TOL * contours.iter().map(area).sum::<f64>();
-    assert!((typed - g.volume).abs() <= bound, "{typed} vs {}", g.volume);
+    within_r34(&contours, g.volume, "short ogive");
     // The same arc on an ogive transition of G1: 98 mm to 54 mm in 20 mm.
     let v = json!({
         "type": "transition", "shape": "ogive", "shape_param": 1.0,
@@ -1392,10 +1315,7 @@ fn short_ogive_ends_where_the_model_does() {
     });
     let contours = component_contours(&shape(v.clone()), TOL);
     check_all(&contours, "short ogive transition");
-    let typed: f64 = contours.iter().map(volume).sum();
-    let bound = 2.0 * TOL * contours.iter().map(area).sum::<f64>();
-    let model = display(&v, 0.0).volume;
-    assert!((typed - model).abs() <= bound, "{typed} vs {model}");
+    within_r34(&contours, display(&v, 0.0).volume, "short ogive transition");
 }
 
 #[test]
@@ -1470,9 +1390,7 @@ fn hemispherical_nose_is_an_arc() {
         let closed = 2.0 / 3.0 * PI * (r.powi(3) - inner);
         let typed = volume(&contours[0]);
         assert!(close(typed, closed, 1.0e-9), "{typed} vs {closed}");
-        let model = display(&v, 0.0).volume;
-        let bound = 2.0 * TOL * area(&contours[0]);
-        assert!((typed - model).abs() <= bound, "{typed} vs {model}");
+        within_r34(&contours[..1], display(&v, 0.0).volume, "half ball");
     }
     // A transition whose length is its radius change: a quarter torus.
     let v = json!({

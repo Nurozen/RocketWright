@@ -11,60 +11,26 @@
 //! (`outline_writes_kit_files_for_the_judge`).
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use rw_model::{
-    EvalComponent, EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{
+    GROOVE, KIT, TOL, VENTS_AT, assert_no_errors, component, ctx, kit, kit_plus, kit_replacing,
+    kit_vents, mesh_planned, model_of,
 };
+use rw_model::EvaluatedModel;
 use rw_solid::outline::{Outline, outline};
-use rw_solid::produce::{ProduceCtx, apply_cuts, produce};
+use rw_solid::produce::{apply_cuts, produce};
 use rw_solid::tree::{Contour2, Region2, Seg2};
 use rw_solid::write::dxf::dxf;
 use rw_solid::write::svg::svg;
 use rw_solid::write::{EntityCount, TextFile};
 use rw_solid::{SolidError, SolidErrorKind};
 
-const TOL: f64 = 0.01;
-
-const KIT: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/printable-kit/rocket.rw.toml"
-));
-
-/// The line of the kit that places the vents.
-const VENTS_AT: &str = r#"attach = { to = "ring_fwd.fore", at = "fore", radial = "33 mm" }"#;
-
-fn model_of(text: &str) -> EvaluatedModel {
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("kit source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    eval(&set, &EvalOptions::default())
-}
-
-fn kit() -> EvaluatedModel {
-    model_of(KIT)
-}
-
-fn kit_with(from: &str, to: &str) -> EvaluatedModel {
-    assert!(KIT.contains(from), "the kit no longer holds {from:?}");
-    model_of(&KIT.replacen(from, to, 1))
-}
-
-/// The kit with the `[c.vents]` table replaced by `table`.
-fn kit_vents(table: &str) -> EvaluatedModel {
-    let vents = &KIT[KIT.find("[c.vents]").unwrap()..KIT.find("[c.boattail]").unwrap()];
-    model_of(&KIT.replacen(vents, table, 1))
-}
-
-fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
-    model.components.iter().find(|c| c.id == id).expect(id)
-}
-
 /// The outline of the first instance of `id`, read from its solid with its
 /// cuts made, as the planner reads it.
 fn outline_of(model: &EvaluatedModel, id: &str) -> Result<Outline, SolidError> {
-    let ctx = ProduceCtx {
-        model,
-        tolerance_mm: TOL,
-    };
+    let ctx = ctx(model);
     let c = component(model, id);
     let part = produce(&ctx, c)?;
     let tree = part.body_at(0, 0).expect("a body at the first instance");
@@ -191,54 +157,15 @@ fn outline_bulkhead_without_cuts_is_one_circle() {
 /// cut error that names the cut, as the solid formats' refusal is.
 #[test]
 fn outline_of_a_part_its_cut_removes_names_the_cut() {
-    let m = model_of(&format!(
-        "{KIT}\n[c.trim]\ntype = \"bulkhead\"\nattach = {{ to = \"bulkhead.aft\", at = \"aft\" }}\n\
-         cut = true\nlength = \"6 mm\"\nod = \"94 mm\"\n"
-    ));
+    let m = kit_plus(
+        "[c.trim]\ntype = \"bulkhead\"\nattach = { to = \"bulkhead.aft\", at = \"aft\" }\n\
+         cut = true\nlength = \"6 mm\"\nod = \"94 mm\"\n",
+    );
     let e = outline_of(&m, "bulkhead").unwrap_err();
     assert_eq!(e.kind, SolidErrorKind::NotExportable, "{e}");
     assert!(e.in_cut(), "{e:?}");
     assert!(e.message.contains("trim"), "{e}");
     assert_eq!(e.component.as_deref(), Some("bulkhead"));
-}
-
-#[test]
-fn outline_hole_that_breaks_the_outer_edge_is_unsupported() {
-    let m = kit_with(VENTS_AT, &VENTS_AT.replace("33 mm", "40 mm"));
-    let e = outline_of(&m, "ring_fwd").unwrap_err();
-    assert_eq!(e.kind, SolidErrorKind::Unsupported, "{e}");
-    assert!(e.message.contains("outer edge"), "{e}");
-    assert_eq!(e.component.as_deref(), Some("ring_fwd"));
-}
-
-#[test]
-fn outline_hole_that_overlaps_the_bore_is_unsupported() {
-    let m = kit_with(VENTS_AT, &VENTS_AT.replace("33 mm", "25 mm"));
-    let e = outline_of(&m, "ring_fwd").unwrap_err();
-    assert_eq!(e.kind, SolidErrorKind::Unsupported, "{e}");
-    assert!(e.message.contains("bore"), "{e}");
-}
-
-#[test]
-fn outline_holes_that_overlap_each_other_are_unsupported() {
-    let m = kit_with("instances = { count = 3,", "instances = { count = 12,");
-    let e = outline_of(&m, "ring_fwd").unwrap_err();
-    assert_eq!(e.kind, SolidErrorKind::Unsupported, "{e}");
-    assert!(e.message.contains("overlap"), "{e}");
-}
-
-#[test]
-fn outline_hole_that_stops_inside_the_part_is_unsupported() {
-    // A 3 mm deep pocket in the 6 mm ring.
-    let m = kit_vents(
-        "[c.vents]\ntype = \"bulkhead\"\nname = \"Pockets\"\n\
-         attach = { to = \"ring_fwd.fore\", at = \"fore\", radial = \"33 mm\" }\n\
-         instances = { count = 3, pattern = \"radial\", start = \"90 deg\" }\n\
-         cut = true\nlength = \"3 mm\"\nod = \"18 mm\"\n\n",
-    );
-    let e = outline_of(&m, "ring_fwd").unwrap_err();
-    assert_eq!(e.kind, SolidErrorKind::Unsupported, "{e}");
-    assert!(e.message.contains("does not pass through"), "{e}");
 }
 
 /// A cutter that is not round about an axis parallel to the body axis (a
@@ -333,20 +260,48 @@ fn cut_table(kind: &str, od: &str, id: Option<&str>, radial: f64) -> String {
     )
 }
 
-/// The coaxial groove of finding C9: od 70, id 60, through the 6 mm ring.
-const GROOVE: &str = "[c.vents]\ntype = \"centering_ring\"\nname = \"Groove\"\n\
-    attach = { to = \"ring_fwd.fore\", at = \"fore\" }\ncut = true\n\
-    length = \"6 mm\"\nod = \"70 mm\"\nid = \"60 mm\"\n\n";
-
-/// Circles that cross are still refused: a ring cut off the axis that
+/// The cuts a region cannot hold are refused by name: holes that break the
+/// outer edge, overlap the bore or each other, or stop inside the part; and
+/// circles that cross (C9's neighbours), a ring cut off the axis that
 /// crosses the rim, and one that crosses the bore.
 #[test]
-fn outline_ring_cutter_that_crosses_a_contour_is_unsupported() {
-    for (radial, what) in [(40.0, "outer edge"), (22.0, "bore")] {
-        let m = kit_vents(&cut_table("centering_ring", "20 mm", Some("10 mm"), radial));
+fn outline_cuts_a_region_cannot_hold_are_unsupported() {
+    let ring_cut = |radial| kit_vents(&cut_table("centering_ring", "20 mm", Some("10 mm"), radial));
+    let cases = [
+        (
+            "vents 40 mm out",
+            kit_replacing(VENTS_AT, &VENTS_AT.replace("33 mm", "40 mm")),
+            "outer edge",
+        ),
+        (
+            "vents 25 mm out",
+            kit_replacing(VENTS_AT, &VENTS_AT.replace("33 mm", "25 mm")),
+            "bore",
+        ),
+        (
+            "twelve vents",
+            kit_replacing("instances = { count = 3,", "instances = { count = 12,"),
+            "overlap",
+        ),
+        (
+            // A 3 mm deep pocket in the 6 mm ring.
+            "pockets",
+            kit_vents(
+                "[c.vents]\ntype = \"bulkhead\"\nname = \"Pockets\"\n\
+                 attach = { to = \"ring_fwd.fore\", at = \"fore\", radial = \"33 mm\" }\n\
+                 instances = { count = 3, pattern = \"radial\", start = \"90 deg\" }\n\
+                 cut = true\nlength = \"3 mm\"\nod = \"18 mm\"\n",
+            ),
+            "does not pass through",
+        ),
+        ("ring cut 40 mm out", ring_cut(40.0), "outer edge"),
+        ("ring cut 22 mm out", ring_cut(22.0), "bore"),
+    ];
+    for (what, m, needle) in cases {
         let e = outline_of(&m, "ring_fwd").unwrap_err();
-        assert_eq!(e.kind, SolidErrorKind::Unsupported, "{e}");
-        assert!(e.message.contains(what), "{radial}: {e}");
+        assert_eq!(e.kind, SolidErrorKind::Unsupported, "{what}: {e}");
+        assert!(e.message.contains(needle), "{what}: {e}");
+        assert_eq!(e.component.as_deref(), Some("ring_fwd"), "{what}: {e}");
     }
     // Coaxial circles never cross: a 100/90 ring cut leaves a 90 mm disc.
     let m = kit_vents(&cut_table("centering_ring", "100 mm", Some("90 mm"), 0.0));
@@ -356,7 +311,7 @@ fn outline_ring_cutter_that_crosses_a_contour_is_unsupported() {
 #[test]
 fn outline_cut_that_misses_the_part_is_left_out() {
     // Outside the rim: removes nothing, as `cut_children` leaves it out.
-    let m = kit_with(VENTS_AT, &VENTS_AT.replace("33 mm", "60 mm"));
+    let m = kit_replacing(VENTS_AT, &VENTS_AT.replace("33 mm", "60 mm"));
     let r = region(&m, "ring_fwd");
     assert_eq!(r.holes.len(), 1, "only the bore: {r:?}");
 }
@@ -565,7 +520,6 @@ fn genus(mesh: &rw_solid::mesh::MeshSolid) -> i64 {
 /// R3.4's bound).
 #[test]
 fn outline_of_every_instance_holds_that_instance_s_own_cuts() {
-    use rw_solid::mesh::{MeshOptions, evaluate};
     use rw_solid::plan::{Instances, PartFormat, PartRequest};
     use rw_solid::{BuildCaps, plan};
     let text = KIT
@@ -576,14 +530,7 @@ fn outline_of_every_instance_holds_that_instance_s_own_cuts() {
         )
         .replacen(VENTS_AT, &VENTS_AT.replace("at = \"fore\",", "at = \"fore\", offset = \"30 mm\","), 1);
     let model = model_of(&text);
-    assert!(
-        model
-            .diagnostics
-            .iter()
-            .all(|d| !d.code.starts_with("RW-E")),
-        "{:#?}",
-        model.diagnostics
-    );
+    assert_no_errors(&model);
     let mut holes_seen = Vec::new();
     for format in [PartFormat::Dxf, PartFormat::Svg, PartFormat::Stl] {
         let p = plan(
@@ -602,14 +549,7 @@ fn outline_of_every_instance_holds_that_instance_s_own_cuts() {
             let d = s.outline.as_ref().expect("a ring has an outline");
             assert_eq!(d.pieces.len(), 1);
             let r = &d.pieces[0];
-            let mesh = evaluate(
-                &s.placed(),
-                &MeshOptions {
-                    tolerance_mm: TOL,
-                    segments: s.segments,
-                },
-            )
-            .unwrap_or_else(|e| panic!("{}: {e}", s.name));
+            let mesh = mesh_planned(s);
             assert_eq!(mesh.parts, 1);
             // The bore and every vent: one hole of the outline each.
             assert_eq!(

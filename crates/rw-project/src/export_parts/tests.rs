@@ -4,10 +4,9 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rw_api::{CallCtx, Command, Origin, Response};
-
+use super::test_support::{of, tree};
 use super::*;
-use crate::testutil::TempDir;
+use crate::testutil::{TempDir, cli_ctx as ctx, export_file as export, printable_kit as kit};
 use crate::{History, Session, SessionOptions};
 
 thread_local! {
@@ -25,36 +24,6 @@ fn panic_in(solid: Option<&str>) {
     PANIC_IN.with(|p| *p.borrow_mut() = solid.map(String::from));
 }
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dst = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &dst);
-        } else {
-            std::fs::copy(e.path(), &dst).unwrap();
-        }
-    }
-}
-
-/// A temp copy of the printable kit.
-fn kit(tag: &str) -> TempDir {
-    let d = TempDir::new(tag);
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
-    copy_dir(&from, d.path());
-    d
-}
-
-fn ctx() -> CallCtx {
-    CallCtx {
-        origin: Origin::Cli,
-        thread: None,
-        tool_call: None,
-        label: None,
-    }
-}
-
 fn stl_of(id: &str, path: Option<&str>) -> ExportFileIn {
     ExportFileIn {
         format: ExportFormat::Stl,
@@ -62,31 +31,6 @@ fn stl_of(id: &str, path: Option<&str>) -> ExportFileIn {
         components: vec![id.into()],
         ..ExportFileIn::default()
     }
-}
-
-fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
-    match s.execute(&Command::ExportFile(i), &ctx())? {
-        Response::ExportFile(o) => Ok(o),
-        other => panic!("{other:?}"),
-    }
-}
-
-/// Every file under `root`, `.rw/` included, with its bytes.
-fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else if !p.ends_with(".rw/lock") {
-                let rel = p.strip_prefix(root).unwrap().display().to_string();
-                out.insert(rel, std::fs::read(&p).unwrap_or_default());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(root, root, &mut out);
-    out
 }
 
 fn steps(root: &Path) -> usize {
@@ -1238,6 +1182,13 @@ fn export_parts_tab_slot_options_reach_the_solid() {
         assert_eq!(o.solids[0].size_mm, [98.0, 98.0, 240.0]);
         assert_eq!(o.solids[0].parts, 1);
     }
+    // With the option off the clearance has nothing to act on.
+    let both = dry(ExportFileIn {
+        tab_slots: Some(false),
+        slot_clearance: Some(QLength::text("0.2 mm")),
+        ..stl_of("body", None)
+    });
+    assert_eq!(both.sha256, plain.sha256);
     // The clearance is for tab slots only: a ring's vent holes do not grow.
     let ring = dry(stl_of("ring_fwd", None));
     let ring_loose = dry(ExportFileIn {
@@ -1403,15 +1354,6 @@ id = "18 mm"
     assert_eq!(o.files.len(), 2);
 }
 
-fn outline_of(format: ExportFormat, ids: &[&str], path: Option<&str>) -> ExportFileIn {
-    ExportFileIn {
-        format,
-        path: path.map(String::from),
-        components: names(ids),
-        ..ExportFileIn::default()
-    }
-}
-
 /// R5.3, R5.4, R6.1, R7.2: flat parts to DXF and SVG, one file each, with
 /// the writer's bytes for the plan's outline, its census as the file's
 /// entities, and the drawing's box as the solid's.
@@ -1422,7 +1364,7 @@ fn export_parts_writes_dxf_and_svg_outlines() {
     let (model, _) = s.evaluated(None).unwrap();
     for format in [ExportFormat::Dxf, ExportFormat::Svg] {
         let ext = format.name();
-        let i = outline_of(format, &["fins", "ring_fwd"], Some("out/"));
+        let i = of(format, &["fins", "ring_fwd"], Some("out/"));
         let o = export(&mut s, i.clone()).unwrap();
         let paths: Vec<&str> = o.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(
@@ -1494,7 +1436,7 @@ fn export_parts_writes_dxf_and_svg_outlines() {
         &mut s,
         ExportFileIn {
             dry_run: true,
-            ..outline_of(ExportFormat::Svg, &["fins"], None)
+            ..of(ExportFormat::Svg, &["fins"], None)
         },
     )
     .unwrap();
@@ -1512,11 +1454,11 @@ fn export_parts_outlines_need_flat_parts() {
     let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
     let before = tree(d.path());
     for i in [
-        outline_of(ExportFormat::Dxf, &["nose"], Some("out/nose.dxf")),
-        outline_of(ExportFormat::Svg, &["fins", "body"], Some("out/")),
+        of(ExportFormat::Dxf, &["nose"], Some("out/nose.dxf")),
+        of(ExportFormat::Svg, &["fins", "body"], Some("out/")),
         ExportFileIn {
             merge: true,
-            ..outline_of(ExportFormat::Svg, &["ring_fwd", "ring_aft"], Some("out/"))
+            ..of(ExportFormat::Svg, &["ring_fwd", "ring_aft"], Some("out/"))
         },
     ] {
         let e = export(&mut s, i.clone()).unwrap_err();
@@ -1540,19 +1482,14 @@ fn export_parts_outlines_need_flat_parts() {
     }
     let e = export(
         &mut s,
-        outline_of(ExportFormat::Dxf, &["nose"], Some("out/nose.dxf")),
+        of(ExportFormat::Dxf, &["nose"], Some("out/nose.dxf")),
     )
     .unwrap_err();
     assert!(e.message.starts_with("`nose`: "), "{}", e.message);
     assert_eq!(tree(d.path()), before, "nothing written");
 
     let (model, _) = s.evaluated(None).unwrap();
-    let mut plan = plan_parts(
-        &model,
-        &outline_of(ExportFormat::Dxf, &["fins"], None),
-        false,
-    )
-    .unwrap();
+    let mut plan = plan_parts(&model, &of(ExportFormat::Dxf, &["fins"], None), false).unwrap();
     plan.solids[0].outline = None;
     let e = compute(&model, &mut plan, ExportFormat::Dxf, Vec::new()).unwrap_err();
     assert_eq!(e.code, ApiErrorCode::Internal);
