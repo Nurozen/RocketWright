@@ -538,3 +538,6 @@ fn rail_button_geometry(
         bbox,
     }
 }
+
+#[cfg(test)]
+mod test_support;

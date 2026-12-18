@@ -590,6 +590,7 @@ fn snapped(contour: &Contour2) -> Contour2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::lines;
 
     #[test]
     fn outline_flat_kinds_match_the_spec() {
@@ -612,23 +613,12 @@ mod tests {
         assert!(FLAT_KINDS.iter().all(|k| crate::produce::exportable(*k)));
     }
 
-    fn rect_path(pts: &[Point2]) -> Contour2 {
-        Contour2::Path {
-            start: pts[0],
-            segs: pts[1..]
-                .iter()
-                .chain(std::iter::once(&pts[0]))
-                .map(|p| Seg2::Line { to: *p })
-                .collect(),
-        }
-    }
-
     #[test]
     fn outline_rectangle_reads_discs_and_refuses_other_profiles() {
-        let r = rect_path(&[[0.0, 19.0], [6.0, 19.0], [6.0, 47.0], [0.0, 47.0]]);
+        let r = lines(&[[0.0, 19.0], [6.0, 19.0], [6.0, 47.0], [0.0, 47.0]]);
         assert_eq!(rectangle(&r), Some([0.0, 6.0, 19.0, 47.0]));
         // A cone's side is not axis-aligned.
-        let cone = rect_path(&[[0.0, 0.0], [6.0, 0.0], [6.0, 40.0], [0.0, 47.0]]);
+        let cone = lines(&[[0.0, 0.0], [6.0, 0.0], [6.0, 40.0], [0.0, 47.0]]);
         assert_eq!(rectangle(&cone), None);
         assert_eq!(
             rectangle(&Contour2::Circle {

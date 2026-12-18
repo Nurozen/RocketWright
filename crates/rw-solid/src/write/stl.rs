@@ -212,47 +212,13 @@ fn failed(message: impl Into<String>) -> SolidError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::check::{bounds, part_count, signed_volume, surface_area};
+    use crate::mesh::check::{part_count, signed_volume};
     use crate::mesh::{MeshOptions, evaluate};
-    use crate::tree::{Contour2, Node, Op, Seg2};
-
-    /// A mesh as an evaluated solid, measured but not checked.
-    fn solid(positions: Vec<[f64; 3]>, triangles: Vec<[u32; 3]>) -> MeshSolid {
-        MeshSolid {
-            volume: signed_volume(&positions, &triangles),
-            area: surface_area(&positions, &triangles),
-            bbox: bounds(&positions).unwrap(),
-            parts: part_count(&positions, &triangles).unwrap_or(0),
-            positions,
-            triangles,
-        }
-    }
+    use crate::test_support::{self, Mesh, TETRAHEDRON, solid, tube};
 
     /// A 2 x 3 x 4 box with a corner at `(1, 1, 1) + at`, outward winding.
-    fn cuboid(at: [f64; 3]) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
-        let mut positions = Vec::new();
-        for z in [1.0, 5.0] {
-            for y in [1.0, 4.0] {
-                for x in [1.0, 3.0] {
-                    positions.push([x + at[0], y + at[1], z + at[2]]);
-                }
-            }
-        }
-        let triangles = vec![
-            [0, 2, 3],
-            [0, 3, 1],
-            [4, 5, 7],
-            [4, 7, 6],
-            [0, 1, 5],
-            [0, 5, 4],
-            [2, 6, 7],
-            [2, 7, 3],
-            [0, 4, 6],
-            [0, 6, 2],
-            [1, 3, 7],
-            [1, 7, 5],
-        ];
-        (positions, triangles)
+    fn cuboid(at: [f64; 3]) -> Mesh {
+        test_support::cuboid(at.map(|a| a + 1.0), [2.0, 3.0, 4.0])
     }
 
     /// A tetrahedron near x = 1000, where neighbouring f32 values are 6e-5
@@ -264,8 +230,7 @@ mod tests {
             [1000.30003, 1.1, 0.3],
             [1000.40004, 0.4, 1.2],
         ];
-        let triangles = vec![[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]];
-        let s = solid(positions, triangles);
+        let s = solid(positions, TETRAHEDRON.to_vec());
         assert!(s.volume > 0.0, "the test's tetrahedron is inside out");
         s
     }
@@ -517,26 +482,11 @@ mod tests {
     #[test]
     fn stl_of_an_evaluated_tube_reads_back_closed() {
         // The 98 x 94 mm tube, 40 mm long, through the real backend.
-        let tube = Node::new(
-            "body",
-            Some("body"),
-            Op::Revolve {
-                profile: Contour2::Path {
-                    start: [0.0, 47.0],
-                    segs: vec![
-                        Seg2::Line { to: [40.0, 47.0] },
-                        Seg2::Line { to: [40.0, 49.0] },
-                        Seg2::Line { to: [0.0, 49.0] },
-                        Seg2::Line { to: [0.0, 47.0] },
-                    ],
-                },
-            },
-        );
         let opts = MeshOptions {
             tolerance_mm: 0.01,
             segments: 156,
         };
-        let s = evaluate(&tube, &opts).unwrap();
+        let s = evaluate(&tube(), &opts).unwrap();
         let file = stl(&s, "body").unwrap();
         // Nothing merges at this size: every triangle is written, in order.
         assert_eq!(file.triangles as usize, s.triangles.len());
