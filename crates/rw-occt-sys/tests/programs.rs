@@ -1,10 +1,22 @@
 //! Programs the lowering really writes, run by the shim (feature `step`):
 //! `rw-solid`'s committed program snapshots (`tests/brep/*.json`), its byte
 //! fixture, and kit parts lowered here from the printable kit through the
-//! producers. Each must build one sound solid (R9.6) whose volume agrees
-//! with its closed form, and read back from STEP as the same solid.
+//! producers. The committed trees come from `rw-solid`'s own test support
+//! (`rw-solid/tests/support/trees.rs`), so both crates hold the same set.
+//! Each must build one sound solid (R9.6) whose volume agrees with its closed
+//! form, and read back from STEP as the same solid.
 #![cfg(feature = "step")]
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
+#[path = "../../rw-solid/tests/support/case.rs"]
+mod case;
+#[path = "../../rw-solid/tests/support/fin.rs"]
+mod fin;
+#[path = "../../rw-solid/tests/support/fixtures.rs"]
+mod fixtures;
+mod support;
+#[path = "../../rw-solid/tests/support/trees.rs"]
+mod trees;
 
 use std::f64::consts::PI;
 use std::path::PathBuf;
@@ -12,9 +24,10 @@ use std::path::PathBuf;
 use rw_model::{EvalOptions, EvaluatedModel, SourceSet, eval, parse_source_with_warnings};
 use rw_occt_sys::{Check, Solid, StepHeader, VOLUME_EPS};
 use rw_solid::brep::{BrepProgram, lower};
-use rw_solid::mesh::{MeshOptions, evaluate};
+use rw_solid::mesh::evaluate;
 use rw_solid::produce::{ProduceCtx, produce};
 use rw_solid::tree::{Contour2, Node, Op, Seg2};
+use support::rel;
 
 const TOL: f64 = 0.01;
 
@@ -29,10 +42,6 @@ fn snapshot(name: &str) -> BrepProgram {
     let path = brep_dir().join(format!("{name}.json"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"))
-}
-
-fn rel(got: f64, want: f64) -> f64 {
-    ((got - want) / want).abs()
 }
 
 /// Builds a program, holds it to R9.6 (one sound solid, read back from STEP
@@ -153,26 +162,20 @@ fn kit_snapshots_build_sound_solids_of_the_closed_form_volume() {
     }
 }
 
-/// Every snapshot of a committed tree (`rw-solid/tests/trees/`), against
-/// the mesh backend's volume for the same tree: a mesh only approximates a
-/// curved surface, so the bound is the mesh's, not the kernel's.
+/// Every snapshot of a committed tree (`rw-solid/tests/support/trees.rs`),
+/// against the mesh backend's volume for the same tree: a mesh only
+/// approximates a curved surface, so the bound is the mesh's, not the
+/// kernel's.
 #[test]
 fn tree_snapshots_build_sound_solids_that_agree_with_the_mesh() {
-    let trees = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rw-solid/tests/trees");
-    let mut names: Vec<String> = std::fs::read_dir(&trees)
-        .expect("trees")
-        .map(|e| e.expect("entry").path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .map(|p| p.file_stem().expect("stem").to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    assert!(names.len() >= 8, "{names:?}");
-    for name in names {
-        let text = std::fs::read_to_string(trees.join(format!("{name}.json"))).expect("tree");
-        let case: serde_json::Value = serde_json::from_str(&text).expect("json");
-        let tree: Node = serde_json::from_value(case["tree"].clone()).expect("tree");
-        let options: MeshOptions =
-            serde_json::from_value(case["options"].clone()).expect("options");
+    let cases = trees::cases();
+    assert_eq!(cases.len(), 13);
+    for case::Case {
+        name,
+        options,
+        tree,
+    } in cases
+    {
         let program = snapshot(&format!("tree_{name}"));
         assert_eq!(
             lower(&tree, TOL).expect("lower"),

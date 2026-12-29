@@ -15,14 +15,13 @@
 //!    contents, without I/O.
 //!
 //! Rules this crate keeps:
-//! - Pure (invariant I5): it builds for native and wasm32 with no
-//!   filesystem, clock, randomness or threads, enforced by the root
-//!   `clippy.toml`.
+//! - Pure (invariant I5): no filesystem, clock, randomness or threads,
+//!   enforced by the root `clippy.toml`.
 //! - It is the only crate that depends on the boolean kernel, and
 //!   [`mesh::kernel`] is the only file that names it (`cargo xtask audit`).
 //!   `rw-api` and `rw-wasm` never reach this crate.
 //! - Deterministic: the same model and options give the same bytes on macOS
-//!   arm64, Linux x86_64 and wasm32. Transcendental math goes through
+//!   arm64 and Linux x86_64. Transcendental math goes through
 //!   `rw_geom::det`; lengths enter a tree through [`tree::mm`] and angles
 //!   through [`tree::snap_angle`].
 //! - All or nothing: an export gives a complete, checked solid or a
@@ -49,3 +48,6 @@ pub use plan::{
     PlannedFile, PlannedSolid, Skipped, Topology, plan,
 };
 pub use tree::{Bbox, Contour2, LoftSection, Mat34, Node, Op, Point2, Region2, Seg2};
+
+#[cfg(test)]
+mod test_support;

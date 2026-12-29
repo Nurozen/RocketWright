@@ -39,8 +39,29 @@ export async function projectReady({ page, paneReady }: DriveContext): Promise<v
   await waitFor(page, "the parts tree", () => document.querySelectorAll('[role="treeitem"]').length > 0, null);
 }
 
+/**
+ * The common start of a Fabricate drive: the project ready, `ids` picked in
+ * the tree, the Fabricate tab open, Include children and Merge set, and
+ * `format` chosen when given (a drive that must see an answer first chooses
+ * its own).
+ */
+export async function setUpPanel(ctx: DriveContext, ids: readonly string[], { children, merge, format }: { children: boolean; merge: boolean; format?: string }): Promise<void> {
+  const { page } = ctx;
+  await projectReady(ctx);
+  await pickInTree(page, ids);
+  await openFabricate(page);
+  await setCheck(page, "fabricate.include-children", children);
+  await setCheck(page, "fabricate.merge", merge);
+  if (format !== undefined) await chooseFormat(page, format);
+}
+
+/** Throws unless the panel's chips are `ids`, in order. */
+export function requireChips(state: FabState, ids: readonly string[]): void {
+  if (state.chips.join() !== ids.join()) throw new Error(`capture: the chips are ${state.chips.join(", ")}, not ${ids.join(" and ")}`);
+}
+
 /** Selects the tree rows of `ids`, the first by a plain click and the rest added with Cmd, as a person picks several. */
-export async function pickInTree(page: PageLike, ids: readonly string[]): Promise<void> {
+async function pickInTree(page: PageLike, ids: readonly string[]): Promise<void> {
   const missing = await page.evaluate((want: readonly string[]) => {
     const gone: string[] = [];
     want.forEach((id, i) => {
@@ -58,7 +79,7 @@ export async function pickInTree(page: PageLike, ids: readonly string[]): Promis
 }
 
 /** Opens the Fabricate tab from the Design tab row and waits for its page and panel. */
-export async function openFabricate(page: PageLike): Promise<void> {
+async function openFabricate(page: PageLike): Promise<void> {
   const clicked = await page.evaluate(() => {
     const tab = [...document.querySelectorAll<HTMLElement>('[data-testid="workspace.local-tab"]')].find((t) => t.textContent?.trim() === "Fabricate");
     tab?.click();
@@ -69,7 +90,7 @@ export async function openFabricate(page: PageLike): Promise<void> {
 }
 
 /** Sets a panel checkbox by its test id (a click, as a person would), when it is not already as wanted. */
-export async function setCheck(page: PageLike, testId: string, on: boolean): Promise<void> {
+async function setCheck(page: PageLike, testId: string, on: boolean): Promise<void> {
   const found = await page.evaluate(
     ({ id, want }: { id: string; want: boolean }) => {
       const box = document.querySelector<HTMLInputElement>(`[data-testid="${id}"]`);
@@ -166,14 +187,9 @@ export async function thumbsSettled(page: PageLike): Promise<FabThumbs> {
 /** The kit's `body` with Include children, as STL (mockup 07): ten files, the parachute skipped. Returns what the page shows. */
 export async function bodyAndChildren(ctx: DriveContext): Promise<FabState> {
   const { page } = ctx;
-  await projectReady(ctx);
-  await pickInTree(page, ["body"]);
-  await openFabricate(page);
-  await setCheck(page, "fabricate.include-children", true);
-  await setCheck(page, "fabricate.merge", false);
-  await chooseFormat(page, "stl");
+  await setUpPanel(ctx, ["body"], { children: true, merge: false, format: "stl" });
   const state = await answered(page, ["ready"]);
-  if (state.chips.join() !== "body") throw new Error(`capture: the chips are ${state.chips.join(", ")}, not body`);
+  requireChips(state, ["body"]);
   if (state.format !== "stl") throw new Error(`capture: the chosen format is ${state.format}`);
   if (state.rows.length < 2) throw new Error(`capture: ${state.rows.length} Files rows; body and children write several files`);
   if (state.rows.some((r) => r.status !== "ready")) throw new Error(`capture: not every row is Ready: ${state.rows.map((r) => `${r.file} ${r.status}`).join(", ")}`);

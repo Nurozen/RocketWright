@@ -4,51 +4,29 @@
 //! The kit's `fins` are three, 3 mm thick, with a tab 60 mm long and 4 mm
 //! high through a wall between radius 47 and 49.
 
-use rw_geom::segments::circle_segments;
-use rw_model::{
-    EvalComponent, EvalFinCommon, EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval,
-    parse_source_with_warnings,
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{
+    TOL, component, component_mut, ctx, disc_strip, geometry, kit, model_of, tree_of, within_bound,
 };
+use rw_geom::segments::circle_segments;
+use rw_model::{EvalFinCommon, EvalShape, EvaluatedModel};
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
+use rw_solid::produce::produce;
 use rw_solid::produce::revolved::section;
 use rw_solid::produce::slot::{SLOT_OVERSHOOT_MM, tab_slots};
-use rw_solid::produce::{ProduceCtx, produce};
 use rw_solid::tree::{
     Contour2, IDENTITY, Mat34, Node, Op, Point2, Seg2, bounds, compose, contour_mm, contour_moved,
     translation,
 };
 use rw_solid::{Region2, SolidErrorKind};
 
-const TOL: f64 = 0.01;
 /// The body tube's outer and inner radius, millimetres.
 const OUTER: f64 = 49.0;
 const INNER: f64 = 47.0;
 /// The body tube as true circles: `pi (49^2 - 47^2) 240`.
 const TUBE: f64 = 144_764.589_477_3;
-
-fn model_of(text: &str) -> EvaluatedModel {
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    eval(&set, &EvalOptions::default())
-}
-
-fn kit() -> EvaluatedModel {
-    let model = model_of(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/printable-kit/rocket.rw.toml"
-    )));
-    assert_eq!(model.components.len(), 14, "{:#?}", model.diagnostics);
-    model
-}
-
-fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
-    model.components.iter().find(|c| c.id == id).expect(id)
-}
-
-fn component_mut<'a>(model: &'a mut EvaluatedModel, id: &str) -> &'a mut EvalComponent {
-    model.components.iter_mut().find(|c| c.id == id).expect(id)
-}
 
 /// The fin data of the kit's `fins`, to change.
 fn fins_mut(model: &mut EvaluatedModel) -> &mut EvalFinCommon {
@@ -56,20 +34,6 @@ fn fins_mut(model: &mut EvaluatedModel) -> &mut EvalFinCommon {
         EvalShape::TrapezoidalFinSet { fins, .. } => fins,
         other => panic!("{other:?}"),
     }
-}
-
-fn ctx(model: &EvaluatedModel) -> ProduceCtx<'_> {
-    ProduceCtx {
-        model,
-        tolerance_mm: TOL,
-    }
-}
-
-/// The one body of a component in the body frame, as `plan` hands it on.
-fn tree_of(model: &EvaluatedModel, id: &str) -> Node {
-    let part = produce(&ctx(model), component(model, id)).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(part.bodies.len(), 1);
-    part.body_at(0, 0).unwrap()
 }
 
 /// The kit-like model's `body` with its tab slots at `clearance` mm.
@@ -90,22 +54,6 @@ fn meshed(tree: &Node) -> MeshSolid {
         segments: circle_segments(OUTER, TOL),
     };
     evaluate(tree, &opts).unwrap_or_else(|e| panic!("{e}"))
-}
-
-/// R3.4: the mesh volume is within `2 x tolerance x area` of the analytic one.
-fn within_bound(solid: &MeshSolid, analytic: f64) {
-    let bound = 2.0 * TOL * solid.area;
-    let off = (solid.volume - analytic).abs();
-    assert!(
-        off <= bound,
-        "volume {} is {off} from {analytic}, bound {bound}",
-        solid.volume
-    );
-}
-
-/// The area of the strip `|z| <= half` of a disc of radius `r`.
-fn disc_strip(r: f64, half: f64) -> f64 {
-    half * (r * r - half * half).sqrt() + r * r * (half / r).asin()
 }
 
 /// What one slot removes from the kit's body: its length times the area of
@@ -201,55 +149,41 @@ fn span(points: &[[f64; 3]], axis: usize) -> (f64, f64) {
         })
 }
 
+/// R8: the tube less three slots, each a strip between the circles of
+/// radius 47 and 49: 60 x 3 mm with no clearance (143,684.4 mm^3), 60.4 x
+/// 3.4 mm at 0.2 mm (143,532.2 mm^3).
 #[test]
-fn slot_body_volume_is_143684_at_no_clearance() {
+fn slot_body_volume_is_143684_at_no_clearance_and_143532_at_0_2_mm() {
     let model = kit();
     let plain = meshed(&tree_of(&model, "body"));
-    let (tree, count) = slotted(&model, 0.0);
-    assert_eq!(count, 3);
-    let solid = meshed(&tree);
-    assert_eq!(solid.parts, 1);
-
-    // R8: the tube less three slots, each 60 mm of a 3 mm strip between
-    // the circles of radius 47 and 49 (6.00098 mm^2).
+    // A 3 mm strip between the circles is 6.00098 mm^2.
     let strip = disc_strip(OUTER, 1.5) - disc_strip(INNER, 1.5);
     assert!((strip - 6.000_98).abs() < 5e-6, "{strip}");
-    let analytic = TUBE - 3.0 * slot_volume(60.0, 3.0);
-    assert!((analytic - 143_684.4).abs() < 0.05, "{analytic}");
-    within_bound(&solid, analytic);
-    // The bound is wider than the slots, so it alone does not show them:
-    // what the slots removed from this mesh is their closed form too.
-    let removed = plain.volume - solid.volume;
-    assert!(
-        (removed - 3.0 * slot_volume(60.0, 3.0)).abs() < 0.5,
-        "{removed}"
-    );
+    for (clearance, length, width, pinned) in
+        [(0.0, 60.0, 3.0, 143_684.4), (0.2, 60.4, 3.4, 143_532.2)]
+    {
+        let (tree, count) = slotted(&model, clearance);
+        assert_eq!(count, 3);
+        let solid = meshed(&tree);
+        assert_eq!(solid.parts, 1);
+        let analytic = TUBE - 3.0 * slot_volume(length, width);
+        assert!((analytic - pinned).abs() < 0.05, "{clearance}: {analytic}");
+        within_bound(&solid, analytic);
+        // The bound is wider than the slots, so it alone does not show them:
+        // what the slots removed from this mesh is their closed form too.
+        let removed = plain.volume - solid.volume;
+        assert!(
+            (removed - 3.0 * slot_volume(length, width)).abs() < 0.5,
+            "{clearance}: {removed}"
+        );
 
-    // Still the 98 x 98 x 240 tube: a slot changes no outer size.
-    assert_eq!(solid.bbox, plain.bbox);
-    let size = solid.bbox.size();
-    for (got, want) in size.iter().zip([240.0, 98.0, 98.0]) {
-        assert!((got - want).abs() <= 0.05, "{size:?}");
+        // Still the 98 x 98 x 240 tube: a slot changes no outer size.
+        assert_eq!(solid.bbox, plain.bbox);
+        let size = solid.bbox.size();
+        for (got, want) in size.iter().zip([240.0, 98.0, 98.0]) {
+            assert!((got - want).abs() <= 0.05, "{clearance}: {size:?}");
+        }
     }
-}
-
-#[test]
-fn slot_body_volume_is_143532_at_0_2_mm_clearance() {
-    let model = kit();
-    let plain = meshed(&tree_of(&model, "body"));
-    let (tree, count) = slotted(&model, 0.2);
-    assert_eq!(count, 3);
-    let solid = meshed(&tree);
-    assert_eq!(solid.parts, 1);
-    let analytic = TUBE - 3.0 * slot_volume(60.4, 3.4);
-    assert!((analytic - 143_532.2).abs() < 0.05, "{analytic}");
-    within_bound(&solid, analytic);
-    let removed = plain.volume - solid.volume;
-    assert!(
-        (removed - 3.0 * slot_volume(60.4, 3.4)).abs() < 0.5,
-        "{removed}"
-    );
-    assert_eq!(solid.bbox, plain.bbox);
 }
 
 #[test]
@@ -620,14 +554,7 @@ tab = { height = "4 mm", length = "20 mm", offset = "10 mm" }
 /// The radius the model's own geometry (`rw_geom::build`, what the viewport
 /// draws and mass uses) stands a fin set at, millimetres.
 fn model_root_radius(model: &EvaluatedModel, id: &str) -> f64 {
-    rw_geom::build(model)
-        .components
-        .into_iter()
-        .find(|g| g.id == id)
-        .and_then(|g| g.fins)
-        .expect("a fin set")
-        .root_radius
-        * 1000.0
+    geometry(model, id).fins.expect("a fin set").root_radius * 1000.0
 }
 
 #[test]

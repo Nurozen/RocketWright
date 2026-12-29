@@ -7,7 +7,7 @@ mod common;
 
 use std::f64::consts::PI;
 
-use common::{close, comp, model};
+use common::{close, comp, model, revolved_volume};
 use rw_geom::fins::{polygon_area_signed, tab_polygon, trapezoid_planform};
 use rw_geom::meridian::Cavity;
 use rw_geom::segments::{Contour2, Point2, Seg2};
@@ -143,19 +143,6 @@ fn corners(c: &Contour2) -> Vec<Point2> {
     }
     assert_eq!(v.pop(), Some(*start));
     v
-}
-
-/// Volume swept by a counter-clockwise polygon in `(x, r)` turned once about
-/// the x axis: Green's theorem on `V = 2 pi * integral of r dA`.
-fn revolved_volume(p: &[Point2]) -> f64 {
-    let n = p.len();
-    -PI / 3.0
-        * (0..n)
-            .map(|i| {
-                let (a, b) = (p[i], p[(i + 1) % n]);
-                (b[0] - a[0]) * (a[1] * a[1] + a[1] * b[1] + b[1] * b[1])
-            })
-            .sum::<f64>()
 }
 
 #[test]

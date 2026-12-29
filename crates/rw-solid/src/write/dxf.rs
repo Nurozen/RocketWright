@@ -552,7 +552,7 @@ fn objects(d: &mut Dxf, lo: [f64; 2], hi: [f64; 2]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::{Region2, Seg2};
+    use crate::tree::Region2;
 
     fn ring() -> Outline {
         Outline::one(Region2 {
@@ -592,25 +592,5 @@ mod tests {
         assert_eq!(sorted.len(), handles.len(), "a handle repeats");
         assert_eq!(max, FIRST_ENTITY + 2);
         assert!(f.text.ends_with("  0\nEOF\n"));
-    }
-
-    #[test]
-    fn dxf_polyline_has_one_vertex_per_corner() {
-        let square = Region2 {
-            outer: Contour2::Path {
-                start: [0.0, 0.0],
-                segs: vec![
-                    Seg2::Line { to: [10.0, 0.0] },
-                    Seg2::Line { to: [10.0, 5.0] },
-                    Seg2::Line { to: [0.0, 5.0] },
-                    Seg2::Line { to: [0.0, 0.0] },
-                ],
-            },
-            holes: vec![],
-        };
-        let f = dxf(&Outline::one(square), 0.01).unwrap();
-        assert!(f.text.contains(" 90\n4\n 70\n1\n"), "{}", f.text);
-        assert_eq!(f.entities.len(), 1);
-        assert_eq!(f.entities[0].kind, KIND_LWPOLYLINE);
     }
 }

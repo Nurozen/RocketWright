@@ -4,17 +4,18 @@
 //! connected-part counts (R2.3, R2.4, R2.5). The model is evaluated from the
 //! fixture's source, embedded at compile time.
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
 use std::f64::consts::PI;
 
+use fixtures::{KIT, TOL, component, ctx, kit, model_n, tube_volume, within_bound};
 use rw_geom::segments::circle_segments;
-use rw_model::{
-    EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval, parse_source_with_warnings,
-};
+use rw_model::{EvalShape, EvaluatedModel};
 use rw_solid::fuse::{Merged, check_merged, merge};
 use rw_solid::mesh::check::shell_count;
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::place::Rest;
-use rw_solid::produce::ProduceCtx;
 use rw_solid::tree::{
     Contour2, IDENTITY, Mat34, Node, Op, Region2, Seg2, apply, bounds, compose, rot_x, snap_angle,
     translation,
@@ -22,43 +23,21 @@ use rw_solid::tree::{
 use rw_solid::write::stl::stl;
 use rw_solid::{Placement, SolidErrorKind, Topology};
 
-const TOL: f64 = 0.01;
-
-const KIT: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/printable-kit/rocket.rw.toml"
-));
-
 /// The kit's body tube starts where its 180 mm nose cone ends.
 const BODY_FORE: f64 = 180.0;
 /// The kit's fin root leading edge, 130 mm down the body.
 const FIN_STATION: f64 = BODY_FORE + 130.0;
 
-fn model_of(text: &str, components: usize) -> EvaluatedModel {
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    let model = eval(&set, &EvalOptions::default());
-    assert_eq!(
-        model.components.len(),
-        components,
-        "{:#?}",
-        model.diagnostics
-    );
-    model
-}
-
-fn kit() -> EvaluatedModel {
-    model_of(KIT, 14)
-}
-
 fn merged(model: &EvaluatedModel, ids: &[&str]) -> Merged {
-    let ctx = ProduceCtx {
-        model,
-        tolerance_mm: TOL,
+    merge(&ctx(model), &fixtures::ids(ids), true, 0.0).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// The operands of a merge, which is a union.
+fn operands(m: &Merged) -> &[Node] {
+    let Op::Union(operands) = &m.tree.op else {
+        panic!("a merge is a union");
     };
-    let ids: Vec<String> = ids.iter().map(|s| (*s).to_string()).collect();
-    merge(&ctx, &ids, true, 0.0).unwrap_or_else(|e| panic!("{e}"))
+    operands
 }
 
 /// The options a plan gives a merged solid: the segment count of its
@@ -85,21 +64,6 @@ fn printed(m: &Merged) -> (Node, Mat34, MeshSolid) {
     (placed, place, solid)
 }
 
-/// R3.4: the mesh volume is within `2 x tolerance x area` of the analytic one.
-fn within_bound(solid: &MeshSolid, analytic: f64) {
-    let bound = 2.0 * TOL * solid.area;
-    let off = (solid.volume - analytic).abs();
-    assert!(
-        off <= bound,
-        "volume {} is {off} from {analytic}, bound {bound}",
-        solid.volume
-    );
-}
-
-fn tube_volume(od: f64, bore: f64, length: f64) -> f64 {
-    PI * 0.25 * (od * od - bore * bore) * length
-}
-
 /// The area between a circle of radius `r` and its tangent line, over a
 /// width `2 h` centred on the point of contact: the sliver a flat fin root
 /// `2 h` thick leaves over a round tube.
@@ -111,6 +75,16 @@ fn tangent_gap(r: f64, h: f64) -> f64 {
 /// chord from the root leading edge, `y` up from the root, `z` across the
 /// thickness.
 fn probe(k: u32, x: [f64; 2], y: [f64; 2], z: [f64; 2]) -> Node {
+    let roll = rot_x(snap_angle(2.0 * PI * f64::from(k) / 3.0));
+    let m = compose(
+        &translation([FIN_STATION, 0.0, 0.0]),
+        &compose(&roll, &translation([0.0, 49.0, z[0]])),
+    );
+    boxed("probe".to_string(), x, y, z[1] - z[0], m)
+}
+
+/// The rectangle `x` by `y` extruded `height` along +Z, moved by `m`.
+fn boxed(id: String, x: [f64; 2], y: [f64; 2], height: f64, m: Mat34) -> Node {
     let outer = Contour2::Path {
         start: [x[0], y[0]],
         segs: vec![
@@ -121,23 +95,18 @@ fn probe(k: u32, x: [f64; 2], y: [f64; 2], z: [f64; 2]) -> Node {
         ],
     };
     let plate = Node::new(
-        "probe/plate",
+        format!("{id}/plate"),
         None,
         Op::Extrude {
             region: Region2 {
                 outer,
                 holes: Vec::new(),
             },
-            height: z[1] - z[0],
+            height,
         },
     );
-    let roll = rot_x(snap_angle(2.0 * PI * f64::from(k) / 3.0));
-    let m = compose(
-        &translation([FIN_STATION, 0.0, 0.0]),
-        &compose(&roll, &translation([0.0, 49.0, z[0]])),
-    );
     Node::new(
-        "probe",
+        id,
         None,
         Op::Transform {
             m,
@@ -172,9 +141,7 @@ fn fuse_kit_body_and_fins_are_one_part_of_196247_mm3() {
     assert_eq!((m.cuts, m.tab_slots), (0, 0));
 
     // The body, then every fin (R2.4) with its root block after it.
-    let Op::Union(operands) = &m.tree.op else {
-        panic!("a merge is a union");
-    };
+    let operands = operands(&m);
     let ids: Vec<&str> = operands.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(
         ids,
@@ -318,7 +285,7 @@ fn fuse_kit_fin_can_stands_on_its_aft_end() {
 /// by `to`.
 fn kit_with_fins(from: &str, to: &str) -> EvaluatedModel {
     assert!(KIT.contains(from), "{from}");
-    model_of(&KIT.replacen(from, to, 1), 14)
+    model_n(&KIT.replacen(from, to, 1), 14)
 }
 
 const TAB: &str = r#"tab = { height = "4 mm", length = "60 mm", offset = "20 mm" }"#;
@@ -376,9 +343,7 @@ fn fuse_kit_fins_without_their_parent_stay_three_parts() {
     let m = merged(&model, &["fins"]);
     assert_eq!(m.name, "fins-merged");
     assert_eq!(m.coaxial_radius_mm, None);
-    let Op::Union(operands) = &m.tree.op else {
-        panic!("a merge is a union");
-    };
+    let operands = operands(&m);
     assert_eq!(operands.len(), 3);
     let opts = MeshOptions {
         tolerance_mm: TOL,
@@ -447,11 +412,8 @@ fn fuse_kit_bulkhead_and_both_rings_are_three_parts() {
 #[test]
 fn fuse_merge_refuses_what_it_cannot_merge() {
     let model = kit();
-    let ctx = ProduceCtx {
-        model: &model,
-        tolerance_mm: TOL,
-    };
-    let ids = |list: &[&str]| -> Vec<String> { list.iter().map(|s| (*s).to_string()).collect() };
+    let ctx = ctx(&model);
+    let ids = fixtures::ids;
     let e = merge(&ctx, &[], true, 0.0).unwrap_err();
     assert_eq!(e.kind, SolidErrorKind::InvalidRequest);
     let e = merge(&ctx, &ids(&["body", "nope"]), true, 0.0).unwrap_err();
@@ -485,7 +447,7 @@ length = "20 mm"
 od = "20 mm"
 id = "18 mm"
 "#;
-    model_of(&format!("{KIT}{extra}"), 16)
+    model_n(&format!("{KIT}{extra}"), 16)
 }
 
 #[test]
@@ -524,35 +486,8 @@ fn fuse_kit_line_contact_merge_is_typed_error() {
 /// `roll` (0 on +Y, towards +Z): `x` along the body, `y` out from the axis,
 /// `z` across.
 fn radial_probe(roll: f64, x: [f64; 2], y: [f64; 2], z: [f64; 2]) -> Node {
-    let outer = Contour2::Path {
-        start: [x[0], y[0]],
-        segs: vec![
-            Seg2::Line { to: [x[1], y[0]] },
-            Seg2::Line { to: [x[1], y[1]] },
-            Seg2::Line { to: [x[0], y[1]] },
-            Seg2::Line { to: [x[0], y[0]] },
-        ],
-    };
-    let plate = Node::new(
-        "probe/plate",
-        None,
-        Op::Extrude {
-            region: Region2 {
-                outer,
-                holes: Vec::new(),
-            },
-            height: z[1] - z[0],
-        },
-    );
     let m = compose(&rot_x(snap_angle(roll)), &translation([0.0, 0.0, z[0]]));
-    Node::new(
-        "probe",
-        None,
-        Op::Transform {
-            m,
-            child: Box::new(plate),
-        },
-    )
+    boxed("probe".to_string(), x, y, z[1] - z[0], m)
 }
 
 /// The roll of the point `p` of the body frame about the body axis.
@@ -562,10 +497,7 @@ fn roll_of(p: [f64; 3]) -> f64 {
 
 /// The merge's first `n` operands alone, as one union.
 fn first_operands(m: &Merged, n: usize) -> Node {
-    let Op::Union(operands) = &m.tree.op else {
-        panic!("a merge is a union");
-    };
-    Node::new("some", None, Op::Union(operands[..n].to_vec()))
+    Node::new("some", None, Op::Union(operands(m)[..n].to_vec()))
 }
 
 #[test]
@@ -573,9 +505,7 @@ fn fuse_kit_lug_rib_joins_the_body_and_keeps_the_bore_clear() {
     let model = kit();
     let m = merged(&model, &["body", "lug"]);
     assert_eq!(m.name, "body-merged");
-    let Op::Union(operands) = &m.tree.op else {
-        panic!("a merge is a union");
-    };
+    let operands = operands(&m);
     let ids: Vec<&str> = operands.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(ids, ["body/slotted", "lug/fused-1"]);
     // The lug and its rib are one operand, fused before the tube (the
@@ -643,9 +573,7 @@ fn fuse_kit_lug_rib_joins_the_body_and_keeps_the_bore_clear() {
 fn fuse_kit_button_base_reaches_into_the_body() {
     let model = kit();
     let m = merged(&model, &["body", "button"]);
-    let Op::Union(operands) = &m.tree.op else {
-        panic!("a merge is a union");
-    };
+    let operands = operands(&m);
     let ids: Vec<&str> = operands.iter().map(|n| n.id.as_str()).collect();
     assert_eq!(ids, ["body/slotted", "button/instance-1", "button/fuse-1"]);
     // Under the foot: a disc of the foot's 11 mm, 1 mm deep (half the
@@ -695,11 +623,7 @@ fn counted(solid: &MeshSolid) -> Topology {
 
 /// The kit with `extra` appended, `n` components in all.
 fn kit_plus(extra: &str, n: usize) -> EvaluatedModel {
-    model_of(&format!("{KIT}{extra}"), n)
-}
-
-fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a rw_model::EvalComponent {
-    model.components.iter().find(|c| c.id == id).unwrap()
+    model_n(&format!("{KIT}{extra}"), n)
 }
 
 /// The outer radius the model draws `id` with at the body-frame station
@@ -1221,7 +1145,7 @@ fn fuse_rounded_fins_flush_with_an_end_of_the_tube_are_one_part() {
             1,
         );
         for tab in [TAB, ""] {
-            let model = model_of(&text.replacen(TAB, tab, 1), 14);
+            let model = model_n(&text.replacen(TAB, tab, 1), 14);
             let m = merged(&model, &["body", "fins"]);
             let notched = notch.and_then(|n| find(&m.tree, &format!("fins/{n}")));
             assert_eq!(notched.is_some(), notch.is_some(), "{section} {at}");
@@ -1289,11 +1213,7 @@ fn envelope(model: &EvaluatedModel, id: &str) -> Node {
 
 /// Every body of every instance of `id` as produced, without a merge.
 fn produced(model: &EvaluatedModel, id: &str) -> Vec<Node> {
-    let ctx = ProduceCtx {
-        model,
-        tolerance_mm: TOL,
-    };
-    let part = rw_solid::produce::produce(&ctx, component(model, id)).expect("a part");
+    let part = rw_solid::produce::produce(&ctx(model), component(model, id)).expect("a part");
     (0..part.instances.len())
         .flat_map(|i| (0..part.bodies.len()).map(move |k| (k, i)))
         .map(|(k, i)| part.body_at(k, i).expect("a body"))
@@ -1311,30 +1231,8 @@ fn added_in_bore(
     children: &[&str],
     opts: &MeshOptions,
 ) -> f64 {
-    let mut cutters = produced(model, parent);
-    for c in children {
-        cutters.extend(produced(model, c));
-    }
-    let inside = Node::new(
-        "inside",
-        None,
-        Op::Intersection(vec![tree.clone(), envelope(model, parent)]),
-    );
-    let added = Node::new(
-        "added",
-        None,
-        Op::Difference {
-            base: Box::new(inside),
-            cutters,
-        },
-    );
-    // Built without the output checks: what is left is slivers or nothing.
-    let solid = rw_solid::mesh::eval::build(&added, opts).unwrap_or_else(|e| panic!("{e}"));
-    if solid.is_empty() {
-        return 0.0;
-    }
-    let (positions, triangles) = solid.to_mesh().unwrap_or_else(|e| panic!("{e}"));
-    rw_solid::mesh::check::signed_volume(&positions, &triangles).abs()
+    let cutters = children.iter().flat_map(|c| produced(model, c)).collect();
+    held_in_bore(model, tree, parent, cutters, opts)
 }
 
 /// Below this, material in a bore is the kernels' rounding, mm^3.
@@ -1342,7 +1240,7 @@ const BORE_NOISE_MM3: f64 = 1.0e-3;
 
 /// A part alone (`name` and `n` components), the parent `p` and child `c`.
 fn pair(parent: &str, child: &str) -> EvaluatedModel {
-    model_of(
+    model_n(
         &format!("name = \"m\"\n[c.p]\n{parent}\n\n[c.c]\n{child}\n"),
         2,
     )
@@ -1380,7 +1278,7 @@ fn fuse_band_keeps_the_holes_of_both_parts() {
     // quarter of a millimetre short of the tube's bore: the band that joins
     // the ring to the body (46 to 48 mm) must keep them open.
     let text = KIT.replacen(r#"radial = "33 mm""#, r#"radial = "37.75 mm""#, 1);
-    let model = model_of(&text, 14);
+    let model = model_n(&text, 14);
     let m = merged(&model, &["body", "ring_fwd"]);
     let opts = options(&m);
     let solid = meshed(&m.tree, &opts);
@@ -1405,7 +1303,7 @@ fn fuse_band_keeps_the_holes_of_both_parts() {
         r#"attach = { to = "body.fore", at = "fore", offset = "145 mm" }"#,
         1,
     );
-    let model = model_of(&text, 14);
+    let model = model_n(&text, 14);
     let m = merged(&model, &["body", "coupler"]);
     let opts = options(&m);
     let fins = component(&model, "fins");
@@ -1527,7 +1425,7 @@ fn fuse_a_nose_of_two_pieces_names_the_nose() {
     // The shoulder's 56 mm meets the 2 mm shell's 56 mm bore at the base:
     // the two pieces only touch. A merge of the nose names it, not its
     // pieces' file names, and says what to do.
-    let model = model_of(
+    let model = model_n(
         r#"name = "m"
 [c.nose]
 type = "nose_cone"
@@ -1764,49 +1662,18 @@ fn held_in_bore(
 /// height]` in mm), in the body frame, grown by a millimetre round the
 /// tab's sides and foot.
 fn tab_boxes(model: &EvaluatedModel, id: &str, tab: [f64; 3], thickness: f64) -> Vec<Node> {
-    let ctx = ProduceCtx {
-        model,
-        tolerance_mm: TOL,
-    };
-    let part = rw_solid::produce::produce(&ctx, component(model, id)).expect("fins");
+    let part = rw_solid::produce::produce(&ctx(model), component(model, id)).expect("fins");
     let [offset, length, height] = tab;
     part.instances
         .iter()
         .enumerate()
         .map(|(i, m)| {
-            let outer = Contour2::Path {
-                start: [offset, -height - 1.0],
-                segs: vec![
-                    Seg2::Line {
-                        to: [offset + length, -height - 1.0],
-                    },
-                    Seg2::Line {
-                        to: [offset + length, 0.0],
-                    },
-                    Seg2::Line { to: [offset, 0.0] },
-                    Seg2::Line {
-                        to: [offset, -height - 1.0],
-                    },
-                ],
-            };
-            let plate = Node::new(
-                format!("tab-{i}/plate"),
-                None,
-                Op::Extrude {
-                    region: Region2 {
-                        outer,
-                        holes: Vec::new(),
-                    },
-                    height: thickness + 2.0,
-                },
-            );
-            Node::new(
+            boxed(
                 format!("tab-{i}"),
-                None,
-                Op::Transform {
-                    m: compose(m, &translation([0.0, 0.0, -0.5 * thickness - 1.0])),
-                    child: Box::new(plate),
-                },
+                [offset, offset + length],
+                [-height - 1.0, 0.0],
+                thickness + 2.0,
+                compose(m, &translation([0.0, 0.0, -0.5 * thickness - 1.0])),
             )
         })
         .collect()
@@ -1825,7 +1692,7 @@ fn fuse_joining_pieces_keep_the_holes_of_the_parts_they_join() {
             1,
         )
         .replacen(r#"start = "90 deg""#, r#"start = "0 deg""#, 1);
-    let model = model_of(&text, 14);
+    let model = model_n(&text, 14);
     let m = merged(&model, &["body", "fins", "ring_fwd"]);
     let opts = options(&m);
     let vent = || {
@@ -1880,7 +1747,7 @@ fn fuse_a_notch_at_the_band_is_kept_and_not_refused() {
     // ends at 48 mm too, a face of the merge's own, so the vents touch it;
     // that is no refusal, and the notch stays open through the band.
     let text = KIT.replacen(r#"radial = "33 mm""#, r#"radial = "39 mm""#, 1);
-    let model = model_of(&text, 14);
+    let model = model_n(&text, 14);
     let m = merged(&model, &["body", "ring_fwd"]);
     let (tree, solid) = chosen(&model, &["body", "ring_fwd"]);
     assert_eq!(solid.parts, 1);

@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
@@ -52,6 +52,84 @@ pub fn repo_root() -> PathBuf {
         .join("../..")
         .canonicalize()
         .unwrap()
+}
+
+/// The project most part-export tests run on.
+pub const KIT: &str = "fixtures/printable-kit";
+
+/// Runs the binary in `project` on `args`, with a fixed clock and no test
+/// hooks or motor cache.
+pub fn rw(project: &Path, args: &[&str]) -> Output {
+    assert_cmd::Command::cargo_bin("rocketwright")
+        .unwrap()
+        .env("RW_CLOCK", "2026-10-16T12:00:00Z")
+        .env_remove("RW_TEST_HOOKS")
+        .env("RW_MOTOR_CACHE", "")
+        .arg("--project")
+        .arg(project)
+        .current_dir(project)
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+pub fn stderr(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
+/// The `--json` output of a call that must succeed.
+pub fn stdout_json(o: &Output) -> Value {
+    assert!(o.status.success(), "{}", stderr(o));
+    serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {:?}", o.stdout))
+}
+
+/// The `error` object of a failed `--json` call.
+pub fn json_error(o: &Output) -> Value {
+    let v: Value = serde_json::from_slice(&o.stderr)
+        .unwrap_or_else(|e| panic!("stderr is not JSON ({e}): {}", stderr(o)));
+    v["error"].clone()
+}
+
+/// `rw export <args> --json` in `root`, which must succeed; its output.
+pub fn export_json(root: &Path, args: &[&str]) -> Value {
+    let mut all = vec!["export"];
+    all.extend_from_slice(args);
+    all.push("--json");
+    let o = rw(root, &all);
+    assert!(o.status.success(), "rw {}: {}", all.join(" "), stderr(&o));
+    serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {:?}", o.stdout))
+}
+
+/// Every file under `dir` outside `.rw/`, relative, sorted.
+pub fn files(dir: &Path) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.file_name().is_some_and(|n| n == ".rw") {
+                continue;
+            }
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else {
+                out.push(p.strip_prefix(root).unwrap().display().to_string());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, dir, &mut out);
+    out.sort();
+    out
+}
+
+/// sha256 as lower-case hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 /// True when `RW_BLESS=1`: goldens are rewritten instead of compared.

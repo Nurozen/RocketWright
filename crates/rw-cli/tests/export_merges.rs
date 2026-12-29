@@ -15,10 +15,8 @@
 mod common;
 
 use std::path::Path;
-use std::process::Output;
 
-use assert_cmd::Command;
-use common::{TempProject, repo_root};
+use common::{KIT, TempProject, repo_root, rw};
 use serde_json::Value;
 
 /// The formats a merge is written in: STEP only where the build has it.
@@ -28,20 +26,6 @@ fn formats() -> &'static [&'static str] {
     } else {
         &["stl", "3mf"]
     }
-}
-
-fn rw(project: &Path, args: &[&str]) -> Output {
-    Command::cargo_bin("rocketwright")
-        .unwrap()
-        .env("RW_CLOCK", "2026-10-16T12:00:00Z")
-        .env_remove("RW_TEST_HOOKS")
-        .env("RW_MOTOR_CACHE", "")
-        .arg("--project")
-        .arg(project)
-        .current_dir(project)
-        .args(args)
-        .output()
-        .unwrap()
 }
 
 /// The evaluated components of a project, from `rw eval --json`.
@@ -176,7 +160,7 @@ fn every_fixture_and_template_merges_its_fin_cans_lugs_and_inner_parts() {
 
 #[test]
 fn the_kit_merges_with_all_its_children_and_refuses_a_shoulder() {
-    let project = TempProject::fixture("fixtures/printable-kit");
+    let project = TempProject::fixture(KIT);
     let mut failed = Vec::new();
     let merges: Vec<Vec<String>> = [
         &["body", "coupler"][..],
@@ -319,10 +303,9 @@ cross_section = "{section}"
 
 #[test]
 fn parts_on_tapered_and_curved_parents_merge() {
-    let source =
-        std::fs::read_to_string(repo_root().join("fixtures/printable-kit/rocket.rw.toml")).unwrap();
+    let source = std::fs::read_to_string(repo_root().join(KIT).join("rocket.rw.toml")).unwrap();
     let mut failed = Vec::new();
-    let project = TempProject::fixture("fixtures/printable-kit");
+    let project = TempProject::fixture(KIT);
     std::fs::write(
         project.path().join("rocket.rw.toml"),
         format!("{source}{TAPERED}"),
@@ -341,7 +324,7 @@ fn parts_on_tapered_and_curved_parents_merge() {
     let tab = r#"tab = { height = "4 mm", length = "20 mm", offset = "10 mm" }"#;
     for section in ["square", "rounded", "airfoil", "wedge"] {
         for (at, tab) in [(on, ""), (on, tab), (aft, "")] {
-            let project = TempProject::fixture("fixtures/printable-kit");
+            let project = TempProject::fixture(KIT);
             let text = format!("{source}{}", boattail_fins("bfins", section, at, tab));
             std::fs::write(project.path().join("rocket.rw.toml"), text).unwrap();
             let name = format!("kit {section} fins {at} {tab}");
@@ -378,6 +361,18 @@ fn merged_parts(project: &Path, format: &str, args: &[&str]) -> Result<u64, Stri
     }
 }
 
+/// Every format of the merge `args` in `project` writes one solid of one
+/// piece; each that does not is added to `failed`, under `name`.
+fn expect_one_piece(name: &str, project: &Path, args: &[&str], failed: &mut Vec<String>) {
+    for format in formats() {
+        match merged_parts(project, format, args) {
+            Ok(1) => {}
+            Ok(n) => failed.push(format!("{name} {format}: {n} pieces")),
+            Err(e) => failed.push(format!("{name} {format}: {e}")),
+        }
+    }
+}
+
 /// A project of a parent `p` and a child `c` alone.
 fn pair(parent: &str, child: &str) -> TempProject {
     let project = TempProject::new();
@@ -404,9 +399,16 @@ const ELLIPTICAL: &str = "type = \"elliptical_fin_set\"\ncount = 3\nroot_chord =
 /// Merges of fins on noses, transitions and a tube that once wrote: fins
 /// flush with an ogive nose's base, flush with the aft end of a widening
 /// transition, airfoil fins on a power nose, rounded fins canted on a tube.
-/// Each writes one solid of one piece in every format.
+/// And tube fins on a tube and on a boattail, a lug on a conical boattail,
+/// fins on a boattail whose root runs inside its wall, and two lugs on the
+/// two shoulders of a transition. Each merge writes one solid of one piece
+/// in every format.
 #[test]
-fn fins_flush_with_ends_shaped_and_canted_merge_whole() {
+fn parts_on_noses_transitions_and_tubes_merge_whole() {
+    let boattail = "type = \"transition\"\nshape = \"conical\"\nlength = \"60 mm\"\nfore_od = \"54 mm\"\naft_od = \"40 mm\"\nthickness = \"2 mm\"";
+    let short = "type = \"transition\"\nshape = \"conical\"\nlength = \"40 mm\"\nfore_od = \"54 mm\"\naft_od = \"38 mm\"\nthickness = \"2 mm\"";
+    let tube = "type = \"body_tube\"\nlength = \"250 mm\"\nod = \"54 mm\"\nid = \"50 mm\"";
+    let shouldered = "type = \"transition\"\nshape = \"conical\"\nlength = \"100 mm\"\nfore_od = \"96 mm\"\naft_od = \"100 mm\"\nthickness = \"0.6 mm\"\nfore_shoulder = { length = \"40 mm\", od = \"95.4 mm\", thickness = \"2.4 mm\" }\naft_shoulder = { length = \"40 mm\", od = \"99.4 mm\", thickness = \"2.4 mm\" }";
     let cases: Vec<(String, &str, String)> = {
         let mut v = Vec::new();
         for section in ["square", "airfoil", "wedge"] {
@@ -435,22 +437,46 @@ fn fins_flush_with_ends_shaped_and_canted_merge_whole() {
                 format!("{TRAPEZOIDAL}\nattach = {{ to = \"p.fore\", at = \"root_le\", offset = \"120 mm\" }}\ncross_section = \"rounded\"\ncant = \"{cant} deg\""),
             ));
         }
+        for (name, parent, child) in [
+            (
+                "lug on a conical boattail",
+                boattail,
+                "type = \"launch_lug\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"10 mm\" }\nlength = \"30 mm\"\nod = \"10 mm\"\nid = \"8 mm\"",
+            ),
+            (
+                "tube fins on a tube",
+                tube,
+                "type = \"tube_fin_set\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"170 mm\" }\ncount = 4\nlength = \"70 mm\"\nod = \"30 mm\"\nid = \"27 mm\"",
+            ),
+            (
+                "tube fins on a boattail",
+                short,
+                "type = \"tube_fin_set\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"5 mm\" }\ncount = 3\nlength = \"30 mm\"\nod = \"12 mm\"\nid = \"10 mm\"",
+            ),
+            (
+                "fins on a boattail",
+                short,
+                "type = \"trapezoidal_fin_set\"\nattach = { to = \"p.fore\", at = \"root_le\" }\ncount = 3\nroot_chord = \"40 mm\"\ntip_chord = \"20 mm\"\nspan = \"40 mm\"\nsweep = \"25 mm\"\nthickness = \"3 mm\"",
+            ),
+            (
+                "lugs on two shoulders",
+                shouldered,
+                "type = \"launch_lug\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"-30 mm\", radial = \"55 mm\" }\nlength = \"20 mm\"\nod = \"10 mm\"\nid = \"8 mm\"\ninstances = { count = 2, pattern = \"linear\", spacing = \"140 mm\" }",
+            ),
+        ] {
+            v.push((name.to_string(), parent, child.to_string()));
+        }
         v
     };
     let mut failed = Vec::new();
     for (name, parent, child) in &cases {
         let project = pair(parent, child);
-        for format in formats() {
-            match merged_parts(
-                project.path(),
-                format,
-                &["--component", "p", "--component", "c"],
-            ) {
-                Ok(1) => {}
-                Ok(n) => failed.push(format!("{name} {format}: {n} pieces")),
-                Err(e) => failed.push(format!("{name} {format}: {e}")),
-            }
-        }
+        expect_one_piece(
+            name,
+            project.path(),
+            &["--component", "p", "--component", "c"],
+            &mut failed,
+        );
     }
     assert!(
         failed.is_empty(),
@@ -464,13 +490,12 @@ fn fins_flush_with_ends_shaped_and_canted_merge_whole() {
 /// three wedge fins canted 1 degree and three airfoil fins canted -3.
 #[test]
 fn tabbed_fins_on_the_boattail_merge_canted() {
-    let source =
-        std::fs::read_to_string(repo_root().join("fixtures/printable-kit/rocket.rw.toml")).unwrap();
+    let source = std::fs::read_to_string(repo_root().join(KIT).join("rocket.rw.toml")).unwrap();
     let on = r#"{ to = "boattail.fore", at = "root_le", offset = "10 mm" }"#;
     let tab = r#"tab = { height = "4 mm", length = "20 mm", offset = "10 mm" }"#;
     let mut failed = Vec::new();
     for (section, cant) in [("wedge", "1"), ("airfoil", "-3")] {
-        let project = TempProject::fixture("fixtures/printable-kit");
+        let project = TempProject::fixture(KIT);
         let fins = boattail_fins(
             "bfins",
             section,
@@ -482,14 +507,12 @@ fn tabbed_fins_on_the_boattail_merge_canted() {
             format!("{source}{fins}"),
         )
         .unwrap();
-        for format in formats() {
-            let args = ["--component", "boattail", "--component", "bfins"];
-            match merged_parts(project.path(), format, &args) {
-                Ok(1) => {}
-                Ok(n) => failed.push(format!("{section} {cant} {format}: {n} pieces")),
-                Err(e) => failed.push(format!("{section} {cant} {format}: {e}")),
-            }
-        }
+        expect_one_piece(
+            &format!("{section} {cant}"),
+            project.path(),
+            &["--component", "boattail", "--component", "bfins"],
+            &mut failed,
+        );
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
@@ -547,59 +570,4 @@ fn a_nose_of_two_pieces_is_refused_by_name() {
         );
         assert!(!e.contains("next tube"), "{e}");
     }
-}
-
-/// Tube fins on a tube and on a boattail, a lug on a conical boattail,
-/// fins on a boattail whose root runs inside its wall, and two lugs on the
-/// two shoulders of a transition: each merge writes one solid of one piece
-/// in every format.
-#[test]
-fn tube_fins_lugs_and_boattail_fins_merge_whole() {
-    let boattail = "type = \"transition\"\nshape = \"conical\"\nlength = \"60 mm\"\nfore_od = \"54 mm\"\naft_od = \"40 mm\"\nthickness = \"2 mm\"";
-    let short = "type = \"transition\"\nshape = \"conical\"\nlength = \"40 mm\"\nfore_od = \"54 mm\"\naft_od = \"38 mm\"\nthickness = \"2 mm\"";
-    let tube = "type = \"body_tube\"\nlength = \"250 mm\"\nod = \"54 mm\"\nid = \"50 mm\"";
-    let shouldered = "type = \"transition\"\nshape = \"conical\"\nlength = \"100 mm\"\nfore_od = \"96 mm\"\naft_od = \"100 mm\"\nthickness = \"0.6 mm\"\nfore_shoulder = { length = \"40 mm\", od = \"95.4 mm\", thickness = \"2.4 mm\" }\naft_shoulder = { length = \"40 mm\", od = \"99.4 mm\", thickness = \"2.4 mm\" }";
-    let cases = [
-        (
-            "lug on a conical boattail",
-            boattail,
-            "type = \"launch_lug\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"10 mm\" }\nlength = \"30 mm\"\nod = \"10 mm\"\nid = \"8 mm\"",
-        ),
-        (
-            "tube fins on a tube",
-            tube,
-            "type = \"tube_fin_set\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"170 mm\" }\ncount = 4\nlength = \"70 mm\"\nod = \"30 mm\"\nid = \"27 mm\"",
-        ),
-        (
-            "tube fins on a boattail",
-            short,
-            "type = \"tube_fin_set\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"5 mm\" }\ncount = 3\nlength = \"30 mm\"\nod = \"12 mm\"\nid = \"10 mm\"",
-        ),
-        (
-            "fins on a boattail",
-            short,
-            "type = \"trapezoidal_fin_set\"\nattach = { to = \"p.fore\", at = \"root_le\" }\ncount = 3\nroot_chord = \"40 mm\"\ntip_chord = \"20 mm\"\nspan = \"40 mm\"\nsweep = \"25 mm\"\nthickness = \"3 mm\"",
-        ),
-        (
-            "lugs on two shoulders",
-            shouldered,
-            "type = \"launch_lug\"\nattach = { to = \"p.fore\", at = \"fore\", offset = \"-30 mm\", radial = \"55 mm\" }\nlength = \"20 mm\"\nod = \"10 mm\"\nid = \"8 mm\"\ninstances = { count = 2, pattern = \"linear\", spacing = \"140 mm\" }",
-        ),
-    ];
-    let mut failed = Vec::new();
-    for (name, parent, child) in cases {
-        let project = pair(parent, child);
-        for format in formats() {
-            match merged_parts(
-                project.path(),
-                format,
-                &["--component", "p", "--component", "c"],
-            ) {
-                Ok(1) => {}
-                Ok(n) => failed.push(format!("{name} {format}: {n} pieces")),
-                Err(e) => failed.push(format!("{name} {format}: {e}")),
-            }
-        }
-    }
-    assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

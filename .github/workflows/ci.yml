@@ -36,8 +36,8 @@ jobs:
     name: Rust
     runs-on: ubuntu-24.04
     # 60 plus 10 for the mesh boolean kernel behind part export. On a cold
-    # cache it is compiled for clippy, for the optimised dev build that tests
-    # use (2.2 CPU-minutes on an Apple M4) and for wasm32 (1.9 CPU-minutes).
+    # cache it is compiled for clippy and for the optimised dev build that
+    # tests use (2.2 CPU-minutes on an Apple M4).
     timeout-minutes: 70
     steps:
       - name: Checkout

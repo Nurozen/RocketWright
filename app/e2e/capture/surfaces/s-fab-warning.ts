@@ -6,19 +6,14 @@
  * under it. Export anyway… stays enabled.
  */
 import { settle, type DriveContext } from "../hooks.ts";
-import { answered, chooseFormat, openFabricate, pickInTree, projectReady, setCheck } from "./fabricate.ts";
+import { answered, requireChips, setUpPanel } from "./fabricate.ts";
 import { previewReady, showPreview } from "./fabPreview.ts";
 
 export default async function drive(ctx: DriveContext): Promise<unknown> {
   const { page } = ctx;
-  await projectReady(ctx);
-  await pickInTree(page, ["ring_fwd", "ring_aft"]);
-  await openFabricate(page);
-  await setCheck(page, "fabricate.include-children", false);
-  await setCheck(page, "fabricate.merge", true);
-  await chooseFormat(page, "stl");
+  await setUpPanel(ctx, ["ring_fwd", "ring_aft"], { children: false, merge: true, format: "stl" });
   const state = await answered(page, ["warning"]);
-  if (state.chips.join() !== "ring_fwd,ring_aft") throw new Error(`capture: the chips are ${state.chips.join(", ")}, not ring_fwd and ring_aft`);
+  requireChips(state, ["ring_fwd", "ring_aft"]);
   if (state.rows.length !== 1 || state.rows[0]!.status !== "loose") throw new Error(`capture: the rows are ${state.rows.map((r) => `${r.file} ${r.status}`).join(", ")}, not one Loose file`);
   if (state.primary?.state !== "export-anyway" || state.primary.disabled) throw new Error(`capture: the primary button is ${JSON.stringify(state.primary)}, not Export anyway…`);
   await showPreview(page, "preview");

@@ -1,74 +1,58 @@
-//! One committed tree, and everything it evaluates to as bytes.
-//!
-//! This file is compiled twice: into `examples/wasm_eval.rs`, the wasm32
-//! module that `make solid-wasm` builds, and into `tests/wasm_native.rs`,
-//! which runs it natively. Both sides therefore run the same code on the
-//! same JSON text, and any difference in the bytes is a difference in how
-//! the target evaluates the solid layer (R4.7).
+//! One committed tree (`support/trees.rs`), and everything it evaluates to
+//! as bytes: the mesh exactly as evaluated, and the binary STL file.
+#![allow(dead_code)]
 
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::tree::Node;
 use rw_solid::write::stl::stl;
-use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
-/// A file of `tests/trees/`: a tree, how finely to sample it, and the name
-/// its STL header carries (the file's stem).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A tree, how finely to sample it, and the name its STL header carries.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Case {
     pub name: String,
     pub options: MeshOptions,
     pub tree: Node,
 }
 
-/// Bytes before the two payloads of [`run`]'s result.
-pub const HEAD_LEN: usize = 16;
+impl Case {
+    /// The JSON text of a case: an object of exactly `name`, `options` and
+    /// `tree`.
+    pub fn from_json(text: &str) -> Result<Case, String> {
+        let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let Value::Object(mut fields) = value else {
+            return Err("not an object".to_string());
+        };
+        let mut take = |key: &str| fields.remove(key).ok_or(format!("no `{key}`"));
+        let (name, options, tree) = (take("name")?, take("options")?, take("tree")?);
+        if let Some(key) = fields.keys().next() {
+            return Err(format!("unknown field `{key}`"));
+        }
+        let field = |e: serde_json::Error| e.to_string();
+        Ok(Case {
+            name: serde_json::from_value(name).map_err(field)?,
+            options: serde_json::from_value(options).map_err(field)?,
+            tree: serde_json::from_value(tree).map_err(field)?,
+        })
+    }
 
-/// The status word of a case that evaluated and was written.
-pub const STATUS_OK: u32 = 1;
-
-/// The status word of a case that failed: the first payload is then the
-/// error as text and the second is empty.
-pub const STATUS_FAILED: u32 = 0;
-
-/// Evaluates the case in `input` (the JSON text of a [`Case`]) and returns,
-/// little-endian throughout:
-///
-/// ```text
-///  0  u32  status: 1 evaluated, 0 failed
-///  4  u32  length of the first payload
-///  8  u32  length of the second payload
-/// 12  u32  0
-/// 16  first payload:  the mesh exactly as evaluated (see `mesh_bytes`),
-///                     or the error text when the status is 0
-///     second payload: the binary STL file the writer makes of it
-/// ```
-/// cite: n/a test harness encoding, no physics
-pub fn run(input: &[u8]) -> Vec<u8> {
-    match evaluated(input) {
-        Ok((mesh, stl)) => framed(STATUS_OK, &mesh, &stl),
-        Err(message) => framed(STATUS_FAILED, message.as_bytes(), &[]),
+    /// The case as JSON text, which [`Case::from_json`] reads back.
+    pub fn to_json(&self) -> String {
+        json!({ "name": self.name, "options": self.options, "tree": self.tree }).to_string()
     }
 }
 
-fn evaluated(input: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
-    let case: Case = serde_json::from_slice(input).map_err(|e| format!("not a case: {e}"))?;
-    let solid = evaluate(&case.tree, &case.options).map_err(|e| e.to_string())?;
-    let file = stl(&solid, &case.name).map_err(|e| e.to_string())?;
-    Ok((mesh_bytes(&solid), file.bytes))
+/// The case evaluated: the mesh as [`mesh_bytes`] lays it out, and the
+/// binary STL file the writer makes of it. A case that does not evaluate
+/// panics with its error.
+pub fn outputs(case: &Case) -> (Vec<u8>, Vec<u8>) {
+    let name = &case.name;
+    let solid = evaluate(&case.tree, &case.options).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let file = stl(&solid, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+    (mesh_bytes(&solid), file.bytes)
 }
 
-fn framed(status: u32, first: &[u8], second: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(HEAD_LEN + first.len() + second.len());
-    for word in [status, len_u32(first.len()), len_u32(second.len()), 0] {
-        out.extend_from_slice(&word.to_le_bytes());
-    }
-    out.extend_from_slice(first);
-    out.extend_from_slice(second);
-    out
-}
-
-/// Every bit of an evaluated solid, so that two targets that agree on these
+/// Every bit of an evaluated solid, so that two builds that agree on these
 /// bytes agree on the mesh and on each measure taken from it:
 ///
 /// ```text
@@ -78,7 +62,7 @@ fn framed(status: u32, first: &[u8], second: &[u8]) -> Vec<u8> {
 /// 32  f64 x 3  bbox.min     56  f64 x 3  bbox.max
 /// 80  f64 x 3 per vertex, then u32 x 3 per triangle
 /// ```
-fn mesh_bytes(solid: &MeshSolid) -> Vec<u8> {
+pub fn mesh_bytes(solid: &MeshSolid) -> Vec<u8> {
     let mut out = Vec::with_capacity(80 + solid.positions.len() * 24 + solid.triangles.len() * 12);
     let counts = [
         len_u32(solid.positions.len()),
@@ -102,9 +86,8 @@ fn mesh_bytes(solid: &MeshSolid) -> Vec<u8> {
     out
 }
 
-/// A length as `u32`. Nothing here approaches 4 GiB (wasm32 cannot hold it),
-/// and a length that did would read back as a truncated payload and fail the
-/// comparison.
+/// A count as `u32`. Nothing here approaches 4 billion; a count that did
+/// would read as `u32::MAX` and change the hash.
 fn len_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }

@@ -5,38 +5,24 @@
 //! 3MF build items 10 mm apart along +X. Models are evaluated from fixture
 //! sources embedded at compile time.
 
-use rw_geom::segments::circle_segments;
-use rw_model::{
-    EvalComponent, EvalInstance, EvalOptions, EvalShape, EvaluatedModel, SourceSet, eval,
-    parse_source_with_warnings,
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
+use fixtures::{
+    CASE1, CASE3, KIT, TOL, component, component_mut, ctx, disc_strip, ids, kit, kit_plus,
+    mesh_planned as meshed, model_of, planned,
 };
+use rw_geom::segments::circle_segments;
+use rw_model::{EvalInstance, EvalShape, EvaluatedModel};
 use rw_solid::diag::{SolidFacts, export_warnings};
-use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
 use rw_solid::place::{Rest, rest_for};
 use rw_solid::plan::{BED_GAP_MM, children_of};
-use rw_solid::produce::{EXPORTABLE, ProduceCtx, produce};
+use rw_solid::produce::{EXPORTABLE, produce};
 use rw_solid::tree::{IDENTITY, Node, Op, apply, bounds, translation};
 use rw_solid::{
     Bbox, BuildCaps, ExportPlan, Instances, PartFormat, PartRequest, Placement, PlannedSolid,
     SolidErrorKind, plan,
 };
-
-const TOL: f64 = 0.01;
-
-const KIT: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/printable-kit/rocket.rw.toml"
-));
-
-const CASE1: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/case1/rocket.rw.toml"
-));
-
-const CASE3: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../fixtures/case3/rocket.rw.toml"
-));
 
 /// The kinds the kit lacks, mounted on the kit's tube and motor mount, so
 /// that one model holds every exportable kind.
@@ -87,31 +73,6 @@ wall = "2 mm"
 end_cap = "flat"
 "#;
 
-fn model_of(text: &str) -> EvaluatedModel {
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    eval(&set, &EvalOptions::default())
-}
-
-fn kit() -> EvaluatedModel {
-    let model = model_of(KIT);
-    assert_eq!(model.components.len(), 14, "{:#?}", model.diagnostics);
-    model
-}
-
-fn component<'a>(model: &'a EvaluatedModel, id: &str) -> &'a EvalComponent {
-    model.components.iter().find(|c| c.id == id).expect(id)
-}
-
-fn ids(list: &[&str]) -> Vec<String> {
-    list.iter().map(|s| (*s).to_string()).collect()
-}
-
-fn planned(model: &EvaluatedModel, request: &PartRequest) -> ExportPlan {
-    plan(model, request, BuildCaps::default()).unwrap_or_else(|e| panic!("{e}"))
-}
-
 fn names(p: &ExportPlan) -> Vec<&str> {
     p.solids.iter().map(|s| s.name.as_str()).collect()
 }
@@ -127,14 +88,6 @@ fn with_children(list: &[&str], format: PartFormat) -> PartRequest {
         include_children: true,
         ..PartRequest::default()
     }
-}
-
-fn meshed(s: &PlannedSolid) -> MeshSolid {
-    let opts = MeshOptions {
-        tolerance_mm: TOL,
-        segments: s.segments,
-    };
-    evaluate(&s.placed(), &opts).unwrap_or_else(|e| panic!("{}: {e}", s.name))
 }
 
 /// Deviation 6's list for the kit's `body`.
@@ -273,11 +226,7 @@ fn plan_children_never_follow_the_axial_chain() {
 #[test]
 fn plan_a_child_with_no_volume_is_skipped_not_fatal() {
     let mut model = kit();
-    let c = model
-        .components
-        .iter_mut()
-        .find(|c| c.id == "coupler")
-        .unwrap();
+    let c = component_mut(&mut model, "coupler");
     if let EvalShape::Coupler { od, id, .. } = &mut c.shape {
         *id = *od;
     }
@@ -580,11 +529,7 @@ fn kit_with_fin_window() -> EvaluatedModel {
     let mut model = kit();
     let fins = component(&model, "fins").clone();
     let roll = fins.roll + fins.instances.first().map_or(0.0, |i| i.roll);
-    let c = model
-        .components
-        .iter_mut()
-        .find(|c| c.id == "vents")
-        .unwrap();
+    let c = component_mut(&mut model, "vents");
     c.parent = Some("fins".into());
     c.radial = 0.08;
     c.roll = 0.0;
@@ -623,11 +568,8 @@ fn plan_print_of_a_part_that_rests_as_built_keeps_its_cuts() {
 
     // The window is really gone: a plate 3 mm thick through a disc of 18 mm
     // over 6 mm takes 6 x (the strip |z| < 1.5 of the circle) = 322.6 mm^3.
-    let strip = {
-        let (r, h) = (9.0_f64, 1.5_f64);
-        // Area of a circle of radius r between z = -h and z = h.
-        2.0 * (h * (r * r - h * h).sqrt() + r * r * (h / r).asin())
-    };
+    // Area of a circle of radius 9 between z = -1.5 and z = 1.5.
+    let strip = 2.0 * disc_strip(9.0, 1.5);
     let window = 6.0 * strip;
     let whole = meshed(&uncut.solids[0]);
     let cut = meshed(s);
@@ -661,11 +603,8 @@ fn plan_print_of_a_part_that_rests_as_built_keeps_its_cuts() {
 /// centred, the stated end down.
 #[test]
 fn place_print_orientation_of_every_exportable_kind() {
-    let model = model_of(&format!("{KIT}{EVERY_KIND_EXTRA}"));
-    let ctx = ProduceCtx {
-        model: &model,
-        tolerance_mm: TOL,
-    };
+    let model = kit_plus(EVERY_KIND_EXTRA);
+    let ctx = ctx(&model);
     let mut seen = Vec::new();
     for c in &model.components {
         let kind = c.shape.component_type();
@@ -738,7 +677,7 @@ fn place_print_orientation_of_every_exportable_kind() {
 fn place_rest_is_the_part_frame_of_every_producer() {
     // Revolved kinds are built along +X at their station; the as-built kinds
     // flat or standing, so a plain print placement needs no instance.
-    let model = model_of(&format!("{KIT}{EVERY_KIND_EXTRA}"));
+    let model = kit_plus(EVERY_KIND_EXTRA);
     let p = planned(
         &model,
         &PartRequest {

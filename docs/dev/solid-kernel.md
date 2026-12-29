@@ -41,8 +41,8 @@ and the app.
 - **Not in `rw-wasm`.** Export runs in the sidecar. Linking the kernel into
   `rw-wasm` adds about 0.7 MB raw and would break the 2.17 MB gate in
   `scripts/build-wasm.sh`. The viewport keeps `manifold-3d` for its cut
-  previews. `rw-solid` still builds for wasm32 and must give the same bytes
-  there, so a later change can move the viewport onto it.
+  previews. Nothing checks a wasm32 build of `rw-solid`; moving the viewport
+  onto it would first need a check that wasm32 gives the native bytes.
 - **STEP carries exact surfaces.** A tube is two cylinders and two planes,
   not a few hundred triangles. A mesh written as STEP is a failure, because
   CAD cannot dimension or edit it.
@@ -95,10 +95,13 @@ Around the adapter:
   first, coincident vertices merged and degenerate triangles dropped, then
   checked. A solid that fails is an error, never a file.
 - **Determinism.** The same model and options give the same bytes on macOS
-  arm64, Linux x86_64 and wasm32. Transcendental math goes through
-  `rw_geom::det` (the pure-Rust `libm`). Lengths enter a tree rounded to
-  1e-6 mm and angles to 1e-12 rad. `make solid-wasm-test` evaluates the
-  trees in `crates/rw-solid/tests/trees/` both ways and compares bytes.
+  arm64 and Linux x86_64. Transcendental math goes through `rw_geom::det`
+  (the pure-Rust `libm`). Lengths enter a tree rounded to 1e-6 mm and angles
+  to 1e-12 rad. `crates/rw-solid/tests/tree_hashes.rs` evaluates the
+  committed trees (`tests/support/trees.rs`: eight JSON files under
+  `tests/trees/` and five fins the producer builds) and holds each mesh and
+  STL file to one golden hash file, `tests/golden/trees.sha256`, so both
+  hosts must give the same bytes.
   `crates/rw-cli/tests/golden/export/sha256.txt` pins exported files; change
   it only with a stated reason (`RW_BLESS=1`).
 - **Speed.** The dev and test profiles build `rw-solid`, the kernel and its
@@ -354,40 +357,11 @@ after a pin change builds OpenCascade from source.
    audit`.
 2. Read the changelog against each guard above: status reporting, contour
    orientation, process-global defaults, cross-section snapping.
-3. Run `cargo test -p rw-solid`, `make solid-wasm-test`, `cargo test -p
-   rw-cli --test export_golden`, and `make check-step` (its sweep compares
-   every STEP volume with the new mesh).
-4. Move `PIN_VERSION` and `PIN_INTEGRITY` in `scripts/kernel-diff/run.sh` to
-   the C++ release the new port follows (npm's `dist.integrity` for
-   `manifold-3d`), then run `make kernel-diff` (below).
-5. A golden hash or B-rep snapshot that moves needs a reason. Re-bless with
+3. Run `cargo test -p rw-solid` (its golden hashes and B-rep snapshots are
+   the check on the new kernel's bytes), `cargo test -p rw-cli --test
+   export_golden`, and `make check-step` (its sweep compares every STEP
+   volume with the new mesh).
+4. A golden hash or B-rep snapshot that moves needs a reason. Read the
+   port's changelog and the tree whose bytes moved, re-bless with
    `RW_BLESS=1` only when the new bytes are right, and say why in the
    commit.
-
-### The differential check
-
-`make kernel-diff` repeats the adoption spike's comparison of the port with
-the kernel it ports, which no gate does. It is opt-in and needs Node, and
-the network on its first run.
-
-- `crates/rw-solid/examples/kernel_diff.rs` evaluates each tree of
-  `crates/rw-solid/tests/trees/` as export does. It then replaces every leaf
-  (revolve, extrude, loft) with the mesh rw-solid builds for it in place,
-  rounded to f32 because upstream's JavaScript build takes f32 positions.
-- `scripts/kernel-diff/run.sh` fetches `manifold-3d` (the C++ kernel built
-  for WebAssembly, Apache-2.0) into `target/kernel-diff/` at a pinned version
-  and integrity. It is never a dependency of the workspace or the app, and
-  nothing ships it.
-- `scripts/kernel-diff/compare.mjs` runs the same booleans on the same
-  triangles upstream, each a left fold with every step forced as the adapter
-  does, and prints a table. It fails when volume or area differ by more than
-  1e-9 relative, a bounding-box coordinate by more than 1e-9 mm, or the
-  shell count at all. Upstream counts connected shells, not rw-solid's
-  `parts`, so shells are what is compared.
-- It also requires rw-solid's result on the f64 leaf meshes to match the
-  committed tree's to 1e-9, so a difference is the kernel's, not the
-  harness's.
-
-The spike's largest difference was 5.9e-11 relative; the committed trees
-agree to about 1e-15. A difference is a reason to read the port's changelog
-and the failing tree before taking the bump.

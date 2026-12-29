@@ -254,7 +254,8 @@ pub fn bed_offsets(boxes: &[Bbox]) -> Result<Vec<[f64; 3]>, SolidError> {
 mod tests {
     use super::*;
     use crate::produce::EXPORTABLE;
-    use crate::tree::{Contour2, Op, Region2, Seg2, apply};
+    use crate::test_support::{rect, revolve};
+    use crate::tree::{Contour2, Op, Region2, apply};
     use rw_model::ComponentType;
     use serde_json::{Value, json};
 
@@ -372,28 +373,10 @@ mod tests {
         }
     }
 
-    fn ring(x0: f64, x1: f64, ri: f64, ro: f64) -> Node {
-        Node::new(
-            "ring",
-            Some("ring"),
-            Op::Revolve {
-                profile: Contour2::Path {
-                    start: [x0, ri],
-                    segs: vec![
-                        Seg2::Line { to: [x1, ri] },
-                        Seg2::Line { to: [x1, ro] },
-                        Seg2::Line { to: [x0, ro] },
-                        Seg2::Line { to: [x0, ri] },
-                    ],
-                },
-            },
-        )
-    }
-
     #[test]
     fn place_print_rests_on_the_bed_and_centres() {
         // A ring at station 314 to 320 mm, as the kit's forward ring.
-        let tree = ring(314.0, 320.0, 19.0, 47.0);
+        let tree = revolve("ring", rect([314.0, 320.0], [19.0, 47.0]));
         let m = print_place_tree(Rest::AftDown, &tree).unwrap();
         // The aft face is on the bed and the fore face 6 mm up.
         assert_eq!(apply(&m, [320.0, 47.0, 0.0]), [0.0, 47.0, 0.0]);

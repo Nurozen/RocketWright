@@ -234,17 +234,6 @@ pub fn apply(m: &Mat34, p: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// The direction `v` turned by `m` (its translation is ignored).
-/// cite: n/a rigid transform, no physics
-#[must_use]
-pub fn apply_dir(m: &Mat34, v: [f64; 3]) -> [f64; 3] {
-    [
-        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
-        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
-        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
-    ]
-}
-
 /// True when `m` is a proper rotation plus a translation to within `tol`:
 /// its rows are unit length and mutually perpendicular, its determinant is
 /// +1, and every entry is finite. A tree may hold no other transform.
@@ -321,16 +310,6 @@ pub fn contour_mm(contour: &Contour2) -> Contour2 {
                 })
                 .collect(),
         },
-    }
-}
-
-/// A region in metres as the same region in millimetres ([`contour_mm`]).
-/// cite: n/a unit conversion with fixed rounding, no physics
-#[must_use]
-pub fn region_mm(region: &Region2) -> Region2 {
-    Region2 {
-        outer: contour_mm(&region.outer),
-        holes: region.holes.iter().map(contour_mm).collect(),
     }
 }
 
@@ -627,29 +606,28 @@ pub fn bounds(node: &Node, m: &Mat34) -> Option<Bbox> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::tube;
     use std::f64::consts::{FRAC_PI_2, PI};
 
     fn close(a: [f64; 3], b: [f64; 3]) -> bool {
         (0..3).all(|i| (a[i] - b[i]).abs() < 1e-12)
     }
 
-    fn tube() -> Node {
-        // A 98 x 94 mm tube, 40 mm long, as a revolved rectangle.
-        Node::new(
-            "body",
-            Some("body"),
-            Op::Revolve {
-                profile: Contour2::Path {
-                    start: [0.0, 47.0],
-                    segs: vec![
-                        Seg2::Line { to: [40.0, 47.0] },
-                        Seg2::Line { to: [40.0, 49.0] },
-                        Seg2::Line { to: [0.0, 49.0] },
-                        Seg2::Line { to: [0.0, 47.0] },
-                    ],
-                },
-            },
-        )
+    /// The direction `v` turned by `m` (its translation is ignored).
+    fn apply_dir(m: &Mat34, v: [f64; 3]) -> [f64; 3] {
+        [
+            m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+            m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+            m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+        ]
+    }
+
+    /// A region in metres as the same region in millimetres ([`contour_mm`]).
+    fn region_mm(region: &Region2) -> Region2 {
+        Region2 {
+            outer: contour_mm(&region.outer),
+            holes: region.holes.iter().map(contour_mm).collect(),
+        }
     }
 
     #[test]
@@ -1086,14 +1064,5 @@ mod tests {
         let b = bounds(&mesh, &translation([10.0, 0.0, 0.0])).unwrap();
         assert_eq!(b.min, [9.0, 0.0, 0.0]);
         assert_eq!(b.max, [11.0, 2.0, 3.0]);
-    }
-
-    #[test]
-    fn tree_bbox_size() {
-        let b = Bbox {
-            min: [-49.0, -49.0, 0.0],
-            max: [49.0, 49.0, 300.0],
-        };
-        assert_eq!(b.size(), [98.0, 98.0, 300.0]);
     }
 }

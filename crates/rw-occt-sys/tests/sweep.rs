@@ -843,6 +843,50 @@ fn single(id: &str, x_fore: f64, shape: Value) -> EvaluatedModel {
     model
 }
 
+/// A model of one nose cone, `n`, its fore end at 0 (SI).
+fn nose(
+    shape: &str,
+    param: f64,
+    length: f64,
+    od: f64,
+    thickness: f64,
+    shoulder: Option<Value>,
+) -> EvaluatedModel {
+    let mut nose = json!({
+        "type": "nose_cone", "shape": shape, "shape_param": param,
+        "length": length, "od": od, "thickness": thickness
+    });
+    if let Some(shoulder) = shoulder {
+        nose["shoulder"] = shoulder;
+    }
+    single("n", 0.0, nose)
+}
+
+/// A nose cone's open shoulder (SI).
+fn shoulder(length: f64, od: f64, thickness: f64) -> Value {
+    json!({ "length": length, "od": od, "thickness": thickness, "capped": false })
+}
+
+/// A model of one transition, `t`, its fore end at `x_fore` (SI).
+fn transition(
+    x_fore: f64,
+    shape: &str,
+    param: f64,
+    length: f64,
+    [fore_od, aft_od]: [f64; 2],
+    thickness: f64,
+) -> EvaluatedModel {
+    single(
+        "t",
+        x_fore,
+        json!({
+            "type": "transition", "shape": shape, "shape_param": param,
+            "length": length, "fore_od": fore_od, "aft_od": aft_od,
+            "thickness": thickness
+        }),
+    )
+}
+
 /// Every nose shape the model has, with the parameters that change its
 /// form: the straight members, blunt and sharp tips, and the series' ends.
 const SHAPES: [(&str, f64); 14] = [
@@ -874,15 +918,8 @@ fn every_nose_shape_writes_and_reads_back() {
     for (shape, param) in SHAPES {
         for (len, od, wall, shoulder_od) in sizes {
             for thickness in [0.0, wall] {
-                let shoulder = json!({ "length": len / 4.0, "od": shoulder_od, "thickness": wall, "capped": false });
-                let model = single(
-                    "n",
-                    0.0,
-                    json!({
-                        "type": "nose_cone", "shape": shape, "shape_param": param,
-                        "length": len, "od": od, "thickness": thickness, "shoulder": shoulder
-                    }),
-                );
+                let shoulder = shoulder(len / 4.0, shoulder_od, wall);
+                let model = nose(shape, param, len, od, thickness, Some(shoulder));
                 for tol in TOLERANCES {
                     let case = format!(
                         "nose {shape} {param:.3} {}x{} wall {}",
@@ -905,15 +942,7 @@ fn every_transition_shape_writes_and_reads_back() {
         // Widening and narrowing aft, hollow and solid.
         for (fore_od, aft_od) in [(0.05, 0.09), (0.098, 0.06)] {
             for thickness in [0.0, 0.0025] {
-                let model = single(
-                    "t",
-                    0.2,
-                    json!({
-                        "type": "transition", "shape": shape, "shape_param": param,
-                        "length": 0.08, "fore_od": fore_od, "aft_od": aft_od,
-                        "thickness": thickness
-                    }),
-                );
+                let model = transition(0.2, shape, param, 0.08, [fore_od, aft_od], thickness);
                 for tol in TOLERANCES {
                     let case = format!(
                         "transition {shape} {param:.3} {}-{} wall {}",
@@ -977,14 +1006,7 @@ fn every_shape_param_holds_the_tolerance_from_0_001_to_1_mm() {
         // (length, outer diameter) in metres; hollow with a 2 mm wall.
         for (len, od) in [(0.02, 0.05), (0.15, 0.05)] {
             for thickness in [0.0, 0.002] {
-                let model = single(
-                    "n",
-                    0.0,
-                    json!({
-                        "type": "nose_cone", "shape": shape, "shape_param": param,
-                        "length": len, "od": od, "thickness": thickness
-                    }),
-                );
+                let model = nose(shape, param, len, od, thickness, None);
                 for tol in WIDE_TOLERANCES {
                     let case = format!(
                         "wide nose {shape} {param:.3} {}x{} wall {}",
@@ -998,15 +1020,7 @@ fn every_shape_param_holds_the_tolerance_from_0_001_to_1_mm() {
         }
         for (fore_od, aft_od) in [(0.05, 0.07), (0.07, 0.05)] {
             for thickness in [0.0, 0.002] {
-                let model = single(
-                    "t",
-                    0.2,
-                    json!({
-                        "type": "transition", "shape": shape, "shape_param": param,
-                        "length": 0.08, "fore_od": fore_od, "aft_od": aft_od,
-                        "thickness": thickness
-                    }),
-                );
+                let model = transition(0.2, shape, param, 0.08, [fore_od, aft_od], thickness);
                 for tol in WIDE_TOLERANCES {
                     let case = format!(
                         "wide transition {shape} {param:.3} {}-{} wall {}",
@@ -1029,11 +1043,7 @@ fn kit_text_with(from: &str, to: &str) -> EvaluatedModel {
     let path = repo().join("fixtures/printable-kit/rocket.rw.toml");
     let text = std::fs::read_to_string(&path).expect("kit source");
     assert!(text.contains(from), "the kit no longer holds {from:?}");
-    let text = text.replacen(from, to, 1);
-    let (doc, _) = parse_source_with_warnings("rocket.rw.toml", &text).expect("source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    let model = eval(&set, &EvalOptions::default());
+    let model = model_of(&text.replacen(from, to, 1));
     assert!(
         model
             .diagnostics
@@ -1066,15 +1076,14 @@ fn kit_vents_as(table: &str) -> EvaluatedModel {
 fn outside_review_shapes_write_and_read_back() {
     let mut tally = Tally::default();
     for (wall, shoulder) in [(0.0, false), (0.002, false), (0.002, true)] {
-        let mut nose = json!({
-            "type": "nose_cone", "shape": "ellipsoid", "shape_param": 0.0,
-            "length": 0.05, "od": 0.1, "thickness": wall
-        });
-        if shoulder {
-            nose["shoulder"] =
-                json!({ "length": 0.02, "od": 0.097, "thickness": 0.002, "capped": false });
-        }
-        let model = single("n", 0.0, nose);
+        let model = nose(
+            "ellipsoid",
+            0.0,
+            0.05,
+            0.1,
+            wall,
+            shoulder.then(|| self::shoulder(0.02, 0.097, 0.002)),
+        );
         for tol in [0.005, 0.01, 0.05] {
             tally.ids_with(
                 &format!("hemisphere wall {} shoulder {shoulder}", wall * 1000.0),
@@ -1086,22 +1095,14 @@ fn outside_review_shapes_write_and_read_back() {
             );
         }
     }
-    let steep = single(
-        "t",
-        0.0,
-        json!({
-            "type": "transition", "shape": "conical", "shape_param": 0.0,
-            "length": 0.02, "fore_od": 0.04, "aft_od": 0.1, "thickness": 0.004
-        }),
-    );
-    let short_nose = single(
-        "n",
-        0.0,
-        json!({
-            "type": "nose_cone", "shape": "ogive", "shape_param": 1.0,
-            "length": 0.02, "od": 0.08, "thickness": 0.002,
-            "shoulder": { "length": 0.01, "od": 0.014, "thickness": 0.001, "capped": false }
-        }),
+    let steep = transition(0.0, "conical", 0.0, 0.02, [0.04, 0.1], 0.004);
+    let short_nose = nose(
+        "ogive",
+        1.0,
+        0.02,
+        0.08,
+        0.002,
+        Some(shoulder(0.01, 0.014, 0.001)),
     );
     for tol in [0.005, 0.01, 0.05] {
         tally.ids("steep transition", &steep, &["t"], false, tol);
@@ -1111,14 +1112,7 @@ fn outside_review_shapes_write_and_read_back() {
     // reads back 2.3e-8 relative off, the most of any solid here.
     for len in [0.01, 0.015, 0.019, 0.02, 0.021] {
         for wall in [0.0, 0.002] {
-            let model = single(
-                "t",
-                0.0,
-                json!({
-                    "type": "transition", "shape": "ogive", "shape_param": 1.0,
-                    "length": len, "fore_od": 0.098, "aft_od": 0.054, "thickness": wall
-                }),
-            );
+            let model = transition(0.0, "ogive", 1.0, len, [0.098, 0.054], wall);
             for tol in [0.005, 0.05] {
                 let case = format!(
                     "short ogive transition {} wall {}",

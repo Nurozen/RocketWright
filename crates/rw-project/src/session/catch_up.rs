@@ -96,39 +96,10 @@ impl Session {
 mod tests {
     use std::path::Path;
 
-    use rw_api::{CallCtx, Command, DesignCheckIn, ExportFileIn, ExportFormat, Response};
+    use rw_api::{Command, DesignCheckIn, ExportFileIn, ExportFormat, Response};
 
-    use crate::testutil::TempDir;
+    use crate::testutil::{cli_ctx as ctx, export_file, printable_kit as kit};
     use crate::{Session, SessionOptions};
-
-    fn copy_dir(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for e in std::fs::read_dir(from).unwrap() {
-            let e = e.unwrap();
-            let dst = to.join(e.file_name());
-            if e.file_type().unwrap().is_dir() {
-                copy_dir(&e.path(), &dst);
-            } else {
-                std::fs::copy(e.path(), &dst).unwrap();
-            }
-        }
-    }
-
-    fn kit(tag: &str) -> TempDir {
-        let d = TempDir::new(tag);
-        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
-        copy_dir(&from, d.path());
-        d
-    }
-
-    fn ctx() -> CallCtx {
-        CallCtx {
-            origin: rw_api::Origin::Cli,
-            thread: None,
-            tool_call: None,
-            label: None,
-        }
-    }
 
     fn fins(path: Option<&str>) -> ExportFileIn {
         ExportFileIn {
@@ -141,10 +112,7 @@ mod tests {
     }
 
     fn export(s: &mut Session, i: ExportFileIn) -> rw_api::ExportOut {
-        match s.execute(&Command::ExportFile(i), &ctx()).unwrap() {
-            Response::ExportFile(o) => o,
-            other => panic!("{other:?}"),
-        }
+        export_file(s, i).unwrap()
     }
 
     /// Edits the model as `sed -i` does: a new file renamed over the old.

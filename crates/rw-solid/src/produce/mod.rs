@@ -23,10 +23,10 @@
 //! [`crate::tree`]. Nothing here reads a rotation, a sine or a cosine that
 //! model evaluation computed.
 //!
-//! Three hooks change a finished tree, in this order: [`apply_cuts`]
-//! (R1.6), [`apply_tab_slots`] (R1.8), [`apply_fuse`] (R2.3). [`mod@crate::plan`]
-//! calls the first two for a part exported on its own; [`mod@crate::fuse`]
-//! calls them for each member of a merge and extends the members itself.
+//! Two hooks change a finished tree, in this order: [`apply_cuts`] (R1.6)
+//! and [`apply_tab_slots`] (R1.8). [`mod@crate::plan`] calls them for a part
+//! exported on its own; [`mod@crate::fuse`] calls them for each member of a
+//! merge and extends the members into their parents itself (R2.3).
 
 pub mod cut;
 pub mod fin;
@@ -159,8 +159,9 @@ pub fn exportable(kind: ComponentType) -> bool {
 
 /// Builds the part of one component: the kind dispatch. A kind that is not
 /// [`exportable`] is a [`NotExportable`] error naming the component, as is a
-/// part whose solid has no volume (a tube with no wall). Cut children, tab
-/// slots and fuse extensions are not in the result; the hooks add them.
+/// part whose solid has no volume (a tube with no wall). Cut children and
+/// tab slots are not in the result; the hooks add them. Fuse extensions are
+/// added by [`crate::fuse::merge`].
 ///
 /// [`NotExportable`]: SolidErrorKind::NotExportable
 /// cite: n/a dispatch to the producer of each kind (producers cite their shapes)
@@ -229,22 +230,6 @@ pub fn apply_tab_slots(
     merged: &[String],
 ) -> Result<(Node, u32), SolidError> {
     slot::tab_slots(ctx, parent, tree, clearance_mm, merged)
-}
-
-/// Extends `tree`, one placed instance of `child` in the body frame, into
-/// its parent by the fuse depth so that a merge gives one connected part
-/// (R2.3): a fin's root dropped along its whole chord, a rail button's base
-/// sunk, a launch lug joined by a rib. A child with no extension comes back
-/// unchanged. The rules are [`crate::fuse::extend`]'s; [`crate::fuse::merge`]
-/// applies the same extensions to a whole selection.
-/// cite: n/a fuse extension of a child into its parent, no physics
-pub fn apply_fuse(
-    ctx: &ProduceCtx<'_>,
-    parent: &EvalComponent,
-    child: &EvalComponent,
-    tree: Node,
-) -> Result<Node, SolidError> {
-    crate::fuse::extend(ctx, parent, child, tree)
 }
 
 #[cfg(test)]

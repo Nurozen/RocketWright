@@ -6,137 +6,36 @@
 //! The model is the printable kit with the shape of `fins_airfoil` replaced,
 //! so each fin has a real parent and real instances.
 //!
-//! The loft cases of `tests/trees/` (see `tests/wasm_native.rs`) are fins
-//! produced here: [`fin_loft_trees_are_what_the_producer_builds`] holds the
-//! committed files to the producer and, under `RW_BLESS=1`, rewrites them.
-#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+//! Five lofted fins built here are also committed trees
+//! (`support/trees.rs`): their golden hashes and B-rep snapshots pin them.
+
+#[path = "support/fin.rs"]
+mod fin;
+#[path = "support/fixtures.rs"]
+mod fixtures;
 
 use std::f64::consts::FRAC_PI_4;
-use std::path::PathBuf;
 
+use fin::{
+    FIN, KIT_TAB, Planform, SECTIONS, common, elliptical, freeform, kit_with_fin_shape,
+    model_volume, notched, produced, stepped, trapezoid,
+};
+use fixtures::{TOL, component, ctx, geometry, kit, within_bound_by};
 use rw_geom::fins::{elliptical_planform, polygon_area_signed};
 use rw_geom::section::{rounded_plate_factor, section_plate_volume};
 use rw_geom::section_typed::{PLANFORM_SHARE, quarter_steps};
-use rw_model::{
-    EvalFinCommon, EvalFinTab, EvalOptions, EvalShape, EvaluatedModel, FinCrossSection, SourceSet,
-    eval, parse_source_with_warnings,
-};
+use rw_model::{EvalFinCommon, EvalShape, EvaluatedModel, FinCrossSection};
 use rw_solid::brep::{Surface, lower};
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
-use rw_solid::place::Rest;
-use rw_solid::produce::{Part, ProduceCtx, produce};
+use rw_solid::produce::{Part, produce};
 use rw_solid::tree::{Contour2, IDENTITY, LoftSection, Node, Op, Seg2, apply};
 use rw_solid::write::stl::stl;
-use rw_solid::{BuildCaps, PartRequest, SolidErrorKind, Topology, plan};
+use rw_solid::{BuildCaps, PartRequest, SolidErrorKind, plan};
 
-const TOL: f64 = 0.01;
 const OPTS: MeshOptions = MeshOptions {
     tolerance_mm: TOL,
     segments: 32,
 };
-const FIN: &str = "fins_airfoil";
-
-const SECTIONS: [FinCrossSection; 4] = [
-    FinCrossSection::Square,
-    FinCrossSection::Rounded,
-    FinCrossSection::Airfoil,
-    FinCrossSection::Wedge,
-];
-
-fn kit() -> EvaluatedModel {
-    let text = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../fixtures/printable-kit/rocket.rw.toml"
-    ));
-    let (doc, _warnings) = parse_source_with_warnings("rocket.rw.toml", text).expect("kit source");
-    let mut set = SourceSet::default();
-    set.docs.insert("rocket.rw.toml".to_string(), doc);
-    eval(&set, &EvalOptions::default())
-}
-
-/// The kit's tab: 4 mm high, 60 mm long, 20 mm aft of the root leading edge.
-const KIT_TAB: [f64; 3] = [0.004, 0.06, 0.02];
-
-fn common(section: FinCrossSection, thickness: f64, tab: Option<[f64; 3]>) -> EvalFinCommon {
-    EvalFinCommon {
-        count: 3,
-        thickness,
-        cross_section: section,
-        cant: 0.0,
-        fillet_radius: 0.0,
-        tab: tab.map(|[height, length, offset]| EvalFinTab {
-            height,
-            length,
-            offset,
-        }),
-    }
-}
-
-/// A planform given the fields every fin set has.
-type Planform = fn(EvalFinCommon) -> EvalShape;
-
-/// The kit's trapezoid: 100 mm root, 40 mm tip, 80 mm span, 50 mm sweep.
-fn trapezoid(fins: EvalFinCommon) -> EvalShape {
-    EvalShape::TrapezoidalFinSet {
-        fins,
-        root_chord: 0.1,
-        tip_chord: 0.04,
-        span: 0.08,
-        sweep: 0.05,
-    }
-}
-
-fn elliptical(fins: EvalFinCommon) -> EvalShape {
-    EvalShape::EllipticalFinSet {
-        fins,
-        root_chord: 0.1,
-        span: 0.08,
-    }
-}
-
-/// A swept freeform outline with its two tip corners at different heights
-/// and a kink in the trailing edge.
-fn freeform(fins: EvalFinCommon) -> EvalShape {
-    EvalShape::FreeformFinSet {
-        fins,
-        points: vec![
-            [0.0, 0.0],
-            [0.03, 0.06],
-            [0.07, 0.08],
-            [0.09, 0.03],
-            [0.1, 0.0],
-        ],
-    }
-}
-
-/// The kit with `fins_airfoil` given this shape.
-fn kit_with(shape: EvalShape) -> EvaluatedModel {
-    let mut model = kit();
-    let c = model
-        .components
-        .iter_mut()
-        .find(|c| c.id == FIN)
-        .expect(FIN);
-    c.shape = shape;
-    model
-}
-
-fn produced(model: &EvaluatedModel) -> Part {
-    let ctx = ProduceCtx {
-        model,
-        tolerance_mm: TOL,
-    };
-    let c = model.components.iter().find(|c| c.id == FIN).expect(FIN);
-    let part = produce(&ctx, c).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(part.id, FIN);
-    assert_eq!(part.bodies.len(), 1);
-    assert_eq!(part.bodies[0].id, FIN);
-    assert_eq!(part.bodies[0].source.as_deref(), Some(FIN));
-    assert_eq!(part.expect, [Topology::SIMPLE]);
-    assert_eq!(part.rest, Rest::AsBuilt);
-    assert_eq!(part.instances.len(), 3);
-    part
-}
 
 fn meshed(node: &Node) -> MeshSolid {
     let solid = evaluate(node, &OPTS).unwrap_or_else(|e| panic!("{e}"));
@@ -146,42 +45,9 @@ fn meshed(node: &Node) -> MeshSolid {
 
 /// The fin of this shape, produced and evaluated flat.
 fn fin(shape: EvalShape) -> (Node, MeshSolid) {
-    let part = produced(&kit_with(shape));
+    let part = produced(&kit_with_fin_shape(shape));
     let solid = meshed(&part.bodies[0]);
     (part.bodies[0].clone(), solid)
-}
-
-/// One fin's volume as the model has it, mm^3: the section's plate volume
-/// over the model's planform, plus the tab's slab, which
-/// `section_plate_volume` leaves out. It is checked against
-/// `ComponentGeometry.volume`, so it is the number mass uses.
-fn model_volume(model: &EvaluatedModel) -> f64 {
-    let geometry = rw_geom::build(model);
-    let g = geometry.components.iter().find(|g| g.id == FIN).expect(FIN);
-    let f = g.fins.as_ref().expect("a fin set");
-    let area = polygon_area_signed(&f.planform).abs();
-    let plate = section_plate_volume(f.cross_section, &f.planform, area, f.span, f.thickness);
-    let tab = f.tab.as_deref().map_or(0.0, polygon_area_signed).abs() * f.thickness;
-    let one = plate + tab;
-    let per_fin = g.volume / f64::from(f.count);
-    assert!(
-        (one - per_fin).abs() <= 1e-9 * per_fin,
-        "the reference {one} is not the model's {per_fin}"
-    );
-    one * 1.0e9
-}
-
-/// R3.4: the mesh volume is within `2 x tolerance x area` of `reference`.
-/// Returns the difference.
-fn within_bound(solid: &MeshSolid, reference: f64, what: &str) -> f64 {
-    let bound = 2.0 * TOL * solid.area;
-    let off = solid.volume - reference;
-    assert!(
-        off.abs() <= bound,
-        "{what}: volume {} is {off} from {reference}, bound {bound}",
-        solid.volume
-    );
-    off
 }
 
 fn section_of(node: &Node) -> Vec<&LoftSection> {
@@ -224,7 +90,7 @@ fn fin_kit_airfoil_is_a_two_station_loft_of_23018_8_mm3() {
         assert_eq!(kinds(&s.contour), ["line", "sampled", "sampled"]);
     }
     let solid = meshed(body);
-    let off = within_bound(&solid, 23_018.8, "kit airfoil fin");
+    let off = within_bound_by(&solid, 23_018.8, "kit airfoil fin");
     assert!((model_volume(&model) - 23_018.8).abs() < 0.05);
     // Inscribed sections: never more material than the true surfaces hold.
     assert!(off < 0.0, "{off}");
@@ -271,26 +137,43 @@ fn fin_kit_airfoil_lowers_to_three_planes_and_two_ruled_faces() {
     assert_eq!(primitives[0].surfaces, [Plane, Ruled, Ruled, Plane, Plane]);
 }
 
+/// Four sections on three planforms, without a tab, with the kit's tab, and
+/// with a tab that overhangs the root chord fore, aft or both (the model
+/// accepts one; each section joins it as one solid). The reference is the
+/// model's volume: `section_plate_volume` over the model's planform, plus
+/// the tab's slab. (`rw-occt-sys`'s sweep holds the exact solid of the same
+/// trees to the mesh.)
 #[test]
 fn fin_volume_matches_reference() {
-    // Four sections on three planforms, with and without a tab. The
-    // reference is the model's volume: `section_plate_volume` over the
-    // model's planform, plus the tab's slab.
     let planforms: [(&str, Planform); 3] = [
         ("trapezoidal", trapezoid),
         ("elliptical", elliptical),
         ("freeform", freeform),
     ];
+    // The tab (metres), and for one that overhangs, the chord positions
+    // (mm) the solid must reach fore and aft: fore of the leading edge, aft
+    // of the trailing edge, both.
+    type Tab = Option<[f64; 3]>;
+    let tabs: [(Tab, Option<[f64; 2]>); 5] = [
+        (None, None),
+        (Some(KIT_TAB), None),
+        (Some([0.004, 0.03, -0.005]), Some([-5.0, 25.0])),
+        (Some([0.004, 0.06, 0.07]), Some([70.0, 130.0])),
+        (Some([0.004, 0.12, -0.01]), Some([-10.0, 110.0])),
+    ];
     let mut cases = 0;
     for (name, planform) in planforms {
         for section in SECTIONS {
-            for tab in [None, Some(KIT_TAB)] {
-                let what = format!("{name} {section:?} tab={}", tab.is_some());
-                let model = kit_with(planform(common(section, 0.003, tab)));
+            for (tab, overhang) in tabs {
+                let what = match overhang {
+                    Some([fore, aft]) => format!("{name} {section:?} tab {fore}..{aft} mm"),
+                    None => format!("{name} {section:?} tab={}", tab.is_some()),
+                };
+                let model = kit_with_fin_shape(planform(common(section, 0.003, tab)));
                 let reference = model_volume(&model);
                 let part = produced(&model);
                 let solid = meshed(&part.bodies[0]);
-                let off = within_bound(&solid, reference, &what);
+                let off = within_bound_by(&solid, reference, &what);
                 println!(
                     "{what}: {:.3} mm^3, {off:+.3} from the model's {reference:.3} (bound {:.1}), {} triangles",
                     solid.volume,
@@ -301,7 +184,7 @@ fn fin_volume_matches_reference() {
                 // thickness; without one nothing is below the root line.
                 let want_low = if tab.is_some() { -4.0 } else { 0.0 };
                 assert_eq!(solid.bbox.min[1], want_low, "{what}");
-                if tab.is_some() {
+                if tab == Some(KIT_TAB) {
                     let under: Vec<&[f64; 3]> =
                         solid.positions.iter().filter(|p| p[1] < -1e-9).collect();
                     assert!(!under.is_empty());
@@ -310,48 +193,18 @@ fn fin_volume_matches_reference() {
                         assert!(p[2].abs() <= 1.5, "{what}: {p:?}");
                     }
                 }
+                if let Some([fore, aft]) = overhang {
+                    // The root leading edge is at x = 0.
+                    assert_eq!(solid.bbox.min[0], fore.min(0.0), "{what}");
+                    assert!(solid.bbox.max[0] >= aft, "{what}");
+                }
                 // A file can be written of it.
                 stl(&solid, FIN).unwrap_or_else(|e| panic!("{what}: {e}"));
                 cases += 1;
             }
         }
     }
-    assert_eq!(cases, 24);
-}
-
-/// The model accepts a tab that overhangs the root chord. Each section
-/// joins it as one solid of the model's volume, the tab running past the
-/// root's end. (`rw-occt-sys`'s sweep holds the exact solid of the same
-/// trees to the mesh.)
-#[test]
-fn fin_tab_overhanging_the_root_is_one_solid_of_the_model_volume() {
-    let planforms: [(&str, Planform); 3] = [
-        ("trapezoidal", trapezoid),
-        ("elliptical", elliptical),
-        ("freeform", freeform),
-    ];
-    // Fore of the leading edge, aft of the trailing edge, both; metres.
-    let tabs: [([f64; 3], [f64; 2]); 3] = [
-        ([0.004, 0.03, -0.005], [-5.0, 25.0]),
-        ([0.004, 0.06, 0.07], [70.0, 130.0]),
-        ([0.004, 0.12, -0.01], [-10.0, 110.0]),
-    ];
-    for (name, planform) in planforms {
-        for section in SECTIONS {
-            for (tab, [fore, aft]) in tabs {
-                let what = format!("{name} {section:?} tab {fore}..{aft} mm");
-                let model = kit_with(planform(common(section, 0.003, Some(tab))));
-                let reference = model_volume(&model);
-                let solid = meshed(&produced(&model).bodies[0]);
-                within_bound(&solid, reference, &what);
-                assert_eq!(solid.bbox.min[1], -4.0, "{what}");
-                // The root leading edge is at x = 0.
-                assert_eq!(solid.bbox.min[0], fore.min(0.0), "{what}");
-                assert!(solid.bbox.max[0] >= aft, "{what}");
-                stl(&solid, FIN).unwrap_or_else(|e| panic!("{what}: {e}"));
-            }
-        }
-    }
+    assert_eq!(cases, 60);
 }
 
 #[test]
@@ -360,15 +213,15 @@ fn fin_elliptical_volume_against_the_planform_at_the_exports_count() {
     // its own count, so its closer reference is `section_plate_volume` over
     // the ellipse sampled at that count; both are reported.
     for section in [FinCrossSection::Airfoil, FinCrossSection::Wedge] {
-        let model = kit_with(elliptical(common(section, 0.003, None)));
+        let model = kit_with_fin_shape(elliptical(common(section, 0.003, None)));
         let (_, solid) = fin(elliptical(common(section, 0.003, None)));
         let n = 2 * quarter_steps(0.08, TOL / 1000.0);
         let fine = elliptical_planform(0.0, 0.1, 0.08, n);
         let area = polygon_area_signed(&fine);
         let at_count = section_plate_volume(section, &fine, area, 0.08, 0.003) * 1.0e9;
         let coarse = model_volume(&model);
-        let off = within_bound(&solid, at_count, "elliptical at the export's count");
-        within_bound(&solid, coarse, "elliptical against the model's 64-gon");
+        let off = within_bound_by(&solid, at_count, "elliptical at the export's count");
+        within_bound_by(&solid, coarse, "elliptical against the model's 64-gon");
         println!(
             "elliptical {section:?}: {:.3} mm^3; {off:+.3} from the {n}-gon's {at_count:.3}, {:+.3} from the model's 64-gon {coarse:.3}",
             solid.volume,
@@ -408,10 +261,10 @@ fn rounded_fin_crossing_thickness() {
     let ellipse = |c: f64| FRAC_PI_4 * c * t;
     let local = 0.5 * (stadium(cr) + stadium(t)) * y_cross
         + 0.5 * (ellipse(t) + ellipse(ct)) * (s - y_cross);
-    let off = within_bound(&solid, local, "rounded fin crossing its thickness");
+    let off = within_bound_by(&solid, local, "rounded fin crossing its thickness");
     // The model applies its pi/4 floor once for the whole planform; its
     // value is reported beside the local rule's.
-    let model = model_volume(&kit_with(shape(FinCrossSection::Rounded)));
+    let model = model_volume(&kit_with_fin_shape(shape(FinCrossSection::Rounded)));
     let area = 0.5 * (cr + ct) * s;
     let whole = rounded_plate_factor(t, s, area) * area * t;
     assert!((model - whole).abs() < 1e-6, "{model} {whole}");
@@ -446,7 +299,11 @@ mod fin_sections {
                 FinCrossSection::Airfoil,
                 FinCrossSection::Wedge,
             ] {
-                let part = produced(&kit_with(planform(common(section, 0.003, Some(KIT_TAB)))));
+                let part = produced(&kit_with_fin_shape(planform(common(
+                    section,
+                    0.003,
+                    Some(KIT_TAB),
+                ))));
                 let sections = section_of(&part.bodies[0]);
                 assert!(sections.len() >= 3, "the stations and the copy for the tab");
                 let first = &sections[0].contour;
@@ -526,10 +383,10 @@ fn fin_pointed_tip_is_cut_a_tenth_of_the_tolerance_short() {
             span: 0.08,
             sweep: 0.06,
         };
-        let model = kit_with(shape.clone());
+        let model = kit_with_fin_shape(shape.clone());
         let (_, solid) = fin(shape);
         assert_eq!(solid.bbox.max[1], 80.0 - 0.1 * TOL, "{section:?}");
-        within_bound(&solid, model_volume(&model), "delta fin");
+        within_bound_by(&solid, model_volume(&model), "delta fin");
         stl(&solid, FIN).unwrap_or_else(|e| panic!("{section:?}: {e}"));
     }
     // A square delta fin is an extrude and keeps its point.
@@ -541,40 +398,6 @@ fn fin_pointed_tip_is_cut_a_tenth_of_the_tolerance_short() {
         sweep: 0.06,
     };
     assert_eq!(fin(shape).1.bbox.max[1], 80.0);
-}
-
-/// 200 x 100 mm with a 100 x 50 mm notch cut into the tip.
-fn notched(fins: EvalFinCommon) -> EvalShape {
-    EvalShape::FreeformFinSet {
-        fins,
-        points: vec![
-            [0.0, 0.0],
-            [0.0, 0.1],
-            [0.05, 0.1],
-            [0.05, 0.05],
-            [0.15, 0.05],
-            [0.15, 0.1],
-            [0.2, 0.1],
-            [0.2, 0.0],
-        ],
-    }
-}
-
-/// 100 mm of chord up to 40 mm of span, then 70 mm of chord set 80 mm aft.
-fn stepped(fins: EvalFinCommon) -> EvalShape {
-    EvalShape::FreeformFinSet {
-        fins,
-        points: vec![
-            [0.0, 0.0],
-            [0.0, 0.04],
-            [0.08, 0.04],
-            [0.08, 0.08],
-            [0.15, 0.08],
-            [0.15, 0.04],
-            [0.1, 0.04],
-            [0.1, 0.0],
-        ],
-    }
 }
 
 /// The node under any tab join: the base of the difference in the union.
@@ -602,7 +425,7 @@ fn fin_notched_or_stepped_freeform_follows_the_models_chord() {
         ] {
             for tab in [None, Some(KIT_TAB)] {
                 let what = format!("{name} {section:?} tab={}", tab.is_some());
-                let model = kit_with(outline(common(section, 0.003, tab)));
+                let model = kit_with_fin_shape(outline(common(section, 0.003, tab)));
                 let part = produced(&model);
                 let nodes = match &blade(&part.bodies[0]).op {
                     // Notched: the loft over the envelope, cut down to the
@@ -624,7 +447,7 @@ fn fin_notched_or_stepped_freeform_follows_the_models_chord() {
                 // The model takes the section over the whole extent of each
                 // chordwise line and counts only what the outline covers.
                 let reference = model_volume(&model);
-                let off = within_bound(&solid, reference, &what);
+                let off = within_bound_by(&solid, reference, &what);
                 println!(
                     "{what}: {:.3} mm^3, {off:+.3} from the model's {reference:.3} (bound {:.1}), {} triangles",
                     solid.volume,
@@ -642,7 +465,7 @@ fn fin_is_flat_and_cant_is_only_in_its_instances() {
     let cant = 0.05;
     let mut fins = common(FinCrossSection::Airfoil, 0.006, None);
     fins.cant = cant;
-    let part = produced(&kit_with(trapezoid(fins)));
+    let part = produced(&kit_with_fin_shape(trapezoid(fins)));
     // The body is the bare loft, flat on its own plane.
     assert!(matches!(part.bodies[0].op, Op::Loft { .. }));
     let flat = meshed(&part.bodies[0]);
@@ -655,7 +478,7 @@ fn fin_is_flat_and_cant_is_only_in_its_instances() {
         assert!((along[0] - cant.cos()).abs() < 1e-12, "{along:?}");
     }
     // Without cant the chord stays along the body axis.
-    let part = produced(&kit_with(trapezoid(common(
+    let part = produced(&kit_with_fin_shape(trapezoid(common(
         FinCrossSection::Airfoil,
         0.006,
         None,
@@ -670,13 +493,8 @@ fn fin_is_flat_and_cant_is_only_in_its_instances() {
 #[test]
 fn fin_without_a_single_solid_is_not_exportable() {
     let ctx_error = |shape: EvalShape| {
-        let model = kit_with(shape);
-        let ctx = ProduceCtx {
-            model: &model,
-            tolerance_mm: TOL,
-        };
-        let c = model.components.iter().find(|c| c.id == FIN).unwrap();
-        let e = produce(&ctx, c).unwrap_err();
+        let model = kit_with_fin_shape(shape);
+        let e = produce(&ctx(&model), component(&model, FIN)).unwrap_err();
         assert_eq!(e.component.as_deref(), Some(FIN));
         e
     };
@@ -698,107 +516,6 @@ fn fin_without_a_single_solid_is_not_exportable() {
         span: 0.0,
     });
     assert_eq!(e.kind, SolidErrorKind::NotExportable);
-}
-
-/// The fins committed as loft cases, by file stem.
-fn loft_cases() -> Vec<(&'static str, Node)> {
-    let body = |shape: EvalShape| produced(&kit_with(shape)).bodies.remove(0);
-    vec![
-        // The kit's airfoil fin: one loft, a line and two sampled curves.
-        ("loft_airfoil_fin", produced(&kit()).bodies.remove(0)),
-        // Three lines at each of an elliptical fin's stations.
-        (
-            "loft_elliptical_wedge_fin",
-            body(elliptical(common(FinCrossSection::Wedge, 0.003, None))),
-        ),
-        // A rounded fin whose chord falls below its thickness, with a tab:
-        // sampled halves, the root copy, its cutters and the tab's plate.
-        (
-            "loft_rounded_tab_fin",
-            body(EvalShape::TrapezoidalFinSet {
-                fins: common(FinCrossSection::Rounded, 0.006, Some([0.004, 0.02, 0.01])),
-                root_chord: 0.04,
-                tip_chord: 0.002,
-                span: 0.06,
-                sweep: 0.03,
-            }),
-        ),
-        // Lines and arcs over a notched outline, cut down to it.
-        (
-            "loft_notched_rounded_fin",
-            body(notched(common(FinCrossSection::Rounded, 0.003, None))),
-        ),
-        // A loft on each side of a step, united.
-        (
-            "loft_stepped_wedge_fin",
-            body(stepped(common(FinCrossSection::Wedge, 0.003, None))),
-        ),
-    ]
-}
-
-/// JSON as `tests/trees/` holds it: two spaces a level, and a list of plain
-/// numbers (a point, a row of a frame) on one line.
-fn pretty(value: &serde_json::Value, indent: usize, out: &mut String) {
-    use serde_json::Value;
-    let pad = "  ".repeat(indent + 1);
-    let end = "  ".repeat(indent);
-    match value {
-        Value::Array(items) if items.iter().all(Value::is_number) => {
-            let row: Vec<String> = items.iter().map(Value::to_string).collect();
-            out.push_str(&format!("[{}]", row.join(", ")));
-        }
-        Value::Array(items) => {
-            out.push_str("[\n");
-            for (k, item) in items.iter().enumerate() {
-                out.push_str(&pad);
-                pretty(item, indent + 1, out);
-                out.push_str(if k + 1 < items.len() { ",\n" } else { "\n" });
-            }
-            out.push_str(&format!("{end}]"));
-        }
-        Value::Object(map) if !map.is_empty() => {
-            out.push_str("{\n");
-            for (k, (key, item)) in map.iter().enumerate() {
-                out.push_str(&format!("{pad}{}: ", Value::from(key.as_str())));
-                pretty(item, indent + 1, out);
-                out.push_str(if k + 1 < map.len() { ",\n" } else { "\n" });
-            }
-            out.push_str(&format!("{end}}}"));
-        }
-        other => out.push_str(&other.to_string()),
-    }
-}
-
-#[test]
-fn fin_loft_trees_are_what_the_producer_builds() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/trees");
-    let bless = std::env::var("RW_BLESS").ok().as_deref() == Some("1");
-    for (name, tree) in loft_cases() {
-        assert!(!section_of(&tree).is_empty());
-        let case = serde_json::json!({ "name": name, "options": OPTS, "tree": tree });
-        let mut text = String::new();
-        pretty(&case, 0, &mut text);
-        text.push('\n');
-        let path = dir.join(format!("{name}.json"));
-        if bless {
-            std::fs::write(&path, &text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        }
-        let committed =
-            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        assert!(
-            committed == text,
-            "{name}: the committed tree is not what the producer builds now; if that is meant, \
-             rerun with RW_BLESS=1, then bless tests/wasm_native.rs and run make solid-wasm-test"
-        );
-        // It evaluates and can be written, as the wasm comparison needs.
-        let solid = meshed(&tree);
-        stl(&solid, name).unwrap_or_else(|e| panic!("{name}: {e}"));
-        println!(
-            "{name}: {} bytes, {} triangles",
-            text.len(),
-            solid.triangles.len()
-        );
-    }
 }
 
 /// C11: the rectangle of the review, closed explicitly (its last point is
@@ -824,7 +541,7 @@ fn fin_closed_freeform_outline_keeps_its_root_tab_and_pivot() {
     // the tab on that root, holds the model's volume, and cants the fin
     // about the root's middle.
     for section in [FinCrossSection::Square, FinCrossSection::Rounded] {
-        let model = kit_with(closed_freeform(common(
+        let model = kit_with_fin_shape(closed_freeform(common(
             section,
             0.006,
             Some([0.005, 0.06, 0.02]),
@@ -834,13 +551,13 @@ fn fin_closed_freeform_outline_keeps_its_root_tab_and_pivot() {
         // The tab hangs 5 mm under the root over 20 to 80 mm.
         assert_eq!(solid.bbox.min[1], -5.0, "{section:?}");
         assert_eq!([solid.bbox.min[0], solid.bbox.max[0]], [0.0, 100.0]);
-        within_bound(&solid, model_volume(&model), "closed freeform");
+        within_bound_by(&solid, model_volume(&model), "closed freeform");
     }
     let cant = 5.0_f64.to_radians();
     let placed = |cant: f64| {
         let mut fins = common(FinCrossSection::Square, 0.006, None);
         fins.cant = cant;
-        produced(&kit_with(closed_freeform(fins))).instances
+        produced(&kit_with_fin_shape(closed_freeform(fins))).instances
     };
     for (canted, straight) in placed(cant).iter().zip(placed(0.0)) {
         // The middle of the root is where it is without cant.
@@ -892,10 +609,9 @@ fn collinear_root_cases() -> Vec<(&'static str, Vec<[f64; 2]>)> {
 /// Each placed fin's corners, as the model places them (`rw_geom::frames`)
 /// and as the export's instances do, are one point.
 fn placed_like_the_model(model: &EvaluatedModel, part: &Part) {
-    let geometry = rw_geom::build(model);
-    let g = geometry.components.iter().find(|g| g.id == FIN).expect(FIN);
+    let g = geometry(model, FIN);
     let f = g.fins.as_ref().expect("a fin set");
-    let c = model.components.iter().find(|c| c.id == FIN).expect(FIN);
+    let c = component(model, FIN);
     assert_eq!(g.instances.len(), part.instances.len());
     for (inst, m) in g.instances.iter().zip(&part.instances) {
         for p in &f.planform {
@@ -918,7 +634,7 @@ fn fin_root_within_a_nanometre_keeps_its_tab_in_every_section() {
     // 0.0000008 mm above the root at both ends, at one end, at the other.
     for lift in [[8e-10, 8e-10], [8e-10, 0.0], [0.0, 8e-10], [4e-10, 1e-9]] {
         for section in SECTIONS {
-            let model = kit_with(lifted_freeform(
+            let model = kit_with_fin_shape(lifted_freeform(
                 common(section, 0.003, Some([0.005, 0.06, 0.02])),
                 lift,
             ));
@@ -931,7 +647,7 @@ fn fin_root_within_a_nanometre_keeps_its_tab_in_every_section() {
                 [0.0, 100.0],
                 "{what}"
             );
-            within_bound(&solid, model_volume(&model), &what);
+            within_bound_by(&solid, model_volume(&model), &what);
         }
     }
 }
@@ -959,7 +675,7 @@ fn fin_cant_pivots_where_the_model_pivots() {
         for cant in [5.0_f64.to_radians(), -0.07] {
             let mut fins = common(FinCrossSection::Square, 0.003, None);
             fins.cant = cant;
-            let model = kit_with(EvalShape::FreeformFinSet {
+            let model = kit_with_fin_shape(EvalShape::FreeformFinSet {
                 fins,
                 points: points.clone(),
             });
@@ -975,7 +691,7 @@ fn fin_collinear_root_point_keeps_the_whole_root_and_its_tab() {
     // first and last points alone (0 to 50 mm) leave out.
     for (name, points) in collinear_root_cases() {
         for section in SECTIONS {
-            let model = kit_with(EvalShape::FreeformFinSet {
+            let model = kit_with_fin_shape(EvalShape::FreeformFinSet {
                 fins: common(section, 0.003, Some([0.004, 0.02, 0.07])),
                 points: points.clone(),
             });
@@ -988,7 +704,7 @@ fn fin_collinear_root_point_keeps_the_whole_root_and_its_tab() {
                 [0.0, 100.0],
                 "{what}"
             );
-            within_bound(&solid, model_volume(&model), &what);
+            within_bound_by(&solid, model_volume(&model), &what);
         }
     }
 }

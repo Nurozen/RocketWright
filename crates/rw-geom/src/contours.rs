@@ -738,45 +738,15 @@ mod tests {
     use rw_model::{EvalFinTab, FinCrossSection};
 
     use super::*;
-
-    /// The corners of a path of lines, `start` first.
-    fn corners(c: &Contour2) -> Vec<Point2> {
-        let Contour2::Path { start, segs } = c else {
-            panic!("not a path");
-        };
-        let mut v = vec![*start];
-        for s in segs {
-            let Seg2::Line { to } = s else {
-                panic!("not a line");
-            };
-            v.push(*to);
-        }
-        assert_eq!(v.pop(), Some(*start), "the last line returns to start");
-        v
-    }
+    use crate::test_support::{corners, shoelace};
 
     fn area(c: &Contour2) -> f64 {
-        let p = corners(c);
-        let n = p.len();
-        0.5 * (0..n)
-            .map(|i| p[i][0] * p[(i + 1) % n][1] - p[(i + 1) % n][0] * p[i][1])
-            .sum::<f64>()
+        shoelace(&corners(c))
     }
 
     fn fin(tab: Option<[f64; 3]>, dims: [f64; 4]) -> EvalShape {
         EvalShape::TrapezoidalFinSet {
-            fins: EvalFinCommon {
-                count: 3,
-                thickness: 0.003,
-                cross_section: FinCrossSection::Square,
-                cant: 0.0,
-                fillet_radius: 0.0,
-                tab: tab.map(|[height, length, offset]| EvalFinTab {
-                    height,
-                    length,
-                    offset,
-                }),
-            },
+            fins: common(tab),
             root_chord: dims[0],
             tip_chord: dims[1],
             span: dims[2],
@@ -882,27 +852,6 @@ mod tests {
         assert_eq!(
             component_contours(&no_wall, 1.0e-5, Cavity::Offset, 0.0),
             Ok(Vec::new())
-        );
-    }
-
-    #[test]
-    fn contours_fins_are_not_meridians() {
-        let s = fin(Some(KIT_TAB), KIT);
-        assert!(!contours_supported(&s));
-        assert_eq!(
-            component_contours(&s, 1.0e-5, Cavity::Offset, 0.0),
-            Ok(Vec::new())
-        );
-        assert_eq!(
-            fin_outline(
-                &EvalShape::BodyTube {
-                    length: 0.1,
-                    od: 0.05,
-                    id: 0.04
-                },
-                1.0e-5
-            ),
-            None
         );
     }
 
@@ -1117,11 +1066,7 @@ mod tests {
         // Counter-clockwise, and inscribed: just under pi/4 c s.
         let mut poly = root.clone();
         poly.extend(points[1..n].iter().copied());
-        let m = poly.len();
-        let a = 0.5
-            * (0..m)
-                .map(|i| poly[i][0] * poly[(i + 1) % m][1] - poly[(i + 1) % m][0] * poly[i][1])
-                .sum::<f64>();
+        let a = shoelace(&poly);
         let exact = std::f64::consts::FRAC_PI_4 * c * s;
         assert!(
             a < exact && exact - a < 2.0 * max_dev * (c + s),
@@ -1278,27 +1223,30 @@ mod tests {
         assert_eq!(root_extent(&off), Some([0.0, 0.0]));
     }
 
+    /// A freeform outline that comes down to the root line twice: a U cut
+    /// from the root up, 30 to 70 mm along and 20 mm high.
+    const U: [Point2; 8] = [
+        [0.0, 0.0],
+        [0.0, 0.04],
+        [0.1, 0.04],
+        [0.1, 0.0],
+        [0.07, 0.0],
+        [0.07, 0.02],
+        [0.03, 0.02],
+        [0.03, 0.0],
+    ];
+
     #[test]
     fn fin_outline_cut_to_the_root_twice_keeps_a_tab_on_one_run() {
         // An outline that comes down to the root line twice (a U cut from
         // the root up): the model's root is 0 to 100 mm. A tab under the
         // closing run is cut into it; one past that run, under the cut, is
         // no single outline.
-        let u = [
-            [0.0, 0.0],
-            [0.0, 0.04],
-            [0.1, 0.04],
-            [0.1, 0.0],
-            [0.07, 0.0],
-            [0.07, 0.02],
-            [0.03, 0.02],
-            [0.03, 0.0],
-        ];
-        assert_eq!(fin_root(&freeform(None, &u)), Some([0.0, 0.1]));
-        assert!(fin_outline(&freeform(None, &u), 1e-5).is_some());
-        assert!(fin_outline(&freeform(Some([0.004, 0.02, 0.005]), &u), 1e-5).is_some());
+        assert_eq!(fin_root(&freeform(None, &U)), Some([0.0, 0.1]));
+        assert!(fin_outline(&freeform(None, &U), 1e-5).is_some());
+        assert!(fin_outline(&freeform(Some([0.004, 0.02, 0.005]), &U), 1e-5).is_some());
         assert_eq!(
-            fin_outline(&freeform(Some([0.004, 0.06, 0.02]), &u), 1e-5),
+            fin_outline(&freeform(Some([0.004, 0.06, 0.02]), &U), 1e-5),
             None
         );
     }
@@ -1308,20 +1256,10 @@ mod tests {
         // The same U cut: a tab wholly on the aft run (70 to 100 mm) is cut
         // into that run, as one on the fore run is into that one, in
         // either order of the points.
-        let u = [
-            [0.0, 0.0],
-            [0.0, 0.04],
-            [0.1, 0.04],
-            [0.1, 0.0],
-            [0.07, 0.0],
-            [0.07, 0.02],
-            [0.03, 0.02],
-            [0.03, 0.0],
-        ];
-        let mut back = u;
+        let mut back = U;
         back.reverse();
         let body = 0.1 * 0.04 - 0.04 * 0.02;
-        for points in [&u, &back] {
+        for points in [&U, &back] {
             for tab in [
                 [0.004, 0.02, 0.075],
                 [0.004, 0.03, 0.07],

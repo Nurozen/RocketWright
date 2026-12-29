@@ -1747,16 +1747,20 @@ pub fn tank_meridian(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{corners, ends, path};
 
     fn line(to: Point2) -> Seg2 {
         Seg2::Line { to }
     }
 
-    fn path(c: &Contour2) -> (Point2, &[Seg2]) {
-        match c {
-            Contour2::Path { start, segs } => (*start, segs),
-            Contour2::Circle { .. } => panic!("not a path"),
-        }
+    /// A piece from `x0` to `x1` between two straight walls at `lo` and
+    /// `hi`.
+    fn piece(x0: f64, x1: f64, lo: f64, hi: f64) -> Piece {
+        let mut lower = Chain::new([x0, lo]);
+        lower.line([x1, lo]);
+        let mut upper = Chain::new([x0, hi]);
+        upper.line([x1, hi]);
+        Piece { lower, upper }
     }
 
     #[test]
@@ -2183,15 +2187,8 @@ mod tests {
 
     #[test]
     fn regions_join_only_across_shared_width() {
-        let tube = |x0: f64, x1: f64, lo: f64, hi: f64| {
-            let mut lower = Chain::new([x0, lo]);
-            lower.line([x1, lo]);
-            let mut upper = Chain::new([x0, hi]);
-            upper.line([x1, hi]);
-            Piece { lower, upper }
-        };
         let count = |a: (f64, f64), b: (f64, f64)| {
-            assemble(vec![tube(0.0, 1.0, a.0, a.1), tube(1.0, 2.0, b.0, b.1)])
+            assemble(vec![piece(0.0, 1.0, a.0, a.1), piece(1.0, 2.0, b.0, b.1)])
                 .expect("closed")
                 .len()
         };
@@ -2205,12 +2202,9 @@ mod tests {
         assert_eq!(count((0.2, 0.3), (0.4, 0.5)), 2);
         // Joined, the steps in the shared plane are part of the outline.
         let one =
-            assemble(vec![tube(0.0, 1.0, 0.4, 0.5), tube(1.0, 2.0, 0.3, 0.45)]).expect("closed");
-        let (start, segs) = path(&one[0]);
-        let mut corners = vec![start];
-        corners.extend(segs.iter().filter_map(Seg2::end));
+            assemble(vec![piece(0.0, 1.0, 0.4, 0.5), piece(1.0, 2.0, 0.3, 0.45)]).expect("closed");
         assert_eq!(
-            corners,
+            ends(&one[0]),
             vec![
                 [0.0, 0.4],
                 [1.0, 0.4],
@@ -2229,13 +2223,6 @@ mod tests {
     fn a_region_that_does_not_close_fails_the_section() {
         // Two pieces apart, the second upside down (its outer wall under its
         // cavity): no contour of the first is given without the second.
-        let piece = |x0: f64, x1: f64, lo: f64, hi: f64| {
-            let mut lower = Chain::new([x0, lo]);
-            lower.line([x1, lo]);
-            let mut upper = Chain::new([x0, hi]);
-            upper.line([x1, hi]);
-            Piece { lower, upper }
-        };
         let e = assemble(vec![piece(0.0, 1.0, 0.4, 0.5), piece(1.0, 2.0, 0.2, 0.1)])
             .expect_err("the second region runs clockwise");
         assert_eq!(
@@ -2279,14 +2266,7 @@ mod tests {
             thickness,
             capped,
         };
-        let corners = |p: &Piece| -> Vec<Point2> {
-            let c = p.clone().closed().expect("closed");
-            let (start, segs) = path(&c);
-            let mut v = vec![start];
-            v.extend(segs.iter().filter_map(Seg2::end));
-            v.pop();
-            v
-        };
+        let corners = |p: &Piece| corners(&p.clone().closed().expect("closed"));
         let open = shoulder_piece(0.18, &sh(0.0015, false)).expect("open");
         assert_eq!(
             corners(&open),

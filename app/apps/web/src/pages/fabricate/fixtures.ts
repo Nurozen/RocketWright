@@ -1,11 +1,18 @@
 /**
  * Dry-run answers for the Fabricate tests, shaped as the sidecar answers the
  * printable kit (`rw export stl --component body --children --dry-run
- * --json`), trimmed to three files. Test data only.
+ * --json`), trimmed to three files, and the store and fake sidecar the
+ * Fabricate and Quick export tests share. Test data only.
  */
 import type { schema } from "@rw/contracts";
+import type { RpcLike } from "../../state/rpc.ts";
+import { createAppStore, type AppStore } from "../../state/store.ts";
 
-const sha = (c: string) => c.repeat(64);
+/** A sha256 (or model hash) of one repeated character. */
+export const sha = (c: string) => c.repeat(64);
+
+/** An export approval: what a dry run on the model `hash` (one repeated character) bound `files` to. */
+export const approvalOf = (files: string[], hash = "e") => ({ model_hash: sha(hash), files, options_digest: sha("d") });
 
 /** The kit's tree as far as the panel reads it: the fins hang from the body with a tab that cuts it (R1.8). */
 export const KIT_COMPONENTS = [
@@ -24,7 +31,10 @@ const FORMATS: schema.ExportFormatAvailability[] = [
   { format: "svg", writable: false, reason: "DXF and SVG require flat parts" },
 ];
 
-const OPTIONS: schema.ExportOptionsUsed = { placement: "print", tolerance_mm: 0.01, tab_slots: true, slot_clearance_mm: 0, instances: "one", merge: false, include_children: true, min_wall_mm: 0.8, bed_mm: [256, 256, 256] };
+export const OPTIONS: schema.ExportOptionsUsed = { placement: "print", tolerance_mm: 0.01, tab_slots: true, slot_clearance_mm: 0, instances: "one", merge: false, include_children: true, min_wall_mm: 0.8, bed_mm: [256, 256, 256] };
+
+/** What this build can write, as `writable_formats` lists it. */
+export const WRITABLE: schema.ExportFormat[] = ["ork", "rasp", "glb", "stl", "csv", "3mf"];
 
 /** Body and children as STL: three files, the parachute skipped. */
 export function kitDry(over: Partial<schema.ExportOut> = {}): schema.ExportOut {
@@ -47,7 +57,7 @@ export function kitDry(over: Partial<schema.ExportOut> = {}): schema.ExportOut {
     skipped_reasons: [{ id: "chute", reason: "A parachute has no solid to export." }],
     options: OPTIONS,
     formats: FORMATS,
-    writable_formats: ["ork", "rasp", "glb", "stl", "csv", "3mf"],
+    writable_formats: WRITABLE,
     ...over,
   };
 }
@@ -65,6 +75,45 @@ export function ringsMerged(): schema.ExportOut {
     diagnostics: [{ code: "RW-W302", severity: "warning", path: "/c/ring_fwd", message: "`ring_fwd-merged` is 2 separate pieces because `ring_fwd` and `ring_aft` do not touch", hint: "export them without merge, one part each, or move them so they overlap" }],
     options: { ...OPTIONS, merge: true, include_children: false },
     formats: FORMATS,
-    writable_formats: ["ork", "rasp", "glb", "stl", "csv", "3mf"],
+    writable_formats: WRITABLE,
   };
+}
+
+/** A store with project `p` open on `components` (the kit's, unless given), model `h1`. */
+export function storeWith(components: schema.EvalComponent[] = KIT_COMPONENTS): AppStore {
+  const store = createAppStore({ loadWasm: async () => ({ coreVersion: () => "0.0.0-test" }) as never });
+  store.setState((s) => ({ ...s, project: { ...s.project, projectId: "p", connection: "open", snapshot: { evaluated: { model_hash: "h1", components } } as never } }));
+  return store;
+}
+
+/** One `export.file` call the test answers. */
+export interface ExportCall {
+  params: Record<string, unknown>;
+  resolve: (out: schema.ExportOut) => void;
+  reject: (e: unknown) => void;
+}
+
+/**
+ * A client whose `export.file` answers only when the test says so (`calls`);
+ * `export.preview` answers at once with `preview` and is recorded
+ * (`previews`); any other method answers `other`.
+ */
+export function fakeExportClient({ preview, other }: { preview: () => unknown; other: unknown }) {
+  const calls: ExportCall[] = [];
+  const previews: Record<string, unknown>[] = [];
+  const client = {
+    hello: { coreVersion: "0.0.0-test" },
+    on: () => () => undefined,
+    onClose: () => () => undefined,
+    close: () => undefined,
+    call: (method: string, params: Record<string, unknown>) => {
+      if (method === "export.preview") {
+        previews.push(params);
+        return Promise.resolve(preview());
+      }
+      if (method !== "export.file") return Promise.resolve(other);
+      return new Promise((resolve, reject) => calls.push({ params, resolve, reject }));
+    },
+  } as unknown as RpcLike;
+  return { client, calls, previews };
 }

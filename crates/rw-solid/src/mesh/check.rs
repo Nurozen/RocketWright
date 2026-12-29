@@ -487,32 +487,11 @@ fn corners(positions: &[[f64; 3]], t: &[u32; 3]) -> [[f64; 3]; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{self, Mesh, joined};
 
     /// A 2 x 3 x 4 box with a corner at (1, 1, 1), outward winding.
-    fn cuboid() -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
-        let mut positions = Vec::new();
-        for z in [1.0, 5.0] {
-            for y in [1.0, 4.0] {
-                for x in [1.0, 3.0] {
-                    positions.push([x, y, z]);
-                }
-            }
-        }
-        let triangles = vec![
-            [0, 2, 3],
-            [0, 3, 1],
-            [4, 5, 7],
-            [4, 7, 6],
-            [0, 1, 5],
-            [0, 5, 4],
-            [2, 6, 7],
-            [2, 7, 3],
-            [0, 4, 6],
-            [0, 6, 2],
-            [1, 3, 7],
-            [1, 7, 5],
-        ];
-        (positions, triangles)
+    fn cuboid() -> Mesh {
+        test_support::cuboid([1.0; 3], [2.0, 3.0, 4.0])
     }
 
     #[test]
@@ -541,24 +520,8 @@ mod tests {
         assert_eq!(surface_area(&[], &[]), 0.0);
     }
 
-    /// `mesh` with `other` appended, indexes shifted.
-    fn joined(
-        mesh: (Vec<[f64; 3]>, Vec<[u32; 3]>),
-        other: (Vec<[f64; 3]>, Vec<[u32; 3]>),
-    ) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
-        let (mut p, mut t) = mesh;
-        let base = u32::try_from(p.len()).unwrap();
-        p.extend(other.0);
-        t.extend(other.1.iter().map(|tri| tri.map(|i| i + base)));
-        (p, t)
-    }
-
     /// `mesh` scaled about its own centre by `k` and shifted by `by`.
-    fn scaled(
-        (p, t): (Vec<[f64; 3]>, Vec<[u32; 3]>),
-        k: f64,
-        by: [f64; 3],
-    ) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
+    fn scaled((p, t): Mesh, k: f64, by: [f64; 3]) -> Mesh {
         let centre = [2.0, 2.5, 3.0];
         let p = p
             .iter()
@@ -567,7 +530,7 @@ mod tests {
         (p, t)
     }
 
-    fn inside_out((p, t): (Vec<[f64; 3]>, Vec<[u32; 3]>)) -> (Vec<[f64; 3]>, Vec<[u32; 3]>) {
+    fn inside_out((p, t): Mesh) -> Mesh {
         (p, t.iter().map(|[a, b, c]| [*a, *c, *b]).collect())
     }
 

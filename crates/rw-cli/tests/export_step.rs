@@ -16,70 +16,11 @@
 
 mod common;
 
-use std::path::Path;
-use std::process::Output;
-
-use assert_cmd::Command;
-use common::TempProject;
+use common::{KIT, TempProject, rw, stderr};
+#[cfg(feature = "step")]
+use common::{files, json_error, stdout_json};
 #[cfg(feature = "step")]
 use serde_json::Value;
-
-const KIT: &str = "fixtures/printable-kit";
-
-fn rw(project: &Path, args: &[&str]) -> Output {
-    Command::cargo_bin("rocketwright")
-        .unwrap()
-        .env("RW_CLOCK", "2026-10-16T12:00:00Z")
-        .env_remove("RW_TEST_HOOKS")
-        .env("RW_MOTOR_CACHE", "")
-        .arg("--project")
-        .arg(project)
-        .current_dir(project)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn stderr(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
-}
-
-/// Every file under `dir` outside `.rw/`, relative, sorted.
-#[cfg(feature = "step")]
-fn files(dir: &Path) -> Vec<String> {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.file_name().is_some_and(|n| n == ".rw") {
-                continue;
-            }
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else {
-                out.push(p.strip_prefix(root).unwrap().display().to_string());
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(dir, dir, &mut out);
-    out.sort();
-    out
-}
-
-#[cfg(feature = "step")]
-fn stdout_json(o: &Output) -> Value {
-    assert!(o.status.success(), "{}", stderr(o));
-    serde_json::from_slice(&o.stdout)
-        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {:?}", o.stdout))
-}
-
-/// The `error` object of a failed `--json` call.
-#[cfg(feature = "step")]
-fn json_error(o: &Output) -> Value {
-    let v: Value = serde_json::from_slice(&o.stderr)
-        .unwrap_or_else(|e| panic!("stderr is not JSON ({e}): {}", stderr(o)));
-    v["error"].clone()
-}
 
 /// `{"plane": 14, "cylinder": 2}` as sorted pairs.
 #[cfg(feature = "step")]
@@ -499,7 +440,7 @@ fn step_request_errors_write_nothing() {
 #[cfg(feature = "step")]
 #[test]
 fn shells_split_bodies_and_loose_merges_read_back_counted() {
-    fn text(dir: &Path, path: &str) -> String {
+    fn text(dir: &std::path::Path, path: &str) -> String {
         String::from_utf8(std::fs::read(dir.join(path)).unwrap()).unwrap()
     }
     fn codes(v: &Value) -> Vec<String> {
@@ -566,6 +507,11 @@ fn shells_split_bodies_and_loose_merges_read_back_counted() {
             .filter(|f| f.starts_with("out/"))
             .collect();
         assert_eq!(got, want, "{project} {flags:?}");
+        assert_eq!(
+            v["solids"].as_array().unwrap().len(),
+            want.len(),
+            "{project} {flags:?}"
+        );
         let codes = codes(&v);
         assert!(codes.iter().any(|c| c == code), "{flags:?}: {codes:?}");
         assert!(

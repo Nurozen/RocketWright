@@ -7,41 +7,14 @@
 
 mod common;
 
-use std::path::Path;
 use std::process::Output;
 
-use assert_cmd::Command;
-use common::TempProject;
+use common::{KIT, TempProject, export_json, rw};
 use serde_json::Value;
-
-const KIT: &str = "fixtures/printable-kit";
-
-fn rw(project: &Path, args: &[&str]) -> Output {
-    Command::cargo_bin("rocketwright")
-        .unwrap()
-        .env("RW_CLOCK", "2026-10-16T12:00:00Z")
-        .env_remove("RW_TEST_HOOKS")
-        .env("RW_MOTOR_CACHE", "")
-        .arg("--project")
-        .arg(project)
-        .current_dir(project)
-        .args(args)
-        .output()
-        .unwrap()
-}
 
 fn ok(o: &Output) -> String {
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8_lossy(&o.stdout).into_owned()
-}
-
-/// `rw export <args> --json`, which must succeed.
-fn json(project: &Path, args: &[&str]) -> Value {
-    let mut all = vec!["export"];
-    all.extend_from_slice(args);
-    all.push("--json");
-    let out = ok(&rw(project, &all));
-    serde_json::from_str(&out).unwrap_or_else(|e| panic!("not JSON ({e}): {out}"))
 }
 
 /// The kit with `extra` appended to its model, or its vents replaced by
@@ -70,7 +43,7 @@ fn a_shallow_trim_rests_on_the_bed_at_a_coarse_tolerance() {
         None,
     );
     for format in ["stl", "3mf"] {
-        let v = json(
+        let v = export_json(
             t.path(),
             &[
                 format,
@@ -108,7 +81,7 @@ fn a_split_ring_is_one_drawing_of_both_pieces() {
         ),
     );
     for format in ["dxf", "svg"] {
-        let v = json(t.path(), &[format, "out/", "--component", "ring_fwd"]);
+        let v = export_json(t.path(), &[format, "out/", "--component", "ring_fwd"]);
         let file = &v["files"][0];
         assert_eq!(v["files"].as_array().unwrap().len(), 1, "{v}");
         let entities = &file["entities"];
@@ -161,7 +134,7 @@ fn a_merged_fin_set_is_one_part() {
         "--merge",
         "--dry-run",
     ];
-    let v = json(t.path(), &args);
+    let v = export_json(t.path(), &args);
     let s = &v["solids"][0];
     assert!(s.get("instance_count").is_none_or(Value::is_null), "{s}");
     assert_eq!(v["options"]["instances"], "all", "{v}");
@@ -170,7 +143,7 @@ fn a_merged_fin_set_is_one_part() {
     let out = ok(&rw(t.path(), &human));
     assert!(!out.contains("1 of 3"), "{out}");
     // One fin set exported without merge is still one of three.
-    let v = json(
+    let v = export_json(
         t.path(),
         &["stl", "out/f.stl", "--component", "fins", "--dry-run"],
     );

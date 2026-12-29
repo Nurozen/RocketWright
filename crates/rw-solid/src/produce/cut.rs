@@ -739,23 +739,8 @@ fn prefix_ids(node: &mut Node, prefix: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{rect, revolve};
     use crate::tree::{quarter_turns_y, translation};
-
-    fn rect(x: [f64; 2], r: [f64; 2]) -> Contour2 {
-        Contour2::Path {
-            start: [x[0], r[0]],
-            segs: vec![
-                Seg2::Line { to: [x[1], r[0]] },
-                Seg2::Line { to: [x[1], r[1]] },
-                Seg2::Line { to: [x[0], r[1]] },
-                Seg2::Line { to: [x[0], r[0]] },
-            ],
-        }
-    }
-
-    fn revolve(id: &str, profile: Contour2) -> Node {
-        Node::new(id, Some(id), Op::Revolve { profile })
-    }
 
     fn ring_extent() -> Extent {
         Extent::of(&revolve("ring", rect([314.0, 320.0], [19.0, 47.0]))).unwrap()

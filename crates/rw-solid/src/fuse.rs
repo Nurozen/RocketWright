@@ -556,7 +556,7 @@ pub fn merged_name(first_id: &str) -> String {
 ///   are themselves members ([`crate::produce::apply_tab_slots`]): those
 ///   keep their tabs through the wall.
 /// - A member whose parent is also a member is extended into it by the fuse
-///   depth ([`extend`]). A fin's root is dropped along its whole chord.
+///   depth ([`extension`]). A fin's root is dropped along its whole chord.
 /// - The result is named `<first-id>-merged` and rests on its aft end.
 ///
 /// An id listed twice is taken once. Errors: no ids
@@ -891,76 +891,6 @@ fn union_of(
     }))
 }
 
-/// Extends `tree`, one placed instance of `child` in the body frame, into
-/// `parent` by the fuse depth, so that their union is one connected part
-/// (R2.3). The result is the union of `tree` and the extension, named
-/// `<tree id>/fused`; a child with no extension comes back unchanged.
-///
-/// This has the signature of the hook [`crate::produce::apply_fuse`].
-/// [`merge`] does the same from the instance transforms it already has, so
-/// a caller of [`merge`] never calls this. Here the instance's transform is
-/// read from `tree`: the node `<id>/instance-<n>` that
-/// [`crate::produce::Part::body_at`] wraps a moved instance in, also under
-/// the bases of differences; a tree without one is taken to be in the part
-/// frame already.
-///
-/// Rules:
-/// - a fin (trapezoidal, elliptical, freeform): a block the fin's thickness
-///   wide under the whole root chord, from the root down by the fuse depth.
-///   The planform above the root and the tab are untouched;
-/// - a rail button: a disc of the base's diameter under the foot, from the
-///   foot down to the fuse depth below the parent's outer surface (further
-///   by any gap the model leaves between the foot and the surface);
-/// - a launch lug, or one tube of a tube fin set: a rib half the tube's
-///   outer diameter wide, along its whole length, from the middle of its
-///   wall under its axis down to the fuse depth below the parent's outer
-///   surface under the middle of this instance. It stays below the tube's
-///   bore, so that bore is clear, and out of the parent's;
-/// - any other child: none.
-///
-/// The parent's outer surface is the one the model draws and places parts
-/// on (`rw_geom::meridian::model_outer`). Where it is one radius under the
-/// whole child (a tube), the extension stops the fuse depth below that
-/// radius; on a tapered or curved parent it is cut back to the fuse depth
-/// below the surface at every station, and to the parent's ends. A
-/// lug's instance transform is a shift off the body axis; the rib points
-/// from the lug's axis towards the body axis.
-///
-/// cite: n/a fuse extension of a child into its parent, no physics
-pub fn extend(
-    ctx: &ProduceCtx<'_>,
-    parent: &EvalComponent,
-    child: &EvalComponent,
-    tree: Node,
-) -> Result<Node, SolidError> {
-    // Nothing is sampled here; the context is the hook's.
-    let _ = ctx;
-    let frame = instance_frame(&tree);
-    let Reach::Node(extra) = extension(
-        parent,
-        child,
-        &frame,
-        &format!("{}/fuse", tree.id),
-        CONSTRUCTIONS[0],
-    ) else {
-        return Ok(tree);
-    };
-    Ok(Node {
-        id: format!("{}/fused", tree.id),
-        source: tree.source.clone().or_else(|| Some(child.id.clone())),
-        op: Op::Union(vec![tree, extra]),
-    })
-}
-
-/// The transform of the instance wrapper in `tree`, or the identity.
-fn instance_frame(tree: &Node) -> Mat34 {
-    match &tree.op {
-        Op::Transform { m, child } if tree.id.starts_with(&format!("{}/instance-", child.id)) => *m,
-        Op::Difference { base, .. } => instance_frame(base),
-        _ => IDENTITY,
-    }
-}
-
 /// `tree` with `id` as its source when it has none.
 fn sourced(mut tree: Node, id: &str) -> Node {
     if tree.source.is_none() {
@@ -1036,6 +966,20 @@ fn fin_depth(
 /// What `child` gains to reach into `parent` under `rules`, in the body
 /// frame: the solid in the child's part frame moved by `frame`, the
 /// instance's transform.
+///
+/// Rules:
+/// - a fin (trapezoidal, elliptical, freeform): a block the fin's thickness
+///   wide under the whole root chord, from the root down by the fuse depth.
+///   The planform above the root and the tab are untouched;
+/// - a rail button: a disc of the base's diameter under the foot, from the
+///   foot down to the fuse depth below the parent's outer surface (further
+///   by any gap the model leaves between the foot and the surface);
+/// - a launch lug, or one tube of a tube fin set: a rib half the tube's
+///   outer diameter wide, along its whole length, from the middle of its
+///   wall under its axis down to the fuse depth below the parent's outer
+///   surface under the middle of this instance. It stays below the tube's
+///   bore, so that bore is clear, and out of the parent's;
+/// - any other child: none.
 ///
 /// On a parent whose surface is one radius under the whole child (a tube)
 /// the extension is a block, a disc or a rib down to the fuse depth below
@@ -3162,38 +3106,6 @@ mod tests {
         segments: 64,
     };
 
-    /// A box from `lo` to `hi`.
-    fn cuboid(id: &str, source: &str, lo: [f64; 3], hi: [f64; 3]) -> Node {
-        let outer = Contour2::Path {
-            start: [lo[0], lo[1]],
-            segs: vec![
-                Seg2::Line { to: [hi[0], lo[1]] },
-                Seg2::Line { to: [hi[0], hi[1]] },
-                Seg2::Line { to: [lo[0], hi[1]] },
-                Seg2::Line { to: [lo[0], lo[1]] },
-            ],
-        };
-        let plate = Node::new(
-            format!("{id}/plate"),
-            Some(source),
-            Op::Extrude {
-                region: Region2 {
-                    outer,
-                    holes: Vec::new(),
-                },
-                height: hi[2] - lo[2],
-            },
-        );
-        Node::new(
-            id,
-            Some(source),
-            Op::Transform {
-                m: translation([0.0, 0.0, lo[2]]),
-                child: Box::new(plate),
-            },
-        )
-    }
-
     fn union(parts: Vec<Node>) -> Node {
         Node::new("a-merged", Some("a"), Op::Union(parts))
     }
@@ -3259,11 +3171,6 @@ mod tests {
     }
 
     #[test]
-    fn fuse_names() {
-        assert_eq!(merged_name("body"), "body-merged");
-    }
-
-    #[test]
     fn fuse_root_drop_is_a_block_under_the_whole_root() {
         // A 100 mm root, 3 mm thick, 1 mm down, on a fin standing 49 mm out
         // at 130 mm along and a third of a turn round.
@@ -3297,32 +3204,6 @@ mod tests {
         assert!(root_drop("fins", [0.0, 100.0], 0.0, 1.0, &IDENTITY, "x").is_none());
         assert!(root_drop("fins", [0.0, 100.0], 3.0, 0.0, &IDENTITY, "x").is_none());
         assert!(root_drop("fins", [f64::INFINITY, 1.0], 3.0, 1.0, &IDENTITY, "x").is_none());
-    }
-
-    #[test]
-    fn fuse_instance_frame_reads_the_instance_wrapper_only() {
-        let fin = cuboid("fins", "fins", [0.0, 0.0, -1.5], [100.0, 80.0, 1.5]);
-        // The fin's own centring transform is not an instance transform.
-        assert_eq!(instance_frame(&fin), IDENTITY);
-        let m = translation([130.0, 49.0, 0.0]);
-        let placed = Node::new(
-            "fins/instance-2",
-            Some("fins"),
-            Op::Transform {
-                m,
-                child: Box::new(fin.clone()),
-            },
-        );
-        assert_eq!(instance_frame(&placed), m);
-        let cut = Node::new(
-            "fins/cut",
-            Some("fins"),
-            Op::Difference {
-                base: Box::new(placed),
-                cutters: vec![fin],
-            },
-        );
-        assert_eq!(instance_frame(&cut), m);
     }
 
     fn component(id: &str, parent: Option<&str>, shape: serde_json::Value) -> EvalComponent {
@@ -3365,85 +3246,40 @@ mod tests {
         let b = bounds(&block, &IDENTITY).unwrap();
         assert_eq!([b.min[0], b.max[0]], [310.0, 410.0]);
         assert_eq!([b.min[1], b.max[1]], [48.625, 49.0]);
-    }
 
-    #[test]
-    fn fuse_extend_adds_the_root_block_under_the_instance_transform() {
-        let model = rw_model::eval(
-            &rw_model::SourceSet::default(),
-            &rw_model::EvalOptions::default(),
-        );
-        let ctx = ProduceCtx {
-            model: &model,
-            tolerance_mm: 0.01,
-        };
-        let body = component(
-            "body",
-            None,
-            json!({ "type": "body_tube", "length": 0.24, "od": 0.098, "id": 0.0965 }),
-        );
-        let fins = component(
-            "fins",
-            Some("body"),
-            json!({ "type": "trapezoidal_fin_set", "count": 3, "thickness": 0.003,
-                "cross_section": "square", "cant": 0.0, "fillet_radius": 0.0,
-                "root_chord": 0.1, "tip_chord": 0.04, "span": 0.08, "sweep": 0.05 }),
-        );
-        let m = translation([310.0, 49.0, 0.0]);
-        let placed = Node::new(
-            "fins/instance-1",
-            Some("fins"),
-            Op::Transform {
-                m,
-                child: Box::new(cuboid("fins", "fins", [0.0, 0.0, -1.5], [100.0, 80.0, 1.5])),
-            },
-        );
-        let fused = extend(&ctx, &body, &fins, placed.clone()).unwrap();
-        assert_eq!(fused.id, "fins/instance-1/fused");
-        assert_eq!(fused.source.as_deref(), Some("fins"));
-        let Op::Union(parts) = &fused.op else {
-            panic!("a fused fin is a union");
-        };
-        assert_eq!(parts[0], placed);
-        assert_eq!(parts[1].id, "fins/instance-1/fuse");
-        // A 0.75 mm wall: the block goes 0.375 mm down, under the whole
-        // root, in the body frame.
-        let b = bounds(&parts[1], &IDENTITY).unwrap();
-        assert_eq!(b.min, [310.0, 48.625, -1.5]);
-        assert_eq!(b.max, [410.0, 49.0, 1.5]);
-        // One part with the fin above it.
-        let solid = evaluate(&fused, &OPTS).unwrap();
-        assert_eq!(solid.parts, 1);
-        assert!((solid.volume - (100.0 * 80.0 * 3.0 + 100.0 * 0.375 * 3.0)).abs() < 1e-9);
-
-        // A child with no rule comes back as it was.
+        // A child with no rule gains nothing.
         let ring = component(
             "ring",
             Some("body"),
             json!({ "type": "centering_ring", "length": 0.006, "od": 0.094, "id": 0.038 }),
         );
-        let tree = cuboid("ring", "ring", [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
-        assert_eq!(extend(&ctx, &body, &ring, tree.clone()).unwrap(), tree);
+        assert!(matches!(
+            extension(&body, &ring, &frame, "ring/fuse", CONSTRUCTIONS[0]),
+            Reach::Nothing
+        ));
     }
 
     #[test]
     fn fuse_check_passes_fused_and_separate_parts() {
-        // Overlapping: one part.
-        let tree = union(vec![
-            cuboid("a", "a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            cuboid("b", "b", [5.0, 5.0, 5.0], [15.0, 15.0, 15.0]),
-        ]);
-        let solid = evaluate(&tree, &OPTS).unwrap();
-        assert_eq!(solid.parts, 1);
-        assert_eq!(check_merged(&tree, &solid, &OPTS), Ok(()));
-        // Apart: two parts, and no error.
-        let tree = union(vec![
-            cuboid("a", "a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            cuboid("b", "b", [20.0, 0.0, 0.0], [30.0, 10.0, 10.0]),
-        ]);
-        let solid = evaluate(&tree, &OPTS).unwrap();
-        assert_eq!(solid.parts, 2);
-        assert_eq!(check_merged(&tree, &solid, &OPTS), Ok(()));
+        // Box b against box a, 0 to 10 mm on each axis, and the parts the
+        // union has.
+        for (b_lo, b_hi, parts) in [
+            // Overlapping: one part.
+            ([5.0, 5.0, 5.0], [15.0, 15.0, 15.0], 1),
+            // Apart: two parts, and no error.
+            ([20.0, 0.0, 0.0], [30.0, 10.0, 10.0], 2),
+            // Sharing one corner: every edge still has one triangle on each
+            // side, so two parts and no error.
+            ([10.0, 10.0, 10.0], [20.0, 20.0, 20.0], 2),
+        ] {
+            let tree = union(vec![
+                cuboid("a", "a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+                cuboid("b", "b", b_lo, b_hi),
+            ]);
+            let solid = evaluate(&tree, &OPTS).unwrap();
+            assert_eq!(solid.parts, parts, "b {b_lo:?}..{b_hi:?}");
+            assert_eq!(check_merged(&tree, &solid, &OPTS), Ok(()));
+        }
     }
 
     #[test]
@@ -3453,56 +3289,44 @@ mod tests {
             cuboid("a", "a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
             cuboid("b", "b", [10.0, 10.0, 0.0], [20.0, 20.0, 10.0]),
         ]);
-        let solid = evaluate(&tree, &OPTS).unwrap();
-        let e = check_merged(&tree, &solid, &OPTS).unwrap_err();
-        assert_eq!(e.kind, SolidErrorKind::NoSharedVolume);
-        assert_eq!(e.component, None);
-        assert_eq!(
-            e.message,
-            "`a` and `b`: these parts share no volume; they cannot be merged into one solid"
-        );
-        // The same solid placed on the bed gives the same answer.
-        let placed = tree.clone().moved(translation([-10.0, -10.0, 0.0]));
-        let solid = evaluate(&placed, &OPTS).unwrap();
-        let e = check_merged(&placed, &solid, &OPTS).unwrap_err();
-        assert_eq!(e.kind, SolidErrorKind::NoSharedVolume);
-        assert!(e.message.starts_with("`a` and `b`: "), "{e}");
-
-        // Two instances of one component are named by their nodes.
-        let tree = union(vec![
-            cuboid("a/instance-1", "a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            cuboid("a/instance-2", "a", [10.0, 10.0, 0.0], [20.0, 20.0, 10.0]),
-        ]);
-        let solid = evaluate(&tree, &OPTS).unwrap();
-        let e = check_merged(&tree, &solid, &OPTS).unwrap_err();
-        assert_eq!(e.kind, SolidErrorKind::NoSharedVolume);
-        assert!(
-            e.message.starts_with("`a/instance-1` and `a/instance-2`: "),
-            "{e}"
-        );
-
-        // A third part fused to the first does not hide which two touch.
-        let tree = union(vec![
-            cuboid("a", "a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            cuboid("c", "c", [-5.0, 2.0, 2.0], [5.0, 8.0, 8.0]),
-            cuboid("b", "b", [10.0, 10.0, 0.0], [20.0, 20.0, 10.0]),
-        ]);
-        let solid = evaluate(&tree, &OPTS).unwrap();
-        let e = check_merged(&tree, &solid, &OPTS).unwrap_err();
-        assert!(e.message.starts_with("`a` and `b`: "), "{e}");
-    }
-
-    #[test]
-    fn fuse_point_contact_is_two_parts_and_no_error() {
-        // Two boxes that share one corner: every edge still has one
-        // triangle on each side.
-        let tree = union(vec![
-            cuboid("a", "a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            cuboid("b", "b", [10.0, 10.0, 10.0], [20.0, 20.0, 20.0]),
-        ]);
-        let solid = evaluate(&tree, &OPTS).unwrap();
-        assert_eq!(solid.parts, 2);
-        assert_eq!(check_merged(&tree, &solid, &OPTS), Ok(()));
+        let cases = [
+            (tree.clone(), "`a` and `b`: "),
+            // The same solid placed on the bed gives the same answer.
+            (
+                tree.moved(translation([-10.0, -10.0, 0.0])),
+                "`a` and `b`: ",
+            ),
+            // Two instances of one component are named by their nodes.
+            (
+                union(vec![
+                    cuboid("a/instance-1", "a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+                    cuboid("a/instance-2", "a", [10.0, 10.0, 0.0], [20.0, 20.0, 10.0]),
+                ]),
+                "`a/instance-1` and `a/instance-2`: ",
+            ),
+            // A third part fused to the first does not hide which two touch.
+            (
+                union(vec![
+                    cuboid("a", "a", [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+                    cuboid("c", "c", [-5.0, 2.0, 2.0], [5.0, 8.0, 8.0]),
+                    cuboid("b", "b", [10.0, 10.0, 0.0], [20.0, 20.0, 10.0]),
+                ]),
+                "`a` and `b`: ",
+            ),
+        ];
+        for (i, (tree, prefix)) in cases.into_iter().enumerate() {
+            let solid = evaluate(&tree, &OPTS).unwrap();
+            let e = check_merged(&tree, &solid, &OPTS).unwrap_err();
+            assert_eq!(e.kind, SolidErrorKind::NoSharedVolume, "{e}");
+            assert!(e.message.starts_with(prefix), "{e}");
+            if i == 0 {
+                assert_eq!(e.component, None);
+                assert_eq!(
+                    e.message,
+                    "`a` and `b`: these parts share no volume; they cannot be merged into one solid"
+                );
+            }
+        }
     }
 
     #[test]

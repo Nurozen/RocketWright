@@ -1,9 +1,7 @@
-//! SHA-256 (FIPS 180-4) for the golden hashes of `tests/wasm_native.rs`.
+//! SHA-256 (FIPS 180-4) for the golden hashes of `tests/tree_hashes.rs`.
 //!
 //! Written out here so that this crate's manifest names no hashing crate.
-//! It is checked two ways: against the standard's own example digests below,
-//! and by `make solid-wasm-test`, where Node's `crypto` hashes the wasm32
-//! bytes and this code hashes the native ones, and the two must agree.
+//! It is checked against the standard's own example digests below.
 
 /// The first 32 bits of the fractional parts of the cube roots of the first
 /// 64 primes (FIPS 180-4, 4.2.2).

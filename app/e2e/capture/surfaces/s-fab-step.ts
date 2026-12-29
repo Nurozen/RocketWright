@@ -6,17 +6,12 @@
  * change-to-preview time for one kit part (R7.4).
  */
 import { settle, type DriveContext } from "../hooks.ts";
-import { answered, chooseFormat, openFabricate, pickInTree, projectReady, setCheck } from "./fabricate.ts";
+import { answered, requireChips, setUpPanel } from "./fabricate.ts";
 import { choosePlacement, previewReady, showPreview } from "./fabPreview.ts";
 
 export default async function drive(ctx: DriveContext): Promise<unknown> {
   const { page } = ctx;
-  await projectReady(ctx);
-  await pickInTree(page, ["nose"]);
-  await openFabricate(page);
-  await setCheck(page, "fabricate.include-children", false);
-  await setCheck(page, "fabricate.merge", false);
-  await chooseFormat(page, "step");
+  await setUpPanel(ctx, ["nose"], { children: false, merge: false, format: "step" });
   await choosePlacement(page, "print");
   await answered(page, ["ready", "warning"]);
   await showPreview(page, "preview");
@@ -25,7 +20,7 @@ export default async function drive(ctx: DriveContext): Promise<unknown> {
   await choosePlacement(page, "design");
   const state = await answered(page, ["ready", "warning"]);
   const preview = await previewReady(page, "design");
-  if (state.chips.join() !== "nose") throw new Error(`capture: the chips are ${state.chips.join(", ")}, not nose`);
+  requireChips(state, ["nose"]);
   if (state.format !== "step") throw new Error(`capture: the chosen format is ${state.format}, not step`);
   if (state.rows.map((r) => r.file).join() !== "nose.step") throw new Error(`capture: the files are ${state.rows.map((r) => r.file).join(", ")}, not nose.step`);
   if (!preview.caption.includes("origin at the nose tip")) throw new Error(`capture: the caption does not give the origin (${preview.caption})`);

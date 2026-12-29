@@ -6,76 +6,16 @@
 //! write creates is bound to the nearest folder that existed; and a probe
 //! name someone else holds does not hide two names that are one file.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use rw_api::{CallCtx, Command, Origin, Response};
-
+use super::test_support::{NFC, NFD, one_name_on_disk, tree};
 use super::*;
-use crate::testutil::TempDir;
+use crate::testutil::{export_file as export, printable_kit as kit};
 use crate::{Session, SessionOptions};
 
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dst = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &dst);
-        } else {
-            std::fs::copy(e.path(), &dst).unwrap();
-        }
-    }
-}
-
-fn kit(tag: &str) -> TempDir {
-    let d = TempDir::new(tag);
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
-    copy_dir(&from, d.path());
-    d
-}
-
-fn ctx() -> CallCtx {
-    CallCtx {
-        origin: Origin::Cli,
-        thread: None,
-        tool_call: None,
-        label: None,
-    }
-}
-
+/// An STL export of `ids` to `path`.
 fn of(ids: &[&str], path: &str) -> ExportFileIn {
-    ExportFileIn {
-        format: ExportFormat::Stl,
-        path: Some(path.into()),
-        components: ids.iter().map(|s| (*s).to_string()).collect(),
-        ..ExportFileIn::default()
-    }
-}
-
-fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
-    match s.execute(&Command::ExportFile(i), &ctx())? {
-        Response::ExportFile(o) => Ok(o),
-        other => panic!("{other:?}"),
-    }
-}
-
-/// Every file under `root` (the lock aside), with its bytes.
-fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() && !p.is_symlink() {
-                walk(root, &p, out);
-            } else if !p.ends_with(".rw/lock") {
-                let rel = p.strip_prefix(root).unwrap().display().to_string();
-                out.insert(rel, std::fs::read(&p).unwrap_or_default());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(root, root, &mut out);
-    out
+    test_support::of(ExportFormat::Stl, ids, Some(path))
 }
 
 /// A dry run with the path and the write answer `i` with the same error,
@@ -288,9 +228,6 @@ fn an_ancestor_replaced_before_the_write_is_a_conflict_when_the_folder_was_new()
 
 // ---- a probe name someone holds ---------------------------------------------
 
-const NFC: &str = "caf\u{e9}";
-const NFD: &str = "cafe\u{301}";
-
 fn two_names() -> (Vec<String>, Computed) {
     let names = vec![format!("{NFC}.stl"), format!("{NFD}.stl")];
     let computed = Computed {
@@ -304,16 +241,6 @@ fn two_names() -> (Vec<String>, Computed) {
             .collect(),
     };
     (names, computed)
-}
-
-/// True when the disk under `dir` takes `a` and `b` for one name.
-fn one_name_on_disk(dir: &Path, a: &str, b: &str) -> bool {
-    let probe = dir.join("probe");
-    std::fs::create_dir_all(&probe).unwrap();
-    std::fs::write(probe.join(a), b"a").unwrap();
-    let same = probe.join(b).exists();
-    std::fs::remove_dir_all(&probe).unwrap();
-    same
 }
 
 /// A file left at the first name's probe (by anyone) is skipped for

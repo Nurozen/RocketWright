@@ -2,6 +2,9 @@
 //! `include_str!`, so the tests touch no filesystem API (I5).
 #![allow(dead_code)]
 
+use std::f64::consts::PI;
+
+use rw_geom::segments::{Contour2, Point2, Seg2};
 use rw_model::EvaluatedModel;
 use serde_json::{Value, json};
 
@@ -53,4 +56,33 @@ pub fn close(a: f64, b: f64, tol: f64) -> bool {
 
 pub fn close3(a: [f64; 3], b: [f64; 3], tol: f64) -> bool {
     a.iter().zip(b).all(|(x, y)| (x - y).abs() <= tol)
+}
+
+/// A path's start and segments; panics on a circle.
+pub fn path(c: &Contour2) -> (Point2, &[Seg2]) {
+    match c {
+        Contour2::Path { start, segs } => (*start, segs),
+        Contour2::Circle { .. } => panic!("not a path"),
+    }
+}
+
+/// A path's start and every segment's end, the closing point included.
+pub fn ends(c: &Contour2) -> Vec<Point2> {
+    let (start, segs) = path(c);
+    let mut v = vec![start];
+    v.extend(segs.iter().map(|s| s.end().unwrap()));
+    v
+}
+
+/// Volume swept by a counter-clockwise polygon in `(x, r)` turned once about
+/// the x axis (Green's theorem on `V = 2 pi * integral of r dA`).
+pub fn revolved_volume(p: &[Point2]) -> f64 {
+    let n = p.len();
+    -PI / 3.0
+        * (0..n)
+            .map(|i| {
+                let (a, b) = (p[i], p[(i + 1) % n]);
+                (b[0] - a[0]) * (a[1] * a[1] + a[1] * b[1] + b[1] * b[1])
+            })
+            .sum::<f64>()
 }

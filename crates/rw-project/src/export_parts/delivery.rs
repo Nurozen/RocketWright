@@ -4,91 +4,16 @@
 //! a write bound to the dry run the person approved (A3), and a model whose
 //! evaluation has an error in what the part depends on (A4).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
-use rw_api::{CallCtx, Command, ExportApproval, Origin, Response};
+use rw_api::ExportApproval;
 
+use super::test_support::{codes, of, replaced, tree};
 use super::*;
-use crate::testutil::TempDir;
+use crate::testutil::{
+    TempDir, export_file as export, printable_kit as kit, printable_kit_with as kit_with,
+};
 use crate::{Session, SessionOptions};
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dst = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &dst);
-        } else {
-            std::fs::copy(e.path(), &dst).unwrap();
-        }
-    }
-}
-
-/// A temp copy of the kit whose model text `edit` has changed.
-fn kit_with(tag: &str, edit: impl FnOnce(String) -> String) -> TempDir {
-    let d = TempDir::new(tag);
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
-    copy_dir(&from, d.path());
-    let source = d.path().join("rocket.rw.toml");
-    let text = std::fs::read_to_string(&source).unwrap();
-    std::fs::write(&source, edit(text)).unwrap();
-    d
-}
-
-fn kit(tag: &str) -> TempDir {
-    kit_with(tag, |t| t)
-}
-
-/// `text` with `from` replaced once; `from` must be there.
-fn replaced(text: &str, from: &str, to: &str) -> String {
-    assert!(text.contains(from), "the kit no longer holds {from:?}");
-    text.replacen(from, to, 1)
-}
-
-fn ctx() -> CallCtx {
-    CallCtx {
-        origin: Origin::Cli,
-        thread: None,
-        tool_call: None,
-        label: None,
-    }
-}
-
-fn of(format: ExportFormat, ids: &[&str], path: Option<&str>) -> ExportFileIn {
-    ExportFileIn {
-        format,
-        path: path.map(String::from),
-        components: ids.iter().map(|s| (*s).to_string()).collect(),
-        ..ExportFileIn::default()
-    }
-}
-
-fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
-    match s.execute(&Command::ExportFile(i), &ctx())? {
-        Response::ExportFile(o) => Ok(o),
-        other => panic!("{other:?}"),
-    }
-}
-
-/// Every file under `root`, `.rw/` included (its lock aside), with its bytes.
-fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else if !p.ends_with(".rw/lock") {
-                let rel = p.strip_prefix(root).unwrap().display().to_string();
-                out.insert(rel, std::fs::read(&p).unwrap_or_default());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(root, root, &mut out);
-    out
-}
 
 // ---- A8: a read-only session writes nothing ------------------------------
 
@@ -317,10 +242,6 @@ fn a_whole_rocket_write_is_bound_to_its_dry_run_too() {
 }
 
 // ---- A4: an evaluation error in what the part depends on -----------------
-
-fn codes(e: &ApiError) -> Vec<&str> {
-    e.diagnostics.iter().map(|d| d.code.as_str()).collect()
-}
 
 #[test]
 fn an_evaluation_error_on_the_part_refuses_export_and_preview() {
@@ -831,44 +752,6 @@ fn an_error_in_an_ancestor_or_a_host_refuses_the_part() {
         }
         assert_eq!(tree(d.path()), before, "nothing was written");
     }
-}
-
-/// An error that names no component (a missing include) refuses every
-/// export: what it would have held is unknown.
-#[test]
-fn an_error_that_names_no_component_refuses_every_export() {
-    let d = kit_with("ed-eval-include", |t| {
-        format!("include = [\"parts/vents.rw.toml\"]\n{t}")
-    });
-    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
-    assert!(
-        s.model()
-            .diagnostics
-            .iter()
-            .any(|d| d.severity == rw_model::Severity::Error
-                && d.path.as_deref() == Some("/include")),
-        "{:?}",
-        s.model().diagnostics
-    );
-    let before = tree(d.path());
-    for i in [
-        of(ExportFormat::Dxf, &["ring_fwd"], Some("out/")),
-        of(ExportFormat::Stl, &["nose"], Some("out/")),
-        of(ExportFormat::Stl, &[], Some("out/rocket.stl")),
-        of(ExportFormat::ThreeMf, &[], Some("out/rocket.3mf")),
-    ] {
-        let e = export(&mut s, i.clone()).unwrap_err();
-        assert_eq!(e.code, ApiErrorCode::InvalidInput, "{i:?}: {e:?}");
-        assert!(e.message.contains("`/include`"), "{e:?}");
-        assert!(!e.diagnostics.is_empty());
-        let dry = ExportFileIn {
-            dry_run: true,
-            path: None,
-            ..i
-        };
-        assert!(export(&mut s, dry).is_err());
-    }
-    assert_eq!(tree(d.path()), before, "nothing was written");
 }
 
 /// A part an error leaves with no solid is not moved

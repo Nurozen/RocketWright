@@ -12,44 +12,15 @@
 mod common;
 
 use std::path::Path;
-use std::process::Output;
 
-use assert_cmd::Command;
-use common::TempProject;
+use common::{KIT, TempProject, export_json, rw, stderr, stdout_json};
 use serde_json::Value;
-
-const KIT: &str = "fixtures/printable-kit";
-
-fn rw(project: &Path, args: &[&str]) -> Output {
-    Command::cargo_bin("rocketwright")
-        .unwrap()
-        .env("RW_CLOCK", "2026-10-16T12:00:00Z")
-        .env_remove("RW_TEST_HOOKS")
-        .env("RW_MOTOR_CACHE", "")
-        .arg("--project")
-        .arg(project)
-        .current_dir(project)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn stderr(o: &Output) -> String {
-    String::from_utf8_lossy(&o.stderr).into_owned()
-}
-
-fn stdout_json(o: &Output) -> Value {
-    assert!(o.status.success(), "{}", stderr(o));
-    serde_json::from_slice(&o.stdout)
-        .unwrap_or_else(|e| panic!("stdout is not JSON ({e}): {:?}", o.stdout))
-}
 
 /// A dry run of `args` (after `export`) with `--json`.
 fn dry(project: &Path, args: &[&str]) -> Value {
-    let mut all = vec!["export"];
-    all.extend_from_slice(args);
-    all.extend_from_slice(&["--dry-run", "--json"]);
-    stdout_json(&rw(project, &all))
+    let mut all = args.to_vec();
+    all.push("--dry-run");
+    export_json(project, &all)
 }
 
 /// The diagnostics of a result.

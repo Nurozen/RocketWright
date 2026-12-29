@@ -6,43 +6,17 @@
 //! rocket and, with the backend, STEP.
 
 use std::f64::consts::PI;
-use std::path::Path;
 
-use rw_api::{CallCtx, Command, Origin, Response};
-
+use super::test_support::replaced;
 use super::*;
-use crate::testutil::TempDir;
+use crate::testutil::{TempDir, export_file as call, printable_kit_with};
 use crate::{Session, SessionOptions};
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dst = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &dst);
-        } else {
-            std::fs::copy(e.path(), &dst).unwrap();
-        }
-    }
-}
 
 /// A session on a copy of the kit whose model text `edit` has changed.
 fn kit_with(tag: &str, edit: impl FnOnce(String) -> String) -> (TempDir, Session) {
-    let d = TempDir::new(tag);
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
-    copy_dir(&from, d.path());
-    let source = d.path().join("rocket.rw.toml");
-    let text = std::fs::read_to_string(&source).unwrap();
-    std::fs::write(&source, edit(text)).unwrap();
+    let d = printable_kit_with(tag, edit);
     let s = Session::open(d.path(), SessionOptions::writer()).unwrap();
     (d, s)
-}
-
-/// `text` with `from` replaced once; `from` must be there.
-fn replaced(text: &str, from: &str, to: &str) -> String {
-    assert!(text.contains(from), "the kit no longer holds {from:?}");
-    text.replacen(from, to, 1)
 }
 
 /// A 3 mm Ø94 cut on the bulkhead (Ø94 x 6), aft face to aft face: what
@@ -84,19 +58,6 @@ fn split_ring(text: String) -> String {
                attach = { to = \"ring_fwd.fore\", at = \"fore\" }\ncut = true\n\
                length = \"6 mm\"\nod = \"70 mm\"\nid = \"60 mm\"\n\n";
     replaced(&text, vents, cut)
-}
-
-fn call(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
-    let ctx = CallCtx {
-        origin: Origin::Cli,
-        thread: None,
-        tool_call: None,
-        label: None,
-    };
-    match s.execute(&Command::ExportFile(i), &ctx)? {
-        Response::ExportFile(o) => Ok(o),
-        other => panic!("{other:?}"),
-    }
 }
 
 fn dry(format: ExportFormat, ids: &[&str]) -> ExportFileIn {

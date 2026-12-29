@@ -9,33 +9,17 @@
 //! judge the file. Without the variable nothing is written.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+#[path = "support/fixtures.rs"]
+mod fixtures;
+
 use std::path::PathBuf;
 
 use rw_solid::mesh::{MeshOptions, MeshSolid, evaluate};
-use rw_solid::tree::{Contour2, Node, Op, Seg2};
 use rw_solid::write::threemf::{ThreeMfMeta, ThreeMfObject, package_parts, threemf_model};
 
 /// A tube or ring about +X: inner and outer radius and length, millimetres.
 fn tube(id: &str, inner: f64, outer: f64, length: f64) -> MeshSolid {
-    let node = Node::new(
-        id,
-        Some(id),
-        Op::Revolve {
-            profile: Contour2::Path {
-                start: [0.0, inner],
-                segs: vec![
-                    Seg2::Line {
-                        to: [length, inner],
-                    },
-                    Seg2::Line {
-                        to: [length, outer],
-                    },
-                    Seg2::Line { to: [0.0, outer] },
-                    Seg2::Line { to: [0.0, inner] },
-                ],
-            },
-        },
-    );
+    let node = fixtures::tube(id, 0.0, length, outer, inner);
     let opts = MeshOptions {
         tolerance_mm: 0.01,
         segments: 156,

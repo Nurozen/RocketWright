@@ -645,21 +645,10 @@ fn invalid(message: impl Into<String>) -> SolidError {
 mod tests {
     use super::*;
     use crate::mesh::check::{check_closed, part_count, surface_area};
+    use crate::test_support::rect;
     use crate::tree::{IDENTITY, Mat34, translation};
 
     const TOL: f64 = 0.01;
-
-    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Contour2 {
-        Contour2::Path {
-            start: [x0, y0],
-            segs: vec![
-                Seg2::Line { to: [x1, y0] },
-                Seg2::Line { to: [x1, y1] },
-                Seg2::Line { to: [x0, y1] },
-                Seg2::Line { to: [x0, y0] },
-            ],
-        }
-    }
 
     fn at(z: f64, contour: Contour2) -> LoftSection {
         LoftSection {
@@ -680,8 +669,8 @@ mod tests {
     #[test]
     fn loft_of_two_equal_rectangles_is_the_prism() {
         let ((positions, triangles), volume) = lofted(&[
-            at(0.0, rect(0.0, 0.0, 4.0, 3.0)),
-            at(5.0, rect(0.0, 0.0, 4.0, 3.0)),
+            at(0.0, rect([0.0, 4.0], [0.0, 3.0])),
+            at(5.0, rect([0.0, 4.0], [0.0, 3.0])),
         ]);
         assert_eq!((positions.len(), triangles.len()), (8, 12));
         assert_eq!(volume, 60.0);
@@ -693,15 +682,15 @@ mod tests {
         // A square frustum 6 high from side 4 to side 2, centred: its faces
         // are flat, so it is exact: h (a^2 + a b + b^2) / 3 = 56.
         let (_, volume) = lofted(&[
-            at(0.0, rect(-2.0, -2.0, 2.0, 2.0)),
-            at(6.0, rect(-1.0, -1.0, 1.0, 1.0)),
+            at(0.0, rect([-2.0, 2.0], [-2.0, 2.0])),
+            at(6.0, rect([-1.0, 1.0], [-1.0, 1.0])),
         ]);
         assert!((volume - 56.0).abs() < 1e-12, "{volume}");
         // Three stations give the two frustums stacked.
         let (_, volume) = lofted(&[
-            at(0.0, rect(-2.0, -2.0, 2.0, 2.0)),
-            at(6.0, rect(-1.0, -1.0, 1.0, 1.0)),
-            at(9.0, rect(-1.0, -1.0, 1.0, 1.0)),
+            at(0.0, rect([-2.0, 2.0], [-2.0, 2.0])),
+            at(6.0, rect([-1.0, 1.0], [-1.0, 1.0])),
+            at(9.0, rect([-1.0, 1.0], [-1.0, 1.0])),
         ]);
         assert!((volume - 68.0).abs() < 1e-12, "{volume}");
     }
@@ -709,8 +698,8 @@ mod tests {
     #[test]
     fn loft_is_outward_whichever_way_it_is_drawn_and_stacked() {
         let up = [
-            at(0.0, rect(0.0, 0.0, 4.0, 3.0)),
-            at(5.0, rect(0.0, 0.0, 4.0, 3.0)),
+            at(0.0, rect([0.0, 4.0], [0.0, 3.0])),
+            at(5.0, rect([0.0, 4.0], [0.0, 3.0])),
         ];
         let down = [up[1].clone(), up[0].clone()];
         let turned = |s: &LoftSection| LoftSection {
@@ -752,7 +741,7 @@ mod tests {
         );
         // A circle and a path do not match.
         let e = loft_mesh(
-            &[at(0.0, circle(1.0)), at(1.0, rect(0.0, 0.0, 1.0, 1.0))],
+            &[at(0.0, circle(1.0)), at(1.0, rect([0.0, 1.0], [0.0, 1.0]))],
             TOL,
         )
         .unwrap_err();
@@ -922,7 +911,7 @@ mod tests {
 
     #[test]
     fn loft_refuses_what_is_not_a_loft() {
-        let square = rect(0.0, 0.0, 1.0, 1.0);
+        let square = rect([0.0, 1.0], [0.0, 1.0]);
         let fails = |sections: &[LoftSection]| {
             let e = loft_mesh(sections, TOL).unwrap_err();
             assert_eq!(e.kind, SolidErrorKind::InvalidTree, "{e}");

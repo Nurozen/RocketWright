@@ -4,62 +4,10 @@
 //! names the disk takes for one file, component ids that a diagnostic's
 //! path spells ambiguously, and which model errors refuse which export.
 
-use std::collections::BTreeMap;
-use std::path::Path;
-
-use rw_api::{CallCtx, Command, Origin, Response};
-
+use super::test_support::{NFC, NFD, codes, of, one_name_on_disk, replaced, tree};
 use super::*;
-use crate::testutil::TempDir;
+use crate::testutil::{TempDir, export_file as export, printable_kit_with as kit_with};
 use crate::{Session, SessionOptions};
-
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap() {
-        let e = e.unwrap();
-        let dst = to.join(e.file_name());
-        if e.file_type().unwrap().is_dir() {
-            copy_dir(&e.path(), &dst);
-        } else {
-            std::fs::copy(e.path(), &dst).unwrap();
-        }
-    }
-}
-
-/// A temp copy of the kit whose model text `edit` has changed.
-fn kit_with(tag: &str, edit: impl FnOnce(String) -> String) -> TempDir {
-    let d = TempDir::new(tag);
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/printable-kit");
-    copy_dir(&from, d.path());
-    let source = d.path().join("rocket.rw.toml");
-    let text = std::fs::read_to_string(&source).unwrap();
-    std::fs::write(&source, edit(text)).unwrap();
-    d
-}
-
-/// `text` with `from` replaced once; `from` must be there.
-fn replaced(text: &str, from: &str, to: &str) -> String {
-    assert!(text.contains(from), "the kit no longer holds {from:?}");
-    text.replacen(from, to, 1)
-}
-
-fn ctx() -> CallCtx {
-    CallCtx {
-        origin: Origin::Cli,
-        thread: None,
-        tool_call: None,
-        label: None,
-    }
-}
-
-fn of(format: ExportFormat, ids: &[&str], path: Option<&str>) -> ExportFileIn {
-    ExportFileIn {
-        format,
-        path: path.map(String::from),
-        components: ids.iter().map(|s| (*s).to_string()).collect(),
-        ..ExportFileIn::default()
-    }
-}
 
 fn dry(i: ExportFileIn) -> ExportFileIn {
     ExportFileIn {
@@ -67,45 +15,6 @@ fn dry(i: ExportFileIn) -> ExportFileIn {
         path: None,
         ..i
     }
-}
-
-fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
-    match s.execute(&Command::ExportFile(i), &ctx())? {
-        Response::ExportFile(o) => Ok(o),
-        other => panic!("{other:?}"),
-    }
-}
-
-/// Every file under `root`, `.rw/` included (its lock aside), with its bytes.
-fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else if !p.ends_with(".rw/lock") {
-                let rel = p.strip_prefix(root).unwrap().display().to_string();
-                out.insert(rel, std::fs::read(&p).unwrap_or_default());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(root, root, &mut out);
-    out
-}
-
-fn codes(e: &ApiError) -> Vec<&str> {
-    e.diagnostics.iter().map(|d| d.code.as_str()).collect()
-}
-
-/// True when the disk under `dir` takes `a` and `b` for one name.
-fn one_name_on_disk(dir: &Path, a: &str, b: &str) -> bool {
-    let probe = dir.join("probe");
-    std::fs::create_dir_all(&probe).unwrap();
-    std::fs::write(probe.join(a), b"a").unwrap();
-    let same = probe.join(b).exists();
-    std::fs::remove_dir_all(&probe).unwrap();
-    same
 }
 
 // ---- protection errs towards a source, in any letter case ----------------
@@ -271,9 +180,6 @@ fn a_folder_swapped_before_the_write_is_a_conflict() {
 
 // ---- two names the disk takes for one file -------------------------------
 
-const NFC: &str = "caf\u{e9}";
-const NFD: &str = "cafe\u{301}";
-
 /// Names in two Unicode forms are one file on a disk that normalizes
 /// (macOS by default): asked of the disk before anything is written, in a
 /// folder that exists and in one the write makes.
@@ -381,16 +287,33 @@ fn an_error_in_a_component_with_a_dot_or_slash_in_its_id_refuses_it() {
 
 // ---- which model errors refuse which export ------------------------------
 
-/// An error that names no component refuses every format, the whole-rocket
-/// ones that are not solids too; an error inside a component keeps their
-/// behaviour.
+/// An error that names no component (a missing include) refuses every
+/// export and every format, the whole-rocket ones that are not solids too:
+/// what it would have held is unknown. An error inside a component keeps
+/// their behaviour.
 #[test]
 fn an_error_that_names_no_component_refuses_every_format() {
     let d = kit_with("eg-include", |t| {
         format!("include = [\"parts/vents.rw.toml\"]\n{t}")
     });
     let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    assert!(
+        s.model()
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == rw_model::Severity::Error
+                && d.path.as_deref() == Some("/include")),
+        "{:?}",
+        s.model().diagnostics
+    );
     let before = tree(d.path());
+    // (the export, whether its error carries the model's diagnostics)
+    let mut cases = vec![
+        (of(ExportFormat::Dxf, &["ring_fwd"], Some("out/")), true),
+        (of(ExportFormat::Stl, &["nose"], Some("out/")), true),
+        (of(ExportFormat::Stl, &[], Some("out/rocket.stl")), true),
+        (of(ExportFormat::ThreeMf, &[], Some("out/rocket.3mf")), true),
+    ];
     for format in [
         ExportFormat::Glb,
         ExportFormat::Ork,
@@ -401,10 +324,16 @@ fn an_error_that_names_no_component_refuses_every_format() {
             run: (format == ExportFormat::Csv).then(|| "flight".to_string()),
             ..of(format, &[], Some(&format!("out/rocket.{}", format.name())))
         };
+        cases.push((i, false));
+    }
+    for (i, diagnostics) in cases {
         let e = export(&mut s, i.clone()).unwrap_err();
-        assert_eq!(e.code, ApiErrorCode::InvalidInput, "{format:?}: {e:?}");
-        assert!(e.message.contains("`/include`"), "{format:?}: {e:?}");
-        assert!(export(&mut s, dry(i)).is_err(), "{format:?}");
+        assert_eq!(e.code, ApiErrorCode::InvalidInput, "{i:?}: {e:?}");
+        assert!(e.message.contains("`/include`"), "{i:?}: {e:?}");
+        if diagnostics {
+            assert!(!e.diagnostics.is_empty(), "{i:?}: {e:?}");
+        }
+        assert!(export(&mut s, dry(i.clone())).is_err(), "{i:?}");
     }
     assert_eq!(tree(d.path()), before, "nothing written");
 

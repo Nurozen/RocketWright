@@ -41,11 +41,3 @@ pub use shim::{
 
 /// Whether this build links the STEP kernel.
 pub const LINKED: bool = cfg!(feature = "step");
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn step_feature_flag_reported() {
-        assert_eq!(super::LINKED, cfg!(feature = "step"));
-    }
-}
