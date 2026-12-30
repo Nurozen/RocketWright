@@ -252,7 +252,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
               : p === "propulsion-sim"
                 ? { nav: propsim.nav, navAdd: propsim.navAdd }
                 : p === "parts"
-                  ? { railNav: parts.railNav }
+                  ? { railNav: parts.railNav, toolbar: parts.toolbar }
                   : null;
   const renderPage = (p: PageId) =>
     p === "assembly"

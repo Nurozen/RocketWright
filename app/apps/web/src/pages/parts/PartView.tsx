@@ -1,19 +1,25 @@
 /**
  * The open part in 3D: the bodies as the CAD worker built them, the view cube
- * and the section plane. While a change is being built the last shape stays,
- * dimmed. Nothing can be picked here yet; hover and the selection will read
- * the faces and edges the mesh file already names.
+ * and the section plane, with what can be pointed at laid over them
+ * (`PartPicking`). While a change is being built the last shape stays, dimmed.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../shell/Icon.tsx";
+import { useAppState, type AppStore } from "../../state/store.ts";
 import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
 import { SectionBar } from "../../viewport/SectionBar.tsx";
+import { buildTopoIndex, flatNormal } from "../../viewport/topoPick.ts";
 import { cameraBasis } from "../../viewport/views.ts";
+import { overlayOpen } from "../assembly/partOps.ts";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { PreviewView, type PreviewBackend, type PreviewLook } from "../fabricate/previewView.ts";
 import { bodiesOf, bodyCount, stateNote, unbuilt, type PartDoc, type PartEntry } from "./model.ts";
-import { buildPartScene, sectionAt, sectionRange, type PartScene } from "./partScene.ts";
-import { usePartsUi, type PartsUi, type SectionAxis } from "./partsUi.ts";
+import { buildPartScene, sectionAt, sectionRange, type PartBodyMesh, type PartScene } from "./partScene.ts";
+import { MeasurePanel } from "./MeasurePanel.tsx";
+import { pageKey, PartPicking, type PickModel } from "./PartPicking.tsx";
+import { registerPartsProbe } from "./partsProbe.ts";
+import { facePose, usePartsUi, type PartsUi, type SectionAxis } from "./partsUi.ts";
+import { topoWords } from "./topoWords.ts";
 import { meshKeys, usePartMeshes } from "./usePartMeshes.ts";
 import { ViewCube, type CubeBasis } from "./ViewCube.tsx";
 
@@ -25,6 +31,7 @@ const lookOf = (ui: PartsUi): PreviewLook => ({ view: "iso", bed: false, shadows
 export type PartViewState = "loading" | "building" | "ready" | "empty" | "error" | "disabled";
 
 export interface PartViewProps {
+  store: AppStore;
   httpBase: string;
   projectId: string;
   entry: PartEntry;
@@ -40,12 +47,14 @@ export function sliderStep(span: number): number {
   return Math.min(1, Math.max(0.01, 10 ** Math.floor(Math.log10(span / 100))));
 }
 
-export function PartView({ httpBase, projectId, entry, doc, docError, ui, meshDeps }: PartViewProps) {
-  const { section, pose } = usePartsUi(ui);
+export function PartView({ store, httpBase, projectId, entry, doc, docError, ui, meshDeps }: PartViewProps) {
+  const { section, pose, measure } = usePartsUi(ui);
+  const makers = useAppState(store, (s) => s.parts.makers);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<PreviewView | null>(null);
   const sceneRef = useRef<{ part: string; scene: PartScene } | null>(null);
+  const [shape, setShape] = useState<{ part: string; scene: PartScene; bodies: PartBodyMesh[] } | null>(null);
   const [backend, setBackend] = useState<PreviewBackend>("pending");
   const [basis, setBasis] = useState<CubeBasis>(() => cameraBasis(pose));
   /** What is on the canvas, once it has been drawn. */
@@ -83,6 +92,7 @@ export function PartView({ httpBase, projectId, entry, doc, docError, ui, meshDe
       if (sceneRef.current !== null && (meshes.phase === "none" || sceneRef.current.part !== entry.id) && !unbuilt(entry.state)) {
         view.setScene(null, "print");
         sceneRef.current = null;
+        setShape(null);
         setDrawn(null);
       }
       return;
@@ -90,6 +100,7 @@ export function PartView({ httpBase, projectId, entry, doc, docError, ui, meshDe
     const scene = buildPartScene(bodies.bodies);
     const same = sceneRef.current?.part === bodies.part;
     sceneRef.current = { part: bodies.part, scene };
+    setShape({ part: bodies.part, scene, bodies: bodies.bodies });
     scene.cut(ui.get().section);
     view.setLook(lookOf(ui));
     view.setScene(scene, "print", same);
@@ -115,6 +126,46 @@ export function PartView({ httpBase, projectId, entry, doc, docError, ui, meshDe
     sceneRef.current?.scene.cut(section);
     viewRef.current?.invalidate();
   }, [section]);
+
+  const index = useMemo(() => (shape === null ? null : buildTopoIndex(shape.bodies)), [shape]);
+  const features = doc?.features;
+  const model = useMemo((): PickModel | null => {
+    if (shape === null || index === null || shape.part !== entry.id) return null;
+    const list = features ?? [];
+    // A body is named for the feature that began it, `f6`, or `f6.2` for a piece of it.
+    const bodyName = (body: string): string => {
+      const [id, piece] = body.split(".");
+      const name = list.find((f) => f.id === id)?.name ?? "Body";
+      return piece === undefined ? name : `${name}, body ${piece}`;
+    };
+    return { part: shape.part, scene: shape.scene, bodies: shape.bodies, index, words: topoWords(shape.bodies, { features: list, bodyName, makers: makers?.part === shape.part ? makers.of : undefined }) };
+  }, [shape, index, entry.id, features, makers]);
+
+  const fit = useCallback(() => {
+    viewRef.current?.fitView();
+  }, []);
+  const latest = useRef(model);
+  latest.current = model;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !pageKey(e) || overlayOpen(document)) return;
+      if (e.code === "KeyF") fit();
+      else if (e.code === "KeyM") ui.setMeasure(!ui.get().measure);
+      else if (e.code === "KeyB") ui.setBox(!ui.get().box);
+      else if (e.code === "KeyN") {
+        const face = store.getState().parts.picks.findLast((p) => p.kind === "face") ?? ui.hover.get()?.stack.find((h) => h.topo.kind === "face")?.topo;
+        const mesh = latest.current?.bodies.find((b) => b.body === face?.body)?.mesh;
+        const n = face === undefined || mesh === undefined ? null : flatNormal(mesh, face.index);
+        if (n === null) return;
+        ui.aim(facePose([n.x, n.y, n.z]));
+      } else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [store, ui, fit]);
+
+  useEffect(() => registerPartsProbe(() => (viewRef.current === null || latest.current === null ? null : { model: latest.current, camera: viewRef.current.pickCamera() })), []);
 
   const onScreen = drawn !== null && drawn.part === entry.id;
   const note = stateNote(entry);
@@ -144,7 +195,8 @@ export function PartView({ httpBase, projectId, entry, doc, docError, ui, meshDe
   return (
     <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? at.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
       <div className="rw-part-view__stage" ref={hostRef} data-stale={onScreen && (state === "building" || state === "loading") ? "true" : undefined}>
-        <canvas ref={canvasRef} className="rw-part-view__canvas" role="img" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}`} />
+        <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. Arrow keys step through its faces and edges, Enter picks.`} />
+        <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} actions={{ fit }} />
       </div>
       <p className="rw-part-view__name" data-testid="parts.view.name">
         <Icon name="part" size={18} />
@@ -195,6 +247,7 @@ export function PartView({ httpBase, projectId, entry, doc, docError, ui, meshDe
           <p className="rw-parts-empty__hint">Ask the agent to draw it: say what it holds, its sizes, and where it sits in the rocket.</p>
         </div>
       )}
+      {measure && <MeasurePanel store={store} ui={ui} entry={entry} model={model} />}
       {section.on && range !== null && (
         <SectionBar
           value={at}

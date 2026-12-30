@@ -1,0 +1,65 @@
+/**
+ * The session's millimetres as the project shows lengths. It answers in mm,
+ * mm² and mm³ whatever the project's units are; only the scale changes here.
+ */
+import { trimNum } from "../../ui/fields/units.ts";
+import type { Units } from "../../state/types.ts";
+
+/** Per millimetre, and the decimals that keep a hundredth of one. */
+const LENGTH: Record<Units, { per: number; digits: number }> = {
+  mm: { per: 1, digits: 2 },
+  cm: { per: 0.1, digits: 3 },
+  m: { per: 1e-3, digits: 5 },
+  in: { per: 1 / 25.4, digits: 4 },
+};
+
+const number = (x: number, digits: number): string => {
+  const s = trimNum(x.toFixed(digits));
+  return s === "-0" ? "0" : s;
+};
+
+/** At least three figures that say something, however small it is. */
+function figures(x: number, digits: number): number {
+  const lead = x === 0 ? 0 : -Math.floor(Math.log10(Math.abs(x))) + 2;
+  return Math.min(9, Math.max(digits, lead));
+}
+
+export function lengthText(mm: number, units: Units): string {
+  const u = LENGTH[units];
+  return `${number(mm * u.per, u.digits)} ${units}`;
+}
+
+/** "10, -4, 25.5 mm" */
+export function pointText(mm: readonly number[], units: Units): string {
+  const u = LENGTH[units];
+  return `${mm.map((v) => number(v * u.per, u.digits)).join(", ")} ${units}`;
+}
+
+export function areaText(mm2: number, units: Units): string {
+  const x = mm2 * LENGTH[units].per ** 2;
+  return `${number(x, figures(x, 1))} ${units}²`;
+}
+
+export function volumeText(mm3: number, units: Units): string {
+  const x = mm3 * LENGTH[units].per ** 3;
+  return `${number(x, figures(x, 1))} ${units}³`;
+}
+
+export function angleText(deg: number): string {
+  return `${number(deg, 2)}°`;
+}
+
+/** Per kilogram. */
+const MASS: Record<string, number> = { g: 1e3, kg: 1, oz: 16 / 0.45359237, lb: 1 / 0.45359237 };
+
+/** `declared` is the project's own mass unit, when it names one. */
+export function massText(kg: number, units: Units, declared?: string): string {
+  const unit = declared !== undefined && MASS[declared] !== undefined ? declared : units === "in" ? "oz" : "g";
+  const x = kg * MASS[unit]!;
+  return `${number(x, figures(x, 1))} ${unit}`;
+}
+
+/** Sizes inside a sentence of the session's ("diameter 11 mm") in the project's unit. */
+export function inUnits(text: string, units: Units): string {
+  return units === "mm" ? text : text.replace(/(-?\d+(?:\.\d+)?) mm\b/g, (_, n: string) => lengthText(Number(n), units));
+}

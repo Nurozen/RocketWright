@@ -79,6 +79,9 @@ export const GLYPH_BODIES = {
   axis: '<path d="M3.5 16.5l13-13" stroke-dasharray="4 2 1 2"/><circle cx="10" cy="10" r="1.6"/>',
   point: '<circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 3v3M10 14v3M3 10h3M14 10h3"/>',
   "mate-frame": '<path d="M7 13V4M7 13h9M7 13l-3.8 3.8"/><path d="M5.2 5.8L7 4l1.8 1.8M14.2 11.2L16 13l-1.8 1.8"/>',
+  /** Measure a part (a ruler), and pick many things with a box. */
+  measure: '<path d="M3 13.2L13.2 3l3.8 3.8L6.8 17z"/><path d="M5.6 10.6l1.6 1.6M8.2 8l2.4 2.4M10.8 5.4L12.4 7"/>',
+  "box-select": '<path d="M3.5 6V3.5H6M9 3.5h2M14 3.5h2.5V6M16.5 9v2M3.5 9v2M3.5 14v2.5H6M9 16.5h2" /><path d="M12 12l5.2 1.8-2.3 1.1-1.1 2.3z"/>',
   /** Filter a list. */
   filter: '<path d="M3.5 4.5h13L11.6 10.4v5.1l-3.2-1.7v-3.4z"/>',
   /** Fold a side panel away, and bring it back. */

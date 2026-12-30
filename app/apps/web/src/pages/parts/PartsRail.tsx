@@ -22,7 +22,7 @@ export function PartsRail({ store, ui }: { store: AppStore; ui: PartsUi }) {
   if (list === null || list.length === 0) return <div className="rw-parts-rail" data-testid="parts.rail" data-folded="false" />;
   return (
     <div className="rw-parts-rail" data-testid="parts.rail" data-folded={folded ? "true" : "false"}>
-      <Features store={store} doc={doc} folded={folded} onFold={(f) => ui.fold(f)} />
+      <Features store={store} ui={ui} doc={doc} folded={folded} onFold={(f) => ui.fold(f)} />
       {!folded && <Parameters store={store} doc={doc} />}
     </div>
   );
@@ -33,12 +33,18 @@ function rowTitle(f: PartFeature): string {
   return `${f.name} · ${kindLabel(f.kind)}${state}`;
 }
 
-function Features({ store, doc, folded, onFold }: { store: AppStore; doc: PartDoc | null; folded: boolean; onFold: (folded: boolean) => void }) {
+function Features({ store, ui, doc, folded, onFold }: { store: AppStore; ui: PartsUi; doc: PartDoc | null; folded: boolean; onFold: (folded: boolean) => void }) {
   const selected = useAppState(store, (s) => s.parts.feature);
+  const { madeBy } = usePartsUi(ui);
   const [query, setQuery] = useState<string | null>(null);
   const features = doc?.features ?? [];
   const shown = matchingFeatures(features, folded ? "" : (query ?? ""));
   const rows = useRef(new Map<string, HTMLLIElement>());
+  // What made the pick shows, wherever the list had been scrolled to.
+  useEffect(() => {
+    const row = madeBy.length === 0 ? undefined : rows.current.get(madeBy.at(-1)!);
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [madeBy]);
   // One row takes Tab: the chosen one, else the first.
   const tabStop = shown.some((f) => f.id === selected) ? selected : (shown[0]?.id ?? null);
   const select = (id: string | null) => store.getState().parts.selectFeature(id);
@@ -89,6 +95,7 @@ function Features({ store, doc, folded, onFold }: { store: AppStore; doc: PartDo
             data-feature={f.id}
             data-kind={f.kind}
             data-status={f.status}
+            data-made={madeBy.includes(f.id) ? "true" : undefined}
             aria-selected={f.id === selected}
             aria-label={rowTitle(f)}
             title={rowTitle(f)}

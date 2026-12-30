@@ -86,9 +86,30 @@
   height: 26px;
 }
 
+.rw-part-docs__pick {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.rw-part-docs__pick .rw-select {
+  height: 28px;
+}
+
+.rw-part-docs__pick select {
+  padding-block: 0;
+}
+
+.rw-icon-button[aria-pressed="true"] {
+  background: var(--rw-accent-fill);
+  color: var(--rw-accent);
+}
+
 .rw-part-docs__section {
   flex: none;
-  margin-left: auto;
+  margin-left: 6px;
 }
 
 .rw-part-docs__banner {
@@ -523,4 +544,261 @@
   position: absolute;
   top: 3px;
   right: 1px;
+}
+
+/* ---- pointing at the part ------------------------------------------------- */
+
+.rw-part-picking {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rw-part-picking__dots {
+  position: absolute;
+  inset: 0;
+}
+
+.rw-part-picking__dot {
+  fill: var(--rw-accent);
+  stroke: var(--rw-bg-canvas);
+  stroke-width: 1.5;
+}
+
+.rw-part-picking__dot[data-hover="true"] {
+  fill: var(--rw-text-primary);
+  stroke: var(--rw-accent);
+  stroke-width: 2.5;
+}
+
+/* Inside: a closed box. Touch: an open, dashed one, as what it takes reaches past it. */
+.rw-part-picking__box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--rw-accent);
+  background: color-mix(in srgb, var(--rw-accent) 16%, transparent);
+}
+
+.rw-part-picking__box[data-mode="touch"] {
+  border: 1.5px dashed var(--rw-warning);
+  background: color-mix(in srgb, var(--rw-warning) 12%, transparent);
+}
+
+.rw-part-picking__tip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 340px;
+  padding: 7px 11px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-canvas) 94%, transparent);
+  color: var(--rw-text-primary);
+  line-height: 18px;
+  transform: translate(16px, 18px);
+}
+
+.rw-part-picking__tip[data-flip-x="true"] {
+  transform: translate(calc(-100% - 12px), 18px);
+}
+
+.rw-part-picking__tip[data-flip-y="true"] {
+  transform: translate(16px, calc(-100% - 12px));
+}
+
+.rw-part-picking__tip[data-flip-x="true"][data-flip-y="true"] {
+  transform: translate(calc(-100% - 12px), calc(-100% - 12px));
+}
+
+.rw-part-picking__depth {
+  flex: none;
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-picking__count {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--rw-accent);
+  color: var(--rw-bg-canvas);
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-part-view__canvas:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--rw-accent) 70%, transparent);
+  outline-offset: -1px;
+}
+
+/* ---- measure --------------------------------------------------------------- */
+
+.rw-measure {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: min(290px, 100% - 28px);
+  max-height: calc(100% - 28px);
+  overflow: auto;
+  padding: 10px 14px 14px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius);
+  background: color-mix(in srgb, var(--rw-panel) 95%, transparent);
+}
+
+.rw-part-view:has(> .rw-section-bar) .rw-measure {
+  bottom: 66px;
+  max-height: calc(100% - 80px);
+}
+
+.rw-measure__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -6px;
+}
+
+.rw-measure__title {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-measure__of {
+  margin: 0;
+  padding: 0;
+  color: var(--rw-text-secondary);
+  line-height: 18px;
+  list-style: none;
+}
+
+.rw-measure__of li + li {
+  margin-top: 2px;
+}
+
+.rw-measure__list {
+  margin: 0;
+}
+
+.rw-measure__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-measure__row dt {
+  flex: none;
+  color: var(--rw-text-secondary);
+}
+
+.rw-measure__row dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: text;
+}
+
+.rw-measure__material {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-measure__material .rw-select {
+  height: 28px;
+  min-width: 0;
+}
+
+.rw-measure__hint,
+.rw-measure__error {
+  margin: 0;
+  color: var(--rw-text-secondary);
+  line-height: 18px;
+}
+
+.rw-measure__error {
+  color: var(--rw-danger);
+}
+
+/* ---- the tools under the view ---------------------------------------------- */
+
+.rw-part-tools {
+  gap: 2px;
+  padding: 0 10px;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+.rw-part-tools__group {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.rw-part-tools__group:last-child {
+  margin-left: auto;
+}
+
+.rw-part-tools__sep {
+  flex: none;
+  width: var(--rw-hairline);
+  height: 36px;
+  margin: 0 8px;
+  background: var(--rw-line);
+}
+
+.rw-part-tool {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 54px;
+  height: 48px;
+  padding: 0 6px;
+  border: var(--rw-hairline) solid transparent;
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.rw-part-tool:hover:not([aria-disabled="true"], :disabled) {
+  background: var(--rw-panel);
+}
+
+.rw-part-tool:is([aria-pressed="true"], [data-on="true"]) {
+  border-color: var(--rw-accent);
+  background: var(--rw-accent-fill);
+}
+
+.rw-part-tool:is([aria-disabled="true"], :disabled) {
+  color: var(--rw-text-secondary);
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The features that made what is picked. */
+.rw-feature-row[data-made="true"]:not([aria-selected="true"]) {
+  background: color-mix(in srgb, var(--rw-accent-fill) 70%, transparent);
+  color: var(--rw-accent);
 }

@@ -228,9 +228,22 @@ history.
 - **Axes.** The view is Y-up; a part's x, y, z are the world's x, -z, y. The
   view cube, the section plane and its position speak in the part's axes.
 - **Rebuilds** keep the person's camera; only another part is framed afresh.
+- **Picking** (`viewport/topoPick.ts`) works on the mesh file's faces, edges and
+  corners, never on the drawn pixels. A lasting name is only a key: what the
+  person reads is made in `topoWords.ts` from the label the mesh file gives a
+  face and the names of the features. The mesh names the feature a face was
+  drawn by; for a pattern's copy `part_names` says which feature made it.
+- **Measure** asks `part_measure`; the page formats the answer and works
+  nothing out. A document names no material, so a part is weighed as the
+  component that places it, or as a material the person chooses.
+- **Overlays** (hover, picks) have their own copies of the vertices: disposing
+  of a geometry in `three/webgpu` deletes attributes it shares with another.
 - **The rocket's section** (Assembly) has the same position bar. The store keeps
   a share, -1 to 1, of how far the visible parts reach from the centre line, so
   it holds when the rocket changes. Each `AssemblyModel` owns its plane.
 
-`app/e2e/parts-view.spec.ts` looks at a part and the rocket with the stand-in
-worker that `make bin-doubles` puts beside the doubles CLI.
+The Playwright specs `app/e2e/parts-*.spec.ts` run with the stand-in worker that
+`make bin-doubles` puts beside the doubles CLI, or with the worker
+`RW_CAD_WORKER` names, on a copy of night-launch. The stand-in's meshes carry
+other names than its answers to `part_measure` and `part_names`, so what a
+picked face or edge measures is only looked at with the real worker.

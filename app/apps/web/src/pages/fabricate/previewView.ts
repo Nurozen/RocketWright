@@ -17,7 +17,8 @@ import { sampledVertices } from "../../render/thumbnails.ts";
 import { loadStudioRig, STUDIO } from "../../viewport/lighting.ts";
 import { cameraBasis, viewPose, type Vec3 as ViewVec3, type ViewPose } from "../../viewport/views.ts";
 import type { ViewId } from "@rw/contracts";
-import { partsWorldBox, type PreviewScene } from "./previewScene.ts";
+import { pickCamera, type PickCamera } from "../../viewport/topoPick.ts";
+import { FILE_TO_WORLD, partsWorldBox, type PreviewScene } from "./previewScene.ts";
 
 export type PreviewBackend = "pending" | "webgpu" | "webgl" | "none";
 
@@ -248,14 +249,20 @@ export class PreviewView {
     return points;
   }
 
+  /** Frames the subject again from where the camera looks now: the person's own turn of it is kept. */
+  fitView(): void {
+    const { up, back } = this.basis();
+    this.frame({ dir: back, up, fovDeg: FOV_DEG });
+  }
+
   /** Frames the subject from the current view's pose and aims the key light and its shadow at it. */
-  frame(): void {
+  frame(from?: ViewPose): void {
     const c = this.content;
     if (c === null || c.solids.length === 0) return;
     const points = this.subjectPoints();
     const box = new THREE.Box3().setFromArray(points.flat());
     if (box.isEmpty()) return;
-    const pose = this.look.pose ?? previewPose(this.look.view, this.placement);
+    const pose = from ?? this.look.pose ?? previewPose(this.look.view, this.placement);
     const basis = cameraBasis(pose);
     const fit = fitCamera(points, basis, FOV_DEG, this.size.w / this.size.h, this.fit);
     this.camera.fov = FOV_DEG;
@@ -296,6 +303,12 @@ export class PreviewView {
   project(p: THREE.Vector3): { x: number; y: number; z: number } {
     const v = p.clone().project(this.camera);
     return { x: ((v.x + 1) / 2) * this.size.w, y: ((1 - v.y) / 2) * this.size.h, z: v.z };
+  }
+
+  /** The camera as the picking reads it: in the file's own coordinates and the canvas's pixels. */
+  pickCamera(): PickCamera {
+    this.camera.updateMatrixWorld();
+    return pickCamera(this.camera, FILE_TO_WORLD, this.size);
   }
 
   /** The camera's right, up and back in the world, for the axis gizmo. */

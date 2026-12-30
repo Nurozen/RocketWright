@@ -2,9 +2,8 @@
  * Design > Parts (concept: the custom-part workspace): a tab for each part,
  * the open part in the middle, its features and parameters in the left rail.
  *
- * The page shows documents and leaves room for what edits them: feature tools
- * go in the shell's toolbar row (this page's slot is empty), a feature's
- * dialog docks beside the view, and picks and agent marks are the view's.
+ * What can be done with the part is in the shell's toolbar row
+ * (`PartsToolbar`); picking and measuring are the view's.
  */
 import { useEffect, useState, type ReactNode } from "react";
 import type { PageSlots } from "../../shell/ConnectedShell.tsx";
@@ -17,8 +16,10 @@ import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
 import { DeletePartDialog, NamePartDialog } from "./PartDialogs.tsx";
 import { newPartName, unbuilt } from "./model.ts";
 import { PartsRail } from "./PartsRail.tsx";
+import { PartsToolbar } from "./PartsToolbar.tsx";
 import { PartView } from "./PartView.tsx";
-import { usePartsUi, type PartsUi } from "./partsUi.ts";
+import { PICK_FILTERS, usePartsUi, type PartsUi } from "./partsUi.ts";
+import type { PickFilter } from "../../viewport/topoPick.ts";
 import "./parts.css";
 
 /** How often a part that is being built is asked for again, in case its last push was missed (ms). */
@@ -43,6 +44,7 @@ export function usePartsSync(store: AppStore): void {
 export function partsSlots(store: AppStore, ui: PartsUi, httpBase: string, meshDeps: KernelMeshDeps): PageSlots & { content: ReactNode } {
   return {
     railNav: <PartsRail store={store} ui={ui} />,
+    toolbar: <PartsToolbar store={store} ui={ui} />,
     content: <PartsWorkspace store={store} ui={ui} httpBase={httpBase} meshDeps={meshDeps} />,
   };
 }
@@ -53,7 +55,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
   usePartsSync(store);
   const parts = useAppState(store, (s) => s.parts);
   const projectId = useAppState(store, (s) => s.project.projectId);
-  const { section } = usePartsUi(ui);
+  const { section, filter, box } = usePartsUi(ui);
   const [dialog, setDialog] = useState<Dialog>(null);
   const list = parts.list;
   const entry = list?.find((p) => p.id === parts.open) ?? null;
@@ -102,6 +104,21 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
           <button type="button" className="rw-icon-button" data-testid="parts.new" aria-label="New part" title="New part" disabled={parts.busy} onClick={newPart}>
             <Icon name={parts.busy ? "spinner" : "plus"} size={18} className={parts.busy ? "rw-spin" : undefined} />
           </button>
+          <span className="rw-part-docs__pick">
+            <span className="rw-select rw-select--native">
+              <select data-testid="parts.filter" aria-label="What can be picked" title="What can be picked" value={filter} onChange={(e) => ui.setFilter(e.currentTarget.value as PickFilter)}>
+                {PICK_FILTERS.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron-down" size={14} />
+            </span>
+            <button type="button" className="rw-icon-button" data-testid="parts.box-select" aria-label="Box select" title="Box select: drag right for what is inside, left for what is touched (B, or hold Shift)" aria-pressed={box} onClick={() => ui.setBox(!box)}>
+              <Icon name="box-select" size={18} />
+            </button>
+          </span>
           <button type="button" role="switch" className="rw-switch rw-part-docs__section" data-testid="parts.section" aria-checked={section.on} onClick={() => ui.setSection({ on: !section.on })}>
             <span className="rw-switch__track" aria-hidden>
               <span className="rw-switch__thumb" />
@@ -138,7 +155,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
             </button>
           </div>
         ) : (
-          <PartView httpBase={httpBase} projectId={projectId} entry={entry} doc={parts.doc?.part === entry.id ? parts.doc : null} docError={parts.docError} ui={ui} meshDeps={meshDeps} />
+          <PartView store={store} httpBase={httpBase} projectId={projectId} entry={entry} doc={parts.doc?.part === entry.id ? parts.doc : null} docError={parts.docError} ui={ui} meshDeps={meshDeps} />
         )}
       </div>
       {dialog?.kind === "new" && <NamePartDialog store={store} title="New part" action="Create" initial={newPartName((list ?? []).map((p) => p.name))} submit={(name) => store.getState().parts.create(name)} onClose={() => setDialog(null)} />}

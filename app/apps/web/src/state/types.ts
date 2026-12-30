@@ -16,6 +16,7 @@ import type {
   ViewId,
 } from "@rw/contracts";
 import type { DryState, PanelOptions, PartFormat } from "../pages/fabricate/model.ts";
+import type { Topo } from "../viewport/topo.ts";
 import type { RpcLike } from "./rpc.ts";
 import type { PreviewCore, WasmStatus } from "./wasm.ts";
 
@@ -243,6 +244,14 @@ export interface PartProblem {
   hint: string | null;
 }
 
+/** Which feature made each named face of one revision of a part. */
+export interface PartMakers {
+  part: string;
+  revision: string;
+  /** A feature's id by the face's name. */
+  of: Readonly<Record<string, string>>;
+}
+
 /** The Parts page's documents (`slices/parts.ts`). */
 export interface PartsSlice {
   /** The project's custom parts; null until they are read. */
@@ -255,6 +264,10 @@ export interface PartsSlice {
   docError: string | null;
   /** The feature chosen in the list, by id. */
   feature: string | null;
+  /** What is picked on the part, in the order it was picked. Picks and the chosen feature take turns: one clears the other. */
+  picks: readonly Topo[];
+  /** Null until the session has said; the faces' labels tell most of it before that. */
+  makers: PartMakers | null;
   /** A change is on its way to the session. */
   busy: boolean;
   problem: PartProblem | null;
@@ -262,6 +275,13 @@ export interface PartsSlice {
   refresh(): Promise<void>;
   show(id: string): void;
   selectFeature(id: string | null): void;
+  /** Picks it, or lets it go when it is picked. */
+  pick(what: Topo): void;
+  setPicks(what: readonly Topo[]): void;
+  /** Lets go of every pick and of the chosen feature. */
+  clearSelection(): void;
+  /** The session's measurement, or why there is none. Nothing is written. */
+  measure(id: string, what: Omit<schema.PartMeasureIn, "part">): Promise<schema.PartMeasureOut | { error: string }>;
   dismissProblem(): void;
   /** Each of these is one step of the history; false when it was refused, and `problem` says why. */
   create(name: string): Promise<boolean>;
