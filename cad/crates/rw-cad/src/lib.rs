@@ -5,9 +5,11 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
 pub mod build;
+mod facet;
 pub mod fault;
 mod label;
 mod look;
+mod mesh;
 pub mod names;
 pub mod place;
 pub mod record;

@@ -69,7 +69,7 @@ fn the_sled_s_mesh_is_small_and_whole() {
         let meshes = b.meshes(0.02).unwrap();
         let n: usize = meshes.iter().map(|(_, m)| m.triangles.len()).sum();
         println!("the sled has {n} triangles");
-        assert!(n <= 25_000, "{n}");
+        assert!(n <= 3_000, "{n}");
         let (_, m) = &meshes[0];
         let read = rw_part::mesh::MeshFile::decode(&m.encode().unwrap()).unwrap();
         assert_eq!(&read, m);

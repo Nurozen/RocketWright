@@ -33,8 +33,9 @@ use serde_json::{Map, Value};
 use crate::document::RefKind;
 
 /// How far a triangle of [`PartBuilt::meshes`] may be from the surface it
-/// stands for, in mm: a tenth of what a printer shows. An export that names no
-/// tolerance of its own writes these meshes.
+/// stands for, in mm: a tenth of what a printer shows. Where that would leave
+/// the volume of a body more than 0.1 % wrong, as on a thin pin, they are
+/// closer. An export that names no tolerance of its own writes these meshes.
 pub const MESH_CHORD_MM: f64 = 0.02;
 
 /// One part to build.

@@ -22,4 +22,6 @@ solidcraft-doc = { workspace = true }
 rw-part = { path = "../../../crates/rw-part" }
 rw-model = { path = "../../../crates/rw-model" }
 serde_json = "1"
+# The same sines on every machine, so the same mesh.
+libm = "0.2"
 blake3 = "1"
