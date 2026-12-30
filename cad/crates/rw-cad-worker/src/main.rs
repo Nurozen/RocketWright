@@ -8,6 +8,8 @@
 // This program owns its process: threads, environment, pipes.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+mod clock;
+mod parts;
 mod stdin;
 
 use std::process::ExitCode;
@@ -78,6 +80,7 @@ fn run() -> ExitCode {
 fn handle(call: Call, _deadline: DeadlineClass, _payload: Vec<u8>) -> Answer {
     match call {
         Call::KernelInfo => Ok((Output::KernelInfo(kernel_info()), Vec::new())),
+        Call::BuildPart(request) => parts::answer(&request),
         other => Err(CadError::new(
             CadErrorCode::BadRequest,
             format!("this CAD worker has no `{}`", other.name()),
