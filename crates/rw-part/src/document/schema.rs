@@ -50,6 +50,10 @@ pub fn add_feature_schema() -> Json {
                 "type": "string",
                 "description": "The id of the feature it comes after. Left out: the end of the list.",
             },
+            "before": {
+                "type": "string",
+                "description": "The id of the feature it comes before.",
+            },
             "feature": { "oneOf": kinds },
         },
         "required": ["op", "feature"],

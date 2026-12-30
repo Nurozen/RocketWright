@@ -3,10 +3,11 @@
 
 use std::io::Cursor;
 
+use rw_part::document::RefKind;
 use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame, write_frame};
 use rw_part::worker::{
     CadError, CadErrorCode, Call, DeadlineClass, Hello, HelloReply, Identity, KernelInfo, Output,
-    PROTOCOL, Reply, ReplyBody, Request, TestCall, serve,
+    PROTOCOL, Reply, ReplyBody, Request, TestCall, double, serve,
 };
 use serde_json::{Value, json};
 
@@ -306,4 +307,72 @@ fn the_default_limits_hold_a_large_part() {
     let limits = FrameLimits::default();
     assert!(encode_header(&json!(1), 200 << 20, &limits).is_ok());
     assert!(encode_header(&json!(1), 257 << 20, &limits).is_err());
+}
+
+/// The answer to a build says everything the part tools list, and the meshes
+/// come as its payload. The stand-in's answer is one a session can read.
+#[test]
+fn a_reply_lists_bodies_and_names_and_carries_meshes() {
+    let wire: Value = serde_json::from_str(include_str!("data/build_part.json")).unwrap();
+    let asked: Request = serde_json::from_value(wire["request"].clone()).unwrap();
+    let Call::BuildPart(b) = asked.call else {
+        panic!("not a build")
+    };
+    let double::Act::Answer(built) = double::build(&b) else {
+        panic!("it was not asked to misbehave")
+    };
+    assert_eq!(built.bodies.len(), built.summary.bodies as usize);
+    let volume: f64 = built.bodies.iter().map(|b| b.volume).sum();
+    assert!((volume - built.summary.volume).abs() < 1e-3);
+    let faces = built.named.iter().filter(|n| n.kind == RefKind::Face);
+    assert_eq!(
+        faces.take(3).map(|n| n.label.as_str()).collect::<Vec<_>>(),
+        ["Tube \u{b7} start", "Tube \u{b7} end", "Tube \u{b7} side"]
+    );
+    // The fillet's edge is of no feature's making, so nothing is said of it.
+    assert!(built.features.iter().all(|f| f.lost.is_empty()));
+
+    let files = double::payload(&built);
+    let bytes: u64 = built.meshes.iter().map(|m| m.bytes).sum();
+    assert_eq!(files.len() as u64, bytes);
+    let mesh = rw_part::mesh::MeshFile::decode(&files).unwrap();
+    assert_eq!((mesh.triangles.len(), mesh.faces.len()), (12, 6));
+    assert_eq!(built.meshes[0].key, blake3::hash(&files).to_hex().as_str());
+}
+
+#[test]
+fn measuring_and_exporting_on_the_wire() {
+    let wire: Value = serde_json::from_str(include_str!("data/part_calls.json")).unwrap();
+    let build: Value = serde_json::from_str(include_str!("data/build_part.json")).unwrap();
+    let mut part = build["request"].clone();
+    for field in ["id", "deadline", "kind"] {
+        part.as_object_mut().unwrap().remove(field);
+    }
+    for exchange in wire.as_array().unwrap() {
+        // The part is the one of the other recording, not written out again.
+        let mut asked = exchange["request"].clone();
+        asked["part"] = part.clone();
+        let request: Request = serde_json::from_value(asked.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), asked);
+        let output = match request.call {
+            Call::MeasurePart(m) => Output::Measured(double::measure(&m).unwrap()),
+            Call::PickPart(p) => Output::Picked(double::pick(&p)),
+            Call::ExportPart(e) => {
+                let (said, files) = double::export(&e);
+                let bytes: u64 = said.files.iter().map(|f| f.bytes).sum();
+                assert_eq!(files.len() as u64, bytes);
+                Output::PartExported(said)
+            }
+            other => panic!("{other:?}"),
+        };
+        let reply = Reply {
+            id: request.id,
+            body: ReplyBody::Result(output),
+        };
+        assert_eq!(serde_json::to_value(&reply).unwrap(), exchange["reply"]);
+        assert_eq!(
+            serde_json::from_value::<Reply>(exchange["reply"].clone()).unwrap(),
+            reply
+        );
+    }
 }

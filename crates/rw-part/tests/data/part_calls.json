@@ -1,0 +1,104 @@
+[
+  {
+    "request": {
+      "id": 8,
+      "deadline": "call",
+      "kind": "measure_part",
+      "part": null,
+      "a": {
+        "kind": "face",
+        "name": "f6/side"
+      },
+      "b": {
+        "kind": "face",
+        "name": "f6/start"
+      }
+    },
+    "reply": {
+      "id": 8,
+      "result": {
+        "kind": "measured",
+        "distance": 2.0,
+        "angle": 90.0,
+        "radius": 1.0,
+        "area": 12.5
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 11,
+      "deadline": "call",
+      "kind": "pick_part",
+      "part": null,
+      "what": "edge",
+      "at": [
+        1.0,
+        3.0,
+        0.0
+      ]
+    },
+    "reply": {
+      "id": 11,
+      "result": {
+        "kind": "picked",
+        "found": [
+          {
+            "name": "f6/end+side",
+            "label": "Tube · end and side"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 9,
+      "deadline": "call",
+      "kind": "export_part",
+      "part": null,
+      "format": {
+        "as": "step",
+        "product": "Spacer"
+      }
+    },
+    "reply": {
+      "id": 9,
+      "result": {
+        "kind": "part_exported",
+        "files": [
+          {
+            "bytes": 131,
+            "faces_by_surface": {
+              "plane": 6
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 10,
+      "deadline": "call",
+      "kind": "export_part",
+      "part": null,
+      "format": {
+        "as": "mesh",
+        "chord_mm": 0.1
+      }
+    },
+    "reply": {
+      "id": 10,
+      "result": {
+        "kind": "part_exported",
+        "files": [
+          {
+            "body": "f6",
+            "bytes": 1094
+          }
+        ]
+      }
+    }
+  }
+]
