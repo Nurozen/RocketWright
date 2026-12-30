@@ -35,6 +35,7 @@ use rw_model::source::parse_source_with_warnings;
 use rw_model::{EvalOptions, EvaluatedModel, ModelValue, PatchError, PatchOp, SourceSet};
 use serde_json::Value;
 
+use crate::cad::{CadConfig, CadService, CadSupervisor};
 use crate::check::{Checker, StaticChecker, sort_diagnostics};
 pub use crate::history::compare::model_diff;
 use crate::history::compare::{breakdown_rows, component_marks, escape, report_rows, summary_rows};
@@ -91,6 +92,9 @@ pub struct SessionOptions {
     /// Allow writes (project files and history).
     pub writable: bool,
     pub checker: Arc<dyn Checker>,
+    /// Answers custom-part requests (default: worker processes of the program
+    /// found next to this executable, started when first needed).
+    pub cad: Arc<dyn CadService>,
     /// The queue simulations run on (shared with the caller to wait on jobs).
     pub jobs: JobQueue,
     /// Title of the snapshot step recorded on open (default: `Initial
@@ -108,6 +112,7 @@ impl SessionOptions {
             lock: LockMode::Acquire(None),
             writable: true,
             checker: Arc::new(StaticChecker),
+            cad: Arc::new(CadSupervisor::default()),
             jobs: JobQueue::default(),
             snapshot_title: None,
             snapshot_origin: Origin::Watcher,
@@ -120,6 +125,7 @@ impl SessionOptions {
             lock: LockMode::None,
             writable: false,
             checker: Arc::new(StaticChecker),
+            cad: Arc::new(CadSupervisor::default()),
             jobs: JobQueue::default(),
             snapshot_title: None,
             snapshot_origin: Origin::Watcher,
@@ -134,6 +140,19 @@ impl SessionOptions {
     pub fn with_checker(mut self, checker: Arc<dyn Checker>) -> Self {
         self.checker = checker;
         self
+    }
+
+    pub fn with_cad(mut self, cad: Arc<dyn CadService>) -> Self {
+        self.cad = cad;
+        self
+    }
+
+    /// Runs the CAD worker program at `path` instead of looking for one.
+    pub fn with_cad_worker(self, path: impl Into<PathBuf>) -> Self {
+        self.with_cad(Arc::new(CadSupervisor::new(CadConfig {
+            worker: Some(path.into()),
+            ..CadConfig::default()
+        })))
     }
 
     pub fn with_jobs(mut self, jobs: JobQueue) -> Self {
@@ -170,6 +189,7 @@ pub enum SyncOutcome {
 pub struct Session {
     root: PathBuf,
     checker: Arc<dyn Checker>,
+    cad: Arc<dyn CadService>,
     _lock: Option<ProjectLock>,
     writable: bool,
     store: TomlStore,
@@ -338,6 +358,7 @@ impl Session {
         let mut s = Session {
             root,
             checker,
+            cad: opts.cad,
             _lock: lock,
             writable: opts.writable,
             store,
@@ -402,6 +423,12 @@ impl Session {
 
     pub fn library(&self) -> &Library {
         &self.library
+    }
+
+    /// Custom-part requests. They block for as long as the kernel works: clone
+    /// this and call it after releasing a shared session's lock.
+    pub fn cad(&self) -> &Arc<dyn CadService> {
+        &self.cad
     }
 
     pub fn is_writable(&self) -> bool {

@@ -1,0 +1,117 @@
+//! A stand-in CAD worker for the supervisor's tests: the real wire, no kernel,
+//! and faults on request. Built only with the `doubles` feature, which no
+//! shipped build has.
+#![allow(clippy::disallowed_methods, clippy::disallowed_types)]
+
+use std::io::{self, Read, Write};
+use std::process::{ExitCode, exit};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+use rw_part::worker::frame::FrameLimits;
+use rw_part::worker::{Answer, CadError, CadErrorCode, Call, Identity, Output, TestCall, serve};
+
+/// The pin the supervisor's tests expect.
+const PIN: &str = "double";
+
+/// Stdin, read by a thread of its own that ends the process when the pipe
+/// closes. Without it a worker busy with a request would outlive its parent.
+struct WatchedStdin {
+    chunks: Receiver<Vec<u8>>,
+    current: io::Cursor<Vec<u8>>,
+}
+
+impl WatchedStdin {
+    fn new() -> Self {
+        let (send, chunks) = channel();
+        std::thread::spawn(move || {
+            let mut stdin = io::stdin();
+            let mut buf = vec![0; 1 << 16];
+            loop {
+                match stdin.read(&mut buf) {
+                    Ok(0) => exit(0),
+                    Ok(n) if send.send(buf[..n].to_vec()).is_ok() => {}
+                    _ => exit(1),
+                }
+            }
+        });
+        Self {
+            chunks,
+            current: io::Cursor::default(),
+        }
+    }
+}
+
+impl Read for WatchedStdin {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            match self.current.read(buf)? {
+                0 if !buf.is_empty() => match self.chunks.recv() {
+                    Ok(next) => self.current = io::Cursor::new(next),
+                    Err(_) => return Ok(0),
+                },
+                n => return Ok(n),
+            }
+        }
+    }
+}
+
+fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
+    let Call::Test(call) = call else {
+        return Err(CadError::new(
+            CadErrorCode::BadRequest,
+            format!("the stand-in worker has no `{}`", call.name()),
+        ));
+    };
+    let sleep = |ms| std::thread::sleep(Duration::from_millis(ms));
+    let done = |output| Ok((output, Vec::new()));
+    match call {
+        TestCall::Sleep { ms } => {
+            sleep(ms);
+            done(Output::Done)
+        }
+        TestCall::Allocate { mb, then_sleep_ms } => {
+            // Written, not only reserved: untouched pages take no memory.
+            held.push(vec![0xa5; (mb as usize) << 20]);
+            sleep(then_sleep_ms);
+            done(Output::Done)
+        }
+        TestCall::Panic => panic!("asked to panic"),
+        TestCall::Exit { code } => exit(code),
+        TestCall::Garbage => {
+            let mut out = io::stdout();
+            let _ = out.write_all(b"this is not a frame\n");
+            let _ = out.flush();
+            sleep(60_000);
+            done(Output::Done)
+        }
+        TestCall::Env => done(Output::Env {
+            names: std::env::vars_os()
+                .map(|(name, _)| name.to_string_lossy().into_owned())
+                .collect(),
+        }),
+        TestCall::Echo => Ok((Output::Done, payload)),
+    }
+}
+
+fn main() -> ExitCode {
+    let me = Identity {
+        kernel_pin: PIN.into(),
+        pid: std::process::id(),
+    };
+    let mut held = Vec::new();
+    let served = serve(
+        &mut WatchedStdin::new(),
+        &mut io::stdout(),
+        &me,
+        &FrameLimits::default(),
+        |call, _, payload| handle(call, payload, &mut held),
+    );
+    match served {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("rw-cad-worker-double: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

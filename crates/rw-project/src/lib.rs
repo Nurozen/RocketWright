@@ -6,6 +6,7 @@
 //! Native crate: filesystem, clock, and threads are allowed here.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+pub mod cad;
 pub mod cea_dispatch;
 pub mod cfd;
 pub mod check;
@@ -35,6 +36,7 @@ pub mod tomlpatch;
 pub mod visual;
 pub mod watch;
 
+pub use cad::{CadConfig, CadService, CadSupervisor};
 pub use check::{Checker, ResolveMotor, StaticCheckDouble, StaticChecker};
 pub use export_parts::leave_if_building;
 pub use history::History;

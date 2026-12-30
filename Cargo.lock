@@ -3087,6 +3087,8 @@ dependencies = [
  "rw-motor",
  "rw-occt-sys",
  "rw-ork",
+ "rw-part",
+ "rw-project",
  "rw-sim",
  "rw-solid",
  "rw-thermo",
