@@ -187,11 +187,29 @@ OCCT_KINDS ?= static shared
 occt:
 	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" $(if $(FORCE),FORCE=1) scripts/build-occt.sh $(OCCT_KINDS)
 
+# The CAD worker (cad/, a cargo workspace of its own on its own compiler):
+# scripts/cad/fetch.sh puts the SolidCraft source pinned in
+# third_party/solidcraft/PIN, patched, in third_party/solidcraft/src, and does
+# nothing when it is there already. The first cad-worker build compiles the
+# whole kernel and takes over an hour. cargo runs inside cad/ because rustup
+# picks the compiler by the current folder; nothing else in the repo needs
+# these targets.
+#   FORCE=1                     fetch again
+#   RW_SOLIDCRAFT_GIT=<url>     fetch from a mirror or a local clone
+.PHONY: cad-fetch cad-worker
+cad-fetch:
+	$(if $(FORCE),FORCE=1) scripts/cad/fetch.sh
+
+cad-worker: cad-fetch
+	cd cad && $(CARGO) build --release --locked
+
 # Shell tests of the scripts that act on folders outside target/: build-occt.sh
-# never replaces a folder it did not make, and an install path with spaces works.
+# never replaces a folder it did not make, and an install path with spaces works;
+# cad/fetch.sh refuses a wrong commit and a patch that does not apply.
 check-scripts:
 	scripts/step/build-occt-test.sh
 	scripts/build-occt-recipe-test.sh
+	scripts/cad/fetch-test.sh
 
 # Prerequisites run left to right (no -j): Rust, schema drift, wasm, then TS
 # (schema-check and check-ts vendor Lecturn first when its stamp is stale).
