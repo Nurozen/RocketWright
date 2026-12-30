@@ -75,7 +75,7 @@ endef
 	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
 
 help:
-	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity cad-worker cad-test"
+	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity cad-worker cad-test cad-e2e"
 	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package vendor-lecturn"
 
 env-check:
@@ -198,11 +198,13 @@ occt:
 #               refuses one made from another pin (`rocketwright cad doctor`)
 #   cad-test    cad/'s format check and tests, in the release profile so that
 #               the kernel cad-worker built is used and not compiled again
+#               (scripts/cad/test.sh)
+#   cad-e2e     the part commands of the plain CLI on the real worker
 #   FORCE=1                     fetch again
 #   RW_SOLIDCRAFT_GIT=<url>     fetch from a mirror or a local clone
 RW_CAD_TARGET = $(abspath $(or $(CARGO_TARGET_DIR),cad/target))
 RW_CAD_WORKER_BIN = $(RW_CAD_TARGET)/release/rw-cad-worker
-.PHONY: cad-fetch cad-worker cad-test
+.PHONY: cad-fetch cad-worker cad-test cad-e2e
 cad-fetch:
 	$(if $(FORCE),FORCE=1) scripts/cad/fetch.sh
 
@@ -216,7 +218,10 @@ cad-worker: cad-fetch
 
 cad-test: cad-fetch
 	cd cad && $(CARGO) fmt --check
-	cd cad && CARGO_TARGET_DIR="$(RW_CAD_TARGET)" $(CARGO) test --release --locked
+	cd cad && CARGO_TARGET_DIR="$(RW_CAD_TARGET)" CARGO="$(CARGO)" ../scripts/cad/test.sh
+
+cad-e2e: bin-plain cad-worker
+	RW_BIN="$(RW_PLAIN_BIN)" scripts/cad/real-worker.py
 
 # Shell tests of the scripts that act on folders outside target/: build-occt.sh
 # never replaces a folder it did not make, and an install path with spaces works;

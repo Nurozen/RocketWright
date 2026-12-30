@@ -7,8 +7,9 @@
 #   E2E          macOS   make wasm e2e (Playwright + Electron)
 #   STEP kernel  both    scripts/step/check.sh: OpenCascade from the pinned source,
 #                        the C++ shim and its reference solids (not yet required)
-#   CAD worker   both    cad/, the only place the CAD kernel is compiled: its tests
-#                        and `rocketwright cad doctor`
+#   CAD worker   both    cad/, the only place the CAD kernel is compiled: its tests,
+#                        `rocketwright cad doctor`, and one part built, measured
+#                        and exported by the CLI
 #   Check        Linux   the one required status: every required job passed
 name: CI
 
@@ -249,7 +250,10 @@ jobs:
 
   # The CAD worker (cad/), the only place the kernel is compiled: restored from
   # the cache or built from the pinned source (.github/actions/build-cad-worker),
-  # tested, and tried by the CLI that would start it. Required through `check`.
+  # tested, and tried by the CLI that would start it. Linking the kernel is most
+  # of the job, so two programs contain it: the worker and cad/'s one test
+  # program, which is linked unoptimised (scripts/cad/test.sh).
+  # Required through `check`.
   cad:
     name: CAD worker (${{ matrix.os }})
     strategy:
@@ -299,6 +303,9 @@ jobs:
             target/rw-plain/rocketwright cad doctor
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: The part commands on the real kernel
+        run: scripts/cad/real-worker.py
 
   # Branch protection requires this job by name, `Check`, so splitting jobs
   # needs no ruleset change: add every required job to `needs`. `always()`,

@@ -18,8 +18,9 @@ out=$(cd "$out" && pwd)
 
 part=${RW_CAD_PART:-}
 if [ -z "$part" ]; then
-  # rustup picks the kernel's compiler by the folder cargo runs in.
-  (cd "$root/cad" && cargo build --release --locked -p rw-cad --example part) || exit 2
+  # rustup picks the kernel's compiler by the folder cargo runs in. Unoptimised
+  # for the reason scripts/cad/test.sh gives.
+  (cd "$root/cad" && cargo rustc --release --locked -p rw-cad --example part -- -C opt-level=0) || exit 2
   target=$(cd "$root/cad" && cargo metadata --format-version 1 --no-deps --locked |
     sed 's/.*"target_directory":"\([^"]*\)".*/\1/')
   part="$target/release/examples/part"

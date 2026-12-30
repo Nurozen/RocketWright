@@ -12,7 +12,7 @@ Runs on every pull request and on pushes to `main`; together the jobs are
 | Schema, WASM and TypeScript | ubuntu-24.04 | `make schema-check wasm check-ts` |
 | E2E | macos-15 | `make wasm e2e` (Playwright and Electron) |
 | STEP kernel | ubuntu-24.04, macos-15 | OpenCascade from the cache or the pinned source (`setup-occt`), `make check-step`, then `scripts/step/binary.sh`: the stripped release CLI with and without STEP, at most 20 MB apart, loading only system libraries |
-| CAD worker | ubuntu-24.04, macos-15 | the kernel from the cache or compiled from the pinned source (`build-cad-worker`), `make cad-test`, then `rocketwright cad doctor` with the worker beside it; the worker is uploaded as `rw-cad-worker-<runner>` |
+| CAD worker | ubuntu-24.04, macos-15 | the kernel from the cache or compiled from the pinned source (`build-cad-worker`), `make cad-test`, then `rocketwright cad doctor` and `scripts/cad/real-worker.py` with the worker beside the CLI; the worker is uploaded as `rw-cad-worker-<runner>` |
 | Check | ubuntu-24.04 | passes only when every job above passed |
 | STEP shared | ubuntu-24.04, macos-15 | by hand only (Run workflow): `make check-step-shared`, OpenCascade as shared libraries; not in `Check` |
 

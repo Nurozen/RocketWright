@@ -535,7 +535,14 @@ current folder. How the source is pinned and patched, and how to move the pin:
   build of the CLI. The first build compiles the kernel and takes over an
   hour, two or more on a busy machine; later ones compile only our crates.
 - `make cad-test` runs `cad/`'s tests in the release profile, on the kernel
-  `make cad-worker` compiled.
+  `make cad-worker` compiled. Every program that contains the kernel takes
+  minutes to link, because the kernel's code is generated then. So `rw-cad`
+  has one test program, `tests/parts/`, and no unit tests beside its code, and
+  `scripts/cad/test.sh` links that one unoptimised.
+- `make cad-e2e` runs `scripts/cad/real-worker.py`: the plain CLI imports the
+  lit rocket's sled into a project under `/tmp`, builds, measures, edits and
+  exports it on the real worker. `--judge` has the print judge compare the
+  files with the gold ones.
 - `rocketwright cad doctor` says whether custom parts work: the pin this build
   expects, the worker it found, their handshake, the kernel's versions, and
   the volume of a cube the kernel builds. It exits 1 with a hint when they do
@@ -548,7 +555,9 @@ wire, is refused, so rebuild it when either moves.
 
 The kernel is compiled in one place in CI, the `cad` job (`releasing.md`).
 `crates/rw-project/tests/cad_worker.rs` tests how a session copes with a
-worker, on a stand-in without a kernel.
+worker, and `crates/rw-cli/tests/parts.rs` the part commands, both on a
+stand-in without a kernel. A request the stand-in answers and the worker does
+not shows only in `make cad-e2e`.
 
 Cargo looks for a crate's workspace among the manifests it has already read.
 `cad/` reads `crates/rw-part`, and so the root manifest, which must therefore
