@@ -8,9 +8,8 @@ export function slab(height = 4): PartMeshFile {
   return { ...mesh, faces: mesh.faces.map((f) => (f.name === "Slab/x1" ? { ...f, label: 'round of "Rounded edge", radius 1 mm' } : f)) };
 }
 
-/** What each mesh key holds: `slab` and `slab8` unless a test adds to it. */
+/** What each mesh key holds; `slab<height>` is made as asked. */
 export const meshes = new Map<string, PartMeshFile>([
   ["slab", slab()],
-  ["slab8", slab(8)],
 ]);
-export const meshOf = async (_http: string, _project: string, key: string): Promise<PartMeshFile | null> => meshes.get(key) ?? null;
+export const meshOf = async (_http: string, _project: string, key: string): Promise<PartMeshFile | null> => meshes.get(key) ?? (/^slab[\d.]+$/.test(key) ? slab(Number(key.slice(4))) : null);
