@@ -1529,7 +1529,12 @@ impl Session {
                 cleared = true;
             }
         }
-        if changed.is_empty() && !lib_changed {
+        // A lock that was held back by such a file, or still speaks of it.
+        let lock_behind = cleared
+            && self.external.is_empty()
+            && (self.refreshed(&self.store).is_some()
+                || (self.writable && self.lock_on_disk.is_some()));
+        if changed.is_empty() && !lib_changed && !lock_behind {
             if cleared {
                 self.report = self.check(&self.model, &self.known);
                 self.emit(SessionEvent {
@@ -1587,25 +1592,27 @@ impl Session {
             // The recorded hashes may have changed.
             self.library = Library::load(&disk.lib, manifest_lib(next.sources()));
         }
-        if let Some(lock) = &mut self.lock_on_disk {
-            // The files as they are on disk; what they lack is found below.
-            match changed.iter().find(|(p, _)| p == PART_LOCK) {
-                Some(_) => {}
-                None => match lock {
-                    Some(t) => {
-                        next_known.insert(PART_LOCK.to_owned(), t.clone());
-                    }
-                    None => {
-                        next_known.remove(PART_LOCK);
-                    }
-                },
+        if let Some(lock) = self.lock_on_disk.take()
+            && !changed.iter().any(|(p, _)| p == PART_LOCK)
+        {
+            // From the files as they are on disk; what the lock lacks is
+            // found below. It parsed when it was read.
+            match lock {
+                Some(t) if next.insert(PART_LOCK, &t).is_ok() => {
+                    next_known.insert(PART_LOCK.to_owned(), t);
+                }
+                _ => {
+                    next.remove(PART_LOCK);
+                    next_known.remove(PART_LOCK);
+                }
             }
         }
-        self.lock_on_disk = None;
         self.store = next;
         self.known = next_known;
         let names: Vec<&str> = changed.iter().map(|(p, _)| p.as_str()).collect();
-        let title = if names.is_empty() {
+        let title = if names.is_empty() && lock_behind {
+            format!("Edited {PART_LOCK}")
+        } else if names.is_empty() {
             "Library change".to_string()
         } else {
             format!("Edited {}", names.join(", "))

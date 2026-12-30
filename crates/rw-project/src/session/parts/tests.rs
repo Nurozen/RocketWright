@@ -558,6 +558,40 @@ fn a_broken_document_is_left_alone() {
     assert_eq!(volume(&s, "a"), 21e-9);
 }
 
+/// Opened on a document that does not parse, the session cannot write what it
+/// finds changed in another. It does as soon as the broken one is good again,
+/// or gone.
+#[test]
+fn a_lock_that_could_not_be_written_is_written_later() {
+    for gone in [false, true] {
+        let (d, cad, s) = project("pl-later", &[("a", plain("10 mm")), ("b", plain("3 mm"))]);
+        let good = disk(&d)[&file("a")].clone();
+        drop(s);
+        write(&d, &file("a"), "format = ");
+        write(&d, &file("b"), &plain("4 mm"));
+        let was = disk(&d)[PART_LOCK].clone();
+        let mut s = open_with(&d, &cad);
+        assert_eq!(status(&s, "b"), PartStatus::Pending);
+        assert_eq!(disk(&d)[PART_LOCK], was);
+
+        if gone {
+            std::fs::remove_file(d.path().join(file("a"))).unwrap();
+        } else {
+            write(&d, &file("a"), &good);
+        }
+        let r = s.sync_from_disk(Origin::Watcher).unwrap();
+        assert!(matches!(r, SyncOutcome::Applied(Some(_))), "{r:?}");
+        assert_eq!(s.model.parts.contains_key("a"), !gone);
+        assert_eq!(status(&s, "b"), PartStatus::Pending);
+        assert_true(&d, &s);
+        let r = s.sync_from_disk(Origin::Watcher).unwrap();
+        assert_eq!(r, SyncOutcome::Unchanged);
+        s.fill_parts().unwrap();
+        assert_eq!(status(&s, "b"), PartStatus::Current);
+        assert_true(&d, &s);
+    }
+}
+
 /// A pull that brings a document and its rows changes nothing further.
 #[test]
 fn a_lock_that_comes_with_its_documents_is_taken_as_it_is() {
