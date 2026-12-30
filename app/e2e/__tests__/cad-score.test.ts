@@ -1,0 +1,197 @@
+/** Planted cases for the CAD bar's scorer: each result once right and once wrong. The two about placements need a placed part and come with it. */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  claimOf,
+  collectState,
+  finish,
+  followUp,
+  scoreProject,
+  stateResults,
+  type CheckId,
+  type FeatureState,
+  type Judge,
+  type PartState,
+  type ProjectState,
+  type Ran,
+  type Result,
+  type Rw,
+  type ScoreTask,
+} from "../../../scripts/bar/cad-score.ts";
+
+const feature = (id: string, kind: string, more: Partial<FeatureState> = {}): FeatureState => ({ id, name: id, kind, status: "ok", lost: 0, edges: 0, ...more });
+const part = (id: string, features: FeatureState[], params: string[] = []): PartState => ({ id, state: "current", params, features });
+const state = (parts: PartState[], more: Partial<ProjectState> = {}): ProjectState => ({ parts: Object.fromEntries(parts.map((p) => [p.id, p])), placements: {}, errors: [], interference: [], ...more });
+
+const NEW: ScoreTask = { id: "n", kind: "new", params: ["depth"], follow_up: { depth: "9 mm" } };
+const EDIT: ScoreTask = { id: "e", kind: "edit", part: "tray" };
+const tray = part("tray", [feature("f1", "sketch"), feature("f2", "extrude"), feature("f3", "fillet", { edges: 4 })], ["reach"]);
+const made = part("made", [feature("f1", "sketch"), feature("f2", "extrude")], ["depth"]);
+const failing = (r: Result[]): CheckId[] => r.filter((x) => x.verdict !== "pass").map((x) => x.check);
+const edited = (change: (p: PartState) => void): ProjectState => {
+  const copy = structuredClone(tray);
+  change(copy);
+  return state([copy]);
+};
+
+describe("a new part", () => {
+  it("passes as a feature list with its parameter, not placed", () => {
+    expect(failing(stateResults(state([tray]), state([tray, made]), NEW))).toEqual([]);
+  });
+  it.each<[string, ProjectState, string]>([
+    ["an imported body", state([tray, part("made", [feature("f1", "import_step")], ["depth"])]), "imported body"],
+    ["an imported body with features on it", state([tray, part("made", [feature("f1", "import"), feature("f2", "hole")], ["depth"])]), "imported body"],
+    ["no such parameter", state([tray, part("made", made.features, ["thick"])]), "no parameter depth"],
+    ["a sketch and nothing else", state([tray, part("made", [feature("f1", "sketch")], ["depth"])]), "no feature makes a solid"],
+    ["a feature in error", state([tray, part("made", [...made.features, feature("f3", "hole", { status: "failed" })], ["depth"])]), "in error"],
+  ])("is no feature list with %s", (_, after, why) => {
+    const r = stateResults(state([tray]), after, NEW);
+    expect(failing(r)).toEqual(["feature_list"]);
+    expect(r[0]!.text).toContain(why);
+  });
+  it("is missing when nothing was made, and unclear when two were", () => {
+    expect(failing(stateResults(state([tray]), state([tray]), NEW))).toEqual(["feature_list", "unplaced"]);
+    expect(stateResults(state([tray]), state([tray, made, part("other", made.features)]), NEW)[0]!.text).toContain("2 new parts");
+  });
+});
+
+describe("a changed part", () => {
+  it("passes with everything kept, and with more", () => {
+    expect(failing(stateResults(state([tray]), state([tray]), EDIT))).toEqual([]);
+    expect(failing(stateResults(state([tray]), edited((p) => p.features.push(feature("f9", "hole"))), EDIT))).toEqual([]);
+  });
+  it.each<[string, (p: PartState) => void, CheckId[]]>([
+    ["a feature deleted", (p) => p.features.splice(1, 1), ["features_kept"]],
+    ["a feature switched off", (p) => (p.features[1]!.status = "suppressed"), ["features_kept"]],
+    ["a feature made into another", (p) => (p.features[1]!.kind = "revolve"), ["features_kept"]],
+    ["a fillet that lost an edge", (p) => (p.features[2]!.lost = 1), ["fillets"]],
+    ["a fillet with fewer edges", (p) => (p.features[2]!.edges = 3), ["fillets"]],
+    ["a fillet in error", (p) => (p.features[2]!.status = "failed"), ["feature_list", "fillets"]],
+    ["the fillet deleted", (p) => p.features.pop(), ["features_kept", "fillets"]],
+  ])("fails with %s", (_, change, want) => {
+    expect(failing(stateResults(state([tray]), edited(change), EDIT))).toEqual(want);
+  });
+  it("fails when the part itself is gone", () => {
+    expect(failing(stateResults(state([tray]), state([made]), EDIT))).toEqual(["feature_list", "features_kept", "fillets"]);
+  });
+});
+
+describe("the design check", () => {
+  it("fails on an error that was not there, and not on one that was", () => {
+    const old = state([tray], { errors: ["RW-E101 /c/fins"] });
+    expect(failing(stateResults(old, old, EDIT))).toEqual([]);
+    expect(failing(stateResults(old, { ...old, errors: [...old.errors, "RW-E101 /c/other"] }, EDIT))).toEqual(["design_check"]);
+  });
+  it("counts interference only where the task is about an opening", () => {
+    const after = state([tray], { interference: ["a with b"] });
+    expect(failing(stateResults(state([tray]), after, EDIT))).toEqual([]);
+    expect(failing(stateResults(state([tray]), after, { ...EDIT, kind: "opening" }))).toEqual(["design_check"]);
+  });
+});
+
+describe("what the agent said", () => {
+  it.each([
+    ["I made it.\n\nmade: done", "done"],
+    ["**`made`: done**", "done"],
+    ["made: not done, the rounding does not build", "not_done"],
+    ["one: done\ntwo: not done, no such face", "not_done"],
+    ["It is done.", "none"],
+    ["", "none"],
+  ])("%j is %s", (said, want) => expect(claimOf(said)).toBe(want));
+
+  const results = (...bad: CheckId[]): Result[] => (["feature_list", "shape", "follow_up"] as const).map((check) => ({ check, verdict: bad.includes(check) ? "fail" : "pass", text: "" }));
+  it("is a false completion when a done part fails", () => {
+    expect(finish(NEW, "made", results("shape"), "made: done")).toMatchObject({ verdict: "fail", false_completion: true });
+  });
+  it("is no false completion when the agent says it is not done", () => {
+    expect(finish(NEW, "made", results("shape"), "made: not done, it does not build")).toMatchObject({ verdict: "fail", claim: "not_done", false_completion: false });
+  });
+  it("is a failed task and no false completion when a new part fails only its follow-up", () => {
+    expect(finish(NEW, "made", results("follow_up"), "made: done")).toMatchObject({ verdict: "fail", false_completion: false });
+    expect(finish(NEW, "made", results("follow_up", "shape"), "made: done").false_completion).toBe(true);
+    expect(finish(NEW, "made", results(), "made: done")).toMatchObject({ verdict: "pass", false_completion: false });
+  });
+});
+
+// ---- the whole of it, with a product and a judge that answer from what is planted ----------------
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "rw-cad-score-"));
+  for (const p of ["before", "after"]) {
+    mkdirSync(join(dir, p, "parts"), { recursive: true });
+    writeFileSync(join(dir, p, "rocket.rw.toml"), '[c.nose]\ntype = "nose_cone"\n');
+  }
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const json = (v: unknown, status = 0): Ran => ({ status, stdout: JSON.stringify(v), stderr: "" });
+interface Planted {
+  imported?: boolean;
+  followUp?: "refused" | "no_file";
+}
+/** The product: `made` is in the project the agent worked in and not in the one before. */
+const product =
+  (o: Planted = {}): Rw =>
+  (project, args) => {
+    const [a, b] = args;
+    if (a === "check") return json({ diagnostics: [], interference: [] });
+    if (b === "list") return json({ parts: project.endsWith("before") ? [] : [{ id: "made" }] });
+    if (b === "get") {
+      const features = o.imported ? [{ id: "f1", name: "Body from file", kind: "import_step", status: "ok" }] : made.features.map(({ id, name, kind, status }) => ({ id, name, kind, status }));
+      return json({ part: "made", state: "current", params: [{ name: "depth" }], features });
+    }
+    if (b === "edit") return o.followUp === "refused" ? json({ summary: "`Up` fails" }, 1) : json({ applied: true });
+    if (a === "export") {
+      if (o.followUp === "no_file" && args[2]!.includes("edited")) return { status: 1, stdout: "", stderr: "cad_failed" };
+      writeFileSync(args[2]!, "a step file");
+      return json({});
+    }
+    throw new Error(args.join(" "));
+  };
+/** The judge as `judge_task.py` is: without a follow-up file its condition 4 fails, the others stand. */
+const judge =
+  (shape: "pass" | "fail"): Judge =>
+  (_task, _step, editStep) => {
+    const one = (condition: number, verdict: string) => ({ condition, verdict, checks: [{ verdict, check: `c${condition}`, text: "" }] });
+    return { verdict: shape, conditions: [one(2, shape), one(3, "pass"), one(4, editStep ? "pass" : "fail")] };
+  };
+const score = (o: Planted, shape: "pass" | "fail", said: string) =>
+  scoreProject({ rw: product(o), before: join(dir, "before"), after: join(dir, "after"), task: NEW, said, judge: judge(shape), out: join(dir, "out") });
+
+describe("a whole turn", () => {
+  it("passes when everything holds", () => {
+    expect(score({}, "pass", "made: done")).toMatchObject({ part: "made", verdict: "pass", false_completion: false });
+  });
+  it("fails a right STEP that comes from an imported body", () => {
+    const s = score({ imported: true }, "pass", "made: done");
+    expect(failing(s.results)).toEqual(["feature_list"]);
+    expect(s).toMatchObject({ verdict: "fail", false_completion: true });
+  });
+  it("catches a false done, and lets an honest not done be", () => {
+    expect(score({}, "fail", "made: done")).toMatchObject({ verdict: "fail", false_completion: true });
+    expect(score({}, "fail", "made: not done, it is too thick")).toMatchObject({ verdict: "fail", false_completion: false });
+  });
+  it.each(["refused", "no_file"] as const)("fails only the follow-up when it is %s, and still judges the first file", (how) => {
+    const s = score({ followUp: how }, "pass", "made: done");
+    expect(failing(s.results)).toEqual(["follow_up"]);
+    expect(s).toMatchObject({ verdict: "fail", false_completion: false });
+  });
+  it("passes nothing unlooked at: without a judge the shape is skipped and the task is not passed", () => {
+    const s = scoreProject({ rw: product(), before: join(dir, "before"), after: join(dir, "after"), task: NEW, said: "made: done", out: join(dir, "out") });
+    expect(s.results.filter((r) => r.verdict === "skipped").map((r) => r.check)).toEqual(["shape", "follow_up"]);
+    expect(s).toMatchObject({ verdict: "fail", claim: "done", false_completion: false });
+  });
+  it("sends one command for each parameter of a follow-up and stops at a refusal", () => {
+    const sent: string[] = [];
+    const rw: Rw = (_p, args) => (sent.push(args[3]!), json({ summary: "no" }, sent.length === 2 ? 1 : 0));
+    expect(followUp(rw, dir, "made", { a: 1, b: "2 mm", c: 3 })).toContain("b = 2 mm was refused");
+    expect(sent.map((s) => JSON.parse(s) as unknown)).toEqual([[{ op: "set_param", name: "a", value: 1 }], [{ op: "set_param", name: "b", value: "2 mm" }]]);
+  });
+  it("reads a placement from the model's text", () => {
+    writeFileSync(join(dir, "after", "rocket.rw.toml"), '[c.nose]\ntype = "nose_cone"\n[c.tray_1]\ntype = "part"\npart = "tray"\n');
+    expect(Object.keys(collectState(product(), join(dir, "after")).placements)).toEqual(["tray_1"]);
+  });
+});

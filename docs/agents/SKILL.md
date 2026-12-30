@@ -38,7 +38,9 @@ flies them. The full briefing is [rocketwright-model.md](rocketwright-model.md).
 It covers the format, units, expressions, the anchor table for each component
 type, the MCP tools, and five worked edits. The code table is
 [diagnostics.md](diagnostics.md). Read the briefing before your first edit
-in a session.
+in a session. To model a solid part of your own (a bracket, a sled, a shroud),
+read [custom-parts.md](custom-parts.md) first: the working loop, and worked
+examples.
 
 MCP tool names in these docs are bare (design_check). A host may add a
 prefix; in Lecturn every tool is `rw_<tool>` (rw_design_check, for Claude
@@ -61,6 +63,21 @@ provider:
 - Call rw_design_check after every edit and fix errors first. Never claim an
   edit, design, or simulation succeeded without a passing check (and, for a
   simulation, a complete run).
+- A custom part is a solid no component type describes (a bracket, a sled,
+  a shroud): a list of features in parts/<id>.part.toml. Read it with
+  rw_part_get and change it only with rw_part_edit; rw_part_help has the
+  fields of every op and kind of feature.
+- Work on a custom part in this order. Read what is there. Work out the
+  bodies, volume and size the result must have. Send the whole change as one
+  rw_part_edit with those numbers in expect. Look at what the reply says
+  changed. Check the sizes that matter with rw_part_measure, then the rocket
+  with rw_design_check. Only then report the part done, naming what you
+  verified. If it does not build, or a number is not as asked, say that it is
+  not done and why.
+- Leave a new part out of the rocket unless the person wants it in. After
+  placing or moving parts, check for interference, for fit, and that wire
+  holes, vent holes and the way to fasteners stay clear; fix what you find or
+  report it.
 - Look with rw_render, rw_viewport_render (the live viewport), or
   rw_plot_render (a Results plot).
 - rw_simulate returns a job_id: poll rw_job_status until complete or
@@ -238,11 +255,12 @@ rw run summary baseline --fields apogee,max_velocity,time_to_apogee
    ln -s "$PWD/docs/agents" <project>/.claude/skills/rocketwright
    ```
 
-   Claude Code loads `SKILL.md`. It reads `rocketwright-model.md` and
-   `diagnostics.md` from the same directory on demand.
+   Claude Code loads `SKILL.md`. It reads `rocketwright-model.md`,
+   `custom-parts.md` and `diagnostics.md` from the same directory on demand.
 3. Check it: `rw --version`, then the quick start above in an empty directory.
 
 The briefing is verified in this repository by `cargo xtask docs-check`. It
 runs every `rw` block in this file and the briefing on a temp project, checks
 the stated exit codes, and checks that every `rw` command and flag mentioned
-exists.
+exists. `make docs-check` also runs the worked examples of `custom-parts.md`
+where a CAD worker is installed.

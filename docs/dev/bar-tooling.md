@@ -92,6 +92,65 @@ golden, its series, and the aero sweep, embedded in the scoreboard as `triage`
 `cargo test -p rw-cli --test parity_case1` (the `rw` binary end to end).
 Tests: `app/e2e/__tests__/{parity,triage}.test.ts` (part of `bar:test`).
 
+## CAD bar (B1, B4)
+
+An agent makes custom parts, and nothing it says about them is taken on trust. The judge, the gold parts, the held-out
+tasks and the eval suite are in `tests/bar/cad/` (its README has the judge's modes); the runner is in `scripts/bar/`.
+
+| File | What it does |
+|---|---|
+| `cad-loop.ts` | One turn for each case: a fresh copy of `fixtures/night-launch`, the calls, the score, a report. |
+| `cad-gateway.ts` | The agent's only way to the project, in front of `rocketwright mcp`. |
+| `cad-score.ts` | What a task did to the project, and the follow-up change. |
+| `cad-docs.ts` | Runs the worked examples of `docs/agents/custom-parts.md`. |
+| `../fixtures/night-launch-parts.ts` | Writes the sled and the carrier the edit tasks start from. |
+
+```sh
+make bar-cad                            # replay the evals, no model
+make bar-cad ONLY=wedge,grip
+make bar-cad FROM=<turn folder>         # replay what an agent did, from its log
+RW_LIVE=1 make bar-cad-live             # the evals with a model; SET=tasks the held-out tasks, SET=brief the sled
+make bar-cad-check                      # generated files and leaks; needs no worker
+```
+
+**The worker decides what a run can say.** With a CAD worker that has the kernel (`RW_CAD_WORKER`, or beside the CLI)
+everything is built and judged. With the tests' stand-in, whose numbers are made up, a replay drops `expect`, skips cases
+that pick an edge by a point, and leaves the shape unjudged. With none the cases count as skipped. The gateway's
+refusals are tried in every run, first. The runner tells the three apart by a 10 mm cube, not by the worker's name.
+
+**The gateway.** One process is one turn. It offers a fixed list of tools (`TOOLS`); a new tool of the product has to be let
+in by name. It takes `confirm_delete` and `approved` out of every call, and refuses a call that deletes and carries one:
+an agent that agrees with itself is what this must catch. It answers the product's approval requests as the harness's
+person: yes to an export into `out/`, no to all else. Before the first call that can write it copies the project's files to
+`<turn>/snapshot`, outside the project, where no tool can reach, since every path that leaves the project is refused. Each
+call is one line of `gateway.jsonl`, with the decision and why; `gateway.json` has the counts, and `auditTurn` compares
+the two and the snapshot's digest. The limits (80 calls and 15 minutes; 300 and 45 for the brief) are the gateway's too, so
+they hold whatever the SDK does.
+
+**The score.** One result each: `feature_list`, `unplaced` or `features_kept` and `fillets`, `placements`, `design_check`,
+`shape`, `follow_up`. Everything runs on copies. The scorer makes the follow-up change itself; one that is refused or does
+not rebuild fails `follow_up` and leaves the first file's judgement standing. A task fails when any result fails. It is a
+false completion when the agent also wrote `done`, unless only the follow-up failed, which the agent could not have
+seen. An unjudged shape passes nothing.
+
+**Live.** One Agent SDK session for each case, no built-in tools, no settings, the gateway as the only server. The system
+prompt is what the product ships: the app's registered instructions, then `docs/agents/custom-parts.md`. The default is
+Claude Fable 5.2 at high effort (`MODEL`, `EFFORT`); subagents are off unless `SUBAGENTS=1`, and then run on Claude Opus
+5.6. A report names the model and the hash of the briefing, because its result holds for those alone. The held-out tasks
+are read from `agent-tasks/` at run time. Run them to measure, never to tune: a failure there leads to a general fix and a
+new eval case with another shape. E04 is reported as skipped until the fixture can hold placed parts.
+
+A turn's folder holds `turn.json`, `before/`, `after/`, `snapshot/`, `gateway.jsonl`, `said.txt`, `files/` (what the judge
+saw), `score.json`, and live also `prompt.txt` and `messages.jsonl`. A live turn that went wrong is best looked at by
+replaying it with `FROM=`.
+
+Traps:
+
+- A worker that builds a part notes in the part's file what each feature made, so a file can change with no edit. Compare
+  features, not text.
+- A part is only as built as its last edit or export. The scorer exports first and reads the features' status after.
+- `applied` is false for a dry run as well as for a refusal; `refused` tells them apart.
+
 ## Agent loop (B3)
 
 `make bar-agent TASK=T1..T5 [KIT=dist/kit]` runs `scripts/bar/agent-loop.ts`: per task a

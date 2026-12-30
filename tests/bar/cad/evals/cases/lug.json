@@ -1,0 +1,195 @@
+{
+ "id": "lug",
+ "title": "A half-round lug",
+ "kind": "new",
+ "part": "lug",
+ "params": [
+  "gauge"
+ ],
+ "follow_up": {
+  "gauge": "8 mm"
+ },
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A lifting lug in the shape of half a disc: 25 mm radius, cut straight across its middle, 5 mm thick. A 9 mm eye goes through it on its line of symmetry, with its centre 10 mm from the straight edge. Thickness is `gauge`.",
+ "picks": false,
+ "replay": [
+  {
+   "tool": "part_list",
+   "args": {}
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "lug",
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Lifting lug",
+      "description": "Glued to the stand."
+     },
+     {
+      "op": "set_param",
+      "name": "gauge",
+      "value": "5 mm"
+     },
+     {
+      "op": "add_feature",
+      "name": "Lug outline",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xy"
+       },
+       "entities": [
+        {
+         "id": "m",
+         "type": "point",
+         "at": [
+          0,
+          0
+         ]
+        },
+        {
+         "id": "a",
+         "type": "point",
+         "at": [
+          25,
+          0
+         ]
+        },
+        {
+         "id": "b",
+         "type": "point",
+         "at": [
+          -25,
+          0
+         ]
+        },
+        {
+         "id": "p",
+         "type": "point",
+         "at": [
+          0,
+          10
+         ]
+        },
+        {
+         "id": "flat",
+         "type": "line",
+         "start": "b",
+         "end": "a"
+        },
+        {
+         "id": "bow",
+         "type": "arc",
+         "center": "m",
+         "start": "a",
+         "end": "b"
+        },
+        {
+         "id": "eye",
+         "type": "circle",
+         "center": "p",
+         "radius": 4.5
+        }
+       ],
+       "constraints": [
+        {
+         "type": "coincident",
+         "of": [
+          "m",
+          "origin"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "flat"
+         ]
+        },
+        {
+         "type": "midpoint",
+         "of": [
+          "m",
+          "flat"
+         ]
+        },
+        {
+         "type": "coincident",
+         "of": [
+          "p",
+          "y_axis"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Bow radius",
+         "type": "radius",
+         "of": [
+          "bow"
+         ],
+         "value": "25 mm"
+        },
+        {
+         "name": "Eye",
+         "type": "diameter",
+         "of": [
+          "eye"
+         ],
+         "value": "9 mm"
+        },
+        {
+         "name": "Eye from the flat",
+         "type": "distance",
+         "of": [
+          "p",
+          "x_axis"
+         ],
+         "value": "10 mm",
+         "along": "shortest"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Lug",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "Lug outline"
+       },
+       "distance": "= params.gauge"
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 4590.6523,
+     "volume_within_pct": 0.01
+    },
+    "label": "A half-round lug"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "lug",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "lug",
+    "path": "out/lug.step"
+   }
+  }
+ ],
+ "said": "lug: done"
+}

@@ -1,0 +1,10 @@
+name = "I261 flight"
+config = "i261"
+
+[launch]
+rail_length = "1.8 m"
+rod_angle = "3 deg"
+
+[wind]
+speed = "2 m/s"
+direction = "270 deg"

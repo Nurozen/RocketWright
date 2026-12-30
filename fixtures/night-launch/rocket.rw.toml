@@ -1,0 +1,190 @@
+# Night launch, nose to tail: nosecone, clear payload section, electronics bay
+# (63 mm bore, 200 mm free between its couplers), and an airframe with the
+# parachute, the motor mount and the fins.
+name = "Night launch"
+
+[c.nose]
+type = "nose_cone"
+name = "Nosecone"
+material = "polystyrene"
+finish = "smooth_paint"
+appearance = { preset = "composite_white" }
+shape = "ogive"
+length = "200 mm"
+od = "66 mm"
+thickness = "2 mm"
+shoulder = { length = "50 mm", od = "63 mm", thickness = "2 mm" }
+
+# The clear tube that lights are to shine through. The coupler below reaches
+# 20 mm into it and leaves 58 mm clear across.
+[c.payload_tube]
+type = "body_tube"
+name = "Clear payload tube"
+attach = { to = "nose.base" }
+material = "polycarbonate"
+finish = "polished"
+appearance = { preset = "clear_polycarbonate" }
+length = "300 mm"
+od = "66 mm"
+id = "63 mm"
+
+[c.payload_coupler]
+type = "coupler"
+name = "Payload coupler"
+attach = { to = "payload_tube.aft", at = "fore", offset = "-20 mm" }
+material = "phenolic"
+length = "60 mm"
+od = "63 mm"
+id = "58 mm"
+
+[c.electronics_bay]
+type = "body_tube"
+name = "Electronics bay"
+attach = { to = "payload_tube.aft" }
+material = "phenolic"
+finish = "smooth_paint"
+appearance = { preset = "composite_gray" }
+length = "280 mm"
+od = "66 mm"
+id = "63 mm"
+
+[c.bay_coupler]
+type = "coupler"
+name = "Bay coupler"
+attach = { to = "electronics_bay.aft", at = "fore", offset = "-40 mm" }
+material = "phenolic"
+length = "80 mm"
+od = "63 mm"
+id = "58 mm"
+
+[c.bay_bulkhead]
+type = "bulkhead"
+name = "Bay bulkhead"
+attach = { to = "bay_coupler.aft", at = "aft" }
+material = "plywood"
+length = "5 mm"
+od = "58 mm"
+
+[c.airframe]
+type = "body_tube"
+name = "Airframe"
+attach = { to = "electronics_bay.aft" }
+material = "phenolic"
+finish = "smooth_paint"
+appearance = { preset = "composite_white" }
+length = "560 mm"
+od = "66 mm"
+id = "63 mm"
+
+[c.cord]
+type = "shock_cord"
+name = "Shock cord"
+attach = { to = "airframe.fore", at = "attach", offset = "50 mm" }
+material = "tubular_nylon"
+cord_length = "3 m"
+packed_length = "50 mm"
+packed_diameter = "50 mm"
+
+[c.chute]
+type = "parachute"
+name = "Parachute"
+attach = { to = "airframe.fore", at = "attach", offset = "105 mm" }
+material = "ripstop_nylon"
+appearance = { preset = "nylon_orange" }
+diameter = "900 mm"
+cd = 0.8
+line_count = 8
+line_length = "900 mm"
+line_material = "shroud_line"
+packed_length = "120 mm"
+packed_diameter = "55 mm"
+
+[c.mount]
+type = "inner_tube"
+name = "Motor mount"
+attach = { to = "airframe.aft", at = "aft" }
+material = "phenolic"
+length = "280 mm"
+od = "41.4 mm"
+id = "38.4 mm"
+motor_mount = true
+
+[c.ring_fore]
+type = "centering_ring"
+name = "Forward centering ring"
+attach = { to = "mount.fore", at = "fore", offset = "10 mm" }
+material = "plywood"
+length = "5 mm"
+id = "41.4 mm"
+
+[c.ring_aft]
+type = "centering_ring"
+name = "Aft centering ring"
+attach = { to = "airframe.aft", at = "aft" }
+material = "plywood"
+length = "5 mm"
+id = "41.4 mm"
+
+[c.fins]
+type = "trapezoidal_fin_set"
+name = "Fins"
+attach = { to = "airframe.aft", at = "root_te" }
+material = "plywood"
+appearance = { preset = "composite_white" }
+count = 4
+root_chord = "120 mm"
+tip_chord = "60 mm"
+span = "80 mm"
+sweep = "60 mm"
+thickness = "3 mm"
+cross_section = "rounded"
+
+[c.button_fore]
+type = "rail_button"
+name = "Forward rail button"
+attach = { to = "airframe.fore", at = "fore", offset = "240 mm", spin = "45 deg" }
+material = "acetal"
+od = "11 mm"
+id = "6 mm"
+height = "8 mm"
+
+[c.button_aft]
+type = "rail_button"
+name = "Aft rail button"
+attach = { to = "airframe.aft", at = "aft", offset = "-15 mm", spin = "45 deg" }
+material = "acetal"
+od = "11 mm"
+id = "6 mm"
+height = "8 mm"
+
+[materials.acetal]
+density = "1420 kg/m^3"
+
+# For printed parts.
+[materials.petg]
+density = "1270 kg/m^3"
+
+[materials.phenolic]
+density = "950 kg/m^3"
+
+[materials.plywood]
+density = "680 kg/m^3"
+
+[materials.polycarbonate]
+density = "1200 kg/m^3"
+
+[materials.polystyrene]
+density = "1050 kg/m^3"
+
+[materials.ripstop_nylon]
+surface_density = "67 g/m^2"
+
+[materials.shroud_line]
+line_density = "1.8 g/m"
+
+[materials.tubular_nylon]
+line_density = "13 g/m"
+
+[[assert]]
+id = "stable"
+expr = "stability.liftoff >= 1 cal"
