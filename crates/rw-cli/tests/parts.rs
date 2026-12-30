@@ -250,6 +250,110 @@ fn a_part_is_exported_by_any_build() {
     assert!(s.stop().success());
 }
 
+/// Changes the document as an editor would.
+fn by_hand(p: &TempProject, from: &str, to: &str) {
+    let path = p.0.join("parts/tube.part.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from), "{text}");
+    std::fs::write(&path, text.replace(from, to)).unwrap();
+}
+
+fn said(o: &Output) -> String {
+    String::from_utf8(o.stdout.clone()).unwrap()
+}
+
+/// A part that a read had built is current from then on, in every command.
+#[test]
+fn a_read_keeps_what_it_had_built() {
+    let p = project_with_tube();
+    let state = || {
+        let list = stdout_json(&rw_ok(&p.0, &["part", "list", "--json"]));
+        let get = stdout_json(&rw_ok(&p.0, &["part", "get", "tube", "--json"]));
+        assert_eq!(list["parts"][0]["state"], get["state"]);
+        let state = get["state"].as_str().unwrap().to_owned();
+        (state, get["revision"].clone())
+    };
+    let commands: [&[&str]; 4] = [
+        &["part", "measure", "tube", "--json"],
+        &["part", "names", "tube", "--json"],
+        &["export", "stl", "exports/t.stl", "--part", "tube", "--json"],
+        &["part", "build", "--json"],
+    ];
+    for (n, args) in commands.into_iter().enumerate() {
+        // 30 mm, 31 mm: the bore is 20 mm too.
+        let was = [20, 30, 31, 32][n];
+        let height = |h: usize| format!("[params.height]\nvalue = \"{h} mm\"");
+        by_hand(&p, &height(was), &height(30 + n));
+        assert_eq!(state().0, "pending", "{args:?}");
+        let o = rw_ok(&p.0, args);
+        let (now, revision) = state();
+        assert_eq!(now, "current", "{args:?}: {}", stderr(&o));
+        // The revision a read answers with can be edited from.
+        let read_at = &stdout_json(&o)["revision"];
+        assert!(read_at.is_null() || *read_at == revision, "{args:?}");
+    }
+    // Trying an export writes nothing, so it keeps nothing.
+    by_hand(&p, "33 mm", "34 mm");
+    let before = sources(&p);
+    rw_ok(&p.0, &["export", "stl", "--part", "tube", "--dry-run"]);
+    assert_eq!(sources(&p), before);
+    assert!(said(&rw_ok(&p.0, &["part", "list"])).contains("rw part build"));
+    // Nor is there anything to keep without a worker, and `build` says so.
+    by_hand(&p, "34 mm", "35 mm");
+    let o = part_with(NO_WORKER, &p.0, &["part", "build"], 1);
+    assert!(said(&o).contains("rw cad doctor"), "{}", said(&o));
+}
+
+/// The text says what the JSON says, and the JSON's units are those its field
+/// names have.
+#[test]
+fn numbers_of_a_part_are_in_mm_everywhere() {
+    let p = project_with_tube();
+    let measure = |more: &[&str]| rw_ok(&p.0, &[&["part", "measure", "tube"], more].concat());
+    let json = stdout_json(&measure(&["--json"]));
+    let volume = json["numbers"]["volume_mm3"].as_f64().unwrap();
+    let text = said(&measure(&[]));
+    let shown = text.split(", ").nth(1).unwrap().trim_end_matches(" mm^3");
+    let off = shown.parse::<f64>().unwrap() - volume;
+    assert!(off.abs() < 0.0051, "{text}: {volume}");
+    let commands: [&[&str]; 4] = [
+        &["part", "measure", "tube"],
+        &["part", "get", "tube"],
+        &["part", "list"],
+        &["export", "stl", "exports/t.stl", "--part", "tube"],
+    ];
+    for args in commands {
+        let v = stdout_json(&rw_ok(&p.0, &[args, &["--json"]].concat()));
+        assert_eq!(v["units"]["volume"], "mm^3", "{args:?}");
+        assert_eq!(v["units"]["length"], "mm", "{args:?}");
+    }
+    // An edit has the check of the rocket beside them, which is SI.
+    let ops = r#"[{"op":"describe_part","description":"x"}]"#;
+    let v = stdout_json(&rw_ok(&p.0, &["part", "edit", "tube", ops, "--json"]));
+    assert!(v["units"]["delta"].as_str().unwrap().contains("SI"), "{v}");
+    // The short form names the sizes.
+    let o = said(&rw_ok(&p.0, &["part", "get", "tube", "--outline"]));
+    assert!(o.contains("Bore = 20 mm"), "{o}");
+    assert!(o.contains("distance = params.height (20)"), "{o}");
+}
+
+/// `rw export --help` is true of a custom part too.
+#[test]
+fn the_help_of_export_has_the_defaults_of_a_part() {
+    let p = project_with_tube();
+    let help = said(&rw_ok(&p.0, &["export", "--help"]));
+    let help = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    let args = ["export", "stl", "--part", "tube", "--dry-run", "--json"];
+    let used = stdout_json(&rw_ok(&p.0, &args))["options"].clone();
+    assert_eq!(used["placement"], "design");
+    assert!(
+        help.contains("always where it was drawn (`design`)"),
+        "{help}"
+    );
+    let tolerance = format!("{}mm for a custom part", used["tolerance_mm"]);
+    assert!(help.contains(&tolerance), "{help}");
+}
+
 /// A model is read while a part takes its time.
 #[test]
 fn a_read_does_not_wait_for_a_long_build() {

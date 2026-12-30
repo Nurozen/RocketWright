@@ -12,8 +12,8 @@ describe("duplicateOps", () => {
   it("makes the part again in the order of its ids, all of it", () => {
     expect(ops({ ...plate(), description: "A lid" })).toEqual([
       { op: "create_part", name: "Copy", description: "A lid" },
-      { op: "set_param", name: "width", value: "40 mm", kind: "length", description: "Across the plate" },
-      { op: "set_param", name: "half", value: "= params.width / 2", kind: "length" },
+      { op: "set_param", name: "width", value: "40 mm", kind: "length", add: true, description: "Across the plate" },
+      { op: "set_param", name: "half", value: "= params.width / 2", kind: "length", add: true },
       { op: "add_feature", name: "Outline", feature: { kind: "sketch", on: { plane: "xy" } } },
       { op: "edit_sketch", feature: "f1", entities: [{ id: "p2", type: "point", at: [0, 0] }] },
       { op: "edit_sketch", feature: "f1", entities: [{ id: "c3", type: "circle", center: "p2", radius: 20 }] },

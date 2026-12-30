@@ -40,7 +40,7 @@
     {
       "name": "export_file",
       "title": "Export file",
-      "input": "sha256:19ed523debe2376813f27d042d1f6da6069a5411b2baf98da4e894128bde3191",
+      "input": "sha256:af07fd658bb8c0db4707b2053cb4d9f5a988a07f0763f9775ed046dd696aa2ae",
       "output": "sha256:a34d8e1a3d1af037de13b336998a19ca799e9e5d680bcf76c42e9529f7934b8a"
     },
     {
@@ -130,14 +130,14 @@
     {
       "name": "part_edit",
       "title": "Edit custom part",
-      "input": "sha256:ccccd4b01bea0dc0efdba8642ceac2f3bc3c235742b51affe5c492ff0284ec66",
+      "input": "sha256:e5e651df8e0c75c1d25579fbae8a96622dbed5a0baf9122eee0383ca49061459",
       "output": "sha256:0e8561dad1ddcb35de0826cbaa4bc038ff346af79fd14e468f188ec647acf238"
     },
     {
       "name": "part_get",
       "title": "Read custom part",
-      "input": "sha256:aa2a072531e63b5bf876b73ccc631f13852f4f324c92336306bb58a3221430d0",
-      "output": "sha256:d32176ff97a30d1a253d4493874a374ba1fa3b2774c8f39dc8fca4cf7db0bf70"
+      "input": "sha256:9b933f37d536fcfa931fa1575fc51161017bc6b8b116eb793510d920345b0541",
+      "output": "sha256:c1c1fdbb9114cd2666c09ff7886e0e196cd9a61ff8c4990f1d4553f3bdb9f12c"
     },
     {
       "name": "part_help",

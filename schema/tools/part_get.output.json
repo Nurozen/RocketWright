@@ -205,6 +205,13 @@
             "format": "double"
           },
           "description": "What its expressions come to, by the field's pointer in `fields`\n(`/distance`, `/dimensions/0/value`), in mm, degrees or plain numbers."
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartFeatureValue"
+          },
+          "description": "With `outline`: the sizes it has. Those of a sketch are its dimensions,\nby the name `edit_sketch` takes in `set`; those of another feature are\nits fields, by the name `change_feature` takes in `set`. A field at its\ndefault is left out."
         }
       },
       "required": [
@@ -266,6 +273,30 @@
         "label"
       ],
       "description": "Something a reference may have meant."
+    },
+    "PartFeatureValue": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "description": "As it is written: `\"54 mm\"`, `4`, `\"= params.width / 2\"`."
+        },
+        "resolved": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "What an expression comes to, in mm, degrees or as a plain number."
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "description": "One size of a feature."
     },
     "PartNumbers": {
       "type": "object",

@@ -14,8 +14,11 @@
 //!   command is run again from the start on the project as it then is
 //!   ([`drive`]). What it needs is then in the cache, unless the project moved
 //!   under it. Document and rows are one step.
-//! - **Reading never builds.** A sync, an open, an import leave their rows
-//!   pending. The [`filler`](fill) builds them later, in steps of their own.
+//! - **Taking a change in never builds.** A sync, an open, an import leave
+//!   their rows pending. The [`filler`](fill) builds them later, in steps of
+//!   their own. A command that needs the finished shape (`part_names`,
+//!   `part_measure`, an export) has it built then, and files the row the same
+//!   way.
 //!
 //! A build that ends in a fault (no worker, a crash, a deadline) has written
 //! nothing: nothing is written before every result is there.

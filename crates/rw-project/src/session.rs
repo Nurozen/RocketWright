@@ -674,6 +674,11 @@ impl Session {
             Command::PartEdit(i) => Response::PartEdit(self.part_edit(i, ctx)?),
             Command::PartMeasure(i) => Response::PartMeasure(self.part_measure(i)?),
             Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
+            Command::PartBuild(_) => {
+                self.require_writable()?;
+                self.fill_parts()?;
+                Response::PartBuild(self.part_list())
+            }
             Command::CadDoctor(_) => Response::CadDoctor(crate::cad::doctor(self.cad.as_ref())),
             Command::Fmt(i) => Response::Fmt(self.fmt(i, ctx)?),
             Command::EngineDesign(i) => Response::EngineDesign(self.engine_design(&i.engine)?),

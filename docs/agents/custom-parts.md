@@ -9,8 +9,9 @@ Lecturn part_edit is rw_part_edit.
 ## The working loop
 
 1. **Read.** part_list says which parts there are. For a part that exists,
-   part_get gives its parameters, its features and their status, and its
-   `revision`. For a kind of feature you have not used in this session,
+   part_get with `outline: true` gives its parameters, its features and their
+   status, every size that can be changed, and its `revision`; without it, all
+   that each feature holds. For a kind of feature you have not used in this session,
    part_help with its name gives the fields and an example. Read what the part
    has to fit with model_get, and take sizes from there, not from memory.
 2. **State expectations.** Work out what the result must be before you send
@@ -21,8 +22,7 @@ Lecturn part_edit is rw_part_edit.
    your numbers in `expect` and, for a part that exists, its `if_revision`.
    Either all of it is written or nothing.
 4. **Look.** Read the reply: `summary` first, then the bodies before and
-   after. part_get with `outline: true` is the short list of features, and
-   part_names shows what faces and edges there are and where.
+   after. part_names shows what faces and edges there are and where.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
    bore, the distance between two holes, a clearance, the mass with
    `density_kg_m3`. Then design_check, for the rocket as a whole.
@@ -151,6 +151,17 @@ holes stay halfway along because their dimension says so.
  "ops": [{"op": "set_param", "name": "rail_length", "value": "70 mm"}]}
 ```
 
+Not every size is a parameter. part_get with `outline: true` lists the rest
+under `values` of each feature: the dimensions of a sketch, which edit_sketch
+sets, and the fields of the others, which change_feature sets.
+
+```json
+{"id": "f41", "name": "Screw position", "kind": "sketch", "status": "ok",
+ "values": [
+  {"name": "Screw from the end", "value": "= params.rail_length / 2", "resolved": 25},
+  {"name": "Screw from the middle", "value": "6 mm"}]}
+```
+
 A dimension of a sketch changes by its name:
 
 ```json part_edit
@@ -233,6 +244,9 @@ written, and the reply says what the volume is instead:
 
 ## Things that go wrong
 
+- set_param with a name the part does not have is refused, unless the same call
+  uses the parameter or the op says `"add": true`. Read the names in the hint: a
+  misspelt one is not a new one.
 - An outline drawn inside another is a hole in it. For all of it, set
   `"pick": "every_region"` in `profiles`.
 - A cut or an added piece says so: `"operation": "remove"` or `"add"`. Left

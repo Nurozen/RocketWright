@@ -140,6 +140,13 @@ pub struct PartEntry {
     pub placed_by: Vec<String>,
 }
 
+// ---- part_build ------------------------------------------------------------
+
+/// Answered with the list, as it is afterwards.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PartBuildIn {}
+
 // ---- part_get --------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -150,7 +157,8 @@ pub struct PartGetIn {
     /// Only this feature, by id or name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
-    /// Leave out what each feature holds: the list with its status only.
+    /// The short form: of each feature its status and, in `values`, the sizes
+    /// that can be changed, and nothing else of what it holds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outline: bool,
 }
@@ -237,6 +245,23 @@ pub struct PartFeature {
     /// (`/distance`, `/dimensions/0/value`), in mm, degrees or plain numbers.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub resolved: BTreeMap<String, f64>,
+    /// With `outline`: the sizes it has. Those of a sketch are its dimensions,
+    /// by the name `edit_sketch` takes in `set`; those of another feature are
+    /// its fields, by the name `change_feature` takes in `set`. A field at its
+    /// default is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<PartFeatureValue>,
+}
+
+/// One size of a feature.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartFeatureValue {
+    pub name: String,
+    /// As it is written: `"54 mm"`, `4`, `"= params.width / 2"`.
+    pub value: Value,
+    /// What an expression comes to, in mm, degrees or as a plain number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<f64>,
 }
 
 /// Where a mate frame is: its origin and two of its axes.
@@ -424,7 +449,9 @@ pub enum PartOp {
     DeleteFeature { feature: String },
     /// Gives a feature another name. What refers to it stays.
     RenameFeature { feature: String, name: String },
-    /// Sets a parameter of the part, or adds one.
+    /// Sets a parameter of the part. A name the part does not have adds one,
+    /// when something in the same call uses it (`"= params.<name>"`) or `add`
+    /// is true; otherwise the call is refused with the names there are.
     SetParam {
         name: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -435,6 +462,9 @@ pub enum PartOp {
         kind: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         description: Option<String>,
+        /// Add it although nothing uses it yet.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        add: bool,
     },
     /// Deletes a parameter nothing uses.
     DeleteParam { name: String },

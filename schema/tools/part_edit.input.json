@@ -308,13 +308,17 @@
                 "string",
                 "null"
               ]
+            },
+            "add": {
+              "type": "boolean",
+              "description": "Add it although nothing uses it yet."
             }
           },
           "required": [
             "op",
             "name"
           ],
-          "description": "Sets a parameter of the part, or adds one."
+          "description": "Sets a parameter of the part. A name the part does not have adds one,\nwhen something in the same call uses it (`\"= params.<name>\"`) or `add`\nis true; otherwise the call is refused with the names there are."
         },
         {
           "type": "object",

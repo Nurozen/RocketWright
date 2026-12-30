@@ -617,6 +617,23 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_build"
+        },
+        "input": {
+          "$ref": "#/$defs/PartBuildIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Build every custom part that is pending and keep what came out (rw part build); CLI only, an open project does it by itself."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "cad_doctor"
         },
         "input": {
@@ -4702,7 +4719,7 @@
               "type": "null"
             }
           ],
-          "description": "Default `one`."
+          "description": "Default `one`. A custom part (`part`) is one."
         },
         "placement": {
           "anyOf": [
@@ -4713,7 +4730,7 @@
               "type": "null"
             }
           ],
-          "description": "Default `print`."
+          "description": "Default `print` for components; a custom part (`part`) is always\nwritten where it was drawn, `design`."
         },
         "tolerance": {
           "anyOf": [
@@ -4734,7 +4751,7 @@
               "type": "null"
             }
           ],
-          "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default); `\"0.001 mm\"` to `\"1 mm\"`."
+          "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default; `\"0.02 mm\"` for a custom part);\n`\"0.001 mm\"` to `\"1 mm\"`."
         },
         "tab_slots": {
           "type": [
@@ -4920,7 +4937,7 @@
         },
         "outline": {
           "type": "boolean",
-          "description": "Leave out what each feature holds: the list with its status only."
+          "description": "The short form: of each feature its status and, in `values`, the sizes\nthat can be changed, and nothing else of what it holds."
         }
       },
       "required": [
@@ -5309,13 +5326,17 @@
                 "string",
                 "null"
               ]
+            },
+            "add": {
+              "type": "boolean",
+              "description": "Add it although nothing uses it yet."
             }
           },
           "required": [
             "op",
             "name"
           ],
-          "description": "Sets a parameter of the part, or adds one."
+          "description": "Sets a parameter of the part. A name the part does not have adds one,\nwhen something in the same call uses it (`\"= params.<name>\"`) or `add`\nis true; otherwise the call is refused with the names there are."
         },
         {
           "type": "object",
@@ -5555,6 +5576,11 @@
           "description": "A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).\nLeft out: the list of both."
         }
       }
+    },
+    "PartBuildIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answered with the list, as it is afterwards."
     },
     "CadDoctorIn": {
       "type": "object"

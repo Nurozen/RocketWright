@@ -13,6 +13,15 @@ fn given(args: Value) -> Value {
     }
 }
 
+/// `v` with the units its numbers are in, for `--json`.
+fn in_mm(mut v: Value) -> Value {
+    let units = crate::display::part_units_map(&v);
+    if let Value::Object(m) = &mut v {
+        m.insert("units".to_owned(), units);
+    }
+    v
+}
+
 fn text<'v>(v: &'v Value, key: &str) -> &'v str {
     v[key].as_str().unwrap_or_default()
 }
@@ -42,6 +51,21 @@ fn table(rows: &[Vec<String>]) -> String {
     rows.iter().map(line).collect::<Vec<_>>().join("\n")
 }
 
+/// A number with `places` decimals, or six digits where those are more.
+fn fine(x: f64, places: i32) -> String {
+    let step = 10f64.powi(places);
+    let r = match x.abs() * step >= 1e5 {
+        true => (x * step).round() / step,
+        false => rw_check::canon::round_sig(x, 6),
+    };
+    format!("{}", r + 0.0)
+}
+
+fn told(v: &Value, places: i32) -> String {
+    v.as_f64()
+        .map_or_else(|| "-".to_owned(), |x| fine(x, places))
+}
+
 /// `2 bodies, 3141.59 mm^3, 20 x 20 x 10 mm`; empty when there are none.
 fn numbers(n: &Value) -> String {
     if n.is_null() {
@@ -49,13 +73,13 @@ fn numbers(n: &Value) -> String {
     }
     let side = |k: usize| {
         let x = n["max_mm"][k].as_f64().unwrap_or(0.0) - n["min_mm"][k].as_f64().unwrap_or(0.0);
-        super::fmt_f(x)
+        fine(x, 4)
     };
     let bodies = n["bodies"].as_u64().unwrap_or(0);
     format!(
         "{bodies} {}, {} mm^3, {} x {} x {} mm",
         if bodies == 1 { "body" } else { "bodies" },
-        super::num(&n["volume_mm3"]),
+        told(&n["volume_mm3"], 2),
         side(0),
         side(1),
         side(2)
@@ -65,7 +89,30 @@ fn numbers(n: &Value) -> String {
 /// `rw part list`.
 pub fn list(opts: &Opts) -> CmdResult {
     let v = opts.call("part_list", json!({}), None)?;
-    let rows: Vec<Vec<String>> = (items(&v, "parts").iter())
+    let human = listed(&v);
+    Ok(Outcome::ok(in_mm(v), human))
+}
+
+/// `rw part build`. Exit 1 when a part has no numbers after it.
+pub fn build(opts: &Opts) -> CmdResult {
+    let v = opts.call("part_build", json!({}), None)?;
+    let mut human = listed(&v);
+    let of = |state: &str| (items(&v, "parts").iter()).any(|p| text(p, "state") == state);
+    if of("pending") || of("building") {
+        human.push_str(
+            "\nnot everything could be built; `rw cad doctor` says whether there is a CAD worker",
+        );
+    }
+    let ok = (items(&v, "parts").iter()).all(|p| matches!(text(p, "state"), "current" | "differs"));
+    Ok(Outcome {
+        value: in_mm(v),
+        human,
+        ok,
+    })
+}
+
+fn listed(v: &Value) -> String {
+    let rows: Vec<Vec<String>> = (items(v, "parts").iter())
         .map(|p| {
             vec![
                 text(p, "id").to_owned(),
@@ -77,11 +124,15 @@ pub fn list(opts: &Opts) -> CmdResult {
             ]
         })
         .collect();
-    let human = match rows.is_empty() {
-        true => "no custom parts".to_owned(),
-        false => table(&rows),
+    if rows.is_empty() {
+        return "no custom parts".to_owned();
+    }
+    let waits = (items(v, "parts").iter()).any(|p| text(p, "state") == "pending");
+    let hint = match waits {
+        true => "\n`rw part build` builds what is pending",
+        false => "",
     };
-    Ok(Outcome::ok(v, human))
+    format!("{}{hint}", table(&rows))
 }
 
 /// `rw part get <part> [--feature <f>] [--outline]`.
@@ -106,7 +157,7 @@ pub fn get(opts: &Opts, part: &str, feature: Option<String>, outline: bool) -> C
                 x => x.to_string(),
             };
             let comes_to = match value.starts_with('=') {
-                true => format!("-> {}", super::num(&p["resolved"])),
+                true => format!("-> {}", told(&p["resolved"], 4)),
                 false => String::new(),
             };
             vec![
@@ -122,6 +173,10 @@ pub fn get(opts: &Opts, part: &str, feature: Option<String>, outline: bool) -> C
     }
     for f in items(&v, "features") {
         lines.extend(feature_lines(f));
+        let sizes: Vec<String> = items(f, "values").iter().map(size).collect();
+        if !sizes.is_empty() {
+            lines.push(format!("      {}", sizes.join("; ")));
+        }
         if !outline {
             for (k, x) in f["fields"].as_object().into_iter().flatten() {
                 lines.push(format!("      {k} = {x}"));
@@ -129,7 +184,20 @@ pub fn get(opts: &Opts, part: &str, feature: Option<String>, outline: bool) -> C
         }
     }
     lines.extend(diag_lines(&v["diagnostics"]));
-    Ok(Outcome::ok(v, lines.join("\n")))
+    Ok(Outcome::ok(in_mm(v), lines.join("\n")))
+}
+
+/// `Plate length = params.sled_length (150)`, `distance = 3 mm`.
+fn size(v: &Value) -> String {
+    let value = match &v["value"] {
+        Value::String(s) => s.trim_start_matches(['=', ' ']).to_owned(),
+        x => x.to_string(),
+    };
+    let comes_to = match v["resolved"].is_number() {
+        true => format!(" ({})", told(&v["resolved"], 4)),
+        false => String::new(),
+    };
+    format!("{} = {value}{comes_to}", text(v, "name"))
 }
 
 /// A feature and how it came out.
@@ -176,7 +244,7 @@ pub fn names(opts: &Opts, args: Value) -> CmdResult {
         None if rows.is_empty() => human.push_str("nothing on the part fits"),
         None => {}
     }
-    Ok(Outcome::ok(v, human))
+    Ok(Outcome::ok(in_mm(v), human))
 }
 
 /// What `rw part edit` was given.
@@ -255,7 +323,7 @@ pub fn edit(opts: &Opts, a: EditArgs) -> CmdResult {
         }
         // Nothing changed, so there is nothing to check.
         return Ok(Outcome {
-            value: v,
+            value: in_mm(v),
             human: head,
             ok: false,
         });
@@ -263,7 +331,7 @@ pub fn edit(opts: &Opts, a: EditArgs) -> CmdResult {
     for l in diag_lines(&v["problems"]) {
         head.push_str(&format!("  {l}\n"));
     }
-    Ok(mutation_outcome(opts, v, &head, ""))
+    Ok(mutation_outcome(opts, in_mm(v), &head, ""))
 }
 
 /// `face=Shell · top` or `edge=0,0,4` as a reference.
@@ -305,7 +373,7 @@ pub fn measure(
         ("area_mm2", "area", "mm^2"),
     ] {
         if v[key].is_number() {
-            lines.push(format!("{what}: {} {unit}", super::num(&v[key])));
+            lines.push(format!("{what}: {} {unit}", told(&v[key], 4)));
         }
     }
     let n = numbers(&v["numbers"]);
@@ -313,9 +381,9 @@ pub fn measure(
         lines.push(n);
     }
     if v["mass_kg"].is_number() {
-        lines.push(format!("mass: {} kg", super::num(&v["mass_kg"])));
+        lines.push(format!("mass: {} kg", told(&v["mass_kg"], 6)));
     }
-    Ok(Outcome::ok(v, lines.join("\n")))
+    Ok(Outcome::ok(in_mm(v), lines.join("\n")))
 }
 
 /// `rw part help [<topic>]`. It needs no project.
@@ -339,7 +407,7 @@ pub fn help(topic: Option<String>) -> CmdResult {
             lines.push(format!("{title}:\n{text}"));
         }
     }
-    Ok(Outcome::ok(v, lines.join("\n")))
+    Ok(Outcome::ok(in_mm(v), lines.join("\n")))
 }
 
 #[cfg(test)]
@@ -357,6 +425,17 @@ mod tests {
             json!({"edge": [0.0, 2.5, -4.0]})
         );
         assert!(target("face").unwrap_err().message.contains("face=<name"));
+    }
+
+    #[test]
+    fn numbers_are_as_fine_as_the_reply() {
+        assert_eq!(fine(48731.1191, 2), "48731.12");
+        assert_eq!(fine(5400.0, 2), "5400");
+        assert_eq!(fine(0.012_345_678, 2), "0.0123457");
+        assert_eq!(fine(54.475_151, 2), "54.4752");
+        assert_eq!(fine(29.000_000_000_1, 4), "29");
+        assert_eq!(fine(168.123_456, 4), "168.1235");
+        assert_eq!(fine(-0.0, 4), "0");
     }
 
     #[test]

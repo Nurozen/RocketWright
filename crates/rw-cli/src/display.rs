@@ -207,6 +207,19 @@ pub fn si_units_map() -> Value {
     Value::Object(m)
 }
 
+/// The unit map of output whose lengths are millimetres, as their names say
+/// (`volume_mm3`): the part tools and the solids of an export. The check delta
+/// of an edit is SI in every command.
+pub fn part_units_map(v: &Value) -> Value {
+    let mut m = json!({
+        "length": "mm", "area": "mm^2", "volume": "mm^3", "angle": "deg", "mass": "kg"
+    });
+    if v.get("delta").is_some() {
+        m["delta"] = json!("SI: m, kg, s, rad");
+    }
+    m
+}
+
 /// Adds the SI `units` map to a JSON object output (other values pass through).
 pub fn with_units(mut v: Value) -> Value {
     if let Value::Object(m) = &mut v

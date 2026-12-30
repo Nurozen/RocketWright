@@ -448,7 +448,8 @@ A custom part can also have looks for single faces and bodies
 | `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` or `3mf` (every part a closed solid in mm, where the model puts it), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app (`ork`, `rasp`, `glb`, `stl` or `csv`) or File > Export parts… (parts, in any part format) |
 | `rw export <format> [<path>] --component <id> [--dry-run]` | write parts for printing, cutting, or CAD: `stl`, `3mf`, `step`, `dxf`, or `svg`, each part a closed solid in mm (see [Exporting parts](#6-export-parts-for-printing-cutting-or-cad)); in the app, File > Export parts… |
 | `rw export stl\|3mf\|step <path> --part <id> [--dry-run]` | write a custom part by itself, where it was drawn, whether it is in the rocket or not |
-| `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies |
+| `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies (`--outline`: the short form, with every size that can be changed and its name) |
+| `rw part build` | build every part that is `pending` and keep its numbers; exit `1` when one is left without. An edit, a measurement and an open project build by themselves |
 | `rw part help [<topic>]` | the kinds of feature and the ops; the fields and an example of one |
 | `rw part edit <id> '<ops JSON>' [--dry-run] [--if-revision <r>] [--expect '<JSON>'] [--allow-errors] [--confirm-delete]` | make or change a custom part, all ops or none (`@file.json` or `-` for stdin); exit `1` and nothing written when it is refused |
 | `rw part names <id> [--kind face] [--feature <f>] [--text <t>]` | the faces, edges, corners, bodies, profiles and frames that can be referred to |
@@ -671,7 +672,9 @@ examples to start from. The loop, over MCP or with `rw part ...`:
 
 1. `part_help`, then `part_help` with the topic of each kind of feature you
    mean to use. It gives the fields as a JSON Schema and an example.
-2. For a part that exists, `part_get`. Keep its `revision`.
+2. For a part that exists, `part_get`. Keep its `revision`. With
+   `outline: true` it is short: the parameters, and the sizes of each feature
+   under `values`, by the names an op takes.
 3. `part_edit` with every op of the change in one call, and the revision as
    `if_revision`. Later ops can use what earlier ones made, by the names you
    gave. RocketWright assigns the ids and returns them in `ids`.
@@ -702,6 +705,10 @@ examples to start from. The loop, over MCP or with `rw part ...`:
   `size_mm`, `features`. When it is not so, the edit is refused and says what
   it is instead. Use it for anything you worked out beforehand.
 - **`dry_run`** builds and reports without writing.
+- **`set_param`** sets a parameter the part has. To add one, use it in the same
+  call (`"= params.<name>"` in a dimension or a field), or say `"add": true`. A
+  name that is new and that nothing uses is refused, with the names there are,
+  so a misspelt one is not taken for a change.
 - **`if_revision`** that is out of date is a `conflict`: somebody changed the
   part. Read it again and repeat the edit on what is there now.
 - **Deleting** the part, or more than half of its features in one call, needs a
@@ -713,11 +720,14 @@ examples to start from. The loop, over MCP or with `rw part ...`:
 - **References.** A face, edge, corner or body is `{"face": "<label or
   name>"}` as `part_names` lists it, or `{"face": [x, y, z]}`, the one nearest
   to that point in mm.
-- Numbers in replies carry their unit in the field's name. In an op a plain
+- Numbers in replies carry their unit in the field's name, and with `--json`
+  the `units` map of `rw part` and of a part export says mm too. In an op a plain
   number is mm or degrees, a text has its unit (`"12 mm"`), and `"= ..."` is an
   expression with the part's `params.<name>` or the rocket's values.
 - A part's `state` is `current`; `pending` or `building` (changed since its
-  last build, or not buildable here); `failed` (the reason is with it);
+  last build, or not buildable here). `part_measure`, `part_names` and an export
+  build a pending part and keep what came out, as an edit does; `rw part build`
+  does it for all of them. The other states are `failed` (the reason is with it);
   `cyclic` (it is made from itself); `unreadable` (its file has errors); or
   `differs` (this version makes something else of it than the version that
   built it; the op `accept_rebuilt` takes the new numbers).

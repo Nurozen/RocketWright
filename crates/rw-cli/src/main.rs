@@ -246,16 +246,20 @@ enum Cmd {
         /// Union the selection into one solid, named after the first component.
         #[arg(long)]
         merge: bool,
-        /// One instance of a fin set (default), or every instance as its own solid.
+        /// One instance of a fin set (default), or every instance as its own
+        /// solid. A custom part (--part) is one part, written once.
         #[arg(long, value_name = "one|all", value_parser = ["one", "all"])]
         instances: Option<String>,
-        /// On the printer bed (default), or in the rocket's own frame.
+        /// Of components: on the printer bed (default), or in the rocket's own
+        /// frame. A custom part (--part) is always where it was drawn (`design`).
         #[arg(long, value_name = "print|design", value_parser = ["print", "design"])]
         placement: Option<String>,
-        /// Largest gap between a curve and its facets (default 0.01mm).
+        /// Largest gap between a curve and its facets, for stl and 3mf (default
+        /// 0.01mm; 0.02mm for a custom part, --part).
         #[arg(long, value_name = "LENGTH")]
         tolerance: Option<String>,
-        /// Do not cut fin-tab slots into the parent.
+        /// Do not cut fin-tab slots into the parent. Not for a custom part
+        /// (--part), nor are --slot-clearance, --min-wall and --bed.
         #[arg(long)]
         no_tab_slots: bool,
         /// Clearance on each side of a tab slot (default 0).
@@ -479,13 +483,18 @@ enum CfdCmd {
 enum PartCmd {
     /// The project's custom parts, and where each stands.
     List,
+    /// Build every part that is pending, at its own values and at those the
+    /// rocket gives it, and keep what came out. For parts edited by hand or
+    /// checked out; an edit and an open project build by themselves.
+    Build,
     /// One part: its parameters, its features and how each came out.
     Get {
         part: String,
         /// Only this feature, by id or name.
         #[arg(long)]
         feature: Option<String>,
-        /// Leave out what each feature holds.
+        /// The short form: each feature's status and the sizes that can be
+        /// changed, by the names `rw part edit` takes.
         #[arg(long)]
         outline: bool,
     },
@@ -779,6 +788,7 @@ fn main() -> ExitCode {
         },
         Cmd::Part { what } => match what {
             PartCmd::List => cmd::part::list(&opts),
+            PartCmd::Build => cmd::part::build(&opts),
             PartCmd::Get {
                 part,
                 feature,

@@ -60,7 +60,7 @@
           "type": "null"
         }
       ],
-      "description": "Default `one`."
+      "description": "Default `one`. A custom part (`part`) is one."
     },
     "placement": {
       "anyOf": [
@@ -71,7 +71,7 @@
           "type": "null"
         }
       ],
-      "description": "Default `print`."
+      "description": "Default `print` for components; a custom part (`part`) is always\nwritten where it was drawn, `design`."
     },
     "tolerance": {
       "anyOf": [
@@ -92,7 +92,7 @@
           "type": "null"
         }
       ],
-      "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default); `\"0.001 mm\"` to `\"1 mm\"`."
+      "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default; `\"0.02 mm\"` for a custom part);\n`\"0.001 mm\"` to `\"1 mm\"`."
     },
     "tab_slots": {
       "type": [

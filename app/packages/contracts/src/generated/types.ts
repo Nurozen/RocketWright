@@ -730,6 +730,10 @@ export type Command =
       input: PartHelpIn;
     }
   | {
+      command: "part_build";
+      input: PartBuildIn;
+    }
+  | {
       command: "cad_doctor";
       input: CadDoctorIn;
     }
@@ -2179,16 +2183,18 @@ export interface ExportFileIn {
    */
   merge?: boolean;
   /**
-   * Default `one`.
+   * Default `one`. A custom part (`part`) is one.
    */
   instances?: ExportInstances | null;
   /**
-   * Default `print`.
+   * Default `print` for components; a custom part (`part`) is always
+   * written where it was drawn, `design`.
    */
   placement?: ExportPlacement | null;
   /**
    * Largest distance between a curved surface and its facets, e.g.
-   * `"0.01 mm"` (the default); `"0.001 mm"` to `"1 mm"`.
+   * `"0.01 mm"` (the default; `"0.02 mm"` for a custom part);
+   * `"0.001 mm"` to `"1 mm"`.
    */
   tolerance?: (string | 0) | null;
   /**
@@ -4053,6 +4059,11 @@ export interface PartBodyChange {
 }
 
 /**
+ * Answered with the list, as it is afterwards.
+ */
+export interface PartBuildIn {}
+
+/**
  * Where a part stands with the CAD worker that builds it.
  */
 export type PartBuildState = "current" | "pending" | "building" | "failed" | "cyclic" | "differs" | "unreadable";
@@ -4279,6 +4290,13 @@ export interface PartFeature {
   resolved?: {
     [k: string]: number | undefined;
   };
+  /**
+   * With `outline`: the sizes it has. Those of a sketch are its dimensions,
+   * by the name `edit_sketch` takes in `set`; those of another feature are
+   * its fields, by the name `change_feature` takes in `set`. A field at its
+   * default is left out.
+   */
+  values?: PartFeatureValue[];
 }
 
 export interface PartFeatureChange {
@@ -4312,6 +4330,23 @@ export type PartFeatureChangeKind = "added" | "changed" | "rebuilt" | "moved" | 
  * How one feature came out.
  */
 export type PartFeatureStatus = "ok" | "suppressed" | "failed" | "unknown";
+
+/**
+ * One size of a feature.
+ */
+export interface PartFeatureValue {
+  name: string;
+  /**
+   * As it is written: `"54 mm"`, `4`, `"= params.width / 2"`.
+   */
+  value: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * What an expression comes to, in mm, degrees or as a plain number.
+   */
+  resolved?: number | null;
+}
 
 /**
  * A mate frame. Its y axis is `z` cross `x`.
@@ -4365,7 +4400,8 @@ export interface PartGetIn {
    */
   feature?: string | null;
   /**
-   * Leave out what each feature holds: the list with its status only.
+   * The short form: of each feature its status and, in `values`, the sizes
+   * that can be changed, and nothing else of what it holds.
    */
   outline?: boolean;
 }
@@ -4788,6 +4824,10 @@ export type PartOp =
        */
       kind?: string | null;
       description?: string | null;
+      /**
+       * Add it although nothing uses it yet.
+       */
+      add?: boolean;
     }
   | {
       op: "delete_param";
@@ -5480,6 +5520,10 @@ export type Response =
   | {
       command: "part_help";
       output: PartHelpOut;
+    }
+  | {
+      command: "part_build";
+      output: PartListOut;
     }
   | {
       command: "cad_doctor";

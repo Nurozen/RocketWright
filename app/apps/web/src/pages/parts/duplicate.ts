@@ -64,7 +64,7 @@ export function duplicateOps(part: Part, name: string): { ok: true; ops: Json[] 
   made.sort((a, b) => a.n - b.n);
 
   const ops: Json[] = [{ op: "create_part", name, ...(part.description == null ? {} : { description: part.description }) }];
-  for (const p of part.params ?? []) ops.push({ op: "set_param", name: p.name, value: p.value, kind: p.kind, ...(p.description == null ? {} : { description: p.description }) });
+  for (const p of part.params ?? []) ops.push({ op: "set_param", name: p.name, value: p.value, kind: p.kind, add: true, ...(p.description == null ? {} : { description: p.description }) });
   let next = 1;
   for (const m of made) {
     if (m.n < next) return { ok: false, reason: `two things in it have the number ${m.n}` };

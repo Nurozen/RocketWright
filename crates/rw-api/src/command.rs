@@ -274,6 +274,8 @@ commands! {
         "Distances, angles, sizes and mass of a custom part (rw part measure).";
     PartHelp = "part_help" (PartHelpIn) -> PartHelpOut, mcp: true, ToolHints::READ, Approval::Never,
         "What a feature or a part_edit op takes, with an example (rw part help).";
+    PartBuild = "part_build" (PartBuildIn) -> PartListOut, mcp: false, ToolHints::FORMAT, Approval::Never,
+        "Build every custom part that is pending and keep what came out (rw part build); CLI only, an open project does it by itself.";
     CadDoctor = "cad_doctor" (CadDoctorIn) -> CadDoctorOut, mcp: false, ToolHints::READ, Approval::Never,
         "Check the CAD worker that custom parts need (rw cad doctor).";
     EngineDesign = "engine_design" (EngineDesignIn) -> EngineDesignOut, mcp: true, ToolHints::READ, Approval::Never,

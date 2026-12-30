@@ -239,6 +239,10 @@ pub fn execute_answered(
                 let cad = lock(s).cad().clone();
                 to_json(rw_project::cad::doctor(cad.as_ref()))
             }
+            Command::PartBuild(_) => {
+                rw_project::session::fill_parts_shared(s)?;
+                execute_session(&mut lock(s), cmd, ctx)
+            }
             // So can the custom parts an edit changes.
             _ if rw_project::session::builds_parts(cmd) => {
                 rw_project::session::execute_json_shared(s, cmd, ctx, answer)

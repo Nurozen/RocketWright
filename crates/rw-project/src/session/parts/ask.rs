@@ -106,8 +106,16 @@ impl Session {
         ))
     }
 
-    /// The part `id` as the project has it.
+    /// The part `id` as the project has it. When it had to be built for this,
+    /// its row is written down before the command goes on ([`super::fill`]), so
+    /// that the revision in the answer is the one the part keeps.
     pub(super) fn look_now(&mut self, id: &str) -> Result<Looked, ApiError> {
+        let doc = self.document(id)?.clone();
+        let looked = self.look(id, &doc, GaveUp::IsAnError)?;
+        if !self.file_built(id) {
+            return Ok(looked);
+        }
+        // The build may have added records.
         let doc = self.document(id)?.clone();
         self.look(id, &doc, GaveUp::IsAnError)
     }

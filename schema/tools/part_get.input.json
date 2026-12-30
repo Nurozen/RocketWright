@@ -15,7 +15,7 @@
     },
     "outline": {
       "type": "boolean",
-      "description": "Leave out what each feature holds: the list with its status only."
+      "description": "The short form: of each feature its status and, in `values`, the sizes\nthat can be changed, and nothing else of what it holds."
     }
   },
   "required": [

@@ -211,7 +211,18 @@ the next event. `Session::fill_parts` does one round in place.
   made it.
 - `part_names`, `part_measure` and an export of a part ask the kernel about the
   finished shape, which may have to be built first. They are in `replayable` for
-  that, and write no step.
+  that. What was built for them is filed at once, as a fill
+  (`Session::file_built`), before the answer is worked out, so that the revision
+  they answer with is the one the part keeps. A read-only command of the CLI
+  has a session that cannot write and no filler beside it: when it had a part
+  built, `Conn::call` opens a writer and runs it again on the cached result. A
+  dry-run export does not: it writes nothing.
+- **`part_build`** (CLI only) is one round of the filler in place. Without an
+  open project nothing else brings the rows of a hand edit, or of a component's
+  own values.
+- **`set_param`** refuses a new name nothing in the resulting document uses
+  (`ops.rs`, `unasked`), unless the op says `add`: a misspelt name would be
+  taken without a word.
 - `accept_rebuilt` is an op of `part_edit` and `part_states` is the `state` of
   `part_list` and `part_get`; neither has a tool of its own.
 - A custom part's STEP is written by the worker, whatever backend this build

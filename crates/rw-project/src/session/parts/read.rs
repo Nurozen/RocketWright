@@ -6,15 +6,16 @@ use std::collections::BTreeMap;
 
 use rw_api::{
     ApiError, ApiErrorCode, PartBody, PartBuildState, PartCandidate, PartEntry, PartFeature,
-    PartFeatureStatus, PartFrameOut, PartGetIn, PartGetOut, PartHelpIn, PartHelpOut, PartHelpTopic,
-    PartListOut, PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName,
-    PartNameKind, PartNamesIn, PartNamesOut, PartNumbers, PartParam,
+    PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn, PartGetOut, PartHelpIn,
+    PartHelpOut, PartHelpTopic, PartListOut, PartLostReference, PartMeasureIn, PartMeasureOut,
+    PartMesh, PartName, PartNameKind, PartNamesIn, PartNamesOut, PartNumbers, PartParam,
 };
 use rw_model::parts::{PartUse, rounded};
 use rw_model::{PartFrame, PartRow};
 use rw_part::document::{
-    self, FeatureDef, FeatureKind, FieldType, KINDS, PartDoc, RefKind, appearance_to_json, example,
-    feature_schema, feature_to_json, id_of,
+    self, Feature, FeatureDef, FeatureKind, FieldType, FieldValue, KINDS, PartDoc, Preset,
+    QuantityKind, RefKind, Value as Number, appearance_to_json, example, feature_schema,
+    feature_to_json, id_of,
 };
 use rw_part::looks;
 use rw_part::worker::{
@@ -286,6 +287,10 @@ impl Session {
                     lost: report.map_or_else(Vec::new, |r| r.lost.iter().map(lost).collect()),
                     fields,
                     resolved,
+                    values: match i.outline {
+                        true => sizes(f, &at, &values),
+                        false => Vec::new(),
+                    },
                 }
             })
             .collect();
@@ -309,10 +314,7 @@ impl Session {
             params: (doc.params.iter())
                 .map(|(name, p)| PartParam {
                     name: name.clone(),
-                    value: match p.value.literal() {
-                        Some(x) if p.kind.unit().is_empty() => json_number(x),
-                        _ => p.value.to_string().into(),
-                    },
+                    value: written(p.kind, &p.value),
                     kind: p.kind.name().to_owned(),
                     description: p.description.clone(),
                     resolved: values.get(&format!("/params/{name}/value")).copied(),
@@ -525,6 +527,47 @@ impl Session {
         }
         let f = &doc.features[feature(doc, name)?];
         Ok((kind, f.id.clone(), f.name.clone()))
+    }
+}
+
+/// The sizes of the feature `f` at `at` that an edit can set by name
+/// ([`rw_api::PartFeatureValue`]).
+fn sizes(f: &Feature, at: &str, values: &BTreeMap<String, f64>) -> Vec<PartFeatureValue> {
+    let one = |name: &str, place: String, kind, v: &Number| PartFeatureValue {
+        name: name.to_owned(),
+        value: written(kind, v),
+        resolved: (values.get(&place).copied()).filter(|_| v.expr().is_some()),
+    };
+    let fields = f.kind.def().fields.iter().filter_map(|d| {
+        let (FieldType::Quantity { quantity }, Some(FieldValue::Quantity(v))) =
+            (d.ty, f.fields.get(d.name))
+        else {
+            return None;
+        };
+        let preset = matches!(d.default, Some(Preset::Quantity(p))
+            if Number::parse(p, quantity).is_ok_and(|p| p == *v));
+        (!preset).then(|| one(d.name, format!("{at}/{}", d.name), quantity, v))
+    });
+    let drawn = f
+        .sketch
+        .iter()
+        .flat_map(|s| s.dimensions.iter().enumerate());
+    let drawn = drawn.filter_map(|(n, d)| {
+        let name = match d.name.as_str() {
+            "" => &d.id,
+            n => n,
+        };
+        let place = format!("{at}/dimensions/{n}/value");
+        Some(one(name, place, d.quantity(), d.value.as_ref()?))
+    });
+    fields.chain(drawn).collect()
+}
+
+/// A value as `part_edit` takes it.
+fn written(kind: QuantityKind, v: &Number) -> Value {
+    match v.literal() {
+        Some(x) if kind.unit().is_empty() => json_number(x),
+        _ => v.to_string().into(),
     }
 }
 
