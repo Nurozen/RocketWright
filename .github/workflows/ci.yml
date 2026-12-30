@@ -286,7 +286,11 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get install -y --no-install-recommends gdb
 
+      # As the worker is linked, not the quick unoptimised link a person uses
+      # (scripts/cad/test.sh says why).
       - name: make cad-test
+        env:
+          RW_CAD_TEST_OPT: shipped
         run: make cad-test
 
       # The steps below try the worker that ships, so they run even when the

@@ -541,7 +541,13 @@ current folder. How the source is pinned and patched, and how to move the pin:
   `make cad-worker` compiled. Every program that contains the kernel takes
   minutes to link, because the kernel's code is generated then. So `rw-cad`
   has one test program, `tests/parts/`, and no unit tests beside its code, and
-  `scripts/cad/test.sh` links that one unoptimised.
+  `scripts/cad/test.sh` links that one unoptimised. CI sets
+  `RW_CAD_TEST_OPT=shipped` to link it as the worker is linked. On Linux
+  x86_64 only that works: the unoptimised program dies in the first fillet,
+  reading through a null pointer inside the kernel, while the optimised
+  worker builds the same part. Nobody has found out why, so a crash that
+  appears with a change of optimisation level is not by itself a fault in
+  our code.
 - `make cad-e2e` runs `scripts/cad/real-worker.py`: the plain CLI imports the
   lit rocket's sled into a project under `/tmp`, builds, measures, edits and
   exports it on the real worker. `--judge` has the print judge compare the

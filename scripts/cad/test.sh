@@ -7,14 +7,23 @@
 # instead of 40 or more. The kernel in it is slower but the tests are short. The
 # worker's own tests run the worker that ships, optimised.
 #
+# RW_CAD_TEST_OPT=shipped links the test program as the worker is linked, and
+# CI sets it: there the tests should run the code that ships, and on Linux
+# x86_64 the unoptimised link does not work at all. The kernel reads through a
+# null pointer in the first fillet (SurfOfRevolution::rebuild_polar_converter_from),
+# where the optimised worker builds the same part on the same machine. A
+# number is passed on as the optimisation level.
+#
 # CARGO names the cargo to use, CARGO_TARGET_DIR another target folder.
 set -eu
 # rustup picks the kernel's compiler by the folder cargo runs in.
 cd "$(dirname "$0")/../../cad"
 cargo=${CARGO:-cargo}
 
+opt=${RW_CAD_TEST_OPT:-0}
+if [ "$opt" = shipped ]; then set --; else set -- -- -C "opt-level=$opt"; fi
 built=$("$cargo" rustc --release --locked -p rw-cad --test parts \
-  --message-format=json-render-diagnostics -- -C opt-level=0)
+  --message-format=json-render-diagnostics ${1+"$@"})
 tests=$(printf '%s\n' "$built" | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
 status=0
 (cd crates/rw-cad && "$tests") || status=$?
