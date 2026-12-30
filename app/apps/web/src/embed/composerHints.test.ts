@@ -44,6 +44,7 @@ describe("embedComposerPlaceholder (checklists *.composer.placeholder)", () => {
     const want: Record<PageId, string> = {
       assembly: "Ask about this design…",
       components: "Ask about this design…",
+      parts: "Ask about this part…",
       configurations: "Ask about this configuration…",
       fabricate: "Ask about this design…",
       results: "Ask about these results…",

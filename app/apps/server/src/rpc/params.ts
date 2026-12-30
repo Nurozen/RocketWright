@@ -3,7 +3,7 @@ import { APPROVAL_HASH, copyApproval, EXPORT_APPROVAL_FIELDS, EXPORT_FILE_TYPES,
 import type { ProjectCreateArgs } from "../project/create.ts";
 import { RpcFail } from "./errors.ts";
 
-export const PAGE_IDS: readonly PageId[] = ["assembly", "components", "configurations", "fabricate", "results", "liquid", "propulsion-sim"];
+export const PAGE_IDS: readonly PageId[] = ["assembly", "components", "configurations", "parts", "fabricate", "results", "liquid", "propulsion-sim"];
 
 export function isObject(v: unknown): v is JsonObject {
   return v !== null && typeof v === "object" && !Array.isArray(v);
@@ -97,6 +97,9 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "motor.thrustcurveSearch": { projectId: true, query: true, manufacturer: true, diameter: true, impulse_class: true, limit: true },
   "motor.thrustcurveFetch": { projectId: true, motor: true, manufacturer: true, format: true, dry_run: true },
   "component.remove": { projectId: true, id: true, also: true, recursive: true, dry_run: true, label: true },
+  "part.list": { projectId: true },
+  "part.get": { projectId: true, part: true, feature: true, outline: true },
+  "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
   "import.file": { projectId: true, path: true, kind: true, dry_run: true },
   "export.file": EXPORT_FILE_FIELDS,
   // `path`, `allow_outside`, `dry_run` and `approved` are taken and dropped, so the page can send its dry-run request as it is.
@@ -241,6 +244,33 @@ export function componentRemoveArgs(p: JsonObject): schema.ComponentRemoveIn {
   }
   if (optBool(p, "recursive") === true) out.recursive = true;
   if (optBool(p, "dry_run") === true) out.dry_run = true;
+  return out;
+}
+
+/** `part.get` params. */
+export function partGetArgs(p: JsonObject): schema.PartGetIn {
+  const out: schema.PartGetIn = { part: str(p, "part") };
+  const feature = optStr(p, "feature");
+  if (feature !== undefined) out.feature = feature;
+  if (optBool(p, "outline") === true) out.outline = true;
+  return out;
+}
+
+/** `part.edit` params. The ops go on as they are: the sidecar refuses an op, or a field of one, that it does not know. */
+export function partEditArgs(p: JsonObject): schema.PartEditIn {
+  const ops = p.ops;
+  if (!Array.isArray(ops) || ops.length === 0 || !ops.every((o) => isObject(o) && typeof o.op === "string")) throw new RpcFail("invalid_params", "ops: expected a non-empty array of part ops");
+  const out: schema.PartEditIn = { part: str(p, "part"), ops: ops as unknown as schema.PartOp[] };
+  const revision = optStr(p, "if_revision");
+  if (revision !== undefined) out.if_revision = revision;
+  if (p.expect !== undefined && p.expect !== null) {
+    if (!isObject(p.expect)) throw new RpcFail("invalid_params", "expect: expected an object");
+    out.expect = p.expect as schema.PartExpect;
+  }
+  if (optBool(p, "dry_run") === true) out.dry_run = true;
+  if (optBool(p, "allow_errors") === true) out.allow_errors = true;
+  const label = optStr(p, "label");
+  if (label !== undefined) out.label = label;
   return out;
 }
 

@@ -212,3 +212,25 @@ caller is told is made from the definitions here and never written twice:
 
 When a part is built, and what happens when that fails:
 [project-session.md](project-session.md#custom-parts-sessionparts).
+
+## In the app
+
+The Parts page (`app/apps/web/src/pages/parts/`, state in
+`state/slices/parts.ts`) is behind the `partsWorkspace` setting until the
+workspace is whole. Each of its actions is one `part.edit`, so one step of the
+history.
+
+- **Duplicate** has no op of its own. The page sends the ops that make the part
+  again (`duplicate.ts`), in the order of the ids and spending the ids the
+  original no longer uses, because the names of faces and edges are made of ids:
+  a copy with other ids would refer to other faces. It is tried with `dry_run`
+  first and refused if an id differs.
+- **Axes.** The view is Y-up; a part's x, y, z are the world's x, -z, y. The
+  view cube, the section plane and its position speak in the part's axes.
+- **Rebuilds** keep the person's camera; only another part is framed afresh.
+- **The rocket's section** (Assembly) has the same position bar. The store keeps
+  a share, -1 to 1, of how far the visible parts reach from the centre line, so
+  it holds when the rocket changes. Each `AssemblyModel` owns its plane.
+
+`app/e2e/parts-view.spec.ts` looks at a part and the rocket with the stand-in
+worker that `make bin-doubles` puts beside the doubles CLI.

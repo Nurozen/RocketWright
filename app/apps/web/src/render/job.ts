@@ -23,7 +23,6 @@ import { AssemblyModel, type PartMeta } from "../viewport/scene.ts";
 import { DIM_COLOR_LIGHT, MARK_COLORS_LIGHT, markMap, mergeForCompare, type MarkMap } from "../viewport/marks.ts";
 import { bodyCamera, CHECK_COLORS, checkColor, frameBox, isCapPixel, isJobView, presetFor, worstSeverity, type Framing } from "./recipes.ts";
 import { capMaterial, cutObjectForStill, loadManifold, type StillCutReport } from "./section.ts";
-import { SECTION_PLANE } from "../viewport/scene.ts";
 
 export interface JobOptions {
   /** Accept WebGL2 or a fallback adapter (never in gates, I11). */
@@ -170,7 +169,7 @@ export async function runRenderJob(canvas: HTMLCanvasElement, request: RenderReq
       // Real cut geometry (manifold-3d, M3.3 stills) with hatched caps; framed like the uncut Iso view.
       const mf = await loadManifold();
       const cap = capMaterial(pbr ? "studio" : "check");
-      const cut = cutObjectForStill(mf, model.root, SECTION_PLANE, cap, (m) => (typeof m.userData["rwPart"] === "string" ? (m.userData["rwPart"] as string) : null));
+      const cut = cutObjectForStill(mf, model.root, model.sectionPlane, cap, (m) => (typeof m.userData["rwPart"] === "string" ? (m.userData["rwPart"] as string) : null));
       section = { report: cut.report, cap, group: cut.group };
       scene.add(cut.group);
       mark("section");

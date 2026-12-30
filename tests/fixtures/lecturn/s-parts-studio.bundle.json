@@ -1,0 +1,452 @@
+{
+  "version": 1,
+  "appId": "dev.rocketwright.app",
+  "sourceEnvironmentId": "rw-fixtures",
+  "exportedAt": "2026-10-24T12:00:00.000Z",
+  "projects": [
+    {
+      "workspaceRoot": "{workspaceRoot}",
+      "title": "{projectName}",
+      "threads": [
+        {
+          "sourceThreadId": "rw-s-parts-studio-night-launch",
+          "title": "Night launch",
+          "createdAt": "2026-10-24T09:29:40.000Z",
+          "updatedAt": "2026-10-24T09:30:00.000Z",
+          "historyRevision": 5,
+          "appData": "{\"page\":\"assembly\"}",
+          "subtitle": null,
+          "pinned": false,
+          "runtimeMode": "approval-required",
+          "interactionMode": "default",
+          "messages": [
+            {
+              "createdBy": "user",
+              "creationSource": "web",
+              "id": "rw-s-parts-studio-night-launch:t1:user",
+              "threadId": "rw-s-parts-studio-night-launch",
+              "runId": "rw-s-parts-studio-night-launch:run:1",
+              "nodeId": null,
+              "role": "user",
+              "text": "Plan the electronics bay around the clear section.",
+              "attachments": [],
+              "streaming": false,
+              "createdAt": "2026-10-24T09:29:40.000Z",
+              "updatedAt": "2026-10-24T09:29:40.000Z"
+            },
+            {
+              "createdBy": "agent",
+              "creationSource": "web",
+              "id": "rw-s-parts-studio-night-launch:t1:assistant",
+              "threadId": "rw-s-parts-studio-night-launch",
+              "runId": "rw-s-parts-studio-night-launch:run:1",
+              "nodeId": null,
+              "role": "assistant",
+              "text": "The bay takes a sled on two rods, and the clear section behind it a light carrier. Both can be parts of their own.",
+              "attachments": [],
+              "streaming": false,
+              "createdAt": "2026-10-24T09:30:00.000Z",
+              "updatedAt": "2026-10-24T09:30:00.000Z"
+            }
+          ],
+          "turnItems": [
+            {
+              "id": "rw-s-parts-studio-night-launch:t1:user",
+              "threadId": "rw-s-parts-studio-night-launch",
+              "runId": "rw-s-parts-studio-night-launch:run:1",
+              "nodeId": "rw-s-parts-studio-night-launch:node:1",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 1,
+              "status": "completed",
+              "title": null,
+              "startedAt": "2026-10-24T09:29:40.000Z",
+              "completedAt": "2026-10-24T09:29:40.000Z",
+              "updatedAt": "2026-10-24T09:29:40.000Z",
+              "createdBy": "user",
+              "creationSource": "web",
+              "type": "user_message",
+              "messageId": "rw-s-parts-studio-night-launch:t1:user",
+              "inputIntent": "turn_start",
+              "text": "Plan the electronics bay around the clear section.",
+              "attachments": []
+            },
+            {
+              "id": "rw-s-parts-studio-night-launch:t1:tool1",
+              "threadId": "rw-s-parts-studio-night-launch",
+              "runId": "rw-s-parts-studio-night-launch:run:1",
+              "nodeId": "rw-s-parts-studio-night-launch:node:1",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 2,
+              "status": "completed",
+              "title": "Read model",
+              "startedAt": "2026-10-24T09:29:41.000Z",
+              "completedAt": "2026-10-24T09:29:41.500Z",
+              "updatedAt": "2026-10-24T09:29:41.500Z",
+              "toolSource": {
+                "key": "app:dev.rocketwright.app",
+                "name": "RocketWright",
+                "kind": "integration"
+              },
+              "type": "dynamic_tool",
+              "toolName": "lecturn.rw_model_get",
+              "input": {},
+              "output": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{}"
+                  }
+                ],
+                "structuredContent": {},
+                "_meta": {
+                  "lecturn/summary": "Night launch · 12 components"
+                }
+              }
+            },
+            {
+              "id": "rw-s-parts-studio-night-launch:t1:assistant",
+              "threadId": "rw-s-parts-studio-night-launch",
+              "runId": "rw-s-parts-studio-night-launch:run:1",
+              "nodeId": "rw-s-parts-studio-night-launch:node:1",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 3,
+              "status": "completed",
+              "title": null,
+              "startedAt": "2026-10-24T09:30:00.000Z",
+              "completedAt": "2026-10-24T09:30:00.000Z",
+              "updatedAt": "2026-10-24T09:30:00.000Z",
+              "type": "assistant_message",
+              "messageId": "rw-s-parts-studio-night-launch:t1:assistant",
+              "text": "The bay takes a sled on two rods, and the clear section behind it a light carrier. Both can be parts of their own.",
+              "streaming": false
+            }
+          ]
+        },
+        {
+          "sourceThreadId": "rw-s-parts-studio-electronics-sled",
+          "title": "Electronics sled",
+          "createdAt": "2026-10-24T11:48:40.000Z",
+          "updatedAt": "2026-10-24T11:50:00.000Z",
+          "historyRevision": 12,
+          "appData": "{\"page\":\"parts\"}",
+          "subtitle": null,
+          "pinned": true,
+          "runtimeMode": "approval-required",
+          "interactionMode": "default",
+          "messages": [
+            {
+              "createdBy": "user",
+              "creationSource": "web",
+              "id": "rw-s-parts-studio-electronics-sled:t1:user",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:1",
+              "nodeId": null,
+              "role": "user",
+              "text": "The battery slides about. Give the sled a wall on each side of it, and make the height easy to change.",
+              "attachments": [],
+              "streaming": false,
+              "createdAt": "2026-10-24T11:48:40.000Z",
+              "updatedAt": "2026-10-24T11:48:40.000Z"
+            },
+            {
+              "createdBy": "agent",
+              "creationSource": "web",
+              "id": "rw-s-parts-studio-electronics-sled:t1:assistant",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:1",
+              "nodeId": null,
+              "role": "assistant",
+              "text": "The sled has two walls now, 2 mm thick with 36 mm between them. Their height is the parameter wall_height, 20 mm.",
+              "attachments": [],
+              "streaming": false,
+              "createdAt": "2026-10-24T11:49:00.000Z",
+              "updatedAt": "2026-10-24T11:49:00.000Z"
+            },
+            {
+              "createdBy": "user",
+              "creationSource": "web",
+              "id": "rw-s-parts-studio-electronics-sled:t2:user",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:2",
+              "nodeId": null,
+              "role": "user",
+              "text": "Add slots for a 12 mm strap and round the wall tops.",
+              "attachments": [],
+              "streaming": false,
+              "createdAt": "2026-10-24T11:49:40.000Z",
+              "updatedAt": "2026-10-24T11:49:40.000Z"
+            },
+            {
+              "createdBy": "agent",
+              "creationSource": "web",
+              "id": "rw-s-parts-studio-electronics-sled:t2:assistant",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:2",
+              "nodeId": null,
+              "role": "assistant",
+              "text": "There is a slot beside each wall, 12 mm long and 3 mm wide, and both edges of the wall tops are rounded by 1 mm. The slots follow the walls when the walls move.",
+              "attachments": [],
+              "streaming": false,
+              "createdAt": "2026-10-24T11:50:00.000Z",
+              "updatedAt": "2026-10-24T11:50:00.000Z"
+            }
+          ],
+          "turnItems": [
+            {
+              "id": "rw-s-parts-studio-electronics-sled:t1:user",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:1",
+              "nodeId": "rw-s-parts-studio-electronics-sled:node:1",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 1,
+              "status": "completed",
+              "title": null,
+              "startedAt": "2026-10-24T11:48:40.000Z",
+              "completedAt": "2026-10-24T11:48:40.000Z",
+              "updatedAt": "2026-10-24T11:48:40.000Z",
+              "createdBy": "user",
+              "creationSource": "web",
+              "type": "user_message",
+              "messageId": "rw-s-parts-studio-electronics-sled:t1:user",
+              "inputIntent": "turn_start",
+              "text": "The battery slides about. Give the sled a wall on each side of it, and make the height easy to change.",
+              "attachments": []
+            },
+            {
+              "id": "rw-s-parts-studio-electronics-sled:t1:tool1",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:1",
+              "nodeId": "rw-s-parts-studio-electronics-sled:node:1",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 2,
+              "status": "completed",
+              "title": "Read custom part",
+              "startedAt": "2026-10-24T11:48:41.000Z",
+              "completedAt": "2026-10-24T11:48:41.500Z",
+              "updatedAt": "2026-10-24T11:48:41.500Z",
+              "toolSource": {
+                "key": "app:dev.rocketwright.app",
+                "name": "RocketWright",
+                "kind": "integration"
+              },
+              "type": "dynamic_tool",
+              "toolName": "lecturn.rw_part_get",
+              "input": {
+                "part": "sled"
+              },
+              "output": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{}"
+                  }
+                ],
+                "structuredContent": {},
+                "_meta": {
+                  "lecturn/summary": "Electronics sled · 12 features"
+                }
+              }
+            },
+            {
+              "id": "rw-s-parts-studio-electronics-sled:t1:tool2",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:1",
+              "nodeId": "rw-s-parts-studio-electronics-sled:node:1",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 3,
+              "status": "completed",
+              "title": "Edit custom part",
+              "startedAt": "2026-10-24T11:48:42.000Z",
+              "completedAt": "2026-10-24T11:48:42.500Z",
+              "updatedAt": "2026-10-24T11:48:42.500Z",
+              "toolSource": {
+                "key": "app:dev.rocketwright.app",
+                "name": "RocketWright",
+                "kind": "integration"
+              },
+              "type": "dynamic_tool",
+              "toolName": "lecturn.rw_part_edit",
+              "input": {
+                "part": "sled",
+                "ops": [],
+                "label": "Battery walls"
+              },
+              "output": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{}"
+                  }
+                ],
+                "structuredContent": {},
+                "_meta": {
+                  "lecturn/summary": "Added Battery cradle and Battery walls"
+                }
+              }
+            },
+            {
+              "id": "rw-s-parts-studio-electronics-sled:t1:assistant",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:1",
+              "nodeId": "rw-s-parts-studio-electronics-sled:node:1",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 4,
+              "status": "completed",
+              "title": null,
+              "startedAt": "2026-10-24T11:49:00.000Z",
+              "completedAt": "2026-10-24T11:49:00.000Z",
+              "updatedAt": "2026-10-24T11:49:00.000Z",
+              "type": "assistant_message",
+              "messageId": "rw-s-parts-studio-electronics-sled:t1:assistant",
+              "text": "The sled has two walls now, 2 mm thick with 36 mm between them. Their height is the parameter wall_height, 20 mm.",
+              "streaming": false
+            },
+            {
+              "id": "rw-s-parts-studio-electronics-sled:t2:user",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:2",
+              "nodeId": "rw-s-parts-studio-electronics-sled:node:2",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 5,
+              "status": "completed",
+              "title": null,
+              "startedAt": "2026-10-24T11:49:40.000Z",
+              "completedAt": "2026-10-24T11:49:40.000Z",
+              "updatedAt": "2026-10-24T11:49:40.000Z",
+              "createdBy": "user",
+              "creationSource": "web",
+              "type": "user_message",
+              "messageId": "rw-s-parts-studio-electronics-sled:t2:user",
+              "inputIntent": "turn_start",
+              "text": "Add slots for a 12 mm strap and round the wall tops.",
+              "attachments": []
+            },
+            {
+              "id": "rw-s-parts-studio-electronics-sled:t2:tool1",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:2",
+              "nodeId": "rw-s-parts-studio-electronics-sled:node:2",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 6,
+              "status": "completed",
+              "title": "Edit custom part",
+              "startedAt": "2026-10-24T11:49:41.000Z",
+              "completedAt": "2026-10-24T11:49:41.500Z",
+              "updatedAt": "2026-10-24T11:49:41.500Z",
+              "toolSource": {
+                "key": "app:dev.rocketwright.app",
+                "name": "RocketWright",
+                "kind": "integration"
+              },
+              "type": "dynamic_tool",
+              "toolName": "lecturn.rw_part_edit",
+              "input": {
+                "part": "sled",
+                "ops": [],
+                "label": "Strap slots and rounded tops"
+              },
+              "output": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{}"
+                  }
+                ],
+                "structuredContent": {},
+                "_meta": {
+                  "lecturn/summary": "Added Strap slots, Wall tops, inside and Fillet edges"
+                }
+              }
+            },
+            {
+              "id": "rw-s-parts-studio-electronics-sled:t2:tool2",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:2",
+              "nodeId": "rw-s-parts-studio-electronics-sled:node:2",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 7,
+              "status": "completed",
+              "title": "Measure custom part",
+              "startedAt": "2026-10-24T11:49:42.000Z",
+              "completedAt": "2026-10-24T11:49:42.500Z",
+              "updatedAt": "2026-10-24T11:49:42.500Z",
+              "toolSource": {
+                "key": "app:dev.rocketwright.app",
+                "name": "RocketWright",
+                "kind": "integration"
+              },
+              "type": "dynamic_tool",
+              "toolName": "lecturn.rw_part_measure",
+              "input": {
+                "part": "sled"
+              },
+              "output": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "{}"
+                  }
+                ],
+                "structuredContent": {},
+                "_meta": {
+                  "lecturn/summary": "One body, no warnings"
+                }
+              }
+            },
+            {
+              "id": "rw-s-parts-studio-electronics-sled:t2:assistant",
+              "threadId": "rw-s-parts-studio-electronics-sled",
+              "runId": "rw-s-parts-studio-electronics-sled:run:2",
+              "nodeId": "rw-s-parts-studio-electronics-sled:node:2",
+              "providerThreadId": null,
+              "providerTurnId": null,
+              "nativeItemRef": null,
+              "parentItemId": null,
+              "ordinal": 8,
+              "status": "completed",
+              "title": null,
+              "startedAt": "2026-10-24T11:50:00.000Z",
+              "completedAt": "2026-10-24T11:50:00.000Z",
+              "updatedAt": "2026-10-24T11:50:00.000Z",
+              "type": "assistant_message",
+              "messageId": "rw-s-parts-studio-electronics-sled:t2:assistant",
+              "text": "There is a slot beside each wall, 12 mm long and 3 mm wide, and both edges of the wall tops are rounded by 1 mm. The slots follow the walls when the walls move.",
+              "streaming": false
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "assets": []
+}

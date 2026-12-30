@@ -160,6 +160,21 @@ export async function settle(page: PageLike, ms = 300): Promise<void> {
   await sleep(ms);
 }
 
+/** A connection to the live server and the id of its (only) project. */
+async function connect(rpcUrl: string | null): Promise<{ client: RpcClient; projectId: string }> {
+  if (rpcUrl === null) throw new Error("capture: no live server (run the desktop with --project)");
+  const client = await RpcClient.connect(rpcUrl);
+  const projectId = (await client.call("project.list", {})).projects[0]?.projectId;
+  if (projectId === undefined) {
+    client.close();
+    throw new Error("capture: the server has no open project");
+  }
+  return { client, projectId };
+}
+
+/** What `seedEmbedThreads` needs: a way to import a bundle and open its last thread. */
+export type BundleSeeder = Pick<Hooks, "seedBundle">;
+
 /** An RPC connection to the live server, scoped to its (only) project. */
 export class Hooks {
   readonly client: RpcClient;
@@ -171,19 +186,30 @@ export class Hooks {
   }
 
   static async open(rpcUrl: string | null): Promise<Hooks> {
-    if (rpcUrl === null) throw new Error("capture: no live server (run the desktop with --project)");
-    const client = await RpcClient.connect(rpcUrl);
+    const { client, projectId } = await connect(rpcUrl);
     if (!client.hello.testHooks) {
       client.close();
       throw new Error("capture: the server runs without RW_TEST_HOOKS=1; app_* hooks are off (I12)");
     }
-    const { projects } = await client.call("project.list", {});
-    const projectId = projects[0]?.projectId;
-    if (projectId === undefined) {
-      client.close();
-      throw new Error("capture: the server has no open project");
-    }
     return new Hooks(client, projectId);
+  }
+
+  /**
+   * Puts a surface's canned thread in the pane with `use`, on a server that
+   * serves the seed hook and no other (`RW_TEST_SEED_THREADS=1`, which the
+   * capture sets for a surface with a `thread`). Surfaces are reached by
+   * clicks, so a script gets the seeder alone; on a server with every hook on
+   * it refuses, as that is not the app a surface shows.
+   */
+  static async seedOnly<T>(rpcUrl: string | null, use: (seeder: BundleSeeder) => Promise<T>): Promise<T> {
+    const { client, projectId } = await connect(rpcUrl);
+    try {
+      if (client.hello.testHooks) throw new Error("capture: a surface runs without RW_TEST_HOOKS; set RW_TEST_SEED_THREADS=1 alone");
+      const hooks = new Hooks(client, projectId);
+      return await use({ seedBundle: (page, opts) => hooks.seedBundle(page, opts) });
+    } finally {
+      client.close();
+    }
   }
 
   rpc<M extends RpcMethod>(method: M, params: Omit<RpcParams<M>, "projectId">): Promise<RpcResult<M>> {

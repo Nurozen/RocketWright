@@ -100,9 +100,14 @@ export interface UiSlice {
   /** Whether the last explode change asked for the eased animation (M3.2; the slider jumps). */
   explodeAnimate: boolean;
   section: boolean;
+  /** Where the section plane is, -1 to 1 across the rocket; 0 is its centre line. Not kept between launches. */
+  sectionAt: number;
   showInternals: boolean;
   shadows: boolean;
   units: Units;
+  /** The Parts tab is shown (the window's setting of that name, off as shipped). */
+  partsWorkspace: boolean;
+  setPartsWorkspace(on: boolean): void;
   /** Component ids hidden with the tree eye toggle. */
   hidden: string[];
   /**
@@ -128,7 +133,7 @@ export interface UiSlice {
   /** `navigate`, for a caller that goes on to act on the new page. */
   goToPage(page: PageId, tab?: string): Promise<void>;
   /** `animate` eases the explode change (M3.2) instead of jumping. */
-  setView(v: { view?: ViewId; explode?: number; animate?: boolean; section?: boolean; showInternals?: boolean; shadows?: boolean }): void;
+  setView(v: { view?: ViewId; explode?: number; animate?: boolean; section?: boolean; sectionAt?: number; showInternals?: boolean; shadows?: boolean }): void;
   /** Sets the toolbar's unit locally; what the project's own `[display_units]` drives. */
   setUnits(units: Units): void;
   /** The Units control (R3.4): writes the project's `[display_units]`, which does not change the model hash. Never rejects: a failure reverts and shows the error dialog. */
@@ -227,6 +232,44 @@ export interface AppState {
   runs: RunsSlice;
   thumbs: ThumbsSlice;
   fabricate: FabricateSlice;
+  parts: PartsSlice;
+}
+
+/** Why the session did not take a change to a custom part. */
+export interface PartProblem {
+  title: string;
+  messages: readonly string[];
+  /** What to do about it. */
+  hint: string | null;
+}
+
+/** The Parts page's documents (`slices/parts.ts`). */
+export interface PartsSlice {
+  /** The project's custom parts; null until they are read. */
+  list: DeepReadonly<schema.PartEntry[]> | null;
+  listError: string | null;
+  /** The part on screen, by id. */
+  open: string | null;
+  /** Its document as last read; null while it is on its way. */
+  doc: DeepReadonly<schema.PartGetOut> | null;
+  docError: string | null;
+  /** The feature chosen in the list, by id. */
+  feature: string | null;
+  /** A change is on its way to the session. */
+  busy: boolean;
+  problem: PartProblem | null;
+  /** Reads the list and the open document again. */
+  refresh(): Promise<void>;
+  show(id: string): void;
+  selectFeature(id: string | null): void;
+  dismissProblem(): void;
+  /** Each of these is one step of the history; false when it was refused, and `problem` says why. */
+  create(name: string): Promise<boolean>;
+  duplicate(id: string): Promise<boolean>;
+  rename(id: string, name: string): Promise<boolean>;
+  remove(id: string): Promise<boolean>;
+  /** Null once written, else why the value was not taken. */
+  setParam(id: string, name: string, value: string): Promise<string | null>;
 }
 
 /** The Fabricate tab's Export parts panel (R7.4, `slices/fabricate.ts`). */

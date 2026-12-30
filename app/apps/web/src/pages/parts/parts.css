@@ -1,0 +1,526 @@
+/* Design > Parts: the part's tabs over its view, and its features and parameters in the rail. */
+
+.rw-part-docs {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* ---- the documents -------------------------------------------------------- */
+
+.rw-part-docs__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  padding: 0 14px 0 12px;
+  border-bottom: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-part-docs__tabs {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  min-width: 0;
+  overflow: auto hidden;
+  scrollbar-width: none;
+}
+
+.rw-part-docs__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.rw-part-docs__tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  max-width: 220px;
+  height: 30px;
+  border-radius: var(--rw-radius-sm);
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-docs__tab:hover {
+  color: var(--rw-text-primary);
+}
+
+.rw-part-docs__tab[data-open="true"] {
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+.rw-part-docs__tab-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rw-part-docs__tab[data-open="true"] .rw-part-docs__tab-name {
+  padding-right: 2px;
+}
+
+.rw-part-docs__tab-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-part-docs__tab-alert {
+  color: var(--rw-warning);
+}
+
+.rw-part-docs__tab-menu {
+  width: 26px;
+  height: 26px;
+}
+
+.rw-part-docs__section {
+  flex: none;
+  margin-left: auto;
+}
+
+.rw-part-docs__banner {
+  flex: none;
+  margin: 10px 14px 0;
+}
+
+.rw-part-docs__hint {
+  color: var(--rw-text-secondary);
+}
+
+.rw-part-docs__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.rw-part-docs__wait {
+  position: absolute;
+  top: 16px;
+  left: 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--rw-text-secondary);
+}
+
+.rw-parts-empty {
+  position: absolute;
+  top: 46%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: min(380px, 100% - 32px);
+  transform: translate(-50%, -50%);
+  color: var(--rw-text-secondary);
+  text-align: center;
+}
+
+.rw-parts-empty p {
+  margin: 0;
+}
+
+.rw-parts-empty__title {
+  color: var(--rw-text-primary);
+  font-size: var(--rw-font-size-pane-title);
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-parts-empty__hint {
+  line-height: 1.5;
+}
+
+.rw-parts-empty .rw-button {
+  margin-top: 8px;
+}
+
+/* ---- the view ------------------------------------------------------------- */
+
+.rw-part-view {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  container: rw-part-view / inline-size;
+  background: linear-gradient(var(--rw-bg-viewport-top), var(--rw-bg-viewport-bottom));
+}
+
+.rw-part-view__stage {
+  position: absolute;
+  inset: 0;
+}
+
+.rw-part-view__stage[data-stale="true"] {
+  opacity: 0.5;
+  transition: opacity 120ms linear;
+}
+
+.rw-part-view[data-state="empty"] .rw-part-view__stage {
+  visibility: hidden;
+}
+
+.rw-part-view__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  cursor: grab;
+}
+
+.rw-part-view__canvas:active {
+  cursor: grabbing;
+}
+
+.rw-part-view__name {
+  position: absolute;
+  top: 16px;
+  left: 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: calc(100% - 170px);
+  height: 34px;
+  margin: 0;
+  padding: 0 14px 0 11px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--rw-panel) 88%, transparent);
+  pointer-events: none;
+}
+
+.rw-part-view__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-part-view__bodies {
+  flex: none;
+  margin-left: -3px;
+  white-space: nowrap;
+}
+
+.rw-part-view__foot {
+  position: absolute;
+  bottom: 14px;
+  left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(520px, 100% - 36px);
+  pointer-events: none;
+}
+
+/* Clear of the section plane's controls. */
+.rw-part-view:has(> .rw-section-bar) .rw-part-view__foot {
+  bottom: 66px;
+}
+
+.rw-part-view__note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--rw-text-secondary);
+  line-height: 18px;
+}
+
+.rw-part-view__note[data-tone="danger"] {
+  color: var(--rw-danger);
+}
+
+.rw-part-view__note[data-tone="warning"] .rw-icon {
+  color: var(--rw-warning);
+}
+
+/* ---- view cube ------------------------------------------------------------ */
+
+.rw-view-cube {
+  position: absolute;
+  top: 22px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* A view as narrow as the smallest window leaves it: the cube gives up some room to the part. */
+@container rw-part-view (max-width: 479.98px) {
+  .rw-view-cube {
+    top: 14px;
+    right: 6px;
+    transform: scale(0.74);
+    transform-origin: top right;
+  }
+}
+
+.rw-view-cube__stage {
+  position: relative;
+}
+
+.rw-view-cube__face {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--rw-text-secondary) 55%, var(--rw-panel));
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--rw-text-secondary) 26%, var(--rw-panel));
+  color: var(--rw-text-primary);
+  font: 500 13px var(--rw-font-sans);
+  backface-visibility: hidden;
+  cursor: pointer;
+}
+
+.rw-view-cube__face[data-facing="false"] {
+  pointer-events: none;
+}
+
+.rw-view-cube__face:hover,
+.rw-view-cube__face:focus-visible {
+  background: var(--rw-accent-fill);
+}
+
+.rw-view-cube__face:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: -2px;
+}
+
+.rw-view-cube__axes {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.rw-view-cube__axes line {
+  stroke-width: 1.8;
+}
+
+.rw-view-cube__axes text {
+  font: var(--rw-font-weight-strong) 12px var(--rw-font-sans);
+}
+
+.rw-view-cube__menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px 0 10px;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-viewport-top) 80%, transparent);
+  color: var(--rw-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rw-view-cube__menu:hover,
+.rw-view-cube__menu[aria-expanded="true"] {
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+/* ---- the rail ------------------------------------------------------------- */
+
+.rw-parts-rail {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 260px;
+}
+
+.rw-parts-rail__features {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 130px;
+}
+
+.rw-parts-rail__features .rw-rail__nav-head {
+  flex: none;
+}
+
+.rw-parts-rail__list {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.rw-feature-row {
+  gap: 12px;
+  height: auto;
+  min-height: 36px;
+}
+
+.rw-feature-row > .rw-icon {
+  color: var(--rw-text-secondary);
+}
+
+.rw-feature-row[aria-selected="true"] > .rw-icon {
+  color: inherit;
+}
+
+.rw-feature-row:focus-visible {
+  outline: 2px solid var(--rw-accent);
+  outline-offset: -2px;
+}
+
+.rw-feature-row[data-status="suppressed"] {
+  color: var(--rw-text-secondary);
+  opacity: 0.65;
+}
+
+.rw-feature-row__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.rw-feature-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-feature-row__message {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-bottom: 5px;
+  color: var(--rw-danger);
+  font-size: var(--rw-font-size-secondary);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.rw-feature-row > .rw-feature-row__alert {
+  color: var(--rw-danger);
+}
+
+.rw-parts-rail__params {
+  flex: none;
+  max-height: 45%;
+  overflow-y: auto;
+}
+
+.rw-params {
+  width: calc(100% - 24px);
+  margin: 0 12px 8px;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.rw-params__row {
+  border-bottom: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-params__row:first-child {
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-params__name {
+  width: 56%;
+  overflow: hidden;
+  padding: 0;
+  color: var(--rw-text-primary);
+  font-weight: var(--rw-font-weight-regular);
+  text-align: left;
+  text-overflow: ellipsis;
+  vertical-align: top;
+  line-height: 32px;
+  white-space: nowrap;
+}
+
+.rw-params__value {
+  padding: 0;
+  text-align: right;
+}
+
+.rw-params__input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 26px;
+  margin: 3px 0;
+  padding: 0 6px;
+  border: var(--rw-hairline) solid transparent;
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+}
+
+.rw-params__input:hover {
+  border-color: var(--rw-line);
+}
+
+.rw-params__input:focus {
+  border-color: var(--rw-accent);
+  outline: none;
+  background: var(--rw-panel);
+}
+
+.rw-params__row[data-invalid="true"] .rw-params__input {
+  border-color: var(--rw-danger);
+}
+
+.rw-params__error {
+  display: block;
+  padding-bottom: 6px;
+  color: var(--rw-danger);
+  font-size: var(--rw-font-size-secondary);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* Folded: the whole rail is a strip of icons, chats and features alike; each keeps its name in a tooltip. */
+.rw-shell:has(.rw-parts-rail[data-folded="true"]) {
+  --rw-rail-w: 56px;
+}
+
+.rw-rail:has(.rw-parts-rail[data-folded="true"]) .rw-thread__title,
+.rw-rail:has(.rw-parts-rail[data-folded="true"]) .rw-thread__age {
+  display: none;
+}
+
+.rw-rail:has(.rw-parts-rail[data-folded="true"]) .rw-thread {
+  justify-content: center;
+  padding: 0;
+}
+
+.rw-parts-rail[data-folded="true"] .rw-rail__nav-head {
+  justify-content: center;
+  padding: 0;
+}
+
+.rw-parts-rail[data-folded="true"] .rw-feature-row {
+  position: relative;
+  justify-content: center;
+  padding: 0 2px 0 0;
+}
+
+.rw-parts-rail[data-folded="true"] .rw-feature-row__alert {
+  position: absolute;
+  top: 3px;
+  right: 1px;
+}

@@ -104,7 +104,7 @@ function fakeHost(over: Partial<HostApi> = {}) {
     },
     pathForFile: () => null,
     relaunch: vi.fn<HostApi["relaunch"]>(() => Promise.resolve()),
-    prefs: () => Promise.resolve({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null }),
+    prefs: () => Promise.resolve({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: false }),
     setPrefs: () => Promise.resolve(),
     openProviders: () => Promise.resolve(),
     ...over,
@@ -897,7 +897,7 @@ describe("native menu commands", () => {
     it("saves the default units, and a project created next carries them", async () => {
       const setPrefs = vi.fn<HostApi["setPrefs"]>(() => Promise.resolve());
       let saved: DisplayUnits | null = null;
-      const h = fakeHost({ setPrefs: (p) => { if (p.defaultDisplayUnits !== undefined) saved = p.defaultDisplayUnits; return setPrefs(p); }, prefs: () => Promise.resolve({ window: null, view: {}, lastTab: null, defaultDisplayUnits: saved }) });
+      const h = fakeHost({ setPrefs: (p) => { if (p.defaultDisplayUnits !== undefined) saved = p.defaultDisplayUnits; return setPrefs(p); }, prefs: () => Promise.resolve({ window: null, view: {}, lastTab: null, defaultDisplayUnits: saved, partsWorkspace: false }) });
       const t = fakeClient([]);
       await mount(t, h);
       await act(async () => h.send({ id: "app.settings" }));
@@ -921,6 +921,26 @@ describe("native menu commands", () => {
       expect(t.calls.find((c) => c.method === "project.create")?.params).toMatchObject({ name: "Inch", displayUnits: { length: "in" } });
     });
 
+    it("shows the Parts tab once its setting is on, and says so when that cannot be saved", async () => {
+      const setPrefs = vi.fn<HostApi["setPrefs"]>(() => Promise.resolve());
+      const h = fakeHost({ setPrefs });
+      await mount(fakeClient(["a"]), h);
+      const on = () => storeOf(shown()).getState().ui.partsWorkspace;
+      const box = () => document.querySelector<HTMLInputElement>('[data-testid="settings.parts-workspace"]')!;
+      expect(on()).toBe(false);
+      await act(async () => h.send({ id: "app.settings" }));
+      await settled();
+      await act(async () => box().click());
+      await settled();
+      expect(setPrefs).toHaveBeenCalledWith({ partsWorkspace: true });
+      expect([box().checked, on()]).toEqual([true, true]);
+      setPrefs.mockImplementation(() => Promise.reject(new Error("disk full")));
+      await act(async () => box().click());
+      await settled();
+      expect([box().checked, on()]).toEqual([true, true]);
+      expect(document.querySelector('[data-testid="settings.error"]')?.textContent).toContain("disk full");
+    });
+
     it("says so when the setting cannot be saved, and keeps the old choice", async () => {
       const h = fakeHost({ setPrefs: () => Promise.reject(new Error("disk full")) });
       await mount(fakeClient(["a"]), h);
@@ -937,11 +957,21 @@ describe("native menu commands", () => {
   });
 
   describe("restored preferences (R3.4)", () => {
-    const prefs = (over: Partial<DesktopPrefs>) => () => Promise.resolve<DesktopPrefs>({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null, ...over });
+    const prefs = (over: Partial<DesktopPrefs>) => () => Promise.resolve<DesktopPrefs>({ window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: false, ...over });
 
     it("reopens on the last tab", async () => {
       await mount(fakeClient(["a"]), fakeHost({ prefs: prefs({ lastTab: "results" }) }));
       expect(storeOf(shown()).getState().ui.page).toBe("results");
+    });
+
+    it("reopens on Parts only while its setting is on", async () => {
+      await mount(fakeClient(["a"]), fakeHost({ prefs: prefs({ lastTab: "parts", partsWorkspace: true }) }));
+      expect(storeOf(shown()).getState().ui).toMatchObject({ page: "parts", partsWorkspace: true });
+    });
+
+    it("starts on Assembly when Parts was last but its setting is off", async () => {
+      await mount(fakeClient(["a"]), fakeHost({ prefs: prefs({ lastTab: "parts" }) }));
+      expect(storeOf(shown()).getState().ui.page).toBe("assembly");
     });
 
     it("a page named in the URL wins, and nothing is recorded over it", async () => {

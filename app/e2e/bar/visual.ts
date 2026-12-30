@@ -33,7 +33,8 @@
  * (`tests/bar/surfaces.json`, scripts in `app/e2e/capture/surfaces/`): real
  * app boots (no project, the sample open, or a surface's seeded project) on a
  * seeded profile with a frozen clock and no test hooks, driven to the surface
- * by DOM clicks. A surface without a script is
+ * by DOM clicks. A surface that shows a canned thread (`thread`) gets the hook
+ * that imports one, `app_seed_thread`, and no other. A surface without a script is
  * reported as not built, and nothing is captured for it. Output goes to
  * `<out>/<surface>/` with a critic packet (`buildSurfacePacket`) and
  * `manifest.json` (commit, surface, sidecar kind, capture sha256; read by the
@@ -54,11 +55,13 @@ import { dirname, join, resolve } from "node:path";
 import type { TokenReport } from "../visual-tokens.ts";
 import { buildPacket, buildSurfacePacket } from "./packet.ts";
 import { isPageId, isSurfaceId, REPO_ROOT, stableStringify, SURFACES, type PageId, type SurfaceId } from "./paths.ts";
+import { recordSeedSteps, STAND_IN_NOTE } from "./seed-steps.ts";
 import { gateReport, type RowsMode } from "./shell-rows.ts";
 import { MILESTONES, type Milestone } from "./spec.ts";
 import { chooseSidecar, NO_STEP_NOTE, surfaceFailures, surfaceSpec, type SidecarChoice, type SidecarKind, type SurfaceBoot, type SurfaceMeasure, type SurfacePane, type SurfaceSeed, type SurfaceSpec } from "./surfaces.ts";
 import { lecturnEnv } from "../lecturn-env.ts";
 import { PROJECT_NAME, SCRATCH, seedTemp } from "../live.ts";
+import { makeProject } from "../../../scripts/fixtures/night-launch-parts.ts";
 
 const DESKTOP = join(REPO_ROOT, "app/apps/desktop");
 const MEASURE = join(REPO_ROOT, "app/e2e/bar/measure-dom.ts");
@@ -198,6 +201,7 @@ export const SEEDED_RECENTS = [
  * surface has one, else the sample rocket. Recent omits what the window has
  * open, so none of these is that project: the same three rows show whichever
  * way the window boots.
+ * `settings` are choices of the Settings dialog the profile already has.
  * `init` runs `rw init <dir> --name=<name> --template=<template>`.
  */
 export function seedSurfaceFixture(
@@ -205,6 +209,7 @@ export function seedSurfaceFixture(
   clockMs: number,
   init: (dir: string, name: string, template: string) => void,
   seeded: { name: string; write: (dir: string) => void } | null = null,
+  settings: SurfaceSpec["settings"] = undefined,
 ): SurfaceFixture {
   const scratch = realpathSync(mkdtempSync(join(SCRATCH, "rw-bar-surface-")));
   const documents = join(scratch, "Documents");
@@ -220,6 +225,7 @@ export function seedSurfaceFixture(
     return { dir, name: r.name, lastOpened: new Date(clockMs - r.ageMs).toISOString() };
   });
   writeFileSync(join(profile, "recents.json"), `${JSON.stringify({ version: 1, recents, lastActive: null }, null, 2)}\n`);
+  if (settings !== undefined) writeFileSync(join(profile, "preferences.json"), `${JSON.stringify(settings, null, 2)}\n`);
   let project: string | null = null;
   if (boot === "project") {
     project = join(location, seeded?.name ?? "Sample rocket");
@@ -233,10 +239,12 @@ export function seedSurfaceFixture(
  * Writes a surface's `seed` project: the fixture, minus its own seeding files,
  * with the ops applied the way any model edit is (the session is the single
  * writer). A seed with no ops is the fixture as it is: no `model_patch` call,
- * so the project opens with no recorded step.
+ * so the project opens with no recorded step. `seed.steps` need a running
+ * session and come after (`recordSeedSteps`).
  */
 export function writeSurfaceSeed(seed: SurfaceSeed, dir: string, rw: string, fixtures = join(REPO_ROOT, "fixtures")): void {
-  cpSync(join(fixtures, seed.fixture), dir, { recursive: true, filter: (src) => !/\/seed(\.sh|\.expected\.json)$/.test(src) });
+  if (seed.parts === true) makeProject(dir);
+  else cpSync(join(fixtures, seed.fixture), dir, { recursive: true, filter: (src) => !/\/seed(\.sh|\.expected\.json)$/.test(src) });
   if (seed.ops.length === 0) return;
   execFileSync(rw, ["-C", dir, "call", "--label", seed.label, "model_patch", JSON.stringify({ ops: seed.ops })], { stdio: ["ignore", "ignore", "pipe"] });
 }
@@ -332,12 +340,15 @@ async function captureSurface(id: SurfaceId, dir: string, packets: boolean): Pro
   Object.assign(env, lecturn.env);
   const fixture = seedSurfaceFixture(spec.boot, SURFACE_CLOCK_MS, (projectDir, name, template) => {
     execFileSync(rw, ["init", projectDir, `--name=${name}`, `--template=${template}`, "--json"], { stdio: "ignore" });
-  }, spec.seed === undefined ? null : { name: spec.seed.name, write: (projectDir) => writeSurfaceSeed(spec.seed!, projectDir, rw) });
+  }, spec.seed === undefined ? null : { name: spec.seed.name, write: (projectDir) => writeSurfaceSeed(spec.seed!, projectDir, rw) }, spec.settings);
   env["RW_SEEDED_PROFILE"] = fixture.profile;
   env["RW_DOCUMENTS_DIR"] = fixture.documents;
   env["RW_BAR_CAPTURE_DIR"] = dir;
   env["RW_BAR_SAVE_DIR"] = fixture.saves;
+  // A canned thread is the one thing no click can make; every other hook stays off.
+  if (spec.thread !== undefined) env["RW_TEST_SEED_THREADS"] = "1";
   try {
+    const { standIn } = spec.seed === undefined || fixture.project === null ? { standIn: false } : await recordSeedSteps(spec.seed, fixture.project, rw);
     const run = await runPage(surfaceDesktopArgs(id, dir, drive, fixture.project, fixture.saves), env, 480_000);
     let probe: SurfaceProbe;
     try {
@@ -356,6 +367,7 @@ async function captureSurface(id: SurfaceId, dir: string, packets: boolean): Pro
     }
     if (probe.drive !== undefined) writeFileSync(join(dir, "drive.json"), stableStringify(probe.drive));
     const { pass, lines } = surfaceReport(id, spec, probe, probe.capture !== undefined && existsSync(join(dir, "capture.png")));
+    if (standIn) lines.push("  custom parts by the stand-in worker (made-up geometry; critics are told)");
     lines.push(`  sidecar ${sidecar}${noStep ? " (RW_BAR_NO_STEP=1: the plain build stands in; critics are told)" : ""} ${rw}`);
     if (pass) {
       const manifest = writeCaptureManifest(dir, { commit: headCommit(), surface: id, sidecar, no_step: noStep });
@@ -363,7 +375,8 @@ async function captureSurface(id: SurfaceId, dir: string, packets: boolean): Pro
     }
     if (packets && pass) {
       const out = join(dir, "packet");
-      buildSurfacePacket({ surface: id, capture: join(dir, "capture.png"), out, sidecar, ...(noStep ? { notes: [NO_STEP_NOTE] } : {}) });
+      const notes = [...(noStep ? [NO_STEP_NOTE] : []), ...(standIn ? [STAND_IN_NOTE] : [])];
+      buildSurfacePacket({ surface: id, capture: join(dir, "capture.png"), out, sidecar, notes });
       lines.push(`  packet ${out}`);
     }
     const text = lines.join("\n");

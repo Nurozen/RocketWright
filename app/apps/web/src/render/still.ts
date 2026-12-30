@@ -19,7 +19,6 @@
  */
 import * as THREE from "three/webgpu";
 import type { AssemblyModel } from "../viewport/scene.ts";
-import { SECTION_PLANE } from "../viewport/scene.ts";
 import { STUDIO } from "../viewport/lighting.ts";
 import { noiseMetric } from "./metrics.ts";
 export { STILL_NOISE_MAX } from "./metrics.ts";
@@ -156,7 +155,7 @@ export async function renderStill(model: AssemblyModel, camera: THREE.Perspectiv
       const mf = await loadManifold();
       const cap = new THREE.MeshStandardMaterial({ color: CAP_COLORS.studio[0], roughness: 0.6, metalness: 0.05 });
       disposables.push(cap);
-      const cut = cutObjectForStill(mf, model.root, SECTION_PLANE, cap, partOf);
+      const cut = cutObjectForStill(mf, model.root, model.sectionPlane, cap, partOf);
       report = cut.report;
       content = cut.group;
       // Swap clear materials on the cut copy as well.

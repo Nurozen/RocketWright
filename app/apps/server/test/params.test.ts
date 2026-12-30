@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import type { JsonObject, RpcMethod } from "@rw/contracts";
 import { RpcFail } from "../src/rpc/errors.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, partEditArgs, partGetArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
 
 const projectId = "p1";
 
@@ -21,6 +21,8 @@ const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] =
   ["motor.thrustcurveSearch", thrustcurveSearchQuery, { projectId, query: "C6" }],
   ["motor.thrustcurveFetch", thrustcurveFetchQuery, { projectId, motor: "C6", dry_run: true }],
   ["component.remove", componentRemoveArgs, { projectId, id: "fins", recursive: true, label: "Delete Fins" }],
+  ["part.get", partGetArgs, { projectId, part: "sled", outline: true }],
+  ["part.edit", partEditArgs, { projectId, part: "sled", ops: [{ op: "set_param", name: "length", value: "150 mm" }], label: "Longer sled" }],
   ["import.file", importFileArgs, { projectId, path: "a.eng", kind: "motor" }],
   ["render", renderArgs, { projectId, view: "iso" }],
   ["motor.search", motorSearchArgs, { projectId, query: "C6" }],
@@ -50,6 +52,14 @@ describe("RPC params refuse unknown fields", () => {
       }
     });
   }
+
+  it("part.edit passes the ops on as they are, and refuses a request without any", () => {
+    const ops = [{ op: "create_part", name: "Bracket" }];
+    expect(partEditArgs({ projectId, part: "bracket", ops, if_revision: null, dry_run: false })).toEqual({ part: "bracket", ops });
+    expect(refusal(() => partEditArgs({ projectId, part: "bracket", ops: [] })).code).toBe("invalid_params");
+    expect(refusal(() => partEditArgs({ projectId, part: "bracket", ops: [{ name: "x" }] })).code).toBe("invalid_params");
+    expect(refusal(() => checkFields("part.edit", { projectId, part: "bracket", ops, confirm_delete: true })).message).toBe("confirm_delete: unknown field");
+  });
 
   it("export.file: a misspelled dryRun is refused, never dropped into a write", () => {
     const e = refusal(() => checkFields("export.file", { projectId, format: "stl", components: ["fins"], path: "exports/fins.stl", dryRun: true }));

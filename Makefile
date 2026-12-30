@@ -116,10 +116,13 @@ bin-step:
 	$(call install_bin,$(RW_STEP_BIN),no,step)
 
 # The `doubles` CLI at RW_DOUBLES_BIN, which every TS suite and e2e spec
-# shares through RW_SIDECAR_BIN (their own cargo fallbacks only run outside make).
+# shares through RW_SIDECAR_BIN (their own cargo fallbacks only run outside make),
+# and beside it the stand-in CAD worker for the specs with custom parts, which
+# name it in RW_CAD_WORKER: the CLI never picks it up by itself.
 bin-doubles:
-	$(CARGO) build -q -p rw-cli --features doubles --bin rocketwright
+	$(CARGO) build -q -p rw-cli --features doubles --bin rocketwright --bin rw-cad-worker-stand-in
 	$(call install_bin,$(RW_DOUBLES_BIN),yes)
+	@to="$(dir $(RW_DOUBLES_BIN))rw-cad-worker-stand-in"; cp "$(dir $(RW_DEBUG_BIN))rw-cad-worker-stand-in" "$$to.tmp.$$$$" && mv -f "$$to.tmp.$$$$" "$$to"
 
 # TS halves get the prebuilt sidecar; an explicit RW_SIDECAR_BIN wins. app/
 # installs the vendored Lecturn tarballs, so vendor-lecturn comes first.

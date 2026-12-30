@@ -1,0 +1,42 @@
+/** The `s-parts-*` drives refuse to capture a page that is not in the state their surface describes. */
+import { describe, expect, it } from "vitest";
+import type { DriveContext } from "../capture/hooks.ts";
+import { openPart, requireParts, type PartsState } from "../capture/surfaces/parts.ts";
+import { surfaceScript } from "../bar/visual.ts";
+
+const right: PartsState = {
+  open: "sled",
+  tabs: [{ part: "sled", name: "Sled", state: "current", open: true }],
+  features: [
+    { name: "Plate", kind: "extrude", status: "ok" },
+    { name: "Fillet edges", kind: "fillet", status: "ok" },
+  ],
+  params: [{ name: "sled_length", value: "150 mm" }],
+  view: { part: "sled", state: "ready", looking: "iso", name: "Sled" },
+};
+const want = { open: "sled", features: 2, params: ["sled_length"] };
+
+describe("a Parts drive", () => {
+  it("takes the page as its surface describes it, and throws on anything else", () => {
+    expect(() => requireParts(right, want)).not.toThrow();
+    const wrong: [Partial<PartsState>, string][] = [
+      [{ open: "carrier" }, "the open part is carrier"],
+      [{ view: null }, "the view shows none"],
+      [{ view: { ...right.view!, part: "carrier" } }, "the view shows carrier"],
+      [{ features: right.features.slice(1) }, "sled lists 1 features, not 2"],
+      [{ features: [right.features[0]!, { ...right.features[1]!, status: "failed" }] }, "not built: Fillet edges (failed)"],
+      [{ params: [] }, "the parameters are"],
+      [{ params: [{ name: "sled_length", value: "" }] }, "sled_length shows no value"],
+    ];
+    for (const [change, says] of wrong) expect(() => requireParts({ ...right, ...change }, want), says).toThrow(says);
+  });
+
+  it("throws when Design has no Parts tab, as with the setting off", async () => {
+    const page = { evaluate: async () => false } as unknown as DriveContext["page"];
+    await expect(openPart({ page } as DriveContext, "sled")).rejects.toThrow("Design has no Parts tab");
+  });
+
+  it("exists for the surface of the part studio", () => {
+    expect(surfaceScript("s-parts-studio")).not.toBeNull();
+  });
+});

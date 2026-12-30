@@ -7,6 +7,8 @@
  * `viewport_set_camera`, `plot_render`) as tools on the app HTTP MCP. The
  * `app_*` test hooks exist only when the server runs with `RW_TEST_HOOKS=1`
  * (I12): without it they are neither listed nor callable, over MCP or RPC.
+ * `RW_TEST_SEED_THREADS=1` serves `app_seed_thread` alone, for a capture that
+ * shows a written thread and otherwise runs the app as it ships.
  *
  * Live tools (B9, D20): Lecturn calls the same ops on the live route
  * (`/mcp/live`) with `_meta["lecturn/context"]`; `requestForWorkspace` routes
@@ -35,6 +37,7 @@ import {
   type BrokerRequest,
   type BrokerResponse,
   type BrokerResults,
+  type TestHookOp,
 } from "@rw/contracts";
 import { workspaceRootOf } from "../lecturn/connection.ts";
 import { META_APPROVAL, type SidecarTool } from "../sidecar/SidecarClient.ts";
@@ -79,6 +82,8 @@ export interface BrokerHost {
 export interface ViewportBrokerOptions {
   /** Expose `app_*` (default `RW_TEST_HOOKS=1`). */
   testHooks?: boolean;
+  /** Expose `app_seed_thread` and no other hook (default `RW_TEST_SEED_THREADS=1`). `testHooks` includes it. */
+  seedThreads?: boolean;
   timeoutMs?: number;
   /** Reports a picture that could not be stored (the result keeps its image, without `path`). */
   log?: (line: string) => void;
@@ -105,9 +110,12 @@ interface Pending {
 }
 
 export const testHooksFromEnv = (env: NodeJS.ProcessEnv = process.env): boolean => env.RW_TEST_HOOKS === "1";
+export const seedThreadsFromEnv = (env: NodeJS.ProcessEnv = process.env): boolean => env.RW_TEST_SEED_THREADS === "1";
 
 export class ViewportBroker {
   readonly testHooks: boolean;
+  /** `app_seed_thread` is served, alone or with the other hooks. */
+  readonly seedThreads: boolean;
   private readonly timeoutMs: number;
   private readonly hosts = new Map<string, BrokerHost>();
   private readonly pending = new Map<string, Pending>();
@@ -117,13 +125,20 @@ export class ViewportBroker {
 
   constructor(opts: ViewportBrokerOptions = {}) {
     this.testHooks = opts.testHooks ?? testHooksFromEnv();
+    this.seedThreads = this.testHooks || (opts.seedThreads ?? seedThreadsFromEnv());
     this.timeoutMs = opts.timeoutMs ?? BROKER_TIMEOUT_MS;
     this.log = opts.log ?? (() => undefined);
   }
 
-  /** The ops this server serves: the agent ops, plus `app_*` with test hooks on. */
+  /** The `app_*` hooks this server serves: all, `app_seed_thread` alone, or none. */
+  hookOps(): TestHookOp[] {
+    if (this.testHooks) return [...TEST_HOOK_OPS];
+    return this.seedThreads ? ["app_seed_thread"] : [];
+  }
+
+  /** The ops this server serves: the agent ops, plus the hooks that are on. */
   ops(): BrokerOp[] {
-    return this.testHooks ? [...AGENT_OPS, ...TEST_HOOK_OPS] : [...AGENT_OPS];
+    return [...AGENT_OPS, ...this.hookOps()];
   }
 
   serves(op: string): op is BrokerOp {
@@ -266,7 +281,7 @@ export class ViewportBroker {
 // ---- MCP tool definitions ------------------------------------------------------
 
 const VIEW = { type: "string", enum: ["iso", "top", "side", "front", "rear"] } as const;
-const PAGE = { type: "string", enum: ["assembly", "components", "configurations", "fabricate", "results", "liquid", "propulsion-sim"] } as const;
+const PAGE = { type: "string", enum: ["assembly", "components", "configurations", "parts", "fabricate", "results", "liquid", "propulsion-sim"] } as const;
 const SIZE = { type: "integer", minimum: 64, maximum: 4096 } as const;
 const VEC3 = { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3 } as const;
 const REF = { type: "string", pattern: "^rw:[a-z]+/" } as const;

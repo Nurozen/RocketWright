@@ -1,0 +1,95 @@
+{
+  "description": "The canned chat of the Parts workspace surface (night-launch with its two custom parts). Seeded with app_seed_thread; the last thread is the one the capture opens. Illustrative chat text, not engineering output: its numbers are the sled document's own dimensions.",
+  "threads": [
+    {
+      "thread": "Night launch",
+      "binding": {
+        "page": "assembly"
+      },
+      "ageMs": 9000000,
+      "messages": [
+        {
+          "role": "user",
+          "text": "Plan the electronics bay around the clear section."
+        },
+        {
+          "role": "assistant",
+          "text": "The bay takes a sled on two rods, and the clear section behind it a light carrier. Both can be parts of their own.",
+          "steps": [
+            {
+              "tool": "model_get",
+              "input": {},
+              "output": {},
+              "summary": "Night launch · 12 components"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "thread": "Electronics sled",
+      "binding": {
+        "page": "parts"
+      },
+      "ageMs": 600000,
+      "messages": [
+        {
+          "role": "user",
+          "text": "The battery slides about. Give the sled a wall on each side of it, and make the height easy to change."
+        },
+        {
+          "role": "assistant",
+          "text": "The sled has two walls now, 2 mm thick with 36 mm between them. Their height is the parameter wall_height, 20 mm.",
+          "steps": [
+            {
+              "tool": "part_get",
+              "input": {
+                "part": "sled"
+              },
+              "output": {},
+              "summary": "Electronics sled · 12 features"
+            },
+            {
+              "tool": "part_edit",
+              "input": {
+                "part": "sled",
+                "ops": [],
+                "label": "Battery walls"
+              },
+              "output": {},
+              "summary": "Added Battery cradle and Battery walls"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "text": "Add slots for a 12 mm strap and round the wall tops."
+        },
+        {
+          "role": "assistant",
+          "text": "There is a slot beside each wall, 12 mm long and 3 mm wide, and both edges of the wall tops are rounded by 1 mm. The slots follow the walls when the walls move.",
+          "steps": [
+            {
+              "tool": "part_edit",
+              "input": {
+                "part": "sled",
+                "ops": [],
+                "label": "Strap slots and rounded tops"
+              },
+              "output": {},
+              "summary": "Added Strap slots, Wall tops, inside and Fillet edges"
+            },
+            {
+              "tool": "part_measure",
+              "input": {
+                "part": "sled"
+              },
+              "output": {},
+              "summary": "One body, no warnings"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

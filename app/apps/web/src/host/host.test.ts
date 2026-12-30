@@ -38,7 +38,7 @@ const dirtyListeners = new Set<(id: number) => void>();
       dirtyListeners.add(listener);
       return () => void dirtyListeners.delete(listener);
     },
-    prefs: record("prefs", { window: null, view: {}, lastTab: null, defaultDisplayUnits: null }),
+    prefs: record("prefs", { window: null, view: {}, lastTab: null, defaultDisplayUnits: null, partsWorkspace: false }),
     setPrefs: record("setPrefs", undefined),
     openProviders: record("openProviders", undefined),
     relaunch: record("relaunch", undefined),

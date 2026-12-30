@@ -1,0 +1,215 @@
+/** The Parts page's slice over a fake session: what it asks for, what it shows, and what it says when an edit is refused. */
+import type { schema } from "@rw/contracts";
+import { describe, expect, it } from "vitest";
+import { entry, fakeSession, partsStore, plate, refused, took } from "../../pages/parts/fixtures.ts";
+import type { AppStore } from "../store.ts";
+
+/** A project whose list and documents the edits change. */
+function project(parts: schema.PartEntry[] = [entry("plate"), entry("sled")]) {
+  const world = { parts, edit: (_: Record<string, unknown>): unknown => took() };
+  const session = fakeSession({
+    "part.list": () => ({ parts: world.parts }),
+    "part.get": ({ part }) => plate({ part: part as string, name: world.parts.find((p) => p.id === part)?.name ?? "?" }),
+    "part.edit": (p) => world.edit(p),
+  });
+  return { ...session, world };
+}
+
+const slice = (store: AppStore) => store.getState().parts;
+const settled = () => new Promise((r) => setTimeout(r, 0));
+
+describe("reading", () => {
+  it("opens the first part, keeps the one that is open, and falls back when it is gone", async () => {
+    const { client, world } = project();
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    expect(slice(store)).toMatchObject({ open: "plate", doc: { part: "plate" } });
+    slice(store).show("sled");
+    expect(slice(store)).toMatchObject({ open: "sled", doc: null });
+    await settled();
+    await slice(store).refresh();
+    expect(slice(store)).toMatchObject({ open: "sled", doc: { part: "sled" } });
+    world.parts = [entry("plate")];
+    await slice(store).refresh();
+    expect(slice(store)).toMatchObject({ open: "plate", doc: { part: "plate" } });
+    world.parts = [];
+    await slice(store).refresh();
+    expect(slice(store)).toMatchObject({ list: [], open: null, doc: null });
+  });
+
+  it("keeps the chosen feature over a re-read, and drops it with its part or when it is deleted", async () => {
+    let features = plate().features;
+    const { client } = fakeSession({ "part.list": () => ({ parts: [entry("plate"), entry("sled")] }), "part.get": ({ part }) => plate({ part: part as string, features }) });
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    slice(store).selectFeature("f4");
+    await slice(store).refresh();
+    expect(slice(store).feature).toBe("f4");
+    features = features.filter((f) => f.id !== "f4");
+    await slice(store).refresh();
+    expect(slice(store).feature).toBeNull();
+    slice(store).selectFeature("f1");
+    slice(store).show("sled");
+    expect(slice(store).feature).toBeNull();
+  });
+
+  it("shows the later of two answers, whichever arrives last", async () => {
+    const waiting: ((v: unknown) => void)[] = [];
+    const { client } = fakeSession({ "part.list": () => new Promise((r) => waiting.push(r)), "part.get": ({ part }) => plate({ part: part as string }) });
+    const store = await partsStore(client);
+    const first = slice(store).refresh();
+    const second = slice(store).refresh();
+    waiting[1]!({ parts: [entry("new_one")] });
+    await second;
+    waiting[0]!({ parts: [entry("old_one")] });
+    await first;
+    expect(slice(store).list!.map((p) => p.id)).toEqual(["new_one"]);
+  });
+
+  it("says why the list or a document could not be read", async () => {
+    let list: () => unknown = () => ({ parts: [entry("plate", { state: "unreadable" })] });
+    const { client } = fakeSession({
+      "part.list": () => list(),
+      "part.get": () => {
+        throw new Error("line 4: expected a name");
+      },
+    });
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    expect(slice(store)).toMatchObject({ open: "plate", doc: null, docError: "line 4: expected a name", listError: null });
+    list = () => {
+      throw new Error("the session went away");
+    };
+    await slice(store).refresh();
+    expect(slice(store).listError).toBe("the session went away");
+    // What was read before stays on screen.
+    expect(slice(store).list).toHaveLength(1);
+  });
+
+  it("forgets the parts when the project closes, and ignores an answer that was on its way", async () => {
+    let answer: (v: unknown) => void = () => undefined;
+    const { client } = fakeSession({ "part.list": () => new Promise((r) => (answer = r)), "part.get": () => plate() });
+    const store = await partsStore(client);
+    const read = slice(store).refresh();
+    store.getState().project.disconnect();
+    answer({ parts: [entry("plate")] });
+    await read;
+    expect(slice(store)).toMatchObject({ list: null, open: null, doc: null, feature: null, problem: null });
+    await slice(store).refresh();
+    expect(slice(store).list).toBeNull();
+  });
+});
+
+describe("editing", () => {
+  it("makes a blank part with one edit, under a free id, and opens it", async () => {
+    const { client, world, edits } = project([entry("tail_block", { name: "Tail block" })]);
+    world.edit = (p) => {
+      world.parts = [...world.parts, entry(p["part"] as string, { name: "Tail block" })];
+      return took();
+    };
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    expect(await slice(store).create(" Tail block ")).toBe(true);
+    expect(edits()).toEqual([{ projectId: "p", part: "tail_block_2", ops: [{ op: "create_part", name: "Tail block" }], label: "New part Tail block" }]);
+    expect(slice(store)).toMatchObject({ open: "tail_block_2", busy: false, problem: null });
+  });
+
+  it("renames, and sends nothing when the name is the same", async () => {
+    const { client, edits } = project();
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    expect(await slice(store).rename("plate", " Plate ")).toBe(true);
+    expect(edits()).toEqual([]);
+    expect(await slice(store).rename("plate", "Lid")).toBe(true);
+    expect(edits()).toEqual([{ projectId: "p", part: "plate", ops: [{ op: "describe_part", name: "Lid" }], label: "Rename Plate to Lid" }]);
+  });
+
+  it("deletes, and opens the part beside the one that went", async () => {
+    const { client, world, edits } = project([entry("a"), entry("b"), entry("c")]);
+    world.edit = (p) => {
+      world.parts = world.parts.filter((x) => x.id !== p["part"]);
+      return took();
+    };
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    slice(store).show("b");
+    await settled();
+    await slice(store).remove("b");
+    expect(edits()[0]).toMatchObject({ part: "b", ops: [{ op: "delete_part" }] });
+    expect(slice(store).open).toBe("c");
+    await slice(store).remove("c");
+    expect(slice(store).open).toBe("a");
+    await slice(store).remove("a");
+    expect(slice(store)).toMatchObject({ list: [], open: null });
+  });
+
+  it("keeps a refusal until it is dismissed or another edit is tried", async () => {
+    const { client, world } = project();
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    world.edit = () => refused(["`plate` is placed in the rocket"], "take it out first");
+    expect(await slice(store).remove("plate")).toBe(false);
+    expect(slice(store)).toMatchObject({ busy: false, open: "plate", problem: { title: "The part was not deleted", messages: ["`plate` is placed in the rocket"], hint: "take it out first" } });
+    slice(store).dismissProblem();
+    expect(slice(store).problem).toBeNull();
+    world.edit = () => {
+      throw new Error("the session went away");
+    };
+    expect(await slice(store).create("X")).toBe(false);
+    expect(slice(store).problem).toEqual({ title: "The part was not made", messages: ["the session went away"], hint: null });
+    world.edit = () => took();
+    expect(await slice(store).rename("plate", "Lid")).toBe(true);
+    expect(slice(store).problem).toBeNull();
+  });
+
+  it("changes a parameter, and hands back why a value was not taken", async () => {
+    const { client, world, edits } = project();
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    expect(await slice(store).setParam("plate", "width", "54 mm")).toBeNull();
+    expect(edits()).toEqual([{ projectId: "p", part: "plate", ops: [{ op: "set_param", name: "width", value: "54 mm" }], label: "Set width to 54 mm" }]);
+    world.edit = () => refused(["`params.nope` is not a parameter"]);
+    expect(await slice(store).setParam("plate", "width", "= params.nope")).toBe("`params.nope` is not a parameter");
+    // The row says it; no banner does.
+    expect(slice(store)).toMatchObject({ problem: null, busy: false });
+    world.edit = () => {
+      throw new Error("the session went away");
+    };
+    expect(await slice(store).setParam("plate", "width", "1 mm")).toBe("the session went away");
+  });
+});
+
+describe("duplicating", () => {
+  const IDS = { Outline: "f1", "f1/p2": "p2", "f1/c3": "c3", Slab: "f4", "Rounded edge": "f5" };
+
+  it("tries the copy, then writes the same ops as one step and opens it", async () => {
+    const { client, world, edits } = project();
+    world.edit = (p) => {
+      if (p["dry_run"] === true) return { applied: false, ids: IDS };
+      world.parts = [...world.parts, entry("plate_copy", { name: "Plate copy" })];
+      return took({ ids: IDS });
+    };
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    expect(await slice(store).duplicate("plate")).toBe(true);
+    const [tried, written, ...more] = edits();
+    expect(more).toEqual([]);
+    expect(tried).toMatchObject({ part: "plate_copy", dry_run: true });
+    expect(written).toEqual({ projectId: "p", part: "plate_copy", ops: tried!["ops"], label: "Duplicate Plate" });
+    expect(slice(store)).toMatchObject({ open: "plate_copy", busy: false, problem: null });
+  });
+
+  it("writes nothing when the copy is refused or its ids come out otherwise", async () => {
+    const { client, world, edits } = project();
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    world.edit = () => refused(["the part has no edge x"]);
+    expect(await slice(store).duplicate("plate")).toBe(false);
+    expect(slice(store).problem).toEqual({ title: "Plate was not duplicated", messages: ["A copy could not be made the same: the part has no edge x."], hint: null });
+    world.edit = () => ({ applied: false, ids: { ...IDS, "f1/c3": "c7" } });
+    expect(await slice(store).duplicate("plate")).toBe(false);
+    expect(slice(store).problem!.messages[0]).toContain("same faces and edges");
+    expect(edits().every((e) => e["dry_run"] === true)).toBe(true);
+    expect(slice(store).busy).toBe(false);
+  });
+});

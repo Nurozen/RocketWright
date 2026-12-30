@@ -63,7 +63,7 @@ import type {
   RunListOut,
   SimulateOut,
 } from "../src/types.ts";
-import type { CfdImportOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
+import type { CfdImportOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, PartEditOut, PartGetOut, PartListOut, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
 import type { HostRequest, HostResponse, HostShow } from "../src/projectTools.ts";
 import { PROJECT_TEMPLATES } from "../src/projectTools.ts";
 import { clone, DEFAULT_FIXTURES_DIR, type FixtureSet, loadFixtures } from "./fixtures.ts";
@@ -698,6 +698,23 @@ export class MockRpc {
       const out = this.commit(p, { title: str(params, "label", true) ?? `Remove ${id}`, origin: "ui", thread: "ui", tool: "component_remove", toolCall: null, salt: `remove ${id}`, base: "tools/component_remove.output" });
       after(() => this.resourcesUpdated(p.info.projectId, COMMIT_URIS));
       return out;
+    },
+
+    "part.list": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartListOut>("tools/part_list.output");
+    },
+
+    "part.get": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartGetOut>("tools/part_get.output");
+    },
+
+    // The recorded answer to one edit, whatever is asked: the tests of the page script their own.
+    "part.edit": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      if (!Array.isArray(params.ops) || params.ops.length === 0) throw new RpcFail("invalid_params", "ops: expected a non-empty array");
+      return this.fixtures.payload<PartEditOut>("tools/part_edit.output");
     },
 
     "import.file": (_c, params, after) => {

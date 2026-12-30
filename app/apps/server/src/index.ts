@@ -9,6 +9,7 @@ export {
   ViewportBroker,
   brokerToolResult,
   lecturnContextOf,
+  seedThreadsFromEnv,
   testHooksFromEnv,
   type BrokerHost,
   type LecturnCallContext,

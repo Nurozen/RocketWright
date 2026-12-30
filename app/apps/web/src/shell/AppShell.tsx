@@ -13,7 +13,7 @@ import { AgentPane } from "./AgentPane.tsx";
 import { Header } from "./Header.tsx";
 import { HistoryStrip } from "./HistoryStrip.tsx";
 import { LeftRail } from "./LeftRail.tsx";
-import { DESIGN_TABS, TOP_TABS, type ShellModel, type TopTab } from "./model.ts";
+import { designTabs, TOP_TABS, type ShellModel, type TopTab } from "./model.ts";
 import { Workspace } from "./Workspace.tsx";
 
 /** Shell callbacks (all optional; the static shell passes none). */
@@ -89,6 +89,8 @@ export interface AppShellProps {
   railFooter?: ReactNode;
   /** State page id, exposed as `data-page` for page-specific shell sizing. */
   page?: string;
+  /** Show the Parts tab under Design (a setting, off as shipped). */
+  partsWorkspace?: boolean;
 }
 
 export function AppShell({
@@ -119,6 +121,7 @@ export function AppShell({
   railNav,
   railFooter,
   page,
+  partsWorkspace = false,
 }: AppShellProps) {
   const thread = model.threads.find((t) => t.id === model.selectedThreadId);
   const tabLabel = TOP_TABS.find((t) => t.id === activeTab)?.label ?? "";
@@ -162,7 +165,7 @@ export function AppShell({
         {...(railFooter !== undefined ? { footer: railFooter } : {})}
       />
       <Workspace
-        {...(activeTab === "design" ? { localTabs: DESIGN_TABS, activeLocalTab: activeLocalTab ?? "assembly" } : {})}
+        {...(activeTab === "design" ? { localTabs: designTabs(partsWorkspace, activeLocalTab), activeLocalTab: activeLocalTab ?? "assembly" } : {})}
         {...(onLocalTabChange ? { onLocalTabChange } : {})}
       >
         {children}
