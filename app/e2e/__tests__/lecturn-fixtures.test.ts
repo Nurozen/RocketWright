@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FIXTURE_CLOCK, parseThreadBundle, type ThreadBundle } from "../../apps/server/src/lecturn/bundle.ts";
 import { APP_ICON_PATH as RW_APP_ICON_PATH, RW_APP_ID, RW_APP_NAME, iconDataUrl } from "../../apps/server/src/lecturn/registration.ts";
-import { PAGES } from "../bar/paths.ts";
+import { THREAD_FIXTURES } from "../bar/paths.ts";
 import { driveLines } from "../bar/visual.ts";
 import { bundleTitles, loadBundle } from "../capture/hooks.ts";
 import { paneFailures, type CardFrameFacts, type PaneMainFacts } from "../capture/pane-checks.ts";
@@ -43,7 +43,7 @@ describe("Lecturn thread bundles (convert-threads.ts)", () => {
     expect(appToolSource()).toEqual(source);
     expect(appToolSource("data:image/png;base64,AA")).toEqual({ ...source, icon: { _tag: "themed-logo", logoUrl: "data:image/png;base64,AA" } });
     let rows = 0;
-    for (const page of PAGES) {
+    for (const page of THREAD_FIXTURES) {
       for (const t of bundle(page).projects[0]!.threads) {
         for (const item of t.turnItems.filter((i) => i["type"] === "dynamic_tool")) {
           rows++;
@@ -99,7 +99,7 @@ describe("Lecturn thread bundles (convert-threads.ts)", () => {
   });
 
   it("keep the D30 thread names, order and page bindings, as one templated project at the fixture clock", () => {
-    for (const page of PAGES) {
+    for (const page of THREAD_FIXTURES) {
       const fixture = loadFixture(page);
       const b = bundle(page);
       expect(b).toMatchObject({ version: 1, appId: RW_APP_ID, exportedAt: FIXTURE_CLOCK });
@@ -208,7 +208,7 @@ describe("Lecturn thread bundles (convert-threads.ts)", () => {
     // The icon is the source's, and only under Lecturn's cap: compare the rest.
     const fields = (i: Record<string, unknown>) => Object.keys(i).filter((k) => k !== "toolIcon").sort();
     const liveCard = live.find((i) => cardOf(i) !== undefined)!;
-    const rows = PAGES.flatMap((p) => bundle(p).projects[0]!.threads.flatMap((t) => t.turnItems.filter((i) => i["type"] === "dynamic_tool")));
+    const rows = THREAD_FIXTURES.flatMap((p) => bundle(p).projects[0]!.threads.flatMap((t) => t.turnItems.filter((i) => i["type"] === "dynamic_tool")));
     const cards = rows.filter((i) => cardOf(i) !== undefined);
     const plain = rows.filter((i) => cardOf(i) === undefined);
     expect(cards.length).toBeGreaterThan(3);

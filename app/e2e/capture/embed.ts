@@ -11,7 +11,7 @@
  * file (`LECTURN_SCRIPTED_PROVIDER_SCRIPTS`) and `LECTURN_TEST_PROVIDERS=1`
  * in the desktop's environment (`app/e2e/bar/visual.ts` sets them).
  */
-import { bundleTitles, loadBundle, type DriveContext, type GuestLike, type Hooks } from "./hooks.ts";
+import { bundleTitles, loadBundle, type BundleSeeder, type DriveContext, type GuestLike, type Hooks } from "./hooks.ts";
 import { paneFailures, readCardFrame, readPaneMain, type CardFrameFacts, type PaneMainFacts } from "./pane-checks.ts";
 import { LecturnAdmin, loadScenario, runScenario } from "./scripted.ts";
 
@@ -166,7 +166,7 @@ export function readCardRows(): string[] {
  * its last thread in the pane, and waits until the guest renders that
  * thread's exchange. No live turn: these pages show the bundle only.
  */
-export async function seedEmbedThreads(ctx: DriveContext, hooks: Hooks, page: string, timeoutMs = 90_000): Promise<{ threads: string[]; opened: string; generation: number }> {
+export async function seedEmbedThreads(ctx: DriveContext, hooks: BundleSeeder, page: string, timeoutMs = 90_000): Promise<{ threads: string[]; opened: string; generation: number }> {
   await readyGuest(ctx, timeoutMs);
   const seeded = await hooks.seedBundle(page);
   const deadline = Date.now() + timeoutMs;

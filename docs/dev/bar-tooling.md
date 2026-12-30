@@ -54,7 +54,7 @@ UI contract for builders: shell regions carry `data-rw-region` with the names in
 
 New surfaces of the usability pass (Welcome, New project, the project menu, Add part, the context menu, Check issues, Simulation conditions and the liquid editor) have no concept art, token tables or checklists. Their spec is `tests/bar/surfaces.json`, separate from the frozen checklists; ids are `s-*`, a key type of their own beside page ids.
 
-- `SURFACES=` takes any of the fifteen ids, each with a capture script in `app/e2e/capture/surfaces/<id>.ts`. An id with no script is reported as not built, nothing is captured for it, and the run exits 3 (a failed capture, or a run that wrote no `capture.png`, exits 1).
+- `SURFACES=` takes any of the twenty-one ids, each with a capture script in `app/e2e/capture/surfaces/<id>.ts`. An id with no script is reported as not built, nothing is captured for it, and the run exits 3 (a failed capture, or a run that wrote no `capture.png`, exits 1).
 - Each capture runs the real app at 1536×1024 with a seeded profile (`RW_SEEDED_PROFILE`, holding three Recents, one missing) and a frozen clock (`--freeze-clock`). A zero-project surface boots with `--zero-project`; a project surface opens the sample rocket with `--project`, or the project its `seed` in `surfaces.json` writes before launch (a copy of a fixture with `model_patch` ops applied). Captures run with no test hooks (`RW_TEST_HOOKS` stays off, so the `app_*` hooks and `Hooks.open` are unavailable): a state that needs a changed model is seeded on disk, not patched from the drive. Recent omits projects open in the window, so the seeded entries are never the project at boot. A seed with no `ops` opens the fixture as it is: no `model_patch`, so no recorded step.
 - Native save and folder dialogs in a capture answer into a hidden save folder (`<scratch>/Documents/Exports`, passed as desktop's `--hidden-save-dir`) instead of cancelling; drive scripts find it as `RW_BAR_SAVE_DIR` and can read the files an export wrote.
 - A surface's script reaches its state by clicking visible controls (`s-welcome`: none; `s-new-project`: New project; `s-project-menu`: the header's project control; `s-context-menu`: a right-click on a nested row of the Components tree; `s-check-issues`: Check model, on a seeded copy of `research-vehicle` with one injected fit error and the vehicle's own warnings, since a clean rocket has no issues to show; `s-sim-conditions`: a never-flown sim's row on Results; `s-liquid-editor`: Propulsion, then Properties, then Thrust's spinner, so the page reads Modified). Every check in a script throws, so a state not reached fails the capture.
@@ -70,6 +70,18 @@ Seven surfaces cover part export: `s-fab-bed`, `s-fab-step`, `s-fab-outline`, `s
 - **No STEP build.** `RW_BAR_NO_STEP=1` lets every `step` surface but `s-fab-step` run on the plain build. The packet's prompt then states the known difference (the disabled STEP row), the manifest records `sidecar: "plain"` and `no_step: true`, and `s-fab-step` is reported unmet; the run exits 3, as for a surface that is not built.
 - **Mockups.** Stage a folder for `RW_USABILITY_BAR` with the seven chosen mockups in `mockups/` under the names in `surfaces.json` (`04-print-bed.png` to `10-tree-shortcut.png`) and `existing/design-assembly.png`.
 - **Result.** `s-fab-result` replays the `s-fab-files` export into the hidden save folder and fails unless every Written row matches a file there by name and bytes.
+
+#### Parts surfaces
+
+Six surfaces cover custom parts: `s-parts-studio`, `s-parts-sketch`, `s-parts-fillet` and `s-parts-agent` on Design's Parts tab, `s-assembly-custom` and `s-assembly-night` on Assembly. Each surface's drive is added with the step that builds what it shows; until then the id is reported as not built.
+
+- **Seed.** `parts: true` starts from the night-launch rocket with its two custom parts (`scripts/fixtures/night-launch-parts.ts`). `steps` are recorded calls made before launch, each with an `author`: `person` calls go in as the app's own, `agent` calls as a bound thread's, so History shows both. A refused call fails the seed (`app/e2e/bar/seed-steps.ts`).
+- **CAD worker.** Parts are built by the worker the sidecar finds (`RW_CAD_WORKER` chooses one). With the stand-in, every body is a small cube: the capture proves the page, not the shape, and the packet says so.
+- **References.** A surface with `bar: "cad"` takes its images from `$RW_CAD_BAR` (default `artifacts/features/cad-suite/bar`; maintainer-only, never committed). Its packet adds `existing-2.png`, one `reference-<n>.png` for each named reference, and `references.md` with each reference's description. A file the entry names that is missing fails the packet.
+- **Threads.** A surface with a `thread` opens on seeded chats. Its launch sets `RW_TEST_SEED_THREADS=1`, which turns on the one hook that imports a thread bundle (`Hooks.seedOnly`); the other test hooks stay off.
+- **Tab.** The Parts tab is a setting that starts off; a surface's `settings` turn it on in the seeded profile.
+
+`tests/bar/cad/checklist-map.json` gives each item of the Parts checklist to one step of the work; `app/e2e/__tests__/checklist-map.test.ts` fails when an item has no owner or two.
 
 ## Rebuild and agent drives
 

@@ -15,6 +15,8 @@ export const CRITIC_PROMPT_PATH = join(BAR_DATA_DIR, "critic-prompt.md");
 export const SURFACE_CRITIC_PROMPT_PATH = join(BAR_DATA_DIR, "surface-critic-prompt.md");
 /** The component-export surfaces' own critic prompt (`s-fab-*`, `s-quick-export`; a surface's `prompt`). */
 export const FABRICATE_CRITIC_PROMPT_PATH = join(BAR_DATA_DIR, "fabricate-critic-prompt.md");
+/** The Parts workspace and custom-part surfaces' own critic prompt (`s-parts-*`, `s-assembly-*`). */
+export const PARTS_CRITIC_PROMPT_PATH = join(BAR_DATA_DIR, "parts-critic-prompt.md");
 export const SURFACES_PATH = join(BAR_DATA_DIR, "surfaces.json");
 export const ART_NUMBERS_PATH = join(BAR_DATA_DIR, "art-numbers.txt");
 export const ART_DEFECTS_PATH = join(BAR_DATA_DIR, "art-defects.json");
@@ -49,8 +51,23 @@ export const SURFACES = [
   "s-fab-warning",
   "s-fab-result",
   "s-quick-export",
+  // Custom parts: the Parts workspace, a part placed in the rocket, the Night look.
+  "s-parts-studio",
+  "s-parts-sketch",
+  "s-parts-fillet",
+  "s-assembly-custom",
+  "s-parts-agent",
+  "s-assembly-night",
 ] as const;
 export type SurfaceId = (typeof SURFACES)[number];
+
+/**
+ * What has a canned thread (`app/e2e/fixtures/threads/<id>.json`, and its
+ * bundle in `tests/fixtures/lecturn/`): every page, and the surfaces that show
+ * one. A surface joins when its thread is written.
+ */
+export const THREAD_FIXTURES = [...PAGES, "s-parts-studio"] as const satisfies readonly (PageId | SurfaceId)[];
+export type ThreadFixtureId = (typeof THREAD_FIXTURES)[number];
 
 export function isSurfaceId(s: string): s is SurfaceId {
   return (SURFACES as readonly string[]).includes(s);
@@ -114,6 +131,21 @@ export function usabilityBarDir(env: NodeJS.ProcessEnv = process.env): string {
   const artifacts = findArtifactsDir();
   if (!artifacts) throw new Error("bar: usability bar assets not found (maintainer-only, not in the repository); set RW_USABILITY_BAR to the rocketwright-usability bar directory");
   return join(artifacts, "features/rocketwright-usability/bar");
+}
+
+/**
+ * The custom-part surfaces' bar assets: approved mockups with a description of
+ * each (`mockups/`, `mockups/index.md`) and described reference images of
+ * another product (`reference/onshape/`, its `README.md`). Private, never
+ * committed. `$RW_CAD_BAR` wins; otherwise `artifacts/features/cad-suite/bar`
+ * above the repo. Their captures of existing pages are the usability bar's.
+ */
+export function cadBarDir(env: NodeJS.ProcessEnv = process.env): string {
+  const fromEnv = env["RW_CAD_BAR"];
+  if (fromEnv) return resolve(fromEnv);
+  const artifacts = findArtifactsDir();
+  if (!artifacts) throw new Error("bar: custom-part bar assets not found (maintainer-only, not in the repository); set RW_CAD_BAR to the cad-suite bar directory");
+  return join(artifacts, "features/cad-suite/bar");
 }
 
 /** `artifacts/reviews/rocketwright_bar/` (the bar checkpoint output root). */

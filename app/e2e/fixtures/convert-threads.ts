@@ -6,6 +6,7 @@
  * (`tests/fixtures/lecturn/<page>.bundle.json`, Lecturn
  * `ConnectedAppThreadBundleV1`, imported with `apps.importThreads`).
  *
+ * - `<page>` is a page (`01`) or a surface that shows a thread (`s-parts-studio`).
  * - Thread names, order and page bindings are kept (D30): one bundle project
  *   per page, its threads in fixture order (the last one is the thread a
  *   capture opens, pinned so Lecturn imports it active, not Settled); the
@@ -89,7 +90,7 @@ import {
   type ThreadBundle,
   runIdTemplate,
 } from "../../apps/server/src/lecturn/bundle.ts";
-import { PAGES, REPO_ROOT, type PageId } from "../bar/paths.ts";
+import { REPO_ROOT, THREAD_FIXTURES, type ThreadFixtureId } from "../bar/paths.ts";
 import type { SeedThread as CannedThread } from "../capture/hooks.ts";
 import { TOOL_CARDS } from "../capture/scripted.ts";
 
@@ -220,14 +221,14 @@ export interface ThreadFixture {
   threads: SeedThread[];
 }
 
-export const bundlePath = (page: PageId, dir = BUNDLE_DIR): string => join(dir, `${page}.bundle.json`);
+export const bundlePath = (page: ThreadFixtureId, dir = BUNDLE_DIR): string => join(dir, `${page}.bundle.json`);
 
-export function loadFixture(page: PageId, dir = THREADS_DIR): ThreadFixture {
+export function loadFixture(page: ThreadFixtureId, dir = THREADS_DIR): ThreadFixture {
   return JSON.parse(readFileSync(join(dir, `${page}.json`), "utf8")) as ThreadFixture;
 }
 
 /** `rw-<page>-<title slug>`: stable source ids, so a re-import of the same bundle is skipped. */
-export function sourceThreadId(page: PageId, title: string): string {
+export function sourceThreadId(page: ThreadFixtureId, title: string): string {
   return `rw-${page}-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
 }
 
@@ -302,7 +303,7 @@ function turnsOf(t: SeedThread): Turn[] {
 }
 
 /** One fixture thread as a bundle thread, plus the card assets it references. */
-export function convertThread(page: PageId, t: SeedThread, docs: CardDocs, clock = Date.parse(FIXTURE_CLOCK), source: JsonObject = appToolSource()): { thread: BundleThread; assets: BundleAsset[] } {
+export function convertThread(page: ThreadFixtureId, t: SeedThread, docs: CardDocs, clock = Date.parse(FIXTURE_CLOCK), source: JsonObject = appToolSource()): { thread: BundleThread; assets: BundleAsset[] } {
   const tid = sourceThreadId(page, t.thread);
   const updated = clock - (t.ageMs ?? 0);
   const turns = turnsOf(t);
@@ -460,7 +461,7 @@ export function convertThread(page: PageId, t: SeedThread, docs: CardDocs, clock
 }
 
 /** A page's fixture as its bundle: one templated project holding every thread, in fixture order. */
-export function convertFixture(page: PageId, fixture: ThreadFixture, docs: CardDocs): ThreadBundle {
+export function convertFixture(page: ThreadFixtureId, fixture: ThreadFixture, docs: CardDocs): ThreadBundle {
   const source = appToolSource();
   const converted = fixture.threads.map((t) => convertThread(page, t, docs, Date.parse(FIXTURE_CLOCK), source));
   return parseThreadBundle({
@@ -478,7 +479,7 @@ export function convertFixture(page: PageId, fixture: ThreadFixture, docs: CardD
 export const bundleText = (b: ThreadBundle): string => `${JSON.stringify(b, null, 2)}\n`;
 
 /** The pages whose committed bundle differs from the converter's output (missing counts). */
-export function driftedPages(pages: readonly PageId[] = PAGES, dirs: { threads?: string; bundles?: string; stepCard?: string; runCard?: string } = {}): PageId[] {
+export function driftedPages(pages: readonly ThreadFixtureId[] = THREAD_FIXTURES, dirs: { threads?: string; bundles?: string; stepCard?: string; runCard?: string } = {}): ThreadFixtureId[] {
   const html = readCardDocs({ ...(dirs.stepCard === undefined ? {} : { step: dirs.stepCard }), ...(dirs.runCard === undefined ? {} : { run: dirs.runCard }) });
   return pages.filter((p) => {
     const path = bundlePath(p, dirs.bundles);
@@ -488,8 +489,8 @@ export function driftedPages(pages: readonly PageId[] = PAGES, dirs: { threads?:
 
 function main(argv: string[]): number {
   const i = argv.indexOf("--pages");
-  const pages = (i >= 0 ? (argv[i + 1] ?? "") : PAGES.join(",")).split(",").filter(Boolean) as PageId[];
-  for (const p of pages) if (!(PAGES as readonly string[]).includes(p)) throw new Error(`--pages: unknown page ${p}`);
+  const pages = (i >= 0 ? (argv[i + 1] ?? "") : THREAD_FIXTURES.join(",")).split(",").filter(Boolean) as ThreadFixtureId[];
+  for (const p of pages) if (!(THREAD_FIXTURES as readonly string[]).includes(p)) throw new Error(`--pages: unknown page ${p}`);
   if (argv.includes("--check")) {
     const drift = driftedPages(pages);
     if (drift.length > 0) {
