@@ -41,7 +41,11 @@ import type {
   PartEditOut,
   PartGetIn,
   PartGetOut,
+  PartHelpIn,
+  PartHelpOut,
   PartListOut,
+  PartMeasureIn,
+  PartMeasureOut,
   RenderIn,
   RenderResult,
   ThrustcurveFetchOut,
@@ -295,6 +299,10 @@ export interface RpcMethods {
    * `applied: false` with why, and records no step.
    */
   "part.edit": { params: P & Omit<PartEditIn, "confirm_delete">; result: PartEditOut };
+  /** The sidecar's `part_measure`: sizes of one thing on a part, and the distance and angle to another. */
+  "part.measure": { params: P & PartMeasureIn; result: PartMeasureOut };
+  /** The sidecar's `part_help`: the kinds of feature, and the schema of one, which the Parts page draws its dialog from. */
+  "part.help": { params: P & PartHelpIn; result: PartHelpOut };
   /**
    * The sidecar's `import_file` into the open project. Reads any path in both
    * modes: an import only writes inside the project (D18).
@@ -403,6 +411,8 @@ export const RPC_METHODS = [
   "part.list",
   "part.get",
   "part.edit",
+  "part.measure",
+  "part.help",
   "import.file",
   "export.file",
   "export.preview",

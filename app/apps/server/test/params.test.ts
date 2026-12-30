@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import type { JsonObject, RpcMethod } from "@rw/contracts";
 import { RpcFail } from "../src/rpc/errors.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, partEditArgs, partGetArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, partEditArgs, partGetArgs, partHelpArgs, partMeasureArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
 
 const projectId = "p1";
 
@@ -23,6 +23,8 @@ const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] =
   ["component.remove", componentRemoveArgs, { projectId, id: "fins", recursive: true, label: "Delete Fins" }],
   ["part.get", partGetArgs, { projectId, part: "sled", outline: true }],
   ["part.edit", partEditArgs, { projectId, part: "sled", ops: [{ op: "set_param", name: "length", value: "150 mm" }], label: "Longer sled" }],
+  ["part.measure", partMeasureArgs, { projectId, part: "sled", a: { edge: [0, 0, 3] }, b: { face: "f2:end" } }],
+  ["part.help", partHelpArgs, { projectId, topic: "fillet" }],
   ["import.file", importFileArgs, { projectId, path: "a.eng", kind: "motor" }],
   ["render", renderArgs, { projectId, view: "iso" }],
   ["motor.search", motorSearchArgs, { projectId, query: "C6" }],
@@ -59,6 +61,12 @@ describe("RPC params refuse unknown fields", () => {
     expect(refusal(() => partEditArgs({ projectId, part: "bracket", ops: [] })).code).toBe("invalid_params");
     expect(refusal(() => partEditArgs({ projectId, part: "bracket", ops: [{ name: "x" }] })).code).toBe("invalid_params");
     expect(refusal(() => checkFields("part.edit", { projectId, part: "bracket", ops, confirm_delete: true })).message).toBe("confirm_delete: unknown field");
+  });
+
+  it("part.measure passes references on as they are, and refuses one that is not an object or a density that is none", () => {
+    expect(partMeasureArgs({ projectId, part: "sled", a: { body: "f2" }, b: null, density_kg_m3: 1240 })).toEqual({ part: "sled", a: { body: "f2" }, density_kg_m3: 1240 });
+    expect(refusal(() => partMeasureArgs({ projectId, part: "sled", a: "f2" })).code).toBe("invalid_params");
+    expect(refusal(() => partMeasureArgs({ projectId, part: "sled", density_kg_m3: 0 })).code).toBe("invalid_params");
   });
 
   it("export.file: a misspelled dryRun is refused, never dropped into a write", () => {

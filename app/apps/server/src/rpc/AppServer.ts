@@ -87,7 +87,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partEditArgs, partGetArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partEditArgs, partGetArgs, partHelpArgs, partMeasureArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -755,6 +755,10 @@ export class AppServer {
     "part.get": (_c, params) => this.hostOf(params).tool<schema.PartGetOut>("part_get", { ...partGetArgs(params) }),
 
     "part.edit": (_c, params) => this.hostOf(params).tool<schema.PartEditOut>("part_edit", { ...partEditArgs(params) }),
+
+    "part.measure": (_c, params) => this.hostOf(params).tool<schema.PartMeasureOut>("part_measure", { ...partMeasureArgs(params) }),
+
+    "part.help": (_c, params) => this.hostOf(params).tool<schema.PartHelpOut>("part_help", { ...partHelpArgs(params) }),
 
     // Browser mode types the path (D18), and the sidecar reads a leading `~` as a folder in the project.
     "import.file": (_c, params) => {
