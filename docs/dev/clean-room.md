@@ -143,6 +143,9 @@ file and fails when:
 | `ork` | Any `.ork` file is tracked, or untracked and not ignored (`tests/oracle/cache/` is ignored). |
 | `motor-provenance` | A file under `lib/motors/` (other than `.md`) has a sha256 that its nearest `PROVENANCE.md` does not contain. |
 | `panic` | A profile that can build `rw-cli` has `panic = "abort"`, so a kernel panic would end the sidecar instead of failing the export (R4.6). `dev`, `release`, `test` and `bench` must unwind; a custom profile may abort only when every command naming it (`--profile <name>` in a Makefile, `scripts/`, `.github/` or `package.json`) builds for wasm32 alone. Profiles come from the root `Cargo.toml` and `.cargo/config.toml`, with `inherits` followed; `CARGO_PROFILE_<NAME>_PANIC=abort`, `--config profile.<name>.panic`, and `-C panic=abort` in rustflags (outside a wasm32 build or `[target.wasm32-*]`) count too. |
+| `upstream` | A `Cargo.toml` dependency table (normal, dev, build, per target, `[workspace.dependencies]`, `[patch]`; renamed or not) or a `Cargo.lock` outside `cad/` names a crate of the upstream CAD kernel (`UPSTREAM_CRATES` in `crates/xtask/src/audit/cad.rs`). Only the CAD worker's own workspace at `cad/` may. |
+| `licence` | A package that `cad/` resolves (`cargo metadata --all-features`, every target) has a licence expression that only GPL, AGPL or LGPL can satisfy (`MIT OR GPL-3.0` passes, and a `WITH` exception does not help), one that does not parse, or no `license` field. RocketWright's own crates may be `AGPL-3.0-or-later`, and members of `cad/` may leave the field out. |
+| `banned` | `cad/` resolves a package in `BANNED` (`crates/xtask/src/audit/cad.rs`): the upstream kernel's OpenCascade backend, network clients, signing and cipher crates, script runtimes, and GPU or UI toolkits. Each entry carries its reason. |
 
 Options:
 
@@ -152,6 +155,10 @@ Options:
   in a temp dir. It passes when the good fixture has no findings, the bad one
   trips every check with the expected counts, and `xtask audit --root` exits 0
   and 1 on them.
+
+`upstream`, `licence` and `banned` pass while `cad/` does not exist. Once it
+does, the audit resolves it with `--locked`, so `cad/Cargo.lock` must be current
+and the upstream source its path dependencies point at must be on disk.
 
 Adding to the denylist: the oracle agent writes OpenRocket class names to
 `tests/oracle/denylist.or.txt`. DATA owns `docs/dev/clean-room-denylist.txt`

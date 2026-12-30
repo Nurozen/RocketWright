@@ -43,8 +43,10 @@
 #    surface type, R9.1's header, byte-identical exports, a loose merge, one
 #    case per STEP error), and the CLI's merge sweep
 #    (tests/export_merges.rs: every template's and fixture's fin set, lug,
-#    button and inner part merged, in STL, 3MF and STEP). Debug profile, so
-#    it shares the build `make bin-step` makes.
+#    button and inner part merged, in STL, 3MF and STEP), and the committed
+#    sha256 and volume of every exportable part's STEP file
+#    (tests/export_step_golden.rs; its log holds this platform's lines).
+#    Debug profile, so it shares the build `make bin-step` makes.
 #
 # Reads RW_OCCT_ROOT and RW_OCCT_LINK as the crate's build script does. The
 # report goes to stdout and, in CI, to the job summary.
@@ -241,6 +243,8 @@ say "the product with the step feature"
 grep -q '^test result: ok\. [1-9]' "$out/export_step.log" || die "the CLI's STEP tests ran nothing"
 "$cargo" test -p rw-cli --features step --test export_merges 2>&1 | tee "$out/export_merges.log"
 grep -q '^test result: ok\. [1-9]' "$out/export_merges.log" || die "the CLI's merge sweep ran nothing"
+"$cargo" test -p rw-cli --features step --test export_step_golden -- --nocapture 2>&1 | tee "$out/export_step_golden.log"
+grep -q '^test result: ok\. [1-9]' "$out/export_step_golden.log" || die "the CLI's STEP goldens ran nothing"
 say "STEP exports through the session and the CLI"
 
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
