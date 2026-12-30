@@ -5871,7 +5871,7 @@
               "type": "null"
             }
           ],
-          "description": "The tube the part is in and where along it. A new component needs it."
+          "description": "The tube the part is in and where along it. A new component needs it.\n`at` or `radial` for one that is mounted takes its mount away."
         },
         "mount": {
           "anyOf": [
@@ -5882,7 +5882,7 @@
               "type": "null"
             }
           ],
-          "description": "Joins a frame of the part to one of what it sits on, for a part that is\nnot simply on the axis of its tube."
+          "description": "Joins a frame of the part to one of what it sits on, for a part that is\nnot simply on the axis of its tube. With a `frame` it takes the `at` of\n`attach` away."
         },
         "params": {
           "type": "object",

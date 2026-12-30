@@ -512,7 +512,7 @@ fn picture(scene: &Scene) -> Result<Vec<u8>, ApiError> {
 /// Writes a picture named by its request, and lets the oldest go.
 fn stored(s: &mut Session, dir: &str, path: &str, png: Vec<u8>) -> Result<(), ApiError> {
     s.write_outputs(&[(path.to_owned(), png)])?;
-    s.prune_outputs(dir, "", KEEP)?;
+    s.prune_pictures(dir, KEEP)?;
     Ok(())
 }
 

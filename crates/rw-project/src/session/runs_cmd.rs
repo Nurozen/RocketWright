@@ -342,8 +342,7 @@ impl Session {
     }
 
     /// Removes all but the newest `keep` files directly under `dir` (a
-    /// directory under `renders/`) whose names start with `prefix`, every one
-    /// for an empty one; newest
+    /// directory under `renders/`) whose names start with `prefix`; newest
     /// by modification time, then by name. Returns the removed
     /// project-relative paths (POL: window renders are pruned per op).
     pub fn prune_outputs(
@@ -351,6 +350,31 @@ impl Session {
         dir: &str,
         prefix: &str,
         keep: usize,
+    ) -> Result<Vec<String>, ApiError> {
+        if prefix.is_empty() || prefix.contains(['/', '\\']) {
+            return Err(err(
+                ApiErrorCode::InvalidInput,
+                format!("`{prefix}` is not the start of a file name"),
+            ));
+        }
+        self.keep_newest(dir, keep, |name| name.starts_with(prefix))
+    }
+
+    /// [`Session::prune_outputs`] for the pictures the engine names by what is
+    /// in them (`<what>.<16 hex>.png`), whatever they are of. A file that
+    /// somebody put beside them has another name and stays.
+    pub fn prune_pictures(&mut self, dir: &str, keep: usize) -> Result<Vec<String>, ApiError> {
+        self.keep_newest(dir, keep, |name| {
+            (name.strip_suffix(".png").and_then(|n| n.rsplit_once('.')))
+                .is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+    }
+
+    fn keep_newest(
+        &mut self,
+        dir: &str,
+        keep: usize,
+        ours: impl Fn(&str) -> bool,
     ) -> Result<Vec<String>, ApiError> {
         if !self.writable {
             return Err(with_hint(
@@ -362,10 +386,10 @@ impl Session {
             && !dir
                 .split('/')
                 .any(|s| s.is_empty() || s == ".." || s == ".");
-        if !ok || prefix.contains(['/', '\\']) {
+        if !ok {
             return Err(err(
                 ApiErrorCode::InvalidInput,
-                format!("`{dir}/{prefix}*` is not a file pattern under renders/"),
+                format!("`{dir}` is not a folder under renders/"),
             ));
         }
         let abs = self.root.join(dir);
@@ -380,7 +404,7 @@ impl Session {
                 continue;
             };
             let Ok(meta) = entry.metadata() else { continue };
-            if name.starts_with(prefix) && meta.is_file() {
+            if ours(&name) && meta.is_file() {
                 let at = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
                 files.push((at, name));
             }

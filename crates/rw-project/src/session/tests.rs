@@ -1184,6 +1184,29 @@ fn prune_outputs_keeps_the_newest_per_prefix() {
     assert_eq!(e.code, ApiErrorCode::Locked);
 }
 
+#[test]
+fn prune_pictures_leaves_what_the_engine_did_not_name() {
+    let d = project("prune-pictures");
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let dir = "renders/parts";
+    let names = [
+        "rail.0123456789abcdef.png",
+        "tip.fedcba9876543210.png",
+        "photo.png",
+        "rail.of-the-bench.png",
+    ];
+    let files: Vec<(String, Vec<u8>)> = names
+        .iter()
+        .map(|n| (format!("{dir}/{n}"), n.as_bytes().to_vec()))
+        .collect();
+    s.write_outputs(&files).unwrap();
+    assert_eq!(s.prune_pictures(dir, 1).unwrap().len(), 1);
+    assert_eq!(s.prune_pictures(dir, 0).unwrap().len(), 1);
+    for n in &names[2..] {
+        assert!(d.path().join(dir).join(n).is_file(), "{n}");
+    }
+}
+
 // ---- run_delete -------------------------------------------------------------
 
 /// Writes a run directory by hand (no flight): the contract fixture's

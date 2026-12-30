@@ -4915,11 +4915,13 @@ export interface PartPlaceIn {
   id?: string | null;
   /**
    * The tube the part is in and where along it. A new component needs it.
+   * `at` or `radial` for one that is mounted takes its mount away.
    */
   attach?: Attach | null;
   /**
    * Joins a frame of the part to one of what it sits on, for a part that is
-   * not simply on the axis of its tube.
+   * not simply on the axis of its tube. With a `frame` it takes the `at` of
+   * `attach` away.
    */
   mount?: Mount | null;
   /**
