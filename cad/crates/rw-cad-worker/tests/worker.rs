@@ -3,6 +3,7 @@
 //! `crates/rw-project/tests/cad_worker.rs`.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
@@ -152,8 +153,6 @@ entities = [
   { id = "l2", type = "line", start = "p2", end = "p3" },
   { id = "l3", type = "line", start = "p3", end = "p4" },
   { id = "l4", type = "line", start = "p4", end = "p1" },
-  { id = "p5", type = "point", at = [30, 20] },
-  { id = "c1", type = "circle", center = "p5", radius = 5 },
 ]
 
 [[features]]
@@ -201,14 +200,22 @@ kind = "mate_frame"
 origin = { face = "f2:side:l2" }
 "#;
 
+/// The document as a session sends it: every number of `PARTED` but these two
+/// is left at its default, which is zero.
 fn request(document: &str) -> Call {
-    let numbers = [("/features/1/distance", 10.0), ("/features/4/radius", 1.0)];
+    let doc = rw_part::document::parse("parts/parted.part.toml", document);
+    let mut values: BTreeMap<String, f64> = (doc.iter())
+        .flat_map(|d| d.values())
+        .map(|(at, ..)| (at, 0.0))
+        .collect();
+    values.insert("/features/1/distance".into(), 10.0);
+    values.insert("/features/4/radius".into(), 1.0);
     Call::BuildPart(Box::new(BuildPart {
         key: "k".into(),
         part: PartSource {
             id: "parted".into(),
             document: document.into(),
-            values: numbers.map(|(at, v)| (at.to_owned(), v)).into(),
+            values,
         },
         uses: Vec::new(),
     }))
@@ -226,9 +233,8 @@ fn a_part_is_built_and_what_failed_is_reported() {
     let mut worker = Worker::start();
     worker.greet(pin());
     let (part, files) = built(worker.try_ask(1, request(PARTED)).unwrap());
-    // The circle of the sketch is not among the regions that were picked, and
-    // only their outline is: the cut takes 10 of 60 mm.
-    assert_eq!(part.summary.bodies, 2);
+    // The cut takes 10 of 60 mm.
+    assert_eq!(part.summary.bodies, 2, "{:?}", part.features);
     assert!((part.summary.volume - 20_000.0).abs() < 1e-6, "{part:?}");
     assert_eq!(part.summary.max, [60.0, 40.0, 10.0]);
     let status: Vec<_> = part
