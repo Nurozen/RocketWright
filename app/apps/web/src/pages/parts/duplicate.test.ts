@@ -17,8 +17,8 @@ describe("duplicateOps", () => {
       { op: "add_feature", name: "Outline", feature: { kind: "sketch", on: { plane: "xy" } } },
       { op: "edit_sketch", feature: "f1", entities: [{ id: "p2", type: "point", at: [0, 0] }] },
       { op: "edit_sketch", feature: "f1", entities: [{ id: "c3", type: "circle", center: "p2", radius: 20 }] },
-      { op: "add_feature", name: "Slab", feature: { kind: "extrude", sketch: "f1", distance: "4 mm" } },
-      { op: "add_feature", name: "Rounded edge", feature: { kind: "fillet", edges: ["f4:side:c3|f4:end"], radius: "1 mm" } },
+      { op: "add_feature", name: "Slab", feature: { kind: "extrude", profiles: { sketch: "f1", pick: "material" }, distance: "4 mm" } },
+      { op: "add_feature", name: "Rounded edge", feature: { kind: "fillet", edges: [{ edge: "Slab/ex01" }], radius: "1 mm" } },
     ]);
   });
 
@@ -29,7 +29,7 @@ describe("duplicateOps", () => {
     expect(ops({ ...part, params: [], features: [outline!, round!] }).slice(-3)).toEqual([
       { op: "add_feature", name: "Unused", feature: { kind: "sketch", on: { plane: "xy" }, entities: [] } },
       { op: "delete_feature", feature: "f4" },
-      { op: "add_feature", name: "Rounded edge", feature: { kind: "fillet", edges: ["f4:side:c3|f4:end"], radius: "1 mm" } },
+      { op: "add_feature", name: "Rounded edge", feature: { kind: "fillet", edges: [{ edge: "Slab/ex01" }], radius: "1 mm" } },
     ]);
     // Three in a row take one sketch with two points.
     const later = { ...round!, id: "f7" };

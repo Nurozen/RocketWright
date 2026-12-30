@@ -1,7 +1,9 @@
-/** A small project of custom parts, and a session that takes edits to it, for the Parts page's tests. Test data only. */
+/** A small project of custom parts, the definitions of a few kinds of feature as `part.help` gives them (`featureDefs.json`), and a session that takes edits to it, for the Parts page's tests. Test data only. */
 import type { schema } from "@rw/contracts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { type AppStore, createAppStore } from "../../state/store.ts";
+import definitions from "./featureDefs.json";
+import { featureForm, type FeatureForm } from "./featureForm.ts";
 
 export function entry(id: string, over: Partial<schema.PartEntry> = {}): schema.PartEntry {
   return { id, name: id.charAt(0).toUpperCase() + id.slice(1), state: "current", features: 3, numbers: null, ...over };
@@ -30,13 +32,25 @@ export function plate(over: Partial<schema.PartGetOut> = {}): schema.PartGetOut 
           ],
         },
       }),
-      feature("f4", "Slab", "extrude", { fields: { sketch: "f1", distance: "4 mm" } }),
-      feature("f5", "Rounded edge", "fillet", { fields: { edges: ["f4:side:c3|f4:end"], radius: "1 mm" } }),
+      feature("f4", "Slab", "extrude", { fields: { profiles: { sketch: "f1", pick: "material" }, distance: "4 mm" } }),
+      feature("f5", "Rounded edge", "fillet", { fields: { edges: [{ edge: "Slab/ex01" }], radius: "1 mm" } }),
     ],
     numbers: { bodies: 1 } as never,
     ...over,
   };
 }
+
+/** `part.help`: the list of kinds, or one kind's definition. */
+export function helpOf(topic?: string): Partial<schema.PartHelpOut> {
+  if (topic === undefined) return { summary: "", kinds: definitions.map((d) => ({ name: d.topic, summary: d.summary })) };
+  const found = definitions.find((d) => d.topic === topic);
+  if (found === undefined) throw new Error(`no kind ${topic}`);
+  return found as never;
+}
+export const formOf = (kind: string): FeatureForm => {
+  const { schema, example } = helpOf(kind);
+  return featureForm(kind, schema, example);
+};
 
 export interface Sent {
   method: string;
