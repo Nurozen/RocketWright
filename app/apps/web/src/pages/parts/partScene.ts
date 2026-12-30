@@ -10,6 +10,7 @@ import type { PartMeshFile } from "@rw/contracts";
 import * as THREE from "three/webgpu";
 import { CUT_COLOR, FILE_TO_WORLD, PART_COLOR, type PreviewScene, type PreviewSolid } from "../fabricate/previewScene.ts";
 import type { SectionAxis, SectionState } from "./partsUi.ts";
+import { buildTopoMarks, type TopoMarks } from "./topoMarks.ts";
 
 export const EDGE_COLOR = 0x4a5256;
 const PLANE_COLOR = 0x61b5ad;
@@ -27,6 +28,8 @@ const KEEP: Record<SectionAxis, 1 | -1> = { x: -1, y: 1, z: -1 };
 export interface PartScene extends PreviewScene {
   /** Moves the cut (mm along its axis, in the part's own coordinates). */
   cut(section: SectionState): void;
+  /** What is hovered, picked or made by the chosen feature. */
+  readonly marks: TopoMarks;
 }
 
 /** How far the plane can go along `axis`: from one side of the part to the other. */
@@ -133,7 +136,11 @@ export function buildPartScene(bodies: readonly PartBodyMesh[]): PartScene {
   decor.add(cutLine);
 
   const section = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+  const marks = buildTopoMarks(bodies);
+  marks.group.clippingPlanes = [section];
+  frame.add(marks.group);
   return {
+    marks,
     root,
     frame,
     parts,
@@ -147,12 +154,14 @@ export function buildPartScene(bodies: readonly PartBodyMesh[]): PartScene {
       // The renderer clips in the world.
       section.copy(sectionPlane(box, s)).applyMatrix4(FILE_TO_WORLD);
       for (const m of insides) m.visible = s.on;
+      marks.group.enabled = s.on;
       cutLine.visible = s.on && !box.isEmpty();
       const at = outlineGeometry.getAttribute("position") as THREE.BufferAttribute;
       at.set(planeOutline(box, s));
       at.needsUpdate = true;
     },
     dispose() {
+      marks.dispose();
       for (const g of geometries) g.dispose();
       for (const m of [front, back, line, outline]) m.dispose();
     },
