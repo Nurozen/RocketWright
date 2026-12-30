@@ -55,6 +55,10 @@ pub struct HistoryStep {
     pub tool: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call: Option<String>,
+    /// What sort of change the step is, when its writer says; absent for an
+    /// ordinary edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     /// Short human title, e.g. `Exploded assembly`.
     pub title: String,
     pub files: Vec<FileChange>,

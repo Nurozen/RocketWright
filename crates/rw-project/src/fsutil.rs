@@ -7,22 +7,28 @@ use std::path::{Path, PathBuf};
 /// How many temp names [`write_atomic`] tries before it gives up.
 const TEMP_TRIES: u32 = 64;
 
+/// Marks a temp file [`write_atomic`] renames into place at once.
+const TEMP_MARK: &str = ".rw-tmp-";
+/// Marks a file [`stage`]d for a commit: it stays until the commit is in the
+/// history, and only a commit makes one, so a leftover is safe to remove.
+const STAGE_MARK: &str = ".rw-tmp-stage-";
+
 /// The `n`th temp name for `path`: a hidden sibling, by process and try.
-fn temp_path(path: &Path, n: u32) -> PathBuf {
+fn temp_path(path: &Path, mark: &str, n: u32) -> PathBuf {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    path.with_file_name(format!(".{name}.rw-tmp-{}-{n}", std::process::id()))
+    path.with_file_name(format!(".{name}{mark}{}-{n}", std::process::id()))
 }
 
 /// Creates a new temp file beside `path`, exclusively: never through a file
 /// or link already there. A name that exists, left by a crash or put
 /// there by someone else, is skipped, not opened or removed.
-fn create_temp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+fn create_temp(path: &Path, mark: &str) -> std::io::Result<(PathBuf, std::fs::File)> {
     let mut last = None;
     for n in 0..TEMP_TRIES {
-        let tmp = temp_path(path, n);
+        let tmp = temp_path(path, mark, n);
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -40,7 +46,32 @@ fn create_temp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
 /// discovery skip them), in any letter case: a disk that ignores case
 /// takes `.RW-TMP-` for the same name, so every check must too.
 pub fn is_temp_name(name: &str) -> bool {
-    name.to_lowercase().contains(".rw-tmp-")
+    name.to_lowercase().contains(TEMP_MARK)
+}
+
+/// True for the temp files [`stage`] creates.
+pub(crate) fn is_stage_name(name: &str) -> bool {
+    name.starts_with('.') && name.contains(STAGE_MARK)
+}
+
+/// Writes `bytes` to a new synced file beside `path`, whose folder must
+/// exist, and returns where. The caller removes it.
+pub(crate) fn stage(path: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    let (tmp, mut f) = create_temp(path, STAGE_MARK)?;
+    if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(tmp)
+}
+
+/// Asks the disk to keep the names in `dir` (files created, renamed or
+/// removed there) through a power cut. Best effort: some systems cannot
+/// sync a folder, and the files themselves are synced already.
+pub(crate) fn sync_dir(dir: &Path) {
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
 }
 
 /// Writes `bytes` to `path` atomically, creating parent directories.
@@ -48,7 +79,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let (tmp, mut f) = create_temp(path)?;
+    let (tmp, mut f) = create_temp(path, TEMP_MARK)?;
     let result = (|| {
         f.write_all(bytes)?;
         f.sync_all()?;
@@ -88,8 +119,27 @@ mod tests {
         remove_if_exists(&p).unwrap();
         assert!(is_temp_name(".c.txt.rw-tmp-12"));
         assert!(is_temp_name(
-            &temp_path(&p, 3).file_name().unwrap().to_string_lossy()
+            &temp_path(&p, TEMP_MARK, 3)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
         ));
+    }
+
+    /// A staged file is a sibling every reader skips, told apart from the
+    /// temp file of a single write.
+    #[test]
+    fn a_staged_file_is_a_temp_file_of_its_own_kind() {
+        let dir = crate::testutil::TempDir::new("fsutil-stage");
+        let p = dir.path().join("a.rw.toml");
+        let staged = stage(&p, b"new").unwrap();
+        assert_eq!(staged.parent(), p.parent());
+        assert_eq!(std::fs::read(&staged).unwrap(), b"new");
+        let name = staged.file_name().unwrap().to_string_lossy();
+        assert!(is_temp_name(&name) && is_stage_name(&name), "{name}");
+        assert!(!p.exists());
+        let temp = temp_path(&p, TEMP_MARK, 0);
+        assert!(!is_stage_name(&temp.file_name().unwrap().to_string_lossy()));
     }
 
     /// A file or link already at a temp name is never written through:
@@ -101,14 +151,17 @@ mod tests {
         let victim = dir.path().join("rocket.rw.toml");
         std::fs::write(&victim, "precious").unwrap();
         let p = dir.path().join("out.stl");
-        std::os::unix::fs::symlink(&victim, temp_path(&p, 0)).unwrap();
-        std::fs::write(temp_path(&p, 1), "stale").unwrap();
+        std::os::unix::fs::symlink(&victim, temp_path(&p, TEMP_MARK, 0)).unwrap();
+        std::fs::write(temp_path(&p, TEMP_MARK, 1), "stale").unwrap();
         write_atomic(&p, b"solid").unwrap();
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "solid");
-        assert_eq!(std::fs::read_to_string(temp_path(&p, 1)).unwrap(), "stale");
+        assert_eq!(
+            std::fs::read_to_string(temp_path(&p, TEMP_MARK, 1)).unwrap(),
+            "stale"
+        );
         assert!(
-            temp_path(&p, 0)
+            temp_path(&p, TEMP_MARK, 0)
                 .symlink_metadata()
                 .unwrap()
                 .file_type()
@@ -116,7 +169,7 @@ mod tests {
         );
         // Every name taken: an error, and still nothing written through.
         for n in 2..TEMP_TRIES {
-            std::os::unix::fs::symlink(&victim, temp_path(&p, n)).unwrap();
+            std::os::unix::fs::symlink(&victim, temp_path(&p, TEMP_MARK, n)).unwrap();
         }
         assert!(write_atomic(&p, b"again").is_err());
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "precious");
