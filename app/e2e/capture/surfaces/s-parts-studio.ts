@@ -1,12 +1,12 @@
 /**
  * `s-parts-studio` (mockup 01): the electronics sled open on Design's Parts
- * tab, seen from the isometric direction, with a chat about it in the pane.
- * The hovered face and the rollback bar join this drive with the steps that
- * build them.
+ * tab, seen from the isometric direction, rolled back to before its last
+ * fillet, with the pointer on the outside of the near battery wall and a chat
+ * about the part in the pane.
  */
 import { seedEmbedThreads } from "../embed.ts";
 import { Hooks, requireEmbed, settle, type DriveContext } from "../hooks.ts";
-import { openPart, requireParts } from "./parts.ts";
+import { openPart, pointAt, requireParts, rollTo } from "./parts.ts";
 
 export default async function drive(ctx: DriveContext): Promise<unknown> {
   await requireEmbed(ctx.page);
@@ -17,6 +17,8 @@ export default async function drive(ctx: DriveContext): Promise<unknown> {
   requireParts(state, { open: "sled", features: 16, params: ["sled_length", "wall_height"] });
   if (state.view!.looking !== "iso") throw new Error(`capture: the part is seen from ${state.view!.looking}, not iso`);
   const chat = await Hooks.seedOnly(ctx.rpcUrl, (hooks) => seedEmbedThreads(ctx, hooks, "s-parts-studio"));
+  await rollTo(ctx, "Wall tops, inside");
+  const hovered = await pointAt(ctx, "Battery walls · front face", "Battery walls");
   await settle(ctx.page, 500);
-  return { state, chat };
+  return { state, chat, hovered };
 }

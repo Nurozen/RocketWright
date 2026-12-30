@@ -393,9 +393,9 @@
       "06-extrude-dialog-live-preview.png",
       "07-fillet-dialog-feature-error.png"
     ],
-    "ready": null,
+    "ready": "[data-testid=\"parts.dialog\"][data-state=\"failed\"]",
     "overlay": null,
-    "pane": null,
+    "pane": "visible",
     "checks": [
       "The fillet's dialog is docked at the left over the feature list, with a tick and a cross.",
       "It names the picked edges in words, and the radius reads 1.5 mm.",
