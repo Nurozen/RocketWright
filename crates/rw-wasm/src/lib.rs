@@ -27,6 +27,14 @@ pub fn core_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// BLAKE3 of `bytes` in lower-case hex: the name of a part's mesh file
+/// (`.rw/cache/parts/<hash>.rwmesh`), so the page can tell that what it was
+/// sent is what it asked for.
+#[wasm_bindgen]
+pub fn content_hash(bytes: &[u8]) -> String {
+    blake3::hash(bytes).to_hex().to_string()
+}
+
 /// `sources_json`: `{"<project-relative path>": "<file text>"}` (the `files`
 /// of `rw://project/files`). Returns `{"ok": EvaluatedModel}`.
 #[wasm_bindgen]
@@ -95,6 +103,17 @@ pub fn engine_design(engine_json: &str, table: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// The page checks a mesh against the name the sidecar gave it, with this.
+    /// `app/packages/rw-wasm` has the same hash of the same file.
+    #[test]
+    fn a_mesh_file_has_the_hash_it_is_named_by() {
+        let wedge = include_bytes!("../../rw-part/tests/mesh/wedge.rwmesh");
+        assert_eq!(
+            super::content_hash(wedge),
+            "7ba4b0bb2c82263510178dd53d19c06ac186a4489323fdc5363d95e993e37a7a"
+        );
+    }
+
     #[test]
     fn core_version_is_package_version() {
         assert_eq!(super::core_version(), env!("CARGO_PKG_VERSION"));

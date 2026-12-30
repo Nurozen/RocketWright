@@ -9,10 +9,10 @@
  * broker, test hooks (I12), series over HTTP, and sidecar restart with
  * backoff. (B17 removed the old chat's `thread.*` and `approval.*` methods.)
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { JsonObject, ProjectInfo, ProjectPatch, ProjectSnapshot, ServerFrame } from "@rw/contracts";
+import { decodePartMesh, type JsonObject, type ProjectInfo, type ProjectPatch, type ProjectSnapshot, type ServerFrame } from "@rw/contracts";
 import { TestClient, makeValidator } from "@rw/contracts/mock/harness";
 import { request } from "node:http";
 import { AppServer, allowedOrigin } from "../src/rpc/AppServer.ts";
@@ -206,6 +206,27 @@ describe("app server RPC (M1.45)", () => {
     expect((await fetch(`${server.url}/api/projects/nope/runs/baseline/f8eb21388e28/series.csv`)).status).toBe(404);
     // B17: the old thread-scoped /mcp route is gone.
     expect((await fetch(`${server.url}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })).status).toBe(404);
+  });
+
+  it("serves a custom part's mesh by its hash, and nothing else of the cache", async () => {
+    const wedge = readFileSync(new URL("../../../../crates/rw-part/tests/mesh/wedge.rwmesh", import.meta.url));
+    const key = "7ba4b0bb2c82263510178dd53d19c06ac186a4489323fdc5363d95e993e37a7a";
+    const cache = join(dir, ".rw/cache/parts");
+    mkdirSync(cache, { recursive: true });
+    writeFileSync(join(cache, `${key}.rwmesh`), wedge);
+    const pid = project.projectId;
+    const at = (k: string) => `${server.url}/api/projects/${pid}/parts/meshes/${k}`;
+    const r = await fetch(at(key), { headers: { origin: "http://127.0.0.1:5173" } });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("access-control-allow-origin")).toBe("http://127.0.0.1:5173");
+    expect(r.headers.get("cache-control")).toContain("immutable");
+    expect(decodePartMesh(new Uint8Array(await r.arrayBuffer())).faces.map((f) => f.name)).toEqual(["f1/end", "f1/side/c1"]);
+    // A key it does not have, one that is no hash, a way out of the folder, and another project.
+    writeFileSync(join(dir, "secret.txt"), "secret");
+    const link = "1".repeat(64);
+    symlinkSync(join(dir, "secret.txt"), join(cache, `${link}.rwmesh`));
+    for (const k of ["0".repeat(64), "abc", key.toUpperCase(), "..%2F..%2Frocket.rw.toml", link]) expect((await fetch(at(k))).status, k).toBe(404);
+    expect((await fetch(at(key).replace(pid, "nope"))).status).toBe(404);
   });
 
   it("requires the per-launch RPC token on the upgrade and refuses foreign origins (REV-srv)", async () => {

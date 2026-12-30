@@ -8,6 +8,8 @@ page 03 picker) (JSON strings in and out,
 throws). The bodies live in `rw_wasm::api` so native tests run the same code.
 `app/packages/rw-wasm` wraps them (`evalModel`, `applyAndEval`, `checkStatic`,
 `meshModelGlb`, `profileSvg`, `motorLibrary`; errors throw `RwWasmError`).
+`content_hash` (`contentHash`) is the hash a custom part's mesh file is named
+by; the module draws no custom part.
 
 - **Equivalence (I4).** `cargo test -p rw-wasm --test native_equiv` compares
   against the `Session`; `pnpm --filter @rw/rw-wasm test` runs the wasm32 build

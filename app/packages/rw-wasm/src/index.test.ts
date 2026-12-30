@@ -102,6 +102,11 @@ afterAll(() => {
 });
 
 describe("@rw/rw-wasm", () => {
+  it("hashes a part's mesh file as the sidecar names it", () => {
+    const wedge = readFileSync(new URL("../../../../crates/rw-part/tests/mesh/wedge.rwmesh", import.meta.url));
+    expect(rw.contentHash(wedge)).toBe("7ba4b0bb2c82263510178dd53d19c06ac186a4489323fdc5363d95e993e37a7a");
+  });
+
   it("exports its package name and the core version", () => {
     expect(PACKAGE_NAME).toBe("@rw/rw-wasm");
     expect(rw.coreVersion()).toMatch(/^\d+\.\d+\.\d+$/);

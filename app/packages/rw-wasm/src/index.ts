@@ -10,7 +10,7 @@
 // Contract types by path: the package takes no workspace dependency (SRV owns the lock).
 import type { CheckReport, EvaluatedModel, PatchOp } from "../../contracts/src/types.ts";
 import type { ThrustCurve } from "../../contracts/src/generated/types.ts";
-import init, { apply_and_eval, check_static, core_version, eval_model, mesh_glb, motor_library, profile_svg, thermo_lookup } from "../pkg/rw_wasm.js";
+import init, { apply_and_eval, check_static, content_hash, core_version, eval_model, mesh_glb, motor_library, profile_svg, thermo_lookup } from "../pkg/rw_wasm.js";
 import type { InitInput } from "../pkg/rw_wasm.js";
 
 export const PACKAGE_NAME = "@rw/rw-wasm";
@@ -126,6 +126,8 @@ export class RwWasmError extends Error {
 
 export interface RwWasm {
   coreVersion(): string;
+  /** `content_hash`: BLAKE3 in lower-case hex, the name of a part's mesh file. */
+  contentHash(bytes: Uint8Array): string;
   /** `eval_model`: the evaluated model of the sources (default config). */
   evalModel(files: SourceFiles): EvaluatedModel;
   /** `apply_and_eval`: a draft preview (ops applied, evaluated, checked). */
@@ -151,6 +153,7 @@ export function unwrap<T>(json: string): T {
 
 const api: RwWasm = {
   coreVersion: () => core_version(),
+  contentHash: (bytes) => content_hash(bytes),
   evalModel: (files) => unwrap<EvaluatedModel>(eval_model(JSON.stringify(files))),
   applyAndEval: ({ files, ops }) => unwrap<DraftEval>(apply_and_eval(JSON.stringify(files), JSON.stringify(ops))),
   checkStatic: (evaluated) => unwrap<CheckReport>(check_static(JSON.stringify(evaluated))),

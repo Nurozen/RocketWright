@@ -166,7 +166,9 @@ the next event. `Session::fill_parts` does one round in place.
   the newest 1000, never needed, only faster. `.rw/cache/parts/<hash>.rwmesh`
   keeps the meshes that came with them (`cad/meshes.rs`), named by the hash of
   their bytes, up to a size, least recently used out first. No reply holds a
-  mesh: it holds the hash.
+  mesh: it holds the hash. The app server gives the file out at
+  `PART_MESH_PATH`, and the page checks the hash before it draws
+  (`viewport/kernel-source.ts`).
 - **`part_edit`** (`edit.rs`) applies its ops to the document in memory
   (`ops.rs`), has the result built, and only then decides. A name that does not
   fit, an expectation not met, or a feature left in error ends in a reply with
