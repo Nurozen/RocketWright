@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use rw_units::DimKind;
 
@@ -195,6 +195,7 @@ pub enum EvalShape {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shoulder: Option<EvalShoulder>,
     },
+    #[serde(deserialize_with = "tube_dims")]
     BodyTube {
         #[schemars(extend("x-unit-dimension" = "length"))]
         length: f64,
@@ -266,6 +267,7 @@ pub enum EvalShape {
         #[schemars(extend("x-unit-dimension" = "length"))]
         overhang: f64,
     },
+    #[serde(deserialize_with = "tube_dims")]
     Coupler {
         #[schemars(extend("x-unit-dimension" = "length"))]
         length: f64,
@@ -274,6 +276,7 @@ pub enum EvalShape {
         #[schemars(extend("x-unit-dimension" = "length"))]
         id: f64,
     },
+    #[serde(deserialize_with = "tube_dims")]
     CenteringRing {
         #[schemars(extend("x-unit-dimension" = "length"))]
         length: f64,
@@ -288,6 +291,7 @@ pub enum EvalShape {
         #[schemars(extend("x-unit-dimension" = "length"))]
         od: f64,
     },
+    #[serde(deserialize_with = "tube_dims")]
     EngineBlock {
         #[schemars(extend("x-unit-dimension" = "length"))]
         length: f64,
@@ -296,6 +300,7 @@ pub enum EvalShape {
         #[schemars(extend("x-unit-dimension" = "length"))]
         id: f64,
     },
+    #[serde(deserialize_with = "tube_dims")]
     LaunchLug {
         #[schemars(extend("x-unit-dimension" = "length"))]
         length: f64,
@@ -390,6 +395,19 @@ pub enum EvalShape {
         #[schemars(extend("x-unit-dimension" = "mass"))]
         propellant_mass: f64,
     },
+}
+
+/// `(length, od, id)` of the plain tube shapes. They share one deserializer:
+/// serde would otherwise generate a full visitor per variant, about 3.3 kB each
+/// in the WASM module (docs/dev/wasm.md, Size).
+fn tube_dims<'de, D: Deserializer<'de>>(d: D) -> Result<(f64, f64, f64), D::Error> {
+    #[derive(Deserialize)]
+    struct TubeDims {
+        length: f64,
+        od: f64,
+        id: f64,
+    }
+    TubeDims::deserialize(d).map(|t| (t.length, t.od, t.id))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -809,5 +827,31 @@ pub struct EvalAssert {
 impl EvalComponent {
     pub fn component_type(&self) -> super::ComponentType {
         self.shape.component_type()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::EvalShape;
+
+    /// The shapes that share `tube_dims` keep their type and each dimension.
+    #[test]
+    fn tube_shapes_round_trip() {
+        for ty in [
+            "body_tube",
+            "coupler",
+            "centering_ring",
+            "engine_block",
+            "launch_lug",
+        ] {
+            let v = json!({"type": ty, "length": 0.3, "od": 0.2, "id": 0.1});
+            let shape: EvalShape = serde_json::from_value(v.clone()).unwrap();
+            assert_eq!(serde_json::to_string(&shape).unwrap(), v.to_string());
+            let e =
+                serde_json::from_value::<EvalShape>(json!({"type": ty, "length": 0.3, "od": 0.2}));
+            assert_eq!(e.unwrap_err().to_string(), "missing field `id`");
+        }
     }
 }
