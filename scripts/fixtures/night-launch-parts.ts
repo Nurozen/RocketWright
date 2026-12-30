@@ -8,15 +8,15 @@
  * it to that):
  * - the sled's features stand in the order and under the names the Parts
  *   workspace is designed around, "Fillet edges" last;
- * - "Battery cradle" is one sketch with both battery walls and both strap
- *   slots, each slot placed by one named dimension, so the slots go where the
- *   walls go;
+ * - "Battery cradle" has the length of the battery walls and both strap slots,
+ *   each slot placed by one named dimension, and the walls take their length
+ *   from the same parameter, so the slots go where the walls go;
  * - what somebody will want to change is a parameter or a named dimension:
- *   the sled's length, the wall height, the switch hole, the slots, the
- *   carrier's wire holes;
- * - the two top edges of a wall are rounded by two fillets. One fillet that
- *   takes both leaves nothing of the face between them, and the kernel then
- *   has no lasting name for the rounds;
+ *   the sled's length, the walls' length and height, the switch hole, the
+ *   slots, the carrier's wire holes;
+ * - the rounded tops of the walls are drawn, in "Wall section", and not rounded
+ *   afterwards. Rounds of both edges of so thin a wall leave nothing of the
+ *   face between them, and what is gone cannot name the edges around it;
  * - every wire hole is drilled through one wall of the tube. A hole drilled
  *   right across makes two round faces that cannot be told apart by name;
  * - circles whose first point would lie in a joint are drawn turned, so that
@@ -55,7 +55,7 @@ const SLED = {
   railOd: 11,
   rodBore: 6.6,
   standoff: { first: 16, pitch: 58, width: 23, od: 6, tall: 5, pilot: 2.2 },
-  wall: { length: 70, thick: 2, tall: 20, clear: 36, fromEnd: 2, round: 1 },
+  wall: { length: 70, thick: 2, tall: 20, clear: 36, fromEnd: 2 },
   slot: { length: 12, width: 3, fromMiddle: 12 },
   switchHole: { d: 6.2, fromEnd: 6 },
 };
@@ -111,6 +111,12 @@ class Sketch {
   circle(center: string, d: number, construction = false): string {
     const id = this.ids.of("c");
     this.entities.push(`{ id = "${id}", type = "circle", center = "${center}", radius = ${num(d / 2)}${construction ? ", construction = true" : ""} }`);
+    return id;
+  }
+  /** Counter-clockwise from `start` to `end`. */
+  arc(center: string, start: string, end: string): string {
+    const id = this.ids.of("a");
+    this.entities.push(`{ id = "${id}", type = "arc", center = "${center}", start = "${start}", end = "${end}" }`);
     return id;
   }
   hold(type: string, ...of: string[]): void {
@@ -195,6 +201,7 @@ function sled(): string {
   });
   part.param("sled_length", mm(S.length), "From end to end. The battery end moves with it; the standoffs and the switch hole stay.");
   part.param("wall_height", mm(S.wall.tall), "Of the battery walls, above the plate.");
+  part.param("wall_length", mm(S.wall.length), "Of the battery walls. They stop 2 mm short of the battery end.");
   const half = S.width / 2;
 
   let plate: string[] = [];
@@ -213,18 +220,6 @@ function sled(): string {
     "flip = true",
     'start_offset = "0 mm"',
   ]);
-  const upright = (a: number, b: number): string => [plate[a]!, plate[b]!].sort(byNumber).map((l) => `${extrude}:side:${l}`).join("|");
-  part.fillet(
-    "Plate corners",
-    [
-      { edge: upright(0, 3), label: "Upright edge at the switch end, right" },
-      { edge: upright(0, 1), label: "Upright edge at the battery end, right" },
-      { edge: upright(1, 2), label: "Upright edge at the battery end, left" },
-      { edge: upright(2, 3), label: "Upright edge at the switch end, left" },
-    ],
-    S.corner,
-  );
-
   const rails = part.sketch(
     "Rail ends",
     '{ plane = "yz" }',
@@ -290,7 +285,6 @@ function sled(): string {
   });
   part.feature("hole", "Switch hole", throughHole([`${position}/${at}`], S.switchHole.d));
 
-  let walls: string[][] = [];
   const slots: string[][] = [];
   const cradle = part.sketch(
     "Battery cradle",
@@ -300,16 +294,13 @@ function sled(): string {
       const { wall, slot } = S;
       const x1 = S.length - wall.fromEnd;
       const x0 = x1 - wall.length;
-      const middle = (x0 + x1) / 2;
-      const inner = wall.clear / 2;
-      const outer = inner + wall.thick;
-      const left = s.rectangle("Left wall", [x0, inner], [x1, outer]);
-      const right = s.rectangle("Right wall", [x0, -outer], [x1, -inner], false);
-      walls = [left.l, right.l];
-      // Corner for corner across the middle.
-      for (const [a, b] of [[0, 3], [1, 2], [2, 1], [3, 0]] as const) s.hold("symmetric", left.p[a]!, right.p[b]!, "x_axis");
-      const halfway = s.point([middle, inner]);
-      s.hold("midpoint", halfway, left.l[0]!);
+      const middle = x0 + wall.length / 2;
+      const [near, far] = [s.point([x0, 0]), s.point([x1, 0])];
+      const along = s.line(near, far, true);
+      s.hold("coincident", near, "x_axis");
+      s.hold("coincident", far, "x_axis");
+      const halfway = s.point([middle, 0]);
+      s.hold("midpoint", halfway, along.id);
       const centers = [1, -1].map((side) => {
         const y = side * slot.fromMiddle;
         const r = s.rectangle(side > 0 ? "Left strap slot" : "Right strap slot", [middle - slot.length / 2, y - slot.width / 2], [middle + slot.length / 2, y + slot.width / 2]);
@@ -322,42 +313,72 @@ function sled(): string {
       });
       s.hold("equal", slots[0]![0]!, slots[1]![0]!);
       s.hold("equal", slots[0]![1]!, slots[1]![1]!);
-      s.size("Cradle far end", "distance", [left.p[1]!, "y_axis"], `"= params.sled_length - ${num(wall.fromEnd)} mm"`, "shortest");
-      s.size("Cradle length", "length", [left.l[0]!], mm(wall.length));
-      s.size("Wall thickness", "length", [left.l[1]!], mm(wall.thick));
-      s.size("Between walls", "distance", [left.p[0]!, right.p[3]!], mm(wall.clear), "y");
+      s.size("Cradle far end", "distance", [far, "y_axis"], `"= params.sled_length - ${num(wall.fromEnd)} mm"`, "shortest");
+      s.size("Cradle length", "length", [along.id], '"= params.wall_length"');
       s.size("Strap slot length", "length", [slots[0]![0]!], mm(slot.length));
       s.size("Strap slot width", "length", [slots[0]![1]!], mm(slot.width));
       s.size("Left strap slot from middle", "distance", [centers[0]!, "x_axis"], mm(slot.fromMiddle), "shortest");
       s.size("Right strap slot from middle", "distance", [centers[1]!, "x_axis"], mm(slot.fromMiddle), "shortest");
     },
-    "Both walls and both strap slots are one drawing, so that the slots stay halfway\nalong the walls wherever the walls go.",
+    "The line along the middle is as long as the walls and lies between them, so that\nthe slots stay halfway along the walls wherever the walls go.",
   );
-  const regions = (outlines: readonly string[][]): string => `profiles = { sketch = "${cradle}", pick = "regions", regions = [${outlines.map((o) => `{ outer = ${list(o)} }`).join(", ")}] }`;
-  const raised = part.feature("extrude", "Battery walls", [regions(walls), 'operation = "add"', "bodies = []", 'extent = "blind"', 'distance = "= params.wall_height"', "flip = false", 'start_offset = "0 mm"']);
-  part.feature("extrude", "Strap slots", [regions(slots), 'operation = "remove"', "bodies = []", 'extent = "through_all"', "both_sides = false", "flip = true", 'start_offset = "0 mm"']);
 
-  // An edge of a wall's top: between the side a line of the outline made and the
-  // top that the whole outline made, less what an earlier fillet took of it.
-  const top = (outline: readonly string[], line: string, beside: readonly string[]): string => `${raised}:side:${line}|${raised}:top#[${beside.join(",")}]`;
-  const sides = (l: readonly string[]): string[] => l.map((i) => `${raised}:side:${i}`);
-  const [left, right] = [walls[0]!, walls[1]!];
-  part.fillet(
-    "Wall tops, inside",
-    [
-      { edge: top(left, left[0]!, sides(left)), label: "Top inner edge of the left battery wall" },
-      { edge: top(right, right[2]!, sides(right)), label: "Top inner edge of the right battery wall" },
-    ],
-    S.wall.round,
-    "Two fillets, one for each top edge of a wall: one that took both would leave\nnothing of the face between them, and the rounds would have no lasting names.",
+  const section = part.sketch(
+    "Wall section",
+    '{ plane = "yz" }',
+    0,
+    (s) => {
+      // The sketch's x is the part's y, its y the part's z.
+      const { thick, tall, clear } = S.wall;
+      const [inner, r, shoulder] = [clear / 2, thick / 2, tall - thick / 2];
+      const wall = (side: 1 | -1): { p: string[]; l: string[]; arc: string } => {
+        const p = ([[inner, 0], [inner + thick, 0], [inner + thick, shoulder], [inner, shoulder]] as const).map(([y, z]) => s.point([side * y, z]));
+        const middle = s.point([side * (inner + r), shoulder]);
+        const l = [s.line(p[0]!, p[1]!), s.line(p[1]!, p[2]!), s.line(p[3]!, p[0]!)].map((c) => c.id);
+        // Over the top, counter-clockwise.
+        const arc = side > 0 ? s.arc(middle, p[2]!, p[3]!) : s.arc(middle, p[3]!, p[2]!);
+        s.hold("tangent", l[1]!, arc);
+        if (side > 0) {
+          const top = s.point([inner + r, tall]);
+          s.hold("coincident", top, arc);
+          s.hold("vertical", middle, top);
+          s.hold("tangent", l[2]!, arc);
+          s.size("Wall height", "distance", [top, "x_axis"], '"= params.wall_height"', "shortest");
+        }
+        return { p, l, arc };
+      };
+      const [left, right] = [wall(1), wall(-1)];
+      s.hold("coincident", left.p[0]!, "x_axis");
+      s.hold("horizontal", left.l[0]!);
+      s.hold("vertical", left.l[1]!);
+      s.hold("vertical", left.l[2]!);
+      left.p.forEach((p, i) => s.hold("symmetric", p, right.p[i]!, "y_axis"));
+      s.size("Wall thickness", "length", [left.l[0]!], mm(thick));
+      s.size("Between walls", "distance", [left.p[0]!, right.p[0]!], mm(clear), "x");
+    },
+    "Both walls seen along the rocket. Their tops are drawn round, not rounded\nafterwards: two rounds of 1 mm on a 2 mm wall leave nothing of the face between\nthem, and a face that is gone cannot name the edges around it.",
   );
+  part.feature("extrude", "Battery walls", [
+    `profiles = { sketch = "${section}", pick = "material" }`,
+    'operation = "add"',
+    "bodies = []",
+    'extent = "blind"',
+    'distance = "= params.wall_length"',
+    "flip = false",
+    `start_offset = "= params.sled_length - params.wall_length - ${num(S.wall.fromEnd)} mm"`,
+  ]);
+  part.feature("extrude", "Strap slots", [`profiles = { sketch = "${cradle}", pick = "material" }`, 'operation = "remove"', "bodies = []", 'extent = "through_all"', "both_sides = false", "flip = true", 'start_offset = "0 mm"']);
+
+  const upright = (a: number, b: number): string => [plate[a]!, plate[b]!].sort(byNumber).map((l) => `${extrude}:side:${l}`).join("|");
   part.fillet(
     "Fillet edges",
     [
-      { edge: top(left, left[2]!, sides(left)), label: "Top outer edge of the left battery wall" },
-      { edge: top(right, right[0]!, sides(right)), label: "Top outer edge of the right battery wall" },
+      { edge: upright(0, 3), label: "Upright edge at the switch end, right" },
+      { edge: upright(0, 1), label: "Upright edge at the battery end, right" },
+      { edge: upright(1, 2), label: "Upright edge at the battery end, left" },
+      { edge: upright(2, 3), label: "Upright edge at the switch end, left" },
     ],
-    S.wall.round,
+    S.corner,
   );
   return part.text();
 }
@@ -475,14 +496,15 @@ interface Expected {
 
 export const EXPECTED: Record<PartId, Expected> = {
   sled: {
-    params: { sled_length: 150, wall_height: 20 },
+    params: { sled_length: 150, wall_length: 70, wall_height: 20 },
     features: ["Sketch 1", "Extrude plate", "Rails", "Standoffs", "Battery walls", "Strap slots", "Fillet edges"],
     dimensions: {
-      "Battery cradle": ["Left strap slot from middle", "Right strap slot from middle", "Cradle far end", "Cradle length", "Wall thickness", "Between walls"],
+      "Battery cradle": ["Left strap slot from middle", "Right strap slot from middle", "Cradle far end", "Cradle length"],
+      "Wall section": ["Wall height", "Wall thickness", "Between walls"],
       "Switch position": ["Switch hole from end"],
     },
-    shapes: { "Battery cradle": ["Left wall", "Right wall", "Left strap slot", "Right strap slot"] },
-    fillets: { "Plate corners": 4, "Wall tops, inside": 2, "Fillet edges": 2 },
+    shapes: { "Battery cradle": ["Left strap slot", "Right strap slot"] },
+    fillets: { "Fillet edges": 4 },
     volume: 48731.119,
     size: [150, 58, 33],
   },
