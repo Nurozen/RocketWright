@@ -280,10 +280,19 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # scripts/cad/test.sh uses it to show where a test that kills the whole
+      # test program died.
+      - name: Install gdb
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends gdb
+
       - name: make cad-test
         run: make cad-test
 
+      # The steps below try the worker that ships, so they run even when the
+      # tests above fail: the two answers are worth having apart.
       - name: Setup Rust
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
         uses: ./.github/actions/setup-rust
         with:
           cache-key: cad
@@ -292,6 +301,7 @@ jobs:
       # here because the cargo cache restored above brings back target/, and
       # with it the worker an earlier run left beside the binary.
       - name: rocketwright cad doctor
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
         shell: bash
         env:
           WORKER: ${{ steps.worker.outputs.worker }}
@@ -305,6 +315,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: The part commands on the real kernel
+        if: ${{ !cancelled() && steps.worker.outcome == 'success' }}
         run: scripts/cad/real-worker.py
 
   # Branch protection requires this job by name, `Check`, so splitting jobs

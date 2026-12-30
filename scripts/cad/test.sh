@@ -16,6 +16,19 @@ cargo=${CARGO:-cargo}
 built=$("$cargo" rustc --release --locked -p rw-cad --test parts \
   --message-format=json-render-diagnostics -- -C opt-level=0)
 tests=$(printf '%s\n' "$built" | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1)
-(cd crates/rw-cad && "$tests")
+status=0
+(cd crates/rw-cad && "$tests") || status=$?
+# A test that takes the whole program down leaves no name behind, because the
+# tests run side by side. Run them again one at a time, under gdb where there
+# is one, so the log names the test and shows where it died.
+if [ "$status" -gt 128 ]; then
+  echo "the test program died on signal $((status - 128)); its tests again, one at a time:" >&2
+  if command -v gdb >/dev/null 2>&1; then
+    (cd crates/rw-cad && gdb -batch -ex run -ex 'bt 60' -ex 'bt -20' --args "$tests" --test-threads=1) || true
+  else
+    (cd crates/rw-cad && "$tests" --test-threads=1) || true
+  fi
+fi
+[ "$status" -eq 0 ] || exit "$status"
 
 "$cargo" test --release --locked -p rw-cad-worker
