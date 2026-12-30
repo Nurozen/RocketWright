@@ -90,6 +90,34 @@ fn solid_crate(files: &mut Files, extra_deps: &str) {
     ));
 }
 
+/// The CAD worker's workspace, whose one crate has path dependencies `deps`
+/// (paths from the repository root), and the pure crate it shares with the
+/// root workspace, whose manifest ends with `part_deps`.
+fn cad_workspace(files: &mut Files, deps: &[&str], part_deps: &str) {
+    let mut add = |p: &str, c: String| files.push((p.to_string(), c));
+    let package = |name: &str| {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+             license = \"AGPL-3.0-or-later\"\npublish = false\n\n[dependencies]\n"
+        )
+    };
+    let deps: String = deps
+        .iter()
+        .map(|d| {
+            let name = d.rsplit('/').next().unwrap_or(d);
+            format!("{name} = {{ path = \"../../../{d}\" }}\n")
+        })
+        .collect();
+    add(
+        "cad/Cargo.toml",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/rw-cad\"]\n".into(),
+    );
+    add("cad/crates/rw-cad/Cargo.toml", package("rw-cad") + &deps);
+    add("cad/crates/rw-cad/src/lib.rs", "//! CAD worker.\n".into());
+    add("crates/rw-part/Cargo.toml", package("rw-part") + part_deps);
+    add("crates/rw-part/src/lib.rs", "//! Part document.\n".into());
+}
+
 fn motor(files: &mut Files, name: &str, body: &str, listed_hash: Option<&str>) {
     let hash = listed_hash
         .map(str::to_string)
@@ -125,7 +153,7 @@ fn good_fixture() -> Files {
     // that is the allowed path.
     common(
         &mut f,
-        &["rw-aero", "rw-project"],
+        &["rw-aero", "rw-project", "rw-part"],
         "[package]\nname = \"rw-aero\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n[features]\ndoubles = []\n",
         "[package]\nname = \"rw-project\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
          [dependencies]\nrw-aero = { path = \"../rw-aero\" }\nrw-solid = { path = \"../rw-solid\" }\n\n\
@@ -134,6 +162,23 @@ fn good_fixture() -> Files {
     );
     solid_crate(&mut f, "");
     stand_in(&mut f, super::KERNEL_CRATE, "");
+    // Under cad/ the upstream kernel is allowed, and so is a package that
+    // offers a permissive licence beside the GPL.
+    cad_workspace(
+        &mut f,
+        &[
+            "crates/rw-part",
+            "third_party/solidcraft-kernel",
+            "third_party/dual",
+        ],
+        "",
+    );
+    stand_in(
+        &mut f,
+        "solidcraft-kernel",
+        "license = \"MIT OR Apache-2.0\"\n",
+    );
+    stand_in(&mut f, "dual", "license = \"MIT OR GPL-3.0-only\"\n");
     f.push((
         "crates/rw-aero/src/types.rs".into(),
         "pub fn eval() { todo!() }\n".into(),
@@ -193,7 +238,7 @@ fn bad_fixture() -> Files {
     let kernel = super::KERNEL_CRATE;
     common(
         &mut f,
-        &["rw-aero", "rw-project", "rw-api"],
+        &["rw-aero", "rw-project", "rw-api", "rw-part"],
         &format!(
             "[package]\nname = \"rw-aero\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
              [features]\ndefault = [\"doubles\"]\ndoubles = []\n\n\
@@ -206,6 +251,21 @@ fn bad_fixture() -> Files {
     solid_crate(&mut f, "rayon = { path = \"../../third_party/rayon\" }\n");
     stand_in(&mut f, kernel, "");
     stand_in(&mut f, "rayon", "");
+    // Under cad/: a GPL package, one with no licence, and a banned one. The
+    // shared crate is pure by name, so its native dependency is a layering
+    // finding.
+    cad_workspace(
+        &mut f,
+        &[
+            "third_party/gpl-only",
+            "third_party/unlicensed",
+            "third_party/occt-capi",
+        ],
+        "rw-project = { path = \"../rw-project\" }\n",
+    );
+    stand_in(&mut f, "gpl-only", "license = \"GPL-3.0-only\"\n");
+    stand_in(&mut f, "unlicensed", "");
+    stand_in(&mut f, "occt-capi", "license = \"MIT\"\n");
     f.push((
         "crates/rw-api/Cargo.toml".into(),
         "[package]\nname = \"rw-api\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
@@ -245,10 +305,13 @@ fn bad_fixture() -> Files {
         "NOTICE.md".into(),
         "# NOTICE\n\n## Ported source code\n\n| Project | License | Upstream | Used in |\n|---|---|---|---|\n| RocketPy | MIT | x | `crates/rw-aero/`, `crates/{gone,rw-aero/src/lib}.rs` |\n".into(),
     ));
-    // Citation: an unclassified crate and a bad lit-id in a non-physics crate.
+    // Citation: an unclassified crate (which also names the upstream CAD
+    // kernel outside cad/, under another name) and a bad lit-id in a non-physics crate.
     f.push((
         "crates/rw-mystery/Cargo.toml".into(),
-        "[package]\nname = \"rw-mystery\"\nversion = \"0.1.0\"\nedition = \"2024\"\n".into(),
+        "[package]\nname = \"rw-mystery\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [target.'cfg(unix)'.dev-dependencies]\nkernel = { package = \"solidcraft-kernel\", version = \"1\" }\n"
+            .into(),
     ));
     f.push((
         "crates/rw-project/src/lib.rs".into(),
@@ -343,14 +406,17 @@ fn self_test_in(base: &Path) -> Result<(), String> {
         (Check::Citation, 5), // uncited, unknown lit-id, malformed, unclassified crate, non-physics cite
         // Bogus project, unlisted file, no license (TypeScript and C++), stale NOTICE path
         (Check::Notice, 5),
-        // rw-aero -> rw-project; rw-aero names the kernel; rw-api reaches
+        // rw-aero and rw-part -> rw-project; rw-aero names the kernel; rw-api reaches
         // rw-solid, the kernel, and (once, at the first pure crate that
         // reaches it) the thread pool
-        (Check::Layering, 5),
+        (Check::Layering, 6),
         (Check::Doubles, 4), // default feature, release command, doubles binary, unmarked binary
         (Check::Ork, 1),     // tracked .ork (the ignored cache copy is fine)
         (Check::MotorProvenance, 1), // wrong sha256
         (Check::Panic, 1),   // release profile aborts (bench inherits it: one finding)
+        (Check::Upstream, 1), // renamed kernel dependency outside cad/
+        (Check::Licence, 2), // GPL only, no licence
+        (Check::Banned, 1),  // OpenCascade backend
     ];
     for (check, n) in expect {
         let got = bf.iter().filter(|f| f.check == check).count();
