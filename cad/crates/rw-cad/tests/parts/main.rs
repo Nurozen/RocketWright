@@ -13,10 +13,14 @@ use rw_cad::result::Listed;
 use rw_cad::{Built, Status, build, values};
 use rw_part::document::{PartDoc, RefKind, Reference};
 
-/// Runs `f` on a thread as deep as the kernel needs.
+/// Runs `f` on a thread as deep as the kernel needs. The worker gives the
+/// optimised kernel 64 MiB. This program is linked unoptimised
+/// (`scripts/cad/test.sh`), which makes every frame of the kernel several
+/// times larger: on Linux x86_64 a fillet ran off the end of 64 MiB. Only the
+/// pages a test touches are ever backed by memory.
 fn deep(f: impl FnOnce() + Send) {
     std::thread::scope(|s| {
-        let run = std::thread::Builder::new().stack_size(64 << 20);
+        let run = std::thread::Builder::new().stack_size(512 << 20);
         if let Err(e) = run.spawn_scoped(s, f).unwrap().join() {
             std::panic::resume_unwind(e);
         }

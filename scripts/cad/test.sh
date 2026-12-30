@@ -24,7 +24,7 @@ status=0
 if [ "$status" -gt 128 ]; then
   echo "the test program died on signal $((status - 128)); its tests again, one at a time:" >&2
   if command -v gdb >/dev/null 2>&1; then
-    (cd crates/rw-cad && gdb -batch -ex run -ex 'bt 60' -ex 'bt -20' --args "$tests" --test-threads=1) || true
+    (cd crates/rw-cad && gdb -batch -ex run -ex 'x/i $pc' -ex 'p $_siginfo._sifields._sigfault.si_addr' -ex 'p $sp' -ex 'bt 60' -ex 'bt -20' --args "$tests" --test-threads=1) || true
   else
     (cd crates/rw-cad && "$tests" --test-threads=1) || true
   fi
