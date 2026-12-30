@@ -16,8 +16,8 @@ use std::process::ExitCode;
 
 use rw_part::worker::frame::FrameLimits;
 use rw_part::worker::{
-    Answer, CadError, CadErrorCode, Call, DeadlineClass, Identity, KernelInfo, Output, PASSED_ENV,
-    PROBE_CUBE_MM, serve,
+    Answer, CadError, CadErrorCode, Call, Identity, KernelInfo, Output, PASSED_ENV, PROBE_CUBE_MM,
+    serve,
 };
 
 /// The kernel recurses deeply and asks for 8 MiB at least; a stack overflow
@@ -60,12 +60,13 @@ fn run() -> ExitCode {
         kernel_pin: rw_cad::kernel_versions().pin(),
         pid: std::process::id(),
     };
+    let mut parts = parts::Parts::default();
     let served = serve(
         &mut stdin::WatchedStdin::new(),
         &mut std::io::stdout(),
         &me,
         &FrameLimits::default(),
-        handle,
+        |call, _, _| handle(&mut parts, call),
     );
     match served {
         Ok(()) => ExitCode::SUCCESS,
@@ -77,10 +78,13 @@ fn run() -> ExitCode {
 }
 
 /// Answers one request. `serve` answers `ping` and `shutdown` itself.
-fn handle(call: Call, _deadline: DeadlineClass, _payload: Vec<u8>) -> Answer {
+fn handle(parts: &mut parts::Parts, call: Call) -> Answer {
     match call {
         Call::KernelInfo => Ok((Output::KernelInfo(kernel_info()), Vec::new())),
-        Call::BuildPart(request) => parts::answer(&request),
+        Call::BuildPart(request) => parts.build(&request),
+        Call::MeasurePart(request) => parts.measure(&request),
+        Call::PickPart(request) => parts.pick(&request),
+        Call::ExportPart(request) => parts.export(&request),
         other => Err(CadError::new(
             CadErrorCode::BadRequest,
             format!("this CAD worker has no `{}`", other.name()),

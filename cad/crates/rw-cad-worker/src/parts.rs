@@ -1,81 +1,200 @@
-//! Answers a request to build a part.
+//! Answers the requests about a part: what it comes out as, what it measures,
+//! what is at a point of it, and its files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
-use rw_cad::{Built, Fault, Status, build};
-use rw_part::document::{PartDoc, parse, path_of};
+use rw_cad::{Built, Fault, Status, build, result};
+use rw_part::document::{PartDoc, Reference, parse, path_of};
 use rw_part::worker::{
-    Answer, BodyMesh, BuildPart, CadError, CadErrorCode, FeatureReport, FeatureStatus, Output,
-    PartBuilt, PartWarning,
+    Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, ExportPart, ExportedPart,
+    FeatureReport, FeatureStatus, MESH_CHORD_MM, MeasurePart, Output, PartBuilt, PartExported,
+    PartFormat, PartWarning, PickPart, Picked, Target,
 };
 
 use crate::clock;
 
-/// How far a triangle may be from the real surface, in mm: a tenth of what a
-/// printer can show.
-const CHORD_MM: f64 = 0.02;
+/// How many finished parts are held: an edit asks about the part before and
+/// after it, and about it cut short at the feature a reference is for.
+const HELD: usize = 4;
 
-/// Builds the part of `request`. What is wrong with a feature is in the
-/// answer; an error is a request that cannot be read, or a result that cannot
-/// be measured at all.
-pub fn answer(request: &BuildPart) -> Answer {
-    let source = &request.part;
-    let doc = parse(&path_of(&source.id), &source.document).map_err(|found| {
-        let first = found.first().map(|d| d.message.clone());
-        let what = format!(
-            "the document of `{}` does not read: {}",
-            source.id,
-            first.unwrap_or_default()
-        );
+/// The parts built last, so that a question about one does not build it again.
+#[derive(Default)]
+pub struct Parts {
+    /// The newest last.
+    held: VecDeque<Held>,
+}
+
+struct Held {
+    request: BuildPart,
+    doc: PartDoc,
+    built: Built,
+}
+
+impl Held {
+    /// What went wrong with the part as a whole. What is wrong with a feature
+    /// is in the answer to a build.
+    fn unusable(&self, e: Fault) -> CadError {
+        let id = &self.request.part.id;
+        let what = format!("`{id}` was built but cannot be used: {}", e.message);
         CadError::new(CadErrorCode::BadRequest, what)
-    })?;
-    let built = build(&doc, &source.values, &clock::cpu_ms);
-    let unusable = |e: Fault| {
-        let what = format!(
-            "`{}` was built but cannot be used: {}",
-            source.id, e.message
-        );
-        CadError::new(CadErrorCode::BadRequest, what)
-    };
-    let mut files = Vec::new();
-    let mut meshes = Vec::new();
-    for (body, mesh) in built.meshes(CHORD_MM).map_err(unusable)? {
-        let file = mesh.encode().map_err(|e| {
-            let what = format!("the mesh of `{body}` does not fit its file: {e}");
-            CadError::new(CadErrorCode::TooLarge, what)
-        })?;
-        meshes.push(BodyMesh {
-            body,
-            key: blake3::hash(&file).to_hex().to_string(),
-            bytes: file.len() as u64,
-        });
-        files.extend(file);
     }
-    let answer = PartBuilt {
-        summary: built.summary().map_err(unusable)?,
-        features: built.outcomes.iter().map(report).collect(),
-        records: new_records(&doc, &built),
-        meshes,
-        warnings: (built.warnings.iter())
-            .map(|w| PartWarning {
-                feature: w.feature.clone(),
-                message: w.message.clone(),
+
+    /// The mesh file of each body, no farther than `chord` mm from it.
+    fn meshes(&self, chord: f64) -> Result<Vec<(String, Vec<u8>)>, CadError> {
+        let all = self.built.meshes(chord).map_err(|e| self.unusable(e))?;
+        (all.into_iter())
+            .map(|(body, mesh)| match mesh.encode() {
+                Ok(file) => Ok((body, file)),
+                Err(e) => {
+                    let what = format!("the mesh of `{body}` does not fit its file: {e}");
+                    Err(CadError::new(CadErrorCode::TooLarge, what))
+                }
             })
-            .collect(),
-    };
-    Ok((Output::PartBuilt(Box::new(answer)), files))
+            .collect()
+    }
+}
+
+impl Parts {
+    /// The part of `request`, built unless it is one of the last.
+    fn part(&mut self, request: &BuildPart) -> Result<&Held, CadError> {
+        let known = self.held.iter().position(|h| h.request == *request);
+        let part = match known.and_then(|i| self.held.remove(i)) {
+            Some(h) => h,
+            None => {
+                let source = &request.part;
+                let doc = parse(&path_of(&source.id), &source.document).map_err(|found| {
+                    let first = found.first().map(|d| d.message.clone());
+                    let what = format!(
+                        "the document of `{}` does not read: {}",
+                        source.id,
+                        first.unwrap_or_default()
+                    );
+                    CadError::new(CadErrorCode::BadRequest, what)
+                })?;
+                let built = build(&doc, &source.values, &clock::cpu_ms);
+                Held {
+                    request: request.clone(),
+                    doc,
+                    built,
+                }
+            }
+        };
+        if self.held.len() == HELD {
+            self.held.pop_front();
+        }
+        self.held.push_back(part);
+        let last = self.held.len() - 1;
+        Ok(&self.held[last])
+    }
+
+    /// Builds a part. An error is a request that cannot be read, or a result
+    /// that cannot be measured at all.
+    pub fn build(&mut self, request: &BuildPart) -> Answer {
+        let part = self.part(request)?;
+        let (doc, built) = (&part.doc, &part.built);
+        let mut files = Vec::new();
+        let mut meshes = Vec::new();
+        for (body, file) in part.meshes(MESH_CHORD_MM)? {
+            meshes.push(BodyMesh {
+                body,
+                key: blake3::hash(&file).to_hex().to_string(),
+                bytes: file.len() as u64,
+            });
+            files.extend(file);
+        }
+        let unusable = |e| part.unusable(e);
+        let bodies = built.body_reports().map_err(unusable)?;
+        let answer = PartBuilt {
+            summary: built.summary().map_err(unusable)?,
+            features: built.outcomes.iter().map(report).collect(),
+            records: new_records(doc, built),
+            meshes,
+            warnings: (built.warnings.iter())
+                .map(|w| PartWarning {
+                    feature: w.feature.clone(),
+                    message: w.message.clone(),
+                })
+                .collect(),
+            bodies: (bodies.into_iter())
+                .map(|b| BodyReport {
+                    name: b.name,
+                    label: b.label,
+                    volume: b.volume,
+                    area: b.area,
+                    center: b.center,
+                    min: b.min,
+                    max: b.max,
+                })
+                .collect(),
+            named: built.named().map_err(unusable)?,
+        };
+        Ok((Output::PartBuilt(Box::new(answer)), files))
+    }
+
+    pub fn measure(&mut self, request: &MeasurePart) -> Answer {
+        let part = self.part(&request.part)?;
+        let of = |t: &Target| Reference::new(t.kind, &t.name);
+        let b = request.b.as_ref().map(of);
+        let found = part.built.measure(&of(&request.a), b.as_ref());
+        Ok((Output::Measured(found.map_err(refused)?), Vec::new()))
+    }
+
+    pub fn pick(&mut self, request: &PickPart) -> Answer {
+        let part = self.part(&request.part)?;
+        let found = part.built.pick(request.what, request.at).map_err(refused)?;
+        Ok((Output::Picked(Picked { found }), Vec::new()))
+    }
+
+    pub fn export(&mut self, request: &ExportPart) -> Answer {
+        let part = self.part(&request.part)?;
+        if part.built.bodies().is_empty() {
+            let what = format!("`{}` has no body to write", request.part.part.id);
+            return Err(CadError::new(CadErrorCode::BadRequest, what));
+        }
+        let mut files = Vec::new();
+        let mut bytes = Vec::new();
+        match &request.format {
+            PartFormat::Step { product } => {
+                let text = part.built.step(product).map_err(|e| part.unusable(e))?;
+                files.push(ExportedPart {
+                    body: None,
+                    bytes: text.len() as u64,
+                    faces_by_surface: result::step_faces(&text),
+                });
+                bytes = text.into_bytes();
+            }
+            PartFormat::Mesh { chord_mm } => {
+                for (body, file) in part.meshes(*chord_mm)? {
+                    files.push(ExportedPart {
+                        body: Some(body),
+                        bytes: file.len() as u64,
+                        faces_by_surface: BTreeMap::new(),
+                    });
+                    bytes.extend(file);
+                }
+            }
+        }
+        Ok((Output::PartExported(PartExported { files }), bytes))
+    }
+}
+
+/// A question the part has no answer to.
+fn refused(e: Fault) -> CadError {
+    CadError::new(CadErrorCode::BadRequest, e.message)
 }
 
 fn report(o: &rw_cad::Outcome) -> FeatureReport {
-    let (status, message) = match &o.status {
+    let (status, fault) = match &o.status {
         Status::Ok => (FeatureStatus::Ok, None),
         Status::Suppressed => (FeatureStatus::Suppressed, None),
-        Status::Failed(e) => (FeatureStatus::Failed, Some(e.message.clone())),
+        Status::Failed(e) => (FeatureStatus::Failed, Some(e)),
     };
     FeatureReport {
         id: o.id.clone(),
         status,
-        message,
+        message: fault.map(|e| e.message.clone()),
+        hint: fault.and_then(|e| e.hint.clone()),
+        lost: fault.map_or_else(Vec::new, |e| e.lost.clone()),
         ms: o.ms.max(0.0).round() as u32,
     }
 }

@@ -7,11 +7,13 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+use rw_part::document::RefKind;
 use rw_part::mesh::MeshFile;
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
 use rw_part::worker::{
-    BuildPart, CadError, CadErrorCode, Call, DeadlineClass, FeatureStatus, Hello, HelloReply,
-    Output, PROBE_CUBE_MM, PartBuilt, PartSource, Reply, ReplyBody, Request,
+    BuildPart, CadError, CadErrorCode, Call, DeadlineClass, ExportPart, FeatureStatus, Hello,
+    HelloReply, MeasurePart, Output, PROBE_CUBE_MM, PartBuilt, PartFormat, PartSource, PickPart,
+    Reply, ReplyBody, Request, Target,
 };
 
 struct Worker {
@@ -203,6 +205,10 @@ origin = { face = "f2:side:l2" }
 /// The document as a session sends it: every number of `PARTED` but these two
 /// is left at its default, which is zero.
 fn request(document: &str) -> Call {
+    Call::BuildPart(Box::new(part(document)))
+}
+
+fn part(document: &str) -> BuildPart {
     let doc = rw_part::document::parse("parts/parted.part.toml", document);
     let mut values: BTreeMap<String, f64> = (doc.iter())
         .flat_map(|d| d.values())
@@ -210,7 +216,7 @@ fn request(document: &str) -> Call {
         .collect();
     values.insert("/features/1/distance".into(), 10.0);
     values.insert("/features/4/radius".into(), 1.0);
-    Call::BuildPart(Box::new(BuildPart {
+    BuildPart {
         key: "k".into(),
         part: PartSource {
             id: "parted".into(),
@@ -218,7 +224,7 @@ fn request(document: &str) -> Call {
             values,
         },
         uses: Vec::new(),
-    }))
+    }
 }
 
 fn built((output, payload): (Output, Vec<u8>)) -> (PartBuilt, Vec<u8>) {
@@ -256,6 +262,28 @@ fn a_part_is_built_and_what_failed_is_reported() {
     );
     let why = part.features[4].message.as_deref().unwrap();
     assert!(why.contains("Front corner"), "{why}");
+    let lost = &part.features[4].lost[0];
+    assert_eq!(
+        (lost.kind, lost.name.as_str()),
+        (RefKind::Edge, "f2:side:l1|f2:side:l9")
+    );
+    assert!(lost.candidates[0].name.contains("f2:side:l1"), "{lost:?}");
+    // Two bodies and what is on them, in numbers.
+    let bodies: Vec<_> = part
+        .bodies
+        .iter()
+        .map(|b| (b.name.as_str(), b.volume))
+        .collect();
+    assert_eq!(bodies.len(), 2);
+    assert!((bodies.iter().map(|b| b.1).sum::<f64>() - 20_000.0).abs() < 1e-6);
+    assert_eq!(part.bodies[0].label, "Block", "{:?}", part.bodies);
+    let count = |k: RefKind| part.named.iter().filter(|n| n.kind == k).count();
+    assert_eq!(
+        [RefKind::Face, RefKind::Edge, RefKind::Vertex].map(count),
+        [12, 24, 16]
+    );
+    let exact = part.named.iter().filter(|n| n.exact).count();
+    assert_eq!(exact, part.summary.names.count as usize);
     let frame = &part.summary.frames["f6"];
     assert_eq!(frame.z, [1.0, 0.0, 0.0]);
     // The files lie one after the other, and each is what its key says.
@@ -287,4 +315,88 @@ fn a_part_is_built_and_what_failed_is_reported() {
     assert_eq!(refused.code, CadErrorCode::BadRequest);
     assert_eq!(worker.ask(4, Call::Shutdown), Output::Done);
     worker.ends();
+}
+
+#[test]
+fn a_part_is_measured_picked_and_exported() {
+    let mut worker = Worker::start();
+    worker.greet(pin());
+    // Asked first: the worker builds what it does not have.
+    let near = |what, at| {
+        Call::PickPart(Box::new(PickPart {
+            part: part(PARTED),
+            what,
+            at,
+        }))
+    };
+    let Output::Picked(p) = worker.ask(1, near(RefKind::Face, [60.0, 20.0, 5.0])) else {
+        panic!("not picked")
+    };
+    assert_eq!(p.found.len(), 1);
+    assert_eq!(p.found[0].name, "f2:side:l2");
+    let (made, _) = built(worker.try_ask(2, request(PARTED)).unwrap());
+    let measure = |a: Target, b: Option<Target>| {
+        Call::MeasurePart(Box::new(MeasurePart {
+            part: part(PARTED),
+            a,
+            b,
+        }))
+    };
+    let of = |kind, name: &str| Target {
+        kind,
+        name: name.into(),
+    };
+    let [one, other] = [0, 1].map(|i| of(RefKind::Body, &made.bodies[i].name));
+    let Output::Measured(m) = worker.ask(3, measure(one, Some(other))) else {
+        panic!("not measured")
+    };
+    assert!((m.distance.unwrap() - 10.0).abs() < 1e-9, "{m:?}");
+    let e = worker
+        .try_ask(4, measure(of(RefKind::Face, "f2:side:l9"), None))
+        .unwrap_err();
+    assert_eq!(e.code, CadErrorCode::BadRequest);
+    let export = |document: &str, format| {
+        Call::ExportPart(Box::new(ExportPart {
+            part: part(document),
+            format,
+        }))
+    };
+    let step = || {
+        export(
+            PARTED,
+            PartFormat::Step {
+                product: "Parted".into(),
+            },
+        )
+    };
+    let (Output::PartExported(said), file) = worker.try_ask(5, step()).unwrap() else {
+        panic!("not exported")
+    };
+    assert_eq!(said.files.len(), 1);
+    assert_eq!(said.files[0].bytes, file.len() as u64);
+    assert_eq!(said.files[0].faces_by_surface["plane"], 12);
+    assert!(file.starts_with(b"ISO-10303-21;"));
+    let mesh = export(PARTED, PartFormat::Mesh { chord_mm: 0.5 });
+    let (Output::PartExported(said), files) = worker.try_ask(6, mesh).unwrap() else {
+        panic!("not exported")
+    };
+    let mut rest = files.as_slice();
+    for (f, b) in said.files.iter().zip(&made.bodies) {
+        assert_eq!(f.body.as_ref(), Some(&b.name));
+        let (file, after) = rest.split_at(usize::try_from(f.bytes).unwrap());
+        assert_eq!(MeshFile::decode(file).unwrap().faces.len(), 6);
+        rest = after;
+    }
+    assert!(rest.is_empty() && said.files.len() == 2);
+    // A part with no body has no file.
+    let nothing = "format = 1\nname = \"Nothing\"\n";
+    let empty = export(nothing, PartFormat::Mesh { chord_mm: 0.5 });
+    assert_eq!(
+        worker.try_ask(7, empty).unwrap_err().code,
+        CadErrorCode::BadRequest
+    );
+    // Another process writes the same bytes.
+    let mut second = Worker::start();
+    second.greet(pin());
+    assert!(second.try_ask(1, step()).unwrap().1 == file);
 }
