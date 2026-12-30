@@ -4,7 +4,8 @@
  * server forwards each as a `broker.request`
  * push to the registered web host, which answers with `broker.respond`
  * (Lecturn `PreviewAutomationBroker` design, rewritten). `app_*` ops exist
- * only when the server runs with `RW_TEST_HOOKS=1` (I12).
+ * only when the server runs with `RW_TEST_HOOKS=1` (I12); with
+ * `RW_TEST_SEED_THREADS=1` it serves `app_seed_thread` alone.
  */
 import type { JsonObject, RenderResult, RwRef } from "./types.ts";
 

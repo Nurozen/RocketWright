@@ -119,7 +119,7 @@ export class ProjectHost {
       this.resyncing = this.resyncing.then(() => this.resync(conn));
     });
     this.sidecar.onResourceUpdated((uri) => this.resourceUpdated(uri));
-    if (opts.broker?.testHooks === true) this.serveSeedThread(opts.broker);
+    if (opts.broker?.seedThreads === true) this.serveSeedThread(opts.broker);
     opts.broker?.storePictures(opts.info.projectId, (kind, png) => this.storePicture(kind, png));
   }
 

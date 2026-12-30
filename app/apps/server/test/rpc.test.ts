@@ -12,19 +12,21 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { decodePartMesh, type JsonObject, type ProjectInfo, type ProjectPatch, type ProjectSnapshot, type ServerFrame } from "@rw/contracts";
+import { decodePartMesh, TEST_HOOK_OPS, type JsonObject, type ProjectInfo, type ProjectPatch, type ProjectSnapshot, type ServerFrame } from "@rw/contracts";
 import { TestClient, makeValidator } from "@rw/contracts/mock/harness";
 import { request } from "node:http";
 import { AppServer, allowedOrigin } from "../src/rpc/AppServer.ts";
+import { seedThreadsFromEnv, testHooksFromEnv, ViewportBroker } from "../src/broker/ViewportBroker.ts";
 import { fixture, sidecarBin, tempProject } from "./helpers/harness.ts";
 
 const validator = makeValidator();
 
-async function startServer(opts: { testHooks?: boolean } = {}): Promise<AppServer> {
+async function startServer(opts: { testHooks?: boolean; seedThreads?: boolean } = {}): Promise<AppServer> {
   return AppServer.start({
     bin: sidecarBin(),
     stderr: "ignore",
     testHooks: opts.testHooks ?? false,
+    seedThreads: opts.seedThreads ?? false,
     jobPollMs: 50,
     backoff: { initialMs: 50, maxMs: 400 },
   });
@@ -33,6 +35,41 @@ async function startServer(opts: { testHooks?: boolean } = {}): Promise<AppServe
 const since = (c: TestClient): number => c.frames.length;
 const patches = (c: TestClient, from: number): ProjectPatch[] => c.pushes("project.patch", from).map((p) => p.patch);
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+describe("thread seeding alone (RW_TEST_SEED_THREADS)", () => {
+  it("reads its own variable, apart from RW_TEST_HOOKS", () => {
+    expect(seedThreadsFromEnv({ RW_TEST_SEED_THREADS: "1" })).toBe(true);
+    expect(seedThreadsFromEnv({ RW_TEST_HOOKS: "1" })).toBe(false);
+    expect(testHooksFromEnv({ RW_TEST_SEED_THREADS: "1" })).toBe(false);
+  });
+
+  it("serves app_seed_thread and no other hook", () => {
+    const hooks = (o: { testHooks: boolean; seedThreads: boolean }) => new ViewportBroker(o).hookOps();
+    expect(hooks({ testHooks: false, seedThreads: false })).toEqual([]);
+    expect(hooks({ testHooks: false, seedThreads: true })).toEqual(["app_seed_thread"]);
+    expect(hooks({ testHooks: true, seedThreads: false })).toEqual([...TEST_HOOK_OPS]);
+  });
+
+  it("refuses the other hooks over RPC, and reaches the seed handler", async () => {
+    const dir = mkdtempSync("/tmp/rwsrv-");
+    const server = await startServer({ seedThreads: true });
+    const c = await TestClient.connect(server.rpcUrl, validator);
+    try {
+      const { projectId } = await server.openProject(dir);
+      expect(c.frames[0]).toMatchObject({ kind: "hello", testHooks: false });
+      const navigate = await c.request("test.call", { projectId, op: "app_navigate", args: { page: "results" } });
+      expect(navigate).toMatchObject({ ok: false, error: { code: "hooks_disabled" } });
+      expect(navigate.ok ? "" : navigate.error.message).toContain("app_seed_thread alone");
+      // No Lecturn here: the hook's own handler answers, which is as far as this test needs it to get.
+      const seed = await c.request("test.call", { projectId, op: "app_seed_thread", args: { bundle: {} } });
+      expect(seed.ok ? "" : seed.error.message).toContain("bundles need the Lecturn connection");
+    } finally {
+      c.close();
+      await server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 600_000);
+});
 
 describe("app server RPC (M1.45)", () => {
   let server: AppServer;
