@@ -14,7 +14,8 @@ OpenCascade, Snapmaker Orca and OpenSCAD, never with RocketWright's own code.
 | `control/` | The script that makes the files the judge must fail. See its README. |
 | `lit-rocket/` | The build brief given to the agent, and a build from it that shares nothing with the gold files. |
 | `agent-tasks/` | The held-out tasks (below), their expected values, and shapes that solve them for the self-test. |
-| `check_heldout.py` | Fails when a task's prompt or expected value has leaked. |
+| `evals/` | Our own authoring cases, replayed with no model (below). |
+| `check_heldout.py` | Fails when a task's prompt, expected value or shape has leaked. |
 | `interaction-checklist.md` | The behaviours the Parts workspace must show, K01 to K30. |
 | `requirements.txt` | The pinned Python packages. |
 
@@ -25,11 +26,12 @@ From the repository root:
 ```sh
 tests/bar/cad/judge.sh --gold sled --step sled.step --stl sled.stl --threemf sled.3mf
 tests/bar/cad/judge.sh --task T02 --step ring.step --edit-step ring-edited.step
+tests/bar/cad/judge.sh --eval wedge --step wedge.step --edit-step wedge-edited.step
 tests/bar/cad/judge.sh --selftest          # about 5 minutes on an idle machine; must pass before any bar run
 python3 tests/bar/cad/check_heldout.py     # and with --selftest, to see it catch planted leaks
 ```
 
-Exit status is 0 for a pass, 1 for a fail and 2 when the judge could not run. `--task` prints one JSON object on
+Exit status is 0 for a pass, 1 for a fail and 2 when the judge could not run. `--task` and `--eval` print one JSON object on
 standard output, with an overall `verdict` and one entry in `conditions` for each pass condition of
 `agent-tasks/tasks.md` that a file can answer; `left_to_harness` numbers the rest. The lines for people go to standard
 error. A T task needs `--edit-step`: without a readable one condition 4 fails and the others are still reported.
@@ -44,7 +46,18 @@ After changing the judge, run the self-test and commit its output as `judge-self
 
 They measure the agent on work it has not seen. Do not copy a prompt or an expected value from `agent-tasks/` into
 the agent briefing, the tool descriptions, the documentation or the eval suite. `check_heldout.py` looks for that in
-`docs/`, `crates/rw-api/src/`, `app/apps/server/src/lecturn/` and `evals/`.
+the folders its `PLACES` names, and for an eval case that is the same solid; `make docs-check` runs it. A new place an
+agent reads from has to be added there.
+
+## The eval suite
+
+`evals/` is ours to look at, to tune against and to add to: when an agent fails in a way a prompt, a tool description or
+an error message could have prevented, the failure becomes a case. `make_evals.py` writes every file there. A case in
+`cases/` has a prompt, the calls that solve it and what the agent would say; `expected.json` has the closed-form numbers,
+in the form of `agent-tasks/expected.json`. Two cases start from a part that is there already (`seed`).
+`make bar-cad` sends the calls through the bar's gateway to the real tools and scores the result; `make bar-cad-live` has
+a model do the work. To add a case, write it in `make_evals.py`, run that, then `make bar-cad ONLY=<id>` with a CAD worker,
+and `check_heldout.py`. Take a shape of its own, and no name, size or wording from `agent-tasks/`.
 
 ## Dependencies
 

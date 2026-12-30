@@ -1,0 +1,210 @@
+{
+ "id": "wedge",
+ "title": "A wedge with a cross hole",
+ "kind": "new",
+ "part": "wedge",
+ "params": [
+  "breadth"
+ ],
+ "follow_up": {
+  "breadth": "32 mm"
+ },
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A wedge. Seen from the side it is a right triangle with a 40 mm base and a 30 mm upright. It is 25 mm broad, and I want that as a parameter `breadth`. A 6 mm hole goes straight across the breadth, 12 mm from the upright side and 10 mm above the base.",
+ "picks": false,
+ "replay": [
+  {
+   "tool": "part_list",
+   "args": {}
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "wedge",
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Wedge",
+      "description": "Sits under the launch rail."
+     },
+     {
+      "op": "set_param",
+      "name": "breadth",
+      "value": "25 mm"
+     },
+     {
+      "op": "add_feature",
+      "name": "Side view",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xy"
+       },
+       "entities": [
+        {
+         "id": "a",
+         "type": "point",
+         "at": [
+          0,
+          0
+         ]
+        },
+        {
+         "id": "b",
+         "type": "point",
+         "at": [
+          40,
+          0
+         ]
+        },
+        {
+         "id": "c",
+         "type": "point",
+         "at": [
+          0,
+          30
+         ]
+        },
+        {
+         "id": "p",
+         "type": "point",
+         "at": [
+          12,
+          10
+         ]
+        },
+        {
+         "id": "run",
+         "type": "line",
+         "start": "a",
+         "end": "b"
+        },
+        {
+         "id": "slope",
+         "type": "line",
+         "start": "b",
+         "end": "c"
+        },
+        {
+         "id": "rise",
+         "type": "line",
+         "start": "c",
+         "end": "a"
+        },
+        {
+         "id": "bore",
+         "type": "circle",
+         "center": "p",
+         "radius": 3.0
+        }
+       ],
+       "constraints": [
+        {
+         "type": "coincident",
+         "of": [
+          "a",
+          "origin"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "run"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "rise"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Run",
+         "type": "length",
+         "of": [
+          "run"
+         ],
+         "value": "40 mm"
+        },
+        {
+         "name": "Rise",
+         "type": "length",
+         "of": [
+          "rise"
+         ],
+         "value": "30 mm"
+        },
+        {
+         "name": "Bore",
+         "type": "diameter",
+         "of": [
+          "bore"
+         ],
+         "value": "6 mm"
+        },
+        {
+         "name": "Bore from the upright side",
+         "type": "distance",
+         "of": [
+          "p",
+          "y_axis"
+         ],
+         "value": "12 mm",
+         "along": "shortest"
+        },
+        {
+         "name": "Bore from the base",
+         "type": "distance",
+         "of": [
+          "p",
+          "x_axis"
+         ],
+         "value": "10 mm",
+         "along": "shortest"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Wedge",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "Side view"
+       },
+       "distance": "= params.breadth"
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 14293.1417,
+     "volume_within_pct": 0.01
+    },
+    "label": "A wedge with a cross hole"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "wedge",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "wedge",
+    "path": "out/wedge.step"
+   }
+  }
+ ],
+ "said": "wedge: done"
+}
