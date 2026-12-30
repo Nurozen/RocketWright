@@ -656,6 +656,7 @@ impl Session {
             Command::MotorSearch(i) => Response::MotorSearch(self.motor_search(i)?),
             Command::MotorShow(i) => Response::MotorShow(self.motor_show(&i.id)?),
             Command::SchemaGet(i) => Response::SchemaGet(schema_get(i.name.as_deref())?),
+            Command::CadDoctor(_) => Response::CadDoctor(crate::cad::doctor(self.cad.as_ref())),
             Command::Fmt(i) => Response::Fmt(self.fmt(i, ctx)?),
             Command::EngineDesign(i) => Response::EngineDesign(self.engine_design(&i.engine)?),
             Command::EngineSimulate(i) => Response::EngineSimulate(self.engine_simulate(i)?),

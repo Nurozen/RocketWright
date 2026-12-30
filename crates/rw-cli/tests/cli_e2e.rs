@@ -105,6 +105,34 @@ fn schema_needs_no_project() {
 }
 
 #[test]
+fn cad_doctor_without_a_worker_says_how_to_get_one() {
+    let dir = TempProject::new();
+    let doctor = |worker: &str, args: &[&str]| {
+        let mut c = rw(&dir.0);
+        let c = c.env("RW_CAD_WORKER", worker).args(args);
+        c.assert().code(1).get_output().clone()
+    };
+    let missing = "/no/such/rw-cad-worker";
+    let text = stdout(&doctor(missing, &["cad", "doctor"]));
+    for want in [
+        "worker      not found",
+        "error: cad_unavailable: there is no CAD worker at /no/such/rw-cad-worker",
+        "hint: build the CAD worker with `make cad-worker`",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    let out = json_out(&doctor(missing, &["cad", "doctor", "--json"]));
+    assert_eq!(out["ok"], false);
+    assert_eq!(out["error"]["code"], "cad_unavailable");
+    let pin = out["expected_pin"].as_str().unwrap();
+    assert!(pin.starts_with('v') && pin.contains('@'), "{pin}");
+    // Found, but not a worker.
+    let out = json_out(&doctor("/usr/bin/true", &["cad", "doctor", "--json"]));
+    assert!(out["worker"].is_string());
+    assert_eq!(out["error"]["code"], "cad_failed");
+}
+
+#[test]
 fn case1_sim_and_diff_run_against_the_golden() {
     let p = TempProject::fixture("fixtures/case1");
     let o = run(&p.0, &["sim", "simulation_5", "--json"], 0);

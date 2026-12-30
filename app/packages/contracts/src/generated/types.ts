@@ -163,7 +163,9 @@ export type ApiErrorCode =
   | "not_implemented"
   | "locked"
   | "approval_required"
-  | "unavailable";
+  | "unavailable"
+  | "cad_unavailable"
+  | "cad_failed";
 
 /**
  * Renderer appearance (R2.5). Presets map to PBR materials.
@@ -294,6 +296,56 @@ export interface Branch {
 export interface Bulkhead {
   length: string | 0;
   od?: (string | 0) | null;
+}
+
+export interface CadCube {
+  volume_mm3: number;
+  expected_mm3: number;
+}
+
+export interface CadDoctorIn {}
+
+/**
+ * Whether custom parts work here: the CAD worker found, greeted and tried.
+ * Every step that was reached is filled in; `error` says what stopped it.
+ */
+export interface CadDoctorOut {
+  ok: boolean;
+  /**
+   * The kernel source this build needs its worker made from (`<tag>@<commit>`).
+   */
+  expected_pin: string;
+  /**
+   * The worker program.
+   */
+  worker?: string | null;
+  /**
+   * The worker's greeting, once accepted.
+   */
+  handshake?: CadHandshake | null;
+  kernel?: CadKernel | null;
+  /**
+   * A cube of 10 mm the kernel built and measured.
+   */
+  cube?: CadCube | null;
+  error?: ApiError | null;
+  /**
+   * The end of what a failed worker wrote to stderr.
+   */
+  worker_stderr?: string | null;
+}
+
+export interface CadHandshake {
+  protocol: number;
+  kernel_pin: string;
+}
+
+/**
+ * The kernel's versions, as the worker reports them.
+ */
+export interface CadKernel {
+  solidcraft: string;
+  solidcore: string;
 }
 
 /**
@@ -629,6 +681,10 @@ export type Command =
   | {
       command: "schema_get";
       input: SchemaGetIn;
+    }
+  | {
+      command: "cad_doctor";
+      input: CadDoctorIn;
     }
   | {
       command: "engine_design";
@@ -4145,6 +4201,10 @@ export type Response =
   | {
       command: "schema_get";
       output: SchemaGetOut;
+    }
+  | {
+      command: "cad_doctor";
+      output: CadDoctorOut;
     }
   | {
       command: "engine_design";

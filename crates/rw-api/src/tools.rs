@@ -13,6 +13,7 @@ use rw_motor::{MotorSource, ThrustCurve};
 use rw_sim::RunSummary;
 use rw_units::{QImpulse, QLength, QTime};
 
+use crate::error::ApiError;
 use crate::history::{ComponentMark, FileChange, HistoryStep, Revision};
 use crate::render::{RenderResult, RenderScheme, View};
 use crate::run::{JobInfo, Provenance, RunListEntry, RunStatus};
@@ -1179,6 +1180,55 @@ pub struct SchemaGetOut {
     pub names: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<serde_json::Value>,
+}
+
+// ---- the CAD worker ----------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct CadDoctorIn {}
+
+/// Whether custom parts work here: the CAD worker found, greeted and tried.
+/// Every step that was reached is filled in; `error` says what stopped it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CadDoctorOut {
+    pub ok: bool,
+    /// The kernel source this build needs its worker made from (`<tag>@<commit>`).
+    pub expected_pin: String,
+    /// The worker program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker: Option<String>,
+    /// The worker's greeting, once accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handshake: Option<CadHandshake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel: Option<CadKernel>,
+    /// A cube of 10 mm the kernel built and measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cube: Option<CadCube>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<ApiError>,
+    /// The end of what a failed worker wrote to stderr.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_stderr: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CadHandshake {
+    pub protocol: u32,
+    pub kernel_pin: String,
+}
+
+/// The kernel's versions, as the worker reports them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CadKernel {
+    pub solidcraft: String,
+    pub solidcore: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct CadCube {
+    pub volume_mm3: f64,
+    pub expected_mm3: f64,
 }
 
 // ---- liquid (M4) -----------------------------------------------------------

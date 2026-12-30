@@ -96,6 +96,8 @@ fn failure(e: &ApiError) -> String {
         ApiErrorCode::Conflict => "Conflict",
         ApiErrorCode::Unavailable if e.outcome == Some(ErrorOutcome::Unknown) => "Outcome unknown",
         ApiErrorCode::Unavailable => "Project unavailable",
+        ApiErrorCode::CadUnavailable => "CAD worker not available",
+        ApiErrorCode::CadFailed => "CAD worker failed",
         ApiErrorCode::Internal => "Failed",
     }
     .to_string()
@@ -871,6 +873,11 @@ mod tests {
             "Outcome unknown"
         );
         assert_eq!(err(ApiErrorCode::Unavailable, None), "Project unavailable");
+        assert_eq!(
+            err(ApiErrorCode::CadUnavailable, None),
+            "CAD worker not available"
+        );
+        assert_eq!(err(ApiErrorCode::CadFailed, None), "CAD worker failed");
         assert_eq!(err(ApiErrorCode::Internal, None), "Failed");
     }
 

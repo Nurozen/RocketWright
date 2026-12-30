@@ -8,15 +8,16 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command as Process, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use rw_api::{ApiErrorCode, CadDoctorIn, CallCtx, Command, Origin, Response};
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
 use rw_part::worker::{Call, DeadlineClass, Hello, HelloReply, Output, Request, TestCall};
 use rw_project::cad::{
     CadConfig, CadError, CadErrorCode, CadLimits, CadRequest, CadRole, CadService, CadSupervisor,
-    PASSED_ENV,
+    PASSED_ENV, doctor,
 };
 use rw_project::testutil::{TempDir, fixture_project};
 use rw_project::{Session, SessionOptions};
@@ -278,7 +279,7 @@ fn a_program_that_is_not_a_worker_is_a_coded_error() {
     // process, such as a child another test is starting, has it open to write.
     let script = dir.path().join("echo");
     let write = "printf '#!/bin/sh\nexec /bin/cat\n' > \"$1\" && chmod +x \"$1\"";
-    let written = Command::new("/bin/sh")
+    let written = Process::new("/bin/sh")
         .args(["-c", write, "sh"])
         .arg(&script)
         .status();
@@ -307,11 +308,68 @@ fn a_session_without_a_worker_opens_and_says_what_is_missing() {
     ping(session.cad().as_ref(), CadRole::Build);
 }
 
+// ---- the doctor ------------------------------------------------------------------
+
+#[test]
+fn the_doctor_reports_each_step_of_a_working_worker() {
+    let out = doctor(&supervisor(|_| {}));
+    assert!(out.ok, "{out:?}");
+    assert_eq!(out.expected_pin, PIN);
+    assert!(Path::new(&out.worker.unwrap()).is_file());
+    assert_eq!(out.handshake.unwrap().kernel_pin, PIN);
+    assert_eq!(out.kernel.unwrap().solidcraft, "0.0.1-double");
+    let cube = out.cube.unwrap();
+    assert_eq!((cube.volume_mm3, cube.expected_mm3), (1000.0, 1000.0));
+    assert!(out.error.is_none() && out.worker_stderr.is_none());
+}
+
+#[test]
+fn the_doctor_names_the_step_that_fails() {
+    let run = |config| doctor(&CadSupervisor::new(config));
+    // No worker.
+    let out = run(CadConfig {
+        worker: Some("/no/such/worker".into()),
+        ..config()
+    });
+    assert!(!out.ok && out.worker.is_none());
+    let e = out.error.unwrap();
+    assert_eq!(e.code, ApiErrorCode::CadUnavailable);
+    assert!(e.hint.unwrap().contains("make cad-worker"));
+    // One from another build: found, then refused.
+    let out = run(CadConfig {
+        kernel_pin: "another".into(),
+        ..config()
+    });
+    assert!(out.worker.is_some() && out.handshake.is_none());
+    let e = out.error.unwrap();
+    assert_eq!(e.code, ApiErrorCode::CadUnavailable);
+    assert!(e.message.starts_with("cad_pin_mismatch: "), "{e:?}");
+}
+
+#[test]
+fn a_session_answers_the_doctor_command() {
+    let dir = TempDir::new("cad-doctor");
+    fixture_project(dir.path());
+    let options = SessionOptions::read_only().with_cad(Arc::new(CadSupervisor::new(config())));
+    let mut session = Session::open(dir.path(), options).unwrap();
+    let ctx = CallCtx {
+        origin: Origin::Cli,
+        thread: None,
+        tool_call: None,
+        label: None,
+    };
+    let r = session.execute(&Command::CadDoctor(CadDoctorIn {}), &ctx);
+    match r.unwrap() {
+        Response::CadDoctor(out) => assert!(out.ok, "{out:?}"),
+        other => panic!("{other:?}"),
+    }
+}
+
 // ---- the parent goes away --------------------------------------------------------
 
 #[test]
 fn a_closed_pipe_ends_a_busy_worker() {
-    let mut child = Command::new(WORKER)
+    let mut child = Process::new(WORKER)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -358,7 +416,7 @@ fn parent_helper() {
 #[test]
 fn workers_do_not_outlive_a_killed_parent() {
     let exe: &Path = &std::env::current_exe().unwrap();
-    let mut parent = Command::new(exe)
+    let mut parent = Process::new(exe)
         .args(["--ignored", "--exact", "parent_helper", "--nocapture"])
         .env(PARENT_HELPER, "1")
         .stdout(Stdio::piped())

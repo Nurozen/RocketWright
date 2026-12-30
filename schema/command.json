@@ -515,6 +515,23 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "cad_doctor"
+        },
+        "input": {
+          "$ref": "#/$defs/CadDoctorIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Check the CAD worker that custom parts need (rw cad doctor)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "engine_design"
         },
         "input": {
@@ -4481,6 +4498,9 @@
           "description": "Registry name (`check-report`); absent = list names."
         }
       }
+    },
+    "CadDoctorIn": {
+      "type": "object"
     },
     "EngineDesignIn": {
       "type": "object",

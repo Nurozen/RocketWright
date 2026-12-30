@@ -12,6 +12,7 @@
 //! not-found/conflict errors); 2 usage or I/O (bad arguments, unreadable
 //! files, a locked project with no reachable owner).
 
+pub mod cad;
 pub mod cfd;
 pub mod check;
 pub mod edit;

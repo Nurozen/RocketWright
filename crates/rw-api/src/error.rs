@@ -23,6 +23,13 @@ pub enum ApiErrorCode {
     /// lost mutation carries `outcome: "unknown"`: it may have committed, so
     /// reconcile through `history_list` before retrying it.
     Unavailable,
+    /// Custom parts need the CAD worker, and there is none this build can use:
+    /// not installed, does not start, or made for another build.
+    CadUnavailable,
+    /// The CAD worker did not finish a request (time, memory, a crash). It has
+    /// been replaced and nothing was changed; the message opens with the reason's
+    /// own code (`cad_deadline: ...`).
+    CadFailed,
     Internal,
 }
 

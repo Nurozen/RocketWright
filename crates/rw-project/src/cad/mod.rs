@@ -5,6 +5,7 @@
 //! [`rw_part::worker`]. A session reaches it as a [`CadService`], injected
 //! through `SessionOptions` like the checker, so tests can answer in its place.
 
+mod doctor;
 mod memory;
 mod process;
 mod supervisor;
@@ -12,9 +13,10 @@ mod supervisor;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use rw_part::worker::{CadError, CadErrorCode};
+pub use rw_part::worker::{CadError, CadErrorCode, PASSED_ENV};
 use rw_part::worker::{Call, DeadlineClass, Output};
 
+pub use doctor::{api_error, doctor};
 pub use supervisor::CadSupervisor;
 
 /// Names a worker program to run instead of the one next to this executable.
@@ -22,11 +24,6 @@ pub const WORKER_ENV: &str = "RW_CAD_WORKER";
 
 /// The worker's file name, next to the running executable.
 pub const WORKER_NAME: &str = "rw-cad-worker";
-
-/// The only variables a worker inherits. The kernel reads its environment
-/// (fonts, tuning switches), and a part must not depend on whose shell started
-/// the app, so nothing else passes.
-pub const PASSED_ENV: &[&str] = &["TMPDIR"];
 
 /// The kernel source this build expects its worker to be made from:
 /// `<tag>@<commit>` from `third_party/solidcraft/PIN`, read by the build script.
@@ -108,6 +105,16 @@ pub struct CadAnswer {
 /// lock.
 pub trait CadService: Send + Sync {
     fn call(&self, request: CadRequest) -> Result<CadAnswer, CadError>;
+
+    /// The kernel source its workers must be made from ([`KERNEL_PIN`]).
+    fn kernel_pin(&self) -> &str {
+        KERNEL_PIN
+    }
+
+    /// The worker program it would start. Only [`doctor`] asks.
+    fn find_worker(&self) -> Result<PathBuf, CadError> {
+        Err(unavailable("this session has no CAD worker".to_string()))
+    }
 }
 
 /// Limits the parent enforces: macOS refuses process resource limits.
