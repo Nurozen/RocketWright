@@ -1,7 +1,6 @@
 //! Diagnostics about part documents, `RW-E070` to `RW-E079` and `RW-W079`.
-//! Mistakes a
-//! rocket document can also hold (syntax, units, expressions) keep the codes
-//! they have there.
+//! Mistakes a rocket document can also hold (syntax, units, expressions) keep
+//! the codes they have there.
 //!
 //! The rows live here and not in `rw-model`'s table so they stay out of the
 //! WASM build.
