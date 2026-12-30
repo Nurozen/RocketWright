@@ -380,6 +380,56 @@ impl History {
         }
     }
 
+    /// Waits until the head step is on the disk itself: its commit, its
+    /// trees, the files it changed, and the ref. gix leaves that to the
+    /// system, which may lose the last few seconds in a power cut; a
+    /// journaled commit drops its own copy of the text only after this.
+    pub(crate) fn sync_head(&self) -> Result<(), HistoryError> {
+        let Some(head) = self.head()? else {
+            return Ok(());
+        };
+        let tree = self.commit_tree(head)?;
+        let before = match self.commit_first_parent(head)? {
+            Some(p) => self.tree_blobs(self.commit_tree(p)?)?,
+            None => BTreeMap::new(),
+        };
+        let mut ids = vec![head];
+        self.tree_ids(tree, &mut ids)?;
+        for (path, id) in self.tree_blobs(tree)? {
+            if before.get(&path) != Some(&id) {
+                ids.push(id);
+            }
+        }
+        let git_dir = self.repo().git_dir().to_path_buf();
+        let mut dirs = std::collections::BTreeSet::new();
+        for id in ids {
+            let hex = id.to_string();
+            let dir = git_dir.join("objects").join(&hex[..2]);
+            sync_file(&dir.join(&hex[2..]))?;
+            dirs.insert(dir);
+        }
+        let r = git_dir.join(HISTORY_REF);
+        sync_file(&r)?;
+        dirs.extend(r.parent().map(Path::to_path_buf));
+        dirs.insert(git_dir.join("objects"));
+        for d in &dirs {
+            crate::fsutil::sync_dir(d);
+        }
+        Ok(())
+    }
+
+    /// The ids of `tree` and every tree in it.
+    fn tree_ids(&self, tree: ObjectId, out: &mut Vec<ObjectId>) -> Result<(), HistoryError> {
+        out.push(tree);
+        let repo = self.repo();
+        let t = repo.find_tree(tree).map_err(git)?;
+        let decoded = t.decode().map_err(git)?;
+        for e in decoded.entries.iter().filter(|e| e.mode.is_tree()) {
+            self.tree_ids(e.oid.to_owned(), out)?;
+        }
+        Ok(())
+    }
+
     fn append_step(&self, step: &HistoryStep) -> Result<(), HistoryError> {
         let mut line =
             serde_json::to_string(step).map_err(|e| HistoryError::Invalid(e.to_string()))?;
@@ -617,6 +667,15 @@ impl History {
 }
 
 pub mod compare;
+
+/// Syncs a file's content; one that is not there (packed) is passed over.
+fn sync_file(path: &Path) -> std::io::Result<()> {
+    match std::fs::File::open(path) {
+        Ok(f) => f.sync_all(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
 
 fn one_line(s: &str) -> String {
     s.lines().next().unwrap_or("").trim().to_string()
