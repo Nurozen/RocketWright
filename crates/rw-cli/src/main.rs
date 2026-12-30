@@ -154,6 +154,8 @@ enum Cmd {
         /// removed red, changed amber, added green (profile and 3D views).
         #[arg(long)]
         compare: Option<String>,
+        #[command(flatten)]
+        look: cmd::picture::Look,
     },
     /// Fly a simulation (or reuse its cached run) and print the summary.
     Sim {
@@ -567,6 +569,9 @@ enum PartCmd {
         #[arg(long)]
         imgsize: Option<String>,
     },
+    /// Put a part into the rocket, or put one that is there elsewhere:
+    /// `rw part place sled --to electronics_bay.mid --at mid --material petg`.
+    Place(#[command(flatten)] Box<cmd::place::Place>),
     /// The kinds of feature and the ops of `rw part edit`; with a topic, its
     /// fields and an example.
     Help { topic: Option<String> },
@@ -712,6 +717,7 @@ fn main() -> ExitCode {
             explode,
             scheme,
             compare,
+            look,
         } => cmd::check::render(
             &opts,
             &view,
@@ -721,6 +727,7 @@ fn main() -> ExitCode {
                 explode,
                 scheme,
                 compare,
+                look,
             },
         ),
         Cmd::Sim { sim, config, force } => cmd::sim::sim(&opts, &sim, config, force),
@@ -856,6 +863,7 @@ fn main() -> ExitCode {
                 look,
                 imgsize,
             } => cmd::part::render(&opts, &part, view, &look, imgsize.as_deref()),
+            PartCmd::Place(p) => cmd::place::place(&opts, &p),
             PartCmd::Help { topic } => cmd::part::help(topic),
         },
         Cmd::Cad { what } => match what {

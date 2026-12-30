@@ -21,7 +21,7 @@ use crate::display::{Class, Units};
 pub const FLUSH_TOL: f64 = 5e-5;
 
 /// Drops float noise (`0.24999999999999997` → `0.25`) from the JSON.
-fn clean(x: f64) -> f64 {
+pub(crate) fn clean(x: f64) -> f64 {
     rw_check::canon::round_sig(x, 9)
 }
 

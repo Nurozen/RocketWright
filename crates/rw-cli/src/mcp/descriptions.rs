@@ -66,7 +66,15 @@ fn when(name: &str) -> &'static str {
             "Render a view to renders/<config>.<view>.png and return it as an image: the 2D drawings \
              (profile, fin, stations, anchors) with CG/CP markers, or a headless 3D view (iso, top, side, \
              front, rear) with flat check materials (needs rocketwright-render; exits with an I/O error \
-             and a hint when absent). compare=<version> draws what changed since it (removed red, \
+             and a hint when absent). With a custom part in the rocket, or any of these, the engine \
+             draws the 3D view itself, with no app and in the parts' own colors, and each picture has its \
+             own file: camera looks from any direction (from, up) or closer (center_mm, height_mm), in \
+             x aft from the nose tip and z up; section cuts the rocket open with a plane \
+             ({\"normal\": [0, -1, 0]}, through_mm) and fills the cut faces; isolate draws only the \
+             components named, hide leaves them out, clear lets one see through them. taken_from in the \
+             result can be changed and given as camera; notes says what is not drawn as it is. \
+             None of this changes what the person sees; to show them something, use the \
+             viewport_show tool. compare=<version> draws what changed since it (removed red, \
              changed amber, added green). Use for visual confirmation of an edit; in the app, \
              the viewport_render tool shows the live viewport."
         }
@@ -209,8 +217,21 @@ fn when(name: &str) -> &'static str {
              changed and given again. section cuts it open with a plane ({\"normal\": [0, -1, 0]} takes \
              the half toward -y away) and fills the cut faces. For a part of several bodies: isolate \
              draws only those named, hide leaves them out, clear lets one see through them. It does not \
-             use or change the person's window. notes says when a box stands in for a part that could \
+             use or change the person's window (the viewport_show tool shows a part to them). notes says when a box stands in for a part that could \
              not be built."
+        }
+        "part_place" => {
+            "Put a custom part into the rocket, or put one that is there elsewhere: a custom part \
+             counts in the rocket's mass, checks and pictures only once it is placed. attach says which \
+             tube it is in and where along it ({\"to\": \"payload_tube.mid\", \"at\": \"mid\"}); the \
+             part's x axis then lies on the tube's axis. For any other place add mount: it joins frame \
+             (the id of a mate frame of the part, which the part_names tool lists, or fore, mid, aft, \
+             axis) to on (\"<component>.<frame>\", with bore and outer for a tube's walls), then \
+             offset, turn and flip. params gives this one its own sizes, as numbers with units or \
+             expressions over the rocket (\"= parent.length - 20 mm\"). material, or mass, says what it \
+             weighs. instances puts several of it round the axis. With an id that is there, what is \
+             given replaces what the component has. The result says from where to where it reaches in \
+             sits; look with the render tool, and check with the design_check tool."
         }
         "part_help" => {
             "How to write a custom part. With no topic, the kinds of feature and the ops of the \

@@ -129,16 +129,10 @@ pub fn execute_session(
             let dl = crate::thrustcurve::download(i)?;
             to_json(crate::thrustcurve::save(s, i, dl, ctx)?)
         }
-        Command::Render(i) => {
-            let out = crate::render::render(s, i)?;
-            serde_json::to_value(out).map_err(|e| ApiError {
-                outcome: None,
-                code: ApiErrorCode::Internal,
-                message: e.to_string(),
-                hint: None,
-                diagnostics: Vec::new(),
-            })
+        Command::Render(i) if crate::render3d::draws_itself(s, i)? => {
+            to_json(crate::render3d::rocket(s, i, ctx)?)
         }
+        Command::Render(i) => to_json(crate::render::render(s, i)?),
         Command::PartRender(i) => to_json(crate::render3d::part(s, i, ctx)?),
         // `visual`: the compare profile of `b` against `a` (rw-draw lives here).
         Command::HistoryCompare(i) if i.visual => {
@@ -154,6 +148,11 @@ pub fn execute_session(
                 width: None,
                 height: None,
                 scheme: None,
+                camera: None,
+                section: None,
+                isolate: Vec::new(),
+                hide: Vec::new(),
+                clear: Vec::new(),
             };
             out.visual = Some(crate::render::render_2d_at(s, &r, &i.b)?);
             serde_json::to_value(out).map_err(|e| ApiError {
@@ -242,6 +241,9 @@ pub fn execute_answered(
             }
             // The part is built and drawn outside the lock.
             Command::PartRender(i) => to_json(crate::render3d::part_shared(s, i, ctx)?),
+            Command::Render(i) if crate::render3d::draws_itself(&mut lock(s), i)? => {
+                to_json(crate::render3d::rocket_shared(s, i, ctx)?)
+            }
             Command::PartBuild(_) => {
                 rw_project::session::fill_parts_shared(s)?;
                 execute_session(&mut lock(s), cmd, ctx)

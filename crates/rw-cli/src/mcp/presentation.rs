@@ -57,6 +57,7 @@ pub const TITLES: &[(&str, &str)] = &[
     ("part_edit", "Edit custom part"),
     ("part_measure", "Measure custom part"),
     ("part_render", "Draw custom part"),
+    ("part_place", "Place custom part"),
     ("part_help", "Read part help"),
 ];
 
@@ -356,6 +357,14 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
             || count(len(out, "kinds"), "kind of feature", "kinds of feature"),
             str::to_string,
         ),
+        "part_place" => {
+            let id = text(out, "id").unwrap_or("part");
+            let (did, would) = match out["added"].as_bool() {
+                Some(true) => ("Placed", "place"),
+                _ => ("Changed", "change"),
+            };
+            mutation(out, format!("{did} {id}"), &format!("{would} {id}"))
+        }
         "component_add" => {
             let id = text(args, "id").unwrap_or("component");
             mutation(out, format!("Added {id}"), &format!("add {id}"))
@@ -616,6 +625,18 @@ mod tests {
                 none.clone(),
                 json!({"part": "sled", "bodies": ["Sled", "Lid"]}),
                 "sled · 2 bodies",
+            ),
+            (
+                "part_place",
+                json!({"part": "sled"}),
+                json!({"id": "sled", "added": true, "step": "step:2", "dry_run": false, "delta": {}}),
+                "Placed sled",
+            ),
+            (
+                "part_place",
+                json!({"part": "strip", "id": "light", "dry_run": true}),
+                json!({"id": "light", "added": false, "dry_run": true, "delta": {}}),
+                "Dry run · change light",
             ),
             (
                 "component_add",

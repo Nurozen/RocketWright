@@ -19,7 +19,7 @@ class Server implements ToolServer {
     const writes = (name: string): ToolInfo => ({ name, annotations: { readOnlyHint: false } });
     return Promise.resolve([
       ...["part_list", "part_get", "part_names", "part_measure", "part_help", "model_get", "design_check"].map(reads),
-      ...["part_edit", "part_render", "model_patch", "component_remove", "render", "export_file", "history_restore", "import_file", "cfd_import", "run_delete"].map(writes),
+      ...["part_edit", "part_place", "part_render", "model_patch", "component_remove", "render", "export_file", "history_restore", "import_file", "cfd_import", "run_delete"].map(writes),
       { name: "thrustcurve_search", annotations: { readOnlyHint: true, openWorldHint: true } },
       { name: "render_picture", annotations: { readOnlyHint: true }, _meta: { ui: { visibility: ["app"] } } },
     ]);

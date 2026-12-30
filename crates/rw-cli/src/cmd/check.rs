@@ -150,10 +150,12 @@ pub struct Render3d {
     pub scheme: Option<String>,
     /// `--compare <version>`: red/amber/green against that version.
     pub compare: Option<String>,
+    /// Another camera, a cut, and what is left out or clear.
+    pub look: super::picture::Look,
 }
 
 /// `rw render --view <view> [--config] [--imgsize WxH] [--explode s] [--scheme check|pbr]
-/// [--compare <version>]`.
+/// [--compare <version>]`, and the options of [`super::picture`].
 pub fn render(
     opts: &Opts,
     view: &str,
@@ -179,9 +181,15 @@ pub fn render(
         args["width"] = json!(w);
         args["height"] = json!(h);
     }
+    for (k, v) in d3.look.fields()? {
+        args[k] = v;
+    }
     let v = opts.call("render", args, None)?;
+    let notes = v["notes"].as_array().into_iter().flatten();
+    let notes = notes.filter_map(Value::as_str).map(|n| format!("\n{n}"));
+    let notes: String = notes.collect();
     let human = format!(
-        "{} ({}x{}){}",
+        "{} ({}x{}){notes}{}",
         v["path"].as_str().unwrap_or("?"),
         v["width"],
         v["height"],

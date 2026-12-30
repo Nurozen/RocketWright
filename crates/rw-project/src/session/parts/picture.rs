@@ -195,6 +195,7 @@ impl Session {
 }
 
 /// Which of the things that can be drawn are, and how.
+#[derive(Debug)]
 pub(super) struct Pick {
     pub drawn: Vec<bool>,
     clear: Vec<bool>,
@@ -330,6 +331,17 @@ impl Stage {
             .map(|(n, l)| (n.clone(), l))
             .collect();
         self.put(name, mesh, pose, whole, style).faces = faces;
+    }
+
+    /// Everything in one plain color, to see the shapes.
+    pub(super) fn plain(&mut self) {
+        for item in &mut self.items {
+            item.look = Pbr {
+                color: [0xb8, 0xbd, 0xc4],
+                ..appearance::resolve(None)
+            };
+            item.faces.clear();
+        }
     }
 
     /// Puts a box where a part should be.

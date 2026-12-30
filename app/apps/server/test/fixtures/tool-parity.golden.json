@@ -47,7 +47,7 @@
       "name": "history_compare",
       "title": "Compare versions",
       "input": "sha256:b4842b2d340e5bdc4e39cd7343809ddc0221338c616c07c531749c79cc0e959a",
-      "output": "sha256:5b2d896c25e16c485853920dbdd33dc82ab046b60d7c5dc17747ac485a38bd61"
+      "output": "sha256:db342a28319da0ce6a770d3bddbff34930176bd089190fe3c737a1e5b66738bf"
     },
     {
       "name": "history_list",
@@ -164,6 +164,12 @@
       "output": "sha256:b9a982ed939fd6926e20a4931fdb1d775a753c31b257806fdcedd0774c03a705"
     },
     {
+      "name": "part_place",
+      "title": "Place custom part",
+      "input": "sha256:4b9cf2e7b32cafade51c7b5c1c257703c8717c536e394dd6063777c0686429ce",
+      "output": "sha256:248ac0a6fc8426285187337f71b6ea89b0de032de32418b357da94f5e48d2715"
+    },
+    {
       "name": "part_render",
       "title": "Draw custom part",
       "input": "sha256:917443d08f0aa2a9c1cfc8827785fcdc38bb8ade6137e7f12f13240aca7b8c5a",
@@ -190,8 +196,8 @@
     {
       "name": "render",
       "title": "Render view",
-      "input": "sha256:7493b76efdb0f6dac951f9e97b38d0afb946edb64b5a99f5feb064923c8f78b3",
-      "output": "sha256:3d879c4afb2e532960ece58df1b2125baf04f3d5252bacfc93a27b90f8ad15b6"
+      "input": "sha256:4c2647703c802d58d3d6fd13b3a21b7c33d71cf08dbbebff44f2a204426693c4",
+      "output": "sha256:282b128de9aabf5b355fb73bbaa510a06c44b204c85b40e1cf642c80b2305946"
     },
     {
       "name": "render_picture",

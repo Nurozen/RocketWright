@@ -31,7 +31,9 @@ mod find;
 mod guard;
 mod ops;
 mod picture;
+mod place;
 mod read;
+mod rocket;
 mod settle;
 #[cfg(test)]
 mod tests;
@@ -57,6 +59,7 @@ pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
 pub use picture::{PartPicture, Scene, part_picture_shared};
 pub use read::part_help;
+pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, settle};
 
 /// How often a command is worked out again because the project changed while
@@ -217,6 +220,7 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         Command::ModelPatch(_)
         | Command::ProjectRename(_)
         | Command::ComponentAdd(_)
+        | Command::PartPlace(_)
         | Command::ComponentRemove(_)
         | Command::ComponentMove(_) => Some(OnFault::LeaveIfUnavailable),
         Command::HistoryRestore(_) => Some(OnFault::Leave),

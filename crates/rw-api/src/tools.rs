@@ -17,6 +17,7 @@ use crate::error::ApiError;
 use crate::history::{ComponentMark, FileChange, HistoryStep, Revision};
 use crate::render::{RenderResult, RenderScheme, View};
 use crate::run::{JobInfo, Provenance, RunListEntry, RunStatus};
+use crate::scene::{PictureFrom, SectionCut};
 
 // ---- shared outputs --------------------------------------------------------
 
@@ -271,6 +272,24 @@ pub struct RenderIn {
     pub height: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scheme: Option<RenderScheme>,
+    /// Another direction than the view's, or a closer look, in the rocket's
+    /// axes: x aft from the nose tip, z up. With this or any field below, and
+    /// for a rocket with custom parts, the engine draws the picture itself
+    /// (`backend` is `cpu`) to a file of its own under `renders/views/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<PictureFrom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<SectionCut>,
+    /// Draw only these components, by id. What sits in or on one is not drawn
+    /// with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub isolate: Vec<String>,
+    /// Leave these components out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<String>,
+    /// Draw these components as clear, to see what is behind them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clear: Vec<String>,
 }
 
 // ---- library and motors ----------------------------------------------------

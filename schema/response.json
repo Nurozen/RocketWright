@@ -581,6 +581,22 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_place"
+        },
+        "output": {
+          "$ref": "#/$defs/PartPlaceOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_help"
         },
         "output": {
@@ -5113,6 +5129,24 @@
             }
           ],
           "description": "What the render drew, as numbers: each drawn component's station\nrange and radial extent, and the notable relations between parts\n(B3 round 12: describe a render from this, not from the picture)."
+        },
+        "taken_from": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PictureFrom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the picture was taken from, as the input's `camera` takes it\nback, changed or not (`cpu` only)."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What in the picture is not as the rocket is, and why."
         }
       },
       "required": [
@@ -5206,11 +5240,20 @@
       ]
     },
     "RenderBackend": {
-      "type": "string",
-      "enum": [
-        "resvg",
-        "webgpu",
-        "webgl2"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "resvg",
+            "webgpu",
+            "webgl2"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "cpu",
+          "description": "Drawn by the engine itself."
+        }
       ]
     },
     "RenderLegend": {
@@ -5398,6 +5441,60 @@
         }
       ],
       "description": "How a part relates to its parent `other`."
+    },
+    "PictureFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction from the thing to the eye."
+        },
+        "up": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction that is up in the picture."
+        },
+        "center_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point in the middle of the picture."
+        },
+        "height_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
+        }
+      },
+      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
     },
     "LibrarySearchOut": {
       "type": "object",
@@ -8209,59 +8306,116 @@
       ],
       "description": "The MCP reply also carries the PNG as image content."
     },
-    "PictureFrom": {
+    "PartPlaceOut": {
       "type": "object",
-      "additionalProperties": false,
       "properties": {
-        "from": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "The direction from the thing to the eye."
+        "id": {
+          "type": "string",
+          "description": "The component."
         },
-        "up": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "The direction that is up in the picture."
+        "added": {
+          "type": "boolean",
+          "description": "False when it was there before."
         },
-        "center_mm": {
-          "type": [
-            "array",
-            "null"
+        "sits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSits"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "The point in the middle of the picture."
+          "description": "Where it is now. Absent when the model does not say, because of a\nproblem the checks name."
         },
-        "height_mm": {
+        "step": {
           "type": [
-            "number",
+            "string",
             "null"
           ],
-          "format": "double",
-          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
+          "description": "Recorded step (`None` for dry runs and edits that change nothing, D3)."
+        },
+        "model_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileChange"
+          }
+        },
+        "delta": {
+          "$ref": "#/$defs/CheckDelta"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
         }
       },
-      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
+      "required": [
+        "id",
+        "added",
+        "model_hash",
+        "dry_run",
+        "files",
+        "delta"
+      ],
+      "description": "Output of every mutating tool (S:86)."
+    },
+    "PartSits": {
+      "type": "object",
+      "properties": {
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The component it is attached to."
+        },
+        "x_fore_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "x_aft_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "copies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many there are."
+        },
+        "built": {
+          "type": "boolean",
+          "description": "False while the part is not built for the values it has here: its\nlength is not known then."
+        },
+        "mount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MountStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Whether the mount holds: `invalid` when it names something that is not\nthere, and the part is then where `attach` alone puts it."
+        }
+      },
+      "required": [
+        "x_fore_mm",
+        "x_aft_mm",
+        "copies",
+        "built"
+      ],
+      "description": "Where a placed part is, in the rocket's axes: x aft from the nose tip."
     },
     "PartHelpOut": {
       "type": "object",

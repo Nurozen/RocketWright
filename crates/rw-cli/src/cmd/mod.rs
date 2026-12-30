@@ -23,6 +23,7 @@ pub mod library;
 pub mod motor;
 pub mod part;
 pub mod picture;
+pub mod place;
 pub mod project;
 pub mod sim;
 

@@ -37,6 +37,7 @@ const CARDS: &[(&str, &[&str])] = &[
         "ui://rw/step-card",
         &[
             "component_add",
+            "part_place",
             "component_remove",
             "model_patch",
             "import_file",

@@ -379,25 +379,37 @@ impl Band {
             let x = cols.start * g + g / 2;
             let mut e =
                 edges.map(|(a, dx, dy, _)| dx * i128::from(y - a[1]) - dy * i128::from(x - a[0]));
-            for col in cols.clone() {
-                if (0..3).all(|i| e[i] > 0 || (e[i] == 0 && edges[i].3)) {
-                    let mut k = [0.0; 3];
-                    for i in 0..3 {
-                        k[order[i]] = e[i] as f64 / whole;
-                    }
-                    let at = (row - self.top) as usize * self.wide + col as usize;
-                    each(self, at, (col as f64 + 0.5, row as f64 + 0.5), k, back);
+            // The columns inside all three edges, counted from the first: a
+            // long thin triangle has few of those its box has.
+            let (mut from, mut to) = (0, i128::from(cols.end - cols.start));
+            for i in 0..3 {
+                let over = e[i] - i128::from(!edges[i].3);
+                match edges[i].2 * i128::from(g) {
+                    0 if over < 0 => to = 0,
+                    0 => {}
+                    step if step > 0 => to = to.min(over.div_euclid(step) + 1),
+                    step => from = from.max(-over.div_euclid(-step)),
                 }
+            }
+            for i in 0..3 {
+                e[i] -= edges[i].2 * i128::from(g) * from;
+            }
+            for n in from..to {
+                let mut k = [0.0; 3];
                 for i in 0..3 {
+                    k[order[i]] = e[i] as f64 / whole;
                     e[i] -= edges[i].2 * i128::from(g);
                 }
+                let col = cols.start + n as i64;
+                let at = (row - self.top) as usize * self.wide + col as usize;
+                each(self, at, (col as f64 + 0.5, row as f64 + 0.5), k, back);
             }
         }
     }
 
     fn put(&mut self, n: usize, at: usize, z: f32, look: &Paint, normal: Rgb, xy: (f64, f64)) {
         let clear = look.cover < 1.0;
-        if z <= self.depth[at] {
+        if z <= self.depth[at] - if clear { TOUCH } else { 0.0 } {
             return;
         }
         let (mut color, facing) = lit(look, normal);
@@ -532,7 +544,7 @@ impl Band {
     /// Lays what is clear over what is behind it.
     fn blend(&mut self) {
         let mut layers = std::mem::take(&mut self.layers);
-        layers.retain(|l| l.z > self.depth[l.at as usize]);
+        layers.retain(|l| l.z > self.depth[l.at as usize] - TOUCH);
         layers.sort_by(|a, b| a.at.cmp(&b.at).then(a.z.total_cmp(&b.z)));
         for l in layers {
             let c = &mut self.color[l.at as usize];
@@ -564,6 +576,10 @@ impl Band {
         out
     }
 }
+
+/// How far behind what is solid, in samples, a clear surface still counts as
+/// before it: a glass tube on the coupler that fills it.
+const TOUCH: f32 = 0.2;
 
 /// Every so many samples a stripe, one way or the other.
 fn stripe((x, y): (f64, f64), wide: f64, other: bool) -> bool {

@@ -7,7 +7,9 @@ mod commands;
 mod looks;
 mod mounts;
 mod pictures;
+mod place;
 mod placed;
+mod rocket;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;

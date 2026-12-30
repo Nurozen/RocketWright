@@ -3,7 +3,7 @@
   "type": "tools/render.output",
   "payload": {
     "view": "iso",
-    "path": "renders/baseline.iso.png",
+    "path": "renders/views/baseline.iso.0123456789abcdef.png",
     "png_sha256": "8f8cbb7dcf46e0bc7d53265749a6c17d116093a6ba95e442764060c76fd4a86c",
     "width": 1536,
     "height": 1024,
@@ -26,8 +26,28 @@
       "orthographic": true,
       "ortho_height": 0.6
     },
-    "backend": "webgpu",
-    "adapter": "Apple M3 Pro (Metal)",
-    "model_hash": "1ceb288e422bb33c662e66c9265157be29a006761136f05776dd3891e9ea8822"
+    "backend": "cpu",
+    "model_hash": "1ceb288e422bb33c662e66c9265157be29a006761136f05776dd3891e9ea8822",
+    "taken_from": {
+      "from": [
+        0.6666666666666666,
+        -0.6666666666666666,
+        0.3333333333333333
+      ],
+      "up": [
+        -0.23570226039551584,
+        0.23570226039551584,
+        0.9428090415820634
+      ],
+      "center_mm": [
+        420.0,
+        0.0,
+        0.0
+      ],
+      "height_mm": 300.0
+    },
+    "notes": [
+      "a marked box is drawn for `sled`: no CAD worker was found"
+    ]
   }
 }

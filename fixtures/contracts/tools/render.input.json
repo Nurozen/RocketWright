@@ -7,6 +7,37 @@
     "explode": 0.6,
     "width": 1536,
     "height": 1024,
-    "scheme": "check"
+    "scheme": "check",
+    "camera": {
+      "from": [
+        1.0,
+        -1.0,
+        0.5
+      ],
+      "height_mm": 300.0
+    },
+    "section": {
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "through_mm": [
+        400.0,
+        0.0,
+        0.0
+      ]
+    },
+    "isolate": [
+      "payload_tube",
+      "sled",
+      "carrier"
+    ],
+    "hide": [
+      "carrier"
+    ],
+    "clear": [
+      "payload_tube"
+    ]
   }
 }

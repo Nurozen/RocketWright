@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RocketWright step</title>
 <!--
-  ui://rw/step-card (B3, D7, D8): a recorded design step (component_add,
+  ui://rw/step-card (B3, D7, D8): a recorded design step (component_add, part_place,
   component_remove, model_patch, import_file, history_restore) as an MCP Apps
   card. Self-contained; renders from the tool input (what the edit did) and
   the result (step, check status, delta.changed). Compare opens the step
@@ -79,7 +79,7 @@
     });
   const notify = (method, params) => post({ jsonrpc: "2.0", method, params });
 
-  const BASES = ["component_add", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
+  const BASES = ["component_add", "part_place", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
   const st = { ctx: {}, args: {}, result: undefined };
   const MAX_ROWS = 6;
 
@@ -90,6 +90,7 @@
     if (shown && typeof shown === "object") return "history_show";
     const a = st.args;
     if (Array.isArray(a.ops)) return "model_patch";
+    if (typeof a.part === "string") return "part_place";
     if (a.component && typeof a.id === "string") return "component_add";
     if (typeof a.version === "string") return "history_restore";
     if (typeof a.path === "string" && typeof a.kind === "string") return "import_file";
@@ -112,6 +113,10 @@
       case "component_add": {
         const type = a.component && a.component.type ? ` (${String(a.component.type).replace(/_/g, " ")})` : "";
         return `Added ${a.id}${type}`;
+      }
+      case "part_place": {
+        const out = (st.result && st.result.structuredContent) || {};
+        return `${out.added === false ? "Changed" : "Placed"} ${a.id || a.part}`;
       }
       case "component_remove":
         return Array.isArray(a.also) && a.also.length > 0 ? `Removed ${a.also.length + 1} components` : `Removed ${a.id}`;

@@ -617,6 +617,23 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_place"
+        },
+        "input": {
+          "$ref": "#/$defs/PartPlaceIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Put a custom part into the rocket, or put it elsewhere (rw part place)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_help"
         },
         "input": {
@@ -4208,6 +4225,48 @@
               "type": "null"
             }
           ]
+        },
+        "camera": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PictureFrom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Another direction than the view's, or a closer look, in the rocket's\naxes: x aft from the nose tip, z up. With this or any field below, and\nfor a rocket with custom parts, the engine draws the picture itself\n(`backend` is `cpu`) to a file of its own under `renders/views/`."
+        },
+        "section": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SectionCut"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isolate": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Draw only these components, by id. What sits in or on one is not drawn\nwith it."
+        },
+        "hide": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Leave these components out."
+        },
+        "clear": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Draw these components as clear, to see what is behind them."
         }
       },
       "required": [
@@ -4245,6 +4304,92 @@
           "description": "Flat check materials (default for headless and goldens)."
         }
       ]
+    },
+    "PictureFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction from the thing to the eye."
+        },
+        "up": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction that is up in the picture."
+        },
+        "center_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point in the middle of the picture."
+        },
+        "height_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
+        }
+      },
+      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
+    },
+    "SectionCut": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "through_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point the plane goes through; the middle when it is left out."
+        }
+      },
+      "required": [
+        "normal"
+      ],
+      "description": "A cut through what is drawn. The side `normal` points to is taken away and\nthe cut faces are filled."
     },
     "LibrarySearchIn": {
       "type": "object",
@@ -5700,91 +5845,110 @@
       ],
       "description": "The side a picture is taken from."
     },
-    "PictureFrom": {
+    "PartPlaceIn": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "from": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "The direction from the thing to the eye."
+        "part": {
+          "type": "string",
+          "description": "The part, as part_list names it.",
+          "pattern": "^[a-z][a-z0-9_]*$"
         },
-        "up": {
+        "id": {
           "type": [
-            "array",
+            "string",
             "null"
           ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "The direction that is up in the picture."
+          "description": "The component's id; the part's own when it is left out. When there is\nsuch a component it is changed: what is given here replaces what it\nhas, and the rest of it stays.",
+          "pattern": "^[a-z][a-z0-9_]*$"
         },
-        "center_mm": {
-          "type": [
-            "array",
-            "null"
+        "attach": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Attach"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "The point in the middle of the picture."
+          "description": "The tube the part is in and where along it. A new component needs it."
         },
-        "height_mm": {
-          "type": [
-            "number",
-            "null"
+        "mount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mount"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "format": "double",
-          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
-        }
-      },
-      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
-    },
-    "SectionCut": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "normal": {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3
+          "description": "Joins a frame of the part to one of what it sits on, for a part that is\nnot simply on the axis of its tube."
         },
-        "through_mm": {
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "description": "Values for the part's parameters here, by name; those not named keep\nwhat they have."
+        },
+        "instances": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Instances"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Several of it, round the axis or along it."
+        },
+        "material": {
           "type": [
-            "array",
+            "string",
             "null"
           ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "A point the plane goes through; the middle when it is left out."
+          "description": "The mass is the volume times the density of this."
+        },
+        "mass": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "mass",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The mass of one, in place of that."
+        },
+        "appearance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Appearance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How it looks, where the part does not say."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
-        "normal"
-      ],
-      "description": "A cut through what is drawn. The side `normal` points to is taken away and\nthe cut faces are filled."
+        "part"
+      ]
     },
     "PartHelpIn": {
       "type": "object",

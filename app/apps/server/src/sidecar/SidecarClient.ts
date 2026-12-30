@@ -66,6 +66,8 @@ const LONG_TOOLS: ReadonlySet<string> = new Set([
   "part_names",
   "part_measure",
   "part_render",
+  "part_place",
+  "render",
   "model_patch",
   "project_rename",
   "component_add",

@@ -1571,6 +1571,14 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       }
     }
   },
+  "PartPlaceIn": {
+    "fields": {
+      "mass": {
+        "unitDimension": "mass",
+        "expr": true
+      }
+    }
+  },
   "PartPose": {
     "fields": {
       "at": {
@@ -2633,6 +2641,18 @@ export const SCHEMA_REGISTRY = [
     "tsName": "PartRenderOut"
   },
   {
+    "name": "tools/part_place.input",
+    "file": "tools/part_place.input.json",
+    "iface": "IF8",
+    "tsName": "PartPlaceIn"
+  },
+  {
+    "name": "tools/part_place.output",
+    "file": "tools/part_place.output.json",
+    "iface": "IF8",
+    "tsName": "PartPlaceOut"
+  },
+  {
     "name": "tools/part_help.input",
     "file": "tools/part_help.input.json",
     "iface": "IF8",
@@ -3135,6 +3155,19 @@ export const MCP_TOOL_CATALOG = [
       "idempotent": false,
       "open_world": false,
       "mutating": false
+    }
+  },
+  {
+    "name": "part_place",
+    "input": "tools/part_place.input",
+    "output": "tools/part_place.output",
+    "approval": "never",
+    "hints": {
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
+      "open_world": false,
+      "mutating": true
     }
   },
   {

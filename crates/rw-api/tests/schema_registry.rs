@@ -87,6 +87,7 @@ const MCP_TOOLS: &[&str] = &[
     "part_edit",
     "part_measure",
     "part_render",
+    "part_place",
     "part_help",
 ];
 

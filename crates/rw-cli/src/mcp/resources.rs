@@ -53,6 +53,7 @@ pub const UI_CARDS: &[UiCard] = &[
         html: include_str!("cards/step-card.html"),
         tools: &[
             "component_add",
+            "part_place",
             "component_remove",
             "model_patch",
             "import_file",

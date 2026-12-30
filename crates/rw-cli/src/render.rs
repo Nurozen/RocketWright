@@ -330,6 +330,8 @@ pub fn render_2d_at(
         adapter: None,
         model_hash: model.model_hash,
         legend: Some(legend),
+        taken_from: None,
+        notes: Vec::new(),
     })
 }
 

@@ -540,3 +540,123 @@ fn a_box_stands_in_for_a_part_that_cannot_be_built() {
     // And with one they are made again.
     assert_eq!(draw(&worker())["path"], real["path"]);
 }
+
+/// A part put into the rocket is in its mass, its checks and its pictures, and
+/// the pictures need no app.
+#[test]
+fn a_placed_part_is_in_the_pictures_of_the_rocket() {
+    let p = project_with_tube();
+    let bare = [("RW_CAD_WORKER", &*worker()), ("RW_RENDER", "/no/renderer")];
+    let mut s = Sidecar::started_env(&p.0, &bare);
+    // Both name the tool they are of in what does not fit.
+    let mut call = |tool: &str, args: Value| {
+        let r = s.rpc.tool(tool, args);
+        let out = r["structuredContent"].clone();
+        let schema = format!("tools/{tool}.output");
+        assert_eq!(validate(&schema, &out), [] as [String; 0], "{r}");
+        (out, r["content"].clone())
+    };
+    let place = json!({
+        "part": "tube", "mass": "9 g", "params": { "height": "35 mm" },
+        "attach": { "to": "body.mid", "at": "mid" }
+    });
+    let (put, _) = call("part_place", place);
+    assert_eq!(
+        (&put["id"], &put["added"]),
+        (&json!("tube"), &json!(true)),
+        "{put}"
+    );
+    assert_eq!(put["sits"]["parent"], "body");
+    assert_eq!(put["sits"]["built"], true, "{put}");
+    assert!(put["step"].is_string());
+
+    let mut draw = |mut args: Value| {
+        args["width"] = json!(240);
+        let (out, content) = call("render", args);
+        assert_eq!(out["backend"], "cpu", "{out}");
+        assert_eq!(content[1]["mimeType"], "image/png");
+        let png = std::fs::read(p.0.join(out["path"].as_str().unwrap())).unwrap();
+        assert_eq!(rw_cli::render3d::png_size(&png), Some((240, 160)));
+        (out, png)
+    };
+    let (whole, png) = draw(json!({ "view": "side" }));
+    let named = |o: &Value| -> Vec<String> {
+        let c = o["legend"]["components"].as_array().unwrap().iter();
+        c.map(|c| c["id"].as_str().unwrap().to_owned()).collect()
+    };
+    assert!(named(&whole).contains(&"tube".into()), "{whole}");
+    let (alone, alone_png) =
+        draw(json!({ "view": "side", "isolate": ["body", "tube"], "clear": ["body"] }));
+    assert_eq!(named(&alone), ["body", "tube"]);
+    let (_, hidden_png) = draw(
+        json!({ "view": "side", "isolate": ["body", "tube"], "clear": ["body"], "hide": ["tube"] }),
+    );
+    assert!(alone_png != hidden_png, "the part shows through its tube");
+    let (_, cut_png) = draw(json!({ "view": "side", "section": { "normal": [0, -1, 0] } }));
+    assert!(cut_png != png);
+    // The camera that came back takes the same picture.
+    let (again, _) = draw(json!({ "view": "side", "camera": whole["taken_from"] }));
+    assert_eq!(again["path"], whole["path"]);
+    assert!(s.stop().success());
+
+    // From the command line, which moves the part a little first.
+    let part = [
+        "part", "place", "tube", "--to", "body.mid", "--at", "mid", "--offset", "5 mm", "--json",
+    ];
+    let moved = stdout_json(&rw_ok(&p.0, &part));
+    assert_eq!(moved["added"], false);
+    let at = |o: &Value| o["sits"]["x_fore_mm"].as_f64().unwrap();
+    assert!((at(&moved) - at(&put) - 5.0).abs() < 1e-6, "{moved}");
+    let look = [
+        "render",
+        "--view",
+        "iso",
+        "--hide",
+        "nose",
+        "--section",
+        "0,-1,0",
+        "--imgsize",
+        "240x160",
+        "--json",
+    ];
+    let seen = stdout_json(&rw_ok(&p.0, &look));
+    assert!(
+        !named(&seen).contains(&"nose".into()) && seen["backend"] == "cpu",
+        "{seen}"
+    );
+}
+
+/// The window follows the project by what the sidecar tells it. A picture tells
+/// it nothing, so the person's view stays as it is.
+#[test]
+fn a_picture_says_nothing_to_the_window() {
+    let p = project_with_tube();
+    let bare = [("RW_CAD_WORKER", &*worker()), ("RW_RENDER", "/no/renderer")];
+    let mut s = Sidecar::started_env(&p.0, &bare);
+    for what in ["model", "check", "files", "history"] {
+        let uri = format!("rw://project/{what}");
+        s.rpc.result("resources/subscribe", json!({ "uri": uri }));
+    }
+    let said = |s: &mut Sidecar, tool: &str, args: Value| {
+        let r = s.rpc.tool(tool, args);
+        assert!(r["structuredContent"].is_object(), "{r}");
+        let wait = Duration::from_millis(300);
+        s.rpc.notifications("notifications/resources/updated", wait)
+    };
+    let place = json!({ "part": "tube", "mass": "9 g", "attach": { "to": "body.mid" } });
+    assert!(
+        !said(&mut s, "part_place", place).is_empty(),
+        "an edit does"
+    );
+    for (tool, args) in [
+        ("part_render", json!({ "part": "tube", "width": 60 })),
+        ("render", json!({ "view": "iso", "width": 60 })),
+        (
+            "render",
+            json!({ "view": "section", "hide": ["nose"], "width": 60 }),
+        ),
+    ] {
+        assert_eq!(said(&mut s, tool, args), [] as [Value; 0], "{tool}");
+    }
+    assert!(s.stop().success());
+}

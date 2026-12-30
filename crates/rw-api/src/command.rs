@@ -10,6 +10,7 @@ use rw_check::CheckReport;
 
 use crate::history::Revision;
 use crate::parts::*;
+use crate::place::*;
 use crate::render::RenderResult;
 use crate::run::JobInfo;
 use crate::scene::*;
@@ -275,6 +276,8 @@ commands! {
         "Distances, angles, sizes and mass of a custom part (rw part measure).";
     PartRender = "part_render" (PartRenderIn) -> PartRenderOut, mcp: true, ToolHints::ACT, Approval::Never,
         "Draw a custom part to an image, whole or cut open (rw part render).";
+    PartPlace = "part_place" (PartPlaceIn) -> PartPlaceOut, mcp: true, ToolHints::MUTATE, Approval::Never,
+        "Put a custom part into the rocket, or put it elsewhere (rw part place).";
     PartHelp = "part_help" (PartHelpIn) -> PartHelpOut, mcp: true, ToolHints::READ, Approval::Never,
         "What a feature or a part_edit op takes, with an example (rw part help).";
     PartBuild = "part_build" (PartBuildIn) -> PartListOut, mcp: false, ToolHints::FORMAT, Approval::Never,

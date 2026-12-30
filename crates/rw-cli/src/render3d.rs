@@ -19,7 +19,9 @@
 //! A render on WebGL2 or a fallback (software) adapter is rejected (I11)
 //! unless `RW_RENDER_ALLOW_SOFTWARE=1`.
 //!
-//! A picture of a custom part ([`part`]) asks none of that. The session makes
+//! A picture of a custom part ([`part`]), and one of the rocket with custom
+//! parts in it or with something cut, clear or left out ([`rocket`]), asks none
+//! of that. The session makes
 //! a request that stands by itself (S6, C9) and [`crate::draw3d`] draws it in
 //! this process, so an agent has it with no app and no window, and a person's
 //! window is left alone. Its file is named by the request's hash: two pictures
@@ -34,9 +36,12 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use rw_api::{
     ApiError, ApiErrorCode, CallCtx, Camera, PartRenderIn, PartRenderOut, PictureFrom,
-    RenderBackend, RenderIn, RenderRequest, RenderResult, RenderScheme, View,
+    RenderBackend, RenderIn, RenderRequest, RenderResult, RenderScheme, SceneCamera, View,
 };
-use rw_project::session::{PartPicture, Scene, part_picture_shared};
+use rw_model::{EvalShape, EvaluatedModel};
+use rw_project::session::{
+    PartPicture, RocketLook, RocketPicture, Scene, part_picture_shared, rocket_look_shared,
+};
 use rw_project::{Session, SharedSession};
 use serde::{Deserialize, Serialize};
 
@@ -480,16 +485,21 @@ fn drawn(p: PartPicture) -> Result<(PartRenderOut, Vec<u8>), ApiError> {
         png_sha256: sha256_hex(&png),
         width: r.width,
         height: r.height,
-        camera: PictureFrom {
-            from: Some(r.camera.from),
-            up: Some(r.camera.up),
-            center_mm: Some(r.camera.center),
-            height_mm: Some(r.camera.height),
-        },
+        camera: taken_from(&r.camera),
         bodies: p.bodies,
         notes: p.scene.notes,
     };
     Ok((out, png))
+}
+
+/// The camera as a caller gives it.
+fn taken_from(c: &SceneCamera) -> PictureFrom {
+    PictureFrom {
+        from: Some(c.from),
+        up: Some(c.up),
+        center_mm: Some(c.center),
+        height_mm: Some(c.height),
+    }
 }
 
 /// The PNG of a scene.
@@ -504,6 +514,115 @@ fn stored(s: &mut Session, dir: &str, path: &str, png: Vec<u8>) -> Result<(), Ap
     s.write_outputs(&[(path.to_owned(), png)])?;
     s.prune_outputs(dir, "", KEEP)?;
     Ok(())
+}
+
+/// Where pictures of the rocket that the engine draws are kept.
+pub const VIEWS_DIR: &str = "renders/views";
+
+/// Whether [`rocket`] draws what is asked for, and not `rocketwright-render`:
+/// when the picture is to show something of the rocket only the scene can, or
+/// custom parts, which that one does not have.
+pub fn draws_itself(s: &mut Session, i: &RenderIn) -> Result<bool, ApiError> {
+    let asked = i.camera.is_some()
+        || i.section.is_some()
+        || [&i.isolate, &i.hide, &i.clear]
+            .iter()
+            .any(|v| !v.is_empty());
+    if i.compare.is_some() {
+        return match asked {
+            false => Ok(false),
+            true => Err(err(
+                ApiErrorCode::InvalidInput,
+                "compare shows the whole rocket from one of the views",
+                Some("leave out camera, section, isolate, hide and clear, or compare"),
+            )),
+        };
+    }
+    if asked || !is_3d_view(i.view) {
+        return Ok(asked);
+    }
+    s.catch_up();
+    let (model, _) = s.evaluated(i.config.as_deref())?;
+    Ok(!placed_parts(&model).is_empty())
+}
+
+/// The components that are custom parts.
+fn placed_parts(model: &EvaluatedModel) -> Vec<&str> {
+    (model.components.iter())
+        .filter(|c| !c.cut && matches!(c.shape, EvalShape::Part(_)))
+        .map(|c| c.id.as_str())
+        .collect()
+}
+
+/// Draws the rocket with its custom parts, whole or not (`render`).
+pub fn rocket(s: &mut Session, i: &RenderIn, ctx: &CallCtx) -> Result<RenderResult, ApiError> {
+    let size = image_size(i.width, i.height)?;
+    let (out, png) = drawn_rocket(i.view, s.rocket_look(i, size, ctx)?)?;
+    stored(s, VIEWS_DIR, &out.path, png)?;
+    Ok(out)
+}
+
+/// [`rocket`] on a shared session, its lock free while parts are built and
+/// while it is drawn.
+pub fn rocket_shared(
+    session: &SharedSession,
+    i: &RenderIn,
+    ctx: &CallCtx,
+) -> Result<RenderResult, ApiError> {
+    let size = image_size(i.width, i.height)?;
+    let (out, png) = drawn_rocket(i.view, rocket_look_shared(session, i, size, ctx)?)?;
+    let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
+    stored(&mut s, VIEWS_DIR, &out.path, png)?;
+    Ok(out)
+}
+
+fn drawn_rocket(view: View, look: RocketLook) -> Result<(RenderResult, Vec<u8>), ApiError> {
+    let RocketPicture {
+        scene,
+        model,
+        geometry,
+        drawn,
+        reach,
+    } = look.picture()?;
+    let png = picture(&scene)?;
+    let r = scene.request;
+    // The legend tells of what is in the picture and nothing else.
+    let mut legend = crate::legend::legend(&model, &geometry, view, true);
+    legend.components.retain(|c| drawn.contains(&c.id));
+    for c in &mut legend.components {
+        if let Some(r) = reach.get(&c.id) {
+            [c.r_inner, c.r_outer] = r.map(crate::legend::clean);
+        }
+    }
+    let there = |id: &String| drawn.contains(id);
+    (legend.relations).retain(|r| there(&r.component) && there(&r.other));
+    let config = model.config.clone().unwrap_or_else(|| "default".into());
+    let c = &r.camera;
+    let away = 2.0 * c.height;
+    let metres = |v: [f64; 3]| v.map(|x| x / 1000.0);
+    let out = RenderResult {
+        view,
+        path: format!("{VIEWS_DIR}/{config}.{}.{}.png", view_name(view), r.name()),
+        svg_path: None,
+        png_sha256: sha256_hex(&png),
+        width: r.width,
+        height: r.height,
+        camera: Camera {
+            position: metres([0, 1, 2].map(|k| c.center[k] + away * c.from[k])),
+            target: metres(c.center),
+            up: c.up,
+            orthographic: true,
+            fov_deg: None,
+            ortho_height: Some(c.height / 1000.0),
+        },
+        backend: RenderBackend::Cpu,
+        adapter: None,
+        model_hash: model.model_hash,
+        legend: Some(legend),
+        taken_from: Some(taken_from(c)),
+        notes: scene.notes,
+    };
+    Ok((out, png))
 }
 
 fn timeout_from_env() -> Duration {
@@ -543,6 +662,13 @@ pub fn render(s: &mut Session, i: &RenderIn) -> Result<RenderResult, ApiError> {
         None => (None, Vec::new()),
     };
     let legend = crate::legend::legend(&model, &rw_geom::build(&model), i.view, explode > 0.0);
+    let notes = match placed_parts(&model) {
+        parts if parts.is_empty() => Vec::new(),
+        parts => vec![format!(
+            "the custom parts are not in this picture ({}): a comparison has none",
+            parts.join(", ")
+        )],
+    };
     let config = model.config.clone().unwrap_or_else(|| "default".into());
     let suffix = if i.compare.is_some() { ".compare" } else { "" };
     let path = format!("{RENDERS_DIR}/{config}.{}{suffix}.png", view_name(i.view));
@@ -589,6 +715,8 @@ pub fn render(s: &mut Session, i: &RenderIn) -> Result<RenderResult, ApiError> {
         adapter: Some(r.adapter),
         model_hash,
         legend: Some(legend),
+        taken_from: None,
+        notes,
     })
 }
 

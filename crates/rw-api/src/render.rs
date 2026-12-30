@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use rw_check::CheckReport;
 use rw_model::{AnchorKind, ComponentType, EvaluatedModel, SchemaTag};
 
+use crate::scene::PictureFrom;
+
 /// 2D views (Rust SVG/PNG, deterministic) and 3D views (shared TS renderer).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -75,6 +77,8 @@ pub enum RenderBackend {
     Resvg,
     Webgpu,
     Webgl2,
+    /// Drawn by the engine itself.
+    Cpu,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -119,6 +123,13 @@ pub struct RenderResult {
     /// (B3 round 12: describe a render from this, not from the picture).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legend: Option<RenderLegend>,
+    /// Where the picture was taken from, as the input's `camera` takes it
+    /// back, changed or not (`cpu` only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_from: Option<PictureFrom>,
+    /// What in the picture is not as the rocket is, and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// The text legend of a render (`rw render` prints it under the PNG path).

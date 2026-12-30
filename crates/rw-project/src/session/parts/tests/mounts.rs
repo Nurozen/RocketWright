@@ -55,7 +55,7 @@ fn near(got: [f64; 3], want: [f64; 3]) {
 
 /// The night-launch rocket with its carrier, and a strip as long as the carrier
 /// but for 5 mm, whose seat is its own mate frame.
-fn night(tag: &str) -> (TempDir, Arc<Fake>, Session) {
+pub(super) fn night(tag: &str) -> (TempDir, Arc<Fake>, Session) {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
     let d = TempDir::new(tag);
     copy_dir(&fixtures.join("night-launch"), d.path());

@@ -730,6 +730,10 @@ export type Command =
       input: PartRenderIn;
     }
   | {
+      command: "part_place";
+      input: PartPlaceIn;
+    }
+  | {
       command: "part_help";
       input: PartHelpIn;
     }
@@ -4898,6 +4902,84 @@ export interface PartParam {
   resolved?: number | null;
 }
 
+export interface PartPlaceIn {
+  /**
+   * The part, as part_list names it.
+   */
+  part: string;
+  /**
+   * The component's id; the part's own when it is left out. When there is
+   * such a component it is changed: what is given here replaces what it
+   * has, and the rest of it stays.
+   */
+  id?: string | null;
+  /**
+   * The tube the part is in and where along it. A new component needs it.
+   */
+  attach?: Attach | null;
+  /**
+   * Joins a frame of the part to one of what it sits on, for a part that is
+   * not simply on the axis of its tube.
+   */
+  mount?: Mount | null;
+  /**
+   * Values for the part's parameters here, by name; those not named keep
+   * what they have.
+   */
+  params?: {
+    [k: string]: ParamValue | undefined;
+  };
+  /**
+   * Several of it, round the axis or along it.
+   */
+  instances?: Instances | null;
+  /**
+   * The mass is the volume times the density of this.
+   */
+  material?: string | null;
+  /**
+   * The mass of one, in place of that.
+   */
+  mass?: (string | 0) | null;
+  /**
+   * How it looks, where the part does not say.
+   */
+  appearance?: Appearance | null;
+  dry_run?: boolean;
+}
+
+/**
+ * Output of every mutating tool (S:86).
+ */
+export interface PartPlaceOut {
+  /**
+   * The component.
+   */
+  id: string;
+  /**
+   * False when it was there before.
+   */
+  added: boolean;
+  /**
+   * Where it is now. Absent when the model does not say, because of a
+   * problem the checks name.
+   */
+  sits?: PartSits | null;
+  /**
+   * Recorded step (`None` for dry runs and edits that change nothing, D3).
+   */
+  step?: string | null;
+  model_hash: string;
+  dry_run: boolean;
+  files: FileChange[];
+  delta: CheckDelta;
+  /**
+   * What the change left undone, in words: custom parts it affects that are
+   * not rebuilt yet, so that their numbers read as pending.
+   */
+  warnings?: string[];
+}
+
 /**
  * A rigid turn and move: a point `p` goes to `turn` times `p`, plus `at`.
  */
@@ -5065,6 +5147,32 @@ export interface PartRow {
    */
   looks?: PartLook[];
   names: PartNames;
+}
+
+/**
+ * Where a placed part is, in the rocket's axes: x aft from the nose tip.
+ */
+export interface PartSits {
+  /**
+   * The component it is attached to.
+   */
+  parent?: string | null;
+  x_fore_mm: number;
+  x_aft_mm: number;
+  /**
+   * How many there are.
+   */
+  copies: number;
+  /**
+   * False while the part is not built for the values it has here: its
+   * length is not known then.
+   */
+  built: boolean;
+  /**
+   * Whether the mount holds: `invalid` when it names something that is not
+   * there, and the part is then where `attach` alone puts it.
+   */
+  mount?: MountStatus | null;
 }
 
 /**
@@ -5370,7 +5478,7 @@ export interface Reference {
   area: number;
 }
 
-export type RenderBackend = "resvg" | "webgpu" | "webgl2";
+export type RenderBackend = ("resvg" | "webgpu" | "webgl2") | "cpu";
 
 export interface RenderIn {
   view: View;
@@ -5386,6 +5494,27 @@ export interface RenderIn {
   width?: number | null;
   height?: number | null;
   scheme?: RenderScheme | null;
+  /**
+   * Another direction than the view's, or a closer look, in the rocket's
+   * axes: x aft from the nose tip, z up. With this or any field below, and
+   * for a rocket with custom parts, the engine draws the picture itself
+   * (`backend` is `cpu`) to a file of its own under `renders/views/`.
+   */
+  camera?: PictureFrom | null;
+  section?: SectionCut | null;
+  /**
+   * Draw only these components, by id. What sits in or on one is not drawn
+   * with it.
+   */
+  isolate?: string[];
+  /**
+   * Leave these components out.
+   */
+  hide?: string[];
+  /**
+   * Draw these components as clear, to see what is behind them.
+   */
+  clear?: string[];
 }
 
 /**
@@ -5457,6 +5586,15 @@ export interface RenderResult {
    * (B3 round 12: describe a render from this, not from the picture).
    */
   legend?: RenderLegend | null;
+  /**
+   * Where the picture was taken from, as the input's `camera` takes it
+   * back, changed or not (`cpu` only).
+   */
+  taken_from?: PictureFrom | null;
+  /**
+   * What in the picture is not as the rocket is, and why.
+   */
+  notes?: string[];
 }
 
 export type RenderScheme = "pbr" | "check";
@@ -5620,6 +5758,10 @@ export type Response =
   | {
       command: "part_render";
       output: PartRenderOut;
+    }
+  | {
+      command: "part_place";
+      output: PartPlaceOut;
     }
   | {
       command: "part_help";
@@ -6722,6 +6864,8 @@ export type RwContract =
   | PartMeasureOut
   | PartRenderIn
   | PartRenderOut
+  | PartPlaceIn
+  | PartPlaceOut
   | PartHelpIn
   | PartHelpOut
   | EngineDesignIn

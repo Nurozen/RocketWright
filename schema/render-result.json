@@ -55,6 +55,24 @@
         }
       ],
       "description": "What the render drew, as numbers: each drawn component's station\nrange and radial extent, and the notable relations between parts\n(B3 round 12: describe a render from this, not from the picture)."
+    },
+    "taken_from": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PictureFrom"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where the picture was taken from, as the input's `camera` takes it\nback, changed or not (`cpu` only)."
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What in the picture is not as the rocket is, and why."
     }
   },
   "required": [
@@ -151,11 +169,20 @@
       ]
     },
     "RenderBackend": {
-      "type": "string",
-      "enum": [
-        "resvg",
-        "webgpu",
-        "webgl2"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "resvg",
+            "webgpu",
+            "webgl2"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "cpu",
+          "description": "Drawn by the engine itself."
+        }
       ]
     },
     "RenderLegend": {
@@ -363,6 +390,60 @@
         }
       ],
       "description": "How a part relates to its parent `other`."
+    },
+    "PictureFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction from the thing to the eye."
+        },
+        "up": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction that is up in the picture."
+        },
+        "center_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point in the middle of the picture."
+        },
+        "height_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
+        }
+      },
+      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
     }
   }
 }
