@@ -201,6 +201,17 @@ fn when(name: &str) -> &'static str {
              in the part_edit tool. density_kg_m3 adds the mass. It measures one part by itself, not \
              the rocket: for that use the design_check tool."
         }
+        "part_render" => {
+            "Look at a custom part: draws it to an image, which is returned, in the rocket or not. Use it \
+             after an edit that the numbers do not settle, and before calling a part done. view is iso \
+             (default), top, bottom, side, front or rear, in the part's own axes. camera looks from any \
+             direction (from, up) or closer (center_mm, height_mm); the camera that comes back can be \
+             changed and given again. section cuts it open with a plane ({\"normal\": [0, -1, 0]} takes \
+             the half toward -y away) and fills the cut faces. For a part of several bodies: isolate \
+             draws only those named, hide leaves them out, clear lets one see through them. It does not \
+             use or change the person's window. notes says when a box stands in for a part that could \
+             not be built."
+        }
         "part_help" => {
             "How to write a custom part. With no topic, the kinds of feature and the ops of the \
              part_edit tool. With a kind (extrude, hole, sketch, ...) or an op as the topic, its fields \

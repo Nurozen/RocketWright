@@ -565,6 +565,22 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_render"
+        },
+        "output": {
+          "$ref": "#/$defs/PartRenderOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_help"
         },
         "output": {
@@ -8134,6 +8150,118 @@
         "part",
         "revision"
       ]
+    },
+    "PartRenderOut": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string",
+          "description": "PNG path (project-relative), named by what is in the picture."
+        },
+        "png_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "camera": {
+          "$ref": "#/$defs/PictureFrom",
+          "description": "Where it was taken from; `camera` takes it back, changed or not."
+        },
+        "bodies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The labels of the bodies drawn, or their names."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What in the picture is not as the part is, and why."
+        }
+      },
+      "required": [
+        "part",
+        "revision",
+        "path",
+        "png_sha256",
+        "width",
+        "height",
+        "camera",
+        "bodies"
+      ],
+      "description": "The MCP reply also carries the PNG as image content."
+    },
+    "PictureFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction from the thing to the eye."
+        },
+        "up": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction that is up in the picture."
+        },
+        "center_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point in the middle of the picture."
+        },
+        "height_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
+        }
+      },
+      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
     },
     "PartHelpOut": {
       "type": "object",

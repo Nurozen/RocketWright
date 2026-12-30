@@ -7,6 +7,7 @@
 
 pub mod cmd;
 pub mod display;
+pub mod draw3d;
 pub mod forward;
 pub mod legend;
 pub mod mcp;

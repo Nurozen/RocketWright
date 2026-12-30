@@ -342,7 +342,8 @@ impl Session {
     }
 
     /// Removes all but the newest `keep` files directly under `dir` (a
-    /// directory under `renders/`) whose names start with `prefix`; newest
+    /// directory under `renders/`) whose names start with `prefix`, every one
+    /// for an empty one; newest
     /// by modification time, then by name. Returns the removed
     /// project-relative paths (POL: window renders are pruned per op).
     pub fn prune_outputs(
@@ -361,7 +362,7 @@ impl Session {
             && !dir
                 .split('/')
                 .any(|s| s.is_empty() || s == ".." || s == ".");
-        if !ok || prefix.is_empty() || prefix.contains(['/', '\\']) {
+        if !ok || prefix.contains(['/', '\\']) {
             return Err(err(
                 ApiErrorCode::InvalidInput,
                 format!("`{dir}/{prefix}*` is not a file pattern under renders/"),

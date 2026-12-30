@@ -6,6 +6,7 @@
 mod commands;
 mod looks;
 mod mounts;
+mod pictures;
 mod placed;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};

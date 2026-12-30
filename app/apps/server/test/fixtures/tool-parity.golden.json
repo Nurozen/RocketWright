@@ -164,6 +164,12 @@
       "output": "sha256:b9a982ed939fd6926e20a4931fdb1d775a753c31b257806fdcedd0774c03a705"
     },
     {
+      "name": "part_render",
+      "title": "Draw custom part",
+      "input": "sha256:917443d08f0aa2a9c1cfc8827785fcdc38bb8ade6137e7f12f13240aca7b8c5a",
+      "output": "sha256:f5a3dfcffc8e1c43b5debbe216aadd3a123e65abe3b42b3ee1ececd81bef8e29"
+    },
+    {
       "name": "project_create",
       "title": "Create project",
       "input": "sha256:6036be994e171e4516cd80250acfb704b2bf439fd5c622f5f9e8b3f6a5f79a19",

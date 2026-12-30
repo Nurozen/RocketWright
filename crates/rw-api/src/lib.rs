@@ -18,6 +18,7 @@ pub mod parts;
 pub mod registry;
 pub mod render;
 pub mod run;
+pub mod scene;
 pub mod tools;
 
 pub use command::*;
@@ -29,6 +30,7 @@ pub use parts::*;
 pub use registry::*;
 pub use render::*;
 pub use run::*;
+pub use scene::*;
 pub use tools::*;
 
 /// Re-exports of the frozen IF types, so consumers depend on `rw-api` only.

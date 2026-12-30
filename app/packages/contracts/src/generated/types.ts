@@ -726,6 +726,10 @@ export type Command =
       input: PartMeasureIn;
     }
   | {
+      command: "part_render";
+      input: PartRenderIn;
+    }
+  | {
       command: "part_help";
       input: PartHelpIn;
     }
@@ -4942,6 +4946,64 @@ export interface PartRefusal {
  */
 export type PartRefusalReason = "op" | "expect" | "feature_errors";
 
+export interface PartRenderIn {
+  part: string;
+  /**
+   * Left out: `iso`.
+   */
+  view?: PartView | null;
+  /**
+   * Another direction than the view's, or a closer look, in the part's own
+   * axes.
+   */
+  camera?: PictureFrom | null;
+  section?: SectionCut | null;
+  /**
+   * Draw only these bodies, by name or label.
+   */
+  isolate?: string[];
+  /**
+   * Leave these bodies out.
+   */
+  hide?: string[];
+  /**
+   * Draw these bodies as clear, to see what is behind them.
+   */
+  clear?: string[];
+  /**
+   * Pixels; 1200 by 800 when both are left out.
+   */
+  width?: number | null;
+  height?: number | null;
+}
+
+/**
+ * The MCP reply also carries the PNG as image content.
+ */
+export interface PartRenderOut {
+  part: string;
+  revision: string;
+  /**
+   * PNG path (project-relative), named by what is in the picture.
+   */
+  path: string;
+  png_sha256: string;
+  width: number;
+  height: number;
+  /**
+   * Where it was taken from; `camera` takes it back, changed or not.
+   */
+  camera: PictureFrom;
+  /**
+   * The labels of the bodies drawn, or their names.
+   */
+  bodies: string[];
+  /**
+   * What in the picture is not as the part is, and why.
+   */
+  notes?: string[];
+}
+
 /**
  * What a custom part came out as: one row of the part lock. In SI units and
  * the part's own axes, rounded when written.
@@ -5056,6 +5118,11 @@ export interface PartSolid {
 export type PartStatus = "current" | "pending" | "cyclic";
 
 /**
+ * The side a picture is taken from.
+ */
+export type PartView = "iso" | "top" | "bottom" | "side" | "front" | "rear";
+
+/**
  * One RFC 6902 operation. `path` and `from` are JSON pointers into the source
  * model keyed by id (`/c/<id>/<field>`, `/params/<name>/value`).
  */
@@ -5089,6 +5156,39 @@ export type PatchOp =
       path: string;
       value: unknown;
     };
+
+/**
+ * Where a picture is taken from. What is left out comes from the view and
+ * from what is drawn. There is no perspective: every place has one scale.
+ */
+export interface PictureFrom {
+  /**
+   * The direction from the thing to the eye.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  from?: [number, number, number] | null;
+  /**
+   * The direction that is up in the picture.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  up?: [number, number, number] | null;
+  /**
+   * The point in the middle of the picture.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  center_mm?: [number, number, number] | null;
+  /**
+   * How much the picture shows from its lower to its upper edge: a small
+   * one is a close look.
+   */
+  height_mm?: number | null;
+}
 
 /**
  * A custom part as one component places it (`type = "part"`). In SI and the
@@ -5518,6 +5618,10 @@ export type Response =
       output: PartMeasureOut;
     }
   | {
+      command: "part_render";
+      output: PartRenderOut;
+    }
+  | {
       command: "part_help";
       output: PartHelpOut;
     }
@@ -5833,6 +5937,25 @@ export interface SchemaGetIn {
 export interface SchemaGetOut {
   names: string[];
   schema?: unknown;
+}
+
+/**
+ * A cut through what is drawn. The side `normal` points to is taken away and
+ * the cut faces are filled.
+ */
+export interface SectionCut {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  normal: [number, number, number];
+  /**
+   * A point the plane goes through; the middle when it is left out.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  through_mm?: [number, number, number] | null;
 }
 
 export type SeparationEvent = "upper_ignition" | "burnout" | "ejection" | "launch" | "never";
@@ -6597,6 +6720,8 @@ export type RwContract =
   | PartEditOut
   | PartMeasureIn
   | PartMeasureOut
+  | PartRenderIn
+  | PartRenderOut
   | PartHelpIn
   | PartHelpOut
   | EngineDesignIn

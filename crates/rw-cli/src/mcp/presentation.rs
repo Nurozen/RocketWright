@@ -56,6 +56,7 @@ pub const TITLES: &[(&str, &str)] = &[
     ("part_names", "List part names"),
     ("part_edit", "Edit custom part"),
     ("part_measure", "Measure custom part"),
+    ("part_render", "Draw custom part"),
     ("part_help", "Read part help"),
 ];
 
@@ -346,6 +347,11 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
                 None => "Measured".into(),
             }
         }
+        "part_render" => format!(
+            "{} · {}",
+            text(out, "part").unwrap_or_default(),
+            count(len(out, "bodies"), "body", "bodies")
+        ),
         "part_help" => text(out, "topic").map_or_else(
             || count(len(out, "kinds"), "kind of feature", "kinds of feature"),
             str::to_string,
@@ -604,6 +610,12 @@ mod tests {
                 none.clone(),
                 json!({"distance_mm": 12.345_678}),
                 "12.346 mm",
+            ),
+            (
+                "part_render",
+                none.clone(),
+                json!({"part": "sled", "bodies": ["Sled", "Lid"]}),
+                "sled · 2 bodies",
             ),
             (
                 "component_add",

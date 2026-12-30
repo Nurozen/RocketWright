@@ -30,6 +30,7 @@ mod fill;
 mod find;
 mod guard;
 mod ops;
+mod picture;
 mod read;
 mod settle;
 #[cfg(test)]
@@ -54,6 +55,7 @@ use crate::store::{self, TomlStore};
 
 pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
+pub use picture::{PartPicture, Scene, part_picture_shared};
 pub use read::part_help;
 use settle::{Fault, Kernel, Wanted, settle};
 

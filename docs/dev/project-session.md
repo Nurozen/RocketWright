@@ -456,6 +456,13 @@ the STEP kernel's statics under the worker thread.
   when the sidecar has no project. Descriptions (`mcp/descriptions.rs`) say when to
   use each tool and show the `CheckDelta` shape on mutating tools; `render`
   also returns the PNG as image content.
+- Pictures of custom parts (`part_render`, S6): the session makes a
+  `rw_api::SceneRequest` (C9): mesh keys with poses and looks, a camera, a
+  section plane. `draw3d.rs` rasterizes it in the process, on the processor, so
+  it needs no renderer, no GPU and no window, and works in a build machine. The
+  file is `renders/parts/<part>.<hash of the request>.png`; the newest 200 stay.
+  The part is built outside the session's lock when its meshes are not at hand.
+  With no worker its row's box is drawn, marked, and `notes` says so.
 - Window renders (`viewport_render`, `plot_render`): the app server stores
   each PNG through the internal `render_store` (`mcp/store.rs`) at
   `renders/window/<op>.<sha256 prefix>.png`. Each store keeps the newest 50

@@ -554,6 +554,19 @@ enum PartCmd {
         #[arg(long)]
         density: Option<f64>,
     },
+    /// Draw a part to a PNG under renders/parts/, in the rocket or not; needs no
+    /// app and no window.
+    Render {
+        part: String,
+        /// iso, top, bottom, side, front or rear, in the part's own axes.
+        #[arg(long)]
+        view: Option<String>,
+        #[command(flatten)]
+        look: cmd::picture::Look,
+        /// PNG size, `WxH`.
+        #[arg(long)]
+        imgsize: Option<String>,
+    },
     /// The kinds of feature and the ops of `rw part edit`; with a topic, its
     /// fields and an example.
     Help { topic: Option<String> },
@@ -837,6 +850,12 @@ fn main() -> ExitCode {
                 b,
                 density,
             } => cmd::part::measure(&opts, &part, a.as_deref(), b.as_deref(), density),
+            PartCmd::Render {
+                part,
+                view,
+                look,
+                imgsize,
+            } => cmd::part::render(&opts, &part, view, &look, imgsize.as_deref()),
             PartCmd::Help { topic } => cmd::part::help(topic),
         },
         Cmd::Cad { what } => match what {

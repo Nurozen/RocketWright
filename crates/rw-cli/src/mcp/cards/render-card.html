@@ -97,7 +97,7 @@
     const name = st.ctx && st.ctx.toolInfo && st.ctx.toolInfo.tool && st.ctx.toolInfo.tool.name;
     if (typeof name === "string") {
       // Longest first: rw_plot_render's prefix is rw_, not rw_plot_.
-      for (const b of ["history_compare", "viewport_render", "plot_render", "render"]) if (name.endsWith(b)) return name.slice(0, name.length - b.length);
+      for (const b of ["history_compare", "viewport_render", "plot_render", "part_render", "render"]) if (name.endsWith(b)) return name.slice(0, name.length - b.length);
     }
     return undefined;
   }
@@ -176,7 +176,7 @@
     } else {
       const view = sc.view || st.args.view;
       const plot = sc.plot || st.args.plot;
-      text.appendChild(el("span", "title", view ? `${titleCase(view)} view` : plot ? `${titleCase(plot)} plot` : "Render"));
+      text.appendChild(el("span", "title", typeof sc.part === "string" ? titleCase(sc.part) : view ? `${titleCase(view)} view` : plot ? `${titleCase(plot)} plot` : "Render"));
       const bits = [];
       if (sc.width && sc.height) bits.push(`${sc.width}×${sc.height}`);
       if (st.args.config) bits.push(String(st.args.config));

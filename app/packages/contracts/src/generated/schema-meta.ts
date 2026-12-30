@@ -2621,6 +2621,18 @@ export const SCHEMA_REGISTRY = [
     "tsName": "PartMeasureOut"
   },
   {
+    "name": "tools/part_render.input",
+    "file": "tools/part_render.input.json",
+    "iface": "IF8",
+    "tsName": "PartRenderIn"
+  },
+  {
+    "name": "tools/part_render.output",
+    "file": "tools/part_render.output.json",
+    "iface": "IF8",
+    "tsName": "PartRenderOut"
+  },
+  {
     "name": "tools/part_help.input",
     "file": "tools/part_help.input.json",
     "iface": "IF8",
@@ -3108,6 +3120,19 @@ export const MCP_TOOL_CATALOG = [
       "read_only": true,
       "destructive": false,
       "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_render",
+    "input": "tools/part_render.input",
+    "output": "tools/part_render.output",
+    "approval": "never",
+    "hints": {
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
       "open_world": false,
       "mutating": false
     }

@@ -1,0 +1,139 @@
+//! What a picture of a part is made from.
+
+use rw_api::{PartRenderIn, PictureFrom, SceneStyle, SectionCut};
+
+use super::*;
+use crate::session::PartPicture;
+
+fn of(part: &str) -> PartRenderIn {
+    serde_json::from_value(json!({ "part": part })).unwrap()
+}
+
+fn picture(s: &mut Session, i: &PartRenderIn) -> Result<PartPicture, ApiError> {
+    s.part_picture(i, &ctx())
+}
+
+/// How high the one thing in the picture is, in mm.
+fn high(p: &PartPicture) -> f64 {
+    let mesh = &p.scene.meshes[&p.scene.request.items[0].mesh];
+    (mesh.positions.iter()).fold(0.0, |high, v| f64::from(v[2]).max(high))
+}
+
+/// A part with one body, on the xy plane.
+fn with_block(tag: &str) -> (TempDir, Arc<Fake>, Session) {
+    let (d, cad, mut s) = project(tag, &[]);
+    let ops = json!([
+        { "op": "create_part", "name": "Block" },
+        { "op": "add_feature", "name": "Outline", "feature": {
+            "kind": "sketch",
+            "on": { "plane": "xy" },
+            "entities": [
+                { "id": "middle", "type": "point", "at": [0, 0] },
+                { "id": "rim", "type": "circle", "center": "middle", "radius": 10 }
+            ],
+            "constraints": [{ "type": "coincident", "of": ["middle", "origin"] }],
+            "dimensions": [{ "name": "Bore", "type": "diameter", "of": ["rim"], "value": "20 mm" }]
+        }},
+        { "op": "add_feature", "name": "Shell", "feature": {
+            "kind": "extrude", "profiles": { "sketch": "Outline" }, "distance": "20 mm" }},
+        { "op": "set_appearance", "on": [{ "body": "Body 1" }], "look": { "color": "#102030" } }
+    ]);
+    super::commands::done(&mut s, "block", ops);
+    cad.asked();
+    (d, cad, s)
+}
+
+#[test]
+fn a_part_that_is_not_placed_is_drawn_as_the_document_has_it() {
+    let (_d, cad, mut s) = with_block("pp-plain");
+    let steps = s.model.model_hash.clone();
+    let p = picture(&mut s, &of("block")).unwrap();
+    assert_eq!(p.bodies, ["Body 1"]);
+    assert!(p.scene.notes.is_empty() && !p.revision.is_empty());
+    let r = &p.scene.request;
+    assert_eq!((r.width, r.height, r.items.len()), (1200, 800, 1));
+    assert_eq!(r.items[0].look.color, [0x10, 0x20, 0x30]);
+    assert!(p.scene.meshes.contains_key(&r.items[0].mesh));
+    // What was built for the edit is what is drawn, and nothing changed.
+    assert_eq!(cad.asked(), [] as [String; 0]);
+    assert_eq!(s.model.model_hash, steps);
+    assert_eq!(picture(&mut s, &of("block")).unwrap().scene.request, *r);
+}
+
+#[test]
+fn the_camera_of_a_reply_sent_back_is_the_same_request() {
+    let (_d, _cad, mut s) = with_block("pp-camera");
+    for from in [[1.0, -1.1, 0.85], [0.3, 0.2, -7.0], [0.0, 0.0, 1.0]] {
+        let mut i = of("block");
+        i.camera = Some(PictureFrom {
+            from: Some(from),
+            ..PictureFrom::default()
+        });
+        let first = picture(&mut s, &i).unwrap().scene.request;
+        let c = &first.camera;
+        i.camera = Some(PictureFrom {
+            from: Some(c.from),
+            up: Some(c.up),
+            center_mm: Some(c.center),
+            height_mm: Some(c.height),
+        });
+        let again = picture(&mut s, &i).unwrap().scene.request;
+        assert_eq!(again.name(), first.name(), "{from:?}");
+    }
+}
+
+#[test]
+fn a_section_goes_through_the_middle_or_where_it_is_told_to() {
+    let (_d, _cad, mut s) = with_block("pp-section");
+    let half = 0.5 * high(&picture(&mut s, &of("block")).unwrap());
+    let mut i = of("block");
+    let mut at = |through_mm, normal| {
+        i.section = Some(SectionCut { normal, through_mm });
+        picture(&mut s, &i).map(|p| p.scene.request.section.unwrap())
+    };
+    let middle = at(None, [0.0, 0.0, 3.0]).unwrap();
+    assert_eq!(middle.normal, [0.0, 0.0, 1.0]);
+    assert!((middle.at - half).abs() < 1e-5, "{middle:?} {half}");
+    let low = at(Some([5.0, 5.0, 2.5]), [0.0, 0.0, 1.0]).unwrap();
+    assert_eq!(low.at, 2.5);
+    let none = at(None, [0.0; 3]).unwrap_err();
+    assert!(none.message.contains("no direction"), "{none:?}");
+}
+
+#[test]
+fn bodies_are_called_by_their_names_and_an_unknown_one_lists_them() {
+    let (_d, _cad, mut s) = with_block("pp-names");
+    let mut i = of("block");
+    i.clear = vec!["body 1".into()];
+    let p = picture(&mut s, &i).unwrap();
+    assert_eq!(p.scene.request.items[0].style, SceneStyle::Clear);
+    i.hide = vec!["Body 1".into()];
+    let e = picture(&mut s, &i).err().unwrap();
+    assert!(e.message.contains("nothing is left"), "{e:?}");
+    i.hide = vec!["Lid".into()];
+    let e = picture(&mut s, &i).err().unwrap();
+    assert_eq!(e.code, ApiErrorCode::NotFound);
+    assert!(e.hint.unwrap().contains("Body 1"));
+    let e = picture(&mut s, &of("nose")).err().unwrap();
+    assert_eq!(e.code, ApiErrorCode::NotFound);
+}
+
+#[test]
+fn a_part_that_cannot_be_built_is_a_marked_box_of_its_last_size() {
+    let (d, cad, mut s) = with_block("pp-gone");
+    let was = high(&picture(&mut s, &of("block")).unwrap());
+    std::fs::remove_dir_all(d.path().join(".rw/cache/parts")).unwrap();
+    drop(s);
+    cad.gone.store(true, Ordering::SeqCst);
+    s = open_with(&d, &cad);
+    let p = picture(&mut s, &of("block")).unwrap();
+    let item = &p.scene.request.items[0];
+    assert_eq!(item.style, SceneStyle::StandIn);
+    assert!(p.scene.notes[0].contains("a marked box is drawn for `block`"));
+    assert!((high(&p) - was).abs() < 1e-5, "{was}");
+    // With the worker back it is built, once.
+    cad.gone.store(false, Ordering::SeqCst);
+    let p = picture(&mut s, &of("block")).unwrap();
+    assert_eq!(p.scene.request.items[0].style, SceneStyle::Solid);
+    assert_eq!(cad.asked(), ["block"]);
+}

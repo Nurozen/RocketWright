@@ -454,6 +454,7 @@ A custom part can also have looks for single faces and bodies
 | `rw part edit <id> '<ops JSON>' [--dry-run] [--if-revision <r>] [--expect '<JSON>'] [--allow-errors] [--confirm-delete]` | make or change a custom part, all ops or none (`@file.json` or `-` for stdin); exit `1` and nothing written when it is refused |
 | `rw part names <id> [--kind face] [--feature <f>] [--text <t>]` | the faces, edges, corners, bodies, profiles and frames that can be referred to |
 | `rw part measure <id> [<a> [<b>]] [--density <kg/m^3>]` | size, volume and mass; or the distance and angle between two things, each as `face=<name or label>` or `edge=<x>,<y>,<z>` |
+| `rw part render <id> [--view iso] [--section -y] [--from <x,y,z>] [--span <mm>]` | draw a custom part to `renders/parts/`, in the rocket or not; see [Pictures of a part](#pictures-of-a-part) |
 | `rw cad doctor` | whether the CAD worker, the program that builds custom parts, is there and works |
 | `rw history log`, `rw history show <version>` | list steps, show one |
 | `rw history compare <a> <b> [--visual] [--breakdown]` | metric deltas with units, components removed/changed/added, and the edits between versions; `--breakdown` adds each component's mass and CG and each aero term's CNa and CP (before -> after, absolute change, percent) |
@@ -606,6 +607,7 @@ name your host lists.
 | `cfd_import` | `rw cfd import` | `{"path":"fixtures/cfd","study":"tank"}`; writes `runs/cfd.<id>/<run>/`, `provenance` `cfd`; needs the user's approval |
 | `part_list`, `part_get`, `part_names`, `part_measure`, `part_help` | `rw part ...` | read-only; see [Custom parts](#custom-parts) |
 | `part_edit` | `rw part edit` | `{"part":"shroud","if_revision":"<revision>","ops":[{"op":"set_param","name":"height","value":"24 mm"}]}`; a refused edit is a normal result with `applied: false` |
+| `part_render` | `rw part render` | `{"part":"shroud","section":{"normal":[0,-1,0]}}`; returns the picture; needs no app and leaves the window alone |
 | `project_validate`, `schema_get` | `rw validate`, `rw schema` | |
 | `project_rename` | | `{"name":"Solstice"}`; one step, both files; runs read as outdated afterwards |
 | `import_file`, `export_file` | `rw import ork`, `rw motor import`, `rw export` | need the user's approval; `export_file` stays inside the project, so point the person at File > Export parts… for parts, or File > Export for `ork`, `rasp`, `glb`, `stl` or `csv`, for anywhere else. With `components` it exports parts and takes the `rw export` part options as fields; `dry_run: true` writes nothing but still asks |
@@ -680,7 +682,8 @@ examples to start from. The loop, over MCP or with `rw part ...`:
    gave. RocketWright assigns the ids and returns them in `ids`.
 4. Read the result. It holds only what changed: the features and bodies,
    before and after, and the problems that are new.
-5. `part_measure` for a size, a clearance or a mass, `rw export` for a file.
+5. `part_render` to see it, `part_measure` for a size, a clearance or a mass,
+   `rw export` for a file.
 
 ```json
 → part_edit  {"part": "spacer", "expect": {"bodies": 1}, "ops": [
@@ -737,6 +740,32 @@ examples to start from. The loop, over MCP or with `rw part ...`:
 - `rw export step part.step --part <id>` needs the CAD worker and no STEP
   backend. A custom part exports as `stl`, `3mf` or `step`. The `3mf` has the
   colors that set_appearance gave its faces and bodies.
+
+### Pictures of a part
+
+`part_render` (`rw part render`) draws a part with its edges and its colors, and
+returns the picture. The file goes to `renders/parts/`, named by what is in it,
+so each picture has its own and the last 200 are kept. It needs no app, and what
+the person sees in the window does not change.
+
+- `view` is `iso`, `top`, `bottom`, `side`, `front` or `rear`, in the part's own
+  axes: the side is seen from -y, the front from -x, the top from +z.
+- `camera` looks from any other direction (`from` points from the part to the
+  eye, `up` is up in the picture) or closer: `height_mm` is what the picture
+  shows from its lower to its upper edge, `center_mm` the point in its middle.
+  The reply has the camera that was used. Change a number and send it back.
+- `section` cuts it open with a plane. The side `normal` points to goes, from
+  the middle or from the point `through_mm`, and the cut faces are hatched.
+- `isolate`, `hide` and `clear` name bodies, for a part that has several.
+- There is no perspective. A length across the picture has the same scale
+  everywhere, but take sizes from `part_measure`, not from pixels.
+- `notes` says when a marked box stands in for a part that could not be built.
+  Do not describe a part from such a picture.
+
+```sh
+rw part render sled --section -y
+rw part render sled --from 1,-1,-1 --center 40,0,-5 --span 30
+```
 
 ## Liquid engines
 

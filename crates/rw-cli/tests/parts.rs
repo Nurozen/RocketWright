@@ -446,3 +446,97 @@ fn deleting_a_part_asks_the_person() {
     assert!(!p.0.join("parts/tube.part.toml").exists());
     assert!(s.stop().success());
 }
+
+/// Pictures of parts are drawn by the program itself: with no app to be found
+/// and no window. Each is a file of its own, and the same one again is the
+/// same file.
+#[test]
+fn pictures_of_two_parts_are_two_files() {
+    let p = project_with_tube();
+    let ops = r#"[{"op":"create_part","name":"Lid"},
+        {"op":"add_feature","name":"Outline","feature":{"kind":"sketch","on":{"plane":"xy"},
+          "entities":[{"id":"m","type":"point","at":[0,0]},{"id":"r","type":"circle","center":"m","radius":15}],
+          "constraints":[{"type":"coincident","of":["m","origin"]}],
+          "dimensions":[{"name":"Outer","type":"diameter","of":["r"],"value":"30 mm"}]}},
+        {"op":"add_feature","name":"Lid","feature":{"kind":"extrude","profiles":{"sketch":"Outline"},"distance":"4 mm"}}]"#;
+    rw_ok(&p.0, &["part", "edit", "lid", ops, "--json"]);
+    let before = sources(&p);
+    let mut s = Sidecar::started_env(
+        &p.0,
+        &[("RW_CAD_WORKER", &worker()), ("RW_RENDER", "/no/renderer")],
+    );
+    let mut draw = |args: Value| {
+        let r = s.rpc.tool("part_render", args.clone());
+        let out = r["structuredContent"].clone();
+        assert_eq!(
+            validate("tools/part_render.output", &out),
+            [] as [String; 0],
+            "{r}"
+        );
+        let png = std::fs::read(p.0.join(out["path"].as_str().unwrap())).unwrap();
+        // The agent has the same picture in the reply.
+        let image = &r["content"][1];
+        assert_eq!(image["mimeType"], "image/png", "{args}");
+        use base64::Engine as _;
+        let sent = base64::engine::general_purpose::STANDARD
+            .decode(image["data"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(sent, png);
+        assert_eq!(rw_cli::render3d::png_size(&png), Some((240, 160)));
+        (out, png)
+    };
+    let small = |part: &str| json!({ "part": part, "width": 240 });
+    let (tube, tube_png) = draw(small("tube"));
+    let (lid, lid_png) = draw(small("lid"));
+    assert_ne!(tube["path"], lid["path"]);
+    assert_eq!(
+        std::fs::read(p.0.join(lid["path"].as_str().unwrap())).unwrap(),
+        lid_png
+    );
+    assert_eq!(
+        std::fs::read(p.0.join(tube["path"].as_str().unwrap())).unwrap(),
+        tube_png
+    );
+    // Again, and from what came back.
+    let (again, png) = draw(small("tube"));
+    assert_eq!((&again, &png), (&tube, &tube_png));
+    let mut same = small("tube");
+    same["camera"] = tube["camera"].clone();
+    assert_eq!(draw(same).0["path"], tube["path"]);
+    // The part cut open is another picture.
+    let mut cut = small("tube");
+    cut["section"] = json!({ "normal": [0, -1, 0] });
+    assert!(draw(cut).1 != tube_png);
+    assert!(s.stop().success());
+    let args = ["part", "render", "tube", "--imgsize", "240x160", "--json"];
+    assert_eq!(stdout_json(&rw_ok(&p.0, &args))["path"], tube["path"]);
+    // A picture is not a change of the project.
+    let changed = |f: &(String, Vec<u8>)| !f.0.contains("renders/") && !before.contains(f);
+    let changed: Vec<_> = sources(&p)
+        .into_iter()
+        .filter(changed)
+        .map(|f| f.0)
+        .collect();
+    assert_eq!(changed, [] as [String; 0]);
+}
+
+/// With no worker and no mesh at hand a marked box stands in, and is said to.
+#[test]
+fn a_box_stands_in_for_a_part_that_cannot_be_built() {
+    let p = project_with_tube();
+    let draw = |w: &str| {
+        let args = ["part", "render", "tube", "--imgsize", "240x160", "--json"];
+        stdout_json(&part_with(w, &p.0, &args, 0))
+    };
+    let real = draw(&worker());
+    assert!(real.get("notes").is_none(), "{real}");
+    // The meshes of the last build do without a worker.
+    assert_eq!(draw(NO_WORKER)["path"], real["path"]);
+    std::fs::remove_dir_all(p.0.join(".rw/cache/parts")).unwrap();
+    let stands_in = draw(NO_WORKER);
+    let note = stands_in["notes"][0].as_str().unwrap();
+    assert!(note.contains("a marked box is drawn for `tube`"), "{note}");
+    assert_ne!(stands_in["path"], real["path"]);
+    // And with one they are made again.
+    assert_eq!(draw(&worker())["path"], real["path"]);
+}

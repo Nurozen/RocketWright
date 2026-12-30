@@ -66,7 +66,7 @@ pub const UI_CARDS: &[UiCard] = &[
         description: "A render or visual comparison: the picture from the result's image \
                       content and its caption.",
         html: include_str!("cards/render-card.html"),
-        tools: &["render", "history_compare"],
+        tools: &["render", "part_render", "history_compare"],
     },
 ];
 

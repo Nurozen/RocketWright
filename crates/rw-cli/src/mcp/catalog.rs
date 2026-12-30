@@ -213,6 +213,7 @@ mod tests {
             ("history_restore", "ui://rw/step-card"),
             ("history_show", "ui://rw/step-card"),
             ("render", "ui://rw/render-card"),
+            ("part_render", "ui://rw/render-card"),
             ("history_compare", "ui://rw/render-card"),
         ] {
             let t = tools().iter().find(|t| t.name == name).unwrap();

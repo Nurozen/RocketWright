@@ -32,7 +32,7 @@ import { errorCode, errorReply, replyText, RwMcp, type Json, type ToolInfo, type
 
 /** What the agent may use of the product. A tool that is not here is refused, so a new one has to be let in by name. */
 export const TOOLS: ReadonlySet<string> = new Set([
-  ...["part_list", "part_get", "part_names", "part_edit", "part_measure", "part_help"],
+  ...["part_list", "part_get", "part_names", "part_edit", "part_measure", "part_render", "part_help"],
   ...["model_get", "model_patch", "model_diff", "component_add", "component_remove", "project_validate", "schema_get", "library_search"],
   ...["design_check", "render", "export_file"],
   ...["history_list", "history_show", "history_compare", "history_restore"],

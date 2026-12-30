@@ -410,6 +410,38 @@ pub fn help(topic: Option<String>) -> CmdResult {
     Ok(Outcome::ok(in_mm(v), lines.join("\n")))
 }
 
+/// `rw part render <part> [--view iso] [--section -y] ...`.
+pub fn render(
+    opts: &Opts,
+    part: &str,
+    view: Option<String>,
+    look: &super::picture::Look,
+    size: Option<&str>,
+) -> CmdResult {
+    let mut args = look.fields()?;
+    args.insert("part".to_owned(), json!(part));
+    if let Some(v) = view {
+        args.insert("view".to_owned(), json!(v));
+    }
+    if let Some(s) = size {
+        let (w, h) = super::check::imgsize(s)?;
+        args.insert("width".to_owned(), json!(w));
+        args.insert("height".to_owned(), json!(h));
+    }
+    let v = opts.call("part_render", args.into(), None)?;
+    let bodies: Vec<&str> = (items(&v, "bodies").iter())
+        .filter_map(Value::as_str)
+        .collect();
+    let mut human = format!("{} ({}x{})", text(&v, "path"), v["width"], v["height"]);
+    if !bodies.is_empty() {
+        human.push_str(&format!("\ndrawn: {}", bodies.join(", ")));
+    }
+    for n in items(&v, "notes").iter().filter_map(Value::as_str) {
+        human.push_str(&format!("\nnote: {n}"));
+    }
+    Ok(Outcome::ok(in_mm(v), human))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

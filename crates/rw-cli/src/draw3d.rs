@@ -1,0 +1,844 @@
+//! Draws a [`SceneRequest`] (C9): the pictures an agent asks for of custom
+//! parts and of a rocket that has them.
+//!
+//! `rocketwright-render` draws the studio pictures and needs an app, a window
+//! server and a GPU for it. An agent at a command line, on a build machine or
+//! beside a person at work has none of those to spare, so these are worked out
+//! here, on the processor: triangles into a depth buffer, nothing between the
+//! request and the pixels but arithmetic. The same request gives the same
+//! bytes on the same machine.
+//!
+//! Three things are done for whoever reads the picture:
+//! - the edges of the shape are drawn, and the outline of one thing before
+//!   another, so that a white part on white paper has a form;
+//! - what a section opens is filled and hatched. A pixel of the plane is in
+//!   the material when the line of sight from there leaves the solid once more
+//!   than it enters it; no solid is cut for it, so a mesh that would not go
+//!   through a boolean is still filled;
+//! - what is clear is sorted at every pixel, so a tube in a tube is right from
+//!   every side.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use rw_api::{SceneRequest, SceneStyle};
+use rw_model::components::appearance::Pbr;
+use rw_part::mesh::MeshFile;
+
+use crate::render2d::Raster;
+
+/// Samples to a pixel, along each side.
+const FINE: usize = 3;
+/// Rows of pixels worked on at once. Bounds the memory of a large picture.
+const BAND: u32 = 64;
+/// Sample rows a band knows of its neighbours, for outlines.
+const MARGIN: usize = 2;
+/// Steps of a vertex between two samples, so that triangles with a common
+/// edge share it to the last bit.
+const GRID: f64 = 256.0;
+/// How far the plane is moved to the side that goes, mm: a face in the plane
+/// is then a face and no speckle.
+const OFF: f64 = 1e-3;
+
+/// Linear light.
+type Rgb = [f32; 3];
+
+const PAPER: Rgb = [0.905, 0.925, 0.945];
+const STAND_IN: Rgb = [0.90, 0.36, 0.02];
+
+/// A mesh as this picture sees it: x to the right and y down, in samples, z
+/// toward the eye, in mm.
+struct Seen<'a> {
+    mesh: &'a MeshFile,
+    points: Vec<[f64; 3]>,
+    /// To the right, up and toward the eye.
+    normals: Vec<[f32; 3]>,
+    /// The look of each face of the mesh, in `looks`.
+    faces: Vec<u16>,
+    looks: Vec<Paint>,
+    /// The edges of the shape.
+    lines: Vec<Vec<[f64; 3]>>,
+    /// Outline of the points: x and y.
+    span: [(f64, f64); 2],
+}
+
+/// A look, ready for the shader.
+#[derive(Debug, Clone, Copy)]
+struct Paint {
+    base: Rgb,
+    glow: Rgb,
+    metal: f32,
+    /// Exponent of the highlight, and how strong it is.
+    gloss: (f32, f32),
+    /// How much of what is behind it is hidden, looked at squarely.
+    cover: f32,
+    stand_in: bool,
+}
+
+/// The plane as this picture sees it: `z` of a sample on it, and whether the
+/// eye is on the side that is taken away.
+struct Cut {
+    z: Box<dyn Fn(f64, f64) -> f64 + Sync>,
+    faces_eye: bool,
+    /// The plane is seen from its edge: what goes is on one side of the
+    /// picture. For a sample, whether it stays.
+    edge_on: Option<Box<dyn Fn(f64, f64) -> bool + Sync>>,
+}
+
+/// Something at a sample that lets light through.
+#[derive(Clone, Copy)]
+struct Layer {
+    at: u32,
+    z: f32,
+    color: Rgb,
+    cover: f32,
+}
+
+/// Draws the request. `meshes` holds at least those it names.
+pub fn draw(req: &SceneRequest, meshes: &BTreeMap<String, MeshFile>) -> Result<Raster, String> {
+    let (w, h) = (req.width, req.height);
+    let samples = (w as usize * FINE, h as usize * FINE);
+    let cam = &req.camera;
+    let right = cross(cam.up, cam.from);
+    let axes = [right, cam.up, cam.from];
+    let scale = samples.1 as f64 / cam.height;
+    let half = [samples.0 as f64 / 2.0, samples.1 as f64 / 2.0];
+    let project = |p: [f64; 3]| {
+        let d = [0, 1, 2].map(|k| p[k] - cam.center[k]);
+        [
+            half[0] + dot(d, axes[0]) * scale,
+            half[1] - dot(d, axes[1]) * scale,
+            dot(d, axes[2]),
+        ]
+    };
+
+    let mut seen = Vec::with_capacity(req.items.len());
+    for item in &req.items {
+        let mesh = (meshes.get(&item.mesh))
+            .ok_or_else(|| format!("the mesh of `{}` is not at hand", item.name))?;
+        let points: Vec<[f64; 3]> = (mesh.positions.iter())
+            .map(|p| project(item.pose.apply(p.map(f64::from))))
+            .collect();
+        let normals = (mesh.normals.iter())
+            .map(|n| {
+                let n = item.pose.direction(n.map(f64::from));
+                axes.map(|a| dot(n, a) as f32)
+            })
+            .collect();
+        let lines = (mesh.edges.iter())
+            .map(|e| {
+                let p = e.points.iter().map(|p| p.map(f64::from));
+                p.map(|p| project(item.pose.apply(p))).collect()
+            })
+            .collect();
+        let mut looks = vec![paint(&item.look, item.style)];
+        let faces = (mesh.faces.iter())
+            .map(|f| match item.faces.get(&f.name) {
+                Some(l) if !f.name.is_empty() => {
+                    looks.push(paint(l, item.style));
+                    (looks.len() - 1) as u16
+                }
+                _ => 0,
+            })
+            .collect();
+        let span = [0, 1].map(|k| {
+            points
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                    (lo.min(p[k]), hi.max(p[k]))
+                })
+        });
+        seen.push(Seen {
+            mesh,
+            points,
+            normals,
+            faces,
+            looks,
+            lines,
+            span,
+        });
+    }
+
+    let cut = req.section.as_ref().map(|s| {
+        let n = axes.map(|a| dot(s.normal, a));
+        let at = s.at + OFF - dot(s.normal, cam.center);
+        // n0 r + n1 u + n2 z = at, for r and u in mm.
+        let place =
+            move |x: f64, y: f64| at - n[0] * (x - half[0]) / scale + n[1] * (y - half[1]) / scale;
+        if n[2].abs() < 1e-6 {
+            Cut {
+                z: Box::new(|_, _| f64::INFINITY),
+                faces_eye: false,
+                edge_on: Some(Box::new(move |x, y| place(x, y) >= 0.0)),
+            }
+        } else {
+            Cut {
+                z: Box::new(move |x, y| place(x, y) / n[2]),
+                faces_eye: n[2] > 0.0,
+                edge_on: None,
+            }
+        }
+    });
+
+    let bands = h.div_ceil(BAND);
+    let next = AtomicU32::new(0);
+    let mut rgba = vec![0_u8; w as usize * h as usize * 4];
+    let done = Mutex::new(&mut rgba);
+    let hands = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8);
+    std::thread::scope(|s| {
+        for _ in 0..hands {
+            s.spawn(|| {
+                loop {
+                    let n = next.fetch_add(1, Ordering::Relaxed);
+                    if n >= bands {
+                        return;
+                    }
+                    let rows = n * BAND..((n + 1) * BAND).min(h);
+                    let first = rows.start as usize * w as usize * 4;
+                    let px = Band::new(samples, &rows).drawn(&seen, cut.as_ref(), scale);
+                    let mut all = done.lock().unwrap_or_else(|e| e.into_inner());
+                    all[first..first + px.len()].copy_from_slice(&px);
+                }
+            });
+        }
+    });
+    Ok(Raster {
+        width: w,
+        height: h,
+        rgba,
+    })
+}
+
+/// Some rows of the picture, in samples.
+struct Band {
+    wide: usize,
+    /// The first sample row held, which may be above the picture.
+    top: i64,
+    rows: usize,
+    depth: Vec<f32>,
+    color: Vec<Rgb>,
+    /// The item seen at a sample, from 1.
+    who: Vec<u32>,
+    layers: Vec<Layer>,
+}
+
+impl Band {
+    fn new((wide, _): (usize, usize), rows: &std::ops::Range<u32>) -> Band {
+        let top = rows.start as i64 * FINE as i64 - MARGIN as i64;
+        let rows = (rows.end - rows.start) as usize * FINE + 2 * MARGIN;
+        let n = wide * rows;
+        Band {
+            wide,
+            top,
+            rows,
+            depth: vec![f32::NEG_INFINITY; n],
+            color: vec![PAPER; n],
+            who: vec![0; n],
+            layers: Vec::new(),
+        }
+    }
+
+    fn drawn(mut self, seen: &[Seen<'_>], cut: Option<&Cut>, scale: f64) -> Vec<u8> {
+        let here = |s: &&(usize, &Seen<'_>)| {
+            let (lo, hi) = s.1.span[1];
+            lo.is_finite()
+                && hi >= self.top as f64 - 2.0
+                && lo <= (self.top + self.rows as i64) as f64 + 2.0
+        };
+        let all: Vec<(usize, &Seen<'_>)> = seen.iter().enumerate().collect();
+        let near: Vec<(usize, &Seen<'_>)> = all.iter().filter(here).copied().collect();
+        let mut inside = vec![0_i16; if cut.is_some() { self.depth.len() } else { 0 }];
+        for (n, s) in &near {
+            self.faces(*n, s, cut, &mut inside);
+        }
+        self.outlines();
+        let mut line = vec![f32::NEG_INFINITY; self.depth.len()];
+        for (_, s) in &near {
+            self.edges(s, cut, scale, &mut line);
+        }
+        self.blend();
+        self.shrunk()
+    }
+
+    fn faces(&mut self, n: usize, s: &Seen<'_>, cut: Option<&Cut>, inside: &mut [i16]) {
+        let fills = cut.is_some_and(|c| c.faces_eye);
+        let mut face = 0;
+        for (t, tri) in s.mesh.triangles.iter().enumerate() {
+            while (s.mesh.faces.get(face)).is_some_and(|f| f.triangles.end as usize <= t) {
+                face += 1;
+            }
+            let look = &s.looks[s.faces.get(face).copied().unwrap_or(0) as usize];
+            let [a, b, c] = tri.map(|i| i as usize);
+            self.triangle(
+                [s.points[a], s.points[b], s.points[c]],
+                |band, at, (x, y), k, back| {
+                    let z = (0..3)
+                        .map(|i| k[i] * s.points[tri[i] as usize][2])
+                        .sum::<f64>();
+                    if let Some(c) = cut {
+                        if c.edge_on.as_ref().is_some_and(|stays| !stays(x, y)) {
+                            return;
+                        }
+                        let plane = (c.z)(x, y);
+                        let gone = if c.faces_eye { z > plane } else { z < plane };
+                        if gone && c.edge_on.is_none() {
+                            return;
+                        }
+                        if fills {
+                            inside[at] += if back { 1 } else { -1 };
+                        }
+                    }
+                    let normal = [0, 1, 2].map(|j| {
+                        (0..3)
+                            .map(|i| k[i] as f32 * s.normals[tri[i] as usize][j])
+                            .sum::<f32>()
+                    });
+                    band.put(n, at, z as f32, look, normal, (x, y));
+                },
+            );
+        }
+        if !fills {
+            return;
+        }
+        let Some(c) = cut else { return };
+        let paint = Paint {
+            glow: [0.0; 3],
+            ..s.looks[0]
+        };
+        let (lo, hi) = s.span[0];
+        let from = lo.floor().max(0.0) as usize;
+        let to = (hi.ceil().max(0.0) as usize + 1).min(self.wide);
+        for row in 0..self.rows {
+            for col in from..to {
+                let at = row * self.wide + col;
+                if std::mem::take(&mut inside[at]) <= 0 {
+                    continue;
+                }
+                let (x, y) = self.middle(at);
+                self.fill(n, at, (c.z)(x, y) as f32, &paint, (x, y));
+            }
+        }
+    }
+
+    /// The middle of a sample, in the picture.
+    fn middle(&self, at: usize) -> (f64, f64) {
+        let row = (at / self.wide) as i64 + self.top;
+        ((at % self.wide) as f64 + 0.5, row as f64 + 0.5)
+    }
+
+    /// Calls `each` with every sample whose middle is in the triangle, the
+    /// weights of its corners there, and whether it is seen from behind. A
+    /// sample on an edge two triangles share is in one of them.
+    fn triangle(
+        &mut self,
+        p: [[f64; 3]; 3],
+        mut each: impl FnMut(&mut Band, usize, (f64, f64), [f64; 3], bool),
+    ) {
+        let grid = |v: f64| (v * GRID).round();
+        // Beyond this the arithmetic below would no longer be exact.
+        let far = 1e12;
+        if p.iter().any(|v| !(v[0].abs() < far && v[1].abs() < far)) {
+            return;
+        }
+        let mut q = p.map(|v| [grid(v[0]) as i64, grid(v[1]) as i64]);
+        let area = |a: [i64; 2], b: [i64; 2], c: [i64; 2]| {
+            i128::from(b[0] - a[0]) * i128::from(c[1] - a[1])
+                - i128::from(b[1] - a[1]) * i128::from(c[0] - a[0])
+        };
+        let whole = area(q[0], q[1], q[2]);
+        if whole == 0 {
+            return;
+        }
+        // y goes down, so a face turned to the eye goes clockwise here.
+        let back = whole > 0;
+        let order = if back { [0, 1, 2] } else { [0, 2, 1] };
+        q = order.map(|i| q[i]);
+        let whole = whole.unsigned_abs() as f64;
+        let g = GRID as i64;
+        let range = |k: usize, lo: i64, hi: i64| {
+            let a = q.iter().map(|v| v[k]).min().unwrap_or(0);
+            let b = q.iter().map(|v| v[k]).max().unwrap_or(0);
+            // Middles are at n + 1/2.
+            let first = (a - g / 2).div_euclid(g).max(lo);
+            let last = ((b - g / 2).div_euclid(g) + 1).min(hi);
+            first..last + 1
+        };
+        let cols = range(0, 0, self.wide as i64 - 1);
+        let rows = range(1, self.top, self.top + self.rows as i64 - 1);
+        // The weight of a corner is the area the opposite edge spans.
+        let edges = [(1, 2), (2, 0), (0, 1)].map(|(a, b)| {
+            let (a, b) = (q[a], q[b]);
+            let (dx, dy) = (i128::from(b[0] - a[0]), i128::from(b[1] - a[1]));
+            (a, dx, dy, dy > 0 || (dy == 0 && dx > 0))
+        });
+        for row in rows {
+            let y = row * g + g / 2;
+            let x = cols.start * g + g / 2;
+            let mut e =
+                edges.map(|(a, dx, dy, _)| dx * i128::from(y - a[1]) - dy * i128::from(x - a[0]));
+            for col in cols.clone() {
+                if (0..3).all(|i| e[i] > 0 || (e[i] == 0 && edges[i].3)) {
+                    let mut k = [0.0; 3];
+                    for i in 0..3 {
+                        k[order[i]] = e[i] as f64 / whole;
+                    }
+                    let at = (row - self.top) as usize * self.wide + col as usize;
+                    each(self, at, (col as f64 + 0.5, row as f64 + 0.5), k, back);
+                }
+                for i in 0..3 {
+                    e[i] -= edges[i].2 * i128::from(g);
+                }
+            }
+        }
+    }
+
+    fn put(&mut self, n: usize, at: usize, z: f32, look: &Paint, normal: Rgb, xy: (f64, f64)) {
+        let clear = look.cover < 1.0;
+        if z <= self.depth[at] {
+            return;
+        }
+        let (mut color, facing) = lit(look, normal);
+        if look.stand_in {
+            if stripe(xy, 9.0, false) {
+                color = STAND_IN;
+            }
+            self.layer(at, z, color, 0.55);
+        } else if clear {
+            // Glass hides more the flatter one looks along it.
+            let rim = (1.0 - facing).powi(3);
+            self.layer(at, z, color, look.cover + (1.0 - look.cover) * 0.75 * rim);
+        } else {
+            self.depth[at] = z;
+            self.color[at] = color;
+            self.who[at] = n as u32 + 1;
+        }
+    }
+
+    /// Material the plane goes through.
+    fn fill(&mut self, n: usize, at: usize, z: f32, look: &Paint, xy: (f64, f64)) {
+        if z <= self.depth[at] {
+            return;
+        }
+        let dark = stripe(xy, 7.0, n % 2 == 1);
+        let color = look.base.map(|c| {
+            let c = 0.12 + 0.80 * c;
+            if dark { c * 0.55 } else { c }
+        });
+        self.depth[at] = z;
+        self.color[at] = color;
+        self.who[at] = n as u32 + 1;
+    }
+
+    fn layer(&mut self, at: usize, z: f32, color: Rgb, cover: f32) {
+        self.layers.push(Layer {
+            at: at as u32,
+            z,
+            color,
+            cover,
+        });
+    }
+
+    /// Darkens the near side of where one thing ends before another.
+    fn outlines(&mut self) {
+        let mut dark = Vec::new();
+        for row in MARGIN..self.rows - MARGIN {
+            for col in 0..self.wide {
+                let at = row * self.wide + col;
+                let me = self.who[at];
+                if me == 0 {
+                    continue;
+                }
+                let mut near = [None; 4];
+                near[0] = (col >= 1).then(|| at - 1);
+                near[1] = (col + 1 < self.wide).then_some(at + 1);
+                near[2] = Some(at - self.wide);
+                near[3] = Some(at + self.wide);
+                let ends = |o: usize| self.who[o] != me && self.depth[o] < self.depth[at];
+                if near.into_iter().flatten().any(ends) {
+                    dark.push(at);
+                }
+            }
+        }
+        for at in dark {
+            self.color[at] = inked(self.color[at]);
+        }
+    }
+
+    /// Draws the edges of the shape that nothing hides.
+    fn edges(&mut self, s: &Seen<'_>, cut: Option<&Cut>, scale: f64, line: &mut [f32]) {
+        let clear = s.looks[0].cover < 1.0 || s.looks[0].stand_in;
+        // Half a sample of a face at 80 degrees to the picture.
+        let lift = 3.0 / scale;
+        let mut hit: Vec<usize> = Vec::new();
+        for points in &s.lines {
+            for ends in points.windows(2) {
+                let [a, b] = [ends[0], ends[1]];
+                let long = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
+                if long.is_nan() || long >= 1e6 {
+                    continue;
+                }
+                let steps = long.ceil().max(1.0) as usize;
+                for i in 0..=steps {
+                    let t = i as f64 / steps as f64;
+                    let p = [0, 1, 2].map(|k| a[k] + t * (b[k] - a[k]));
+                    if let Some(c) = cut {
+                        let gone = match &c.edge_on {
+                            Some(stays) => !stays(p[0], p[1]),
+                            None => {
+                                let plane = (c.z)(p[0], p[1]);
+                                if c.faces_eye {
+                                    p[2] > plane + OFF
+                                } else {
+                                    p[2] < plane - OFF
+                                }
+                            }
+                        };
+                        if gone {
+                            continue;
+                        }
+                    }
+                    let (col, row) = (p[0].floor() as i64, p[1].floor() as i64 - self.top);
+                    let z = (p[2] + lift) as f32;
+                    for (dx, dy) in [(0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)] {
+                        let (c, r) = (col + dx, row + dy);
+                        if c < 0 || r < 0 || c >= self.wide as i64 || r >= self.rows as i64 {
+                            continue;
+                        }
+                        let at = r as usize * self.wide + c as usize;
+                        if z <= self.depth[at] || z <= line[at] {
+                            continue;
+                        }
+                        if line[at] == f32::NEG_INFINITY {
+                            hit.push(at);
+                        }
+                        line[at] = z;
+                    }
+                }
+            }
+        }
+        for at in hit {
+            let z = std::mem::replace(&mut line[at], f32::NEG_INFINITY);
+            if clear {
+                self.layer(at, z, [0.05, 0.07, 0.09], 0.45);
+            } else {
+                self.color[at] = inked(self.color[at]);
+            }
+        }
+    }
+
+    /// Lays what is clear over what is behind it.
+    fn blend(&mut self) {
+        let mut layers = std::mem::take(&mut self.layers);
+        layers.retain(|l| l.z > self.depth[l.at as usize]);
+        layers.sort_by(|a, b| a.at.cmp(&b.at).then(a.z.total_cmp(&b.z)));
+        for l in layers {
+            let c = &mut self.color[l.at as usize];
+            *c = [0, 1, 2].map(|k| c[k] * (1.0 - l.cover) + l.color[k] * l.cover);
+        }
+    }
+
+    /// The pixels, as sRGB.
+    fn shrunk(&self) -> Vec<u8> {
+        let wide = self.wide / FINE;
+        let rows = (self.rows - 2 * MARGIN) / FINE;
+        let mut out = Vec::with_capacity(wide * rows * 4);
+        for y in 0..rows {
+            for x in 0..wide {
+                let mut sum = [0.0_f32; 3];
+                for dy in 0..FINE {
+                    let row = MARGIN + y * FINE + dy;
+                    for dx in 0..FINE {
+                        let c = self.color[row * self.wide + x * FINE + dx];
+                        for k in 0..3 {
+                            sum[k] += c[k].min(1.0);
+                        }
+                    }
+                }
+                out.extend(sum.map(|v| to_srgb(v / (FINE * FINE) as f32)));
+                out.push(255);
+            }
+        }
+        out
+    }
+}
+
+/// Every so many samples a stripe, one way or the other.
+fn stripe((x, y): (f64, f64), wide: f64, other: bool) -> bool {
+    let along = if other { x - y } else { x + y };
+    (along / (wide * FINE as f64 / 3.0)).rem_euclid(3.0) < 1.0
+}
+
+/// A line over `c`: dark on what is light, and light on what is dark.
+fn inked(c: Rgb) -> Rgb {
+    let bright = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    match bright > 0.06 {
+        true => c.map(|v| v * 0.22),
+        false => c.map(|v| v + 0.16),
+    }
+}
+
+fn paint(l: &Pbr, style: SceneStyle) -> Paint {
+    let linear = |c: [u8; 3]| c.map(from_srgb);
+    let tint = linear(l.tint);
+    let through = match style {
+        SceneStyle::Clear => 0.9_f32.max(l.transmission as f32),
+        _ => l.transmission as f32,
+    };
+    let base = linear(l.color);
+    let rough = l.roughness as f32;
+    Paint {
+        base: [0, 1, 2].map(|k| base[k] * tint[k]),
+        glow: linear(l.emission).map(|c| c * l.emission_strength as f32),
+        metal: l.metalness as f32,
+        gloss: (
+            2.0 + 90.0 * (1.0 - rough).powi(3),
+            0.30 * (1.0 - rough).powi(2),
+        ),
+        cover: if through < 0.02 {
+            1.0
+        } else {
+            1.0 - 0.85 * through
+        },
+        stand_in: style == SceneStyle::StandIn,
+    }
+}
+
+/// The light off a surface, and how squarely it is looked at. Two lamps by the
+/// eye's left and right shoulder and a bright sky.
+fn lit(p: &Paint, n: Rgb) -> (Rgb, f32) {
+    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    let mut n = if len > 1e-6 {
+        n.map(|v| v / len)
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    if n[2] < 0.0 {
+        n = n.map(|v| -v);
+    }
+    let lamp = |l: Rgb| (n[0] * l[0] + n[1] * l[1] + n[2] * l[2]).max(0.0);
+    let sky = 0.5 + 0.5 * n[1];
+    let light =
+        0.20 + 0.20 * sky + 0.52 * lamp([-0.42, 0.62, 0.66]) + 0.20 * lamp([0.75, 0.10, 0.65]);
+    let shine = p.gloss.1 * lamp([-0.231, 0.341, 0.911]).powf(p.gloss.0);
+    let body = 1.0 - 0.25 * p.metal;
+    let color = [0, 1, 2].map(|k| {
+        let own = p.base[k] * light * body;
+        let high = shine * (1.0 + p.metal * (2.0 * p.base[k] - 1.0));
+        own + high + p.glow[k]
+    });
+    (color, n[2])
+}
+
+fn from_srgb(c: u8) -> f32 {
+    let c = f32::from(c) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn to_srgb(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    let s = if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0).round() as u8
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rw_api::{SceneCamera, SceneItem, ScenePlane, ScenePose};
+    use rw_model::SchemaTag;
+    use rw_model::components::appearance::resolve;
+    use rw_part::mesh::Face;
+
+    /// A box from `lo` to `hi`, faces outward, or inward for a hollow.
+    fn block(lo: [f32; 3], hi: [f32; 3], inward: bool, out: &mut MeshFile) {
+        for axis in 0..3 {
+            for far in [false, true] {
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                let mut ring =
+                    [[false, false], [true, false], [true, true], [false, true]].map(|[a, b]| {
+                        let mut p = [0.0; 3];
+                        p[axis] = if far { hi[axis] } else { lo[axis] };
+                        p[u] = if a { hi[u] } else { lo[u] };
+                        p[v] = if b { hi[v] } else { lo[v] };
+                        p
+                    });
+                if far == inward {
+                    ring.reverse();
+                }
+                let mut normal = [0.0; 3];
+                normal[axis] = if far == inward { -1.0 } else { 1.0 };
+                let n = out.positions.len() as u32;
+                out.positions.extend(ring);
+                out.normals.extend([normal; 4]);
+                out.triangles.extend([[n, n + 1, n + 2], [n, n + 2, n + 3]]);
+            }
+        }
+    }
+
+    fn item(name: &str, style: SceneStyle) -> SceneItem {
+        SceneItem {
+            name: name.into(),
+            mesh: name.into(),
+            pose: ScenePose::HERE,
+            look: resolve(None),
+            faces: BTreeMap::new(),
+            style,
+        }
+    }
+
+    /// From -y, 12 mm by 12 mm round the origin.
+    fn scene(items: Vec<SceneItem>, section: Option<ScenePlane>) -> SceneRequest {
+        SceneRequest {
+            schema: SchemaTag,
+            width: 120,
+            height: 120,
+            camera: SceneCamera {
+                from: [0.0, -1.0, 0.0],
+                up: [0.0, 0.0, 1.0],
+                center: [0.0; 3],
+                height: 12.0,
+            },
+            section,
+            items,
+        }
+    }
+
+    /// The pixel 10 px to the mm from the middle.
+    fn at(r: &Raster, x: f64, z: f64) -> [u8; 3] {
+        let (c, l) = ((60.0 + 10.0 * x) as usize, (60.0 - 10.0 * z) as usize);
+        let i = (l * r.width as usize + c) * 4;
+        [r.rgba[i], r.rgba[i + 1], r.rgba[i + 2]]
+    }
+
+    fn hollow() -> BTreeMap<String, MeshFile> {
+        let mut m = MeshFile::default();
+        block([-4.0; 3], [4.0; 3], false, &mut m);
+        block([-2.0; 3], [2.0; 3], true, &mut m);
+        let n = m.triangles.len() as u32;
+        m.faces = vec![Face {
+            triangles: 0..n,
+            name: "all".into(),
+            label: String::new(),
+        }];
+        BTreeMap::from([("box".to_owned(), m)])
+    }
+
+    #[test]
+    fn a_cut_is_filled_where_there_is_material_and_only_there() {
+        let solid = || vec![item("box", SceneStyle::Solid)];
+        let whole = draw(&scene(solid(), None), &hollow()).unwrap();
+        let paper = at(&whole, 5.0, 5.0);
+        assert_eq!(at(&whole, -5.0, 0.0), paper);
+        // One flat face, its two triangles without a seam.
+        let face = at(&whole, 0.0, 0.0);
+        assert_ne!(face, paper);
+        for k in 0..39 {
+            let k = f64::from(k) / 10.0;
+            assert_eq!(at(&whole, k, k), face, "{k}");
+            assert_eq!(at(&whole, -k, k), face, "{k}");
+        }
+        for y in [0.0, 1.0] {
+            let cut = ScenePlane {
+                normal: [0.0, -1.0, 0.0],
+                at: -y,
+            };
+            let open = draw(&scene(solid(), Some(cut)), &hollow()).unwrap();
+            // The hollow shows its far wall, which is flat and of one color.
+            let wall = at(&open, 0.0, 0.0);
+            for (x, z) in [(1.5, 1.5), (-1.5, 0.3), (0.2, -1.8)] {
+                assert_eq!(at(&open, x, z), wall);
+            }
+            // The material round it is hatched: two colors, neither the wall's.
+            let ring: std::collections::BTreeSet<[u8; 3]> = (0..60)
+                .map(|k| at(&open, f64::from(k) / 10.0 - 3.0, 3.0))
+                .collect();
+            assert!(ring.len() >= 2 && !ring.contains(&paper), "{ring:?}");
+            assert_eq!(at(&open, 5.0, 0.0), paper);
+        }
+        // From the side that stays the cut is not seen.
+        let away = ScenePlane {
+            normal: [0.0, 1.0, 0.0],
+            at: 0.0,
+        };
+        assert_eq!(draw(&scene(solid(), Some(away)), &hollow()).unwrap(), whole);
+        // And from its edge half the picture is gone.
+        let half = ScenePlane {
+            normal: [1.0, 0.0, 0.0],
+            at: 0.0,
+        };
+        let half = draw(&scene(solid(), Some(half)), &hollow()).unwrap();
+        assert_eq!((at(&half, -2.0, 0.0), at(&half, 2.0, 0.0)), (face, paper));
+    }
+
+    #[test]
+    fn what_is_clear_lets_what_is_behind_it_through() {
+        let mut meshes = hollow();
+        let mut m = MeshFile::default();
+        block([-1.0; 3], [1.0; 3], false, &mut m);
+        meshes.insert("core".into(), m);
+        let mut core = item("core", SceneStyle::Solid);
+        core.look.color = [200, 20, 20];
+        let red = |r: &Raster| {
+            let [r, g, _] = at(r, 0.0, 0.0);
+            i32::from(r) - i32::from(g)
+        };
+        let of = |style| {
+            draw(
+                &scene(vec![item("box", style), core.clone()], None),
+                &meshes,
+            )
+            .unwrap()
+        };
+        assert!(red(&of(SceneStyle::Solid)) < 10);
+        let clear = red(&of(SceneStyle::Clear));
+        assert!(clear > 30, "{clear}");
+        // The order they are given in does not matter.
+        let mut turned = scene(vec![item("box", SceneStyle::Clear), core.clone()], None);
+        turned.items.reverse();
+        assert_eq!(
+            at(&draw(&turned, &meshes).unwrap(), 0.0, 0.0),
+            at(&of(SceneStyle::Clear), 0.0, 0.0)
+        );
+        // A stand-in is not taken for a part.
+        assert_ne!(of(SceneStyle::StandIn), of(SceneStyle::Solid));
+    }
+
+    #[test]
+    fn a_request_has_one_name_and_one_picture() {
+        let a = scene(vec![item("box", SceneStyle::Solid)], None);
+        let mut b = a.clone();
+        assert_eq!(a.name(), b.name());
+        assert_eq!(draw(&a, &hollow()).unwrap(), draw(&b, &hollow()).unwrap());
+        b.camera.height = 11.0;
+        assert_ne!(a.name(), b.name());
+        // It is all there: read back it is the same request.
+        let text = serde_json::to_string(&a).unwrap();
+        assert_eq!(
+            serde_json::from_str::<SceneRequest>(&text).unwrap().name(),
+            a.name()
+        );
+        assert!(draw(&a, &BTreeMap::new()).unwrap_err().contains("box"));
+    }
+}

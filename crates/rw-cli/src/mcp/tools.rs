@@ -2,8 +2,8 @@
 //! real session (I2). This module adds what only the MCP surface needs:
 //!
 //! - result content: the output JSON as text (mirroring
-//!   `structuredContent`), plus the PNG as image content for `render` and
-//!   `history_compare` with `visual`;
+//!   `structuredContent`), plus the PNG as image content for `render`,
+//!   `part_render` and `history_compare` with `visual`;
 //! - `project_create` on a sidecar started in an empty directory: the
 //!   project is created there and the sidecar adopts its session (without
 //!   the `doubles` feature; contract-fixture mode keeps the double).
@@ -115,7 +115,7 @@ pub fn call(
     // The picture of a render, or of a visual comparison (the render card's
     // thumbnail, B3).
     let picture = match def.name {
-        "render" => out.get("path"),
+        "render" | "part_render" => out.get("path"),
         "history_compare" => out.get("visual").and_then(|v| v.get("path")),
         _ => None,
     };

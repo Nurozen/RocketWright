@@ -1,0 +1,27 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_render.input",
+  "payload": {
+    "part": "shroud",
+    "view": "side",
+    "camera": {
+      "from": [
+        1.0,
+        -1.0,
+        0.5
+      ],
+      "height_mm": 30.0
+    },
+    "section": {
+      "normal": [
+        0.0,
+        -1.0,
+        0.0
+      ]
+    },
+    "clear": [
+      "Body 1"
+    ],
+    "width": 900
+  }
+}

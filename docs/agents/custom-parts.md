@@ -23,6 +23,8 @@ Lecturn part_edit is rw_part_edit.
    Either all of it is written or nothing.
 4. **Look.** Read the reply: `summary` first, then the bodies before and
    after. part_names shows what faces and edges there are and where.
+   part_render draws the part and gives you the picture: once whole, and once
+   cut open with `section` when there is something inside.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
    bore, the distance between two holes, a clearance, the mass with
    `density_kg_m3`. Then design_check, for the rocket as a whole.
