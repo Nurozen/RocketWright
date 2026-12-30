@@ -261,7 +261,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const step = range === null ? 1 : sliderStep(range.max - range.min);
 
   return (
-    <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null ? (dialog.preview && dialog.result !== null ? "preview" : "before") : bar !== null ? "rolled" : "whole"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? at.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
+    <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null ? (dialog.preview && dialog.result !== null ? "preview" : "before") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? at.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
       <div className="rw-part-view__stage" ref={hostRef} data-stale={dialog === null && onScreen && (state === "building" || state === "loading") ? "true" : undefined}>
         <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. Arrow keys step through its faces and edges, Enter picks.`} />
         <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} actions={{ fit }} />

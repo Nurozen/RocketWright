@@ -65,12 +65,12 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
     return client.call("part.edit", { projectId, part, ops: ops(list), dry_run: true, allow_errors: true });
   };
 
-  const ownShape = (doc: PartDoc): PartShape => ({ after: null, revision: doc.revision, meshes: doc.meshes ?? [], bodies: doc.numbers?.bodies ?? 0 });
+  const ownShape = (doc: PartDoc, after: string | null): PartShape => ({ after, revision: doc.revision, meshes: doc.meshes ?? [], bodies: doc.numbers?.bodies ?? 0 });
 
   /** The part as it stood after the feature `after`: `""` before the first, null for the whole. */
   const shapeAfter = async (doc: PartDoc, after: string | null): Promise<PartShape> => {
     const later = suppressed(doc.features.slice(barIndex(doc.features, after) + 1));
-    if (later.length === 0) return ownShape(doc);
+    if (later.length === 0) return ownShape(doc, after);
     const out = await dry(doc.part, later);
     if (out.refused != null) throw new Error(out.refused.messages.join(" "));
     return { after, revision: doc.revision, meshes: out.meshes ?? [], bodies: out.numbers?.bodies ?? 0 };
@@ -486,7 +486,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
       return change(`${nameOf(id)} was not deleted`, [{ op: "delete_feature", feature: id }], `Delete ${nameOf(id)}`);
     },
     setLook(on, color): Promise<boolean> {
-      return change("The appearance was not changed", [{ op: "set_appearance", on: on.map((t) => ({ [t.kind]: t.name })), ...(color === null ? {} : { look: { color } }) }], color === null ? "Clear an appearance" : "Set an appearance");
+      return change("The appearance was not changed", [{ op: "set_appearance", on: on.map((t) => ({ [t.kind]: t.name })), ...(color === null ? {} : { look: { color } }) }], color === null ? "Clear color" : "Set color");
     },
   };
 }

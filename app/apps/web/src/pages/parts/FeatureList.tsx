@@ -164,8 +164,15 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
       </li>
     );
   // The bar has another element's place when it moves; the focus goes with it.
+  const stood = useRef(bar);
   useEffect(() => {
-    if (barChosen) list.current?.querySelector<HTMLElement>('[data-testid="parts.rollback"]')?.focus();
+    if (stood.current === bar) return;
+    stood.current = bar;
+    const row = list.current?.querySelector<HTMLElement>('[data-testid="parts.rollback"]');
+    if (barChosen) row?.focus();
+    // With the first of the features it hides, so it is seen that it hides some.
+    row?.nextElementSibling?.scrollIntoView?.({ block: "nearest" });
+    row?.scrollIntoView?.({ block: "nearest" });
   }, [bar]);
 
   const menuOf = menu === null || menu.of === BAR ? null : (features.find((f) => f.id === menu.of) ?? null);
