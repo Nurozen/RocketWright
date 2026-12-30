@@ -103,6 +103,9 @@ export interface UiSlice {
   showInternals: boolean;
   shadows: boolean;
   units: Units;
+  /** The Parts tab is shown (the window's setting of that name, off as shipped). */
+  partsWorkspace: boolean;
+  setPartsWorkspace(on: boolean): void;
   /** Component ids hidden with the tree eye toggle. */
   hidden: string[];
   /**

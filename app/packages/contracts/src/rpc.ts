@@ -37,6 +37,11 @@ import type {
   MotorSearchIn,
   MotorSearchOut,
   MotorShowOut,
+  PartEditIn,
+  PartEditOut,
+  PartGetIn,
+  PartGetOut,
+  PartListOut,
   RenderIn,
   RenderResult,
   ThrustcurveFetchOut,
@@ -280,6 +285,16 @@ export interface RpcMethods {
   "motor.thrustcurveFetch": { params: P & { motor: string; manufacturer?: string; format?: "eng" | "rse"; dry_run?: boolean }; result: ThrustcurveFetchOut };
   /** The sidecar's `component_remove`. */
   "component.remove": { params: P & ComponentRemoveIn & { label?: string }; result: MutationOut };
+  /** The sidecar's `part_list`: the project's custom parts, and where each stands. */
+  "part.list": { params: P; result: PartListOut };
+  /** The sidecar's `part_get`: one part's parameters, its features and what they came to. A mesh is named by its hash (`PART_MESH_PATH`). */
+  "part.get": { params: P & PartGetIn; result: PartGetOut };
+  /**
+   * The sidecar's `part_edit`, a person's own edit: a delete is not held up
+   * (`confirm_delete` is the agent's). A refused edit is an ordinary answer,
+   * `applied: false` with why, and records no step.
+   */
+  "part.edit": { params: P & Omit<PartEditIn, "confirm_delete">; result: PartEditOut };
   /**
    * The sidecar's `import_file` into the open project. Reads any path in both
    * modes: an import only writes inside the project (D18).
@@ -385,6 +400,9 @@ export const RPC_METHODS = [
   "motor.thrustcurveSearch",
   "motor.thrustcurveFetch",
   "component.remove",
+  "part.list",
+  "part.get",
+  "part.edit",
   "import.file",
   "export.file",
   "export.preview",

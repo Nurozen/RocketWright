@@ -121,6 +121,7 @@ const HINTS: Record<PageId, string | null> = {
   assembly: "Select any part to ask about it.",
   components: "Select any part to ask about it.",
   configurations: "Select a configuration to ask about it.",
+  parts: "Open a part to ask about it.",
   fabricate: null,
   results: "Select a run to ask about it.",
   liquid: "Select a component to ask about it.",
@@ -433,6 +434,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       {...(slots?.railNav !== undefined ? { railNav: slots.railNav } : {})}
       {...(slots?.railFooter !== undefined ? { railFooter: slots.railFooter } : {})}
       page={page}
+      partsWorkspace={s.ui.partsWorkspace}
     >
       <ErrorBoundary key={compareOpen ? "compare" : page}>{compareOpen ? renderCompare() : renderPage?.(page)}</ErrorBoundary>
       <PartDialogs store={store} />

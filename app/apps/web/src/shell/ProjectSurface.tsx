@@ -68,6 +68,8 @@ export interface ProjectSurfaceProps {
   /** Saved view options to start from (R3.4). */
   initialView?: DesktopPrefs["view"] | undefined;
   onViewOptions?: ((view: DesktopPrefs["view"]) => void) | undefined;
+  /** The Parts tab's setting; `AppRoot` holds it, since the dialog that changes it is there. */
+  partsWorkspace?: boolean | undefined;
   /** Header Settings; `AppRoot` owns the dialog. */
   onOpenSettings?: (() => void) | undefined;
   /** Native pickers on the desktop; absent in the tests that render a surface on its own. */
@@ -78,10 +80,11 @@ export interface ProjectSurfaceProps {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined, exportParts }: ProjectSurfaceProps) {
+export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined, exportParts, partsWorkspace = false }: ProjectSurfaceProps) {
   const [store] = useState(() => {
     const st = createAppStore();
     st.getState().ui.navigate(initialPage);
+    st.getState().ui.setPartsWorkspace(partsWorkspace);
     if (initialView !== undefined) st.getState().ui.setView(restoredViewOptions(initialView));
     return st;
   });
@@ -111,6 +114,10 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   }, [client, projectId, store, runSource, onOpenFailed]);
   // Only leaving the project ends the connection: on a reconnect `project.connect` keeps the mirror and the draft (D19).
   useEffect(() => () => store.getState().project.disconnect(), [store]);
+
+  useEffect(() => {
+    store.getState().ui.setPartsWorkspace(partsWorkspace);
+  }, [store, partsWorkspace]);
 
   useEffect(() => {
     if (surfaceRef === undefined) return;

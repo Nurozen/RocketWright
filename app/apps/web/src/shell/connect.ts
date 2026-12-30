@@ -83,6 +83,9 @@ function navFor(s: AppState, page: PageId): ShellNavSection | null {
       return componentsNav(s);
     case "results":
       return runsNav(s);
+    case "parts":
+      // The page brings its own rail: features and parameters.
+      return null;
     case "liquid":
       return { title: "Propulsion system", rows: [], empty: "No liquid engine in this project." };
     case "propulsion-sim":

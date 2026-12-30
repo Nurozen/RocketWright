@@ -316,6 +316,8 @@ export interface DesktopPrefs {
   lastTab: string | null;
   /** Reaches `rw init --display-units` from both creation paths. */
   defaultDisplayUnits: DisplayUnits | null;
+  /** Show the Parts tab under Design, where custom parts are made. Off until the workspace is whole. */
+  partsWorkspace: boolean;
 }
 
 /** Native message boxes: Electron indexes the labels in array order. */

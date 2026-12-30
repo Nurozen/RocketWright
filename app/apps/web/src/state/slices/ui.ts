@@ -87,6 +87,10 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     showInternals: false,
     shadows: true,
     units: "mm",
+    partsWorkspace: false,
+    setPartsWorkspace(on): void {
+      if (ctx.get().ui.partsWorkspace !== on) ctx.patch("ui", { partsWorkspace: on });
+    },
     hidden: [],
     compare: null,
     focusStep: null,
