@@ -47,6 +47,8 @@ pub struct Hub {
     /// Changed resource URIs, drained by the sidecar's notifier task.
     updates: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Vec<String>>>>,
     watcher: Mutex<Option<rw_project::Watcher>>,
+    /// Builds the custom parts the watcher finds changed.
+    filler: Mutex<Option<rw_project::PartFiller>>,
     /// `.rw/lock`, while no session holds it (an empty directory).
     lock: Mutex<Option<rw_project::ProjectLock>>,
     /// Relays (`clientInfo.name` [`RELAY_CLIENT`]) attached over the socket;
@@ -86,6 +88,7 @@ impl Hub {
             subs: Mutex::new(BTreeMap::new()),
             updates: Mutex::new(None),
             watcher: Mutex::new(None),
+            filler: Mutex::new(None),
             lock: Mutex::new(None),
             relays: AtomicUsize::new(0),
             clients: Mutex::new(BTreeMap::new()),
@@ -181,7 +184,8 @@ impl Hub {
     }
 
     /// Installs the session: its change events and job updates feed the
-    /// notifier, and (with `watch`) the project watcher starts (M1.29).
+    /// notifier, and (with `watch`) the project watcher starts (M1.29), with
+    /// the thread that builds the custom parts it finds changed.
     /// A second call is ignored.
     pub fn attach_session(self: &Arc<Self>, s: SharedSession, watch: bool) {
         if self.session.set(s.clone()).is_err() {
@@ -204,6 +208,10 @@ impl Hub {
             });
         }
         if watch {
+            match rw_project::PartFiller::start(&s) {
+                Ok(f) => *self.filler.lock().unwrap_or_else(|e| e.into_inner()) = Some(f),
+                Err(e) => eprintln!("rocketwright mcp: not building changed parts: {e}"),
+            }
             match rw_project::Watcher::start(s, |_| {}) {
                 Ok(w) => *self.watcher.lock().unwrap_or_else(|e| e.into_inner()) = Some(w),
                 Err(e) => eprintln!("rocketwright mcp: not watching the project: {e}"),

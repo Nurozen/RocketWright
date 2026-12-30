@@ -242,6 +242,9 @@ pub fn mutation_human(
             f["path"].as_str().unwrap_or("?")
         ));
     }
+    for w in v["warnings"].as_array().into_iter().flatten() {
+        out.push_str(&format!("warning: {}\n", w.as_str().unwrap_or("?")));
+    }
     let d = &v["delta"];
     // `delta:`, not `check:`: this is the lenient post-edit delta; the strict
     // gate is the `check --strict:` section that follows a written edit.
