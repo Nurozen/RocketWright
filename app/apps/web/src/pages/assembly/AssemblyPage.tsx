@@ -22,7 +22,7 @@ import { DrawingDialog } from "./DrawingDialog.tsx";
 import { thumbKey } from "../../render/thumbnails.ts";
 import { ComponentTree, iconFor, matchingTreeRows, treeRows } from "./ComponentTree.tsx";
 import { INSPECTOR_WIDTH, Inspector } from "./Inspector.tsx";
-import { inspectorView } from "./inspector-model.ts";
+import { formatLength, inspectorView } from "./inspector-model.ts";
 import { partMenuItems, treeMenuItems } from "./PartActions.tsx";
 import { openExportPart } from "./quickExport.ts";
 import "./assembly.css";
@@ -74,12 +74,13 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
       explode: ui.explode,
       explodeAnimate: ui.explodeAnimate,
       section: ui.section,
+      sectionAt: ui.sectionAt,
       showInternals: ui.showInternals,
       shadows: ui.shadows,
       hidden: ui.hidden,
       selected,
     }),
-    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.showInternals, ui.shadows, ui.hidden, selected],
+    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.hidden, selected],
   );
   const first = selected[0] ?? null;
   const view = useMemo(() => (first === null ? null : inspectorView(first, evaluated, check, ui.units)), [first, evaluated, check, ui.units]);
@@ -105,6 +106,8 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
         measureInsetHeight={measureInsetHeight}
         fitMargin={ASSEMBLY_FIT_MARGIN}
         onMention={mentionInChat}
+        onSectionAt={(sectionAt) => store.getState().ui.setView({ sectionAt })}
+        formatLength={(m) => formatLength(m, ui.units)}
         onPick={(id) => store.getState().selection.select(id === null ? [] : [componentRef(id)], "viewport")}
       />
       {noParts && (

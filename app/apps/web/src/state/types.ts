@@ -100,6 +100,8 @@ export interface UiSlice {
   /** Whether the last explode change asked for the eased animation (M3.2; the slider jumps). */
   explodeAnimate: boolean;
   section: boolean;
+  /** Where the section plane is, -1 to 1 across the rocket; 0 is its centre line. Not kept between launches. */
+  sectionAt: number;
   showInternals: boolean;
   shadows: boolean;
   units: Units;
@@ -131,7 +133,7 @@ export interface UiSlice {
   /** `navigate`, for a caller that goes on to act on the new page. */
   goToPage(page: PageId, tab?: string): Promise<void>;
   /** `animate` eases the explode change (M3.2) instead of jumping. */
-  setView(v: { view?: ViewId; explode?: number; animate?: boolean; section?: boolean; showInternals?: boolean; shadows?: boolean }): void;
+  setView(v: { view?: ViewId; explode?: number; animate?: boolean; section?: boolean; sectionAt?: number; showInternals?: boolean; shadows?: boolean }): void;
   /** Sets the toolbar's unit locally; what the project's own `[display_units]` drives. */
   setUnits(units: Units): void;
   /** The Units control (R3.4): writes the project's `[display_units]`, which does not change the model hash. Never rejects: a failure reverts and shows the error dialog. */

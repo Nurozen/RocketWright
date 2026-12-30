@@ -84,6 +84,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     explode: 0,
     explodeAnimate: false,
     section: false,
+    sectionAt: 0,
     showInternals: false,
     shadows: true,
     units: "mm",
@@ -111,6 +112,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
         out.explodeAnimate = v.animate === true;
       }
       if (v.section !== undefined) out.section = v.section;
+      if (v.sectionAt !== undefined) out.sectionAt = Number.isFinite(v.sectionAt) ? Math.min(1, Math.max(-1, v.sectionAt)) : 0;
       if (v.showInternals !== undefined) out.showInternals = v.showInternals;
       if (v.shadows !== undefined) out.shadows = v.shadows;
       ctx.patch("ui", out);
