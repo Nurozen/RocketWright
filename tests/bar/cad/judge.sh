@@ -5,8 +5,10 @@
 #   judge.sh --task <id> --step f [--edit-step f]                judge one agent task; JSON on stdout (judge_task.py)
 #   judge.sh --selftest                                          every gold part, control and task shape
 #   judge.sh --metrics                                           rebuild metrics.json from the gold files
-#   judge.sh --coarsen                                           remake the gold STL files from the STEP files
-#   judge.sh --controls                                          remake the bad files in control/
+#   judge.sh --coarsen <folder>                                  make the gold STL files there, to look at
+#   judge.sh --controls <folder>                                 make the control files there, to look at
+# The gold STL files (all but led.stl) and the controls are not committed: --selftest makes them in a temporary
+# folder each time, and --metrics does the same for the STL files.
 # Set JUDGE_PYTHON to use another Python that has OCP and numpy; SLICER and OPENSCAD to move those.
 here=$(cd "$(dirname "$0")" && pwd)
 py() {
@@ -15,8 +17,8 @@ py() {
 }
 case "$1" in
   --metrics) py "$here/make_metrics.py" ;;
-  --coarsen) py "$here/coarsen_meshes.py" ;;
-  --controls) py "$here/control/make_controls.py" ;;
+  --coarsen) shift; py "$here/coarsen_meshes.py" "$@" ;;
+  --controls) shift; py "$here/control/make_controls.py" "$@" ;;
   --task|--task=*) py "$here/judge_task.py" "$@" ;;
   --selftest) py "$here/selftest.py" ;;
   *) py "$here/judge_part.py" "$@" ;;

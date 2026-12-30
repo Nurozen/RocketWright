@@ -3,16 +3,19 @@
 
 Measurements come from the files, through judge_part.py. The `trial_log` numbers are copied from
 the trial's log.md, occ_judge.txt and judge.txt (for the LATER variants, from the tool's own report)
-and are kept only for comparison. The STL files have been remade since, coarser (coarsen_meshes.py), all
-but the LED's, so the trial's STL volumes are recorded but compared only for the LED.
+and are kept only for comparison. The STL files are made here, coarser (coarsen_meshes.py), all but
+the LED's, so the trial's STL volumes are recorded but compared only for the LED.
 """
 import json
 import os
 import sys
+import tempfile
 
+import coarsen_meshes
 import judge_part as j
 
 GOLD = os.path.dirname(j.METRICS)
+MESHES = tempfile.TemporaryDirectory()  # the gold STL files that are not committed
 PC, PETG, STRIP = 1200.0, 1270.0, 0.03  # kg/m3, kg/m3, kg per metre of strip with its LEDs
 OCC_STEP = "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)"
 OWN_MESH = "judge_part.py measure_mesh (signed tetrahedra, double precision)"
@@ -53,8 +56,9 @@ def entry(name, folder, images, mass_kg, mass_basis, source=None):
     step = j.measure_step(base + ".step")
     out["step"] = {"file": folder + name + ".step", "measured_with": OCC_STEP, "size_mm": j.size_of(step), **step}
     for key, ext, read in (("stl", ".stl", j.read_stl), ("threemf", ".3mf", j.read_3mf)):
-        if os.path.exists(base + ext):
-            m = j.measure_mesh(read(base + ext))
+        path = next(filter(os.path.exists, (base + ext, os.path.join(MESHES.name, folder, name + ext))), None)
+        if path:
+            m = j.measure_mesh(read(path))
             out[key] = {"file": folder + name + ext, "measured_with": OWN_MESH, "size_mm": j.size_of(m), **m}
     out["images"] = [folder + i for i in images]
     out["expected_mass_kg"] = {"value": mass_kg(step), "basis": mass_basis}
@@ -109,6 +113,7 @@ def assembly(m):
 
 
 def main():
+    list(coarsen_meshes.make_all(MESHES.name))
     petg, strip = "volume x 1270 kg/m3 (PETG, printed solid)", "length x 0.03 kg per metre, not the volume"
     asm = "clear tube x 1200 kg/m3 + carrier x 1270 kg/m3 + 4 strips x 0.2656 m x 0.03 kg/m"
     again = "re-exported with solidcraft-cli 0.77.0 from the trial's saved design "

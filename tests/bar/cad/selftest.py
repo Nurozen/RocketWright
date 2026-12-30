@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Judge every gold part (must pass) and every control (must fail on the named check).
 
-Run: judge.sh --selftest. Also rebuilds the parts from lit-rocket/brief.md in a temporary folder with
-rebuild_from_brief.py, which shares nothing with the gold files, and judges those (must pass). Then
+Run: judge.sh --selftest. The gold STL files and the controls are made first, in a temporary folder,
+by coarsen_meshes.py and control/make_controls.py. Also rebuilds the parts from lit-rocket/brief.md there
+with rebuild_from_brief.py, which shares nothing with the gold files, and judges those (must pass). Then
 the agent tasks: agent-tasks/build_shapes.py builds each T task and its edit (must pass judge_task.py)
 and four wrong ones (must fail), and the gold variants stand in for E01 to E03. E04 is tried on the gold
 assembly (must fail), on three good fixes and on two bad ones. Last, right parts whose follow-up is
@@ -89,27 +90,30 @@ def judge_task(title, task, step_file, edit_file=None, must_fail=None):
     note(ok, title, "failed %s, wanted %s" % (words(failed), words(want)))
 
 
-def files_for(folder, name):
+def files_for(name, *folders):
     found = ((flag, os.path.join(folder, name + ext)) for flag, ext in
-             (("--step", ".step"), ("--stl", ".stl"), ("--threemf", ".3mf")))
+             (("--step", ".step"), ("--stl", ".stl"), ("--threemf", ".3mf")) for folder in folders)
     return [x for flag, path in found if os.path.exists(path) for x in (flag, path)]
 
 
 tmp = tempfile.mkdtemp()
 atexit.register(shutil.rmtree, tmp)
+meshes, controls = os.path.join(tmp, "meshes"), os.path.join(tmp, "controls")
+for program, folder in (("coarsen_meshes.py", meshes), (os.path.join("control", "make_controls.py"), controls)):
+    subprocess.run([sys.executable, "-B", os.path.join(HERE, program), folder], check=True, stdout=subprocess.DEVNULL)
 metrics = json.load(open(j.METRICS))
 tasks = json.load(open(os.path.join(HERE, "agent-tasks", "expected.json")))["tasks"]
 for part in metrics["parts"]:
-    judge("gold " + part, part, files_for(GOLD, part))
+    judge("gold " + part, part, files_for(part, GOLD, meshes))
 # The tube320 variant has a STEP only, so only STEP files can be judged against it.
 for part in metrics["variants"]:
-    judge("gold variant " + part, part, files_for(os.path.join(GOLD, "variants"), part))
+    judge("gold variant " + part, part, files_for(part, os.path.join(GOLD, "variants"), os.path.join(meshes, "variants")))
 for part, flag, name, check in CONTROLS:
-    judge("control " + name, part, [flag, os.path.join(HERE, "control", name)], check)
+    judge("control " + name, part, [flag, os.path.join(controls, name)], check)
 subprocess.run([sys.executable, "-B", os.path.join(HERE, "lit-rocket", "rebuild_from_brief.py"), tmp],
                check=True, stdout=subprocess.DEVNULL)
 for part in metrics["parts"]:
-    judge("rebuilt from the brief: " + part, part, files_for(tmp, part))
+    judge("rebuilt from the brief: " + part, part, files_for(part, tmp))
 
 
 def step(name, shape):

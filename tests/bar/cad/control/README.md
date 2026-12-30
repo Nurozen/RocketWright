@@ -1,6 +1,7 @@
 # Controls: files the judge must fail
 
-Made by `make_controls.py` (`../judge.sh --controls`). `../judge.sh --selftest` checks that each fails, and on the check named here.
+None is committed. `../judge.sh --selftest` has `make_controls.py` make them from the gold parts in a temporary folder, then
+checks that each fails, and on the check named here. To look at them: `../judge.sh --controls <folder>`.
 The two `-moved` files must fail on that check and no other.
 
 | File | Judged as | What is wrong | Caught by |
@@ -18,8 +19,7 @@ The two `-moved` files must fail on that check and no other.
 which side of the part a hole sits when another hole of the same diameter shares its axis: the carrier's
 wire holes are two such pairs, so a missing one is caught by the count (`round faces`), not here.
 
-The self-test also makes bad files in a temporary folder and throws them away: T02 with its vent holes on a
-44 mm circle, T08 with pitch 18 and T09 with its bolt circle at 40 mm (`../agent-tasks/build_shapes.py`), which
+The self-test also makes bad files for the agent tasks: T02 with its vent holes on a 44 mm circle, T08 with pitch 18 and T09 with its bolt circle at 40 mm (`../agent-tasks/build_shapes.py`), which
 must fail `judge_task.py` on `round axes`. T08 and T09 fail on nothing else; T02's holes then just touch the 38 mm bore,
 so it also fails `valid solid`. T02 with its holes bunched fails on `balance` alone. Each comes with a right
 follow-up, so condition 4 passes. The unedited gold sled is handed in for E01, E02 and E03 and must fail too.

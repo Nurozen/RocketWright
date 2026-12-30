@@ -10,8 +10,8 @@ OpenCascade, Snapmaker Orca and OpenSCAD, never with RocketWright's own code.
 | `judge_task.py` | Judges the STEP made for one agent task and prints JSON. |
 | `selftest.py`, `judge-selftest.txt` | Proves the judge passes what is right and fails what is wrong; the record of the last run. |
 | `gold/lit-rocket/` | The reference parts, their variants and `metrics.json`, which holds the numbers compared with. See its README. |
-| `make_metrics.py`, `coarsen_meshes.py` | Rebuild `metrics.json`; remake the gold STL files from the STEP files. |
-| `control/` | Files the judge must fail, and the script that makes them. See its README. |
+| `make_metrics.py`, `coarsen_meshes.py` | Rebuild `metrics.json`; make the gold STL files from the STEP files. |
+| `control/` | The script that makes the files the judge must fail. See its README. |
 | `lit-rocket/` | The build brief given to the agent, and a build from it that shares nothing with the gold files. |
 | `agent-tasks/` | The held-out tasks (below), their expected values, and shapes that solve them for the self-test. |
 | `check_heldout.py` | Fails when a task's prompt or expected value has leaked. |
@@ -33,6 +33,10 @@ Exit status is 0 for a pass, 1 for a fail and 2 when the judge could not run. `-
 standard output, with an overall `verdict` and one entry in `conditions` for each pass condition of
 `agent-tasks/tasks.md` that a file can answer; `left_to_harness` numbers the rest. The lines for people go to standard
 error. A T task needs `--edit-step`: without a readable one condition 4 fails and the others are still reported.
+
+The control files and the gold STL files (all but `led.stl`) are not committed. `--selftest` makes them in a temporary
+folder at its start and deletes them at its end; `--metrics` does the same for the STL files. To look at them, run
+`judge.sh --controls <folder>` or `judge.sh --coarsen <folder>`.
 
 After changing the judge, run the self-test and commit its output as `judge-selftest.txt`.
 

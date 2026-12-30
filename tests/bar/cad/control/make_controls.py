@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Make the bad files that the judge must fail. README.md says what is wrong with each. Run: ../judge.sh --controls
+"""Make the bad files that the judge must fail. README.md says what is wrong with each.
+
+Run: ../judge.sh --controls <folder>. They are not committed: selftest.py makes them in a temporary folder.
 """
 import math
 import os
@@ -18,6 +20,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(1, os.path.join(HERE, ".."))
 from coarsen_meshes import write_stl  # noqa: E402
 
+if len(sys.argv) != 2:
+    sys.exit("usage: judge.sh --controls <folder>")
+OUT = sys.argv[1]
+os.makedirs(OUT, exist_ok=True)
 GOLD = os.path.join(HERE, "..", "gold", "lit-rocket")
 SEAT = math.sqrt(19 ** 2 - 5.2 ** 2)
 
@@ -55,14 +61,14 @@ def read_gold(name):
 def write_step(shape, name):
     w = STEPControl_Writer()
     w.Transfer(shape, STEPControl_AsIs)
-    w.Write(os.path.join(HERE, name))
+    w.Write(os.path.join(OUT, name))
 
 
 def edit_stl(source, name, change):
-    raw = open(os.path.join(GOLD, source), "rb").read()
+    raw = open(source, "rb").read()
     rec = np.frombuffer(raw, dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]), offset=84).copy()
     rec = change(rec)
-    with open(os.path.join(HERE, name), "wb") as fh:
+    with open(os.path.join(OUT, name), "wb") as fh:
         fh.write(b"control".ljust(80) + struct.pack("<I", len(rec)) + rec.tobytes())
 
 
@@ -72,11 +78,14 @@ def scaled(rec):
 
 
 write_step(carrier(4, sides=180), "carrier-faceted.step")
-edit_stl("sled.stl", "sled-scaled-1.01.stl", scaled)
+sled = os.path.join(OUT, "gold-sled.stl")
+write_stl(read_gold("sled.step"), sled)
+edit_stl(sled, "sled-scaled-1.01.stl", scaled)
+os.remove(sled)
 missing = carrier(3)
 write_step(missing, "carrier-missing-wire-hole.step")
-write_stl(missing, os.path.join(HERE, "carrier-missing-wire-hole.stl"))
-edit_stl("led.stl", "led-missing-triangle.stl", lambda rec: np.delete(rec, len(rec) // 2))
+write_stl(missing, os.path.join(OUT, "carrier-missing-wire-hole.stl"))
+edit_stl(os.path.join(GOLD, "led.stl"), "led-missing-triangle.stl", lambda rec: np.delete(rec, len(rec) // 2))
 write_step(BRepBuilderAPI_NurbsConvert(read_gold("led.step")).Shape(), "led-as-splines.step")
 # Fill the gold sled's switch hole at X 6, then cut the same hole at X 10.
 filled = ShapeUpgrade_UnifySameDomain(BRepAlgoAPI_Fuse(read_gold("sled.step"), rod(3.1, (6, 0, -3), (0, 0, 1), 3, 0)).Shape())
