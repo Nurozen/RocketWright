@@ -68,7 +68,7 @@
             "string",
             "null"
           ],
-          "description": "What sort of change the step is, when its writer says; absent for an\nordinary edit."
+          "description": "What sort of change the step is, when its writer says; absent for an\nordinary edit. `fill`: built results for custom parts changed in an\nearlier step, which undo and redo pass over."
         },
         "title": {
           "type": "string",

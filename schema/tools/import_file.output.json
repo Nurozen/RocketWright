@@ -24,6 +24,13 @@
     "delta": {
       "$ref": "#/$defs/CheckDelta"
     },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+    },
     "imported": {
       "type": "array",
       "items": {

@@ -60,6 +60,11 @@ pub struct EvaluatedModel {
     /// with tank nodes resolved against their `tank` components (M4.4).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub engines: BTreeMap<String, EvalEngine>,
+    /// The project's custom parts by document id, each at its default values,
+    /// placed or not. Not part of `model_hash`: a part that is not in the
+    /// rocket does not change it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub parts: BTreeMap<String, super::part::EvalPart>,
     /// SI unit symbol per dimension name used in this document (`length` → `m`).
     pub units: BTreeMap<String, String>,
     pub diagnostics: Vec<Diagnostic>,

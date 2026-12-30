@@ -80,6 +80,11 @@
           "type": "string",
           "const": "cad_failed",
           "description": "The CAD worker did not finish a request (time, memory, a crash). It has\nbeen replaced and nothing was changed; the message opens with the reason's\nown code (`cad_deadline: ...`)."
+        },
+        {
+          "type": "string",
+          "const": "busy",
+          "description": "The project kept changing while the call was being worked out, so it\nwas given up and nothing was changed. Retryable."
         }
       ]
     },

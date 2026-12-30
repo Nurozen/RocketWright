@@ -35,6 +35,11 @@ pub struct StepMetrics {
     pub apogee_m: Option<f64>,
 }
 
+/// [`HistoryStep::kind`] of a step that only writes down what custom parts came
+/// out as, for a change recorded before it. It is nobody's edit: undo and redo
+/// pass over it.
+pub const STEP_FILL: &str = "fill";
+
 /// One recorded step: a snapshot-tree change (D3) in `.rw/history.git`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct HistoryStep {
@@ -56,7 +61,8 @@ pub struct HistoryStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call: Option<String>,
     /// What sort of change the step is, when its writer says; absent for an
-    /// ordinary edit.
+    /// ordinary edit. `fill`: built results for custom parts changed in an
+    /// earlier step, which undo and redo pass over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     /// Short human title, e.g. `Exploded assembly`.

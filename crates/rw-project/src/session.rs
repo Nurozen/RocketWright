@@ -1164,6 +1164,7 @@ impl Session {
                 dry_run,
                 files: if dry_run { files } else { Vec::new() },
                 delta: self.checker.delta(&self.report, &report, None),
+                warnings: Vec::new(),
             });
         }
         self.require_writable()?;
@@ -1234,6 +1235,7 @@ impl Session {
             dry_run: false,
             files,
             delta,
+            warnings: Vec::new(),
         })
     }
 

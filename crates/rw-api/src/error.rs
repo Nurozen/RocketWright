@@ -30,6 +30,9 @@ pub enum ApiErrorCode {
     /// been replaced and nothing was changed; the message opens with the reason's
     /// own code (`cad_deadline: ...`).
     CadFailed,
+    /// The project kept changing while the call was being worked out, so it
+    /// was given up and nothing was changed. Retryable.
+    Busy,
     Internal,
 }
 

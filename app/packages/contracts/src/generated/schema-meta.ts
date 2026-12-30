@@ -1517,6 +1517,32 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       }
     }
   },
+  "PartFrame": {
+    "fields": {
+      "origin": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "PartRow": {
+    "fields": {
+      "volume": {
+        "unitDimension": "volume"
+      },
+      "area": {
+        "unitDimension": "area"
+      },
+      "center": {
+        "unitDimension": "length"
+      },
+      "min": {
+        "unitDimension": "length"
+      },
+      "max": {
+        "unitDimension": "length"
+      }
+    }
+  },
   "ProfilePoint": {
     "fields": {
       "x": {

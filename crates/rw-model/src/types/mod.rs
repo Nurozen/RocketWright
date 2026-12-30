@@ -6,6 +6,7 @@
 
 pub mod component;
 pub mod eval;
+pub mod part;
 pub mod patch;
 pub mod refs;
 pub mod source;
@@ -17,6 +18,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub use component::*;
 pub use eval::*;
+pub use part::*;
 pub use patch::*;
 pub use refs::*;
 pub use source::*;

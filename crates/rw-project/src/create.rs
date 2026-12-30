@@ -453,6 +453,7 @@ pub fn create_project(
             dry_run: i.dry_run,
             files: changes,
             delta,
+            warnings: Vec::new(),
         }
     });
     if i.dry_run {
@@ -547,6 +548,7 @@ pub fn import_project(
                 dry_run,
                 files: changes_of(&planned),
                 delta,
+                warnings: Vec::new(),
             },
             imported: plan.imported.clone(),
             diagnostics: plan.diagnostics.clone(),

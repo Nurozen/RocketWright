@@ -165,7 +165,8 @@ export type ApiErrorCode =
   | "approval_required"
   | "unavailable"
   | "cad_unavailable"
-  | "cad_failed";
+  | "cad_failed"
+  | "busy";
 
 /**
  * Renderer appearance (R2.5). Presets map to PBR materials.
@@ -453,6 +454,11 @@ export interface CfdImportOut {
   dry_run: boolean;
   files: FileChange[];
   delta: CheckDelta;
+  /**
+   * What the change left undone, in words: custom parts it affects that are
+   * not rebuilt yet, so that their numbers read as pending.
+   */
+  warnings?: string[];
   dataset: CfdDataset;
 }
 
@@ -1608,6 +1614,22 @@ export interface EvalParam {
 }
 
 /**
+ * One custom part at one set of values.
+ */
+export interface EvalPart {
+  status: PartStatus;
+  /**
+   * Names the row that would be current: a hash of everything the part is
+   * made from. Absent when that cannot be worked out (`cyclic`).
+   */
+  key?: string | null;
+  /**
+   * What was built; only when it is current.
+   */
+  row?: PartRow | null;
+}
+
+/**
  * Shape parameters in SI, tagged by `type` (same spelling as
  * [`super::ComponentType`]). Hollow parts carry `id`; solid parts have `id = 0`.
  */
@@ -1942,6 +1964,14 @@ export interface EvaluatedModel {
    */
   engines?: {
     [k: string]: EvalEngine | undefined;
+  };
+  /**
+   * The project's custom parts by document id, each at its default values,
+   * placed or not. Not part of `model_hash`: a part that is not in the
+   * rocket does not change it.
+   */
+  parts?: {
+    [k: string]: EvalPart | undefined;
   };
   /**
    * SI unit symbol per dimension name used in this document (`length` → `m`).
@@ -2718,7 +2748,8 @@ export interface HistoryStep {
   tool_call?: string | null;
   /**
    * What sort of change the step is, when its writer says; absent for an
-   * ordinary edit.
+   * ordinary edit. `fill`: built results for custom parts changed in an
+   * earlier step, which undo and redo pass over.
    */
   kind?: string | null;
   /**
@@ -2775,6 +2806,11 @@ export interface ImportOut {
   dry_run: boolean;
   files: FileChange[];
   delta: CheckDelta;
+  /**
+   * What the change left undone, in words: custom parts it affects that are
+   * not rebuilt yet, so that their numbers read as pending.
+   */
+  warnings?: string[];
   /**
    * Imported component ids (`.ork`) or motor refs (motor file).
    */
@@ -3485,6 +3521,11 @@ export interface MutationOut {
   dry_run: boolean;
   files: FileChange[];
   delta: CheckDelta;
+  /**
+   * What the change left undone, in words: custom parts it affects that are
+   * not rebuilt yet, so that their numbers read as pending.
+   */
+  warnings?: string[];
 }
 
 export interface NoseCone {
@@ -3798,6 +3839,97 @@ export interface Param {
  * A param value: a number, a bool, or a string (`"140 mm"`, `"= expr"`, or a choice).
  */
 export type ParamValue = boolean | number | string;
+
+/**
+ * A mate frame. Its y axis is `z` cross `x`.
+ */
+export interface PartFrame {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  origin: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  x: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  z: [number, number, number];
+}
+
+/**
+ * The persistent names of a part's faces, edges and corners, in short: two
+ * builds with the same count and hash have the same set.
+ */
+export interface PartNames {
+  count: number;
+  hash: string;
+}
+
+/**
+ * What a custom part came out as: one row of the part lock. In SI units and
+ * the part's own axes, rounded when written.
+ */
+export interface PartRow {
+  /**
+   * The key of the inputs it was built from.
+   */
+  key: string;
+  /**
+   * The kernel source that built it.
+   */
+  pin: string;
+  /**
+   * Every value and outside shape that went into the key.
+   */
+  inputs?: {
+    [k: string]: string | undefined;
+  };
+  bodies: number;
+  volume: number;
+  area: number;
+  /**
+   * Centre of mass at one density throughout.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  center: [number, number, number];
+  /**
+   * Inertia tensor about `center` for a density of 1 kg/m^3, in kg*m^2:
+   * xx, yy, zz, xy, xz, yz. The last three are tensor elements, so they
+   * carry the minus sign of the products of inertia.
+   *
+   * @minItems 6
+   * @maxItems 6
+   */
+  inertia: [number, number, number, number, number, number];
+  /**
+   * Corners of the bounding box; both zero for a part with no body.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  min: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  max: [number, number, number];
+  /**
+   * Mate frames by the id of their feature.
+   */
+  frames?: {
+    [k: string]: PartFrame | undefined;
+  };
+  names: PartNames;
+}
+
+export type PartStatus = "current" | "pending" | "cyclic";
 
 /**
  * One RFC 6902 operation. `path` and `from` are JSON pointers into the source
@@ -4845,6 +4977,11 @@ export interface ThrustcurveFetchOut {
   dry_run: boolean;
   files: FileChange[];
   delta: CheckDelta;
+  /**
+   * What the change left undone, in words: custom parts it affects that are
+   * not rebuilt yet, so that their numbers read as pending.
+   */
+  warnings?: string[];
   /**
    * Motor refs of the saved file (`lib:motors/Estes_C6.eng#C6`).
    */

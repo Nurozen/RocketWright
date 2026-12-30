@@ -23,6 +23,7 @@ use crate::components;
 use crate::diag::{self, Diagnostic, Severity};
 use crate::expr::Scope;
 use crate::params::{apply_overrides, eval_params};
+use crate::parts::{self, PartLock};
 use crate::patch::merge;
 use crate::shape::{Fields, ParentInfo, eval_shape};
 use crate::types::*;
@@ -344,8 +345,15 @@ fn needs_sim(expr: &str) -> bool {
     !STATIC_ROOTS.contains(&root.as_str())
 }
 
-/// Evaluates parsed source documents into the SI [`EvaluatedModel`] (IF2).
+/// Evaluates parsed source documents into the SI [`EvaluatedModel`] (IF2), for
+/// a project without custom parts.
 pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
+    eval_with_parts(sources, &PartLock::default(), opts)
+}
+
+/// [`eval`] with what is known of the project's custom parts: the rows of its
+/// part lock, which hold what an evaluator cannot build.
+pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions) -> EvaluatedModel {
     let (mv, origins, mut diags) = merge(sources);
     let base_value = mv.0;
     let mut value = base_value.clone();
@@ -863,6 +871,8 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
         }
     }
 
+    let parts = parts::evaluate(lock, &mut fields.scope, &components);
+
     let mut model = EvaluatedModel {
         schema: SchemaTag,
         model_hash: String::new(),
@@ -882,6 +892,7 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
         materials,
         asserts,
         engines,
+        parts,
         report: rocket
             .report
             .as_ref()
@@ -899,9 +910,12 @@ pub fn eval(sources: &SourceSet, opts: &EvalOptions) -> EvaluatedModel {
 
 /// blake3 hex of the canonical JSON of the model with an empty `model_hash`.
 /// Source comments and formatting never reach the model, so they cannot change it.
+/// Unplaced custom parts are left out: editing one leaves every run as good as
+/// it was.
 pub fn model_hash(m: &EvaluatedModel) -> String {
     let mut m = m.clone();
     m.model_hash = String::new();
+    m.parts.clear();
     let bytes = serde_json::to_vec(&m).unwrap_or_default();
     blake3::hash(&bytes).to_hex().to_string()
 }

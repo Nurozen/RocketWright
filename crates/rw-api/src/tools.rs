@@ -31,6 +31,10 @@ pub struct MutationOut {
     pub dry_run: bool,
     pub files: Vec<FileChange>,
     pub delta: CheckDelta,
+    /// What the change left undone, in words: custom parts it affects that are
+    /// not rebuilt yet, so that their numbers read as pending.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// One metric compared between two runs, versions, or a run and a golden.

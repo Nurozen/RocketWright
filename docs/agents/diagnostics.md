@@ -70,6 +70,7 @@ an export, and `rw check` never reports them.
 | `RW-E075` | `part-format` | error | A part document has no `format`, or one this version does not read. |
 | `RW-E076` | `part-bad-id` | error | An id in a part document, or the name of its file, is not spelt as ids are. |
 | `RW-E077` | `part-value-range` | error | A number in a part document lies outside the range its field allows. |
+| `RW-E078` | `part-cycle` | error | Parts use one another in a circle, so none of them can be built first. |
 | `RW-E100` | `no-reference-diameter` | error | The model has no reference diameter, so stability margins cannot be computed. |
 | `RW-E101` | `unstable` | error | The CP is forward of the CG at liftoff or during the burn (negative stability margin). |
 | `RW-E150` | `coupler-fit` | error | A coupler or shoulder is wider than the inner diameter of the tube it slides into. |

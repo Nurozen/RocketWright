@@ -119,6 +119,13 @@
           },
           "description": "Liquid engines and their feed systems (`engines/<id>.rw.toml`), SI,\nwith tank nodes resolved against their `tank` components (M4.4)."
         },
+        "parts": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/EvalPart"
+          },
+          "description": "The project's custom parts by document id, each at its default values,\nplaced or not. Not part of `model_hash`: a part that is not in the\nrocket does not change it."
+        },
         "units": {
           "type": "object",
           "additionalProperties": {
@@ -2752,6 +2759,213 @@
         "radial",
         "depth"
       ]
+    },
+    "EvalPart": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/PartStatus"
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Names the row that would be current: a hash of everything the part is\nmade from. Absent when that cannot be worked out (`cyclic`)."
+        },
+        "row": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartRow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What was built; only when it is current."
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "description": "One custom part at one set of values."
+    },
+    "PartStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "current",
+          "description": "`row` was built from exactly what the project says now."
+        },
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "Something the part is made from has changed since it was last built.\nNo older number is shown in its place."
+        },
+        {
+          "type": "string",
+          "const": "cyclic",
+          "description": "The part uses itself, through the parts it is made with."
+        }
+      ]
+    },
+    "PartRow": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "The key of the inputs it was built from."
+        },
+        "pin": {
+          "type": "string",
+          "description": "The kernel source that built it."
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Every value and outside shape that went into the key.",
+          "default": {}
+        },
+        "bodies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "volume": {
+          "type": "number",
+          "format": "double",
+          "x-unit-dimension": "volume"
+        },
+        "area": {
+          "type": "number",
+          "format": "double",
+          "x-unit-dimension": "area"
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Centre of mass at one density throughout.",
+          "x-unit-dimension": "length"
+        },
+        "inertia": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 6,
+          "maxItems": 6,
+          "description": "Inertia tensor about `center` for a density of 1 kg/m^3, in kg*m^2:\nxx, yy, zz, xy, xz, yz. The last three are tensor elements, so they\ncarry the minus sign of the products of inertia."
+        },
+        "min": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Corners of the bounding box; both zero for a part with no body.",
+          "x-unit-dimension": "length"
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        },
+        "frames": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartFrame"
+          },
+          "description": "Mate frames by the id of their feature."
+        },
+        "names": {
+          "$ref": "#/$defs/PartNames"
+        }
+      },
+      "required": [
+        "key",
+        "pin",
+        "bodies",
+        "volume",
+        "area",
+        "center",
+        "inertia",
+        "min",
+        "max",
+        "names"
+      ],
+      "description": "What a custom part came out as: one row of the part lock. In SI units and\nthe part's own axes, rounded when written."
+    },
+    "PartFrame": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "z": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "origin",
+        "x",
+        "z"
+      ],
+      "description": "A mate frame. Its y axis is `z` cross `x`."
+    },
+    "PartNames": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hash": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "count",
+        "hash"
+      ],
+      "description": "The persistent names of a part's faces, edges and corners, in short: two\nbuilds with the same count and hash have the same set."
     },
     "Diagnostic": {
       "type": "object",

@@ -7,6 +7,7 @@
 //!   placement, and [`eval()`] → [`EvaluatedModel`] (M1.22).
 //! - [`components`]: per-kind rules, materials, finishes, appearance,
 //!   joints, configurations, and simulations (M1.24).
+//! - [`parts`]: the part lock, and which of its rows are current.
 //! - [`refs`], [`patch`]: the `rw:` ref grammar and `PatchOp` on the
 //!   id-keyed model value (M1.23).
 //!
@@ -23,6 +24,7 @@ pub mod eval;
 pub mod expr;
 pub mod fluids;
 pub mod params;
+pub mod parts;
 pub mod patch;
 pub mod refs;
 pub mod shape;
@@ -30,7 +32,7 @@ pub mod source;
 pub mod types;
 
 pub use diag::{Diagnostic, Severity};
-pub use eval::{eval, model_hash};
+pub use eval::{eval, eval_with_parts, model_hash};
 pub use patch::{ModelValue, apply_value};
 pub use source::{parse_source, parse_source_with_warnings};
 pub use types::*;

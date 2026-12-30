@@ -98,6 +98,7 @@ fn failure(e: &ApiError) -> String {
         ApiErrorCode::Unavailable => "Project unavailable",
         ApiErrorCode::CadUnavailable => "CAD worker not available",
         ApiErrorCode::CadFailed => "CAD worker failed",
+        ApiErrorCode::Busy => "Project is busy",
         ApiErrorCode::Internal => "Failed",
     }
     .to_string()
@@ -878,6 +879,7 @@ mod tests {
             "CAD worker not available"
         );
         assert_eq!(err(ApiErrorCode::CadFailed, None), "CAD worker failed");
+        assert_eq!(err(ApiErrorCode::Busy, None), "Project is busy");
         assert_eq!(err(ApiErrorCode::Internal, None), "Failed");
     }
 

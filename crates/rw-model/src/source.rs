@@ -20,6 +20,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::diag::{self, Diagnostic};
+use crate::parts::PartLock;
 use crate::types::{ConfigDoc, EngineDoc, ProjectManifest, RocketDoc, SimDoc, SourceDoc};
 
 /// The kind of document a path holds.
@@ -219,6 +220,33 @@ fn typed_toml<T: serde::de::DeserializeOwned>(
         d
     })
 }
+
+/// Reads the part lock ([`PART_LOCK`]).
+pub fn parse_lock(path: &str, text: &str) -> Result<PartLock, Vec<Diagnostic>> {
+    let (lock, _) = parse_as::<PartLock>(path, text, Format::Toml).map_err(|mut ds| {
+        for d in &mut ds {
+            d.hint = Some(LOCK_HINT.into());
+        }
+        ds
+    })?;
+    if lock.format > crate::parts::LOCK_FORMAT {
+        let mut d = Diagnostic::new(
+            diag::E_SCHEMA,
+            "/format".to_string(),
+            format!(
+                "the part lock has format {}, and this version reads up to {}",
+                lock.format,
+                crate::parts::LOCK_FORMAT
+            ),
+        )
+        .with_hint("update RocketWright");
+        d.file = Some(path.to_string());
+        return Err(vec![d]);
+    }
+    Ok(lock)
+}
+
+const LOCK_HINT: &str = "RocketWright writes this file; delete it to have it written again, or take it back from history";
 
 fn escape(k: &str) -> String {
     k.replace('~', "~0").replace('/', "~1")
