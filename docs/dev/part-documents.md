@@ -33,7 +33,8 @@ time, so a file outlives any one kernel.
 The language is the rocket's (`rw_model::expr`), read with other roots
 (`Roots::Part`): `params.x` is the part's own parameter, `rocket.params.x` and
 `c.<id>.<field>` are the rocket's. The document only checks that an expression
-parses and that its own parameters exist; the session finds the values.
+parses and that its own parameters exist; the session finds the values and
+sends the worker a number for each (`rw_part::worker::PartSource`).
 
 ## The feature table
 
@@ -56,11 +57,53 @@ deleting a feature others use must not lock the document. `project_validate`
 reports both. The codes are `RW-E070` to `RW-E079`, in `rw_part::diag` to keep
 them out of the WASM build.
 
+## The part lock
+
+`parts/parts.lock.toml` says what was built. RocketWright writes it and people
+commit it, so a machine with no kernel, the WASM preview and a past step all
+have the numbers. Code: `rw_model::parts`. An evaluator reads the lock and
+never a part document.
+
+- **A header for each document**: its two hashes, the default of each
+  parameter as an expression, and `uses`, everything else its shape depends on:
+  rocket expressions its features read, `component:<id>` and `part:<id>`.
+  `PartDoc::lock_header` makes it. What only a parameter's default reads is not
+  in `uses`; the value of the parameter tells.
+- **A row for each set of values** in use: bodies, volume, area, centre,
+  inertia at 1 kg/m^3, box, mate frames, how many persistent names there are and
+  their hash. SI, rounded, so that noise does not change the file.
+
+A row is found by its **key**: a hash of both document hashes, every parameter's
+value, every expression in `uses`, the shape and place of every component
+(`shape_digest`), and the key of every part it is made with. If something of it
+changes, the key is another one, there is no row, and the part is `pending`. An
+older row is never shown in its place. Whatever is added to a document that the
+shape depends on has to reach the key: a new kind of reference to something
+outside the document goes into `lock_header` and `Resolver::inputs`.
+
+Three identities, one job each:
+
+| | Made from | Says |
+|---|---|---|
+| build key (`build_key`) | the row key and the kernel's pin | which cached result this is |
+| project revision (`project_revision`) | every source text, every library file a part uses | whether a planned change is out of date |
+| part revision (`part_revision`) | the document, its records, its current row | whether this one part has changed |
+
+The row does not depend on the pin, so an updated kernel leaves a project's
+numbers alone until somebody accepts new ones.
+
+When a build adds records, the row is filed under the key of the document that
+holds them.
+
 ## In the project
 
 A part document is a source file: snapshotted, undone, formatted, watched and
 protected from exports. It is not in `TomlStore::sources`, so model patches do
-not reach it and `model_hash` does not depend on it. Reports leave it out of
-their inputs and name `parts/parts.lock.toml` instead, which says what was
-built. The WASM preview does the same: it is given the lock and drops part
-documents without reading them.
+not reach it. `EvaluatedModel.parts` has each part's status, key and row, from
+the lock; `model_hash` leaves them out, so editing a part that is not in the
+rocket keeps its runs. Reports leave part documents out of their inputs and
+name the lock instead. The WASM preview does the same: it is given the lock and
+drops part documents without reading them.
+
+When a part is built, and what happens when that fails:
+[project-session.md](project-session.md#custom-parts-sessionparts).

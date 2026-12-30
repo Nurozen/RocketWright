@@ -4,7 +4,9 @@
 //! Mutation pipeline (every mutating command, every front end):
 //!
 //! 1. **ops → apply**: `TomlStore::preview` (decor-preserving, pure);
-//! 2. **eval**: library materials merged in ([`crate::library`]);
+//! 2. **eval**: library materials merged in ([`crate::library`]), custom parts
+//!    from the part lock; parts the change leaves without a row are built
+//!    first, outside the session's lock ([`parts`]);
 //! 3. **check**: the session's [`Checker`] (`rw_check::check_static` by default);
 //! 4. **dry run** returns here: the delta, nothing written (I6);
 //! 5. **atomic write**: temp file + rename for one file; several files go

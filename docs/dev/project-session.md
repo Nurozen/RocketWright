@@ -2,7 +2,7 @@
 
 `rw_project::Session` is the only writer of project files (I1) and runs every
 `rw_api::Command` (I2). Code: `crates/rw-project/src/{layout,library,session,journal,lock,history,watch,check}.rs`,
-`crates/rw-cli/src/forward.rs`.
+`crates/rw-project/src/session/parts/`, `crates/rw-cli/src/forward.rs`.
 
 ## Layout (`layout.rs`, `library.rs`)
 
@@ -43,9 +43,9 @@
 
 ## Mutation pipeline (`session.rs`)
 
-ops -> `TomlStore::preview` -> eval (+library) -> `Checker` -> dry run returns
+ops -> `TomlStore::preview` -> eval (+library, +part lock) -> the rows of custom parts (below) -> `Checker` -> dry run returns
 -> atomic write (temp + rename; several files: the journal, below) -> own-write set -> history step -> events ->
-`MutationOut { step: "step:<n>", model_hash, delta }`.
+`MutationOut { step: "step:<n>", model_hash, delta, warnings }`.
 
 - The checker is a seam (`Checker`). The default `StaticChecker` builds
   geometry, motors, mass, and aero from the evaluated model and runs
@@ -60,10 +60,10 @@ ops -> `TomlStore::preview` -> eval (+library) -> `Checker` -> dry run returns
 
 ## Commits of several files (`journal.rs`)
 
-A commit that writes or removes more than one file, or one its caller marks
-(`CommitOptions { journal: true, .. }` to `Session::commit_with`), happens
-whole or not at all. A commit of one unmarked file is a single rename and
-does not use any of this. Order:
+A commit that writes or removes more than one file, a part document or the part
+lock, or a file its caller marks (`CommitOptions { journal: true, .. }` to
+`Session::commit_with`), happens whole or not at all. A commit of one other
+file is a single rename and does not use any of this. Order:
 
 1. Each new text is staged: a synced hidden file beside its target
    (`.<name>.rw-tmp-stage-<pid>-<n>`).
@@ -105,9 +105,72 @@ does not use any of this. Order:
   a writer opens the project it reads the files as the crash left them.
 - Library files an import adds are written before the commit and are not in
   the journal.
-- `HistoryStep.kind` is absent on ordinary steps and nothing acts on it yet.
+- `HistoryStep.kind` is absent on ordinary steps. `fill` marks the row of a
+  part built after the fact (below); the app's undo steps over it.
 - Tests stop a commit at every boundary with `journal::on_point`
   (`session/journal_tests.rs`), which exists in test builds only.
+
+## Custom parts (`session/parts/`)
+
+What a part comes out as is a row of `parts/parts.lock.toml`
+([part-documents.md](part-documents.md#the-part-lock)). The kernel that makes
+it is slow and may be missing, so there are two ways for a row to get there.
+
+**With its edit.** The commands of `replayable` (`model_patch`,
+`project_rename`, `component_*`, `history_restore`) and `Session::edit_part`
+bring the rows they change, in the same step:
+
+1. Under the lock, `commit_with` works out the next state and which parts it
+   leaves without a row. If one is not in the cache it writes nothing and hands
+   out a `BuildTicket`.
+2. Without the lock, the ticket's parts are built into the cache, each after
+   the parts it is made with (`settle`). `model_get` and other edits go on.
+3. Under the lock again, **the command runs from the start** (`drive`). Its
+   preconditions are checked on the project as it is now, and its builds are
+   found in the cache unless something they depend on moved; then it is another
+   ticket. After three such moves it answers `busy`.
+
+`execute_shared` and `edit_part_shared` do this for a shared session; the
+dispatcher (`mcp/dispatch.rs`) must use them for any command in `replayable`.
+`Session::execute` and `Session::edit_part` do the same while holding `&mut`.
+
+A build that ends in a fault has written nothing. What the command then does:
+
+| Command | No worker, or one of another build | Crash, deadline, memory |
+|---|---|---|
+| part edit | refused | refused |
+| rocket edit | committed, parts pending, named in `warnings` | refused |
+| `history_restore` | committed, parts pending | committed, parts pending |
+
+**Later, in a fill.** Opening, a disk sync, `fmt`, and an import never build.
+They write the headers of the lock again (`refreshed`, called by `take_in` and
+`settle_parts`), in the step that records the change; a row that no longer fits
+is then pending in every evaluator. `PartFiller`, a thread beside the watcher,
+wakes on every session event, builds pending parts one by one without the lock,
+and commits each as a step of kind `fill`, if the part still has the key it was
+built for. It writes nothing while a source file does not parse. A build that
+ended in a fault is not tried again until the part's key changes
+(`Session::part_states` says `Failed`); a missing worker is asked for again at
+the next event. `Session::fill_parts` does one round in place.
+
+- A row the project has already is carried along: undoing to a state from before
+  a fill keeps the numbers of a part that did not change.
+- Rows nothing refers to go with the next commit that writes the lock. A pending
+  part keeps its old ones: an edit by hand is often taken back by hand.
+- A session that cannot write brings the headers in line in memory and serves
+  that text in `files()`, so the preview agrees with it (`lock_on_disk`
+  remembers what the disk has).
+- An edit that makes a part use itself is refused (`RW-E078`). A hand edit is
+  not: those parts read `cyclic` and have no row until it is undone.
+- `.rw/parts/<build key>.json` keeps every answer of the kernel (`cad/cache.rs`):
+  the newest 1000, never needed, only faster. Meshes are not kept yet.
+- **Another kernel.** A row built with another pin stays current. When nothing
+  is pending the filler builds such a part again and compares (`agree`): within
+  the tolerance nothing is written; otherwise the part `Differs`, and
+  `Session::accept_rebuilt` takes the new numbers as an ordinary step.
+- Tests: `session/parts/tests.rs` (a kernel in the process that can fail, or
+  change the project while it works), `tests/cad_worker.rs` (a real process),
+  and `crates/rw-wasm/tests/native_equiv.rs` (both evaluators).
 
 ## Lock and forwarding (D4; `lock.rs`, `forward.rs`)
 
@@ -333,6 +396,7 @@ the STEP kernel's statics under the worker thread.
 ## Verification
 
 ```
+cargo test -p rw-project --test cad_worker
 for f in layout:: session:: journal lock:: history::; do cargo test -p rw-project --lib $f; done
 cargo test -p rw-project --test watcher -- --test-threads=1
 cargo test -p rw-cli --test forward
