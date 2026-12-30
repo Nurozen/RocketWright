@@ -28,9 +28,9 @@ pub const WORKER_NAME: &str = "rw-cad-worker";
 /// the app, so nothing else passes.
 pub const PASSED_ENV: &[&str] = &["TMPDIR"];
 
-/// The kernel source this build expects its worker to be made from. The pin
-/// file lands with the worker; until then the two sides agree on this word.
-pub const KERNEL_PIN: &str = "unpinned";
+/// The kernel source this build expects its worker to be made from:
+/// `<tag>@<commit>` from `third_party/solidcraft/PIN`, read by the build script.
+pub const KERNEL_PIN: &str = env!("RW_CAD_PIN");
 
 /// What a worker process is for. Each role has one process, so an agent's long
 /// batch never blocks a person's dialog and a rebuild never blocks a drag.

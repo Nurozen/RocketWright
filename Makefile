@@ -291,7 +291,7 @@ step-kernel-cases:
 merge-gate: check-fast e2e
 
 # Clean-room and purity gate (M1.3, docs/dev/clean-room.md).
-audit:
+audit: cad-fetch
 	$(CARGO) xtask audit
 	$(CARGO) xtask audit --self-test
 
