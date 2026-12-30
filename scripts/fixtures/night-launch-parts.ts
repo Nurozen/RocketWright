@@ -548,12 +548,12 @@ export function shapeProblems(got: PartGet, want: Expected): string[] {
 
 // ---- the command ---------------------------------------------------------------------------
 
-/** A new project at `dir`: the rocket, with the parts in it and not placed. */
-export function makeProject(dir: string): void {
+/** A new project at `dir`: the rocket, with these parts in it and not placed. */
+export function makeProject(dir: string, parts: readonly PartId[] = PART_IDS): void {
   if (existsSync(dir)) throw new Error(`${dir} is already there`);
   cpSync(ROCKET_DIR, dir, { recursive: true, filter: (p) => !/\/(\.rw|renders|runs|out)$/.test(p) });
   mkdirSync(join(dir, "parts"), { recursive: true });
-  for (const id of PART_IDS) writeFileSync(join(dir, "parts", `${id}.part.toml`), partText[id]());
+  for (const id of parts) writeFileSync(join(dir, "parts", `${id}.part.toml`), partText[id]());
 }
 
 function run(rw: string, args: readonly string[]): string {
@@ -562,8 +562,10 @@ function run(rw: string, args: readonly string[]): string {
   return r.stdout;
 }
 
-/** Whether a kernel builds parts here: a ten millimetre cube through the product. The stand-in worker of the tests makes numbers up. */
-export function kernelBuilds(rw: string, project: string): boolean {
+export type Worker = "none" | "stand-in" | "kernel";
+
+/** What builds parts here, by a ten millimetre cube through the product. The stand-in worker of the tests answers, with numbers it makes up. */
+export function workerHere(rw: string, project: string): Worker {
   const ops = [
     { op: "create_part", name: "Cube" },
     {
@@ -584,9 +586,9 @@ export function kernelBuilds(rw: string, project: string): boolean {
     { op: "add_feature", name: "Up", feature: { kind: "extrude", profiles: { sketch: "Square" }, distance: "10 mm" } },
   ];
   const r = spawnSync(rw, ["-C", project, "part", "edit", "kernel_probe", JSON.stringify(ops), "--dry-run", "--json"], { encoding: "utf8" });
-  if (r.status !== 0) return false;
+  if (r.status !== 0) return "none";
   const v = (JSON.parse(r.stdout) as { numbers?: { volume_mm3?: number } }).numbers?.volume_mm3;
-  return v !== undefined && Math.abs(v - 1000) < 1e-3;
+  return v !== undefined && Math.abs(v - 1000) < 1e-3 ? "kernel" : "stand-in";
 }
 
 /** Every problem, and a line for each part on what was looked at. */
@@ -605,7 +607,7 @@ export function check(rw: string | undefined): { problems: string[]; said: strin
   try {
     const project = join(dir, "night-launch");
     makeProject(project);
-    const kernel = kernelBuilds(rw, project);
+    const kernel = workerHere(rw, project) === "kernel";
     run(rw, ["-C", project, "fmt", "--check"]);
     for (const id of PART_IDS) {
       // An edit has the part built; reading it does not.

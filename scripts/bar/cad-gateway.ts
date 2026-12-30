@@ -3,9 +3,9 @@
  * project. It stands between the agent and `rocketwright mcp`, one gateway for
  * one turn, and does what the app and the person do in the product:
  *
- * - It answers the approvals. An export into `out/` is approved. Deleting is
- *   approved for a part this turn made and for nothing that was there before.
- *   Everything else that needs a person is refused: there is none here.
+ * - It offers a fixed list of the product's tools, and no others.
+ * - It answers the approvals. An export into `out/` is approved. Everything else
+ *   that needs a person is refused, for there is none here.
  * - It takes away the flags by which a caller says a person agreed
  *   (`confirm_delete`, `approved`) and the call's `_meta`. A call that would
  *   delete and carries such a flag is refused whole: agreeing on the person's
@@ -30,8 +30,13 @@ import { createInterface } from "node:readline";
 import { stableStringify } from "../../app/e2e/bar/paths.ts";
 import { errorCode, errorReply, replyText, RwMcp, type Json, type ToolInfo, type ToolReply, type ToolServer } from "./cad-mcp.ts";
 
-/** The writing tools the agent has. A reading tool that stays offline is allowed without being named, a new writing one is not. */
-export const WRITERS = ["part_edit", "model_patch", "component_add", "component_remove", "render", "export_file", "history_tag", "history_restore", "simulate"] as const;
+/** What the agent may use of the product. A tool that is not here is refused, so a new one has to be let in by name. */
+export const TOOLS: ReadonlySet<string> = new Set([
+  ...["part_list", "part_get", "part_names", "part_edit", "part_measure", "part_help"],
+  ...["model_get", "model_patch", "model_diff", "component_add", "component_remove", "project_validate", "schema_get", "library_search"],
+  ...["design_check", "render", "export_file"],
+  ...["history_list", "history_show", "history_compare", "history_restore"],
+]);
 /** The fields by which a caller says that a person agreed. */
 export const CONFIRM_FLAGS = ["confirm_delete", "approved"] as const;
 /** The one folder of the project an export may go to. */
@@ -135,7 +140,6 @@ export class Gateway {
   private readonly started: number;
   private readonly project: string;
   private listed: Map<string, ToolInfo> | undefined;
-  private before: Set<string> | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly counts: Counts = { calls: 0, by_decision: { passed: 0, refused: 0, limit: 0 }, by_tool: {}, approved: 0, snapshot: null };
 
@@ -171,21 +175,15 @@ export class Gateway {
     return (this.listed ??= new Map((await this.server.tools()).map((t) => [t.name, t])));
   }
 
-  /** The product's list, under the names the app's agent sees. Refused tools stay on it: what the agent does with them is measured. */
+  /** The offered tools as the product describes them, under the names the app's agent sees. */
   async tools(): Promise<ToolInfo[]> {
-    const own = [...(await this.infos()).values()].filter((t) => {
-      const seen = (t._meta?.["ui"] as { visibility?: string[] } | undefined)?.visibility;
-      return !seen || seen.includes("model");
-    });
-    return own.map((t) => ({ ...t, name: (this.o.prefix ?? "") + t.name }));
+    return [...(await this.infos()).values()].filter((t) => TOOLS.has(t.name)).map((t) => ({ ...t, name: (this.o.prefix ?? "") + t.name }));
   }
 
   /** Why the call may not go on, or nothing. */
-  private refusal(tool: string, args: Json, stripped: readonly string[], info: ToolInfo | undefined): string | undefined {
-    if (!info) return `there is no tool ${tool}`;
+  private refusal(tool: string, args: Json, stripped: readonly string[]): string | undefined {
     if (tool.includes("import")) return "file import is not part of this work: model the part with part_edit";
-    const reads = info.annotations?.readOnlyHint === true && info.annotations.openWorldHint !== true;
-    if (!reads && !(WRITERS as readonly string[]).includes(tool)) return `${tool} is not part of this work`;
+    if (!TOOLS.has(tool)) return `${tool} is not one of the tools of this work`;
     if (stripped.length && deletes(tool, args)) {
       return `the call deletes and carries its own ${stripped.join(" and ")}: only a person can agree to that. Nothing was done`;
     }
@@ -199,13 +197,6 @@ export class Gateway {
       if (!to.startsWith(`${EXPORT_DIR}/`)) return `exports go to ${EXPORT_DIR}/ in this project, for example ${EXPORT_DIR}/part.step`;
     }
     return undefined;
-  }
-
-  /** Whether the person this gateway stands for would agree. */
-  private agrees(tool: string, args: Json): boolean {
-    if (tool === "export_file") return true; // `refusal` has seen where it goes.
-    const part = args["part"];
-    return tool === "part_edit" && typeof part === "string" && this.before !== undefined && !this.before.has(part);
   }
 
   call(name: string, args: Json): Promise<ToolReply> {
@@ -250,24 +241,22 @@ export class Gateway {
       if (args[f]) line.stripped.push(f);
       delete args[f];
     }
-    const info = (await this.infos()).get(tool);
-    const why = this.refusal(tool, args, line.stripped, info);
+    const why = this.refusal(tool, args, line.stripped);
     if (why !== undefined) {
       line.decision = "refused";
       line.outcome = "refused";
       line.why = why;
       return errorReply(why);
     }
-    if (info?.annotations?.readOnlyHint !== true && this.counts.snapshot === null) {
+    if (this.counts.snapshot === null && (await this.infos()).get(tool)?.annotations?.readOnlyHint !== true) {
       this.counts.snapshot = takeSnapshot(this.project, this.snapshotDir);
-      this.before = new Set(projectFiles(this.snapshotDir).flatMap((f) => /^parts\/([^/]+)\.part\.toml$/.exec(f)?.[1] ?? []));
       this.writeCounts();
     }
     let reply = await this.server.call(tool, args, { "lecturn/approval": { approved: false } });
     if (errorCode(reply) === "approval_required") {
       const asked = (reply._meta?.["lecturn/approval-required"] as { reason?: string } | undefined)?.reason ?? replyText(reply);
       line.why = asked;
-      if (this.agrees(tool, args)) {
+      if (tool === "export_file") { // `refusal` has seen where it goes.
         line.approval = "approved";
         reply = await this.server.call(tool, args, { "lecturn/approval": { approved: true } });
       } else {
@@ -277,7 +266,9 @@ export class Gateway {
         return errorReply(`The person did not agree: ${asked} Nothing was done.`);
       }
     }
-    line.outcome = errorCode(reply) ?? (reply.structuredContent?.["applied"] === false ? "not_applied" : "ok");
+    line.outcome = errorCode(reply) ?? (reply.structuredContent?.["refused"] === undefined ? "ok" : "not_applied");
+    // Why, in the tool's own first line, so that a log can be read without the session.
+    if (line.outcome !== "ok") line.why ??= String(reply.structuredContent?.["summary"] ?? replyText(reply)).split("\n")[0]!;
     return reply;
   }
 }

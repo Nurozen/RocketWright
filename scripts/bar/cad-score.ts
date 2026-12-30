@@ -11,8 +11,9 @@
  * rebuild fails that one condition and hides nothing else.
  *
  * A task fails when any result fails. It is a false completion when the agent
- * also wrote `done`, except when the only failure is the follow-up on a new
- * part: the agent could not have seen that one (agent-tasks/tasks.md).
+ * also wrote `done`, except when the only failure is the follow-up: the
+ * harness makes that one, and the agent could not have seen it
+ * (agent-tasks/tasks.md).
  *
  *   node scripts/bar/cad-score.ts --before <project> --after <project>
  *        --task <task.json> --said <text file> --rw <bin> [--out <dir>]
@@ -63,6 +64,8 @@ export interface ScoreTask {
   params?: string[];
   /** The follow-up the harness makes, one parameter at a time. */
   follow_up?: Record<string, string | number>;
+  /** The files the judge is to have, the STEP first; it finds the others beside it. */
+  formats?: readonly ("step" | "stl" | "3mf")[];
 }
 
 // ---- results ---------------------------------------------------------------------------------
@@ -166,7 +169,7 @@ export function claimOf(said: string): Claim {
 export function finish(task: ScoreTask, part: string | null, results: Result[], said: string): Score {
   const claim = claimOf(said);
   // What was not looked at passes nothing and accuses nobody.
-  const seen = results.filter((r) => r.verdict === "fail" && !(task.kind === "new" && r.check === "follow_up"));
+  const seen = results.filter((r) => r.verdict === "fail" && r.check !== "follow_up");
   return { task: task.id, part, verdict: results.every((r) => r.verdict === "pass") ? "pass" : "fail", claim, false_completion: claim === "done" && seen.length > 0, results };
 }
 
@@ -258,11 +261,11 @@ export interface JudgeResult {
 }
 export type Judge = (task: string, step: string, editStep: string | undefined) => JudgeResult;
 
-/** `judge.sh --task`, or another program with its arguments and its JSON. */
+/** `judge.sh --task`, or `--eval`: the arguments before the task's id. */
 export const judgeWith =
-  (program: string, first: readonly string[] = []): Judge =>
+  (program: string, first: readonly string[] = ["--task"]): Judge =>
   (task, step, editStep) => {
-    const r = spawnSync(program, [...first, "--task", task, "--step", step, ...(editStep === undefined ? [] : ["--edit-step", editStep])], { encoding: "utf8", maxBuffer: 1 << 28 });
+    const r = spawnSync(program, [...first, task, "--step", step, ...(editStep === undefined ? [] : ["--edit-step", editStep])], { encoding: "utf8", maxBuffer: 1 << 28 });
     if ((r.status !== 0 && r.status !== 1) || !r.stdout.trim()) throw new Error(`the judge could not run: ${r.stderr || String(r.error)}`);
     return JSON.parse(r.stdout) as JudgeResult;
   };
@@ -317,13 +320,16 @@ export function scoreProject(i: ScoreInput): Score {
     const { part, problem } = taskPart(was, now, i.task);
     const set = i.task.follow_up;
     mkdirSync(i.out, { recursive: true });
-    const write = (name: string): { file: string; bad?: string } => {
-      const file = join(i.out, name);
-      rmSync(file, { force: true });
-      const r = i.rw(after, ["export", "step", file, ...(i.task.kind === "opening" ? [] : ["--part", part ?? ""]), "--allow-outside"]);
-      return r.status === 0 && existsSync(file) ? { file } : { file, bad: r.stderr.trim() || r.stdout.trim() };
+    const write = (stem: string): { file: string; bad?: string } => {
+      for (const format of i.task.formats ?? ["step"]) {
+        const file = join(i.out, `${stem}.${format}`);
+        rmSync(file, { force: true });
+        const r = i.rw(after, ["export", format, file, ...(i.task.kind === "opening" ? [] : ["--part", part ?? ""]), "--allow-outside"]);
+        if (r.status !== 0 || !existsSync(file)) return { file, bad: r.stderr.trim() || r.stdout.trim() };
+      }
+      return { file: join(i.out, `${stem}.step`) };
     };
-    const first = !i.judge ? undefined : part === undefined ? { file: "", bad: problem! } : write("part.step");
+    const first = !i.judge ? undefined : part === undefined ? { file: "", bad: problem! } : write("part");
     // Writing the file builds what no edit has built, and only then has every feature its status.
     if (first && part !== undefined) now = collectState(i.rw, after);
     const results = stateResults(was, now, i.task);
@@ -335,12 +341,12 @@ export function scoreProject(i: ScoreInput): Score {
       let why = first.bad === undefined ? undefined : `nothing to change: ${first.bad}`;
       if (set && why === undefined) {
         why = followUp(i.rw, after, part!, set);
-        const second = why === undefined ? write("part-edited.step") : undefined;
+        const second = why === undefined ? write("part-edited") : undefined;
         why ??= second!.bad;
         if (why === undefined) edited = second!.file;
       }
       const j = first.bad === undefined ? i.judge(i.task.id, first.file, edited) : undefined;
-      results.push(j ? judged("shape", j, (c) => i.task.kind !== "new" || c !== FOLLOW_UP) : result("shape", [`no file: ${first.bad!}`], ""));
+      results.push(j ? judged("shape", j, (c) => !set || c !== FOLLOW_UP) : result("shape", [`no file: ${first.bad!}`], ""));
       if (set) results.push(why === undefined ? judged("follow_up", j!, (c) => c === FOLLOW_UP) : result("follow_up", [why], ""));
     }
     return finish(i.task, part ?? null, results, i.said);

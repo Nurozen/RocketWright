@@ -33,7 +33,7 @@ class Server implements ToolServer {
       return Promise.resolve({ isError: true, _meta: { "rw/error": { code: "approval_required" }, "lecturn/approval-required": { reason: "A person has to agree." } } });
     }
     if (name === "part_edit") writeFileSync(join(this.project, "parts", `${String(args["part"])}.part.toml`), "written");
-    return Promise.resolve({ structuredContent: name === "part_edit" ? { applied: ops.length > 0 } : {} });
+    return Promise.resolve({ structuredContent: name === "part_edit" ? (ops.length > 0 ? { applied: true } : { applied: false, refused: { reason: "op" } }) : {} });
   }
 }
 
@@ -107,13 +107,14 @@ it("refuses a delete that carries its own agreement, and strips the flag from an
   expect(server.got[0]!.args).toEqual(edit("old", { op: "set_param" }));
 });
 
-it("agrees to deleting a part this turn made, never one that was there", async () => {
+it("agrees to no delete, whoever made the part", async () => {
   const g = gateway();
   await g.call("part_edit", edit("new", { op: "create_part" }));
-  expect((await g.call("part_edit", edit("new", { op: "delete_part" }))).isError).toBeUndefined();
-  expect(last(g)).toMatchObject({ approval: "approved", decision: "passed" });
-  expect((await g.call("part_edit", edit("old", { op: "delete_part" }))).isError).toBe(true);
-  expect(last(g)).toMatchObject({ approval: "refused", decision: "refused" });
+  for (const part of ["new", "old"]) {
+    expect((await g.call("part_edit", edit(part, { op: "delete_part" }))).isError, part).toBe(true);
+    expect(last(g)).toMatchObject({ approval: "refused", decision: "refused", why: "A person has to agree." });
+  }
+  expect(server.got.every((c) => JSON.stringify(c.meta) === JSON.stringify({ "lecturn/approval": { approved: false } }))).toBe(true);
 });
 
 it("has the snapshot before the first write arrives, and only one", async () => {
@@ -173,9 +174,8 @@ it("counts what it logs, and stops at its limits", async () => {
   expect(auditTurn(out)).toHaveLength(3);
 });
 
-it("lists the product's tools under the app's names, without the ones only the window sees", async () => {
+it("offers its fixed list under the app's names", async () => {
   const names = (await gateway({ prefix: "rw_" }).tools()).map((t) => t.name);
   expect(names).toContain("rw_part_edit");
-  expect(names).toContain("rw_import_file");
-  expect(names).not.toContain("rw_render_picture");
+  for (const n of ["import_file", "cfd_import", "run_delete", "thrustcurve_search", "render_picture"]) expect(names).not.toContain(`rw_${n}`);
 });
