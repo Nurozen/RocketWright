@@ -203,7 +203,9 @@ def shared_volume(a, b):
     common, g = BRepAlgoAPI_Common(a, b), GProp_GProps()
     if not common.IsDone():
         raise ValueError("OpenCascade could not intersect two bodies")
-    BRepGProp.VolumeProperties_s(common.Shape(), g)
+    # The adaptive integrator, as judge_part.py uses: the default one reads a
+    # curved B-spline solid about 1 % heavy.
+    BRepGProp.VolumePropertiesGK_s(common.Shape(), g, 1e-9, False, True, True, False, False)
     return abs(g.Mass())
 
 
