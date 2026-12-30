@@ -23,6 +23,7 @@ use solidcraft_sketch::{PatternAlignment, Sketch};
 use crate::fault::{Code, Fault, each};
 use crate::names::Copies;
 use crate::place::{Frame, Line, Scene};
+use crate::shaping;
 use crate::sketch::{Curve, P2};
 use crate::vector::{V3, add, cross, dot, from_vec3, len, neg, scale, sub, turned, vec3};
 
@@ -58,6 +59,12 @@ pub struct Plan {
     pub first_side: Option<FirstSide>,
     /// For a hole: the way it goes.
     pub drill: Option<V3>,
+    /// The kernel's names of the faces a shell opens.
+    pub faces: Vec<String>,
+    /// For a loft: the document's sketches it goes through.
+    pub sections: Option<Vec<String>>,
+    /// For a split: the stored name of its body, and the plane.
+    pub divide: Option<(String, Frame)>,
 }
 
 /// An edge as the kernel stores one.
@@ -77,7 +84,7 @@ pub struct FirstSide {
 }
 
 impl Plan {
-    fn new(kind: FeatureKind) -> Plan {
+    pub fn new(kind: FeatureKind) -> Plan {
         Plan {
             helpers: Vec::new(),
             kind,
@@ -86,6 +93,9 @@ impl Plan {
             copies: None,
             first_side: None,
             drill: None,
+            faces: Vec::new(),
+            sections: None,
+            divide: None,
         }
     }
 }
@@ -108,16 +118,16 @@ impl<'a> Fields<'a> {
         given.ok_or_else(|| Fault::input(format!("`{field}` is not given")))
     }
 
-    fn helper(&self, n: u64) -> u64 {
+    pub fn helper(&self, n: u64) -> u64 {
         HELPERS + self.number * 256 + n
     }
 }
 
-fn mm(v: f64) -> Expr {
+pub fn mm(v: f64) -> Expr {
     Expr::from(format!("{v} mm"))
 }
 
-fn deg(v: f64) -> Expr {
+pub fn deg(v: f64) -> Expr {
     Expr::from(format!("{v} deg"))
 }
 
@@ -125,7 +135,7 @@ fn plain(v: f64) -> Expr {
     Expr::from(format!("{v}"))
 }
 
-fn plane_ref(f: &Frame) -> PlaneRef {
+pub fn plane_ref(f: &Frame) -> PlaneRef {
     PlaneRef::Custom {
         plane: Plane {
             origin: vec3(f.origin),
@@ -135,7 +145,7 @@ fn plane_ref(f: &Frame) -> PlaneRef {
     }
 }
 
-fn direction(d: V3) -> Dir {
+pub fn direction(d: V3) -> Dir {
     Dir(vec3(d))
 }
 
@@ -155,11 +165,17 @@ pub fn plan(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
         Kind::CircularPattern => circular(f, scene),
         Kind::Mirror => mirror(f, scene).map(Some),
         Kind::Boolean => boolean(f, scene).map(Some),
+        Kind::Shell => shaping::shell(f, scene).map(Some),
+        Kind::Sweep => shaping::sweep(f, scene).map(Some),
+        Kind::Loft => shaping::loft(f, scene).map(Some),
+        Kind::Split => shaping::split(f, scene).map(Some),
+        Kind::Transform => shaping::transform(f, scene),
+        Kind::DeleteBody => shaping::delete_body(f, scene).map(Some),
         Kind::Sketch | Kind::Plane | Kind::Axis | Kind::Point | Kind::MateFrame => Ok(None),
     }
 }
 
-fn operation(name: &str) -> Operation {
+pub fn operation(name: &str) -> Operation {
     match name {
         "add" | "union" => Operation::Join,
         "remove" | "subtract" => Operation::Cut,
@@ -173,7 +189,7 @@ fn bodies(list: &[Reference], scene: &Scene<'_>) -> Result<Vec<String>, Fault> {
     each(list, |r| Ok(scene.at(scene.body(r)?).name.clone()))
 }
 
-fn body_names(list: &[Reference], scene: &Scene<'_>) -> Result<Vec<BodyName>, Fault> {
+pub fn body_names(list: &[Reference], scene: &Scene<'_>) -> Result<Vec<BodyName>, Fault> {
     Ok(bodies(list, scene)?
         .into_iter()
         .map(BodyName::from)
@@ -182,7 +198,7 @@ fn body_names(list: &[Reference], scene: &Scene<'_>) -> Result<Vec<BodyName>, Fa
 
 /// The sketch the feature's profiles are from: the plane it lies on, what is
 /// drawn, and which regions.
-fn profiles(f: &Fields<'_>, scene: &Scene<'_>) -> Result<(Frame, Sketch, ProfileSel), Fault> {
+pub fn profiles(f: &Fields<'_>, scene: &Scene<'_>) -> Result<(Frame, Sketch, ProfileSel), Fault> {
     let p = (f.feature.profiles()).ok_or_else(|| Fault::input("`profiles` is not given"))?;
     let Some((frame, drawing)) = scene.made.drawings.get(&p.sketch) else {
         return Err(Fault::input(format!("there is no sketch `{}`", p.sketch)));
@@ -652,6 +668,14 @@ fn picked(spots: &[(usize, usize)], scene: &Scene<'_>) -> Result<Vec<PickedEdge>
     Ok(out)
 }
 
+/// The body all the edges are on. A split leaves edges in two bodies that the
+/// kernel calls the same, and it needs to be told which body is meant.
+fn only_body(spots: &[(usize, usize)], scene: &Scene<'_>) -> Option<BodyName> {
+    let (first, _) = spots.first()?;
+    let one = spots.iter().all(|(b, _)| b == first);
+    one.then(|| BodyName::from(scene.at(*first).name.clone()))
+}
+
 fn overflow(f: &Fields<'_>) -> FilletOverflow {
     match f.choice("overflow") {
         "roll_past" => FilletOverflow::RollPast,
@@ -660,12 +684,13 @@ fn overflow(f: &Fields<'_>) -> FilletOverflow {
 }
 
 fn fillet(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
-    let edges = picked(&edges(f, scene)?, scene)?;
+    let spots = edges(f, scene)?;
+    let edges = picked(&spots, scene)?;
     let mut plan = Plan::new(FeatureKind::Fillet {
         faces: Vec::new(),
         edges: edges.iter().map(|e| Position(vec3(e.at))).collect(),
         radius: mm(f.number("radius")),
-        body: None,
+        body: only_body(&spots, scene),
         style: FilletStyle::Constant,
         fit: FilletFit::Exact,
         corner: FilletCorner::Rolling,
@@ -690,7 +715,7 @@ fn chamfer(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         distance2: (size == "two_distances").then(|| mm(f.number("second_distance"))),
         angle: (size == "distance_angle").then(|| deg(f.number("angle"))),
         flip: false,
-        body: None,
+        body: only_body(&spots, scene),
         tangent_chain: f.flag("tangent_chain"),
         measure: ChamferMeasure::Exact,
         corner: ChamferCorner::Mitre,

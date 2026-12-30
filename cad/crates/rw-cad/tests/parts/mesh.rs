@@ -64,7 +64,7 @@ fn bar(n: usize, operation: &str, at: [f64; 3]) -> Vec<String> {
 }
 
 /// The mesh of the one body, with everything about it that must hold.
-fn checked(what: &str, built: &Built, chord: f64) -> MeshFile {
+pub fn checked(what: &str, built: &Built, chord: f64) -> MeshFile {
     let mut meshes = built.meshes(chord).unwrap();
     assert_eq!(meshes.len(), 1, "{what}");
     let m = meshes.remove(0).1;

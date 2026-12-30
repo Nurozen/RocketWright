@@ -8,8 +8,10 @@
 //! trusted.
 //!
 //! Volumes are integrated exactly, which costs as much as building the
-//! features, so only blends, booleans of bodies and intersections, where a
-//! wrong answer most often fits in the old box, are weighed at every step. A
+//! features, so extrusions, revolutions and holes are not weighed; blends,
+//! booleans of bodies, intersections and everything that sweeps, lofts,
+//! hollows, splits or moves are, because there a wrong answer most often fits
+//! in the box of the right one. A
 //! pattern of features can add, cut and split at once, so of it only
 //! the solids themselves are checked.
 
@@ -44,6 +46,12 @@ pub struct Asked<'a> {
     pub tools: usize,
     /// Copies are joined into the bodies they are made from.
     pub join: bool,
+    /// A transform that leaves the bodies and moves copies.
+    pub copy: bool,
+    /// How many bodies a transform or a deletion is given.
+    pub bodies: usize,
+    /// A shell whose walls lie inside the body.
+    pub inside: bool,
 }
 
 impl Measured {
@@ -130,6 +138,21 @@ fn inside(inner: Option<(V3, V3)>, outer: Option<(V3, V3)>) -> bool {
     (0..3).all(|i| a[i] >= lo[i] - slack && b[i] <= hi[i] + slack)
 }
 
+/// Refuses a new or changed body with more material than its own box holds.
+fn fills_its_box(before: &[Measured], after: &[Measured]) -> Result<(), Fault> {
+    for m in after
+        .iter()
+        .filter(|a| !before.iter().any(|b| a.is_same(b)))
+    {
+        let room: f64 = (0..3).map(|i| m.max[i] - m.min[i]).product();
+        let volume = m.mass()?.volume;
+        if volume > room * (1.0 + 1e-6) + 1e-6 {
+            return Err(suspect(format!("{volume:.3} mm³ in a box of {room:.3}")));
+        }
+    }
+    Ok(())
+}
+
 /// Compares the model before and after a feature with what the feature can do.
 ///
 /// # Errors
@@ -161,6 +184,75 @@ pub fn check(asked: &Asked<'_>, before: &[Measured], after: &[Measured]) -> Resu
         Ok(())
     };
     match (asked.kind, asked.operation) {
+        (Kind::Sweep | Kind::Loft, operation) => {
+            match operation {
+                "add" => puts_on()?,
+                "remove" => takes_away()?,
+                "intersect" if n1 == 0 => return Err(Fault::input("nothing is left of it")),
+                "intersect" if !inside(b1, b0) => {
+                    return Err(suspect("an intersection added material"));
+                }
+                "intersect" => {}
+                _ if n1 <= n0 || !inside(b0, b1) => return Err(suspect("no new body was made")),
+                _ => {}
+            }
+            let (grew, shrank, _) = weigh(before, after)?;
+            match operation {
+                "remove" | "intersect" if grew => Err(suspect("it added material")),
+                "add" | "new_body" if shrank => Err(suspect("it took material away")),
+                "add" if !grew => Err(Fault::input("it adds nothing to the part")),
+                _ => fills_its_box(before, after),
+            }
+        }
+        (Kind::Shell, _) => {
+            let (grew, shrank, _) = weigh(before, after)?;
+            if n1 < n0 {
+                return Err(suspect("a body is gone"));
+            }
+            if asked.inside && (grew || !inside(b1, b0)) {
+                return Err(suspect("hollowing the body out added material"));
+            }
+            if asked.inside && !shrank {
+                return Err(Fault::input(
+                    "the walls are so thick that nothing is hollow",
+                ));
+            }
+            if !asked.inside && idle {
+                return Err(suspect("nothing changed"));
+            }
+            Ok(())
+        }
+        (Kind::Split, _) => {
+            if n1 <= n0 {
+                return Err(Fault::input("the plane does not go through the body"));
+            }
+            let (grew, shrank, _) = weigh(before, after)?;
+            if grew || shrank {
+                return Err(suspect("the pieces do not add up to the body"));
+            }
+            Ok(())
+        }
+        (Kind::Transform, _) => {
+            let more = if asked.copy { asked.bodies } else { 0 };
+            if n1 != n0 + more {
+                return Err(suspect(format!("{n0} bodies became {n1}")));
+            }
+            let (grew, shrank, _) = weigh(before, after)?;
+            if shrank || grew != asked.copy {
+                return Err(suspect("moving a body changed its volume"));
+            }
+            Ok(())
+        }
+        (Kind::DeleteBody, _) => {
+            if n1 == 0 {
+                return Err(Fault::input("it takes everything away"));
+            }
+            let left = after.iter().all(|a| before.iter().any(|b| a.is_same(b)));
+            if n1 + asked.bodies != n0 || !left {
+                return Err(suspect("deleting a body changed another"));
+            }
+            Ok(())
+        }
         (Kind::Extrude | Kind::Revolve, "new_body") => {
             if n1 <= n0 || !inside(b0, b1) {
                 return Err(suspect("no new body was made"));

@@ -14,6 +14,7 @@ pub mod names;
 pub mod place;
 pub mod record;
 pub mod result;
+mod shaping;
 pub mod sketch;
 mod solids;
 mod trust;

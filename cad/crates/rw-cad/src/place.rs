@@ -195,6 +195,17 @@ impl<'a> Scene<'a> {
         Ok(frame.at(*p))
     }
 
+    /// The sketch and the id in it of a curve that is there.
+    pub fn curve<'r>(&self, r: &'r Reference) -> Result<(&'r str, &'r str), Fault> {
+        let (sketch, id) = r.name.split_once('/').ok_or_else(|| missing(r))?;
+        let ((_, d), _) = self.drawn(r)?;
+        if d.curves.contains_key(id) {
+            Ok((sketch, id))
+        } else {
+            Err(missing(r))
+        }
+    }
+
     /// A flat face's own plane: its outward normal, at the middle of its area.
     pub fn flat(&self, spot: Spot) -> Option<Frame> {
         let (b, f) = spot;
