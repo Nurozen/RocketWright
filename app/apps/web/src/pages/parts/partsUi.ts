@@ -64,6 +64,8 @@ export interface Hover {
   /** Where on the view (CSS pixels). */
   x: number;
   y: number;
+  /** The arrow keys came here, so Enter picks it. */
+  keyed?: boolean;
 }
 
 export const PICK_FILTERS: readonly { id: PickFilter; label: string }[] = [
@@ -73,6 +75,12 @@ export const PICK_FILTERS: readonly { id: PickFilter; label: string }[] = [
   { id: "vertex", label: "Corners" },
   { id: "body", label: "Bodies" },
 ];
+
+export interface Naming {
+  of(kind: string, name: string): string | null;
+  /** The edge at a point of the part (mm), by its lasting name. */
+  edgeAt(at: readonly [number, number, number]): string | null;
+}
 
 export interface PartsUiState {
   view: StandardView;
@@ -90,6 +98,12 @@ export interface PartsUiState {
   madeBy: readonly string[];
   /** The material a part is weighed as, by the part's id: the document names none. */
   materials: Readonly<Record<string, string>>;
+  /** The canvas's words for what is on it; null where there is no canvas. */
+  naming: Naming | null;
+  /** The feature whose name is being typed over in the list. */
+  renaming: string | null;
+  /** The sheet of shortcuts is open. */
+  sheet: boolean;
 }
 
 export const DEFAULT_SECTION: SectionState = { on: false, axis: "y", at: null, flip: false };
@@ -106,13 +120,16 @@ export interface PartsUi {
   setMeasure(open: boolean): void;
   setMadeBy(features: readonly string[]): void;
   weighAs(part: string, material: string): void;
+  setNaming(naming: PartsUiState["naming"]): void;
+  setRenaming(feature: string | null): void;
+  setSheet(open: boolean): void;
   /** Apart from the rest: it changes with every move of the pointer. */
   hover: { get(): Hover | null; set(hover: Hover | null): void; subscribe(fn: () => void): () => void };
   subscribe(fn: () => void): () => void;
 }
 
 export function createPartsUi(): PartsUi {
-  let state: PartsUiState = { view: "iso", pose: standardPose("iso"), section: DEFAULT_SECTION, folded: null, filter: "any", box: false, measure: false, madeBy: [], materials: {} };
+  let state: PartsUiState = { view: "iso", pose: standardPose("iso"), section: DEFAULT_SECTION, folded: null, filter: "any", box: false, measure: false, madeBy: [], materials: {}, naming: null, renaming: null, sheet: false };
   let hover: Hover | null = null;
   const hovering = new Set<() => void>();
   const listeners = new Set<() => void>();
@@ -134,6 +151,9 @@ export function createPartsUi(): PartsUi {
       if (madeBy.join() !== state.madeBy.join()) set({ madeBy });
     },
     weighAs: (part, material) => set({ materials: { ...state.materials, [part]: material } }),
+    setNaming: (naming) => set({ naming }),
+    setRenaming: (renaming) => set({ renaming }),
+    setSheet: (sheet) => set({ sheet }),
     hover: {
       get: () => hover,
       set(next) {

@@ -220,7 +220,7 @@ describe("the menu on what is pointed at", () => {
   it("lists what applies to a face, a corner and the part", async () => {
     const { ui, store } = await openPage();
     await clickAt(thing("face", TOP).at, { button: 2 });
-    expect(menuLabels()).toEqual(["Select face", "Select other", "Select body", "Show Slab in the list", "View normal to", "Fit view", "Measure"]);
+    expect(menuLabels()).toEqual(["Select face", "Select other", "Select body", "Show Slab in the list", "Edit Slab…", "Appearance", "View normal to", "Fit view", "Measure"]);
     await click(menuItem("View normal to"));
     expect(canvas.look!.pose!.dir.map((x) => Math.round(x))).toEqual([0, 1, 0]);
     await clickAt(thing("face", TOP).at, { button: 2 });
@@ -228,7 +228,7 @@ describe("the menu on what is pointed at", () => {
     expect(ui.get().measure).toBe(true);
     expect(store.getState().parts.picks).toMatchObject([{ name: "Slab/z1" }]);
     await clickAt(nowhere, { button: 2 });
-    expect(menuLabels()).toEqual(["Clear selection", "Fit view", "Measure the selection", "Section"]);
+    expect(menuLabels()).toEqual(["Clear selection", "Fit view", "Appearance", "Measure the selection", "Section"]);
   });
 });
 

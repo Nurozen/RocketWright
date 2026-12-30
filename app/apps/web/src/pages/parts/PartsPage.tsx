@@ -130,6 +130,11 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
       {parts.problem !== null && dialog === null && (
         <Banner tone="danger" testId="parts.problem" className="rw-part-docs__banner" onDismiss={() => store.getState().parts.dismissProblem()}>
           <strong>{parts.problem.title}.</strong> <DiagnosticText text={parts.problem.messages.join(" ")} />
+          {parts.problem.force !== undefined && (
+            <button type="button" className="rw-part-link rw-part-docs__force" data-testid="parts.problem.force" onClick={() => void store.getState().parts.change(parts.problem!.force!.title, parts.problem!.force!.ops, parts.problem!.force!.label, true)}>
+              Do it all the same
+            </button>
+          )}
           {parts.problem.hint !== null && <span className="rw-part-docs__hint"> <DiagnosticText text={parts.problem.hint} /></span>}
         </Banner>
       )}

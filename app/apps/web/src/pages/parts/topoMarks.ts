@@ -13,7 +13,7 @@ import type { Topo } from "../../viewport/topo.ts";
 export type MarkRole = "made" | "pick" | "hover";
 
 const LOOK: Record<MarkRole, { color: number; opacity: number; ghost: number; width: number; order: number }> = {
-  made: { color: 0x3f8f88, opacity: 0.5, ghost: 0, width: 2.5, order: 1 },
+  made: { color: 0x3f9f96, opacity: 0.66, ghost: 0, width: 2.5, order: 1 },
   pick: { color: 0x2fa69b, opacity: 0.82, ghost: 0.16, width: 4, order: 2 },
   hover: { color: 0x7fe0d6, opacity: 0.62, ghost: 0.22, width: 4, order: 3 },
 };

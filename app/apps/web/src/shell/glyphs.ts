@@ -82,6 +82,9 @@ export const GLYPH_BODIES = {
   /** Measure a part (a ruler), and pick many things with a box. */
   measure: '<path d="M3 13.2L13.2 3l3.8 3.8L6.8 17z"/><path d="M5.6 10.6l1.6 1.6M8.2 8l2.4 2.4M10.8 5.4L12.4 7"/>',
   "box-select": '<path d="M3.5 6V3.5H6M9 3.5h2M14 3.5h2.5V6M16.5 9v2M3.5 9v2M3.5 14v2.5H6M9 16.5h2" /><path d="M12 12l5.2 1.8-2.3 1.1-1.1 2.3z"/>',
+  /** The list of shortcuts, and a handle that is dragged. */
+  keyboard: '<rect x="2.5" y="5" width="15" height="10" rx="1.6"/><path d="M5.5 8h.01M8.5 8h.01M11.5 8h.01M14.5 8h.01M5.5 11.8h.01M14.5 11.8h.01M8 11.8h4"/>',
+  grip: '<path d="M5 8h.01M10 8h.01M15 8h.01M5 12h.01M10 12h.01M15 12h.01" stroke-width="2.2"/>',
   /** Filter a list. */
   filter: '<path d="M3.5 4.5h13L11.6 10.4v5.1l-3.2-1.7v-3.4z"/>',
   /** Fold a side panel away, and bring it back. */

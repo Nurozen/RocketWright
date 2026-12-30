@@ -77,7 +77,9 @@ export function MeasurePanel({ store, ui, entry, model }: { store: AppStore; ui:
   const weighed = picks.length === 0 || (picks.length === 1 && picks[0]!.kind === "body");
 
   const [a, b] = picks;
-  const asks = picks.length <= 2 && model !== null && model.part === entry.id;
+  // The session measures the saved part, which is not what is on the canvas while it is rolled back or being changed.
+  const other = model !== null && !model.whole;
+  const asks = picks.length <= 2 && model !== null && !other && model.part === entry.id;
   const what = asks ? { ...(a === undefined ? {} : { a: measureRef(a, model) }), ...(b === undefined ? {} : { b: measureRef(b, model) }), ...(weighed && material !== null ? { density_kg_m3: material.density } : {}) } : null;
   const key = what === null || revision === null ? null : `${entry.id} ${revision} ${JSON.stringify(what)}`;
   useEffect(() => {
@@ -106,12 +108,13 @@ export function MeasurePanel({ store, ui, entry, model }: { store: AppStore; ui:
           <Icon name="close" size={16} />
         </button>
       </header>
-      {picks.length <= 2 && (
+      {other && <p className="rw-measure__hint">{store.getState().parts.dialog !== null ? "Accept or cancel the feature to measure the part." : "Roll to the end to measure the part."}</p>}
+      {!other && picks.length <= 2 && (
         <ul className="rw-measure__of" data-testid="parts.measure.of">
           {picks.length === 0 ? <li>Whole part</li> : picks.map((t, i) => <li key={i}>{words(t)}</li>)}
         </ul>
       )}
-      {picks.length > 2 ? (
+      {other ? null : picks.length > 2 ? (
         <p className="rw-measure__hint">{picks.length} things are picked. Pick one thing for its sizes, or two for the distance between them.</p>
       ) : (
         <div role="status" className="rw-measure__result">
@@ -141,7 +144,7 @@ export function MeasurePanel({ store, ui, entry, model }: { store: AppStore; ui:
           )}
         </div>
       )}
-      {weighed && materials.length > 0 && (
+      {!other && weighed && materials.length > 0 && (
         <label className="rw-measure__material">
           <span>Material</span>
           <span className="rw-select rw-select--native">
@@ -157,7 +160,7 @@ export function MeasurePanel({ store, ui, entry, model }: { store: AppStore; ui:
           </span>
         </label>
       )}
-      {picks.length === 0 && <p className="rw-measure__hint">Pick a face, an edge, a corner or a body for its own numbers; pick two for the distance and the angle between them.</p>}
+      {!other && picks.length === 0 && <p className="rw-measure__hint">Pick a face, an edge, a corner or a body for its own numbers; pick two for the distance and the angle between them.</p>}
     </section>
   );
 }

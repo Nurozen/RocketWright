@@ -5,7 +5,7 @@ import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { boxMesh, cameraAt } from "./topoFixture.ts";
 import { topoKey } from "./topo.ts";
-import { anchorOf, buildTopoIndex, neighbours, pickAt, pickBox, project, topoOf, type Hit } from "./topoPick.ts";
+import { anchorOf, buildTopoIndex, edgeAt, neighbours, pickAt, pickBox, project, topoOf, type Hit } from "./topoPick.ts";
 
 const names = (hits: readonly Hit[]) => hits.map((h) => `${h.topo.name}${h.visible ? "" : "?"}`);
 const block = boxMesh([-10, -10, -10], [10, 10, 10], "a");
@@ -111,5 +111,22 @@ describe("what a mesh file does not say", () => {
     expect(a.point.x).toBe(-10);
     expect(a.normal!.x).toBe(-1);
     expect(anchorOf(block.mesh, { kind: "edge", body: "a", index: 0, name: "" })!.point.toArray()).toEqual([0, -10, -10]);
+  });
+});
+
+describe("for a field that takes some kinds", () => {
+  it("finds only those", () => {
+    const index = buildTopoIndex([block]);
+    const corner = project(front, new THREE.Vector3(10, -10, 10))!;
+    expect(names(pickAt(index, front, corner.x - 1, corner.y + 1, { kinds: ["edge"] })).every((n) => n.startsWith("a/e"))).toBe(true);
+    expect(names(pickAt(index, front, 200, 150, { kinds: ["edge", "vertex"] })).filter((n) => !n.endsWith("?"))).toEqual([]);
+  });
+});
+
+describe("edgeAt", () => {
+  it("names the edge a point of the part lies on, and none for a point beside them", () => {
+    expect(edgeAt([block], [3, -10, 10])).toBe("a/ex01");
+    expect(edgeAt([block], [3, -10.1, 10])).toBe("a/ex01");
+    expect(edgeAt([block], [3, -10, 5])).toBeNull();
   });
 });

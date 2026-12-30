@@ -261,7 +261,7 @@ describe("the feature list", () => {
       ["f5", "failed"],
     ]);
     expect(qa("parts.feature")[1]!.title).toBe("Slab · Extrude · switched off");
-    expect(qa("parts.feature")[2]!.textContent).toContain("the edge is gone");
+    expect(qa("parts.feature")[2]!.textContent).toContain("The edge is gone.");
     await click(q("parts.features.filter"));
     await type(q("parts.features.query") as HTMLInputElement, "extrude");
     expect(qa("parts.feature").map((f) => f.dataset["feature"])).toEqual(["f4"]);

@@ -1,0 +1,310 @@
+/**
+ * The open part's features in the order they are built, with the rollback bar
+ * among them. Rows are chosen, opened, renamed in place, dragged to another
+ * place and switched off here; the bar shows the part as it stood where it is.
+ */
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Icon } from "../../shell/Icon.tsx";
+import { NO_RAIL_MATCHES } from "../../shell/railSearch.ts";
+import { useAppState, type AppStore } from "../../state/store.ts";
+import { Menu } from "../../ui/Menu.tsx";
+import { explain } from "./featureText.ts";
+import { barMenu, featureMenu } from "./featureMenu.tsx";
+import { kindIcon, kindLabel, matchingFeatures, type PartDoc, type PartFeature } from "./model.ts";
+import { usePartsUi, type PartsUi } from "./partsUi.ts";
+import { useRowDrag } from "./useRowDrag.ts";
+
+/** The bar, where a feature's id is expected; no feature has it. */
+const BAR = "bar";
+
+/** Why a feature failed, for a person. */
+export const failure = (f: PartFeature, doc: PartDoc): string => explain(f, { fields: f.fields ?? {} }, doc).text;
+
+export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStore; ui: PartsUi; doc: PartDoc | null; folded: boolean; onFold: (folded: boolean) => void }) {
+  const selected = useAppState(store, (s) => s.parts.feature);
+  const dialog = useAppState(store, (s) => s.parts.dialog);
+  const bar = useAppState(store, (s) => s.parts.bar);
+  const rolling = useAppState(store, (s) => s.parts.rolling);
+  const { madeBy, renaming } = usePartsUi(ui);
+  const [query, setQuery] = useState<string | null>(null);
+  const [failing, setFailing] = useState(false);
+  const [barChosen, setBarChosen] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; of: string } | null>(null);
+  const features = doc?.features ?? [];
+  const failed = features.filter((f) => f.status === "failed").length;
+  const onlyFailed = failing && failed > 0;
+  const matching = matchingFeatures(features, folded ? "" : (query ?? ""));
+  const shown = onlyFailed ? matching.filter((f) => f.status === "failed") : matching;
+  const whole = shown.length === features.length;
+  const list = useRef<HTMLUListElement>(null);
+  const rows = useRef(new Map<string, HTMLLIElement>());
+  const parts = () => store.getState().parts;
+
+  // What made the pick shows, wherever the list had been scrolled to.
+  useEffect(() => {
+    const row = madeBy.length === 0 ? undefined : rows.current.get(madeBy.at(-1)!);
+    row?.scrollIntoView?.({ block: "nearest" });
+  }, [madeBy]);
+  useEffect(() => {
+    if (selected !== null) setBarChosen(false);
+  }, [selected]);
+  // So does the feature a dialog is about.
+  const about = dialog === null ? null : (dialog.feature ?? "");
+  useEffect(() => {
+    if (about !== null) list.current?.querySelector('[data-editing="true"], [data-draft="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [about]);
+
+  /** How many features stand above the bar. While a dialog is open the part is shown up to its feature. */
+  const above = dialog !== null && dialog.feature !== null ? features.findIndex((f) => f.id === dialog.feature) + 1 : bar === null ? features.length : features.findIndex((f) => f.id === bar) + 1;
+  const rollToRow = (n: number): void => parts().rollTo(n >= features.length ? null : n <= 0 ? "" : features[n - 1]!.id);
+
+  const { drag, start, dragged } = useRowDrag<string>({
+    list: () => list.current,
+    rows: () => features.flatMap((f) => rows.current.get(f.id) ?? []),
+    drop: (what, slot) => {
+      if (what === BAR) rollToRow(slot);
+      else void parts().moveFeature(what, slot === 0 ? "" : features[slot - 1]!.id);
+    },
+  });
+  // Between rows that are hidden there is no place to drop on.
+  const canDrag = whole && !folded && dialog === null && renaming === null;
+
+  // One row takes Tab: the chosen one, else the first.
+  const tabStop = shown.some((f) => f.id === selected) ? selected : (shown[0]?.id ?? null);
+  const select = (id: string | null) => parts().selectFeature(id);
+  const focusRow = (id: string | undefined) => (id === undefined ? undefined : rows.current.get(id)?.focus());
+  const move = async (f: PartFeature, by: 1 | -1): Promise<void> => {
+    const at = features.indexOf(f);
+    if (parts().busy || (by === -1 ? at === 0 : at === features.length - 1)) return;
+    await parts().moveFeature(f.id, by === -1 ? (features[at - 2]?.id ?? "") : features[at + 1]!.id);
+    focusRow(f.id);
+  };
+  const onRowKey = (e: KeyboardEvent, f: PartFeature, index: number) => {
+    if (e.target !== e.currentTarget) return;
+    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (step !== 0 && e.altKey) {
+      e.preventDefault();
+      if (dialog === null) void move(f, step);
+      return;
+    }
+    const to = step !== 0 ? index + step : e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1 : null;
+    if (to !== null) {
+      e.preventDefault();
+      const next = shown[Math.max(0, Math.min(shown.length - 1, to))];
+      if (next === undefined) return;
+      // Walking the list while a dialog is open chooses nothing for it.
+      if (dialog === null) select(next.id);
+      focusRow(next.id);
+    } else if (e.key === "Escape") {
+      if (dialog !== null) return;
+      select(null);
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (e.key === "Enter" && dialog === null && f.id === selected) void parts().editFeature(f.id);
+      else select(f.id);
+    } else if (dialog === null && e.key === "F2") {
+      e.preventDefault();
+      ui.setRenaming(f.id);
+    } else if (dialog === null && (e.key === "Delete" || e.key === "Backspace")) {
+      e.preventDefault();
+      if (!parts().busy) void parts().deleteFeature(f.id);
+    } else if (dialog === null && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      select(f.id);
+      setMenu({ x: r.left + 24, y: r.bottom, of: f.id });
+    }
+  };
+  const onMenu = (e: MouseEvent, of: string): void => {
+    e.preventDefault();
+    if (dialog !== null) return;
+    if (of !== BAR) select(of);
+    setMenu({ x: e.clientX, y: e.clientY, of });
+  };
+  const barName = bar === null ? "at the end" : bar === "" ? "before the first feature" : `after ${features.find((f) => f.id === bar)?.name ?? ""}`;
+  const barRow =
+    folded || !whole || features.length === 0 || dialog !== null ? null : (
+      <li
+        key={BAR}
+        className="rw-rollback"
+        role="option"
+        aria-roledescription="rollback bar"
+        aria-label={`Rollback bar, ${barName}. Up and down arrows move it.`}
+        aria-selected={barChosen}
+        aria-busy={rolling ? true : undefined}
+        tabIndex={0}
+        data-testid="parts.rollback"
+        data-after={bar ?? undefined}
+        data-dragging={drag?.what === BAR ? "true" : undefined}
+        title="Drag to see the part as it stood earlier"
+        onPointerDown={(e) => start(BAR, e)}
+        onClick={() => {
+          if (dragged()) return;
+          select(null);
+          setBarChosen(true);
+        }}
+        onFocus={() => setBarChosen(true)}
+        onBlur={() => setBarChosen(false)}
+        onContextMenu={(e) => onMenu(e, BAR)}
+        onKeyDown={(e) => {
+          const to = e.key === "ArrowUp" ? above - 1 : e.key === "ArrowDown" ? above + 1 : e.key === "Home" ? 0 : e.key === "End" ? features.length : null;
+          if (to !== null) {
+            e.preventDefault();
+            rollToRow(to);
+          } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+            e.preventDefault();
+            const r = e.currentTarget.getBoundingClientRect();
+            setMenu({ x: r.left + 24, y: r.bottom, of: BAR });
+          }
+        }}
+      >
+        <Icon name="grip" size={16} />
+        <span>Rollback</span>
+        {rolling && <Icon name="spinner" size={14} className="rw-spin" />}
+      </li>
+    );
+  // The bar has another element's place when it moves; the focus goes with it.
+  useEffect(() => {
+    if (barChosen) list.current?.querySelector<HTMLElement>('[data-testid="parts.rollback"]')?.focus();
+  }, [bar]);
+
+  const menuOf = menu === null || menu.of === BAR ? null : (features.find((f) => f.id === menu.of) ?? null);
+  const draftRow = dialog !== null && dialog.feature === null && whole && (
+    <li key="draft" className="rw-nav-row rw-feature-row" role="presentation" data-testid="parts.feature.draft" data-draft="true">
+      <Icon name={kindIcon(dialog.kind)} size={20} />
+      {!folded && <span className="rw-feature-row__name">{dialog.name}</span>}
+    </li>
+  );
+  return (
+    <section className="rw-rail__nav rw-parts-rail__features" aria-label="Features" data-testid="parts.features">
+      <div className="rw-rail__nav-head">
+        {!folded && (
+          <>
+            <h2 className="rw-section-title" data-testid="rail.nav-title">
+              Features
+            </h2>
+            {failed > 0 && (
+              <button
+                type="button"
+                className="rw-feature-failed"
+                data-testid="parts.features.failed"
+                aria-pressed={onlyFailed}
+                aria-label={`${failed} failed. Show only ${failed === 1 ? "it" : "them"}`}
+                title={onlyFailed ? "Show every feature" : "Show only what failed"}
+                onClick={() => setFailing(!onlyFailed)}
+              >
+                <Icon name="alert" size={14} />
+                {failed} failed
+              </button>
+            )}
+            <button type="button" className="rw-icon-button" data-testid="parts.features.filter" aria-label="Filter features" title="Filter features" aria-pressed={query !== null} onClick={() => setQuery((q) => (q === null ? "" : null))}>
+              <Icon name="filter" size={18} />
+            </button>
+          </>
+        )}
+        <button type="button" className="rw-icon-button" data-testid="parts.fold" aria-label={folded ? "Unfold the panels" : "Fold the panels"} title={folded ? "Unfold the panels" : "Fold the panels"} aria-expanded={!folded} onClick={() => onFold(!folded)}>
+          <Icon name={folded ? "panel-open" : "panel-close"} size={18} />
+        </button>
+      </div>
+      {!folded && query !== null && <input className="rw-rail__search" type="search" placeholder="Filter features" aria-label="Filter features by name or kind" data-testid="parts.features.query" value={query} autoFocus onChange={(e) => setQuery(e.currentTarget.value)} />}
+      <ul ref={list} className="rw-list rw-parts-rail__list" role="listbox" aria-label="Features" data-testid="parts.features.list" data-dragging={drag !== null ? "true" : undefined}>
+        {above === 0 && barRow}
+        {above === 0 && draftRow}
+        {shown.flatMap((f, i) => {
+          const at = features.indexOf(f);
+          const rolled = at >= above;
+          const said = f.status === "failed" && doc !== null ? failure(f, doc) : null;
+          const title = `${f.name} · ${kindLabel(f.kind)}${said !== null ? ` · ${said}` : f.status === "suppressed" ? " · switched off" : rolled ? " · switched off by the rollback bar" : ""}`;
+          const row = (
+            <li
+              key={f.id}
+              ref={(el) => {
+                if (el === null) rows.current.delete(f.id);
+                else rows.current.set(f.id, el);
+              }}
+              className="rw-nav-row rw-feature-row"
+              role="option"
+              tabIndex={f.id === tabStop ? 0 : -1}
+              data-testid="parts.feature"
+              data-feature={f.id}
+              data-kind={f.kind}
+              data-status={f.status}
+              data-rolled={rolled ? "true" : undefined}
+              data-editing={dialog?.feature === f.id ? "true" : undefined}
+              data-made={madeBy.includes(f.id) ? "true" : undefined}
+              data-dragging={drag?.what === f.id ? "true" : undefined}
+              data-drop={drag === null ? undefined : drag.slot === at ? "before" : drag.slot === features.length && at === features.length - 1 ? "after" : undefined}
+              aria-selected={f.id === selected}
+              aria-label={title}
+              title={title}
+              onPointerDown={(e) => canDrag && start(f.id, e)}
+              onClick={() => {
+                if (!dragged()) select(f.id);
+              }}
+              onDoubleClick={() => {
+                if (dialog === null && renaming === null) void parts().editFeature(f.id);
+              }}
+              onContextMenu={(e) => onMenu(e, f.id)}
+              onKeyDown={(e) => onRowKey(e, f, i)}
+            >
+              <Icon name={kindIcon(f.kind)} size={20} />
+              {!folded && (
+                <span className="rw-feature-row__text">
+                  {renaming === f.id ? <NameField store={store} ui={ui} feature={f} onDone={() => setTimeout(() => focusRow(f.id))} /> : <span className="rw-feature-row__name">{f.name}</span>}
+                  {said !== null && <span className="rw-feature-row__message">{said}</span>}
+                </span>
+              )}
+              {f.status === "failed" && <Icon name="alert" size={14} className="rw-feature-row__alert" />}
+            </li>
+          );
+          return at === above - 1 ? [row, barRow, draftRow] : [row];
+        })}
+      </ul>
+      {!folded && doc !== null && features.length === 0 && dialog === null && <p className="rw-rail__empty">No features yet.</p>}
+      {!folded && features.length > 0 && shown.length === 0 && <p className="rw-rail__empty">{NO_RAIL_MATCHES}</p>}
+      <Menu
+        open={menu !== null && (menu.of === BAR || menuOf !== null)}
+        anchor={menu}
+        onClose={() => setMenu(null)}
+        label={menuOf?.name ?? "Rollback bar"}
+        testId="parts.feature-menu"
+        items={menu === null || doc === null ? [] : menu.of === BAR ? barMenu(store) : menuOf === null ? [] : featureMenu({ store, ui, doc, feature: menuOf })}
+      />
+    </section>
+  );
+}
+
+/** The name, typed over where it stands. */
+function NameField({ store, ui, feature, onDone }: { store: AppStore; ui: PartsUi; feature: PartFeature; onDone: () => void }) {
+  const [text, setText] = useState(feature.name);
+  const over = useRef(false);
+  const finish = (save: boolean): void => {
+    if (over.current) return;
+    over.current = true;
+    ui.setRenaming(null);
+    if (save) void store.getState().parts.renameFeature(feature.id, text);
+    onDone();
+  };
+  return (
+    <input
+      className="rw-feature-row__input"
+      data-testid="parts.feature.name"
+      aria-label={`Name of ${feature.name}`}
+      value={text}
+      autoFocus
+      spellCheck={false}
+      autoComplete="off"
+      onFocus={(e) => e.currentTarget.select()}
+      onChange={(e) => setText(e.currentTarget.value)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Enter") finish(true);
+        else if (e.key === "Escape") finish(false);
+      }}
+    />
+  );
+}

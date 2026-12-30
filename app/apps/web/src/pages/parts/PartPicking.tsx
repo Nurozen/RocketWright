@@ -8,11 +8,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useAppState, type AppStore } from "../../state/store.ts";
-import { topoKey, type Topo } from "../../viewport/topo.ts";
-import { anchorOf, pickAt, pickBox, project, topoOf, type PickCamera, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
+import type { FeatureDialog } from "../../state/types.ts";
+import { topoKey, type Topo, type TopoKind } from "../../viewport/topo.ts";
+import { anchorOf, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
 import { Menu } from "../../ui/Menu.tsx";
 import { overlayOpen } from "../assembly/partOps.ts";
 import type { PreviewView } from "../fabricate/previewView.ts";
+import { refKey, refsOf, shownFields } from "./featureForm.ts";
 import type { PartDoc, PartEntry } from "./model.ts";
 import { inUnits } from "./partUnits.ts";
 import { sectionPlane, type PartScene } from "./partScene.ts";
@@ -32,7 +34,19 @@ export interface PickModel {
   index: TopoIndex;
   bodies: readonly TopoBody[];
   words: Words;
+  /** What is drawn, when that is not what is picked on: the result of the change on show. */
+  drawn: { index: TopoIndex; words: Words } | null;
+  /** It is the part as it is saved, so the session can measure it. */
+  whole: boolean;
 }
+
+/** The things of a mesh that a dialog's references name. */
+function referred(dialog: FeatureDialog, index: TopoIndex): Topo[] {
+  const wanted = new Set(shownFields(dialog.form, dialog.values).flatMap((f) => (f.type === "refs" ? refsOf(dialog.values[f.key]).map(refKey) : [])));
+  return wanted.size === 0 ? [] : KINDS.flatMap((k) => topoOf(index, k)).filter((t) => t.name !== "" && wanted.has(`${t.kind} ${t.name}`));
+}
+
+const KINDS = ["face", "edge", "vertex", "body"] as const;
 
 interface Drag {
   x0: number;
@@ -57,19 +71,33 @@ export interface PartPickingProps {
 export function PartPicking({ store, ui, entry, doc, model, view, host, frame, actions }: PartPickingProps) {
   const hover = useHover(ui);
   const { section, filter, box } = usePartsUi(ui);
-  const picks = useAppState(store, (s) => s.parts.picks);
-  const feature = useAppState(store, (s) => s.parts.feature);
+  const chosen = useAppState(store, (s) => s.parts.picks);
+  const dialog = useAppState(store, (s) => s.parts.dialog);
+  const selected = useAppState(store, (s) => s.parts.feature);
+  const feature = dialog === null ? selected : dialog.made;
+  // A dialog's references are its picks.
+  const picks = useMemo(() => (dialog === null || model === null ? chosen : referred(dialog, model.index)), [dialog, model, chosen]);
+  /** What the dialog's field takes; null when anything can be picked. */
+  const takes = useMemo((): readonly TopoKind[] | null => {
+    if (dialog === null) return null;
+    const field = dialog.form.fields.find((f) => f.key === dialog.active);
+    return field?.type === "refs" ? KINDS.filter((k) => field.takes.includes(k)) : [];
+  }, [dialog?.form, dialog?.active]);
   const units = useAppState(store, (s) => s.ui.units);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; hover: Hover | null } | null>(null);
   const [spoken, setSpoken] = useState("");
-  const live = useRef({ model, section, filter, box });
-  live.current = { model, section, filter, box };
+  const live = useRef({ model, section, filter, box, takes });
+  live.current = { model, section, filter, box, takes };
 
   const camera = useCallback((): PickCamera | null => view.current?.pickCamera() ?? null, [view]);
-  const options = useCallback(() => {
-    const { model: m, section: s, filter: f } = live.current;
-    return { filter: f, section: s.on && m !== null ? sectionPlane(m.scene.box, s) : null };
+  const options = useCallback((): PickOptions => {
+    const { model: m, section: s, filter: f, takes: t } = live.current;
+    const cut = s.on && m !== null ? sectionPlane(m.scene.box, s) : null;
+    if (t === null) return { filter: f, section: cut };
+    // The person's own filter still narrows what the field takes, unless that would leave nothing.
+    const one = t.length === 1 ? t[0]! : f !== "any" && t.includes(f) ? f : "any";
+    return { filter: one, kinds: t, section: cut };
   }, []);
   const look = useCallback(
     (x: number, y: number): Hover | null => {
@@ -97,7 +125,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
       return [e.clientX - r.left, e.clientY - r.top];
     };
     const down = (e: PointerEvent): void => {
-      if (press !== null) return;
+      // The handle over the view has its own drag.
+      if (press !== null || (e.target instanceof Element && e.target.closest("button") !== null)) return;
       const [x, y] = at(e);
       press = { x, y, button: e.button, box: e.button === 0 && (e.shiftKey || live.current.box), moved: false };
       if (!press.box) return;
@@ -175,13 +204,14 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   }, [host, ui, store, look, camera, options]);
 
   // What the pointer was over is another thing once the shape, the filter or the cut changes.
-  useEffect(() => ui.hover.set(null), [ui, model, filter, section]);
+  useEffect(() => ui.hover.set(null), [ui, model?.index, filter, section, takes]);
 
   /** Everything the filter leaves, for the arrow keys: faces, then edges, then corners. */
   const all = useMemo((): readonly Topo[] => {
     if (model === null) return [];
-    return (filter === "any" ? (["face", "edge", "vertex"] as const) : [filter]).flatMap((k) => topoOf(model.index, k));
-  }, [model, filter]);
+    const kinds = takes ?? (filter === "any" ? (["face", "edge", "vertex"] as const) : [filter]);
+    return kinds.flatMap((k) => topoOf(model.index, k));
+  }, [model, filter, takes]);
 
   // Keys of the focused view.
   useEffect(() => {
@@ -200,10 +230,10 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
         const anchor = mesh === undefined ? null : anchorOf(mesh, next);
         if (c === null || anchor === null) return;
         const p = project(c, anchor.point) ?? { x: c.w / 2, y: c.h / 2 };
-        const to: Hover = { stack: [{ topo: next, point: anchor.point, depth: 0, visible: true }], at: 0, ...p };
+        const to: Hover = { stack: [{ topo: next, point: anchor.point, depth: 0, visible: true }], at: 0, ...p, keyed: true };
         ui.hover.set(to);
         say(to);
-      } else if (e.key === "Enter" && h !== null) {
+      } else if (e.key === "Enter" && h !== null && (h.keyed === true || live.current.takes === null)) {
         e.preventDefault();
         store.getState().parts.pick(h.stack[h.at]!.topo);
       } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
@@ -239,13 +269,14 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   const over = hover?.stack[hover.at] ?? null;
   const made = useMemo((): readonly Topo[] => {
     if (model === null || feature === null) return [];
-    return topoOf(model.index, "face").filter((t) => model.words.of(t).maker === feature);
+    const { index, words } = model.drawn ?? model;
+    return topoOf(index, "face").filter((t) => words.of(t).maker === feature);
   }, [model, feature]);
 
   // The colours on the part itself.
   useEffect(() => {
     if (model === null) return;
-    model.scene.marks.set("made", made);
+    model.scene.made.set("made", made);
     view.current?.invalidate();
   }, [model, made, view]);
   useEffect(() => {
@@ -266,9 +297,9 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   // A rebuilt part keeps the picks it still has.
   useEffect(() => {
     if (model === null || model.part !== entry.id) return;
-    const { picks: held, setPicks } = store.getState().parts;
-    if (held.length === 0) return;
-    const now = new Map((["face", "edge", "vertex", "body"] as const).flatMap((k) => topoOf(model.index, k)).map((t) => [topoKey(t), t]));
+    const { picks: held, setPicks, dialog: open } = store.getState().parts;
+    if (held.length === 0 || open !== null) return;
+    const now = new Map(KINDS.flatMap((k) => topoOf(model.index, k)).map((t) => [topoKey(t), t]));
     const left = held.flatMap((t) => (t.name === "" ? [] : (now.get(topoKey(t)) ?? [])));
     setPicks(left);
   }, [model, entry.id, store]);

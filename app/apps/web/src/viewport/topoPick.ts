@@ -29,6 +29,8 @@ export type PickFilter = "any" | TopoKind;
 
 export interface PickOptions {
   filter?: PickFilter;
+  /** Only these, whatever the filter says: what a field takes. */
+  kinds?: readonly TopoKind[] | undefined;
   /** What is on the plane's negative side is cut away. */
   section?: THREE.Plane | null;
 }
@@ -221,7 +223,7 @@ function inSight(index: TopoIndex, c: PickCamera, p: THREE.Vector3, section: THR
 export function pickAt(index: TopoIndex, c: PickCamera, x: number, y: number, options: PickOptions = {}): Hit[] {
   const section = options.section ?? null;
   const filter = options.filter ?? "any";
-  const wants = (k: TopoKind): boolean => filter === "any" || filter === k;
+  const wants = (k: TopoKind): boolean => (filter === "any" || filter === k) && (options.kinds?.includes(k) ?? true);
   const ray = pointerRay(c, x, y);
   const hits = rayHits(index, ray, section);
   const stop = stopsAt(hits, ray, section);
@@ -340,7 +342,7 @@ function holds(a: Screen, b: Screen, c: Screen, x: number, y: number): boolean {
 export function pickBox(index: TopoIndex, c: PickCamera, box: Rect, mode: BoxMode, options: PickOptions = {}): Topo[] {
   const section = options.section ?? null;
   const filter = options.filter ?? "any";
-  const wants = (k: TopoKind): boolean => filter === "any" || filter === k;
+  const wants = (k: TopoKind): boolean => (filter === "any" || filter === k) && (options.kinds?.includes(k) ?? true);
   const r = { x0: Math.min(box.x0, box.x1), x1: Math.max(box.x0, box.x1), y0: Math.min(box.y0, box.y1), y1: Math.max(box.y0, box.y1) };
   const out: Topo[] = [];
   const v = new THREE.Vector3();
@@ -505,4 +507,26 @@ export function anchorOf(mesh: PartMeshFile, t: Topo): { point: THREE.Vector3; n
     if (area > best.area) best = { area, point: tri.getMidpoint(new THREE.Vector3()), normal: tri.getNormal(new THREE.Vector3()) };
   }
   return { point: best.point, normal: best.normal };
+}
+
+/** This far from an edge a point is still on it (mm): a mesh edge is a chain of chords. */
+const ON_EDGE_MM = 0.2;
+
+/** The edge through a point of the part, by its lasting name. */
+export function edgeAt(bodies: readonly TopoBody[], at: readonly [number, number, number]): string | null {
+  const p = new THREE.Vector3(...at);
+  const line = new THREE.Line3();
+  const near = new THREE.Vector3();
+  let best: { name: string; d: number } | null = null;
+  for (const { mesh } of bodies)
+    for (const e of mesh.edges) {
+      if (e.name === "") continue;
+      for (let i = 3; i < e.points.length; i += 3) {
+        line.start.fromArray(e.points as unknown as number[], i - 3);
+        line.end.fromArray(e.points as unknown as number[], i);
+        const d = line.closestPointToPoint(p, true, near).distanceTo(p);
+        if (d < (best?.d ?? ON_EDGE_MM)) best = { name: e.name, d };
+      }
+    }
+  return best?.name ?? null;
 }

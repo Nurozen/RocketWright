@@ -1,20 +1,151 @@
-/** The Parts page's tools, in the shell's toolbar row under the view. */
+/**
+ * The Parts page's tools, in the shell's toolbar row under the view: one for
+ * each kind of feature the document takes, in the order a part is made. A kind
+ * this page has no place for still gets its button, after the others.
+ */
+import { useEffect } from "react";
 import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
+import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
+import { Modal } from "../../ui/Modal.tsx";
+import { overlayOpen } from "../assembly/partOps.ts";
+import { kindIcon, kindLabel } from "./model.ts";
+import { pageKey } from "./PartPicking.tsx";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
+import { SHORTCUTS, TOOL_KEYS } from "./shortcuts.ts";
+
+type Tool = string | { label: string; icon: string; kinds: readonly string[] };
+
+const GROUPS: readonly (readonly Tool[])[] = [
+  ["sketch", "extrude", "revolve", "sweep", "loft"],
+  ["fillet", "chamfer", "shell"],
+  ["hole", { label: "Pattern", icon: "linear_pattern", kinds: ["linear_pattern", "circular_pattern"] }, "mirror", "boolean"],
+  [{ label: "Plane", icon: "plane", kinds: ["plane", "axis", "point", "mate_frame"] }],
+];
+const PLACED = new Set(GROUPS.flat().flatMap((t) => (typeof t === "string" ? [t] : t.kinds)));
+
+/** Why a sketch is not started here. */
+export const NO_SKETCH = "Drawing by hand is not here yet. Ask the agent to draw the sketch.";
 
 export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
   const open = useAppState(store, (s) => s.parts.open);
-  const { measure } = usePartsUi(ui);
+  const ready = useAppState(store, (s) => s.parts.doc !== null && s.parts.doc.part === s.parts.open);
+  const kinds = useAppState(store, (s) => s.parts.kinds);
+  const busy = useAppState(store, (s) => s.parts.busy);
+  const dialog = useAppState(store, (s) => s.parts.dialog);
+  const { measure, sheet } = usePartsUi(ui);
+  useEffect(() => {
+    if (open !== null) void store.getState().parts.readKinds();
+  }, [store, open]);
+
+  const known = new Map((kinds ?? []).map((k) => [k.name, k.summary]));
+  /** Why no tool can be used now. */
+  const held = !ready ? "The part is still being read" : dialog !== null ? `Accept or cancel ${dialog.name} first` : busy ? "A change is on its way" : null;
+  const make = (kind: string): void => void store.getState().parts.newFeature(kind);
+  const latest = { known, held, make };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !pageKey(e) || overlayOpen(document)) return;
+      if (e.key === "?") {
+        e.preventDefault();
+        ui.setSheet(true);
+        return;
+      }
+      const kind = !e.shiftKey ? undefined : Object.keys(TOOL_KEYS).find((k) => e.code === `Key${TOOL_KEYS[k]!.at(-1)!}`);
+      if (kind === undefined || latest.held !== null || !latest.known.has(kind)) return;
+      e.preventDefault();
+      latest.make(kind);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   if (open === null) return null;
+
+  const button = (kind: string) => {
+    const why = kind === "sketch" ? NO_SKETCH : held;
+    const key = TOOL_KEYS[kind];
+    const on = dialog?.kind === kind;
+    return (
+      <button
+        key={kind}
+        type="button"
+        className="rw-part-tool"
+        data-testid={`parts.tool.${kind}`}
+        aria-pressed={on ? true : undefined}
+        aria-disabled={why !== null && !on ? true : undefined}
+        title={why ?? `${known.get(kind) ?? kindLabel(kind)}${key === undefined ? "" : ` (${key})`}`}
+        onClick={() => why === null && make(kind)}
+      >
+        <Icon name={kindIcon(kind)} size={20} />
+        {kindLabel(kind)}
+      </button>
+    );
+  };
+  const groups = [...GROUPS, [...known.keys()].filter((k) => !PLACED.has(k))].flatMap((group) => {
+    const tools = group.flatMap((t) => {
+      if (typeof t === "string") return known.has(t) ? [button(t)] : [];
+      const has = t.kinds.filter((k) => known.has(k));
+      if (has.length < 2) return has.map(button);
+      if (held !== null) {
+        const on = dialog !== null && has.includes(dialog.kind);
+        return [
+          <button key={t.label} type="button" className="rw-part-tool" data-testid={`parts.tool.${t.icon}s`} aria-pressed={on ? true : undefined} aria-disabled={on ? undefined : true} title={held}>
+            <Icon name={kindIcon(t.icon)} size={20} />
+            {t.label}
+          </button>,
+        ];
+      }
+      return [
+        <MenuButton key={t.label} testId={`parts.tool.${t.icon}s`} label={t.label} className="rw-part-tool" items={has.map((k): MenuEntry => ({ id: k, label: kindLabel(k), icon: <Icon name={kindIcon(k)} size={18} />, onSelect: () => make(k) }))}>
+          <Icon name={kindIcon(t.icon)} size={20} />
+          <span className="rw-part-tool__menu">
+            {t.label}
+            <Icon name="chevron-down" size={12} />
+          </span>
+        </MenuButton>,
+      ];
+    });
+    return tools.length === 0 ? [] : [tools];
+  });
   return (
     <div className="rw-toolbar rw-part-tools" role="toolbar" aria-label="Part tools" data-rw-region="viewport-toolbar" data-testid="parts.tools">
+      {groups.map((tools, i) => (
+        <div key={i} className="rw-part-tools__group">
+          {i > 0 && <span className="rw-part-tools__sep" aria-hidden />}
+          {tools}
+        </div>
+      ))}
       <div className="rw-part-tools__group">
         <button type="button" className="rw-part-tool" data-testid="parts.tool.measure" aria-pressed={measure} title="Measure (M)" onClick={() => ui.setMeasure(!measure)}>
           <Icon name="measure" size={20} />
           Measure
         </button>
+        <button type="button" className="rw-part-tool rw-part-tool--small" data-testid="parts.tool.shortcuts" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)" onClick={() => ui.setSheet(true)}>
+          <Icon name="keyboard" size={20} />
+          Keys
+        </button>
       </div>
+      <Modal open={sheet} onClose={() => ui.setSheet(false)} title="Keyboard shortcuts" testId="parts.shortcuts" className="rw-shortcuts">
+        <div className="rw-shortcuts__groups">
+          {SHORTCUTS.map((g) => (
+            <section key={g.group}>
+              <h3>{g.group}</h3>
+              <dl>
+                {g.keys.map((k) => (
+                  <div key={k.keys + k.what} data-testid="parts.shortcut">
+                    <dt>
+                      <kbd>{k.keys}</kbd>
+                    </dt>
+                    <dd>{k.what}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
+        </div>
+      </Modal>
     </div>
   );
 }
