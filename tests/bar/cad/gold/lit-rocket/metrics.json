@@ -1,0 +1,4494 @@
+{
+ "about": "Gold numbers for the lit rocket. Millimetres and mm3 in each file's own axes. Made by make_metrics.py.",
+ "made_by": "SolidCraft 0.77.0 CLI, commit 9f5429a56d39794717010ffa9141cbd9dfb0bf26",
+ "stl_made_by": "coarsen_meshes.py from the STEP files, except led.stl, which is SolidCraft's own",
+ "parts": {
+  "sled": {
+   "step": {
+    "file": "sled.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     150.0,
+     58.0,
+     33.0
+    ],
+    "volume_mm3": 48731.11908,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -13.0
+    ],
+    "bbox_max_mm": [
+     150.0,
+     29.0,
+     20.0
+    ],
+    "centre_of_mass_mm": [
+     79.006532,
+     0.0,
+     -2.38207
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 48731.11908,
+      "centre_of_mass_mm": [
+       79.006532,
+       0.0,
+       -2.38207
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 51,
+    "surface_census": {
+     "Cylinder": 23,
+     "Plane": 28
+    },
+    "cylindrical_surfaces": 19,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       75.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       75.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       75.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       75.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.2,
+      "axis_point_mm": [
+       6.0,
+       0.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       -28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       75.0,
+       -19.0,
+       19.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       75.0,
+       19.0,
+       19.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       149.0,
+       -28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       149.0,
+       28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "sled.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     150.0,
+     58.0,
+     32.994607
+    ],
+    "triangles": 3100,
+    "volume_mm3": 48697.403136,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -12.994607
+    ],
+    "bbox_max_mm": [
+     150.0,
+     29.0,
+     20.0
+    ],
+    "centre_of_mass_mm": [
+     79.009255,
+     7.6e-05,
+     -2.377486
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 48697.403136,
+      "centre_of_mass_mm": [
+       79.009255,
+       7.6e-05,
+       -2.377486
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 9.0
+   },
+   "threemf": {
+    "file": "sled.3mf",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     150.0,
+     58.0,
+     32.999943
+    ],
+    "triangles": 75318,
+    "volume_mm3": 48734.669016,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -12.999943
+    ],
+    "bbox_max_mm": [
+     150.0,
+     29.0,
+     20.0
+    ],
+    "centre_of_mass_mm": [
+     79.002744,
+     -0.000522,
+     -2.383255
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 48734.669016,
+      "centre_of_mass_mm": [
+       79.002744,
+       -0.000522,
+       -2.383255
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 9.0
+   },
+   "images": [
+    "sled-top.png",
+    "sled-below.png"
+   ],
+   "expected_mass_kg": {
+    "value": 0.061889,
+    "basis": "volume x 1270 kg/m3 (PETG, printed solid)"
+   },
+   "trial_log": {
+    "solidcraft_volume_mm3": 48731.11908,
+    "bbox_min_mm": [
+     0,
+     -29,
+     -13
+    ],
+    "bbox_max_mm": [
+     150,
+     29,
+     20
+    ],
+    "file": "solidcraft-trial/log.md",
+    "faces": 47,
+    "occ_judge_txt_volume_mm3": 48731.1191,
+    "judge_txt_slicer_stl_volume_mm3": 48734.871094
+   },
+   "differences_from_trial": [
+    {
+     "number": "face count",
+     "from_files": 51,
+     "from_trial": 47,
+     "right": "both. SolidCraft counts touching faces on one cylinder once; the STEP file writes each rail and each rounded wall top as two half faces. cylindrical_surfaces uses SolidCraft's way of counting."
+    }
+   ]
+  },
+  "led": {
+   "step": {
+    "file": "led.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     16.6,
+     10.0,
+     1.9
+    ],
+    "volume_mm3": 82.260178,
+    "bbox_min_mm": [
+     0.0,
+     -5.0,
+     0.0
+    ],
+    "bbox_max_mm": [
+     16.6,
+     5.0,
+     1.9
+    ],
+    "centre_of_mass_mm": [
+     8.3,
+     0.0,
+     0.479044
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 82.260178,
+      "centre_of_mass_mm": [
+       8.3,
+       0.0,
+       0.479044
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 13,
+    "surface_census": {
+     "Cylinder": 1,
+     "Plane": 12
+    },
+    "cylindrical_surfaces": 1,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       8.3,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "led.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     16.6,
+     10.0,
+     1.9
+    ],
+    "triangles": 2048,
+    "volume_mm3": 82.270086,
+    "bbox_min_mm": [
+     0.0,
+     -5.0,
+     0.0
+    ],
+    "bbox_max_mm": [
+     16.6,
+     5.0,
+     1.9
+    ],
+    "centre_of_mass_mm": [
+     8.300011,
+     1e-06,
+     0.47918
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 82.270086,
+      "centre_of_mass_mm": [
+       8.300011,
+       1e-06,
+       0.47918
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 0.0
+   },
+   "images": [
+    "led.png"
+   ],
+   "expected_mass_kg": {
+    "value": 0.000498,
+    "basis": "length x 0.03 kg per metre, not the volume"
+   },
+   "trial_log": {
+    "solidcraft_volume_mm3": 82.260178,
+    "bbox_min_mm": [
+     0,
+     -5,
+     0
+    ],
+    "bbox_max_mm": [
+     16.6,
+     5,
+     1.9
+    ],
+    "file": "solidcraft-trial/log.md",
+    "centre_of_mass_mm": [
+     8.3,
+     0,
+     0.479044
+    ],
+    "faces": 13,
+    "cylinder_faces": 1,
+    "occ_judge_txt_volume_mm3": 82.2602,
+    "judge_txt_slicer_stl_volume_mm3": 82.270195
+   },
+   "differences_from_trial": []
+  },
+  "light-strip": {
+   "step": {
+    "file": "light-strip.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     265.6,
+     10.0,
+     1.9
+    ],
+    "volume_mm3": 1316.162842,
+    "bbox_min_mm": [
+     0.0,
+     -5.0,
+     0.0
+    ],
+    "bbox_max_mm": [
+     265.6,
+     5.0,
+     1.9
+    ],
+    "centre_of_mass_mm": [
+     132.8,
+     0.0,
+     0.479044
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 1316.162842,
+      "centre_of_mass_mm": [
+       132.8,
+       0.0,
+       0.479044
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 118,
+    "surface_census": {
+     "Cylinder": 16,
+     "Plane": 102
+    },
+    "cylindrical_surfaces": 16,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       141.1,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       157.7,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       174.3,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       224.1,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       240.7,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       8.3,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       24.9,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       41.5,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       74.7,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       91.3,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       107.9,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       124.5,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       190.9,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       207.5,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       257.3,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       58.1,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "light-strip.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     265.600006,
+     10.0,
+     1.9
+    ],
+    "triangles": 3532,
+    "volume_mm3": 1316.467698,
+    "bbox_min_mm": [
+     0.0,
+     -5.0,
+     0.0
+    ],
+    "bbox_max_mm": [
+     265.600006,
+     5.0,
+     1.9
+    ],
+    "centre_of_mass_mm": [
+     132.79999,
+     0.0,
+     0.479304
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 1316.467698,
+      "centre_of_mass_mm": [
+       132.79999,
+       0.0,
+       0.479304
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 0.0
+   },
+   "threemf": {
+    "file": "light-strip.3mf",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     265.6,
+     10.0,
+     1.9
+    ],
+    "triangles": 13642,
+    "volume_mm3": 1319.254191,
+    "bbox_min_mm": [
+     0.0,
+     -5.0,
+     0.0
+    ],
+    "bbox_max_mm": [
+     265.6,
+     5.0,
+     1.9
+    ],
+    "centre_of_mass_mm": [
+     132.8,
+     0.0,
+     0.481671
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 1319.254191,
+      "centre_of_mass_mm": [
+       132.8,
+       0.0,
+       0.481671
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 0.0
+   },
+   "images": [
+    "light-strip.png"
+   ],
+   "expected_mass_kg": {
+    "value": 0.007968,
+    "basis": "length x 0.03 kg per metre, not the volume"
+   },
+   "trial_log": {
+    "solidcraft_volume_mm3": 1316.162842,
+    "bbox_min_mm": [
+     0,
+     -5,
+     0
+    ],
+    "bbox_max_mm": [
+     265.6,
+     5,
+     1.9
+    ],
+    "file": "solidcraft-trial/log.md",
+    "centre_of_mass_mm": [
+     132.8,
+     0,
+     0.479044
+    ],
+    "faces": 118,
+    "cylinder_faces": 16,
+    "occ_judge_txt_volume_mm3": 1316.1628,
+    "judge_txt_slicer_stl_volume_mm3": 1319.251221
+   },
+   "differences_from_trial": []
+  },
+  "carrier": {
+   "step": {
+    "file": "carrier.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     280.0,
+     36.549145,
+     36.549145
+    ],
+    "volume_mm3": 42410.662922,
+    "bbox_min_mm": [
+     0.0,
+     -18.274573,
+     -18.274573
+    ],
+    "bbox_max_mm": [
+     280.0,
+     18.274573,
+     18.274573
+    ],
+    "centre_of_mass_mm": [
+     140.279706,
+     0.0,
+     0.0
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 42410.662922,
+      "centre_of_mass_mm": [
+       140.279706,
+       0.0,
+       0.0
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 15,
+    "surface_census": {
+     "Cylinder": 9,
+     "Plane": 6
+    },
+    "cylindrical_surfaces": 9,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 38.0,
+      "axis_point_mm": [
+       140.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 35.0,
+      "axis_point_mm": [
+       140.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       15.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       15.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "carrier.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     280.0,
+     36.549145,
+     36.549145
+    ],
+    "triangles": 1278,
+    "volume_mm3": 42489.483935,
+    "bbox_min_mm": [
+     0.0,
+     -18.274572,
+     -18.274572
+    ],
+    "bbox_max_mm": [
+     280.0,
+     18.274572,
+     18.274572
+    ],
+    "centre_of_mass_mm": [
+     140.34228,
+     -0.000162,
+     -1.8e-05
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 42489.483935,
+      "centre_of_mass_mm": [
+       140.34228,
+       -0.000162,
+       -1.8e-05
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 5.0
+   },
+   "threemf": {
+    "file": "carrier.3mf",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     280.0,
+     36.549144,
+     36.549144
+    ],
+    "triangles": 26668,
+    "volume_mm3": 42436.408538,
+    "bbox_min_mm": [
+     0.0,
+     -18.274572,
+     -18.274572
+    ],
+    "bbox_max_mm": [
+     280.0,
+     18.274572,
+     18.274572
+    ],
+    "centre_of_mass_mm": [
+     140.272669,
+     0.008017,
+     -0.005869
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 42436.408538,
+      "centre_of_mass_mm": [
+       140.272669,
+       0.008017,
+       -0.005869
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 5.0
+   },
+   "images": [
+    "carrier.png"
+   ],
+   "expected_mass_kg": {
+    "value": 0.053862,
+    "basis": "volume x 1270 kg/m3 (PETG, printed solid)"
+   },
+   "trial_log": {
+    "solidcraft_volume_mm3": 42410.663698,
+    "bbox_min_mm": [
+     0,
+     -18.274572,
+     -18.274572
+    ],
+    "bbox_max_mm": [
+     280,
+     18.274572,
+     18.274572
+    ],
+    "file": "solidcraft-trial/log.md",
+    "centre_of_mass_mm": [
+     140.279704,
+     0,
+     0
+    ],
+    "faces": 15,
+    "cylinder_faces": 9,
+    "occ_judge_txt_volume_mm3": 42410.5924,
+    "judge_txt_slicer_stl_volume_mm3": 42435.304688
+   },
+   "differences_from_trial": [
+    {
+     "number": "STEP volume, occ_judge.txt, mm3",
+     "from_files": 42410.662922,
+     "from_trial": 42410.5924,
+     "right": "from_files. The trial's script used OpenCascade's fixed-order integration, which reads the carrier low. Working the carrier out by hand gives 42410.663698, as SolidCraft reports."
+    }
+   ]
+  },
+  "light-assembly": {
+   "step": {
+    "file": "light-assembly.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     300.0,
+     66.0,
+     66.0
+    ],
+    "volume_mm3": 138860.04106,
+    "bbox_min_mm": [
+     0.0,
+     -33.0,
+     -33.0
+    ],
+    "bbox_max_mm": [
+     300.0,
+     33.0,
+     33.0
+    ],
+    "centre_of_mass_mm": [
+     150.085428,
+     0.0,
+     0.0
+    ],
+    "body_count": 6,
+    "bodies": [
+     {
+      "volume_mm3": 91184.72677,
+      "centre_of_mass_mm": [
+       150.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 42410.662922,
+      "centre_of_mass_mm": [
+       150.279706,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 1316.162842,
+      "centre_of_mass_mm": [
+       150.0,
+       0.0,
+       18.753617
+      ]
+     },
+     {
+      "volume_mm3": 1316.162842,
+      "centre_of_mass_mm": [
+       150.0,
+       -18.753617,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 1316.162842,
+      "centre_of_mass_mm": [
+       150.0,
+       0.0,
+       -18.753617
+      ]
+     },
+     {
+      "volume_mm3": 1316.162842,
+      "centre_of_mass_mm": [
+       150.0,
+       18.753617,
+       0.0
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 491,
+    "surface_census": {
+     "Cylinder": 75,
+     "Plane": 416
+    },
+    "cylindrical_surfaces": 75,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 66.0,
+      "axis_point_mm": [
+       150.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 63.0,
+      "axis_point_mm": [
+       150.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 38.0,
+      "axis_point_mm": [
+       150.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 35.0,
+      "axis_point_mm": [
+       150.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       25.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       25.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       158.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       158.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       174.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       174.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       191.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       191.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       241.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       241.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       257.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       257.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       25.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       25.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       42.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       42.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       58.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       58.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       91.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       91.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       108.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       108.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       125.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       125.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       141.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       141.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       208.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       208.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       224.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       224.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       274.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       274.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       75.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       75.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "light-assembly.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     300.0,
+     65.975182,
+     65.987587
+    ],
+    "triangles": 16046,
+    "volume_mm3": 138896.722293,
+    "bbox_min_mm": [
+     0.0,
+     -32.975182,
+     -32.993793
+    ],
+    "bbox_max_mm": [
+     300.0,
+     33.0,
+     32.993793
+    ],
+    "centre_of_mass_mm": [
+     150.104706,
+     -4.7e-05,
+     -6e-06
+    ],
+    "body_count": 6,
+    "bodies": [
+     {
+      "volume_mm3": 42489.483937,
+      "centre_of_mass_mm": [
+       150.34228,
+       -0.000162,
+       -1.8e-05
+      ]
+     },
+     {
+      "volume_mm3": 1316.465787,
+      "centre_of_mass_mm": [
+       149.999995,
+       -18.753877,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 1316.465787,
+      "centre_of_mass_mm": [
+       149.999995,
+       0.0,
+       -18.753877
+      ]
+     },
+     {
+      "volume_mm3": 1316.465787,
+      "centre_of_mass_mm": [
+       149.999995,
+       0.0,
+       18.753877
+      ]
+     },
+     {
+      "volume_mm3": 1316.465787,
+      "centre_of_mass_mm": [
+       149.999995,
+       18.753877,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 91141.375207,
+      "centre_of_mass_mm": [
+       150.0,
+       5e-06,
+       0.0
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 6.0
+   },
+   "threemf": {
+    "file": "light-assembly.3mf",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     300.0,
+     66.0,
+     66.0
+    ],
+    "triangles": 113804,
+    "volume_mm3": 138924.340182,
+    "bbox_min_mm": [
+     0.0,
+     -33.0,
+     -33.0
+    ],
+    "bbox_max_mm": [
+     300.0,
+     33.0,
+     33.0
+    ],
+    "centre_of_mass_mm": [
+     150.085244,
+     -0.012642,
+     0.0071
+    ],
+    "body_count": 6,
+    "bodies": [
+     {
+      "volume_mm3": 91210.914889,
+      "centre_of_mass_mm": [
+       150.002976,
+       -0.022985,
+       0.013544
+      ]
+     },
+     {
+      "volume_mm3": 42436.408534,
+      "centre_of_mass_mm": [
+       150.272669,
+       0.008017,
+       -0.005869
+      ]
+     },
+     {
+      "volume_mm3": 1319.25419,
+      "centre_of_mass_mm": [
+       149.999999,
+       0.0,
+       18.756243
+      ]
+     },
+     {
+      "volume_mm3": 1319.25419,
+      "centre_of_mass_mm": [
+       149.999999,
+       -18.756243,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 1319.25419,
+      "centre_of_mass_mm": [
+       149.999999,
+       0.0,
+       -18.756243
+      ]
+     },
+     {
+      "volume_mm3": 1319.25419,
+      "centre_of_mass_mm": [
+       149.999999,
+       18.756243,
+       0.0
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 6.0
+   },
+   "images": [
+    "light-assembly.png",
+    "light-assembly-section.png"
+   ],
+   "expected_mass_kg": {
+    "value": 0.195155,
+    "basis": "clear tube x 1200 kg/m3 + carrier x 1270 kg/m3 + 4 strips x 0.2656 m x 0.03 kg/m"
+   },
+   "trial_log": {
+    "solidcraft_volume_mm3": 138860.041837,
+    "bbox_min_mm": [
+     0,
+     -33,
+     -33
+    ],
+    "bbox_max_mm": [
+     300,
+     33,
+     33
+    ],
+    "file": "solidcraft-trial/log.md",
+    "occ_judge_txt_volume_mm3": 138859.9698,
+    "judge_txt_slicer_stl_volume_mm3": 138899.328125
+   },
+   "differences_from_trial": [
+    {
+     "number": "STEP volume, occ_judge.txt, mm3",
+     "from_files": 138860.04106,
+     "from_trial": 138859.9698,
+     "right": "from_files. The trial's script used OpenCascade's fixed-order integration, which reads the carrier low. Working the carrier out by hand gives 42410.663698, as SolidCraft reports."
+    }
+   ]
+  }
+ },
+ "variants": {
+  "sled-L170": {
+   "step": {
+    "file": "variants/sled-L170.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     170.0,
+     58.0,
+     33.0
+    ],
+    "volume_mm3": 54471.987177,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -13.0
+    ],
+    "bbox_max_mm": [
+     170.0,
+     29.0,
+     20.0
+    ],
+    "centre_of_mass_mm": [
+     89.496792,
+     0.0,
+     -2.553619
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 54471.987177,
+      "centre_of_mass_mm": [
+       89.496792,
+       0.0,
+       -2.553619
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 51,
+    "surface_census": {
+     "Cylinder": 23,
+     "Plane": 28
+    },
+    "cylindrical_surfaces": 19,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       85.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       85.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       85.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       85.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.2,
+      "axis_point_mm": [
+       6.0,
+       0.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       -28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       85.0,
+       -19.0,
+       19.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       85.0,
+       19.0,
+       19.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       169.0,
+       -28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       169.0,
+       28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "variants/sled-L170.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     170.0,
+     58.0,
+     32.994607
+    ],
+    "triangles": 3100,
+    "volume_mm3": 54433.96919,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -12.994607
+    ],
+    "bbox_max_mm": [
+     170.0,
+     29.0,
+     20.0
+    ],
+    "centre_of_mass_mm": [
+     89.499953,
+     7.7e-05,
+     -2.549048
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 54433.96919,
+      "centre_of_mass_mm": [
+       89.499953,
+       7.7e-05,
+       -2.549048
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 9.0
+   },
+   "images": [],
+   "expected_mass_kg": {
+    "value": 0.069179,
+    "basis": "volume x 1270 kg/m3 (PETG, printed solid)"
+   },
+   "source": "re-exported with solidcraft-cli 0.77.0 from the trial's saved design a_sled_L170.sc",
+   "trial_log": {
+    "solidcraft_volume_mm3": 54471.987177,
+    "bbox_min_mm": [
+     0,
+     -29,
+     -13
+    ],
+    "bbox_max_mm": [
+     170,
+     29,
+     20
+    ],
+    "file": "solidcraft-trial/log.md",
+    "centre_of_mass_mm": [
+     89.496792,
+     0,
+     -2.553619
+    ],
+    "faces": 47,
+    "cylinder_faces": 19
+   },
+   "differences_from_trial": [
+    {
+     "number": "face count",
+     "from_files": 51,
+     "from_trial": 47,
+     "right": "both. SolidCraft counts touching faces on one cylinder once; the STEP file writes each rail and each rounded wall top as two half faces. cylindrical_surfaces uses SolidCraft's way of counting."
+    }
+   ]
+  },
+  "light-strip-n12": {
+   "step": {
+    "file": "variants/light-strip-n12.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     199.2,
+     10.0,
+     1.9
+    ],
+    "volume_mm3": 987.122132,
+    "bbox_min_mm": [
+     0.0,
+     -5.0,
+     0.0
+    ],
+    "bbox_max_mm": [
+     199.2,
+     5.0,
+     1.9
+    ],
+    "centre_of_mass_mm": [
+     99.6,
+     0.0,
+     0.479044
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 987.122132,
+      "centre_of_mass_mm": [
+       99.6,
+       0.0,
+       0.479044
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 90,
+    "surface_census": {
+     "Cylinder": 12,
+     "Plane": 78
+    },
+    "cylindrical_surfaces": 12,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       141.1,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       157.7,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       174.3,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       8.3,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       24.9,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       41.5,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       74.7,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       91.3,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       107.9,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       124.5,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       190.9,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       58.1,
+       0.0,
+       0.95
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "variants/light-strip-n12.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     199.199997,
+     10.0,
+     1.9
+    ],
+    "triangles": 2652,
+    "volume_mm3": 987.350843,
+    "bbox_min_mm": [
+     0.0,
+     -5.0,
+     0.0
+    ],
+    "bbox_max_mm": [
+     199.199997,
+     5.0,
+     1.9
+    ],
+    "centre_of_mass_mm": [
+     99.599999,
+     0.0,
+     0.479304
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 987.350843,
+      "centre_of_mass_mm": [
+       99.599999,
+       0.0,
+       0.479304
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 0.0
+   },
+   "images": [],
+   "expected_mass_kg": {
+    "value": 0.005976,
+    "basis": "length x 0.03 kg per metre, not the volume"
+   },
+   "source": "re-exported with solidcraft-cli 0.77.0 from the trial's saved design b_light_strip_n12.sc",
+   "trial_log": {
+    "solidcraft_volume_mm3": 987.122132,
+    "bbox_min_mm": [
+     0,
+     -5,
+     0
+    ],
+    "bbox_max_mm": [
+     199.2,
+     5,
+     1.9
+    ],
+    "file": "solidcraft-trial/log.md",
+    "centre_of_mass_mm": [
+     99.6,
+     0,
+     0.479044
+    ],
+    "faces": 90,
+    "cylinder_faces": 12
+   },
+   "differences_from_trial": []
+  },
+  "light-assembly-tube320": {
+   "step": {
+    "file": "variants/light-assembly-tube320.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     320.0,
+     66.0,
+     66.0
+    ],
+    "volume_mm3": 144939.022845,
+    "bbox_min_mm": [
+     0.0,
+     -33.0,
+     -33.0
+    ],
+    "bbox_max_mm": [
+     320.0,
+     33.0,
+     33.0
+    ],
+    "centre_of_mass_mm": [
+     160.081845,
+     0.0,
+     0.0
+    ],
+    "body_count": 6,
+    "bodies": [
+     {
+      "volume_mm3": 97263.708555,
+      "centre_of_mass_mm": [
+       160.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 42410.662922,
+      "centre_of_mass_mm": [
+       160.279706,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 1316.162842,
+      "centre_of_mass_mm": [
+       160.0,
+       0.0,
+       18.753617
+      ]
+     },
+     {
+      "volume_mm3": 1316.162842,
+      "centre_of_mass_mm": [
+       160.0,
+       -18.753617,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 1316.162842,
+      "centre_of_mass_mm": [
+       160.0,
+       0.0,
+       -18.753617
+      ]
+     },
+     {
+      "volume_mm3": 1316.162842,
+      "centre_of_mass_mm": [
+       160.0,
+       18.753617,
+       0.0
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 491,
+    "surface_census": {
+     "Cylinder": 75,
+     "Plane": 416
+    },
+    "cylindrical_surfaces": 75,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 66.0,
+      "axis_point_mm": [
+       160.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 63.0,
+      "axis_point_mm": [
+       160.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 38.0,
+      "axis_point_mm": [
+       160.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 35.0,
+      "axis_point_mm": [
+       160.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       35.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       35.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       168.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       168.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       184.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       184.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       201.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       201.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       251.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       251.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       267.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       267.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       35.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       35.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       52.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       52.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       68.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       68.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       101.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       101.9,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       118.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       118.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       135.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       135.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       151.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       151.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       218.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       218.1,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       234.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       234.7,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       284.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       284.5,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       85.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 4.0,
+      "axis_point_mm": [
+       85.3,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     }
+    ]
+   },
+   "images": [],
+   "expected_mass_kg": {
+    "value": 0.20245,
+    "basis": "clear tube x 1200 kg/m3 + carrier x 1270 kg/m3 + 4 strips x 0.2656 m x 0.03 kg/m"
+   },
+   "source": "re-exported with solidcraft-cli 0.77.0 from the trial's saved design d_light_assembly.sc with --param 'Lt=320 mm'",
+   "trial_log": {
+    "solidcraft_volume_mm3": 144939.023622,
+    "bbox_min_mm": [
+     0,
+     -33,
+     -33
+    ],
+    "bbox_max_mm": [
+     320,
+     33,
+     33
+    ],
+    "file": "solidcraft-trial/log.md"
+   },
+   "differences_from_trial": []
+  },
+  "sled-walls-24": {
+   "step": {
+    "file": "variants/sled-walls-24.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     150.0,
+     58.0,
+     37.0
+    ],
+    "volume_mm3": 49851.11908,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -13.0
+    ],
+    "bbox_max_mm": [
+     150.0,
+     29.0,
+     24.0
+    ],
+    "centre_of_mass_mm": [
+     79.77026,
+     0.0,
+     -1.839102
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 49851.11908,
+      "centre_of_mass_mm": [
+       79.77026,
+       0.0,
+       -1.839102
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 51,
+    "surface_census": {
+     "Cylinder": 23,
+     "Plane": 28
+    },
+    "cylindrical_surfaces": 19,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       75.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       75.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       75.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       75.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.2,
+      "axis_point_mm": [
+       6.0,
+       0.0,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       -28.0,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       28.0,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       75.0,
+       -19.0,
+       23.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       75.0,
+       19.0,
+       23.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       149.0,
+       -28.0,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       149.0,
+       28.0,
+       5.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "variants/sled-walls-24.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     150.0,
+     58.0,
+     36.994607
+    ],
+    "triangles": 3100,
+    "volume_mm3": 49817.403136,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -12.994607
+    ],
+    "bbox_max_mm": [
+     150.0,
+     29.0,
+     24.0
+    ],
+    "centre_of_mass_mm": [
+     79.773439,
+     7.4e-05,
+     -1.834296
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 49817.403136,
+      "centre_of_mass_mm": [
+       79.773439,
+       7.4e-05,
+       -1.834296
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 9.0
+   },
+   "images": [],
+   "expected_mass_kg": {
+    "value": 0.063311,
+    "basis": "volume x 1270 kg/m3 (PETG, printed solid)"
+   },
+   "source": "re-exported with solidcraft-cli 0.77.0 from the trial's saved design a_sled.sc with --param 'wall_h=24 mm'",
+   "trial_log": {
+    "solidcraft_volume_mm3": 49851.11908,
+    "bbox_min_mm": [
+     0,
+     -29,
+     -13
+    ],
+    "bbox_max_mm": [
+     150,
+     29,
+     24
+    ],
+    "file": "printed by solidcraft-cli run while it wrote these files",
+    "centre_of_mass_mm": [
+     79.77026,
+     0,
+     -1.839102
+    ],
+    "faces": 47,
+    "cylinder_faces": 19
+   },
+   "differences_from_trial": [
+    {
+     "number": "face count",
+     "from_files": 51,
+     "from_trial": 47,
+     "right": "both. SolidCraft counts touching faces on one cylinder once; the STEP file writes each rail and each rounded wall top as two half faces. cylindrical_surfaces uses SolidCraft's way of counting."
+    }
+   ]
+  },
+  "sled-third-slot": {
+   "step": {
+    "file": "variants/sled-third-slot.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     150.0,
+     58.0,
+     33.0
+    ],
+    "volume_mm3": 48623.11908,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -13.0
+    ],
+    "bbox_max_mm": [
+     150.0,
+     29.0,
+     20.0
+    ],
+    "centre_of_mass_mm": [
+     78.931027,
+     0.0,
+     -2.384029
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 48623.11908,
+      "centre_of_mass_mm": [
+       78.931027,
+       0.0,
+       -2.384029
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 55,
+    "surface_census": {
+     "Cylinder": 23,
+     "Plane": 32
+    },
+    "cylindrical_surfaces": 19,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       75.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       75.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       75.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       75.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.2,
+      "axis_point_mm": [
+       6.0,
+       0.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       -28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       75.0,
+       -19.0,
+       19.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       75.0,
+       19.0,
+       19.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       149.0,
+       -28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       149.0,
+       28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "variants/sled-third-slot.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     150.0,
+     58.0,
+     32.994607
+    ],
+    "triangles": 3120,
+    "volume_mm3": 48589.403136,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -12.994607
+    ],
+    "bbox_max_mm": [
+     150.0,
+     29.0,
+     20.0
+    ],
+    "centre_of_mass_mm": [
+     78.933704,
+     7.6e-05,
+     -2.379436
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 48589.403136,
+      "centre_of_mass_mm": [
+       78.933704,
+       7.6e-05,
+       -2.379436
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 10.0
+   },
+   "images": [],
+   "expected_mass_kg": {
+    "value": 0.061751,
+    "basis": "volume x 1270 kg/m3 (PETG, printed solid)"
+   },
+   "source": "re-exported with solidcraft-cli 0.77.0 from the trial's saved design a_sled.sc after running variants/sled-third-slot.script.json on it",
+   "trial_log": {
+    "solidcraft_volume_mm3": 48623.11908,
+    "bbox_min_mm": [
+     0,
+     -29,
+     -13
+    ],
+    "bbox_max_mm": [
+     150,
+     29,
+     20
+    ],
+    "file": "printed by solidcraft-cli run while it wrote these files",
+    "centre_of_mass_mm": [
+     78.931027,
+     0,
+     -2.384029
+    ],
+    "faces": 51,
+    "cylinder_faces": 19
+   },
+   "differences_from_trial": [
+    {
+     "number": "face count",
+     "from_files": 55,
+     "from_trial": 51,
+     "right": "both. SolidCraft counts touching faces on one cylinder once; the STEP file writes each rail and each rounded wall top as two half faces. cylindrical_surfaces uses SolidCraft's way of counting."
+    }
+   ]
+  },
+  "sled-switch-10": {
+   "step": {
+    "file": "variants/sled-switch-10.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     150.0,
+     58.0,
+     33.0
+    ],
+    "volume_mm3": 48731.11908,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -13.0
+    ],
+    "bbox_max_mm": [
+     150.0,
+     29.0,
+     20.0
+    ],
+    "centre_of_mass_mm": [
+     78.999098,
+     0.0,
+     -2.38207
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 48731.11908,
+      "centre_of_mass_mm": [
+       78.999098,
+       0.0,
+       -2.38207
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 51,
+    "surface_census": {
+     "Cylinder": 23,
+     "Plane": 28
+    },
+    "cylindrical_surfaces": 19,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       75.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 11.0,
+      "axis_point_mm": [
+       75.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       75.0,
+       -20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.6,
+      "axis_point_mm": [
+       75.0,
+       20.0,
+       -7.5
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.2,
+      "axis_point_mm": [
+       10.0,
+       0.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       16.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       -11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.2,
+      "axis_point_mm": [
+       74.0,
+       11.5,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       -28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       1.0,
+       28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       75.0,
+       -19.0,
+       19.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       75.0,
+       19.0,
+       19.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       149.0,
+       -28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     },
+     {
+      "diameter_mm": 2.0,
+      "axis_point_mm": [
+       149.0,
+       28.0,
+       3.5
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "variants/sled-switch-10.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     150.0,
+     58.0,
+     32.994607
+    ],
+    "triangles": 3100,
+    "volume_mm3": 48697.403136,
+    "bbox_min_mm": [
+     0.0,
+     -29.0,
+     -12.994607
+    ],
+    "bbox_max_mm": [
+     150.0,
+     29.0,
+     20.0
+    ],
+    "centre_of_mass_mm": [
+     79.001835,
+     7.6e-05,
+     -2.377486
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 48697.403136,
+      "centre_of_mass_mm": [
+       79.001835,
+       7.6e-05,
+       -2.377486
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 9.0
+   },
+   "images": [],
+   "expected_mass_kg": {
+    "value": 0.061889,
+    "basis": "volume x 1270 kg/m3 (PETG, printed solid)"
+   },
+   "source": "re-exported with solidcraft-cli 0.77.0 from the trial's saved design a_sled.sc with --param 'sw_x=10 mm'",
+   "trial_log": {
+    "solidcraft_volume_mm3": 48731.11908,
+    "bbox_min_mm": [
+     0,
+     -29,
+     -13
+    ],
+    "bbox_max_mm": [
+     150,
+     29,
+     20
+    ],
+    "file": "printed by solidcraft-cli run while it wrote these files",
+    "centre_of_mass_mm": [
+     78.999098,
+     0,
+     -2.38207
+    ],
+    "faces": 47,
+    "cylinder_faces": 19
+   },
+   "differences_from_trial": [
+    {
+     "number": "face count",
+     "from_files": 51,
+     "from_trial": 47,
+     "right": "both. SolidCraft counts touching faces on one cylinder once; the STEP file writes each rail and each rounded wall top as two half faces. cylindrical_surfaces uses SolidCraft's way of counting."
+    }
+   ]
+  },
+  "carrier-wirehole-20": {
+   "step": {
+    "file": "variants/carrier-wirehole-20.step",
+    "measured_with": "OpenCascade 8.0.1 through judge_part.py measure_step (adaptive volume integration)",
+    "size_mm": [
+     280.0,
+     36.549145,
+     36.549145
+    ],
+    "volume_mm3": 42410.662921,
+    "bbox_min_mm": [
+     0.0,
+     -18.274573,
+     -18.274573
+    ],
+    "bbox_max_mm": [
+     280.0,
+     18.274573,
+     18.274573
+    ],
+    "centre_of_mass_mm": [
+     140.268518,
+     0.0,
+     0.0
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 42410.662921,
+      "centre_of_mass_mm": [
+       140.268518,
+       0.0,
+       0.0
+      ]
+     }
+    ],
+    "invalid_bodies": 0,
+    "faces_outside_solids": 0,
+    "free_edges": 0,
+    "edges_used_over_twice": 0,
+    "face_count": 15,
+    "surface_census": {
+     "Cylinder": 9,
+     "Plane": 6
+    },
+    "cylindrical_surfaces": 9,
+    "conical_surfaces": 0,
+    "toroidal_surfaces": 0,
+    "round_faces": [
+     {
+      "diameter_mm": 38.0,
+      "axis_point_mm": [
+       140.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 35.0,
+      "axis_point_mm": [
+       140.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       1.0,
+       0.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       20.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       1.0,
+       0.0
+      ]
+     },
+     {
+      "diameter_mm": 6.0,
+      "axis_point_mm": [
+       20.0,
+       0.0,
+       0.0
+      ],
+      "axis_direction": [
+       0.0,
+       0.0,
+       1.0
+      ]
+     }
+    ]
+   },
+   "stl": {
+    "file": "variants/carrier-wirehole-20.stl",
+    "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
+    "size_mm": [
+     280.0,
+     36.549145,
+     36.549145
+    ],
+    "triangles": 1278,
+    "volume_mm3": 42489.486439,
+    "bbox_min_mm": [
+     0.0,
+     -18.274572,
+     -18.274572
+    ],
+    "bbox_max_mm": [
+     280.0,
+     18.274572,
+     18.274572
+    ],
+    "centre_of_mass_mm": [
+     140.328581,
+     -0.000163,
+     -1.8e-05
+    ],
+    "body_count": 1,
+    "bodies": [
+     {
+      "volume_mm3": 42489.486439,
+      "centre_of_mass_mm": [
+       140.328581,
+       -0.000163,
+       -1.8e-05
+      ]
+     }
+    ],
+    "open_edges": 0,
+    "edges_used_over_twice": 0,
+    "degenerate_triangles": 0,
+    "through_holes": 5.0
+   },
+   "images": [],
+   "expected_mass_kg": {
+    "value": 0.053862,
+    "basis": "volume x 1270 kg/m3 (PETG, printed solid)"
+   },
+   "source": "re-exported with solidcraft-cli 0.77.0 from the trial's saved design c_carrier.sc with --param 'wire_x=20 mm'",
+   "trial_log": {
+    "solidcraft_volume_mm3": 42410.663698,
+    "bbox_min_mm": [
+     0,
+     -18.274572,
+     -18.274572
+    ],
+    "bbox_max_mm": [
+     280,
+     18.274572,
+     18.274572
+    ],
+    "file": "printed by solidcraft-cli run while it wrote these files",
+    "centre_of_mass_mm": [
+     140.268516,
+     0,
+     0
+    ],
+    "faces": 15,
+    "cylinder_faces": 9
+   },
+   "differences_from_trial": []
+  }
+ }
+}

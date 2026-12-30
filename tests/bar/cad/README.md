@@ -1,0 +1,52 @@
+# CAD bar: judge, gold parts and agent tasks
+
+Tools that decide whether a part RocketWright made is the right part. They read the exported files with
+OpenCascade, Snapmaker Orca and OpenSCAD, never with RocketWright's own code.
+
+| File | What it is |
+|---|---|
+| `judge.sh` | The one entry point. Its header lists every mode. |
+| `judge_part.py` | Compares a STEP, STL or 3MF with a gold part. Tolerances are the constants at its top. |
+| `judge_task.py` | Judges the STEP made for one agent task and prints JSON. |
+| `selftest.py`, `judge-selftest.txt` | Proves the judge passes what is right and fails what is wrong; the record of the last run. |
+| `gold/lit-rocket/` | The reference parts, their variants and `metrics.json`, which holds the numbers compared with. See its README. |
+| `make_metrics.py`, `coarsen_meshes.py` | Rebuild `metrics.json`; remake the gold STL files from the STEP files. |
+| `control/` | Files the judge must fail, and the script that makes them. See its README. |
+| `lit-rocket/` | The build brief given to the agent, and a build from it that shares nothing with the gold files. |
+| `agent-tasks/` | The held-out tasks (below), their expected values, and shapes that solve them for the self-test. |
+| `check_heldout.py` | Fails when a task's prompt or expected value has leaked. |
+| `interaction-checklist.md` | The behaviours the Parts workspace must show, K01 to K30. |
+| `requirements.txt` | The pinned Python packages. |
+
+## Run
+
+From the repository root:
+
+```sh
+tests/bar/cad/judge.sh --gold sled --step sled.step --stl sled.stl --threemf sled.3mf
+tests/bar/cad/judge.sh --task T02 --step ring.step --edit-step ring-edited.step
+tests/bar/cad/judge.sh --selftest          # about 5 minutes on an idle machine; must pass before any bar run
+python3 tests/bar/cad/check_heldout.py     # and with --selftest, to see it catch planted leaks
+```
+
+Exit status is 0 for a pass, 1 for a fail and 2 when the judge could not run. `--task` prints one JSON object on
+standard output, with an overall `verdict` and one entry in `conditions` for each pass condition of
+`agent-tasks/tasks.md` that a file can answer; `left_to_harness` numbers the rest. The lines for people go to standard
+error. A T task needs `--edit-step`: without a readable one condition 4 fails and the others are still reported.
+
+After changing the judge, run the self-test and commit its output as `judge-selftest.txt`.
+
+## The agent tasks are held out
+
+They measure the agent on work it has not seen. Do not copy a prompt or an expected value from `agent-tasks/` into
+the agent briefing, the tool descriptions, the documentation or the eval suite. `check_heldout.py` looks for that in
+`docs/`, `crates/rw-api/src/`, `app/apps/server/src/lecturn/` and `evals/`.
+
+## Dependencies
+
+- Python 3.14.2 with `cadquery-ocp` 8.0.1.1.0 (OpenCascade 8.0.1), `numpy` 2.5.5 and the rest of `requirements.txt`, all
+  exact. `judge.sh` runs them through [uv](https://docs.astral.sh/uv/) offline, so fill uv's cache once on a new machine:
+  `uv run --no-project --python 3.14.2 --with-requirements tests/bar/cad/requirements.txt python -c "import OCP"`.
+  To move the pin, change `requirements.txt` and `judge.sh`, then run `--metrics` and the self-test and look at what moved.
+- Snapmaker Orca and OpenSCAD, found at their usual macOS places or through `SLICER` and `OPENSCAD`. The recorded
+  self-test used Orca 2.4.0 and OpenSCAD 2026.09.03. A mesh check whose program is missing is reported as `SKIPPED`.

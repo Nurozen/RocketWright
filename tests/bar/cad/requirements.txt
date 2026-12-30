@@ -1,0 +1,16 @@
+# What the judge runs on: Python 3.14.2 (named in judge.sh) and exactly these. cadquery-ocp is
+# OpenCascade 8.0.1; the rest is what it needs, pinned so that a new release cannot move a measurement.
+cadquery-ocp==8.0.1.1.0
+cadquery-ocp-proxy==8.0.1.1.0
+contourpy==1.4.0
+cycler==0.12.1
+fonttools==4.69.1
+kiwisolver==1.5.1
+matplotlib==3.11.2
+numpy==2.5.5
+packaging==26.4
+pillow==13.0.0
+pyparsing==3.3.4
+python-dateutil==4.0.0
+tzdata==2026.6
+vtk==9.6.2

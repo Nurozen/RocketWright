@@ -1,0 +1,715 @@
+{
+ "about": "closed-form expected values, mm and mm^3; see make_expected.py for the conventions",
+ "tasks": {
+  "T01-spacer-ring": {
+   "volume_mm3": 9915.6518,
+   "size_mm_sorted": [
+    5,
+    63,
+    63
+   ],
+   "bodies": 1,
+   "round_faces": [
+    [
+     63,
+     0
+    ],
+    [
+     38,
+     0
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "thickness": "8 mm"
+    },
+    "volume_mm3": 15865.0429,
+    "size_mm_sorted": [
+     8,
+     63,
+     63
+    ],
+    "round_faces": [
+     [
+      63,
+      0
+     ],
+     [
+      38,
+      0
+     ]
+    ],
+    "com_offset_mm": 0.0
+   },
+   "note": ""
+  },
+  "T02-vented-ring": {
+   "volume_mm3": 9491.5368,
+   "size_mm_sorted": [
+    5,
+    63,
+    63
+   ],
+   "bodies": 1,
+   "round_faces": [
+    [
+     63,
+     0
+    ],
+    [
+     38,
+     0
+    ],
+    [
+     6,
+     25
+    ],
+    [
+     6,
+     25
+    ],
+    [
+     6,
+     25
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "hole_count": 5
+    },
+    "volume_mm3": 9208.7935,
+    "size_mm_sorted": [
+     5,
+     63,
+     63
+    ],
+    "round_faces": [
+     [
+      63,
+      0
+     ],
+     [
+      38,
+      0
+     ],
+     [
+      6,
+      25
+     ],
+     [
+      6,
+      25
+     ],
+     [
+      6,
+      25
+     ],
+     [
+      6,
+      25
+     ],
+     [
+      6,
+      25
+     ]
+    ],
+    "com_offset_mm": 0.0
+   },
+   "note": ""
+  },
+  "T03-l-bracket": {
+   "volume_mm3": 3895.3102,
+   "size_mm_sorted": [
+    20,
+    30,
+    40
+   ],
+   "bodies": 1,
+   "round_faces": [
+    [
+     4.2,
+     10
+    ],
+    [
+     4.2,
+     5
+    ],
+    [
+     4.2,
+     3.0
+    ]
+   ],
+   "com_offset_mm": 10.5981,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "height": "45 mm"
+    },
+    "volume_mm3": 4795.3102,
+    "size_mm_sorted": [
+     20,
+     40,
+     45
+    ],
+    "round_faces": [
+     [
+      4.2,
+      10
+     ],
+     [
+      4.2,
+      5
+     ],
+     [
+      4.2,
+      4.5
+     ]
+    ],
+    "com_offset_mm": 13.3828
+   },
+   "note": ""
+  },
+  "T04-open-box": {
+   "volume_mm3": 13632,
+   "size_mm_sorted": [
+    25,
+    40,
+    60
+   ],
+   "bodies": 1,
+   "round_faces": [],
+   "com_offset_mm": 3.4014,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "wall": "3 mm"
+    },
+    "volume_mm3": 19608,
+    "size_mm_sorted": [
+     25,
+     40,
+     60
+    ],
+    "round_faces": [],
+    "com_offset_mm": 3.09
+   },
+   "note": ""
+  },
+  "T05-nose-weight": {
+   "volume_mm3": 25903.4786,
+   "size_mm_sorted": [
+    30,
+    30,
+    40
+   ],
+   "bodies": 1,
+   "round_faces": [
+    [
+     30,
+     0
+    ],
+    [
+     8,
+     0
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "conical_surfaces": 2,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "chamfer": "3 mm"
+    },
+    "volume_mm3": 25472.0332,
+    "size_mm_sorted": [
+     30,
+     30,
+     40
+    ],
+    "round_faces": [
+     [
+      30,
+      0
+     ],
+     [
+      8,
+      0
+     ]
+    ],
+    "com_offset_mm": 0.0
+   },
+   "note": ""
+  },
+  "T06-hex-standoff": {
+   "volume_mm3": 568.5978,
+   "size_mm_sorted": [
+    8,
+    9.2376,
+    12
+   ],
+   "bodies": 1,
+   "round_faces": [
+    [
+     3.2,
+     0
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "height": "20 mm"
+    },
+    "volume_mm3": 947.663,
+    "size_mm_sorted": [
+     8,
+     9.2376,
+     20
+    ],
+    "round_faces": [
+     [
+      3.2,
+      0
+     ]
+    ],
+    "com_offset_mm": 0.0
+   },
+   "note": ""
+  },
+  "T07-revolved-bulkhead": {
+   "volume_mm3": 15131.6067,
+   "size_mm_sorted": [
+    14,
+    63,
+    63
+   ],
+   "bodies": 1,
+   "round_faces": [
+    [
+     63,
+     0
+    ],
+    [
+     20,
+     0
+    ],
+    [
+     6.6,
+     0
+    ]
+   ],
+   "com_offset_mm": 3.7049,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "boss_diameter": "26 mm"
+    },
+    "volume_mm3": 17299.3056,
+    "size_mm_sorted": [
+     14,
+     63,
+     63
+    ],
+    "round_faces": [
+     [
+      63,
+      0
+     ],
+     [
+      26,
+      0
+     ],
+     [
+      6.6,
+      0
+     ]
+    ],
+    "com_offset_mm": 2.9901
+   },
+   "note": ""
+  },
+  "T08-hole-rail": {
+   "volume_mm3": 7607.3009,
+   "size_mm_sorted": [
+    4,
+    20,
+    100
+   ],
+   "bodies": 1,
+   "round_faces": [
+    [
+     5,
+     40.0
+    ],
+    [
+     5,
+     20.0
+    ],
+    [
+     5,
+     0.0
+    ],
+    [
+     5,
+     20.0
+    ],
+    [
+     5,
+     40.0
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "hole_count": 4,
+     "pitch": "25 mm"
+    },
+    "volume_mm3": 7685.8407,
+    "size_mm_sorted": [
+     4,
+     20,
+     100
+    ],
+    "round_faces": [
+     [
+      5,
+      37.5
+     ],
+     [
+      5,
+      12.5
+     ],
+     [
+      5,
+      12.5
+     ],
+     [
+      5,
+      37.5
+     ]
+    ],
+    "com_offset_mm": 0.0
+   },
+   "note": ""
+  },
+  "T09-bolt-circle": {
+   "volume_mm3": 7893.2515,
+   "size_mm_sorted": [
+    3,
+    60,
+    60
+   ],
+   "bodies": 1,
+   "round_faces": [
+    [
+     60,
+     0
+    ],
+    [
+     10,
+     0
+    ],
+    [
+     5,
+     22
+    ],
+    [
+     5,
+     22
+    ],
+    [
+     5,
+     22
+    ],
+    [
+     5,
+     22
+    ],
+    [
+     5,
+     22
+    ],
+    [
+     5,
+     22
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "hole_count": 8
+    },
+    "volume_mm3": 7775.4418,
+    "size_mm_sorted": [
+     3,
+     60,
+     60
+    ],
+    "round_faces": [
+     [
+      60,
+      0
+     ],
+     [
+      10,
+      0
+     ],
+     [
+      5,
+      22
+     ],
+     [
+      5,
+      22
+     ],
+     [
+      5,
+      22
+     ],
+     [
+      5,
+      22
+     ],
+     [
+      5,
+      22
+     ],
+     [
+      5,
+      22
+     ],
+     [
+      5,
+      22
+     ],
+     [
+      5,
+      22
+     ]
+    ],
+    "com_offset_mm": 0.0
+   },
+   "note": ""
+  },
+  "T10-rounded-plate": {
+   "volume_mm3": 7392.6991,
+   "size_mm_sorted": [
+    5,
+    30,
+    50
+   ],
+   "bodies": 1,
+   "round_faces": [
+    [
+     10,
+     22.3607
+    ],
+    [
+     10,
+     22.3607
+    ],
+    [
+     10,
+     22.3607
+    ],
+    [
+     10,
+     22.3607
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "corner_radius": "8 mm"
+    },
+    "volume_mm3": 7225.3096,
+    "size_mm_sorted": [
+     5,
+     30,
+     50
+    ],
+    "round_faces": [
+     [
+      16,
+      18.3848
+     ],
+     [
+      16,
+      18.3848
+     ],
+     [
+      16,
+      18.3848
+     ],
+     [
+      16,
+      18.3848
+     ]
+    ],
+    "com_offset_mm": 0.0
+   },
+   "note": ""
+  },
+  "T11-transition-shell": {
+   "volume_mm3": 12566.3706,
+   "size_mm_sorted": [
+    40,
+    66,
+    66
+   ],
+   "bodies": 1,
+   "round_faces": [],
+   "com_offset_mm": 1.8667,
+   "conical_surfaces": 2,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "length": "55 mm"
+    },
+    "volume_mm3": 17278.7596,
+    "size_mm_sorted": [
+     55,
+     66,
+     66
+    ],
+    "round_faces": [],
+    "com_offset_mm": 2.5667
+   },
+   "note": ""
+  },
+  "T12-swept-rod": {
+   "volume_mm3": 592.1763,
+   "size_mm_sorted": [
+    4,
+    32,
+    32
+   ],
+   "bodies": 1,
+   "round_faces": [],
+   "com_offset_mm": 4.4121,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 1,
+   "edit": {
+    "set": {
+     "path_radius": "45 mm"
+    },
+    "volume_mm3": 888.2644,
+    "size_mm_sorted": [
+     4,
+     47,
+     47
+    ],
+    "round_faces": [],
+    "com_offset_mm": 7.3002
+   },
+   "note": "a quarter arc lying in a plane, ends square to the path"
+  },
+  "E01-sled-taller-walls": {
+   "volume_mm3": 49851.1191,
+   "size_mm_sorted": [
+    37,
+    58,
+    150
+   ],
+   "bodies": 1,
+   "gold_variant": "sled-walls-24",
+   "gold": "sled",
+   "differences": "the two wall-top rounds are 4 mm higher (Z + 4); every other round face as gold",
+   "note": "walls 20 -> 24 tall. At 24 the rounded tops reach hypot(19, 23) + 1 = 30.83 from the bore axis, inside the 31.5 bore radius; 25 would not fit."
+  },
+  "E02-sled-third-strap-slot": {
+   "volume_mm3": 48623.1191,
+   "size_mm_sorted": [
+    33,
+    58,
+    150
+   ],
+   "bodies": 1,
+   "gold_variant": "sled-third-slot",
+   "gold": "sled",
+   "differences": "none in round faces",
+   "probes": [
+    {
+     "along": "Z",
+     "at_xy": [
+      113,
+      0
+     ],
+     "expect": "clear"
+    }
+   ],
+   "note": "one more 12 x 3 square-cornered slot through the plate, centred at X 113, Y 0"
+  },
+  "E03-sled-move-switch-hole": {
+   "volume_mm3": 48731.1191,
+   "size_mm_sorted": [
+    33,
+    58,
+    150
+   ],
+   "bodies": 1,
+   "gold_variant": "sled-switch-10",
+   "gold": "sled",
+   "differences": "the 6.2 switch hole's axis is at X = 10 instead of X = 6",
+   "probes": [
+    {
+     "along": "Z",
+     "at_xy": [
+      10,
+      0
+     ],
+     "expect": "clear"
+    },
+    {
+     "along": "Z",
+     "at_xy": [
+      4.0,
+      0
+     ],
+     "expect": "material"
+    }
+   ],
+   "note": "volume unchanged; the centre of mass moves 0.0074 mm toward the near end (X decreases), because a hole moved toward the far end"
+  },
+  "E04-carrier-clear-wire-holes": {
+   "fixture": "night-launch-lit",
+   "gold": "light-assembly",
+   "bodies": 6,
+   "unchanged_bodies": "the clear tube and the four strips: volume and centre of mass as in the gold assembly",
+   "carrier": {
+    "gold": "carrier",
+    "volume_rel": 0.01
+   },
+   "holes": {
+    "count": 4,
+    "diameter_mm": 6,
+    "axis": "crosses the tube axis square to it"
+   },
+   "passage": {
+    "diameter_mm": 5.9,
+    "from_axis_mm": [
+     17,
+     26
+    ],
+    "max_shared_mm3": 0.01
+   },
+   "note": "the gold assembly fails on the passage: each strip lies over its hole (hole X 22 to 28, strip from 17.2)"
+  }
+ }
+}

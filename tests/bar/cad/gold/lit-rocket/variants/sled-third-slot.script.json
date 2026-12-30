@@ -1,0 +1,6 @@
+{"commands":[
+ {"command":"sketch.create","params":{"plane":"XY","name":"ThirdSlotSk"}},
+ {"command":"sketch.rectangle.two_point","params":{"p0":[107,-1.5],"p1":[119,1.5]}},
+ {"command":"sketch.finish","params":{}},
+ {"command":"solid.extrude","params":{"distance":"T","direction":"negative","operation":"cut","name":"ThirdSlot"}}
+]}
