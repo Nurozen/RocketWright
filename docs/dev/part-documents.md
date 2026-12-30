@@ -128,10 +128,34 @@ A component of `type = "part"` places a document: values for its parameters
   while components are placed and again from the finished model; both must see
   the same, or a component and its document disagree on one key.
 - **Where it sits.** Its own +X is aft, its own X axis is the component's axis,
-  and `fore` is the fore side of its box. `PlacedPart::origin` is the only place
+  and `fore` is the fore side of its box. `PlacedPart::pose` is the only place
   that says so; mass, geometry and exports go through it. On the outside of a
   body its axis lies on the surface, with +Y outward. Nothing attaches to its
   inside or outside: a component attached to its `aft` is in the same tube.
+- **A mount** (`mount.rs`) replaces that place. It makes a frame of the part
+  come to lie on a frame of something else, then moves, turns and flips the part
+  in it. The result is `PlacedPart.mount.pose`, on the first copy of what holds
+  the part, before `attach.spin` and `instances`; `radial` is 0, and `x_fore`
+  and `x_aft` are the ends of the turned box. `attach` still says what the part
+  belongs to: its bay, its copies in a cluster, its parent. A pose is part of
+  the shape digest of a mounted cutting tool, so a tool that is turned makes
+  another key. The sine is our own, because both evaluators must reach the same
+  bits.
+- **A mount can have to wait** for the row of the part, of the part it is on, or
+  of the face it is on. Then it has no pose, the part sits where `attach` alone
+  puts it, and the check says so (`RW-W153`). `place_order` puts the target of a
+  mount first; two that wait for one another are `RW-E083`.
+- **A named face of a typed component** has its frame in the lock, `[[faces]]`,
+  under a digest of that component's solid with everything that cuts it, told
+  from its fore end. So the row holds while the component moves and not when it
+  changes. `Rocket::faces` lists the rows the mounts ask for; whoever makes
+  solids of components puts them in with `PartLock::put_face`. The session
+  never makes one up, and drops those nothing asks for when it next writes the
+  lock.
+- **`parent`** in a value of the component is the component `attach.to` names.
+  `parent.length` and `parent.bore` are read from the fields as written, not
+  from the finished parent, so that a part's values are known before anything is
+  placed. Any other field of the parent is `c.<id>.<field>`.
 - **Mass** is volume times density, or the stated mass, for one copy, before the
   copies are placed. `override.mass` is that of all copies. The inertia of the
   row is scaled by the mass.

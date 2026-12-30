@@ -226,8 +226,44 @@ written, and the reply says what the volume is instead:
 ## A part in the rocket
 
 A part can be complete without a place in the rocket. Leave it out unless the
-person wants it in. After you place parts, or change one that is placed, look
-at three things, and put right or report what you find:
+person wants it in. To put it in, add a component of `type = "part"`:
+
+```toml
+[c.carrier]
+type = "part"
+document = "carrier"
+material = "petg"
+params = { carrier_length = "= parent.length - 20 mm" }
+attach = { to = "payload_tube.mid", at = "mid" }
+
+[c.strip]
+type = "part"
+document = "light_strip"
+mass = "7.97 g"                  # of one copy, instead of a material
+params = { length = "= c.carrier.params.carrier_length - 5 mm" }
+attach = { to = "payload_tube.mid" }
+mount = { on = "carrier.f45", frame = "f2" }
+instances = { count = 4, pattern = "radial" }
+```
+
+- `params` gives the part other values than its document has. Write them as
+  expressions of what they have to fit, and the part is built again whenever
+  that changes. `parent` is the component in `attach.to`: `parent.length`, and
+  `parent.bore` for the inside diameter of a tube or ring.
+- `attach` puts the part's x axis on the axis of the tube, or on its surface
+  with `<body>.outer`, and lines up two stations along it.
+- `mount` is for a part that sits on something. `frame` is a frame of this part
+  and `on` is the one it comes to lie on: axis on axis, origin on origin. Both
+  can be `fore`, `mid`, `aft`, or a mate frame of a custom part, named by its
+  feature's id. `on` can also be `<tube>.bore` or `<body>.outer`, whose z axis
+  points into the room beside the wall. Then `offset = { x, y, z }`, `turn`
+  about z and `flip = true` (the two z axes point against each other) are told
+  in the frame of `on`.
+- Prefer a mate frame to numbers. Put one in the document where the other part
+  is to sit, and what is mounted there follows it when the part changes.
+
+After you place parts, or change one that is placed, look at three things, and
+put right or report what you find:
 
 - **Interference.** design_check lists solids that overlap, with how much they
   share. A part that meant to slide in must not.

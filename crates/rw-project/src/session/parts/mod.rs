@@ -610,6 +610,15 @@ impl Session {
                         found = true;
                     }
                 }
+                for u in rocket.faces() {
+                    let at = |l: &PartLock| l.face(&u.component, &u.face, &u.key).cloned();
+                    if at(&lock).is_none()
+                        && let Some(row) = at(self.store.lock())
+                    {
+                        lock.put_face(row);
+                        found = true;
+                    }
+                }
                 if !found {
                     break;
                 }
@@ -722,6 +731,12 @@ impl Session {
                     part.keep_rows(&keys.iter().map(String::as_str).collect());
                 }
             }
+            // A face nothing is mounted on any more goes. A stale row stays,
+            // as the rows of a pending part do.
+            let faces = rocket.faces();
+            lock.faces.retain(|f| {
+                (faces.iter()).any(|u| (&u.component, &u.face) == (&f.component, &f.face))
+            });
             if lock != *next.lock() {
                 next.set_lock(lock);
             }
@@ -785,7 +800,10 @@ fn used_parts<'l>(lock: &'l PartLock, id: &str) -> impl Iterator<Item = &'l str>
 
 fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLock> {
     let old = store.lock();
-    let mut lock = PartLock::default();
+    let mut lock = PartLock {
+        faces: old.faces.clone(),
+        ..PartLock::default()
+    };
     for (id, doc) in store.parts() {
         let mut header = doc.lock_header();
         if let Some(p) = old.parts.get(id) {

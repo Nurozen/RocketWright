@@ -4,6 +4,7 @@
 //! let the project change while it works.
 
 mod commands;
+mod mounts;
 mod placed;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
