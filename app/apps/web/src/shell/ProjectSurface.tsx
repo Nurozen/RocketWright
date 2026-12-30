@@ -25,6 +25,8 @@ import { createLiquidUi, liquidSlots } from "../pages/liquid/LiquidPage.tsx";
 import type { HostApi } from "../host/HostApi.ts";
 import { createCfdUi } from "../pages/propsim/cfd.tsx";
 import { createEngineeringUi } from "../pages/propsim/engineering.tsx";
+import { createPartsUi } from "../pages/parts/partsUi.ts";
+import { partsSlots } from "../pages/parts/PartsPage.tsx";
 import { propSimSlots } from "../pages/propsim/PropSimPage.tsx";
 import { createVisualUi } from "../pages/propsim/visual.tsx";
 import { ResultsPage } from "../pages/results/ResultsPage.tsx";
@@ -38,6 +40,7 @@ import type { RpcLike } from "../state/rpc.ts";
 import { createAppStore, useAppState } from "../state/store.ts";
 import { restoredViewOptions, viewOptionsOf } from "../state/slices/ui.ts";
 import { browserGlbDeps } from "../viewport/glb-source.ts";
+import { browserKernelMeshDeps } from "../viewport/kernel-source.ts";
 import { ConnectedShell, type PageSlots } from "./ConnectedShell.tsx";
 import type { CommandHandlers } from "./commands.ts";
 import type { ProjectMenuModel } from "./model.ts";
@@ -179,6 +182,9 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   const [componentsUi] = useState(createComponentsUi);
   const [previewUi] = useState(() => createPreviewUi());
   const components = useMemo(() => componentsSlots(store, client, glbDeps, componentsUi), [store, client, glbDeps, componentsUi]);
+  const [partsUi] = useState(createPartsUi);
+  const meshDeps = useMemo(browserKernelMeshDeps, []);
+  const parts = useMemo(() => partsSlots(store, partsUi, httpBase, meshDeps), [store, partsUi, httpBase, meshDeps]);
   const [configurationsUi] = useState(createConfigurationsUi);
   const configurations = useMemo(() => configurationsSlots(store, client, configurationsUi), [store, client, configurationsUi]);
   const [liquidUi] = useState(createLiquidUi);
@@ -245,7 +251,9 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
               ? { nav: liquid.nav, navAdd: liquid.navAdd, agentExtra: liquid.agentExtra }
               : p === "propulsion-sim"
                 ? { nav: propsim.nav, navAdd: propsim.navAdd }
-                : null;
+                : p === "parts"
+                  ? { railNav: parts.railNav }
+                  : null;
   const renderPage = (p: PageId) =>
     p === "assembly"
       ? assembly.content
@@ -261,7 +269,9 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
               ? liquid.content
               : p === "propulsion-sim"
                 ? propsim.content
-                : null;
+                : p === "parts"
+                  ? parts.content
+                  : null;
   const renderCompare = () => <ComparePage store={store} client={client} glbDeps={glbDeps} />;
   // The tree menu's Quick export flyout dry-runs and writes as Fabricate does (R7.4).
   const quickExport: QuickExportDeps = useMemo(() => ({ client, writeParts, refusal: exportRefusal }), [client, writeParts, exportRefusal]);

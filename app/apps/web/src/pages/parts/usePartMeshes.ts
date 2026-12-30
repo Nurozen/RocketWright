@@ -1,0 +1,60 @@
+/**
+ * The meshes of the open part, fetched by their keys. A key names one mesh
+ * for good, so what was fetched once is kept while the page is up, and a part
+ * that is rebuilt fetches only the bodies that changed.
+ */
+import { useEffect, useRef, useState } from "react";
+import type { PartMeshFile } from "@rw/contracts";
+import { loadPartMesh, type KernelMeshDeps } from "../../viewport/kernel-source.ts";
+import type { PartDoc } from "./model.ts";
+import type { PartBodyMesh } from "./partScene.ts";
+
+export type PartMeshes =
+  | { phase: "none" }
+  | { phase: "loading" }
+  /** `part` and `keys` say what the bodies are of. */
+  | { phase: "ready"; part: string; keys: string; bodies: PartBodyMesh[] }
+  | { phase: "error"; message: string };
+
+/** Enough for a few parts and their last edits. */
+const KEPT = 48;
+
+export const meshKeys = (doc: PartDoc | null): string => (doc?.meshes ?? []).map((m) => `${m.body}=${m.key}`).join(" ");
+
+export function usePartMeshes(httpBase: string, projectId: string, doc: PartDoc | null, deps: KernelMeshDeps): PartMeshes {
+  const cache = useRef(new Map<string, PartMeshFile>());
+  const [state, setState] = useState<PartMeshes>({ phase: "none" });
+  const keys = meshKeys(doc);
+  const part = doc?.part ?? null;
+  useEffect(() => {
+    if (part === null || keys === "") {
+      setState({ phase: "none" });
+      return;
+    }
+    let live = true;
+    setState((s) => (s.phase === "ready" && s.part === part && s.keys === keys ? s : { phase: "loading" }));
+    const wanted = keys.split(" ").map((k) => ({ body: k.slice(0, k.lastIndexOf("=")), key: k.slice(k.lastIndexOf("=") + 1) }));
+    Promise.all(
+      wanted.map(async ({ body, key }): Promise<PartBodyMesh> => {
+        const kept = cache.current.get(key);
+        if (kept !== undefined) return { body, mesh: kept };
+        const mesh = await loadPartMesh(httpBase, projectId, key, deps);
+        if (mesh === null) throw new Error("The part's shape is no longer at hand. It comes back when the part is built again.");
+        cache.current.set(key, mesh);
+        while (cache.current.size > KEPT) cache.current.delete(cache.current.keys().next().value!);
+        return { body, mesh };
+      }),
+    ).then(
+      (bodies) => {
+        if (live) setState({ phase: "ready", part, keys, bodies });
+      },
+      (e: unknown) => {
+        if (live) setState({ phase: "error", message: e instanceof Error ? e.message : String(e) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [httpBase, projectId, part, keys, deps]);
+  return state;
+}

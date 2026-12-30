@@ -1,0 +1,149 @@
+/**
+ * Design > Parts (concept: the custom-part workspace): a tab for each part,
+ * the open part in the middle, its features and parameters in the left rail.
+ *
+ * The page shows documents and leaves room for what edits them: feature tools
+ * go in the shell's toolbar row (this page's slot is empty), a feature's
+ * dialog docks beside the view, and picks and agent marks are the view's.
+ */
+import { useEffect, useState, type ReactNode } from "react";
+import type { PageSlots } from "../../shell/ConnectedShell.tsx";
+import { Icon } from "../../shell/Icon.tsx";
+import { useAppState, type AppStore } from "../../state/store.ts";
+import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
+import { Banner } from "../../ui/Banner.tsx";
+import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
+import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
+import { DeletePartDialog, NamePartDialog } from "./PartDialogs.tsx";
+import { newPartName, unbuilt } from "./model.ts";
+import { PartsRail } from "./PartsRail.tsx";
+import { PartView } from "./PartView.tsx";
+import { usePartsUi, type PartsUi } from "./partsUi.ts";
+import "./parts.css";
+
+/** How often a part that is being built is asked for again, in case its last push was missed (ms). */
+const BUILD_POLL_MS = 3000;
+
+/** Reads the parts again whenever the project changed: an edit here, by the agent or by another program, and each part a worker finishes. */
+export function usePartsSync(store: AppStore): void {
+  const connected = useAppState(store, (s) => s.project.connection === "open" && s.project.snapshot !== null);
+  const history = useAppState(store, (s) => s.project.snapshot?.history ?? null);
+  const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated ?? null);
+  const waiting = useAppState(store, (s) => (s.parts.list ?? []).some((p) => unbuilt(p.state)));
+  useEffect(() => {
+    if (connected) void store.getState().parts.refresh();
+  }, [store, connected, history, evaluated]);
+  useEffect(() => {
+    if (!connected || !waiting) return;
+    const timer = setInterval(() => void store.getState().parts.refresh(), BUILD_POLL_MS);
+    return () => clearInterval(timer);
+  }, [store, connected, waiting]);
+}
+
+export function partsSlots(store: AppStore, ui: PartsUi, httpBase: string, meshDeps: KernelMeshDeps): PageSlots & { content: ReactNode } {
+  return {
+    railNav: <PartsRail store={store} ui={ui} />,
+    content: <PartsWorkspace store={store} ui={ui} httpBase={httpBase} meshDeps={meshDeps} />,
+  };
+}
+
+type Dialog = { kind: "new" } | { kind: "rename" | "delete"; id: string } | null;
+
+export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppStore; ui: PartsUi; httpBase: string; meshDeps: KernelMeshDeps }) {
+  usePartsSync(store);
+  const parts = useAppState(store, (s) => s.parts);
+  const projectId = useAppState(store, (s) => s.project.projectId);
+  const { section } = usePartsUi(ui);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const list = parts.list;
+  const entry = list?.find((p) => p.id === parts.open) ?? null;
+  const target = dialog !== null && dialog.kind !== "new" ? (list?.find((p) => p.id === dialog.id) ?? null) : null;
+
+  const menu = (id: string): MenuEntry[] => [
+    { id: "rename", label: "Rename…", icon: <Icon name="pencil" size={16} />, disabled: parts.busy, onSelect: () => setDialog({ kind: "rename", id }) },
+    { id: "duplicate", label: "Duplicate", icon: <Icon name="copy" size={16} />, disabled: parts.busy, onSelect: () => void store.getState().parts.duplicate(id) },
+    { kind: "divider", id: "d" },
+    { id: "delete", label: "Delete…", icon: <Icon name="trash" size={16} />, danger: true, disabled: parts.busy, onSelect: () => setDialog({ kind: "delete", id }) },
+  ];
+  const newPart = () => {
+    store.getState().parts.dismissProblem();
+    setDialog({ kind: "new" });
+  };
+
+  return (
+    <div className="rw-part-docs" data-testid="parts" data-open={parts.open ?? ""} data-busy={parts.busy ? "true" : undefined}>
+      {list !== null && list.length > 0 && (
+        <div className="rw-part-docs__bar">
+          <div className="rw-part-docs__tabs" role="tablist" aria-label="Parts" data-testid="parts.tabs">
+            {list.map((p) => (
+              <span key={p.id} className="rw-part-docs__tab" data-open={p.id === parts.open ? "true" : undefined}>
+                <button
+                  type="button"
+                  role="tab"
+                  className="rw-part-docs__tab-name"
+                  data-testid="parts.tab"
+                  data-part={p.id}
+                  data-state={p.state}
+                  aria-selected={p.id === parts.open}
+                  title={p.name}
+                  onClick={() => store.getState().parts.show(p.id)}
+                >
+                  {unbuilt(p.state) ? <Icon name="spinner" size={14} className="rw-spin" label="Building" /> : p.state !== "current" ? <Icon name="alert" size={14} className="rw-part-docs__tab-alert" label="Needs attention" /> : null}
+                  <span className="rw-part-docs__tab-text">{p.name}</span>
+                </button>
+                {p.id === parts.open && (
+                  <MenuButton testId="parts.menu" label={`${p.name}: actions`} className="rw-icon-button rw-part-docs__tab-menu" items={menu(p.id)}>
+                    <Icon name="more" size={16} />
+                  </MenuButton>
+                )}
+              </span>
+            ))}
+          </div>
+          <button type="button" className="rw-icon-button" data-testid="parts.new" aria-label="New part" title="New part" disabled={parts.busy} onClick={newPart}>
+            <Icon name={parts.busy ? "spinner" : "plus"} size={18} className={parts.busy ? "rw-spin" : undefined} />
+          </button>
+          <button type="button" role="switch" className="rw-switch rw-part-docs__section" data-testid="parts.section" aria-checked={section.on} onClick={() => ui.setSection({ on: !section.on })}>
+            <span className="rw-switch__track" aria-hidden>
+              <span className="rw-switch__thumb" />
+            </span>
+            Section
+          </button>
+        </div>
+      )}
+      {parts.problem !== null && dialog === null && (
+        <Banner tone="danger" testId="parts.problem" className="rw-part-docs__banner" onDismiss={() => store.getState().parts.dismissProblem()}>
+          <strong>{parts.problem.title}.</strong> <DiagnosticText text={parts.problem.messages.join(" ")} />
+          {parts.problem.hint !== null && <span className="rw-part-docs__hint"> <DiagnosticText text={parts.problem.hint} /></span>}
+        </Banner>
+      )}
+      <div className="rw-part-docs__body">
+        {parts.listError !== null && list === null ? (
+          <div className="rw-parts-empty" data-testid="parts.error" role="alert">
+            <p className="rw-parts-empty__title">The project's parts could not be read</p>
+            <p className="rw-parts-empty__hint">{parts.listError}</p>
+          </div>
+        ) : list === null ? (
+          <p className="rw-part-docs__wait" role="status">
+            <Icon name="spinner" size={18} className="rw-spin" />
+            Reading the parts…
+          </p>
+        ) : entry === null || projectId === null ? (
+          <div className="rw-parts-empty" data-testid="parts.empty">
+            <Icon name="part" size={36} />
+            <p className="rw-parts-empty__title">No custom parts yet</p>
+            <p className="rw-parts-empty__hint">Make a part of your own for what the standard components do not cover: a sled, a bracket, a carrier.</p>
+            <button type="button" className="rw-button rw-button--primary" data-testid="parts.new-first" disabled={parts.busy} onClick={newPart}>
+              <Icon name="plus" size={18} />
+              New part
+            </button>
+          </div>
+        ) : (
+          <PartView httpBase={httpBase} projectId={projectId} entry={entry} doc={parts.doc?.part === entry.id ? parts.doc : null} docError={parts.docError} ui={ui} meshDeps={meshDeps} />
+        )}
+      </div>
+      {dialog?.kind === "new" && <NamePartDialog store={store} title="New part" action="Create" initial={newPartName((list ?? []).map((p) => p.name))} submit={(name) => store.getState().parts.create(name)} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "rename" && target !== null && <NamePartDialog store={store} title="Rename part" action="Rename" initial={target.name} submit={(name) => store.getState().parts.rename(target.id, name)} onClose={() => setDialog(null)} />}
+      {dialog?.kind === "delete" && target !== null && <DeletePartDialog store={store} part={target} onClose={() => setDialog(null)} />}
+    </div>
+  );
+}

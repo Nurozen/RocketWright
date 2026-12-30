@@ -63,6 +63,27 @@ export const GLYPH_BODIES = {
   send: '<path d="M3.5 10L16.5 4l-4 12.5-2.5-5.5z"/><path d="M10 11l6.5-7"/>',
   settings:
     '<circle cx="10" cy="10" r="2.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/><circle cx="10" cy="10" r="5.5"/>',
+  /** Custom parts (the Parts page): a solid block. */
+  part: '<path d="M10 2.8l6.4 3.5v7.4L10 17.2l-6.4-3.5V6.3z"/><path d="M3.6 6.3L10 9.8l6.4-3.5M10 9.8v7.4"/>',
+  /** Features, by kind. */
+  extrude: '<path d="M4 11.5l6-3 6 3-6 3z"/><path d="M4 11.5v2.7l6 3 6-3v-2.7"/><path d="M10 8.3V2.8M7.8 5L10 2.8 12.2 5"/>',
+  revolve: '<path d="M10 2.5v15" stroke-dasharray="2.4 2"/><path d="M12.6 5.5h3.2v9h-3.2z"/><path d="M7.4 6.4c-2.4.7-4 1.9-4 3.4 0 1.9 2.6 3.3 5 3.7"/><path d="M6.6 11.6l1.9 1.9-1.9 1.9"/>',
+  hole: '<path d="M3 8.2l7-3.4 7 3.4-7 3.4z"/><path d="M3 8.2v4l7 3.4 7-3.4v-4"/><ellipse cx="10" cy="8.2" rx="2.3" ry="1.1"/>',
+  fillet: '<path d="M3.5 16.5v-6a7 7 0 0 1 7-7h6"/><path d="M3.5 6.5v-3h3" stroke-dasharray="1.6 1.8"/><path d="M16.5 3.5v13h-13"/>',
+  chamfer: '<path d="M3.5 16.5V10l6.5-6.5h6.5v13z"/><path d="M3.5 6.5v-3h3" stroke-dasharray="1.6 1.8"/>',
+  "linear-pattern": '<rect x="2.8" y="7.5" width="5" height="5" rx=".8"/><rect x="10" y="7.5" width="3.2" height="5" rx=".8"/><rect x="15" y="7.5" width="2.4" height="5" rx=".8"/>',
+  "circular-pattern": '<circle cx="10" cy="4.4" r="1.9"/><circle cx="15.6" cy="10" r="1.9"/><circle cx="10" cy="15.6" r="1.9"/><circle cx="4.4" cy="10" r="1.9"/>',
+  mirror: '<path d="M10 2.8v14.4" stroke-dasharray="2.4 2"/><path d="M7.4 5.5v9H3z"/><path d="M12.6 5.5v9H17z"/>',
+  boolean: '<rect x="3" y="3" width="9" height="9" rx="1.2"/><rect x="8" y="8" width="9" height="9" rx="1.2"/>',
+  plane: '<path d="M2.8 13.8L6.6 5.4h10.6l-3.8 8.4z"/>',
+  axis: '<path d="M3.5 16.5l13-13" stroke-dasharray="4 2 1 2"/><circle cx="10" cy="10" r="1.6"/>',
+  point: '<circle cx="10" cy="10" r="2" fill="currentColor"/><path d="M10 3v3M10 14v3M3 10h3M14 10h3"/>',
+  "mate-frame": '<path d="M7 13V4M7 13h9M7 13l-3.8 3.8"/><path d="M5.2 5.8L7 4l1.8 1.8M14.2 11.2L16 13l-1.8 1.8"/>',
+  /** Filter a list. */
+  filter: '<path d="M3.5 4.5h13L11.6 10.4v5.1l-3.2-1.7v-3.4z"/>',
+  /** Fold a side panel away, and bring it back. */
+  "panel-close": '<rect x="3" y="3.5" width="14" height="13" rx="1.6"/><path d="M8 3.5v13M13.6 7.7L11.3 10l2.3 2.3"/>',
+  "panel-open": '<rect x="3" y="3.5" width="14" height="13" rx="1.6"/><path d="M8 3.5v13M11.4 7.7l2.3 2.3-2.3 2.3"/>',
 } as const;
 
 export type GlyphName = keyof typeof GLYPH_BODIES;
