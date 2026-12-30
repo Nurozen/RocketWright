@@ -1,0 +1,66 @@
+# SolidCraft, by pin
+
+The kernel behind RocketWright's custom parts:
+[SolidCraft](https://github.com/tangency-labs/solidcraft)'s kernel, sketch and
+document crates (MIT OR Apache-2.0) over its B-rep kernel SolidCore
+(Apache-2.0). Only the cargo workspace in `cad/` may depend on it, and what
+that builds runs as a separate worker process.
+
+| Path | What it is |
+|---|---|
+| `PIN` | the tag, commit and tree, the URL, and the paths the fetch keeps and drops |
+| `patches/` | our changes, applied in order; each file opens with its reason |
+| `PORTED.toml` | our files ported from upstream crates we do not build |
+| `src/` | the fetched and patched source; ignored by git, never edit or commit it |
+
+`make cad-fetch` (`scripts/cad/fetch.sh`) fills `src/` and does nothing when
+`PIN` and `patches/` have not changed. `make cad-worker` then builds `cad/`;
+the first build takes over an hour. To fetch from a mirror or a local clone,
+set `RW_SOLIDCRAFT_GIT`; the commit and tree are checked all the same.
+
+Three rules hold the layout together:
+
+- **Nothing under upstream's `LICENSE-BRAND` is built.** It covers SolidCraft's
+  name, mark and icons. The mark is in one file of the closure, which `PIN`
+  drops and patch 0001 unlinks.
+- **`cad/Cargo.lock` started as upstream's.** Every version in it is one
+  upstream tests with.
+- **Every file in `src/` has the same fixed date.** Cargo then trusts a
+  `cad/target` restored from a cache, and cannot see a changed patch by itself:
+  `fetch.sh` clears the upstream crates' fingerprints when `PIN` or a patch
+  changed. A CI cache of `cad/target` needs both in its key.
+
+## Changing a patch
+
+Copy the files you need from `src/` to two folders `a/` and `b/` outside the
+repository, keeping their paths, and edit `b/`. Then, from the folder that
+holds both:
+
+    git diff --no-index --no-prefix a b
+
+Put the output under a few lines of reason in `patches/NNNN-<name>.patch`, and
+run `make cad-fetch`. Patches apply exactly, with no fuzz, and one that does
+not is named. A patch that takes a file out quotes all of it: when the file
+may not be in this repository, use a `drop=` line in `PIN` instead.
+
+Upstream's tests are not fetched, so test a patch in `cad/`.
+
+## Moving the pin
+
+1. In `PIN`, change `tag`, `commit` and `tree` together
+   (`git rev-parse <tag>^{commit} <tag>^{tree}` in a clone).
+2. `make cad-fetch`. A `keep` path that is gone, or a patch that no longer
+   applies, stops it; fix `PIN` or remake the patch.
+3. Set `cad/rust-toolchain.toml` to the version in upstream's
+   `rust-toolchain.toml`.
+4. Copy `src/Cargo.lock` over `cad/Cargo.lock` and run `cargo metadata` in
+   `cad/`: it drops what we do not use. A crate it cannot find is one the
+   closure gained: add it to `PIN`.
+5. Check the closure: no `solidcraft-io` or `solidcraft-engine`, no network or
+   cryptography crate, and only the licences `NOTICE.md` allows. Compare each
+   crate's `package-inputs.txt` with the root files `PIN` keeps.
+6. Look for new brand material: no row of `src/ATTRIBUTION.md` that names
+   `LICENSE-BRAND` may be a file in `src/`.
+7. Bring the files in `PORTED.toml` up to date, and the versions and licence
+   texts in `NOTICE.md` and `LICENSES/`.
+8. `make cad-worker`, then the tests in `cad/`.
