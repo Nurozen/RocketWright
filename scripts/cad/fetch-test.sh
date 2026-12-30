@@ -84,12 +84,16 @@ check "a comment in the PIN changes nothing" idle
 
 prints="$ROOT/cad/target/release/.fingerprint"
 mkdir -p "$prints/solidcraft-doc-1" "$prints/solidcore-2" "$prints/cad-geom-3" "$prints/serde-4" "$prints/rw-cad-5"
+# The same, as the cargo cad/ uses lays it out.
+units="$ROOT/cad/target/release/build"
+mkdir -p "$units/solidcraft-kernel/1/fingerprint" "$units/solidcore/5/fingerprint" "$units/cad-geom/2/fingerprint" "$units/serde/3/fingerprint" "$units/rw-cad/4/fingerprint"
 run
 check "an unchanged source keeps cargo's fingerprints" test -d "$prints/solidcraft-doc-1"
 write_patch 0001-two.patch two Zwei
 run
 check "a changed patch fetches again" line_is Zwei
 check "and clears the upstream crates' fingerprints only" test "$(ls "$prints" | tr '\n' ' ')" = "rw-cad-5 serde-4 "
+check "and those of cargo's newer layout" test "$(ls "$units" | tr '\n' ' ')" = "rw-cad serde "
 run FORCE=1
 check "FORCE=1 fetches again" test "$STATUS" -eq 0 -a "${OUT#*fetching}" != "$OUT"
 
