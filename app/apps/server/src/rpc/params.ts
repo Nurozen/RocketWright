@@ -52,6 +52,7 @@ const EXPORT_FILE_FIELDS: FieldSet<RpcParams<"export.file">> = {
   config: true,
   run: true,
   allow_outside: true,
+  part: true,
   components: true,
   include_children: true,
   merge: true,
@@ -295,6 +296,8 @@ export function exportFileArgs(p: JsonObject): schema.ExportFileIn {
   const run = optStr(p, "run");
   if (run !== undefined) out.run = run;
   if (optBool(p, "allow_outside") === true) out.allow_outside = true;
+  const part = optStr(p, "part");
+  if (part !== undefined) out.part = part;
   const components = p.components;
   if (components !== undefined && components !== null) {
     if (!Array.isArray(components) || !components.every((id) => typeof id === "string" && id !== "")) throw new RpcFail("invalid_params", "components: expected an array of component ids");

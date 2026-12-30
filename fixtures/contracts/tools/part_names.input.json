@@ -1,0 +1,9 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_names.input",
+  "payload": {
+    "part": "shroud",
+    "kind": "edge",
+    "feature": "Shell"
+  }
+}

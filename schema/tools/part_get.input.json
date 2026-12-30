@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "part": {
+      "type": "string",
+      "description": "The part's id (see `part_list`)."
+    },
+    "feature": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "Only this feature, by id or name."
+    },
+    "outline": {
+      "type": "boolean",
+      "description": "Leave out what each feature holds: the list with its status only."
+    }
+  },
+  "required": [
+    "part"
+  ],
+  "title": "PartGetIn",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_get.input.json"
+}

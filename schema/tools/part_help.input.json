@@ -1,0 +1,16 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "topic": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).\nLeft out: the list of both."
+    }
+  },
+  "title": "PartHelpIn",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_help.input.json"
+}

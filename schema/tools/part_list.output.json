@@ -1,0 +1,140 @@
+{
+  "type": "object",
+  "properties": {
+    "parts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartEntry"
+      }
+    }
+  },
+  "required": [
+    "parts"
+  ],
+  "title": "PartListOut",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_list.output.json",
+  "$defs": {
+    "PartEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The part's id: its file is `parts/<id>.part.toml`."
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/PartBuildState",
+          "description": "`current`: built as it is now. `pending`, `building`: changed since; a\nworker builds it in the background. `failed`: the worker gave up on it.\n`cyclic`: it is made from itself. `differs`: another CAD version built\nit and this one makes something else of it. `unreadable`: its file has\nerrors."
+        },
+        "state_message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why, for `failed`, `cyclic`, `differs` and `unreadable`."
+        },
+        "features": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "numbers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartNumbers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent until the part is built."
+        },
+        "used_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts that are made with this one."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "state",
+        "features"
+      ]
+    },
+    "PartBuildState": {
+      "type": "string",
+      "enum": [
+        "current",
+        "pending",
+        "building",
+        "failed",
+        "cyclic",
+        "differs",
+        "unreadable"
+      ],
+      "description": "Where a part stands with the CAD worker that builds it."
+    },
+    "PartNumbers": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many separate bodies it has."
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "center_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Centre of volume."
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "bodies",
+        "volume_mm3",
+        "area_mm2",
+        "center_mm",
+        "min_mm",
+        "max_mm"
+      ],
+      "description": "The finished part in numbers, in its own axes."
+    }
+  }
+}

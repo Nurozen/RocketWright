@@ -157,7 +157,7 @@ export interface PickFileOptions extends PickFolderOptions {
  * each on under its own name after checking its type, and drops every other
  * field: `path` and `allow_outside` are main's alone.
  */
-export const EXPORT_PART_OPTIONS = ["components", "include_children", "merge", "instances", "placement", "tolerance", "tab_slots", "slot_clearance", "min_wall", "bed"] as const satisfies readonly (keyof ExportFileIn)[];
+export const EXPORT_PART_OPTIONS = ["part", "components", "include_children", "merge", "instances", "placement", "tolerance", "tab_slots", "slot_clearance", "min_wall", "bed"] as const satisfies readonly (keyof ExportFileIn)[];
 export type ExportPartOption = (typeof EXPORT_PART_OPTIONS)[number];
 export type ExportPartOptions = { [K in ExportPartOption]?: NonNullable<ExportFileIn[K]> };
 

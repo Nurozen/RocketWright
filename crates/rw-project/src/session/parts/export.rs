@@ -1,0 +1,373 @@
+//! `export_file` of a custom part: the part by itself, where it was drawn,
+//! whether or not the rocket has it.
+//!
+//! STEP comes from the CAD worker, so it can be written by a build without the
+//! STEP backend that components need. STL and 3MF go through the same writers
+//! as a component's, from the worker's meshes. All of it is asked for before
+//! anything is written ([`super::ask`]), and a file is written the way every
+//! export is ([`export_parts::deliver`]).
+
+use std::collections::{BTreeMap, HashMap};
+
+use rw_api::{
+    ApiError, ApiErrorCode, ExportFileIn, ExportFormat, ExportFormatAvailability, ExportInstances,
+    ExportOptionsUsed, ExportOut, ExportPlacement, ExportedFile, ExportedSolid,
+};
+use rw_part::mesh::MeshFile;
+use rw_part::worker::{
+    BodyReport, Call, ExportPart, MESH_CHORD_MM, Output, PartBuilt, PartExported, PartFormat,
+};
+use rw_solid::write::threemf::ThreeMfObject;
+use rw_solid::{ExportOptions, MeshSolid};
+
+use super::{Session, bad_answer, err, with_hint};
+use crate::export_parts::{self, Computed, FileBytes, six};
+use crate::layout::sha256_hex;
+use crate::session::interop_cmd::export_path;
+
+/// The finest and the coarsest mesh there is a use for, as for components.
+const CHORD_MM: std::ops::RangeInclusive<f64> = 0.001..=1.0;
+
+/// The formats a custom part can be written in, on every build.
+const FORMATS: [ExportFormat; 3] = [ExportFormat::Stl, ExportFormat::ThreeMf, ExportFormat::Step];
+
+/// The STEP file, or a mesh for each body in the order of the bodies.
+enum Shape {
+    Step(PartExported, Vec<u8>),
+    Meshes(Vec<MeshSolid>),
+}
+
+impl Session {
+    pub(crate) fn export_part(&mut self, i: &ExportFileIn) -> Result<ExportOut, ApiError> {
+        self.catch_up();
+        if !i.dry_run {
+            self.require_writable()?;
+        }
+        let id = i.part.as_deref().unwrap_or_default();
+        let chord = gate(i)?;
+        let target = export_path(i)?;
+        let looked = self.look_now(id)?;
+        let built =
+            (looked.built).ok_or_else(|| bad_answer("a part was looked at and is not there"))?;
+        let name = self.document(id)?.name.clone();
+
+        let kept = || self.kept_meshes(&built).filter(|_| chord == MESH_CHORD_MM);
+        let shape = if i.format == ExportFormat::Step {
+            let format = PartFormat::Step {
+                product: name.clone(),
+            };
+            let (said, bytes) = self.exported(looked.request, format)?;
+            Shape::Step(said, bytes)
+        } else {
+            let files = match kept() {
+                Some(files) => files,
+                None => {
+                    let format = PartFormat::Mesh { chord_mm: chord };
+                    let (said, bytes) = self.exported(looked.request, format)?;
+                    split(&built, &said, &bytes)?
+                }
+            };
+            let solids = built.bodies.iter().zip(&files);
+            Shape::Meshes(solids.map(|(b, f)| solid(b, f)).collect::<Result<_, _>>()?)
+        };
+        let computed = files(i, id, (&self.model.name, &name), &built, shape)?;
+
+        let options = options(i, chord);
+        // The rocket's hash says nothing of a part, so the digest does.
+        let digest = {
+            let plain = export_parts::options_digest(i, None, None, Some(&options));
+            let revision = self.part_revision(id).unwrap_or_default();
+            sha256_hex(format!("{plain}\npart {id} {revision}").as_bytes())
+        };
+        let hash = self.model.model_hash.clone();
+        let names: Vec<String> = computed.files.iter().map(|f| f.name.clone()).collect();
+        export_parts::check_approved(i, &hash, &names, &digest)?;
+        let targets = export_parts::targets(&self.root, target, &names, i.allow_outside)?;
+        let mut out = export_parts::deliver(computed, &targets, i.dry_run)?;
+        out.options = Some(options);
+        out.formats = formats();
+        out.writable_formats = FORMATS.to_vec();
+        out.approval = Some(export_parts::approval(&hash, names, digest));
+        Ok(out)
+    }
+
+    /// The meshes of a build, when every one is still at hand.
+    fn kept_meshes(&self, built: &PartBuilt) -> Option<Vec<Vec<u8>>> {
+        (built.bodies.iter())
+            .map(|b| {
+                let m = built.meshes.iter().find(|m| m.body == b.name)?;
+                self.parts.cache.meshes.read(&m.key)
+            })
+            .collect()
+    }
+
+    fn exported(
+        &mut self,
+        part: rw_part::worker::BuildPart,
+        format: PartFormat,
+    ) -> Result<(PartExported, Vec<u8>), ApiError> {
+        let call = Call::ExportPart(Box::new(ExportPart { part, format }));
+        let answer = self.ask(call)?;
+        match &answer.output {
+            Output::PartExported(said) => Ok((said.clone(), answer.payload.clone())),
+            _ => Err(bad_answer(
+                "the worker answered an export with something else",
+            )),
+        }
+    }
+}
+
+/// Refuses what does not go with a custom part; the chord of its meshes.
+fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
+    let wrong = |message: String, hint: &str| {
+        Err(with_hint(err(ApiErrorCode::InvalidInput, message), hint))
+    };
+    if !FORMATS.contains(&i.format) {
+        return wrong(
+            format!("a custom part cannot be written as {}", i.format.name()),
+            "export it as stl, 3mf or step",
+        );
+    }
+    let step = i.format == ExportFormat::Step;
+    let refused = (i.part_options().into_iter()).find(|o| match *o {
+        "part" => false,
+        "tolerance" => step,
+        "placement" => i.placement != Some(ExportPlacement::Design),
+        "instances" => i.instances != Some(ExportInstances::One),
+        _ => true,
+    });
+    match refused {
+        None => {}
+        Some("components") => {
+            return wrong(
+                "`part` and `components` are both given".to_owned(),
+                "export the custom part and the components in two calls",
+            );
+        }
+        Some("tolerance") => {
+            return wrong(
+                "`tolerance` is for meshes; a STEP file has the exact surfaces".to_owned(),
+                "leave it out, or export stl or 3mf",
+            );
+        }
+        Some("placement") => {
+            return wrong(
+                "a custom part is written where it was drawn".to_owned(),
+                "leave `placement` out, and turn the part in the slicer",
+            );
+        }
+        Some(o) => {
+            return wrong(
+                format!("`{o}` does not apply to a custom part"),
+                "leave it out; `tolerance` is the one option, for stl and 3mf",
+            );
+        }
+    }
+    let Some(chord) = export_parts::optional_length(i.tolerance.as_ref(), "tolerance")? else {
+        return Ok(MESH_CHORD_MM);
+    };
+    let chord = six(chord * 1000.0);
+    if !CHORD_MM.contains(&chord) {
+        return wrong(
+            format!("`tolerance` is {chord} mm; it must be between 0.001 mm and 1 mm"),
+            "0.02 mm, the default, is finer than a printer's layers",
+        );
+    }
+    Ok(chord)
+}
+
+fn options(i: &ExportFileIn, chord: f64) -> ExportOptionsUsed {
+    let d = ExportOptions::default();
+    ExportOptionsUsed {
+        placement: ExportPlacement::Design,
+        tolerance_mm: match i.format {
+            ExportFormat::Step => 0.0,
+            _ => chord,
+        },
+        tab_slots: false,
+        slot_clearance_mm: 0.0,
+        instances: ExportInstances::One,
+        merge: false,
+        include_children: false,
+        min_wall_mm: d.min_wall_mm,
+        bed_mm: d.bed_mm,
+    }
+}
+
+fn formats() -> Vec<ExportFormatAvailability> {
+    let outline = "a custom part has no flat outline to cut along yet";
+    let of = |format, writable| ExportFormatAvailability {
+        format,
+        writable,
+        reason: (!writable).then(|| outline.to_owned()),
+    };
+    (FORMATS.iter().map(|f| of(*f, true)))
+        .chain([of(ExportFormat::Dxf, false), of(ExportFormat::Svg, false)])
+        .collect()
+}
+
+/// The mesh of each body of `built`, in their order.
+fn split(built: &PartBuilt, said: &PartExported, bytes: &[u8]) -> Result<Vec<Vec<u8>>, ApiError> {
+    let mut found: BTreeMap<&str, &[u8]> = BTreeMap::new();
+    let mut rest = bytes;
+    for f in &said.files {
+        let cut = usize::try_from(f.bytes)
+            .ok()
+            .and_then(|n| rest.split_at_checked(n));
+        let Some((file, after)) = cut else {
+            return Err(bad_answer("the worker sent less of a file than it said"));
+        };
+        rest = after;
+        found.insert(f.body.as_deref().unwrap_or_default(), file);
+    }
+    (built.bodies.iter())
+        .map(|b| found.get(b.name.as_str()).map(|f| f.to_vec()))
+        .collect::<Option<_>>()
+        .ok_or_else(|| bad_answer("the worker left a body out of the export"))
+}
+
+/// The mesh of `b` as the writers take it. In the file every face has corners
+/// of its own; here those in one place are one, so that the surface closes.
+fn solid(b: &BodyReport, file: &[u8]) -> Result<MeshSolid, ApiError> {
+    let mesh = MeshFile::decode(file)
+        .map_err(|e| bad_answer(&format!("the mesh of `{}` does not read: {e}", b.label)))?;
+    let mut at: HashMap<[u32; 3], u32> = HashMap::new();
+    let mut positions: Vec<[f64; 3]> = Vec::new();
+    let mut place: Vec<u32> = Vec::with_capacity(mesh.positions.len());
+    for p in &mesh.positions {
+        // One zero, or a corner on a plane through the origin is two.
+        let p = p.map(|x| x + 0.0);
+        let next = positions.len() as u32;
+        let n = *at.entry(p.map(f32::to_bits)).or_insert(next);
+        if n == next {
+            positions.push(p.map(f64::from));
+        }
+        place.push(n);
+    }
+    let triangles = (mesh.triangles.iter())
+        .map(|t| t.map(|v| place[v as usize]))
+        .filter(|[a, b, c]| a != b && b != c && a != c)
+        .collect();
+    Ok(MeshSolid {
+        positions,
+        triangles,
+        volume: b.volume,
+        area: b.area,
+        bbox: rw_solid::tree::Bbox {
+            min: b.min,
+            max: b.max,
+        },
+        parts: 1,
+    })
+}
+
+/// The files of the export and what is in them. `names`: the project's and the
+/// part's.
+fn files(
+    i: &ExportFileIn,
+    id: &str,
+    names: (&str, &str),
+    built: &PartBuilt,
+    shape: Shape,
+) -> Result<Computed, ApiError> {
+    let (project, part) = names;
+    let mut out = ExportOut::default();
+    let mut files: Vec<FileBytes> = Vec::new();
+    let mut add = |out: &mut ExportOut, name: String, bytes: Vec<u8>, solids: Vec<String>| {
+        out.files.push(ExportedFile {
+            path: name.clone(),
+            bytes: bytes.len() as u64,
+            sha256: sha256_hex(&bytes),
+            component_ids: Vec::new(),
+            solids,
+            entities: Vec::new(),
+        });
+        files.push(FileBytes { name, bytes });
+    };
+    let several = built.bodies.len() > 1;
+    let named = |n: usize| match several {
+        true => format!("{id}-part{}", n + 1),
+        false => id.to_owned(),
+    };
+    match shape {
+        Shape::Step(said, bytes) => {
+            let s = &built.summary;
+            let by_surface = said.files.first().map(|f| f.faces_by_surface.clone());
+            let by_surface = by_surface.unwrap_or_default();
+            out.solids.push(ExportedSolid {
+                parts: s.bodies,
+                faces: Some(by_surface.values().sum()),
+                faces_by_surface: by_surface,
+                ..told(id.to_owned(), s.volume, s.min, s.max)
+            });
+            add(&mut out, format!("{id}.step"), bytes, vec![id.to_owned()]);
+        }
+        Shape::Meshes(solids) => {
+            for (n, (b, m)) in built.bodies.iter().zip(&solids).enumerate() {
+                out.solids.push(ExportedSolid {
+                    triangles: Some(m.triangles.len() as u64),
+                    ..told(named(n), b.volume, b.min, b.max)
+                });
+            }
+            let failed = |e: rw_solid::SolidError| {
+                let mut e = export_parts::api_error(&e);
+                e.message = format!("the mesh of `{id}` cannot be written: {}", e.message);
+                e.hint = Some(
+                    "export it as step, and tell us: this is a fault of the CAD worker".into(),
+                );
+                e
+            };
+            if i.format == ExportFormat::Stl {
+                for (n, m) in solids.iter().enumerate() {
+                    let name = named(n);
+                    let written = rw_solid::write::stl(m, &name).map_err(failed)?;
+                    out.solids[n].triangles = Some(u64::from(written.triangles));
+                    add(&mut out, format!("{name}.stl"), written.bytes, vec![name]);
+                }
+            } else {
+                let objects: Vec<String> = (built.bodies.iter())
+                    .map(|b| match several {
+                        true => format!("{part}: {}", b.label),
+                        false => part.to_owned(),
+                    })
+                    .collect();
+                let listed: Vec<ThreeMfObject<'_>> = (objects.iter().zip(&solids))
+                    .map(|(name, solid)| ThreeMfObject {
+                        name,
+                        solid,
+                        offset_mm: [0.0; 3],
+                    })
+                    .collect();
+                let file = format!("{id}.3mf");
+                let xml = export_parts::threemf_xml(project, &file, &listed).map_err(failed)?;
+                let bytes = export_parts::threemf_zip(&file, &xml)?;
+                add(
+                    &mut out,
+                    file,
+                    bytes,
+                    (0..solids.len()).map(named).collect(),
+                );
+            }
+        }
+    }
+    Ok(Computed { out, files })
+}
+
+fn told(name: String, volume: f64, min: [f64; 3], max: [f64; 3]) -> ExportedSolid {
+    ExportedSolid {
+        name,
+        component_ids: Vec::new(),
+        instance: None,
+        instance_count: None,
+        size_mm: [0, 1, 2].map(|a| six(max[a] - min[a])),
+        min_mm: min.map(six),
+        max_mm: max.map(six),
+        volume_mm3: six(volume),
+        parts: 1,
+        triangles: None,
+        cuts: 0,
+        tab_slots: 0,
+        faces: None,
+        faces_by_surface: BTreeMap::new(),
+    }
+}

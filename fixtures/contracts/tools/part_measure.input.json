@@ -1,0 +1,17 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_measure.input",
+  "payload": {
+    "part": "shroud",
+    "a": {
+      "face": "Shell · side"
+    },
+    "b": {
+      "edge": [
+        2,
+        3,
+        0
+      ]
+    }
+  }
+}

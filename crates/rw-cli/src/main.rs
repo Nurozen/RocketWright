@@ -195,6 +195,12 @@ enum Cmd {
         #[command(subcommand)]
         what: CfdCmd,
     },
+    /// Custom parts (parts/<id>.part.toml): read, edit and measure them.
+    #[command(disable_help_subcommand = true)]
+    Part {
+        #[command(subcommand)]
+        what: PartCmd,
+    },
     /// The CAD worker, the program that custom parts need.
     Cad {
         #[command(subcommand)]
@@ -213,7 +219,8 @@ enum Cmd {
     },
     /// Export: `rw export ork|rasp|glb|stl|3mf|csv <path>` (the whole rocket: STL and 3MF
     /// as closed solids in mm; csv needs --run), or parts for fabrication:
-    /// `rw export stl|3mf|step|dxf|svg <path> --component <id>`.
+    /// `rw export stl|3mf|step|dxf|svg <path> --component <id>`; a custom part:
+    /// `rw export stl|3mf|step <path> --part <id>`.
     Export {
         format: String,
         /// Output file; a folder (existing, or ending in `/`) when a part
@@ -230,6 +237,9 @@ enum Cmd {
         /// Export this component as a part, a closed solid in mm (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
+        /// Export this custom part by itself, where it was drawn (stl, 3mf, step).
+        #[arg(long, value_name = "ID", conflicts_with = "components")]
+        part: Option<String>,
         /// Also export the parts mounted on and inside each component.
         #[arg(long)]
         children: bool,
@@ -466,6 +476,78 @@ enum CfdCmd {
 }
 
 #[derive(Subcommand)]
+enum PartCmd {
+    /// The project's custom parts, and where each stands.
+    List,
+    /// One part: its parameters, its features and how each came out.
+    Get {
+        part: String,
+        /// Only this feature, by id or name.
+        #[arg(long)]
+        feature: Option<String>,
+        /// Leave out what each feature holds.
+        #[arg(long)]
+        outline: bool,
+    },
+    /// What can be named on a part: faces, edges, corners, bodies, profiles
+    /// and frames.
+    Names {
+        part: String,
+        #[arg(long, value_name = "face|edge|vertex|body|profile|frame")]
+        kind: Option<String>,
+        /// Only what this feature made, by id or name.
+        #[arg(long)]
+        feature: Option<String>,
+        /// Only what is on this body.
+        #[arg(long)]
+        body: Option<String>,
+        /// Only labels with this text in them.
+        #[arg(long)]
+        text: Option<String>,
+        #[arg(long)]
+        offset: Option<u32>,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Edit a part with a list of ops, all or none:
+    /// `rw part edit <id> '<ops JSON>'` (or `@file.json`, or `-` for stdin).
+    /// Exit 1 when the edit is refused.
+    Edit {
+        part: String,
+        ops: String,
+        /// Build and report the result without writing it.
+        #[arg(long)]
+        dry_run: bool,
+        /// Only if the part still has this revision (`rw part get`).
+        #[arg(long, value_name = "REVISION")]
+        if_revision: Option<String>,
+        /// What the result has to be, as JSON: `'{"bodies": 1}'`.
+        #[arg(long, value_name = "JSON")]
+        expect: Option<String>,
+        /// Write it even when it leaves a feature in error.
+        #[arg(long)]
+        allow_errors: bool,
+        /// Step title.
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// Measure a part, or something on it: `rw part measure <id> [<what> [<to>]]`,
+    /// each as `face=<name or label>` or `edge=<x>,<y>,<z>`.
+    Measure {
+        part: String,
+        a: Option<String>,
+        /// Measure the distance and angle to this.
+        b: Option<String>,
+        /// Density in kg/m^3, for the mass.
+        #[arg(long)]
+        density: Option<f64>,
+    },
+    /// The kinds of feature and the ops of `rw part edit`; with a topic, its
+    /// fields and an example.
+    Help { topic: Option<String> },
+}
+
+#[derive(Subcommand)]
 enum CadCmd {
     /// Find the CAD worker, start it and have its kernel build a test cube;
     /// exit 1 when custom parts would not work. Needs no project.
@@ -692,6 +774,56 @@ fn main() -> ExitCode {
                 dry_run,
             } => cmd::cfd::import(&opts, &path, study, dry_run),
         },
+        Cmd::Part { what } => match what {
+            PartCmd::List => cmd::part::list(&opts),
+            PartCmd::Get {
+                part,
+                feature,
+                outline,
+            } => cmd::part::get(&opts, &part, feature, outline),
+            PartCmd::Names {
+                part,
+                kind,
+                feature,
+                body,
+                text,
+                offset,
+                limit,
+            } => {
+                let args = serde_json::json!({
+                    "part": part, "kind": kind, "feature": feature, "body": body,
+                    "text": text, "offset": offset, "limit": limit,
+                });
+                cmd::part::names(&opts, args)
+            }
+            PartCmd::Edit {
+                part,
+                ops,
+                dry_run,
+                if_revision,
+                expect,
+                allow_errors,
+                label,
+            } => cmd::part::edit(
+                &opts,
+                cmd::part::EditArgs {
+                    part,
+                    ops,
+                    dry_run,
+                    if_revision,
+                    expect,
+                    allow_errors,
+                    label,
+                },
+            ),
+            PartCmd::Measure {
+                part,
+                a,
+                b,
+                density,
+            } => cmd::part::measure(&opts, &part, a.as_deref(), b.as_deref(), density),
+            PartCmd::Help { topic } => cmd::part::help(topic),
+        },
         Cmd::Cad { what } => match what {
             CadCmd::Doctor => cmd::cad::doctor(),
         },
@@ -716,6 +848,7 @@ fn main() -> ExitCode {
             run,
             allow_outside,
             components,
+            part,
             children,
             merge,
             instances,
@@ -735,6 +868,7 @@ fn main() -> ExitCode {
                 run,
                 allow_outside,
                 components,
+                part,
                 children,
                 merge,
                 instances,

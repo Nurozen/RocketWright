@@ -14,9 +14,6 @@ use rw_part::worker::{
     Answer, CadError, CadErrorCode, Call, Identity, KernelInfo, Output, TestCall, serve,
 };
 
-/// The pin the supervisor's tests expect.
-const PIN: &str = "double";
-
 /// Stdin, read by a thread of its own that ends the process when the pipe
 /// closes. Without it a worker busy with a request would outlive its parent.
 struct WatchedStdin {
@@ -84,7 +81,18 @@ fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
                 },
                 Act::Crash => exit(101),
             };
-            return Ok((Output::PartBuilt(built), Vec::new()));
+            let files = double::payload(&built);
+            return Ok((Output::PartBuilt(built), files));
+        }
+        Call::MeasurePart(request) => {
+            return Ok((Output::Measured(double::measure(&request)?), Vec::new()));
+        }
+        Call::PickPart(request) => {
+            return Ok((Output::Picked(double::pick(&request)), Vec::new()));
+        }
+        Call::ExportPart(request) => {
+            let (said, files) = double::export(&request);
+            return Ok((Output::PartExported(said), files));
         }
         other => {
             return Err(CadError::new(
@@ -124,9 +132,15 @@ fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
     }
 }
 
+/// The pin the supervisor's tests expect.
+#[allow(dead_code)] // `rw-cad-worker-stand-in` has its own `main`.
 fn main() -> ExitCode {
+    run("double")
+}
+
+pub fn run(pin: &str) -> ExitCode {
     let me = Identity {
-        kernel_pin: PIN.into(),
+        kernel_pin: pin.into(),
         pid: std::process::id(),
     };
     let mut held = Vec::new();

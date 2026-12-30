@@ -19,7 +19,7 @@ use rw_model::{PartRow, PartStatus};
 use rw_part::worker::BuildPart;
 
 use super::settle::{Kernel, agree, request, row};
-use super::{BuildTicket, PartRules, Session, SharedSession, err, unavailable, used_parts};
+use super::{BuildTicket, PartRules, Session, SharedSession, Task, err, unavailable, used_parts};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadRole, CadService};
 use crate::session::CommitOptions;
@@ -192,9 +192,13 @@ impl Session {
             }
             let ticket = BuildTicket {
                 revision: self.project_revision(),
-                next: self.store.clone(),
-                rocket: self.rocket(),
-                wanted: BTreeSet::from([id.clone()]),
+                what: String::new(),
+                task: Task::Parts {
+                    next: Box::new(self.store.clone()),
+                    rocket: Box::new(self.rocket()),
+                    wanted: BTreeSet::from([id.clone()]),
+                    forgiving: false,
+                },
                 cad: self.cad.clone(),
                 cache: self.parts.cache.clone(),
                 role: CadRole::Batch,
@@ -228,7 +232,7 @@ impl Session {
         None
     }
 
-    fn rocket(&self) -> Rocket {
+    pub(super) fn rocket(&self) -> Rocket {
         Rocket::new(
             &self.library.eval_sources(self.store.sources()),
             &self.model,

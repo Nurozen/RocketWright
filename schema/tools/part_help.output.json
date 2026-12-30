@@ -1,0 +1,66 @@
+{
+  "type": "object",
+  "properties": {
+    "topic": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "What the answer is about; absent for the list."
+    },
+    "summary": {
+      "type": "string",
+      "description": "What it does."
+    },
+    "kinds": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartHelpTopic"
+      },
+      "description": "The kinds of feature."
+    },
+    "ops": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartHelpTopic"
+      },
+      "description": "The ops of `part_edit`."
+    },
+    "schema": {
+      "description": "The JSON Schema of a feature of this kind, or of the op."
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What the schema does not say."
+    },
+    "example": {
+      "description": "An op to put into `part_edit`. Names in `<...>` stand for ones\n`part_names` lists."
+    }
+  },
+  "required": [
+    "summary"
+  ],
+  "title": "PartHelpOut",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_help.output.json",
+  "$defs": {
+    "PartHelpTopic": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "summary"
+      ]
+    }
+  }
+}

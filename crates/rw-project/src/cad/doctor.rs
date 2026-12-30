@@ -29,9 +29,26 @@ pub fn api_error(e: CadError) -> ApiError {
             Cad::Unavailable => e.message,
             _ => e.to_string(),
         },
-        hint: e.hint,
+        hint: e.hint.or_else(|| Some(advice(e.code).to_owned())),
         diagnostics: Vec::new(),
         outcome: None,
+    }
+}
+
+/// What to do about a fault nobody said more of.
+fn advice(code: CadErrorCode) -> &'static str {
+    use CadErrorCode as Cad;
+    match code {
+        Cad::Unavailable | Cad::ProtocolMismatch | Cad::PinMismatch => CadError::BUILD_HINT,
+        Cad::Deadline | Cad::Memory => {
+            "ask for less at once: fewer copies in a pattern, fewer edges in a fillet, or suppress the features after the one that is slow"
+        }
+        Cad::WorkerDied => {
+            "try it once more; if the worker ends again, the last feature that changed is the likely cause: suppress it or give it other values"
+        }
+        Cad::Superseded => "a newer request took its place; ask again if this one is still wanted",
+        Cad::TooLarge => "split the call into smaller ones",
+        Cad::BadReply | Cad::BadRequest => "the CAD worker is at fault; `rw cad doctor` tests it",
     }
 }
 

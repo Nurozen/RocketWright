@@ -2481,6 +2481,78 @@ export const SCHEMA_REGISTRY = [
     "tsName": "SchemaGetOut"
   },
   {
+    "name": "tools/part_list.input",
+    "file": "tools/part_list.input.json",
+    "iface": "IF8",
+    "tsName": "PartListIn"
+  },
+  {
+    "name": "tools/part_list.output",
+    "file": "tools/part_list.output.json",
+    "iface": "IF8",
+    "tsName": "PartListOut"
+  },
+  {
+    "name": "tools/part_get.input",
+    "file": "tools/part_get.input.json",
+    "iface": "IF8",
+    "tsName": "PartGetIn"
+  },
+  {
+    "name": "tools/part_get.output",
+    "file": "tools/part_get.output.json",
+    "iface": "IF8",
+    "tsName": "PartGetOut"
+  },
+  {
+    "name": "tools/part_names.input",
+    "file": "tools/part_names.input.json",
+    "iface": "IF8",
+    "tsName": "PartNamesIn"
+  },
+  {
+    "name": "tools/part_names.output",
+    "file": "tools/part_names.output.json",
+    "iface": "IF8",
+    "tsName": "PartNamesOut"
+  },
+  {
+    "name": "tools/part_edit.input",
+    "file": "tools/part_edit.input.json",
+    "iface": "IF8",
+    "tsName": "PartEditIn"
+  },
+  {
+    "name": "tools/part_edit.output",
+    "file": "tools/part_edit.output.json",
+    "iface": "IF8",
+    "tsName": "PartEditOut"
+  },
+  {
+    "name": "tools/part_measure.input",
+    "file": "tools/part_measure.input.json",
+    "iface": "IF8",
+    "tsName": "PartMeasureIn"
+  },
+  {
+    "name": "tools/part_measure.output",
+    "file": "tools/part_measure.output.json",
+    "iface": "IF8",
+    "tsName": "PartMeasureOut"
+  },
+  {
+    "name": "tools/part_help.input",
+    "file": "tools/part_help.input.json",
+    "iface": "IF8",
+    "tsName": "PartHelpIn"
+  },
+  {
+    "name": "tools/part_help.output",
+    "file": "tools/part_help.output.json",
+    "iface": "IF8",
+    "tsName": "PartHelpOut"
+  },
+  {
     "name": "tools/engine_design.input",
     "file": "tools/engine_design.input.json",
     "iface": "IF8",
@@ -2886,6 +2958,84 @@ export const MCP_TOOL_CATALOG = [
     "name": "schema_get",
     "input": "tools/schema_get.input",
     "output": "tools/schema_get.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_list",
+    "input": "tools/part_list.input",
+    "output": "tools/part_list.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_get",
+    "input": "tools/part_get.input",
+    "output": "tools/part_get.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_names",
+    "input": "tools/part_names.input",
+    "output": "tools/part_names.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_edit",
+    "input": "tools/part_edit.input",
+    "output": "tools/part_edit.output",
+    "approval": "conditional",
+    "hints": {
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
+      "open_world": false,
+      "mutating": true
+    }
+  },
+  {
+    "name": "part_measure",
+    "input": "tools/part_measure.input",
+    "output": "tools/part_measure.output",
+    "approval": "never",
+    "hints": {
+      "read_only": true,
+      "destructive": false,
+      "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_help",
+    "input": "tools/part_help.input",
+    "output": "tools/part_help.output",
     "approval": "never",
     "hints": {
       "read_only": true,

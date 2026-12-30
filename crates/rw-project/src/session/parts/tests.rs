@@ -3,6 +3,8 @@
 //! is a stand-in in this process ([`Fake`]) that can be told to fail, and can
 //! let the project change while it works.
 
+mod commands;
+
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::sync::Mutex;
@@ -78,12 +80,32 @@ impl Fake {
 
 impl CadService for Fake {
     fn call(&self, request: CadRequest) -> Result<CadAnswer, CadError> {
-        let Call::BuildPart(b) = request.call else {
-            panic!("asked for {:?}", request.call)
-        };
         if self.gone.load(Ordering::SeqCst) {
             return Err(CadError::new(CadErrorCode::Unavailable, "no worker"));
         }
+        let b = match request.call {
+            Call::BuildPart(b) => b,
+            Call::MeasurePart(m) => {
+                return double::measure(&m).map(|m| CadAnswer {
+                    output: Output::Measured(m),
+                    payload: Vec::new(),
+                });
+            }
+            Call::PickPart(p) => {
+                return Ok(CadAnswer {
+                    output: Output::Picked(double::pick(&p)),
+                    payload: Vec::new(),
+                });
+            }
+            Call::ExportPart(e) => {
+                let (said, payload) = double::export(&e);
+                return Ok(CadAnswer {
+                    output: Output::PartExported(said),
+                    payload,
+                });
+            }
+            other => panic!("asked for {other:?}"),
+        };
         self.asked.lock().unwrap().push((*b).clone());
         // Out of its place while it runs: it may cause a build itself.
         let hook = self.hook.lock().unwrap().take();
@@ -96,10 +118,11 @@ impl CadService for Fake {
         }
         match double::build(&b) {
             Act::Answer(mut built) | Act::Slow(_, mut built) => {
+                let payload = double::payload(&built);
                 built.summary.volume *= self.scale;
                 Ok(CadAnswer {
                     output: Output::PartBuilt(built),
-                    payload: Vec::new(),
+                    payload,
                 })
             }
             Act::Hang => Err(CadError::new(CadErrorCode::Deadline, "120 s")),

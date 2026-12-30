@@ -515,6 +515,108 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_list"
+        },
+        "input": {
+          "$ref": "#/$defs/PartListIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "List the custom parts and where each stands (rw part list)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_get"
+        },
+        "input": {
+          "$ref": "#/$defs/PartGetIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "One custom part: parameters, features with their status, bodies (rw part get)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_names"
+        },
+        "input": {
+          "$ref": "#/$defs/PartNamesIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "The faces, edges, corners, bodies, profiles and frames of a part (rw part names)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_edit"
+        },
+        "input": {
+          "$ref": "#/$defs/PartEditIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Edit a custom part with a batch of ops, all or none (rw part edit)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_measure"
+        },
+        "input": {
+          "$ref": "#/$defs/PartMeasureIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Distances, angles, sizes and mass of a custom part (rw part measure)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_help"
+        },
+        "input": {
+          "$ref": "#/$defs/PartHelpIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "What a feature or a part_edit op takes, with an example (rw part help)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "cad_doctor"
         },
         "input": {
@@ -4285,6 +4387,13 @@
           },
           "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold.\n`include_children`, `merge`, `instances`, `placement` and `bed` choose\nor place parts and need `components`; `tolerance`, `tab_slots`,\n`slot_clearance` and `min_wall` also apply to the whole rocket as\n`stl` or `3mf`; `dry_run` and `approved` apply to every export."
         },
+        "part": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, where it was drawn,\nwith no component selected. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
+        },
         "include_children": {
           "type": "boolean",
           "description": "Also export the parts mounted on and inside each selected component."
@@ -4496,6 +4605,659 @@
             "null"
           ],
           "description": "Registry name (`check-report`); absent = list names."
+        }
+      }
+    },
+    "PartListIn": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "PartGetIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string",
+          "description": "The part's id (see `part_list`)."
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only this feature, by id or name."
+        },
+        "outline": {
+          "type": "boolean",
+          "description": "Leave out what each feature holds: the list with its status only."
+        }
+      },
+      "required": [
+        "part"
+      ]
+    },
+    "PartNamesIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartNameKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only `face`, `edge`, `vertex`, `body`, `profile` (what a sketch\noutlines) or `frame` (a mate frame)."
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only what this feature made, by its id or name."
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only what is on this body."
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Only labels that contain this text, in any case."
+        },
+        "offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many to skip: `next_offset` of the page before."
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1,
+          "description": "At most this many. Default 100.",
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "part"
+      ]
+    },
+    "PartNameKind": {
+      "type": "string",
+      "enum": [
+        "face",
+        "edge",
+        "vertex",
+        "body",
+        "profile",
+        "frame"
+      ],
+      "description": "What `part_names` lists."
+    },
+    "PartEditIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string",
+          "description": "The part to edit, or with a first op `create_part` the id of a new one:\nlower-case letters, digits and `_`."
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartOp"
+          },
+          "description": "Applied in order, all or none. An op may use what the ones before it\nmade."
+        },
+        "if_revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Refuse the call unless the part still has this `revision`\n(`part_get`)."
+        },
+        "expect": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartExpect"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the result has to be. Nothing is written when it is not."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Build the result and report it, and write nothing.",
+          "default": false
+        },
+        "allow_errors": {
+          "type": "boolean",
+          "description": "Write the result even when it leaves a feature in error that was not\nbefore.",
+          "default": false
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the history step is called."
+        }
+      },
+      "required": [
+        "part",
+        "ops"
+      ]
+    },
+    "PartOp": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "create_part"
+            },
+            "name": {
+              "type": "string"
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "description": "Makes the part. Has to come first."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "describe_part"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "description": "Changes the part's name or description."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "delete_part"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "description": "Deletes the part and its file. The only op of its call."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "add_feature"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Left out: its kind and a number."
+            },
+            "after": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Put it after this feature. Left out: at the end."
+            },
+            "before": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Put it before this feature."
+            },
+            "feature": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "Its `kind` and that kind's fields: `part_help` with the kind as the\ntopic gives them and an example. A face, edge, corner or body is\n`{\"face\": \"<name>\"}`, or `{\"face\": \"<label>\"}`, or\n`{\"face\": [x, y, z]}` with a point on it in mm. Items of a sketch\nmay have ids of your own; the reply's `ids` says what they became."
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Adds a feature. It gets its id from RocketWright; `ids` of the reply\nsays which."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "change_feature"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "set": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "The fields to change, as in `add_feature`."
+            }
+          },
+          "required": [
+            "op",
+            "feature",
+            "set"
+          ],
+          "description": "Changes some fields of a feature and leaves the others."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "move_feature"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "after": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "before": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Puts a feature elsewhere in the order. Give `after` or `before`."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "suppress_feature"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "suppressed": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Switches a feature off, or on again with `suppressed: false`."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "delete_feature"
+            },
+            "feature": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Deletes a feature. One that uses it is then in error."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "rename_feature"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "feature",
+            "name"
+          ],
+          "description": "Gives a feature another name. What refers to it stays."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "set_param"
+            },
+            "name": {
+              "type": "string"
+            },
+            "value": true,
+            "kind": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "What it measures: `length`, `angle`, `count` or `ratio`. Needed for\na new one whose value does not tell."
+            },
+            "description": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "description": "Sets a parameter of the part, or adds one."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "delete_param"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "op",
+            "name"
+          ],
+          "description": "Deletes a parameter nothing uses."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "edit_sketch"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "entities": {
+              "type": "array",
+              "items": true,
+              "description": "Points, lines, circles and the other things a sketch holds\n(`part_help` topic `sketch`). Each may have an id of your own, which\nlater items and ops can use."
+            },
+            "constraints": {
+              "type": "array",
+              "items": true
+            },
+            "dimensions": {
+              "type": "array",
+              "items": true
+            },
+            "shapes": {
+              "type": "array",
+              "items": true
+            },
+            "remove": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Ids of items to take out."
+            },
+            "set": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "New values of dimensions, by id or name."
+            }
+          },
+          "required": [
+            "op",
+            "feature"
+          ],
+          "description": "Draws in a sketch: removes, then adds, then changes sizes."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "set_appearance"
+            },
+            "on": {
+              "type": "array",
+              "items": true,
+              "description": "What it is for: `[{\"body\": \"<name or label>\"}, {\"face\": ...}]`."
+            },
+            "look": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "`color` (`\"#rrggbb\"`), `roughness`, `metalness`, `transmission`,\n`refractive_index`, `tint`, `emission`, `emission_strength`."
+            }
+          },
+          "required": [
+            "op",
+            "on"
+          ],
+          "description": "Sets how bodies or faces look. With `on` alone it takes their look\naway."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
+              "const": "accept_rebuilt"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "description": "Takes what this CAD version makes of a part whose state is `differs`.\nThe only op of its call."
+        }
+      ],
+      "description": "One change to a part. Features are named by id or by name. A length or\nangle is written with its unit (`\"54 mm\"`) or as an expression\n(`\"= params.width / 2\"`)."
+    },
+    "PartExpect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bodies": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many bodies."
+        },
+        "volume_mm3": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "volume_within_pct": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How far off the volume may be, in percent. Default 1."
+        },
+        "size_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The bounding box's size."
+        },
+        "min_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "within_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How far off the box may be. Default 0.1."
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartFeatureStatus"
+          },
+          "description": "Status by feature id or name."
+        }
+      },
+      "description": "What an edit has to come to. Leave out what does not matter."
+    },
+    "PartFeatureStatus": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "suppressed",
+        "failed",
+        "unknown"
+      ],
+      "description": "How one feature came out."
+    },
+    "PartMeasureIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "a": {
+          "description": "What to measure, as a reference: `{\"face\": \"<name>\"}`, or its label, or\na point on it (`{\"edge\": [x, y, z]}`, in mm). Left out: the whole part."
+        },
+        "b": {
+          "description": "The distance and angle from `a` to this. Two bodies give their\nclearance."
+        },
+        "density_kg_m3": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "A material's density in kg/m^3, for the mass."
+        }
+      },
+      "required": [
+        "part"
+      ]
+    },
+    "PartHelpIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).\nLeft out: the list of both."
         }
       }
     },

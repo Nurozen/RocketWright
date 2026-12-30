@@ -20,7 +20,13 @@
 //! A build that ends in a fault (no worker, a crash, a deadline) has written
 //! nothing: nothing is written before every result is there.
 
+mod ask;
+mod edit;
+mod export;
 mod fill;
+mod find;
+mod ops;
+mod read;
 mod settle;
 #[cfg(test)]
 mod tests;
@@ -34,15 +40,16 @@ use rw_model::parts::{self, PartLock, Rocket};
 use rw_model::source::{PART_LOCK, SourceKind, source_kind};
 use rw_model::{EvaluatedModel, PartRow, PartStatus};
 use rw_part::document::path_of;
-use rw_part::worker::PartBuilt;
+use rw_part::worker::{Call, PartBuilt};
 use serde_json::Value;
 
 use super::{Session, SharedSession, err, with_hint};
 use crate::cad::cache::PartCache;
-use crate::cad::{CadError, CadErrorCode, CadRole, CadService, api_error};
+use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService, api_error};
 use crate::store::{self, TomlStore};
 
 pub use fill::{PartFiller, fill_parts_shared};
+pub use read::part_help;
 use settle::{Fault, Kernel, settle};
 
 /// How often a command is worked out again because the project changed while
@@ -118,34 +125,66 @@ pub enum PartState {
 pub(crate) struct BuildTicket {
     /// The project revision it was planned at.
     revision: String,
-    next: TomlStore,
-    rocket: Rocket,
-    /// The parts to build.
-    wanted: BTreeSet<String>,
+    /// Names what is asked: a command that leaves the same ticket twice did
+    /// not find what the first one brought.
+    what: String,
+    task: Task,
     cad: Arc<dyn CadService>,
     cache: Arc<PartCache>,
     role: CadRole,
+}
+
+enum Task {
+    Parts {
+        next: Box<TomlStore>,
+        rocket: Box<Rocket>,
+        /// The parts to build.
+        wanted: BTreeSet<String>,
+        /// A part the kernel gives up on is no error of the command: that it
+        /// did is what the command wants to know.
+        forgiving: bool,
+    },
+    /// Anything else, answered into the cache under `asked`.
+    Ask { asked: String, call: Box<Call> },
 }
 
 impl std::fmt::Debug for BuildTicket {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BuildTicket")
             .field("revision", &self.revision)
-            .field("wanted", &self.wanted)
+            .field("what", &self.what)
             .finish_non_exhaustive()
     }
 }
 
 impl BuildTicket {
-    /// Builds everything on it into the cache. Blocks for as long as the
+    /// Has everything on it answered into the cache. Blocks for as long as the
     /// kernel works.
-    fn build(mut self) -> Result<(), Fault> {
-        let kernel = Kernel {
-            cache: &self.cache,
-            pin: self.cad.kernel_pin(),
-            worker: Some((self.cad.as_ref(), self.role)),
-        };
-        settle(&mut self.next, &self.rocket, &self.wanted, &kernel).map(|_| ())
+    fn build(self) -> Result<(), Fault> {
+        match self.task {
+            Task::Parts {
+                mut next,
+                rocket,
+                wanted,
+                forgiving,
+            } => {
+                let kernel = Kernel {
+                    cache: &self.cache,
+                    pin: self.cad.kernel_pin(),
+                    worker: Some((self.cad.as_ref(), self.role)),
+                };
+                match settle(&mut next, &rocket, &wanted, &kernel) {
+                    Err(f) if !forgiving || f.is_unavailable() => Err(f),
+                    _ => Ok(()),
+                }
+            }
+            Task::Ask { asked, call } => {
+                let answer = (self.cad.call(CadRequest::new(self.role, *call)))
+                    .map_err(|error| Fault { part: None, error })?;
+                self.cache.keep_answer(&asked, Arc::new(answer));
+                Ok(())
+            }
+        }
     }
 }
 
@@ -171,6 +210,10 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         | Command::ComponentRemove(_)
         | Command::ComponentMove(_) => Some(OnFault::LeaveIfUnavailable),
         Command::HistoryRestore(_) => Some(OnFault::Leave),
+        Command::PartEdit(_) | Command::PartNames(_) | Command::PartMeasure(_) => {
+            Some(OnFault::Refuse)
+        }
+        Command::ExportFile(i) if i.part.is_some() => Some(OnFault::Refuse),
         _ => None,
     }
 }
@@ -205,14 +248,18 @@ fn drive<T>(
     mut attempt: impl FnMut(Missing) -> Attempt<T>,
 ) -> Result<T, ApiError> {
     let mut planned: Option<String> = None;
+    let mut asked: BTreeSet<String> = BTreeSet::new();
     let mut moves = 0;
     loop {
         let ticket = match attempt(Missing::Ask(role)) {
             Attempt::Done(r) => return r,
             Attempt::Build(t) => t,
         };
+        let again = !asked.insert(ticket.what.clone());
         match planned.replace(ticket.revision.clone()) {
             None => {}
+            // One command may need several things, one after another.
+            Some(before) if before == ticket.revision && !again => {}
             Some(before) if before == ticket.revision => {
                 return Err(err(
                     ApiErrorCode::Internal,
@@ -228,7 +275,10 @@ fn drive<T>(
                     "try again when the other edits are done",
                 ));
             }
-            Some(_) => moves += 1,
+            Some(_) => {
+                moves += 1;
+                asked = BTreeSet::from([ticket.what.clone()]);
+            }
         }
         let Err(fault) = ticket.build() else { continue };
         let leave = match on_fault {
@@ -492,11 +542,19 @@ impl Session {
             if !dry_run {
                 self.require_writable()?;
             }
+            let keys = rocket.parts(next.lock());
+            let what: Vec<&str> = (wanted.iter())
+                .filter_map(|id| keys.get(id)?.key.as_deref())
+                .collect();
             self.parts.ticket = Some(Box::new(BuildTicket {
                 revision: self.project_revision(),
-                next: next.clone(),
-                rocket,
-                wanted,
+                what: format!("rows {}", what.join(" ")),
+                task: Task::Parts {
+                    next: Box::new(next.clone()),
+                    rocket: Box::new(rocket),
+                    wanted,
+                    forgiving: false,
+                },
                 cad: self.cad.clone(),
                 cache: self.parts.cache.clone(),
                 role,
@@ -653,10 +711,12 @@ fn warnings(left: &[String], rules: &PartRules) -> Vec<String> {
 impl From<Fault> for ApiError {
     fn from(f: Fault) -> Self {
         let mut e = api_error(f.error);
-        e.message = format!(
-            "part `{}` could not be built, and nothing is written: {}",
-            f.part, e.message
-        );
+        if let Some(part) = f.part {
+            e.message = format!(
+                "part `{part}` could not be built, and nothing is written: {}",
+                e.message
+            );
+        }
         e
     }
 }
@@ -667,6 +727,10 @@ impl Fault {
     fn is_unavailable(&self) -> bool {
         unavailable(&self.error)
     }
+}
+
+fn bad_answer(message: &str) -> ApiError {
+    api_error(CadError::new(CadErrorCode::BadReply, message))
 }
 
 fn unavailable(e: &CadError) -> bool {

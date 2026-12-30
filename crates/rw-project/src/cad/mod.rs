@@ -8,6 +8,7 @@
 pub(crate) mod cache;
 mod doctor;
 mod memory;
+pub(crate) mod meshes;
 mod process;
 mod supervisor;
 
@@ -18,6 +19,7 @@ pub use rw_part::worker::{CadError, CadErrorCode, PASSED_ENV};
 use rw_part::worker::{Call, DeadlineClass, Output};
 
 pub use doctor::{api_error, doctor};
+pub use meshes::{MESH_CACHE, MESH_SUFFIX};
 pub use supervisor::CadSupervisor;
 
 /// Names a worker program to run instead of the one next to this executable.

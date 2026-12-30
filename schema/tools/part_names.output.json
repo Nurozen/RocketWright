@@ -1,0 +1,127 @@
+{
+  "type": "object",
+  "properties": {
+    "part": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "string"
+    },
+    "total": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0,
+      "description": "How many match, on every page together."
+    },
+    "next_offset": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0,
+      "description": "Absent on the last page."
+    },
+    "names": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartName"
+      }
+    }
+  },
+  "required": [
+    "part",
+    "revision",
+    "total",
+    "names"
+  ],
+  "title": "PartNamesOut",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/tools/part_names.output.json",
+  "$defs": {
+    "PartName": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/PartNameKind"
+        },
+        "name": {
+          "type": "string",
+          "description": "What a reference says: `{\"<kind>\": \"<name>\"}`. For a profile it is the\nsketch's id: `{\"sketch\": \"<name>\"}`."
+        },
+        "label": {
+          "type": "string"
+        },
+        "exact": {
+          "type": "boolean",
+          "description": "False: it can be looked at and measured, and no feature may refer to\nit, because the name would not survive an edit."
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The id of the feature that made it."
+        },
+        "shape": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`plane`, `cylinder`, `line`, `circle`, ..."
+        },
+        "area_mm2": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "length_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "at_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point on it."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "label",
+        "exact"
+      ]
+    },
+    "PartNameKind": {
+      "type": "string",
+      "enum": [
+        "face",
+        "edge",
+        "vertex",
+        "body",
+        "profile",
+        "frame"
+      ],
+      "description": "What `part_names` lists."
+    }
+  }
+}

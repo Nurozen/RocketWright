@@ -105,5 +105,17 @@ rocket keeps its runs. Reports leave part documents out of their inputs and
 name the lock instead. The WASM preview does the same: it is given the lock and
 drops part documents without reading them.
 
+The commands that read and edit parts (`part_*`, `rw part`, and `export_file`
+with `part`) are in `session/parts/`; their types are `rw_api::parts`. What a
+caller is told is made from the definitions here and never written twice:
+
+- `part_help` prints the fields of a kind from its row of the feature table,
+  the fields of an op from its Rust type, and an example (`document/example.rs`)
+  that a test applies.
+- Names and labels come from the worker and are opaque. A command compares them
+  and returns them; it never takes one apart.
+- An id is assigned by the session (`id_prefix` and a number), so an op names
+  what an earlier op of its call made by the name it gave.
+
 When a part is built, and what happens when that fails:
 [project-session.md](project-session.md#custom-parts-sessionparts).

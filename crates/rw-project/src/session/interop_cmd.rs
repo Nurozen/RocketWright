@@ -94,6 +94,9 @@ impl Session {
     }
 
     pub(super) fn export_file(&mut self, i: &ExportFileIn) -> Result<ExportOut, ApiError> {
+        if i.part.is_some() {
+            return self.export_part(i);
+        }
         match self.export_start(i)? {
             ExportStart::Done(out) => Ok(*out),
             ExportStart::Parts(mut ticket) => {
@@ -111,6 +114,12 @@ impl Session {
     pub(crate) fn export_start(&mut self, i: &ExportFileIn) -> Result<ExportStart, ApiError> {
         // Entered from `execute`, and directly by the sidecar's shared path.
         self.catch_up();
+        if i.part.is_some() {
+            return Err(err(
+                ApiErrorCode::Internal,
+                "a custom part is not exported this way",
+            ));
+        }
         // A read-only session writes no file; its dry runs still answer.
         if !i.dry_run {
             self.require_writable()?;
@@ -354,7 +363,8 @@ impl ExportTicket {
 /// session lock, built without it, and written under it again, so a long
 /// build (STEP) does not hold every other call. The write re-checks the
 /// model under the lock ([`Session::export_end`]): one writer, and nothing
-/// written from a model that changed meanwhile.
+/// written from a model that changed meanwhile. A custom part is built by the
+/// CAD worker, and its export runs with [`super::execute_shared`].
 pub fn export_file_shared(
     s: &super::SharedSession,
     i: &ExportFileIn,
@@ -470,7 +480,7 @@ fn parts_only(i: &ExportFileIn) -> Vec<&'static str> {
 
 /// The path a call writes to: `None` only on a dry run that gave none. A
 /// real write with no path is an error.
-fn export_path(i: &ExportFileIn) -> Result<Option<&str>, ApiError> {
+pub(super) fn export_path(i: &ExportFileIn) -> Result<Option<&str>, ApiError> {
     match i.path.as_deref() {
         Some(p) if !p.is_empty() => Ok(Some(p)),
         _ if i.dry_run => Ok(None),

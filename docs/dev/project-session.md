@@ -117,8 +117,8 @@ What a part comes out as is a row of `parts/parts.lock.toml`
 it is slow and may be missing, so there are two ways for a row to get there.
 
 **With its edit.** The commands of `replayable` (`model_patch`,
-`project_rename`, `component_*`, `history_restore`) and `Session::edit_part`
-bring the rows they change, in the same step:
+`project_rename`, `component_*`, `history_restore`, `part_edit`) and
+`Session::edit_part` bring the rows they change, in the same step:
 
 1. Under the lock, `commit_with` works out the next state and which parts it
    leaves without a row. If one is not in the cache it writes nothing and hands
@@ -163,13 +163,33 @@ the next event. `Session::fill_parts` does one round in place.
 - An edit that makes a part use itself is refused (`RW-E078`). A hand edit is
   not: those parts read `cyclic` and have no row until it is undone.
 - `.rw/parts/<build key>.json` keeps every answer of the kernel (`cad/cache.rs`):
-  the newest 1000, never needed, only faster. Meshes are not kept yet.
+  the newest 1000, never needed, only faster. `.rw/cache/parts/<hash>.rwmesh`
+  keeps the meshes that came with them (`cad/meshes.rs`), named by the hash of
+  their bytes, up to a size, least recently used out first. No reply holds a
+  mesh: it holds the hash.
+- **`part_edit`** (`edit.rs`) applies its ops to the document in memory
+  (`ops.rs`), has the result built, and only then decides. A name that does not
+  fit, an expectation not met, or a feature left in error ends in a reply with
+  `applied: false`, and the plan is dropped. Because `drive` runs the command
+  again after a build, all of this is worked out again on the project as it is
+  then; nothing may be carried over from the first run.
+- `part_names`, `part_measure` and an export of a part ask the kernel about the
+  finished shape, which may have to be built first. They are in `replayable` for
+  that, and write no step.
+- `accept_rebuilt` is an op of `part_edit` and `part_states` is the `state` of
+  `part_list` and `part_get`; neither has a tool of its own.
+- A custom part's STEP is written by the worker, whatever backend this build
+  has (`export.rs`). STL and 3MF are written by the mesh writers of
+  `export_parts.rs` from the worker's mesh. So `writable_formats` of such an
+  export is `stl`, `3mf`, `step` in every build.
 - **Another kernel.** A row built with another pin stays current. When nothing
   is pending the filler builds such a part again and compares (`agree`): within
   the tolerance nothing is written; otherwise the part `Differs`, and
   `Session::accept_rebuilt` takes the new numbers as an ordinary step.
-- Tests: `session/parts/tests.rs` (a kernel in the process that can fail, or
-  change the project while it works), `tests/cad_worker.rs` (a real process),
+- Tests: `session/parts/tests.rs` and `tests/commands.rs` beside it (a kernel in
+  the process that can fail, or change the project while it works),
+  `tests/cad_worker.rs` (a real process),
+  `crates/rw-cli/tests/parts.rs` (the whole program with a stand-in worker),
   and `crates/rw-wasm/tests/native_equiv.rs` (both evaluators).
 
 ## Lock and forwarding (D4; `lock.rs`, `forward.rs`)

@@ -11,6 +11,8 @@ use std::time::SystemTime;
 
 use rw_part::worker::PartBuilt;
 
+use super::CadAnswer;
+use super::meshes::MeshStore;
 use crate::fsutil;
 
 /// Where results are kept, relative to the project.
@@ -20,10 +22,15 @@ pub const PART_CACHE: &str = ".rw/parts";
 const IN_MEMORY: usize = 512;
 /// The most files. A few kilobytes each.
 const ON_DISK: usize = 1000;
+/// The most answers to other questions held. Enough for one call to find the
+/// ones it asked for; a STEP file among them can be large.
+const ANSWERS: usize = 8;
 
 #[derive(Debug)]
 pub(crate) struct PartCache {
     dir: PathBuf,
+    /// What the parts are drawn from.
+    pub(crate) meshes: MeshStore,
     in_memory: usize,
     on_disk: usize,
     inner: Mutex<Inner>,
@@ -39,12 +46,15 @@ struct Inner {
     faults: BTreeMap<String, String>,
     /// Rows of another kernel found to be what this one makes too.
     confirmed: BTreeSet<String>,
+    /// Measurements and files, by a hash of what was asked, oldest first.
+    answers: VecDeque<(String, Arc<CadAnswer>)>,
 }
 
 impl PartCache {
     pub(crate) fn new(root: &Path) -> Self {
         Self {
             dir: root.join(PART_CACHE),
+            meshes: MeshStore::new(root),
             in_memory: IN_MEMORY,
             on_disk: ON_DISK,
             inner: Mutex::default(),
@@ -115,6 +125,21 @@ impl PartCache {
         self.inner().confirmed.insert(key.to_owned());
     }
 
+    pub(crate) fn answer(&self, asked: &str) -> Option<Arc<CadAnswer>> {
+        let inner = self.inner();
+        let found = inner.answers.iter().find(|(k, _)| k == asked);
+        found.map(|(_, a)| a.clone())
+    }
+
+    pub(crate) fn keep_answer(&self, asked: &str, answer: Arc<CadAnswer>) {
+        let mut inner = self.inner();
+        inner.answers.retain(|(k, _)| k != asked);
+        inner.answers.push_back((asked.to_owned(), answer));
+        while inner.answers.len() > ANSWERS {
+            inner.answers.pop_front();
+        }
+    }
+
     pub(crate) fn is_confirmed(&self, key: &str) -> bool {
         self.inner().confirmed.contains(key)
     }
@@ -160,6 +185,8 @@ mod tests {
             records: BTreeMap::new(),
             meshes: Vec::new(),
             warnings: Vec::new(),
+            bodies: Vec::new(),
+            named: Vec::new(),
         })
     }
 

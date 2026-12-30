@@ -1,0 +1,797 @@
+//! IF8 inputs and outputs of the part tools: reading, editing and measuring
+//! custom parts (`parts/<id>.part.toml`).
+//!
+//! Lengths here are millimetres, areas mm^2, volumes mm^3 and angles degrees,
+//! as in a part document, and the field names say so. A *name* is the lasting
+//! id of a face, edge, corner or body and means nothing to a reader; a *label*
+//! says the same in words.
+//!
+//! What a feature holds is not in these schemas: `part_help` serves it for one
+//! kind at a time, so that the tool list stays small.
+
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use rw_model::Diagnostic;
+
+use crate::tools::MutationOut;
+
+// ---- shared ----------------------------------------------------------------
+
+/// Where a part stands with the CAD worker that builds it.
+// Variants carry no doc comments so the schema stays a plain `enum`; the
+// field's description says what each means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PartBuildState {
+    Current,
+    Pending,
+    Building,
+    Failed,
+    Cyclic,
+    Differs,
+    Unreadable,
+}
+
+/// How one feature came out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PartFeatureStatus {
+    Ok,
+    Suppressed,
+    Failed,
+    Unknown,
+}
+
+/// The finished part in numbers, in its own axes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartNumbers {
+    /// How many separate bodies it has.
+    pub bodies: u32,
+    pub volume_mm3: f64,
+    pub area_mm2: f64,
+    /// Centre of volume.
+    pub center_mm: [f64; 3],
+    pub min_mm: [f64; 3],
+    pub max_mm: [f64; 3],
+}
+
+/// One body in numbers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartBody {
+    pub name: String,
+    pub label: String,
+    pub volume_mm3: f64,
+    pub area_mm2: f64,
+    pub center_mm: [f64; 3],
+    pub min_mm: [f64; 3],
+    pub max_mm: [f64; 3],
+}
+
+/// The mesh of one body: a file under `.rw/cache/parts/`, named by its bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartMesh {
+    pub body: String,
+    /// blake3 of the file.
+    #[schemars(extend("pattern" = "^[0-9a-f]{64}$"))]
+    pub key: String,
+    pub bytes: u64,
+}
+
+/// Something a reference may have meant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartCandidate {
+    pub name: String,
+    pub label: String,
+}
+
+/// A stored reference that names nothing in the shape any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartLostReference {
+    /// `face`, `edge`, `vertex` or `body`.
+    pub kind: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    /// What it can be pointed at instead, the likeliest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<PartCandidate>,
+}
+
+// ---- part_list -------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PartListIn {}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartListOut {
+    pub parts: Vec<PartEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartEntry {
+    /// The part's id: its file is `parts/<id>.part.toml`.
+    pub id: String,
+    pub name: String,
+    /// `current`: built as it is now. `pending`, `building`: changed since; a
+    /// worker builds it in the background. `failed`: the worker gave up on it.
+    /// `cyclic`: it is made from itself. `differs`: another CAD version built
+    /// it and this one makes something else of it. `unreadable`: its file has
+    /// errors.
+    pub state: PartBuildState,
+    /// Why, for `failed`, `cyclic`, `differs` and `unreadable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_message: Option<String>,
+    pub features: u32,
+    /// Absent until the part is built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<PartNumbers>,
+    /// The parts that are made with this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
+}
+
+// ---- part_get --------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PartGetIn {
+    /// The part's id (see `part_list`).
+    pub part: String,
+    /// Only this feature, by id or name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    /// Leave out what each feature holds: the list with its status only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outline: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartGetOut {
+    pub part: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Identifies the part as it is now: pass it to `part_edit` as
+    /// `if_revision` to edit only what was read here.
+    pub revision: String,
+    /// As in `part_list`.
+    pub state: PartBuildState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_message: Option<String>,
+    pub params: Vec<PartParam>,
+    /// In the order they are built.
+    pub features: Vec<PartFeature>,
+    /// Looks of bodies and faces; a later one wins.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub appearances: Vec<Value>,
+    /// Absent until the part is built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<PartNumbers>,
+    /// Each body. Empty when only the totals are known: the part was built on
+    /// another machine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<PartBody>,
+    /// Mate frames by feature id, in the part's axes.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub frames: BTreeMap<String, PartFrameOut>,
+    /// The meshes at hand.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meshes: Vec<PartMesh>,
+    /// For `differs`: what this CAD version makes of the part. The op
+    /// `accept_rebuilt` of `part_edit` takes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rebuilt: Option<PartNumbers>,
+    /// What the CAD worker said of the build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    /// What is wrong with the document.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartParam {
+    pub name: String,
+    /// As it is written: `"54 mm"`, `4`, `"= params.width / 2"`.
+    pub value: Value,
+    /// What it measures: `length`, `angle`, `count` or `ratio`.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// The value it comes to, in mm, degrees or as a plain number. Absent when
+    /// it cannot be worked out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartFeature {
+    pub id: String,
+    pub name: String,
+    /// `sketch`, `extrude`, `fillet`, ... (see `part_help`).
+    pub kind: String,
+    /// `unknown` when the build is not at hand on this machine.
+    pub status: PartFeatureStatus,
+    /// Why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// What would make it build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<PartLostReference>,
+    /// What it holds, in the form `change_feature` takes.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub fields: Map<String, Value>,
+    /// What its expressions come to, by the field's pointer in `fields`
+    /// (`/distance`, `/dimensions/0/value`), in mm, degrees or plain numbers.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resolved: BTreeMap<String, f64>,
+}
+
+/// Where a mate frame is: its origin and two of its axes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartFrameOut {
+    pub origin_mm: [f64; 3],
+    pub x: [f64; 3],
+    pub z: [f64; 3],
+}
+
+// ---- part_names ------------------------------------------------------------
+
+/// What `part_names` lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PartNameKind {
+    Face,
+    Edge,
+    Vertex,
+    Body,
+    Profile,
+    Frame,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PartNamesIn {
+    pub part: String,
+    /// Only `face`, `edge`, `vertex`, `body`, `profile` (what a sketch
+    /// outlines) or `frame` (a mate frame).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PartNameKind>,
+    /// Only what this feature made, by its id or name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    /// Only what is on this body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// Only labels that contain this text, in any case.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// How many to skip: `next_offset` of the page before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u32>,
+    /// At most this many. Default 100.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1000))]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartNamesOut {
+    pub part: String,
+    pub revision: String,
+    /// How many match, on every page together.
+    pub total: u32,
+    /// Absent on the last page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<u32>,
+    pub names: Vec<PartName>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartName {
+    pub kind: PartNameKind,
+    /// What a reference says: `{"<kind>": "<name>"}`. For a profile it is the
+    /// sketch's id: `{"sketch": "<name>"}`.
+    pub name: String,
+    pub label: String,
+    /// False: it can be looked at and measured, and no feature may refer to
+    /// it, because the name would not survive an edit.
+    pub exact: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// The id of the feature that made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    /// `plane`, `cylinder`, `line`, `circle`, ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_mm2: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_mm: Option<f64>,
+    /// A point on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_mm: Option<[f64; 3]>,
+}
+
+// ---- part_edit -------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PartEditIn {
+    /// The part to edit, or with a first op `create_part` the id of a new one:
+    /// lower-case letters, digits and `_`.
+    pub part: String,
+    /// Applied in order, all or none. An op may use what the ones before it
+    /// made.
+    pub ops: Vec<PartOp>,
+    /// Refuse the call unless the part still has this `revision`
+    /// (`part_get`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_revision: Option<String>,
+    /// What the result has to be. Nothing is written when it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<PartExpect>,
+    /// Build the result and report it, and write nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Write the result even when it leaves a feature in error that was not
+    /// before.
+    #[serde(default)]
+    pub allow_errors: bool,
+    /// What the history step is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// One change to a part. Features are named by id or by name. A length or
+/// angle is written with its unit (`"54 mm"`) or as an expression
+/// (`"= params.width / 2"`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PartOp {
+    /// Makes the part. Has to come first.
+    CreatePart {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
+    /// Changes the part's name or description.
+    DescribePart {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
+    /// Deletes the part and its file. The only op of its call.
+    DeletePart {},
+    /// Adds a feature. It gets its id from RocketWright; `ids` of the reply
+    /// says which.
+    AddFeature {
+        /// Left out: its kind and a number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        /// Put it after this feature. Left out: at the end.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        /// Put it before this feature.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        /// Its `kind` and that kind's fields: `part_help` with the kind as the
+        /// topic gives them and an example. A face, edge, corner or body is
+        /// `{"face": "<name>"}`, or `{"face": "<label>"}`, or
+        /// `{"face": [x, y, z]}` with a point on it in mm. Items of a sketch
+        /// may have ids of your own; the reply's `ids` says what they became.
+        feature: Map<String, Value>,
+    },
+    /// Changes some fields of a feature and leaves the others.
+    ChangeFeature {
+        feature: String,
+        /// The fields to change, as in `add_feature`.
+        set: Map<String, Value>,
+    },
+    /// Puts a feature elsewhere in the order. Give `after` or `before`.
+    MoveFeature {
+        feature: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+    },
+    /// Switches a feature off, or on again with `suppressed: false`.
+    SuppressFeature {
+        feature: String,
+        #[serde(default = "yes")]
+        suppressed: bool,
+    },
+    /// Deletes a feature. One that uses it is then in error.
+    DeleteFeature { feature: String },
+    /// Gives a feature another name. What refers to it stays.
+    RenameFeature { feature: String, name: String },
+    /// Sets a parameter of the part, or adds one.
+    SetParam {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<Value>,
+        /// What it measures: `length`, `angle`, `count` or `ratio`. Needed for
+        /// a new one whose value does not tell.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
+    /// Deletes a parameter nothing uses.
+    DeleteParam { name: String },
+    /// Draws in a sketch: removes, then adds, then changes sizes.
+    EditSketch {
+        feature: String,
+        /// Points, lines, circles and the other things a sketch holds
+        /// (`part_help` topic `sketch`). Each may have an id of your own, which
+        /// later items and ops can use.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        entities: Vec<Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        constraints: Vec<Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dimensions: Vec<Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shapes: Vec<Value>,
+        /// Ids of items to take out.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        remove: Vec<String>,
+        /// New values of dimensions, by id or name.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        set: BTreeMap<String, Value>,
+    },
+    /// Sets how bodies or faces look. With `on` alone it takes their look
+    /// away.
+    SetAppearance {
+        /// What it is for: `[{"body": "<name or label>"}, {"face": ...}]`.
+        on: Vec<Value>,
+        /// `color` (`"#rrggbb"`), `roughness`, `metalness`, `transmission`,
+        /// `refractive_index`, `tint`, `emission`, `emission_strength`.
+        #[serde(default, skip_serializing_if = "Map::is_empty")]
+        look: Map<String, Value>,
+    },
+    /// Takes what this CAD version makes of a part whose state is `differs`.
+    /// The only op of its call.
+    AcceptRebuilt {},
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What an edit has to come to. Leave out what does not matter.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PartExpect {
+    /// How many bodies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bodies: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_mm3: Option<f64>,
+    /// How far off the volume may be, in percent. Default 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_within_pct: Option<f64>,
+    /// The bounding box's size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_mm: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_mm: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_mm: Option<[f64; 3]>,
+    /// How far off the box may be. Default 0.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within_mm: Option<f64>,
+    /// Status by feature id or name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub features: BTreeMap<String, PartFeatureStatus>,
+}
+
+/// Why nothing was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PartRefusalReason {
+    Op,
+    Expect,
+    FeatureErrors,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartRefusal {
+    /// `op`: an op is wrong or names something that is not there, and nothing
+    /// was built. `expect`: the result is not what the call expected.
+    /// `feature_errors`: a feature that was sound would be left in error.
+    pub reason: PartRefusalReason,
+    /// The op at fault, from 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op: Option<u32>,
+    /// One line for each thing that is wrong.
+    pub messages: Vec<String>,
+    /// What to do about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// What a name that is not there may have meant.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<PartCandidate>,
+}
+
+/// What became of a feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PartFeatureChangeKind {
+    Added,
+    Changed,
+    Rebuilt,
+    Moved,
+    Deleted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartFeatureChange {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    /// `rebuilt`: what it says is the same, and a number it uses or how it
+    /// came out is not.
+    pub change: PartFeatureChangeKind,
+    /// Absent for one that was deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<PartFeatureStatus>,
+    /// The status before, when it was another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<PartFeatureStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<PartLostReference>,
+}
+
+/// A body before and after; one side is absent for a body that is new or gone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartBodyChange {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<PartBody>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<PartBody>,
+}
+
+/// What an edit did, or would have done: only what changed, and only problems
+/// that are new. A refused edit answers with this too, `applied` false.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartEditOut {
+    /// The result in a sentence. It opens with the number of bodies when that
+    /// changed.
+    pub summary: String,
+    /// Whether the edit was written. False for a dry run and a refused edit.
+    pub applied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<PartRefusal>,
+    pub part: String,
+    /// The part's revision now: the new one after a write, else the one it
+    /// still has. Absent when there is no such part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// What the names a call gave to new things became: a feature's name, or
+    /// `<feature id>/<your id>` for an item of a sketch.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ids: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<PartFeatureChange>,
+    /// The bodies that changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<PartBodyChange>,
+    /// The part after the edit. Absent when nothing was built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<PartNumbers>,
+    /// Meshes of the result.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub meshes: Vec<PartMesh>,
+    /// Problems of the part's document that were not there before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<Diagnostic>,
+    /// A person has this part open with changes of their own.
+    pub draft_open: bool,
+    /// The step, the files and the rocket's checks, as every edit has them.
+    #[serde(flatten)]
+    pub mutation: MutationOut,
+}
+
+// ---- part_measure ----------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PartMeasureIn {
+    pub part: String,
+    /// What to measure, as a reference: `{"face": "<name>"}`, or its label, or
+    /// a point on it (`{"edge": [x, y, z]}`, in mm). Left out: the whole part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub a: Option<Value>,
+    /// The distance and angle from `a` to this. Two bodies give their
+    /// clearance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b: Option<Value>,
+    /// A material's density in kg/m^3, for the mass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub density_kg_m3: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartMeasureOut {
+    pub part: String,
+    pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub a: Option<PartCandidate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b: Option<PartCandidate>,
+    /// The shortest distance from `a` to `b`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance_mm: Option<f64>,
+    /// Between flat faces, straight edges and the axes of round ones, 0 to 90.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle_deg: Option<f64>,
+    /// Of `a`, when it is round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius_mm: Option<f64>,
+    /// Of `a`, when it is an edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length_mm: Option<f64>,
+    /// Of `a`, when it is a face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_mm2: Option<f64>,
+    /// The whole part, or the body `a`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<PartNumbers>,
+    /// Of `numbers`, at the density given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mass_kg: Option<f64>,
+}
+
+// ---- part_help -------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PartHelpIn {
+    /// A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).
+    /// Left out: the list of both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartHelpOut {
+    /// What the answer is about; absent for the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// What it does.
+    pub summary: String,
+    /// The kinds of feature.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<PartHelpTopic>,
+    /// The ops of `part_edit`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ops: Vec<PartHelpTopic>,
+    /// The JSON Schema of a feature of this kind, or of the op.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<Value>,
+    /// What the schema does not say.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// An op to put into `part_edit`. Names in `<...>` stand for ones
+    /// `part_names` lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartHelpTopic {
+    pub name: String,
+    pub summary: String,
+}
+
+/// One op of `part_edit`, for `part_help`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartOpHelp {
+    pub name: String,
+    pub summary: String,
+    pub schema: Value,
+    pub example: Value,
+}
+
+/// Every op, from its type, with an example each.
+#[must_use]
+pub fn part_op_schemas() -> Vec<PartOpHelp> {
+    let schema = schemars::schema_for!(PartOp).to_value();
+    let ops = schema.get("oneOf").and_then(Value::as_array);
+    (ops.into_iter().flatten())
+        .filter_map(|o| {
+            let name = o.pointer("/properties/op/const")?.as_str()?.to_owned();
+            let mut schema = o.clone();
+            let summary = (schema.as_object_mut())
+                .and_then(|s| s.remove("description"))
+                .and_then(|d| d.as_str().map(|d| d.replace('\n', " ")))
+                .unwrap_or_default();
+            Some(PartOpHelp {
+                example: op_example(&name),
+                name,
+                summary,
+                schema,
+            })
+        })
+        .collect()
+}
+
+/// An op of each name. `add_feature` has an example for each kind, in
+/// `part_help` of the kind.
+fn op_example(name: &str) -> Value {
+    let rest = match name {
+        "create_part" => {
+            json!({ "name": "Camera shroud", "description": "Holds the camera on the side of the tube" })
+        }
+        "describe_part" => json!({ "name": "Camera shroud, left" }),
+        "add_feature" => json!({
+            "name": "Shell",
+            "feature": {
+                "kind": "extrude",
+                "profiles": { "sketch": "Sketch", "pick": "material" },
+                "distance": "= params.height"
+            }
+        }),
+        "change_feature" => json!({ "feature": "Shell", "set": { "distance": "24 mm" } }),
+        "move_feature" => json!({ "feature": "Shell", "after": "Sketch" }),
+        "suppress_feature" => json!({ "feature": "Shell", "suppressed": true }),
+        "delete_feature" => json!({ "feature": "Shell" }),
+        "rename_feature" => json!({ "feature": "Shell", "name": "Outer shell" }),
+        "set_param" => json!({ "name": "height", "value": "20 mm" }),
+        "delete_param" => json!({ "name": "height" }),
+        "edit_sketch" => json!({
+            "feature": "Sketch",
+            "entities": [
+                { "id": "middle", "type": "point", "at": [20, 10] },
+                { "id": "bore", "type": "circle", "center": "middle", "radius": 4 }
+            ],
+            "dimensions": [
+                { "name": "Bore", "type": "diameter", "of": ["bore"], "value": "8 mm" }
+            ],
+            "set": { "Width": "44 mm" }
+        }),
+        "set_appearance" => json!({
+            "on": [{ "body": "<a body>" }],
+            "look": { "color": "#e8e4d8", "roughness": 0.6 }
+        }),
+        _ => json!({}),
+    };
+    let mut out = Map::from_iter([("op".to_owned(), Value::from(name))]);
+    if let Value::Object(rest) = rest {
+        out.extend(rest);
+    }
+    out.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_op_has_help_and_an_example_that_reads() {
+        let ops = part_op_schemas();
+        assert_eq!(ops.len(), 14);
+        for o in &ops {
+            assert!(!o.summary.is_empty(), "{}", o.name);
+            let read: PartOp = serde_json::from_value(o.example.clone())
+                .unwrap_or_else(|e| panic!("{}: {e}", o.name));
+            assert_eq!(serde_json::to_value(read).unwrap()["op"], o.name.as_str());
+        }
+    }
+}

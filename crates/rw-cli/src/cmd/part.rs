@@ -1,0 +1,367 @@
+//! `rw part`: custom parts, through the same tools an agent calls.
+
+use rw_api::{ApiError, PartHelpIn};
+use serde_json::{Map, Value, json};
+
+use super::{CmdResult, Opts, Outcome, diag_lines, mutation_outcome, usage};
+
+/// `args` without the options that were not given.
+fn given(args: Value) -> Value {
+    match args {
+        Value::Object(m) => m.into_iter().filter(|(_, v)| !v.is_null()).collect(),
+        v => v,
+    }
+}
+
+fn text<'v>(v: &'v Value, key: &str) -> &'v str {
+    v[key].as_str().unwrap_or_default()
+}
+
+fn items<'v>(v: &'v Value, key: &str) -> &'v [Value] {
+    v[key].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// Rows of cells, each column as wide as its widest cell.
+fn table(rows: &[Vec<String>]) -> String {
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let wide: Vec<usize> = (0..columns)
+        .map(|c| {
+            rows.iter()
+                .filter_map(|r| r.get(c))
+                .map(|t| t.chars().count())
+                .max()
+        })
+        .map(Option::unwrap_or_default)
+        .collect();
+    let line = |r: &Vec<String>| {
+        let cells: Vec<String> = (r.iter().zip(&wide))
+            .map(|(t, w)| format!("{t:<w$}"))
+            .collect();
+        cells.join("  ").trim_end().to_owned()
+    };
+    rows.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+/// `2 bodies, 3141.59 mm^3, 20 x 20 x 10 mm`; empty when there are none.
+fn numbers(n: &Value) -> String {
+    if n.is_null() {
+        return String::new();
+    }
+    let side = |k: usize| {
+        let x = n["max_mm"][k].as_f64().unwrap_or(0.0) - n["min_mm"][k].as_f64().unwrap_or(0.0);
+        super::fmt_f(x)
+    };
+    let bodies = n["bodies"].as_u64().unwrap_or(0);
+    format!(
+        "{bodies} {}, {} mm^3, {} x {} x {} mm",
+        if bodies == 1 { "body" } else { "bodies" },
+        super::num(&n["volume_mm3"]),
+        side(0),
+        side(1),
+        side(2)
+    )
+}
+
+/// `rw part list`.
+pub fn list(opts: &Opts) -> CmdResult {
+    let v = opts.call("part_list", json!({}), None)?;
+    let rows: Vec<Vec<String>> = (items(&v, "parts").iter())
+        .map(|p| {
+            vec![
+                text(p, "id").to_owned(),
+                text(p, "name").to_owned(),
+                text(p, "state").to_owned(),
+                format!("{} features", p["features"]),
+                numbers(&p["numbers"]),
+                text(p, "state_message").to_owned(),
+            ]
+        })
+        .collect();
+    let human = match rows.is_empty() {
+        true => "no custom parts".to_owned(),
+        false => table(&rows),
+    };
+    Ok(Outcome::ok(v, human))
+}
+
+/// `rw part get <part> [--feature <f>] [--outline]`.
+pub fn get(opts: &Opts, part: &str, feature: Option<String>, outline: bool) -> CmdResult {
+    let args = given(json!({ "part": part, "feature": feature, "outline": outline }));
+    let v = opts.call("part_get", args, None)?;
+    let mut lines = vec![format!(
+        "{} ({part}): {}",
+        text(&v, "name"),
+        text(&v, "state")
+    )];
+    lines.extend(v["state_message"].as_str().map(|m| format!("  {m}")));
+    lines.push(format!("revision {}", text(&v, "revision")));
+    let n = numbers(&v["numbers"]);
+    if !n.is_empty() {
+        lines.push(n);
+    }
+    let rows: Vec<Vec<String>> = (items(&v, "params").iter())
+        .map(|p| {
+            let value = match &p["value"] {
+                Value::String(s) => s.clone(),
+                x => x.to_string(),
+            };
+            let comes_to = match value.starts_with('=') {
+                true => format!("-> {}", super::num(&p["resolved"])),
+                false => String::new(),
+            };
+            vec![
+                format!("  params.{}", text(p, "name")),
+                value,
+                comes_to,
+                text(p, "description").to_owned(),
+            ]
+        })
+        .collect();
+    if !rows.is_empty() {
+        lines.push(table(&rows));
+    }
+    for f in items(&v, "features") {
+        lines.extend(feature_lines(f));
+        if !outline {
+            for (k, x) in f["fields"].as_object().into_iter().flatten() {
+                lines.push(format!("      {k} = {x}"));
+            }
+        }
+    }
+    lines.extend(diag_lines(&v["diagnostics"]));
+    Ok(Outcome::ok(v, lines.join("\n")))
+}
+
+/// A feature and how it came out.
+fn feature_lines(f: &Value) -> Vec<String> {
+    let mut head = format!(
+        "  {} {} ({}): {}",
+        text(f, "id"),
+        text(f, "name"),
+        text(f, "kind"),
+        f["status"].as_str().unwrap_or("deleted")
+    );
+    if let Some(c) = f["change"].as_str() {
+        head.push_str(&format!(", {c}"));
+    }
+    if let Some(m) = f["message"].as_str() {
+        head.push_str(&format!(": {m}"));
+    }
+    let hint = f["hint"].as_str().map(|h| format!("      hint: {h}"));
+    std::iter::once(head).chain(hint).collect()
+}
+
+/// `rw part names <part> [filters]`.
+pub fn names(opts: &Opts, args: Value) -> CmdResult {
+    let v = opts.call("part_names", given(args), None)?;
+    let rows: Vec<Vec<String>> = (items(&v, "names").iter())
+        .map(|n| {
+            vec![
+                text(n, "kind").to_owned(),
+                text(n, "label").to_owned(),
+                text(n, "shape").to_owned(),
+                match n["exact"].as_bool() {
+                    Some(false) => "(cannot be referred to)".to_owned(),
+                    _ => text(n, "name").to_owned(),
+                },
+            ]
+        })
+        .collect();
+    let mut human = table(&rows);
+    match v["next_offset"].as_u64() {
+        Some(n) => human.push_str(&format!(
+            "\n{} in all; the next page: --offset {n}",
+            v["total"]
+        )),
+        None if rows.is_empty() => human.push_str("nothing on the part fits"),
+        None => {}
+    }
+    Ok(Outcome::ok(v, human))
+}
+
+/// What `rw part edit` was given.
+#[derive(Debug, Clone, Default)]
+pub struct EditArgs {
+    pub part: String,
+    /// JSON, `@<file>`, or `-` for the standard input.
+    pub ops: String,
+    pub dry_run: bool,
+    pub if_revision: Option<String>,
+    pub expect: Option<String>,
+    pub allow_errors: bool,
+    pub label: Option<String>,
+}
+
+fn read_ops(given: &str) -> Result<Value, ApiError> {
+    let io = |e: std::io::Error, what: &str| {
+        let mut x = usage(format!("{what}: {e}"));
+        x.code = rw_api::ApiErrorCode::Io;
+        x
+    };
+    let text = match (given, given.strip_prefix('@')) {
+        ("-", _) => std::io::read_to_string(std::io::stdin()).map_err(|e| io(e, "stdin"))?,
+        (_, Some(path)) => std::fs::read_to_string(path).map_err(|e| io(e, path))?,
+        _ => given.to_owned(),
+    };
+    let ops: Value = serde_json::from_str(&text).map_err(|e| {
+        let mut x = usage(format!("the ops are not JSON: {e}"));
+        x.hint = Some(
+            r#"e.g. rw part edit shroud '[{"op":"set_param","name":"height","value":"24 mm"}]'"#
+                .into(),
+        );
+        x
+    })?;
+    // One op by itself is a list of one.
+    Ok(match ops {
+        Value::Object(_) => json!([ops]),
+        ops => ops,
+    })
+}
+
+/// `rw part edit <part> <ops>`.
+pub fn edit(opts: &Opts, a: EditArgs) -> CmdResult {
+    let mut args = json!({
+        "part": a.part,
+        "ops": read_ops(&a.ops)?,
+        "dry_run": a.dry_run,
+        "allow_errors": a.allow_errors,
+        "if_revision": a.if_revision,
+        "label": a.label,
+    });
+    if let Some(e) = &a.expect {
+        args["expect"] =
+            serde_json::from_str(e).map_err(|e| usage(format!("--expect is not JSON: {e}")))?;
+    }
+    let v = opts.call("part_edit", given(args), a.label)?;
+    let mut head = format!("{}\n", text(&v, "summary"));
+    for f in items(&v, "features") {
+        for l in feature_lines(f) {
+            head.push_str(&format!("{l}\n"));
+        }
+    }
+    let refused = &v["refused"];
+    if refused.is_object() {
+        for c in items(refused, "candidates") {
+            head.push_str(&format!(
+                "  there is {} ({})\n",
+                text(c, "name"),
+                text(c, "label")
+            ));
+        }
+        if let Some(h) = refused["hint"].as_str() {
+            head.push_str(&format!("hint: {h}\n"));
+        }
+        // Nothing changed, so there is nothing to check.
+        return Ok(Outcome {
+            value: v,
+            human: head,
+            ok: false,
+        });
+    }
+    for l in diag_lines(&v["problems"]) {
+        head.push_str(&format!("  {l}\n"));
+    }
+    Ok(mutation_outcome(opts, v, &head, ""))
+}
+
+/// `face=Shell · top` or `edge=0,0,4` as a reference.
+fn target(arg: &str) -> Result<Value, ApiError> {
+    let Some((kind, name)) = arg.split_once('=') else {
+        return Err(usage(format!(
+            "`{arg}` does not say what to measure: write face=<name or label>, or edge=<x>,<y>,<z>"
+        )));
+    };
+    let at: Option<Vec<f64>> = name.split(',').map(|x| x.trim().parse().ok()).collect();
+    let name = match at {
+        Some(at) if at.len() == 3 => json!(at),
+        _ => json!(name),
+    };
+    Ok(Map::from_iter([(kind.trim().to_owned(), name)]).into())
+}
+
+/// `rw part measure <part> [<a> [<b>]] [--density <kg/m^3>]`.
+pub fn measure(
+    opts: &Opts,
+    part: &str,
+    a: Option<&str>,
+    b: Option<&str>,
+    density: Option<f64>,
+) -> CmdResult {
+    let args = json!({
+        "part": part,
+        "a": a.map(target).transpose()?,
+        "b": b.map(target).transpose()?,
+        "density_kg_m3": density,
+    });
+    let v = opts.call("part_measure", given(args), None)?;
+    let mut lines: Vec<String> = Vec::new();
+    for (key, what, unit) in [
+        ("distance_mm", "distance", "mm"),
+        ("angle_deg", "angle", "deg"),
+        ("radius_mm", "radius", "mm"),
+        ("length_mm", "length", "mm"),
+        ("area_mm2", "area", "mm^2"),
+    ] {
+        if v[key].is_number() {
+            lines.push(format!("{what}: {} {unit}", super::num(&v[key])));
+        }
+    }
+    let n = numbers(&v["numbers"]);
+    if !n.is_empty() {
+        lines.push(n);
+    }
+    if v["mass_kg"].is_number() {
+        lines.push(format!("mass: {} kg", super::num(&v["mass_kg"])));
+    }
+    Ok(Outcome::ok(v, lines.join("\n")))
+}
+
+/// `rw part help [<topic>]`. It needs no project.
+pub fn help(topic: Option<String>) -> CmdResult {
+    let out = rw_project::session::part_help(&PartHelpIn { topic })?;
+    let v = serde_json::to_value(&out).map_err(|e| usage(e.to_string()))?;
+    let mut lines = vec![out.summary];
+    for (title, topics) in [("kinds of feature", &out.kinds), ("ops", &out.ops)] {
+        if !topics.is_empty() {
+            lines.push(format!("{title}:"));
+            let rows: Vec<Vec<String>> = (topics.iter())
+                .map(|t| vec![format!("  {}", t.name), t.summary.clone()])
+                .collect();
+            lines.push(table(&rows));
+        }
+    }
+    lines.extend(out.notes.iter().cloned());
+    for (title, x) in [("schema", &out.schema), ("example op", &out.example)] {
+        if let Some(x) = x {
+            let text = serde_json::to_string_pretty(x).unwrap_or_default();
+            lines.push(format!("{title}:\n{text}"));
+        }
+    }
+    Ok(Outcome::ok(v, lines.join("\n")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_target_is_a_name_or_a_point() {
+        assert_eq!(
+            target("face=Shell · top").unwrap(),
+            json!({"face": "Shell · top"})
+        );
+        assert_eq!(
+            target("edge=0, 2.5,-4").unwrap(),
+            json!({"edge": [0.0, 2.5, -4.0]})
+        );
+        assert!(target("face").unwrap_err().message.contains("face=<name"));
+    }
+
+    #[test]
+    fn one_op_is_a_list_of_one() {
+        let one = read_ops(r#"{"op":"delete_part"}"#).unwrap();
+        assert_eq!(one, json!([{"op": "delete_part"}]));
+        assert!(read_ops("set height").unwrap_err().hint.is_some());
+        assert_eq!(read_ops("@/no/such/file").unwrap_err().code.exit_code(), 2);
+    }
+}

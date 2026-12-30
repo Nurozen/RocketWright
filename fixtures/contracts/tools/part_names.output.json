@@ -1,0 +1,41 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_names.output",
+  "payload": {
+    "part": "shroud",
+    "revision": "a83a196c2f6bdbec0f4f3095b457bc36068643bb903c8fcb02effbb34bd80e8c",
+    "total": 2,
+    "names": [
+      {
+        "kind": "edge",
+        "name": "f6/end+side",
+        "label": "Shell · end and side",
+        "exact": true,
+        "body": "f6",
+        "feature": "f6",
+        "shape": "circle",
+        "length_mm": 6.25,
+        "at_mm": [
+          1.0,
+          3.0,
+          0.0
+        ]
+      },
+      {
+        "kind": "edge",
+        "name": "f6/seam",
+        "label": "Shell · seam",
+        "exact": false,
+        "body": "f6",
+        "feature": "f6",
+        "shape": "line",
+        "length_mm": 2.0,
+        "at_mm": [
+          1.0,
+          4.0,
+          0.0
+        ]
+      }
+    ]
+  }
+}

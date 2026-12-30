@@ -1,0 +1,125 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_help.output",
+  "payload": {
+    "topic": "fillet",
+    "summary": "Rounds edges with one radius.",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "fillet"
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ref_edge"
+              },
+              {
+                "$ref": "#/$defs/ref_face"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Edges",
+          "description": "The edges to round; a face stands for all of its edges."
+        },
+        "radius": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "const": 0
+            }
+          ],
+          "description": "The radius of the round. A length with its unit (\"54 mm\"), or an expression (\"= params.width / 2\"; the rocket is rocket.params.<name> and c.<id>.<field>). Above 0 mm.",
+          "x-unit-dimension": "length",
+          "x-expr": true,
+          "title": "Radius"
+        },
+        "tangent_chain": {
+          "type": "boolean",
+          "title": "Follow tangent edges",
+          "default": true,
+          "description": "Also takes the edges that run on smoothly from the given ones."
+        },
+        "overflow": {
+          "enum": [
+            "keep_edges",
+            "roll_past"
+          ],
+          "description": "What happens where the new face would pass a neighbouring edge. keep_edges: Neighbouring edges stay where they are; it is an error if they cannot. roll_past: The new face may run over a neighbouring edge.",
+          "title": "At a neighbouring edge",
+          "default": "keep_edges"
+        }
+      },
+      "required": [
+        "kind",
+        "edges",
+        "radius"
+      ],
+      "additionalProperties": false,
+      "title": "Fillet",
+      "description": "Rounds edges with one radius.",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$defs": {
+        "ref_edge": {
+          "type": "object",
+          "properties": {
+            "edge": {
+              "type": "string",
+              "minLength": 1,
+              "description": "persistent name of an edge, as the part tools list it"
+            },
+            "label": {
+              "type": "string",
+              "description": "The same thing in words."
+            }
+          },
+          "required": [
+            "edge"
+          ],
+          "additionalProperties": false
+        },
+        "ref_face": {
+          "type": "object",
+          "properties": {
+            "face": {
+              "type": "string",
+              "minLength": 1,
+              "description": "persistent name of a face, as the part tools list it"
+            },
+            "label": {
+              "type": "string",
+              "description": "The same thing in words."
+            }
+          },
+          "required": [
+            "face"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "notes": [
+      "In part_edit a face, edge, corner or body may also be given by its label or by a point on it in mm, {\"face\": [x, y, z]}, on the part as the features before this one leave it.",
+      "In part_edit a feature may be given by its name as well as its id."
+    ],
+    "example": {
+      "op": "add_feature",
+      "name": "Fillet",
+      "feature": {
+        "kind": "fillet",
+        "edges": [
+          {
+            "edge": "<an edge>"
+          }
+        ],
+        "radius": "5 mm"
+      }
+    }
+  }
+}

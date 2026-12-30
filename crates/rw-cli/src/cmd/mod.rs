@@ -21,6 +21,7 @@ pub mod history;
 pub mod interop;
 pub mod library;
 pub mod motor;
+pub mod part;
 pub mod project;
 pub mod sim;
 

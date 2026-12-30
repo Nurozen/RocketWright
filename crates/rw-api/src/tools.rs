@@ -788,6 +788,12 @@ pub struct ExportFileIn {
     /// `stl` or `3mf`; `dry_run` and `approved` apply to every export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<String>,
+    /// A custom part of the project (`part_list`) to export by itself, whether
+    /// or not the rocket has it: `stl`, `3mf` or `step`, where it was drawn,
+    /// with no component selected. A STEP file has the part's exact surfaces,
+    /// also where this build cannot write STEP for components.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
     /// Also export the parts mounted on and inside each selected component.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_children: bool,
@@ -861,6 +867,7 @@ impl ExportFileIn {
     pub fn part_options(&self) -> Vec<&'static str> {
         let set = [
             ("components", !self.components.is_empty()),
+            ("part", self.part.is_some()),
             ("include_children", self.include_children),
             ("merge", self.merge),
             ("instances", self.instances.is_some()),

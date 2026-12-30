@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use rw_model::expr::{ExprError, ExprErrorKind};
 use rw_model::parts::{self, Rocket, rounded};
 use rw_model::{PartFrame, PartRow, PartStatus};
 use rw_part::document::{QuantityKind, format, path_of};
@@ -22,7 +23,8 @@ const DECIMALS: usize = 9;
 /// A build that did not come to an answer.
 #[derive(Debug)]
 pub(super) struct Fault {
-    pub part: String,
+    /// The part being built; `None` when something else was asked.
+    pub part: Option<String>,
     pub error: CadError,
 }
 
@@ -38,17 +40,22 @@ impl Kernel<'_> {
     /// The answer to `request`; `None` when there is nobody to ask.
     pub(super) fn get(&self, request: BuildPart) -> Result<Option<Arc<PartBuilt>>, CadError> {
         let key = request.key.clone();
-        if let Some(b) = self.cache.get(&key) {
+        let held = self.cache.get(&key);
+        let Some((cad, role)) = self.worker else {
+            return Ok(held);
+        };
+        // The meshes are part of the answer, and may have been swept.
+        if let Some(b) = held.filter(|b| self.cache.meshes.has_all(&b.meshes)) {
             return Ok(Some(b));
         }
-        let Some((cad, role)) = self.worker else {
-            return Ok(None);
-        };
         let call = Call::BuildPart(Box::new(request));
         let answer = cad
             .call(CadRequest::new(role, call).with_deadline(DeadlineClass::Call))
             .and_then(|a| match a.output {
-                Output::PartBuilt(b) => Ok(Arc::new(*b)),
+                Output::PartBuilt(b) => {
+                    self.cache.meshes.put(&b.meshes, &a.payload)?;
+                    Ok(Arc::new(*b))
+                }
                 _ => Err(bad_reply("the worker answered a build with something else")),
             });
         match answer {
@@ -93,7 +100,7 @@ pub(super) fn settle(
             .then(|| request(store, rocket, &id, key, kernel.pin))
             .flatten();
         let fault = |error| Fault {
-            part: id.clone(),
+            part: Some(id.clone()),
             error,
         };
         let built = match request {
@@ -136,16 +143,23 @@ pub(super) fn request(
     }
     Some(BuildPart {
         key: parts::build_key(key, pin),
-        part: source(store, rocket, id)?,
+        part: source(store, rocket, id)?.source,
         // One that is not in the project fails the feature that names it.
         uses: (parts::order(store.lock()).ids.iter())
             .filter(|u| made_with.contains(*u))
             .filter_map(|u| source(store, rocket, u))
+            .map(|s| s.source)
             .collect(),
     })
 }
 
-fn source(store: &TomlStore, rocket: &Rocket, id: &str) -> Option<PartSource> {
+/// A part to send, and which of its numbers could not be worked out.
+pub(super) struct Source {
+    pub source: PartSource,
+    pub unresolved: Vec<(String, ExprError)>,
+}
+
+pub(super) fn source(store: &TomlStore, rocket: &Rocket, id: &str) -> Option<Source> {
     let doc = store.part(id)?;
     let header = store.lock().parts.get(id)?;
     let fields = doc.values();
@@ -155,19 +169,32 @@ fn source(store: &TomlStore, rocket: &Rocket, id: &str) -> Option<PartSource> {
         (fields.iter().zip(&texts)).map(|((_, q, _), t)| (t.as_str(), q.dimension())),
     );
     let mut values = BTreeMap::new();
+    let mut unresolved = Vec::new();
     for ((at, quantity, _), si) in fields.iter().zip(numbers) {
-        let v = si.ok().map(|x| in_document_units(*quantity, x));
-        if let Some(v) = v.filter(|v| v.is_finite())
-            && (*quantity != QuantityKind::Count || v.fract() == 0.0)
-        {
+        let v = match si {
+            Ok(x) => in_document_units(*quantity, x),
+            Err(e) => {
+                unresolved.push((at.clone(), e));
+                continue;
+            }
+        };
+        if v.is_finite() && (*quantity != QuantityKind::Count || v.fract() == 0.0) {
             values.insert(at.clone(), v);
+        } else {
+            let e = ExprError {
+                kind: ExprErrorKind::Domain,
+                message: format!("it comes to {v}, which is no {}", quantity.name()),
+                hint: None,
+            };
+            unresolved.push((at.clone(), e));
         }
     }
-    Some(PartSource {
+    let source = PartSource {
         id: id.to_owned(),
         document: format(doc),
         values,
-    })
+    };
+    Some(Source { source, unresolved })
 }
 
 /// Millimetres and degrees. Rounded as a key is, so that one key is one

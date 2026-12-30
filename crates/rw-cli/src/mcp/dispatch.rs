@@ -63,12 +63,48 @@ pub fn command(name: &str, args: Value) -> Result<Command, ApiError> {
         .map(|e| format!("{} at `{}`", e, e.instance_path()))
         .collect();
     if !errors.is_empty() {
+        if let Some(e) = told_plainly(name, &args) {
+            return Err(e);
+        }
         let mut err = invalid(format!("`{name}` input: {}", errors.join("; ")));
         err.hint = Some(format!("see rw://schema/tools/{name}.input"));
         return Err(err);
     }
     serde_json::from_value(json!({"command": name, "input": args}))
         .map_err(|e| invalid(format!("`{name}` input: {e}")))
+}
+
+/// What is wrong with the input of a part tool, in words. A schema of a dozen
+/// ops says of a misspelt field only that none of them fits; the type says
+/// which field it is and what the fields are. `None` when it finds nothing.
+fn told_plainly(name: &str, args: &Value) -> Option<ApiError> {
+    if !name.starts_with("part_") {
+        return None;
+    }
+    let mut rest = args.clone();
+    if name == "part_edit"
+        && let Some(Value::Array(ops)) = rest.get_mut("ops").map(Value::take)
+    {
+        for (i, op) in ops.into_iter().enumerate() {
+            let topic = op.get("op").and_then(Value::as_str).map(str::to_owned);
+            let Err(e) = serde_json::from_value::<rw_api::PartOp>(op) else {
+                continue;
+            };
+            let mut err = invalid(format!("op {i}: {e}"));
+            err.hint = Some(match topic {
+                Some(t) if !e.to_string().starts_with("unknown variant") => {
+                    format!("part_help with the topic `{t}` has its fields and an example")
+                }
+                _ => "part_help lists the ops".to_owned(),
+            });
+            return Some(err);
+        }
+        rest["ops"] = json!([]);
+    }
+    let e = serde_json::from_value::<Command>(json!({"command": name, "input": rest})).err()?;
+    let mut err = invalid(format!("`{name}` input: {e}"));
+    err.hint = Some(format!("see rw://schema/tools/{name}.input"));
+    Some(err)
 }
 
 fn lock(session: &SharedSession) -> std::sync::MutexGuard<'_, rw_project::Session> {
@@ -183,7 +219,9 @@ pub fn execute(
             }
             // An export builds its solids outside the session lock (a STEP
             // build can take a minute) and writes under it again.
-            Command::ExportFile(i) => to_json(rw_project::session::export_file_shared(s, i)?),
+            Command::ExportFile(i) if i.part.is_none() => {
+                to_json(rw_project::session::export_file_shared(s, i)?)
+            }
             // Starting a worker can take as long.
             Command::CadDoctor(_) => {
                 let cad = lock(s).cad().clone();
@@ -203,6 +241,9 @@ pub fn execute(
     // A search needs no project (a fetch saves into one).
     if let Command::ThrustcurveSearch(i) = cmd {
         return to_json(crate::thrustcurve::search(i)?);
+    }
+    if let Command::PartHelp(i) = cmd {
+        return to_json(rw_project::session::part_help(i)?);
     }
     if let Command::CadDoctor(_) = cmd {
         let cad = rw_project::CadSupervisor::default();

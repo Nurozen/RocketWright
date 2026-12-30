@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use rw_check::CheckReport;
 
 use crate::history::Revision;
+use crate::parts::*;
 use crate::render::RenderResult;
 use crate::run::JobInfo;
 use crate::tools::*;
@@ -261,6 +262,18 @@ commands! {
         "Export the rocket or a run (ork/rasp/glb/stl/csv) or parts (stl/3mf/step/dxf/svg) (rw export).";
     SchemaGet = "schema_get" (SchemaGetIn) -> SchemaGetOut, mcp: true, ToolHints::READ, Approval::Never,
         "A published JSON Schema by name (rw schema).";
+    PartList = "part_list" (PartListIn) -> PartListOut, mcp: true, ToolHints::READ, Approval::Never,
+        "List the custom parts and where each stands (rw part list).";
+    PartGet = "part_get" (PartGetIn) -> PartGetOut, mcp: true, ToolHints::READ, Approval::Never,
+        "One custom part: parameters, features with their status, bodies (rw part get).";
+    PartNames = "part_names" (PartNamesIn) -> PartNamesOut, mcp: true, ToolHints::READ, Approval::Never,
+        "The faces, edges, corners, bodies, profiles and frames of a part (rw part names).";
+    PartEdit = "part_edit" (PartEditIn) -> PartEditOut, mcp: true, ToolHints::MUTATE, Approval::Conditional,
+        "Edit a custom part with a batch of ops, all or none (rw part edit).";
+    PartMeasure = "part_measure" (PartMeasureIn) -> PartMeasureOut, mcp: true, ToolHints::READ, Approval::Never,
+        "Distances, angles, sizes and mass of a custom part (rw part measure).";
+    PartHelp = "part_help" (PartHelpIn) -> PartHelpOut, mcp: true, ToolHints::READ, Approval::Never,
+        "What a feature or a part_edit op takes, with an example (rw part help).";
     CadDoctor = "cad_doctor" (CadDoctorIn) -> CadDoctorOut, mcp: false, ToolHints::READ, Approval::Never,
         "Check the CAD worker that custom parts need (rw cad doctor).";
     EngineDesign = "engine_design" (EngineDesignIn) -> EngineDesignOut, mcp: true, ToolHints::READ, Approval::Never,

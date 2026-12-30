@@ -667,6 +667,12 @@ impl Session {
             Command::MotorSearch(i) => Response::MotorSearch(self.motor_search(i)?),
             Command::MotorShow(i) => Response::MotorShow(self.motor_show(&i.id)?),
             Command::SchemaGet(i) => Response::SchemaGet(schema_get(i.name.as_deref())?),
+            Command::PartList(_) => Response::PartList(self.part_list()),
+            Command::PartGet(i) => Response::PartGet(self.part_get(i)?),
+            Command::PartNames(i) => Response::PartNames(self.part_names(i)?),
+            Command::PartEdit(i) => Response::PartEdit(self.part_edit(i, ctx)?),
+            Command::PartMeasure(i) => Response::PartMeasure(self.part_measure(i)?),
+            Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
             Command::CadDoctor(_) => Response::CadDoctor(crate::cad::doctor(self.cad.as_ref())),
             Command::Fmt(i) => Response::Fmt(self.fmt(i, ctx)?),
             Command::EngineDesign(i) => Response::EngineDesign(self.engine_design(&i.engine)?),
@@ -1935,7 +1941,7 @@ mod visual_cmd;
 pub use interop_cmd::export_file_shared;
 pub use parts::{
     EditInfo, PartFiller, PartState, builds_parts, edit_part_shared, execute_json_shared,
-    execute_shared, fill_parts_shared,
+    execute_shared, fill_parts_shared, part_help,
 };
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 

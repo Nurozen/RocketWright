@@ -51,6 +51,12 @@ pub const TITLES: &[(&str, &str)] = &[
     ("thrustcurve_fetch", "Download motor"),
     ("run_series", "Read run samples"),
     ("render_picture", "Load render"),
+    ("part_list", "List custom parts"),
+    ("part_get", "Read custom part"),
+    ("part_names", "List part names"),
+    ("part_edit", "Edit custom part"),
+    ("part_measure", "Measure custom part"),
+    ("part_help", "Read part help"),
 ];
 
 /// The display title of tool `name`.
@@ -306,6 +312,44 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
                 &format!("rename to {name}"),
             )
         }
+        "part_list" => count(len(out, "parts"), "part", "parts"),
+        "part_get" => format!(
+            "{} · {}",
+            text(out, "name").unwrap_or("Part"),
+            count(len(out, "features"), "feature", "features")
+        ),
+        "part_names" => count(
+            (out["total"].as_u64())
+                .and_then(|n| usize::try_from(n).ok())
+                .unwrap_or_default(),
+            "name",
+            "names",
+        ),
+        "part_edit" => match out["refused"]["messages"][0].as_str() {
+            Some(why) => format!("Not applied · {why}"),
+            None => {
+                let ops = count(len(args, "ops"), "op", "ops");
+                mutation(out, format!("{ops} applied"), &ops)
+            }
+        },
+        "part_measure" => {
+            let told = [
+                ("distance_mm", "mm"),
+                ("radius_mm", "mm radius"),
+                ("length_mm", "mm"),
+                ("area_mm2", "mm²"),
+            ];
+            let one = (told.iter()).find_map(|(k, unit)| Some((out[*k].as_f64()?, *unit)));
+            let volume = || Some((out["numbers"]["volume_mm3"].as_f64()?, "mm³"));
+            match one.or_else(volume) {
+                Some((x, unit)) => format!("{} {unit}", rw_check::canon::round_sig(x, 5)),
+                None => "Measured".into(),
+            }
+        }
+        "part_help" => text(out, "topic").map_or_else(
+            || count(len(out, "kinds"), "kind of feature", "kinds of feature"),
+            str::to_string,
+        ),
         "component_add" => {
             let id = text(args, "id").unwrap_or("component");
             mutation(out, format!("Added {id}"), &format!("add {id}"))
@@ -530,6 +574,36 @@ mod tests {
                 json!({"ops": [{}]}),
                 mutation_out(None, false, 0),
                 "No change",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}, {}]}),
+                mutation_out(Some("step:3"), false, 0),
+                "2 ops applied",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}]}),
+                json!({"applied": false, "refused": {"reason": "op", "messages": ["the part has no feature `x`"]}}),
+                "Not applied · the part has no feature `x`",
+            ),
+            (
+                "part_get",
+                none.clone(),
+                json!({"name": "Shroud", "features": [{}, {}, {}]}),
+                "Shroud · 3 features",
+            ),
+            (
+                "part_names",
+                none.clone(),
+                json!({"total": 14, "names": [{}]}),
+                "14 names",
+            ),
+            (
+                "part_measure",
+                none.clone(),
+                json!({"distance_mm": 12.345_678}),
+                "12.346 mm",
             ),
             (
                 "component_add",

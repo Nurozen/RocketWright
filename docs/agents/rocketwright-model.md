@@ -107,6 +107,8 @@ my-rocket/
   rocketwright.toml       manifest: format, name, default_config, [display_units], [lib.sha256]
   rocket.rw.toml          the rocket: params, components (c.*), materials, asserts, report
   parts/*.rw.toml         optional; merged into the rocket by `include`
+  parts/<id>.part.toml    a custom part: sketches and features (see Custom parts)
+  parts/parts.lock.toml   what each custom part came out as (written by RocketWright; commit it)
   configs/<id>.rw.toml    a flight configuration: motors per mount, deployment
   sims/<id>.rw.toml       a simulation: config, launch rail, atmosphere, wind
   engines/<id>.rw.toml    a liquid engine and its feed graph (see Liquid engines)
@@ -432,6 +434,13 @@ inside another cut stops that part's export. `rw export ork` leaves these cuts o
 | `rw import ork <file.ork> [<dir>] [--display-units key=unit,...]` | import an OpenRocket design: a new project in `<dir>` (with those display units, in the same step), or (inside a project) replace its model as one step |
 | `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` or `3mf` (every part a closed solid in mm, where the model puts it), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app (`ork`, `rasp`, `glb`, `stl` or `csv`) or File > Export parts… (parts, in any part format) |
 | `rw export <format> [<path>] --component <id> [--dry-run]` | write parts for printing, cutting, or CAD: `stl`, `3mf`, `step`, `dxf`, or `svg`, each part a closed solid in mm (see [Exporting parts](#6-export-parts-for-printing-cutting-or-cad)); in the app, File > Export parts… |
+| `rw export stl\|3mf\|step <path> --part <id> [--dry-run]` | write a custom part by itself, where it was drawn, whether it is in the rocket or not |
+| `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies |
+| `rw part help [<topic>]` | the kinds of feature and the ops; the fields and an example of one |
+| `rw part edit <id> '<ops JSON>' [--dry-run] [--if-revision <r>] [--expect '<JSON>'] [--allow-errors]` | make or change a custom part, all ops or none (`@file.json` or `-` for stdin); exit `1` and nothing written when it is refused |
+| `rw part names <id> [--kind face] [--feature <f>] [--text <t>]` | the faces, edges, corners, bodies, profiles and frames that can be referred to |
+| `rw part measure <id> [<a> [<b>]] [--density <kg/m^3>]` | size, volume and mass; or the distance and angle between two things, each as `face=<name or label>` or `edge=<x>,<y>,<z>` |
+| `rw cad doctor` | whether the CAD worker, the program that builds custom parts, is there and works |
 | `rw history log`, `rw history show <version>` | list steps, show one |
 | `rw history compare <a> <b> [--visual] [--breakdown]` | metric deltas with units, components removed/changed/added, and the edits between versions; `--breakdown` adds each component's mass and CG and each aero term's CNa and CP (before -> after, absolute change, percent) |
 | `rw history tag <name> [<version>]` | name a revision (`rev:01`) |
@@ -581,6 +590,8 @@ name your host lists.
 | `model_diff` | `rw diff model` | |
 | `engine_design`, `engine_simulate` | `rw engine design`, `rw engine sim` | `{"engine":"demo"}`; the design lists `missing_inputs` and `RW-E22x` rule findings |
 | `cfd_import` | `rw cfd import` | `{"path":"fixtures/cfd","study":"tank"}`; writes `runs/cfd.<id>/<run>/`, `provenance` `cfd`; needs the user's approval |
+| `part_list`, `part_get`, `part_names`, `part_measure`, `part_help` | `rw part ...` | read-only; see [Custom parts](#custom-parts) |
+| `part_edit` | `rw part edit` | `{"part":"shroud","if_revision":"<revision>","ops":[{"op":"set_param","name":"height","value":"24 mm"}]}`; a refused edit is a normal result with `applied: false` |
 | `project_validate`, `schema_get` | `rw validate`, `rw schema` | |
 | `project_rename` | | `{"name":"Solstice"}`; one step, both files; runs read as outdated afterwards |
 | `import_file`, `export_file` | `rw import ork`, `rw motor import`, `rw export` | need the user's approval; `export_file` stays inside the project, so point the person at File > Export parts… for parts, or File > Export for `ork`, `rasp`, `glb`, `stl` or `csv`, for anywhere else. With `components` it exports parts and takes the `rw export` part options as fields; `dry_run: true` writes nothing but still asks |
@@ -632,6 +643,69 @@ Report the `summary` of the `complete` state, not the earlier responses. A
 cache hit returns `status: "complete"` with `summary` and no `job_id`. Jobs do
 not survive a sidecar restart, so use `run_list` to find finished runs. From
 the CLI, `rw sim` blocks until the run finishes.
+
+## Custom parts
+
+A custom part is a solid that no component type describes: a bracket, a
+camera shroud, a sled. It is a list of **features** (sketch, extrude, revolve,
+hole, fillet, pattern and others) in `parts/<id>.part.toml`, with its own
+parameters. The CAD worker builds it. `rw cad doctor` says whether this
+machine has one. Without it parts are still read, with the numbers of their
+last build, and an edit answers `cad_unavailable` and writes nothing.
+
+The loop, over MCP or with `rw part ...`:
+
+1. `part_help`, then `part_help` with the topic of each kind of feature you
+   mean to use. It gives the fields as a JSON Schema and an example.
+2. For a part that exists, `part_get`. Keep its `revision`.
+3. `part_edit` with every op of the change in one call, and the revision as
+   `if_revision`. Later ops can use what earlier ones made, by the names you
+   gave. RocketWright assigns the ids and returns them in `ids`.
+4. Read the result. It holds only what changed: the features and bodies,
+   before and after, and the problems that are new.
+5. `part_measure` for a size, a clearance or a mass, `rw export` for a file.
+
+```json
+→ part_edit  {"part": "spacer", "expect": {"bodies": 1}, "ops": [
+    {"op": "create_part", "name": "Spacer"},
+    {"op": "set_param", "name": "height", "value": "12 mm"},
+    {"op": "add_feature", "name": "Outline", "feature": {"kind": "sketch",
+      "on": {"plane": "xy"},
+      "entities": [{"id": "middle", "type": "point", "at": [0, 0]},
+                   {"id": "rim", "type": "circle", "center": "middle", "radius": 15}],
+      "constraints": [{"type": "coincident", "of": ["middle", "origin"]}],
+      "dimensions": [{"name": "Outer", "type": "diameter", "of": ["rim"], "value": "30 mm"}]}},
+    {"op": "add_feature", "name": "Body", "feature": {"kind": "extrude",
+      "profiles": {"sketch": "Outline"}, "distance": "= params.height"}}]}
+```
+
+- **A refused edit is an answer, not an error.** `applied` is `false`, nothing
+  is written, and `refused` says which op, why, and what would mend it, with
+  `candidates` when a name fits nothing or several things. The CLI exits `1`.
+  An edit that would leave a feature in error is refused too, unless
+  `allow_errors` is true.
+- **`expect`** is what you believe the result is: `bodies`, `volume_mm3`,
+  `size_mm`, `features`. When it is not so, the edit is refused and says what
+  it is instead. Use it for anything you worked out beforehand.
+- **`dry_run`** builds and reports without writing.
+- **`if_revision`** that is out of date is a `conflict`: somebody changed the
+  part. Read it again and repeat the edit on what is there now.
+- **References.** A face, edge, corner or body is `{"face": "<label or
+  name>"}` as `part_names` lists it, or `{"face": [x, y, z]}`, the one nearest
+  to that point in mm.
+- Numbers in replies carry their unit in the field's name. In an op a plain
+  number is mm or degrees, a text has its unit (`"12 mm"`), and `"= ..."` is an
+  expression with the part's `params.<name>` or the rocket's values.
+- A part's `state` is `current`; `pending` or `building` (changed since its
+  last build, or not buildable here); `failed` (the reason is with it);
+  `cyclic` (it is made from itself); `unreadable` (its file has errors); or
+  `differs` (this version makes something else of it than the version that
+  built it; the op `accept_rebuilt` takes the new numbers).
+- An error `cad_failed` opens with its reason, such as `cad_deadline` (the
+  build took too long) or `cad_worker_died`. Nothing was written, and `hint` says
+  what to try.
+- `rw export step part.step --part <id>` needs the CAD worker and no STEP
+  backend. A custom part exports as `stl`, `3mf` or `step`.
 
 ## Liquid engines
 
