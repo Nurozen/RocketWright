@@ -106,16 +106,20 @@ KEY="$({
 # Records the key the target folder is used with; when it held another one, or
 # none, cargo is made to rebuild the upstream crates (see the header).
 sync_target() {
-  local mark="$TARGET/.solidcraft-key" print
+  local mark="$TARGET/.solidcraft-key" prints
   if [[ -f "$mark" && "$(cat "$mark")" == "$KEY" ]]; then
     return
   fi
   if [[ -d "$TARGET" ]]; then
-    for print in "$TARGET"/*/.fingerprint "$TARGET"/*/*/.fingerprint; do
-      [[ -d "$print" ]] || continue
-      say "the source changed: clearing the upstream crates' fingerprints in $print"
-      find "$print" -mindepth 1 -maxdepth 1 \
-        \( -name 'solidcraft-*' -o -name 'solidcore-*' -o -name 'cad-*' \) -exec rm -rf {} +
+    # Cargo has two layouts: <profile>/.fingerprint/<crate>-<hash>/, and, in the
+    # version cad/ uses, <profile>/build/<crate>/<hash>/fingerprint/. Both may
+    # sit under a target triple.
+    for prints in "$TARGET"/*/.fingerprint "$TARGET"/*/*/.fingerprint \
+      "$TARGET"/*/build "$TARGET"/*/*/build; do
+      [[ -d "$prints" ]] || continue
+      say "the source changed: clearing the upstream crates' fingerprints in $prints"
+      find "$prints" -mindepth 1 -maxdepth 1 \
+        \( -name 'solidcraft-*' -o -name solidcore -o -name 'solidcore-*' -o -name 'cad-*' \) -exec rm -rf {} +
     done
   fi
   mkdir -p "$TARGET"

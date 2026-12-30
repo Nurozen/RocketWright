@@ -261,6 +261,8 @@ commands! {
         "Export the rocket or a run (ork/rasp/glb/stl/csv) or parts (stl/3mf/step/dxf/svg) (rw export).";
     SchemaGet = "schema_get" (SchemaGetIn) -> SchemaGetOut, mcp: true, ToolHints::READ, Approval::Never,
         "A published JSON Schema by name (rw schema).";
+    CadDoctor = "cad_doctor" (CadDoctorIn) -> CadDoctorOut, mcp: false, ToolHints::READ, Approval::Never,
+        "Check the CAD worker that custom parts need (rw cad doctor).";
     EngineDesign = "engine_design" (EngineDesignIn) -> EngineDesignOut, mcp: true, ToolHints::READ, Approval::Never,
         "Liquid engine sizing and performance (rw engine design).";
     EngineSimulate = "engine_simulate" (EngineSimulateIn) -> SimulateOut, mcp: true, ToolHints::ACT, Approval::Conditional,

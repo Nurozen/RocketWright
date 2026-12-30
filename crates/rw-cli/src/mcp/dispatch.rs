@@ -184,6 +184,11 @@ pub fn execute(
             // An export builds its solids outside the session lock (a STEP
             // build can take a minute) and writes under it again.
             Command::ExportFile(i) => to_json(rw_project::session::export_file_shared(s, i)?),
+            // Starting a worker can take as long.
+            Command::CadDoctor(_) => {
+                let cad = lock(s).cad().clone();
+                to_json(rw_project::cad::doctor(cad.as_ref()))
+            }
             _ => execute_session(&mut lock(s), cmd, ctx),
         };
     }
@@ -194,6 +199,10 @@ pub fn execute(
     // A search needs no project (a fetch saves into one).
     if let Command::ThrustcurveSearch(i) = cmd {
         return to_json(crate::thrustcurve::search(i)?);
+    }
+    if let Command::CadDoctor(_) = cmd {
+        let cad = rw_project::CadSupervisor::default();
+        return to_json(rw_project::cad::doctor(&cad));
     }
     if let Command::SchemaGet(i) = cmd {
         return serde_json::to_value(rw_project::session::schema_get(i.name.as_deref())?)

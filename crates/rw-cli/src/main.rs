@@ -195,6 +195,11 @@ enum Cmd {
         #[command(subcommand)]
         what: CfdCmd,
     },
+    /// The CAD worker, the program that custom parts need.
+    Cad {
+        #[command(subcommand)]
+        what: CadCmd,
+    },
     /// The project library.
     Lib {
         #[command(subcommand)]
@@ -461,6 +466,13 @@ enum CfdCmd {
 }
 
 #[derive(Subcommand)]
+enum CadCmd {
+    /// Find the CAD worker, start it and have its kernel build a test cube;
+    /// exit 1 when custom parts would not work. Needs no project.
+    Doctor,
+}
+
+#[derive(Subcommand)]
 enum LibCmd {
     Search {
         query: Option<String>,
@@ -679,6 +691,9 @@ fn main() -> ExitCode {
                 study,
                 dry_run,
             } => cmd::cfd::import(&opts, &path, study, dry_run),
+        },
+        Cmd::Cad { what } => match what {
+            CadCmd::Doctor => cmd::cad::doctor(),
         },
         Cmd::Lib { what } => match what {
             LibCmd::Search { query, kind, limit } => {

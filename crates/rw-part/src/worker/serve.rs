@@ -58,7 +58,6 @@ pub fn serve(
                     last = true;
                     Ok((Output::Done, Vec::new()))
                 }
-                #[allow(unreachable_patterns)] // no other kind without `doubles` yet
                 call => handle(call, request.deadline, payload),
             },
         };

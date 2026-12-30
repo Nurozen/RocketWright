@@ -5,8 +5,8 @@ use std::io::Cursor;
 
 use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame, write_frame};
 use rw_part::worker::{
-    CadError, CadErrorCode, Call, DeadlineClass, Hello, HelloReply, Identity, Output, PROTOCOL,
-    Reply, ReplyBody, Request, TestCall, serve,
+    CadError, CadErrorCode, Call, DeadlineClass, Hello, HelloReply, Identity, KernelInfo, Output,
+    PROTOCOL, Reply, ReplyBody, Request, TestCall, serve,
 };
 use serde_json::{Value, json};
 
@@ -69,6 +69,24 @@ fn a_reply_carries_a_result_or_a_coded_error() {
         assert_eq!(serde_json::to_value(&reply).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Reply>(wire).unwrap(), reply);
     }
+}
+
+#[test]
+fn kernel_info_on_the_wire() {
+    let asked = json!({"id": 1, "deadline": "call", "kind": "kernel_info"});
+    assert_eq!(
+        serde_json::to_value(request(1, Call::KernelInfo)).unwrap(),
+        asked
+    );
+    let info = Output::KernelInfo(KernelInfo {
+        solidcraft: "1.2.3".into(),
+        solidcore: "0.4.0".into(),
+        cube_mm3: 1000.0,
+    });
+    let wire = json!({"kind": "kernel_info", "solidcraft": "1.2.3", "solidcore": "0.4.0",
+        "cube_mm3": 1000.0});
+    assert_eq!(serde_json::to_value(&info).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<Output>(wire).unwrap(), info);
 }
 
 #[test]

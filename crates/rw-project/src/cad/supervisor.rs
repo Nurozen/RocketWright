@@ -2,6 +2,7 @@
 //! worker started on first need, and a thread that ends it when it is idle.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -104,6 +105,14 @@ impl CadService for CadSupervisor {
             ReplyBody::Result(output) => Ok(CadAnswer { output, payload }),
             ReplyBody::Error(e) => Err(e),
         }
+    }
+
+    fn kernel_pin(&self) -> &str {
+        &self.config.kernel_pin
+    }
+
+    fn find_worker(&self) -> Result<PathBuf, CadError> {
+        self.config.find_worker()
     }
 }
 

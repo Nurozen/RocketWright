@@ -9,7 +9,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use rw_part::worker::frame::FrameLimits;
-use rw_part::worker::{Answer, CadError, CadErrorCode, Call, Identity, Output, TestCall, serve};
+use rw_part::worker::{
+    Answer, CadError, CadErrorCode, Call, Identity, KernelInfo, Output, TestCall, serve,
+};
 
 /// The pin the supervisor's tests expect.
 const PIN: &str = "double";
@@ -57,11 +59,23 @@ impl Read for WatchedStdin {
 }
 
 fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
-    let Call::Test(call) = call else {
-        return Err(CadError::new(
-            CadErrorCode::BadRequest,
-            format!("the stand-in worker has no `{}`", call.name()),
-        ));
+    let call = match call {
+        Call::Test(call) => call,
+        // Fixed values: there is no kernel here.
+        Call::KernelInfo => {
+            let info = KernelInfo {
+                solidcraft: "0.0.1-double".into(),
+                solidcore: "0.0.2-double".into(),
+                cube_mm3: 1000.0,
+            };
+            return Ok((Output::KernelInfo(info), Vec::new()));
+        }
+        other => {
+            return Err(CadError::new(
+                CadErrorCode::BadRequest,
+                format!("the stand-in worker has no `{}`", other.name()),
+            ));
+        }
     };
     let sleep = |ms| std::thread::sleep(Duration::from_millis(ms));
     let done = |output| Ok((output, Vec::new()));

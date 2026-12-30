@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
+use solidcraft_kernel::{self as kernel, api::Vec3};
+
 /// What the kernel in this build was made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KernelVersions {
@@ -17,6 +19,14 @@ pub struct KernelVersions {
     pub pin_commit: &'static str,
 }
 
+impl KernelVersions {
+    /// `<tag>@<commit>`, the form both sides of the worker's pipe compare.
+    #[must_use]
+    pub fn pin(&self) -> String {
+        format!("{}@{}", self.pin_tag, self.pin_commit)
+    }
+}
+
 /// The upstream versions and the pin this build was compiled against.
 #[must_use]
 pub fn kernel_versions() -> KernelVersions {
@@ -26,6 +36,24 @@ pub fn kernel_versions() -> KernelVersions {
         pin_tag: env!("RW_CAD_PIN_TAG"),
         pin_commit: env!("RW_CAD_PIN_COMMIT"),
     }
+}
+
+/// Builds a cube through the kernel, has the kernel check it, and returns the
+/// volume the kernel measures: a quick proof that the kernel is there and works.
+/// Like every kernel call, it needs a thread with at least 8 MiB of stack.
+///
+/// # Errors
+/// The kernel's own words, when it refuses the cube or finds it unsound.
+pub fn cube_volume(edge_mm: f64) -> Result<f64, String> {
+    let far = Vec3::new(edge_mm, edge_mm, edge_mm);
+    let cube = kernel::box_solid(Vec3::new(0.0, 0.0, 0.0), far).map_err(|e| e.to_string())?;
+    // Outside upstream's document layer nothing checks a result unless asked.
+    let validity = kernel::validity(&cube);
+    if !validity.ok() {
+        return Err(format!("the cube is not a sound solid: {validity:?}"));
+    }
+    let mass = kernel::measure_mass(&cube).map_err(|e| e.to_string())?;
+    Ok(mass.volume)
 }
 
 #[cfg(test)]
@@ -38,5 +66,6 @@ mod tests {
         assert_eq!(v.pin_tag.strip_prefix('v'), Some(v.solidcraft));
         assert_eq!(v.pin_commit.len(), 40);
         assert!(!v.solidcore.is_empty());
+        assert_eq!(v.pin(), format!("{}@{}", v.pin_tag, v.pin_commit));
     }
 }

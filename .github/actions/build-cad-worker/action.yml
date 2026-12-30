@@ -1,0 +1,69 @@
+name: Build CAD worker
+description: >-
+  rw-cad-worker, the program that runs the CAD kernel, built from cad/ with the
+  pinned SolidCraft source (`make cad-worker`). The compiled kernel is restored
+  from the cache or, when the pin moved, compiled (hours) and saved. Needs the
+  repository checked out.
+outputs:
+  worker:
+    description: The worker's path.
+    value: ${{ steps.build.outputs.worker }}
+runs:
+  using: composite
+  steps:
+    # rustup reads cad/rust-toolchain.toml by the current folder.
+    - name: Install the toolchain of cad/
+      shell: bash
+      working-directory: cad
+      run: |
+        rustup toolchain install
+        rustup show active-toolchain
+        cargo --version
+
+    # The first hash is what the kernel is compiled from and with; the second,
+    # the manifests of cad/, can change and leave the kernel as it was, so the
+    # nearest cache of the same source will do. actions/cache and not
+    # rust-cache, which decides for itself which crates to keep. The files of
+    # third_party/solidcraft/src carry one fixed date (scripts/cad/fetch.sh),
+    # so cargo trusts a restored target folder.
+    - name: Restore the compiled kernel
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: cad/target
+        key: cad-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/solidcraft/PIN', 'third_party/solidcraft/patches/**', 'cad/rust-toolchain.toml') }}-${{ hashFiles('cad/Cargo.lock', 'cad/Cargo.toml') }}
+        restore-keys: |
+          cad-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('third_party/solidcraft/PIN', 'third_party/solidcraft/patches/**', 'cad/rust-toolchain.toml') }}-
+
+    - name: Fetch the pinned source
+      shell: bash
+      run: make cad-fetch
+
+    - name: Build the worker
+      id: build
+      shell: bash
+      env:
+        MATCHED: ${{ steps.cache.outputs.cache-matched-key }}
+      run: |
+        start=$SECONDS
+        make cad-worker
+        took=$((SECONDS - start))
+        worker="$PWD/cad/target/release/rw-cad-worker"
+        bytes=$(($(wc -c < "$worker")))
+        kernel="compiled here"
+        if [[ -n "$MATCHED" ]]; then kernel="restored from the cache"; fi
+        echo "worker=$worker" >> "$GITHUB_OUTPUT"
+        {
+          echo "### CAD worker ($RUNNER_OS $RUNNER_ARCH)"
+          echo
+          echo "- Build: $((took / 60)) min $((took % 60)) s, the kernel $kernel"
+          echo "- Size: $((bytes / 1000000)) MB ($bytes bytes)"
+        } | tee -a "$GITHUB_STEP_SUMMARY"
+
+    # Saved here, not at the end of the job, so a later failure keeps the build.
+    - name: Save the compiled kernel
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: cad/target
+        key: ${{ steps.cache.outputs.cache-primary-key }}
