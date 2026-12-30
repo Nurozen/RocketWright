@@ -10,9 +10,11 @@ use rw_api::{ApiError, ApiErrorCode};
 use rw_check::{CheckInput, CheckReport, mounted_from_config};
 use rw_geom::MeshOptions;
 use rw_mass::MassModel;
-use rw_model::source::{PART_LOCK, SourceKind, source_kind};
+use rw_model::parts::PartLock;
+use rw_model::source::{PART_LOCK, SourceKind, parse_lock, source_kind};
 use rw_model::{
-    Diagnostic, EvalOptions, EvaluatedModel, PatchError, PatchOp, SourceSet, parse_source,
+    Diagnostic, EvalOptions, EvaluatedModel, PatchError, PatchOp, SourceSet, eval_with_parts,
+    parse_source,
 };
 use rw_motor::ThrustCurve;
 use serde::{Deserialize, Serialize};
@@ -61,9 +63,9 @@ pub struct DraftEval {
 }
 
 /// Source texts by project-relative path. Paths that are not sources are
-/// ignored, as `layout::read_project` skips them. So are part documents: a
-/// preview draws what was built from them, which the part lock names, and
-/// `Session` leaves them out of a report's inputs too.
+/// ignored, as `layout::read_project` skips them. So are part documents: what
+/// is known of them here is what the part lock says, and `Session` leaves them
+/// out of a report's inputs too.
 fn texts(sources_json: &str) -> Result<BTreeMap<String, String>, ApiError> {
     let all: BTreeMap<String, String> = parse_json("the sources", sources_json)?;
     Ok(all
@@ -77,10 +79,12 @@ fn texts(sources_json: &str) -> Result<BTreeMap<String, String>, ApiError> {
         .collect())
 }
 
-/// Parses every document of the rocket. A file that does not parse fails the call with
-/// its diagnostics (the sidecar only serves files that parsed).
-fn parse_all(texts: &BTreeMap<String, String>) -> Result<SourceSet, ApiError> {
+/// Parses every document of the rocket, and the part lock. A file that does not
+/// parse fails the call with its diagnostics (the sidecar only serves files
+/// that parsed).
+fn parse_all(texts: &BTreeMap<String, String>) -> Result<(SourceSet, PartLock), ApiError> {
     let mut set = SourceSet::default();
+    let mut lock = PartLock::default();
     let mut diags: Vec<Diagnostic> = Vec::new();
     for (path, text) in texts.iter().filter(|(p, _)| *p != PART_LOCK) {
         match parse_source(path, text) {
@@ -93,8 +97,14 @@ fn parse_all(texts: &BTreeMap<String, String>) -> Result<SourceSet, ApiError> {
             })),
         }
     }
+    if let Some(text) = texts.get(PART_LOCK) {
+        match parse_lock(PART_LOCK, text) {
+            Ok(l) => lock = l,
+            Err(ds) => diags.extend(ds),
+        }
+    }
     if diags.is_empty() {
-        Ok(set)
+        Ok((set, lock))
     } else {
         let mut e = err(
             ApiErrorCode::InvalidInput,
@@ -191,8 +201,8 @@ fn blake3_hex(s: &str) -> String {
 
 /// `eval_model`: the evaluated model of the sources (default config).
 pub fn eval_model(sources_json: &str) -> Result<EvaluatedModel, ApiError> {
-    let set = parse_all(&texts(sources_json)?)?;
-    Ok(rw_model::eval(&set, &EvalOptions::default()))
+    let (set, lock) = parse_all(&texts(sources_json)?)?;
+    Ok(eval_with_parts(&set, &lock, &EvalOptions::default()))
 }
 
 /// `apply_and_eval`: applies the ops, evaluates, and checks. `inputs` hashes
@@ -202,13 +212,13 @@ pub fn eval_model(sources_json: &str) -> Result<EvaluatedModel, ApiError> {
 pub fn apply_and_eval(sources_json: &str, patch_json: &str) -> Result<DraftEval, ApiError> {
     let texts = texts(sources_json)?;
     let ops: Vec<PatchOp> = parse_json("the patch (PatchOp[])", patch_json)?;
-    let base = parse_all(&texts)?;
+    let (base, lock) = parse_all(&texts)?;
     let set = if ops.is_empty() {
         base.clone()
     } else {
         rw_model::patch::apply_sources(&base, &ops).map_err(patch_error)?
     };
-    let evaluated = rw_model::eval(&set, &EvalOptions::default());
+    let evaluated = eval_with_parts(&set, &lock, &EvalOptions::default());
     let mut inputs = BTreeMap::new();
     if let Some(lock) = texts.get(PART_LOCK) {
         inputs.insert(PART_LOCK.to_owned(), blake3_hex(lock));
