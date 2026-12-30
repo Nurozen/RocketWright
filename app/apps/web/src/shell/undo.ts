@@ -10,6 +10,11 @@
  * `Restore step:N` / `Restore rev:NN`) to a state on the line only moves the
  * position there. So undo = restore the state before the position, redo =
  * restore the state after it, and a new edit after an undo clears redo.
+ *
+ * A fill (kind `fill`) is nobody's edit: it writes down what a custom part
+ * that was changed by hand came out as. It belongs to the state it was made
+ * in, so undo steps over it and it does not clear redo. Going back to a state
+ * from before a fill keeps the part's numbers: the engine puts them back.
  * Pure.
  */
 import type { HistoryStep, Revision } from "@rw/contracts";
@@ -17,11 +22,11 @@ import { settleWrites, writesPending } from "../state/dirtyFields.ts";
 import type { DeepReadonly } from "../state/index.ts";
 import type { AppStore } from "../state/store.ts";
 
-type Step = Pick<DeepReadonly<HistoryStep>, "seq" | "title"> & { tool?: string | null | undefined };
+type Step = Pick<DeepReadonly<HistoryStep>, "seq" | "title"> & { tool?: string | null | undefined; kind?: string | null | undefined };
 type Rev = Pick<DeepReadonly<Revision>, "number" | "step">;
 
 export interface UndoState {
-  /** The step whose state the workspace shows (a restore step maps to the step it restored). */
+  /** The step whose state the workspace shows (a restore step maps to the step it restored, a fill to the one before it). */
   shown: number | null;
   /** Restore target for undo / redo (step seqs), or null when there is nothing to move to. */
   undo: number | null;
@@ -45,15 +50,20 @@ export function stepTitle(step: Step): string {
   return `Restored ${m[1] === "step" ? "Step" : "Rev"} ${m[2]!.padStart(2, "0")}`;
 }
 
+const isFill = (step: Step): boolean => step.kind === "fill";
+
 /**
  * The state a step stands for: itself, or for a restore step the (canonical)
- * step it restored (`Restore step:4` after step 6 stands for step 4).
+ * step it restored (`Restore step:4` after step 6 stands for step 4), or for a
+ * fill the state it was made in.
  */
 export function canonicalStep(steps: readonly Step[], revisions: readonly Rev[], seq: number): number {
   const canon = new Map<number, number>();
+  let shown: number | undefined;
   for (const st of [...steps].sort((a, b) => a.seq - b.seq)) {
     const t = restoreTarget(st, revisions);
-    canon.set(st.seq, t !== null ? (canon.get(t) ?? t) : st.seq);
+    shown = isFill(st) && shown !== undefined ? shown : t !== null ? (canon.get(t) ?? t) : st.seq;
+    canon.set(st.seq, shown);
     if (st.seq === seq) break;
   }
   return canon.get(seq) ?? seq;
@@ -65,6 +75,10 @@ export function undoState(steps: readonly Step[], revisions: readonly Rev[] = []
   let line: number[] = [];
   let at = -1;
   for (const st of sorted) {
+    if (isFill(st) && at >= 0) {
+      canon.set(st.seq, line[at]!);
+      continue;
+    }
     const t = restoreTarget(st, revisions);
     const c = t !== null ? canon.get(t) : undefined;
     if (c !== undefined) {
