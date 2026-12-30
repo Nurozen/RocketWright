@@ -15,6 +15,7 @@ fn meta(title: &str) -> StepMeta {
         thread: None,
         tool: Some("model_patch".into()),
         tool_call: None,
+        kind: None,
         title: title.into(),
         model_hash: "0".repeat(64),
         metrics: StepMetrics::default(),

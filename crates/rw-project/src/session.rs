@@ -1095,6 +1095,7 @@ impl Session {
             thread: ctx.thread.clone(),
             tool: tool.map(String::from),
             tool_call: ctx.tool_call.clone(),
+            kind: None,
             title,
             model_hash: self.model.model_hash.clone(),
             metrics: self.checker.metrics(&self.report),

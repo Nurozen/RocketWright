@@ -2661,6 +2661,11 @@ export interface HistoryStep {
   tool?: string | null;
   tool_call?: string | null;
   /**
+   * What sort of change the step is, when its writer says; absent for an
+   * ordinary edit.
+   */
+  kind?: string | null;
+  /**
    * Short human title, e.g. `Exploded assembly`.
    */
   title: string;
