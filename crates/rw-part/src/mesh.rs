@@ -211,7 +211,12 @@ impl MeshFile {
         };
         let positions = points(section(v, 12));
         let normals = points(section(v, 12));
-        let triangles = section(t, 12).chunks_exact(12).map(words).collect();
+        let triangles = section(t, 12)
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .map(|r| words(r))
+            .collect();
         let face_table = section(f, 24);
         let edge_table = section(e, 16);
         let line_points = points(section(l, 12));
@@ -219,7 +224,7 @@ impl MeshFile {
         let text = section(s, 1);
 
         let mut faces = Vec::with_capacity(f as usize);
-        for (i, r) in face_table.chunks_exact(24).enumerate() {
+        for (i, r) in face_table.as_chunks::<24>().0.iter().enumerate() {
             let [first, n, name, name_len, label, label_len] = words(r);
             faces.push(Face {
                 triangles: range(first, n, "face", i)?,
@@ -229,7 +234,7 @@ impl MeshFile {
         }
         let mut edges = Vec::with_capacity(e as usize);
         let mut next = 0;
-        for (i, r) in edge_table.chunks_exact(16).enumerate() {
+        for (i, r) in edge_table.as_chunks::<16>().0.iter().enumerate() {
             let [first, n, name, name_len] = words(r);
             let run = range(first, n, "edge", i)?;
             if run.start != next || run.end > l {
@@ -245,7 +250,7 @@ impl MeshFile {
             return Err(invalid("edge", edges.len(), "points without an edge"));
         }
         let mut vertices = Vec::with_capacity(n as usize);
-        for (i, r) in vertex_table.chunks_exact(20).enumerate() {
+        for (i, r) in vertex_table.as_chunks::<20>().0.iter().enumerate() {
             let [name, name_len] = words(&r[12..]);
             vertices.push(Vertex {
                 position: point(&r[..12]),
@@ -353,7 +358,7 @@ fn point(bytes: &[u8]) -> [f32; 3] {
 }
 
 fn points(bytes: &[u8]) -> Vec<[f32; 3]> {
-    bytes.chunks_exact(12).map(point).collect()
+    bytes.as_chunks::<12>().0.iter().map(|r| point(r)).collect()
 }
 
 fn range(first: u32, n: u32, table: &'static str, i: usize) -> Result<Range<u32>, MeshError> {
