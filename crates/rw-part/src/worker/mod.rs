@@ -25,7 +25,16 @@ use serde::{Deserialize, Serialize};
 
 /// Version of everything in this module except [`Hello`] and [`HelloReply`],
 /// whose shape must not change: they are how two versions find out they differ.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
+
+/// The only environment variables a worker keeps. The kernel's libraries read
+/// theirs (thread counts, tuning switches), and a part must not depend on whose
+/// shell started the app: the parent passes nothing else, and the worker drops
+/// anything else when it is started by hand.
+pub const PASSED_ENV: &[&str] = &["TMPDIR"];
+
+/// The edge, in mm, of the cube [`Call::KernelInfo`] builds.
+pub const PROBE_CUBE_MM: f64 = 10.0;
 
 /// What each side says first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +116,8 @@ pub struct Request {
 pub enum Call {
     /// Answers [`Output::Pong`].
     Ping,
+    /// Answers [`Output::KernelInfo`]: proof that a kernel is there and works.
+    KernelInfo,
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -119,6 +130,7 @@ impl Call {
     pub fn name(&self) -> &'static str {
         match self {
             Call::Ping => "ping",
+            Call::KernelInfo => "kernel_info",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -166,6 +178,17 @@ pub enum ReplyBody {
     Error(CadError),
 }
 
+/// What a worker was built from, and one solid its kernel built.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KernelInfo {
+    /// SolidCraft's version.
+    pub solidcraft: String,
+    /// The version of SolidCore, the kernel under it.
+    pub solidcore: String,
+    /// The volume the kernel measured of a cube of edge [`PROBE_CUBE_MM`].
+    pub cube_mm3: f64,
+}
+
 /// What a worker answers. Large binary results travel as the frame's payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -174,6 +197,7 @@ pub enum Output {
     Pong {
         pid: u32,
     },
+    KernelInfo(KernelInfo),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,
