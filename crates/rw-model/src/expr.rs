@@ -10,7 +10,7 @@
 //! power   := primary ('^' unary)?                      -- right-associative
 //! primary := number unit? | ref | func '(' expr (',' expr)* ')' | 'pi' | '(' expr ')'
 //! number  := digits ('.' digits?)? exp? ('/' digits)?  -- `1/4 in` is a fraction literal
-//! ref     := ('params' | 'c') ('.' ident)+
+//! ref     := ('params' | 'c') ('.' ident)+           -- also 'rocket.params.' ident in a part
 //! func    := min | max | clamp | abs | sqrt
 //! ```
 //!
@@ -219,11 +219,30 @@ pub fn is_expr(s: &str) -> bool {
 
 // ---- parser ------------------------------------------------------------------
 
-/// Parses an expression. The leading `=` is optional.
+/// Whose names an expression reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Roots {
+    /// A rocket document: `params.<name>` and `c.<id>.<field>`.
+    Rocket,
+    /// A part document: `params.<name>` is the part's own, and the rocket is
+    /// `rocket.params.<name>` and `c.<id>.<field>`.
+    Part,
+}
+
+/// Parses an expression of a rocket document. The leading `=` is optional.
 pub fn parse(src: &str) -> Result<Expr, ExprError> {
+    parse_in(src, Roots::Rocket)
+}
+
+/// Parses an expression that reads the names of `roots`.
+pub fn parse_in(src: &str, roots: Roots) -> Result<Expr, ExprError> {
     let body = src.trim_start();
     let body = body.strip_prefix('=').unwrap_or(body);
-    let mut p = P { s: body, i: 0 };
+    let mut p = P {
+        s: body,
+        i: 0,
+        roots,
+    };
     p.ws();
     if p.at_end() {
         return Err(ExprError::syntax("empty expression after `=`")
@@ -240,6 +259,7 @@ pub fn parse(src: &str) -> Result<Expr, ExprError> {
 struct P<'a> {
     s: &'a str,
     i: usize,
+    roots: Roots,
 }
 
 fn is_ident_start(c: char) -> bool {
@@ -594,12 +614,19 @@ impl<'a> P<'a> {
         }
         let root = path.split('.').next().unwrap_or("");
         let parts = path.split('.').count();
-        if !matches!((root, parts), ("params", 2) | ("c", 3..)) {
+        let (of_rocket, hint) = match self.roots {
+            Roots::Rocket => (false, "refer to `params.<name>` or `c.<id>.<field>`"),
+            Roots::Part => (
+                parts == 3 && path.starts_with("rocket.params."),
+                "refer to `params.<name>`, `rocket.params.<name>` or `c.<id>.<field>`",
+            ),
+        };
+        if !of_rocket && !matches!((root, parts), ("params", 2) | ("c", 3..)) {
             return Err(ExprError::new(
                 ExprErrorKind::UnknownRef,
                 format!("`{path}` is not a ref"),
             )
-            .hint("refer to `params.<name>` or `c.<id>.<field>`"));
+            .hint(hint));
         }
         Ok(Expr::Ref(path.to_string()))
     }
@@ -943,6 +970,27 @@ mod tests {
     use serde_json::json;
 
     const VECTORS: &str = include_str!("../../../schema/testdata/exprs.json");
+
+    /// Inside a part the bare names are the part's, and the rocket has a name
+    /// of its own; in a rocket document nothing changes.
+    #[test]
+    fn a_part_reaches_the_rocket_by_name() {
+        let src = "= params.w / 2 + rocket.params.gap - c.body.od";
+        let e = parse_in(src, Roots::Part).unwrap();
+        assert_eq!(e.refs(), ["params.w", "rocket.params.gap", "c.body.od"]);
+        assert_eq!(parse(src).unwrap_err().kind, ExprErrorKind::UnknownRef);
+        for bad in [
+            "rocket.w",
+            "rocket.params",
+            "rocket.params.a.b",
+            "rocket.c.body.od",
+            "w",
+        ] {
+            let e = parse_in(bad, Roots::Part).unwrap_err();
+            assert_eq!(e.kind, ExprErrorKind::UnknownRef, "{bad}");
+            assert!(e.hint.unwrap().contains("rocket.params.<name>"), "{bad}");
+        }
+    }
 
     #[test]
     fn shared_vectors() {

@@ -19,7 +19,9 @@ pub mod qty;
 pub mod table;
 
 pub use dim::{DimKind, Dimension, UnitDim, markers};
-pub use fmt::{format_in, format_number, format_si, format_sig, format_sig_number};
+pub use fmt::{
+    format_in, format_number, format_si, format_sig, format_sig_number, normalize_quantity,
+};
 pub use parse::{
     Parsed, number_for, parse_for, parse_parts, parse_quantity, parse_unit, raw_for, unit_dimension,
 };
