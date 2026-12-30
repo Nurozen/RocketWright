@@ -252,6 +252,10 @@ jobs:
   # tested, and tried by the CLI that would start it. Required through `check`.
   cad:
     name: CAD worker (${{ matrix.os }})
+    # Nothing here uses the kit. The wait lets the kit, a short job that the
+    # TypeScript and e2e jobs stand behind, take a macOS runner first: with
+    # three macOS jobs asked for at once the kit was the one left unserved.
+    needs: lecturn-kit
     strategy:
       fail-fast: false
       matrix:
