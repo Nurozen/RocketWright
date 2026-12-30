@@ -1,0 +1,21 @@
+[package]
+name = "rw-part"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+# Worker requests that misbehave on purpose (sleep, panic, garbage), for the
+# stand-in worker the supervisor is tested with. Test builds only: `xtask
+# audit` fails if a non-test build turns it on.
+doubles = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+rw-part = { path = ".", features = ["doubles"] }

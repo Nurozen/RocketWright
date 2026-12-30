@@ -17,8 +17,8 @@ say so before breaking it.
 - `crates/`: the Rust workspace. Pure crates (`rw-model`, `rw-units`,
   `rw-geom`, `rw-solid`, `rw-mass`, `rw-aero`, `rw-atmos`, `rw-motor`,
   `rw-sim`, `rw-thermo`, `rw-liquid`, `rw-check`, `rw-draw`, `rw-ork`,
-  `rw-api`, `rw-wasm`) do no I/O; native crates (`rw-project`, `rw-cli`,
-  `rw-cea-sys`, `xtask`) own files, processes, and NASA CEA. `rw-cli` is the
+  `rw-part`, `rw-api`, `rw-wasm`) do no I/O; native crates (`rw-project`,
+  `rw-cli`, `rw-cea-sys`, `xtask`) own files, processes, and NASA CEA. `rw-cli` is the
   CLI, MCP server, and app sidecar. `rw-solid` builds exportable parts as
   closed solids; it alone depends on the mesh boolean kernel, and `rw-api`
   and `rw-wasm` never reach it.

@@ -60,6 +60,7 @@ pub const NON_PHYSICS_CRATES: &[&str] = &[
     "rw-check",
     "rw-draw",
     "rw-ork",
+    "rw-part",
     "rw-api",
     "rw-wasm",
     "rw-project",
@@ -85,6 +86,7 @@ pub const PURE_CRATES: &[&str] = &[
     "rw-ork",
     "rw-thermo",
     "rw-liquid",
+    "rw-part",
     "rw-api",
     "rw-wasm",
 ];

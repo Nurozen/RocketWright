@@ -1,0 +1,181 @@
+//! The wire between a session (the parent) and a CAD worker process.
+//!
+//! One conversation, on the worker's stdin and stdout, in [`frame`]s:
+//!
+//! 1. The parent sends a [`Hello`]; the worker answers a [`HelloReply`]: its
+//!    own `Hello`, or a refusal when the protocol or the kernel pin differs.
+//!    The parent checks the answer too, so either side can be the stale one.
+//! 2. The parent sends one [`Request`] at a time; the worker answers each with
+//!    a [`Reply`] carrying the same id.
+//! 3. The worker exits when its stdin closes, or after answering
+//!    [`Call::Shutdown`].
+//!
+//! To add a request: a variant in [`Call`] (and its name in [`Call::name`]),
+//! a variant in [`Output`] when the answer is new, and an arm in the worker's
+//! handler. Bump [`PROTOCOL`] with any change to these types.
+
+mod error;
+pub mod frame;
+mod serve;
+
+pub use error::{CadError, CadErrorCode};
+pub use serve::{Answer, Identity, serve};
+
+use serde::{Deserialize, Serialize};
+
+/// Version of everything in this module except [`Hello`] and [`HelloReply`],
+/// whose shape must not change: they are how two versions find out they differ.
+pub const PROTOCOL: u32 = 1;
+
+/// What each side says first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    pub protocol: u32,
+    /// The kernel source the build was made for. Names and geometry can move
+    /// between kernel versions, so another pin is refused, not tolerated.
+    pub kernel_pin: String,
+}
+
+impl Hello {
+    /// This build's greeting.
+    pub fn new(kernel_pin: impl Into<String>) -> Self {
+        Self {
+            protocol: PROTOCOL,
+            kernel_pin: kernel_pin.into(),
+        }
+    }
+
+    /// Refuses a peer that speaks another protocol or has another kernel pin.
+    pub fn check(&self, peer: &Hello) -> Result<(), CadError> {
+        if self.protocol != peer.protocol {
+            return Err(CadError::new(
+                CadErrorCode::ProtocolMismatch,
+                format!(
+                    "the CAD worker and RocketWright are from different builds: protocol {} here, {} there",
+                    self.protocol, peer.protocol
+                ),
+            )
+            .with_hint(CadError::BUILD_HINT));
+        }
+        if self.kernel_pin != peer.kernel_pin {
+            return Err(CadError::new(
+                CadErrorCode::PinMismatch,
+                format!(
+                    "the CAD worker and RocketWright are from different builds: kernel `{}` here, `{}` there",
+                    self.kernel_pin, peer.kernel_pin
+                ),
+            )
+            .with_hint(CadError::BUILD_HINT));
+        }
+        Ok(())
+    }
+}
+
+/// The worker's answer to [`Hello`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HelloReply {
+    Hello(Hello),
+    Refused(CadError),
+}
+
+/// How long a request may run. The parent holds the clock and maps each class
+/// to a time; the worker is told so it can split its own work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeadlineClass {
+    /// A whole request: a part rebuild, an import, an export.
+    #[default]
+    Call,
+    /// One feature.
+    Feature,
+}
+
+/// Parent to worker: `{"id":7,"deadline":"call","kind":"ping"}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Request {
+    pub id: u64,
+    pub deadline: DeadlineClass,
+    #[serde(flatten)]
+    pub call: Call,
+}
+
+/// What a worker can be asked. Large binary inputs travel as the frame's
+/// payload, not in here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Call {
+    /// Answers [`Output::Pong`].
+    Ping,
+    /// Answers [`Output::Done`], then the worker exits.
+    Shutdown,
+    /// Misbehaves on purpose (stand-in worker only).
+    #[cfg(feature = "doubles")]
+    Test(TestCall),
+}
+
+impl Call {
+    /// The `kind` on the wire, for messages.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Call::Ping => "ping",
+            Call::Shutdown => "shutdown",
+            #[cfg(feature = "doubles")]
+            Call::Test(_) => "test",
+        }
+    }
+}
+
+/// Faults and probes the supervisor's tests ask the stand-in worker for.
+#[cfg(feature = "doubles")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum TestCall {
+    Sleep {
+        ms: u64,
+    },
+    /// Takes `mb` MiB for the rest of the process's life, then sleeps.
+    Allocate {
+        mb: u64,
+        then_sleep_ms: u64,
+    },
+    Panic,
+    Exit {
+        code: i32,
+    },
+    /// Writes bytes that are not a frame where the reply should be.
+    Garbage,
+    /// Answers the names of the environment variables the worker sees.
+    Env,
+    /// Answers the request's payload back.
+    Echo,
+}
+
+/// Worker to parent: `{"id":7,"result":{…}}` or `{"id":7,"error":{…}}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reply {
+    pub id: u64,
+    #[serde(flatten)]
+    pub body: ReplyBody,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyBody {
+    Result(Output),
+    Error(CadError),
+}
+
+/// What a worker answers. Large binary results travel as the frame's payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Output {
+    Done,
+    Pong {
+        pid: u32,
+    },
+    #[cfg(feature = "doubles")]
+    Env {
+        names: Vec<String>,
+    },
+}

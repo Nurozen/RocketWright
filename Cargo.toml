@@ -16,6 +16,7 @@ members = [
     "crates/rw-ork",
     "crates/rw-thermo",
     "crates/rw-liquid",
+    "crates/rw-part",
     "crates/rw-api",
     # native
     "crates/rw-project",
@@ -44,6 +45,7 @@ default-members = [
     "crates/rw-ork",
     "crates/rw-thermo",
     "crates/rw-liquid",
+    "crates/rw-part",
     "crates/rw-api",
     "crates/rw-project",
     "crates/rw-cli",
@@ -73,6 +75,7 @@ rw-draw = { path = "crates/rw-draw" }
 rw-ork = { path = "crates/rw-ork" }
 rw-thermo = { path = "crates/rw-thermo" }
 rw-liquid = { path = "crates/rw-liquid" }
+rw-part = { path = "crates/rw-part" }
 rw-api = { path = "crates/rw-api" }
 rw-project = { path = "crates/rw-project" }
 rw-cea-sys = { path = "crates/rw-cea-sys" }

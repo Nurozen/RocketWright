@@ -3056,6 +3056,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rw-part"
+version = "0.1.0"
+dependencies = [
+ "rw-part",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "rw-project"
 version = "0.1.0"
 dependencies = [
