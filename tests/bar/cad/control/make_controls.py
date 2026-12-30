@@ -77,7 +77,48 @@ def scaled(rec):
     return rec
 
 
+def sliced(rec, step=10.0):
+    """The same facets cut across every `step` mm along X: what a grid on the bore adds, and nothing else."""
+    out = []
+    for tri in rec["v"].astype(float):
+        pieces = [tri]
+        first, last = np.floor(tri[:, 0].min() / step) + 1, np.ceil(tri[:, 0].max() / step)
+        for x in np.arange(first, last) * step:
+            pieces = [part for piece in pieces for part in cut_at(piece, x)]
+        out.extend((p[0], p[i], p[i + 1]) for p in pieces for i in range(1, len(p) - 1))
+    new = np.zeros(len(out), dtype=rec.dtype)
+    new["v"] = np.array(out)
+    return new
+
+
+def cut_at(ring, x):
+    """A flat convex ring in two at the plane X = `x`; whole when the plane only touches it."""
+    side = np.sign(np.round(ring[:, 0] - x, 6))
+    if not (side.min() < 0 < side.max()):
+        return [ring]
+    low, high = [], []
+    for i, a in enumerate(ring):
+        b, k = ring[(i + 1) % len(ring)], (i + 1) % len(ring)
+        if side[i] <= 0:
+            low.append(a)
+        if side[i] >= 0:
+            high.append(a)
+        if side[i] * side[k] < 0:
+            # From the same end whichever triangle asks, so that both get the same point.
+            p, q = sorted((a.tolist(), b.tolist()))
+            t = (x - p[0]) / (q[0] - p[0])
+            at = np.array([x] + [p[j] + t * (q[j] - p[j]) for j in (1, 2)])
+            low.append(at)
+            high.append(at)
+    return [np.array(low), np.array(high)]
+
+
 write_step(carrier(4, sides=180), "carrier-faceted.step")
+whole = os.path.join(OUT, "gold-carrier.stl")
+write_stl(read_gold("carrier.step"), whole)
+edit_stl(whole, "carrier-gridded.stl", sliced)
+os.remove(whole)
+write_stl(read_gold("carrier.step"), os.path.join(OUT, "carrier-too-fine.stl"), 1e-3, 0.01)
 sled = os.path.join(OUT, "gold-sled.stl")
 write_stl(read_gold("sled.step"), sled)
 edit_stl(sled, "sled-scaled-1.01.stl", scaled)

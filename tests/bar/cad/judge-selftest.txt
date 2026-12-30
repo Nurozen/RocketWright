@@ -1,3 +1,4 @@
+
 === gold sled
 PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
 PASS    step bodies       1, gold 1
@@ -8,24 +9,16 @@ PASS    step placement    centre of mass 4.007 x 0.000 x -5.882 mm from the midd
 PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
 PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
 PASS    step b-splines    0 of 51 faces (limit 5 %)
-PASS    stl  manifold     3100 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       48697.403 mm3, gold 48731.119, off by -0.0692 % (limit 0.50 %)
-PASS    stl  size         150.000 x 58.000 x 32.995 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0054 mm (limit 0.1)
+PASS    stl  volume       48718.984 mm3, gold 48731.119, off by -0.0249 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass 4.009 x 0.000 x -5.880 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0027 mm (limit 0.1)
+PASS    stl  placement    centre of mass 4.008 x 0.000 x -5.880 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0016 mm (limit 0.05)
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles (limit 25500)
 PASS    stl  holes        9 holes right through, gold 9
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
-PASS    3mf  manifold     75318 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
-PASS    3mf  bodies       1, gold 1
-PASS    3mf  volume       48734.669 mm3, gold 48731.119, off by +0.0073 % (limit 0.50 %)
-PASS    3mf  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.1)
-INFO    3mf  orientation  same as gold
-PASS    3mf  placement    centre of mass 4.003 x -0.001 x -5.883 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0038 mm (limit 0.1)
-PASS    3mf  holes        9 holes right through, gold 9
-PASS    3mf  slicer       slicer: manifold = yes, no repairs
-PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
 sled: PASSED
 
 === gold led
@@ -38,15 +31,6 @@ PASS    step placement    centre of mass -0.000 x -0.000 x -0.471 mm from the mi
 PASS    step round faces  1 exact cylindrical surfaces, gold 1; faces by type: Cylinder 1, Plane 12
 PASS    step round axes   1 distinct round faces, gold 1, each within 0.02 mm
 PASS    step b-splines    0 of 13 faces (limit 5 %)
-PASS    stl  manifold     2048 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
-PASS    stl  bodies       1, gold 1
-PASS    stl  volume       82.270 mm3, gold 82.260, off by +0.0120 % (limit 0.50 %)
-PASS    stl  size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.1)
-INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass 0.000 x 0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0001 mm (limit 0.1)
-PASS    stl  holes        0 holes right through, gold 0
-PASS    stl  slicer       slicer: manifold = yes, no repairs
-PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
 led: PASSED
 
 === gold light-strip
@@ -59,24 +43,16 @@ PASS    step placement    centre of mass -0.000 x 0.000 x -0.471 mm from the mid
 PASS    step round faces  16 exact cylindrical surfaces, gold 16; faces by type: Cylinder 16, Plane 102
 PASS    step round axes   16 distinct round faces, gold 16, each within 0.02 mm
 PASS    step b-splines    0 of 118 faces (limit 5 %)
-PASS    stl  manifold     3532 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     5644 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       1316.468 mm3, gold 1316.163, off by +0.0232 % (limit 0.50 %)
-PASS    stl  size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.1)
+PASS    stl  volume       1316.275 mm3, gold 1316.163, off by +0.0085 % (limit 0.10 %)
+PASS    stl  size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass -0.000 x 0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0003 mm (limit 0.1)
+PASS    stl  placement    centre of mass -0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0001 mm (limit 0.05)
+PASS    stl  density      0 of 2824 corners add nothing to the shape, 0.0 % (limit 10 %); 5644 triangles (limit 59000)
 PASS    stl  holes        0 holes right through, gold 0
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
-PASS    3mf  manifold     13642 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
-PASS    3mf  bodies       1, gold 1
-PASS    3mf  volume       1319.254 mm3, gold 1316.163, off by +0.2349 % (limit 0.50 %)
-PASS    3mf  size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.1)
-INFO    3mf  orientation  same as gold
-PASS    3mf  placement    centre of mass -0.000 x 0.000 x -0.468 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0026 mm (limit 0.1)
-PASS    3mf  holes        0 holes right through, gold 0
-PASS    3mf  slicer       slicer: manifold = yes, no repairs
-PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
 light-strip: PASSED
 
 === gold carrier
@@ -89,24 +65,16 @@ PASS    step placement    centre of mass 0.280 x 0.000 x -0.000 mm from the midd
 PASS    step round faces  9 exact cylindrical surfaces, gold 9; faces by type: Cylinder 9, Plane 6
 PASS    step round axes   4 distinct round faces, gold 4, each within 0.02 mm
 PASS    step b-splines    0 of 15 faces (limit 5 %)
-PASS    stl  manifold     1278 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     2030 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       42489.484 mm3, gold 42410.663, off by +0.1859 % (limit 0.50 %)
-PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.1)
+PASS    stl  volume       42448.442 mm3, gold 42410.663, off by +0.0891 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
-PASS    stl  placement    centre of mass 0.342 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0626 mm (limit 0.1)
+PASS    stl  placement    centre of mass 0.304 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0238 mm (limit 0.05)
+PASS    stl  density      0 of 1007 corners add nothing to the shape, 0.0 % (limit 10 %); 2030 triangles (limit 7500)
 PASS    stl  holes        5 holes right through, gold 5
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
-PASS    3mf  manifold     26668 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
-PASS    3mf  bodies       1, gold 1
-PASS    3mf  volume       42436.409 mm3, gold 42410.663, off by +0.0607 % (limit 0.50 %)
-PASS    3mf  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.1)
-INFO    3mf  orientation  same as gold (one of 2 that fit equal sides)
-PASS    3mf  placement    centre of mass 0.273 x 0.008 x -0.006 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0080 mm (limit 0.1)
-PASS    3mf  holes        5 holes right through, gold 5
-PASS    3mf  slicer       slicer: manifold = yes, no repairs
-PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
 carrier: PASSED
 
 === gold light-assembly
@@ -120,27 +88,84 @@ PASS    step each body    worst body volume off by 0.0000 % (limit 0.05 %), wors
 PASS    step round faces  75 exact cylindrical surfaces, gold 75; faces by type: Cylinder 75, Plane 416
 PASS    step round axes   38 distinct round faces, gold 38, each within 0.02 mm
 PASS    step b-splines    0 of 491 faces (limit 5 %)
-PASS    stl  manifold     16046 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     25618 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       6, gold 6
-PASS    stl  volume       138896.722 mm3, gold 138860.041, off by +0.0264 % (limit 0.50 %)
-PASS    stl  size         300.000 x 65.975 x 65.988 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0248 mm (limit 0.1)
+PASS    stl  volume       138879.880 mm3, gold 138860.041, off by +0.0143 % (limit 0.10 %)
+PASS    stl  size         300.000 x 66.000 x 66.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
-PASS    stl  placement    centre of mass 0.105 x -0.012 x -0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0193 mm (limit 0.1)
-PASS    stl  each body    worst body volume off by 0.1859 % (limit 0.50 %), worst distance between two bodies off by 0.0626 mm (limit 0.1)
+PASS    stl  placement    centre of mass 0.093 x -0.000 x -0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0073 mm (limit 0.05)
+PASS    stl  each body    worst body volume off by 0.0891 % (limit 0.10 %), worst distance between two bodies off by 0.0238 mm (limit 0.05)
+PASS    stl  density      0 of 12809 corners add nothing to the shape, 0.0 % (limit 10 %); 25618 triangles (limit 245500)
 PASS    stl  holes        6 holes right through, gold 6
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+light-assembly: PASSED
+
+=== gold mesh sled.3mf
+PASS    3mf  manifold     75318 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    3mf  bodies       1, gold 1
+PASS    3mf  volume       48734.669 mm3, gold 48731.119, off by +0.0073 % (limit 0.10 %)
+PASS    3mf  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.05)
+INFO    3mf  orientation  same as gold
+PASS    3mf  placement    centre of mass 4.003 x -0.001 x -5.883 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0038 mm (limit 0.05)
+FAIL    3mf  density      12478 of 37643 corners add nothing to the shape, 33.1 % (limit 10 %); 75318 triangles (limit 25500)
+PASS    3mf  holes        9 holes right through, gold 9
+PASS    3mf  slicer       slicer: manifold = yes, no repairs
+PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
+sled: FAILED, 1 check(s)
+
+=== gold mesh led.stl
+PASS    stl  manifold     2048 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       82.270 mm3, gold 82.260, off by +0.0120 % (limit 0.10 %)
+PASS    stl  size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold
+PASS    stl  placement    centre of mass 0.000 x 0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0001 mm (limit 0.05)
+FAIL    stl  density      738 of 1026 corners add nothing to the shape, 71.9 % (limit 10 %); 2048 triangles (limit 6500)
+PASS    stl  holes        0 holes right through, gold 0
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+led: FAILED, 1 check(s)
+
+=== gold mesh light-strip.3mf
+PASS    3mf  manifold     13642 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    3mf  bodies       1, gold 1
+FAIL    3mf  volume       1319.254 mm3, gold 1316.163, off by +0.2349 % (limit 0.10 %)
+PASS    3mf  size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
+INFO    3mf  orientation  same as gold
+PASS    3mf  placement    centre of mass -0.000 x 0.000 x -0.468 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0026 mm (limit 0.05)
+FAIL    3mf  density      6175 of 6823 corners add nothing to the shape, 90.5 % (limit 10 %); 13642 triangles (limit 59000)
+PASS    3mf  holes        0 holes right through, gold 0
+PASS    3mf  slicer       slicer: manifold = yes, no repairs
+PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
+light-strip: FAILED, 2 check(s)
+
+=== gold mesh carrier.3mf
+PASS    3mf  manifold     26668 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    3mf  bodies       1, gold 1
+PASS    3mf  volume       42436.409 mm3, gold 42410.663, off by +0.0607 % (limit 0.10 %)
+PASS    3mf  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    3mf  orientation  same as gold (one of 2 that fit equal sides)
+PASS    3mf  placement    centre of mass 0.273 x 0.008 x -0.006 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0080 mm (limit 0.05)
+FAIL    3mf  density      4189 of 13326 corners add nothing to the shape, 31.4 % (limit 10 %); 26668 triangles (limit 7500)
+PASS    3mf  holes        5 holes right through, gold 5
+PASS    3mf  slicer       slicer: manifold = yes, no repairs
+PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
+carrier: FAILED, 1 check(s)
+
+=== gold mesh light-assembly.3mf
 PASS    3mf  manifold     113804 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    3mf  bodies       6, gold 6
-PASS    3mf  volume       138924.340 mm3, gold 138860.041, off by +0.0463 % (limit 0.50 %)
-PASS    3mf  size         300.000 x 66.000 x 66.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.1)
+PASS    3mf  volume       138924.340 mm3, gold 138860.041, off by +0.0463 % (limit 0.10 %)
+PASS    3mf  size         300.000 x 66.000 x 66.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0000 mm (limit 0.05)
 INFO    3mf  orientation  same as gold (one of 2 that fit equal sides)
-PASS    3mf  placement    centre of mass 0.085 x -0.013 x 0.007 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0126 mm (limit 0.1)
-PASS    3mf  each body    worst body volume off by 0.2349 % (limit 0.50 %), worst distance between two bodies off by 0.0235 mm (limit 0.1)
+PASS    3mf  placement    centre of mass 0.085 x -0.013 x 0.007 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0126 mm (limit 0.05)
+FAIL    3mf  each body    worst body volume off by 0.2349 % (limit 0.10 %), worst distance between two bodies off by 0.0235 mm (limit 0.05)
+FAIL    3mf  density      34673 of 56902 corners add nothing to the shape, 60.9 % (limit 10 %); 113804 triangles (limit 245500)
 PASS    3mf  holes        6 holes right through, gold 6
 PASS    3mf  slicer       slicer: manifold = yes, yes, yes, yes, yes, yes, no repairs
 PASS    3mf  openscad     OpenSCAD: boolean on the mesh ran with no warning
-light-assembly: PASSED
+light-assembly: FAILED, 2 check(s)
 
 === gold variant sled-L170
 PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
@@ -152,12 +177,13 @@ PASS    step placement    centre of mass 4.497 x 0.000 x -6.054 mm from the midd
 PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
 PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
 PASS    step b-splines    0 of 51 faces (limit 5 %)
-PASS    stl  manifold     3100 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       54433.969 mm3, gold 54471.987, off by -0.0698 % (limit 0.50 %)
-PASS    stl  size         170.000 x 58.000 x 32.995 mm, gold 170.000 x 58.000 x 33.000, worst side off by 0.0054 mm (limit 0.1)
+PASS    stl  volume       54458.307 mm3, gold 54471.987, off by -0.0251 % (limit 0.10 %)
+PASS    stl  size         170.000 x 58.000 x 33.000 mm, gold 170.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass 4.500 x 0.000 x -6.052 mm from the middle of the box, gold 4.497 x 0.000 x -6.054, off by 0.0032 mm (limit 0.1)
+PASS    stl  placement    centre of mass 4.498 x 0.000 x -6.052 mm from the middle of the box, gold 4.497 x 0.000 x -6.054, off by 0.0016 mm (limit 0.05)
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles (limit 25500)
 PASS    stl  holes        9 holes right through, gold 9
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -173,12 +199,13 @@ PASS    step placement    centre of mass -0.000 x 0.000 x -0.471 mm from the mid
 PASS    step round faces  12 exact cylindrical surfaces, gold 12; faces by type: Cylinder 12, Plane 78
 PASS    step round axes   12 distinct round faces, gold 12, each within 0.02 mm
 PASS    step b-splines    0 of 90 faces (limit 5 %)
-PASS    stl  manifold     2652 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     4236 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       987.351 mm3, gold 987.122, off by +0.0232 % (limit 0.50 %)
-PASS    stl  size         199.200 x 10.000 x 1.900 mm, gold 199.200 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.1)
+PASS    stl  volume       987.206 mm3, gold 987.122, off by +0.0085 % (limit 0.10 %)
+PASS    stl  size         199.200 x 10.000 x 1.900 mm, gold 199.200 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass 0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0003 mm (limit 0.1)
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0001 mm (limit 0.05)
+PASS    stl  density      0 of 2120 corners add nothing to the shape, 0.0 % (limit 10 %); 4236 triangles (limit 45000)
 PASS    stl  holes        0 holes right through, gold 0
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -207,12 +234,13 @@ PASS    step placement    centre of mass 4.770 x 0.000 x -7.339 mm from the midd
 PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
 PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
 PASS    step b-splines    0 of 51 faces (limit 5 %)
-PASS    stl  manifold     3100 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       49817.403 mm3, gold 49851.119, off by -0.0676 % (limit 0.50 %)
-PASS    stl  size         150.000 x 58.000 x 36.995 mm, gold 150.000 x 58.000 x 37.000, worst side off by 0.0054 mm (limit 0.1)
+PASS    stl  volume       49838.984 mm3, gold 49851.119, off by -0.0243 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 37.000 mm, gold 150.000 x 58.000 x 37.000, worst side off by 0.0001 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass 4.773 x 0.000 x -7.337 mm from the middle of the box, gold 4.770 x 0.000 x -7.339, off by 0.0032 mm (limit 0.1)
+PASS    stl  placement    centre of mass 4.771 x 0.000 x -7.337 mm from the middle of the box, gold 4.770 x 0.000 x -7.339, off by 0.0017 mm (limit 0.05)
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles (limit 25500)
 PASS    stl  holes        9 holes right through, gold 9
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -228,12 +256,13 @@ PASS    step placement    centre of mass 3.931 x 0.000 x -5.884 mm from the midd
 PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 32
 PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
 PASS    step b-splines    0 of 55 faces (limit 5 %)
-PASS    stl  manifold     3120 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     5044 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       48589.403 mm3, gold 48623.119, off by -0.0693 % (limit 0.50 %)
-PASS    stl  size         150.000 x 58.000 x 32.995 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0054 mm (limit 0.1)
+PASS    stl  volume       48610.984 mm3, gold 48623.119, off by -0.0250 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass 3.934 x 0.000 x -5.882 mm from the middle of the box, gold 3.931 x 0.000 x -5.884, off by 0.0027 mm (limit 0.1)
+PASS    stl  placement    centre of mass 3.932 x 0.000 x -5.882 mm from the middle of the box, gold 3.931 x 0.000 x -5.884, off by 0.0016 mm (limit 0.05)
+PASS    stl  density      0 of 2504 corners add nothing to the shape, 0.0 % (limit 10 %); 5044 triangles (limit 27500)
 PASS    stl  holes        10 holes right through, gold 10
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -249,12 +278,13 @@ PASS    step placement    centre of mass 3.999 x 0.000 x -5.882 mm from the midd
 PASS    step round faces  19 exact cylindrical surfaces, gold 19; faces by type: Cylinder 23, Plane 28
 PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
 PASS    step b-splines    0 of 51 faces (limit 5 %)
-PASS    stl  manifold     3100 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       48697.403 mm3, gold 48731.119, off by -0.0692 % (limit 0.50 %)
-PASS    stl  size         150.000 x 58.000 x 32.995 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0054 mm (limit 0.1)
+PASS    stl  volume       48718.984 mm3, gold 48731.119, off by -0.0249 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0001 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass 4.002 x 0.000 x -5.880 mm from the middle of the box, gold 3.999 x 0.000 x -5.882, off by 0.0027 mm (limit 0.1)
+PASS    stl  placement    centre of mass 4.000 x 0.000 x -5.880 mm from the middle of the box, gold 3.999 x 0.000 x -5.882, off by 0.0016 mm (limit 0.05)
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles (limit 25500)
 PASS    stl  holes        9 holes right through, gold 9
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -270,12 +300,13 @@ PASS    step placement    centre of mass 0.269 x 0.000 x -0.000 mm from the midd
 PASS    step round faces  9 exact cylindrical surfaces, gold 9; faces by type: Cylinder 9, Plane 6
 PASS    step round axes   4 distinct round faces, gold 4, each within 0.02 mm
 PASS    step b-splines    0 of 15 faces (limit 5 %)
-PASS    stl  manifold     1278 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     2030 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       42489.486 mm3, gold 42410.663, off by +0.1859 % (limit 0.50 %)
-PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.1)
+PASS    stl  volume       42448.440 mm3, gold 42410.663, off by +0.0891 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
-PASS    stl  placement    centre of mass 0.329 x -0.000 x -0.000 mm from the middle of the box, gold 0.269 x 0.000 x 0.000, off by 0.0601 mm (limit 0.1)
+PASS    stl  placement    centre of mass 0.291 x -0.000 x -0.000 mm from the middle of the box, gold 0.269 x 0.000 x 0.000, off by 0.0229 mm (limit 0.05)
+PASS    stl  density      0 of 1007 corners add nothing to the shape, 0.0 % (limit 10 %); 2030 triangles (limit 7500)
 PASS    stl  holes        5 holes right through, gold 5
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -294,12 +325,13 @@ PASS    step b-splines    0 of 702 faces (limit 5 %)
 carrier: FAILED, 2 check(s)
 
 === control sled-scaled-1.01.stl
-PASS    stl  manifold     3100 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     5024 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-FAIL    stl  volume       50172.983 mm3, gold 48731.119, off by +2.9588 % (limit 0.50 %)
-FAIL    stl  size         151.500 x 58.580 x 33.325 mm, gold 150.000 x 58.000 x 33.000, worst side off by 1.5000 mm (limit 0.1)
+FAIL    stl  volume       50195.218 mm3, gold 48731.119, off by +3.0044 % (limit 0.10 %)
+FAIL    stl  size         151.500 x 58.580 x 33.330 mm, gold 150.000 x 58.000 x 33.000, worst side off by 1.5000 mm (limit 0.05)
 INFO    stl  orientation  not determined, the sizes differ
 INFO    stl  placement    not judged, the sizes differ
+PASS    stl  density      0 of 2496 corners add nothing to the shape, 0.0 % (limit 10 %); 5024 triangles (limit 25500)
 PASS    stl  holes        9 holes right through, gold 9
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -318,28 +350,56 @@ PASS    step b-splines    0 of 14 faces (limit 5 %)
 carrier: FAILED, 3 check(s)
 
 === control carrier-missing-wire-hole.stl
-PASS    stl  manifold     1120 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  manifold     1814 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       42532.216 mm3, gold 42410.663, off by +0.2866 % (limit 0.50 %)
-PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.1)
+FAIL    stl  volume       42479.402 mm3, gold 42410.663, off by +0.1621 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
-PASS    stl  placement    centre of mass 0.257 x 0.018 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0231 mm (limit 0.1)
+FAIL    stl  placement    centre of mass 0.228 x 0.013 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0522 mm (limit 0.05)
+PASS    stl  density      0 of 901 corners add nothing to the shape, 0.0 % (limit 10 %); 1814 triangles (limit 7500)
 FAIL    stl  holes        4 holes right through, gold 5
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
-carrier: FAILED, 1 check(s)
+carrier: FAILED, 3 check(s)
 
 === control led-missing-triangle.stl
 FAIL    stl  manifold     2047 triangles, 3 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       82.216 mm3, gold 82.260, off by -0.0537 % (limit 0.50 %)
-PASS    stl  size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.1)
+PASS    stl  volume       82.216 mm3, gold 82.260, off by -0.0537 % (limit 0.10 %)
+PASS    stl  size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass -0.002 x 0.002 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0023 mm (limit 0.1)
+PASS    stl  placement    centre of mass -0.002 x 0.002 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0023 mm (limit 0.05)
+FAIL    stl  density      735 of 1026 corners add nothing to the shape, 71.6 % (limit 10 %); 2047 triangles (limit 6500)
 INFO    stl  holes        not counted, the mesh is not closed
 FAIL    stl  slicer       slicer: manifold = no; open_edges = 3
 FAIL    stl  openscad     OpenSCAD: WARNING: PolySet -> Manifold conversion failed: NotManifold
-led: FAILED, 3 check(s)
+led: FAILED, 4 check(s)
+
+=== control carrier-gridded.stl
+PASS    stl  manifold     36636 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       42448.442 mm3, gold 42410.663, off by +0.0891 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.304 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0238 mm (limit 0.05)
+FAIL    stl  density      17303 of 18310 corners add nothing to the shape, 94.5 % (limit 10 %); 36636 triangles (limit 7500)
+PASS    stl  holes        5 holes right through, gold 5
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+carrier: FAILED, 1 check(s)
+
+=== control carrier-too-fine.stl
+PASS    stl  manifold     33312 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       42410.791 mm3, gold 42410.663, off by +0.0003 % (limit 0.10 %)
+PASS    stl  size         280.000 x 36.549 x 36.549 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.280 x -0.000 x 0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0001 mm (limit 0.05)
+FAIL    stl  density      12494 of 16648 corners add nothing to the shape, 75.0 % (limit 10 %); 33312 triangles (limit 7500)
+PASS    stl  holes        5 holes right through, gold 5
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+carrier: FAILED, 1 check(s)
 
 === control led-as-splines.step
 PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
@@ -389,10 +449,11 @@ PASS    step round axes   19 distinct round faces, gold 19, each within 0.02 mm
 PASS    step b-splines    0 of 47 faces (limit 5 %)
 PASS    stl  manifold     7488 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       48725.726 mm3, gold 48731.119, off by -0.0111 % (limit 0.50 %)
-PASS    stl  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0003 mm (limit 0.1)
+PASS    stl  volume       48725.726 mm3, gold 48731.119, off by -0.0111 % (limit 0.10 %)
+PASS    stl  size         150.000 x 58.000 x 33.000 mm, gold 150.000 x 58.000 x 33.000, worst side off by 0.0003 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass 4.007 x -0.000 x -5.881 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0009 mm (limit 0.1)
+PASS    stl  placement    centre of mass 4.007 x -0.000 x -5.881 mm from the middle of the box, gold 4.007 x 0.000 x -5.882, off by 0.0009 mm (limit 0.05)
+PASS    stl  density      0 of 3728 corners add nothing to the shape, 0.0 % (limit 10 %); 7488 triangles (limit 25500)
 PASS    stl  holes        9 holes right through, gold 9
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -410,10 +471,11 @@ PASS    step round axes   1 distinct round faces, gold 1, each within 0.02 mm
 PASS    step b-splines    0 of 13 faces (limit 5 %)
 PASS    stl  manifold     532 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       82.263 mm3, gold 82.260, off by +0.0038 % (limit 0.50 %)
-PASS    stl  size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.1)
+PASS    stl  volume       82.263 mm3, gold 82.260, off by +0.0038 % (limit 0.10 %)
+PASS    stl  size         16.600 x 10.000 x 1.900 mm, gold 16.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass 0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.1)
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.05)
+PASS    stl  density      0 of 268 corners add nothing to the shape, 0.0 % (limit 10 %); 532 triangles (limit 6500)
 PASS    stl  holes        0 holes right through, gold 0
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -431,10 +493,11 @@ PASS    step round axes   16 distinct round faces, gold 16, each within 0.02 mm
 PASS    step b-splines    0 of 118 faces (limit 5 %)
 PASS    stl  manifold     8332 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       1316.213 mm3, gold 1316.163, off by +0.0038 % (limit 0.50 %)
-PASS    stl  size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.1)
+PASS    stl  volume       1316.213 mm3, gold 1316.163, off by +0.0038 % (limit 0.10 %)
+PASS    stl  size         265.600 x 10.000 x 1.900 mm, gold 265.600 x 10.000 x 1.900, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  same as gold
-PASS    stl  placement    centre of mass -0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.1)
+PASS    stl  placement    centre of mass -0.000 x -0.000 x -0.471 mm from the middle of the box, gold 0.000 x 0.000 x -0.471, off by 0.0000 mm (limit 0.05)
+PASS    stl  density      0 of 4168 corners add nothing to the shape, 0.0 % (limit 10 %); 8332 triangles (limit 59000)
 PASS    stl  holes        0 holes right through, gold 0
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -452,10 +515,11 @@ PASS    step round axes   4 distinct round faces, gold 4, each within 0.02 mm
 PASS    step b-splines    0 of 15 faces (limit 5 %)
 PASS    stl  manifold     3252 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       1, gold 1
-PASS    stl  volume       42431.264 mm3, gold 42410.663, off by +0.0486 % (limit 0.50 %)
-PASS    stl  size         36.549 x 36.549 x 280.000 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.1)
+PASS    stl  volume       42431.264 mm3, gold 42410.663, off by +0.0486 % (limit 0.10 %)
+PASS    stl  size         36.549 x 36.549 x 280.000 mm, gold 280.000 x 36.549 x 36.549, worst side off by 0.0000 mm (limit 0.05)
 INFO    stl  orientation  gold X = produced +Z, gold Y = produced X, gold Z = produced Y (one of 2 that fit equal sides)
-PASS    stl  placement    centre of mass 0.292 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0118 mm (limit 0.1)
+PASS    stl  placement    centre of mass 0.292 x -0.000 x -0.000 mm from the middle of the box, gold 0.280 x 0.000 x 0.000, off by 0.0118 mm (limit 0.05)
+PASS    stl  density      0 of 1618 corners add nothing to the shape, 0.0 % (limit 10 %); 3252 triangles (limit 7500)
 PASS    stl  holes        5 holes right through, gold 5
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -474,11 +538,12 @@ PASS    step round axes   38 distinct round faces, gold 38, each within 0.02 mm
 PASS    step b-splines    0 of 491 faces (limit 5 %)
 PASS    stl  manifold     38012 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
 PASS    stl  bodies       6, gold 6
-PASS    stl  volume       138871.104 mm3, gold 138860.041, off by +0.0080 % (limit 0.50 %)
-PASS    stl  size         65.995 x 65.998 x 300.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0050 mm (limit 0.1)
-INFO    stl  orientation  gold X = produced Z, gold Y = produced X, gold Z = produced Y (one of 2 that fit equal sides)
-PASS    stl  placement    centre of mass 0.089 x -0.002 x -0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0037 mm (limit 0.1)
-PASS    stl  each body    worst body volume off by 0.0486 % (limit 0.50 %), worst distance between two bodies off by 0.0118 mm (limit 0.1)
+PASS    stl  volume       138871.104 mm3, gold 138860.041, off by +0.0080 % (limit 0.10 %)
+PASS    stl  size         65.995 x 65.998 x 300.000 mm, gold 300.000 x 66.000 x 66.000, worst side off by 0.0050 mm (limit 0.05)
+INFO    stl  orientation  gold X = produced +Z, gold Y = produced X, gold Z = produced Y (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.089 x -0.002 x -0.000 mm from the middle of the box, gold 0.085 x 0.000 x 0.000, off by 0.0037 mm (limit 0.05)
+PASS    stl  each body    worst body volume off by 0.0486 % (limit 0.10 %), worst distance between two bodies off by 0.0118 mm (limit 0.05)
+PASS    stl  density      0 of 19006 corners add nothing to the shape, 0.0 % (limit 10 %); 38012 triangles (limit 245500)
 PASS    stl  holes        6 holes right through, gold 6
 PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
@@ -986,6 +1051,11 @@ ok    gold led                                                   exit 0, wanted 
 ok    gold light-strip                                           exit 0, wanted 0
 ok    gold carrier                                               exit 0, wanted 0
 ok    gold light-assembly                                        exit 0, wanted 0
+ok    gold mesh sled.3mf                                         exit 1, wanted 1 on 'only density'
+ok    gold mesh led.stl                                          exit 1, wanted 1 on 'only density'
+ok    gold mesh light-strip.3mf                                  exit 1, wanted 1 on 'only density, volume'
+ok    gold mesh carrier.3mf                                      exit 1, wanted 1 on 'only density'
+ok    gold mesh light-assembly.3mf                               exit 1, wanted 1 on 'only density, each body'
 ok    gold variant sled-L170                                     exit 0, wanted 0
 ok    gold variant light-strip-n12                               exit 0, wanted 0
 ok    gold variant light-assembly-tube320                        exit 0, wanted 0
@@ -998,6 +1068,8 @@ ok    control sled-scaled-1.01.stl                               exit 1, wanted 
 ok    control carrier-missing-wire-hole.step                     exit 1, wanted 1 on 'round faces'
 ok    control carrier-missing-wire-hole.stl                      exit 1, wanted 1 on 'holes'
 ok    control led-missing-triangle.stl                           exit 1, wanted 1 on 'manifold'
+ok    control carrier-gridded.stl                                exit 1, wanted 1 on 'only density'
+ok    control carrier-too-fine.stl                               exit 1, wanted 1 on 'only density'
 ok    control led-as-splines.step                                exit 1, wanted 1 on 'b-splines'
 ok    control sled-switch-hole-moved.step                        exit 1, wanted 1 on 'only round axes'
 ok    control carrier-wire-hole-moved.step                       exit 1, wanted 1 on 'only round axes'
@@ -1043,4 +1115,4 @@ ok    task E04: holes at 3.5 mm and a strip shifted 2 mm         failed 2 on unc
 ok    task T01 with no follow-up                                 failed 4 on follow-up, wanted 4 on follow-up
 ok    task T01 with an unreadable follow-up                      failed 4 on readable, wanted 4 on readable
 ok    task T08 with the follow-up's pitch left at 20             failed 4 on round axes, wanted 4 on round axes
-SELF-TEST PASSED: 62 checks, 0 wrong
+SELF-TEST PASSED: 69 checks, 0 wrong

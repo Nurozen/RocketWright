@@ -30,20 +30,28 @@ import numpy as np
 # STEP volume, relative. Two kernels agree on the gold parts to better than 3e-6, so 0.05 % is
 # wide for a correct part, yet a carrier that lacks one wire hole (0.056 % of its volume) fails.
 STEP_VOLUME_REL = 0.0005
-# Mesh volume, relative. Triangles cut the corners of round faces: the worst gold mesh is
-# 0.24 % away from its exact solid (light-strip), so 0.5 % allows about twice that.
-MESH_VOLUME_REL = 0.005
+# Mesh volume, relative. Triangles cut the corners of round faces. A mesh within 0.02 mm of its solid
+# keeps these parts to 0.07 %. Coarser ones are refused: the 3MF of the gold light-strip is 0.24 % off.
+MESH_VOLUME_REL = 0.001
 # STEP overall size, mm. An exact solid should match to about 1e-4; 0.02 mm absorbs different
 # STEP tolerances and stays far below anything a printer or a fit in this design can notice.
 STEP_SIZE_MM = 0.02
-# Mesh overall size, mm. Covers the chord error of a coarse but usable mesh on a 66 mm tube;
+# Mesh overall size, mm. The chord error of a mesh at 0.05 mm, which is a quarter of a printed layer;
 # a 1 % scale error moves every gold part's longest side by 0.16 mm or more.
-MESH_SIZE_MM = 0.1
+MESH_SIZE_MM = 0.05
 # Centre of mass relative to the middle of the bounding box, and distances between the bodies of
 # an assembly, mm. Same basis as the two size limits. Catches a feature or a body of the right
 # volume in the wrong place, which volume and size alone cannot see.
 STEP_PLACE_MM = 0.02
-MESH_PLACE_MM = 0.1
+MESH_PLACE_MM = 0.05
+# Mesh density. A corner is idle when the mesh without it is the same shape to IDLE_MM: it lies inside a
+# flat face, or on a straight line with flat facets on both sides. OpenCascade's meshes of the gold parts
+# have none; a round bore laid out as a grid has nine in ten. The second limit is for corners that are
+# not idle but far closer together than any tolerance asks for: OpenCascade's most is 85 triangles for
+# each face of the solid.
+MAX_IDLE_SHARE = 0.1
+IDLE_MM = 2e-4
+MAX_TRIANGLES_PER_FACE = 500
 # Share of faces that may be B-spline surfaces. Every gold face is a plane or a cylinder, so the
 # right number is 0; 5 % leaves room for an odd blend face without letting a converted model by.
 MAX_BSPLINE_SHARE = 0.05
@@ -589,9 +597,55 @@ def spline_check(rep, got, kind="step"):
               "%d of %d faces (limit %.0f %%)" % (spline, got["face_count"], MAX_BSPLINE_SHARE * 100))
 
 
+def flat(points):
+    """Whether the points lie in one plane through the origin, to IDLE_MM."""
+    return len(points) < 3 or np.linalg.svd(points, compute_uv=False)[-1] <= IDLE_MM
+
+
+def is_idle(ring):
+    """Whether a corner can go. `ring` has its neighbours in order, measured from it."""
+    if flat(ring):
+        return True
+    way = ring / np.linalg.norm(ring, axis=1)[:, None]
+    for a, b in np.argwhere(np.triu(way @ way.T < -0.99)):
+        off = np.linalg.norm(np.cross(ring[a], ring[b])) / np.linalg.norm(ring[a] - ring[b])
+        if off <= IDLE_MM and flat(ring[a:b + 1]) and flat(np.concatenate([ring[b:], ring[:a + 1]])):
+            return True
+    return False
+
+
+def idle_corners(parts):
+    """How many corners of the mesh are idle, and how many it has."""
+    idle = total = 0
+    for tri in parts:
+        pts, idx = np.unique(tri.reshape(-1, 3) + 0.0, axis=0, return_inverse=True)
+        after = [{} for _ in pts]  # for each corner: neighbour -> the next one round
+        for a, b, c in idx.reshape(-1, 3).tolist():
+            if a != b and b != c and c != a:
+                after[a][b], after[b][c], after[c][a] = c, a, b
+        for v, nexts in enumerate(after):
+            total += bool(nexts)
+            ring = list(nexts)[:1]
+            while ring and len(ring) < len(nexts):
+                ring.append(nexts.get(ring[-1], ring[0]))
+            # A ring that does not go once round is a fault of the mesh, which `manifold` reports.
+            if ring and len(set(ring)) == len(nexts) and nexts.get(ring[-1]) == ring[0]:
+                idle += bool(is_idle(pts[ring] - pts[v]))
+    return idle, total
+
+
+def density_check(rep, kind, parts, triangles, faces):
+    idle, corners = idle_corners(parts)
+    most = MAX_TRIANGLES_PER_FACE * faces
+    rep.check(idle <= MAX_IDLE_SHARE * corners and triangles <= most, kind, "density",
+              "%d of %d corners add nothing to the shape, %.1f %% (limit %.0f %%); %d triangles (limit %d)"
+              % (idle, corners, 100 * idle / max(corners, 1), MAX_IDLE_SHARE * 100, triangles, most))
+
+
 def judge_mesh(rep, kind, path, gold):
     try:
-        got = measure_mesh((read_stl if kind == "stl" else read_3mf)(path))
+        parts = (read_stl if kind == "stl" else read_3mf)(path)
+        got = measure_mesh(parts)
     except (ValueError, OSError, KeyError, StopIteration, zipfile.BadZipFile, ET.ParseError) as e:
         rep.line("FAIL", kind, "readable", "%s: %s" % (path, e))
         return
@@ -600,6 +654,7 @@ def judge_mesh(rep, kind, path, gold):
               "%d triangles, %d open edges, %d edges used over twice, %d degenerate triangles"
               % (got["triangles"], got["open_edges"], got["edges_used_over_twice"], got["degenerate_triangles"]))
     common_checks(rep, kind, got, gold["step"], MESH_VOLUME_REL, MESH_SIZE_MM, MESH_PLACE_MM)
+    density_check(rep, kind, parts, got["triangles"], gold["step"]["face_count"])
     want = gold["stl"]["through_holes"]
     if got["open_edges"] or got["edges_used_over_twice"]:
         rep.line("INFO", kind, "holes", "not counted, the mesh is not closed")

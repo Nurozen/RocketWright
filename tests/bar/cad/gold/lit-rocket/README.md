@@ -18,6 +18,8 @@
    `round_faces` lists each part's distinct cylinders: diameter, and the axis by its direction and its point nearest the
    middle of the bounding box. The judge needs the same set, within 0.02 mm, in any orientation that fits the box.
 7. Millimetres. X runs along the rocket. Variants have no images. Mesh volumes differ from the STEP by up to 0.24 %; the STEP is the reference.
+   The committed meshes (the 3MF files and `led.stl`) fail the judge's limit on density, and the strips in two of them the one on volume
+   too; `--selftest` expects that. They are right parts with needless triangles, not something to copy.
 8. Judge a part: `../../judge.sh --gold carrier --step my.step --stl my.stl --threemf my.3mf`.
 9. Judge an agent task: `../../judge.sh --task T02 --step my.step --edit-step my-edited.step`.
 10. Rerun the self-test: `../../judge.sh --selftest` (about 5 minutes on an idle machine). The last run is in `../../judge-selftest.txt`.

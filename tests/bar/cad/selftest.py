@@ -35,9 +35,18 @@ CONTROLS = [("carrier", "--step", "carrier-faceted.step", "round faces"),
             ("carrier", "--step", "carrier-missing-wire-hole.step", "round faces"),
             ("carrier", "--stl", "carrier-missing-wire-hole.stl", "holes"),
             ("led", "--stl", "led-missing-triangle.stl", "manifold"),
+            ("carrier", "--stl", "carrier-gridded.stl", ONLY + "density"),
+            ("carrier", "--stl", "carrier-too-fine.stl", ONLY + "density"),
             ("led", "--step", "led-as-splines.step", "b-splines"),
             ("sled", "--step", "sled-switch-hole-moved.step", ONLY + "round axes"),
             ("carrier", "--step", "carrier-wire-hole-moved.step", ONLY + "round axes")]
+# The gold meshes that are committed are another program's, kept as it wrote them. They are right parts, but
+# with grids the judge refuses, and one is coarser than it allows: `gold meshes` are judged apart.
+GOLD_MESHES = [("sled", "--threemf", "sled.3mf", ONLY + "density"),
+               ("led", "--stl", "led.stl", ONLY + "density"),
+               ("light-strip", "--threemf", "light-strip.3mf", ONLY + "density, volume"),
+               ("carrier", "--threemf", "carrier.3mf", ONLY + "density"),
+               ("light-assembly", "--threemf", "light-assembly.3mf", ONLY + "density, each body")]
 summary, wrong = [], 0
 
 
@@ -63,7 +72,7 @@ def judge(title, part, files, must_fail=None):
     if must_fail:
         failed = [f.strip() for f in re.findall(r"^FAIL {4}.{4} (.{12})", r.stdout, re.M)]
         name = must_fail.removeprefix(ONLY)
-        ok = r.returncode == 1 and (set(failed) == {name} if must_fail != name else name in failed)
+        ok = r.returncode == 1 and (set(failed) == set(name.split(", ")) if must_fail != name else name in failed)
     else:
         ok = r.returncode == 0
     note(ok, title, "exit %d, wanted %s" % (r.returncode, "1 on '%s'" % must_fail if must_fail else 0))
@@ -90,10 +99,10 @@ def judge_task(title, task, step_file, edit_file=None, must_fail=None):
     note(ok, title, "failed %s, wanted %s" % (words(failed), words(want)))
 
 
-def files_for(name, *folders):
+def files_for(name, *folders, but=()):
     found = ((flag, os.path.join(folder, name + ext)) for flag, ext in
              (("--step", ".step"), ("--stl", ".stl"), ("--threemf", ".3mf")) for folder in folders)
-    return [x for flag, path in found if os.path.exists(path) for x in (flag, path)]
+    return [x for flag, path in found if os.path.exists(path) and os.path.basename(path) not in but for x in (flag, path)]
 
 
 tmp = tempfile.mkdtemp()
@@ -104,7 +113,9 @@ for program, folder in (("coarsen_meshes.py", meshes), (os.path.join("control", 
 metrics = json.load(open(j.METRICS))
 tasks = json.load(open(os.path.join(HERE, "agent-tasks", "expected.json")))["tasks"]
 for part in metrics["parts"]:
-    judge("gold " + part, part, files_for(part, GOLD, meshes))
+    judge("gold " + part, part, files_for(part, GOLD, meshes, but=[m[2] for m in GOLD_MESHES]))
+for part, flag, name, check in GOLD_MESHES:
+    judge("gold mesh " + name, part, [flag, os.path.join(GOLD, name)], check)
 # The tube320 variant has a STEP only, so only STEP files can be judged against it.
 for part in metrics["variants"]:
     judge("gold variant " + part, part, files_for(part, os.path.join(GOLD, "variants"), os.path.join(meshes, "variants")))

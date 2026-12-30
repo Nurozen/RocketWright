@@ -2,7 +2,7 @@
 """Make the gold STL files from the gold STEP files. Run: judge.sh --coarsen <folder>
 
 They are not committed: selftest.py and make_metrics.py make them in a temporary folder. SolidCraft's own
-STL files came to 28 MB. The judge takes every number it compares with from the STEP, bar the count of
+STL files came to 28 MB, and most of it was grids that the judge now refuses. The judge takes every number it compares with from the STEP, bar the count of
 through holes, so the density of these meshes decides nothing. The 3MF files are SolidCraft's, untouched,
 and so is led.stl, the one STL file that is committed.
 """
@@ -16,12 +16,12 @@ from OCP.StlAPI import StlAPI_Writer
 import judge_part as j
 
 # How far a triangle may lie from the true surface, mm, and how far two neighbours may turn, radians.
-# The worst mesh this makes is 0.19 % off in volume (SolidCraft's worst was 0.24 %); the judge allows 0.5 %.
-DEFLECTION_MM, TURN_RAD = 0.05, 0.25
+# The worst mesh this makes is 0.09 % off in volume (SolidCraft's worst was 0.24 %); the judge allows 0.1 %.
+DEFLECTION_MM, TURN_RAD = 0.02, 0.15
 
 
-def write_stl(shape, path):
-    BRepMesh_IncrementalMesh(shape, DEFLECTION_MM, False, TURN_RAD, False)
+def write_stl(shape, path, deflection=DEFLECTION_MM, turn=TURN_RAD):
+    BRepMesh_IncrementalMesh(shape, deflection, False, turn, False)
     writer = StlAPI_Writer()
     writer.ASCIIMode = False
     if not writer.Write(shape, path):
