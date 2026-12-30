@@ -135,7 +135,7 @@ fn when(name: &str) -> &'static str {
         }
         "history_restore" => {
             "Restore an earlier version as a new step (nothing is lost). Use to undo; dry_run previews \
-             the delta."
+             the delta. A version without a custom part deletes it, and that needs the user's approval."
         }
         "import_file" => {
             "Import an OpenRocket .ork or a motor file (.eng, .rse) into the project. Needs the user's \
@@ -188,7 +188,8 @@ fn when(name: &str) -> &'static str {
              hint and candidates. So is one that would leave a feature in error, unless allow_errors \
              is true. The result lists the features and bodies that changed, before and after; read \
              summary first, it says when the number of bodies changed. A part does not have to be in \
-             the rocket. draft_open is always false for now."
+             the rocket. Deleting the part, or more than half of its features in one call, needs the \
+             user's approval. draft_open is always false for now."
         }
         "part_measure" => {
             "Measure a custom part: with a and b, the shortest distance and the angle between two \

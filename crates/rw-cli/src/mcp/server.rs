@@ -59,6 +59,8 @@ pub struct Hub {
     clients: Mutex<BTreeMap<u64, String>>,
     /// The session's job queue (read without the session lock).
     jobs: OnceLock<rw_project::JobQueue>,
+    /// What people were asked about calls that delete custom parts.
+    questions: super::preflight::Questions,
 }
 
 /// `clientInfo.name` a relay sends upstream; the owner treats such socket
@@ -93,6 +95,7 @@ impl Hub {
             relays: AtomicUsize::new(0),
             clients: Mutex::new(BTreeMap::new()),
             jobs: OnceLock::new(),
+            questions: super::preflight::Questions::default(),
         }
     }
 
@@ -624,13 +627,23 @@ impl ServerHandler for RwServer {
         // the call that runs: one the tool would refuse (a misspelled
         // `dryRun`, A9) is refused before anyone is asked. The refusal for an
         // outside path comes next and covers every agent path.
+        // Last, a call that deletes custom parts asks the project what for.
+        let mut answer = None;
         let gate = match dispatch::command(def.name, args.clone()) {
             Err(e) => Some(approval::Gate::Refuse(e)),
-            Ok(_) => approval::refuse_outside(def, &args, ctx.origin)
+            Ok(cmd) => approval::refuse_outside(def, &args, ctx.origin)
                 .map(approval::Gate::Refuse)
                 .or_else(|| {
-                    m.get(meta::LECTURN_APPROVAL)
-                        .and_then(|a| approval::gate(def, &args, a))
+                    let a = m.get(meta::LECTURN_APPROVAL)?;
+                    approval::gate(def, &args, a).or_else(|| {
+                        let session = self.hub.session()?;
+                        let ask = || self.hub.questions.gate(session, &cmd, a);
+                        match tokio::task::block_in_place(ask) {
+                            Ok(p) => answer = p,
+                            Err(g) => return Some(g),
+                        }
+                        None
+                    })
                 }),
         };
         let outcome = match gate {
@@ -646,7 +659,7 @@ impl ServerHandler for RwServer {
                 let hub = self.hub.clone();
                 exit_for_tests(TEST_EXIT_BEFORE, def.name);
                 let outcome = tokio::task::block_in_place(|| {
-                    super::tools::call(&hub, def, args.clone(), &ctx)
+                    super::tools::call(&hub, def, args.clone(), &ctx, answer.as_ref())
                 });
                 exit_for_tests(TEST_EXIT_AFTER, def.name);
                 outcome

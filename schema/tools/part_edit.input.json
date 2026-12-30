@@ -41,6 +41,10 @@
       "description": "Write the result even when it leaves a feature in error that was not\nbefore.",
       "default": false
     },
+    "confirm_delete": {
+      "type": "boolean",
+      "description": "A person agreed to lose what this call deletes: the part, or more than\nhalf of its features. Needed only where RocketWright cannot ask them."
+    },
     "label": {
       "type": [
         "string",

@@ -76,6 +76,7 @@ fn restore(s: &mut Session, version: &str) -> MutationOut {
     let cmd = Command::HistoryRestore(HistoryRestoreIn {
         version: version.into(),
         dry_run: false,
+        confirm_delete: true,
     });
     match s.execute(&cmd, &ctx()).unwrap() {
         Response::HistoryRestore(out) => out,

@@ -601,6 +601,10 @@ pub struct HistoryRestoreIn {
     pub version: String,
     #[serde(default)]
     pub dry_run: bool,
+    /// A person agreed to lose the custom parts, or the most of one, that the
+    /// version does not have. Needed only where RocketWright cannot ask them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_delete: bool,
 }
 
 // ---- import/export ---------------------------------------------------------

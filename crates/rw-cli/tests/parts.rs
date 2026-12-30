@@ -280,3 +280,65 @@ fn a_read_does_not_wait_for_a_long_build() {
     );
     assert!(s.stop().success());
 }
+
+/// Through Lecturn's approval (M6): the call asks, runs when it comes back
+/// approved, and is a conflict when the project moved in between.
+#[test]
+fn deleting_a_part_asks_the_person() {
+    let p = project_with_tube();
+    let mut s = sidecar(&p.0, &worker());
+    let mut call = |name: &str, args: Value, approval: Value| {
+        let mut params = json!({ "name": name, "arguments": args });
+        if !approval.is_null() {
+            params["_meta"] = json!({ "lecturn/approval": approval });
+        }
+        s.rpc.result("tools/call", params)
+    };
+    let code = |r: &Value| r["_meta"]["rw/error"]["code"].clone();
+    let reason = |r: &Value| r["_meta"]["lecturn/approval-required"]["reason"].clone();
+    let delete = json!({ "part": "tube", "ops": [{ "op": "delete_part" }] });
+    let taller = |h: &str| {
+        json!({ "part": "tube", "ops": [
+            { "op": "set_param", "name": "height", "value": h }
+        ]})
+    };
+    let ask = |id: &str| json!({ "approved": false, "requestId": id });
+    let yes = |id: &str| json!({ "approved": true, "requestId": id });
+
+    let r = call("part_edit", delete.clone(), ask("r1"));
+    assert_eq!(code(&r), "approval_required", "{r}");
+    assert_eq!(reason(&r), "Deletes the part Tube and its file");
+    // An edit that deletes nothing does not ask, and moves the project.
+    let r = call("part_edit", taller("21 mm"), ask("r2"));
+    assert_eq!(r["structuredContent"]["applied"], true, "{r}");
+    let r = call("part_edit", delete.clone(), yes("r1"));
+    assert_eq!(code(&r), "conflict", "{r}");
+    assert!(p.0.join("parts/tube.part.toml").is_file());
+    // An approval of one call is not one of another.
+    let r = call("part_edit", delete.clone(), ask("r3"));
+    assert_eq!(code(&r), "approval_required", "{r}");
+    let r = call(
+        "part_edit",
+        json!({ "part": "tube", "ops": [
+            { "op": "delete_feature", "feature": "Wall" },
+            { "op": "delete_feature", "feature": "Outline" }
+        ]}),
+        yes("r3"),
+    );
+    assert_eq!(code(&r), "conflict", "{r}");
+    // A restore that would lose the part asks as well.
+    let back = json!({ "version": "step:1" });
+    let r = call("history_restore", back.clone(), ask("r4"));
+    assert_eq!(reason(&r), "Restoring step:1 deletes the part Tube", "{r}");
+    // Plain MCP has no prompt: the call has to say that a person agreed.
+    let r = call("history_restore", back, Value::Null);
+    assert_eq!(code(&r), "approval_required", "{r}");
+    assert_eq!(r["_meta"].get("lecturn/approval-required"), None);
+    // Approved as it is now.
+    let r = call("part_edit", delete.clone(), ask("r5"));
+    assert_eq!(code(&r), "approval_required", "{r}");
+    let r = call("part_edit", delete, yes("r5"));
+    assert_eq!(r["structuredContent"]["applied"], true, "{r}");
+    assert!(!p.0.join("parts/tube.part.toml").exists());
+    assert!(s.stop().success());
+}

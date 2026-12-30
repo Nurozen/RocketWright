@@ -189,6 +189,7 @@ pub struct EditArgs {
     pub if_revision: Option<String>,
     pub expect: Option<String>,
     pub allow_errors: bool,
+    pub confirm_delete: bool,
     pub label: Option<String>,
 }
 
@@ -225,6 +226,7 @@ pub fn edit(opts: &Opts, a: EditArgs) -> CmdResult {
         "ops": read_ops(&a.ops)?,
         "dry_run": a.dry_run,
         "allow_errors": a.allow_errors,
+        "confirm_delete": a.confirm_delete,
         "if_revision": a.if_revision,
         "label": a.label,
     });

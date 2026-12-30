@@ -384,6 +384,7 @@ fn log_show_compare_tag_restore_through_execute() {
             &Command::HistoryRestore(rw_api::HistoryRestoreIn {
                 version: "rev:01".into(),
                 dry_run: false,
+                confirm_delete: true,
             }),
             &c,
         )

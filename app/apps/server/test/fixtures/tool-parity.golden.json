@@ -58,7 +58,7 @@
     {
       "name": "history_restore",
       "title": "Restore version",
-      "input": "sha256:508e1853c65926c43e174ac47c0def4f650c1885a3e9746e0eb539d8000d914e",
+      "input": "sha256:de6ec7e8a0fc28503d3a1d3e3d3fd3efe02ac03fea9c1ab8f00ec222ed1cfc7e",
       "output": "sha256:03390a288642f592b0a719ea0e640353ddf6bcf7c5ba97eea125a41f23c1f46b"
     },
     {
@@ -130,7 +130,7 @@
     {
       "name": "part_edit",
       "title": "Edit custom part",
-      "input": "sha256:56aa963621836196d2ab2aeb06643b7955a7bd027bee3388dd8ddc698fdf38fa",
+      "input": "sha256:a1568237104d1f1c59e11f27391563e923dd19854705eaa1a4c759c3ee37708f",
       "output": "sha256:0e8561dad1ddcb35de0826cbaa4bc038ff346af79fd14e468f188ec647acf238"
     },
     {

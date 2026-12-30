@@ -527,6 +527,9 @@ enum PartCmd {
         /// Write it even when it leaves a feature in error.
         #[arg(long)]
         allow_errors: bool,
+        /// A person agreed to lose the part, or more than half of its features.
+        #[arg(long)]
+        confirm_delete: bool,
         /// Step title.
         #[arg(long)]
         label: Option<String>,
@@ -803,6 +806,7 @@ fn main() -> ExitCode {
                 if_revision,
                 expect,
                 allow_errors,
+                confirm_delete,
                 label,
             } => cmd::part::edit(
                 &opts,
@@ -813,6 +817,7 @@ fn main() -> ExitCode {
                     if_revision,
                     expect,
                     allow_errors,
+                    confirm_delete,
                     label,
                 },
             ),

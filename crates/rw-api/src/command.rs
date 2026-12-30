@@ -254,7 +254,7 @@ commands! {
         "Compare two versions: model, metrics, visual (rw history compare).";
     HistoryTag = "history_tag" (HistoryTagIn) -> Revision, mcp: true, ToolHints::ACT, Approval::Never,
         "Name a revision Rev NN (rw history tag).";
-    HistoryRestore = "history_restore" (HistoryRestoreIn) -> MutationOut, mcp: true, ToolHints::MUTATE, Approval::Never,
+    HistoryRestore = "history_restore" (HistoryRestoreIn) -> MutationOut, mcp: true, ToolHints::MUTATE, Approval::Conditional,
         "Restore a version as a new step (Revert).";
     ImportFile = "import_file" (ImportFileIn) -> ImportOut, mcp: true, ToolHints::MUTATE, Approval::Always,
         "Import an .ork or a motor file (rw import ork, rw motor import).";

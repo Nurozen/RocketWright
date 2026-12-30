@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use rw_api::{
-    ApiError, ApiErrorCode, CallCtx, MutationOut, PartBodyChange, PartCandidate, PartEditIn,
-    PartEditOut, PartExpect, PartFeatureChange, PartFeatureChangeKind as Kind, PartFeatureStatus,
-    PartOp, PartRefusal, PartRefusalReason,
+    ApiError, ApiErrorCode, CallCtx, Command, MutationOut, PartBodyChange, PartCandidate,
+    PartEditIn, PartEditOut, PartExpect, PartFeatureChange, PartFeatureChangeKind as Kind,
+    PartFeatureStatus, PartOp, PartRefusal, PartRefusalReason,
 };
 use rw_model::diag::Diagnostic;
 use rw_model::patch::valid_id;
@@ -51,6 +51,7 @@ impl Session {
         if let Err((op, wrong)) = self.sound(i) {
             return Ok(self.refused(i, wrong.refusal(Some(op))));
         }
+        self.permit(&Command::PartEdit(i.clone()), ctx)?;
         match i.ops[0] {
             PartOp::DeletePart {} => return self.delete_part(i, ctx),
             PartOp::AcceptRebuilt {} => return self.accept_part(i, ctx),

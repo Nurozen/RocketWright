@@ -4316,6 +4316,10 @@
         "dry_run": {
           "type": "boolean",
           "default": false
+        },
+        "confirm_delete": {
+          "type": "boolean",
+          "description": "A person agreed to lose the custom parts, or the most of one, that the\nversion does not have. Needed only where RocketWright cannot ask them."
         }
       },
       "required": [
@@ -4753,6 +4757,10 @@
           "type": "boolean",
           "description": "Write the result even when it leaves a feature in error that was not\nbefore.",
           "default": false
+        },
+        "confirm_delete": {
+          "type": "boolean",
+          "description": "A person agreed to lose what this call deletes: the part, or more than\nhalf of its features. Needed only where RocketWright cannot ask them."
         },
         "label": {
           "type": [

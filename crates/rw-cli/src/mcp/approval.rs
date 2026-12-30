@@ -19,6 +19,9 @@
 //!   (any `scheme://` string except `rw://`), or for an `engine_simulate`
 //!   duration that is missing (the engine's default, `DesignOptions::
 //!   default().t_max`), uncheckable or over 60 s;
+//! - a `part_edit` or `history_restore` that takes away a custom part, or most
+//!   of one, asks too. The arguments do not tell, so the project is asked
+//!   ([`super::preflight`]);
 //! - `simulate` with `mc > 100` never asks: Monte Carlo is not implemented,
 //!   so it answers `not_implemented` before any gate, approved or not
 //!   (decision 4);
@@ -157,6 +160,11 @@ pub fn approval_required(reason: &str) -> ApiError {
 // ids, no comparison operators, about 60 characters at most.
 
 fn conditional_reason(tool: &str, args: &Value) -> Option<String> {
+    // What these delete is asked of the project (`super::preflight`), and a
+    // link in a part's description reaches no network.
+    if matches!(tool, "part_edit" | "history_restore") {
+        return None;
+    }
     if let Some(url) = network_target(args) {
         return Some(network_reason(url));
     }

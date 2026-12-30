@@ -346,6 +346,10 @@ pub struct PartEditIn {
     /// before.
     #[serde(default)]
     pub allow_errors: bool,
+    /// A person agreed to lose what this call deletes: the part, or more than
+    /// half of its features. Needed only where RocketWright cannot ask them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_delete: bool,
     /// What the history step is called.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,

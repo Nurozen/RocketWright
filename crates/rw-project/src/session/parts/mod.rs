@@ -25,6 +25,7 @@ mod edit;
 mod export;
 mod fill;
 mod find;
+mod guard;
 mod ops;
 mod read;
 mod settle;
@@ -49,6 +50,7 @@ use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService, api_er
 use crate::store::{self, TomlStore};
 
 pub use fill::{PartFiller, fill_parts_shared};
+pub use guard::{Preflight, asked_for_something_else};
 pub use read::part_help;
 use settle::{Fault, Kernel, settle};
 
@@ -68,6 +70,8 @@ pub(super) struct Parts {
     /// What this kernel makes of a part another one built, where the two do
     /// not agree, by part, with the key both were built from.
     differs: BTreeMap<String, PartRow>,
+    /// What was answered about the call that runs now.
+    answer: Option<Preflight>,
 }
 
 impl Parts {
@@ -78,6 +82,7 @@ impl Parts {
             ticket: None,
             building: None,
             differs: BTreeMap::new(),
+            answer: None,
         }
     }
 }
@@ -308,21 +313,38 @@ pub fn execute_shared(
     cmd: &Command,
     ctx: &CallCtx,
 ) -> Result<Response, ApiError> {
+    execute_answered(session, cmd, ctx, None)
+}
+
+/// [`execute_shared`] with what was answered about the call, when somebody was
+/// asked or could have been ([`Session::preflight`]).
+pub fn execute_answered(
+    session: &SharedSession,
+    cmd: &Command,
+    ctx: &CallCtx,
+    answer: Option<&Preflight>,
+) -> Result<Response, ApiError> {
     match replayable(cmd) {
         Some(f) => drive(f, role_of(ctx), |m| {
-            lock(session).attempt(m, |s| s.execute_once(cmd, ctx))
+            lock(session).attempt(m, |s| {
+                s.parts.answer = answer.cloned();
+                let r = s.execute_once(cmd, ctx);
+                s.parts.answer = None;
+                r
+            })
         }),
         None => lock(session).execute_once(cmd, ctx),
     }
 }
 
-/// [`execute_shared`], returning the output JSON (`tools/<name>.output`).
+/// [`execute_answered`], returning the output JSON (`tools/<name>.output`).
 pub fn execute_json_shared(
     session: &SharedSession,
     cmd: &Command,
     ctx: &CallCtx,
+    answer: Option<&Preflight>,
 ) -> Result<Value, ApiError> {
-    super::output_json(&execute_shared(session, cmd, ctx)?)
+    super::output_json(&execute_answered(session, cmd, ctx, answer)?)
 }
 
 /// Works out an edit of the project's parts from the project as it is: the

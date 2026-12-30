@@ -173,6 +173,16 @@ the next event. `Session::fill_parts` does one round in place.
   `applied: false`, and the plan is dropped. Because `drive` runs the command
   again after a build, all of this is worked out again on the project as it is
   then; nothing may be carried over from the first run.
+- **What a person has to agree to** (`guard.rs`): a call that deletes a part, or
+  more than half of its features, or restores a version without them. A command
+  cannot raise a prompt, so the MCP server asks `Session::preflight` first,
+  keeps the question (`mcp/preflight.rs`) and runs the approved call with it. An
+  answer names the call and, when a person gave it, the project revision. Each
+  attempt works out again what would go, and an answer that does not fit is a
+  `conflict`, because Lecturn reads an approval request once for a call and
+  cannot be asked a second time inside it. A call with no approval context has
+  to carry `confirm_delete`; one from the window does not, since the person
+  made it.
 - `part_names`, `part_measure` and an export of a part ask the kernel about the
   finished shape, which may have to be built first. They are in `replayable` for
   that, and write no step.

@@ -13,6 +13,7 @@
 
 use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, schema_entry};
 use rw_project::SharedSession;
+use rw_project::session::Preflight;
 use serde_json::{Value, json};
 
 use super::catalog;
@@ -204,6 +205,17 @@ pub fn execute(
     cmd: &Command,
     ctx: &CallCtx,
 ) -> Result<Value, ApiError> {
+    execute_answered(session, cmd, ctx, None)
+}
+
+/// [`execute`] with what a person was asked about the call, or that there was
+/// nothing to ask ([`super::preflight`]).
+pub fn execute_answered(
+    session: Option<&SharedSession>,
+    cmd: &Command,
+    ctx: &CallCtx,
+    answer: Option<&Preflight>,
+) -> Result<Value, ApiError> {
     let name = cmd.name();
     if ALWAYS_NOT_IMPLEMENTED.contains(&name) {
         return Err(ApiError::not_implemented(name));
@@ -229,7 +241,7 @@ pub fn execute(
             }
             // So can the custom parts an edit changes.
             _ if rw_project::session::builds_parts(cmd) => {
-                rw_project::session::execute_json_shared(s, cmd, ctx)
+                rw_project::session::execute_json_shared(s, cmd, ctx, answer)
             }
             _ => execute_session(&mut lock(s), cmd, ctx),
         };

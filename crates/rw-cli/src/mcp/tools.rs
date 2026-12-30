@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use base64::Engine;
 use rmcp::model::ContentBlock;
 use rw_api::{ApiError, ApiErrorCode, CallCtx, CommandDef, ProjectCreateIn};
+use rw_project::session::Preflight;
 use serde_json::Value;
 
 use super::server::Hub;
@@ -89,17 +90,24 @@ fn create_here(hub: &Arc<Hub>, args: Value, ctx: &CallCtx) -> Result<Value, ApiE
     serde_json::to_value(out).map_err(internal)
 }
 
-/// Runs one tool call; returns the output JSON and the result content.
+/// Runs one tool call, with what was answered about it when it takes away
+/// parts; returns the output JSON and the result content.
 pub fn call(
     hub: &Arc<Hub>,
     def: &CommandDef,
     args: Value,
     ctx: &CallCtx,
+    answer: Option<&Preflight>,
 ) -> Result<(Value, Vec<ContentBlock>), ApiError> {
     let out = if def.name == "project_create" && hub.session().is_none() && !DOUBLES {
         create_here(hub, args, ctx)?
     } else {
-        dispatch::call(hub.session(), def.name, args, ctx)?
+        dispatch::execute_answered(
+            hub.session(),
+            &dispatch::command(def.name, args)?,
+            ctx,
+            answer,
+        )?
     };
     let mut content = vec![ContentBlock::text(
         serde_json::to_string(&out).unwrap_or_default(),

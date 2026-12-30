@@ -437,7 +437,7 @@ inside another cut stops that part's export. `rw export ork` leaves these cuts o
 | `rw export stl\|3mf\|step <path> --part <id> [--dry-run]` | write a custom part by itself, where it was drawn, whether it is in the rocket or not |
 | `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies |
 | `rw part help [<topic>]` | the kinds of feature and the ops; the fields and an example of one |
-| `rw part edit <id> '<ops JSON>' [--dry-run] [--if-revision <r>] [--expect '<JSON>'] [--allow-errors]` | make or change a custom part, all ops or none (`@file.json` or `-` for stdin); exit `1` and nothing written when it is refused |
+| `rw part edit <id> '<ops JSON>' [--dry-run] [--if-revision <r>] [--expect '<JSON>'] [--allow-errors] [--confirm-delete]` | make or change a custom part, all ops or none (`@file.json` or `-` for stdin); exit `1` and nothing written when it is refused |
 | `rw part names <id> [--kind face] [--feature <f>] [--text <t>]` | the faces, edges, corners, bodies, profiles and frames that can be referred to |
 | `rw part measure <id> [<a> [<b>]] [--density <kg/m^3>]` | size, volume and mass; or the distance and angle between two things, each as `face=<name or label>` or `edge=<x>,<y>,<z>` |
 | `rw cad doctor` | whether the CAD worker, the program that builds custom parts, is there and works |
@@ -690,6 +690,12 @@ The loop, over MCP or with `rw part ...`:
 - **`dry_run`** builds and reports without writing.
 - **`if_revision`** that is out of date is a `conflict`: somebody changed the
   part. Read it again and repeat the edit on what is there now.
+- **Deleting** the part, or more than half of its features in one call, needs a
+  person's agreement. So does a `history_restore` to a version without them. In
+  the app the approval card asks. Anywhere else ask the person yourself, and
+  send `confirm_delete: true` (`--confirm-delete`) only when they agree. If the
+  project changed after they were asked, the answer is a `conflict`: read the
+  part again and send a fresh call.
 - **References.** A face, edge, corner or body is `{"face": "<label or
   name>"}` as `part_names` lists it, or `{"face": [x, y, z]}`, the one nearest
   to that point in mm.

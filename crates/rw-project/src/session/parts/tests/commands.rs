@@ -546,14 +546,19 @@ fn a_part_is_deleted_when_nothing_uses_it() {
     let list = s.part_list();
     assert_eq!(list.parts[0].used_by, ["b"]);
     let delete = json!([{ "op": "delete_part" }]);
-    let r = edit(&mut s, "a", delete.clone()).refused.unwrap();
+    let gone = |s: &mut Session, part: &str| {
+        let sure =
+            json!({ "part": part, "ops": [{ "op": "delete_part" }], "confirm_delete": true });
+        try_edit(s, sure).unwrap()
+    };
+    let r = edit(&mut s, "a", delete).refused.unwrap();
     assert!(r.messages[0].contains("used by `b`"), "{:?}", r.messages);
     let both = json!([{ "op": "delete_part" }, { "op": "describe_part", "name": "x" }]);
     let r = edit(&mut s, "b", both).refused.unwrap();
     assert!(r.messages[0].contains("the only one"), "{:?}", r.messages);
-    let out = done(&mut s, "b", delete.clone());
-    assert!(out.revision.is_none() && out.summary.contains("history_restore"));
-    done(&mut s, "a", delete);
+    let out = gone(&mut s, "b");
+    assert!(out.applied && out.revision.is_none() && out.summary.contains("history_restore"));
+    gone(&mut s, "a");
     assert!(!d.path().join(file("a")).exists());
     assert!(s.part_list().parts.is_empty());
     assert_true(&d, &s);
@@ -830,7 +835,7 @@ fn reads_are_answered_while_a_batch_is_built() {
             json!({ "command": "part_edit", "input": { "part": "shroud", "ops": ops } }),
         )
         .unwrap();
-        execute_json_shared(&t, &cmd, &ctx()).unwrap()
+        execute_json_shared(&t, &cmd, &ctx(), None).unwrap()
     });
     built.1.recv().unwrap();
     // As long as this takes nothing: the build is still going on.
@@ -840,7 +845,7 @@ fn reads_are_answered_while_a_batch_is_built() {
     });
     assert_eq!(old.unwrap().params[0].value, "20 mm");
     let read = Command::ModelGet(ModelGetIn::default());
-    execute_json_shared(&s, &read, &ctx()).unwrap();
+    execute_json_shared(&s, &read, &ctx(), None).unwrap();
     waits.0.send(()).unwrap();
     assert_eq!(batch.join().unwrap()["applied"], true);
 }
@@ -870,4 +875,123 @@ fn help_is_made_from_the_definitions() {
         topic: Some("loft".into()),
     });
     assert!(e.unwrap_err().hint.unwrap().contains("extrude"));
+}
+
+// ---- what a person has to agree to ---------------------------------------------
+
+fn command(name: &str, input: Value) -> Command {
+    serde_json::from_value(json!({ "command": name, "input": input })).unwrap()
+}
+
+fn asks(s: &mut Session, name: &str, input: Value) -> Option<String> {
+    s.preflight(&command(name, input)).unwrap().asks
+}
+
+#[test]
+fn most_of_a_part_does_not_go_unasked() {
+    // Three features: an outline, a solid of it, and a rounded edge.
+    let (_d, _, mut s) = with_shroud("guard-asks");
+    let ops = |ops: Value| json!({ "part": "shroud", "ops": ops });
+    let one = json!([{ "op": "delete_feature", "feature": "Round" }]);
+    assert_eq!(asks(&mut s, "part_edit", ops(one.clone())), None);
+    let two = json!([
+        { "op": "delete_feature", "feature": "Round" },
+        { "op": "delete_feature", "feature": "Shell" }
+    ]);
+    let most = Some("Deletes 2 of 3 features of Shroud".to_owned());
+    assert_eq!(asks(&mut s, "part_edit", ops(two.clone())), most);
+    // Not by another name, nor by putting others in their place.
+    let hidden = json!([
+        { "op": "delete_feature", "feature": "Round" },
+        { "op": "rename_feature", "feature": "Shell", "name": "Round" },
+        { "op": "add_feature", "feature": { "kind": "plane", "from": { "plane": "xy" }, "offset": 3 } },
+        { "op": "add_feature", "feature": { "kind": "plane", "from": { "plane": "xy" }, "offset": 4 } },
+        { "op": "delete_feature", "feature": "Round" }
+    ]);
+    assert_eq!(asks(&mut s, "part_edit", ops(hidden)), most);
+    let whole = json!([{ "op": "delete_part" }]);
+    assert_eq!(
+        asks(&mut s, "part_edit", ops(whole.clone())).as_deref(),
+        Some("Deletes the part Shroud and its file")
+    );
+    // Nothing is lost by trying.
+    let mut dry = ops(whole.clone());
+    dry["dry_run"] = json!(true);
+    assert_eq!(s.preflight(&command("part_edit", dry.clone())), None);
+    assert!(!try_edit(&mut s, dry).unwrap().applied);
+    // The step before the part was made does not have it.
+    assert_eq!(
+        asks(&mut s, "history_restore", json!({ "version": "step:1" })).as_deref(),
+        Some("Restoring step:1 deletes the part Shroud")
+    );
+
+    // Where nobody can be asked, the call has to say that somebody was.
+    for (name, input) in [
+        ("part_edit", ops(two)),
+        ("part_edit", ops(whole.clone())),
+        ("history_restore", json!({ "version": "step:1" })),
+    ] {
+        let e = call(&mut s, name, input).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::ApprovalRequired);
+        assert!(e.hint.unwrap().contains("confirm_delete"));
+    }
+    assert_eq!(get(&mut s, "shroud").features.len(), 3);
+    // A person in the window asked for it themselves.
+    let mut ui = ctx();
+    ui.origin = Origin::Ui;
+    s.execute(&command("part_edit", ops(whole)), &ui).unwrap();
+    assert!(s.part_list().parts.is_empty());
+}
+
+/// R12.1, M6: an answer is about one call and one state of the project.
+#[test]
+fn an_answer_holds_for_what_was_asked() {
+    let (_d, cad, s) = with_shroud("guard-drift");
+    let s = shared(s);
+    let run = |cmd: &Command, p: &Preflight| execute_json_shared(&s, cmd, &ctx(), Some(p));
+    let ask = |cmd: &Command| go(&s).preflight(cmd).unwrap();
+    let delete = |f: &[&str]| {
+        let ops: Vec<Value> = (f.iter())
+            .map(|f| json!({ "op": "delete_feature", "feature": f }))
+            .collect();
+        command("part_edit", json!({ "part": "shroud", "ops": ops }))
+    };
+    let edit = |h: &str| {
+        let ops = json!([{ "op": "set_param", "name": "height", "value": h }]);
+        command("part_edit", json!({ "part": "shroud", "ops": ops }))
+    };
+    let conflicts = |r: Result<Value, ApiError>| {
+        let e = r.unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::Conflict, "{e:?}");
+        assert!(e.message.contains("approval"), "{}", e.message);
+    };
+    let two = delete(&["Round", "Shell"]);
+    // Another call than the one asked about.
+    conflicts(run(&two, &ask(&delete(&["Round"]))));
+    // The project moved after the person was asked, or while a part was built.
+    let asked = ask(&two);
+    execute_json_shared(&s, &edit("21 mm"), &ctx(), None).unwrap();
+    conflicts(run(&two, &asked));
+    let asked = ask(&two);
+    let (t, other) = (s.clone(), edit("22 mm"));
+    cad.once(move || {
+        execute_json_shared(&t, &other, &ctx(), None).unwrap();
+    });
+    conflicts(run(&two, &asked));
+    assert_eq!(go(&s).document("shroud").unwrap().features.len(), 3);
+    // One of three needed no answer. It is two of two once the others went.
+    let one = delete(&["Shell"]);
+    let nothing = ask(&one);
+    assert_eq!(nothing.asks, None);
+    let rest = command(
+        "part_edit",
+        json!({ "part": "shroud", "confirm_delete": true,
+        "ops": [{ "op": "delete_feature", "feature": "Round" },
+                { "op": "delete_feature", "feature": "Outline" }], "allow_errors": true }),
+    );
+    execute_json_shared(&s, &rest, &ctx(), None).unwrap();
+    conflicts(run(&one, &nothing));
+    // Asked about it as it is, it goes.
+    let done = run(&one, &ask(&one)).unwrap();
+    assert_eq!(done["applied"], true, "{done}");
 }

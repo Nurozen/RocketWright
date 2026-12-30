@@ -2919,7 +2919,7 @@ export const MCP_TOOL_CATALOG = [
     "name": "history_restore",
     "input": "tools/history_restore.input",
     "output": "tools/history_restore.output",
-    "approval": "never",
+    "approval": "conditional",
     "hints": {
       "read_only": false,
       "destructive": false,

@@ -2739,6 +2739,11 @@ export interface HistoryListOut {
 export interface HistoryRestoreIn {
   version: string;
   dry_run?: boolean;
+  /**
+   * A person agreed to lose the custom parts, or the most of one, that the
+   * version does not have. Needed only where RocketWright cannot ask them.
+   */
+  confirm_delete?: boolean;
 }
 
 export interface HistoryShowIn {
@@ -3947,6 +3952,11 @@ export interface PartEditIn {
    * before.
    */
   allow_errors?: boolean;
+  /**
+   * A person agreed to lose what this call deletes: the part, or more than
+   * half of its features. Needed only where RocketWright cannot ask them.
+   */
+  confirm_delete?: boolean;
   /**
    * What the history step is called.
    */
