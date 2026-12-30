@@ -291,7 +291,7 @@ function sled(): string {
   part.feature("hole", "Switch hole", throughHole([`${position}/${at}`], S.switchHole.d));
 
   let walls: string[][] = [];
-  let slots: string[][] = [];
+  const slots: string[][] = [];
   const cradle = part.sketch(
     "Battery cradle",
     '{ plane = "xy" }',
