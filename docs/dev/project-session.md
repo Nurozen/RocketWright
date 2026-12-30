@@ -8,7 +8,12 @@
 
 - Sources: `rocketwright.toml`, `*.rw.toml`/`*.rw.json` outside `lib/`, `runs/`,
   `renders/`, `artifacts/`, and hidden directories (depth <= 4). `parts/*.rw.toml`
-  merge by `include`. `artifacts/` is where agents keep planning and scratch files.
+  merge by `include`. `parts/<id>.part.toml` (a custom part, [part-documents.md](part-documents.md))
+  and `parts/parts.lock.toml` are sources too. `artifacts/` is where agents keep planning and scratch files.
+- `rw_model::source::source_kind` is the one rule for what a path holds: a
+  document of the rocket, a part document, or the part lock. Discovery, export
+  protection, `project_validate`, `rw fmt`, the store and the WASM source filter
+  all ask it. A new kind of source file is a new variant there.
 - Library: `lib/components/*.rw.toml`, `lib/materials/*.rw.toml`, `lib/motors/*.eng|*.rse`.
   `rocketwright.toml [lib.sha256]` pins each file:
   - mismatch, or a recorded file missing: `RW-E006 lib-hash` (error; the file is not used);

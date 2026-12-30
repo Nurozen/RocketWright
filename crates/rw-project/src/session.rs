@@ -32,7 +32,7 @@ use rw_api::{
 };
 use rw_check::CheckReport;
 use rw_model::diag::{self, Diagnostic};
-use rw_model::source::parse_source_with_warnings;
+use rw_model::source::{SourceKind, parse_source_with_warnings, source_kind};
 use rw_model::{EvalOptions, EvaluatedModel, ModelValue, PatchError, PatchOp, SourceSet};
 use serde_json::Value;
 
@@ -566,9 +566,12 @@ impl Session {
         &self.liquid
     }
 
+    /// The hash of every file a report is made from. Part documents are not:
+    /// a report reads what was built from them, which the part lock names.
     fn inputs(&self, known: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         let mut out: BTreeMap<String, String> = known
             .iter()
+            .filter(|(p, _)| source_kind(p) != Some(SourceKind::Part))
             .map(|(p, t)| (p.clone(), blake3_hex(t)))
             .collect();
         for f in &self.library.files {
@@ -800,10 +803,19 @@ impl Session {
                 continue;
             }
             files.push(path.clone());
-            match parse_source_with_warnings(path, text) {
-                Ok((_, w)) => diagnostics.extend(annotate(path, w)),
-                Err(ds) => diagnostics.extend(annotate(path, ds)),
-            }
+            let found = match source_kind(path) {
+                Some(SourceKind::Part) => rw_part::document::validate(path, text),
+                Some(SourceKind::PartLock) => crate::store::check_lock(path, text)
+                    .err()
+                    .unwrap_or_default(),
+                Some(SourceKind::Rocket(..)) | None => {
+                    match parse_source_with_warnings(path, text) {
+                        Ok((_, warnings)) => warnings,
+                        Err(ds) => ds,
+                    }
+                }
+            };
+            diagnostics.extend(annotate(path, found));
         }
         for w in &wanted {
             if !disk.sources.contains_key(*w) {
@@ -1821,5 +1833,7 @@ pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 
 #[cfg(test)]
 mod journal_tests;
+#[cfg(test)]
+mod part_tests;
 #[cfg(test)]
 mod tests;

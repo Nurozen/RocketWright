@@ -5,6 +5,8 @@
 //! rocketwright.toml        manifest; [lib] sha256 per library file
 //! rocket.rw.toml           the model (or the manifest's `model`)
 //! parts/*.rw.toml          reusable parts, merged by `include` (ids stay unique)
+//! parts/<id>.part.toml     a custom part's own document (`rw_part::document`)
+//! parts/parts.lock.toml    what was last built from each custom part
 //! configs/ sims/ engines/  one document per id
 //! lib/components/*.rw.toml component presets (`[c.<id>]`), searchable
 //! lib/materials/*.rw.toml  `[materials.<id>]`, merged into evaluation
@@ -13,14 +15,17 @@
 //! artifacts/               agents' planning and scratch files (never sources)
 //! ```
 //!
-//! Sources are the files the [`crate::TomlStore`] edits. Library files are
+//! Which file is which is [`source_kind`]'s to say, here and in the WASM
+//! build; this module adds where files are looked for. Sources are the files
+//! the [`crate::TomlStore`] keeps: they are snapshotted, undone, formatted,
+//! watched, and never replaced by an export. Library files are
 //! read-only inputs: their sha256 must match `rocketwright.toml [lib]`
 //! ([`crate::library`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rw_model::source::doc_kind;
+use rw_model::source::source_kind;
 use sha2::Digest;
 
 /// The manifest file name.
@@ -135,7 +140,7 @@ pub fn is_source(rel: &str) -> bool {
     if segs.len() > 1 && OUTPUT_DIRS.contains(&segs[0]) {
         return false;
     }
-    doc_kind(rel).is_some()
+    source_kind(rel).is_some()
 }
 
 /// True when `seg`, a top-level folder under exactly this name, never
@@ -159,7 +164,7 @@ pub fn may_be_source(rel: &str, output_top: bool) -> bool {
     if segs.len() > 1 && output_top {
         return false;
     }
-    doc_kind(&rel.to_lowercase()).is_some()
+    source_kind(&rel.to_lowercase()).is_some()
 }
 
 /// True when a project-relative path is a library file.
@@ -297,6 +302,8 @@ mod tests {
             "configs/baseline.rw.toml",
             "sims/baseline.rw.json",
             "engines/main.rw.toml",
+            "parts/sled.part.toml",
+            "parts/parts.lock.toml",
         ] {
             assert!(is_source(p), "{p}");
             assert!(!is_lib_file(p), "{p}");
@@ -317,6 +324,9 @@ mod tests {
             "artifacts/plan.md",
             "artifacts/draft.rw.toml",
             "artifacts/notes/draft.rw.toml",
+            "artifacts/parts/sled.part.toml",
+            "sled.part.toml",
+            "parts/.sled.part.toml.rw-tmp-12",
             "parts/.fin_can.rw.toml.swp",
             "parts/.fin_can.rw.toml.rw-tmp-12",
             "rocket.rw.toml~",
