@@ -100,6 +100,9 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.list": { projectId: true },
   "part.get": { projectId: true, part: true, feature: true, outline: true },
   "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
+  "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
+  "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
+  "part.help": { projectId: true, topic: true },
   "import.file": { projectId: true, path: true, kind: true, dry_run: true },
   "export.file": EXPORT_FILE_FIELDS,
   // `path`, `allow_outside`, `dry_run` and `approved` are taken and dropped, so the page can send its dry-run request as it is.
@@ -450,4 +453,50 @@ export function cfdImportArgs(p: JsonObject): { path: string; study?: string; dr
   const study = optStr(p, "study");
   if (p.dry_run !== undefined && typeof p.dry_run !== "boolean") throw new RpcFail("invalid_params", "dry_run: expected a boolean");
   return { path: str(p, "path"), ...(study === undefined ? {} : { study }), ...(p.dry_run === true ? { dry_run: true } : {}) };
+}
+
+/** `part.measure` params. `a` and `b` go on as they are: the sidecar says what is wrong with a reference. */
+export function partMeasureArgs(p: JsonObject): schema.PartMeasureIn {
+  const out: schema.PartMeasureIn = { part: str(p, "part") };
+  for (const key of ["a", "b"] as const) {
+    const ref = p[key];
+    if (ref === undefined || ref === null) continue;
+    if (!isObject(ref)) throw new RpcFail("invalid_params", `${key}: expected a reference such as {"face": "<name>"}`);
+    out[key] = ref;
+  }
+  const density = p.density_kg_m3;
+  if (density !== undefined && density !== null) {
+    if (typeof density !== "number" || !(density > 0)) throw new RpcFail("invalid_params", "density_kg_m3: expected a number above 0");
+    out.density_kg_m3 = density;
+  }
+  return out;
+}
+
+const PART_NAME_KINDS: readonly schema.PartNameKind[] = ["face", "edge", "vertex", "body", "profile", "frame"];
+
+/** `part.names` params. */
+export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
+  const out: schema.PartNamesIn = { part: str(p, "part") };
+  const kind = optStr(p, "kind");
+  if (kind !== undefined) {
+    if (!(PART_NAME_KINDS as readonly string[]).includes(kind)) throw new RpcFail("invalid_params", `kind: expected ${PART_NAME_KINDS.join("|")}`);
+    out.kind = kind as schema.PartNameKind;
+  }
+  for (const key of ["feature", "body", "text"] as const) {
+    const value = optStr(p, key);
+    if (value !== undefined) out[key] = value;
+  }
+  for (const key of ["offset", "limit"] as const) {
+    const value = p[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new RpcFail("invalid_params", `${key}: expected a whole number`);
+    out[key] = value;
+  }
+  return out;
+}
+
+/** `part.help` params: a topic, or none for the list of them. */
+export function partHelpArgs(p: JsonObject): schema.PartHelpIn {
+  const topic = optStr(p, "topic");
+  return topic === undefined ? {} : { topic };
 }

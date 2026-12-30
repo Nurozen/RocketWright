@@ -68,3 +68,125 @@ export function requireParts(state: PartsState, want: { open: string; features: 
   const empty = state.params.find((p) => p.value === "");
   if (empty !== undefined) throw new Error(`capture: the parameter ${empty.name} shows no value`);
 }
+
+/** Opens a feature's menu and presses one of its actions. */
+function pressInMenu({ feature, action }: { feature: string; action: string }): string | null | Promise<string | null> {
+  const row = [...document.querySelectorAll<HTMLElement>('[data-testid="parts.feature"]')].find((f) => f.querySelector(".rw-feature-row__name")?.textContent === feature);
+  if (row === undefined) return `no feature is called ${feature}`;
+  const { left, top } = row.getBoundingClientRect();
+  row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: left + 20, clientY: top + 8 }));
+  // The menu is drawn before the next task.
+  return new Promise((done) =>
+    setTimeout(() => {
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((i) => i.textContent?.trim().startsWith(action));
+      item?.click();
+      done(item === undefined ? `${feature} has no ${action} in its menu` : null);
+    }, 200),
+  );
+}
+
+export async function featureMenu({ page }: DriveContext, feature: string, action: string): Promise<void> {
+  const wrong = await page.evaluate(pressInMenu, { feature, action });
+  if (wrong !== null) throw new Error(`capture: ${wrong}`);
+}
+
+/** Moves the rollback bar to just after a feature, and waits for the part as it stood there, with nothing chosen. */
+export async function rollTo(ctx: DriveContext, feature: string): Promise<void> {
+  await featureMenu(ctx, feature, "Roll to here");
+  await ctx.page.evaluate(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true })), null);
+  await waitFor(
+    ctx.page,
+    `the part as it stood after ${feature}`,
+    () => {
+      const v = document.querySelector<HTMLElement>('[data-testid="parts.view"]');
+      return v?.dataset["showing"] === "rolled" && v.dataset["state"] === "ready";
+    },
+    null,
+  );
+}
+
+function hover(words: string): { x: number; y: number } | null {
+  const probe = (window as unknown as { __rwParts?: { topo(kind: string): { words: string; at: { x: number; y: number } | null }[] } }).__rwParts;
+  // Of several with the same words the one lowest on screen, which is nearest to the viewer.
+  const at = (probe?.topo("face") ?? []).flatMap((t) => (t.words === words && t.at !== null ? [t.at] : [])).toSorted((a, b) => b.y - a.y)[0] ?? null;
+  if (at !== null) document.querySelector('[data-testid="parts.view"] canvas')?.dispatchEvent(new PointerEvent("pointermove", { clientX: at.x, clientY: at.y, bubbles: true }));
+  return at;
+}
+
+/** Puts the pointer on a face by its words, and requires the tooltip and the row of the feature that made it. Returns the tooltip. */
+export async function pointAt({ page }: DriveContext, words: string, maker: string): Promise<string> {
+  const read = (): { tip: string; row: string } => ({ tip: document.querySelector('[data-testid="parts.tip"] .rw-part-picking__words')?.textContent ?? "", row: document.querySelector('[data-testid="parts.feature"][data-over="true"] .rw-feature-row__name')?.textContent ?? "" });
+  // A shape that has just been drawn may be drawn again when its names come, which lets go of the pointer.
+  let got = { tip: "", row: "" };
+  for (let tries = 0; tries < 20; tries++) {
+    if ((await page.evaluate(hover, words)) === null) throw new Error(`capture: no face in sight is called ${words}`);
+    await settle(page, 300);
+    got = await page.evaluate(read, null);
+    if (got.tip === words && got.row === maker) return got.tip;
+  }
+  throw new Error(`capture: the pointer is on ${got.tip || "nothing"}, made by ${got.row || "nothing"}, not on ${words} of ${maker}`);
+}
+
+export interface DialogState {
+  title: string;
+  state: string;
+  refs: string[];
+  fields: { name: string; value: string }[];
+  said: string;
+  preview: boolean;
+  notApplied: string;
+}
+
+/** The open dialog as a person reads it; plain data. */
+export function readDialog(): DialogState | null {
+  const d = document.querySelector<HTMLElement>('[data-testid="parts.dialog"]');
+  if (d === null) return null;
+  const all = (id: string) => [...d.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+  return {
+    title: d.querySelector("h2")?.textContent?.trim() ?? "",
+    state: d.dataset["state"] ?? "",
+    refs: all("parts.dialog.ref").map((r) => r.querySelector(".rw-feature-refs__words")?.textContent?.trim() ?? ""),
+    fields: all("parts.dialog.field").flatMap((f) => {
+      const input = f.querySelector<HTMLInputElement>(".rw-feature-field__input");
+      return input === null ? [] : [{ name: f.dataset["field"] ?? "", value: input.value }];
+    }),
+    said: d.querySelector('[data-testid="parts.dialog.said"] p')?.textContent?.trim() ?? "",
+    preview: d.querySelector('[data-testid="parts.dialog.preview"]')?.getAttribute("aria-checked") === "true",
+    notApplied: document.querySelector('[data-testid="parts.view.preview"]')?.textContent?.trim() ?? "",
+  };
+}
+
+function typeInto({ field, value }: { field: string; value: string }): boolean {
+  const input = document.querySelector<HTMLInputElement>(`[data-testid="parts.dialog.field"][data-field="${field}"] .rw-feature-field__input`);
+  if (input === null) return false;
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  return true;
+}
+
+/** Opens a feature's dialog, types one size, and waits until the part was tried with it. */
+export async function tryFeature(ctx: DriveContext, feature: string, field: string, value: string): Promise<DialogState> {
+  const { page } = ctx;
+  const answered = (typed: string | null): boolean => {
+    const d = document.querySelector<HTMLElement>('[data-testid="parts.dialog"]');
+    return d !== null && (d.dataset["state"] === "ready" || d.dataset["state"] === "failed") && (typed === null || [...d.querySelectorAll("input")].some((i) => i.value === typed));
+  };
+  await featureMenu(ctx, feature, "Edit");
+  await waitFor(page, `the dialog of ${feature}`, answered, null);
+  if (!(await page.evaluate(typeInto, { field, value }))) throw new Error(`capture: the dialog of ${feature} has no field ${field}`);
+  await settle(page, 200);
+  await waitFor(page, `${feature} tried with ${value}`, answered, value);
+  await settle(page, 500);
+  const state = await page.evaluate(readDialog, null);
+  if (state === null) throw new Error("capture: the dialog closed");
+  return state;
+}
+
+/** Throws unless the dialog says that `value` is too large, for what, and what builds, over a preview that is not applied. */
+export function requireTooLarge(d: DialogState, field: string, value: string): void {
+  const typed = d.fields.find((f) => f.name === field)?.value;
+  if (typed !== value) throw new Error(`capture: ${field} reads ${typed ?? "nothing"}, not ${value}`);
+  if (d.refs.length === 0 || d.refs.some((r) => /^(A|An) (edge|face)$|[`|:]/.test(r))) throw new Error(`capture: what is picked is not in words: ${d.refs.join("; ") || "nothing"}`);
+  if (!(d.said.includes(`${value} is too large for `) && /It builds at [\d.]+ mm/.test(d.said))) throw new Error(`capture: the dialog says ${d.said || "nothing"}`);
+  if (!d.preview || d.notApplied === "") throw new Error("capture: the view does not say that its preview is not applied");
+}

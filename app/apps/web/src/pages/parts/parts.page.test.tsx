@@ -12,39 +12,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppStore } from "../../state/store.ts";
 import { allByTestId as qa, byTestId as q, renderInto, unmountAll } from "../../testing/render.tsx";
 import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
-import { cameraBasis } from "../../viewport/views.ts";
 import type { PreviewLook } from "../fabricate/previewView.ts";
 import { entry, fakeSession, partsStore, plate, refused, took } from "./fixtures.ts";
-import type { PartScene } from "./partScene.ts";
 import { PartsWorkspace } from "./PartsPage.tsx";
 import { PartsRail } from "./PartsRail.tsx";
 import { createPartsUi, type PartsUi } from "./partsUi.ts";
+import { canvas, resetCanvas, scene } from "./previewDouble.ts";
 
-const canvas = vi.hoisted(() => ({ backend: "webgl", look: null as unknown, scene: null as unknown, kept: [] as boolean[] }));
-vi.mock("../fabricate/previewView.ts", () => ({
-  PreviewView: class {
-    private fns = new Set<() => void>();
-    init = async () => canvas.backend;
-    resize = () => undefined;
-    onFrame = (fn: () => void) => {
-      this.fns.add(fn);
-      return () => this.fns.delete(fn);
-    };
-    invalidate = () => void setTimeout(() => [...this.fns].forEach((f) => f()), 0);
-    setScene = (scene: unknown, _: string, keep = false) => {
-      canvas.scene = scene;
-      canvas.kept.push(keep);
-      this.invalidate();
-    };
-    setLook = (look: unknown) => {
-      canvas.look = look;
-      this.invalidate();
-    };
-    basis = () => cameraBasis((canvas.look as PreviewLook).pose!);
-    dispose = () => undefined;
-  },
-}));
-const scene = () => canvas.scene as PartScene;
+vi.mock("../fabricate/previewView.ts", () => import("./previewDouble.ts"));
 
 const wedge = new Uint8Array(readFileSync(join(import.meta.dirname, "../../../../../../crates/rw-part/tests/mesh/wedge.rwmesh")));
 const KEY = "7ba4b0bb2c82263510178dd53d19c06ac186a4489323fdc5363d95e993e37a7a";
@@ -54,7 +29,7 @@ const MESHES = [{ body: "f4", key: KEY, bytes: wedge.length }];
 let narrow = false;
 beforeEach(() => {
   narrow = false;
-  Object.assign(canvas, { backend: "webgl", look: null, scene: null, kept: [] });
+  resetCanvas();
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
@@ -286,7 +261,7 @@ describe("the feature list", () => {
       ["f5", "failed"],
     ]);
     expect(qa("parts.feature")[1]!.title).toBe("Slab · Extrude · switched off");
-    expect(qa("parts.feature")[2]!.textContent).toContain("the edge is gone");
+    expect(qa("parts.feature")[2]!.textContent).toContain("The edge is gone.");
     await click(q("parts.features.filter"));
     await type(q("parts.features.query") as HTMLInputElement, "extrude");
     expect(qa("parts.feature").map((f) => f.dataset["feature"])).toEqual(["f4"]);

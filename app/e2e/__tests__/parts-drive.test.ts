@@ -1,7 +1,7 @@
 /** The `s-parts-*` drives refuse to capture a page that is not in the state their surface describes. */
 import { describe, expect, it } from "vitest";
 import type { DriveContext } from "../capture/hooks.ts";
-import { openPart, requireParts, type PartsState } from "../capture/surfaces/parts.ts";
+import { openPart, requireParts, requireTooLarge, type DialogState, type PartsState } from "../capture/surfaces/parts.ts";
 import { surfaceScript } from "../bar/visual.ts";
 
 const right: PartsState = {
@@ -36,7 +36,30 @@ describe("a Parts drive", () => {
     await expect(openPart({ page } as DriveContext, "sled")).rejects.toThrow("Design has no Parts tab");
   });
 
-  it("exists for the surface of the part studio", () => {
+  it("holds the fillet dialog to what its surface shows", () => {
+    const dialog: DialogState = {
+      title: "Fillet edges",
+      state: "failed",
+      refs: ["Outer top edge of the right wall"],
+      fields: [{ name: "radius", value: "1.5 mm" }],
+      said: "Radius 1.5 mm is too large for the faces beside its edges. It builds at 0.999 mm.",
+      preview: true,
+      notApplied: "Preview: not applied",
+    };
+    expect(() => requireTooLarge(dialog, "radius", "1.5 mm")).not.toThrow();
+    const wrong: [Partial<DialogState>, string][] = [
+      [{ fields: [{ name: "radius", value: "1 mm" }] }, "radius reads 1 mm"],
+      [{ refs: [] }, "not in words: nothing"],
+      [{ refs: ["f135:side:l80|f135:end"] }, "not in words"],
+      [{ refs: ["An edge"] }, "not in words"],
+      [{ said: "It could not be built." }, "the dialog says It could not be built."],
+      [{ preview: false }, "not applied"],
+    ];
+    for (const [change, says] of wrong) expect(() => requireTooLarge({ ...dialog, ...change }, "radius", "1.5 mm"), says).toThrow(says);
+  });
+
+  it("exists for the part studio and the fillet dialog", () => {
     expect(surfaceScript("s-parts-studio")).not.toBeNull();
+    expect(surfaceScript("s-parts-fillet")).not.toBeNull();
   });
 });

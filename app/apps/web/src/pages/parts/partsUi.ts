@@ -1,9 +1,11 @@
 /**
- * How the Parts view looks at a part: the direction, the section plane and
- * whether the panels beside it are folded away. Presentation only, so it
+ * How the Parts view looks at a part: the direction, the section plane, what
+ * the pointer is over and may pick, and whether the panels beside it are
+ * folded away. Presentation only, so it
  * lives beside the page, as the Fabricate previews' does.
  */
 import { useMemo, useSyncExternalStore } from "react";
+import type { Hit, PickFilter } from "../../viewport/topoPick.ts";
 import type { ViewPose } from "../../viewport/views.ts";
 
 export type SectionAxis = "x" | "y" | "z";
@@ -55,6 +57,31 @@ export function standardPose(view: StandardView): ViewPose {
   return { dir: [x / l, y / l, z / l], up: [0, 1, 0], fovDeg: FOV_DEG };
 }
 
+/** What the pointer, or the keyboard, is at: everything there, nearest first, and which of it is meant. */
+export interface Hover {
+  stack: readonly Hit[];
+  at: number;
+  /** Where on the view (CSS pixels). */
+  x: number;
+  y: number;
+  /** The arrow keys came here, so Enter picks it. */
+  keyed?: boolean;
+}
+
+export const PICK_FILTERS: readonly { id: PickFilter; label: string }[] = [
+  { id: "any", label: "Anything" },
+  { id: "face", label: "Faces" },
+  { id: "edge", label: "Edges" },
+  { id: "vertex", label: "Corners" },
+  { id: "body", label: "Bodies" },
+];
+
+export interface Naming {
+  of(kind: string, name: string): string | null;
+  /** The edge at a point of the part (mm), by its lasting name. */
+  edgeAt(at: readonly [number, number, number]): string | null;
+}
+
 export interface PartsUiState {
   view: StandardView;
   /** A new object each time a view is asked for, so asking again comes back to it after an orbit. */
@@ -62,6 +89,23 @@ export interface PartsUiState {
   section: SectionState;
   /** The person folded the panels, or unfolded them; null follows the window's width. */
   folded: boolean | null;
+  /** What can be picked. */
+  filter: PickFilter;
+  /** Dragging draws a selection box in place of turning the part. */
+  box: boolean;
+  measure: boolean;
+  /** The features that made what is picked, by id: the list marks them. */
+  madeBy: readonly string[];
+  /** The feature that made what is under the pointer. */
+  overBy: string | null;
+  /** The material a part is weighed as, by the part's id: the document names none. */
+  materials: Readonly<Record<string, string>>;
+  /** The canvas's words for what is on it; null where there is no canvas. */
+  naming: Naming | null;
+  /** The feature whose name is being typed over in the list. */
+  renaming: string | null;
+  /** The sheet of shortcuts is open. */
+  sheet: boolean;
 }
 
 export const DEFAULT_SECTION: SectionState = { on: false, axis: "y", at: null, flip: false };
@@ -71,11 +115,26 @@ export interface PartsUi {
   look(view: StandardView): void;
   setSection(patch: Partial<SectionState>): void;
   fold(folded: boolean | null): void;
+  /** Looks along a direction of the page's own. */
+  aim(pose: ViewPose): void;
+  setFilter(filter: PickFilter): void;
+  setBox(on: boolean): void;
+  setMeasure(open: boolean): void;
+  setMadeBy(features: readonly string[]): void;
+  setOverBy(feature: string | null): void;
+  weighAs(part: string, material: string): void;
+  setNaming(naming: PartsUiState["naming"]): void;
+  setRenaming(feature: string | null): void;
+  setSheet(open: boolean): void;
+  /** Apart from the rest: it changes with every move of the pointer. */
+  hover: { get(): Hover | null; set(hover: Hover | null): void; subscribe(fn: () => void): () => void };
   subscribe(fn: () => void): () => void;
 }
 
 export function createPartsUi(): PartsUi {
-  let state: PartsUiState = { view: "iso", pose: standardPose("iso"), section: DEFAULT_SECTION, folded: null };
+  let state: PartsUiState = { view: "iso", pose: standardPose("iso"), section: DEFAULT_SECTION, folded: null, filter: "any", box: false, measure: false, madeBy: [], overBy: null, materials: {}, naming: null, renaming: null, sheet: false };
+  let hover: Hover | null = null;
+  const hovering = new Set<() => void>();
   const listeners = new Set<() => void>();
   const set = (patch: Partial<PartsUiState>): void => {
     state = { ...state, ...patch };
@@ -87,6 +146,32 @@ export function createPartsUi(): PartsUi {
     // Another axis starts from its own middle: a position on one says nothing about the other.
     setSection: (patch) => set({ section: { ...state.section, ...(patch.axis !== undefined && patch.axis !== state.section.axis ? { at: null } : {}), ...patch } }),
     fold: (folded) => set({ folded }),
+    aim: (pose) => set({ pose }),
+    setFilter: (filter) => set({ filter }),
+    setBox: (box) => set({ box }),
+    setMeasure: (measure) => set({ measure }),
+    setMadeBy(madeBy) {
+      if (madeBy.join() !== state.madeBy.join()) set({ madeBy });
+    },
+    setOverBy(overBy) {
+      if (overBy !== state.overBy) set({ overBy });
+    },
+    weighAs: (part, material) => set({ materials: { ...state.materials, [part]: material } }),
+    setNaming: (naming) => set({ naming }),
+    setRenaming: (renaming) => set({ renaming }),
+    setSheet: (sheet) => set({ sheet }),
+    hover: {
+      get: () => hover,
+      set(next) {
+        if (next === hover) return;
+        hover = next;
+        for (const fn of hovering) fn();
+      },
+      subscribe(fn) {
+        hovering.add(fn);
+        return () => hovering.delete(fn);
+      },
+    },
     subscribe(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);
@@ -96,6 +181,19 @@ export function createPartsUi(): PartsUi {
 
 export function usePartsUi(ui: PartsUi): PartsUiState {
   return useSyncExternalStore(ui.subscribe, ui.get, ui.get);
+}
+
+export function useHover(ui: PartsUi): Hover | null {
+  return useSyncExternalStore(ui.hover.subscribe, ui.hover.get, ui.hover.get);
+}
+
+/** The camera square to a face that looks along `normal` (the part's axes). */
+export function facePose(normal: readonly [number, number, number]): ViewPose {
+  const [x, y, z] = [normal[0], normal[2], -normal[1]];
+  // Straight down or up, as in Top and Bottom.
+  const lean = Math.hypot(x, z) < 1e-3 ? LEAN : 0;
+  const l = Math.hypot(x, y, z + lean);
+  return { dir: [x / l, y / l, (z + lean) / l], up: [0, 1, 0], fovDeg: FOV_DEG };
 }
 
 /** Below this window width the panels start folded: the rail and the chat would leave the part a sliver. */

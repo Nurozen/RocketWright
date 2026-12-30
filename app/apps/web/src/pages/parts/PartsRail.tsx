@@ -1,15 +1,15 @@
 /**
- * The Parts page's half of the left rail: the open part's features in the
- * order they are built, and its parameters. In a narrow window both fold to a
- * strip of icons, so the part keeps its room.
+ * The Parts page's half of the left rail: the dialog of the feature being
+ * made or changed, the open part's features, and its parameters. In a
+ * narrow window they fold to a strip of icons, so the part keeps its room.
  */
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { Icon } from "../../shell/Icon.tsx";
-import { NO_RAIL_MATCHES } from "../../shell/railSearch.ts";
+import { useEffect, useId, useRef, useState } from "react";
 import { useDirtyField, windowLostFocus } from "../../state/dirtyFields.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
-import { diagnosticPlainText, DiagnosticText } from "../../ui/DiagnosticText.tsx";
-import { kindIcon, kindLabel, matchingFeatures, paramHint, type PartDoc, type PartFeature } from "./model.ts";
+import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
+import { FeatureDialog } from "./FeatureDialog.tsx";
+import { FeatureList } from "./FeatureList.tsx";
+import { paramHint, type PartDoc } from "./model.ts";
 import { useNarrow, usePartsUi, type PartsUi } from "./partsUi.ts";
 
 export function PartsRail({ store, ui }: { store: AppStore; ui: PartsUi }) {
@@ -18,97 +18,17 @@ export function PartsRail({ store, ui }: { store: AppStore; ui: PartsUi }) {
   const read = useAppState(store, (s) => s.parts.doc);
   const doc = read?.part === open ? read : null;
   const narrow = useNarrow();
-  const folded = usePartsUi(ui).folded ?? narrow;
+  const dialog = useAppState(store, (s) => s.parts.dialog);
+  const { folded: chosen } = usePartsUi(ui);
+  // A dialog has no room in the strip of icons.
+  const folded = dialog === null && (chosen ?? narrow);
   if (list === null || list.length === 0) return <div className="rw-parts-rail" data-testid="parts.rail" data-folded="false" />;
   return (
     <div className="rw-parts-rail" data-testid="parts.rail" data-folded={folded ? "true" : "false"}>
-      <Features store={store} doc={doc} folded={folded} onFold={(f) => ui.fold(f)} />
-      {!folded && <Parameters store={store} doc={doc} />}
+      {dialog !== null && doc !== null && <FeatureDialog key={`${dialog.kind} ${dialog.feature}`} store={store} ui={ui} dialog={dialog} doc={doc} />}
+      <FeatureList store={store} ui={ui} doc={doc} folded={folded} onFold={(f) => ui.fold(f)} />
+      {!folded && dialog === null && <Parameters store={store} doc={doc} />}
     </div>
-  );
-}
-
-function rowTitle(f: PartFeature): string {
-  const state = f.status === "failed" ? ` · ${diagnosticPlainText(f.message ?? "failed")}` : f.status === "suppressed" ? " · switched off" : "";
-  return `${f.name} · ${kindLabel(f.kind)}${state}`;
-}
-
-function Features({ store, doc, folded, onFold }: { store: AppStore; doc: PartDoc | null; folded: boolean; onFold: (folded: boolean) => void }) {
-  const selected = useAppState(store, (s) => s.parts.feature);
-  const [query, setQuery] = useState<string | null>(null);
-  const features = doc?.features ?? [];
-  const shown = matchingFeatures(features, folded ? "" : (query ?? ""));
-  const rows = useRef(new Map<string, HTMLLIElement>());
-  // One row takes Tab: the chosen one, else the first.
-  const tabStop = shown.some((f) => f.id === selected) ? selected : (shown[0]?.id ?? null);
-  const select = (id: string | null) => store.getState().parts.selectFeature(id);
-  const onKeyDown = (e: KeyboardEvent, index: number) => {
-    const to = e.key === "ArrowDown" ? index + 1 : e.key === "ArrowUp" ? index - 1 : e.key === "Home" ? 0 : e.key === "End" ? shown.length - 1 : null;
-    if (to !== null) {
-      e.preventDefault();
-      const next = shown[Math.max(0, Math.min(shown.length - 1, to))];
-      if (next === undefined) return;
-      select(next.id);
-      rows.current.get(next.id)?.focus();
-    } else if (e.key === "Escape") select(null);
-    else if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      select(shown[index]!.id);
-    }
-  };
-  return (
-    <section className="rw-rail__nav rw-parts-rail__features" aria-label="Features" data-testid="parts.features">
-      <div className="rw-rail__nav-head">
-        {!folded && (
-          <>
-            <h2 className="rw-section-title" data-testid="rail.nav-title">
-              Features
-            </h2>
-            <button type="button" className="rw-icon-button" data-testid="parts.features.filter" aria-label="Filter features" title="Filter features" aria-pressed={query !== null} onClick={() => setQuery((q) => (q === null ? "" : null))}>
-              <Icon name="filter" size={18} />
-            </button>
-          </>
-        )}
-        <button type="button" className="rw-icon-button" data-testid="parts.fold" aria-label={folded ? "Unfold the panels" : "Fold the panels"} title={folded ? "Unfold the panels" : "Fold the panels"} aria-expanded={!folded} onClick={() => onFold(!folded)}>
-          <Icon name={folded ? "panel-open" : "panel-close"} size={18} />
-        </button>
-      </div>
-      {!folded && query !== null && <input className="rw-rail__search" type="search" placeholder="Filter features" aria-label="Filter features by name or kind" data-testid="parts.features.query" value={query} autoFocus onChange={(e) => setQuery(e.currentTarget.value)} />}
-      <ul className="rw-list rw-parts-rail__list" role="listbox" aria-label="Features" data-testid="parts.features.list">
-        {shown.map((f, i) => (
-          <li
-            key={f.id}
-            ref={(el) => {
-              if (el === null) rows.current.delete(f.id);
-              else rows.current.set(f.id, el);
-            }}
-            className="rw-nav-row rw-feature-row"
-            role="option"
-            tabIndex={f.id === tabStop ? 0 : -1}
-            data-testid="parts.feature"
-            data-feature={f.id}
-            data-kind={f.kind}
-            data-status={f.status}
-            aria-selected={f.id === selected}
-            aria-label={rowTitle(f)}
-            title={rowTitle(f)}
-            onClick={() => select(f.id)}
-            onKeyDown={(e) => onKeyDown(e, i)}
-          >
-            <Icon name={kindIcon(f.kind)} size={20} />
-            {!folded && (
-              <span className="rw-feature-row__text">
-                <span className="rw-feature-row__name">{f.name}</span>
-                {f.status === "failed" && f.message != null && <span className="rw-feature-row__message"><DiagnosticText text={f.message} /></span>}
-              </span>
-            )}
-            {f.status === "failed" && <Icon name="alert" size={14} className="rw-feature-row__alert" />}
-          </li>
-        ))}
-      </ul>
-      {!folded && doc !== null && features.length === 0 && <p className="rw-rail__empty">No features yet.</p>}
-      {!folded && features.length > 0 && shown.length === 0 && <p className="rw-rail__empty">{NO_RAIL_MATCHES}</p>}
-    </section>
   );
 }
 

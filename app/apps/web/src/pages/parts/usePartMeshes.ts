@@ -3,7 +3,7 @@
  * for good, so what was fetched once is kept while the page is up, and a part
  * that is rebuilt fetches only the bodies that changed.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import type { PartMeshFile } from "@rw/contracts";
 import { loadPartMesh, type KernelMeshDeps } from "../../viewport/kernel-source.ts";
 import type { PartDoc } from "./model.ts";
@@ -19,13 +19,21 @@ export type PartMeshes =
 /** Enough for a few parts and their last edits. */
 const KEPT = 48;
 
-export const meshKeys = (doc: PartDoc | null): string => (doc?.meshes ?? []).map((m) => `${m.body}=${m.key}`).join(" ");
+/** What a shape is made of: the saved part's, or that of a dry run. */
+export interface Meshed {
+  part: string;
+  meshes?: PartDoc["meshes"];
+}
 
-export function usePartMeshes(httpBase: string, projectId: string, doc: PartDoc | null, deps: KernelMeshDeps): PartMeshes {
-  const cache = useRef(new Map<string, PartMeshFile>());
+export type MeshCache = Map<string, PartMeshFile>;
+
+export const meshKeys = (of: Meshed | null): string => (of?.meshes ?? []).map((m) => `${m.body}=${m.key}`).join(" ");
+
+/** `cache` is given when two shapes on one page share most of their bodies. */
+export function usePartMeshes(httpBase: string, projectId: string, of: Meshed | null, deps: KernelMeshDeps, cache: RefObject<MeshCache>): PartMeshes {
   const [state, setState] = useState<PartMeshes>({ phase: "none" });
-  const keys = meshKeys(doc);
-  const part = doc?.part ?? null;
+  const keys = meshKeys(of);
+  const part = of?.part ?? null;
   useEffect(() => {
     if (part === null || keys === "") {
       setState({ phase: "none" });

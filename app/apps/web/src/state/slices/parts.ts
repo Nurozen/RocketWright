@@ -10,12 +10,17 @@
 import type { schema } from "@rw/contracts";
 import { copyName, duplicateOps, sameIds } from "../../pages/parts/duplicate.ts";
 import { partIdFor } from "../../pages/parts/model.ts";
+import { topoKey } from "../../viewport/topo.ts";
 import { trackWrite } from "../dirtyFields.ts";
 import { noteLanded } from "../mutate.ts";
 import type { PartsSlice, SliceCtx } from "../types.ts";
+import { createPartFeatures, EMPTY_FEATURES } from "./partFeatures.ts";
 
 /** What disconnecting goes back to. */
-export const EMPTY_PARTS = { list: null, listError: null, open: null, doc: null, docError: null, feature: null, busy: false, problem: null } as const;
+export const EMPTY_PARTS = { list: null, listError: null, open: null, doc: null, docError: null, feature: null, picks: [], makers: null, busy: false, problem: null, ...EMPTY_FEATURES } as const;
+
+/** What goes with the part that was open. */
+const OTHER_PART = { feature: null, picks: [], bar: null, rolled: null, rolling: false, dialog: null } as const;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -44,15 +49,42 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     if (!mine()) return;
     const id = openIn(list, open ?? slice().open);
     // The name and the tabs show at once; the document follows.
-    ctx.patch("parts", (p) => ({ list, listError: null, open: id, ...(id === p.open ? {} : { feature: null }), ...(id === p.doc?.part ? {} : { doc: null, docError: null }) }));
+    ctx.patch("parts", (p) => ({ list, listError: null, open: id, ...(id === p.open ? {} : OTHER_PART), ...(id === p.doc?.part ? {} : { doc: null, docError: null }) }));
     if (id === null) return;
     try {
       const doc = await client.call("part.get", { projectId, part: id });
       if (!mine()) return;
+      const was = slice().doc;
       ctx.patch("parts", (p) => ({ doc, docError: null, feature: doc.features.some((f) => f.id === p.feature) ? p.feature : null }));
+      if (was?.part !== doc.part || was.revision !== doc.revision || was.state !== doc.state) rebuilt();
+      void readMakers(doc);
     } catch (e) {
       // A document that cannot be read has no features to show; the list says what is wrong with it.
       if (mine()) ctx.patch("parts", { doc: null, docError: message(e) });
+    }
+  };
+
+  /**
+   * Which feature made each face. The mesh names the feature a face was drawn
+   * by; for a pattern's copy that is the feature it copies, so the session is
+   * asked. Without an answer the page goes by the labels.
+   */
+  const readMakers = async (doc: schema.PartGetOut): Promise<void> => {
+    const { part, revision } = doc;
+    if (doc.state !== "current" || (doc.meshes ?? []).length === 0) return;
+    if (slice().makers?.part === part && slice().makers?.revision === revision) return;
+    try {
+      const { client, projectId } = ctx.conn();
+      const of: Record<string, string> = {};
+      for (let offset: number | null | undefined = 0; offset != null; ) {
+        const page: schema.PartNamesOut = await client.call("part.names", { projectId, part, kind: "face", offset, limit: 1000 });
+        if (ctx.client !== client || page.revision !== revision) return;
+        for (const n of page.names) if (n.feature != null) of[n.name] = n.feature;
+        offset = page.next_offset;
+      }
+      if (slice().doc?.part === part && slice().doc?.revision === revision) ctx.patch("parts", { makers: { part, revision, of } });
+    } catch {
+      // The labels still say most of it.
     }
   };
 
@@ -77,20 +109,56 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     }
   };
 
+  const { rebuilt, ...features } = createPartFeatures(ctx, () => read());
   const names = (): string[] => (slice().list ?? []).map((p) => p.name);
   const ids = (): string[] => (slice().list ?? []).map((p) => p.id);
   const nameOf = (id: string): string => slice().list?.find((p) => p.id === id)?.name ?? id;
 
   return {
     ...EMPTY_PARTS,
+    ...features,
     refresh: () => read(),
     show(id): void {
       if (slice().open === id) return;
-      ctx.patch("parts", { open: id, doc: null, docError: null, feature: null });
+      ctx.patch("parts", { open: id, doc: null, docError: null, ...OTHER_PART });
       void read(id);
     },
     selectFeature(id): void {
-      ctx.patch("parts", { feature: id });
+      if (slice().dialog !== null) {
+        if (id !== null) features.giveFeature(id);
+        return;
+      }
+      ctx.patch("parts", { feature: id, picks: [] });
+    },
+    pick(what): void {
+      if (slice().dialog !== null) {
+        features.giveTopo([what], true);
+        return;
+      }
+      const key = topoKey(what);
+      const { picks } = slice();
+      const left = picks.filter((p) => topoKey(p) !== key);
+      ctx.patch("parts", { picks: left.length < picks.length ? left : [...picks, what], feature: null });
+    },
+    setPicks(what): void {
+      if (slice().dialog !== null) {
+        features.giveTopo(what, false);
+        return;
+      }
+      ctx.patch("parts", (p) => ({ picks: what, feature: what.length > 0 ? null : p.feature }));
+    },
+    clearSelection(): void {
+      // What a dialog holds goes one by one, from its own list.
+      if (slice().dialog !== null) return;
+      ctx.patch("parts", { picks: [], feature: null });
+    },
+    async measure(id, what) {
+      try {
+        const { client, projectId } = ctx.conn();
+        return await client.call("part.measure", { projectId, part: id, ...what });
+      } catch (e) {
+        return { error: message(e) };
+      }
     },
     dismissProblem(): void {
       ctx.patch("parts", { problem: null });

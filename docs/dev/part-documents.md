@@ -233,9 +233,9 @@ When a part is built, and what happens when that fails:
 ## In the app
 
 The Parts page (`app/apps/web/src/pages/parts/`, state in
-`state/slices/parts.ts`) is behind the `partsWorkspace` setting until the
-workspace is whole. Each of its actions is one `part.edit`, so one step of the
-history.
+`state/slices/parts.ts` and `partFeatures.ts`) is behind the `partsWorkspace`
+setting until the workspace is whole. Each of its actions is one `part.edit`, so
+one step of the history.
 
 - **Duplicate** has no op of its own. The page sends the ops that make the part
   again (`duplicate.ts`), in the order of the ids and spending the ids the
@@ -245,9 +245,45 @@ history.
 - **Axes.** The view is Y-up; a part's x, y, z are the world's x, -z, y. The
   view cube, the section plane and its position speak in the part's axes.
 - **Rebuilds** keep the person's camera; only another part is framed afresh.
+- **Picking** (`viewport/topoPick.ts`) works on the mesh file's faces, edges and
+  corners, never on the drawn pixels. A lasting name is only a key: what the
+  person reads is made in `topoWords.ts` from the label the mesh file gives a
+  face and the names of the features. The mesh names the feature a face was
+  drawn by; for a pattern's copy `part_names` says which feature made it.
+- **Measure** asks `part_measure`; the page formats the answer and works
+  nothing out. A document names no material, so a part is weighed as the
+  component that places it, or as a material the person chooses.
+- **Dialogs** are not written by kind. `featureForm.ts` reads the schema
+  `part_help` gives of a kind: the fields, their words, their choices and when
+  each applies. A kind the document gains has a dialog without a change here,
+  if its fields are of the types the form knows; one that requires another type
+  is refused with the advice to ask the agent. What the schema's descriptions
+  say is what the person reads, so word them for a person.
+- **Rollback and preview** are dry runs of `part_edit` with `allow_errors`,
+  the later features suppressed in the same call. Nothing is saved, and the
+  shape is the session's. Only one dry run is on its way at a time, and values
+  typed meanwhile are tried once, together. A feature whose outcome is the
+  saved one is not in the answer: its saved state stands.
+- **A dialog's picks** are made on the part before its feature, which is what
+  the feature's references mean, while its result is what is drawn.
+- **Moving and suppressing** a feature are sent with `allow_errors`: they are
+  done, and the list marks what broke. Every other change that would break a
+  feature is refused first, with a way to make it all the same.
+- **Messages** of the session are for whoever sent the edit. `featureText.ts`
+  takes out lasting names, field pointers and tool names, and finds in the
+  kernel's hint the size that does build, so change the two together.
+- **Handles** (`featureHandle.ts`) are found from what the form holds, not from
+  the kind. The way an extrusion goes is read off the shape that was built.
+- **Overlays** (hover, picks) have their own copies of the vertices: disposing
+  of a geometry in `three/webgpu` deletes attributes it shares with another.
 - **The rocket's section** (Assembly) has the same position bar. The store keeps
   a share, -1 to 1, of how far the visible parts reach from the centre line, so
   it holds when the rocket changes. Each `AssemblyModel` owns its plane.
 
-`app/e2e/parts-view.spec.ts` looks at a part and the rocket with the stand-in
-worker that `make bin-doubles` puts beside the doubles CLI.
+The Playwright specs `app/e2e/parts-*.spec.ts` run with the stand-in worker that
+`make bin-doubles` puts beside the doubles CLI, or with the worker
+`RW_CAD_WORKER` names, on a copy of night-launch. The stand-in's meshes carry
+other names than its answers to `part_measure` and `part_names`, so what a
+picked face or edge measures, or a fillet on one, is only looked at with the
+real worker. `featureDefs.json`, which the unit tests build their forms from, is
+`part_help`'s answer for five kinds; take it again when those kinds change.

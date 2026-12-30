@@ -10,6 +10,7 @@ import type { PartMeshFile } from "@rw/contracts";
 import * as THREE from "three/webgpu";
 import { CUT_COLOR, FILE_TO_WORLD, PART_COLOR, type PreviewScene, type PreviewSolid } from "../fabricate/previewScene.ts";
 import type { SectionAxis, SectionState } from "./partsUi.ts";
+import { buildTopoMarks, type TopoMarks } from "./topoMarks.ts";
 
 export const EDGE_COLOR = 0x4a5256;
 const PLANE_COLOR = 0x61b5ad;
@@ -27,6 +28,10 @@ const KEEP: Record<SectionAxis, 1 | -1> = { x: -1, y: 1, z: -1 };
 export interface PartScene extends PreviewScene {
   /** Moves the cut (mm along its axis, in the part's own coordinates). */
   cut(section: SectionState): void;
+  /** What is hovered or picked. */
+  readonly marks: TopoMarks;
+  /** What the chosen feature made. */
+  readonly made: TopoMarks;
 }
 
 /** How far the plane can go along `axis`: from one side of the part to the other. */
@@ -72,7 +77,43 @@ function planeOutline(box: THREE.Box3, s: SectionState): number[] {
   return ring.flatMap((p, i) => [...p, ...ring[(i + 1) % 4]!]);
 }
 
-export function buildPartScene(bodies: readonly PartBodyMesh[]): PartScene {
+/** A color the document gives a body or a face; a later one wins. */
+export interface PartLook {
+  kind: "body" | "face";
+  name: string;
+  color: string;
+}
+
+/** The colors of the document's appearances. */
+export function looksOf(appearances: readonly unknown[] | undefined): PartLook[] {
+  return (appearances ?? []).flatMap((a) => {
+    const { on, color } = a as { on?: Record<string, string>[]; color?: string };
+    if (color === undefined) return [];
+    return (on ?? []).flatMap((r): PartLook[] => (r["body"] !== undefined ? [{ kind: "body", name: r["body"], color }] : r["face"] !== undefined ? [{ kind: "face", name: r["face"], color }] : []));
+  });
+}
+
+/** A color for each vertex of a body, or null when it has none of its own. A face shares no vertex with another. */
+function vertexColors(body: string, file: PartMeshFile, looks: readonly PartLook[]): Float32Array | null {
+  const faces = new Map(file.faces.map((f) => [f.name, f]));
+  const own = looks.filter((l) => (l.kind === "body" ? l.name === body : faces.has(l.name)));
+  if (own.length === 0) return null;
+  const out = new Float32Array(file.positions.length);
+  const color = new THREE.Color(PART_COLOR);
+  const fill = (first: number, count: number): void => {
+    for (let i = 3 * first; i < 3 * (first + count); i++) color.toArray(out as unknown as number[], 3 * file.triangles[i]!);
+  };
+  fill(0, file.triangles.length / 3);
+  for (const l of own) {
+    color.set(l.color);
+    const f = l.kind === "body" ? { firstTriangle: 0, triangleCount: file.triangles.length / 3 } : faces.get(l.name)!;
+    fill(f.firstTriangle, f.triangleCount);
+  }
+  return out;
+}
+
+/** `over` is what is picked when that is not what is drawn: the part as it was before the change on show. */
+export function buildPartScene(bodies: readonly PartBodyMesh[], over: readonly PartBodyMesh[] = bodies, looks: readonly PartLook[] = []): PartScene {
   const root = new THREE.Group();
   root.name = "rw-part";
   const frame = new THREE.Group();
@@ -87,6 +128,9 @@ export function buildPartScene(bodies: readonly PartBodyMesh[]): PartScene {
 
   // Faces step back a little so an edge drawn on them is not lost in them; the inside comes forward, so a cut hides the edges behind it.
   const front = new THREE.MeshStandardMaterial({ color: PART_COLOR, roughness: 0.55, metalness: 0, side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const colored = front.clone();
+  colored.color.set(0xffffff);
+  colored.vertexColors = true;
   const back = new THREE.MeshBasicMaterial({ color: CUT_COLOR, side: THREE.BackSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const line = new THREE.LineBasicMaterial({ color: EDGE_COLOR });
   const outline = new THREE.LineBasicMaterial({ color: PLANE_COLOR });
@@ -104,7 +148,9 @@ export function buildPartScene(bodies: readonly PartBodyMesh[]): PartScene {
     geometry.computeBoundingBox();
     geometries.push(geometry);
     box.union(geometry.boundingBox!);
-    const mesh = new THREE.Mesh(geometry, front);
+    const colors = vertexColors(body, file, looks);
+    if (colors !== null) geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    const mesh = new THREE.Mesh(geometry, colors === null ? front : colored);
     mesh.name = body;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -133,7 +179,15 @@ export function buildPartScene(bodies: readonly PartBodyMesh[]): PartScene {
   decor.add(cutLine);
 
   const section = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+  const marks = buildTopoMarks(over);
+  const made = over === bodies ? marks : buildTopoMarks(bodies);
+  for (const m of new Set([marks, made])) {
+    m.group.clippingPlanes = [section];
+    frame.add(m.group);
+  }
   return {
+    marks,
+    made,
     root,
     frame,
     parts,
@@ -147,14 +201,18 @@ export function buildPartScene(bodies: readonly PartBodyMesh[]): PartScene {
       // The renderer clips in the world.
       section.copy(sectionPlane(box, s)).applyMatrix4(FILE_TO_WORLD);
       for (const m of insides) m.visible = s.on;
+      marks.group.enabled = s.on;
+      made.group.enabled = s.on;
       cutLine.visible = s.on && !box.isEmpty();
       const at = outlineGeometry.getAttribute("position") as THREE.BufferAttribute;
       at.set(planeOutline(box, s));
       at.needsUpdate = true;
     },
     dispose() {
+      marks.dispose();
+      if (made !== marks) made.dispose();
       for (const g of geometries) g.dispose();
-      for (const m of [front, back, line, outline]) m.dispose();
+      for (const m of [front, colored, back, line, outline]) m.dispose();
     },
   };
 }

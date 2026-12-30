@@ -63,7 +63,7 @@ import type {
   RunListOut,
   SimulateOut,
 } from "../src/types.ts";
-import type { CfdImportOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, PartEditOut, PartGetOut, PartListOut, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
+import type { CfdImportOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, PartEditOut, PartGetOut, PartHelpOut, PartListOut, PartMeasureOut, PartNamesOut, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
 import type { HostRequest, HostResponse, HostShow } from "../src/projectTools.ts";
 import { PROJECT_TEMPLATES } from "../src/projectTools.ts";
 import { clone, DEFAULT_FIXTURES_DIR, type FixtureSet, loadFixtures } from "./fixtures.ts";
@@ -715,6 +715,21 @@ export class MockRpc {
       this.project(str(params, "projectId")!);
       if (!Array.isArray(params.ops) || params.ops.length === 0) throw new RpcFail("invalid_params", "ops: expected a non-empty array");
       return this.fixtures.payload<PartEditOut>("tools/part_edit.output");
+    },
+
+    "part.measure": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartMeasureOut>("tools/part_measure.output");
+    },
+
+    "part.names": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartNamesOut>("tools/part_names.output");
+    },
+
+    "part.help": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartHelpOut>("tools/part_help.output");
     },
 
     "import.file": (_c, params, after) => {

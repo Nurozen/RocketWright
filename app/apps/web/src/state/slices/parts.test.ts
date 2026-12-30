@@ -213,3 +213,71 @@ describe("duplicating", () => {
     expect(slice(store).busy).toBe(false);
   });
 });
+
+describe("picking", () => {
+  const face = (name: string, index = 0) => ({ kind: "face" as const, body: "f4", index, name });
+
+  it("toggles one thing at a time, and gives way to the feature chosen in the list", async () => {
+    const store = await partsStore(project().client);
+    await slice(store).refresh();
+    slice(store).selectFeature("f4");
+    slice(store).pick(face("top"));
+    slice(store).pick(face("end", 1));
+    expect(slice(store)).toMatchObject({ feature: null, picks: [{ name: "top" }, { name: "end" }] });
+    slice(store).pick(face("top"));
+    expect(slice(store).picks.map((p) => p.name)).toEqual(["end"]);
+    slice(store).selectFeature("f1");
+    expect(slice(store)).toMatchObject({ feature: "f1", picks: [] });
+    slice(store).setPicks([]);
+    expect(slice(store).feature).toBe("f1");
+    slice(store).clearSelection();
+    expect(slice(store)).toMatchObject({ feature: null, picks: [] });
+  });
+
+  it("keeps the picks over a re-read and drops them with their part", async () => {
+    const store = await partsStore(project().client);
+    await slice(store).refresh();
+    slice(store).pick(face("top"));
+    await slice(store).refresh();
+    expect(slice(store).picks).toHaveLength(1);
+    slice(store).show("sled");
+    expect(slice(store).picks).toEqual([]);
+  });
+
+  it("asks once for each build which feature made each face, over as many pages as it takes", async () => {
+    const pages: Record<string, unknown>[] = [];
+    let revision = "r1";
+    const { client } = fakeSession({
+      "part.list": () => ({ parts: [entry("plate")] }),
+      "part.get": () => plate({ revision, meshes: [{ body: "f4", key: "k" }] as never }),
+      "part.names": (p) => {
+        pages.push(p);
+        return p["offset"] === 0 ? { part: "plate", revision, names: [{ name: "top", feature: "f4" }], next_offset: 1000 } : { part: "plate", revision, names: [{ name: "copy", feature: "f5" }, { name: "stray" }], next_offset: null };
+      },
+    });
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    await settled();
+    expect(slice(store).makers).toEqual({ part: "plate", revision: "r1", of: { top: "f4", copy: "f5" } });
+    await slice(store).refresh();
+    await settled();
+    expect(pages).toHaveLength(2);
+    revision = "r2";
+    await slice(store).refresh();
+    await settled();
+    expect(pages).toHaveLength(4);
+    expect(slice(store).makers?.revision).toBe("r2");
+  });
+
+  it("hands back the session's measurements, or why there are none", async () => {
+    let answer: () => unknown = () => ({ part: "plate", bodies: [] });
+    const { client, sent } = fakeSession({ "part.measure": () => answer() });
+    const store = await partsStore(client);
+    expect(await slice(store).measure("plate", { faces: ["top"] } as never)).toEqual({ part: "plate", bodies: [] });
+    expect(sent.at(-1)).toEqual({ method: "part.measure", params: { projectId: "p", part: "plate", faces: ["top"] } });
+    answer = () => {
+      throw new Error("no such face");
+    };
+    expect(await slice(store).measure("plate", {})).toEqual({ error: "no such face" });
+  });
+});

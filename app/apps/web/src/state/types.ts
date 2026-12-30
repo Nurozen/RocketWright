@@ -16,6 +16,8 @@ import type {
   ViewId,
 } from "@rw/contracts";
 import type { DryState, PanelOptions, PartFormat } from "../pages/fabricate/model.ts";
+import type { FeatureForm, Ref, Values } from "../pages/parts/featureForm.ts";
+import type { Topo } from "../viewport/topo.ts";
 import type { RpcLike } from "./rpc.ts";
 import type { PreviewCore, WasmStatus } from "./wasm.ts";
 
@@ -241,10 +243,99 @@ export interface PartProblem {
   messages: readonly string[];
   /** What to do about it. */
   hint: string | null;
+  /** The change can be made all the same, leaving features in error. */
+  force?: { title: string; ops: readonly Record<string, unknown>[]; label: string } | undefined;
+}
+
+/** A shape of the open part that is not the saved one: rolled back, or with a change that is being tried. */
+export interface PartShape {
+  /** The feature it is the state after; `""` before the first, null for the whole part. */
+  after: string | null;
+  revision: string;
+  meshes: DeepReadonly<schema.PartMesh[]>;
+  bodies: number;
+}
+
+/** A feature being made or changed (`slices/partFeatures.ts`). Nothing of it is saved. */
+export interface FeatureDialog {
+  part: string;
+  kind: string;
+  form: FeatureForm;
+  /** The feature it changes; null for a new one. */
+  feature: string | null;
+  name: string;
+  /** The feature's fields as they are saved. */
+  was: Values;
+  values: Values;
+  /** The field of references that what is picked goes into. */
+  active: string | null;
+  /** The view shows the result, not the part as it was before. */
+  preview: boolean;
+  /** The part before the feature: what is picked is picked on this. */
+  base: PartShape | null;
+  /** The part with it; null while it does not build. */
+  result: PartShape | null;
+  /** The feature's id in `result`. */
+  made: string | null;
+  asking: boolean;
+  /** Why it does not build. */
+  said: { text: string; fix: { field: string; value: string } | null; lost: DeepReadonly<schema.PartLostReference[]>; message?: string | null; hint?: string | null } | null;
+  /** The same, of one field. */
+  wrong: Readonly<Record<string, string>>;
+  /** It was accepted and not written: `would` lists the later features it breaks, each with its reason. */
+  refused: { would: readonly string[]; force: boolean } | null;
+  /** It was accepted while something was missing. */
+  pressed?: boolean;
+}
+
+/** The features of the open part (`slices/partFeatures.ts`). */
+export interface PartFeatures {
+  /** The feature the rollback bar stands after: `""` before the first, null at the end. */
+  bar: string | null;
+  /** The part as it stood at the bar; null at the end, and until it is known. */
+  rolled: PartShape | null;
+  rolling: boolean;
+  dialog: FeatureDialog | null;
+  /** The kinds of feature the document takes; null until asked. */
+  kinds: DeepReadonly<schema.PartHelpTopic[]> | null;
+  readKinds(): Promise<void>;
+  /** Moves the bar. A view: nothing is written. */
+  rollTo(after: string | null): void;
+  /** Opens a feature's dialog with its values. */
+  editFeature(id: string): Promise<void>;
+  /** Opens the dialog of a new feature at the bar, with what is picked in its fields. */
+  newFeature(kind: string, picks?: readonly Topo[], chosen?: string | null): Promise<void>;
+  setField(key: string, value: unknown): void;
+  setActive(key: string | null): void;
+  setPreview(on: boolean): void;
+  /** Puts references into the active field; false when none of them fits it. */
+  giveRefs(refs: readonly Ref[], toggle: boolean): boolean;
+  giveTopo(what: readonly Topo[], toggle: boolean): boolean;
+  giveFeature(id: string): boolean;
+  /** Writes it as one step. False, with the reason in the dialog, when it was refused. */
+  acceptDialog(force?: boolean): Promise<boolean>;
+  closeDialog(): void;
+  /** One edit of the open part as one step of the history; `force` writes it even if it breaks features. */
+  change(title: string, ops: readonly Record<string, unknown>[], label: string, force?: boolean): Promise<boolean>;
+  /** `after` is a feature's id, or `""` for the start. */
+  moveFeature(id: string, after: string): Promise<boolean>;
+  suppressFeature(id: string, off: boolean): Promise<boolean>;
+  renameFeature(id: string, name: string): Promise<boolean>;
+  deleteFeature(id: string): Promise<boolean>;
+  /** Colours faces or bodies; null takes the colour away. */
+  setLook(on: readonly Topo[], color: string | null): Promise<boolean>;
+}
+
+/** Which feature made each named face of one revision of a part. */
+export interface PartMakers {
+  part: string;
+  revision: string;
+  /** A feature's id by the face's name. */
+  of: Readonly<Record<string, string>>;
 }
 
 /** The Parts page's documents (`slices/parts.ts`). */
-export interface PartsSlice {
+export interface PartsSlice extends PartFeatures {
   /** The project's custom parts; null until they are read. */
   list: DeepReadonly<schema.PartEntry[]> | null;
   listError: string | null;
@@ -255,6 +346,10 @@ export interface PartsSlice {
   docError: string | null;
   /** The feature chosen in the list, by id. */
   feature: string | null;
+  /** What is picked on the part, in the order it was picked. Picks and the chosen feature take turns: one clears the other. */
+  picks: readonly Topo[];
+  /** Null until the session has said; the faces' labels tell most of it before that. */
+  makers: PartMakers | null;
   /** A change is on its way to the session. */
   busy: boolean;
   problem: PartProblem | null;
@@ -262,6 +357,13 @@ export interface PartsSlice {
   refresh(): Promise<void>;
   show(id: string): void;
   selectFeature(id: string | null): void;
+  /** Picks it, or lets it go when it is picked. While a dialog is open this and the next go to its active field. */
+  pick(what: Topo): void;
+  setPicks(what: readonly Topo[]): void;
+  /** Lets go of every pick and of the chosen feature. */
+  clearSelection(): void;
+  /** The session's measurement, or why there is none. Nothing is written. */
+  measure(id: string, what: Omit<schema.PartMeasureIn, "part">): Promise<schema.PartMeasureOut | { error: string }>;
   dismissProblem(): void;
   /** Each of these is one step of the history; false when it was refused, and `problem` says why. */
   create(name: string): Promise<boolean>;

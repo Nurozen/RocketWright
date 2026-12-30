@@ -1,0 +1,381 @@
+/**
+ * Pointing at the open part: what is under the pointer lights up and is named
+ * in words, a click picks it, a box picks many, and a right click offers what
+ * can be done with it. The keyboard does the same from the focused view.
+ *
+ * Nothing here is about pixels of the picture: `topoPick` works on the mesh,
+ * and this keeps the hover, the picks and the overlay in step with it.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useAppState, type AppStore } from "../../state/store.ts";
+import type { FeatureDialog } from "../../state/types.ts";
+import { topoKey, type Topo, type TopoKind } from "../../viewport/topo.ts";
+import { anchorOf, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
+import { Menu } from "../../ui/Menu.tsx";
+import { overlayOpen } from "../assembly/partOps.ts";
+import type { PreviewView } from "../fabricate/previewView.ts";
+import { refKey, refsOf, shownFields } from "./featureForm.ts";
+import type { PartDoc, PartEntry } from "./model.ts";
+import { inUnits } from "./partUnits.ts";
+import { sectionPlane, type PartScene } from "./partScene.ts";
+import { usePartsUi, useHover, type Hover, type PartsUi } from "./partsUi.ts";
+import { pickMenu, type MenuActions } from "./pickMenu.tsx";
+import type { Words } from "./topoWords.ts";
+
+/** A press that moves less than this is a click (CSS pixels). */
+const CLICK_PX = 4;
+/** The pointer has not moved, for a second look at what lies under it. */
+const SAME_PX = 3;
+
+/** The shape on the canvas, ready to be pointed at. */
+export interface PickModel {
+  part: string;
+  scene: PartScene;
+  index: TopoIndex;
+  bodies: readonly TopoBody[];
+  words: Words;
+  /** What is drawn, when that is not what is picked on: the result of the change on show. */
+  drawn: { index: TopoIndex; words: Words } | null;
+  /** It is the part as it is saved, so the session can measure it. */
+  whole: boolean;
+}
+
+/** The things of a mesh that a dialog's references name. */
+function referred(dialog: FeatureDialog, index: TopoIndex): Topo[] {
+  const wanted = new Set(shownFields(dialog.form, dialog.values).flatMap((f) => (f.type === "refs" ? refsOf(dialog.values[f.key]).map(refKey) : [])));
+  return wanted.size === 0 ? [] : KINDS.flatMap((k) => topoOf(index, k)).filter((t) => t.name !== "" && wanted.has(`${t.kind} ${t.name}`));
+}
+
+const KINDS = ["face", "edge", "vertex", "body"] as const;
+
+interface Drag {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+export interface PartPickingProps {
+  store: AppStore;
+  ui: PartsUi;
+  entry: PartEntry;
+  doc: PartDoc | null;
+  model: PickModel | null;
+  view: RefObject<PreviewView | null>;
+  host: RefObject<HTMLDivElement | null>;
+  /** A new object with each frame drawn, so the overlay follows the camera. */
+  frame: unknown;
+  actions: MenuActions;
+}
+
+export function PartPicking({ store, ui, entry, doc, model, view, host, frame, actions }: PartPickingProps) {
+  const hover = useHover(ui);
+  const { section, filter, box } = usePartsUi(ui);
+  const chosen = useAppState(store, (s) => s.parts.picks);
+  const dialog = useAppState(store, (s) => s.parts.dialog);
+  const selected = useAppState(store, (s) => s.parts.feature);
+  const feature = dialog === null ? selected : dialog.made;
+  // A dialog's references are its picks.
+  const picks = useMemo(() => (dialog === null || model === null ? chosen : referred(dialog, model.index)), [dialog, model, chosen]);
+  /** What the dialog's field takes; null when anything can be picked. */
+  const takes = useMemo((): readonly TopoKind[] | null => {
+    if (dialog === null) return null;
+    const field = dialog.form.fields.find((f) => f.key === dialog.active);
+    return field?.type === "refs" ? KINDS.filter((k) => field.takes.includes(k)) : [];
+  }, [dialog?.form, dialog?.active]);
+  const units = useAppState(store, (s) => s.ui.units);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; hover: Hover | null } | null>(null);
+  const [spoken, setSpoken] = useState("");
+  const live = useRef({ model, section, filter, box, takes });
+  live.current = { model, section, filter, box, takes };
+
+  const camera = useCallback((): PickCamera | null => view.current?.pickCamera() ?? null, [view]);
+  const options = useCallback((): PickOptions => {
+    const { model: m, section: s, filter: f, takes: t } = live.current;
+    const cut = s.on && m !== null ? sectionPlane(m.scene.box, s) : null;
+    if (t === null) return { filter: f, section: cut };
+    // The person's own filter still narrows what the field takes, unless that would leave nothing.
+    const one = t.length === 1 ? t[0]! : f !== "any" && t.includes(f) ? f : "any";
+    return { filter: one, kinds: t, section: cut };
+  }, []);
+  const look = useCallback(
+    (x: number, y: number): Hover | null => {
+      const c = camera();
+      const m = live.current.model;
+      if (c === null || m === null) return null;
+      const stack = pickAt(m.index, c, x, y, options());
+      return stack.length === 0 ? null : { stack, at: 0, x, y };
+    },
+    [camera, options],
+  );
+  const say = useCallback((h: Hover | null) => {
+    const m = live.current.model;
+    const hit = h?.stack[h.at];
+    if (m !== null && hit !== undefined) setSpoken(m.words.of(hit.topo).text);
+  }, []);
+
+  // The pointer. The host hears it before the camera's own controls do, so a box is never also a turn.
+  useEffect(() => {
+    const el = host.current;
+    if (el === null) return;
+    let press: { x: number; y: number; button: number; box: boolean; moved: boolean } | null = null;
+    const at = (e: PointerEvent): [number, number] => {
+      const r = el.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    const down = (e: PointerEvent): void => {
+      // The handle over the view has its own drag.
+      if (press !== null || (e.target instanceof Element && e.target.closest("button") !== null)) return;
+      const [x, y] = at(e);
+      press = { x, y, button: e.button, box: e.button === 0 && (e.shiftKey || live.current.box), moved: false };
+      if (!press.box) return;
+      e.stopPropagation();
+      el.setPointerCapture?.(e.pointerId);
+      // The press would otherwise start a text selection, and take the focus with it.
+      e.preventDefault();
+      el.querySelector<HTMLElement>("canvas")?.focus({ preventScroll: true });
+    };
+    const move = (e: PointerEvent): void => {
+      const [x, y] = at(e);
+      if (press === null) {
+        const h = ui.hover.get();
+        // Stepping to what lies behind holds until the pointer really moves.
+        if (h !== null && h.at > 0 && Math.hypot(h.x - x, h.y - y) < SAME_PX) return;
+        ui.hover.set(look(x, y));
+        return;
+      }
+      if (Math.hypot(x - press.x, y - press.y) >= CLICK_PX) press.moved = true;
+      if (!press.moved) return;
+      ui.hover.set(null);
+      if (press.box) setDrag({ x0: press.x, y0: press.y, x1: x, y1: y });
+    };
+    const up = (e: PointerEvent): void => {
+      const p = press;
+      press = null;
+      if (p === null) return;
+      const [x, y] = at(e);
+      setDrag(null);
+      const parts = store.getState().parts;
+      if (p.box && p.moved) {
+        const c = camera();
+        const m = live.current.model;
+        if (c === null || m === null) return;
+        const found = pickBox(m.index, c, { x0: p.x, y0: p.y, x1: x, y1: y }, x >= p.x ? "inside" : "touch", options());
+        const held = new Set(parts.picks.map(topoKey));
+        const more = found.filter((t) => !held.has(topoKey(t)));
+        if (more.length > 0) parts.setPicks([...parts.picks, ...more]);
+        return;
+      }
+      if (p.moved) return;
+      const h = ui.hover.get();
+      const now = h !== null && Math.hypot(h.x - x, h.y - y) < SAME_PX ? h : look(x, y);
+      if (p.button === 2) {
+        const r = el.getBoundingClientRect();
+        setMenu({ x: r.left + x, y: r.top + y, hover: now });
+      } else if (p.button === 0) {
+        if (now === null) parts.clearSelection();
+        else parts.pick(now.stack[now.at]!.topo);
+      }
+    };
+    const cancel = (): void => {
+      press = null;
+      setDrag(null);
+    };
+    const leave = (): void => {
+      if (press === null) ui.hover.set(null);
+    };
+    const quiet = (e: Event): void => e.preventDefault();
+    el.addEventListener("pointerdown", down, true);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", cancel);
+    el.addEventListener("pointerleave", leave);
+    el.addEventListener("contextmenu", quiet);
+    return () => {
+      el.removeEventListener("pointerdown", down, true);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", cancel);
+      el.removeEventListener("pointerleave", leave);
+      el.removeEventListener("contextmenu", quiet);
+      ui.hover.set(null);
+    };
+  }, [host, ui, store, look, camera, options]);
+
+  // What the pointer was over is another thing once the shape, the filter or the cut changes.
+  useEffect(() => ui.hover.set(null), [ui, model?.index, filter, section, takes]);
+
+  /** Everything the filter leaves, for the arrow keys: faces, then edges, then corners. */
+  const all = useMemo((): readonly Topo[] => {
+    if (model === null) return [];
+    const kinds = takes ?? (filter === "any" ? (["face", "edge", "vertex"] as const) : [filter]);
+    return kinds.flatMap((k) => topoOf(model.index, k));
+  }, [model, filter, takes]);
+
+  // Keys of the focused view.
+  useEffect(() => {
+    const canvas = host.current?.querySelector("canvas");
+    if (canvas == null) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const h = ui.hover.get();
+      const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+      if (step !== 0 && all.length > 0) {
+        e.preventDefault();
+        const c = camera();
+        const now = h === null ? -1 : all.findIndex((t) => topoKey(t) === topoKey(h.stack[h.at]!.topo));
+        const next = all[now === -1 ? (step > 0 ? 0 : all.length - 1) : (now + step + all.length) % all.length]!;
+        const mesh = live.current.model?.bodies.find((b) => b.body === next.body)?.mesh;
+        const anchor = mesh === undefined ? null : anchorOf(mesh, next);
+        if (c === null || anchor === null) return;
+        const p = project(c, anchor.point) ?? { x: c.w / 2, y: c.h / 2 };
+        const to: Hover = { stack: [{ topo: next, point: anchor.point, depth: 0, visible: true }], at: 0, ...p, keyed: true };
+        ui.hover.set(to);
+        say(to);
+      } else if (e.key === "Enter" && h !== null && (h.keyed === true || live.current.takes === null)) {
+        e.preventDefault();
+        store.getState().parts.pick(h.stack[h.at]!.topo);
+      } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+        e.preventDefault();
+        const r = canvas.getBoundingClientRect();
+        setMenu({ x: r.left + (h?.x ?? r.width / 2), y: r.top + (h?.y ?? r.height / 2), hover: h });
+      }
+    };
+    canvas.addEventListener("keydown", onKey);
+    return () => canvas.removeEventListener("keydown", onKey);
+  }, [host, ui, store, all, camera, say]);
+
+  // Keys of the page: they work wherever the focus is, except in a field or under a menu.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || !pageKey(e) || overlayOpen(document)) return;
+      if (e.code === "KeyO" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const h = ui.hover.get();
+        if (h === null || h.stack.length < 2) return;
+        e.preventDefault();
+        const next = { ...h, at: (h.at + (e.shiftKey ? h.stack.length - 1 : 1)) % h.stack.length };
+        ui.hover.set(next);
+        say(next);
+      } else if (e.key === " " && !pressable(e.target)) {
+        e.preventDefault();
+        store.getState().parts.clearSelection();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ui, store, say]);
+
+  const over = hover?.stack[hover.at] ?? null;
+  const made = useMemo((): readonly Topo[] => {
+    if (model === null || feature === null) return [];
+    const { index, words } = model.drawn ?? model;
+    return topoOf(index, "face").filter((t) => words.of(t).maker === feature);
+  }, [model, feature]);
+
+  // The colours on the part itself.
+  useEffect(() => {
+    if (model === null) return;
+    model.scene.made.set("made", made);
+    view.current?.invalidate();
+  }, [model, made, view]);
+  useEffect(() => {
+    if (model === null) return;
+    model.scene.marks.set("pick", picks);
+    view.current?.invalidate();
+  }, [model, picks, view]);
+  useEffect(() => {
+    if (model === null) return;
+    model.scene.marks.set("hover", over === null ? [] : [over.topo]);
+    view.current?.invalidate();
+  }, [model, over, view]);
+
+  useEffect(() => {
+    ui.setMadeBy(model === null ? [] : [...new Set(picks.flatMap((t) => model.words.of(t).maker ?? []))]);
+  }, [ui, model, picks]);
+  const overBy = model === null || over === null ? null : (model.words.of(over.topo).maker ?? null);
+  useEffect(() => {
+    ui.setOverBy(overBy);
+    return () => ui.setOverBy(null);
+  }, [ui, overBy]);
+
+  // A rebuilt part keeps the picks it still has.
+  useEffect(() => {
+    if (model === null || model.part !== entry.id) return;
+    const { picks: held, setPicks, dialog: open } = store.getState().parts;
+    if (held.length === 0 || open !== null) return;
+    const now = new Map(KINDS.flatMap((k) => topoOf(model.index, k)).map((t) => [topoKey(t), t]));
+    const left = held.flatMap((t) => (t.name === "" ? [] : (now.get(topoKey(t)) ?? [])));
+    setPicks(left);
+  }, [model, entry.id, store]);
+
+  void frame;
+  const c = model === null || view.current === null ? null : camera();
+  const dot = (t: Topo): { x: number; y: number } | null => {
+    const v = t.kind === "vertex" ? model?.bodies.find((b) => b.body === t.body)?.mesh.vertices[t.index] : undefined;
+    return v === undefined || c === null ? null : project(c, v.position);
+  };
+  const text = (t: Topo): string => inUnits(model!.words.of(t).text, units);
+  const width = host.current?.clientWidth ?? 0;
+  const height = host.current?.clientHeight ?? 0;
+
+  return (
+    <>
+      <div className="rw-part-picking" data-testid="parts.picking" data-picked={picks.length} data-hover={over === null ? undefined : over.topo.kind} aria-hidden>
+        <svg className="rw-part-picking__dots" width="100%" height="100%">
+          {picks.map((t) => {
+            const p = dot(t);
+            return p === null ? null : <circle key={topoKey(t)} className="rw-part-picking__dot" data-testid="parts.picked-corner" cx={p.x} cy={p.y} r={5} />;
+          })}
+          {over !== null && over.topo.kind === "vertex" && dot(over.topo) !== null && <circle className="rw-part-picking__dot" data-hover="true" cx={dot(over.topo)!.x} cy={dot(over.topo)!.y} r={6} />}
+        </svg>
+        {drag !== null && (
+          <div
+            className="rw-part-picking__box"
+            data-testid="parts.box"
+            data-mode={drag.x1 >= drag.x0 ? "inside" : "touch"}
+            style={{ left: Math.min(drag.x0, drag.x1), top: Math.min(drag.y0, drag.y1), width: Math.abs(drag.x1 - drag.x0), height: Math.abs(drag.y1 - drag.y0) }}
+          />
+        )}
+        {over !== null && hover !== null && menu === null && (
+          <div className="rw-part-picking__tip" data-testid="parts.tip" data-flip-x={hover.x > width - 280 ? "true" : undefined} data-flip-y={hover.y > height - 80 ? "true" : undefined} style={{ left: hover.x, top: hover.y }}>
+            <span className="rw-part-picking__words">{text(over.topo)}</span>
+            {hover.at > 0 && (
+              <span className="rw-part-picking__depth" data-testid="parts.tip.depth">
+                {hover.at + 1} of {hover.stack.length} here
+              </span>
+            )}
+            {picks.length > 0 && <span className="rw-part-picking__count">{picks.length}</span>}
+          </div>
+        )}
+      </div>
+      <p className="rw-visually-hidden" role="status" data-testid="parts.spoken">
+        {spoken === "" ? "" : inUnits(spoken, units)}
+      </p>
+      {model !== null && (
+        <Menu
+          open={menu !== null}
+          anchor={menu}
+          onClose={() => setMenu(null)}
+          label={menu?.hover == null ? entry.name : text(menu.hover.stack[menu.hover.at]!.topo)}
+          testId="parts.pick-menu"
+          items={
+            menu === null
+              ? []
+              : pickMenu({ store, ui, entry, doc, model, hover: menu.hover, picks, text, actions })
+          }
+        />
+      )}
+    </>
+  );
+}
+
+/** The key is the page's: not typed into a field, nor a browser's shortcut. */
+export function pageKey(e: KeyboardEvent): boolean {
+  const el = e.target as HTMLElement | null;
+  if (el?.isContentEditable === true || /^(INPUT|TEXTAREA|SELECT)$/.test(el?.tagName ?? "")) return false;
+  return !e.isComposing;
+}
+
+/** Space presses what has the focus. */
+const pressable = (el: EventTarget | null): boolean => el instanceof Element && el.closest('button, a, [role="option"], [role^="menuitem"], [role="switch"], [role="radio"], [role="checkbox"], summary') !== null;

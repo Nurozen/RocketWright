@@ -1,0 +1,492 @@
+/**
+ * `parts`, the features of the open part: the rollback bar, the feature
+ * dialog, and the changes made to one feature. Each change is one
+ * `part.edit`. What rolling back and a dialog show is a dry run of the same
+ * tool with the later features switched off, so the shape is always the
+ * session's and nothing is written until the person says so.
+ */
+import type { schema } from "@rw/contracts";
+import { cannotSay, changedFields, featureForm, formProblems, isRequired, newValues, refKey, refsOf, refTarget, shownFields, words, writtenFields, type FeatureForm, type FormField, type Ref, type Values } from "../../pages/parts/featureForm.ts";
+import { explain, refusalText, sentence, type Failure } from "../../pages/parts/featureText.ts";
+import type { PartDoc, PartFeature } from "../../pages/parts/model.ts";
+import type { Topo } from "../../viewport/topo.ts";
+import { noteLanded } from "../mutate.ts";
+import type { FeatureDialog, PartFeatures, PartShape, PartsSlice, SliceCtx } from "../types.ts";
+
+export const EMPTY_FEATURES = { bar: null, rolled: null, rolling: false, dialog: null, kinds: null } as const;
+
+/** A typed value is tried once the person has stopped for this long (ms). */
+const TRY_AFTER_MS = 120;
+
+const PICKABLE = new Set(["face", "edge", "vertex", "body"]);
+/** The features that stand for a reference of their own. */
+const OF_KIND: Record<string, string> = { plane: "plane", axis: "axis", point: "point", mate_frame: "frame" };
+
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+const ops = (list: readonly Record<string, unknown>[]): schema.PartOp[] => list as unknown as schema.PartOp[];
+
+/** The place of the last feature that stands above the bar; -1 when none does. */
+export const barIndex = (features: readonly PartFeature[], bar: string | null): number => (bar === null ? features.length - 1 : features.findIndex((f) => f.id === bar));
+
+const suppressed = (features: readonly PartFeature[]): Record<string, unknown>[] => features.filter((f) => f.status !== "suppressed").map((f) => ({ op: "suppress_feature", feature: f.id }));
+
+/** The fields of a feature that its form shows. */
+const saved = (form: FeatureForm, fields: Values): Values => Object.fromEntries(form.fields.flatMap((f) => (fields[f.key] === undefined ? [] : [[f.key, fields[f.key]]])));
+
+/** The field picks go into at first: one that still wants something, else one that has what it needs from the view. Fields that can stay empty wait to be chosen. */
+function firstActive(form: FeatureForm, values: Values): string | null {
+  const refs = shownFields(form, values).filter((f): f is FormField & { type: "refs" } => f.type === "refs" && (f.many ? f.min > 0 : isRequired(form, values, f.key)));
+  const short = (f: FormField & { type: "refs" }): boolean => refsOf(values[f.key]).length < f.min;
+  return (refs.find(short) ?? refs.find((f) => f.takes.some((k) => PICKABLE.has(k))))?.key ?? null;
+}
+
+export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): PartFeatures & { rebuilt(): void } {
+  const slice = (): PartsSlice => ctx.get().parts;
+  const units = () => ctx.get().ui.units;
+  const forms = new Map<string, Promise<FeatureForm>>();
+  let asked: unknown = null;
+
+  const formOf = (kind: string): Promise<FeatureForm> => {
+    const { client, projectId } = ctx.conn();
+    // Another session may know other kinds.
+    if (asked !== client) forms.clear();
+    asked = client;
+    let form = forms.get(kind);
+    if (form === undefined) {
+      form = client.call("part.help", { projectId, topic: kind }).then((h) => featureForm(kind, h.schema, h.example));
+      forms.set(kind, form);
+      form.catch(() => forms.delete(kind));
+    }
+    return form;
+  };
+
+  const dry = (part: string, list: readonly Record<string, unknown>[]): Promise<schema.PartEditOut> => {
+    const { client, projectId } = ctx.conn();
+    return client.call("part.edit", { projectId, part, ops: ops(list), dry_run: true, allow_errors: true });
+  };
+
+  const ownShape = (doc: PartDoc, after: string | null): PartShape => ({ after, revision: doc.revision, meshes: doc.meshes ?? [], bodies: doc.numbers?.bodies ?? 0 });
+
+  /** The part as it stood after the feature `after`: `""` before the first, null for the whole. */
+  const shapeAfter = async (doc: PartDoc, after: string | null): Promise<PartShape> => {
+    const later = suppressed(doc.features.slice(barIndex(doc.features, after) + 1));
+    if (later.length === 0) return ownShape(doc, after);
+    const out = await dry(doc.part, later);
+    if (out.refused != null) throw new Error(out.refused.messages.join(" "));
+    return { after, revision: doc.revision, meshes: out.meshes ?? [], bodies: out.numbers?.bodies ?? 0 };
+  };
+
+  // ---- the rollback bar ------------------------------------------------------------
+
+  let rolls = 0;
+  /** The features as last read, in order. */
+  let order: string[] = [];
+  const roll = async (): Promise<void> => {
+    const { doc, bar } = slice();
+    const n = ++rolls;
+    if (doc === null || bar === null) {
+      ctx.patch("parts", { rolled: null, rolling: false });
+      return;
+    }
+    ctx.patch("parts", { rolling: true });
+    try {
+      const rolled = await shapeAfter(doc, bar);
+      if (n === rolls) ctx.patch("parts", { rolled, rolling: false });
+    } catch (e) {
+      if (n === rolls) ctx.patch("parts", { rolled: null, rolling: false, bar: null, problem: { title: "The part could not be rolled back", messages: [message(e)], hint: null } });
+    }
+  };
+
+  // ---- the dialog ------------------------------------------------------------------
+
+  /** Which dialog is open; an answer meant for another is dropped. */
+  let opened = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let trying = false;
+  let again = false;
+
+  const patchDialog = (partial: Partial<FeatureDialog>): void => ctx.patch("parts", (p) => (p.dialog === null ? {} : { dialog: { ...p.dialog, ...partial } }));
+
+  const opOf = (d: FeatureDialog, doc: PartDoc): Record<string, unknown> => {
+    const fields = writtenFields(d.form, d.values, units());
+    if (d.feature !== null) return { op: "change_feature", feature: d.feature, set: fields };
+    const { bar } = slice();
+    const first = doc.features[0]?.id;
+    const place = bar === null ? {} : bar === "" ? (first === undefined ? {} : { before: first }) : { after: bar };
+    return { op: "add_feature", name: d.name, ...place, feature: { kind: d.kind, ...fields } };
+  };
+
+  const changed = (d: FeatureDialog): boolean => d.feature === null || Object.keys(changedFields(d.form, d.values, d.was, units())).length > 0;
+
+  /** What the session says of the dialog's feature: by field where it names one, and of the whole. */
+  const said = (d: FeatureDialog, doc: PartDoc, out: schema.PartEditOut): Pick<FeatureDialog, "said" | "wrong"> => {
+    const wrong: Record<string, string> = {};
+    const own = new Set(d.form.fields.map((f) => f.key));
+    const about = { fields: writtenFields(d.form, d.values, units()), title: (key: string) => d.form.fields.find((f) => f.key === key)?.title ?? words(key) };
+    if (out.refused != null && out.refused.reason !== "feature_errors") {
+      const text = refusalText(out.refused, doc);
+      const field = out.refused.messages.map((m) => /^([a-z_]+)(?:[/[].*)?: (.+)$/s.exec(m)).find((m) => m !== null && own.has(m[1]!));
+      if (field != null) {
+        wrong[field[1]!] = [sentence(field[2]!), text.hint].filter((x) => x !== null).join(" ");
+        return { said: null, wrong };
+      }
+      return { said: { text: text.messages.join(" "), fix: null, lost: [] }, wrong };
+    }
+    // A feature that comes out as it is saved is not among the changes.
+    const mine = out.features?.find((f) => (d.feature === null ? f.change === "added" : f.id === d.feature)) ?? doc.features.find((f) => f.id === d.feature);
+    if (mine?.status !== "failed") return { said: null, wrong };
+    for (const p of out.problems ?? []) {
+      const field = new RegExp(`^/features/${mine.id}/(\\w+)`).exec(p.path ?? "")?.[1];
+      if (field !== undefined && own.has(field)) wrong[field] ??= [sentence(p.message), p.hint == null || p.hint === "" ? "" : sentence(p.hint)].join(" ").trim();
+    }
+    if (Object.keys(wrong).length > 0) return { said: null, wrong };
+    return { said: { message: mine.message ?? null, hint: mine.hint ?? null, ...explain(mine, about, doc), lost: mine.lost ?? [] }, wrong };
+  };
+
+  const attempt = async (): Promise<void> => {
+    if (trying) {
+      again = true;
+      return;
+    }
+    const n = opened;
+    trying = true;
+    try {
+      do {
+        again = false;
+        const { dialog: d, doc } = slice();
+        if (d === null || doc === null || d.part !== doc.part) return;
+        const missing = formProblems(d.form, d.values, units());
+        if (Object.keys(missing).length > 0) {
+          patchDialog({ result: null, asking: false, said: null, wrong: {} });
+          return;
+        }
+        const at = d.feature === null ? barIndex(doc.features, slice().bar) : doc.features.findIndex((f) => f.id === d.feature);
+        const off = doc.features[at]?.status === "suppressed" && d.feature !== null ? [{ op: "suppress_feature", feature: d.feature, suppressed: false }] : [];
+        const later = suppressed(doc.features.slice(at + 1));
+        const out = await dry(doc.part, [opOf(d, doc), ...off, ...later]);
+        if (n !== opened) return;
+        if (again) continue;
+        const says = said(d, doc, out);
+        const made = out.features?.find((f) => (d.feature === null ? f.change === "added" : f.id === d.feature))?.id ?? d.feature;
+        const failed = says.said !== null || Object.keys(says.wrong).length > 0;
+        // A failed feature leaves the part as it was before it: that is what the view goes on showing.
+        patchDialog({ asking: false, ...says, made, result: failed ? null : { after: d.base?.after ?? null, revision: doc.revision, meshes: out.meshes ?? [], bodies: out.numbers?.bodies ?? 0 } });
+      } while (again);
+    } catch (e) {
+      if (n === opened) patchDialog({ asking: false, result: null, said: { text: message(e), fix: null, lost: [] } });
+    } finally {
+      trying = false;
+      // Another dialog opened, or was changed, while this one was being answered.
+      if (again && slice().dialog !== null) void attempt();
+      else if (n !== opened && slice().dialog?.asking === true) void attempt();
+    }
+  };
+
+  const tryIt = (wait = TRY_AFTER_MS): void => {
+    clearTimeout(timer);
+    if (slice().dialog === null) return;
+    patchDialog({ asking: true, refused: null });
+    timer = setTimeout(() => void attempt(), wait);
+  };
+
+  const readBase = async (): Promise<void> => {
+    const n = opened;
+    const { dialog: d, doc, bar } = slice();
+    if (d === null || doc === null) return;
+    const at = d.feature === null ? barIndex(doc.features, bar) : doc.features.findIndex((f) => f.id === d.feature) - 1;
+    try {
+      const base = await shapeAfter(doc, doc.features[at]?.id ?? "");
+      if (n === opened) patchDialog({ base });
+    } catch (e) {
+      if (n === opened) patchDialog({ said: { text: message(e), fix: null, lost: [] } });
+    }
+  };
+
+  const open = async (kind: string, make: (form: FeatureForm, doc: PartDoc) => Pick<FeatureDialog, "feature" | "name" | "values" | "was"> | null): Promise<void> => {
+    const n = ++opened;
+    clearTimeout(timer);
+    const { doc } = slice();
+    if (doc === null) return;
+    try {
+      const form = await formOf(kind);
+      if (n !== opened || slice().doc === null) return;
+      const d = make(form, doc);
+      if (d === null) return;
+      ctx.patch("parts", {
+        problem: null,
+        picks: [],
+        feature: d.feature,
+        dialog: { part: doc.part, kind, form, ...d, active: firstActive(form, d.values), preview: true, base: null, result: null, made: d.feature, asking: true, said: null, wrong: {}, refused: null },
+      });
+      await readBase();
+      if (n === opened) tryIt(0);
+    } catch (e) {
+      if (n === opened) ctx.patch("parts", { problem: { title: `The ${words(kind).toLowerCase()} dialog could not be opened`, messages: [message(e)], hint: null } });
+    }
+  };
+
+  const close = (): void => {
+    opened++;
+    clearTimeout(timer);
+    ctx.patch("parts", (p) => ({ dialog: null, feature: p.dialog?.feature ?? p.feature }));
+  };
+
+  const setValues = (values: Values): void => {
+    const d = slice().dialog;
+    if (d === null) return;
+    const shown = shownFields(d.form, values);
+    // A choice can take away the field that was being picked for.
+    const active = shown.some((f) => f.key === d.active) ? d.active : firstActive(d.form, values);
+    patchDialog({ values, active });
+    tryIt();
+  };
+
+  /** Puts references into the field that takes picks, or takes them out when `toggle` finds them there. */
+  const give = (refs: readonly Ref[], toggle: boolean): boolean => {
+    const d = slice().dialog;
+    const field = d?.form.fields.find((f) => f.key === d.active);
+    if (d === null || field?.type !== "refs") return false;
+    const fits = refs.filter((r) => field.takes.includes(refTarget(r).kind));
+    if (fits.length === 0) return false;
+    let held = [...refsOf(d.values[field.key])];
+    for (const r of fits) {
+      const had = held.some((h) => refKey(h) === refKey(r));
+      if (had && toggle) held = held.filter((h) => refKey(h) !== refKey(r));
+      else if (!had) held.push(r);
+    }
+    // One too many takes the place of the oldest.
+    if (held.length > field.max) held = held.slice(held.length - field.max);
+    setValues({ ...d.values, [field.key]: field.many ? held : (held.at(-1) ?? null) });
+    return true;
+  };
+
+  // ---- changes --------------------------------------------------------------------
+
+  /** Which features the edit would leave broken, each with its reason. */
+  const broken = (out: schema.PartEditOut, doc: PartDoc | null, but: string | null = null): string[] =>
+    (out.features ?? []).filter((f) => f.status === "failed" && f.was !== "failed" && f.id !== but).map((f) => `${f.name}: ${explain(f as Failure, { fields: doc?.features.find((x) => x.id === f.id)?.fields ?? {} }, doc).text}`);
+
+  const change: PartFeatures["change"] = async (title, list, label, force = false) => {
+    const { doc } = slice();
+    if (doc === null) return false;
+    const { client, projectId } = ctx.conn();
+    ctx.patch("parts", { busy: true, problem: null });
+    try {
+      const out = await client.call("part.edit", { projectId, part: doc.part, ops: ops(list), label, ...(force ? { allow_errors: true } : {}) });
+      if (!out.applied) {
+        const would = broken(out, doc);
+        const only = out.refused?.reason === "feature_errors";
+        const text = refusalText(out.refused ?? { messages: [out.summary] }, doc);
+        ctx.patch("parts", {
+          problem: only && would.length > 0 ? { title, messages: [`It would leave ${would.length === 1 ? "a feature" : `${would.length} features`} broken.`, ...would], hint: null, force: { title, ops: list, label } } : { title, messages: text.messages, hint: text.hint },
+        });
+        return false;
+      }
+      noteLanded(ctx, out.model_hash);
+      await read();
+      return true;
+    } catch (e) {
+      ctx.patch("parts", { problem: { title, messages: [message(e)], hint: null } });
+      return false;
+    } finally {
+      ctx.patch("parts", { busy: false });
+    }
+  };
+
+  const nameOf = (id: string): string => slice().doc?.features.find((f) => f.id === id)?.name ?? id;
+
+  return {
+    ...EMPTY_FEATURES,
+    async readKinds(): Promise<void> {
+      if (slice().kinds !== null) return;
+      try {
+        const { client, projectId } = ctx.conn();
+        const { kinds } = await client.call("part.help", { projectId });
+        ctx.patch("parts", { kinds: kinds ?? [] });
+      } catch {
+        // The tools stay as they are: none can open a dialog without the session.
+      }
+    },
+    rollTo(after): void {
+      const { doc, dialog } = slice();
+      if (doc === null || dialog !== null) return;
+      const bar = after !== null && barIndex(doc.features, after) === doc.features.length - 1 && after !== "" ? null : after;
+      if (bar === slice().bar) return;
+      ctx.patch("parts", { bar, picks: [] });
+      void roll();
+    },
+    rebuilt(): void {
+      const { doc, bar, dialog } = slice();
+      if (doc === null) return;
+      const ids = new Set(doc.features.map((f) => f.id));
+      // The feature the bar stood after is gone: the nearest before it that is left takes its place.
+      if (bar !== null && bar !== "" && !ids.has(bar)) ctx.patch("parts", { bar: order.slice(0, Math.max(0, order.indexOf(bar))).findLast((id) => ids.has(id)) ?? "" });
+      order = [...ids];
+      void roll();
+      if (dialog === null) return;
+      if (dialog.part !== doc.part || (dialog.feature !== null && !doc.features.some((f) => f.id === dialog.feature))) {
+        close();
+        return;
+      }
+      const now = doc.features.find((f) => f.id === dialog.feature);
+      if (now !== undefined) {
+        // What somebody else changed meanwhile shows, unless the person has typed over it.
+        const mine = changedFields(dialog.form, dialog.values, dialog.was, units());
+        const was = (now.fields ?? {}) as Values;
+        patchDialog({ name: now.name, was, values: { ...dialog.values, ...saved(dialog.form, was), ...Object.fromEntries(Object.keys(mine).map((key) => [key, dialog.values[key]])) } });
+      }
+      void readBase();
+      tryIt(0);
+    },
+    editFeature(id): Promise<void> {
+      const f = slice().doc?.features.find((x) => x.id === id);
+      if (f === undefined) return Promise.resolve();
+      return open(f.kind, (form, doc) => {
+        const now = doc.features.find((x) => x.id === id);
+        if (now === undefined) return null;
+        const was = (now.fields ?? {}) as Values;
+        return { feature: id, name: now.name, was, values: { ...newValues(form, null, {}), ...saved(form, was) } };
+      });
+    },
+    newFeature(kind, picks = slice().picks, chosen = slice().feature): Promise<void> {
+      return open(kind, (form, doc) => {
+        const beyond = cannotSay(form);
+        if (beyond.length > 0) {
+          ctx.patch("parts", { problem: { title: `A ${form.title.toLowerCase()} cannot be made in a dialog`, messages: [`It needs what a dialog has no way to ask for: ${beyond.join(", ").toLowerCase()}.`], hint: "Ask the agent to add it." } });
+          return null;
+        }
+        const above = doc.features.slice(0, barIndex(doc.features, slice().bar) + 1);
+        const last = above.findLast((f) => f.kind === kind);
+        const from = above.find((f) => f.id === chosen);
+        const given: Record<string, unknown> = {};
+        let left: Ref[] = picks.flatMap((t) => (t.name === "" ? [] : [{ [t.kind]: t.name }]));
+        if (from !== undefined) left.push({ feature: from.id }, ...(OF_KIND[from.kind] === undefined ? [] : [{ [OF_KIND[from.kind]!]: from.id }]));
+        for (const f of form.fields) {
+          if (f.type === "refs") {
+            // A choice that hides the field, or a field that can be left empty, does not get what was picked for another.
+            if (f.many ? f.min === 0 : !form.required.includes(f.key) && !form.rules.some((r) => r.requires.includes(f.key))) continue;
+            const fits = left.filter((r) => f.takes.includes(refTarget(r).kind)).slice(0, f.max);
+            if (fits.length === 0) continue;
+            given[f.key] = f.many ? fits : fits[0];
+            left = left.filter((r) => !fits.includes(r));
+          } else if (f.type === "profiles") {
+            // The last sketch nothing is made from yet, whether as an outline or for its points.
+            const uses = above.filter((x) => x.kind !== "sketch").map((x) => JSON.stringify(x.fields ?? {}));
+            const sketches = above.filter((x) => x.kind === "sketch");
+            const sketch = from?.kind === "sketch" ? from : (sketches.findLast((x) => !uses.some((u) => u.includes(`"${x.id}"`) || u.includes(`"${x.id}/`))) ?? sketches.at(-1));
+            if (sketch !== undefined) given[f.key] = { sketch: sketch.id, pick: f.choices[0]?.value ?? "material" };
+          } else if (f.type === "choice" && f.initial === "new_body" && f.choices.some((c) => c.value === "add") && above.some((x) => x.status === "ok" && x.fields?.["operation"] !== undefined)) given[f.key] = "add";
+        }
+        const names = new Set(doc.features.map((f) => f.name));
+        let n = 1;
+        while (names.has(`${form.title} ${n}`)) n++;
+        let values = newValues(form, (last?.fields ?? null) as Values | null, given);
+        // What was picked says how the feature is made: a plane on a face, not beside one.
+        for (const r of form.rules) {
+          const w = r.when.length === 1 ? r.when[0]! : null;
+          if (w === null || !r.requires.some((k) => given[k] !== undefined) || w.is.includes(values[w.key])) continue;
+          if (shownFields(form, values).some((f) => f.type === "refs" && given[f.key] !== undefined)) continue;
+          values = { ...values, [w.key]: w.is[0] };
+        }
+        return { feature: null, name: `${form.title} ${n}`, was: {}, values };
+      });
+    },
+    setField(key, value): void {
+      const d = slice().dialog;
+      if (d !== null) setValues({ ...d.values, [key]: value });
+    },
+    setActive(key): void {
+      patchDialog({ active: key });
+    },
+    setPreview(on): void {
+      patchDialog({ preview: on });
+    },
+    giveRefs: give,
+    giveTopo(what: readonly Topo[], toggle): boolean {
+      return give(
+        what.flatMap((t) => (t.name === "" ? [] : [{ [t.kind]: t.name }])),
+        toggle,
+      );
+    },
+    giveFeature(id): boolean {
+      const { dialog: d, doc } = slice();
+      const f = doc?.features.find((x) => x.id === id);
+      if (d === null || f === undefined || id === d.feature) return false;
+      if (give([{ feature: id }], true)) return true;
+      const own = OF_KIND[f.kind];
+      if (own !== undefined && give([{ [own]: id }], true)) return true;
+      const profiles = d.form.fields.find((x) => x.type === "profiles");
+      if (f.kind !== "sketch" || profiles === undefined) return false;
+      setValues({ ...d.values, [profiles.key]: { sketch: id, pick: "material" } });
+      return true;
+    },
+    async acceptDialog(force = false): Promise<boolean> {
+      const { dialog: d, doc, busy } = slice();
+      if (d === null || doc === null || busy) return false;
+      const missing = formProblems(d.form, d.values, units());
+      if (Object.keys(missing).length > 0) {
+        patchDialog({ pressed: true });
+        return false;
+      }
+      if (!changed(d)) {
+        close();
+        return true;
+      }
+      const n = opened;
+      const { client, projectId } = ctx.conn();
+      clearTimeout(timer);
+      ctx.patch("parts", { busy: true });
+      try {
+        const set = d.feature === null ? opOf(d, doc) : { op: "change_feature", feature: d.feature, set: changedFields(d.form, d.values, d.was, units()) };
+        const out = await client.call("part.edit", { projectId, part: d.part, ops: ops([set]), label: `${d.feature === null ? "Add" : "Change"} ${d.name}`, ...(force ? { allow_errors: true } : {}) });
+        if (!out.applied) {
+          if (n !== opened) return false;
+          const would = broken(out, doc, d.feature ?? out.features?.find((f) => f.change === "added")?.id ?? null);
+          const says = said(d, doc, out);
+          patchDialog({ asking: false, ...says, refused: { would, force: out.refused?.reason === "feature_errors" } });
+          return false;
+        }
+        const made = d.feature ?? out.features?.find((f) => f.change === "added")?.id ?? null;
+        opened++;
+        // The bar goes to just after what was added at it.
+        ctx.patch("parts", (p) => ({ dialog: null, feature: made, ...(p.bar !== null && d.feature === null && made !== null ? { bar: made, rolled: d.result ?? p.rolled } : {}) }));
+        noteLanded(ctx, out.model_hash);
+        await read();
+        return true;
+      } catch (e) {
+        if (n === opened) patchDialog({ asking: false, said: { text: message(e), fix: null, lost: [] } });
+        return false;
+      } finally {
+        ctx.patch("parts", { busy: false });
+      }
+    },
+    closeDialog: close,
+    change,
+    moveFeature(id, after): Promise<boolean> {
+      const { doc, bar } = slice();
+      const features = doc?.features ?? [];
+      const at = features.findIndex((f) => f.id === id);
+      const rest = features.filter((f) => f.id !== id);
+      if (at === -1 || rest.length === 0 || (features[at - 1]?.id ?? "") === after || id === after) return Promise.resolve(true);
+      // The bar stands after the feature that was before it, not wherever the moved one goes.
+      if (bar === id) ctx.patch("parts", { bar: features[at - 1]?.id ?? "" });
+      const place = after === "" ? { before: rest[0]!.id } : { after };
+      // A move that breaks something is still what was asked for: the list then marks what broke.
+      return change("The feature was not moved", [{ op: "move_feature", feature: id, ...place }], `Move ${nameOf(id)}`, true);
+    },
+    suppressFeature(id, off): Promise<boolean> {
+      return change(`The feature was not switched ${off ? "off" : "on"}`, [{ op: "suppress_feature", feature: id, suppressed: off }], `${off ? "Suppress" : "Unsuppress"} ${nameOf(id)}`, true);
+    },
+    renameFeature(id, name): Promise<boolean> {
+      const to = name.trim();
+      if (to === "" || to === nameOf(id)) return Promise.resolve(true);
+      return change("The feature was not renamed", [{ op: "rename_feature", feature: id, name: to }], `Rename ${nameOf(id)} to ${to}`);
+    },
+    deleteFeature(id): Promise<boolean> {
+      return change(`${nameOf(id)} was not deleted`, [{ op: "delete_feature", feature: id }], `Delete ${nameOf(id)}`);
+    },
+    setLook(on, color): Promise<boolean> {
+      return change("The appearance was not changed", [{ op: "set_appearance", on: on.map((t) => ({ [t.kind]: t.name })), ...(color === null ? {} : { look: { color } }) }], color === null ? "Clear color" : "Set color");
+    },
+  };
+}

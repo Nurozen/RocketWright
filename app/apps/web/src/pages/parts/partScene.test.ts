@@ -2,7 +2,8 @@ import { decodePartMesh } from "@rw/contracts";
 import { readFileSync } from "node:fs";
 import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
-import { buildPartScene, sectionAt, sectionPlane, sectionRange } from "./partScene.ts";
+import { boxMesh } from "../../viewport/topoFixture.ts";
+import { buildPartScene, looksOf, sectionAt, sectionPlane, sectionRange } from "./partScene.ts";
 import { DEFAULT_SECTION } from "./partsUi.ts";
 
 const wedge = () => decodePartMesh(new Uint8Array(readFileSync(new URL("../../../../../../crates/rw-part/tests/mesh/wedge.rwmesh", import.meta.url))));
@@ -51,5 +52,27 @@ describe("the part's scene", () => {
     expect(scene.section.normal.toArray().map((x) => Math.round(x) + 0)).toEqual([0, -1, 0]);
     expect(scene.section.constant).toBeCloseTo(scene.box.min.z + 1);
     scene.dispose();
+  });
+});
+
+describe("the colors of a part", () => {
+  it("are those the document gives bodies and faces, the later one winning", () => {
+    const looks = looksOf([{ on: [{ body: "f4" }, { edge: "e" }], color: "#ff0000" }, { on: [{ face: "Slab/z1" }], color: "#0000ff" }, { on: [{ body: "f4" }], roughness: 1 }]);
+    expect(looks).toEqual([
+      { kind: "body", name: "f4", color: "#ff0000" },
+      { kind: "face", name: "Slab/z1", color: "#0000ff" },
+    ]);
+    const { mesh } = boxMesh([0, 0, 0], [1, 1, 1], "Slab");
+    const scene = buildPartScene([{ body: "f4", mesh }], undefined, looks);
+    const colors = scene.solids[0]!.mesh.geometry.getAttribute("color");
+    const of = (face: string) => {
+      const v = mesh.triangles[3 * mesh.faces.find((f) => f.name === face)!.firstTriangle]!;
+      return [colors.getX(v), colors.getY(v), colors.getZ(v)];
+    };
+    expect([of("Slab/x0"), of("Slab/z1")]).toEqual([[1, 0, 0], [0, 0, 1]]);
+    scene.dispose();
+    const plain = buildPartScene([{ body: "f9", mesh }], undefined, [looks[0]!]);
+    expect(plain.solids[0]!.mesh.geometry.getAttribute("color")).toBeUndefined();
+    plain.dispose();
   });
 });

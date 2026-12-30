@@ -1,0 +1,417 @@
+/**
+ * The dialog of a feature, docked in the rail over the feature list. Its
+ * fields come from the kind's own definition (`featureForm.ts`); what it holds
+ * is tried in the view as it changes, and is written only by the tick.
+ */
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { Icon } from "../../shell/Icon.tsx";
+import { useAppState, type AppStore } from "../../state/store.ts";
+import type { FeatureDialog as Dialog } from "../../state/types.ts";
+import { displayUnit, toSource } from "../../ui/fields/units.ts";
+import { overlayOpen } from "../assembly/partOps.ts";
+import { formProblems, isRequired, refKey, refsOf, refTarget, shownFields, shownNumber, type Choice, type FormField, type Ref } from "./featureForm.ts";
+import { explain } from "./featureText.ts";
+import { kindIcon, type PartDoc } from "./model.ts";
+import { inUnits } from "./partUnits.ts";
+import { usePartsUi, type PartsUi } from "./partsUi.ts";
+import { refOptions, refWords, type RefContext } from "./refWords.ts";
+
+const NOUN: Record<string, [string, string]> = { face: ["face", "faces"], edge: ["edge", "edges"], vertex: ["corner", "corners"], body: ["body", "bodies"], feature: ["feature", "features"] };
+const PICKABLE = new Set(["face", "edge", "vertex", "body"]);
+
+/** "edges or faces", of what can be clicked on for a field. */
+function pickNoun(takes: readonly string[], many: boolean): string | null {
+  const nouns = takes.flatMap((k) => (NOUN[k] === undefined ? [] : [NOUN[k][many ? 1 : 0]]));
+  if (nouns.length === 0) return null;
+  const list = nouns.length === 1 ? nouns[0]! : `${nouns.slice(0, -1).join(", ")} or ${nouns.at(-1)!}`;
+  return many ? list : `${/^[aeiou]/.test(list) ? "an" : "a"} ${list}`;
+}
+
+/** The step of a size's arrows: finer for a small one. */
+function stepOf(n: number, dim: string, unit: { step?: number; per: number }): number {
+  if (dim === "dimensionless") return 1;
+  if (dim !== "length") return unit.step ?? 5;
+  const mm = Math.abs(n) * (1000 / unit.per);
+  const step = mm >= 10 ? 1 : mm > 1 ? 0.5 : 0.1;
+  return step * (unit.per / 1000);
+}
+
+export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui: PartsUi; dialog: Dialog; doc: PartDoc }) {
+  const units = useAppState(store, (s) => s.ui.units);
+  const busy = useAppState(store, (s) => s.parts.busy);
+  const parts = useAppState(store, (s) => s.parts.list);
+  const bar = useAppState(store, (s) => s.parts.bar);
+  const components = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
+  const { naming } = usePartsUi(ui);
+  const root = useRef<HTMLElement>(null);
+  const titleId = useId();
+  const actions = () => store.getState().parts;
+  const { form, values, said, wrong, refused } = dialog;
+
+  const at = dialog.feature === null ? (bar === null ? doc.features.length : doc.features.findIndex((f) => f.id === bar) + 1) : doc.features.findIndex((f) => f.id === dialog.feature);
+  const context: RefContext = {
+    doc,
+    above: doc.features.slice(0, at),
+    bodies: (dialog.base?.meshes ?? []).map((m) => m.body),
+    components: (components ?? []).map((c) => ({ id: c.id, name: c.name })),
+    parts: (parts ?? []).map((p) => ({ id: p.id, name: p.name })),
+    naming,
+  };
+  const problems = formProblems(form, values, units);
+  // A field still to be filled says so once the person has tried to finish, or has typed something that will not do.
+  const complaint = (f: FormField): string | null => wrong[f.key] ?? (problems[f.key] !== undefined && (dialog.pressed === true || (f.type === "quantity" && String(values[f.key] ?? "").trim() !== "")) ? problems[f.key]! : null);
+
+  // The first field that is typed into has the focus, so a size can be typed at once.
+  useEffect(() => {
+    const el = root.current;
+    (el?.querySelector<HTMLElement>(".rw-feature-field__input") ?? el)?.focus({ preventScroll: true });
+    // A size that is there is replaced by typing.
+    if (el?.contains(document.activeElement) === true && document.activeElement instanceof HTMLInputElement) document.activeElement.select();
+  }, [dialog.kind, dialog.feature]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || e.isComposing || (e.key !== "Enter" && e.key !== "Escape") || overlayOpen(document)) return;
+      const el = e.target instanceof Element ? e.target : null;
+      const inside = root.current?.contains(el) === true;
+      // Another field, the chat's for one, keeps its own keys; so does a button that Enter presses.
+      if (!inside && el?.closest('input, textarea, select, [contenteditable="true"]') != null) return;
+      if (e.key === "Enter" && el?.closest("button, a, select, summary, [role='option'], [role^='menuitem']") != null) return;
+      e.preventDefault();
+      if (e.key === "Escape") store.getState().parts.closeDialog();
+      else void store.getState().parts.acceptDialog();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [store]);
+
+  // Beside the size that will do, where there is one.
+  const atField = said?.fix != null && shownFields(form, values).some((f) => f.key === said.fix!.field);
+  const near = (point: readonly [number, number, number]): string | null => {
+    const edge = naming?.edgeAt(point) ?? null;
+    if (edge === null) return null;
+    // As the dialog's own list calls it.
+    const held = form.fields.flatMap((f) => (f.type === "refs" ? refsOf(values[f.key]) : [])).find((r) => refKey(r) === `edge ${edge}`);
+    return inUnits(refWords(held ?? { edge }, context), units);
+  };
+  const text = said === null ? "" : said.message == null ? said.text : explain({ ...said, lost: said.lost }, { fields: values, title: (key) => form.fields.find((f) => f.key === key)?.title ?? key, near }, doc).text;
+  const why = said === null ? null : <Why text={text} fix={atField ? said.fix : null} use={(field, value) => actions().setField(field, value)} />;
+  const lost = new Set((said?.lost ?? []).map((l) => `${l.kind} ${l.name}`));
+  const missing = Object.keys(problems).length > 0;
+  const ready = !missing && said === null && Object.keys(wrong).length === 0;
+  return (
+    <section
+      ref={root}
+      className="rw-feature-dialog"
+      role="group"
+      aria-labelledby={titleId}
+      tabIndex={-1}
+      data-testid="parts.dialog"
+      data-kind={dialog.kind}
+      data-feature={dialog.feature ?? undefined}
+      data-state={dialog.asking ? "trying" : missing ? "incomplete" : ready ? "ready" : "failed"}
+    >
+      <header className="rw-feature-dialog__head">
+        <Icon name={kindIcon(dialog.kind)} size={20} />
+        <h2 id={titleId} className="rw-feature-dialog__title" title={form.help}>
+          {dialog.name}
+        </h2>
+        <button type="button" className="rw-icon-button rw-feature-dialog__cancel" data-testid="parts.dialog.cancel" aria-label="Cancel" title="Cancel (Escape)" onClick={() => actions().closeDialog()}>
+          <Icon name="close" size={16} />
+        </button>
+        <button type="button" className="rw-feature-dialog__accept" data-testid="parts.dialog.accept" aria-label="Accept" title="Accept (Enter)" aria-disabled={busy ? true : undefined} onClick={() => void actions().acceptDialog()}>
+          <Icon name={busy ? "spinner" : "check"} size={18} className={busy ? "rw-spin" : undefined} />
+        </button>
+      </header>
+      <div className="rw-feature-dialog__body">
+        {shownFields(form, values).map((f) => (
+          <Field key={f.key} store={store} field={f} value={values[f.key]} context={context} active={dialog.active === f.key} required={isRequired(form, values, f.key)} complaint={complaint(f)} lost={lost} missing={said?.lost ?? []}>
+            {said?.fix?.field === f.key ? why : null}
+          </Field>
+        ))}
+        {form.beyond.length > 0 && dialog.kind === "sketch" && <p className="rw-feature-dialog__note">What is drawn in it stays as it is. Ask the agent to change the drawing.</p>}
+        {!atField && why}
+        {refused !== null && refused.force && (
+          <div className="rw-feature-dialog__said" role="alert" data-testid="parts.dialog.refused">
+            {refused.would.length > 0 ? <Icon name="alert" size={18} /> : null}
+            <div>
+              {refused.would.length > 0 && (
+                <>
+                  <p>It would leave {refused.would.length === 1 ? "a later feature" : `${refused.would.length} later features`} broken.</p>
+                  {refused.would.map((w) => (
+                    <p key={w}>{w}</p>
+                  ))}
+                </>
+              )}
+              <button type="button" className="rw-part-link" data-testid="parts.dialog.force" onClick={() => void actions().acceptDialog(true)}>
+                Apply it with the {refused.would.length > 1 ? "errors" : "error"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+      <footer className="rw-feature-dialog__foot">
+        <button type="button" role="switch" className="rw-switch" data-testid="parts.dialog.preview" aria-checked={dialog.preview} onClick={() => actions().setPreview(!dialog.preview)}>
+          Preview
+          {dialog.asking && !missing && <Icon name="spinner" size={14} className="rw-spin" label="Trying it" />}
+          <span className="rw-switch__track" aria-hidden>
+            <span className="rw-switch__thumb" />
+          </span>
+        </button>
+      </footer>
+    </section>
+  );
+}
+
+/** Why it does not build, and the size that does. */
+function Why({ text, fix, use }: { text: string; fix: { field: string; value: string } | null; use: (field: string, value: string) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Newer browsers hand back a promise, which is no clean-up.
+    box.current?.scrollIntoView?.({ block: "nearest" });
+  }, [text]);
+  return (
+    <div ref={box} className="rw-feature-dialog__said" role="alert" data-testid="parts.dialog.said">
+      <Icon name="alert" size={18} />
+      <div>
+        <p>{text}</p>
+        {fix !== null && (
+          <button type="button" className="rw-part-link" data-testid="parts.dialog.fix" onClick={() => use(fix.field, fix.value)}>
+            Use {fix.value}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface FieldProps {
+  children?: ReactNode;
+  store: AppStore;
+  field: FormField;
+  value: unknown;
+  context: RefContext;
+  active: boolean;
+  required: boolean;
+  complaint: string | null;
+  lost: ReadonlySet<string>;
+  missing: NonNullable<Dialog["said"]>["lost"];
+}
+
+function Field(props: FieldProps) {
+  const { store, field, value, complaint } = props;
+  const errorId = useId();
+  const set = (v: unknown) => store.getState().parts.setField(field.key, v);
+  const error =
+    complaint === null ? null : (
+      <span id={errorId} className="rw-feature-field__error" role="alert" data-testid="parts.dialog.error">
+        {complaint}
+      </span>
+    );
+  const frame = (control: ReactNode) => (
+    <div className="rw-feature-field" data-testid="parts.dialog.field" data-field={field.key} data-type={field.type} data-invalid={complaint !== null || props.children != null ? "true" : undefined} title={field.help === "" ? undefined : field.help}>
+      {control}
+      {error}
+      {props.children}
+    </div>
+  );
+  if (field.type === "flag") {
+    return frame(
+      <label className="rw-feature-field__flag">
+        <input type="checkbox" checked={value === true} aria-label={field.title} onChange={(e) => set(e.currentTarget.checked)} />
+        {field.title}
+      </label>,
+    );
+  }
+  if (field.type === "choice") {
+    return frame(
+      <label className="rw-feature-field__row">
+        <span className="rw-feature-field__label">{field.title}</span>
+        <Choices choices={field.choices} value={String(value ?? "")} onChange={set} />
+      </label>,
+    );
+  }
+  if (field.type === "quantity") return frame(<Size {...props} field={field} errorId={complaint === null ? undefined : errorId} />);
+  if (field.type === "profiles") return frame(<Profiles {...props} field={field} />);
+  return frame(<Refs {...props} field={field} />);
+}
+
+function Choices({ choices, value, onChange }: { choices: readonly Choice[]; value: string; onChange: (v: string) => void }) {
+  return (
+    <span className="rw-select rw-select--native">
+      <select value={value} title={choices.find((c) => c.value === value)?.help} onChange={(e) => onChange(e.currentTarget.value)}>
+        {choices.map((c) => (
+          <option key={c.value} value={c.value}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+      <Icon name="chevron-down" size={14} />
+    </span>
+  );
+}
+
+function Size({ store, field, value, errorId }: FieldProps & { field: FormField & { type: "quantity" }; errorId: string | undefined }) {
+  const units = useAppState(store, (s) => s.ui.units);
+  const typed = String(value ?? "");
+  const set = (v: string) => store.getState().parts.setField(field.key, v);
+  const step = (way: 1 | -1): void => {
+    const now = shownNumber(typed, field.dim, units);
+    if (now === null) return;
+    const by = stepOf(now, field.dim, displayUnit(field.dim, units));
+    const next = Number((Math.round(now / by + way) * by).toFixed(6));
+    if (field.positive && next <= 0) return;
+    set(String(toSource(next, field.dim === "dimensionless" ? undefined : field.dim, units)));
+  };
+  const steps = shownNumber(typed, field.dim, units) !== null;
+  return (
+    <label className="rw-feature-field__row">
+      <span className="rw-feature-field__label">{field.title}</span>
+      <span className="rw-feature-field__size">
+        <input
+          className="rw-feature-field__input"
+          aria-label={field.title}
+          aria-invalid={errorId !== undefined ? true : undefined}
+          aria-describedby={errorId}
+          value={typed}
+          title={typed.length > 14 ? typed : undefined}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => set(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            const way = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
+            if (way === 0) return;
+            e.preventDefault();
+            step(way);
+          }}
+        />
+        {steps && (
+          <span className="rw-feature-field__steps" aria-hidden>
+            {([1, -1] as const).map((way) => (
+              <button key={way} type="button" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => step(way)}>
+                <Icon name={way === 1 ? "chevron-up" : "chevron-down"} size={12} />
+              </button>
+            ))}
+          </span>
+        )}
+      </span>
+    </label>
+  );
+}
+
+function Profiles({ store, field, value, context }: FieldProps & { field: FormField & { type: "profiles" } }) {
+  const { sketch = "", pick = "material", regions } = (value ?? {}) as { sketch?: string; pick?: string; regions?: unknown[] };
+  const set = (v: unknown) => store.getState().parts.setField(field.key, v);
+  const sketches = context.above.filter((f) => f.kind === "sketch");
+  const gone = sketch !== "" && !sketches.some((f) => f.id === sketch);
+  // Single regions are chosen where the sketch is drawn; those the feature has stay chosen.
+  const choices = field.choices.filter((c) => c.value !== "regions" || regions !== undefined).map((c) => (c.value === "regions" ? { ...c, label: `${regions!.length} chosen ${regions!.length === 1 ? "region" : "regions"}` } : c));
+  return (
+    <>
+      <label className="rw-feature-field__row">
+        <span className="rw-feature-field__label">Sketch</span>
+        <span className="rw-select rw-select--native">
+          <select aria-label="Sketch" value={sketch} onChange={(e) => set({ sketch: e.currentTarget.value, pick: pick === "regions" ? "material" : pick })}>
+            {(sketch === "" || gone) && <option value={sketch}>{gone ? "A sketch that was deleted" : "Choose a sketch"}</option>}
+            {sketches.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+          <Icon name="chevron-down" size={14} />
+        </span>
+      </label>
+      {sketch !== "" && (
+        <label className="rw-feature-field__row">
+          <span className="rw-feature-field__label">Regions</span>
+          <Choices choices={choices} value={pick} onChange={(v) => set({ sketch, pick: v, ...(v === "regions" ? { regions } : {}) })} />
+        </label>
+      )}
+    </>
+  );
+}
+
+function Refs({ store, field, value, context, active, required, lost, missing }: FieldProps & { field: FormField & { type: "refs" } }) {
+  const units = useAppState(store, (s) => s.ui.units);
+  const refs = refsOf(value);
+  const parts = () => store.getState().parts;
+  const put = (next: readonly Ref[]) => parts().setField(field.key, field.many ? next : (next.at(-1) ?? null));
+  const options = refOptions(field.takes, field.many, context);
+  const held = new Set(refs.map(refKey));
+  const free = options.filter((o) => o.refs.some((r) => !held.has(refKey(r))));
+  const noun = pickNoun(field.takes, field.many);
+  const words = (r: Ref): string => inUnits(refWords(r, context), units);
+  const canPick = field.takes.some((k) => PICKABLE.has(k));
+  const hint =
+    refs.length > 0 ? null : noun === null || !active ? (required ? "Still to be chosen" : field.many ? "Every one it meets" : "None") : field.takes.includes("feature") ? "Pick features in the list" : `Pick ${noun} in the view`;
+  return (
+    <div className="rw-feature-refs" role="group" aria-label={field.title} data-active={active ? "true" : undefined} onFocus={() => !active && parts().setActive(field.key)}>
+      <button type="button" className="rw-feature-refs__head" aria-pressed={active} title={canPick ? "What is picked in the view goes here" : undefined} onClick={() => parts().setActive(field.key)}>
+        {field.title}
+        {field.many && refs.length > 0 && ` · ${refs.length} selected`}
+      </button>
+      <ul className="rw-feature-refs__list">
+        {refs.map((r) => {
+          const { kind, name } = refTarget(r);
+          const gone = lost.has(`${kind} ${name}`);
+          const instead = missing.find((l) => l.kind === kind && l.name === name)?.candidates ?? [];
+          return (
+            <li key={refKey(r)} className="rw-feature-refs__item" data-testid="parts.dialog.ref" data-lost={gone ? "true" : undefined} title={words(r)}>
+              <span className="rw-feature-refs__words">
+                {words(r)}
+                {gone && <span className="rw-feature-refs__gone">No longer there</span>}
+                {gone && instead.length > 0 && (
+                  <span className="rw-select rw-select--native">
+                    <select
+                      aria-label={`Use instead of ${words(r)}`}
+                      data-testid="parts.dialog.instead"
+                      value=""
+                      onChange={(e) => {
+                        const to = e.currentTarget.value;
+                        put(refs.map((x) => (refKey(x) === refKey(r) ? { [kind]: to } : x)));
+                      }}
+                    >
+                      <option value="">Use instead…</option>
+                      {instead.map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {inUnits(context.naming?.of(kind, c.name) ?? c.label.replace(/ from `[^`]*`/g, ""), units)}
+                        </option>
+                      ))}
+                    </select>
+                    <Icon name="chevron-down" size={14} />
+                  </span>
+                )}
+              </span>
+              <button type="button" className="rw-feature-refs__drop" aria-label={`Remove ${words(r)}`} onClick={() => put(refs.filter((x) => refKey(x) !== refKey(r)))}>
+                <Icon name="close" size={14} />
+              </button>
+            </li>
+          );
+        })}
+        {hint !== null && <li className="rw-feature-refs__hint">{hint}</li>}
+      </ul>
+      {free.length > 0 && (
+        <span className="rw-select rw-select--native rw-feature-refs__add">
+          <select
+            aria-label={`Add to ${field.title}`}
+            data-testid="parts.dialog.add"
+            value=""
+            onChange={(e) => {
+              const o = free[Number(e.currentTarget.value)];
+              if (o !== undefined) put(field.many ? [...refs, ...o.refs.filter((r) => !held.has(refKey(r)))].slice(-field.max) : o.refs);
+            }}
+          >
+            <option value="">{field.many ? "Add by name…" : refs.length > 0 ? "Choose another…" : "Choose by name…"}</option>
+            {free.map((o, i) => (
+              <option key={o.refs.map(refKey).join()} value={i}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <Icon name="chevron-down" size={14} />
+        </span>
+      )}
+    </div>
+  );
+}
