@@ -11,9 +11,9 @@ use rw_part::document::RefKind;
 use rw_part::mesh::MeshFile;
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
 use rw_part::worker::{
-    BuildPart, CadError, CadErrorCode, Call, DeadlineClass, ExportPart, FeatureStatus, Hello,
-    HelloReply, MeasurePart, Output, PROBE_CUBE_MM, PartBuilt, PartFormat, PartSource, PickPart,
-    Reply, ReplyBody, Request, Target,
+    BuildPart, CadError, CadErrorCode, Call, CheckPlate, DeadlineClass, ExportPart, FeatureStatus,
+    Hello, HelloReply, MeasurePart, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt, PartFormat,
+    PartSource, PickPart, Reply, ReplyBody, Request, Target,
 };
 
 struct Worker {
@@ -388,6 +388,32 @@ fn a_part_is_measured_picked_and_exported() {
         rest = after;
     }
     assert!(rest.is_empty() && said.files.len() == 2);
+    // The cut left two blocks, each of which is a plate, and the outline of one.
+    let check = |body: &str| {
+        Call::CheckPlate(Box::new(CheckPlate {
+            part: part(PARTED),
+            body: body.into(),
+        }))
+    };
+    let Output::Plate(said) = worker.ask(8, check(&made.bodies[0].name)) else {
+        panic!("not checked")
+    };
+    let plate = said.plate.unwrap();
+    assert!((plate.thickness - 10.0).abs() < 1e-9, "{plate:?}");
+    let outline = |face: &str| {
+        Call::OutlineFace(Box::new(OutlineFace {
+            part: part(PARTED),
+            face: face.into(),
+        }))
+    };
+    let Output::Outline(o) = worker.ask(9, outline(&plate.face)) else {
+        panic!("no outline")
+    };
+    assert_eq!((o.loops.len(), o.loops[0].curves.len()), (1, 4));
+    for call in [check("f99"), outline("f99:top")] {
+        let e = worker.try_ask(10, call).unwrap_err();
+        assert_eq!(e.code, CadErrorCode::BadRequest);
+    }
     // A part with no body has no file.
     let nothing = "format = 1\nname = \"Nothing\"\n";
     let empty = export(nothing, PartFormat::Mesh { chord_mm: 0.5 });

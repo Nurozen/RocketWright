@@ -17,11 +17,15 @@
 #[cfg(feature = "doubles")]
 pub mod double;
 mod error;
+mod flat;
 pub mod frame;
 mod part;
 mod serve;
 
 pub use error::{CadError, CadErrorCode};
+pub use flat::{
+    CheckPlate, FaceOutline, OutlineCurve, OutlineFace, OutlineLoop, Plate, PlateCheck,
+};
 pub use part::{
     BodyMesh, BodyReport, BuildPart, Candidate, ExportPart, ExportedPart, FeatureReport,
     FeatureStatus, LostReference, MESH_CHORD_MM, MeasurePart, Measurement, Named, PICK_MM,
@@ -34,7 +38,7 @@ use serde::{Deserialize, Serialize};
 
 /// Version of everything in this module except [`Hello`] and [`HelloReply`],
 /// whose shape must not change: they are how two versions find out they differ.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// The only environment variables a worker keeps. The kernel's libraries read
 /// theirs (thread counts, tuning switches), and a part must not depend on whose
@@ -140,6 +144,12 @@ pub enum Call {
     /// still written, as the others make it: the session decides whether to
     /// ask.
     ExportPart(Box<ExportPart>),
+    /// Answers [`Output::Plate`]. A body that is no plate is an answer; a name
+    /// that is not in the part is a [`CadErrorCode::BadRequest`].
+    CheckPlate(Box<CheckPlate>),
+    /// Answers [`Output::Outline`]. A face that is not there or not flat is a
+    /// [`CadErrorCode::BadRequest`].
+    OutlineFace(Box<OutlineFace>),
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -157,6 +167,8 @@ impl Call {
             Call::MeasurePart(_) => "measure_part",
             Call::PickPart(_) => "pick_part",
             Call::ExportPart(_) => "export_part",
+            Call::CheckPlate(_) => "check_plate",
+            Call::OutlineFace(_) => "outline_face",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -231,6 +243,8 @@ pub enum Output {
     Picked(Picked),
     /// Its payload is the files of [`PartExported::files`].
     PartExported(PartExported),
+    Plate(PlateCheck),
+    Outline(FaceOutline),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,

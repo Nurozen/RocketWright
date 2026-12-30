@@ -3,6 +3,7 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod examples;
+mod flat;
 mod kinds;
 mod look;
 mod mesh;

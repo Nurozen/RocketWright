@@ -230,6 +230,28 @@ caller is told is made from the definitions here and never written twice:
 When a part is built, and what happens when that fails:
 [project-session.md](project-session.md#custom-parts-sessionparts).
 
+## What the CAD worker can be asked
+
+`rw_part::worker` has every request and what its answer means; how the program
+is started and limited is in [environment.md](environment.md). This is what a
+caller has to know beyond the types.
+
+- **A request carries the whole part** (`BuildPart`), not a handle. The worker
+  keeps the last few it built and finds them by the request, so asking about a
+  part that was just built costs only the question.
+- **`check_plate`** says whether a body is a plate and how thick. Ask it before
+  a DXF or an SVG: only of a plate does one outline say everything. `why` is
+  written for people and can be passed on.
+- **`outline_face`** gives a flat face as lines, arcs, circles and B-splines, in
+  the axes of a sketch on that face, the outer loop first. For a plate ask for
+  `Plate.face`. Nothing is sampled: a writer that has no splines (DXF R12)
+  samples them itself, to its own tolerance. The order of the loops and where
+  each starts are the kernel's, the same for the same part.
+- **The stand-in** (`worker::double`) answers all of them with made-up shapes.
+  `double::answer_to` takes any question about finished parts, so a program that
+  plays the worker needs an arm of its own only for builds, which can hang or
+  crash on request.
+
 ## In the app
 
 The Parts page (`app/apps/web/src/pages/parts/`, state in

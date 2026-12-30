@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use rw_cad::{Built, Fault, Status, build, result};
-use rw_part::document::{PartDoc, Reference, parse, path_of};
+use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
 use rw_part::worker::{
-    Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, ExportPart, ExportedPart,
-    FeatureReport, FeatureStatus, MESH_CHORD_MM, MeasurePart, Output, PartBuilt, PartExported,
-    PartFormat, PartWarning, PickPart, Picked, Target,
+    Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, CheckPlate, ExportPart,
+    ExportedPart, FeatureReport, FeatureStatus, MESH_CHORD_MM, MeasurePart, OutlineFace, Output,
+    PartBuilt, PartExported, PartFormat, PartWarning, PickPart, Picked, Target,
 };
 
 use crate::clock;
@@ -143,6 +143,19 @@ impl Parts {
         let part = self.part(&request.part)?;
         let found = part.built.pick(request.what, request.at).map_err(refused)?;
         Ok((Output::Picked(Picked { found }), Vec::new()))
+    }
+
+    pub fn plate(&mut self, request: &CheckPlate) -> Answer {
+        let part = self.part(&request.part)?;
+        let found = part.built.plate(&request.body).map_err(refused)?;
+        Ok((Output::Plate(found), Vec::new()))
+    }
+
+    pub fn outline(&mut self, request: &OutlineFace) -> Answer {
+        let part = self.part(&request.part)?;
+        let face = Reference::new(RefKind::Face, &request.face);
+        let found = part.built.outline(&face).map_err(refused)?;
+        Ok((Output::Outline(found), Vec::new()))
     }
 
     pub fn export(&mut self, request: &ExportPart) -> Answer {

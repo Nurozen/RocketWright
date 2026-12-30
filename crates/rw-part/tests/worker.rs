@@ -6,8 +6,8 @@ use std::io::Cursor;
 use rw_part::document::RefKind;
 use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame, write_frame};
 use rw_part::worker::{
-    CadError, CadErrorCode, Call, DeadlineClass, Hello, HelloReply, Identity, KernelInfo, Output,
-    PROTOCOL, Reply, ReplyBody, Request, TestCall, double, serve,
+    CadError, CadErrorCode, Call, CheckPlate, DeadlineClass, Hello, HelloReply, Identity,
+    KernelInfo, OutlineCurve, Output, PROTOCOL, Reply, ReplyBody, Request, TestCall, double, serve,
 };
 use serde_json::{Value, json};
 
@@ -354,20 +354,20 @@ fn measuring_and_exporting_on_the_wire() {
         asked["part"] = part.clone();
         let request: Request = serde_json::from_value(asked.clone()).unwrap();
         assert_eq!(serde_json::to_value(&request).unwrap(), asked);
-        let output = match request.call {
-            Call::MeasurePart(m) => Output::Measured(double::measure(&m).unwrap()),
-            Call::PickPart(p) => Output::Picked(double::pick(&p)),
-            Call::ExportPart(e) => {
-                let (said, files) = double::export(&e);
-                let bytes: u64 = said.files.iter().map(|f| f.bytes).sum();
-                assert_eq!(files.len() as u64, bytes);
-                Output::PartExported(said)
+        let answer = double::answer_to(&request.call).unwrap();
+        let body = match answer {
+            Ok((output, files)) => {
+                if let Output::PartExported(said) = &output {
+                    let bytes: u64 = said.files.iter().map(|f| f.bytes).sum();
+                    assert_eq!(files.len() as u64, bytes);
+                }
+                ReplyBody::Result(output)
             }
-            other => panic!("{other:?}"),
+            Err(e) => ReplyBody::Error(e),
         };
         let reply = Reply {
             id: request.id,
-            body: ReplyBody::Result(output),
+            body,
         };
         assert_eq!(serde_json::to_value(&reply).unwrap(), exchange["reply"]);
         assert_eq!(
@@ -375,4 +375,71 @@ fn measuring_and_exporting_on_the_wire() {
             reply
         );
     }
+}
+
+/// A spline's knots, points and weights all turn round with it, and no other
+/// curve loses its shape.
+#[test]
+fn a_curve_run_the_other_way_is_the_same_curve() {
+    let all = [
+        OutlineCurve::Line {
+            from: [0.0, 0.0],
+            to: [2.0, 1.0],
+        },
+        OutlineCurve::Arc {
+            from: [1.0, 0.0],
+            to: [0.0, 1.0],
+            center: [0.0, 0.0],
+            radius: 1.0,
+            ccw: true,
+        },
+        OutlineCurve::Circle {
+            center: [3.0, 0.0],
+            radius: 1.0,
+            ccw: false,
+        },
+        OutlineCurve::Spline {
+            degree: 2,
+            knots: vec![1.0, 1.0, 1.0, 2.0, 4.0, 4.0, 4.0],
+            points: vec![[0.0, 0.0], [1.0, 1.0], [2.0, 0.0], [3.0, 5.0]],
+            weights: vec![1.0, 0.5, 2.0, 1.0],
+        },
+    ];
+    for c in all {
+        let [from, to] = c.ends();
+        let back = c.clone().reversed();
+        assert_eq!(back.ends(), [to, from]);
+        assert_ne!(back, c);
+        if let OutlineCurve::Spline { knots, .. } = &back {
+            assert_eq!(knots, &[1.0, 1.0, 1.0, 3.0, 4.0, 4.0, 4.0]);
+        }
+        assert_eq!(back.reversed(), c);
+    }
+}
+
+/// The recorded part is round at an edge; without that it is a plate.
+#[test]
+fn the_stand_in_has_plates_too() {
+    let wire: Value = serde_json::from_str(include_str!("data/build_part.json")).unwrap();
+    let mut request: Request = serde_json::from_value(wire["request"].clone()).unwrap();
+    let Call::BuildPart(part) = &mut request.call else {
+        panic!("not a build")
+    };
+    let (before, fillet) = part
+        .part
+        .document
+        .rsplit_once("suppressed = false")
+        .unwrap();
+    part.part.document = format!("{before}suppressed = true{fillet}");
+    let ask = |body: &str| {
+        let part = (**part).clone();
+        let body = body.to_owned();
+        double::answer_to(&Call::CheckPlate(Box::new(CheckPlate { part, body }))).unwrap()
+    };
+    let Ok((Output::Plate(said), _)) = ask("f6") else {
+        panic!("not checked")
+    };
+    let plate = said.plate.unwrap();
+    assert!(plate.thickness > 0.0 && plate.face != plate.opposite);
+    assert_eq!(ask("f7").unwrap_err().code, CadErrorCode::BadRequest);
 }

@@ -7,6 +7,7 @@
 pub mod build;
 mod facet;
 pub mod fault;
+mod flat;
 mod label;
 mod look;
 mod mesh;

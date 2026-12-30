@@ -100,5 +100,132 @@
         ]
       }
     }
+  },
+  {
+    "request": {
+      "id": 12,
+      "deadline": "call",
+      "kind": "check_plate",
+      "part": null,
+      "body": "f6"
+    },
+    "reply": {
+      "id": 12,
+      "result": {
+        "kind": "plate",
+        "why": "a round face is not square to its flat faces"
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 13,
+      "deadline": "call",
+      "kind": "outline_face",
+      "part": null,
+      "face": "f6/end"
+    },
+    "reply": {
+      "id": 13,
+      "result": {
+        "kind": "outline",
+        "frame": {
+          "origin": [
+            0.0,
+            0.0,
+            3.1244
+          ],
+          "x": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "z": [
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "loops": [
+          {
+            "curves": [
+              {
+                "type": "line",
+                "from": [
+                  0.0,
+                  0.0
+                ],
+                "to": [
+                  3.1244,
+                  0.0
+                ]
+              },
+              {
+                "type": "line",
+                "from": [
+                  3.1244,
+                  0.0
+                ],
+                "to": [
+                  3.1244,
+                  3.1244
+                ]
+              },
+              {
+                "type": "line",
+                "from": [
+                  3.1244,
+                  3.1244
+                ],
+                "to": [
+                  0.0,
+                  3.1244
+                ]
+              },
+              {
+                "type": "line",
+                "from": [
+                  0.0,
+                  3.1244
+                ],
+                "to": [
+                  0.0,
+                  0.0
+                ]
+              }
+            ]
+          },
+          {
+            "curves": [
+              {
+                "type": "circle",
+                "center": [
+                  1.5622,
+                  1.5622
+                ],
+                "radius": 0.7811,
+                "ccw": false
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 14,
+      "deadline": "call",
+      "kind": "outline_face",
+      "part": null,
+      "face": "f6/side"
+    },
+    "reply": {
+      "id": 14,
+      "error": {
+        "code": "cad_bad_request",
+        "message": "`f6/side` is not flat"
+      }
+    }
   }
 ]

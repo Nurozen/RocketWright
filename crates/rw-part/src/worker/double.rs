@@ -17,9 +17,11 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use super::{
-    BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Candidate, ExportPart, ExportedPart,
-    FeatureReport, FeatureStatus, LostReference, MeasurePart, Measurement, Named, PICK_MM,
-    PartBuilt, PartExported, PartFormat, PartSummary, PartWarning, PickPart, Picked, Target,
+    Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Call, Candidate, CheckPlate,
+    ExportPart, ExportedPart, FaceOutline, FeatureReport, FeatureStatus, LostReference,
+    MeasurePart, Measurement, Named, OutlineCurve, OutlineFace, OutlineLoop, Output, PICK_MM,
+    PartBuilt, PartExported, PartFormat, PartSummary, PartWarning, PickPart, Picked, Plate,
+    PlateCheck, Target,
 };
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
@@ -285,6 +287,30 @@ fn mesh(b: &BodyReport) -> Vec<u8> {
     out.encode().unwrap_or_default()
 }
 
+/// What the stand-in answers to a question about finished parts: every call but
+/// [`Call::BuildPart`], which can misbehave ([`Act`]), and those that are about
+/// the worker itself. `None` for these.
+#[must_use]
+pub fn answer_to(call: &Call) -> Option<Answer> {
+    let plain = |output| Ok((output, Vec::new()));
+    Some(match call {
+        Call::MeasurePart(r) => measure(r).map(|m| (Output::Measured(m), Vec::new())),
+        Call::PickPart(r) => plain(Output::Picked(pick(r))),
+        Call::ExportPart(r) => {
+            let (said, files) = export(r);
+            Ok((Output::PartExported(said), files))
+        }
+        Call::CheckPlate(r) => plate(r).map(|p| (Output::Plate(p), Vec::new())),
+        Call::OutlineFace(r) => outline(r).map(|o| (Output::Outline(o), Vec::new())),
+        _ => return None,
+    })
+}
+
+fn no_such(name: &str) -> CadError {
+    let what = format!("the part has no `{name}`");
+    CadError::new(CadErrorCode::BadRequest, what)
+}
+
 fn whole(request: &BuildPart) -> PartBuilt {
     match build(request) {
         Act::Answer(b) | Act::Slow(_, b) => *b,
@@ -305,12 +331,7 @@ pub fn measure(request: &MeasurePart) -> Result<Measurement, CadError> {
             .map(|b| (b.min, None));
         let named = built.named.iter().find(|n| n.name == t.name);
         body.or_else(|| named.and_then(|n| n.at.map(|at| (at, Some(n)))))
-            .ok_or_else(|| {
-                CadError::new(
-                    CadErrorCode::BadRequest,
-                    format!("the part has no `{}`", t.name),
-                )
-            })
+            .ok_or_else(|| no_such(&t.name))
     };
     let (at, first) = find(&request.a)?;
     let mut out = Measurement::default();
@@ -387,4 +408,74 @@ pub fn export(request: &ExportPart) -> (PartExported, Vec<u8>) {
             (PartExported { files: vec![file] }, text.into_bytes())
         }
     }
+}
+
+/// Whether a body is a plate: one with a fillet on it is none, any other is as
+/// thick as its cube, between the two flat faces of its first feature.
+///
+/// # Errors
+/// When the part has no such body.
+pub fn plate(request: &CheckPlate) -> Result<PlateCheck, CadError> {
+    let built = whole(&request.part);
+    let body = built.bodies.iter().find(|b| b.name == request.body);
+    let body = body.ok_or_else(|| no_such(&request.body))?;
+    let part = &request.part.part;
+    let rounded = parse(&path_of(&part.id), &part.document).is_ok_and(|doc| {
+        (doc.features.iter()).any(|f| f.kind == FeatureKind::Fillet && !f.suppressed)
+    });
+    if rounded {
+        return Ok(PlateCheck {
+            plate: None,
+            why: Some("a round face is not square to its flat faces".to_owned()),
+        });
+    }
+    Ok(PlateCheck {
+        plate: Some(Plate {
+            thickness: body.max[2] - body.min[2],
+            face: format!("{}/end", body.name),
+            opposite: format!("{}/start", body.name),
+        }),
+        why: None,
+    })
+}
+
+/// The outline of a flat face: the square of its body's cube, with a round hole
+/// in the middle.
+///
+/// # Errors
+/// When the part has no such face, or it is round.
+pub fn outline(request: &OutlineFace) -> Result<FaceOutline, CadError> {
+    let built = whole(&request.part);
+    let face = (built.named.iter()).find(|n| n.kind == RefKind::Face && n.name == request.face);
+    let face = face.ok_or_else(|| no_such(&request.face))?;
+    if face.shape.as_deref() != Some("plane") {
+        let what = format!("`{}` is not flat", request.face);
+        return Err(CadError::new(CadErrorCode::BadRequest, what));
+    }
+    let body = built.bodies.iter().find(|b| b.name == face.body);
+    let body = body.ok_or_else(|| no_such(&face.body))?;
+    let ([x0, y0, _], [x1, y1, z]) = (body.min, body.max);
+    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let around = (0..4).map(|i| OutlineCurve::Line {
+        from: corners[i],
+        to: corners[(i + 1) % 4],
+    });
+    let hole = OutlineCurve::Circle {
+        center: [(x0 + x1) / 2.0, (y0 + y1) / 2.0],
+        radius: (x1 - x0) / 4.0,
+        ccw: false,
+    };
+    Ok(FaceOutline {
+        frame: PartFrame {
+            origin: [0.0, 0.0, z],
+            x: [1.0, 0.0, 0.0],
+            z: [0.0, 0.0, 1.0],
+        },
+        loops: vec![
+            OutlineLoop {
+                curves: around.collect(),
+            },
+            OutlineLoop { curves: vec![hole] },
+        ],
+    })
 }
