@@ -5,7 +5,7 @@ use rw_units::DimKind;
 use super::*;
 use crate::expr::{Scope, Val};
 use crate::source::{PART_LOCK, parse_lock, parse_source};
-use crate::types::{EvalPart, PartFrame, PartNames, PartStatus, SourceSet};
+use crate::types::{Appearance, EvalPart, PartFrame, PartLook, PartNames, PartStatus, SourceSet};
 use crate::{EvalOptions, EvaluatedModel, eval, eval_with_parts};
 
 pub(super) const ROCKET: &str = r#"
@@ -81,6 +81,7 @@ pub(super) fn row(key: &str) -> PartRow {
             },
         )]
         .into(),
+        looks: Vec::new(),
         names: PartNames {
             count: 63,
             hash: "ab".into(),
@@ -106,7 +107,34 @@ pub(super) fn key(rocket_text: &str, lock: &PartLock, id: &str) -> String {
 #[test]
 fn the_file_reads_back_and_is_one_text() {
     let mut part = sled();
-    part.put_row(row(&"2".repeat(64)));
+    let mut painted = row(&"2".repeat(64));
+    let all = Appearance {
+        preset: None,
+        color: Some("#f4f4f0".into()),
+        roughness: Some(0.5),
+        metalness: Some(0.0),
+        transmission: Some(0.9),
+        refractive_index: Some(1.49),
+        tint: Some("#e8f0ff".into()),
+        emission: Some("#fff2d8".into()),
+        emission_strength: Some(3.0),
+    };
+    painted.looks = vec![
+        PartLook {
+            bodies: vec!["f18".into()],
+            faces: Vec::new(),
+            look: all,
+        },
+        PartLook {
+            bodies: Vec::new(),
+            faces: vec!["f2:end".into(), "f2:end@f3(1,2)#[f1:side:l1]".into()],
+            look: Appearance {
+                metalness: Some(1.0),
+                ..Appearance::default()
+            },
+        },
+    ];
+    part.put_row(painted);
     part.put_row(row(&"1".repeat(64)));
     let l = lock([("sled", part), ("tube", LockedPart::default())]);
     let text = l.to_text();

@@ -653,6 +653,41 @@
           "format": "double",
           "minimum": 0.0,
           "maximum": 1.0
+        },
+        "refractive_index": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly a clear part bends light: 1 for air, about 1.5 for plastic.",
+          "minimum": 1.0,
+          "maximum": 3.0
+        },
+        "tint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour light takes on inside a clear part.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour it gives off.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission_strength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly it glows, 1 (the default with `emission`) being as bright\nas white paper in daylight.",
+          "minimum": 0.0
         }
       },
       "description": "Renderer appearance (R2.5). Presets map to PBR materials."
@@ -1777,6 +1812,13 @@
             "$ref": "#/$defs/PartFrame"
           },
           "description": "Mate frames by the id of their feature."
+        },
+        "looks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLook"
+          },
+          "description": "Bodies and faces that do not look as the component does."
         }
       },
       "required": [
@@ -1828,6 +1870,32 @@
         "z"
       ],
       "description": "A mate frame. Its y axis is `z` cross `x`."
+    },
+    "PartLook": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "By the names they have in `part_get`."
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "By their lasting names, as in the mesh files. The copies a pattern made\nof a face are named too."
+        },
+        "look": {
+          "$ref": "#/$defs/Appearance"
+        }
+      },
+      "required": [
+        "look"
+      ],
+      "description": "How some bodies or faces of a built part look. A face looks as the entry\nthat names it says; else as the entry of its body; and what that leaves out,\nor a face with no entry, as the `appearance` of the component."
     },
     "EvalMount": {
       "type": "object",
@@ -3178,6 +3246,13 @@
             "$ref": "#/$defs/PartFrame"
           },
           "description": "Mate frames by the id of their feature."
+        },
+        "looks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLook"
+          },
+          "description": "Bodies and faces that do not look as the component does."
         },
         "names": {
           "$ref": "#/$defs/PartNames"

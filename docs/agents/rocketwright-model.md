@@ -408,6 +408,16 @@ does. Attach every cutter to the part itself: a cut attached
 inside another cut stops that part's export. `rw export ork` leaves these cuts out and lists them under
 `skipped`.
 
+`appearance` is how a part looks and changes no number: `{ color = "#c03020",
+roughness = 0.4 }`. Every field is optional, and `rw schema rocket` lists the
+presets. Without a preset it follows the material. `color`, `roughness` and
+`metalness` are the surface. `transmission` (0 to 1) makes a part clear, with
+`refractive_index` (1 to 3, about 1.5 for plastic) and `tint`, the color light
+takes on inside it. `emission` is the color of light it gives off, and
+`emission_strength` how much of it: 1 is as bright as white paper in daylight.
+A custom part can also have looks for single faces and bodies
+([custom-parts.md](custom-parts.md), How it looks).
+
 ## Commands
 
 | Command | Use it to |
@@ -715,7 +725,8 @@ examples to start from. The loop, over MCP or with `rw part ...`:
   build took too long) or `cad_worker_died`. Nothing was written, and `hint` says
   what to try.
 - `rw export step part.step --part <id>` needs the CAD worker and no STEP
-  backend. A custom part exports as `stl`, `3mf` or `step`.
+  backend. A custom part exports as `stl`, `3mf` or `step`. The `3mf` has the
+  colors that set_appearance gave its faces and bodies.
 
 ## Liquid engines
 
@@ -1258,7 +1269,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E063` | `material-unknown` | error | A component names a material that is not defined under `[materials]`. |
 | `RW-E064` | `material-density` | error | A material lacks the density kind the component needs (bulk for solids, surface for canopies and streamers, line for cords), or a density is not positive. |
 | `RW-E065` | `joint-invalid` | error | A `joint` sits on a component that cannot carry one, or has a zero `count`. |
-| `RW-E066` | `appearance-invalid` | error | An `appearance` color is not `#rrggbb`, or roughness, metalness, or transmission is outside 0..1. |
+| `RW-E066` | `appearance-invalid` | error | An `appearance` color is not `#rrggbb`, or one of its numbers is outside its range. |
 | `RW-E067` | `sim-conditions-invalid` | error | A simulation condition is out of range (rail length, rod angle, site, atmosphere, wind, gravity, or integrator settings). |
 | `RW-E068` | `visual-flow-invalid` | error | A `kind = "visual_flow"` study is inconsistent: it has no `[visual_flow]` table (or a flight has one), names an unknown engine or tank, has a duration or period that is not positive or a tilt outside 0..90 deg, or its `run` attitude names no flight sim to replay. |
 | `RW-E070` | `part-unknown-kind` | error | A part document names a kind of feature, sketch entity, constraint, dimension or quantity that does not exist, or an option its field does not have. |
@@ -1301,6 +1312,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W003` | `lib-unrecorded` | warning | A file under `lib/` has no sha256 in `rocketwright.toml [lib]`. |
 | `RW-W004` | `material-missing` | warning | A component that draws its mass from a material names none, so it has no mass in checks or flights. |
 | `RW-W010` | `import-approximated` | warning | An imported file holds something RocketWright cannot represent exactly; it was approximated or skipped (the message says which). |
+| `RW-W079` | `part-look-lost` | warning | A look of a part document is for a face or body the finished part does not have. |
 | `RW-W101` | `motor-unresolved` | warning | A configured motor was not resolved to a thrust curve, so it is missing from mass and motor checks. |
 | `RW-W102` | `low-thrust-to-weight` | warning | The liftoff thrust-to-weight ratio is below 5. |
 | `RW-W103` | `motor-substituted` | warning | An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor. |

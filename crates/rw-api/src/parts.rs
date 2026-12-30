@@ -459,8 +459,8 @@ pub enum PartOp {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         set: BTreeMap<String, Value>,
     },
-    /// Sets how bodies or faces look. With `on` alone it takes their look
-    /// away.
+    /// Sets how bodies or faces look, and with them the copies a pattern makes
+    /// of them. With `on` alone it takes their look away.
     SetAppearance {
         /// What it is for: `[{"body": "<name or label>"}, {"face": ...}]`.
         on: Vec<Value>,

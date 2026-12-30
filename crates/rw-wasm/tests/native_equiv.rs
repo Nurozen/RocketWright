@@ -115,6 +115,7 @@ fn custom_parts_read_alike() {
         min: [0.0; 3],
         max: [0.15, 0.058, 0.02],
         frames: BTreeMap::new(),
+        looks: Vec::new(),
         names: PartNames {
             count: 26,
             hash: "n".into(),
@@ -213,6 +214,7 @@ attach = { to = "sled_a.aft", at = "fore" }
             min: [0.0, -0.01, -0.01],
             max: [length, 0.01, 0.01],
             frames: BTreeMap::new(),
+            looks: Vec::new(),
             names: PartNames {
                 count: 26,
                 hash: "n".into(),
@@ -324,6 +326,7 @@ mount = { on = { component = "airframe", face = "s1/aft", label = "Aft end" }, t
             min: [0.0, -0.01, -0.01],
             max: [length, 0.01, 0.01],
             frames: [("f2".to_owned(), up([length / 3.0, 0.002, 0.01]))].into(),
+            looks: Vec::new(),
             names: PartNames {
                 count: 26,
                 hash: "n".into(),

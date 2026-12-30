@@ -16,6 +16,7 @@ use rw_part::document::{
     self, FeatureDef, FeatureKind, FieldType, KINDS, PartDoc, RefKind, appearance_to_json, example,
     feature_schema, feature_to_json, id_of,
 };
+use rw_part::looks;
 use rw_part::worker::{
     BodyReport, Call, FeatureReport, FeatureStatus, LostReference, MeasurePart, Named, Output,
     PartBuilt, PartSummary, Target,
@@ -333,7 +334,14 @@ impl Session {
             warnings: (built.iter().flat_map(|b| &b.warnings))
                 .map(|w| w.message.clone())
                 .collect(),
-            diagnostics: doc.check_with(&values),
+            diagnostics: {
+                let mut all = doc.check_with(&values);
+                if let Some(b) = &built {
+                    let landed = looks::land(doc, &b.bodies, &b.named);
+                    all.extend(looks::problems(doc, &landed));
+                }
+                all
+            },
         })
     }
 

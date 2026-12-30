@@ -24,17 +24,17 @@ fn try_edit(s: &mut Session, input: Value) -> Result<PartEditOut, ApiError> {
 }
 
 /// An edit that is answered, whatever the answer is.
-fn edit(s: &mut Session, part: &str, ops: Value) -> PartEditOut {
+pub(super) fn edit(s: &mut Session, part: &str, ops: Value) -> PartEditOut {
     try_edit(s, json!({ "part": part, "ops": ops })).unwrap()
 }
 
-fn done(s: &mut Session, part: &str, ops: Value) -> PartEditOut {
+pub(super) fn done(s: &mut Session, part: &str, ops: Value) -> PartEditOut {
     let out = edit(s, part, ops);
     assert!(out.applied, "{:?}", out.refused);
     out
 }
 
-fn get(s: &mut Session, part: &str) -> PartGetOut {
+pub(super) fn get(s: &mut Session, part: &str) -> PartGetOut {
     let i = PartGetIn {
         part: part.into(),
         ..PartGetIn::default()
@@ -692,8 +692,16 @@ fn a_part_is_measured() {
 }
 
 fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
+    export_of(s, "shroud", i)
+}
+
+pub(super) fn export_of(
+    s: &mut Session,
+    part: &str,
+    i: ExportFileIn,
+) -> Result<ExportOut, ApiError> {
     let i = ExportFileIn {
-        part: Some("shroud".into()),
+        part: Some(part.into()),
         ..i
     };
     s.execute(&Command::ExportFile(i), &ctx()).map(|r| match r {
@@ -702,7 +710,7 @@ fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
     })
 }
 
-fn to(format: ExportFormat, path: &str) -> ExportFileIn {
+pub(super) fn to(format: ExportFormat, path: &str) -> ExportFileIn {
     ExportFileIn {
         format,
         path: Some(path.into()),

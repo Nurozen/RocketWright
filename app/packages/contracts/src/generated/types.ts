@@ -180,6 +180,23 @@ export interface Appearance {
   roughness?: number | null;
   metalness?: number | null;
   transmission?: number | null;
+  /**
+   * How strongly a clear part bends light: 1 for air, about 1.5 for plastic.
+   */
+  refractive_index?: number | null;
+  /**
+   * `#rrggbb`: the colour light takes on inside a clear part.
+   */
+  tint?: string | null;
+  /**
+   * `#rrggbb`: the colour it gives off.
+   */
+  emission?: string | null;
+  /**
+   * How strongly it glows, 1 (the default with `emission`) being as bright
+   * as white paper in daylight.
+   */
+  emission_strength?: number | null;
 }
 
 export type AppearancePreset =
@@ -4466,6 +4483,24 @@ export interface PartListOut {
 }
 
 /**
+ * How some bodies or faces of a built part look. A face looks as the entry
+ * that names it says; else as the entry of its body; and what that leaves out,
+ * or a face with no entry, as the `appearance` of the component.
+ */
+export interface PartLook {
+  /**
+   * By the names they have in `part_get`.
+   */
+  bodies?: string[];
+  /**
+   * By their lasting names, as in the mesh files. The copies a pattern made
+   * of a face are named too.
+   */
+  faces?: string[];
+  look: Appearance;
+}
+
+/**
  * A stored reference that names nothing in the shape any more.
  */
 export interface PartLostReference {
@@ -4923,6 +4958,10 @@ export interface PartRow {
   frames?: {
     [k: string]: PartFrame | undefined;
   };
+  /**
+   * Bodies and faces that do not look as the component does.
+   */
+  looks?: PartLook[];
   names: PartNames;
 }
 
@@ -4968,6 +5007,10 @@ export interface PartSolid {
   frames?: {
     [k: string]: PartFrame | undefined;
   };
+  /**
+   * Bodies and faces that do not look as the component does.
+   */
+  looks?: PartLook[];
 }
 
 export type PartStatus = "current" | "pending" | "cyclic";

@@ -15,9 +15,10 @@ use rw_api::{
     PartEditIn, PartEditOut, PartExpect, PartFeatureChange, PartFeatureChangeKind as Kind,
     PartFeatureStatus, PartOp, PartRefusal, PartRefusalReason,
 };
-use rw_model::diag::Diagnostic;
+use rw_model::diag::{Diagnostic, Severity};
 use rw_model::patch::valid_id;
 use rw_part::document::{Feature, PartDoc, path_of};
+use rw_part::looks;
 use rw_part::worker::{FeatureReport, FeatureStatus, PartBuilt};
 
 use super::ask::{GaveUp, Looked};
@@ -308,6 +309,9 @@ impl<'a> State<'a> {
             d.hint.clone_from(&e.hint);
             problems.push(d);
         }
+        if let Some(b) = &l.built {
+            problems.extend(looks::problems(doc, &looks::land(doc, &b.bodies, &b.named)));
+        }
         for d in &mut problems {
             if let Some(p) = &mut d.path {
                 *p = by_id(doc, p);
@@ -467,7 +471,7 @@ fn refusal(
     let mut hints: Vec<String> = Vec::new();
     let mut candidates: Vec<PartCandidate> = Vec::new();
     if !i.allow_errors {
-        for d in problems {
+        for d in problems.iter().filter(|d| d.severity == Severity::Error) {
             messages.push(match name_at(now.doc, d.path.as_deref()) {
                 Some(name) => format!("`{name}`: {}", d.message),
                 None => d.message.clone(),

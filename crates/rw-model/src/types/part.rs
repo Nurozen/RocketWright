@@ -5,8 +5,11 @@
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
+use super::component::Appearance;
 use super::eval::EvalParam;
 
 /// One custom part at one set of values.
@@ -65,7 +68,25 @@ pub struct PartRow {
     /// Mate frames by the id of their feature.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub frames: BTreeMap<String, PartFrame>,
+    /// Bodies and faces that do not look as the component does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks: Vec<PartLook>,
     pub names: PartNames,
+}
+
+/// How some bodies or faces of a built part look. A face looks as the entry
+/// that names it says; else as the entry of its body; and what that leaves out,
+/// or a face with no entry, as the `appearance` of the component.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PartLook {
+    /// By the names they have in `part_get`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<String>,
+    /// By their lasting names, as in the mesh files. The copies a pattern made
+    /// of a face are named too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<String>,
+    pub look: Appearance,
 }
 
 /// A custom part as one component places it (`type = "part"`). In SI and the
@@ -183,6 +204,20 @@ pub struct PartSolid {
     /// Mate frames by the id of their feature.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub frames: BTreeMap<String, PartFrame>,
+    /// Bodies and faces that do not look as the component does.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "by_value"
+    )]
+    pub looks: Vec<PartLook>,
+}
+
+/// Reads through a JSON value. `EvalShape` is told apart by a tag, for which
+/// serde makes a second reader of everything in it; this keeps 12 kB of that
+/// out of the WASM build.
+fn by_value<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PartLook>, D::Error> {
+    serde_json::from_value(Value::deserialize(d)?).map_err(D::Error::custom)
 }
 
 impl From<PartRow> for PartSolid {
@@ -196,6 +231,7 @@ impl From<PartRow> for PartSolid {
             min: r.min,
             max: r.max,
             frames: r.frames,
+            looks: r.looks,
         }
     }
 }

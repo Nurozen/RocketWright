@@ -10,7 +10,7 @@
     {
       "name": "component_add",
       "title": "Add component",
-      "input": "sha256:029329cbcec73bbe0bcacf23d362bb9893dc5e8c024fbc8ee25cb8ec0b7532ba",
+      "input": "sha256:d9070b334fdecb309ba30d6f1efa1f24aa2b55f33b18ff584dfe1e1e38826ada",
       "output": "sha256:581eb699e5981eb6ef61f7a9237efaa08d23c25d9aad1f806c0e26467fbe0375"
     },
     {
@@ -107,7 +107,7 @@
       "name": "model_get",
       "title": "Read model",
       "input": "sha256:6e0cc4f399c735c8daf645d19b095ab5dc8301ba01b6303d9134945cbf94c3b0",
-      "output": "sha256:8ec122431eba4450c1e192a0db0458fcfc9f4583428162b420ef77b13efb4f55"
+      "output": "sha256:9a9d759f0865b2b8aafad26db387165f917069281b8420413a44758e9dc29997"
     },
     {
       "name": "model_patch",
@@ -130,7 +130,7 @@
     {
       "name": "part_edit",
       "title": "Edit custom part",
-      "input": "sha256:a1568237104d1f1c59e11f27391563e923dd19854705eaa1a4c759c3ee37708f",
+      "input": "sha256:ccccd4b01bea0dc0efdba8642ceac2f3bc3c235742b51affe5c492ff0284ec66",
       "output": "sha256:0e8561dad1ddcb35de0826cbaa4bc038ff346af79fd14e468f188ec647acf238"
     },
     {

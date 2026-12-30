@@ -186,6 +186,30 @@ Its volume is pi x 12^2 x 30 / 3 = 4523.8934 mm^3.
     "profiles": {"sketch": "Half section"}, "axis": {"axis": "z"}}}]}
 ```
 
+## How it looks
+
+A component's `appearance` is for the whole part. For one face or one body, use
+set_appearance in part_edit:
+
+```json
+{"op": "set_appearance",
+ "on": [{"face": "flat face of \"Window\", facing +Z"}],
+ "look": {"color": "#ffffff", "emission": "#fff2d8", "emission_strength": 3}}
+```
+
+- `color`, `roughness` and `metalness` are its surface. `transmission` makes it
+  clear, with `refractive_index` (about 1.5 for plastic) and `tint` for the
+  color inside it. `emission` is light it gives off, `emission_strength` how
+  much. What you leave out is as on the rest of the part.
+- **Name one, not every copy.** A look for a face is also for the copies a
+  pattern makes of it, however many there are. Give it to the first recess of a
+  row, and it stays right when the count changes.
+- The same op without `look` takes the look away.
+- RW-W079 says that a look is for a face the part no longer has. Give it to the
+  face that took its place, or take it away.
+- A 3MF of the part (`rw export 3mf part.3mf --part <id>`) has these colors,
+  for a printer that changes filament. It has `color` and not `emission`.
+
 ## A refusal is an answer
 
 Here the expectation is the volume of the cylinder around the cone. Nothing is

@@ -6,7 +6,7 @@ use std::fmt::Write;
 use rw_units::DimKind;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{PartFrame, PartRow};
+use crate::types::{Appearance, PartFrame, PartRow};
 
 /// The format this version writes, and the newest it reads.
 pub const LOCK_FORMAT: u32 = 1;
@@ -206,6 +206,35 @@ pub(super) fn write_row(out: &mut String, at: &str, r: &PartRow) {
             let _ = writeln!(out, "{} = {}", key(id), frame(f));
         }
     }
+    for l in &r.looks {
+        let _ = write!(out, "\n[[{at}.looks]]\n");
+        for (name, of) in [("bodies", &l.bodies), ("faces", &l.faces)] {
+            if !of.is_empty() {
+                let of: Vec<String> = of.iter().map(|n| text(n)).collect();
+                let _ = writeln!(out, "{name} = [{}]", of.join(", "));
+            }
+        }
+        let _ = writeln!(out, "look = {{ {} }}", look(&l.look));
+    }
+}
+
+fn look(a: &Appearance) -> String {
+    let said = |v: &Option<String>| v.as_ref().map(|v| text(v));
+    let part = |v: Option<f64>| v.map(number);
+    let all = [
+        ("color", said(&a.color)),
+        ("roughness", part(a.roughness)),
+        ("metalness", part(a.metalness)),
+        ("transmission", part(a.transmission)),
+        ("refractive_index", part(a.refractive_index)),
+        ("tint", said(&a.tint)),
+        ("emission", said(&a.emission)),
+        ("emission_strength", part(a.emission_strength)),
+    ];
+    let given = all
+        .into_iter()
+        .filter_map(|(k, v)| Some(format!("{k} = {}", v?)));
+    given.collect::<Vec<_>>().join(", ")
 }
 
 fn frame(PartFrame { origin, x, z }: &PartFrame) -> String {

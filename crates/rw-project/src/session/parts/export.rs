@@ -13,6 +13,9 @@ use rw_api::{
     ApiError, ApiErrorCode, ExportFileIn, ExportFormat, ExportFormatAvailability, ExportInstances,
     ExportOptionsUsed, ExportOut, ExportPlacement, ExportedFile, ExportedSolid,
 };
+use rw_model::PartLook;
+use rw_model::components::appearance;
+use rw_part::looks::land;
 use rw_part::mesh::MeshFile;
 use rw_part::worker::{
     BodyReport, Call, ExportPart, MESH_CHORD_MM, Output, PartBuilt, PartExported, PartFormat,
@@ -34,8 +37,11 @@ const FORMATS: [ExportFormat; 3] = [ExportFormat::Stl, ExportFormat::ThreeMf, Ex
 /// The STEP file, or a mesh for each body in the order of the bodies.
 enum Shape {
     Step(PartExported, Vec<u8>),
-    Meshes(Vec<MeshSolid>),
+    Meshes(Vec<(MeshSolid, Colors)>),
 }
+
+/// One for each triangle; none for a part whose document gives no looks.
+type Colors = Vec<[u8; 3]>;
 
 impl Session {
     pub(crate) fn export_part(&mut self, i: &ExportFileIn) -> Result<ExportOut, ApiError> {
@@ -67,8 +73,10 @@ impl Session {
                     split(&built, &said, &bytes)?
                 }
             };
+            let looks = land(self.document(id)?, &built.bodies, &built.named).looks;
             let solids = built.bodies.iter().zip(&files);
-            Shape::Meshes(solids.map(|(b, f)| solid(b, f)).collect::<Result<_, _>>()?)
+            let solids = solids.map(|(b, f)| solid(b, f, &looks));
+            Shape::Meshes(solids.collect::<Result<_, _>>()?)
         };
         let computed = files(i, id, (&self.model.name, &name), &built, shape)?;
 
@@ -228,7 +236,11 @@ fn split(built: &PartBuilt, said: &PartExported, bytes: &[u8]) -> Result<Vec<Vec
 
 /// The mesh of `b` as the writers take it. In the file every face has corners
 /// of its own; here those in one place are one, so that the surface closes.
-fn solid(b: &BodyReport, file: &[u8]) -> Result<MeshSolid, ApiError> {
+///
+/// Its colours are what its document says: which component places it, and so of
+/// what it is made there, is not known here. A face that glows keeps the colour
+/// it has in the dark.
+fn solid(b: &BodyReport, file: &[u8], looks: &[PartLook]) -> Result<(MeshSolid, Colors), ApiError> {
     let mesh = MeshFile::decode(file)
         .map_err(|e| bad_answer(&format!("the mesh of `{}` does not read: {e}", b.label)))?;
     let mut at: HashMap<[u32; 3], u32> = HashMap::new();
@@ -244,11 +256,20 @@ fn solid(b: &BodyReport, file: &[u8]) -> Result<MeshSolid, ApiError> {
         }
         place.push(n);
     }
-    let triangles = (mesh.triangles.iter())
-        .map(|t| t.map(|v| place[v as usize]))
-        .filter(|[a, b, c]| a != b && b != c && a != c)
-        .collect();
-    Ok(MeshSolid {
+    let mut triangles = Vec::with_capacity(mesh.triangles.len());
+    let mut colors = Vec::new();
+    for f in &mesh.faces {
+        let color = appearance::face(None, looks, &b.name, &f.name).color;
+        let of = &mesh.triangles[f.triangles.start as usize..f.triangles.end as usize];
+        let whole = (of.iter())
+            .map(|t| t.map(|v| place[v as usize]))
+            .filter(|[a, b, c]| a != b && b != c && a != c);
+        triangles.extend(whole);
+        if !looks.is_empty() {
+            colors.resize(triangles.len(), color);
+        }
+    }
+    let solid = MeshSolid {
         positions,
         triangles,
         volume: b.volume,
@@ -258,7 +279,8 @@ fn solid(b: &BodyReport, file: &[u8]) -> Result<MeshSolid, ApiError> {
             max: b.max,
         },
         parts: 1,
-    })
+    };
+    Ok((solid, colors))
 }
 
 /// The files of the export and what is in them. `names`: the project's and the
@@ -303,7 +325,7 @@ fn files(
             add(&mut out, format!("{id}.step"), bytes, vec![id.to_owned()]);
         }
         Shape::Meshes(solids) => {
-            for (n, (b, m)) in built.bodies.iter().zip(&solids).enumerate() {
+            for (n, (b, (m, _))) in built.bodies.iter().zip(&solids).enumerate() {
                 out.solids.push(ExportedSolid {
                     triangles: Some(m.triangles.len() as u64),
                     ..told(named(n), b.volume, b.min, b.max)
@@ -318,7 +340,7 @@ fn files(
                 e
             };
             if i.format == ExportFormat::Stl {
-                for (n, m) in solids.iter().enumerate() {
+                for (n, (m, _)) in solids.iter().enumerate() {
                     let name = named(n);
                     let written = rw_solid::write::stl(m, &name).map_err(failed)?;
                     out.solids[n].triangles = Some(u64::from(written.triangles));
@@ -332,10 +354,11 @@ fn files(
                     })
                     .collect();
                 let listed: Vec<ThreeMfObject<'_>> = (objects.iter().zip(&solids))
-                    .map(|(name, solid)| ThreeMfObject {
+                    .map(|(name, (solid, colors))| ThreeMfObject {
                         name,
                         solid,
                         offset_mm: [0.0; 3],
+                        colors,
                     })
                     .collect();
                 let file = format!("{id}.3mf");

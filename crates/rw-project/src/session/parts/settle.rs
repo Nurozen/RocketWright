@@ -7,8 +7,9 @@ use std::sync::Arc;
 use rw_model::expr::{ExprError, ExprErrorKind};
 use rw_model::parts::{self, PartLock, PartUse, Rocket, rounded};
 use rw_model::{PartFrame, PartRow, PartStatus};
-use rw_part::document::{QuantityKind, format, path_of};
-use rw_part::worker::{BuildPart, Call, DeadlineClass, Output, PartBuilt, PartSource, PartSummary};
+use rw_part::document::{PartDoc, QuantityKind, format, path_of};
+use rw_part::looks::land;
+use rw_part::worker::{BuildPart, Call, DeadlineClass, Output, PartBuilt, PartSource};
 
 use super::{refreshed, unavailable, used_parts};
 use crate::cad::cache::PartCache;
@@ -344,7 +345,7 @@ fn file(
             kernel.cache.put(&left, Arc::new(plain));
         }
     }
-    let row = row(key, kernel.pin, inputs, &built.summary)
+    let row = row(key, kernel.pin, inputs, built, store.part(id))
         .ok_or_else(|| bad_reply("the worker measured something that is not a number"))?;
     let mut lock = store.lock().clone();
     if let Some(p) = lock.parts.get_mut(id) {
@@ -361,8 +362,10 @@ pub(super) fn row(
     key: String,
     pin: &str,
     inputs: BTreeMap<String, String>,
-    s: &PartSummary,
+    built: &PartBuilt,
+    doc: Option<&PartDoc>,
 ) -> Option<PartRow> {
+    let s = &built.summary;
     let length = |v: [f64; 3]| v.map(|x| decimals(x / 1000.0, DECIMALS));
     let axis = |v: [f64; 3]| v.map(|x| decimals(x, DECIMALS));
     // The small terms of a tensor are only as good as its large ones.
@@ -393,6 +396,7 @@ pub(super) fn row(
                 (id.clone(), frame)
             })
             .collect(),
+        looks: doc.map_or_else(Vec::new, |d| land(d, &built.bodies, &built.named).looks),
         names: s.names.clone(),
     };
     let frames = (row.frames.values()).flat_map(|f| [f.origin, f.x, f.z]);
@@ -426,6 +430,20 @@ pub(super) fn agree(a: &PartRow, b: &PartRow) -> bool {
 mod tests {
     use super::*;
     use rw_model::PartNames;
+    use rw_part::worker::PartSummary;
+
+    fn made(summary: PartSummary) -> Option<PartRow> {
+        let built = PartBuilt {
+            summary,
+            features: Vec::new(),
+            records: BTreeMap::new(),
+            meshes: Vec::new(),
+            warnings: Vec::new(),
+            bodies: Vec::new(),
+            named: Vec::new(),
+        };
+        row("k".into(), "pin", BTreeMap::new(), &built, None)
+    }
 
     fn summary() -> PartSummary {
         PartSummary {
@@ -446,7 +464,7 @@ mod tests {
 
     #[test]
     fn a_row_is_in_si_and_has_no_noise() {
-        let r = row("k".into(), "pin", BTreeMap::new(), &summary()).unwrap();
+        let r = made(summary()).unwrap();
         assert_eq!(r.volume, 3.133712346e-5);
         assert_eq!(r.area, 9.0e-3);
         assert_eq!(r.center, [0.0541, 0.0, 0.0]);
@@ -458,7 +476,7 @@ mod tests {
             volume: f64::NAN,
             ..summary()
         };
-        assert_eq!(row("k".into(), "pin", BTreeMap::new(), &bad), None);
+        assert_eq!(made(bad), None);
     }
 
     #[test]
@@ -466,7 +484,7 @@ mod tests {
         let of = |edit: &dyn Fn(&mut PartSummary)| {
             let mut s = summary();
             edit(&mut s);
-            row("k".into(), "pin", BTreeMap::new(), &s).unwrap()
+            made(s).unwrap()
         };
         let base = of(&|_| {});
         assert!(agree(&base, &of(&|s| s.volume *= 1.0 + 5e-8)));

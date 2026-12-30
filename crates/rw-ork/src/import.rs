@@ -504,8 +504,7 @@ impl Emitter<'_, '_> {
             preset: None,
             color: Some(format!("#{r:02x}{g:02x}{b:02x}")),
             roughness,
-            metalness: None,
-            transmission: None,
+            ..Appearance::default()
         })
     }
 

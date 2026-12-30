@@ -16,6 +16,7 @@ use std::sync::{Arc, Weak, mpsc};
 use rw_api::{ApiError, ApiErrorCode, CallCtx, MutationOut, Origin, STEP_FILL};
 use rw_model::parts::{self, Rocket};
 use rw_model::{EvalPart, PartRow, PartStatus};
+use rw_part::document::path_of;
 use rw_part::worker::BuildPart;
 
 use super::settle::{Kernel, Wanted, agree, request, row};
@@ -142,7 +143,9 @@ impl Comparison {
         self.cache.confirm(&build);
         let row = built.and_then(|b| {
             let inputs = self.held.inputs.clone();
-            row(self.held.key.clone(), kernel.pin, inputs, &b.summary)
+            let part = &self.request.part;
+            let doc = rw_part::document::parse(&path_of(&part.id), &part.document).ok();
+            row(self.held.key.clone(), kernel.pin, inputs, &b, doc.as_ref())
         });
         Some(row.filter(|r| !agree(r, &self.held)))
     }

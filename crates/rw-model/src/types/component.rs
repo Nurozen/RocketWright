@@ -167,7 +167,7 @@ pub enum FinishPreset {
 }
 
 /// Renderer appearance (R2.5). Presets map to PBR materials.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct Appearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<AppearancePreset>,
@@ -184,6 +184,23 @@ pub struct Appearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0.0, max = 1.0))]
     pub transmission: Option<f64>,
+    /// How strongly a clear part bends light: 1 for air, about 1.5 for plastic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1.0, max = 3.0))]
+    pub refractive_index: Option<f64>,
+    /// `#rrggbb`: the colour light takes on inside a clear part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("pattern" = "^#[0-9a-fA-F]{6}$"))]
+    pub tint: Option<String>,
+    /// `#rrggbb`: the colour it gives off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("pattern" = "^#[0-9a-fA-F]{6}$"))]
+    pub emission: Option<String>,
+    /// How strongly it glows, 1 (the default with `emission`) being as bright
+    /// as white paper in daylight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0.0))]
+    pub emission_strength: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

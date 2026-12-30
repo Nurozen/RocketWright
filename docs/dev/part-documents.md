@@ -24,9 +24,10 @@ time, so a file outlives any one kernel.
 - **Two hashes.** `content_hash` covers everything but records and comments;
   `record_hash` covers the records. A record is what the adapter noted about a
   feature when it built it; writing one must never make the part look edited.
-- **Persistent names are opaque.** `{ face = "...", label = "..." }`: only the
-  adapter reads the name. The label is for people, as things were when it was
-  picked.
+- **Persistent names are opaque.** `{ face = "...", label = "..." }`: the
+  adapter makes the name and finds the thing by it. The label is for people, as
+  things were when it was picked. `rw_part::looks` alone takes names apart, to
+  find the copies of a face (see Looks).
 
 ## Expressions
 
@@ -54,7 +55,8 @@ sketch item that is not there. `PartDoc::check` finds what reads well and does
 not build: a feature that was deleted or comes later, a missing parameter, a
 number out of range. Such a part is still held and can be edited, because
 deleting a feature others use must not lock the document. `project_validate`
-reports both. The codes are `RW-E070` to `RW-E079`, in `rw_part::diag` to keep
+reports both. The codes are `RW-E070` to `RW-E079` and `RW-W079`, in
+`rw_part::diag` to keep
 them out of the WASM build.
 
 ## The part lock
@@ -71,8 +73,8 @@ never a part document.
   in `uses`; the value of the parameter tells.
 - **A row for each set of values** in use, the document's own and those each
   component gives it: bodies, volume, area, centre,
-  inertia at 1 kg/m^3, box, mate frames, how many persistent names there are and
-  their hash. SI, rounded, so that noise does not change the file.
+  inertia at 1 kg/m^3, box, mate frames, looks, how many persistent names there
+  are and their hash. SI, rounded, so that noise does not change the file.
 
 A row is found by its **key**: a hash of both document hashes, every parameter's
 value, every expression in `uses`, the shape and place of every component
@@ -95,6 +97,37 @@ numbers alone until somebody accepts new ones.
 
 When a build adds records, the row is filed under the key of the document that
 holds them.
+
+## Looks
+
+`[[appearances]]` of a document gives a look to bodies and faces: `on`, and
+`color`, `roughness`, `metalness`, `transmission`, `refractive_index`, `tint`,
+`emission`, `emission_strength`. A component's `appearance` has the same fields
+(`types::Appearance`). Code: `crates/rw-part/src/looks.rs`.
+
+- **The document names one, the row names all.** A look for a face is also for
+  its pieces and for every copy a pattern makes of it; a look for a body is for
+  the copies of the body. `looks::land` puts them on the built part, and the row
+  has the result in `looks`: names of bodies and faces, and the whole look of
+  each. So one recess of a light strip is named in the document, and the row has
+  as many as the count says. The later entry wins.
+- **The session does it, not the CAD worker**, from the names in the worker's
+  answer (`PartBuilt.bodies` and `named`). It rests on how the worker spells
+  names, listed at the top of `looks.rs`. If the worker changes the spelling of
+  a copy, that file changes with it. A face without an exact name gets no look
+  of its own.
+- **A look for something that is not there** is a warning (`RW-W079`), and the
+  part still builds.
+- **What is drawn** is worked out by `components::appearance::face`: the look of
+  the face, what it leaves out from its body, and the rest from the component's
+  `appearance`, its preset and its material.
+- **It is a fact about the document**, so changing a look changes the key and
+  asks for a build, but no number of the row.
+- **A 3MF of the part** has the colour of each triangle
+  (`ThreeMfObject.colors`, in the core specification's `basematerials`), when
+  the document gives any look. It is `color`, never `emission`: a print has no
+  light of its own. The appearance of a component is not in it, because the file
+  is of the document and not of one place it is used.
 
 ## In the project
 
@@ -172,8 +205,8 @@ caller is told is made from the definitions here and never written twice:
 - `part_help` prints the fields of a kind from its row of the feature table,
   the fields of an op from its Rust type, and an example (`document/example.rs`)
   that a test applies.
-- Names and labels come from the worker and are opaque. A command compares them
-  and returns them; it never takes one apart.
+- Names and labels come from the worker. A command compares them and returns
+  them; it never takes one apart.
 - An id is assigned by the session (`id_prefix` and a number), so an op names
   what an earlier op of its call made by the name it gave.
 
