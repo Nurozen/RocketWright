@@ -61,6 +61,8 @@ Only permissively licensed projects (MIT, BSD, Apache-2.0) are ported.
 |---|---|---|
 | Inter 4.1 (Regular, SemiBold), © 2016 The Inter Project Authors, <https://github.com/rsms/inter> | SIL OFL 1.1 (`crates/rw-cli/assets/fonts/OFL.txt`) | `crates/rw-cli/assets/fonts/`, `app/apps/web/public/fonts/`; Latin subsets (woff2, `Inter-OFL.txt` beside them) in `app/packages/ui/generated/fonts/` |
 | JetBrains Mono 2.304 (Regular), © 2020 The JetBrains Mono Project Authors, <https://github.com/JetBrains/JetBrainsMono>, from the official release archive <https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip> (sha256 in `app/packages/ui/fonts/PROVENANCE.md`) | SIL OFL 1.1 (`app/packages/ui/fonts/OFL.txt`) | `app/packages/ui/fonts/` (source); Latin subset (woff2, `JetBrainsMono-OFL.txt` beside it) in `app/packages/ui/generated/fonts/`, embedded in `app/packages/ui/generated/lecturn-theme.json` |
+| Liberation Sans 2.x (Regular), digitized data © 2010 Google Corporation, © 2012 Red Hat, Inc., <https://github.com/liberationfonts>, unmodified | SIL OFL 1.1 ([LICENSES/LiberationSans-OFL-1.1.txt](LICENSES/LiberationSans-OFL-1.1.txt)) | Not in this repository: SolidCraft's sketch crate embeds it (`crates/sketch/assets/fonts/liberation-sans/` in the source `make cad-fetch` fetches), so the CAD worker contains it |
+| SolidCraft Drawing Symbols: three glyphs of Adwaita Mono (© 2016 The Inter Project Authors, © 2015-2025 Renzhi Li, © 2025 Jamie Gravendeel, © 2025 Florian Müllner, <https://github.com/GNOME/adwaita-fonts> @ 51.0), renamed by SolidCraft and joined by a diameter sign of its own | SIL OFL 1.1 ([LICENSES/SolidCraftDrawingSymbols-OFL-1.1.txt](LICENSES/SolidCraftDrawingSymbols-OFL-1.1.txt)) | As above, from `crates/sketch/assets/fonts/drawing-symbols/` |
 | RocketWright mark, wordmark, and 31 line icons: original artwork created for RocketWright, hand-authored SVG with no third-party icon set, embedded raster, or external reference (`app/apps/web/public/brand/PROVENANCE.md`) | AGPL-3.0-or-later (the project license) | `app/apps/web/public/brand/` |
 | Desktop app icon: the RocketWright mark in `#61b5ad` on `#1b1e20`, a rasterization made for RocketWright from the same SVG mark (the 1024 px original and a 128 px downscale; the 128 px file's sha256 is `aea5f56195d77cb38a15958feaf4aaeaf32028d8a5ca2e828460a5fe647e2a65`) | AGPL-3.0-or-later (the project license) | `app/apps/desktop/assets/app-icon-1024.png` (packaged app icon), `app/apps/desktop/assets/app-icon-128.png` (Lecturn registration icon) |
 | Studio environment panorama (2048×1024 LDR equirectangular): generated for RocketWright with Codex's built-in image-generation tool from a project prompt and resampled without cropping; no third-party image or stock source (`app/apps/web/public/env/PROVENANCE.md`) | AGPL-3.0-or-later (the project license) | `app/apps/web/public/env/` |
@@ -190,3 +192,27 @@ To run RocketWright with a modified OpenCascade (LGPL-2.1 section 6):
    `--appimage-extract`). A changed macOS app must be signed again to open;
    an ad-hoc signature is enough on your own Mac:
    `codesign --force --deep --sign - RocketWright.app`.
+
+### CAD kernel
+
+Custom parts are built by a separate worker program, compiled from the cargo
+workspace in `cad/` (`make cad-worker`). It links SolidCraft's kernel, sketch
+and document crates and, under them, the B-rep kernel SolidCore. Their source
+is not in this repository: `make cad-fetch` (`scripts/cad/fetch.sh`) fetches
+the commit pinned in `third_party/solidcraft/PIN` and applies the changes in
+`third_party/solidcraft/patches/`, each of which states its reason. The
+`rocketwright` binary and the WASM build contain none of it.
+
+SolidCraft's name, mark and interface icons are under a brand licence of
+their own (upstream `LICENSE-BRAND`) and are not used: the one such file among
+these crates, the application mark, is left out of the fetch.
+
+| Component | Version | License | Upstream | Brought in by |
+|---|---|---|---|---|
+| SolidCraft (`solidcraft-*` crates), Copyright (c) 2026 SolidCraft contributors | 0.77.0 (tag `v0.77.0`, commit `9f5429a56d39794717010ffa9141cbd9dfb0bf26`), modified by the patches | MIT OR Apache-2.0 ([LICENSES/SolidCraft-MIT.txt](LICENSES/SolidCraft-MIT.txt), upstream's notice in [LICENSES/SolidCraft-NOTICE.txt](LICENSES/SolidCraft-NOTICE.txt)) | <https://github.com/tangency-labs/solidcraft> | `cad/crates/rw-cad/` |
+| SolidCore (`solidcore*` and `cad-*` crates), Copyright (c) 2026 The solidcore contributors: a Rust port of the SMLib and SM_API parts of USD BRep, Copyright (c) 2020-2026 NVIDIA CORPORATION & AFFILIATES | 1.0.1 (in the same commit, under `solidcore/`), modified by the patches | Apache-2.0 ([LICENSES/SolidCore-Apache-2.0.txt](LICENSES/SolidCore-Apache-2.0.txt), [LICENSES/SolidCore-NOTICE.txt](LICENSES/SolidCore-NOTICE.txt)) | <https://github.com/tangency-labs/solidcraft> | SolidCraft |
+| untessellator-rs, a Rust port of the Untessellator, Copyright (c) 2026 Derek Van Allen and the Untessellator contributors, Copyright (c) 2026 CNCKitchen (Stefan Elitz) | 0.4.0 | MIT ([LICENSES/Untessellator-MIT.txt](LICENSES/Untessellator-MIT.txt)) | <https://github.com/romanjumper/untessellator-rs> | SolidCraft (`crates/feature-mesh-fit/src/untessellator/`) |
+
+The other crates the worker links are recorded in `cad/Cargo.lock`. Each may be
+used under a license in the list above, except that `unicode-ident`, which
+only the build's macros run, adds Unicode-3.0 for its tables.
