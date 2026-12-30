@@ -1,0 +1,210 @@
+# The light carrier of the night-launch rocket. The tube's axis is x, which runs
+# from the end with the wire holes.
+format = 1
+name = "Light carrier"
+description = "A thin tube with a flat for each of four light strips, and a wire hole through each flat."
+next_id = 45
+
+[params.carrier_length]
+value = "280 mm"
+kind = "length"
+description = "From end to end."
+
+# Turned so that the seam the circle starts at points up, where the first flat takes
+# it away: a seam left on the tube would be an edge of the part.
+[[features]]
+id = "f1"
+name = "Tube outside"
+kind = "sketch"
+suppressed = false
+on = { plane = "yz" }
+flip = false
+turn = "90 deg"
+entities = [
+  { id = "c2", type = "circle", center = "origin", radius = 19 },
+]
+constraints = []
+dimensions = [
+  { id = "d3", name = "Outside diameter", type = "diameter", of = ["c2"], value = "38 mm" },
+]
+shapes = []
+
+[[features]]
+id = "f4"
+name = "Tube"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f1", pick = "material" }
+operation = "new_body"
+extent = "blind"
+distance = "= params.carrier_length"
+flip = false
+start_offset = "0 mm"
+
+# A sketch of its own, so that the bore's seam lies between the wire holes.
+[[features]]
+id = "f5"
+name = "Tube inside"
+kind = "sketch"
+suppressed = false
+on = { plane = "yz" }
+flip = false
+turn = "45 deg"
+entities = [
+  { id = "c6", type = "circle", center = "origin", radius = 17.5 },
+]
+constraints = []
+dimensions = [
+  { id = "d7", name = "Inside diameter", type = "diameter", of = ["c6"], value = "35 mm" },
+]
+shapes = []
+
+[[features]]
+id = "f8"
+name = "Bore"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f5", pick = "material" }
+operation = "remove"
+bodies = []
+extent = "through_all"
+both_sides = false
+flip = false
+start_offset = "0 mm"
+
+# What is cut away for the first flat. The two points on the circle are the flat's
+# edges, so its width alone sets how deep it is. The outline runs past them, because
+# a corner of it on the tube would leave a sliver.
+[[features]]
+id = "f9"
+name = "Flat section"
+kind = "sketch"
+suppressed = false
+on = { plane = "yz" }
+flip = false
+turn = "0 deg"
+entities = [
+  { id = "c10", type = "circle", center = "origin", radius = 19, construction = true },
+  { id = "p11", type = "point", at = [-5.2, 18.274572] },
+  { id = "p12", type = "point", at = [5.2, 18.274572] },
+  { id = "l13", type = "line", start = "p11", end = "p12", construction = true },
+  { id = "p17", type = "point", at = [-10, 18.274572] },
+  { id = "p18", type = "point", at = [10, 18.274572] },
+  { id = "p19", type = "point", at = [10, 20] },
+  { id = "p20", type = "point", at = [-10, 20] },
+  { id = "l21", type = "line", start = "p17", end = "p18" },
+  { id = "l22", type = "line", start = "p18", end = "p19" },
+  { id = "l23", type = "line", start = "p19", end = "p20" },
+  { id = "l24", type = "line", start = "p20", end = "p17" },
+]
+constraints = [
+  { id = "k14", type = "coincident", of = ["p11", "c10"] },
+  { id = "k15", type = "coincident", of = ["p12", "c10"] },
+  { id = "k16", type = "horizontal", of = ["l13"] },
+  { id = "k25", type = "horizontal", of = ["l21"] },
+  { id = "k26", type = "vertical", of = ["l22"] },
+  { id = "k27", type = "horizontal", of = ["l23"] },
+  { id = "k28", type = "vertical", of = ["l24"] },
+  { id = "k30", type = "collinear", of = ["l21", "l13"] },
+  { id = "k31", type = "symmetric", of = ["p17", "p18", "y_axis"] },
+]
+dimensions = [
+  { id = "d32", name = "Outside diameter", type = "diameter", of = ["c10"], value = "38 mm" },
+  { id = "d33", name = "Flat width", type = "length", of = ["l13"], value = "10.4 mm" },
+  { id = "d34", name = "Cut width", type = "length", of = ["l21"], value = "20 mm" },
+  { id = "d35", name = "Cut top", type = "distance", of = ["p19", "x_axis"], along = "shortest", value = "20 mm" },
+]
+shapes = [
+  { id = "s29", type = "rectangle", name = "Flat", members = ["l21", "l22", "l23", "l24"] },
+]
+
+[[features]]
+id = "f36"
+name = "First flat"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f9", pick = "material" }
+operation = "remove"
+bodies = []
+extent = "through_all"
+both_sides = false
+flip = false
+start_offset = "0 mm"
+
+[[features]]
+id = "f37"
+name = "Flats"
+kind = "circular_pattern"
+suppressed = false
+of = "features"
+features = [
+  { feature = "f36" },
+]
+axis = { axis = "x" }
+flip = false
+count = 4
+spread = "full"
+turn_copies = true
+
+[[features]]
+id = "f38"
+name = "Above the first flat"
+kind = "plane"
+suppressed = false
+by = "offset"
+base = { plane = "xy" }
+offset = "19 mm"
+flip = false
+
+[[features]]
+id = "f39"
+name = "Wire hole position"
+kind = "sketch"
+suppressed = false
+on = { plane = "f38" }
+flip = false
+turn = "0 deg"
+entities = [
+  { id = "p40", type = "point", at = [15, 0] },
+]
+constraints = [
+  { id = "k41", type = "coincident", of = ["p40", "x_axis"] },
+]
+dimensions = [
+  { id = "d42", name = "Wire hole from end", type = "distance", of = ["p40", "y_axis"], along = "shortest", value = "15 mm" },
+]
+shapes = []
+
+# Deep enough for one wall of the tube and no more.
+[[features]]
+id = "f43"
+name = "First wire hole"
+kind = "hole"
+suppressed = false
+place = "sketch_points"
+points = [
+  { sketch_point = "f39/p40" },
+]
+flip = false
+bodies = []
+mouth = "simple"
+diameter = "6 mm"
+extent = "blind"
+depth = "5 mm"
+tip_angle = "180 deg"
+keep_clear = false
+
+[[features]]
+id = "f44"
+name = "Wire holes"
+kind = "circular_pattern"
+suppressed = false
+of = "features"
+features = [
+  { feature = "f43" },
+]
+axis = { axis = "x" }
+flip = false
+count = 4
+spread = "full"
+turn_copies = true

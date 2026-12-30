@@ -1,0 +1,8 @@
+# A 66 mm rocket with an empty clear payload section and an empty electronics
+# bay, for custom parts to be designed into.
+format = 1
+name = "Night launch"
+default_config = "i261"
+
+[display_units]
+length = "mm"

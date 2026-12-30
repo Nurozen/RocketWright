@@ -1,0 +1,377 @@
+# The electronics sled of the night-launch rocket. x runs along it from the switch
+# end; z = 0 is the top of the plate, which lies on the bay's centre line.
+format = 1
+name = "Electronics sled"
+description = "Carries the flight computer, its battery and the arming switch on two threaded rods."
+next_id = 139
+
+[params.sled_length]
+value = "150 mm"
+kind = "length"
+description = "From end to end. The battery end moves with it; the standoffs and the switch hole stay."
+
+[params.wall_height]
+value = "20 mm"
+kind = "length"
+description = "Of the battery walls, above the plate."
+
+[[features]]
+id = "f1"
+name = "Sketch 1"
+kind = "sketch"
+suppressed = false
+on = { plane = "xy" }
+flip = false
+turn = "0 deg"
+entities = [
+  { id = "p2", type = "point", at = [0, -29] },
+  { id = "p3", type = "point", at = [150, -29] },
+  { id = "p4", type = "point", at = [150, 29] },
+  { id = "p5", type = "point", at = [0, 29] },
+  { id = "l6", type = "line", start = "p2", end = "p3" },
+  { id = "l7", type = "line", start = "p3", end = "p4" },
+  { id = "l8", type = "line", start = "p4", end = "p5" },
+  { id = "l9", type = "line", start = "p5", end = "p2" },
+]
+constraints = [
+  { id = "k10", type = "horizontal", of = ["l6"] },
+  { id = "k11", type = "vertical", of = ["l7"] },
+  { id = "k12", type = "horizontal", of = ["l8"] },
+  { id = "k13", type = "vertical", of = ["l9"] },
+  { id = "k15", type = "midpoint", of = ["origin", "l9"] },
+]
+dimensions = [
+  { id = "d16", name = "Plate length", type = "length", of = ["l6"], value = "= params.sled_length" },
+  { id = "d17", name = "Plate width", type = "length", of = ["l7"], value = "58 mm" },
+]
+shapes = [
+  { id = "s14", type = "rectangle", name = "Plate", members = ["l6", "l7", "l8", "l9"] },
+]
+
+[[features]]
+id = "f18"
+name = "Extrude plate"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f1", pick = "material" }
+operation = "new_body"
+extent = "blind"
+distance = "3 mm"
+flip = true
+start_offset = "0 mm"
+
+[[features]]
+id = "f19"
+name = "Plate corners"
+kind = "fillet"
+suppressed = false
+edges = [
+  { edge = "f18:side:l6|f18:side:l9", label = "Upright edge at the switch end, right" },
+  { edge = "f18:side:l6|f18:side:l7", label = "Upright edge at the battery end, right" },
+  { edge = "f18:side:l7|f18:side:l8", label = "Upright edge at the battery end, left" },
+  { edge = "f18:side:l8|f18:side:l9", label = "Upright edge at the switch end, left" },
+]
+radius = "1 mm"
+tangent_chain = true
+overflow = "keep_edges"
+
+# Turned so that the seam each circle starts at points up, where the plate takes
+# it away: a seam left on a rail would be an edge of the part.
+[[features]]
+id = "f20"
+name = "Rail ends"
+kind = "sketch"
+suppressed = false
+on = { plane = "yz" }
+flip = false
+turn = "90 deg"
+entities = [
+  { id = "p21", type = "point", at = [-7.5, 20] },
+  { id = "p22", type = "point", at = [-7.5, -20] },
+  { id = "c23", type = "circle", center = "p21", radius = 5.5 },
+  { id = "c24", type = "circle", center = "p22", radius = 5.5 },
+  { id = "c25", type = "circle", center = "p21", radius = 3.3 },
+  { id = "c26", type = "circle", center = "p22", radius = 3.3 },
+]
+constraints = [
+  { id = "k27", type = "symmetric", of = ["p21", "p22", "x_axis"] },
+  { id = "k28", type = "equal", of = ["c23", "c24"] },
+  { id = "k29", type = "equal", of = ["c25", "c26"] },
+]
+dimensions = [
+  { id = "d30", name = "Rail spacing", type = "distance", of = ["p21", "p22"], along = "y", value = "40 mm" },
+  { id = "d31", name = "Rail depth", type = "distance", of = ["p21", "y_axis"], along = "shortest", value = "7.5 mm" },
+  { id = "d32", name = "Rail diameter", type = "diameter", of = ["c23"], value = "11 mm" },
+  { id = "d33", name = "Rod clearance", type = "diameter", of = ["c25"], value = "6.6 mm" },
+]
+shapes = []
+
+[[features]]
+id = "f34"
+name = "Rails"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f20", pick = "material" }
+operation = "add"
+bodies = []
+extent = "blind"
+distance = "= params.sled_length"
+flip = false
+start_offset = "0 mm"
+
+[[features]]
+id = "f35"
+name = "Standoff tops"
+kind = "plane"
+suppressed = false
+by = "offset"
+base = { plane = "xy" }
+offset = "5 mm"
+flip = false
+
+[[features]]
+id = "f36"
+name = "Standoff layout"
+kind = "sketch"
+suppressed = false
+on = { plane = "f35" }
+flip = false
+turn = "0 deg"
+entities = [
+  { id = "p37", type = "point", at = [16, -11.5] },
+  { id = "p38", type = "point", at = [74, -11.5] },
+  { id = "p39", type = "point", at = [74, 11.5] },
+  { id = "p40", type = "point", at = [16, 11.5] },
+  { id = "c41", type = "circle", center = "p37", radius = 3 },
+  { id = "c42", type = "circle", center = "p38", radius = 3 },
+  { id = "c43", type = "circle", center = "p39", radius = 3 },
+  { id = "c44", type = "circle", center = "p40", radius = 3 },
+]
+constraints = [
+  { id = "k45", type = "symmetric", of = ["p37", "p40", "x_axis"] },
+  { id = "k46", type = "symmetric", of = ["p38", "p39", "x_axis"] },
+  { id = "k47", type = "horizontal", of = ["p37", "p38"] },
+  { id = "k48", type = "equal", of = ["c41", "c42"] },
+  { id = "k49", type = "equal", of = ["c41", "c43"] },
+  { id = "k50", type = "equal", of = ["c41", "c44"] },
+]
+dimensions = [
+  { id = "d51", name = "First standoff from end", type = "distance", of = ["p37", "y_axis"], along = "shortest", value = "16 mm" },
+  { id = "d52", name = "Standoff pitch", type = "distance", of = ["p37", "p38"], along = "x", value = "58 mm" },
+  { id = "d53", name = "Standoff width", type = "distance", of = ["p37", "p40"], along = "y", value = "23 mm" },
+  { id = "d54", name = "Standoff diameter", type = "diameter", of = ["c41"], value = "6 mm" },
+]
+shapes = []
+
+[[features]]
+id = "f55"
+name = "Standoffs"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f36", pick = "material" }
+operation = "add"
+bodies = []
+extent = "up_to_face"
+to = { plane = "xy" }
+to_offset = "0 mm"
+flip = true
+start_offset = "0 mm"
+
+[[features]]
+id = "f56"
+name = "Pilot holes"
+kind = "hole"
+suppressed = false
+place = "sketch_points"
+points = [
+  { sketch_point = "f36/p37" },
+  { sketch_point = "f36/p38" },
+  { sketch_point = "f36/p39" },
+  { sketch_point = "f36/p40" },
+]
+flip = false
+bodies = []
+mouth = "simple"
+diameter = "2.2 mm"
+extent = "through_all"
+keep_clear = false
+
+[[features]]
+id = "f57"
+name = "Switch position"
+kind = "sketch"
+suppressed = false
+on = { plane = "xy" }
+flip = false
+turn = "0 deg"
+entities = [
+  { id = "p58", type = "point", at = [6, 0] },
+]
+constraints = [
+  { id = "k59", type = "coincident", of = ["p58", "x_axis"] },
+]
+dimensions = [
+  { id = "d60", name = "Switch hole from end", type = "distance", of = ["p58", "y_axis"], along = "shortest", value = "6 mm" },
+]
+shapes = []
+
+[[features]]
+id = "f61"
+name = "Switch hole"
+kind = "hole"
+suppressed = false
+place = "sketch_points"
+points = [
+  { sketch_point = "f57/p58" },
+]
+flip = false
+bodies = []
+mouth = "simple"
+diameter = "6.2 mm"
+extent = "through_all"
+keep_clear = false
+
+# Both walls and both strap slots are one drawing, so that the slots stay halfway
+# along the walls wherever the walls go.
+[[features]]
+id = "f62"
+name = "Battery cradle"
+kind = "sketch"
+suppressed = false
+on = { plane = "xy" }
+flip = false
+turn = "0 deg"
+entities = [
+  { id = "p63", type = "point", at = [78, 18] },
+  { id = "p64", type = "point", at = [148, 18] },
+  { id = "p65", type = "point", at = [148, 20] },
+  { id = "p66", type = "point", at = [78, 20] },
+  { id = "l67", type = "line", start = "p63", end = "p64" },
+  { id = "l68", type = "line", start = "p64", end = "p65" },
+  { id = "l69", type = "line", start = "p65", end = "p66" },
+  { id = "l70", type = "line", start = "p66", end = "p63" },
+  { id = "p76", type = "point", at = [78, -20] },
+  { id = "p77", type = "point", at = [148, -20] },
+  { id = "p78", type = "point", at = [148, -18] },
+  { id = "p79", type = "point", at = [78, -18] },
+  { id = "l80", type = "line", start = "p76", end = "p77" },
+  { id = "l81", type = "line", start = "p77", end = "p78" },
+  { id = "l82", type = "line", start = "p78", end = "p79" },
+  { id = "l83", type = "line", start = "p79", end = "p76" },
+  { id = "p89", type = "point", at = [113, 18] },
+  { id = "p91", type = "point", at = [107, 10.5] },
+  { id = "p92", type = "point", at = [119, 10.5] },
+  { id = "p93", type = "point", at = [119, 13.5] },
+  { id = "p94", type = "point", at = [107, 13.5] },
+  { id = "l95", type = "line", start = "p91", end = "p92" },
+  { id = "l96", type = "line", start = "p92", end = "p93" },
+  { id = "l97", type = "line", start = "p93", end = "p94" },
+  { id = "l98", type = "line", start = "p94", end = "p91" },
+  { id = "l104", type = "line", start = "p91", end = "p93", construction = true },
+  { id = "p105", type = "point", at = [113, 12] },
+  { id = "p108", type = "point", at = [107, -13.5] },
+  { id = "p109", type = "point", at = [119, -13.5] },
+  { id = "p110", type = "point", at = [119, -10.5] },
+  { id = "p111", type = "point", at = [107, -10.5] },
+  { id = "l112", type = "line", start = "p108", end = "p109" },
+  { id = "l113", type = "line", start = "p109", end = "p110" },
+  { id = "l114", type = "line", start = "p110", end = "p111" },
+  { id = "l115", type = "line", start = "p111", end = "p108" },
+  { id = "l121", type = "line", start = "p108", end = "p110", construction = true },
+  { id = "p122", type = "point", at = [113, -12] },
+]
+constraints = [
+  { id = "k71", type = "horizontal", of = ["l67"] },
+  { id = "k72", type = "vertical", of = ["l68"] },
+  { id = "k73", type = "horizontal", of = ["l69"] },
+  { id = "k74", type = "vertical", of = ["l70"] },
+  { id = "k85", type = "symmetric", of = ["p63", "p79", "x_axis"] },
+  { id = "k86", type = "symmetric", of = ["p64", "p78", "x_axis"] },
+  { id = "k87", type = "symmetric", of = ["p65", "p77", "x_axis"] },
+  { id = "k88", type = "symmetric", of = ["p66", "p76", "x_axis"] },
+  { id = "k90", type = "midpoint", of = ["p89", "l67"] },
+  { id = "k99", type = "horizontal", of = ["l95"] },
+  { id = "k100", type = "vertical", of = ["l96"] },
+  { id = "k101", type = "horizontal", of = ["l97"] },
+  { id = "k102", type = "vertical", of = ["l98"] },
+  { id = "k106", type = "midpoint", of = ["p105", "l104"] },
+  { id = "k107", type = "vertical", of = ["p105", "p89"] },
+  { id = "k116", type = "horizontal", of = ["l112"] },
+  { id = "k117", type = "vertical", of = ["l113"] },
+  { id = "k118", type = "horizontal", of = ["l114"] },
+  { id = "k119", type = "vertical", of = ["l115"] },
+  { id = "k123", type = "midpoint", of = ["p122", "l121"] },
+  { id = "k124", type = "vertical", of = ["p122", "p89"] },
+  { id = "k125", type = "equal", of = ["l95", "l112"] },
+  { id = "k126", type = "equal", of = ["l96", "l113"] },
+]
+dimensions = [
+  { id = "d127", name = "Cradle far end", type = "distance", of = ["p64", "y_axis"], along = "shortest", value = "= params.sled_length - 2 mm" },
+  { id = "d128", name = "Cradle length", type = "length", of = ["l67"], value = "70 mm" },
+  { id = "d129", name = "Wall thickness", type = "length", of = ["l68"], value = "2 mm" },
+  { id = "d130", name = "Between walls", type = "distance", of = ["p63", "p79"], along = "y", value = "36 mm" },
+  { id = "d131", name = "Strap slot length", type = "length", of = ["l95"], value = "12 mm" },
+  { id = "d132", name = "Strap slot width", type = "length", of = ["l96"], value = "3 mm" },
+  { id = "d133", name = "Left strap slot from middle", type = "distance", of = ["p105", "x_axis"], along = "shortest", value = "12 mm" },
+  { id = "d134", name = "Right strap slot from middle", type = "distance", of = ["p122", "x_axis"], along = "shortest", value = "12 mm" },
+]
+shapes = [
+  { id = "s75", type = "rectangle", name = "Left wall", members = ["l67", "l68", "l69", "l70"] },
+  { id = "s84", type = "rectangle", name = "Right wall", members = ["l80", "l81", "l82", "l83"] },
+  { id = "s103", type = "rectangle", name = "Left strap slot", members = ["l95", "l96", "l97", "l98"] },
+  { id = "s120", type = "rectangle", name = "Right strap slot", members = ["l112", "l113", "l114", "l115"] },
+]
+
+[[features]]
+id = "f135"
+name = "Battery walls"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f62", pick = "regions", regions = [{ outer = ["l67", "l68", "l69", "l70"] }, { outer = ["l80", "l81", "l82", "l83"] }] }
+operation = "add"
+bodies = []
+extent = "blind"
+distance = "= params.wall_height"
+flip = false
+start_offset = "0 mm"
+
+[[features]]
+id = "f136"
+name = "Strap slots"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f62", pick = "regions", regions = [{ outer = ["l95", "l96", "l97", "l98"] }, { outer = ["l112", "l113", "l114", "l115"] }] }
+operation = "remove"
+bodies = []
+extent = "through_all"
+both_sides = false
+flip = true
+start_offset = "0 mm"
+
+# Two fillets, one for each top edge of a wall: one that took both would leave
+# nothing of the face between them, and the rounds would have no lasting names.
+[[features]]
+id = "f137"
+name = "Wall tops, inside"
+kind = "fillet"
+suppressed = false
+edges = [
+  { edge = "f135:side:l67|f135:top#[f135:side:l67,f135:side:l68,f135:side:l69,f135:side:l70]", label = "Top inner edge of the left battery wall" },
+  { edge = "f135:side:l82|f135:top#[f135:side:l80,f135:side:l81,f135:side:l82,f135:side:l83]", label = "Top inner edge of the right battery wall" },
+]
+radius = "1 mm"
+tangent_chain = true
+overflow = "keep_edges"
+
+[[features]]
+id = "f138"
+name = "Fillet edges"
+kind = "fillet"
+suppressed = false
+edges = [
+  { edge = "f135:side:l69|f135:top#[f135:side:l67,f135:side:l68,f135:side:l69,f135:side:l70]", label = "Top outer edge of the left battery wall" },
+  { edge = "f135:side:l80|f135:top#[f135:side:l80,f135:side:l81,f135:side:l82,f135:side:l83]", label = "Top outer edge of the right battery wall" },
+]
+radius = "1 mm"
+tangent_chain = true
+overflow = "keep_edges"
