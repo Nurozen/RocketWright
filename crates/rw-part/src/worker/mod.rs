@@ -14,18 +14,25 @@
 //! a variant in [`Output`] when the answer is new, and an arm in the worker's
 //! handler. Bump [`PROTOCOL`] with any change to these types.
 
+#[cfg(feature = "doubles")]
+pub mod double;
 mod error;
 pub mod frame;
+mod part;
 mod serve;
 
 pub use error::{CadError, CadErrorCode};
+pub use part::{
+    BodyMesh, BuildPart, FeatureReport, FeatureStatus, PartBuilt, PartSource, PartSummary,
+    PartWarning,
+};
 pub use serve::{Answer, Identity, serve};
 
 use serde::{Deserialize, Serialize};
 
 /// Version of everything in this module except [`Hello`] and [`HelloReply`],
 /// whose shape must not change: they are how two versions find out they differ.
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 
 /// The only environment variables a worker keeps. The kernel's libraries read
 /// theirs (thread counts, tuning switches), and a part must not depend on whose
@@ -118,6 +125,10 @@ pub enum Call {
     Ping,
     /// Answers [`Output::KernelInfo`]: proof that a kernel is there and works.
     KernelInfo,
+    /// Answers [`Output::PartBuilt`]: one part at one set of values, built
+    /// whole. A feature that cannot be built is part of the answer, not an
+    /// error of the request.
+    BuildPart(Box<BuildPart>),
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -131,6 +142,7 @@ impl Call {
         match self {
             Call::Ping => "ping",
             Call::KernelInfo => "kernel_info",
+            Call::BuildPart(_) => "build_part",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -198,6 +210,9 @@ pub enum Output {
         pid: u32,
     },
     KernelInfo(KernelInfo),
+    /// Its payload is the mesh files of [`PartBuilt::meshes`], one after
+    /// another.
+    PartBuilt(Box<PartBuilt>),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,

@@ -53,10 +53,13 @@ pub enum RefKind {
     Feature,
     /// A component of the rocket, by its id there.
     Component,
+    /// Another part document of the project, by its id: at its default values,
+    /// its coordinates laid over this part's.
+    Part,
 }
 
 impl RefKind {
-    pub const ALL: [RefKind; 13] = [
+    pub const ALL: [RefKind; 14] = [
         RefKind::Face,
         RefKind::Edge,
         RefKind::Vertex,
@@ -70,6 +73,7 @@ impl RefKind {
         RefKind::SketchCurve,
         RefKind::Feature,
         RefKind::Component,
+        RefKind::Part,
     ];
 
     /// The key a reference of this kind is written under.
@@ -89,6 +93,7 @@ impl RefKind {
             RefKind::SketchCurve => "sketch_curve",
             RefKind::Feature => "feature",
             RefKind::Component => "component",
+            RefKind::Part => "part",
         }
     }
 
@@ -125,6 +130,7 @@ impl RefKind {
             RefKind::SketchCurve => "a sketch's id and a curve in it, as `f1/l3`",
             RefKind::Feature => "id of a feature",
             RefKind::Component => "id of a component of the rocket",
+            RefKind::Part => "id of another part of the project",
         }
     }
 }
@@ -1000,10 +1006,10 @@ static BOOLEAN: FeatureDef = FeatureDef {
         some(
             "tools",
             "Tools",
-            &[RefKind::Body, RefKind::Component],
+            &[RefKind::Body, RefKind::Component, RefKind::Part],
             1,
             None,
-            "The bodies to combine with it. A component of the rocket stands for its shape where it sits.",
+            "The bodies to combine with it. A component of the rocket stands for its shape where it sits; another part, for its shape at its own default values, laid over this part's coordinates.",
         ),
         switch(
             "keep_tools",

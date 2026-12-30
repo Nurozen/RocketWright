@@ -410,6 +410,49 @@ fn values_reach_the_part_and_the_rocket() {
     assert_eq!(d.params["n"].value, Value::Number(4.0));
 }
 
+/// What the lock says a part depends on: what its features read and use, and
+/// not what only a parameter reads, whose value tells.
+#[test]
+fn the_lock_header_names_what_the_shape_depends_on() {
+    let d = doc(&part(
+        r#"[params.w]
+value = "= rocket.params.gap * 2"
+kind = "length"
+[params.n]
+value = 4
+kind = "count"
+[[features]]
+id = "f1"
+name = "Up"
+kind = "plane"
+base = { plane = "xy" }
+offset = "= c.body.od + params.w"
+[[features]]
+id = "f2"
+name = "Cut"
+kind = "boolean"
+operation = "subtract"
+target = { body = "b" }
+tools = [{ component = "nose" }, { part = "cutter" }, { body = "a" }]
+"#,
+    ));
+    let h = d.lock_header();
+    assert_eq!(h.uses, ["c.body.od", "component:nose", "part:cutter"]);
+    assert_eq!(h.document, d.content_hash());
+    assert_eq!(h.record, d.record_hash());
+    let params: Vec<(&str, &str, &str)> = (h.params.iter())
+        .map(|(k, v)| (k.as_str(), v.value.as_str(), v.dim.name()))
+        .collect();
+    assert_eq!(
+        params,
+        [
+            ("n", "4", "dimensionless"),
+            ("w", "= rocket.params.gap * 2", "length")
+        ]
+    );
+    assert!(h.rows.is_empty());
+}
+
 // ---- mistakes ------------------------------------------------------------------------
 
 /// The one mistake of a text: code, line, column.
@@ -896,6 +939,7 @@ fn refer(k: RefKind) -> Reference {
             RefKind::SketchPoint => "f1/p1",
             RefKind::SketchCurve => "f1/l1",
             RefKind::Component => "nose",
+            RefKind::Part => "cutter",
             RefKind::Face | RefKind::Edge | RefKind::Vertex | RefKind::Body => "x/y:1",
         },
     );

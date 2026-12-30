@@ -89,6 +89,35 @@ fn kernel_info_on_the_wire() {
     assert_eq!(serde_json::from_value::<Output>(wire).unwrap(), info);
 }
 
+/// A build as both sides see it. `cad/` replays the same two messages.
+#[test]
+fn build_part_on_the_wire() {
+    let wire: Value = serde_json::from_str(include_str!("data/build_part.json")).unwrap();
+    let asked: Request = serde_json::from_value(wire["request"].clone()).unwrap();
+    assert_eq!(serde_json::to_value(&asked).unwrap(), wire["request"]);
+    let Call::BuildPart(b) = &asked.call else {
+        panic!("{asked:?}")
+    };
+    // Every value of the document is there, by the pointer the document
+    // itself gives it.
+    let doc = rw_part::document::parse("parts/spacer.part.toml", &b.part.document).unwrap();
+    let pointers: Vec<String> = doc.values().into_iter().map(|(p, _, _)| p).collect();
+    assert_eq!(b.part.values.len(), pointers.len());
+    assert!(pointers.iter().all(|p| b.part.values.contains_key(p)));
+
+    let reply: Reply = serde_json::from_value(wire["reply"].clone()).unwrap();
+    assert_eq!(serde_json::to_value(&reply).unwrap(), wire["reply"]);
+    let ReplyBody::Result(Output::PartBuilt(built)) = reply.body else {
+        panic!("{reply:?}")
+    };
+    let ids: Vec<&str> = built.features.iter().map(|f| f.id.as_str()).collect();
+    let in_document: Vec<&str> = doc.features.iter().map(|f| f.id.as_str()).collect();
+    assert_eq!(ids, in_document);
+    // The spacer is a tube: 10 mm long, 6 mm across, with a 3 mm bore.
+    let area = std::f64::consts::PI * (9.0 - 2.25);
+    assert!((built.summary.volume - area * 10.0).abs() < 1e-9);
+}
+
 #[test]
 fn every_code_is_spelled_the_same_in_text_and_on_the_wire() {
     use CadErrorCode::*;

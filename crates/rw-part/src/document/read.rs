@@ -885,7 +885,7 @@ fn well_named(kind: RefKind, name: &str) -> bool {
         RefKind::SketchPoint | RefKind::SketchCurve => name
             .split_once('/')
             .is_some_and(|(s, item)| is_item_id(s) && is_item_id(item)),
-        RefKind::Component => rw_model::patch::valid_id(name),
+        RefKind::Component | RefKind::Part => rw_model::patch::valid_id(name),
     }
 }
 

@@ -31,6 +31,7 @@ mod write;
 use std::collections::BTreeMap;
 
 use rw_model::diag::Diagnostic;
+use rw_model::parts::{LockedParam, LockedPart, USES_COMPONENT, USES_PART};
 use serde_json::{Map, Value as Json};
 
 pub use def::{Choice, FeatureDef, FeatureKind, FieldDef, FieldType, KINDS, Preset, RefKind};
@@ -176,7 +177,8 @@ impl Reference {
             | RefKind::Edge
             | RefKind::Vertex
             | RefKind::Body
-            | RefKind::Component => None,
+            | RefKind::Component
+            | RefKind::Part => None,
         }
     }
 }
@@ -348,6 +350,62 @@ impl PartDoc {
         out.sort();
         out.dedup();
         out
+    }
+
+    /// Every reference in the document, looks aside.
+    fn references(&self) -> impl Iterator<Item = &Reference> {
+        self.features.iter().flat_map(|f| {
+            let fields = f.fields.values().flat_map(|v| match v {
+                FieldValue::References(r) => r.as_slice(),
+                _ => &[],
+            });
+            let drawn = f.sketch.iter().flat_map(|sk| {
+                let projected = sk.entities.iter().filter_map(|e| match &e.geometry {
+                    sketch::Geometry::Projected { from } => Some(from),
+                    _ => None,
+                });
+                projected.chain(sk.constraints.iter().filter_map(|c| c.curve.as_ref()))
+            });
+            fields.chain(drawn)
+        })
+    }
+
+    /// What the part lock says of this document (`rw_model::parts`): enough
+    /// for an evaluator to tell which of its rows is current. No rows.
+    #[must_use]
+    pub fn lock_header(&self) -> LockedPart {
+        let mut uses: Vec<String> = (self.values().into_iter())
+            .filter(|(at, _, _)| !at.starts_with("/params/"))
+            .flat_map(|(_, _, v)| v.refs())
+            .filter(|r| !r.starts_with("params."))
+            .collect();
+        for r in self.references() {
+            let component = match r.kind {
+                RefKind::Component => Some(&r.name),
+                _ => r.component.as_ref(),
+            };
+            uses.extend(component.map(|c| format!("{USES_COMPONENT}{c}")));
+            if r.kind == RefKind::Part {
+                uses.push(format!("{USES_PART}{}", r.name));
+            }
+        }
+        uses.sort();
+        uses.dedup();
+        LockedPart {
+            document: self.content_hash(),
+            record: self.record_hash(),
+            uses,
+            params: (self.params.iter())
+                .map(|(name, p)| {
+                    let value = LockedParam {
+                        value: p.value.to_string(),
+                        dim: p.kind.dimension(),
+                    };
+                    (name.clone(), value)
+                })
+                .collect(),
+            rows: Vec::new(),
+        }
     }
 
     /// Hash of everything the document says: not the records, and not the

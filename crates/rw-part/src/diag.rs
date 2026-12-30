@@ -26,6 +26,7 @@ codes! {
     E_FORMAT = "RW-E075", "part-format", "A part document has no `format`, or one this version does not read.";
     E_ID = "RW-E076", "part-bad-id", "An id in a part document, or the name of its file, is not spelt as ids are.";
     E_RANGE = "RW-E077", "part-value-range", "A number in a part document lies outside the range its field allows.";
+    E_CYCLE = "RW-E078", "part-cycle", "Parts use one another in a circle, so none of them can be built first.";
 }
 
 /// Looks a code up in [`CODES`].
