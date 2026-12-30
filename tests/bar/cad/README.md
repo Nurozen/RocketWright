@@ -17,6 +17,7 @@ OpenCascade, Snapmaker Orca and OpenSCAD, never with RocketWright's own code.
 | `evals/` | Our own authoring cases, replayed with no model (below). |
 | `check_heldout.py` | Fails when a task's prompt, expected value or shape has leaked. |
 | `interaction-checklist.md` | The behaviours the Parts workspace must show, K01 to K30. |
+| `checklist-map.json` | For each of those, the one step that builds the last control it needs and asserts it whole. `app/e2e/__tests__/checklist-map.test.ts` checks it. |
 | `requirements.txt` | The pinned Python packages. |
 
 ## Run
