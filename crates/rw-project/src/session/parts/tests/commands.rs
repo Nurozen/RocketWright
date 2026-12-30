@@ -880,7 +880,7 @@ fn help_is_made_from_the_definitions() {
         }
     }
     let e = part_help(&PartHelpIn {
-        topic: Some("loft".into()),
+        topic: Some("knit".into()),
     });
     assert!(e.unwrap_err().hint.unwrap().contains("extrude"));
 }
