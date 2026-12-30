@@ -7,6 +7,8 @@
 #   E2E          macOS   make wasm e2e (Playwright + Electron)
 #   STEP kernel  both    scripts/step/check.sh: OpenCascade from the pinned source,
 #                        the C++ shim and its reference solids (not yet required)
+#   CAD worker   both    cad/, the only place the CAD kernel is compiled: its tests
+#                        and `rocketwright cad doctor`
 #   Check        Linux   the one required status: every required job passed
 name: CI
 
@@ -245,6 +247,54 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The CAD worker (cad/), the only place the kernel is compiled: restored from
+  # the cache or built from the pinned source (.github/actions/build-cad-worker),
+  # tested, and tried by the CLI that would start it. Required through `check`.
+  cad:
+    name: CAD worker (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    # A new pin or patch compiles the kernel first, two hours or more.
+    timeout-minutes: 300
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Build the CAD worker
+        id: worker
+        uses: ./.github/actions/build-cad-worker
+
+      # Uploaded before the tests: a worker that fails them is worth a look.
+      - name: Upload the worker
+        uses: actions/upload-artifact@v7
+        with:
+          name: rw-cad-worker-${{ matrix.os }}
+          path: ${{ steps.worker.outputs.worker }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: make cad-test
+        run: make cad-test
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: cad
+
+      # `make cad-worker` put the worker beside this binary, where it looks.
+      - name: rocketwright cad doctor
+        shell: bash
+        run: |
+          make bin-plain
+          {
+            echo '```'
+            target/rw-plain/rocketwright cad doctor
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   # Branch protection requires this job by name, `Check`, so splitting jobs
   # needs no ruleset change: add every required job to `needs`. `always()`,
   # because a skipped job reports success to branch protection; a cancelled
@@ -252,7 +302,7 @@ jobs:
   check:
     name: Check
     if: ${{ always() }}
-    needs: [lecturn-kit, rust, ts, e2e, step]
+    needs: [lecturn-kit, rust, ts, e2e, step, cad]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
