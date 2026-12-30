@@ -216,9 +216,9 @@ When a part is built, and what happens when that fails:
 ## In the app
 
 The Parts page (`app/apps/web/src/pages/parts/`, state in
-`state/slices/parts.ts` and `partFeatures.ts`) is behind the `partsWorkspace` setting until the
-workspace is whole. Each of its actions is one `part.edit`, so one step of the
-history.
+`state/slices/parts.ts` and `partFeatures.ts`) is behind the `partsWorkspace`
+setting until the workspace is whole. Each of its actions is one `part.edit`, so
+one step of the history.
 
 - **Duplicate** has no op of its own. The page sends the ops that make the part
   again (`duplicate.ts`), in the order of the ids and spending the ids the
@@ -267,6 +267,6 @@ The Playwright specs `app/e2e/parts-*.spec.ts` run with the stand-in worker that
 `make bin-doubles` puts beside the doubles CLI, or with the worker
 `RW_CAD_WORKER` names, on a copy of night-launch. The stand-in's meshes carry
 other names than its answers to `part_measure` and `part_names`, so what a
-picked face or edge measures, or a fillet on one, is only looked at with the real
-worker. `featureDefs.json`, which the unit tests build their forms from, is
+picked face or edge measures, or a fillet on one, is only looked at with the
+real worker. `featureDefs.json`, which the unit tests build their forms from, is
 `part_help`'s answer for five kinds; take it again when those kinds change.
