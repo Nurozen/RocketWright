@@ -1,0 +1,13 @@
+[package]
+name = "rw-cad"
+description = "RocketWright's custom parts on the SolidCraft kernel (built into the CAD worker only)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+solidcraft-kernel = { workspace = true }
+solidcraft-sketch = { workspace = true }
+solidcraft-doc = { workspace = true }

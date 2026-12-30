@@ -1,0 +1,7 @@
+# The compiler SolidCraft is built and tested with (its rust-toolchain.toml at
+# the pin). Move it with third_party/solidcraft/PIN. The root workspace has a
+# pin of its own.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
