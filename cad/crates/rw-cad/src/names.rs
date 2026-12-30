@@ -9,6 +9,11 @@
 //! - a copy is named by its steps along the pattern, `f20(2,1)`;
 //! - an edge between faces that meet more than once also says where it ends,
 //!   `f18:end|f18:side:l6<f18:side:l7;f18:side:l9>`;
+//! - a loft's side is named after the curve and the sketch it is in,
+//!   `f4:side:f3/l2`, because every section has curves of its own;
+//! - a face that a split left in both bodies says which body it is on,
+//!   `f2:top&f4`. Bodies keep their names, and the split says which side
+//!   keeps the old one, so that is as lasting as the rest;
 //! - whatever still needs a number gets no name anyone can store.
 //!
 //! Names only ever go from the kernel's form to this one, and a reference is
@@ -42,6 +47,12 @@ pub struct History {
     /// none. A round keeps the name of an edge that is gone, so this cannot
     /// be worked out later.
     pub rounded: BTreeMap<u64, BTreeMap<String, Option<String>>>,
+    /// For each loft: the document's sketches it goes through, in order.
+    pub sections: BTreeMap<u64, Vec<String>>,
+    /// The kernel's names of the bodies a split left. Both sides have the cut
+    /// and what is left of each face it went through, and only the body tells
+    /// one from the other.
+    pub pieces: BTreeSet<String>,
 }
 
 /// The name of one thing.
@@ -109,6 +120,14 @@ impl History {
             Base::Made { feature, role } => {
                 let id = self.feature(feature.0)?;
                 match role {
+                    // A curve's id is its own only in its sketch, and a loft's
+                    // sides are named after the section with the most curves,
+                    // whichever that is.
+                    Role::Side { profile, curve } if self.sections.contains_key(&feature.0) => {
+                        let of = self.sections.get(&feature.0)?;
+                        let sketch = of.get(profile.unwrap_or(0) as usize)?;
+                        format!("{id}:side:{sketch}/{curve}")
+                    }
                     // The region's number is its place in a list; the curve's
                     // id already says which wall it is.
                     Role::Side { curve, .. } => format!("{id}:side:{curve}"),
@@ -137,7 +156,11 @@ impl History {
                 };
                 format!("{id}:round({edge})")
             }
-            Base::Blend { .. } | Base::Inner { .. } | Base::BodyFace { .. } | Base::Other(_) => {
+            Base::Inner { feature, offsets } => {
+                let id = self.feature(feature.0)?;
+                format!("{id}:inner({})", self.face(offsets)?)
+            }
+            Base::Blend { .. } | Base::BodyFace { .. } | Base::Other(_) => {
                 return None;
             }
         };
@@ -193,7 +216,7 @@ impl Index {
                 })
                 .collect(),
         };
-        out.settle_faces();
+        out.settle_faces(state, history);
         for (b, named) in state.bodies.iter().zip(&mut out.bodies) {
             named.add_edges(b);
             named.add_vertices(b);
@@ -203,8 +226,29 @@ impl Index {
         out
     }
 
-    /// Two faces with one name have none.
-    fn settle_faces(&mut self) {
+    /// Two faces with one name have none, unless they are in two bodies of a
+    /// split: then each says which.
+    fn settle_faces(&mut self, state: &ModelState, history: &History) {
+        let mut holders: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (b, body) in self.bodies.iter().enumerate() {
+            for f in &body.faces {
+                holders.entry(f.text.clone()).or_default().push(b);
+            }
+        }
+        holders.retain(|_, of| {
+            let apart = of.windows(2).all(|two| two[0] != two[1]);
+            let piece = |b: &usize| {
+                history.pieces.contains(&state.bodies[*b].name) && !self.bodies[*b].name.is_empty()
+            };
+            of.len() > 1 && apart && of.iter().all(piece)
+        });
+        for b in &mut self.bodies {
+            for f in &mut b.faces {
+                if holders.contains_key(&f.text) {
+                    f.text = in_body(&f.text, &b.name);
+                }
+            }
+        }
         let mut seen: BTreeMap<String, u32> = BTreeMap::new();
         for f in self.bodies.iter().flat_map(|b| &b.faces) {
             *seen.entry(f.text.clone()).or_default() += 1;
@@ -259,7 +303,17 @@ impl Index {
     /// # Errors
     /// Why the name finds nothing.
     pub fn face(&self, name: &str) -> Result<Spot, String> {
-        find(name, self.spots(|b| b.faces.iter().map(Some).collect()))
+        find(name, self.spots(|b| b.faces.iter().map(Some).collect())).or_else(|why| {
+            // A face stored with its body keeps its name when the split no
+            // longer goes through it.
+            for (b, body) in self.bodies.iter().enumerate() {
+                let own = |f: &Name| f.exact && in_body(&f.text, &body.name) == name;
+                if let Some(i) = body.faces.iter().position(own) {
+                    return Ok((b, i));
+                }
+            }
+            Err(why)
+        })
     }
 
     /// # Errors
@@ -401,6 +455,12 @@ impl Index {
     }
 }
 
+/// The name of a face of the body `body`, where another body has one that was
+/// made the same way.
+fn in_body(face: &str, body: &str) -> String {
+    format!("{face}&{body}")
+}
+
 /// The names of the faces a face's, edge's or corner's name is made of, without
 /// what is said of its ends.
 pub fn faces_in(name: &str) -> Vec<&str> {
@@ -428,7 +488,7 @@ pub fn faces_in(name: &str) -> Vec<&str> {
 /// How much two lists of faces share: a face is worth the most, then a piece or
 /// a copy of the same one, then any other of the same feature.
 pub fn likeness(lost: &[&str], other: &[&str]) -> u32 {
-    let stem = |f: &str| f.find(['#', '@']).unwrap_or(f.len());
+    let stem = |f: &str| f.find(['#', '@', '&']).unwrap_or(f.len());
     let maker = |f: &str| f.find(':').unwrap_or(f.len());
     let one = |a: &str, b: &str| {
         if a == b {

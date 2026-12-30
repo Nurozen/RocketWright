@@ -419,7 +419,10 @@ pub static SHAPES: &[KindDef] = &[
     kind("rectangle", "Four lines, drawn from corner to corner."),
     kind("center_rectangle", "Four lines, drawn from the middle."),
     kind("slot", "Two lines and two round ends."),
-    kind("polygon", "Equal lines around a circle."),
+    kind(
+        "polygon",
+        "Three or more lines of one length, end to end each equal to the next, with every corner on a construction circle. For a size across flats, one line is also tangent to a second circle, which has the dimension.",
+    ),
 ];
 
 /// What a distance is measured along.

@@ -41,6 +41,10 @@ fn field(d: &FieldDef) -> Json {
         FieldType::Reference {
             of, max: Some(1), ..
         } => reference(of[0]),
+        // Several sketches are several, `f1`, `f2` and so on.
+        FieldType::Reference { of, min, .. } if of[0] == RefKind::Sketch => (1..=min.max(1))
+            .map(|n| json!({ "sketch": format!("f{n}") }))
+            .collect(),
         FieldType::Reference { of, min, .. } => (0..min.max(1)).map(|_| reference(of[0])).collect(),
         FieldType::Profiles => json!({ "sketch": "f1", "pick": "material" }),
     }

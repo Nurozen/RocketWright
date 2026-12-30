@@ -6,11 +6,12 @@ use rw_model::{PartFrame, PartNames};
 use rw_part::document::{RefKind, Reference};
 use rw_part::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_part::worker::PartSummary;
-use solidcraft_kernel::{self as kernel, MeshTolerance};
+use solidcraft_kernel as kernel;
 
 use crate::build::{Built, Status};
-use crate::fault::{Code, Fault};
+use crate::fault::Fault;
 use crate::label;
+use crate::mesh;
 use crate::names::{Index, Name};
 use crate::place::{Frame, Scene};
 use crate::vector::{V3, cross, from_vec3, sub, unit};
@@ -292,18 +293,7 @@ impl Built {
         let body = &self.state.bodies[b].body;
         let named = &self.index.bodies[b];
         let labels = self.face_labels(b);
-        let m = body.mesh(&MeshTolerance::chord(chord)).map_err(failed)?;
-        // The kernel leaves out a face it cannot mesh and says nothing.
-        let mut by_face: Vec<Vec<usize>> = vec![Vec::new(); named.faces.len()];
-        for (t, f) in m.tri_face.iter().enumerate() {
-            let of = by_face.get_mut(*f as usize);
-            of.ok_or_else(|| failed("a triangle of the mesh is on no face"))?
-                .push(t);
-        }
-        if by_face.iter().any(Vec::is_empty) {
-            let what = "result not trusted: a face is missing from the mesh";
-            return Err(Fault::new(Code::NotTrusted, what));
-        }
+        let cut = mesh::cut(body, chord)?;
         let mut file = MeshFile::default();
         let known = |n: &Name| {
             if n.exact {
@@ -312,18 +302,16 @@ impl Built {
                 String::new()
             }
         };
-        for (f, triangles) in by_face.iter().enumerate() {
+        for (f, triangles) in cut.faces.iter().enumerate() {
             let start = file.triangles.len() as u32;
             // Corners are shared inside a face and never across one, so that a
             // sharp edge stays sharp.
-            let mut placed: BTreeMap<u32, u32> = BTreeMap::new();
+            let mut placed: BTreeMap<usize, u32> = BTreeMap::new();
             for t in triangles {
-                let corners = m.triangles[*t].map(|i| {
+                let corners = t.map(|i| {
                     *placed.entry(i).or_insert_with(|| {
-                        let at = <V3>::from(m.positions[i as usize]);
-                        let n = <V3>::from(m.normals[i as usize]);
-                        file.positions.push(at.map(|c| c as f32));
-                        file.normals.push(n.map(|c| c as f32));
+                        file.positions.push(cut.points[i].map(|c| c as f32));
+                        file.normals.push(cut.normals[f][&i].map(|c| c as f32));
                         file.positions.len() as u32 - 1
                     })
                 });
@@ -335,11 +323,11 @@ impl Built {
                 label: labels[f].clone(),
             });
         }
-        for e in body.edges(chord).map_err(failed)? {
-            let Some(Some(entry)) = named.edges.get(e.index) else {
+        for (e, points) in cut.edges.iter().enumerate() {
+            let Some(Some(entry)) = named.edges.get(e) else {
                 continue;
             };
-            let points = e.points.iter().map(|p| from_vec3(*p).map(|c| c as f32));
+            let points = points.iter().map(|p| p.map(|c| c as f32));
             file.edges.push(Edge {
                 points: points.collect(),
                 name: known(&entry.name),

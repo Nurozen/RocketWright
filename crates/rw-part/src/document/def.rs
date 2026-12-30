@@ -22,6 +22,11 @@ use serde::{Deserialize, Serialize};
 
 use super::value::QuantityKind;
 
+mod shaping;
+
+pub use shaping::MAX_SECTIONS;
+use shaping::{DELETE_BODY, LOFT, SHELL, SPLIT, SWEEP, TRANSFORM};
+
 /// What a reference may point at. The spelling is the key a reference is
 /// written under (`{ face = "...", label = "..." }`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -333,6 +338,12 @@ kinds! {
     CircularPattern => "circular_pattern", CIRCULAR_PATTERN;
     Mirror => "mirror", MIRROR;
     Boolean => "boolean", BOOLEAN;
+    Shell => "shell", SHELL;
+    Sweep => "sweep", SWEEP;
+    Loft => "loft", LOFT;
+    Split => "split", SPLIT;
+    Transform => "transform", TRANSFORM;
+    DeleteBody => "delete_body", DELETE_BODY;
     Plane => "plane", PLANE;
     Axis => "axis", AXIS;
     Point => "point", POINT;

@@ -16,6 +16,10 @@ const CARRIER: &str =
 const THIRD: &str =
     include_str!("../../../../../crates/rw-part/tests/data/electronics_sled_third_slot.part.toml");
 
+const NIGHT_SLED: &str = include_str!("../../../../../fixtures/night-launch-parts/sled.part.toml");
+const NIGHT_CARRIER: &str =
+    include_str!("../../../../../fixtures/night-launch-parts/carrier.part.toml");
+
 const ALL: [&str; 5] = [SLED, LED, STRIP, CARRIER, THIRD];
 
 #[test]
@@ -48,6 +52,37 @@ fn the_example_parts_have_the_right_volumes() {
     });
 }
 
+/// The sled that edits start from is drawn with other features, and is the same
+/// solid. Nothing in it is without a lasting name either.
+#[test]
+fn the_fixture_s_parts_are_the_example_parts() {
+    deep(|| {
+        let of = |text: &str| {
+            let b = sound(&parse(text));
+            assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+            let named = b.named().unwrap();
+            let not: Vec<_> = named.iter().filter(|n| !n.exact).collect();
+            assert!(not.is_empty(), "{not:#?}");
+            let mut one = b.body_reports().unwrap();
+            assert_eq!(one.len(), 1);
+            one.remove(0)
+        };
+        for (text, like) in [(NIGHT_SLED, SLED), (NIGHT_CARRIER, CARRIER)] {
+            let (got, want) = (of(text), of(like));
+            close(got.volume, want.volume);
+            close(got.area, want.area);
+            for i in 0..3 {
+                close(got.center[i], want.center[i]);
+                close(got.min[i], want.min[i]);
+                close(got.max[i], want.max[i]);
+            }
+            for (a, b) in got.inertia.iter().zip(want.inertia) {
+                assert!((a - b).abs() < 1e-7 * want.inertia[0], "{a} is not {b}");
+            }
+        }
+    });
+}
+
 /// A name that is not exact cannot be referred to: an example has none.
 #[test]
 fn every_name_in_the_example_parts_is_exact() {
@@ -69,7 +104,7 @@ fn the_sled_s_mesh_is_small_and_whole() {
         let meshes = b.meshes(0.02).unwrap();
         let n: usize = meshes.iter().map(|(_, m)| m.triangles.len()).sum();
         println!("the sled has {n} triangles");
-        assert!(n <= 25_000, "{n}");
+        assert!(n <= 3_000, "{n}");
         let (_, m) = &meshes[0];
         let read = rw_part::mesh::MeshFile::decode(&m.encode().unwrap()).unwrap();
         assert_eq!(&read, m);

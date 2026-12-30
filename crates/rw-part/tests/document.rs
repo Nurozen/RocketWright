@@ -4,11 +4,12 @@
 use std::collections::BTreeMap;
 
 use rw_model::diag::Diagnostic;
-use rw_part::document::sketch::{CONSTRAINTS, DIMENSIONS, ENTITIES, SHAPES};
+use rw_part::document::sketch::{CONSTRAINTS, DIMENSIONS, ENTITIES, Geometry, SHAPES};
 use rw_part::document::{
-    FeatureKind, FieldDef, FieldType, FieldValue, KINDS, PartDoc, Preset, QuantityKind, RefKind,
-    Reference, Value, add_feature_schema, feature_from_json, feature_schema, feature_to_json,
-    format, format_text, id_of, is_item_id, parse, path_of, to_json, validate,
+    Across, FeatureKind, FieldDef, FieldType, FieldValue, KINDS, PartDoc, Preset, QuantityKind,
+    RefKind, Reference, RegularPolygon, Value, add_feature_schema, feature_from_json,
+    feature_schema, feature_to_json, format, format_text, id_of, is_item_id, parse, path_of,
+    to_json, validate,
 };
 use serde_json::{Map, Value as Json, json};
 
@@ -1158,6 +1159,38 @@ fn the_schema_refuses_what_the_parser_refuses() {
             FeatureKind::LinearPattern,
             json!({ "kind": "linear_pattern", "features": [{ "feature": "f1" }], "direction": { "axis": "x" }, "count": 2.5, "spacing": "1 mm" }),
         ),
+        (
+            FeatureKind::Shell,
+            json!({ "kind": "shell", "open": [{ "face": "f1" }], "thickness": "1 mm" }),
+        ),
+        (
+            FeatureKind::Sweep,
+            json!({ "kind": "sweep", "profiles": { "sketch": "f1" }, "path": [] }),
+        ),
+        (
+            FeatureKind::Loft,
+            json!({ "kind": "loft", "sections": [{ "sketch": "f1" }] }),
+        ),
+        (
+            FeatureKind::Loft,
+            json!({ "kind": "loft", "sections": vec![json!({ "sketch": "f1" }); 51] }),
+        ),
+        (
+            FeatureKind::Split,
+            json!({ "kind": "split", "body": { "body": "f1" } }),
+        ),
+        (
+            FeatureKind::Transform,
+            json!({ "kind": "transform", "bodies": [{ "body": "f1" }], "angle": "5 deg" }),
+        ),
+        (
+            FeatureKind::Transform,
+            json!({ "kind": "transform", "bodies": [{ "body": "f1" }], "rotate": true, "angle": "5 deg" }),
+        ),
+        (
+            FeatureKind::DeleteBody,
+            json!({ "kind": "delete_body", "bodies": [] }),
+        ),
     ] {
         let schema = feature_schema(kind);
         assert!(!jsonschema::is_valid(&schema, &bad), "{bad}");
@@ -1198,6 +1231,74 @@ fn every_sketch_item_is_in_the_sample_and_fits_the_schema() {
         f.name = "All of it".into();
         f
     });
+}
+
+#[test]
+fn a_polygon_is_drawn_as_lines_around_a_circle() {
+    let polygon = |sides, across, center| RegularPolygon {
+        name: format!("Nut across {across:?}"),
+        sides,
+        center,
+        across,
+        size: Value::parse("8 mm", QuantityKind::Length).unwrap(),
+        drawn: 8.0,
+    };
+    let mut d = doc(&part(TRIANGLE));
+    for (across, center, on_circle, tangent) in [
+        (Across::Corners, [0.0, 0.0], 7, 0),
+        (Across::Flats, [20.0, 5.0], 6, 1),
+    ] {
+        d.count_ids();
+        let mut next = d.next_id;
+        let mut id = |prefix: &str| {
+            next += 1;
+            format!("{prefix}{next}")
+        };
+        let sketch = d.features[0].sketch.as_mut().unwrap();
+        let (points, rules) = (sketch.entities.len(), sketch.constraints.len());
+        let lines = (polygon(6, across, center).draw(sketch, &mut id)).unwrap();
+        assert_eq!(lines.len(), 6);
+        let rules = &sketch.constraints[rules..];
+        let of = |k: &str| rules.iter().filter(|c| c.kind == k).count();
+        assert_eq!((of("coincident"), of("tangent")), (on_circle, tangent));
+        assert_eq!((of("equal"), of("parallel")), (5, 1));
+        // Every side is as long as the next, and the first lies at the bottom.
+        let at = |id: &String| match &sketch.entity(id).unwrap().geometry {
+            Geometry::Point { at } => *at,
+            other => panic!("{other:?}"),
+        };
+        let long: Vec<f64> = (sketch.entities[points..].iter())
+            .filter_map(|e| match &e.geometry {
+                Geometry::Line { start, end } => Some((at(start), at(end))),
+                _ => None,
+            })
+            .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
+            .collect();
+        let side = match across {
+            Across::Corners => 4.0,
+            Across::Flats => 8.0 / 3f64.sqrt(),
+        };
+        assert!(long.iter().all(|l| (l - side).abs() < 1e-9), "{long:?}");
+        let shape = sketch.shapes.last().unwrap();
+        assert_eq!((shape.kind, shape.members.len()), ("polygon", 7 + tangent));
+        // It is an ordinary drawing: it is saved and read as one.
+        d.count_ids();
+        assert_eq!(validate(PATH, &format(&d)), []);
+        assert_eq!(doc(&format(&d)), d);
+    }
+    let sketch = d.features[0].sketch.as_mut().unwrap();
+    let before = sketch.clone();
+    for bad in [
+        polygon(2, Across::Flats, [0.0; 2]),
+        polygon(65, Across::Flats, [0.0; 2]),
+        RegularPolygon {
+            drawn: 0.0,
+            ..polygon(6, Across::Flats, [0.0; 2])
+        },
+    ] {
+        assert!(bad.draw(sketch, &mut |p| p.to_owned()).is_err());
+    }
+    assert_eq!(*sketch, before);
 }
 
 #[test]

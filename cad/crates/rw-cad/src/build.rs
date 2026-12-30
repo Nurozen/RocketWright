@@ -413,6 +413,7 @@ impl Builder<'_> {
             }
             self.history.copies.remove(&f.number);
             self.history.rounded.remove(&f.number);
+            self.history.sections.remove(&f.number);
             (self.state, self.index, self.bodies) = before;
             self.model.evaluate(&self.kernel);
         }
@@ -448,8 +449,12 @@ impl Builder<'_> {
         if let Some(c) = plan.copies {
             self.history.copies.insert(f.number, c);
         }
+        if let Some(s) = plan.sections {
+            self.history.sections.insert(f.number, s);
+        }
         let mut own = feature(f.number, title, kind);
         own.participants = plan.participants;
+        own.face_names = plan.faces;
         for e in plan.edges {
             own.edge_refs.push(e.reference);
             own.edge_names.push(e.name);
@@ -473,7 +478,19 @@ impl Builder<'_> {
         }
         let after = trust::measure(&self.state, &self.measured)?;
         trust::check(&asked(f), &self.measured, &after)?;
-        self.name_bodies(f, &after);
+        let front = match &plan.divide {
+            Some(d) => self.front(d, &after)?,
+            None => None,
+        };
+        self.name_bodies(f, &after, front);
+        // Copies of the halves of a body are as alike as the halves.
+        let copies = plan.copies.is_some() && !self.history.pieces.is_empty();
+        if plan.divide.is_some() || copies {
+            let new = after.iter().filter(|a| self.is_new(a));
+            let new: Vec<String> = new.map(|m| m.name.clone()).collect();
+            self.history.pieces.extend(new);
+            self.index = Index::new(&self.state, &self.history, &self.bodies);
+        }
         self.measured = after;
         Ok(())
     }
@@ -530,8 +547,37 @@ impl Builder<'_> {
         said.collect()
     }
 
-    /// Gives every body of the new model its stored name.
-    fn name_bodies(&mut self, f: &Fields<'_>, after: &[Measured]) {
+    /// True when the feature being built made or changed the body.
+    fn is_new(&self, body: &Measured) -> bool {
+        !self.measured.iter().any(|m| m.is_same(body))
+    }
+
+    /// For a split into two: the body on the side the plane faces, and the name
+    /// it keeps. The kernel gives the name to the larger one, which a change of
+    /// size can turn round.
+    fn front(
+        &self,
+        (name, plane): &(String, Frame),
+        after: &[Measured],
+    ) -> Result<Option<(usize, String)>, Fault> {
+        let pieces: Vec<usize> = (0..after.len())
+            .filter(|b| self.is_new(&after[*b]))
+            .collect();
+        let mut ahead = Vec::new();
+        for b in &pieces {
+            if plane.height(from_vec3(after[*b].mass()?.centroid)) > 0.0 {
+                ahead.push(*b);
+            }
+        }
+        Ok(match (pieces.as_slice(), ahead.as_slice()) {
+            ([_, _], [b]) => Some((*b, name.clone())),
+            _ => None,
+        })
+    }
+
+    /// Gives every body of the new model its stored name. `kept` is a body
+    /// whose name the feature itself says.
+    fn name_bodies(&mut self, f: &Fields<'_>, after: &[Measured], kept: Option<(usize, String)>) {
         let id = &f.feature.id;
         let new: Vec<usize> = (0..after.len())
             .filter(|b| !self.bodies.contains_key(&after[*b].name))
@@ -543,8 +589,16 @@ impl Builder<'_> {
                 exact.min().cloned()
             })
             .collect();
-        let kept = record::read(f.feature.record.as_ref());
+        let settled = kept.is_some();
         let mut names: Vec<Option<String>> = vec![None; after.len()];
+        if let Some((b, name)) = kept {
+            names[b] = Some(name);
+        }
+        let kept = if settled {
+            Bodies::new()
+        } else {
+            record::read(f.feature.record.as_ref())
+        };
         if !new.is_empty() {
             for (name, face) in &kept {
                 if let Ok((b, _)) = self.index.face(face) {
@@ -581,9 +635,8 @@ impl Builder<'_> {
             names[b] = free.into_iter().find(|n| !taken(n));
         }
         let makes = matches!(asked(f).operation, "new_body");
-        if new.len() > 1 || (!new.is_empty() && !makes) {
-            let touched =
-                (0..after.len()).filter(|b| !(self.measured.iter()).any(|m| m.is_same(&after[*b])));
+        if !settled && (new.len() > 1 || (!new.is_empty() && !makes)) {
+            let touched = (0..after.len()).filter(|b| self.is_new(&after[*b]));
             let bodies: Bodies = touched
                 .filter_map(|b| Some((names[b].clone()?, marks[b].clone()?)))
                 .collect();
@@ -612,6 +665,9 @@ fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
         keep_tools: f.flag("keep_tools"),
         tools: f.feature.references("tools").len(),
         join: f.flag("join"),
+        copy: f.flag("copy"),
+        bodies: f.feature.references("bodies").len(),
+        inside: f.choice("side") == "inside",
     }
 }
 

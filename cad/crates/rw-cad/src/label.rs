@@ -34,6 +34,9 @@ fn face(body: &ModelBody, i: usize, name: &str, title: &dyn Fn(u64) -> Option<St
         }) => format!(" from `{curve}`"),
         _ => String::new(),
     };
+    // A shell's inner wall looks like the outer one it follows.
+    let inner = matches!(&parsed, Some(f) if matches!(f.base, Base::Inner { .. }));
+    let inner = if inner { "inner " } else { "" };
     let copy = parsed
         .iter()
         .flat_map(|f| &f.suffixes)
@@ -45,7 +48,7 @@ fn face(body: &ModelBody, i: usize, name: &str, title: &dyn Fn(u64) -> Option<St
             if round {
                 format!("cut face{of}, facing {facing}{copy}")
             } else {
-                format!("flat face{of}{from}, facing {facing}{copy}")
+                format!("{inner}flat face{of}{from}, facing {facing}{copy}")
             }
         }
         Some(FaceSurface::Cylinder { radius, .. }) if round => {
@@ -53,14 +56,14 @@ fn face(body: &ModelBody, i: usize, name: &str, title: &dyn Fn(u64) -> Option<St
         }
         Some(FaceSurface::Cylinder { radius, .. }) => {
             format!(
-                "round face{of}{from}, diameter {} mm{copy}",
+                "{inner}round face{of}{from}, diameter {} mm{copy}",
                 tidy(2.0 * radius)
             )
         }
-        Some(FaceSurface::Cone { .. }) => format!("cone{of}{from}{copy}"),
-        Some(FaceSurface::Sphere { .. }) => format!("ball face{of}{from}{copy}"),
-        Some(FaceSurface::Torus { .. }) => format!("curved round{of}{from}{copy}"),
-        None => format!("curved face{of}{from}{copy}"),
+        Some(FaceSurface::Cone { .. }) => format!("{inner}cone{of}{from}{copy}"),
+        Some(FaceSurface::Sphere { .. }) => format!("{inner}ball face{of}{from}{copy}"),
+        Some(FaceSurface::Torus { .. }) => format!("{inner}curved round{of}{from}{copy}"),
+        None => format!("{inner}curved face{of}{from}{copy}"),
     }
 }
 

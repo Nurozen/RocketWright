@@ -42,10 +42,27 @@ sends the worker a number for each (`rw_part::worker::PartSource`).
 `def.rs` has one row for each kind of feature: its fields with type, unit,
 default, limits, and the options they depend on. The parser, the formatter, the
 JSON Schemas (`feature_schema`, `add_feature_schema`) and dialogs read the same
-rows. To add a kind, add a row and a line in `kinds!`; to add an option to an
+rows. To add a kind, add a row and a line in `kinds!` (`def/shaping.rs` holds
+those of shell, sweep, loft, split, transform and delete body); to add an option to an
 existing kind, give it the default that keeps the shape of parts already saved.
 `tests/document.rs` then tries every option of every row against the parser and
 the schema.
+
+Some rules a row cannot say; the adapter checks them and refuses the feature:
+
+- A **sweep**'s path is one open chain with an end in the plane of the profile.
+  The kernel would also sweep a profile beside its path, and make another shape.
+- A **loft**'s section is a whole sketch with one outline, or, first or last, a
+  sketch point. No sketch is used twice, because a side is named after a curve
+  and its sketch.
+- A **split** gives the body's name to the side its plane faces. The kernel gives
+  it to the larger side, which a changed size turns round.
+- A **transform** turns first and then moves. It moves bodies only: a sketch or
+  frame that lies on one follows it when it comes later in the list.
+
+A regular polygon is not a kind of entity but lines, construction circles
+and constraints (`RegularPolygon::draw` makes them), so nothing that reads a sketch
+has to know of it.
 
 ## What is an error, and when
 

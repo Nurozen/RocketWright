@@ -5,9 +5,11 @@
 mod examples;
 mod kinds;
 mod look;
+mod mesh;
 mod names;
 mod refusals;
 mod rules;
+mod shaping;
 
 use rw_cad::result::Listed;
 use rw_cad::{Built, Status, build, values};
