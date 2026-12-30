@@ -10,6 +10,7 @@ Needs only the standard library. A leak is one of:
   with at least two numbers among them. Case, punctuation, line breaks and comment marks are ignored.
 - an expected value of agent-tasks/expected.json written with at least DIGITS significant digits,
   exact or rounded. Values the build brief states are left out: every bar agent is given the brief.
+- an eval case with the box and nearly the volume of a held-out task, before or after its follow-up change.
 Shorter matches ("a parameter called height", "63 mm") are ordinary words here and prove nothing.
 Exit status: 0 clean, 1 a leak, 2 the check could not run.
 """
@@ -22,8 +23,12 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-PLACES = ["docs", "crates/rw-api/src", "app/apps/server/src/lecturn"]
-EVALS = "tests/bar/cad/evals"  # may be absent: the eval suite comes later
+EVALS = "tests/bar/cad/evals"
+# What an agent is told (docs, tool descriptions, the examples of part_help, the app's instructions), and what is
+# written beside the tasks and is not the tasks: the evals, the runner and the rocket they start from.
+PLACES = ["docs", "crates/rw-api/src", "app/apps/server/src/lecturn", "crates/rw-part/src", EVALS, "scripts/bar", "fixtures/night-launch"]
+# Two solids of one box whose volumes are this near are one shape for this check.
+SAME_SHAPE_REL = 0.005
 PHRASE_WORDS = 8
 NUMBER_PHRASE_WORDS = 6
 DIGITS = 5
@@ -108,14 +113,32 @@ def leaks(text, known, values):
     return found
 
 
+def solids(tasks):
+    """[(task, sorted size, volume)], each task as made and after its follow-up."""
+    return [(task, sorted(s["size_mm_sorted"]), s["volume_mm3"]) for task, want in tasks.items()
+            for s in (want, want.get("edit")) if s and "size_mm_sorted" in s]
+
+
+def held_out_solids():
+    return solids(json.load(open(os.path.join(HERE, "agent-tasks", "expected.json"), encoding="utf-8"))["tasks"])
+
+
+def shared_shapes(root):
+    path = os.path.join(root, EVALS, "expected.json")
+    if not os.path.exists(path):
+        raise ValueError("%s is gone: the evals' shapes cannot be compared" % EVALS)
+    mine = solids(json.load(open(path, encoding="utf-8"))["tasks"])
+    return sorted({"%s: %s has the shape of %s" % (os.path.join(EVALS, "expected.json"), case, task)
+                   for case, size, volume in mine for task, other, theirs in held_out_solids()
+                   if max(abs(a - b) for a, b in zip(size, other)) < 0.05 and abs(volume / theirs - 1) < SAME_SHAPE_REL})
+
+
 def scan(root, known, values):
     """(files read, [message])"""
     count, messages = 0, []
-    for place in [*PLACES, EVALS]:
+    for place in PLACES:
         top = os.path.join(root, place)
         if not os.path.isdir(top):
-            if place == EVALS:
-                continue
             raise ValueError("%s is gone: tell this check where its text went" % place)
         for folder, dirs, names in os.walk(top):
             dirs[:] = sorted(d for d in dirs if d not in ("node_modules", "__pycache__"))
@@ -128,7 +151,7 @@ def scan(root, known, values):
                 count += 1
                 messages += ["%s:%d: %s" % (os.path.relpath(path, root), text.count("\n", 0, at) + 1, what)
                              for at, what in leaks(text, known, values)]
-    return count, messages
+    return count, messages + shared_shapes(root)
 
 
 def selftest(known, values):
@@ -143,7 +166,12 @@ def selftest(known, values):
          '"Make the battery\\nwalls on the sled " +\n  "24 mm tall."', "E01"),
         ("a rounded volume", "docs/a.md", "The part comes to 9,491.54 mm^3.\n", "T02"),
         ("an exact offset in an eval", EVALS + "/case.json", '{"offset": 22.3607}\n', "T10"),
+        ("a prompt in the runner", "scripts/bar/cad.ts", "// a flat bar 100 by 20 mm, 4 mm thick, with\n// five 5 mm holes\n", "T08"),
     ]
+    # An eval that makes a held-out solid, in words and numbers of its own.
+    task, size, volume = next(s for s in held_out_solids() if s[0].startswith("T04"))
+    copied = {"tasks": {"tray": {"size_mm_sorted": [round(x) for x in size], "volume_mm3": round(volume * 1.001, 1)}}}
+    cases.append(("an eval with a task's shape", EVALS + "/expected.json", json.dumps(copied), "T04"))
     wrong = 0
     for title, path, planted, task in cases:
         with tempfile.TemporaryDirectory() as root:
@@ -151,9 +179,10 @@ def selftest(known, values):
                 os.makedirs(os.path.join(root, place))
                 with open(os.path.join(root, place, "harmless.md"), "w", encoding="utf-8") as fh:
                     fh.write(harmless)
-            os.makedirs(os.path.dirname(os.path.join(root, path)), exist_ok=True)
+            with open(os.path.join(root, EVALS, "expected.json"), "w", encoding="utf-8") as fh:
+                fh.write('{"tasks": {"other": {"size_mm_sorted": [1, 2, 3], "volume_mm3": 6}}}')
             with open(os.path.join(root, path), "w", encoding="utf-8") as fh:
-                fh.write(harmless + planted)
+                fh.write(planted if path.endswith("expected.json") else harmless + planted)
             _, found = scan(root, known, values)
         ok = not found if task is None else len(found) == 1 and found[0].startswith(path + ":") and task in found[0]
         wrong += not ok

@@ -10,16 +10,16 @@
 //! One this kernel agrees with stays as it is; a difference is kept for a
 //! person to accept ([`Session::accept_rebuilt`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak, mpsc};
 
 use rw_api::{ApiError, ApiErrorCode, CallCtx, MutationOut, Origin, STEP_FILL};
 use rw_model::parts::{self, Rocket};
-use rw_model::{PartRow, PartStatus};
+use rw_model::{EvalPart, PartRow, PartStatus};
 use rw_part::worker::BuildPart;
 
-use super::settle::{Kernel, agree, request, row};
-use super::{BuildTicket, PartRules, Session, SharedSession, Task, err, unavailable, used_parts};
+use super::settle::{Kernel, Wanted, agree, request, row};
+use super::{BuildTicket, PartRules, Session, SharedSession, Task, err, unavailable};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadRole, CadService};
 use crate::session::CommitOptions;
@@ -80,8 +80,6 @@ enum Job {
 
 /// A row of another kernel to be built again.
 struct Comparison {
-    id: String,
-    key: String,
     request: BuildPart,
     cad: Arc<dyn CadService>,
     cache: Arc<PartCache>,
@@ -115,8 +113,8 @@ fn fill(
             Job::Compare(c) => {
                 let Some(found) = c.run() else { return Ok(()) };
                 with(&mut |s| {
-                    if let Some(row) = &found {
-                        s.note_difference(&c.id, row);
+                    if let Some(row) = found.clone() {
+                        s.parts.differs.insert(row.key.clone(), row);
                     }
                     Ok(s.next_job(None))
                 })?
@@ -144,7 +142,7 @@ impl Comparison {
         self.cache.confirm(&build);
         let row = built.and_then(|b| {
             let inputs = self.held.inputs.clone();
-            row(self.key.clone(), kernel.pin, inputs, &b.summary)
+            row(self.held.key.clone(), kernel.pin, inputs, &b.summary)
         });
         Some(row.filter(|r| !agree(r, &self.held)))
     }
@@ -171,12 +169,20 @@ impl Session {
             return None;
         }
         let pin = self.cad.kernel_pin().to_owned();
-        let states = &self.model.parts;
-        let current = |id: &str| (states.get(id)).is_none_or(|p| p.status == PartStatus::Current);
-        let ids = parts::order(self.store.lock()).ids;
+        let lock = self.store.lock();
+        let rocket = self.rocket();
+        let uses = rocket.uses(lock);
+        let now: BTreeMap<&String, EvalPart> = (uses.iter())
+            .map(|(id, used)| (id, rocket.part(lock, used).0))
+            .collect();
+        let current = |id: &String| (now.get(id)).is_none_or(|p| p.status == PartStatus::Current);
+        // A document as it is first: its placed values find its records then.
+        let plain = parts::order(lock).ids;
+        let placed = uses.keys().filter(|id| !plain.contains(id));
+        let ids: Vec<&String> = plain.iter().chain(placed).collect();
         for id in &ids {
             let Some((PartStatus::Pending, Some(key))) =
-                states.get(id).map(|p| (p.status, p.key.as_deref()))
+                now.get(id).map(|p| (p.status, p.key.as_deref()))
             else {
                 continue;
             };
@@ -186,7 +192,7 @@ impl Session {
                 self.parts.cache.note_fault(&build, how);
             }
             if self.parts.cache.fault(&build).is_some()
-                || !used_parts(self.store.lock(), id).all(current)
+                || !rocket.needs(lock, &uses[*id]).iter().all(current)
             {
                 continue;
             }
@@ -195,16 +201,16 @@ impl Session {
                 what: String::new(),
                 task: Task::Parts {
                     next: Box::new(self.store.clone()),
-                    rocket: Box::new(self.rocket()),
-                    wanted: BTreeSet::from([id.clone()]),
+                    rocket: Box::new(rocket.clone()),
+                    wanted: Wanted::Only(BTreeSet::from([(*id).clone()])),
                     forgiving: false,
                 },
                 cad: self.cad.clone(),
                 cache: self.parts.cache.clone(),
                 role: CadRole::Batch,
             };
-            let (id, key) = (id.clone(), key.to_owned());
-            self.parts.building = Some(id.clone());
+            let (id, key) = ((*id).clone(), key.to_owned());
+            self.parts.building = Some(key.clone());
             return Some(Job::Fill {
                 id,
                 key,
@@ -212,17 +218,15 @@ impl Session {
             });
         }
         for id in &ids {
-            let Some(held) = states.get(id).and_then(|p| p.row.as_ref()) else {
+            let Some(held) = now.get(id).and_then(|p| p.row.as_ref()) else {
                 continue;
             };
             let build = parts::build_key(&held.key, &pin);
             if held.pin == pin || self.parts.cache.is_confirmed(&build) {
                 continue;
             }
-            let request = request(&self.store, &self.rocket(), id, &held.key, &pin)?;
+            let request = request(&self.store, &rocket, &uses[*id], &held.key, &pin)?;
             return Some(Job::Compare(Box::new(Comparison {
-                id: id.clone(),
-                key: held.key.clone(),
                 request,
                 cad: self.cad.clone(),
                 cache: self.parts.cache.clone(),
@@ -233,14 +237,11 @@ impl Session {
     }
 
     pub(super) fn rocket(&self) -> Rocket {
-        Rocket::new(
-            &self.library.eval_sources(self.store.sources()),
-            &self.model,
-        )
+        Rocket::new(self.library.eval_sources(self.store.sources()), &self.model)
     }
 
-    /// Commits the row of `id` from the cache. Writes nothing when the part
-    /// has another key by now, or its row already.
+    /// Commits the row of the use `id` from the cache. Writes nothing when it
+    /// has another key by now, or its row already, or nobody uses it any more.
     fn commit_fill(&mut self, id: &str) -> Result<(), ApiError> {
         self.catch_up();
         if !self.external.is_empty() {
@@ -269,23 +270,24 @@ impl Session {
         .map(|_| ())
     }
 
-    fn note_difference(&mut self, id: &str, row: &PartRow) {
-        self.parts.differs.insert(id.to_owned(), row.clone());
-    }
-
     /// Takes what this kernel makes of a part another one built
-    /// ([`super::PartState::Differs`]), as an ordinary step.
+    /// ([`super::PartState::Differs`]), at its own values and at those it is
+    /// placed with, as an ordinary step.
     pub fn accept_rebuilt(&mut self, id: &str, ctx: &CallCtx) -> Result<MutationOut, ApiError> {
-        let key = self.model.parts.get(id).and_then(|p| p.key.as_ref());
-        let row = (self.parts.differs.get(id)).filter(|r| Some(&r.key) == key);
-        if row.is_none() {
+        let (lock, rocket) = (self.store.lock(), self.rocket());
+        let rows: BTreeMap<String, String> = (rocket.uses(lock).into_iter())
+            .filter(|(_, used)| used.document == id)
+            .filter_map(|(name, used)| Some((name, rocket.part(lock, &used).0.row?.key)))
+            .filter(|(_, key)| self.parts.differs.contains_key(key))
+            .collect();
+        if rows.is_empty() {
             return Err(err(
                 ApiErrorCode::NotFound,
                 format!("nothing is known of `{id}` coming out differently now"),
             ));
         }
         let options = CommitOptions {
-            parts: PartRules::Accept(id.to_owned()),
+            parts: PartRules::Accept(rows.clone()),
             ..CommitOptions::default()
         };
         let title = format!("Accept the new numbers of {id}");
@@ -297,7 +299,9 @@ impl Session {
             title,
             options,
         )?;
-        self.parts.differs.remove(id);
+        self.parts
+            .differs
+            .retain(|k, _| !rows.values().any(|r| r == k));
         Ok(out)
     }
 }

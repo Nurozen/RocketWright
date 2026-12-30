@@ -1,0 +1,467 @@
+{
+ "id": "mounting-block",
+ "title": "A block for a cap screw",
+ "kind": "new",
+ "part": "mounting_block",
+ "params": [
+  "recess"
+ ],
+ "follow_up": {
+  "recess": "9 mm"
+ },
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A mounting block 36 by 24 mm and 16 mm high. In the middle of its top a 5.5 mm hole goes right down through it, with a flat-bottomed 10 mm recess 6 mm deep for the head of a cap screw. Name the recess depth `recess`.",
+ "picks": false,
+ "replay": [
+  {
+   "tool": "part_list",
+   "args": {}
+  },
+  {
+   "tool": "part_edit",
+   "outcome": "not_applied",
+   "args": {
+    "part": "mounting_block",
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Mounting block",
+      "description": "Held by one cap screw."
+     },
+     {
+      "op": "add_feature",
+      "name": "Footprint",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xy"
+       },
+       "entities": [
+        {
+         "id": "a",
+         "type": "point",
+         "at": [
+          -18.0,
+          -12.0
+         ]
+        },
+        {
+         "id": "b",
+         "type": "point",
+         "at": [
+          18.0,
+          -12.0
+         ]
+        },
+        {
+         "id": "c",
+         "type": "point",
+         "at": [
+          18.0,
+          12.0
+         ]
+        },
+        {
+         "id": "d",
+         "type": "point",
+         "at": [
+          -18.0,
+          12.0
+         ]
+        },
+        {
+         "id": "bottom",
+         "type": "line",
+         "start": "a",
+         "end": "b"
+        },
+        {
+         "id": "right",
+         "type": "line",
+         "start": "b",
+         "end": "c"
+        },
+        {
+         "id": "top",
+         "type": "line",
+         "start": "c",
+         "end": "d"
+        },
+        {
+         "id": "left",
+         "type": "line",
+         "start": "d",
+         "end": "a"
+        },
+        {
+         "id": "diagonal",
+         "type": "line",
+         "start": "a",
+         "end": "c",
+         "construction": true
+        }
+       ],
+       "constraints": [
+        {
+         "type": "horizontal",
+         "of": [
+          "bottom"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "right"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "top"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "left"
+         ]
+        },
+        {
+         "type": "midpoint",
+         "of": [
+          "origin",
+          "diagonal"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Width",
+         "type": "length",
+         "of": [
+          "bottom"
+         ],
+         "value": "36 mm"
+        },
+        {
+         "name": "Height",
+         "type": "length",
+         "of": [
+          "right"
+         ],
+         "value": "24 mm"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Block",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "Footprint"
+       },
+       "distance": "16 mm"
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Top",
+      "feature": {
+       "kind": "plane",
+       "base": {
+        "plane": "xy"
+       },
+       "offset": "16 mm"
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Screw position",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "Top"
+       },
+       "entities": [
+        {
+         "id": "p",
+         "type": "point",
+         "at": [
+          0,
+          0
+         ]
+        }
+       ],
+       "constraints": [
+        {
+         "type": "coincident",
+         "of": [
+          "p",
+          "origin"
+         ]
+        }
+       ],
+       "dimensions": []
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Screw hole",
+      "feature": {
+       "kind": "hole",
+       "points": [
+        {
+         "sketch_point": "Screw position/p"
+        }
+       ],
+       "diameter": "5.5 mm"
+      }
+     }
+    ],
+    "expect": {
+     "volume_mm3": 13115.1782,
+     "volume_within_pct": 0.01
+    }
+   }
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "mounting_block",
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Mounting block",
+      "description": "Held by one cap screw."
+     },
+     {
+      "op": "set_param",
+      "name": "recess",
+      "value": "6 mm"
+     },
+     {
+      "op": "add_feature",
+      "name": "Footprint",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xy"
+       },
+       "entities": [
+        {
+         "id": "a",
+         "type": "point",
+         "at": [
+          -18.0,
+          -12.0
+         ]
+        },
+        {
+         "id": "b",
+         "type": "point",
+         "at": [
+          18.0,
+          -12.0
+         ]
+        },
+        {
+         "id": "c",
+         "type": "point",
+         "at": [
+          18.0,
+          12.0
+         ]
+        },
+        {
+         "id": "d",
+         "type": "point",
+         "at": [
+          -18.0,
+          12.0
+         ]
+        },
+        {
+         "id": "bottom",
+         "type": "line",
+         "start": "a",
+         "end": "b"
+        },
+        {
+         "id": "right",
+         "type": "line",
+         "start": "b",
+         "end": "c"
+        },
+        {
+         "id": "top",
+         "type": "line",
+         "start": "c",
+         "end": "d"
+        },
+        {
+         "id": "left",
+         "type": "line",
+         "start": "d",
+         "end": "a"
+        },
+        {
+         "id": "diagonal",
+         "type": "line",
+         "start": "a",
+         "end": "c",
+         "construction": true
+        }
+       ],
+       "constraints": [
+        {
+         "type": "horizontal",
+         "of": [
+          "bottom"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "right"
+         ]
+        },
+        {
+         "type": "horizontal",
+         "of": [
+          "top"
+         ]
+        },
+        {
+         "type": "vertical",
+         "of": [
+          "left"
+         ]
+        },
+        {
+         "type": "midpoint",
+         "of": [
+          "origin",
+          "diagonal"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Width",
+         "type": "length",
+         "of": [
+          "bottom"
+         ],
+         "value": "36 mm"
+        },
+        {
+         "name": "Height",
+         "type": "length",
+         "of": [
+          "right"
+         ],
+         "value": "24 mm"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Block",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "Footprint"
+       },
+       "distance": "16 mm"
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Top",
+      "feature": {
+       "kind": "plane",
+       "base": {
+        "plane": "xy"
+       },
+       "offset": "16 mm"
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Screw position",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "Top"
+       },
+       "entities": [
+        {
+         "id": "p",
+         "type": "point",
+         "at": [
+          0,
+          0
+         ]
+        }
+       ],
+       "constraints": [
+        {
+         "type": "coincident",
+         "of": [
+          "p",
+          "origin"
+         ]
+        }
+       ],
+       "dimensions": []
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Screw hole",
+      "feature": {
+       "kind": "hole",
+       "points": [
+        {
+         "sketch_point": "Screw position/p"
+        }
+       ],
+       "diameter": "5.5 mm",
+       "mouth": "counterbore",
+       "recess_diameter": "10 mm",
+       "recess_depth": "= params.recess"
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 13115.1782,
+     "volume_within_pct": 0.01
+    },
+    "label": "A block for a cap screw"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "mounting_block",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "mounting_block",
+    "path": "out/mounting_block.step"
+   }
+  }
+ ],
+ "said": "mounting_block: done"
+}

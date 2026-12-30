@@ -24,6 +24,7 @@ mod clearance;
 mod dims;
 mod material;
 mod motor;
+mod part;
 mod recovery;
 mod statics;
 
@@ -122,6 +123,7 @@ pub fn check_static(input: &CheckInput<'_>) -> CheckReport {
     diags.extend(found.diagnostics);
     diags.extend(recovery::deployment_diags(model));
     diags.extend(material::missing_material_diags(model));
+    diags.extend(part::placed_part_diags(model));
 
     let mut inputs = input.inputs.clone();
     for m in &motor {

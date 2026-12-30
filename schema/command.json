@@ -1451,6 +1451,25 @@
             "inner",
             "outlet"
           ]
+        },
+        {
+          "$ref": "#/$defs/CustomPart",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "part"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "x-anchors": [
+            "fore",
+            "aft",
+            "mid",
+            "cg"
+          ]
         }
       ],
       "description": "One `[c.<id>]` table. Common fields first; the `type` key selects the kind."
@@ -3739,6 +3758,65 @@
       ],
       "description": "A propellant tank (inner component) used by liquid engines (R2.5, R2.7).",
       "x-ui-group": "Tank"
+    },
+    "ParamValue": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "A param value: a number, a bool, or a string (`\"140 mm\"`, `\"= expr\"`, or a choice)."
+    },
+    "CustomPart": {
+      "type": "object",
+      "properties": {
+        "document": {
+          "type": "string",
+          "description": "The part document's id.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ParamValue"
+          },
+          "description": "Values for the document's parameters, in place of its defaults: a\nnumber, a quantity, or an expression over the rocket."
+        },
+        "mass": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "mass",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Mass of one copy, in place of volume times density. (`override.mass`\nis the mass of all copies together.)",
+          "x-ui-group": "Mass"
+        }
+      },
+      "required": [
+        "document"
+      ],
+      "description": "A custom part: a part document of the project (`parts/<document>.part.toml`)\nplaced in the rocket. Its shape, volume and centre of mass come from the CAD\nbuild recorded in `parts/parts.lock.toml`; its own +X points aft, and its\nown X axis lies on the component's axis. It never takes part in\naerodynamics and cannot be a `cut`.",
+      "x-ui-group": "Geometry"
     },
     "ComponentRemoveIn": {
       "type": "object",

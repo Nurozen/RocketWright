@@ -10,7 +10,7 @@ use rw_api::{
     PartListOut, PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName,
     PartNameKind, PartNamesIn, PartNamesOut, PartNumbers, PartParam,
 };
-use rw_model::parts::rounded;
+use rw_model::parts::{PartUse, rounded};
 use rw_model::{PartFrame, PartRow};
 use rw_part::document::{
     self, FeatureDef, FeatureKind, FieldType, KINDS, PartDoc, RefKind, appearance_to_json, example,
@@ -25,7 +25,7 @@ use serde_json::{Map, Value};
 use super::ask::Looked;
 use super::find::{Stop, Use, Wrong, feature, of_the_shape};
 use super::settle::source;
-use super::{PartState, Session, bad_answer, err, used_parts, with_hint};
+use super::{PartState, Session, bad_answer, err, placed, used_parts, with_hint};
 
 /// Names on a page when the caller does not say.
 const PAGE: u32 = 100;
@@ -125,7 +125,7 @@ impl Session {
         let states = self.part_states();
         let mut parts: Vec<PartEntry> = (self.store.parts())
             .map(|(id, doc)| {
-                let (state, state_message) = self.standing(id, states.get(id));
+                let (state, state_message) = self.stands(id, states.get(id));
                 PartEntry {
                     id: id.to_owned(),
                     name: doc.name.clone(),
@@ -137,6 +137,7 @@ impl Session {
                         .filter(|(other, _)| used_parts(self.store.lock(), other).any(|u| u == id))
                         .map(|(other, _)| other.to_owned())
                         .collect(),
+                    placed_by: self.placed_by(id),
                 }
             })
             .collect();
@@ -154,6 +155,7 @@ impl Session {
                 features: 0,
                 numbers: None,
                 used_by: Vec::new(),
+                placed_by: self.placed_by(id),
             });
         }
         parts.sort_by(|a, b| a.id.cmp(&b.id));
@@ -167,6 +169,47 @@ impl Session {
 
     fn row(&self, id: &str) -> Option<&PartRow> {
         self.model.parts.get(id)?.row.as_ref()
+    }
+
+    /// The components that place the part `id`.
+    pub(super) fn placed_by(&self, id: &str) -> Vec<String> {
+        placed(&self.model)
+            .filter(|(_, p)| p.document == id)
+            .map(|(c, _)| c.to_owned())
+            .collect()
+    }
+
+    /// [`Session::standing`] of a part and of every component that places it:
+    /// the first of those that is not as it should be, when the part itself is.
+    fn stands(&self, id: &str, state: Option<&PartState>) -> (PartBuildState, Option<String>) {
+        let own = self.standing(id, state);
+        if own.0 != PartBuildState::Current {
+            return own;
+        }
+        let all = self.placed_states();
+        let placed = all.iter().filter(|(_, (p, _))| p.document == id);
+        for (component, (p, state)) in placed {
+            // One without a key has an error in the rocket's own check.
+            if p.key.is_none() || *state == PartState::Current {
+                continue;
+            }
+            let (state, why) = match state {
+                PartState::Differs(_) => (
+                    PartBuildState::Differs,
+                    Some(
+                        "the numbers kept with it are another CAD version's, and this one makes something else of it"
+                            .to_owned(),
+                    ),
+                ),
+                s => self.standing(id, Some(s)),
+            };
+            let at = format!("as `{component}` places it");
+            return (
+                state,
+                Some(why.map_or(at.clone(), |w| format!("{at}: {w}"))),
+            );
+        }
+        own
     }
 
     /// Where a part stands, and why when that needs saying.
@@ -201,9 +244,9 @@ impl Session {
         let id = i.part.as_str();
         let doc = self.document(id)?;
         let states = self.part_states();
-        let (state, state_message) = self.standing(id, states.get(id));
+        let (state, state_message) = self.stands(id, states.get(id));
         let built = self.part_built(id);
-        let source = source(&self.store, &self.rocket(), id);
+        let source = source(&self.store, &self.rocket(), &PartUse::plain(id));
         let values = source.map(|s| s.source.values).unwrap_or_default();
         let only = (i.feature.as_deref())
             .map(|f| feature(doc, f).map_err(refused))

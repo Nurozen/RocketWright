@@ -123,7 +123,8 @@ pub struct PartEntry {
     /// it and this one makes something else of it. `unreadable`: its file has
     /// errors.
     pub state: PartBuildState,
-    /// Why, for `failed`, `cyclic`, `differs` and `unreadable`.
+    /// Why, for `failed`, `cyclic`, `differs` and `unreadable`, and for which
+    /// component when it is one that places the part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_message: Option<String>,
     pub features: u32,
@@ -133,6 +134,10 @@ pub struct PartEntry {
     /// The parts that are made with this one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub used_by: Vec<String>,
+    /// The components of the rocket that place it. `state` is about those too:
+    /// each may give it values of its own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub placed_by: Vec<String>,
 }
 
 // ---- part_get --------------------------------------------------------------

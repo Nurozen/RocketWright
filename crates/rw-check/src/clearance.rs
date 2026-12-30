@@ -61,10 +61,27 @@ fn occupant(c: &EvalComponent) -> Option<Occupant<'_>> {
         EvalShape::MassComponent { od, .. } | EvalShape::Tank { od, .. } => {
             (0.0, 0.5 * od, false, false)
         }
-        _ => match packed(&c.shape) {
-            Some((d, _)) => (0.0, 0.5 * d, false, true),
-            None => return None,
-        },
+        EvalShape::Parachute { .. } | EvalShape::Streamer { .. } | EvalShape::ShockCord { .. } => {
+            match packed(&c.shape) {
+                Some((d, _)) => (0.0, 0.5 * d, false, true),
+                None => return None,
+            }
+        }
+        // No annulus stands for a custom part: a rail under a sled and the
+        // hole beside it are both within its reach. It takes its own volume
+        // out of a recovery bay ([`part_volume`]); whether it runs into
+        // something is for a check of the solids.
+        EvalShape::Part(_) => return None,
+        // On the outside, or part of it.
+        EvalShape::NoseCone { .. }
+        | EvalShape::BodyTube { .. }
+        | EvalShape::Transition { .. }
+        | EvalShape::TrapezoidalFinSet { .. }
+        | EvalShape::EllipticalFinSet { .. }
+        | EvalShape::FreeformFinSet { .. }
+        | EvalShape::TubeFinSet { .. }
+        | EvalShape::LaunchLug { .. }
+        | EvalShape::RailButton { .. } => return None,
     };
     Some(Occupant {
         id: &c.id,
@@ -83,6 +100,26 @@ fn occupant(c: &EvalComponent) -> Option<Occupant<'_>> {
             }
         ),
     })
+}
+
+/// Material of the custom part `c` between the stations `x0` and `x1`, as if
+/// it were spread evenly along its length. Every copy counts, wherever it sits
+/// in the tube.
+fn part_volume(c: &EvalComponent, x0: f64, x1: f64) -> f64 {
+    let EvalShape::Part(p) = &c.shape else {
+        return 0.0;
+    };
+    let (Some(s), len) = (&p.solid, p.length()) else {
+        return 0.0;
+    };
+    if len <= 0.0 {
+        return 0.0;
+    }
+    let shares = c.instances.iter().map(|i| {
+        let a = c.x_fore + i.offset[0];
+        (overlap(a, a + len, x0, x1) / len).clamp(0.0, 1.0)
+    });
+    s.volume * shares.sum::<f64>()
 }
 
 /// Shoulders of the neighbouring nose cones and transitions that insert
@@ -442,7 +479,13 @@ pub(crate) fn check(model: &EvaluatedModel, geometry: &Geometry) -> Findings {
                 }
             }
         }
-        recovery_bays(tube, r_bore, &occ, &mut f);
+        let parts: Vec<&EvalComponent> = (children.get(tube.id.as_str()))
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|c| c.containment == AnchorKind::Inner)
+            .collect();
+        recovery_bays(tube, r_bore, &occ, &parts, &mut f);
     }
     f
 }
@@ -649,9 +692,15 @@ fn fin_rules(
 /// recovery item in its bay against the bay's free volume. A bay runs
 /// between the nearest bore-closing parts (bulkheads, rings, inner tubes,
 /// engine blocks, capped shoulders) fore and aft of the item; parts that do
-/// not close the bore (mass components, couplers, open shoulders) take
-/// their own volume out of it.
-fn recovery_bays(tube: &EvalComponent, r_bore: f64, occ: &[Occupant<'_>], f: &mut Findings) {
+/// not close the bore (mass components, couplers, open shoulders, and custom
+/// parts among `inner`, what the tube holds) take their own volume out of it.
+fn recovery_bays(
+    tube: &EvalComponent,
+    r_bore: f64,
+    occ: &[Occupant<'_>],
+    inner: &[&EvalComponent],
+    f: &mut Findings,
+) {
     let bay = |xc: f64| {
         let fore = occ
             .iter()
@@ -675,7 +724,8 @@ fn recovery_bays(tube: &EvalComponent, r_bore: f64, occ: &[Occupant<'_>], f: &mu
                 PI * (o.r_out * o.r_out - o.r_in * o.r_in) * overlap(o.x0, o.x1, x0, x1).max(0.0)
             })
             .sum();
-        let actual = (PI * r_bore * r_bore * len - solid).max(0.0);
+        let parts: f64 = inner.iter().map(|c| part_volume(c, x0, x1)).sum();
+        let actual = (PI * r_bore * r_bore * len - solid - parts).max(0.0);
         let required: f64 = occ
             .iter()
             .filter(|o| o.recovery)

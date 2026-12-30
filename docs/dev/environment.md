@@ -292,7 +292,10 @@ guards the agent briefing in `docs/agents/`. It fails when the generated
 tables are stale (`cargo xtask diag-docs` rewrites `diagnostics.md` and the
 `<!-- generated:* -->` blocks of `rocketwright-model.md`), when a `rw`
 command or flag mentioned there does not exist, or when a fenced `rw` block
-does not exit with its stated code on a temp project.
+does not exit with its stated code on a temp project. It then runs the worked
+examples of `custom-parts.md` (`scripts/bar/cad-docs.ts`), which need a CAD
+worker and are counted as skipped without one, and looks for leaks of the CAD
+bar's held-out tasks.
 
 ### Determinism under load (R1.3)
 

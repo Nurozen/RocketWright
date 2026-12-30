@@ -322,3 +322,85 @@ od = "10 mm"
         assert!(c.children.is_empty(), "{id} has children");
     }
 }
+
+/// A custom part has no counterpart: what flies is its mass, where it is.
+#[test]
+fn a_custom_part_is_written_as_a_mass_object() {
+    let (mut m, mut source) = authored(
+        r#"
+name = "Part"
+[c.nose]
+type = "nose_cone"
+shape = "ogive"
+length = "100 mm"
+od = "50 mm"
+[c.body]
+type = "body_tube"
+attach = { to = "nose.base" }
+length = "300 mm"
+od = "50 mm"
+id = "48 mm"
+[c.rail]
+type = "mass_component"
+mass = "1 g"
+length = "60 mm"
+od = "10 mm"
+attach = { to = "body.fore", at = "fore", offset = "40 mm" }
+"#,
+    );
+    let rail = m.components.iter_mut().find(|c| c.id == "rail").unwrap();
+    // Two copies, 20 mm apart along the tube and each 10 mm off its axis on
+    // the same side; 12 g each.
+    rail.shape = serde_json::from_value(serde_json::json!({
+        "type": "part", "document": "rail", "status": "current", "key": "k", "mass": 0.012,
+        "solid": {
+            "bodies": 1, "volume": 1.0e-5, "area": 0.01,
+            "center": [0.025, 0.01, 0.0], "inertia": [1e-9, 1e-9, 1e-9, 0.0, 0.0, 0.0],
+            "min": [0.005, 0.005, -0.005], "max": [0.065, 0.015, 0.005]
+        }
+    }))
+    .unwrap();
+    let mut second = rail.instances[0].clone();
+    second.index = 1;
+    second.offset = [0.02, 0.0, 0.0];
+    rail.instances.push(second);
+    source.remove("rail");
+    let out = write_ork(&m, &source, &|_| None, "RocketWright test");
+    assert_eq!(out.skipped, Vec::<String>::new());
+    assert_eq!(
+        out.approximated,
+        ["rail: custom part written as a mass object"]
+    );
+
+    let (back, _) = eval(out.xml.as_bytes());
+    let c = back.components.iter().find(|c| c.id == "rail").unwrap();
+    let rw_model::EvalShape::MassComponent {
+        mass, length, od, ..
+    } = c.shape
+    else {
+        panic!("{:?}", c.shape);
+    };
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+    near(mass, 0.024);
+    near(length, 0.06);
+    near(od, 0.03);
+    near(c.x_fore, 0.14);
+    near(c.radial, 0.01);
+    // 20 mm into the first copy, which starts at 140 mm; half the spacing on.
+    near(c.overrides.as_ref().unwrap().cg.unwrap(), 0.17);
+
+    // Not built: the stated mass, and a word about the rest.
+    let rail = m.components.iter_mut().find(|c| c.id == "rail").unwrap();
+    let rw_model::EvalShape::Part(p) = &mut rail.shape else {
+        unreachable!()
+    };
+    p.status = rw_model::PartStatus::Pending;
+    p.solid = None;
+    let out = write_ork(&m, &source, &|_| None, "RocketWright test");
+    assert!(
+        out.approximated[0].contains("not built"),
+        "{:?}",
+        out.approximated
+    );
+    assert!(out.xml.contains("<mass>0.024</mass>"), "{}", out.xml);
+}

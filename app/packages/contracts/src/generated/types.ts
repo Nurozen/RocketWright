@@ -848,6 +848,9 @@ export type Component = {
   | (Tank & {
       type: "tank";
     })
+  | (CustomPart & {
+      type: "part";
+    })
 );
 
 export interface ComponentAddIn {
@@ -973,7 +976,8 @@ export type ComponentType =
   | "streamer"
   | "shock_cord"
   | "mass_component"
-  | "tank";
+  | "tank"
+  | "part";
 
 /**
  * Launch and environment conditions. Shared verbatim by `EvalSim`,
@@ -1069,6 +1073,32 @@ export interface Coupler {
   od: string | 0;
   id?: (string | 0) | null;
   thickness?: (string | 0) | null;
+}
+
+/**
+ * A custom part: a part document of the project (`parts/<document>.part.toml`)
+ * placed in the rocket. Its shape, volume and centre of mass come from the CAD
+ * build recorded in `parts/parts.lock.toml`; its own +X points aft, and its
+ * own X axis lies on the component's axis. It never takes part in
+ * aerodynamics and cannot be a `cut`.
+ */
+export interface CustomPart {
+  /**
+   * The part document's id.
+   */
+  document: string;
+  /**
+   * Values for the document's parameters, in place of its defaults: a
+   * number, a quantity, or an expression over the rocket.
+   */
+  params?: {
+    [k: string]: ParamValue | undefined;
+  };
+  /**
+   * Mass of one copy, in place of volume times density. (`override.mass`
+   * is the mass of all copies together.)
+   */
+  mass?: (string | 0) | null;
 }
 
 export type DeployEvent = "ejection" | "apogee" | "altitude" | "timer" | "never";
@@ -1840,7 +1870,10 @@ export type EvalShape =
       volume: number;
       propellant?: string | null;
       propellant_mass: number;
-    };
+    }
+  | (PlacedPart & {
+      type: "part";
+    });
 
 export interface EvalShoulder {
   length: number;
@@ -1992,7 +2025,8 @@ export interface EvaluatedModel {
   /**
    * The project's custom parts by document id, each at its default values,
    * placed or not. Not part of `model_hash`: a part that is not in the
-   * rocket does not change it.
+   * rocket does not change it. What a placed one comes to is in its
+   * component's `shape`.
    */
   parts?: {
     [k: string]: EvalPart | undefined;
@@ -4042,7 +4076,8 @@ export interface PartEntry {
    */
   state: PartBuildState;
   /**
-   * Why, for `failed`, `cyclic`, `differs` and `unreadable`.
+   * Why, for `failed`, `cyclic`, `differs` and `unreadable`, and for which
+   * component when it is one that places the part.
    */
   state_message?: string | null;
   features: number;
@@ -4054,6 +4089,11 @@ export interface PartEntry {
    * The parts that are made with this one.
    */
   used_by?: string[];
+  /**
+   * The components of the rocket that place it. `state` is about those too:
+   * each may give it values of its own.
+   */
+  placed_by?: string[];
 }
 
 /**
@@ -4777,6 +4817,50 @@ export interface PartRow {
   names: PartNames;
 }
 
+/**
+ * The numbers of a built part that a rocket is worked out from: a [`PartRow`]
+ * without what says who built it, so that the same numbers from another CAD
+ * version are the same rocket.
+ */
+export interface PartSolid {
+  bodies: number;
+  volume: number;
+  area: number;
+  /**
+   * Centre of mass at one density throughout.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  center: [number, number, number];
+  /**
+   * Inertia tensor about `center` for a density of 1 kg/m^3, in kg*m^2:
+   * xx, yy, zz, xy, xz, yz, as in the part lock.
+   *
+   * @minItems 6
+   * @maxItems 6
+   */
+  inertia: [number, number, number, number, number, number];
+  /**
+   * Corners of the bounding box.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  min: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  max: [number, number, number];
+  /**
+   * Mate frames by the id of their feature.
+   */
+  frames?: {
+    [k: string]: PartFrame | undefined;
+  };
+}
+
 export type PartStatus = "current" | "pending" | "cyclic";
 
 /**
@@ -4813,6 +4897,41 @@ export type PatchOp =
       path: string;
       value: unknown;
     };
+
+/**
+ * A custom part as one component places it (`type = "part"`). In SI and the
+ * part's own axes: +X aft, with the X axis on the component's axis.
+ */
+export interface PlacedPart {
+  /**
+   * The part document's id.
+   */
+  document: string;
+  /**
+   * The parameters the component gives a value of its own.
+   */
+  params?: {
+    [k: string]: EvalParam | undefined;
+  };
+  /**
+   * Whether `solid` is there, and why not.
+   */
+  status: PartStatus;
+  /**
+   * Names the row of the part lock that is, or would be, current. Absent
+   * when the document or a value cannot be read, or the part is `cyclic`.
+   */
+  key?: string | null;
+  /**
+   * Stated mass of one copy.
+   */
+  mass?: number | null;
+  /**
+   * What was built, only when it is current. No older number is ever shown
+   * in its place.
+   */
+  solid?: PartSolid | null;
+}
 
 /**
  * A profile vertex: station `x`, radius `r`.

@@ -1,0 +1,429 @@
+{
+ "id": "edit-clevis-pin",
+ "title": "A bigger pin for the clevis",
+ "kind": "edit",
+ "part": "clevis",
+ "params": [
+  "slot_width"
+ ],
+ "follow_up": {
+  "slot_width": "12 mm"
+ },
+ "prompt": "We are changing the pin of the clevis. Its hole has to be 10 mm instead of 8, and its centre goes down to 12 mm below the top. Nothing else changes.",
+ "picks": false,
+ "seed": [
+  {
+   "part": "clevis",
+   "ops": [
+    {
+     "op": "create_part",
+     "name": "Clevis",
+     "description": "Takes the end of the recovery line."
+    },
+    {
+     "op": "set_param",
+     "name": "slot_width",
+     "value": "10 mm"
+    },
+    {
+     "op": "add_feature",
+     "name": "Footprint",
+     "feature": {
+      "kind": "sketch",
+      "on": {
+       "plane": "xy"
+      },
+      "entities": [
+       {
+        "id": "a",
+        "type": "point",
+        "at": [
+         -15.0,
+         -10.0
+        ]
+       },
+       {
+        "id": "b",
+        "type": "point",
+        "at": [
+         15.0,
+         -10.0
+        ]
+       },
+       {
+        "id": "c",
+        "type": "point",
+        "at": [
+         15.0,
+         10.0
+        ]
+       },
+       {
+        "id": "d",
+        "type": "point",
+        "at": [
+         -15.0,
+         10.0
+        ]
+       },
+       {
+        "id": "bottom",
+        "type": "line",
+        "start": "a",
+        "end": "b"
+       },
+       {
+        "id": "right",
+        "type": "line",
+        "start": "b",
+        "end": "c"
+       },
+       {
+        "id": "top",
+        "type": "line",
+        "start": "c",
+        "end": "d"
+       },
+       {
+        "id": "left",
+        "type": "line",
+        "start": "d",
+        "end": "a"
+       },
+       {
+        "id": "diagonal",
+        "type": "line",
+        "start": "a",
+        "end": "c",
+        "construction": true
+       }
+      ],
+      "constraints": [
+       {
+        "type": "horizontal",
+        "of": [
+         "bottom"
+        ]
+       },
+       {
+        "type": "vertical",
+        "of": [
+         "right"
+        ]
+       },
+       {
+        "type": "horizontal",
+        "of": [
+         "top"
+        ]
+       },
+       {
+        "type": "vertical",
+        "of": [
+         "left"
+        ]
+       },
+       {
+        "type": "midpoint",
+        "of": [
+         "origin",
+         "diagonal"
+        ]
+       }
+      ],
+      "dimensions": [
+       {
+        "name": "Width",
+        "type": "length",
+        "of": [
+         "bottom"
+        ],
+        "value": "30 mm"
+       },
+       {
+        "name": "Height",
+        "type": "length",
+        "of": [
+         "right"
+        ],
+        "value": "20 mm"
+       }
+      ]
+     }
+    },
+    {
+     "op": "add_feature",
+     "name": "Block",
+     "feature": {
+      "kind": "extrude",
+      "profiles": {
+       "sketch": "Footprint"
+      },
+      "distance": "30 mm"
+     }
+    },
+    {
+     "op": "add_feature",
+     "name": "Slot outline",
+     "feature": {
+      "kind": "sketch",
+      "on": {
+       "plane": "xz"
+      },
+      "entities": [
+       {
+        "id": "a",
+        "type": "point",
+        "at": [
+         -5,
+         12
+        ]
+       },
+       {
+        "id": "b",
+        "type": "point",
+        "at": [
+         5,
+         12
+        ]
+       },
+       {
+        "id": "c",
+        "type": "point",
+        "at": [
+         5,
+         30
+        ]
+       },
+       {
+        "id": "d",
+        "type": "point",
+        "at": [
+         -5,
+         30
+        ]
+       },
+       {
+        "id": "floor",
+        "type": "line",
+        "start": "a",
+        "end": "b"
+       },
+       {
+        "id": "right",
+        "type": "line",
+        "start": "b",
+        "end": "c"
+       },
+       {
+        "id": "top",
+        "type": "line",
+        "start": "c",
+        "end": "d"
+       },
+       {
+        "id": "left",
+        "type": "line",
+        "start": "d",
+        "end": "a"
+       }
+      ],
+      "constraints": [
+       {
+        "type": "horizontal",
+        "of": [
+         "floor"
+        ]
+       },
+       {
+        "type": "vertical",
+        "of": [
+         "right"
+        ]
+       },
+       {
+        "type": "horizontal",
+        "of": [
+         "top"
+        ]
+       },
+       {
+        "type": "vertical",
+        "of": [
+         "left"
+        ]
+       },
+       {
+        "type": "symmetric",
+        "of": [
+         "a",
+         "b",
+         "y_axis"
+        ]
+       }
+      ],
+      "dimensions": [
+       {
+        "name": "Slot width",
+        "type": "length",
+        "of": [
+         "floor"
+        ],
+        "value": "= params.slot_width"
+       },
+       {
+        "name": "Slot floor",
+        "type": "distance",
+        "of": [
+         "a",
+         "x_axis"
+        ],
+        "value": "12 mm",
+        "along": "shortest"
+       },
+       {
+        "name": "Slot depth",
+        "type": "length",
+        "of": [
+         "right"
+        ],
+        "value": "18 mm"
+       }
+      ]
+     }
+    },
+    {
+     "op": "add_feature",
+     "name": "Slot",
+     "feature": {
+      "kind": "extrude",
+      "profiles": {
+       "sketch": "Slot outline"
+      },
+      "operation": "remove",
+      "extent": "through_all",
+      "both_sides": true
+     }
+    },
+    {
+     "op": "add_feature",
+     "name": "Pin position",
+     "feature": {
+      "kind": "sketch",
+      "on": {
+       "plane": "yz"
+      },
+      "entities": [
+       {
+        "id": "p",
+        "type": "point",
+        "at": [
+         0,
+         21
+        ]
+       },
+       {
+        "id": "pin",
+        "type": "circle",
+        "center": "p",
+        "radius": 4.0
+       }
+      ],
+      "constraints": [
+       {
+        "type": "coincident",
+        "of": [
+         "p",
+         "y_axis"
+        ]
+       }
+      ],
+      "dimensions": [
+       {
+        "name": "Pin diameter",
+        "type": "diameter",
+        "of": [
+         "pin"
+        ],
+        "value": "8 mm"
+       },
+       {
+        "name": "Pin height",
+        "type": "distance",
+        "of": [
+         "p",
+         "x_axis"
+        ],
+        "value": "21 mm",
+        "along": "shortest"
+       }
+      ]
+     }
+    },
+    {
+     "op": "add_feature",
+     "name": "Pin hole",
+     "feature": {
+      "kind": "extrude",
+      "profiles": {
+       "sketch": "Pin position"
+      },
+      "operation": "remove",
+      "extent": "through_all",
+      "both_sides": true
+     }
+    }
+   ]
+  }
+ ],
+ "replay": [
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "clevis"
+   }
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "clevis",
+    "ops": [
+     {
+      "op": "edit_sketch",
+      "feature": "Pin position",
+      "set": {
+       "Pin diameter": "10 mm",
+       "Pin height": "18 mm"
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 12829.2037,
+     "volume_within_pct": 0.01
+    },
+    "label": "A bigger pin for the clevis"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "clevis",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "clevis",
+    "path": "out/clevis.step"
+   }
+  }
+ ],
+ "said": "clevis: done"
+}

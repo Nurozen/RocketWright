@@ -34,7 +34,7 @@
             "string",
             "null"
           ],
-          "description": "Why, for `failed`, `cyclic`, `differs` and `unreadable`."
+          "description": "Why, for `failed`, `cyclic`, `differs` and `unreadable`, and for which\ncomponent when it is one that places the part."
         },
         "features": {
           "type": "integer",
@@ -58,6 +58,13 @@
             "type": "string"
           },
           "description": "The parts that are made with this one."
+        },
+        "placed_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The components of the rocket that place it. `state` is about those too:\neach may give it values of its own."
         }
       },
       "required": [

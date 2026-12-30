@@ -10,7 +10,8 @@ import type { DeepReadonly } from "../types.ts";
 import { uniqueId } from "./ids.ts";
 
 type Component = schema.Component;
-export type PartKind = Component["type"];
+/** The kinds that can be added from nothing. A custom part (`part`) is not one: it places a document the project already has. */
+export type PartKind = Exclude<Component["type"], "part">;
 
 type PartFields = { [K in PartKind]: Omit<Extract<Component, { type: K }>, "type"> };
 
@@ -52,8 +53,8 @@ const PART_FIELDS: PartFields = {
   tank: { length: "200 mm", od: "46 mm", wall: "2 mm", end_cap: "hemispherical" },
 };
 
-/** Every part kind the model supports, in schema order. */
-export const PART_KINDS = Object.keys(SCHEMA_META["Component"]?.variants ?? {}) as PartKind[];
+/** Every kind that can be added from nothing, in schema order. */
+export const PART_KINDS = Object.keys(SCHEMA_META["Component"]?.variants ?? {}).filter((k): k is PartKind => k !== "part");
 
 const KIND_LABEL: Record<string, string> = {
   trapezoidal_fin_set: "Trapezoidal fin set",
@@ -68,6 +69,7 @@ const KIND_LABEL: Record<string, string> = {
   launch_lug: "Launch lug",
   rail_button: "Rail button",
   shock_cord: "Shock cord",
+  part: "Custom part",
 };
 
 /** A part kind in words: the palette tile and the editor's kind line. */

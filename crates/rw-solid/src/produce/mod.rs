@@ -36,7 +36,7 @@ pub mod slot;
 pub mod small;
 
 use rw_geom::det;
-use rw_model::{ComponentType, EvalComponent, EvaluatedModel};
+use rw_model::{ComponentType, EvalComponent, EvalShape, EvaluatedModel};
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::place::Rest;
@@ -150,11 +150,25 @@ pub const EXPORTABLE: &[ComponentType] = &[
 
 /// True when components of this kind can be exported as parts. Parachutes,
 /// streamers, shock cords and mass components cannot: asked for by id they
-/// are an error, and as children they are skipped with a reason.
+/// are an error, and as children they are skipped with a reason. Neither can
+/// a custom part, whose shape is not made here: its document is exported.
 /// cite: n/a exportable kind table, no physics
 #[must_use]
 pub fn exportable(kind: ComponentType) -> bool {
     EXPORTABLE.contains(&kind)
+}
+
+/// Why a component that is not [`exportable`] is not.
+/// cite: n/a message text, no physics
+#[must_use]
+pub(crate) fn no_solid(shape: &EvalShape) -> String {
+    match shape {
+        EvalShape::Part(p) => format!(
+            "a custom part is exported by itself (`rw export step <path> --part {}`)",
+            p.document
+        ),
+        s => format!("a {} has no solid to export", s.component_type().name()),
+    }
 }
 
 /// Builds the part of one component: the kind dispatch. A kind that is not
@@ -184,10 +198,9 @@ pub fn produce(ctx: &ProduceCtx<'_>, component: &EvalComponent) -> Result<Part, 
         T::TubeFinSet => small::tube_fin_set(ctx, component),
         T::LaunchLug => small::launch_lug(ctx, component),
         T::RailButton => small::rail_button(ctx, component),
-        T::Parachute | T::Streamer | T::ShockCord | T::MassComponent => Err(SolidError::new(
-            SolidErrorKind::NotExportable,
-            format!("a {} has no solid to export", kind.name()),
-        )),
+        T::Parachute | T::Streamer | T::ShockCord | T::MassComponent | T::Part => Err(
+            SolidError::new(SolidErrorKind::NotExportable, no_solid(&component.shape)),
+        ),
     };
     part.map_err(|e| {
         if e.component.is_some() {
@@ -360,7 +373,13 @@ mod tests {
             .collect();
         assert_eq!(
             not,
-            ["parachute", "streamer", "shock_cord", "mass_component"]
+            [
+                "parachute",
+                "streamer",
+                "shock_cord",
+                "mass_component",
+                "part"
+            ]
         );
     }
 }

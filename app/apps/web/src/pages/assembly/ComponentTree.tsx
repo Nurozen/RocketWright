@@ -10,7 +10,6 @@ import { Icon, type IconName } from "../../shell/Icon.tsx";
 import { PartThumb } from "../../render/PartThumb.tsx";
 import { matchesRailSearch } from "../../shell/railSearch.ts";
 import type { DeepReadonly } from "../../state/index.ts";
-import type { PartKind } from "../../state/ops/parts.ts";
 
 type EvalComponent = schema.EvalComponent;
 
@@ -28,7 +27,7 @@ export interface TreeRow {
   thumb?: string;
 }
 
-const KIND_ICON: Partial<Record<PartKind, IconName>> = {
+const KIND_ICON: Partial<Record<schema.ComponentType, IconName>> = {
   nose_cone: "nose-cone",
   body_tube: "body-tube",
   transition: "transition",
@@ -47,7 +46,7 @@ const KIND_ICON: Partial<Record<PartKind, IconName>> = {
 };
 
 /** The line icon of a part kind (a palette tile; a tree row refines it with `iconFor`). */
-export function kindIcon(kind: PartKind): IconName {
+export function kindIcon(kind: schema.ComponentType): IconName {
   return KIND_ICON[kind] ?? (kind.endsWith("fin_set") ? "fin-set" : "body-tube");
 }
 

@@ -1,0 +1,375 @@
+{
+ "id": "link",
+ "title": "A slotted link",
+ "kind": "new",
+ "part": "link",
+ "params": [
+  "slot_travel"
+ ],
+ "follow_up": {
+  "slot_travel": "26 mm"
+ },
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A flat link, 6 mm thick, with fully round ends of 12 mm radius whose centres are 45 mm apart. In the middle, along its length, a slot for an 8 mm pin with round ends. The pin's centre can travel 20 mm; call that `slot_travel`.",
+ "picks": false,
+ "replay": [
+  {
+   "tool": "part_list",
+   "args": {}
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "link",
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Slotted link",
+      "description": "A pin slides in its slot."
+     },
+     {
+      "op": "set_param",
+      "name": "slot_travel",
+      "value": "20 mm"
+     },
+     {
+      "op": "add_feature",
+      "name": "Outline",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xy"
+       },
+       "entities": [
+        {
+         "id": "m_out",
+         "type": "point",
+         "at": [
+          -22.5,
+          0
+         ]
+        },
+        {
+         "id": "n_out",
+         "type": "point",
+         "at": [
+          22.5,
+          0
+         ]
+        },
+        {
+         "id": "p_out",
+         "type": "point",
+         "at": [
+          -22.5,
+          12
+         ]
+        },
+        {
+         "id": "q_out",
+         "type": "point",
+         "at": [
+          -22.5,
+          -12
+         ]
+        },
+        {
+         "id": "s_out",
+         "type": "point",
+         "at": [
+          22.5,
+          -12
+         ]
+        },
+        {
+         "id": "t_out",
+         "type": "point",
+         "at": [
+          22.5,
+          12
+         ]
+        },
+        {
+         "id": "lower_out",
+         "type": "line",
+         "start": "q_out",
+         "end": "s_out"
+        },
+        {
+         "id": "upper_out",
+         "type": "line",
+         "start": "t_out",
+         "end": "p_out"
+        },
+        {
+         "id": "left_out",
+         "type": "arc",
+         "center": "m_out",
+         "start": "p_out",
+         "end": "q_out"
+        },
+        {
+         "id": "right_out",
+         "type": "arc",
+         "center": "n_out",
+         "start": "s_out",
+         "end": "t_out"
+        },
+        {
+         "id": "m_in",
+         "type": "point",
+         "at": [
+          -10,
+          0
+         ]
+        },
+        {
+         "id": "n_in",
+         "type": "point",
+         "at": [
+          10,
+          0
+         ]
+        },
+        {
+         "id": "p_in",
+         "type": "point",
+         "at": [
+          -10,
+          4
+         ]
+        },
+        {
+         "id": "q_in",
+         "type": "point",
+         "at": [
+          -10,
+          -4
+         ]
+        },
+        {
+         "id": "s_in",
+         "type": "point",
+         "at": [
+          10,
+          -4
+         ]
+        },
+        {
+         "id": "t_in",
+         "type": "point",
+         "at": [
+          10,
+          4
+         ]
+        },
+        {
+         "id": "lower_in",
+         "type": "line",
+         "start": "q_in",
+         "end": "s_in"
+        },
+        {
+         "id": "upper_in",
+         "type": "line",
+         "start": "t_in",
+         "end": "p_in"
+        },
+        {
+         "id": "left_in",
+         "type": "arc",
+         "center": "m_in",
+         "start": "p_in",
+         "end": "q_in"
+        },
+        {
+         "id": "right_in",
+         "type": "arc",
+         "center": "n_in",
+         "start": "s_in",
+         "end": "t_in"
+        }
+       ],
+       "constraints": [
+        {
+         "type": "coincident",
+         "of": [
+          "m_out",
+          "x_axis"
+         ]
+        },
+        {
+         "type": "symmetric",
+         "of": [
+          "m_out",
+          "n_out",
+          "y_axis"
+         ]
+        },
+        {
+         "type": "equal",
+         "of": [
+          "left_out",
+          "right_out"
+         ]
+        },
+        {
+         "type": "tangent",
+         "of": [
+          "lower_out",
+          "left_out"
+         ]
+        },
+        {
+         "type": "tangent",
+         "of": [
+          "upper_out",
+          "left_out"
+         ]
+        },
+        {
+         "type": "tangent",
+         "of": [
+          "lower_out",
+          "right_out"
+         ]
+        },
+        {
+         "type": "tangent",
+         "of": [
+          "upper_out",
+          "right_out"
+         ]
+        },
+        {
+         "type": "coincident",
+         "of": [
+          "m_in",
+          "x_axis"
+         ]
+        },
+        {
+         "type": "symmetric",
+         "of": [
+          "m_in",
+          "n_in",
+          "y_axis"
+         ]
+        },
+        {
+         "type": "equal",
+         "of": [
+          "left_in",
+          "right_in"
+         ]
+        },
+        {
+         "type": "tangent",
+         "of": [
+          "lower_in",
+          "left_in"
+         ]
+        },
+        {
+         "type": "tangent",
+         "of": [
+          "upper_in",
+          "left_in"
+         ]
+        },
+        {
+         "type": "tangent",
+         "of": [
+          "lower_in",
+          "right_in"
+         ]
+        },
+        {
+         "type": "tangent",
+         "of": [
+          "upper_in",
+          "right_in"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Between the round ends",
+         "type": "distance",
+         "of": [
+          "m_out",
+          "n_out"
+         ],
+         "value": "45 mm",
+         "along": "x"
+        },
+        {
+         "name": "End radius",
+         "type": "radius",
+         "of": [
+          "left_out"
+         ],
+         "value": "12 mm"
+        },
+        {
+         "name": "Travel",
+         "type": "distance",
+         "of": [
+          "m_in",
+          "n_in"
+         ],
+         "value": "= params.slot_travel",
+         "along": "x"
+        },
+        {
+         "name": "Slot half width",
+         "type": "radius",
+         "of": [
+          "left_in"
+         ],
+         "value": "4 mm"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Link",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "Outline"
+       },
+       "distance": "6 mm"
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 7932.7432,
+     "volume_within_pct": 0.01
+    },
+    "label": "A slotted link"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "link",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "link",
+    "path": "out/link.step"
+   }
+  }
+ ],
+ "said": "link: done"
+}

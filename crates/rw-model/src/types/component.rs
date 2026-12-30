@@ -6,6 +6,8 @@
 //! fields carry `x-ui-group` where they belong to a group other than the
 //! enclosing object's (component kinds default to `Geometry`).
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +16,7 @@ use rw_units::{
 };
 
 use super::ID_PATTERN;
+use super::source::ParamValue;
 
 /// One `[c.<id>]` table. Common fields first; the `type` key selects the kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -56,6 +59,15 @@ pub struct Component {
     pub import: Option<ImportInfo>,
     #[serde(flatten)]
     pub kind: ComponentKind,
+}
+
+impl Component {
+    /// True for a component that takes material from its parent. A custom part
+    /// never does, whatever its source says (`RW-E057`).
+    #[must_use]
+    pub fn is_cut(&self) -> bool {
+        self.cut && !matches!(self.kind, ComponentKind::Part(_))
+    }
 }
 
 /// `attach = { to = "<id>.<anchor>", at = "<anchor>", offset, spin, radial }`.
@@ -303,6 +315,7 @@ component_kinds! {
     ShockCord(ShockCord) => "shock_cord", ["attach"];
     MassComponent(MassComponent) => "mass_component", ["fore", "aft", "cg"];
     Tank(Tank) => "tank", ["fore", "aft", "inner", "outlet"];
+    Part(CustomPart) => "part", ["fore", "aft", "mid", "cg"];
 }
 
 /// Nose and transition profile shapes.
@@ -666,6 +679,28 @@ pub struct TankFill {
     pub fraction: Option<QNumber>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<QVolume>,
+}
+
+/// A custom part: a part document of the project (`parts/<document>.part.toml`)
+/// placed in the rocket. Its shape, volume and centre of mass come from the CAD
+/// build recorded in `parts/parts.lock.toml`; its own +X points aft, and its
+/// own X axis lies on the component's axis. It never takes part in
+/// aerodynamics and cannot be a `cut`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(extend("x-ui-group" = "Geometry"))]
+pub struct CustomPart {
+    /// The part document's id.
+    #[schemars(extend("pattern" = ID_PATTERN))]
+    pub document: String,
+    /// Values for the document's parameters, in place of its defaults: a
+    /// number, a quantity, or an expression over the rocket.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, ParamValue>,
+    /// Mass of one copy, in place of volume times density. (`override.mass`
+    /// is the mass of all copies together.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-ui-group" = "Mass"))]
+    pub mass: Option<QMass>,
 }
 
 /// Default anchor kind of each named anchor.

@@ -116,6 +116,18 @@ describe("Lecturn registration (B8, W2.1)", () => {
       expect(text).not.toMatch(forbidsPlanning);
     });
 
+    it.each([
+      ["registration.ts", RW_LECTURN_INSTRUCTIONS],
+      ["SKILL.md", flat],
+    ])("%s gives the working loop for custom parts", (_where, text) => {
+      const steps = ["Read what is there", "Work out the bodies, volume and size", "one rw_part_edit with those numbers in expect", "Look at what the reply says", "rw_part_measure", "Only then report the part done, naming what you verified"];
+      const at = steps.map((s) => text.indexOf(s));
+      expect(at).not.toContain(-1);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+      expect(text).toMatch(/say that it is not done and why/);
+      expect(text).toMatch(/check for interference, for fit, and that wire holes, vent holes and the way to fasteners stay clear/);
+    });
+
     it("scopes the rw init guidance to the CLI and standalone MCP", () => {
       expect(skill).toMatch(/Outside the app \(CLI or standalone MCP\), create projects/);
       expect(readFileSync(join(REPO, "docs/agents/rocketwright-model.md"), "utf8")).toMatch(/\| `rw init --template simple-rocket \[dir\]` \| outside the app/);

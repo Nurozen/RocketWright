@@ -5,10 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use rw_units::{DimKind, parse_quantity};
 use serde_json::Value;
 
+use super::placed::{look_in, shape_digest};
 use super::{KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_COMPONENT, USES_PART, digest};
+use crate::eval::eval_with_parts;
 use crate::expr::{self, ExprError, ExprErrorKind, Resolve, Roots, Scope, Val};
 use crate::patch::merge;
-use crate::types::{EvalComponent, EvalPart, EvaluatedModel, PartStatus, SourceSet};
+use crate::types::{
+    EvalComponent, EvalOptions, EvalPart, EvalShape, EvaluatedModel, PartStatus, PlacedPart,
+    SourceSet,
+};
 
 /// Parameters given another value than the document's, already worked out.
 pub type Overrides = BTreeMap<String, Val>;
@@ -27,17 +32,49 @@ pub fn evaluate(
     if lock.parts.is_empty() {
         return BTreeMap::new();
     }
-    let shape = |id: &str| shape_digest(components, id);
+    let shape = |id: &str| shape_digest(&|id| look_in(components, id), id);
     let mut resolver = Resolver::new(lock, rocket, &shape);
     (lock.parts.keys())
         .map(|id| (id.clone(), resolver.look_up(id, &Overrides::new())))
         .collect()
 }
 
+/// A part document at one set of values: what there is one row for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartUse {
+    pub document: String,
+    /// The values that are not the document's own.
+    pub values: Overrides,
+}
+
+impl PartUse {
+    /// The document as it is.
+    #[must_use]
+    pub fn plain(document: impl Into<String>) -> Self {
+        PartUse {
+            document: document.into(),
+            values: Overrides::new(),
+        }
+    }
+
+    /// Names it, whatever its key is by now: `strip`, `strip (length = 0.05 m)`.
+    #[must_use]
+    pub fn id(&self) -> String {
+        if self.values.is_empty() {
+            return self.document.clone();
+        }
+        let values: Vec<String> = (self.values.iter())
+            .map(|(name, v)| format!("{name} = {}", value_text(Ok(*v))))
+            .collect();
+        format!("{} ({})", self.document, values.join(", "))
+    }
+}
+
 /// An evaluated rocket as the parts of its project read it, for a caller that
-/// works out keys and values outside an evaluation.
+/// works out keys and values outside an evaluation, and files rows meanwhile.
 #[derive(Debug, Clone)]
 pub struct Rocket {
+    sources: SourceSet,
     value: Value,
     components: Vec<EvalComponent>,
 }
@@ -45,11 +82,77 @@ pub struct Rocket {
 impl Rocket {
     /// `model` is `sources`, evaluated with no options.
     #[must_use]
-    pub fn new(sources: &SourceSet, model: &EvaluatedModel) -> Self {
+    pub fn new(sources: SourceSet, model: &EvaluatedModel) -> Self {
         Rocket {
-            value: merge(sources).0.0,
+            value: merge(&sources).0.0,
             components: model.components.clone(),
+            sources,
         }
+    }
+
+    /// Takes in what `lock` says now. A row gives a placed part its length,
+    /// which moves what is attached to it, which may be what another part is
+    /// made with. Costs nothing when no part is placed.
+    pub fn refresh(&mut self, lock: &PartLock) {
+        if self.placed().next().is_some() {
+            self.components =
+                eval_with_parts(&self.sources, lock, &EvalOptions::default()).components;
+        }
+    }
+
+    /// The components that place a part.
+    pub fn placed(&self) -> impl Iterator<Item = (&EvalComponent, &PlacedPart)> {
+        self.components.iter().filter_map(|c| match &c.shape {
+            EvalShape::Part(p) => Some((c, &**p)),
+            _ => None,
+        })
+    }
+
+    /// Everything a row is kept for, by [`PartUse::id`]: every document as it
+    /// is, and at the values each component gives it. A component whose part
+    /// has no key is left out: there is nothing to build.
+    #[must_use]
+    pub fn uses(&self, lock: &PartLock) -> BTreeMap<String, PartUse> {
+        let plain = lock.parts.keys().map(PartUse::plain);
+        let placed = (self.placed())
+            .filter(|(_, p)| p.key.is_some())
+            .map(|(_, p)| used_by(p));
+        plain.chain(placed).map(|u| (u.id(), u)).collect()
+    }
+
+    /// What has to be built before `used` can be, by [`PartUse::id`]: the parts
+    /// it is made with, and those that give a component it is made with its
+    /// shape or its place.
+    #[must_use]
+    pub fn needs(&self, lock: &PartLock, used: &PartUse) -> BTreeSet<String> {
+        let find = |id: &str| self.components.iter().find(|c| c.id == id);
+        let mut out = BTreeSet::new();
+        for u in (lock.parts.get(&used.document).into_iter()).flat_map(|p| &p.uses) {
+            if let Some(other) = u.strip_prefix(USES_PART) {
+                out.insert(other.to_owned());
+            }
+            let mut open: Vec<&str> = u.strip_prefix(USES_COMPONENT).into_iter().collect();
+            // What cuts it is part of how it looks, and sits where it is
+            // attached.
+            let tool = open.first().and_then(|t| find(t));
+            open.extend(tool.iter().flat_map(|t| &t.children).map(String::as_str));
+            let mut seen = BTreeSet::new();
+            while let Some(c) = open.pop().and_then(find) {
+                if !seen.insert(&c.id) {
+                    continue;
+                }
+                if let EvalShape::Part(p) = &c.shape
+                    && p.key.is_some()
+                {
+                    out.insert(used_by(p).id());
+                }
+                open.extend(c.parent.as_deref());
+                let on = c.attach.as_ref().and_then(|a| a.to.split_once('.'));
+                open.extend(on.map(|(id, _)| id));
+            }
+        }
+        out.remove(&used.id());
+        out
     }
 
     /// Every part of `lock` at its default values, as an evaluation has them.
@@ -58,30 +161,41 @@ impl Rocket {
         evaluate(lock, &mut Scope::new(&self.value), &self.components)
     }
 
-    /// One of them, and what its key is made from.
+    /// One use of a part, and what its key is made from.
     #[must_use]
-    pub fn part(&self, lock: &PartLock, id: &str) -> (EvalPart, BTreeMap<String, String>) {
-        let shape = |id: &str| shape_digest(&self.components, id);
+    pub fn part(&self, lock: &PartLock, used: &PartUse) -> (EvalPart, BTreeMap<String, String>) {
+        let shape = |id: &str| shape_digest(&|id| look_in(&self.components, id), id);
         let mut scope = Scope::new(&self.value);
         let mut resolver = Resolver::new(lock, &mut scope, &shape);
-        let part = resolver.look_up(id, &Overrides::new());
-        let inputs = resolver.inputs(id, &Overrides::new());
+        let part = resolver.look_up(&used.document, &used.values);
+        let inputs = resolver.inputs(&used.document, &used.values);
         (part, inputs.unwrap_or_default())
     }
 
     /// What each of `fields`, a text and what it measures, comes to inside
-    /// `part`, in SI.
+    /// `part` at `overrides`, in SI.
     pub fn values<'f>(
         &self,
         part: &LockedPart,
+        overrides: &Overrides,
         fields: impl IntoIterator<Item = (&'f str, DimKind)>,
     ) -> Vec<Result<f64, ExprError>> {
         let mut scope = Scope::new(&self.value);
-        let none = Overrides::new();
-        let mut values = PartValues::new(&part.params, &none, &mut scope);
+        let mut values = PartValues::new(&part.params, overrides, &mut scope);
         (fields.into_iter())
             .map(|(text, dim)| values.value(text, dim))
             .collect()
+    }
+}
+
+/// The use a component makes of its part.
+#[must_use]
+pub fn used_by(p: &PlacedPart) -> PartUse {
+    PartUse {
+        document: p.document.clone(),
+        values: (p.params.iter())
+            .map(|(name, v)| (name.clone(), Val::new(v.value, v.dim.dimension())))
+            .collect(),
     }
 }
 
@@ -301,57 +415,6 @@ impl Resolve for PartValues<'_, '_, '_> {
         match path.strip_prefix("params.") {
             Some(name) => self.param(name),
             None => (self.rocket).value_of(path.strip_prefix("rocket.").unwrap_or(path)),
-        }
-    }
-}
-
-/// What a component looks like from outside, for a part that is cut with it
-/// or drawn from it: its shape, the components that cut it, and where they all
-/// sit. Not its mass, its name or its finish.
-fn shape_digest(components: &[EvalComponent], id: &str) -> Option<String> {
-    let mut out = String::new();
-    describe(components, id, &mut out)?;
-    Some(digest("rw-shape", [out.as_str()]))
-}
-
-fn describe(components: &[EvalComponent], id: &str, out: &mut String) -> Option<()> {
-    let c = components.iter().find(|c| c.id == id)?;
-    let facts = (&c.shape, c.x_fore, c.radial, c.roll, &c.instances);
-    let text = serde_json::to_string(&facts).ok()?;
-    canonical(&serde_json::from_str(&text).ok()?, out);
-    for child in &c.children {
-        let cuts = |k: &EvalComponent| k.id == *child && k.cut;
-        if components.iter().any(cuts) {
-            describe(components, child, out);
-        }
-    }
-    Some(())
-}
-
-/// JSON with sorted keys and numbers of [`KEY_DIGITS`] digits.
-fn canonical(v: &Value, out: &mut String) {
-    use std::fmt::Write;
-    match v {
-        Value::Number(n) => {
-            let x = n.as_f64().unwrap_or(f64::NAN);
-            let _ = write!(out, "{:?},", super::rounded(x, KEY_DIGITS));
-        }
-        Value::Array(items) => {
-            out.push('[');
-            items.iter().for_each(|v| canonical(v, out));
-            out.push(']');
-        }
-        Value::Object(m) => {
-            let sorted: BTreeMap<&String, &Value> = m.iter().collect();
-            out.push('{');
-            for (k, v) in sorted {
-                let _ = write!(out, "{k:?}:");
-                canonical(v, out);
-            }
-            out.push('}');
-        }
-        other => {
-            let _ = write!(out, "{other},");
         }
     }
 }

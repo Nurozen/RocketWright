@@ -69,7 +69,8 @@ never a part document.
   rocket expressions its features read, `component:<id>` and `part:<id>`.
   `PartDoc::lock_header` makes it. What only a parameter's default reads is not
   in `uses`; the value of the parameter tells.
-- **A row for each set of values** in use: bodies, volume, area, centre,
+- **A row for each set of values** in use, the document's own and those each
+  component gives it: bodies, volume, area, centre,
   inertia at 1 kg/m^3, box, mate frames, how many persistent names there are and
   their hash. SI, rounded, so that noise does not change the file.
 
@@ -99,11 +100,46 @@ holds them.
 
 A part document is a source file: snapshotted, undone, formatted, watched and
 protected from exports. It is not in `TomlStore::sources`, so model patches do
-not reach it. `EvaluatedModel.parts` has each part's status, key and row, from
-the lock; `model_hash` leaves them out, so editing a part that is not in the
-rocket keeps its runs. Reports leave part documents out of their inputs and
+not reach it. `EvaluatedModel.parts` has each document's status, key and row at
+its own values, from the lock; `model_hash` leaves them out, so editing a part
+that is not in the rocket keeps its runs. Reports leave part documents out of their inputs and
 name the lock instead. The WASM preview does the same: it is given the lock and
 drops part documents without reading them.
+
+## In the rocket
+
+A component of `type = "part"` places a document: values for its parameters
+(`params`), and a stated `mass` for each copy if there is one. Code:
+`rw_model::parts` (`placed.rs`) and `rw_model::PlacedPart`.
+
+- **A component looks its own row up**, at the values it gives. `EvalShape::Part`
+  has the document, the values, the status, the key, and the numbers of the row
+  without the kernel's pin. So `model_hash` changes with the numbers of a part
+  that is placed, and not with who built it, nor with a part that is not.
+- **Without a current row there are no numbers**: no size, no material mass
+  (`RW-W151`), and what is attached to it sits as if it had no length. A
+  document that is not there (`RW-E080`), a parameter it does not have
+  (`RW-E081`), or a value that cannot be read leaves the component without a key.
+  It never falls back to the part at its defaults.
+- **Order.** A key may depend on the shape and place of other components, and a
+  row gives a part its length, which moves others. `place_order` places what a
+  part is made with, and what cuts that, before the part. A part made with
+  something that hangs on it is `cyclic` (`RW-E082`). `shape_digest` is read
+  while components are placed and again from the finished model; both must see
+  the same, or a component and its document disagree on one key.
+- **Where it sits.** Its own +X is aft, its own X axis is the component's axis,
+  and `fore` is the fore side of its box. `PlacedPart::origin` is the only place
+  that says so; mass, geometry and exports go through it. On the outside of a
+  body its axis lies on the surface, with +Y outward. Nothing attaches to its
+  inside or outside: a component attached to its `aft` is in the same tube.
+- **Mass** is volume times density, or the stated mass, for one copy, before the
+  copies are placed. `override.mass` is that of all copies. The inertia of the
+  row is scaled by the mass.
+- **What it is left out of**: aerodynamics (`RW-W152` for one on the outside),
+  `cut` (`RW-E057`), overlap and protrusion (it is no ring about the axis; it
+  does take its volume out of a recovery bay), and the thin-wall check. It is
+  not exported with the rocket's own parts but by its document, and an `.ork`
+  file has a mass object in its place.
 
 The commands that read and edit parts (`part_*`, `rw part`, and `export_file`
 with `part`) are in `session/parts/`; their types are `rw_api::parts`. What a

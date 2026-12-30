@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use rw_geom::segments::{MIN_CIRCLE_SEGMENTS, circle_segments};
-use rw_model::{AnchorKind, ComponentType, Diagnostic, EvalComponent, EvaluatedModel};
+use rw_model::{AnchorKind, ComponentType, Diagnostic, EvalComponent, EvalShape, EvaluatedModel};
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::fuse::merge;
@@ -21,7 +21,7 @@ use crate::outline::{Outline, is_flat, outline};
 use crate::place::{
     Placement, Rest, bed_offsets, flat_floor, print_place_tree, real_bounds, rest_shift,
 };
-use crate::produce::{ProduceCtx, apply_cuts, apply_tab_slots, exportable, produce};
+use crate::produce::{ProduceCtx, apply_cuts, apply_tab_slots, exportable, no_solid, produce};
 use crate::tree::{Bbox, IDENTITY, Mat34, Node, Op, bounds, compose, mm, snap_mm, translation};
 
 /// Default chord tolerance (R3.2), millimetres.
@@ -644,10 +644,7 @@ pub fn plan_rocket(
         if !exportable(kind) {
             skipped.push(Skipped {
                 id: component.id.clone(),
-                reason: format!(
-                    "A {} has no solid to export.",
-                    kind.name().replace('_', " ")
-                ),
+                reason: no_solid_reason(&component.shape),
             });
             continue;
         }
@@ -1077,11 +1074,10 @@ fn selection<'a>(
             .for_component(id.clone()));
         }
         if !exportable(kind) {
-            return Err(SolidError::new(
-                SolidErrorKind::NotExportable,
-                format!("a {} has no solid to export", kind.name()),
-            )
-            .for_component(id.clone()));
+            return Err(
+                SolidError::new(SolidErrorKind::NotExportable, no_solid(&component.shape))
+                    .for_component(id.clone()),
+            );
         }
         selected.push(component);
     }
@@ -1113,10 +1109,7 @@ fn with_children<'a>(
             if !exportable(kind) {
                 skipped.push(Skipped {
                     id: child.id.clone(),
-                    reason: format!(
-                        "A {} has no solid to export.",
-                        kind.name().replace('_', " ")
-                    ),
+                    reason: no_solid_reason(&child.shape),
                 });
                 continue;
             }
@@ -1182,6 +1175,16 @@ pub fn children_of<'a>(
 
 /// A producer's message as one sentence: a capital first letter and a full
 /// stop.
+/// [`no_solid`] for a list a person reads: the kind's name in plain words.
+fn no_solid_reason(shape: &EvalShape) -> String {
+    let text = no_solid(shape);
+    sentence(&match shape {
+        // It holds an id, which keeps its spelling.
+        EvalShape::Part(_) => text,
+        _ => text.replace('_', " "),
+    })
+}
+
 fn sentence(message: &str) -> String {
     let mut chars = message.chars();
     let mut out: String = match chars.next() {

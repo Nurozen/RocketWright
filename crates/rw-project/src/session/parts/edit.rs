@@ -171,6 +171,14 @@ impl Session {
             .filter(|(other, _)| used_parts(self.store.lock(), other).any(|u| u == id))
             .map(|(other, _)| format!("`{other}`"))
             .collect();
+        let placed = self.placed_by(id);
+        if !placed.is_empty() {
+            let wrong = Wrong::new(
+                format!("`{id}` is in the rocket as `{}`", placed.join("`, `")),
+                "take the component out first (component_remove)",
+            );
+            return Ok(self.refused(i, wrong.refusal(Some(0))));
+        }
         if !users.is_empty() {
             let wrong = Wrong::new(
                 format!("`{id}` is used by {}", users.join(", ")),

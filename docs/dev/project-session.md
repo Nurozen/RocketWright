@@ -124,7 +124,7 @@ it is slow and may be missing, so there are two ways for a row to get there.
    leaves without a row. If one is not in the cache it writes nothing and hands
    out a `BuildTicket`.
 2. Without the lock, the ticket's parts are built into the cache, each after
-   the parts it is made with (`settle`). `model_get` and other edits go on.
+   what it needs (`settle`, below). `model_get` and other edits go on.
 3. Under the lock again, **the command runs from the start** (`drive`). Its
    preconditions are checked on the project as it is now, and its builds are
    found in the cache unless something they depend on moved; then it is another
@@ -133,6 +133,26 @@ it is slow and may be missing, so there are two ways for a row to get there.
 `execute_shared` and `edit_part_shared` do this for a shared session; the
 dispatcher (`mcp/dispatch.rs`) must use them for any command in `replayable`.
 `Session::execute` and `Session::edit_part` do the same while holding `&mut`.
+
+**What is built is a use** (`rw_model::parts::PartUse`): a document at its own
+values, which every document has, or at those a component of the rocket gives it.
+`Rocket::uses` lists them and `PartUse::id` names one (`rail (length = 0.05 m)`)
+in a ticket, a fill's title and a fault. `settle` takes them one at a time:
+
+- A use needs the parts it is made with, and the placed parts that give a
+  component it is made with its shape or its place (`Rocket::needs`). After each
+  row the rocket is evaluated again (`Rocket::refresh`), since a part's length
+  moves what is attached to it.
+- A build that adds records to a document changes the key of every use of it. So
+  a commit does not list what it needs beforehand: it brings everything that is
+  pending by then and was not before (`Wanted::AllBut`). The document's own use
+  goes first, and a build at placed values adds a record and never changes one;
+  otherwise two uses would take turns.
+- The committed model is evaluated once more when a part is placed: its masses,
+  places and `model_hash` are those of the rows.
+
+Rows are kept for the rocket as it is, with its default configuration and
+variant. One that gives a part other values reads `pending`.
 
 A build that ends in a fault has written nothing. What the command then does:
 
@@ -155,8 +175,12 @@ the next event. `Session::fill_parts` does one round in place.
 
 - A row the project has already is carried along: undoing to a state from before
   a fill keeps the numbers of a part that did not change.
-- Rows nothing refers to go with the next commit that writes the lock. A pending
-  part keeps its old ones: an edit by hand is often taken back by hand.
+- Rows no use refers to go with the next commit that writes the lock. A document
+  with a pending use keeps its old ones: an edit by hand is often taken back by
+  hand.
+- A document that a component places is not deleted. `part_list` names those
+  components (`placed_by`), and its `state` is about them too
+  (`Session::placed_states`).
 - A session that cannot write brings the headers in line in memory and serves
   that text in `files()`, so the preview agrees with it (`lock_on_disk`
   remembers what the disk has).
@@ -197,8 +221,10 @@ the next event. `Session::fill_parts` does one round in place.
 - **Another kernel.** A row built with another pin stays current. When nothing
   is pending the filler builds such a part again and compares (`agree`): within
   the tolerance nothing is written; otherwise the part `Differs`, and
-  `Session::accept_rebuilt` takes the new numbers as an ordinary step.
-- Tests: `session/parts/tests.rs` and `tests/commands.rs` beside it (a kernel in
+  `Session::accept_rebuilt` takes the new numbers of all its uses as an ordinary
+  step.
+- Tests: `session/parts/tests.rs`, and `tests/commands.rs` and
+  `tests/placed.rs` beside it (a kernel in
   the process that can fail, or change the project while it works),
   `tests/cad_worker.rs` (a real process),
   `crates/rw-cli/tests/parts.rs` (the whole program with a stand-in worker),

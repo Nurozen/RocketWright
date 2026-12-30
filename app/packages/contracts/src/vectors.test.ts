@@ -72,7 +72,7 @@ describe("containment.json", () => {
   const anchorKinds: readonly schema.AnchorKind[] = ["axial", "inner", "surface"];
 
   it("covers every component kind the schema publishes, once", () => {
-    expect(rows).toHaveLength(19);
+    expect(rows).toHaveLength(20);
     expect(rows.map((r) => r.child).toSorted()).toEqual(Object.keys(SCHEMA_META.Component?.variants ?? {}).toSorted());
     expect(CONTAINMENT.kinds).toEqual(rows.map((r) => r.child));
   });

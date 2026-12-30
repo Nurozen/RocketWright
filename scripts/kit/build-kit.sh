@@ -13,7 +13,7 @@
 #   share/rocketwright/cea/    thermo.lib + trans.lib, the relocatable NASA CEA databases the
 #                              binary finds beside itself (`<bin>/../share/rocketwright/cea/`),
 #                              so non-tabulated propellants (CEA species such as "N2O(L)") work
-#   docs/                      docs/agents/{rocketwright-model,SKILL,diagnostics}.md
+#   docs/                      docs/agents/{rocketwright-model,custom-parts,SKILL,diagnostics}.md
 #   data/                      `A simple model rocket.ork` (copied from ../openrocket at build
 #                              time), case1-generic.ork (the cached variant,
 #                              tests/oracle/cache/), case1-generic.json (the golden)
@@ -77,7 +77,7 @@ if [ "$no_data" != 1 ]; then
   [ -f "$variant" ] || missing+=("$variant (the cached generic-curve variant; \`make parity\` or the oracle regenerates it; or RW_KIT_NO_DATA=1)")
   [ -f "$golden" ] || missing+=("$golden")
 fi
-for f in rocketwright-model.md SKILL.md diagnostics.md; do
+for f in rocketwright-model.md custom-parts.md SKILL.md diagnostics.md; do
   [ -f "$root/docs/agents/$f" ] || missing+=("$root/docs/agents/$f")
 done
 for f in LICENSE NOTICE.md LICENSES third_party/cea/LICENSE.txt third_party/cea/NOTICE.txt; do
@@ -213,7 +213,7 @@ kit=$(cd "$(dirname "$self")/.." && pwd -P)
 exec env -u ELECTRON_RUN_AS_NODE "$kit/lib/RocketWright Render.app/Contents/MacOS/RocketWright Render" "$@" -ApplePersistenceIgnoreState YES
 SH
 chmod 755 "$out/bin/rocketwright-render"
-for f in rocketwright-model.md SKILL.md diagnostics.md; do cp "$root/docs/agents/$f" "$out/docs/$f"; done
+for f in rocketwright-model.md custom-parts.md SKILL.md diagnostics.md; do cp "$root/docs/agents/$f" "$out/docs/$f"; done
 if [ "$no_data" = 1 ]; then
   echo "make kit: no data/ (RW_KIT_NO_DATA=1)"
 else

@@ -53,6 +53,7 @@ pub fn extent(s: &EvalShape) -> f64 {
         EvalShape::Parachute { packed_length, .. }
         | EvalShape::Streamer { packed_length, .. }
         | EvalShape::ShockCord { packed_length, .. } => *packed_length,
+        EvalShape::Part(p) => p.length(),
     }
 }
 
@@ -84,7 +85,13 @@ pub fn outer_radius_at(s: &EvalShape, dx: f64) -> f64 {
         | EvalShape::MassComponent { od, .. }
         | EvalShape::Tank { od, .. }
         | EvalShape::TubeFinSet { od, .. } => od / 2.0,
-        _ => 0.0,
+        EvalShape::Part(p) => p.reach(),
+        EvalShape::TrapezoidalFinSet { .. }
+        | EvalShape::EllipticalFinSet { .. }
+        | EvalShape::FreeformFinSet { .. }
+        | EvalShape::Parachute { .. }
+        | EvalShape::Streamer { .. }
+        | EvalShape::ShockCord { .. } => 0.0,
     }
 }
 
@@ -267,6 +274,12 @@ pub fn anchors(s: &EvalShape, parent_r: f64, cg_dx: Option<f64>) -> Vec<RelAncho
             a("aft", len, 0.0),
             a("inner", 0.0, od / 2.0 - wall),
             a("outlet", len, 0.0),
+        ],
+        EvalShape::Part(p) => vec![
+            a("fore", 0.0, 0.0),
+            a("aft", len, 0.0),
+            a("mid", len / 2.0, 0.0),
+            a("cg", cg_dx.or(p.cg()).unwrap_or(len / 2.0), 0.0),
         ],
     }
 }

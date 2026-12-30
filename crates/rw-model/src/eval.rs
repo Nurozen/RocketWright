@@ -259,8 +259,35 @@ fn surface_radial(shape: &EvalShape, parent_r: f64) -> f64 {
     match shape {
         EvalShape::LaunchLug { od, .. } => parent_r + od / 2.0,
         _ if is_fin_set(shape).is_some() => 0.0,
+        // A custom part's own axis lies on the surface, +Y outward.
         _ => parent_r,
     }
+}
+
+/// The look of a placed component, as [`parts`] would find it in the
+/// finished model.
+fn look<'a>(
+    placed: &'a BTreeMap<String, Placed>,
+    tree: &'a Tree,
+    components: &BTreeMap<String, Component>,
+    id: &str,
+) -> Option<parts::Look<'a>> {
+    let p = placed.get(id)?;
+    let mut cuts: Vec<(&str, &Placed)> = tree
+        .children(id)
+        .into_iter()
+        .filter(|k| components[*k].is_cut())
+        .filter_map(|k| Some((k, placed.get(k)?)))
+        .collect();
+    cuts.sort_by(|a, b| a.1.x_fore.total_cmp(&b.1.x_fore).then_with(|| a.0.cmp(b.0)));
+    Some(parts::Look {
+        shape: &p.shape,
+        x_fore: p.x_fore,
+        radial: p.radial,
+        roll: p.roll,
+        instances: &p.instances,
+        cuts: cuts.into_iter().map(|(k, _)| k).collect(),
+    })
 }
 
 fn find<'a>(rel: &'a [RelAnchor], name: &str) -> Option<&'a RelAnchor> {
@@ -385,7 +412,8 @@ pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions)
 
     // ---- shapes and placement, targets first
     let mut placed: BTreeMap<String, Placed> = BTreeMap::new();
-    for id in &tree.order {
+    let order = parts::place_order(&tree, &rocket.c, lock);
+    for id in &order.ids {
         let node = &tree.nodes[id];
         let c = &rocket.c[id];
         let pinfo = node
@@ -396,7 +424,12 @@ pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions)
                 inner_r: inner_radius(&p.shape),
             })
             .unwrap_or_default();
-        let shape = eval_shape(id, c, &mut fields, pinfo);
+        let known = parts::Known {
+            lock,
+            look: &|id| look(&placed, &tree, &rocket.c, id),
+            cyclic: order.cyclic.contains(id),
+        };
+        let shape = eval_shape(id, c, &mut fields, pinfo, &known);
         let b = format!("c.{id}");
         let att = c.attach.as_ref();
         let offset = fields.opt(
@@ -495,7 +528,18 @@ pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions)
                 .map(|q| fields.at(q, &format!("{b}.override.cd"))),
             subtree: o.subtree,
         });
-        if c.cut && node.parent.is_none() {
+        if c.cut && !c.is_cut() {
+            fields.diags.push(
+                Diagnostic::new(
+                    diag::E_CUT,
+                    format!("/c/{id}/cut"),
+                    format!("`{id}` is a custom part, which cannot be a cut"),
+                )
+                .with_hint(
+                    "take `cut` out; to cut with its shape, use a boolean feature in a part",
+                ),
+            );
+        } else if c.cut && node.parent.is_none() {
             fields.diags.push(
                 Diagnostic::new(
                     diag::E_CUT,
@@ -621,7 +665,11 @@ pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions)
         let node = &tree.nodes[id];
         let c = &rocket.c[id];
         let roughness = components::finish::eval_roughness(id, c.finish.as_ref(), &mut fields);
-        let aero = matches!(node.containment, AnchorKind::Axial | AnchorKind::Surface) && !c.cut;
+        // Nothing is known of a custom part's drag (R2.7): the check says so
+        // of one on the outside.
+        let aero = matches!(node.containment, AnchorKind::Axial | AnchorKind::Surface)
+            && !c.cut
+            && !matches!(p.shape, EvalShape::Part(_));
         components.push(EvalComponent {
             id: id.clone(),
             name: c.name.clone().unwrap_or_else(|| id.clone()),
@@ -630,7 +678,7 @@ pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions)
             stage: stage_of(id),
             containment: node.containment,
             aero,
-            cut: c.cut,
+            cut: c.is_cut(),
             x_fore: p.x_fore,
             x_aft: p.x_fore + extent(&p.shape),
             radial: p.radial,
@@ -911,7 +959,8 @@ pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions)
 /// blake3 hex of the canonical JSON of the model with an empty `model_hash`.
 /// Source comments and formatting never reach the model, so they cannot change it.
 /// Unplaced custom parts are left out: editing one leaves every run as good as
-/// it was.
+/// it was. A placed one counts through its component's shape, which has the key
+/// and the numbers of its row and not the kernel that made them.
 pub fn model_hash(m: &EvaluatedModel) -> String {
     let mut m = m.clone();
     m.model_hash = String::new();

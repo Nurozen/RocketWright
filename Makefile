@@ -72,11 +72,11 @@ endef
 
 .PHONY: help env-check check check-fast check-rust check-ts check-cea schema schema-check merge-gate audit docs-check test-gpu \
 	e2e wasm dev bombadil bombadil-replay bombadil-campaign parity cea-tables cea-data seed-fixture \
-	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
+	bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
 
 help:
 	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity cad-worker cad-test cad-e2e"
-	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package vendor-lecturn"
+	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check bar-live bar-b2-live kit package vendor-lecturn"
 
 env-check:
 	@scripts/env-check.sh
@@ -318,10 +318,15 @@ audit: cad-fetch
 # Agent briefing (M1.56): generated tables current (`cargo xtask diag-docs`
 # rewrites them), every `rw` command/flag in docs/agents/ exists, and every
 # fenced `rw` block runs with its stated exit code on a temp project.
+# Then the worked examples for custom parts, which need a CAD worker with a
+# kernel (RW_CAD_WORKER, or beside the CLI) and are counted as skipped without
+# one, and the look for held-out agent tasks in what agents are given.
 # Reuses the workspace target dir: the CLI is built by `bin-plain` (one cargo,
 # not one nested inside `cargo run -p xtask`), then handed over as RW_BIN.
 docs-check: bin-plain
 	RW_BIN="$(RW_PLAIN_BIN)" $(CARGO) xtask docs-check
+	node scripts/bar/cad-docs.ts --rw "$(RW_PLAIN_BIN)"
+	python3 tests/bar/cad/check_heldout.py
 
 # Stage 2 (M1.9): rw-wasm -> app/packages/rw-wasm/pkg (wasm-bindgen --target web),
 # asserting the wasm-bindgen CLI equals the crate pin.
@@ -460,6 +465,27 @@ bar-parity:
 # RW_LIVE=1 (network + your Claude credentials). Never in `make check`.
 bar-agent:
 	node scripts/bar/agent-loop.ts --task "$(or $(TASK),all)" $(if $(KIT),--kit "$(KIT)",) $(if $(OUT),--out "$(OUT)",)
+# The CAD bar (docs/dev/bar-tooling.md, CAD bar): an agent makes custom parts
+# through scripts/bar/cad-gateway.ts, and the judge and cad-score.ts say what
+# came of it. Without a CAD worker the cases are skipped and only the gateway's
+# refusals are tried.
+#   bar-cad          replays the eval suite, no model; FROM=<turn folder> replays that turn
+#   bar-cad-live     RW_LIVE=1 (network + your Claude login), else a no-op: SET=evals|tasks|brief
+#                    MODEL=<id>  EFFORT=<level>  SUBAGENTS=1
+#   bar-cad-check    what needs no worker: generated cases and fixtures, leaks of held-out tasks
+#   both runs: ONLY=<id>,<id>  OUT=<dir>  RW_SIDECAR_BIN=<rocketwright> instead of building one
+cad_loop = RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-loop.ts $(if $(ONLY),--only "$(ONLY)",) $(if $(OUT),--out "$(OUT)",)
+bar-cad:
+	@[ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain
+	$(cad_loop) $(if $(FROM),--from "$(FROM)",)
+bar-cad-live:
+	@[ "$$RW_LIVE" != "1" ] || [ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain
+	$(cad_loop) --live --set "$(or $(SET),evals)" $(if $(MODEL),--model "$(MODEL)",) $(if $(EFFORT),--effort "$(EFFORT)",) $(if $(SUBAGENTS),--subagents,)
+bar-cad-check:
+	node scripts/fixtures/night-launch-parts.ts --check
+	python3 tests/bar/cad/evals/make_evals.py --check
+	python3 tests/bar/cad/check_heldout.py --selftest
+	python3 tests/bar/cad/check_heldout.py
 # B4(b) live smoke (M1.18 harness, M5.6 driver): non-gating until Q2; a no-op
 # unless RW_LIVE=1 (network + your provider CLI's login). Never in `make check`.
 # With RW_LIVE=1: builds rw-wasm, the web bundle, and the plain CLI

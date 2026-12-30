@@ -1,0 +1,205 @@
+{
+ "id": "cross",
+ "title": "Two crossed rods",
+ "kind": "new",
+ "part": "cross_bar",
+ "params": [
+  "rod_length"
+ ],
+ "follow_up": {
+  "rod_length": "74 mm"
+ },
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A cross made of two round 12 mm rods, each 60 mm long, that pass through each other at right angles in the middle of both. It must be one solid. Both lengths follow one parameter, `rod_length`.",
+ "picks": false,
+ "replay": [
+  {
+   "tool": "part_list",
+   "args": {}
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "cross_bar",
+    "label": "Two rods",
+    "expect": {
+     "bodies": 2
+    },
+    "ops": [
+     {
+      "op": "create_part",
+      "name": "Cross bar",
+      "description": "Spreads the parachute lines."
+     },
+     {
+      "op": "set_param",
+      "name": "rod_length",
+      "value": "60 mm"
+     },
+     {
+      "op": "add_feature",
+      "name": "End of the first rod",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "yz"
+       },
+       "entities": [
+        {
+         "id": "p",
+         "type": "point",
+         "at": [
+          0,
+          0
+         ]
+        },
+        {
+         "id": "rim",
+         "type": "circle",
+         "center": "p",
+         "radius": 6.0
+        }
+       ],
+       "constraints": [
+        {
+         "type": "coincident",
+         "of": [
+          "p",
+          "origin"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Rod diameter",
+         "type": "diameter",
+         "of": [
+          "rim"
+         ],
+         "value": "12 mm"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "First rod",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "End of the first rod"
+       },
+       "distance": "= params.rod_length",
+       "extent": "symmetric"
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "End of the second rod",
+      "feature": {
+       "kind": "sketch",
+       "on": {
+        "plane": "xz"
+       },
+       "entities": [
+        {
+         "id": "p",
+         "type": "point",
+         "at": [
+          0,
+          0
+         ]
+        },
+        {
+         "id": "rim",
+         "type": "circle",
+         "center": "p",
+         "radius": 6.0
+        }
+       ],
+       "constraints": [
+        {
+         "type": "coincident",
+         "of": [
+          "p",
+          "origin"
+         ]
+        }
+       ],
+       "dimensions": [
+        {
+         "name": "Rod diameter",
+         "type": "diameter",
+         "of": [
+          "rim"
+         ],
+         "value": "12 mm"
+        }
+       ]
+      }
+     },
+     {
+      "op": "add_feature",
+      "name": "Second rod",
+      "feature": {
+       "kind": "extrude",
+       "profiles": {
+        "sketch": "End of the second rod"
+       },
+       "distance": "= params.rod_length",
+       "extent": "symmetric"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "tool": "part_edit",
+   "args": {
+    "part": "cross_bar",
+    "ops": [
+     {
+      "op": "add_feature",
+      "name": "Cross",
+      "feature": {
+       "kind": "boolean",
+       "target": {
+        "body": "f6"
+       },
+       "tools": [
+        {
+         "body": "f12"
+        }
+       ]
+      }
+     }
+    ],
+    "expect": {
+     "bodies": 1,
+     "volume_mm3": 12419.6803,
+     "volume_within_pct": 0.01
+    },
+    "label": "Two crossed rods"
+   }
+  },
+  {
+   "tool": "part_get",
+   "args": {
+    "part": "cross_bar",
+    "outline": true
+   }
+  },
+  {
+   "tool": "design_check",
+   "args": {}
+  },
+  {
+   "tool": "export_file",
+   "args": {
+    "format": "step",
+    "part": "cross_bar",
+    "path": "out/cross_bar.step"
+   }
+  }
+ ],
+ "said": "cross_bar: done"
+}

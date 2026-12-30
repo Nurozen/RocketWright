@@ -8,7 +8,7 @@ use crate::source::{PART_LOCK, parse_lock, parse_source};
 use crate::types::{EvalPart, PartFrame, PartNames, PartStatus, SourceSet};
 use crate::{EvalOptions, EvaluatedModel, eval, eval_with_parts};
 
-const ROCKET: &str = r#"
+pub(super) const ROCKET: &str = r#"
 name = "Mini"
 
 [params.gap]
@@ -31,14 +31,14 @@ od = "30 mm"
 id = "29 mm"
 "#;
 
-fn rocket(text: &str) -> SourceSet {
+pub(super) fn rocket(text: &str) -> SourceSet {
     let mut s = SourceSet::default();
     let doc = parse_source("rocket.rw.toml", text).unwrap();
     s.docs.insert("rocket.rw.toml".into(), doc);
     s
 }
 
-fn length(value: &str) -> LockedParam {
+pub(super) fn length(value: &str) -> LockedParam {
     LockedParam {
         value: value.into(),
         dim: DimKind::Length,
@@ -46,7 +46,7 @@ fn length(value: &str) -> LockedParam {
 }
 
 /// A part with one parameter that reads the rocket, and one feature that does.
-fn sled() -> LockedPart {
+pub(super) fn sled() -> LockedPart {
     LockedPart {
         document: "d".repeat(64),
         record: "e".repeat(64),
@@ -60,7 +60,7 @@ fn sled() -> LockedPart {
     }
 }
 
-fn row(key: &str) -> PartRow {
+pub(super) fn row(key: &str) -> PartRow {
     PartRow {
         key: key.into(),
         pin: "v1@abc".into(),
@@ -88,18 +88,18 @@ fn row(key: &str) -> PartRow {
     }
 }
 
-fn lock(parts: impl IntoIterator<Item = (&'static str, LockedPart)>) -> PartLock {
+pub(super) fn lock(parts: impl IntoIterator<Item = (&'static str, LockedPart)>) -> PartLock {
     PartLock {
         parts: parts.into_iter().map(|(k, v)| (k.into(), v)).collect(),
         ..PartLock::default()
     }
 }
 
-fn model(rocket_text: &str, lock: &PartLock) -> EvaluatedModel {
+pub(super) fn model(rocket_text: &str, lock: &PartLock) -> EvaluatedModel {
     eval_with_parts(&rocket(rocket_text), lock, &EvalOptions::default())
 }
 
-fn key(rocket_text: &str, lock: &PartLock, id: &str) -> String {
+pub(super) fn key(rocket_text: &str, lock: &PartLock, id: &str) -> String {
     model(rocket_text, lock).parts[id].key.clone().unwrap()
 }
 

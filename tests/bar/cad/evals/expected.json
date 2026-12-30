@@ -1,0 +1,593 @@
+{
+ "source": "make_evals.py: closed-form geometry, nothing measured",
+ "tasks": {
+  "channel": {
+   "volume_mm3": 12960.0,
+   "size_mm_sorted": [
+    18.0,
+    24.0,
+    80.0
+   ],
+   "round_faces": [],
+   "com_offset_mm": 2.5,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "channel_length": "115 mm"
+    },
+    "volume_mm3": 18630.0,
+    "size_mm_sorted": [
+     18.0,
+     24.0,
+     115.0
+    ],
+    "round_faces": [],
+    "com_offset_mm": 2.5
+   }
+  },
+  "link": {
+   "volume_mm3": 7932.7432,
+   "size_mm_sorted": [
+    6.0,
+    24.0,
+    69.0
+   ],
+   "round_faces": [
+    [
+     24.0,
+     22.5
+    ],
+    [
+     24.0,
+     22.5
+    ],
+    [
+     8.0,
+     10.0
+    ],
+    [
+     8.0,
+     10.0
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "slot_travel": "26 mm"
+    },
+    "volume_mm3": 7644.7432,
+    "size_mm_sorted": [
+     6.0,
+     24.0,
+     69.0
+    ],
+    "round_faces": [
+     [
+      24.0,
+      22.5
+     ],
+     [
+      24.0,
+      22.5
+     ],
+     [
+      8.0,
+      13.0
+     ],
+     [
+      8.0,
+      13.0
+     ]
+    ],
+    "com_offset_mm": 0.0
+   }
+  },
+  "knob": {
+   "volume_mm3": 6925.1174,
+   "size_mm_sorted": [
+    28.0,
+    28.0,
+    29.0
+   ],
+   "round_faces": [
+    [
+     10.0,
+     0.0
+    ]
+   ],
+   "com_offset_mm": 3.581,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "stem_length": "21 mm"
+    },
+    "volume_mm3": 7396.3563,
+    "size_mm_sorted": [
+     28.0,
+     28.0,
+     35.0
+    ],
+    "round_faces": [
+     [
+      10.0,
+      0.0
+     ]
+    ],
+    "com_offset_mm": 5.2379
+   }
+  },
+  "wedge": {
+   "volume_mm3": 14293.1417,
+   "size_mm_sorted": [
+    25.0,
+    30.0,
+    40.0
+   ],
+   "round_faces": [
+    [
+     6.0,
+     9.434
+    ]
+   ],
+   "com_offset_mm": 8.2807,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "breadth": "32 mm"
+    },
+    "volume_mm3": 18295.2213,
+    "size_mm_sorted": [
+     30.0,
+     32.0,
+     40.0
+    ],
+    "round_faces": [
+     [
+      6.0,
+      9.434
+     ]
+    ],
+    "com_offset_mm": 8.2807
+   }
+  },
+  "mounting-block": {
+   "volume_mm3": 13115.1782,
+   "size_mm_sorted": [
+    16.0,
+    24.0,
+    36.0
+   ],
+   "round_faces": [
+    [
+     5.5,
+     0.0
+    ],
+    [
+     10.0,
+     0.0
+    ]
+   ],
+   "com_offset_mm": 0.1253,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "recess": "9 mm"
+    },
+    "volume_mm3": 12950.8336,
+    "size_mm_sorted": [
+     16.0,
+     24.0,
+     36.0
+    ],
+    "round_faces": [
+     [
+      5.5,
+      0.0
+     ],
+     [
+      10.0,
+      0.0
+     ]
+    ],
+    "com_offset_mm": 0.1332
+   }
+  },
+  "pegboard": {
+   "volume_mm3": 15357.168,
+   "size_mm_sorted": [
+    12.0,
+    50.0,
+    70.0
+   ],
+   "round_faces": [
+    [
+     6.0,
+     23.3238
+    ],
+    [
+     6.0,
+     23.3238
+    ],
+    [
+     6.0,
+     12.0
+    ],
+    [
+     6.0,
+     12.0
+    ],
+    [
+     6.0,
+     23.3238
+    ],
+    [
+     6.0,
+     23.3238
+    ]
+   ],
+   "com_offset_mm": 3.4698,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "peg_height": "13 mm"
+    },
+    "volume_mm3": 16205.398,
+    "size_mm_sorted": [
+     17.0,
+     50.0,
+     70.0
+    ],
+    "round_faces": [
+     [
+      6.0,
+      23.3238
+     ],
+     [
+      6.0,
+      23.3238
+     ],
+     [
+      6.0,
+      12.0
+     ],
+     [
+      6.0,
+      12.0
+     ],
+     [
+      6.0,
+      23.3238
+     ],
+     [
+      6.0,
+      23.3238
+     ]
+    ],
+    "com_offset_mm": 5.3432
+   }
+  },
+  "clevis": {
+   "volume_mm3": 13394.6904,
+   "size_mm_sorted": [
+    20.0,
+    30.0,
+    30.0
+   ],
+   "round_faces": [
+    [
+     8.0,
+     6.0
+    ]
+   ],
+   "com_offset_mm": 2.0629,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "slot_width": "12 mm"
+    },
+    "volume_mm3": 12775.2213,
+    "size_mm_sorted": [
+     20.0,
+     30.0,
+     30.0
+    ],
+    "round_faces": [
+     [
+      8.0,
+      6.0
+     ]
+    ],
+    "com_offset_mm": 2.4539
+   }
+  },
+  "grip": {
+   "volume_mm3": 11981.9467,
+   "size_mm_sorted": [
+    10.0,
+    14.0,
+    90.0
+   ],
+   "round_faces": [
+    [
+     8.0,
+     3.1623
+    ],
+    [
+     8.0,
+     3.1623
+    ]
+   ],
+   "com_offset_mm": 0.2118,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "edge_radius": "2.5 mm"
+    },
+    "volume_mm3": 12358.5729,
+    "size_mm_sorted": [
+     10.0,
+     14.0,
+     90.0
+    ],
+    "round_faces": [
+     [
+      5.0,
+      5.1478
+     ],
+     [
+      5.0,
+      5.1478
+     ]
+    ],
+    "com_offset_mm": 0.0868
+   }
+  },
+  "pedestal": {
+   "volume_mm3": 30166.6667,
+   "size_mm_sorted": [
+    20.0,
+    40.0,
+    40.0
+   ],
+   "round_faces": [],
+   "com_offset_mm": 0.5041,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "bevel": "7 mm"
+    },
+    "volume_mm3": 28537.3333,
+    "size_mm_sorted": [
+     20.0,
+     40.0,
+     40.0
+    ],
+    "round_faces": [],
+    "com_offset_mm": 0.9209
+   }
+  },
+  "cross": {
+   "volume_mm3": 12419.6803,
+   "size_mm_sorted": [
+    12.0,
+    60.0,
+    60.0
+   ],
+   "round_faces": [
+    [
+     12.0,
+     0.0
+    ],
+    [
+     12.0,
+     0.0
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "rod_length": "74 mm"
+    },
+    "volume_mm3": 15586.4057,
+    "size_mm_sorted": [
+     12.0,
+     74.0,
+     74.0
+    ],
+    "round_faces": [
+     [
+      12.0,
+      0.0
+     ],
+     [
+      12.0,
+      0.0
+     ]
+    ],
+    "com_offset_mm": 0.0
+   }
+  },
+  "spider": {
+   "volume_mm3": 10474.1837,
+   "size_mm_sorted": [
+    8.0,
+    80.0,
+    80.0
+   ],
+   "round_faces": [
+    [
+     30.0,
+     0.0
+    ]
+   ],
+   "com_offset_mm": 0.0,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "arm_count": 6
+    },
+    "volume_mm3": 12883.8421,
+    "size_mm_sorted": [
+     8.0,
+     72.282,
+     80.0
+    ],
+    "round_faces": [
+     [
+      30.0,
+      0.0
+     ]
+    ],
+    "com_offset_mm": 0.0
+   }
+  },
+  "lug": {
+   "volume_mm3": 4590.6523,
+   "size_mm_sorted": [
+    5.0,
+    25.0,
+    50.0
+   ],
+   "round_faces": [
+    [
+     50.0,
+     12.5
+    ],
+    [
+     9.0,
+     2.5
+    ]
+   ],
+   "com_offset_mm": 1.8474,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "gauge": "8 mm"
+    },
+    "volume_mm3": 7345.0436,
+    "size_mm_sorted": [
+     8.0,
+     25.0,
+     50.0
+    ],
+    "round_faces": [
+     [
+      50.0,
+      12.5
+     ],
+     [
+      9.0,
+      2.5
+     ]
+    ],
+    "com_offset_mm": 1.8474
+   }
+  },
+  "edit-grip-higher": {
+   "volume_mm3": 19541.9467,
+   "size_mm_sorted": [
+    14.0,
+    16.0,
+    90.0
+   ],
+   "round_faces": [
+    [
+     8.0,
+     5.0
+    ],
+    [
+     8.0,
+     5.0
+    ]
+   ],
+   "com_offset_mm": 0.2248,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "edge_radius": "2.5 mm"
+    },
+    "volume_mm3": 19918.5729,
+    "size_mm_sorted": [
+     14.0,
+     16.0,
+     90.0
+    ],
+    "round_faces": [
+     [
+      5.0,
+      7.1063
+     ],
+     [
+      5.0,
+      7.1063
+     ]
+    ],
+    "com_offset_mm": 0.0902
+   }
+  },
+  "edit-clevis-pin": {
+   "volume_mm3": 12829.2037,
+   "size_mm_sorted": [
+    20.0,
+    30.0,
+    30.0
+   ],
+   "round_faces": [
+    [
+     10.0,
+     3.0
+    ]
+   ],
+   "com_offset_mm": 2.051,
+   "bodies": 1,
+   "conical_surfaces": 0,
+   "toroidal_surfaces": 0,
+   "edit": {
+    "set": {
+     "slot_width": "12 mm"
+    },
+    "volume_mm3": 12266.2833,
+    "size_mm_sorted": [
+     20.0,
+     30.0,
+     30.0
+    ],
+    "round_faces": [
+     [
+      10.0,
+      3.0
+     ]
+    ],
+    "com_offset_mm": 2.4589
+   }
+  }
+ }
+}

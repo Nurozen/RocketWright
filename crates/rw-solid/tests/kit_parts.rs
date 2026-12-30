@@ -604,6 +604,30 @@ fn produce_a_kind_with_no_solid_says_so() {
     assert_eq!(e.to_string(), "chute: a parachute has no solid to export");
 }
 
+/// A custom part is not made here: every message says how it is exported, and
+/// spells its document as the project does.
+#[test]
+fn produce_a_custom_part_points_to_its_document() {
+    let mut model = kit();
+    component_mut(&mut model, "chute").shape = serde_json::from_value(serde_json::json!({
+        "type": "part", "document": "rail_strip", "status": "pending"
+    }))
+    .unwrap();
+    let said = "a custom part is exported by itself (`rw export step <path> --part rail_strip`)";
+    let e = produce(&ctx(&model), component(&model, "chute")).unwrap_err();
+    assert_eq!(e.kind, SolidErrorKind::NotExportable);
+    assert_eq!(e.to_string(), format!("chute: {said}"));
+    let p = planned(
+        &model,
+        &PartRequest {
+            include_children: true,
+            ..request("body")
+        },
+    );
+    let skipped = p.skipped.iter().find(|s| s.id == "chute").unwrap();
+    assert_eq!(skipped.reason, format!("A{}.", &said[1..]));
+}
+
 #[test]
 fn produce_a_tube_with_no_wall_is_not_exportable() {
     let mut model = kit();
