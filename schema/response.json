@@ -485,6 +485,22 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "cad_doctor"
+        },
+        "output": {
+          "$ref": "#/$defs/CadDoctorOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "engine_design"
         },
         "output": {
@@ -5646,6 +5662,13 @@
             "null"
           ]
         },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What sort of change the step is, when its writer says; absent for an\nordinary edit."
+        },
         "title": {
           "type": "string",
           "description": "Short human title, e.g. `Exploded assembly`."
@@ -6405,6 +6428,221 @@
       "required": [
         "names"
       ]
+    },
+    "CadDoctorOut": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "expected_pin": {
+          "type": "string",
+          "description": "The kernel source this build needs its worker made from (`<tag>@<commit>`)."
+        },
+        "worker": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The worker program."
+        },
+        "handshake": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CadHandshake"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The worker's greeting, once accepted."
+        },
+        "kernel": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CadKernel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cube": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CadCube"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A cube of 10 mm the kernel built and measured."
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ApiError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "worker_stderr": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The end of what a failed worker wrote to stderr."
+        }
+      },
+      "required": [
+        "ok",
+        "expected_pin"
+      ],
+      "description": "Whether custom parts work here: the CAD worker found, greeted and tried.\nEvery step that was reached is filled in; `error` says what stopped it."
+    },
+    "CadHandshake": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "kernel_pin": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "kernel_pin"
+      ]
+    },
+    "CadKernel": {
+      "type": "object",
+      "properties": {
+        "solidcraft": {
+          "type": "string"
+        },
+        "solidcore": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "solidcraft",
+        "solidcore"
+      ],
+      "description": "The kernel's versions, as the worker reports them."
+    },
+    "CadCube": {
+      "type": "object",
+      "properties": {
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "expected_mm3": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "volume_mm3",
+        "expected_mm3"
+      ]
+    },
+    "ApiError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ApiErrorCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          }
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set when the call's effect is not known (`unavailable`, D4)."
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "ApiErrorCode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "invalid_input",
+            "not_found",
+            "io",
+            "conflict",
+            "internal"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "not_implemented",
+          "description": "The command exists but its body has not landed (e.g. `import_file` before M2.5)."
+        },
+        {
+          "type": "string",
+          "const": "locked",
+          "description": "`.rw/lock` is held by another live owner (D4)."
+        },
+        {
+          "type": "string",
+          "const": "approval_required",
+          "description": "Needs a human approval first (gated tool, I16)."
+        },
+        {
+          "type": "string",
+          "const": "unavailable",
+          "description": "The project's owner went away before answering; retryable (D4). A\nlost mutation carries `outcome: \"unknown\"`: it may have committed, so\nreconcile through `history_list` before retrying it."
+        },
+        {
+          "type": "string",
+          "const": "cad_unavailable",
+          "description": "Custom parts need the CAD worker, and there is none this build can use:\nnot installed, does not start, or made for another build."
+        },
+        {
+          "type": "string",
+          "const": "cad_failed",
+          "description": "The CAD worker did not finish a request (time, memory, a crash). It has\nbeen replaced and nothing was changed; the message opens with the reason's\nown code (`cad_deadline: ...`)."
+        }
+      ]
+    },
+    "ErrorOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "unknown",
+          "description": "The call may or may not have taken effect (a mutation lost with the\nproject's owner, after it may have committed)."
+        }
+      ],
+      "description": "What is known about the effect of a call that failed (D4)."
     },
     "EngineDesignOut": {
       "type": "object",

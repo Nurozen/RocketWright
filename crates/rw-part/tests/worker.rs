@@ -1,0 +1,280 @@
+//! The worker wire (`rw_part::worker`): frames, the handshake, and the
+//! worker's request loop, over in-memory pipes.
+
+use std::io::Cursor;
+
+use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame, write_frame};
+use rw_part::worker::{
+    CadError, CadErrorCode, Call, DeadlineClass, Hello, HelloReply, Identity, KernelInfo, Output,
+    PROTOCOL, Reply, ReplyBody, Request, TestCall, serve,
+};
+use serde_json::{Value, json};
+
+const LIMITS: FrameLimits = FrameLimits {
+    header: 1024,
+    payload: 1024,
+};
+
+fn request(id: u64, call: Call) -> Request {
+    Request {
+        id,
+        deadline: DeadlineClass::Call,
+        call,
+    }
+}
+
+fn framed(message: &impl serde::Serialize, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_frame(&mut out, message, payload, &LIMITS).unwrap();
+    out
+}
+
+#[test]
+fn frames_round_trip_back_to_back() {
+    let ping = request(1, Call::Ping);
+    let echo = request(2, Call::Test(TestCall::Echo));
+    let mut pipe = Cursor::new([framed(&ping, &[]), framed(&echo, &[0, 255, 10])].concat());
+    let mut next = || read_frame::<Request>(&mut pipe, &LIMITS).unwrap();
+    assert_eq!(next(), Some((ping, vec![])));
+    assert_eq!(next(), Some((echo, vec![0, 255, 10])));
+    assert_eq!(next(), None);
+}
+
+#[test]
+fn a_frame_has_the_documented_bytes() {
+    let bytes = framed(&request(7, Call::Ping), b"xy");
+    let header = br#"{"payload":2,"message":{"id":7,"deadline":"call","kind":"ping"}}"#;
+    let mut want = (header.len() as u32).to_le_bytes().to_vec();
+    want.extend(header);
+    want.extend(b"xy");
+    assert_eq!(bytes, want);
+}
+
+#[test]
+fn a_reply_carries_a_result_or_a_coded_error() {
+    let ok = Reply {
+        id: 3,
+        body: ReplyBody::Result(Output::Pong { pid: 9 }),
+    };
+    let failed = Reply {
+        id: 4,
+        body: ReplyBody::Error(
+            CadError::new(CadErrorCode::BadRequest, "no").with_detail(json!({ "at": 1 })),
+        ),
+    };
+    let ok_json = json!({"id": 3, "result": {"kind": "pong", "pid": 9}});
+    let failed_json = json!({"id": 4, "error":
+        {"code": "cad_bad_request", "message": "no", "detail": {"at": 1}}});
+    for (reply, wire) in [(ok, ok_json), (failed, failed_json)] {
+        assert_eq!(serde_json::to_value(&reply).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Reply>(wire).unwrap(), reply);
+    }
+}
+
+#[test]
+fn kernel_info_on_the_wire() {
+    let asked = json!({"id": 1, "deadline": "call", "kind": "kernel_info"});
+    assert_eq!(
+        serde_json::to_value(request(1, Call::KernelInfo)).unwrap(),
+        asked
+    );
+    let info = Output::KernelInfo(KernelInfo {
+        solidcraft: "1.2.3".into(),
+        solidcore: "0.4.0".into(),
+        cube_mm3: 1000.0,
+    });
+    let wire = json!({"kind": "kernel_info", "solidcraft": "1.2.3", "solidcore": "0.4.0",
+        "cube_mm3": 1000.0});
+    assert_eq!(serde_json::to_value(&info).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<Output>(wire).unwrap(), info);
+}
+
+#[test]
+fn every_code_is_spelled_the_same_in_text_and_on_the_wire() {
+    use CadErrorCode::*;
+    for code in [
+        Unavailable,
+        Deadline,
+        Memory,
+        WorkerDied,
+        BadReply,
+        Superseded,
+        ProtocolMismatch,
+        PinMismatch,
+        TooLarge,
+        BadRequest,
+    ] {
+        assert_eq!(serde_json::to_value(code).unwrap(), code.as_str());
+    }
+}
+
+#[test]
+fn a_stream_cut_inside_a_frame_is_truncated() {
+    let bytes = framed(&request(1, Call::Ping), b"payload");
+    let header_end = bytes.len() - 7;
+    for n in 1..bytes.len() {
+        let part = match n {
+            0..4 => "header length",
+            n if n < header_end => "header",
+            _ => "payload",
+        };
+        match read_frame::<Request>(&mut &bytes[..n], &LIMITS) {
+            Err(FrameError::Truncated { part: p, want, got }) => {
+                assert_eq!(p, part, "cut at {n}");
+                assert!(got < want);
+            }
+            other => panic!("cut at {n}: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn oversize_frames_are_refused_before_they_are_read() {
+    // Only the length is there: a reader that trusted it would block or fill
+    // its memory.
+    let long_header = 1025u32.to_le_bytes();
+    let r = read_frame::<Value>(&mut &long_header[..], &LIMITS);
+    assert!(matches!(
+        r,
+        Err(FrameError::Oversize {
+            part: "header",
+            size: 1025,
+            limit: 1024
+        })
+    ));
+    let header = br#"{"payload":99999999999,"message":null}"#;
+    let mut long_payload = (header.len() as u32).to_le_bytes().to_vec();
+    long_payload.extend(header);
+    let r = read_frame::<Value>(&mut &long_payload[..], &LIMITS);
+    assert!(matches!(
+        r,
+        Err(FrameError::Oversize {
+            part: "payload",
+            ..
+        })
+    ));
+    // Text printed on the pipe by mistake.
+    let r = read_frame::<Value>(&mut &b"hello from a stray println\n"[..], &LIMITS);
+    assert!(matches!(r, Err(FrameError::Oversize { .. })));
+}
+
+#[test]
+fn oversize_frames_are_not_written() {
+    let mut out = Vec::new();
+    for (message, payload) in [(json!("x".repeat(2000)), 0), (json!(1), 1025)] {
+        let r = write_frame(&mut out, &message, &vec![0; payload], &LIMITS);
+        assert!(matches!(r, Err(FrameError::Oversize { .. })));
+    }
+    assert!(out.is_empty());
+}
+
+#[test]
+fn a_header_that_is_not_the_message_is_malformed() {
+    let mut bytes = 3u32.to_le_bytes().to_vec();
+    bytes.extend(b"{]}");
+    let r = read_frame::<Value>(&mut &bytes[..], &LIMITS);
+    assert!(matches!(r, Err(FrameError::Malformed(_))));
+}
+
+// ---- the worker's loop ----------------------------------------------------------
+
+/// Runs a worker with pin `pin-a` over `input`; everything it wrote.
+fn worker(input: Vec<u8>) -> Vec<(Value, Vec<u8>)> {
+    let me = Identity {
+        kernel_pin: "pin-a".into(),
+        pid: 42,
+    };
+    let mut out = Vec::new();
+    serve(
+        &mut &input[..],
+        &mut out,
+        &me,
+        &LIMITS,
+        |call, _, payload| match call {
+            Call::Test(TestCall::Echo) => Ok((Output::Done, payload)),
+            Call::Test(TestCall::Garbage) => Ok((Output::Done, vec![0; 2000])),
+            _ => Err(CadError::new(CadErrorCode::BadRequest, "not here")),
+        },
+    )
+    .unwrap();
+    let mut pipe = &out[..];
+    std::iter::from_fn(|| read_frame(&mut pipe, &LIMITS).unwrap()).collect()
+}
+
+fn hello_reply(greeting: &impl serde::Serialize) -> HelloReply {
+    let mut out = worker([framed(greeting, &[]), framed(&request(1, Call::Ping), &[])].concat());
+    let first = out.remove(0).0;
+    let reply = serde_json::from_value(first).unwrap();
+    // A refused parent gets no further answer.
+    assert_eq!(out.is_empty(), matches!(reply, HelloReply::Refused(_)));
+    reply
+}
+
+#[test]
+fn a_matching_greeting_is_answered_in_kind() {
+    let ours = Hello::new("pin-a");
+    assert_eq!(hello_reply(&ours), HelloReply::Hello(ours));
+}
+
+#[test]
+fn another_protocol_or_pin_is_a_coded_refusal() {
+    let protocol = Hello {
+        protocol: PROTOCOL + 1,
+        kernel_pin: "pin-a".into(),
+    };
+    for (greeting, code) in [
+        (json!(protocol), CadErrorCode::ProtocolMismatch),
+        (json!(Hello::new("pin-b")), CadErrorCode::PinMismatch),
+        (json!({ "id": 1 }), CadErrorCode::BadRequest),
+    ] {
+        match hello_reply(&greeting) {
+            HelloReply::Refused(e) => assert_eq!(e.code, code),
+            other => panic!("{greeting}: {other:?}"),
+        }
+    }
+    // The parent refuses a worker the same way.
+    let e = Hello::new("pin-b").check(&Hello::new("pin-a")).unwrap_err();
+    assert_eq!(e.code, CadErrorCode::PinMismatch);
+    assert!(e.hint.unwrap().contains("make cad-worker"));
+}
+
+#[test]
+fn requests_are_answered_under_their_ids_until_shutdown() {
+    let out = worker(
+        [
+            framed(&Hello::new("pin-a"), &[]),
+            framed(&request(5, Call::Ping), &[]),
+            framed(
+                &json!({"id": 6, "deadline": "call", "kind": "from_the_future"}),
+                &[],
+            ),
+            framed(&request(7, Call::Test(TestCall::Echo)), b"bytes"),
+            framed(&request(8, Call::Test(TestCall::Garbage)), &[]),
+            framed(&request(9, Call::Shutdown), &[]),
+            framed(&request(10, Call::Ping), &[]),
+        ]
+        .concat(),
+    );
+    let replies: Vec<Reply> = out[1..]
+        .iter()
+        .map(|(v, _)| serde_json::from_value(v.clone()).unwrap())
+        .collect();
+    let ids: Vec<u64> = replies.iter().map(|r| r.id).collect();
+    assert_eq!(ids, [5, 6, 7, 8, 9]);
+    assert_eq!(replies[0].body, ReplyBody::Result(Output::Pong { pid: 42 }));
+    let code = |r: &Reply| match &r.body {
+        ReplyBody::Error(e) => Some(e.code),
+        ReplyBody::Result(_) => None,
+    };
+    assert_eq!(code(&replies[1]), Some(CadErrorCode::BadRequest));
+    assert_eq!(out[3].1, b"bytes");
+    assert_eq!(code(&replies[3]), Some(CadErrorCode::TooLarge));
+    assert_eq!(replies[4].body, ReplyBody::Result(Output::Done));
+}
+
+#[test]
+fn the_default_limits_hold_a_large_part() {
+    let limits = FrameLimits::default();
+    assert!(encode_header(&json!(1), 200 << 20, &limits).is_ok());
+    assert!(encode_header(&json!(1), 257 << 20, &limits).is_err());
+}

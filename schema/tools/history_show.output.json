@@ -63,6 +63,13 @@
             "null"
           ]
         },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What sort of change the step is, when its writer says; absent for an\nordinary edit."
+        },
         "title": {
           "type": "string",
           "description": "Short human title, e.g. `Exploded assembly`."

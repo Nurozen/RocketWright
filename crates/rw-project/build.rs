@@ -52,9 +52,31 @@ fn step_link_args() {
     }
 }
 
+/// The CAD kernel pin (`third_party/solidcraft/PIN`) as `<tag>@<commit>`, for
+/// the handshake with the worker: a worker built from other source is refused.
+fn cad_pin(manifest: &Path) {
+    let pin = manifest.join("../../third_party/solidcraft/PIN");
+    println!("cargo:rerun-if-changed={}", pin.display());
+    let text = std::fs::read_to_string(&pin).unwrap_or_default();
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+    };
+    let id = match (value("tag"), value("commit")) {
+        (Some(tag), Some(commit)) => format!("{tag}@{commit}"),
+        _ => "unpinned".to_string(),
+    };
+    println!("cargo:rustc-env=RW_CAD_PIN={id}");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     step_link_args();
+    cad_pin(Path::new(
+        &std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir"),
+    ));
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("manifest dir"));
     let dir = manifest.join("../../templates");
     println!("cargo:rerun-if-changed={}", dir.display());

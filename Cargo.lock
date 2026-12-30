@@ -3056,6 +3056,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rw-part"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "jsonschema",
+ "rw-model",
+ "rw-part",
+ "rw-units",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "toml_edit",
+]
+
+[[package]]
 name = "rw-project"
 version = "0.1.0"
 dependencies = [
@@ -3077,6 +3092,8 @@ dependencies = [
  "rw-motor",
  "rw-occt-sys",
  "rw-ork",
+ "rw-part",
+ "rw-project",
  "rw-sim",
  "rw-solid",
  "rw-thermo",
@@ -4241,6 +4258,7 @@ dependencies = [
  "rw-check",
  "rw-liquid",
  "rw-model",
+ "rw-part",
  "rw-solid",
  "rw-thermo",
  "rw-units",

@@ -7,7 +7,8 @@
 //! 2. **eval**: library materials merged in ([`crate::library`]);
 //! 3. **check**: the session's [`Checker`] (`rw_check::check_static` by default);
 //! 4. **dry run** returns here: the delta, nothing written (I6);
-//! 5. **atomic write**: temp file + rename per changed file;
+//! 5. **atomic write**: temp file + rename for one file; several files go
+//!    through the journal, all or none ([`crate::journal`]);
 //! 6. **own-write set**: the hash of every file just written, so the watcher
 //!    skips its own echo;
 //! 7. **history**: a step when the snapshot tree changed (D3);
@@ -25,21 +26,23 @@ use std::time::Duration;
 
 use rw_api::{
     ApiError, ApiErrorCode, CallCtx, Command, CompareOut, ComponentAddIn, ComponentMoveIn,
-    ComponentRemoveIn, DesignCheckIn, FileChange, FileStatus, HistoryListIn, HistoryListOut,
-    HistoryShowOut, ModelDiff, ModelGetIn, ModelGetOut, MutationOut, Origin, ProjectFiles,
-    ProjectRenameIn, ProjectValidateIn, Response, ValidateOut,
+    ComponentRemoveIn, DesignCheckIn, ErrorOutcome, FileChange, FileStatus, HistoryListIn,
+    HistoryListOut, HistoryShowOut, ModelDiff, ModelGetIn, ModelGetOut, MutationOut, Origin,
+    ProjectFiles, ProjectRenameIn, ProjectValidateIn, Response, ValidateOut,
 };
 use rw_check::CheckReport;
 use rw_model::diag::{self, Diagnostic};
-use rw_model::source::parse_source_with_warnings;
+use rw_model::source::{SourceKind, parse_source_with_warnings, source_kind};
 use rw_model::{EvalOptions, EvaluatedModel, ModelValue, PatchError, PatchOp, SourceSet};
 use serde_json::Value;
 
+use crate::cad::{CadConfig, CadService, CadSupervisor};
 use crate::check::{Checker, StaticChecker, sort_diagnostics};
 pub use crate::history::compare::model_diff;
 use crate::history::compare::{breakdown_rows, component_marks, escape, report_rows, summary_rows};
 use crate::history::{History, HistoryError, Snapshot, StepMeta};
 use crate::jobs::JobQueue;
+use crate::journal::{self, ConflictCopy, JournalError};
 use crate::layout::{self, sha256_hex};
 use crate::library::{Library, manifest_lib};
 use crate::lock::{LockError, ProjectLock};
@@ -91,6 +94,9 @@ pub struct SessionOptions {
     /// Allow writes (project files and history).
     pub writable: bool,
     pub checker: Arc<dyn Checker>,
+    /// Answers custom-part requests (default: worker processes of the program
+    /// found next to this executable, started when first needed).
+    pub cad: Arc<dyn CadService>,
     /// The queue simulations run on (shared with the caller to wait on jobs).
     pub jobs: JobQueue,
     /// Title of the snapshot step recorded on open (default: `Initial
@@ -108,6 +114,7 @@ impl SessionOptions {
             lock: LockMode::Acquire(None),
             writable: true,
             checker: Arc::new(StaticChecker),
+            cad: Arc::new(CadSupervisor::default()),
             jobs: JobQueue::default(),
             snapshot_title: None,
             snapshot_origin: Origin::Watcher,
@@ -120,6 +127,7 @@ impl SessionOptions {
             lock: LockMode::None,
             writable: false,
             checker: Arc::new(StaticChecker),
+            cad: Arc::new(CadSupervisor::default()),
             jobs: JobQueue::default(),
             snapshot_title: None,
             snapshot_origin: Origin::Watcher,
@@ -134,6 +142,19 @@ impl SessionOptions {
     pub fn with_checker(mut self, checker: Arc<dyn Checker>) -> Self {
         self.checker = checker;
         self
+    }
+
+    pub fn with_cad(mut self, cad: Arc<dyn CadService>) -> Self {
+        self.cad = cad;
+        self
+    }
+
+    /// Runs the CAD worker program at `path` instead of looking for one.
+    pub fn with_cad_worker(self, path: impl Into<PathBuf>) -> Self {
+        self.with_cad(Arc::new(CadSupervisor::new(CadConfig {
+            worker: Some(path.into()),
+            ..CadConfig::default()
+        })))
     }
 
     pub fn with_jobs(mut self, jobs: JobQueue) -> Self {
@@ -170,6 +191,7 @@ pub enum SyncOutcome {
 pub struct Session {
     root: PathBuf,
     checker: Arc<dyn Checker>,
+    cad: Arc<dyn CadService>,
     _lock: Option<ProjectLock>,
     writable: bool,
     store: TomlStore,
@@ -194,6 +216,22 @@ pub struct Session {
     export_cache: crate::export_parts::ExportCache,
     /// What the last look at the files on disk saw ([`Session::catch_up`]).
     disk_stamp: Option<catch_up::DiskStamp>,
+    /// Copies of outside text commits met, not yet taken
+    /// ([`Session::take_conflicts`]).
+    conflicts: Vec<ConflictCopy>,
+    /// A commit failed after its journal was written: it is finished before
+    /// anything else is written or read from disk.
+    unfinished: bool,
+}
+
+/// How [`Session::commit_with`] writes.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct CommitOptions {
+    pub dry_run: bool,
+    /// Go through the journal even for one file (several always do).
+    pub journal: bool,
+    /// The step's kind ([`rw_api::HistoryStep::kind`]).
+    pub kind: Option<String>,
 }
 
 impl std::fmt::Debug for Session {
@@ -261,6 +299,13 @@ pub fn locked_error(e: &LockError) -> ApiError {
     }
 }
 
+fn journal_err(e: JournalError) -> ApiError {
+    match e {
+        JournalError::File(path, e) => io_err(&path, e),
+        JournalError::History(e) => history_err(e),
+    }
+}
+
 fn patch_error(e: PatchError) -> ApiError {
     with_hint(
         err(
@@ -299,6 +344,31 @@ impl Session {
                 Some(ProjectLock::acquire(&root, sock.as_deref()).map_err(|e| locked_error(&e))?)
             }
         };
+        let history = if opts.writable {
+            Some(History::open(&root).map_err(history_err)?)
+        } else if root
+            .join(crate::history::HISTORY_GIT)
+            .join("HEAD")
+            .is_file()
+        {
+            History::open(&root).ok()
+        } else {
+            None
+        };
+        // A commit a crash cut short is finished before the project is read:
+        // half of it would look like an external edit.
+        let conflicts = match &history {
+            Some(h) if opts.writable => {
+                journal::recover(&root, h, &clock::now().1)
+                    .map_err(|e| {
+                        let mut e = journal_err(e);
+                        e.message = format!("finishing an interrupted change: {}", e.message);
+                        e
+                    })?
+                    .conflicts
+            }
+            _ => Vec::new(),
+        };
         // Looked at before the read, so a change in between is seen later.
         let disk_stamp = catch_up::DiskStamp::take(&root);
         let disk = layout::read_project(&root).map_err(|e| io_err("reading the project", e))?;
@@ -317,17 +387,6 @@ impl Session {
         }
         let library = Library::load(&disk.lib, manifest_lib(store.sources()));
         let lib_hashes = lib_hash_map(&disk.lib);
-        let history = if opts.writable {
-            Some(History::open(&root).map_err(history_err)?)
-        } else if root
-            .join(crate::history::HISTORY_GIT)
-            .join("HEAD")
-            .is_file()
-        {
-            History::open(&root).ok()
-        } else {
-            None
-        };
         let checker = opts.checker;
         let jobs = opts.jobs;
         let snapshot_title = opts.snapshot_title;
@@ -338,6 +397,7 @@ impl Session {
         let mut s = Session {
             root,
             checker,
+            cad: opts.cad,
             _lock: lock,
             writable: opts.writable,
             store,
@@ -355,7 +415,10 @@ impl Session {
             liquid: crate::liquid::DesignCache::default(),
             export_cache: crate::export_parts::ExportCache::default(),
             disk_stamp,
+            conflicts: Vec::new(),
+            unfinished: false,
         };
+        s.note_conflicts(conflicts);
         s.model = s.evaluate(&s.store, &EvalOptions::default());
         s.report = s.check(&s.model, &s.known);
         // Edits made while no owner was running become one step (D3 dedupes
@@ -376,7 +439,7 @@ impl Session {
                 tool_call: None,
                 label: None,
             };
-            s.record_step(&ctx, None, title)?;
+            s.record_step(&ctx, None, title, None)?;
         }
         Ok(s)
     }
@@ -404,8 +467,40 @@ impl Session {
         &self.library
     }
 
+    /// Custom-part requests. They block for as long as the kernel works: clone
+    /// this and call it after releasing a shared session's lock.
+    pub fn cad(&self) -> &Arc<dyn CadService> {
+        &self.cad
+    }
+
     pub fn is_writable(&self) -> bool {
         self.writable
+    }
+
+    /// The outside text that commits (and the opening of the project, when it
+    /// finished an interrupted one) met in the files they were writing, since
+    /// the last call. Each file still holds that text; the next look at the
+    /// disk records it as an external edit.
+    pub fn take_conflicts(&mut self) -> Vec<ConflictCopy> {
+        std::mem::take(&mut self.conflicts)
+    }
+
+    fn note_conflicts(&mut self, conflicts: Vec<ConflictCopy>) {
+        for c in &conflicts {
+            let kept = c.copy.as_deref().map_or_else(
+                || "a folder is in its place".to_string(),
+                |copy| format!("a copy is in {copy}"),
+            );
+            eprintln!(
+                "rocketwright: {} was changed by another program during a commit and is left as that program wrote it ({kept}); the committed text is in the history",
+                c.path
+            );
+        }
+        if !conflicts.is_empty() {
+            // The next command looks at the disk, whatever the times say.
+            self.disk_stamp = None;
+        }
+        self.conflicts.extend(conflicts);
     }
 
     /// Forgets the own-write set (tests: prove the tree-hash dedupe alone).
@@ -471,9 +566,12 @@ impl Session {
         &self.liquid
     }
 
+    /// The hash of every file a report is made from. Part documents are not:
+    /// a report reads what was built from them, which the part lock names.
     fn inputs(&self, known: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         let mut out: BTreeMap<String, String> = known
             .iter()
+            .filter(|(p, _)| source_kind(p) != Some(SourceKind::Part))
             .map(|(p, t)| (p.clone(), blake3_hex(t)))
             .collect();
         for f in &self.library.files {
@@ -561,6 +659,7 @@ impl Session {
             Command::MotorSearch(i) => Response::MotorSearch(self.motor_search(i)?),
             Command::MotorShow(i) => Response::MotorShow(self.motor_show(&i.id)?),
             Command::SchemaGet(i) => Response::SchemaGet(schema_get(i.name.as_deref())?),
+            Command::CadDoctor(_) => Response::CadDoctor(crate::cad::doctor(self.cad.as_ref())),
             Command::Fmt(i) => Response::Fmt(self.fmt(i, ctx)?),
             Command::EngineDesign(i) => Response::EngineDesign(self.engine_design(&i.engine)?),
             Command::EngineSimulate(i) => Response::EngineSimulate(self.engine_simulate(i)?),
@@ -705,10 +804,19 @@ impl Session {
                 continue;
             }
             files.push(path.clone());
-            match parse_source_with_warnings(path, text) {
-                Ok((_, w)) => diagnostics.extend(annotate(path, w)),
-                Err(ds) => diagnostics.extend(annotate(path, ds)),
-            }
+            let found = match source_kind(path) {
+                Some(SourceKind::Part) => rw_part::document::validate(path, text),
+                Some(SourceKind::PartLock) => crate::store::check_lock(path, text)
+                    .err()
+                    .unwrap_or_default(),
+                Some(SourceKind::Rocket(..)) | None => {
+                    match parse_source_with_warnings(path, text) {
+                        Ok((_, warnings)) => warnings,
+                        Err(ds) => ds,
+                    }
+                }
+            };
+            diagnostics.extend(annotate(path, found));
         }
         for w in &wanted {
             if !disk.sources.contains_key(*w) {
@@ -1004,6 +1112,31 @@ impl Session {
         tool: Option<&str>,
         title: String,
     ) -> Result<MutationOut, ApiError> {
+        let options = CommitOptions {
+            dry_run,
+            ..CommitOptions::default()
+        };
+        self.commit_with(next, writes, ctx, tool, title, options)
+    }
+
+    /// [`Session::commit`], and how to write it. Several files, or one the
+    /// caller marks, are written all or none ([`crate::journal`]); a file
+    /// another program changed meanwhile is reported by
+    /// [`Session::take_conflicts`].
+    pub(crate) fn commit_with(
+        &mut self,
+        next: TomlStore,
+        writes: Vec<(String, Option<String>)>,
+        ctx: &CallCtx,
+        tool: Option<&str>,
+        title: String,
+        options: CommitOptions,
+    ) -> Result<MutationOut, ApiError> {
+        let CommitOptions {
+            dry_run,
+            journal,
+            kind,
+        } = options;
         let files: Vec<FileChange> = writes
             .iter()
             .map(|(p, t)| FileChange {
@@ -1040,27 +1173,50 @@ impl Session {
                 format!("`{bad}` is outside the project; nothing written"),
             ));
         }
-        for (p, t) in &writes {
-            let abs = self.root.join(p);
-            match t {
-                Some(t) => {
-                    fsutil::write_atomic(&abs, t.as_bytes()).map_err(|e| io_err(p, e))?;
-                    self.own_writes.insert(p.clone(), Some(blake3_hex(t)));
-                }
-                None => {
-                    fsutil::remove_if_exists(&abs).map_err(|e| io_err(p, e))?;
-                    self.own_writes.insert(p.clone(), None);
-                }
-            }
-            // A file we wrote is good again.
-            self.external.remove(p);
+        if self.unfinished {
+            // `next` was made from the state before the commit that is only
+            // now finished.
+            self.sync(Origin::Watcher, None)?;
+            return Err(with_hint(
+                err(
+                    ApiErrorCode::Conflict,
+                    "an interrupted change was finished first; nothing of this one is written",
+                ),
+                "look at history_list and the model, then try again",
+            ));
         }
-        self.store = next;
-        self.known = next_known;
-        self.model = model;
-        let report = self.check(&self.model, &self.known);
-        let before = std::mem::replace(&mut self.report, report);
-        let step = self.record_step(ctx, tool, title)?;
+        let (before, step) = if journal || writes.len() > 1 {
+            let (report, step) =
+                self.write_journaled(&writes, &next_known, &model, |s, report| {
+                    s.step_meta(&model, report, ctx, tool, title, kind)
+                })?;
+            self.store = next;
+            self.known = next_known;
+            self.model = model;
+            (std::mem::replace(&mut self.report, report), step)
+        } else {
+            for (p, t) in &writes {
+                let abs = self.root.join(p);
+                match t {
+                    Some(t) => {
+                        fsutil::write_atomic(&abs, t.as_bytes()).map_err(|e| io_err(p, e))?;
+                        self.own_writes.insert(p.clone(), Some(blake3_hex(t)));
+                    }
+                    None => {
+                        fsutil::remove_if_exists(&abs).map_err(|e| io_err(p, e))?;
+                        self.own_writes.insert(p.clone(), None);
+                    }
+                }
+                // A file we wrote is good again.
+                self.external.remove(p);
+            }
+            self.store = next;
+            self.known = next_known;
+            self.model = model;
+            let report = self.check(&self.model, &self.known);
+            let before = std::mem::replace(&mut self.report, report);
+            (before, self.record_step(ctx, tool, title, kind)?)
+        };
         let step_ref = step.as_ref().map(|s| format!("step:{}", s.seq));
         let delta = self.checker.delta(&before, &self.report, step_ref.clone());
         self.emit(SessionEvent {
@@ -1081,27 +1237,127 @@ impl Session {
         })
     }
 
+    /// Writes `writes` all or none and records the step. The report and the
+    /// step are made first: from the journal on, a crash must leave
+    /// everything the step needs on disk.
+    fn write_journaled(
+        &mut self,
+        writes: &[(String, Option<String>)],
+        next_known: &Snapshot,
+        model: &EvaluatedModel,
+        meta: impl FnOnce(&Session, &CheckReport) -> StepMeta,
+    ) -> Result<(CheckReport, Option<rw_api::HistoryStep>), ApiError> {
+        let changes: Vec<journal::Change> = writes
+            .iter()
+            .map(|(p, t)| journal::Change {
+                path: p.clone(),
+                held: self.held(p),
+                text: t.clone(),
+            })
+            .collect();
+        // A file we write is good again.
+        let external = self.external.clone();
+        for (p, _) in writes {
+            self.external.remove(p);
+        }
+        let report = self.check(model, next_known);
+        let meta = meta(self, &report);
+        let history = self.require_writable()?;
+        match journal::commit(&self.root, history, &changes, next_known, &meta) {
+            Ok(done) => {
+                for (p, t) in writes {
+                    self.own_writes
+                        .insert(p.clone(), t.as_deref().map(blake3_hex));
+                }
+                self.note_conflicts(done.conflicts);
+                Ok((report, done.step))
+            }
+            Err(journal::Failed::Before(e)) => {
+                self.external = external;
+                Err(journal_err(e))
+            }
+            Err(journal::Failed::After(e)) => {
+                self.external = external;
+                self.unfinished = true;
+                self.disk_stamp = None;
+                let mut e = with_hint(
+                    journal_err(e),
+                    "the change is kept and is finished by the next command or when the project opens; look at history_list before trying it again",
+                );
+                e.outcome = Some(ErrorOutcome::Unknown);
+                Err(e)
+            }
+        }
+    }
+
+    /// Hash of what a commit may replace at `path`: the text the session
+    /// knows is there, so an edit it has not seen yet is not taken for it.
+    /// A file it has seen and could not parse counts as it is now, so that a
+    /// restore can repair it.
+    fn held(&self, path: &str) -> Option<String> {
+        let known = self.known.get(path);
+        if let Ok(b) = std::fs::read(self.root.join(path))
+            && (self.external.contains_key(path)
+                // The text of a file that is not UTF-8 is not its bytes.
+                || known.is_some_and(|k| *k == String::from_utf8_lossy(&b)))
+        {
+            return Some(journal::content_hash(&b));
+        }
+        known.map(|k| journal::content_hash(k.as_bytes()))
+    }
+
+    /// Finishes a commit that failed after its journal was written. The
+    /// caller reads the disk next, which takes its files in; the step is
+    /// recorded here, so that adds none.
+    fn finish_journal(&mut self) -> Result<(), ApiError> {
+        let history = self.require_writable()?;
+        let done = journal::recover(&self.root, history, &clock::now().1).map_err(journal_err)?;
+        self.unfinished = false;
+        self.note_conflicts(done.conflicts);
+        if let Some(step) = done.step {
+            self.emit(SessionEvent {
+                uris: vec![URI_HISTORY],
+                origin: step.origin,
+                step: Some(step),
+            });
+        }
+        Ok(())
+    }
+
+    fn step_meta(
+        &self,
+        model: &EvaluatedModel,
+        report: &CheckReport,
+        ctx: &CallCtx,
+        tool: Option<&str>,
+        title: String,
+        kind: Option<String>,
+    ) -> StepMeta {
+        StepMeta {
+            origin: ctx.origin,
+            thread: ctx.thread.clone(),
+            tool: tool.map(String::from),
+            tool_call: ctx.tool_call.clone(),
+            kind,
+            title,
+            model_hash: model.model_hash.clone(),
+            metrics: self.checker.metrics(report),
+            time: clock::now(),
+        }
+    }
+
     fn record_step(
         &mut self,
         ctx: &CallCtx,
         tool: Option<&str>,
         title: String,
+        kind: Option<String>,
     ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
         let (Some(h), true) = (&self.history, self.writable) else {
             return Ok(None);
         };
-        let meta = StepMeta {
-            origin: ctx.origin,
-            thread: ctx.thread.clone(),
-            tool: tool.map(String::from),
-            tool_call: ctx.tool_call.clone(),
-            title,
-            model_hash: self.model.model_hash.clone(),
-            metrics: self.checker.metrics(&self.report),
-            time: clock::now(),
-        };
-        let snapshot: Snapshot = self.known.clone();
-        h.record(&snapshot, &meta).map_err(history_err)
+        let meta = self.step_meta(&self.model, &self.report, ctx, tool, title, kind);
+        h.record(&self.known, &meta).map_err(history_err)
     }
 
     // ---- external edits -----------------------------------------------------------
@@ -1134,6 +1390,9 @@ impl Session {
         origin: Origin,
         quiet: Option<Duration>,
     ) -> Result<(SyncOutcome, Option<Duration>), ApiError> {
+        if self.unfinished {
+            self.finish_journal()?;
+        }
         let disk =
             layout::read_project(&self.root).map_err(|e| io_err("reading the project", e))?;
         let lib_hashes = lib_hash_map(&disk.lib);
@@ -1267,7 +1526,7 @@ impl Session {
             tool_call: None,
             label: None,
         };
-        let step = self.record_step(&ctx, None, title)?;
+        let step = self.record_step(&ctx, None, title, None)?;
         self.emit(SessionEvent {
             uris: if step.is_some() {
                 MUTATION_URIS.to_vec()
@@ -1573,5 +1832,9 @@ mod visual_cmd;
 pub use interop_cmd::export_file_shared;
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 
+#[cfg(test)]
+mod journal_tests;
+#[cfg(test)]
+mod part_tests;
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,46 @@
+# The CAD workspace: the only place that may name SolidCraft, the kernel behind
+# RocketWright's custom parts. It is apart from the root workspace (which
+# excludes it) so that the kernel's code, dependencies, features and compiler
+# never reach the `rocketwright` binary or the WASM build; what is built here
+# runs as a separate worker process.
+#
+# Upstream is a path dependency into third_party/solidcraft/src, which
+# `make cad-fetch` puts there; no cargo command works here before that. Run
+# cargo from this folder: rust-toolchain.toml, which rustup finds by the
+# current folder, pins a newer compiler than the root's.
+[workspace]
+resolver = "3"
+members = ["crates/rw-cad", "crates/rw-cad-worker"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "AGPL-3.0-or-later"
+
+[workspace.dependencies]
+# Upstream's kernel router, sketch solver and document model, with SolidCore as
+# the kernel and nothing else. Never its `io` crate (signing and OpenPGP code)
+# or `engine` (the application).
+solidcraft-kernel = { path = "../third_party/solidcraft/src/crates/kernel", default-features = false, features = ["solidcore"] }
+solidcraft-sketch = { path = "../third_party/solidcraft/src/crates/sketch", default-features = false, features = ["solidcore"] }
+solidcraft-doc = { path = "../third_party/solidcraft/src/crates/doc", default-features = false, features = ["solidcore"] }
+
+# The kernel is unusably slow unoptimised, so the dev profile builds everything
+# outside this workspace at the level upstream's own does.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# The worker lives for a whole session: tuned for speed, not size, with the
+# settings upstream releases with.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 16
+# The kernel catches most of its own panics and answers with an error. One that
+# gets past it ends the worker, which the parent replaces.
+panic = "unwind"
+# Symbol names stay, for a readable backtrace when that happens.
+debug = false
+strip = "none"

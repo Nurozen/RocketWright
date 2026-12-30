@@ -75,7 +75,7 @@ endef
 	bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
 
 help:
-	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity"
+	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity cad-worker cad-test"
 	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-live bar-b2-live kit package vendor-lecturn"
 
 env-check:
@@ -187,11 +187,44 @@ OCCT_KINDS ?= static shared
 occt:
 	RW_OCCT_ROOT="$(RW_OCCT_ROOT)" $(if $(FORCE),FORCE=1) scripts/build-occt.sh $(OCCT_KINDS)
 
+# The CAD worker (cad/, a cargo workspace of its own on its own compiler):
+# scripts/cad/fetch.sh puts the SolidCraft source pinned in
+# third_party/solidcraft/PIN, patched, in third_party/solidcraft/src, and does
+# nothing when it is there already. The first cad-worker build compiles the
+# whole kernel and takes over an hour. cargo runs inside cad/ because rustup
+# picks the compiler by the current folder.
+#   cad-worker  the release build, copied beside every CLI build above and the
+#               debug one: the CLI starts the worker in its own folder, and
+#               refuses one made from another pin (`rocketwright cad doctor`)
+#   cad-test    cad/'s format check and tests, in the release profile so that
+#               the kernel cad-worker built is used and not compiled again
+#   FORCE=1                     fetch again
+#   RW_SOLIDCRAFT_GIT=<url>     fetch from a mirror or a local clone
+RW_CAD_TARGET = $(abspath $(or $(CARGO_TARGET_DIR),cad/target))
+RW_CAD_WORKER_BIN = $(RW_CAD_TARGET)/release/rw-cad-worker
+.PHONY: cad-fetch cad-worker cad-test
+cad-fetch:
+	$(if $(FORCE),FORCE=1) scripts/cad/fetch.sh
+
+cad-worker: cad-fetch
+	cd cad && CARGO_TARGET_DIR="$(RW_CAD_TARGET)" $(CARGO) build --release --locked
+	@for bin in "$(RW_PLAIN_BIN)" "$(RW_STEP_BIN)" "$(RW_DOUBLES_BIN)" "$(RW_DEBUG_BIN)"; do \
+	  to="$$(dirname "$$bin")/rw-cad-worker"; \
+	  mkdir -p "$$(dirname "$$bin")" && cp "$(RW_CAD_WORKER_BIN)" "$$to.tmp.$$$$" && \
+	    mv -f "$$to.tmp.$$$$" "$$to" && echo "make: $$to" || exit 1; \
+	done
+
+cad-test: cad-fetch
+	cd cad && $(CARGO) fmt --check
+	cd cad && CARGO_TARGET_DIR="$(RW_CAD_TARGET)" $(CARGO) test --release --locked
+
 # Shell tests of the scripts that act on folders outside target/: build-occt.sh
-# never replaces a folder it did not make, and an install path with spaces works.
+# never replaces a folder it did not make, and an install path with spaces works;
+# cad/fetch.sh refuses a wrong commit and a patch that does not apply.
 check-scripts:
 	scripts/step/build-occt-test.sh
 	scripts/build-occt-recipe-test.sh
+	scripts/cad/fetch-test.sh
 
 # Prerequisites run left to right (no -j): Rust, schema drift, wasm, then TS
 # (schema-check and check-ts vendor Lecturn first when its stamp is stale).
@@ -273,7 +306,7 @@ step-kernel-cases:
 merge-gate: check-fast e2e
 
 # Clean-room and purity gate (M1.3, docs/dev/clean-room.md).
-audit:
+audit: cad-fetch
 	$(CARGO) xtask audit
 	$(CARGO) xtask audit --self-test
 
@@ -462,17 +495,18 @@ bar-b2-live:
 	  $(if $(OUT),--out "$(OUT)",) $(if $(PROVIDER),--provider $(PROVIDER),) $(if $(MODEL),--model "$(MODEL)",) \
 	  $(if $(TRIALS),--trials $(TRIALS),) $(if $(PATHS),--paths $(PATHS),) $(if $(TIMEOUT_MIN),--timeout-min $(TIMEOUT_MIN),)
 # B3 kit (M2.11, D8, D20): dist/kit/ with the release CLI built with native
-# CEA and the STEP backend (`--features cea,step`, D16) (+ `rw` symlink) and
-# its relocatable databases (share/rocketwright/cea/), the unsigned
+# CEA and the STEP backend (`--features cea,step`, D16) (+ `rw` symlink),
+# its relocatable databases (share/rocketwright/cea/), the CAD worker, the unsigned
 # electron-builder `rocketwright-render` app, the skill docs, and
 # dist/kit/data/ (the example .ork from ../openrocket, the cached variant from
 # tests/oracle/cache/, the case-1 golden; the first two are maintainer-only
 # inputs, docs/dev/environment.md). Fails naming any missing input, including
-# the OpenCascade install `make occt` builds.
+# the OpenCascade install `make occt` builds and the worker `make cad-worker` does.
 # Ends with scripts/kit/test-kit.sh: the kit binary designs a custom
 # N2O(L)/IPA(L) engine through native CEA and exports a STEP part, with no env
 # and no repo paths.
 #   RW_KIT_NO_DATA=1  no data/ (the release kit: CI has neither .ork input)
+#   RW_PACKAGE_CAD_WORKER=<file>  ship this CAD worker, not cad-worker's build
 kit:
 	CARGO="$(CARGO)" scripts/kit/build-kit.sh
 
@@ -486,6 +520,8 @@ kit:
 #   TARGETS=dir   other electron-builder targets (dir: the unpacked app only)
 #   VERSION=x.y.z the app version (default app/apps/desktop/package.json)
 #   SIGNED=1      sign and notarize (macOS; the CSC_* and APPLE_API_* env, see the doc)
+#   RW_PACKAGE_CAD_WORKER=<file>  ship this CAD worker, not cad-worker's build
+#                 (never built here: it can take hours; missing is an error)
 package: vendor-lecturn wasm
 	$(CARGO) build --release -p rw-cli --features step --bin rocketwright
 	$(PNPM) --filter @rw/web build

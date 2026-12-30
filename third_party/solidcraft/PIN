@@ -1,0 +1,107 @@
+# SolidCraft, the CAD kernel behind the `cad/` workspace (MIT OR Apache-2.0;
+# its kernel SolidCore, under solidcore/, is Apache-2.0). Never vendored:
+# scripts/cad/fetch.sh (`make cad-fetch`) fetches exactly `commit` from `git`
+# into src/, keeps the paths below and applies patches/ in order.
+#
+# `commit` is the durable pin; `tree` is that commit's tree, checked as well,
+# so the two cannot be moved apart by mistake. To move the pin, change tag,
+# commit and tree together and follow README.md.
+tag=v0.77.0
+commit=9f5429a56d39794717010ffa9141cbd9dfb0bf26
+tree=d225791b8f4f9c6a81c1e99ae7793df6012910e1
+git=https://github.com/tangency-labs/solidcraft.git
+
+# What the fetch keeps and drops, as git glob pathspecs from upstream's root.
+# A `keep` that matches nothing fails the fetch.
+#
+# The two workspace manifests (the crates inherit from them), the lock file
+# cad/Cargo.lock was cut from, and the licence and notice texts.
+keep=Cargo.toml
+keep=Cargo.lock
+keep=LICENSE-APACHE
+keep=LICENSE-BRAND
+keep=LICENSE-MIT
+keep=NOTICE
+keep=ATTRIBUTION.md
+keep=solidcore/Cargo.toml
+keep=solidcore/LICENSE
+keep=solidcore/NOTICE
+keep=solidcore/ATTRIBUTION.md
+# Files three build scripts copy from the root (each crate's
+# package-inputs.txt). They take the root only when it has a Cargo.lock and an
+# xtask folder, so one file of xtask stays; nothing compiles it.
+keep=xtask/Cargo.toml
+keep=assets/sheet-metal/standard-library.json
+keep=skills/solidcraft-sheetmetal/reference.md
+keep=tests/step-conformance/cylinder_seam.step
+keep=tests/step-conformance/plate_100_holes.step
+keep=tests/step-conformance/washer.step
+keep=tests/step-regressions/block_edge_off_its_face.step
+# The crates the closure of kernel, sketch and doc compiles.
+keep=crates/color/**
+keep=crates/derive/**
+keep=crates/doc/**
+keep=crates/feature-cell-grid/**
+keep=crates/feature-drawing/**
+keep=crates/feature-fabrication/**
+keep=crates/feature-forms/**
+keep=crates/feature-frames/**
+keep=crates/feature-holes/**
+keep=crates/feature-mesh-fit/**
+keep=crates/feature-plastic/**
+keep=crates/feature-route/**
+keep=crates/feature-shaft-spline/**
+keep=crates/feature-sheet-metal/**
+keep=crates/feature-weld/**
+keep=crates/format/**
+keep=crates/geom/**
+keep=crates/image-orientation/**
+keep=crates/kernel/**
+keep=crates/kernel-api/**
+keep=crates/kernel-solidcore/**
+keep=crates/math/**
+keep=crates/profile/**
+keep=crates/render/**
+keep=crates/sketch/**
+keep=crates/smlib/**
+keep=crates/viewport/**
+keep=crates/weld-curved/**
+keep=solidcore/crates/cad-geom/**
+keep=solidcore/crates/cad-mesh/**
+keep=solidcore/crates/cad-refusals/**
+keep=solidcore/crates/cad-values/**
+keep=solidcore/crates/solidcore/**
+keep=solidcore/crates/solidcore-blend/**
+keep=solidcore/crates/solidcore-convert/**
+keep=solidcore/crates/solidcore-deform/**
+keep=solidcore/crates/solidcore-develop/**
+keep=solidcore/crates/solidcore-faceted/**
+keep=solidcore/crates/solidcore-failure/**
+keep=solidcore/crates/solidcore-forms/**
+keep=solidcore/crates/solidcore-hlr/**
+keep=solidcore/crates/solidcore-kernel/**
+keep=solidcore/crates/solidcore-local/**
+keep=solidcore/crates/solidcore-meshfit/**
+keep=solidcore/crates/solidcore-numerics/**
+keep=solidcore/crates/solidcore-nurbs/**
+keep=solidcore/crates/solidcore-offset/**
+keep=solidcore/crates/solidcore-ops/**
+keep=solidcore/crates/solidcore-par/**
+keep=solidcore/crates/solidcore-record/**
+keep=solidcore/crates/solidcore-step/**
+keep=solidcore/crates/solidcore-sweep/**
+keep=solidcore/crates/solidcore-tess/**
+keep=solidcore/crates/solidcore-threads/**
+keep=solidcore/crates/solidcore-weld-values/**
+# Tests, their data, benchmarks and examples: most of the bytes, never built
+# here. Three manifests name an example without a path, and cargo wants to
+# find those.
+drop=crates/*/tests/**
+drop=crates/*/benches/**
+drop=crates/kernel-solidcore/examples/**
+drop=solidcore/crates/*/tests/**
+drop=solidcore/crates/*/benches/**
+drop=solidcore/crates/*/examples/**
+# The application mark, under LICENSE-BRAND: never fetched, so it is neither
+# compiled nor copied (patches/0001 removes the module that names it).
+drop=crates/viewport/src/app_icon.rs

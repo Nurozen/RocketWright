@@ -1,0 +1,22 @@
+Leave SolidCraft's application mark out of the viewport crate.
+
+crates/viewport/src/app_icon.rs draws the mark from its own outlines and
+colours, and upstream's ATTRIBUTION.md puts that file under LICENSE-BRAND,
+which does not allow it in another program. The doc crate depends on
+viewport, so the module would be compiled into RocketWright's worker. Only
+upstream's own apps call it. The PIN's `drop` list keeps the file itself from
+being fetched; this patch removes the line that declares it. (A patch that
+deleted the file would carry its text into this repository.)
+
+diff --git a/crates/viewport/src/lib.rs b/crates/viewport/src/lib.rs
+index adb7e7f..20ff8ac 100644
+--- a/crates/viewport/src/lib.rs
++++ b/crates/viewport/src/lib.rs
+@@ -14,7 +14,6 @@
+ #![allow(clippy::disallowed_methods)]
+ 
+ mod analysis;
+-pub mod app_icon;
+ pub mod arcball;
+ mod camera;
+ pub mod clear_coat;

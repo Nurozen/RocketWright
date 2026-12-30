@@ -280,7 +280,8 @@ tarballs), so a stale or missing kit is vendored first.
 `make package` builds the desktop app with electron-builder into
 `dist/desktop/` (macOS dmg and zip, Linux AppImage); CI and the release
 workflow are described in [`releasing.md`](releasing.md). It and `make kit`
-build with STEP and need `make occt` first.
+build with STEP and ship the CAD worker, so they need `make occt` and `make
+cad-worker` first.
 
 `make check-step` runs the STEP kernel's tests and the STEP export suites
 (see OpenCascade below). It is not in `make check-fast`; CI runs it as its own
@@ -513,6 +514,47 @@ in `third_party/occt/PIN`. Why, and how to move the pin:
   stripped release CLI: at most 20 MB larger than without STEP, loading only
   system libraries.
 - `rocketwright --version` names `step` when the backend is in.
+
+## The CAD worker (`cad/`)
+
+Custom parts are built by a third-party kernel, SolidCraft, that is never
+linked into `rocketwright`. It runs in a program of its own, `rw-cad-worker`,
+which a session starts, limits and replaces
+(`crates/rw-project/src/cad/`) and talks to over stdin and stdout
+(`rw_part::worker`).
+
+`cad/` is a second cargo workspace with its own `Cargo.lock` and
+`rust-toolchain.toml`: `rw-cad`, the only crate that names the kernel, and
+`rw-cad-worker`. Run cargo inside `cad/`; rustup picks the compiler by the
+current folder. How the source is pinned and patched, and how to move the pin:
+[`third_party/solidcraft/README.md`](../../third_party/solidcraft/README.md).
+
+- `make cad-fetch` puts the pinned source in `third_party/solidcraft/src/`.
+  `make audit` runs it too, because the audit resolves `cad/`'s packages.
+- `make cad-worker` builds the worker (release) and copies it beside each
+  build of the CLI. The first build compiles the kernel and takes over an
+  hour, two or more on a busy machine; later ones compile only our crates.
+- `make cad-test` runs `cad/`'s tests in the release profile, on the kernel
+  `make cad-worker` compiled.
+- `rocketwright cad doctor` says whether custom parts work: the pin this build
+  expects, the worker it found, their handshake, the kernel's versions, and
+  the volume of a cube the kernel builds. It exits 1 with a hint when they do
+  not.
+
+Nothing else needs a worker: without one, everything but custom parts works,
+and those answer `cad_unavailable`. `RW_CAD_WORKER` names another program to
+start. A worker made from another pin, or that speaks another version of the
+wire, is refused, so rebuild it when either moves.
+
+The kernel is compiled in one place in CI, the `cad` job (`releasing.md`).
+`crates/rw-project/tests/cad_worker.rs` tests how a session copes with a
+worker, on a stand-in without a kernel.
+
+Cargo looks for a crate's workspace among the manifests it has already read.
+`cad/` reads `crates/rw-part`, and so the root manifest, which must therefore
+exclude `third_party/solidcraft/src`, or cargo takes it for the workspace of
+the kernel's crates too. `rw-part` states its own `serde_json` for a like
+reason: the root's `preserve_order` feature would reach the kernel's.
 
 ## Thermo tables (`data/thermo/*.rwtbl`, M4.2-M4.3)
 

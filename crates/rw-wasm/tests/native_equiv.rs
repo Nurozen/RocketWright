@@ -46,6 +46,24 @@ fn eval_and_check_equal_the_session() {
     assert_eq!(c, want);
 }
 
+/// The same with custom parts in the project: neither side reads one, and both
+/// name the lock.
+#[test]
+fn a_project_with_part_files_checks_alike() {
+    let d = TempDir::new("wasm-parts");
+    rw_project::testutil::copy_dir(&fixture(), d.path());
+    std::fs::create_dir_all(d.path().join("parts")).unwrap();
+    let part = "format = 1\nname = \"Sled\"\n";
+    std::fs::write(d.path().join("parts/sled.part.toml"), part).unwrap();
+    std::fs::write(d.path().join("parts/parts.lock.toml"), "format = 1\n").unwrap();
+    let s = Session::open(d.path(), SessionOptions::read_only()).unwrap();
+    let got = rw_wasm::api::apply_and_eval(&files_json(&s), "[]").unwrap();
+    assert_eq!(&got.evaluated, s.model());
+    assert_eq!(&got.check, s.report());
+    assert!(got.check.inputs.contains_key("parts/parts.lock.toml"));
+    assert!(!got.check.inputs.contains_key("parts/sled.part.toml"));
+}
+
 #[test]
 fn glb_nodes_are_component_ids() {
     let s = Session::open(&fixture(), SessionOptions::read_only()).expect("open fixture");

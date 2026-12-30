@@ -63,8 +63,8 @@ pub const NON_PHYSICS_CRATES: &[&str] = &[
     "rw-check",
     "rw-draw",
     "rw-ork",
-    "rw-api",
     "rw-part",
+    "rw-api",
     "rw-wasm",
     "rw-project",
     "rw-cli",
@@ -89,10 +89,9 @@ pub const PURE_CRATES: &[&str] = &[
     "rw-ork",
     "rw-thermo",
     "rw-liquid",
-    "rw-api",
-    // part documents and the CAD worker's messages; listed before the crate
-    // exists so that it starts under this rule
+    // part documents and the CAD worker's messages
     "rw-part",
+    "rw-api",
     "rw-wasm",
 ];
 

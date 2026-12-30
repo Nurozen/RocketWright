@@ -1,14 +1,19 @@
 # Project session, lock, forwarding, history, watcher (M1.25b-M1.29)
 
 `rw_project::Session` is the only writer of project files (I1) and runs every
-`rw_api::Command` (I2). Code: `crates/rw-project/src/{layout,library,session,lock,history,watch,check}.rs`,
+`rw_api::Command` (I2). Code: `crates/rw-project/src/{layout,library,session,journal,lock,history,watch,check}.rs`,
 `crates/rw-cli/src/forward.rs`.
 
 ## Layout (`layout.rs`, `library.rs`)
 
 - Sources: `rocketwright.toml`, `*.rw.toml`/`*.rw.json` outside `lib/`, `runs/`,
   `renders/`, `artifacts/`, and hidden directories (depth <= 4). `parts/*.rw.toml`
-  merge by `include`. `artifacts/` is where agents keep planning and scratch files.
+  merge by `include`. `parts/<id>.part.toml` (a custom part, [part-documents.md](part-documents.md))
+  and `parts/parts.lock.toml` are sources too. `artifacts/` is where agents keep planning and scratch files.
+- `rw_model::source::source_kind` is the one rule for what a path holds: a
+  document of the rocket, a part document, or the part lock. Discovery, export
+  protection, `project_validate`, `rw fmt`, the store and the WASM source filter
+  all ask it. A new kind of source file is a new variant there.
 - Library: `lib/components/*.rw.toml`, `lib/materials/*.rw.toml`, `lib/motors/*.eng|*.rse`.
   `rocketwright.toml [lib.sha256]` pins each file:
   - mismatch, or a recorded file missing: `RW-E006 lib-hash` (error; the file is not used);
@@ -39,7 +44,7 @@
 ## Mutation pipeline (`session.rs`)
 
 ops -> `TomlStore::preview` -> eval (+library) -> `Checker` -> dry run returns
--> atomic write (temp + rename) -> own-write set -> history step -> events ->
+-> atomic write (temp + rename; several files: the journal, below) -> own-write set -> history step -> events ->
 `MutationOut { step: "step:<n>", model_hash, delta }`.
 
 - The checker is a seam (`Checker`). The default `StaticChecker` builds
@@ -52,6 +57,57 @@ ops -> `TomlStore::preview` -> eval (+library) -> `Checker` -> dry run returns
 - A no-op mutation writes nothing and records no step (D3).
 - Opening a writer session records `Initial snapshot` (first time) or
   `External edit` (files changed while no owner ran); an unchanged tree adds nothing.
+
+## Commits of several files (`journal.rs`)
+
+A commit that writes or removes more than one file, or one its caller marks
+(`CommitOptions { journal: true, .. }` to `Session::commit_with`), happens
+whole or not at all. A commit of one unmarked file is a single rename and
+does not use any of this. Order:
+
+1. Each new text is staged: a synced hidden file beside its target
+   (`.<name>.rw-tmp-stage-<pid>-<n>`).
+2. `.rw/journal.json` is written atomically. This is the commit point. It
+   names each staged file, its target and the hash the target is expected to
+   hold (or that it is absent), each file to remove with its hash, the head
+   step, and the step's whole record (title, origin, thread, tool, kind,
+   model hash, metrics, time).
+3. Targets are replaced, then removals done. A target gets its own temp file
+   and rename; the staged file is not the one renamed, because an editor
+   could then change the only copy of the committed text.
+4. The history step is recorded and synced (gix does not sync objects or refs).
+5. The journal is removed, then the staged files.
+
+- `Session::open` (writer) finishes a journal it finds before it reads the
+  project, so no half commit shows up as `External edit`. The step is the one
+  the commit would have recorded, its time included. When the head is no
+  longer the journal's, the step is already recorded and only step 5 is left:
+  nothing else may record a step while a journal is on disk.
+- A journal that does not parse, that names a path outside the project or a
+  staged file that is not one, or whose staged files are gone, is a commit
+  that did not happen: it and any staged files are removed.
+- Editors and checkouts do not take the project lock. Each target is read
+  just before it is touched; if it holds neither the expected text nor the
+  new one, that text is copied to `.rw/conflicts/<time>/<path>` and the file
+  itself is **left as it is**. The step records the committed text, and the
+  next look at the disk (`catch_up`, the watcher, or the next open) records
+  the outside text as an external edit after it. "Expected" is the text the
+  session knows, so an edit it has not seen yet counts as outside text; a
+  file it knows does not parse counts as it is, so a restore can repair it.
+  A target deleted from outside is written again: there is no text to lose.
+- `Session::take_conflicts` returns the copies made by commits and by the
+  open since the last call; each is also a line on stderr. No tool output
+  carries them yet.
+- An error after the commit point answers `outcome: "unknown"` and keeps the
+  journal; the session finishes it before its next read of the disk or
+  commit. Before that point an error leaves nothing behind.
+- A read-only session writes nothing, so it does not finish a journal: until
+  a writer opens the project it reads the files as the crash left them.
+- Library files an import adds are written before the commit and are not in
+  the journal.
+- `HistoryStep.kind` is absent on ordinary steps and nothing acts on it yet.
+- Tests stop a commit at every boundary with `journal::on_point`
+  (`session/journal_tests.rs`), which exists in test builds only.
 
 ## Lock and forwarding (D4; `lock.rs`, `forward.rs`)
 
@@ -277,7 +333,7 @@ the STEP kernel's statics under the worker thread.
 ## Verification
 
 ```
-for f in layout:: session:: lock:: history::; do cargo test -p rw-project --lib $f; done
+for f in layout:: session:: journal lock:: history::; do cargo test -p rw-project --lib $f; done
 cargo test -p rw-project --test watcher -- --test-threads=1
 cargo test -p rw-cli --test forward
 cargo test -p rw-project --lib runs:: jobs:: create::

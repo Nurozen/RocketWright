@@ -116,14 +116,16 @@ fn rocket_schema() -> Result<Value, String> {
 }
 
 /// Every code, sorted: `rw-model` (E000-099, W0xx, liquid E200-219 and
-/// W200-299), `rw-check` (E100-199, W1xx), `rw-liquid` (E220-249), and
-/// `rw-solid` (export warnings W300-349, kept out of `rw-model`'s table so
-/// they stay out of the WASM build).
+/// W200-299), `rw-check` (E100-199, W1xx), `rw-liquid` (E220-249),
+/// `rw-part` (part documents, E070-079) and `rw-solid` (export warnings
+/// W300-349), the last two kept out of `rw-model`'s table so they stay out of
+/// the WASM build.
 pub fn all_codes() -> Vec<&'static CodeInfo> {
     let mut v: Vec<&CodeInfo> = rw_model::diag::CODES
         .iter()
         .chain(rw_check::diag::CODES.iter())
         .chain(rw_liquid::diag::CODES.iter())
+        .chain(rw_part::diag::CODES.iter())
         .chain(rw_solid::diag::CODES.iter())
         .collect();
     v.sort_by_key(|c| c.code);

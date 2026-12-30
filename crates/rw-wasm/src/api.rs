@@ -10,6 +10,7 @@ use rw_api::{ApiError, ApiErrorCode};
 use rw_check::{CheckInput, CheckReport, mounted_from_config};
 use rw_geom::MeshOptions;
 use rw_mass::MassModel;
+use rw_model::source::{PART_LOCK, SourceKind, source_kind};
 use rw_model::{
     Diagnostic, EvalOptions, EvaluatedModel, PatchError, PatchOp, SourceSet, parse_source,
 };
@@ -59,22 +60,29 @@ pub struct DraftEval {
     pub check: CheckReport,
 }
 
-/// Source texts by project-relative path. Paths that are not model sources
-/// (no `doc_kind`) are ignored, as `layout::read_project` skips them.
+/// Source texts by project-relative path. Paths that are not sources are
+/// ignored, as `layout::read_project` skips them. So are part documents: a
+/// preview draws what was built from them, which the part lock names, and
+/// `Session` leaves them out of a report's inputs too.
 fn texts(sources_json: &str) -> Result<BTreeMap<String, String>, ApiError> {
     let all: BTreeMap<String, String> = parse_json("the sources", sources_json)?;
     Ok(all
         .into_iter()
-        .filter(|(p, _)| rw_model::source::doc_kind(p).is_some())
+        .filter(|(p, _)| {
+            matches!(
+                source_kind(p),
+                Some(SourceKind::Rocket(..) | SourceKind::PartLock)
+            )
+        })
         .collect())
 }
 
-/// Parses every source file. A file that does not parse fails the call with
+/// Parses every document of the rocket. A file that does not parse fails the call with
 /// its diagnostics (the sidecar only serves files that parsed).
 fn parse_all(texts: &BTreeMap<String, String>) -> Result<SourceSet, ApiError> {
     let mut set = SourceSet::default();
     let mut diags: Vec<Diagnostic> = Vec::new();
-    for (path, text) in texts {
+    for (path, text) in texts.iter().filter(|(p, _)| *p != PART_LOCK) {
         match parse_source(path, text) {
             Ok(doc) => {
                 set.docs.insert(path.clone(), doc);
@@ -202,6 +210,9 @@ pub fn apply_and_eval(sources_json: &str, patch_json: &str) -> Result<DraftEval,
     };
     let evaluated = rw_model::eval(&set, &EvalOptions::default());
     let mut inputs = BTreeMap::new();
+    if let Some(lock) = texts.get(PART_LOCK) {
+        inputs.insert(PART_LOCK.to_owned(), blake3_hex(lock));
+    }
     for (path, doc) in &set.docs {
         let h = match (texts.get(path), base.docs.get(path)) {
             (Some(t), Some(b)) if b == doc => blake3_hex(t),
@@ -453,6 +464,20 @@ mod tests {
         assert_eq!(d.evaluated, eval_model(&mini()).unwrap());
         assert_eq!(d.check.model_hash, d.evaluated.model_hash);
         assert_eq!(d.check.inputs.len(), 2);
+    }
+
+    /// A part document is the sidecar's to read; the lock counts as an input.
+    #[test]
+    fn part_files_do_not_reach_the_model() {
+        let mut files: BTreeMap<String, String> = serde_json::from_str(&mini()).unwrap();
+        files.insert("parts/sled.part.toml".into(), "not even TOML".into());
+        files.insert(PART_LOCK.into(), "format = 1\n".into());
+        let with = serde_json::to_string(&files).unwrap();
+        assert_eq!(eval_model(&with).unwrap(), eval_model(&mini()).unwrap());
+        let d = apply_and_eval(&with, "[]").unwrap();
+        let named: Vec<&String> = d.check.inputs.keys().collect();
+        assert_eq!(named, [PART_LOCK, "rocket.rw.toml", "rocketwright.toml"]);
+        assert_eq!(d.check.inputs[PART_LOCK], blake3_hex("format = 1\n"));
     }
 
     #[test]

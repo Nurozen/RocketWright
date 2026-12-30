@@ -70,6 +70,16 @@
           "type": "string",
           "const": "unavailable",
           "description": "The project's owner went away before answering; retryable (D4). A\nlost mutation carries `outcome: \"unknown\"`: it may have committed, so\nreconcile through `history_list` before retrying it."
+        },
+        {
+          "type": "string",
+          "const": "cad_unavailable",
+          "description": "Custom parts need the CAD worker, and there is none this build can use:\nnot installed, does not start, or made for another build."
+        },
+        {
+          "type": "string",
+          "const": "cad_failed",
+          "description": "The CAD worker did not finish a request (time, memory, a crash). It has\nbeen replaced and nothing was changed; the message opens with the reason's\nown code (`cad_deadline: ...`)."
         }
       ]
     },

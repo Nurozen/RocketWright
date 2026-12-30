@@ -95,6 +95,12 @@ fn protection_judges_the_top_folder_by_its_exact_name() {
         ("Renders/rocket.rw.toml", true),
         ("exports/fins.stl", false),
         ("configs/x.rw.json", true),
+        ("parts/sled.part.toml", true),
+        ("Parts/Sled.PART.toml", true),
+        ("parts/parts.lock.toml", true),
+        ("PARTS/Parts.Lock.TOML", true),
+        ("parts/sled.stl", false),
+        ("renders/parts/sled.part.toml", false),
     ] {
         assert_eq!(
             protected(&root, &root.join(rel)).is_some(),

@@ -12,7 +12,7 @@
 # time, and c* within 0.5% of the committed n2o-ipa table at the same point.
 # STEP: the printable kit's fins written as an AP214 file with one solid, its
 # faces counted, nothing on stderr; and the OpenCascade licence texts in
-# <kit>/LICENSES/.
+# <kit>/LICENSES/. CAD: the CLI finds the worker beside itself and its kernel works.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
@@ -59,6 +59,11 @@ if (!(rel < 5e-3)) fail("c* native " + s.c_star + " vs table " + tabled.design.s
 console.log("kit test: ok: N2O(L)/IPA(L) through native CEA: c* " + s.c_star.toFixed(1) + " m/s, Tc " +
   s.chamber_temperature.toFixed(0) + " K, burn " + d.blowdown.burn_time.toFixed(2) + " s (table c* within " + (rel * 100).toFixed(2) + "%)");
 ' "$native" "$tabled"
+
+# CAD: the worker beside the CLI (found through the `rw` link), with no RW_CAD_WORKER.
+doctor=$(cd "$work" && env -i PATH=/usr/bin:/bin HOME="$work" "$rw" cad doctor) \
+  || die "rw cad doctor failed: $doctor"
+echo "kit test: ok: CAD worker: $doctor"
 
 # STEP (D16): a part of the printable kit, written inside a temp copy of it.
 cp -R "$root/fixtures/printable-kit" "$work/kit"

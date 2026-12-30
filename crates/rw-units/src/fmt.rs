@@ -8,9 +8,9 @@
 use std::fmt;
 
 use crate::dim::DimKind;
-use crate::parse::parse_unit;
+use crate::parse::{Parsed, parse_parts, parse_unit};
 use crate::qty::{Quantity, UnitError};
-use crate::table::Unit;
+use crate::table::{Unit, lookup};
 
 /// Writes a finite number in the shortest form that parses back to exactly
 /// `v`, in plain notation for moderate magnitudes and `1.5e-9` otherwise.
@@ -147,6 +147,69 @@ impl fmt::Display for Quantity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&format_si(*self))
     }
+}
+
+/// The canonical spelling of a quantity string (`"54mm"` → `"54 mm"`), or
+/// `None` when it is already canonical, an expression, or not a quantity
+/// with a unit. The result parses to exactly the same number and unit.
+pub fn normalize_quantity(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.starts_with('=') {
+        return None;
+    }
+    let parsed = parse_parts(t).ok()?;
+    parsed.unit?;
+    // The longest prefix that is a bare number, with a unit after it.
+    let split = t
+        .char_indices()
+        .rev()
+        .map(|(i, _)| i)
+        .filter(|&i| i > 0)
+        .find(|&i| {
+            let (num, unit) = t.split_at(i);
+            !unit.trim().is_empty()
+                && parse_unit(unit).is_ok()
+                && matches!(parse_parts(num), Ok(Parsed { unit: None, .. }))
+        });
+    let (num, unit) = t.split_at(split?);
+    let num = num.split_whitespace().collect::<Vec<_>>().join(" ");
+    let out = format!("{num} {}", canonical_unit(unit)?);
+    (out != s && parse_parts(&out).ok()? == parsed).then_some(out)
+}
+
+/// Characters of a unit symbol (as in the `rw-units` parser).
+fn is_symbol_char(c: char) -> bool {
+    c.is_alphabetic() || matches!(c, '%' | '°' | 'µ' | 'μ' | '_')
+}
+
+/// Rewrites a unit expression with canonical symbols and ASCII operators,
+/// without spaces (`kg / m³` → `kg/m^3`).
+fn canonical_unit(u: &str) -> Option<String> {
+    fn flush(sym: &mut String, out: &mut String) -> Option<()> {
+        if !sym.is_empty() {
+            out.push_str(lookup(sym)?.symbol);
+            sym.clear();
+        }
+        Some(())
+    }
+    let mut out = String::new();
+    let mut sym = String::new();
+    for c in u.chars() {
+        if is_symbol_char(c) {
+            sym.push(c);
+            continue;
+        }
+        flush(&mut sym, &mut out)?;
+        match c {
+            '·' => out.push('*'),
+            '²' => out.push_str("^2"),
+            '³' => out.push_str("^3"),
+            c if c.is_whitespace() => {}
+            c => out.push(c),
+        }
+    }
+    flush(&mut sym, &mut out)?;
+    Some(out)
 }
 
 #[cfg(test)]

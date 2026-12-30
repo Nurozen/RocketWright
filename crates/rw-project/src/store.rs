@@ -19,6 +19,11 @@
 //!    file that does not is rebuilt from the target (flagged `rewritten`);
 //!    the property test `tests/patch_equiv.rs` asserts that never happens.
 //!
+//! Part documents and the part lock are kept beside the rocket's documents,
+//! outside its model: [`TomlStore::sources`] does not hold them, model patches
+//! do not reach them, and they are changed as whole files
+//! ([`TomlStore::preview_part`]).
+//!
 //! Keys the schema does not know (reported as `RW-W001`) are never in the
 //! typed JSON, so the diff never touches them. Every write is TOML 1.0.
 
@@ -26,8 +31,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rw_model::diag::{self, Diagnostic};
 use rw_model::patch::{MERGED_TABLES, Origins, json_eq, merge, parse_pointer};
-use rw_model::source::parse_source;
+use rw_model::source::{SourceKind, parse_source, source_kind};
 use rw_model::{PatchError, PatchOp, SourceDoc, SourceSet};
+use rw_part::document::PartDoc;
 use serde_json::{Map, Value as Json};
 use toml_edit::{
     Array, ArrayOfTables, Decor, DocumentMut, InlineTable, Item, Key, Table, TableLike, Value,
@@ -99,6 +105,28 @@ pub struct FileChange {
 pub struct TomlStore {
     docs: BTreeMap<String, Doc>,
     sources: SourceSet,
+    /// Part documents and the part lock, by path. Never a path of `docs`.
+    parts: BTreeMap<String, PartFile>,
+}
+
+/// A file kept as it was written, with the part document it holds; the part
+/// lock holds none.
+#[derive(Debug, Clone)]
+struct PartFile {
+    text: String,
+    doc: Option<PartDoc>,
+}
+
+/// Reads the part lock as far as this version knows it: it has to be TOML.
+pub(crate) fn check_lock(path: &str, text: &str) -> Result<(), Vec<Diagnostic>> {
+    text.parse::<DocumentMut>()
+        .map(|_| ())
+        .map_err(|e| {
+            let d = Diagnostic::new(diag::E_PARSE, None, e.message().to_string()).with_hint(
+                "RocketWright writes this file; delete it to have it written again, or take it back from history",
+            );
+            vec![rw_part::diag::placed(d, path, text, e.span())]
+        })
 }
 
 impl TomlStore {
@@ -108,7 +136,8 @@ impl TomlStore {
     }
 
     /// Loads `(project-relative path, text)` pairs. Every file must parse as
-    /// a RocketWright source (`rocketwright.toml`, `*.rw.toml`, JSON twins).
+    /// a RocketWright source (`rocketwright.toml`, `*.rw.toml`, JSON twins, part
+    /// documents, the part lock).
     pub fn load<I, P, T>(files: I) -> Result<Self, Vec<Diagnostic>>
     where
         I: IntoIterator<Item = (P, T)>,
@@ -133,6 +162,20 @@ impl TomlStore {
     /// store is unchanged.
     pub fn insert(&mut self, path: impl Into<String>, text: &str) -> Result<(), Vec<Diagnostic>> {
         let path = path.into();
+        let part = match source_kind(&path) {
+            Some(SourceKind::Part) => Some(rw_part::document::parse(&path, text)?),
+            Some(SourceKind::PartLock) => {
+                check_lock(&path, text)?;
+                None
+            }
+            Some(SourceKind::Rocket(..)) | None => return self.insert_rocket(path, text),
+        };
+        let text = text.to_owned();
+        self.parts.insert(path, PartFile { text, doc: part });
+        Ok(())
+    }
+
+    fn insert_rocket(&mut self, path: String, text: &str) -> Result<(), Vec<Diagnostic>> {
         let parsed = parse_source(&path, text)?;
         let doc = if is_json(&path) {
             Doc::Json(serde_json::from_str(text).map_err(|e| vec![parse_diag(&path, e)])?)
@@ -150,22 +193,29 @@ impl TomlStore {
     /// Forgets a file (e.g. after an external delete).
     pub fn remove(&mut self, path: &str) -> bool {
         self.sources.docs.remove(path);
-        self.docs.remove(path).is_some()
+        self.docs.remove(path).is_some() || self.parts.remove(path).is_some()
     }
 
-    /// The parsed sources, always in sync with the documents.
+    /// The parsed documents of the rocket, always in sync with the files.
     pub fn sources(&self) -> &SourceSet {
         &self.sources
     }
 
     /// Project-relative paths of every file, sorted.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
-        self.docs.keys().map(String::as_str)
+        let mut all: Vec<&str> = (self.docs.keys().chain(self.parts.keys()))
+            .map(String::as_str)
+            .collect();
+        all.sort_unstable();
+        all.into_iter()
     }
 
     /// The current text of a file (TOML 1.0, comments and layout kept).
     pub fn text(&self, path: &str) -> Option<String> {
-        self.docs.get(path).map(Doc::render)
+        self.docs
+            .get(path)
+            .map(Doc::render)
+            .or_else(|| self.parts.get(path).map(|p| p.text.clone()))
     }
 
     /// Every file's text, keyed by path.
@@ -173,7 +223,50 @@ impl TomlStore {
         self.docs
             .iter()
             .map(|(p, d)| (p.clone(), d.render()))
+            .chain(self.parts.iter().map(|(p, f)| (p.clone(), f.text.clone())))
             .collect()
+    }
+
+    /// The part document `id` (`parts/<id>.part.toml`).
+    pub fn part(&self, id: &str) -> Option<&PartDoc> {
+        self.parts
+            .get(&rw_part::document::path_of(id))?
+            .doc
+            .as_ref()
+    }
+
+    /// Every part document by id, sorted.
+    pub fn parts(&self) -> impl Iterator<Item = (&str, &PartDoc)> {
+        self.parts
+            .iter()
+            .filter_map(|(p, f)| Some((rw_part::document::id_of(p)?, f.doc.as_ref()?)))
+    }
+
+    /// The store with the part `id` set to `doc`, or without it, and the file
+    /// changes, without modifying `self`. The document is written in its
+    /// canonical form; when that is the text there already, nothing changes.
+    pub fn preview_part(
+        &self,
+        id: &str,
+        doc: Option<&PartDoc>,
+    ) -> Result<(TomlStore, Vec<FileChange>), Vec<Diagnostic>> {
+        let path = rw_part::document::path_of(id);
+        let mut next = self.clone();
+        let text = doc.map(rw_part::document::format);
+        match &text {
+            // Read back, so that what is kept is what the file says.
+            Some(t) => next.insert(path.clone(), t)?,
+            None => {
+                next.remove(&path);
+            }
+        }
+        let changed = self.text(&path) != text;
+        let change = changed.then_some(FileChange {
+            path,
+            text,
+            rewritten: false,
+        });
+        Ok((next, change.into_iter().collect()))
     }
 
     /// Applies `ops` atomically and returns the changed files. On error the
@@ -203,7 +296,8 @@ impl TomlStore {
     /// The store whose sources are exactly `target`, and the file changes,
     /// without modifying `self`: each file keeps its decor where its typed
     /// JSON is unchanged, new files are written fresh, and files not in
-    /// `target` are deleted (`rw import` replacing a model).
+    /// `target` are deleted (`rw import` replacing a model). Part documents
+    /// stay.
     pub fn preview_target(
         &self,
         target: SourceSet,
@@ -291,6 +385,7 @@ impl TomlStore {
             TomlStore {
                 docs,
                 sources: target,
+                parts: self.parts.clone(),
             },
             changes,
         ))
