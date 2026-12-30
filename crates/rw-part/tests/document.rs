@@ -91,16 +91,12 @@ fn the_fixtures_name_the_sizes_the_example_changes() {
         dims("Battery cradle")("Cradle far end"),
         "= params.sled_length - 2 mm"
     );
-    let walls = sled.feature_named("Battery walls").unwrap();
-    assert_eq!(
-        walls.value("distance").unwrap().to_string(),
-        "= params.wall_height"
-    );
+    assert_eq!(dims("Wall section")("Wall height"), "= params.wall_height");
     let rounds: Vec<_> = (sled.features.iter())
         .filter(|f| f.kind == FeatureKind::Fillet)
         .map(|f| f.references("edges").len())
         .collect();
-    assert_eq!(rounds, [4, 4]);
+    assert_eq!(rounds, [4]);
     let carrier = doc(CARRIER);
     let holes = carrier.feature_named("Wire hole position").unwrap();
     let from_end = holes
@@ -201,7 +197,7 @@ fn one_change_is_one_line() {
     assert_eq!(SLED.lines().count(), text.lines().count());
 
     // The same for one point of a sketch.
-    let moved = SLED.replace("at = [113, 18]", "at = [114, 18]");
+    let moved = SLED.replace("at = [113, 0]", "at = [114, 0]");
     let text = format(&doc(&moved));
     assert_eq!(
         SLED.lines()
