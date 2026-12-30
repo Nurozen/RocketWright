@@ -27,6 +27,9 @@ members = [
     "crates/rw-wasm",
     "crates/xtask",
 ]
+# The CAD worker is a workspace of its own (cad/Cargo.toml): its kernel and
+# compiler never reach the crates here.
+exclude = ["cad"]
 # rw-cea-sys needs gfortran + the vendored CEA build; build it explicitly with -p.
 # rw-occt-sys is inert without its `step` feature, which needs a C++ compiler
 # and the OpenCascade install `make occt` builds; test it with -p as well.
