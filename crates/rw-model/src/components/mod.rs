@@ -207,6 +207,11 @@ pub fn validate(
         }
         EvalShape::MassComponent { .. } => mass_component::check(&mut chk, e),
         EvalShape::Tank { .. } => tank::check(&mut chk, src, e),
+        EvalShape::Part(p) => {
+            if let Some(m) = p.mass {
+                chk.non_negative("mass", m, DimKind::Mass);
+            }
+        }
     }
     material::check(&mut chk, src, e, materials);
     finish::check(&mut chk, e);

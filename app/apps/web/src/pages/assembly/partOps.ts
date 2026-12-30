@@ -7,7 +7,7 @@ import type { PatchOp, schema } from "@rw/contracts";
 import { OVERLAY_SELECTOR } from "../../embed/bridge.ts";
 import { isEditableTarget } from "../../shell/undo.ts";
 import { componentRef, type AppStore, type DeepReadonly } from "../../state/index.ts";
-import { duplicatePartOps, type PartKind } from "../../state/ops/parts.ts";
+import { duplicatePartOps } from "../../state/ops/parts.ts";
 import { parseRef, selectedComponentIds } from "../../state/slices/selection.ts";
 import { attachmentFor } from "./attach-targets.ts";
 import { treeLabel, treeParent } from "./ComponentTree.tsx";
@@ -79,7 +79,7 @@ export function moveTargets(components: readonly Part[], id: string): MoveTarget
   const current = targetOf(part);
   return components.flatMap((c) => {
     if (excluded.has(c.id) || c.id === current) return [];
-    const attach = attachmentFor(part.shape.type as PartKind, c);
+    const attach = attachmentFor(part.shape.type, c);
     return attach === null ? [] : [{ id: c.id, label: treeLabel(c), attach }];
   });
 }

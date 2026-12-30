@@ -1,7 +1,8 @@
 //! Diagnostics with stable codes (invariant I9). Code ranges per owner:
 //! E000-049 parse/units/expr and files (E015-019: the opt-in ThrustCurve
 //! download), E050-099 anchors/containment (E070-079: part documents, in
-//! `rw-part`'s own table, `rw_part::diag::CODES`), E100-149
+//! `rw-part`'s own table, `rw_part::diag::CODES`; E080-084: custom parts in
+//! the rocket), E100-149
 //! aero/stability, E150-199 clearance, W100-149 motor, W200-249 liquid missing
 //! inputs, W250-299 recovery deployment, E200-249 liquid rules (E200-219 here: feed graph and input ranges;
 //! E220-249 in `rw-liquid`: design rules), W300-349 part export warnings (in
@@ -112,7 +113,7 @@ codes! {
     E_ATTACH_CYCLE = "RW-E054", "attach-cycle", Error, "Components attach to each other in a cycle.";
     E_STAGE = "RW-E055", "stage-invalid", Error, "A `[stage]` names a component that is not on the body chain, or its `override` does not cover the whole stage (`subtree = true`, no `cd`).";
     E_INSTANCES = "RW-E056", "instances-invalid", Error, "An `instances` pattern is missing its spacing, scale, or a known preset.";
-    E_CUT = "RW-E057", "cut-invalid", Error, "A `cut` component has no parent to cut from.";
+    E_CUT = "RW-E057", "cut-invalid", Error, "A `cut` component has no parent to cut from, or is a custom part, which cannot be a cut.";
     E_CONFIG = "RW-E059", "config-invalid", Error, "A configuration names an unknown mount, stage, or recovery component.";
     E_SIM_CONFIG = "RW-E060", "sim-unknown-config", Error, "A simulation names a configuration that does not exist.";
     E_GEOMETRY = "RW-E061", "geometry-invalid", Error, "A component dimension is out of range: a length that must be positive is not, an inner diameter is not below the outer, or a part does not fit its own shape.";
@@ -123,6 +124,9 @@ codes! {
     E_APPEARANCE = "RW-E066", "appearance-invalid", Error, "An `appearance` color is not `#rrggbb`, or roughness, metalness, or transmission is outside 0..1.";
     E_SIM_CONDITIONS = "RW-E067", "sim-conditions-invalid", Error, "A simulation condition is out of range (rail length, rod angle, site, atmosphere, wind, gravity, or integrator settings).";
     E_VISUAL_FLOW = "RW-E068", "visual-flow-invalid", Error, "A `kind = \"visual_flow\"` study is inconsistent: it has no `[visual_flow]` table (or a flight has one), names an unknown engine or tank, has a duration or period that is not positive or a tilt outside 0..90 deg, or its `run` attitude names no flight sim to replay.";
+    E_PART_UNKNOWN = "RW-E080", "part-unknown", Error, "A `part` component names a part document that is not in the project.";
+    E_PART_PARAM = "RW-E081", "part-param-unknown", Error, "A `part` component gives a value to a parameter its document does not have.";
+    E_PART_CYCLE = "RW-E082", "part-place-cycle", Error, "A `part` component is made with a component whose place depends on the part itself.";
     E_FEED_GRAPH = "RW-E200", "feed-graph-invalid", Error, "A liquid engine's feed graph is inconsistent: an edge names an unknown node, a tank node names a component that is not a `tank`, the graph has no single `engine` node, or a tank has no open path to the engine.";
     E_ENGINE_INPUT = "RW-E201", "engine-input-invalid", Error, "A liquid engine input is out of range (a pressure, thrust, ratio, or volume that must be positive is not; a fraction outside 0..1; a tank fill larger than the tank; a node `volume` that disagrees with its tank geometry).";
     W_UNKNOWN_FIELD = "RW-W001", "unknown-field", Warning, "A key is not part of the schema and is ignored.";

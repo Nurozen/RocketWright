@@ -256,3 +256,106 @@ fn delta_reports_changed_metrics_and_diagnostics() {
             || d.changed["mass.liftoff"][0] != d.changed["mass.liftoff"][1]
     );
 }
+
+/// The fixture with a custom part in `body`, built: a block 60 mm long of
+/// 10 cm^3, from 5 mm behind the front of the chute.
+fn with_part(f: impl FnOnce(&mut Value)) -> CheckReport {
+    edited(|v| {
+        let mut p = comp(v, "ring").clone();
+        p["id"] = json!("sled");
+        p["x_fore"] = json!(0.175);
+        p["x_aft"] = json!(0.235);
+        p["material"] = json!("plastic");
+        p["shape"] = json!({
+            "type": "part", "document": "sled", "status": "current", "key": "k",
+            "solid": {
+                "bodies": 1, "volume": 1.0e-5, "area": 0.01,
+                "center": [0.03, 0.0, 0.0], "inertia": [1e-9, 1e-9, 1e-9, 0.0, 0.0, 0.0],
+                "min": [0.0, -0.01, -0.01], "max": [0.06, 0.01, 0.01]
+            }
+        });
+        f(&mut p);
+        v["components"].as_array_mut().unwrap().push(p);
+    })
+}
+
+/// Free volume of the chute's bay.
+fn bay(r: &CheckReport) -> f64 {
+    let row = |c: &&rw_check::Clearance| c.rule == ClearanceRule::RecoveryVolume;
+    r.clearance.iter().find(row).unwrap().actual
+}
+
+#[test]
+fn a_custom_part_takes_its_own_volume_out_of_a_bay() {
+    let empty = bay(&common::run(&common::model(common::SIMPLE)));
+    let r = with_part(|_| {});
+    assert!((empty - bay(&r) - 1.0e-5).abs() < 1e-15);
+    // It is beside the chute, not in it, as far as anybody can tell here.
+    assert!(!codes(&r).contains(&"RW-E156"), "{:?}", codes(&r));
+    assert!(!codes(&r).contains(&"RW-W151"), "{:?}", codes(&r));
+    assert!(!codes(&r).contains(&"RW-W152"), "{:?}", codes(&r));
+
+    // Every copy counts, off the axis too, and one half behind the front ring
+    // of the mount, which closes the bay at 0.48 m, counts for half.
+    let r = with_part(|p| {
+        p["instances"] = json!([
+            { "index": 0, "offset": [0.0, 0.012, 0.0], "roll": 0.0 },
+            { "index": 1, "offset": [0.275, -0.012, 0.0], "roll": 0.0 }
+        ]);
+    });
+    assert!((empty - bay(&r) - 1.5e-5).abs() < 1e-12);
+}
+
+#[test]
+fn a_part_that_is_not_built_is_said_to_be_missing() {
+    let pending = |p: &mut Value| {
+        p["shape"]["status"] = json!("pending");
+        p["shape"]["solid"] = Value::Null;
+    };
+    let r = with_part(pending);
+    let d = r.diagnostics.iter().find(|d| d.code == "RW-W151").unwrap();
+    assert_eq!(d.path.as_deref(), Some("/c/sled/document"));
+    assert!(d.message.contains("its size and its mass"), "{}", d.message);
+    let r = with_part(|p| {
+        pending(p);
+        p["shape"]["mass"] = json!(0.1);
+    });
+    let d = r.diagnostics.iter().find(|d| d.code == "RW-W151").unwrap();
+    assert!(d.message.contains("centre of mass"), "{}", d.message);
+    // One that has an error of its own is not told twice.
+    let r = with_part(|p| {
+        pending(p);
+        p["shape"]["key"] = Value::Null;
+    });
+    assert!(!codes(&r).contains(&"RW-W151"), "{:?}", codes(&r));
+}
+
+#[test]
+fn a_part_on_the_outside_has_no_drag_and_says_so() {
+    let r = with_part(|p| {
+        p["containment"] = json!("surface");
+        p["aero"] = json!(false);
+        p["radial"] = json!(0.0208);
+    });
+    let d = r.diagnostics.iter().find(|d| d.code == "RW-W152").unwrap();
+    assert_eq!(d.path.as_deref(), Some("/c/sled/attach"));
+    let plain = common::run(&common::model(common::SIMPLE));
+    assert_eq!(
+        serde_json::to_value(&r.aero).unwrap(),
+        serde_json::to_value(&plain.aero).unwrap()
+    );
+}
+
+#[test]
+fn a_stated_mass_needs_no_material() {
+    let missing = |r: &CheckReport| {
+        (r.diagnostics.iter())
+            .any(|d| d.code == "RW-W004" && d.path.as_deref() == Some("/c/sled/material"))
+    };
+    let bare = |p: &mut Value| p["material"] = Value::Null;
+    assert!(missing(&with_part(bare)));
+    assert!(!missing(&with_part(|p| {
+        bare(p);
+        p["shape"]["mass"] = json!(0.1);
+    })));
+}

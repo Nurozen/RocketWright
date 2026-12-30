@@ -9,10 +9,12 @@
 //! bore, tube ID from wall thickness). Material, finish, and per-kind
 //! validation live in [`crate::components`] (M1.24).
 
+use rw_units::parse::raw_for;
 use rw_units::{DimKind, Qty, QtyRaw, UnitDim};
 
 use crate::diag::Diagnostic;
 use crate::expr::{Scope, expect_dim, is_expr};
+use crate::parts;
 use crate::types::{
     Component, ComponentKind, EndCap, EvalFinCommon, EvalFinTab, EvalShape, EvalShoulder,
     FinCrossSection, FinTab, NoseShape, Shoulder,
@@ -41,34 +43,45 @@ impl<'a> Fields<'a> {
     /// memoized and cycle-checked with the refs that read the same field;
     /// pass `None` for fields refs cannot address (configs, sims, arrays).
     pub fn q<D: UnitDim>(&mut self, q: &Qty<D>, refpath: Option<&str>, ptr: &str) -> f64 {
-        match &q.raw {
+        self.raw(&q.raw, D::KIND, refpath, ptr).unwrap_or(0.0)
+    }
+
+    /// [`Fields::q`] for a field whose dimension only the model knows. `None`
+    /// when it failed, which has its diagnostic.
+    pub fn raw(
+        &mut self,
+        raw: &QtyRaw,
+        kind: DimKind,
+        refpath: Option<&str>,
+        ptr: &str,
+    ) -> Option<f64> {
+        match raw {
             QtyRaw::Text(s) if is_expr(s) => {
                 let r = match refpath {
                     Some(p) => self.scope.value_of(p),
                     None => self.scope.eval_str(s),
                 };
-                match r.and_then(|v| expect_dim(v, D::KIND)) {
-                    Ok(v) => v,
+                match r.and_then(|v| expect_dim(v, kind)) {
+                    Ok(v) => Some(v),
                     Err(e) => {
                         let mut d = Diagnostic::new(e.kind.code(), ptr.to_string(), e.message);
                         d.hint = e.hint;
                         self.diags.push(d);
-                        0.0
+                        None
                     }
                 }
             }
-            _ => match q.literal() {
-                Ok(Some(v)) => v.value,
-                Ok(None) => 0.0,
+            _ => match raw_for(raw, kind) {
+                Ok(v) => Some(v.map_or(0.0, |v| v.value)),
                 Err(e) => {
-                    let hint = match D::KIND {
+                    let hint = match kind {
                         DimKind::Dimensionless => "write a number".to_string(),
                         k => format!("write a value with a unit, e.g. \"1 {}\"", k.si_unit()),
                     };
                     self.diags.push(
                         Diagnostic::new(e.code(), ptr.to_string(), e.to_string()).with_hint(hint),
                     );
-                    0.0
+                    None
                 }
             },
         }
@@ -189,7 +202,13 @@ pub fn tank_propellant_mass(
 }
 
 /// Evaluates a component's shape parameters in SI.
-pub fn eval_shape(id: &str, c: &Component, f: &mut Fields, parent: ParentInfo) -> EvalShape {
+pub(crate) fn eval_shape(
+    id: &str,
+    c: &Component,
+    f: &mut Fields,
+    parent: ParentInfo,
+    parts: &parts::Known<'_>,
+) -> EvalShape {
     let b = format!("c.{id}");
     let p = |n: &str| format!("{b}.{n}");
     match &c.kind {
@@ -406,6 +425,7 @@ pub fn eval_shape(id: &str, c: &Component, f: &mut Fields, parent: ParentInfo) -
                 propellant_mass,
             }
         }
+        ComponentKind::Part(p) => EvalShape::Part(Box::new(parts::place(id, p, parts, f))),
     }
 }
 

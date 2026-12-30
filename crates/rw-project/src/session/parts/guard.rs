@@ -94,6 +94,7 @@ impl Session {
         if matches!(i.ops[..], [PartOp::DeletePart {}]) {
             let used = (self.store.parts())
                 .any(|(other, _)| used_parts(self.store.lock(), other).any(|u| u == i.part));
+            let used = used || !self.placed_by(&i.part).is_empty();
             return (!used).then(|| format!("Deletes the part {} and its file", short(&doc.name)));
         }
         // Names can move from one feature to another within the batch. An op

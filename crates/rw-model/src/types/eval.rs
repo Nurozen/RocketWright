@@ -62,7 +62,8 @@ pub struct EvaluatedModel {
     pub engines: BTreeMap<String, EvalEngine>,
     /// The project's custom parts by document id, each at its default values,
     /// placed or not. Not part of `model_hash`: a part that is not in the
-    /// rocket does not change it.
+    /// rocket does not change it. What a placed one comes to is in its
+    /// component's `shape`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parts: BTreeMap<String, super::part::EvalPart>,
     /// SI unit symbol per dimension name used in this document (`length` → `m`).
@@ -400,6 +401,8 @@ pub enum EvalShape {
         #[schemars(extend("x-unit-dimension" = "mass"))]
         propellant_mass: f64,
     },
+    /// A custom part, as far as the part lock knows it.
+    Part(Box<super::part::PlacedPart>),
 }
 
 /// `(length, od, id)` of the plain tube shapes. They share one deserializer:
@@ -475,6 +478,7 @@ impl EvalShape {
             EvalShape::ShockCord { .. } => T::ShockCord,
             EvalShape::MassComponent { .. } => T::MassComponent,
             EvalShape::Tank { .. } => T::Tank,
+            EvalShape::Part(_) => T::Part,
         }
     }
 }

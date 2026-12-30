@@ -39,9 +39,9 @@ use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, MutationOut, Origin, Resp
 use rw_model::diag::Diagnostic;
 use rw_model::parts::{self, PartLock, Rocket};
 use rw_model::source::{PART_LOCK, SourceKind, source_kind};
-use rw_model::{EvaluatedModel, PartRow, PartStatus};
+use rw_model::{EvalOptions, EvalShape, EvaluatedModel, PartRow, PartStatus, PlacedPart};
 use rw_part::document::path_of;
-use rw_part::worker::{Call, PartBuilt};
+use rw_part::worker::{Call, FeatureStatus, PartBuilt};
 use serde_json::Value;
 
 use super::{Session, SharedSession, err, with_hint};
@@ -52,7 +52,7 @@ use crate::store::{self, TomlStore};
 pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
 pub use read::part_help;
-use settle::{Fault, Kernel, settle};
+use settle::{Fault, Kernel, Wanted, settle};
 
 /// How often a command is worked out again because the project changed while
 /// its parts were built.
@@ -65,10 +65,10 @@ pub(super) struct Parts {
     missing: Missing,
     /// What the commit that just failed for want of a build would need.
     ticket: Option<Box<BuildTicket>>,
-    /// The part the filler has with the kernel.
+    /// The row key of what the filler has with the kernel.
     building: Option<String>,
     /// What this kernel makes of a part another one built, where the two do
-    /// not agree, by part, with the key both were built from.
+    /// not agree, by the row key both have.
     differs: BTreeMap<String, PartRow>,
     /// What was answered about the call that runs now.
     answer: Option<Preflight>,
@@ -103,10 +103,11 @@ pub(crate) enum PartRules {
     Edit,
     /// The state is one the project was in: taken as it is.
     Restore,
-    /// Only the row of this part.
+    /// Only the row of this use of a part ([`parts::PartUse::id`]).
     Fill(String),
-    /// This part's row again, in the place of the one another kernel made.
-    Accept(String),
+    /// The rows of these again, in the place of those another kernel made: by
+    /// use, the row's key.
+    Accept(BTreeMap<String, String>),
 }
 
 /// Where a custom part stands.
@@ -143,8 +144,7 @@ enum Task {
     Parts {
         next: Box<TomlStore>,
         rocket: Box<Rocket>,
-        /// The parts to build.
-        wanted: BTreeSet<String>,
+        wanted: Wanted,
         /// A part the kernel gives up on is no error of the command: that it
         /// did is what the command wants to know.
         forgiving: bool,
@@ -169,7 +169,7 @@ impl BuildTicket {
         match self.task {
             Task::Parts {
                 mut next,
-                rocket,
+                mut rocket,
                 wanted,
                 forgiving,
             } => {
@@ -178,7 +178,7 @@ impl BuildTicket {
                     pin: self.cad.kernel_pin(),
                     worker: Some((self.cad.as_ref(), self.role)),
                 };
-                match settle(&mut next, &rocket, &wanted, &kernel) {
+                match settle(&mut next, &mut rocket, &wanted, &kernel) {
                     Err(f) if !forgiving || f.is_unavailable() => Err(f),
                     _ => Ok(()),
                 }
@@ -437,31 +437,40 @@ impl Session {
         self.commit(next, writes, info.dry_run, ctx, Some(info.tool), title)
     }
 
-    /// Where each custom part stands.
+    /// Where each custom part stands, as its document has it.
     pub fn part_states(&self) -> BTreeMap<String, PartState> {
-        let pin = self.cad.kernel_pin();
         (self.model.parts.iter())
+            .map(|(id, p)| (id.clone(), self.state_of(p.status, p.key.as_deref())))
+            .collect()
+    }
+
+    /// The components that place a custom part, and where each one's part
+    /// stands at the values the component gives it.
+    pub fn placed_states(&self) -> BTreeMap<String, (PlacedPart, PartState)> {
+        (placed(&self.model))
             .map(|(id, p)| {
-                let fault = || {
-                    let key = parts::build_key(p.key.as_deref()?, pin);
-                    self.parts.cache.fault(&key)
-                };
-                let state = match p.status {
-                    PartStatus::Cyclic => PartState::Cyclic,
-                    PartStatus::Current => match self.parts.differs.get(id) {
-                        Some(r) if Some(&r.key) == p.key.as_ref() => {
-                            PartState::Differs(Box::new(r.clone()))
-                        }
-                        _ => PartState::Current,
-                    },
-                    PartStatus::Pending if self.parts.building.as_ref() == Some(id) => {
-                        PartState::Building
-                    }
-                    PartStatus::Pending => fault().map_or(PartState::Pending, PartState::Failed),
-                };
-                (id.clone(), state)
+                let state = self.state_of(p.status, p.key.as_deref());
+                (id.to_owned(), (p.clone(), state))
             })
             .collect()
+    }
+
+    fn state_of(&self, status: PartStatus, key: Option<&str>) -> PartState {
+        match (status, key) {
+            (PartStatus::Cyclic, _) => PartState::Cyclic,
+            (PartStatus::Current, key) => match key.and_then(|k| self.parts.differs.get(k)) {
+                Some(r) => PartState::Differs(Box::new(r.clone())),
+                None => PartState::Current,
+            },
+            (PartStatus::Pending, None) => PartState::Pending,
+            (PartStatus::Pending, key) if self.parts.building.as_deref() == key => {
+                PartState::Building
+            }
+            (PartStatus::Pending, Some(key)) => {
+                let build = parts::build_key(key, self.cad.kernel_pin());
+                (self.parts.cache.fault(&build)).map_or(PartState::Pending, PartState::Failed)
+            }
+        }
     }
 
     /// All the kernel said of a part as it is now: what became of each
@@ -526,37 +535,15 @@ impl Session {
         if *rules == PartRules::Edit {
             self.refuse_cycle(next)?;
         }
-        let rocket = Rocket::new(&self.library.eval_sources(next.sources()), model);
-        let mut lock = next.lock().clone();
-        match rules {
-            PartRules::Accept(id) => {
-                if let Some(p) = lock.parts.get_mut(id) {
-                    p.rows.clear();
-                }
-            }
-            // A state may come back without a row the project has by now.
-            _ => {
-                for (id, p) in rocket.parts(&lock) {
-                    let held = self.store.lock().parts.get(&id);
-                    if let (PartStatus::Pending, Some(key), Some(held)) = (p.status, &p.key, held)
-                        && let (Some(row), Some(part)) = (held.row(key), lock.parts.get_mut(&id))
-                    {
-                        part.put_row(row.clone());
-                    }
-                }
-            }
-        }
-        if lock != *next.lock() {
-            next.set_lock(lock);
-        }
-
+        let mut rocket = Rocket::new(self.library.eval_sources(next.sources()), model);
+        self.keep_held(next, &mut rocket, rules);
         let wanted = self.wanted(next, &rocket, rules);
         let kernel = Kernel {
             cache: &self.parts.cache,
             pin: self.cad.kernel_pin(),
             worker: None,
         };
-        let left = settle(next, &rocket, &wanted, &kernel)?;
+        let left = settle(next, &mut rocket, &wanted, &kernel)?;
         if !left.is_empty()
             && let Missing::Ask(role) = self.parts.missing
             && !self.unfinished
@@ -564,9 +551,9 @@ impl Session {
             if !dry_run {
                 self.require_writable()?;
             }
-            let keys = rocket.parts(next.lock());
-            let what: Vec<&str> = (wanted.iter())
-                .filter_map(|id| keys.get(id)?.key.as_deref())
+            let uses = rocket.uses(next.lock());
+            let what: Vec<String> = (left.iter())
+                .filter_map(|id| rocket.part(next.lock(), uses.get(id)?).0.key)
                 .collect();
             self.parts.ticket = Some(Box::new(BuildTicket {
                 revision: self.project_revision(),
@@ -584,32 +571,110 @@ impl Session {
             return Err(err(ApiErrorCode::Internal, "parts have to be built first"));
         }
         self.write_parts(next, writes, &rocket);
-        model.parts = rocket.parts(next.lock());
-        Ok(warnings(&left, rules))
+        let is_placed = rocket.placed().next().is_some();
+        if is_placed {
+            // Its mass, its length, where it puts what hangs on it, and the
+            // hash of the model are those of the rows.
+            *model = self.evaluate(next, &EvalOptions::default());
+        } else {
+            model.parts = rocket.parts(next.lock());
+        }
+        let mut said = warnings(&left, rules);
+        if is_placed && *rules == PartRules::Edit {
+            said.extend(self.newly_failed(model));
+        }
+        Ok(said)
     }
 
-    /// The parts a commit has to bring rows for: those it leaves pending that
-    /// were not so before, and the pending parts those are made with.
-    fn wanted(&self, next: &TomlStore, rocket: &Rocket, rules: &PartRules) -> BTreeSet<String> {
-        let now = rocket.parts(next.lock());
-        let pending = |id: &str| (now.get(id)).is_some_and(|p| p.status == PartStatus::Pending);
-        let mut open: Vec<String> = match rules {
-            PartRules::Fill(id) | PartRules::Accept(id) => vec![id.clone()],
-            PartRules::Edit | PartRules::Restore => (now.iter())
-                .filter(|(id, p)| {
-                    let before = self.model.parts.get(*id);
-                    before.is_none_or(|b| b.status != PartStatus::Pending || b.key != p.key)
-                })
-                .map(|(id, _)| id.clone())
-                .collect(),
-        };
-        let mut out = BTreeSet::new();
-        while let Some(id) = open.pop() {
-            if pending(&id) && out.insert(id.clone()) {
-                open.extend(used_parts(next.lock(), &id).map(String::from));
+    /// Brings the rows of `next` in line with what the commit is, before
+    /// anything is built: a state may come back without a row the project has
+    /// by now, and a row that is to be made again has to go.
+    fn keep_held(&self, next: &mut TomlStore, rocket: &mut Rocket, rules: &PartRules) {
+        let mut lock = next.lock().clone();
+        if let PartRules::Accept(rows) = rules {
+            for p in lock.parts.values_mut() {
+                p.rows.retain(|r| !rows.values().any(|k| *k == r.key));
+            }
+        } else {
+            // One row can give another part its key.
+            for _ in 0..=lock.parts.len() {
+                let mut found = false;
+                for used in rocket.uses(&lock).values() {
+                    let p = rocket.part(&lock, used).0;
+                    let held = self.store.lock().parts.get(&used.document);
+                    if let (PartStatus::Pending, Some(key), Some(held)) = (p.status, &p.key, held)
+                        && let Some(row) = held.row(key)
+                        && let Some(part) = lock.parts.get_mut(&used.document)
+                    {
+                        part.put_row(row.clone());
+                        found = true;
+                    }
+                }
+                if !found {
+                    break;
+                }
+                rocket.refresh(&lock);
             }
         }
-        out
+        if lock != *next.lock() {
+            next.set_lock(lock);
+            rocket.refresh(next.lock());
+        }
+    }
+
+    /// What a commit has to bring rows for: everything it leaves pending that
+    /// was not so before.
+    fn wanted(&self, next: &TomlStore, rocket: &Rocket, rules: &PartRules) -> Wanted {
+        match rules {
+            PartRules::Fill(id) => Wanted::Only(BTreeSet::from([id.clone()])),
+            PartRules::Accept(rows) => Wanted::Only(rows.keys().cloned().collect()),
+            PartRules::Edit | PartRules::Restore => {
+                let plain = self.model.parts.iter();
+                let plain = plain.map(|(id, p)| (id.clone(), p.status, p.key.as_ref()));
+                let placed = placed(&self.model)
+                    .map(|(_, p)| (parts::used_by(p).id(), p.status, p.key.as_ref()));
+                let waited: BTreeMap<String, &String> = (plain.chain(placed))
+                    .filter(|(_, status, _)| *status == PartStatus::Pending)
+                    .filter_map(|(id, _, key)| Some((id, key?)))
+                    .collect();
+                let still = (rocket.uses(next.lock()).into_iter()).filter(|(id, used)| {
+                    (waited.get(id))
+                        .is_some_and(|k| rocket.part(next.lock(), used).0.key.as_ref() == Some(*k))
+                });
+                Wanted::AllBut(still.map(|(id, _)| id).collect())
+            }
+        }
+    }
+
+    /// Features that fail at the values the rocket now gives a placed part:
+    /// the edit goes through, as it does for a part that is not placed, but
+    /// the rocket has a part without them.
+    fn newly_failed(&self, model: &EvaluatedModel) -> Vec<String> {
+        let before: BTreeSet<&String> = (placed(&self.model))
+            .filter_map(|(_, p)| p.key.as_ref())
+            .collect();
+        (placed(model))
+            .filter_map(|(id, p)| {
+                let key = p.key.as_ref().filter(|k| !before.contains(k))?;
+                let built =
+                    (self.parts.cache).get(&parts::build_key(key, self.cad.kernel_pin()))?;
+                let failed: Vec<String> = (built.features.iter())
+                    .filter(|r| r.status == FeatureStatus::Failed)
+                    .map(|r| {
+                        let doc = self.store.part(&p.document);
+                        let f = doc.and_then(|d| d.features.iter().find(|f| f.id == r.id));
+                        format!("`{}`", f.map_or(&r.id, |f| &f.name))
+                    })
+                    .collect();
+                (!failed.is_empty()).then(|| {
+                    format!(
+                        "`{id}` places the part `{}`, which at these values comes out without {}",
+                        p.document,
+                        failed.join(", ")
+                    )
+                })
+            })
+            .collect()
     }
 
     /// Puts the part files `next` has and the disk does not into `writes`,
@@ -635,13 +700,26 @@ impl Session {
         }
         if next.text(PART_LOCK).as_ref() != self.known_on_disk(PART_LOCK) {
             let mut lock = next.lock().clone();
-            for (id, p) in rocket.parts(&lock) {
-                // The rows of a pending part may be wanted again: an edit by
-                // hand is often taken back by hand.
-                if let (PartStatus::Current, Some(key)) = (p.status, &p.key)
-                    && let Some(part) = lock.parts.get_mut(&id)
-                {
-                    part.keep_rows(&BTreeSet::from([key.as_str()]));
+            let mut keys: BTreeMap<String, Option<BTreeSet<String>>> = BTreeMap::new();
+            for used in rocket.uses(&lock).into_values() {
+                let p = rocket.part(&lock, &used).0;
+                let of = keys
+                    .entry(used.document)
+                    .or_insert_with(|| Some(BTreeSet::new()));
+                match (p.status, p.key) {
+                    (PartStatus::Current, Some(key)) => {
+                        if let Some(keys) = of {
+                            keys.insert(key);
+                        }
+                    }
+                    // The rows of a pending part may be wanted again: an edit
+                    // by hand is often taken back by hand.
+                    _ => *of = None,
+                }
+            }
+            for (id, keys) in keys {
+                if let (Some(keys), Some(part)) = (keys, lock.parts.get_mut(&id)) {
+                    part.keep_rows(&keys.iter().map(String::as_str).collect());
                 }
             }
             if lock != *next.lock() {
@@ -688,6 +766,14 @@ pub(super) fn is_part_file(path: &str) -> bool {
         source_kind(path),
         Some(SourceKind::Part | SourceKind::PartLock)
     )
+}
+
+/// The components of `model` that place a custom part.
+fn placed(model: &EvaluatedModel) -> impl Iterator<Item = (&str, &PlacedPart)> {
+    model.components.iter().filter_map(|c| match &c.shape {
+        EvalShape::Part(p) => Some((c.id.as_str(), &**p)),
+        _ => None,
+    })
 }
 
 /// The parts `id` is made with.

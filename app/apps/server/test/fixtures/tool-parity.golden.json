@@ -10,7 +10,7 @@
     {
       "name": "component_add",
       "title": "Add component",
-      "input": "sha256:c6529fd722fb7b1f8ce8583d447bccfb2351e2f4f76fede6080e1fd5a5a075de",
+      "input": "sha256:798ca32cc4ee98270c66f2179d03a72caeabb97bedd0a9e2b589dd274fdd6e39",
       "output": "sha256:581eb699e5981eb6ef61f7a9237efaa08d23c25d9aad1f806c0e26467fbe0375"
     },
     {
@@ -47,7 +47,7 @@
       "name": "history_compare",
       "title": "Compare versions",
       "input": "sha256:b4842b2d340e5bdc4e39cd7343809ddc0221338c616c07c531749c79cc0e959a",
-      "output": "sha256:655ed75b87eb1c63f1a487945042400b463feee7457ea99e15e3a0551f858bc6"
+      "output": "sha256:5b2d896c25e16c485853920dbdd33dc82ab046b60d7c5dc17747ac485a38bd61"
     },
     {
       "name": "history_list",
@@ -107,7 +107,7 @@
       "name": "model_get",
       "title": "Read model",
       "input": "sha256:6e0cc4f399c735c8daf645d19b095ab5dc8301ba01b6303d9134945cbf94c3b0",
-      "output": "sha256:1232ebb5c0559bf00338a2478b34dd5f99d3125cb0c527a22801868e791fccce"
+      "output": "sha256:116a15d53ceeda426dcd97589c05362797f8cb3a883d8a5e9ad03e5886f9fbdb"
     },
     {
       "name": "model_patch",
@@ -149,7 +149,7 @@
       "name": "part_list",
       "title": "List custom parts",
       "input": "sha256:cac1adab0c3847ef0a5398c75a5b4d02ecc0ba180941e7180731999e5386207b",
-      "output": "sha256:4ab486a3112eac53591b2214730f798221f25a9cc5285d73992c2f30593c64dc"
+      "output": "sha256:7d45bd1f8a11ea506984ef93e733790c3cda2bc474cc9f0b0a5fe82a03243f7d"
     },
     {
       "name": "part_measure",
@@ -185,7 +185,7 @@
       "name": "render",
       "title": "Render view",
       "input": "sha256:7493b76efdb0f6dac951f9e97b38d0afb946edb64b5a99f5feb064923c8f78b3",
-      "output": "sha256:27101779358403d683ebdf6f39af534038a983f6dd3a76057b0a158681e5bf0b"
+      "output": "sha256:3d879c4afb2e532960ece58df1b2125baf04f3d5252bacfc93a27b90f8ad15b6"
     },
     {
       "name": "render_picture",

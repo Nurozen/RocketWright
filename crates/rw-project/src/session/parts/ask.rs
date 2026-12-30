@@ -11,12 +11,12 @@ use std::sync::Arc;
 
 use rw_api::{ApiError, ApiErrorCode};
 use rw_model::EvalOptions;
-use rw_model::parts::Rocket;
+use rw_model::parts::{PartUse, Rocket};
 use rw_part::document::PartDoc;
 use rw_part::worker::{BuildPart, Call, PartBuilt};
 
-use super::settle::{request, source};
-use super::{BuildTicket, Missing, PartRules, Session, Task, err, with_hint};
+use super::settle::{Kernel, Wanted, request, settle, source};
+use super::{BuildTicket, Missing, Session, Task, err, with_hint};
 use crate::cad::CadAnswer;
 
 /// A part as it is, or as an edit would leave it.
@@ -59,24 +59,26 @@ impl Session {
             next.set_lock(lock);
         }
         self.refuse_cycle(&next)?;
-        // A row says nothing of names or features: it is the answer itself
-        // that is wanted.
-        let mut lock = next.lock().clone();
-        if let Some(p) = lock.parts.get_mut(id) {
-            p.rows.clear();
-        }
-        next.set_lock(lock);
         let model = self.evaluate(&next, &EvalOptions::default());
-        let rocket = Rocket::new(&self.library.eval_sources(next.sources()), &model);
-        let (part, _) = rocket.part(next.lock(), id);
+        let mut rocket = Rocket::new(self.library.eval_sources(next.sources()), &model);
+        let used = PartUse::plain(id);
+        // What it is made with first: that may give it another key.
+        let first = Wanted::Only(rocket.needs(next.lock(), &used));
+        let kernel = Kernel {
+            cache: &self.parts.cache,
+            pin: self.cad.kernel_pin(),
+            worker: None,
+        };
+        settle(&mut next, &mut rocket, &first, &kernel)?;
+        let (part, _) = rocket.part(next.lock(), &used);
         let Some(key) = part.key else {
             return Err(cyclic(id));
         };
         let pin = self.cad.kernel_pin().to_owned();
-        let Some(request) = request(&next, &rocket, id, &key, &pin) else {
+        let Some(request) = request(&next, &rocket, &used, &key, &pin) else {
             return Err(err(ApiErrorCode::Internal, format!("`{id}` is gone")));
         };
-        let unresolved = source(&next, &rocket, id).map_or_else(Vec::new, |s| s.unresolved);
+        let unresolved = source(&next, &rocket, &used).map_or_else(Vec::new, |s| s.unresolved);
         let looked = |built| Looked {
             built,
             values: request.part.values.clone(),
@@ -89,7 +91,9 @@ impl Session {
         if gave_up == GaveUp::IsAnAnswer && self.parts.cache.fault(&request.key).is_some() {
             return Ok(looked(None));
         }
-        let wanted = self.wanted(&next, &rocket, &PartRules::Fill(id.to_owned()));
+        // A row says nothing of names or features: it is the answer itself
+        // that is wanted.
+        let wanted = Wanted::Answer(id.to_owned());
         let what = format!("build {}", request.key);
         Err(self.leave(
             what,

@@ -1332,7 +1332,8 @@
       "streamer",
       "shock_cord",
       "mass_component",
-      "tank"
+      "tank",
+      "part"
     ],
     "roots": [
       "nose_cone",
@@ -1358,7 +1359,8 @@
       "streamer": "inner",
       "shock_cord": "inner",
       "mass_component": "inner",
-      "tank": "inner"
+      "tank": "inner",
+      "part": "inner"
     },
     "rules": [
       {
@@ -1386,7 +1388,8 @@
           "freeform_fin_set",
           "tube_fin_set",
           "launch_lug",
-          "rail_button"
+          "rail_button",
+          "part"
         ]
       },
       {
@@ -1407,7 +1410,8 @@
           "parachute",
           "streamer",
           "shock_cord",
-          "mass_component"
+          "mass_component",
+          "part"
         ]
       },
       {

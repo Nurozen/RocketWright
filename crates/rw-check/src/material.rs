@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rw_mass::inactive_members;
-use rw_model::components::material::density_kind;
+use rw_model::components::material::density_needed;
 use rw_model::{Diagnostic, EvalComponent, EvaluatedModel, diag as model_diag};
 
 /// The parts an override leaves with a mass, worked out in the order
@@ -56,8 +56,8 @@ fn mass_overridden<'a>(model: &'a EvaluatedModel, skip: &BTreeSet<&'a str>) -> B
         .collect()
 }
 
-/// `RW-W004` per part that needs a material and has none. Mass components carry
-/// their own mass, a cut takes its parent's density, a part under a mass
+/// `RW-W004` per part that needs a material and has none. Mass components, and
+/// custom parts with a stated mass, carry their own, a cut takes its parent's density, a part under a mass
 /// override gets its mass from that, and a part whose stage is switched off
 /// does not fly at all.
 pub(crate) fn missing_material_diags(model: &EvaluatedModel) -> Vec<Diagnostic> {
@@ -69,7 +69,7 @@ pub(crate) fn missing_material_diags(model: &EvaluatedModel) -> Vec<Diagnostic> 
         .filter(|c| c.material.is_none() && !c.cut && !overridden.contains(c.id.as_str()))
         .filter(|c| !skip.contains(c.id.as_str()))
         .filter_map(|c| {
-            let kind = density_kind(c.component_type())?;
+            let kind = density_needed(&c.shape)?;
             Some(
                 Diagnostic::new(
                     model_diag::W_MATERIAL_MISSING,

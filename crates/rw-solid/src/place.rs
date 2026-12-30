@@ -14,6 +14,7 @@ use rw_model::EvalShape;
 
 use crate::error::{SolidError, SolidErrorKind};
 use crate::plan::BED_GAP_MM;
+use crate::produce::no_solid;
 use crate::tree::{Bbox, IDENTITY, Mat34, Node, bounds, compose, quarter_turns_y, translation};
 
 /// The frame a file's solids are written in.
@@ -78,9 +79,10 @@ pub fn rest_for(shape: &EvalShape) -> Result<Rest, SolidError> {
         EvalShape::Parachute { .. }
         | EvalShape::Streamer { .. }
         | EvalShape::ShockCord { .. }
-        | EvalShape::MassComponent { .. } => Err(SolidError::new(
+        | EvalShape::MassComponent { .. }
+        | EvalShape::Part(_) => Err(SolidError::new(
             SolidErrorKind::NotExportable,
-            format!("a {} has no solid to export", shape.component_type().name()),
+            no_solid(shape),
         )),
     }
 }

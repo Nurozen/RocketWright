@@ -59,9 +59,10 @@ function schemaFields(kind: string): string[] {
 }
 
 describe("every schema field has a control", () => {
-  it("covers all 19 kinds", () => {
+  // A custom part is edited in its document.
+  it("covers all 19 kinds the rocket itself defines", () => {
     expect(PART_KINDS).toHaveLength(19);
-    expect(CONTAINMENT.kinds.toSorted()).toEqual([...PART_KINDS].toSorted());
+    expect(CONTAINMENT.kinds.toSorted()).toEqual([...PART_KINDS, "part"].toSorted());
   });
 
   it.each(PART_KINDS)("%s", (kind) => {

@@ -39,7 +39,8 @@ export const CONTAINMENT: ContainmentTable = {
     "streamer",
     "shock_cord",
     "mass_component",
-    "tank"
+    "tank",
+    "part"
   ],
   "roots": [
     "nose_cone",
@@ -65,7 +66,8 @@ export const CONTAINMENT: ContainmentTable = {
     "streamer": "inner",
     "shock_cord": "inner",
     "mass_component": "inner",
-    "tank": "inner"
+    "tank": "inner",
+    "part": "inner"
   },
   "rules": [
     {
@@ -93,7 +95,8 @@ export const CONTAINMENT: ContainmentTable = {
         "freeform_fin_set",
         "tube_fin_set",
         "launch_lug",
-        "rail_button"
+        "rail_button",
+        "part"
       ]
     },
     {
@@ -114,7 +117,8 @@ export const CONTAINMENT: ContainmentTable = {
         "parachute",
         "streamer",
         "shock_cord",
-        "mass_component"
+        "mass_component",
+        "part"
       ]
     },
     {

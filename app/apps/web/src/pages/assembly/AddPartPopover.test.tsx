@@ -61,9 +61,9 @@ const flush = () => act(async () => {
 });
 
 describe("AddPartPalette", () => {
-  it("shows a tile for every kind in the schema", () => {
+  it("shows a tile for every kind that needs no document", () => {
     render(<AddPartPalette components={parts} selected={[]} onAdd={async () => {}} onDone={() => {}} library={library} />);
-    const kinds = Object.keys(SCHEMA_META["Component"]!.variants!);
+    const kinds = Object.keys(SCHEMA_META["Component"]!.variants!).filter((k) => k !== "part");
     expect(document.querySelectorAll(".rw-add-part__tile")).toHaveLength(kinds.length);
     expect(tile("Nose cone")).toBeDefined();
     expect(tile("Trapezoidal fin set")).toBeDefined();

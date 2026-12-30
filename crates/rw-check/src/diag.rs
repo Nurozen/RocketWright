@@ -33,6 +33,8 @@ codes! {
     W_LOW_THRUST_TO_WEIGHT = "RW-W102", "low-thrust-to-weight", Warning, "The liftoff thrust-to-weight ratio is below 5.";
     W_MOTOR_SUBSTITUTED = "RW-W103", "motor-substituted", Warning, "An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor.";
     W_FIN_TAB_SHORT = "RW-W150", "fin-tab-short", Warning, "A fin tab is shallower than the body wall, so it does not reach through it.";
+    W_PART_PENDING = "RW-W151", "part-not-built", Warning, "A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing.";
+    W_PART_DRAG = "RW-W152", "part-drag", Warning, "A custom part is placed on the outside of the airframe, and its drag is not modelled.";
     W_NO_DEPLOYMENT = "RW-W250", "recovery-never-deploys", Warning, "A parachute or streamer deploys in no configuration: its event is `never` everywhere, or `ejection` with only plugged motors (no `delay`).";
 }
 

@@ -9,7 +9,8 @@ use std::f64::consts::PI;
 
 use rw_model::{
     AnchorKind, Component, ComponentType, DeployEvent, EvalComponent, EvalShape, EvaluatedModel,
-    Geodetic, IgnitionEvent, InstancePattern, IntegratorKind, MassRole, SeparationEvent,
+    Geodetic, IgnitionEvent, InstancePattern, IntegratorKind, MassRole, PlacedPart,
+    SeparationEvent,
 };
 use rw_motor::ThrustCurve;
 
@@ -57,7 +58,9 @@ fn tag(t: ComponentType) -> Option<&'static str> {
         T::Parachute => "parachute",
         T::Streamer => "streamer",
         T::ShockCord => "shockcord",
-        T::MassComponent => "masscomponent",
+        // The format has no part of any shape: its mass is written, where it
+        // is.
+        T::MassComponent | T::Part => "masscomponent",
         T::Tank => return None,
     })
 }
@@ -96,6 +99,12 @@ fn finish_name(roughness: f64) -> &'static str {
         .map_or("normal", |x| x.0)
 }
 
+/// A mass and where it is, in the body frame.
+struct Lump {
+    mass: f64,
+    cg: [f64; 3],
+}
+
 struct Ctx<'a> {
     model: &'a EvaluatedModel,
     source: &'a BTreeMap<String, Component>,
@@ -120,6 +129,44 @@ impl Ctx<'_> {
         };
         let Some(d) = density else { return };
         w.leaf(el, &[("type", kind.into()), ("density", fmt_num(d))], key);
+    }
+
+    /// What every copy of a custom part weighs together, and where. The
+    /// format has nothing of such a shape: a mass object stands in for it,
+    /// and the export says so.
+    fn part_lump(&mut self, c: &EvalComponent, p: &PlacedPart) -> Lump {
+        let density = (c.material.as_deref())
+            .and_then(|m| self.model.materials.get(m))
+            .and_then(|m| m.density);
+        let one = p.copy_mass(density).unwrap_or(0.0);
+        let copies = c.instances.len().max(1) as f64;
+        let origin = p.origin(c.x_fore);
+        let center = p.solid.as_ref().map_or([0.0; 3], |s| s.center);
+        let at = [0, 1, 2].map(|k| origin[k] + center[k]);
+        let mut cg = [0.0; 3];
+        let still = [(0.0, [0.0; 3])];
+        let placed = c.instances.iter().map(|i| (i.roll, i.offset));
+        for (roll, offset) in placed.chain(still).take(copies as usize) {
+            let (s, k) = (c.roll + roll).sin_cos();
+            let (y, z) = (at[1] + c.radial, at[2]);
+            let p = [at[0], k * y - s * z, s * y + k * z];
+            for n in 0..3 {
+                cg[n] += (p[n] + offset[n]) / copies;
+            }
+        }
+        self.out.approximated.push(if p.solid.is_some() {
+            format!("{}: custom part written as a mass object", c.id)
+        } else {
+            format!(
+                "{}: custom part written as a mass object without its size, because it is \
+                 not built yet",
+                c.id
+            )
+        });
+        Lump {
+            mass: one * copies,
+            cg,
+        }
     }
 
     fn deploy_for(&self, w: &mut Writer, c: &EvalComponent) {
@@ -256,31 +303,48 @@ impl Ctx<'_> {
         if let Some(r) = c.roughness {
             w.leaf("finish", &[], finish_name(r));
         }
-        if let Some(o) = &c.overrides {
-            if let Some(m) = o.mass {
+        let part = match &c.shape {
+            EvalShape::Part(p) => Some(self.part_lump(c, p)),
+            _ => None,
+        };
+        // A mass object weighs at the middle of its length; a part does not.
+        let own_cg = part.as_ref().map(|l| l.cg[0]);
+        let given = c.overrides.as_ref();
+        if given.is_some() || own_cg.is_some() {
+            if let Some(m) = given.and_then(|o| o.mass) {
                 w.num("overridemass", m);
             }
-            if let Some(cg) = o.cg {
+            if let Some(cg) = given.and_then(|o| o.cg).or(own_cg) {
                 w.num("overridecg", cg - c.x_fore);
             }
-            if let Some(cd) = o.cd {
+            if let Some(cd) = given.and_then(|o| o.cd) {
                 w.num("overridecd", cd);
             }
             w.leaf(
                 "overridesubcomponents",
                 &[],
-                if o.subtree { "true" } else { "false" },
+                if given.is_some_and(|o| o.subtree) {
+                    "true"
+                } else {
+                    "false"
+                },
             );
         }
         let surface = c.containment == AnchorKind::Surface;
-        if surface && c.roll != 0.0 {
+        if surface && c.roll != 0.0 && part.is_none() {
             w.leaf(
                 "angleoffset",
                 &[("method", "relative".into())],
                 &fmt_num(c.roll * 180.0 / PI),
             );
         }
-        if c.containment == AnchorKind::Inner {
+        if let Some([_, y, z]) = part.as_ref().map(|l| l.cg) {
+            let r = y.hypot(z);
+            if r > 1e-9 {
+                w.num("radialposition", r);
+                w.num("radialdirection", z.atan2(y) * 180.0 / PI);
+            }
+        } else if c.containment == AnchorKind::Inner {
             if c.radial != 0.0 {
                 w.num("radialposition", c.radial);
             }
@@ -566,6 +630,12 @@ impl Ctx<'_> {
                     Some(MassRole::Ballast | MassRole::Other) => "masscomponent",
                 };
                 w.leaf("masscomponenttype", &[], r);
+            }
+            EvalShape::Part(p) => {
+                w.num("packedlength", p.length());
+                w.num("packedradius", p.reach());
+                w.num("mass", part.map_or(0.0, |l| l.mass));
+                w.leaf("masscomponenttype", &[], "masscomponent");
             }
             EvalShape::Tank { .. } => {}
         }

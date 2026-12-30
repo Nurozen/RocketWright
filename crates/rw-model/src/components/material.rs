@@ -51,7 +51,31 @@ pub const fn density_kind(t: ComponentType) -> Option<DensityKind> {
         ComponentType::Parachute | ComponentType::Streamer => Some(DensityKind::Surface),
         ComponentType::ShockCord => Some(DensityKind::Line),
         ComponentType::MassComponent => None,
-        _ => Some(DensityKind::Bulk),
+        ComponentType::NoseCone
+        | ComponentType::BodyTube
+        | ComponentType::Transition
+        | ComponentType::TrapezoidalFinSet
+        | ComponentType::EllipticalFinSet
+        | ComponentType::FreeformFinSet
+        | ComponentType::TubeFinSet
+        | ComponentType::InnerTube
+        | ComponentType::Coupler
+        | ComponentType::CenteringRing
+        | ComponentType::Bulkhead
+        | ComponentType::EngineBlock
+        | ComponentType::LaunchLug
+        | ComponentType::RailButton
+        | ComponentType::Tank
+        | ComponentType::Part => Some(DensityKind::Bulk),
+    }
+}
+
+/// [`density_kind`] of one component: `None` as well for a custom part whose
+/// mass is stated.
+pub fn density_needed(shape: &EvalShape) -> Option<DensityKind> {
+    match shape {
+        EvalShape::Part(p) if p.mass.is_some() => None,
+        s => density_kind(s.component_type()),
     }
 }
 
@@ -113,7 +137,7 @@ pub(crate) fn check(
     e: &EvalComponent,
     materials: &BTreeMap<String, EvalMaterial>,
 ) {
-    if let (Some(name), Some(kind)) = (&src.material, density_kind(e.component_type())) {
+    if let (Some(name), Some(kind)) = (&src.material, density_needed(&e.shape)) {
         check_ref(chk, "material", name, kind, materials);
     }
     if let EvalShape::Parachute {

@@ -391,6 +391,15 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
           "outlet"
         ],
         "ref": "Tank"
+      },
+      "part": {
+        "anchors": [
+          "fore",
+          "aft",
+          "mid",
+          "cg"
+        ],
+        "ref": "CustomPart"
       }
     }
   },
@@ -479,6 +488,16 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       },
       "thickness": {
         "unitDimension": "length",
+        "expr": true
+      }
+    }
+  },
+  "CustomPart": {
+    "uiGroup": "Geometry",
+    "fields": {
+      "mass": {
+        "uiGroup": "Mass",
+        "unitDimension": "mass",
         "expr": true
       }
     }
@@ -1540,6 +1559,32 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       },
       "max": {
         "unitDimension": "length"
+      }
+    }
+  },
+  "PartSolid": {
+    "fields": {
+      "volume": {
+        "unitDimension": "volume"
+      },
+      "area": {
+        "unitDimension": "area"
+      },
+      "center": {
+        "unitDimension": "length"
+      },
+      "min": {
+        "unitDimension": "length"
+      },
+      "max": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "PlacedPart": {
+    "fields": {
+      "mass": {
+        "unitDimension": "mass"
       }
     }
   },

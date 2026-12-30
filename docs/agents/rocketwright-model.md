@@ -375,6 +375,7 @@ as `name`, `material`, `finish`, `appearance`, `instances`, `override`, and
 | `shock_cord` | `attach` | inner of `nose_cone`, `body_tube`, `transition`, `inner_tube`, `coupler` | `cord_length` (length), `packed_length` (length), `packed_diameter` (length) |
 | `mass_component` | `fore` `aft` `cg` | inner of `nose_cone`, `body_tube`, `transition`, `inner_tube`, `coupler` | `mass` (mass), `length` (length) |
 | `tank` | `fore` `aft` `inner` `outlet` | inner of `body_tube`, `coupler` | `length` (length), `od` (length), `wall` (length), `end_cap` |
+| `part` | `fore` `aft` `mid` `cg` | surface of `nose_cone`, `body_tube`, `transition`; inner of `nose_cone`, `body_tube`, `transition`, `inner_tube`, `coupler` | `document` |
 <!-- /generated:components -->
 
 Fin sets (`trapezoidal_fin_set`, `elliptical_fin_set`, `freeform_fin_set`)
@@ -1246,7 +1247,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E054` | `attach-cycle` | error | Components attach to each other in a cycle. |
 | `RW-E055` | `stage-invalid` | error | A `[stage]` names a component that is not on the body chain, or its `override` does not cover the whole stage (`subtree = true`, no `cd`). |
 | `RW-E056` | `instances-invalid` | error | An `instances` pattern is missing its spacing, scale, or a known preset. |
-| `RW-E057` | `cut-invalid` | error | A `cut` component has no parent to cut from. |
+| `RW-E057` | `cut-invalid` | error | A `cut` component has no parent to cut from, or is a custom part, which cannot be a cut. |
 | `RW-E059` | `config-invalid` | error | A configuration names an unknown mount, stage, or recovery component. |
 | `RW-E060` | `sim-unknown-config` | error | A simulation names a configuration that does not exist. |
 | `RW-E061` | `geometry-invalid` | error | A component dimension is out of range: a length that must be positive is not, an inner diameter is not below the outer, or a part does not fit its own shape. |
@@ -1266,6 +1267,9 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E076` | `part-bad-id` | error | An id in a part document, or the name of its file, is not spelt as ids are. |
 | `RW-E077` | `part-value-range` | error | A number in a part document lies outside the range its field allows. |
 | `RW-E078` | `part-cycle` | error | Parts use one another in a circle, so none of them can be built first. |
+| `RW-E080` | `part-unknown` | error | A `part` component names a part document that is not in the project. |
+| `RW-E081` | `part-param-unknown` | error | A `part` component gives a value to a parameter its document does not have. |
+| `RW-E082` | `part-place-cycle` | error | A `part` component is made with a component whose place depends on the part itself. |
 | `RW-E100` | `no-reference-diameter` | error | The model has no reference diameter, so stability margins cannot be computed. |
 | `RW-E101` | `unstable` | error | The CP is forward of the CG at liftoff or during the burn (negative stability margin). |
 | `RW-E150` | `coupler-fit` | error | A coupler or shoulder is wider than the inner diameter of the tube it slides into. |
@@ -1297,6 +1301,8 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W102` | `low-thrust-to-weight` | warning | The liftoff thrust-to-weight ratio is below 5. |
 | `RW-W103` | `motor-substituted` | warning | An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor. |
 | `RW-W150` | `fin-tab-short` | warning | A fin tab is shallower than the body wall, so it does not reach through it. |
+| `RW-W151` | `part-not-built` | warning | A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing. |
+| `RW-W152` | `part-drag` | warning | A custom part is placed on the outside of the airframe, and its drag is not modelled. |
 | `RW-W210` | `fluid-model-missing` | warning | A liquid engine has no `fluid_model`, so its tank and feed analysis cannot run (missing input). |
 | `RW-W211` | `feed-bc-missing` | warning | A feed-graph edge has no boundary condition `bc` (open, closed, check_valve, orifice) (missing input). |
 | `RW-W212` | `engine-input-missing` | warning | A liquid engine lacks an input its design needs (nozzle area ratio or exit pressure, L*, contraction ratio, injector pressure drop, or a tank's fluid, pressure, pressurant, geometry, or fill) (missing input). |

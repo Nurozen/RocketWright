@@ -166,7 +166,8 @@
         "streamer",
         "shock_cord",
         "mass_component",
-        "tank"
+        "tank",
+        "part"
       ],
       "description": "The component kind as a plain tag (`\"nose_cone\"`, ...)."
     },

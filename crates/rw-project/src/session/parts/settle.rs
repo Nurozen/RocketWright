@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rw_model::expr::{ExprError, ExprErrorKind};
-use rw_model::parts::{self, Rocket, rounded};
+use rw_model::parts::{self, PartLock, PartUse, Rocket, rounded};
 use rw_model::{PartFrame, PartRow, PartStatus};
 use rw_part::document::{QuantityKind, format, path_of};
 use rw_part::worker::{BuildPart, Call, DeadlineClass, Output, PartBuilt, PartSource, PartSummary};
@@ -77,27 +77,50 @@ fn bad_reply(message: impl Into<String>) -> CadError {
     CadError::new(CadErrorCode::BadReply, message)
 }
 
-/// Gives every part of `wanted` that has none its row, in the order they are
-/// made from one another. Returns the parts nobody could be asked for.
+/// What a settle brings rows for, by [`PartUse::id`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Wanted {
+    /// These, as far as they are pending, and what they need.
+    Only(BTreeSet<String>),
+    /// All that is pending by then but these, unless another one needs them.
+    /// More may be pending in the end than at the start: a build that adds
+    /// records changes the key of every use of its document.
+    AllBut(BTreeSet<String>),
+    /// The kernel's own answer about this one, row or no row, and what it
+    /// needs.
+    Answer(String),
+}
+
+impl Wanted {
+    fn names(&self, id: &String) -> bool {
+        match self {
+            Wanted::Only(ids) => ids.contains(id),
+            Wanted::AllBut(ids) => !ids.contains(id),
+            Wanted::Answer(a) => a == id,
+        }
+    }
+}
+
+/// A build is gone through again when a later one changed its key, but not for
+/// ever.
+const ROUNDS: u32 = 2;
+
+/// Gives everything `wanted` its row, each after what it needs. `rocket`
+/// follows: a placed part has its length from its row, and may hold what
+/// another part is made with. Returns the uses nobody could be asked for.
 pub(super) fn settle(
     store: &mut TomlStore,
-    rocket: &Rocket,
-    wanted: &BTreeSet<String>,
+    rocket: &mut Rocket,
+    wanted: &Wanted,
     kernel: &Kernel<'_>,
 ) -> Result<Vec<String>, Fault> {
     let mut left: Vec<String> = Vec::new();
-    for id in parts::order(store.lock()).ids {
-        if !wanted.contains(&id) {
-            continue;
-        }
-        // Looked up now: the parts it is made with have their records.
-        let (part, _) = rocket.part(store.lock(), &id);
-        let (PartStatus::Pending, Some(key)) = (part.status, &part.key) else {
-            continue;
-        };
-        let waits = used_parts(store.lock(), &id).any(|u| left.iter().any(|l| l == u));
-        let request = (!waits)
-            .then(|| request(store, rocket, &id, key, kernel.pin))
+    let mut rounds: BTreeMap<String, u32> = BTreeMap::new();
+    while let Some(Next { id, used, key }) = next(store.lock(), rocket, wanted, &rounds, &left) {
+        *rounds.entry(id.clone()).or_default() += 1;
+        let needs = rocket.needs(store.lock(), &used);
+        let request = (!left.iter().any(|l| needs.contains(l)))
+            .then(|| request(store, rocket, &used, &key, kernel.pin))
             .flatten();
         let fault = |error| Fault {
             part: Some(id.clone()),
@@ -114,26 +137,77 @@ pub(super) fn settle(
             left.push(id);
             continue;
         };
-        file(store, rocket, &id, &built, kernel).map_err(|e| {
+        file(store, rocket, &used, &built, kernel).map_err(|e| {
             // An answer that cannot be used is no better the next time.
             kernel.cache.note_fault(&asked, e.to_string());
             fault(e)
         })?;
+        rocket.refresh(store.lock());
     }
     Ok(left)
 }
 
-/// What to send for the part `id` with the row key `key`. `None` when its
-/// document is not at hand.
+struct Next {
+    id: String,
+    used: PartUse,
+    key: String,
+}
+
+/// The next one to build. A document as it is comes before its placed values,
+/// so that they find its records.
+fn next(
+    lock: &PartLock,
+    rocket: &Rocket,
+    wanted: &Wanted,
+    rounds: &BTreeMap<String, u32>,
+    left: &[String],
+) -> Option<Next> {
+    let uses = rocket.uses(lock);
+    let mut keys: BTreeMap<&String, String> = BTreeMap::new();
+    for (id, u) in &uses {
+        let part = rocket.part(lock, u).0;
+        let asked = *wanted == Wanted::Answer(id.clone()) && !rounds.contains_key(id);
+        if asked || part.status == PartStatus::Pending {
+            keys.extend(part.key.map(|k| (id, k)));
+        }
+    }
+    let mut open: Vec<String> = (keys.keys())
+        .filter(|id| wanted.names(id))
+        .map(|id| (*id).clone())
+        .collect();
+    let mut todo: BTreeSet<String> = BTreeSet::new();
+    while let Some(id) = open.pop() {
+        if keys.contains_key(&id) && !todo.contains(&id) {
+            open.extend(rocket.needs(lock, &uses[&id]));
+            todo.insert(id);
+        }
+    }
+    todo.retain(|id| !left.contains(id) && rounds.get(id).is_none_or(|n| *n < ROUNDS));
+    let order = parts::order(lock).ids;
+    let plain = order.iter().filter(|id| todo.contains(*id));
+    let placed = todo.iter().filter(|id| !order.contains(id));
+    let mut all = plain.chain(placed).peekable();
+    let first = all.peek().copied()?;
+    let ready = |id: &&String| rocket.needs(lock, &uses[*id]).is_disjoint(&todo);
+    let id = all.find(ready).unwrap_or(first);
+    Some(Next {
+        id: id.clone(),
+        used: uses[id].clone(),
+        key: keys.remove(id)?,
+    })
+}
+
+/// What to send for `used` with the row key `key`. `None` when its document is
+/// not at hand.
 pub(super) fn request(
     store: &TomlStore,
     rocket: &Rocket,
-    id: &str,
+    used: &PartUse,
     key: &str,
     pin: &str,
 ) -> Option<BuildPart> {
     let mut made_with = BTreeSet::new();
-    let mut open = vec![id.to_owned()];
+    let mut open = vec![used.document.clone()];
     while let Some(p) = open.pop() {
         for u in used_parts(store.lock(), &p) {
             if made_with.insert(u.to_owned()) {
@@ -143,11 +217,11 @@ pub(super) fn request(
     }
     Some(BuildPart {
         key: parts::build_key(key, pin),
-        part: source(store, rocket, id)?.source,
+        part: source(store, rocket, used)?.source,
         // One that is not in the project fails the feature that names it.
         uses: (parts::order(store.lock()).ids.iter())
             .filter(|u| made_with.contains(*u))
-            .filter_map(|u| source(store, rocket, u))
+            .filter_map(|u| source(store, rocket, &PartUse::plain(u)))
             .map(|s| s.source)
             .collect(),
     })
@@ -159,18 +233,23 @@ pub(super) struct Source {
     pub unresolved: Vec<(String, ExprError)>,
 }
 
-pub(super) fn source(store: &TomlStore, rocket: &Rocket, id: &str) -> Option<Source> {
+pub(super) fn source(store: &TomlStore, rocket: &Rocket, used: &PartUse) -> Option<Source> {
+    let id = used.document.as_str();
     let doc = store.part(id)?;
     let header = store.lock().parts.get(id)?;
     let fields = doc.values();
     let texts: Vec<String> = fields.iter().map(|(_, _, v)| v.to_string()).collect();
     let numbers = rocket.values(
         header,
+        &used.values,
         (fields.iter().zip(&texts)).map(|((_, q, _), t)| (t.as_str(), q.dimension())),
     );
     let mut values = BTreeMap::new();
     let mut unresolved = Vec::new();
     for ((at, quantity, _), si) in fields.iter().zip(numbers) {
+        // The document's own value is not the one that is built.
+        let given = (used.values.iter()).find(|(p, _)| *at == format!("/params/{p}/value"));
+        let si = given.map_or(si, |(_, v)| Ok(v.value));
         let v = match si {
             Ok(x) => in_document_units(*quantity, x),
             Err(e) => {
@@ -213,14 +292,25 @@ fn in_document_units(quantity: QuantityKind, si: f64) -> f64 {
 fn file(
     store: &mut TomlStore,
     rocket: &Rocket,
-    id: &str,
+    used: &PartUse,
     built: &PartBuilt,
     kernel: &Kernel<'_>,
 ) -> Result<(), CadError> {
-    if !built.records.is_empty() {
+    let id = used.document.as_str();
+    // The document has one record of a feature, made at its own values. Placed
+    // values may add one, and never change one: two uses would take turns.
+    let has = |f: &str| {
+        let mut features = store.part(id).into_iter().flat_map(|d| &d.features);
+        features.any(|x| x.id == f && x.record.is_some())
+    };
+    let records: Vec<_> = (built.records.iter())
+        .filter(|(f, _)| used.values.is_empty() || !has(f))
+        .collect();
+    let recorded = !records.is_empty();
+    if recorded {
         let mut doc = (store.part(id).cloned())
             .ok_or_else(|| bad_reply(format!("{} is gone", path_of(id))))?;
-        for (feature, record) in &built.records {
+        for (feature, record) in records {
             let f = doc.feature_mut(feature).ok_or_else(|| {
                 bad_reply(format!(
                     "the worker recorded a feature `{feature}` that is not in the part"
@@ -239,11 +329,11 @@ fn file(
             store.set_lock(lock);
         }
     }
-    let (part, inputs) = rocket.part(store.lock(), id);
+    let (part, inputs) = rocket.part(store.lock(), used);
     let key = part
         .key
         .ok_or_else(|| bad_reply(format!("`{id}` has no key")))?;
-    if !built.records.is_empty() {
+    if recorded {
         // The same state is asked for under this key from now on.
         let plain = PartBuilt {
             records: BTreeMap::new(),

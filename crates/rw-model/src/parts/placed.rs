@@ -1,0 +1,328 @@
+//! Custom parts in the rocket: what a component of `type = "part"` comes to,
+//! and in what order components are placed so that it can be worked out.
+//!
+//! A part's row may depend on the shape and place of other components
+//! ([`super::USES_COMPONENT`]), and its own length moves what is attached to
+//! it. So a component a part is made with is placed before the part, as an
+//! attachment is placed before what hangs on it. A part that hangs on
+//! something it is also cut with has no place to start from: it is `cyclic`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use rw_units::QtyRaw;
+use serde_json::Value;
+
+use super::{Overrides, PartLock, Resolver, USES_COMPONENT, USES_PART, digest, rounded};
+use crate::attach::Tree;
+use crate::diag::{self, Diagnostic};
+use crate::expr::Val;
+use crate::shape::Fields;
+use crate::types::{
+    Component, ComponentKind, CustomPart, EvalComponent, EvalInstance, EvalParam, EvalShape,
+    ParamValue, PartStatus, PlacedPart,
+};
+
+/// What a component looks like to a part that is made with it: its shape and
+/// place, and the components that cut it.
+pub(crate) struct Look<'a> {
+    pub shape: &'a EvalShape,
+    pub x_fore: f64,
+    pub radial: f64,
+    pub roll: f64,
+    pub instances: &'a [EvalInstance],
+    /// In order along the axis.
+    pub cuts: Vec<&'a str>,
+}
+
+/// Gives the look of a component, `None` when there is none of that id.
+pub(crate) type LookOf<'a> = dyn Fn(&str) -> Option<Look<'a>> + 'a;
+
+/// The look of a component of an evaluated model.
+pub(super) fn look_in<'a>(components: &'a [EvalComponent], id: &str) -> Option<Look<'a>> {
+    let find = |id: &str| components.iter().find(|c| c.id == id);
+    let c = find(id)?;
+    Some(Look {
+        shape: &c.shape,
+        x_fore: c.x_fore,
+        radial: c.radial,
+        roll: c.roll,
+        instances: &c.instances,
+        cuts: (c.children.iter())
+            .filter(|k| find(k).is_some_and(|k| k.cut))
+            .map(String::as_str)
+            .collect(),
+    })
+}
+
+/// What a component looks like from outside, for a part that is cut with it
+/// or drawn from it: its shape, the components that cut it, and where they all
+/// sit. Not its mass, its name or its finish.
+pub(crate) fn shape_digest(look: &LookOf<'_>, id: &str) -> Option<String> {
+    let mut out = String::new();
+    describe(look, id, &mut out)?;
+    Some(digest("rw-shape", [out.as_str()]))
+}
+
+fn describe(look: &LookOf<'_>, id: &str, out: &mut String) -> Option<()> {
+    let c = look(id)?;
+    let place = (c.x_fore, c.radial, c.roll, c.instances);
+    let text = match c.shape {
+        // Its key says what it is, and its corner where that is.
+        EvalShape::Part(p) => {
+            let corner = p.solid.as_ref().map(|s| s.min);
+            serde_json::to_string(&((&p.key, corner), place))
+        }
+        // A tuple of five, as it was before a part could be placed: the keys
+        // of rows already kept depend on it.
+        shape => serde_json::to_string(&(shape, place.0, place.1, place.2, place.3)),
+    };
+    canonical(&serde_json::from_str(&text.ok()?).ok()?, out);
+    for cut in c.cuts {
+        describe(look, cut, out);
+    }
+    Some(())
+}
+
+/// JSON with sorted keys and numbers of [`super::KEY_DIGITS`] digits.
+fn canonical(v: &Value, out: &mut String) {
+    use std::fmt::Write;
+    match v {
+        Value::Number(n) => {
+            let x = n.as_f64().unwrap_or(f64::NAN);
+            let _ = write!(out, "{:?},", rounded(x, super::KEY_DIGITS));
+        }
+        Value::Array(items) => {
+            out.push('[');
+            items.iter().for_each(|v| canonical(v, out));
+            out.push(']');
+        }
+        Value::Object(m) => {
+            let sorted: BTreeMap<&String, &Value> = m.iter().collect();
+            out.push('{');
+            for (k, v) in sorted {
+                let _ = write!(out, "{k:?}:");
+                canonical(v, out);
+            }
+            out.push('}');
+        }
+        other => {
+            let _ = write!(out, "{other},");
+        }
+    }
+}
+
+/// The components the part `document` is made with, itself or through the parts
+/// it is made with.
+fn tools<'l>(lock: &'l PartLock, document: &'l str) -> BTreeSet<&'l str> {
+    let mut out = BTreeSet::new();
+    let (mut open, mut seen) = (vec![document], BTreeSet::new());
+    while let Some(d) = open.pop() {
+        if !seen.insert(d) {
+            continue;
+        }
+        for u in lock.parts.get(d).into_iter().flat_map(|p| &p.uses) {
+            if let Some(other) = u.strip_prefix(USES_PART) {
+                open.push(other);
+            } else {
+                out.extend(u.strip_prefix(USES_COMPONENT));
+            }
+        }
+    }
+    out
+}
+
+/// The order to place components in.
+pub(crate) struct PlaceOrder {
+    pub ids: Vec<String>,
+    /// Parts made with something whose place depends on the part itself.
+    pub cyclic: BTreeSet<String>,
+}
+
+/// `tree.order`, with what a part is made with before the part.
+pub(crate) fn place_order(
+    tree: &Tree,
+    components: &BTreeMap<String, Component>,
+    lock: &PartLock,
+) -> PlaceOrder {
+    struct Walk<'a> {
+        tree: &'a Tree,
+        components: &'a BTreeMap<String, Component>,
+        lock: &'a PartLock,
+        done: BTreeSet<&'a str>,
+        out: PlaceOrder,
+    }
+    impl<'a> Walk<'a> {
+        /// What `id` hangs on.
+        fn hangs_on(&self, id: &str) -> impl Iterator<Item = &'a str> + use<'a> {
+            let node = self.tree.nodes.get(id);
+            let target = node.and_then(|n| n.target.as_ref()).map(|t| t.0.as_str());
+            let parent = node.and_then(|n| n.parent.as_deref());
+            target.into_iter().chain(parent)
+        }
+
+        /// What `id` is made with, and what cuts that, which is part of how it
+        /// looks. Nothing for a component that is no custom part.
+        fn made_with(&self, id: &str) -> Vec<&'a str> {
+            let Some(ComponentKind::Part(p)) = self.components.get(id).map(|c| &c.kind) else {
+                return Vec::new();
+            };
+            let mut out: Vec<&'a str> = tools(self.lock, &p.document).into_iter().collect();
+            let mut at = 0;
+            while let Some(tool) = out.get(at) {
+                for child in self.tree.children(tool) {
+                    // By way of the map, for a name that lives as long.
+                    if let Some((child, c)) = self.components.get_key_value(child)
+                        && c.is_cut()
+                        && !out.contains(&child.as_str())
+                    {
+                        out.push(child);
+                    }
+                }
+                at += 1;
+            }
+            out
+        }
+
+        /// Whether `from` has to be placed after `to`.
+        fn waits_for(&self, from: &'a str, to: &str) -> bool {
+            let (mut open, mut seen) = (vec![from], BTreeSet::new());
+            while let Some(id) = open.pop() {
+                if id == to {
+                    return true;
+                }
+                if seen.insert(id) {
+                    open.extend(self.hangs_on(id));
+                    open.extend(self.made_with(id));
+                }
+            }
+            false
+        }
+
+        /// The attachments are a tree, so every circle goes through something
+        /// a part is made with. Leaving those steps out leaves an order.
+        fn visit(&mut self, id: &'a str) {
+            if !self.tree.nodes.contains_key(id) || !self.done.insert(id) {
+                return;
+            }
+            for on in self.hangs_on(id) {
+                self.visit(on);
+            }
+            for tool in self.made_with(id) {
+                if self.waits_for(tool, id) {
+                    self.out.cyclic.insert(id.to_owned());
+                } else {
+                    self.visit(tool);
+                }
+            }
+            self.out.ids.push(id.to_owned());
+        }
+    }
+    let mut walk = Walk {
+        tree,
+        components,
+        lock,
+        done: BTreeSet::new(),
+        out: PlaceOrder {
+            ids: Vec::new(),
+            cyclic: BTreeSet::new(),
+        },
+    };
+    for id in &tree.order {
+        walk.visit(id);
+    }
+    walk.out
+}
+
+/// What the evaluation of one component knows of custom parts.
+pub(crate) struct Known<'a> {
+    pub lock: &'a PartLock,
+    /// The components placed so far.
+    pub look: &'a LookOf<'a>,
+    pub cyclic: bool,
+}
+
+/// The part the component `id` places: its values, and the row of the lock
+/// they lead to. A document that is not there, or a value that cannot be read,
+/// leaves it without a key: it is never taken for the part at its defaults.
+pub(crate) fn place(id: &str, c: &CustomPart, known: &Known<'_>, f: &mut Fields) -> PlacedPart {
+    let mut out = PlacedPart {
+        document: c.document.clone(),
+        params: BTreeMap::new(),
+        status: PartStatus::Pending,
+        key: None,
+        mass: (c.mass.as_ref()).map(|m| f.at(m, &format!("c.{id}.mass"))),
+        solid: None,
+    };
+    let Some(part) = known.lock.parts.get(&c.document) else {
+        let ids: Vec<String> = known.lock.parts.keys().map(|k| format!("`{k}`")).collect();
+        f.diags.push(
+            Diagnostic::new(
+                diag::E_PART_UNKNOWN,
+                format!("/c/{id}/document"),
+                format!("the project has no part `{}`", c.document),
+            )
+            .with_hint(if ids.is_empty() {
+                "make it first (part_edit with create_part), then place it".to_owned()
+            } else {
+                format!("use one of {}, or make it first", ids.join(", "))
+            }),
+        );
+        return out;
+    };
+    let mut overrides = Overrides::new();
+    let mut whole = true;
+    for (name, value) in &c.params {
+        let ptr = format!("/c/{id}/params/{name}");
+        let Some(p) = part.params.get(name) else {
+            let names: Vec<String> = part.params.keys().map(|k| format!("`{k}`")).collect();
+            f.diags.push(
+                Diagnostic::new(
+                    diag::E_PART_PARAM,
+                    ptr,
+                    format!("the part `{}` has no parameter `{name}`", c.document),
+                )
+                .with_hint(if names.is_empty() {
+                    "it has none; take the value out".to_owned()
+                } else {
+                    format!("its parameters are {}", names.join(", "))
+                }),
+            );
+            whole = false;
+            continue;
+        };
+        let raw = match value {
+            ParamValue::Number(x) => QtyRaw::Number(*x),
+            ParamValue::Text(t) => QtyRaw::Text(t.clone()),
+            ParamValue::Bool(b) => QtyRaw::Text(b.to_string()),
+        };
+        match f.raw(&raw, p.dim, Some(&format!("c.{id}.params.{name}")), &ptr) {
+            Some(value) => {
+                overrides.insert(name.clone(), Val::new(value, p.dim.dimension()));
+                out.params
+                    .insert(name.clone(), EvalParam { value, dim: p.dim });
+            }
+            None => whole = false,
+        }
+    }
+    if !whole {
+        return out;
+    }
+    if known.cyclic {
+        out.status = PartStatus::Cyclic;
+        f.diags.push(
+            Diagnostic::new(
+                diag::E_PART_CYCLE,
+                format!("/c/{id}/document"),
+                format!("`{id}` is made with a component whose place depends on `{id}` itself",),
+            )
+            .with_hint("attach one of them to something else, or make the part without it"),
+        );
+        return out;
+    }
+    let shape = |id: &str| shape_digest(known.look, id);
+    let found = Resolver::new(known.lock, &mut f.scope, &shape).look_up(&c.document, &overrides);
+    out.status = found.status;
+    out.key = found.key;
+    out.solid = found.row.map(Into::into);
+    out
+}

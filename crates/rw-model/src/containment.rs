@@ -5,6 +5,9 @@
 //! - `surface`: on a body component's outer surface (fins, lugs, buttons).
 //! - `inner`: inside a tube (inner tubes, couplers, rings, bulkheads, engine
 //!   blocks, recovery, mass components, tanks).
+//!
+//! A custom part goes inside like a mass component, or on the surface when
+//! `attach.to` names an `outer` anchor. It holds nothing itself.
 
 use crate::types::{AnchorKind, ComponentType as T};
 
@@ -45,6 +48,7 @@ pub const RULES: &[Rule] = &[
             T::TubeFinSet,
             T::LaunchLug,
             T::RailButton,
+            T::Part,
         ],
     },
     Rule {
@@ -60,6 +64,7 @@ pub const RULES: &[Rule] = &[
             T::Streamer,
             T::ShockCord,
             T::MassComponent,
+            T::Part,
         ],
     },
     Rule {
@@ -79,7 +84,17 @@ pub const fn natural_kind(t: T) -> AnchorKind {
         | T::TubeFinSet
         | T::LaunchLug
         | T::RailButton => AnchorKind::Surface,
-        _ => AnchorKind::Inner,
+        T::InnerTube
+        | T::Coupler
+        | T::CenteringRing
+        | T::Bulkhead
+        | T::EngineBlock
+        | T::Parachute
+        | T::Streamer
+        | T::ShockCord
+        | T::MassComponent
+        | T::Tank
+        | T::Part => AnchorKind::Inner,
     }
 }
 
@@ -128,6 +143,9 @@ mod tests {
             (T::Coupler, T::Bulkhead, Inner),
             (T::BodyTube, T::Parachute, Inner),
             (T::BodyTube, T::Tank, Inner),
+            (T::BodyTube, T::Part, Inner),
+            (T::Coupler, T::Part, Inner),
+            (T::NoseCone, T::Part, Surface),
         ];
         let bad = [
             (T::BodyTube, T::NoseCone, Axial),
@@ -140,6 +158,9 @@ mod tests {
             (T::Parachute, T::ShockCord, Inner),
             (T::InnerTube, T::Tank, Inner),
             (T::InnerTube, T::BodyTube, Axial),
+            (T::BodyTube, T::Part, Axial),
+            (T::InnerTube, T::Part, Surface),
+            (T::Part, T::Part, Inner),
         ];
         for (p, c, k) in ok {
             assert!(allowed(p, c, k), "{p:?} > {c:?} ({k:?}) should be allowed");

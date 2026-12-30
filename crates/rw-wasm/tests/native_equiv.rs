@@ -145,6 +145,102 @@ fn custom_parts_read_alike() {
     assert_eq!(alike(&s, PartStatus::Pending), part);
 }
 
+/// Two copies of a part in the rocket, one with a value of its own: the page
+/// finds the same rows, and the same mass, as the session; and a draft that
+/// moves one of them away from its row says so in both.
+#[test]
+fn placed_parts_weigh_the_same() {
+    let d = TempDir::new("wasm-placed");
+    rw_project::testutil::copy_dir(&fixture(), d.path());
+    std::fs::create_dir_all(d.path().join("parts")).unwrap();
+    let write = |rel: &str, text: &str| std::fs::write(d.path().join(rel), text).unwrap();
+    let rocket = std::fs::read_to_string(d.path().join("rocket.rw.toml")).unwrap();
+    let placed = r#"
+[params.sled_gap]
+value = "3 mm"
+
+[materials.test_pla]
+density = "1240 kg/m^3"
+
+[c.sled_a]
+type = "part"
+document = "sled"
+material = "test_pla"
+attach = { to = "airframe.fore", at = "fore", offset = "60 mm" }
+
+[c.sled_b]
+type = "part"
+document = "sled"
+params = { length = "100 mm" }
+material = "test_pla"
+attach = { to = "sled_a.aft", at = "fore" }
+"#;
+    write("rocket.rw.toml", &format!("{rocket}{placed}"));
+    write("parts/sled.part.toml", &sled("150 mm"));
+
+    let shape = |m: &rw_model::EvaluatedModel, id: &str| {
+        let c = m.components.iter().find(|c| c.id == id).unwrap();
+        match &c.shape {
+            rw_model::EvalShape::Part(p) => (**p).clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let alike = |s: &Session| {
+        let files = files_json(s);
+        let got = rw_wasm::api::apply_and_eval(&files, "[]").unwrap();
+        assert_eq!(&got.evaluated, s.model());
+        assert_eq!(&got.check, s.report());
+        assert_eq!(got.evaluated.model_hash, s.model().model_hash);
+        got
+    };
+    let s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let pending = alike(&s);
+    let mut lock = s.store().lock().clone();
+    drop(s);
+    for (id, volume, length) in [("sled_a", 3.0e-5, 0.15), ("sled_b", 2.0e-5, 0.1)] {
+        let p = shape(&pending.evaluated, id);
+        assert_eq!(p.status, PartStatus::Pending);
+        lock.parts.get_mut("sled").unwrap().put_row(PartRow {
+            key: p.key.unwrap(),
+            pin: "test".into(),
+            inputs: BTreeMap::new(),
+            bodies: 1,
+            volume,
+            area: 0.012,
+            center: [length / 2.0, 0.001, 0.0],
+            inertia: [1e-9, 2e-9, 2e-9, 0.0, 0.0, 0.0],
+            min: [0.0, -0.01, -0.01],
+            max: [length, 0.01, 0.01],
+            frames: BTreeMap::new(),
+            names: PartNames {
+                count: 26,
+                hash: "n".into(),
+            },
+        });
+    }
+    write(PART_LOCK, &lock.to_text());
+    let s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let built = alike(&s);
+    let added = built.check.mass.dry - pending.check.mass.dry;
+    assert!((added - 1240.0 * 5.0e-5).abs() < 1e-12, "{added}");
+    assert_ne!(built.evaluated.model_hash, pending.evaluated.model_hash);
+
+    // A draft of one copy's value: its row is gone at once, the other's is not.
+    let op = r#"[{"op":"replace","path":"/c/sled_b/params/length","value":"90 mm"}]"#;
+    let draft = rw_wasm::api::apply_and_eval(&files_json(&s), op).unwrap();
+    assert_eq!(
+        shape(&draft.evaluated, "sled_a").status,
+        PartStatus::Current
+    );
+    assert_eq!(
+        shape(&draft.evaluated, "sled_b").status,
+        PartStatus::Pending
+    );
+    assert!(draft.check.mass.dry < built.check.mass.dry);
+    let glb = rw_wasm::api::mesh_glb(&serde_json::to_string(s.model()).unwrap(), "{}").unwrap();
+    assert_eq!(&glb[0..4], b"glTF");
+}
+
 #[test]
 fn glb_nodes_are_component_ids() {
     let s = Session::open(&fixture(), SessionOptions::read_only()).expect("open fixture");

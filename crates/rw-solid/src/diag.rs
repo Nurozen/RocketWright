@@ -167,7 +167,15 @@ fn walls(c: &EvalComponent) -> Vec<(&'static str, &'static str, f64)> {
         | EvalShape::FreeformFinSet { fins, .. } => {
             v.push(Some(("thickness", "fin thickness", fins.thickness)));
         }
-        _ => {}
+        // Not checked: the walls of a custom part are in its document, not in
+        // the rocket. One is not exported from here either.
+        EvalShape::Part(_) => {}
+        // A button has no wall, and the rest no solid.
+        EvalShape::RailButton { .. }
+        | EvalShape::Parachute { .. }
+        | EvalShape::Streamer { .. }
+        | EvalShape::ShockCord { .. }
+        | EvalShape::MassComponent { .. } => {}
     }
     v.into_iter().flatten().collect()
 }
