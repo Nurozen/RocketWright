@@ -152,7 +152,7 @@ fn when(name: &str) -> &'static str {
              no components, stl and 3mf hold the whole rocket: every part a closed solid in mm where \
              the model puts it, cuts and fin-tab slots applied, parts with no solid listed in \
              skipped. A custom part (the part_list tool) is exported by itself with part (its id) and no \
-             components, as stl, 3mf or step; in the rocket or not. dry_run computes the export and returns its files, sizes and warnings without \
+             components, as stl, 3mf or step, where it was drawn; in the rocket or not. dry_run computes the export and returns its files, sizes and warnings without \
              writing. Needs the user's approval. To save anywhere else, ask the person to use File > \
              Export parts… for parts, or File > Export for ork, rasp, glb, stl and csv."
         }
@@ -165,8 +165,9 @@ fn when(name: &str) -> &'static str {
             "Read one custom part: its parameters with the values they come to, its features in order \
              with how each came out (and for one that failed, why and what would mend it), its bodies \
              with volume and box, and its revision. Read it before editing it and pass revision to the \
-             part_edit tool as if_revision. feature limits it to one feature, outline: true leaves out \
-             what each holds. Lengths are mm, angles degrees."
+             part_edit tool as if_revision. feature limits it to one feature. outline: true is the short form: \
+             instead of all that each feature holds, values lists the sizes that can be changed, by \
+             the names the part_edit tool takes. Lengths are mm, angles degrees."
         }
         "part_names" => {
             "List what can be named on a custom part: faces, edges, corners (vertex), bodies, sketch \
@@ -182,7 +183,9 @@ fn when(name: &str) -> &'static str {
              and an example of each op and each kind of feature. Put all the ops of one change in one \
              call: later ops can use what earlier ones made, by the names you gave. Name a feature by \
              its name or id; a face, edge, corner or body by {\"face\": \"<name or label>\"} or by a \
-             point on it, {\"face\": [x, y, z]} in mm. State what you expect in expect (bodies, \
+             point on it, {\"face\": [x, y, z]} in mm. set_param with a name \
+             the part does not have is refused unless the same call uses it, or the op says add: true. \
+             State what you expect in expect (bodies, \
              volume_mm3, size_mm, features) and the call is refused when it is not so. A refused call \
              is a normal result: applied is false, nothing is written, and refused says why, with a \
              hint and candidates. So is one that would leave a feature in error, unless allow_errors \
@@ -197,6 +200,17 @@ fn when(name: &str) -> &'static str {
              neither, the volume, surface, centre and box of the whole part. a and b are references as \
              in the part_edit tool. density_kg_m3 adds the mass. It measures one part by itself, not \
              the rocket: for that use the design_check tool."
+        }
+        "part_render" => {
+            "Look at a custom part: draws it to an image, which is returned, in the rocket or not. Use it \
+             after an edit that the numbers do not settle, and before calling a part done. view is iso \
+             (default), top, bottom, side, front or rear, in the part's own axes. camera looks from any \
+             direction (from, up) or closer (center_mm, height_mm); the camera that comes back can be \
+             changed and given again. section cuts it open with a plane ({\"normal\": [0, -1, 0]} takes \
+             the half toward -y away) and fills the cut faces. For a part of several bodies: isolate \
+             draws only those named, hide leaves them out, clear lets one see through them. It does not \
+             use or change the person's window. notes says when a box stands in for a part that could \
+             not be built."
         }
         "part_help" => {
             "How to write a custom part. With no topic, the kinds of feature and the ops of the \

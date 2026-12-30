@@ -121,12 +121,13 @@ codes! {
     E_MATERIAL_UNKNOWN = "RW-E063", "material-unknown", Error, "A component names a material that is not defined under `[materials]`.";
     E_MATERIAL_DENSITY = "RW-E064", "material-density", Error, "A material lacks the density kind the component needs (bulk for solids, surface for canopies and streamers, line for cords), or a density is not positive.";
     E_JOINT = "RW-E065", "joint-invalid", Error, "A `joint` sits on a component that cannot carry one, or has a zero `count`.";
-    E_APPEARANCE = "RW-E066", "appearance-invalid", Error, "An `appearance` color is not `#rrggbb`, or roughness, metalness, or transmission is outside 0..1.";
+    E_APPEARANCE = "RW-E066", "appearance-invalid", Error, "An `appearance` color is not `#rrggbb`, or one of its numbers is outside its range.";
     E_SIM_CONDITIONS = "RW-E067", "sim-conditions-invalid", Error, "A simulation condition is out of range (rail length, rod angle, site, atmosphere, wind, gravity, or integrator settings).";
     E_VISUAL_FLOW = "RW-E068", "visual-flow-invalid", Error, "A `kind = \"visual_flow\"` study is inconsistent: it has no `[visual_flow]` table (or a flight has one), names an unknown engine or tank, has a duration or period that is not positive or a tilt outside 0..90 deg, or its `run` attitude names no flight sim to replay.";
     E_PART_UNKNOWN = "RW-E080", "part-unknown", Error, "A `part` component names a part document that is not in the project.";
     E_PART_PARAM = "RW-E081", "part-param-unknown", Error, "A `part` component gives a value to a parameter its document does not have.";
     E_PART_CYCLE = "RW-E082", "part-place-cycle", Error, "A `part` component is made with a component whose place depends on the part itself.";
+    E_MOUNT = "RW-E083", "part-mount-invalid", Error, "A `part` component's `mount` cannot be followed: it names a frame, a component or a face that is not there, something whose place depends on the part itself, or `attach` says the same thing.";
     E_FEED_GRAPH = "RW-E200", "feed-graph-invalid", Error, "A liquid engine's feed graph is inconsistent: an edge names an unknown node, a tank node names a component that is not a `tank`, the graph has no single `engine` node, or a tank has no open path to the engine.";
     E_ENGINE_INPUT = "RW-E201", "engine-input-invalid", Error, "A liquid engine input is out of range (a pressure, thrust, ratio, or volume that must be positive is not; a fraction outside 0..1; a tank fill larger than the tank; a node `volume` that disagrees with its tank geometry).";
     W_UNKNOWN_FIELD = "RW-W001", "unknown-field", Warning, "A key is not part of the schema and is ignored.";

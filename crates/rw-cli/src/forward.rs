@@ -392,7 +392,28 @@ impl Conn {
         let cmd = dispatch::command(name, args.clone())?;
         match self {
             Conn::Forward(c) => c.call_tool(name, args, ctx),
-            Conn::InProcess(s) => dispatch::execute_session(s, &cmd, ctx),
+            Conn::InProcess(s) => {
+                let out = dispatch::execute_session(s, &cmd, ctx)?;
+                if !rw_project::session::builds_parts(&cmd)
+                    || dispatch::is_dry_run(&args)
+                    || !s.has_unfiled_builds()
+                {
+                    return Ok(out);
+                }
+                // A read had a part built. No filler runs in this process, so
+                // the row would be lost to the project: the same read by a
+                // writer keeps it, and gives the revision the part then has.
+                match Session::open(s.root(), SessionOptions::writer()) {
+                    Ok(w) => **s = w,
+                    // An owner that started meanwhile fills it by itself.
+                    Err(e) if e.code == ApiErrorCode::Locked => return Ok(out),
+                    Err(e) => {
+                        eprintln!("rocketwright: a built part is not kept: {}", e.message);
+                        return Ok(out);
+                    }
+                }
+                Ok(dispatch::execute_session(s, &cmd, ctx).unwrap_or(out))
+            }
         }
     }
 

@@ -60,7 +60,16 @@ export interface PartStateInput {
   hidden: readonly string[];
   showInternals: boolean;
   section: boolean;
+  /**
+   * Where the section plane is, as a share of how far the visible parts reach
+   * from the rocket's centre line: 0 (default) on it, 1 at the edge toward the
+   * viewer, -1 at the far edge.
+   */
+  sectionAt?: number;
 }
+
+/** The furthest the plane goes either way: at the very edge it would cut nothing, or leave nothing. */
+export const SECTION_AT_MAX = 0.98;
 
 /**
  * Kinds whose rw-geom mesh is a solid stand-in for soft or detailed contents
@@ -70,10 +79,14 @@ export interface PartStateInput {
  */
 export const CAP_PROXY_KINDS = new Set(["parachute", "streamer", "shock_cord", "mass_component"]);
 
-/** The section plane keeps world z <= 0 (cuts away the half toward the Iso/Side camera). */
+/** The section plane as every model starts with it: keeps world z <= 0 (cuts away the half toward the Iso/Side camera). */
 export const SECTION_PLANE = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
 
+const depthOf = (b: THREE.Box3): number => (b.isEmpty() ? 0 : Math.max(Math.abs(b.min.z), Math.abs(b.max.z)));
+
 export class AssemblyModel {
+  /** This model's section plane; `apply` moves it (`sectionAt`). */
+  readonly sectionPlane = SECTION_PLANE.clone();
   /** Clipping group around the Y-up root (section toggle). */
   readonly root: THREE.ClippingGroup;
   /** Body-frame group rotated once to Y-up. */
@@ -110,7 +123,7 @@ export class AssemblyModel {
     this.modelHash = modelHash;
     this.root = new THREE.ClippingGroup();
     this.root.name = "rw-assembly";
-    this.root.clippingPlanes = [SECTION_PLANE];
+    this.root.clippingPlanes = [this.sectionPlane];
     this.root.enabled = false;
     this.body = new THREE.Group();
     this.body.name = "rw-body";
@@ -154,7 +167,7 @@ export class AssemblyModel {
     // Proxy volumes (stowed chute, streamer, avionics mass) get no cap: their detail shows through the cut.
     this.caps = new StencilCaps(
       [...this.parts.values()].filter((p) => !CAP_PROXY_KINDS.has(p.kind)).flatMap((p) => p.meshes),
-      SECTION_PLANE,
+      this.sectionPlane,
     );
     this.overlay.add(this.caps.cap);
     this.root.updateMatrixWorld(true);
@@ -289,8 +302,21 @@ export class AssemblyModel {
       changed = true;
     }
     this.root.updateMatrixWorld(true);
-    if (this.sectionOn) this.caps.fit(this.bounds());
+    if (this.sectionOn) {
+      const b = this.bounds();
+      const at = Math.min(SECTION_AT_MAX, Math.max(-SECTION_AT_MAX, s.sectionAt ?? 0)) * depthOf(b);
+      if (this.sectionPlane.constant !== at) {
+        this.sectionPlane.constant = at;
+        changed = true;
+      }
+      this.caps.fit(b);
+    }
     return changed;
+  }
+
+  /** How far the visible parts reach from the centre line toward and away from the viewer (m): what `sectionAt` is a share of. */
+  sectionDepth(): number {
+    return depthOf(this.bounds());
   }
 
   isVisible(id: string): boolean {
@@ -364,7 +390,7 @@ export function pickPart(model: AssemblyModel, camera: THREE.Camera, ndc: { x: n
   raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
   const hits = raycaster.intersectObjects(model.pickables(), false);
   for (const h of hits) {
-    if (model.section && SECTION_PLANE.distanceToPoint(h.point) < 0) continue;
+    if (model.section && model.sectionPlane.distanceToPoint(h.point) < 0) continue;
     const id = model.partOf(h.object);
     if (id !== null) return id;
   }

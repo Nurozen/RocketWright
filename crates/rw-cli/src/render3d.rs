@@ -18,6 +18,12 @@
 //! When none exists the render fails with an I/O error (exit 2) and a hint.
 //! A render on WebGL2 or a fallback (software) adapter is rejected (I11)
 //! unless `RW_RENDER_ALLOW_SOFTWARE=1`.
+//!
+//! A picture of a custom part ([`part`]) asks none of that. The session makes
+//! a request that stands by itself (S6, C9) and [`crate::draw3d`] draws it in
+//! this process, so an agent has it with no app and no window, and a person's
+//! window is left alone. Its file is named by the request's hash: two pictures
+//! are two files, and the same one again is the same file.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
@@ -27,10 +33,11 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use rw_api::{
-    ApiError, ApiErrorCode, Camera, RenderBackend, RenderIn, RenderRequest, RenderResult,
-    RenderScheme, View,
+    ApiError, ApiErrorCode, CallCtx, Camera, PartRenderIn, PartRenderOut, PictureFrom,
+    RenderBackend, RenderIn, RenderRequest, RenderResult, RenderScheme, View,
 };
-use rw_project::Session;
+use rw_project::session::{PartPicture, Scene, part_picture_shared};
+use rw_project::{Session, SharedSession};
 use serde::{Deserialize, Serialize};
 
 use crate::render::{MAX_EDGE, ManifestEntry, RENDERS_DIR, err, sha256_hex, view_name};
@@ -436,6 +443,67 @@ pub fn run_renderer(
             ))
         }
     }
+}
+
+/// Where pictures of custom parts are kept.
+pub const PARTS_DIR: &str = "renders/parts";
+/// The most of them. An agent looks at a part many times before it is right.
+const KEEP: usize = 200;
+
+/// Draws a custom part (`part_render`) and stores the picture.
+pub fn part(s: &mut Session, i: &PartRenderIn, ctx: &CallCtx) -> Result<PartRenderOut, ApiError> {
+    let (out, png) = drawn(s.part_picture(i, ctx)?)?;
+    stored(s, PARTS_DIR, &out.path, png)?;
+    Ok(out)
+}
+
+/// [`part`] on a shared session, its lock free while the part is built and
+/// while it is drawn.
+pub fn part_shared(
+    session: &SharedSession,
+    i: &PartRenderIn,
+    ctx: &CallCtx,
+) -> Result<PartRenderOut, ApiError> {
+    let (out, png) = drawn(part_picture_shared(session, i, ctx)?)?;
+    let mut s = session.lock().unwrap_or_else(|e| e.into_inner());
+    stored(&mut s, PARTS_DIR, &out.path, png)?;
+    Ok(out)
+}
+
+fn drawn(p: PartPicture) -> Result<(PartRenderOut, Vec<u8>), ApiError> {
+    let png = picture(&p.scene)?;
+    let r = p.scene.request;
+    let out = PartRenderOut {
+        path: format!("{PARTS_DIR}/{}.{}.png", p.part, r.name()),
+        part: p.part,
+        revision: p.revision,
+        png_sha256: sha256_hex(&png),
+        width: r.width,
+        height: r.height,
+        camera: PictureFrom {
+            from: Some(r.camera.from),
+            up: Some(r.camera.up),
+            center_mm: Some(r.camera.center),
+            height_mm: Some(r.camera.height),
+        },
+        bodies: p.bodies,
+        notes: p.scene.notes,
+    };
+    Ok((out, png))
+}
+
+/// The PNG of a scene.
+fn picture(scene: &Scene) -> Result<Vec<u8>, ApiError> {
+    let failed = |e: String| err(ApiErrorCode::Internal, format!("drawing: {e}"), None);
+    let raster = crate::draw3d::draw(&scene.request, &scene.meshes).map_err(failed)?;
+    crate::render2d::encode_png(&raster).map_err(|e| failed(e.to_string()))
+}
+
+/// Writes a picture named by its request, and lets the oldest go.
+fn stored(s: &mut Session, dir: &str, path: &str, png: Vec<u8>) -> Result<(), ApiError> {
+    s.write_outputs(&[(path.to_owned(), png)])?;
+    s.prune_outputs(dir, "", KEEP)?;
+    Ok(())
 }
 
 fn timeout_from_env() -> Duration {

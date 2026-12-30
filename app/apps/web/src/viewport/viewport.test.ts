@@ -12,7 +12,8 @@ import { gizmoAxes } from "./gizmo.ts";
 import { glbModelHash, loadAssemblyGlb, MESH_OPTIONS } from "./glb-source.ts";
 import { labelsDisjoint, layoutLabels, leadersClean, rectsOverlap, segmentHitsRect, segmentsCross, type LabelAnchor } from "./labels.ts";
 import { lookFor, PRESET_LOOKS } from "./materials.ts";
-import { AssemblyModel, isInternalKind, pickPart, SECTION_PLANE } from "./scene.ts";
+import { AssemblyModel, isInternalKind, pickPart, SECTION_AT_MAX } from "./scene.ts";
+import { sectionText } from "./AssemblyViewport.tsx";
 import { cameraBasis, fitDistance, framePosition, ISO_AXIS_TILT_DEG, isoTiltFor, screenDir, VIEW_IDS, viewPose } from "./views.ts";
 
 const repo = new URL("../../../../../", import.meta.url);
@@ -234,7 +235,26 @@ describe("assembly scene (contract-fixture GLB)", () => {
     expect(m.parts.get("airframe")!.materials[0]!.opacity).toBeLessThan(0.5);
     expect(m.parts.get("parachute")!.materials[0]!.opacity).toBe(1);
     expect(m.root.enabled).toBe(true);
-    expect(m.root.clippingPlanes).toContain(SECTION_PLANE);
+    expect(m.root.clippingPlanes).toContain(m.sectionPlane);
+  });
+
+  it("moves the section plane across the rocket, and picks only what the cut leaves", async () => {
+    const m = await fixtureModel();
+    const cut = (sectionAt?: number) => m.apply({ explode: 0, hidden: [], showInternals: false, section: true, ...(sectionAt === undefined ? {} : { sectionAt }) });
+    cut();
+    expect(m.sectionPlane.constant).toBeCloseTo(0);
+    const depth = m.sectionDepth();
+    expect(depth).toBeGreaterThan(0);
+    expect(cut(0.5)).toBe(true);
+    expect(m.sectionPlane.constant).toBeCloseTo(depth / 2);
+    expect(cut(0.5)).toBe(false);
+    // The plane keeps world z up to where it is.
+    expect(m.sectionPlane.distanceToPoint(new THREE.Vector3(0, 0, depth * 0.4))).toBeGreaterThan(0);
+    expect(m.sectionPlane.distanceToPoint(new THREE.Vector3(0, 0, depth * 0.6))).toBeLessThan(0);
+    cut(-3);
+    expect(m.sectionPlane.constant).toBeCloseTo(-SECTION_AT_MAX * depth);
+    // Another model's plane is its own.
+    expect((await fixtureModel()).sectionPlane.constant).toBe(0);
   });
 
   it("picks parts through the BVH from every preset view", async () => {
@@ -264,4 +284,10 @@ describe("assembly scene (contract-fixture GLB)", () => {
     m.apply({ explode: 0, hidden: ["parachute"], showInternals: false, section: true });
     expect(pickPart(m, cam, ndcOf(cam, c))).toBe("recovery_bay");
   });
+});
+
+it("says where the section plane is", () => {
+  expect(sectionText(0, 0.08)).toBe("On the centre line");
+  expect(sectionText(0.5, 0.08)).toBe("40.0 mm in front");
+  expect(sectionText(-0.25, 0.08, (m) => `${m} m`)).toBe("0.02 m behind");
 });

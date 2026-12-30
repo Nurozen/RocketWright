@@ -38,6 +38,7 @@ impl Session {
         doc: PartDoc,
         ops: &[PartOp],
     ) -> Result<Draft, (usize, Stop)> {
+        let had: BTreeSet<String> = doc.params.keys().cloned().collect();
         let mut d = Draft {
             doc,
             ..Draft::default()
@@ -45,7 +46,10 @@ impl Session {
         for (i, op) in ops.iter().enumerate() {
             self.apply_op(part, &mut d, op).map_err(|s| (i, s))?;
         }
-        Ok(d)
+        match unasked(&had, &d.doc, ops) {
+            Some((i, wrong)) => Err((i, wrong.into())),
+            None => Ok(d),
+        }
     }
 
     fn apply_op(&mut self, part: &str, d: &mut Draft, op: &PartOp) -> Result<(), Stop> {
@@ -115,6 +119,7 @@ impl Session {
                 value,
                 kind,
                 description,
+                add: _,
             } => set_param(
                 &mut d.doc,
                 name,
@@ -699,8 +704,10 @@ fn set_param(
                 [k] => k,
                 _ => {
                     return Err(Wrong::new(
-                        format!("`{text}` does not tell what `{name}` measures"),
-                        "add `kind`: length, angle, count or ratio",
+                        format!(
+                            "the part has no parameter `{name}` yet, and `{text}` does not tell what `{name}` measures"
+                        ),
+                        "to add it, give `kind`: length, angle, count or ratio",
                     ));
                 }
             }
@@ -721,6 +728,52 @@ fn set_param(
     Ok(())
 }
 
+/// The first op that adds a parameter nothing uses, and does not say that it
+/// means to: a name that is misspelt would otherwise be taken for a new one,
+/// and the part would stay as it was.
+fn unasked(had: &BTreeSet<String>, doc: &PartDoc, ops: &[PartOp]) -> Option<(usize, Wrong)> {
+    let (i, name) = ops.iter().enumerate().find_map(|(i, op)| match op {
+        PartOp::SetParam {
+            name, add: false, ..
+        } if !had.contains(name)
+            && doc.params.contains_key(name)
+            && param_users(doc, name).is_empty() =>
+        {
+            Some((i, name))
+        }
+        _ => None,
+    })?;
+    let mut wrong = Wrong::new(
+        format!("the part has no parameter `{name}`, and nothing in this call uses it"),
+        format!(
+            "{}; to add a parameter, have a dimension or a field follow it in the same call (`\"= params.{name}\"`), or say `\"add\": true`",
+            match had.is_empty() {
+                true => "the part has no parameters".to_owned(),
+                false => {
+                    let all: Vec<String> = had.iter().map(|n| format!("`{n}`")).collect();
+                    format!("its parameters are {}", all.join(", "))
+                }
+            }
+        ),
+    );
+    let there = doc.params.iter().filter(|(k, _)| had.contains(*k));
+    let there = there.map(|(k, p)| PartCandidate {
+        name: k.clone(),
+        label: p.description.clone(),
+    });
+    wrong.candidates = nearest(name, there.collect());
+    Some((i, wrong))
+}
+
+/// What in `doc` has an expression with the parameter `name` in it, in words.
+fn param_users(doc: &PartDoc, name: &str) -> BTreeSet<String> {
+    let asked = format!("params.{name}");
+    (doc.values().into_iter())
+        .filter(|(at, _, v)| v.refs().contains(&asked) && *at != format!("/params/{name}/value"))
+        .map(|(at, _, _)| place_in_words(doc, &at))
+        .collect()
+}
+
 fn delete_param(doc: &mut PartDoc, name: &str) -> Result<(), Wrong> {
     if !doc.params.contains_key(name) {
         let mut wrong = Wrong::new(
@@ -734,11 +787,7 @@ fn delete_param(doc: &mut PartDoc, name: &str) -> Result<(), Wrong> {
         wrong.candidates = nearest(name, all.collect());
         return Err(wrong);
     }
-    let asked = format!("params.{name}");
-    let users: BTreeSet<String> = (doc.values().into_iter())
-        .filter(|(at, _, v)| v.refs().contains(&asked) && *at != format!("/params/{name}/value"))
-        .map(|(at, _, _)| place_in_words(doc, &at))
-        .collect();
+    let users = param_users(doc, name);
     if !users.is_empty() {
         let users: Vec<&str> = users.iter().map(String::as_str).collect();
         return Err(Wrong::new(

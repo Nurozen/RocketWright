@@ -140,9 +140,8 @@ impl Ctx<'_> {
             .and_then(|m| m.density);
         let one = p.copy_mass(density).unwrap_or(0.0);
         let copies = c.instances.len().max(1) as f64;
-        let origin = p.origin(c.x_fore);
         let center = p.solid.as_ref().map_or([0.0; 3], |s| s.center);
-        let at = [0, 1, 2].map(|k| origin[k] + center[k]);
+        let at = p.pose(c.x_fore).apply(center);
         let mut cg = [0.0; 3];
         let still = [(0.0, [0.0; 3])];
         let placed = c.instances.iter().map(|i| (i.roll, i.offset));

@@ -10,7 +10,7 @@
     {
       "name": "component_add",
       "title": "Add component",
-      "input": "sha256:798ca32cc4ee98270c66f2179d03a72caeabb97bedd0a9e2b589dd274fdd6e39",
+      "input": "sha256:d9070b334fdecb309ba30d6f1efa1f24aa2b55f33b18ff584dfe1e1e38826ada",
       "output": "sha256:581eb699e5981eb6ef61f7a9237efaa08d23c25d9aad1f806c0e26467fbe0375"
     },
     {
@@ -40,7 +40,7 @@
     {
       "name": "export_file",
       "title": "Export file",
-      "input": "sha256:19ed523debe2376813f27d042d1f6da6069a5411b2baf98da4e894128bde3191",
+      "input": "sha256:af07fd658bb8c0db4707b2053cb4d9f5a988a07f0763f9775ed046dd696aa2ae",
       "output": "sha256:a34d8e1a3d1af037de13b336998a19ca799e9e5d680bcf76c42e9529f7934b8a"
     },
     {
@@ -107,7 +107,7 @@
       "name": "model_get",
       "title": "Read model",
       "input": "sha256:6e0cc4f399c735c8daf645d19b095ab5dc8301ba01b6303d9134945cbf94c3b0",
-      "output": "sha256:116a15d53ceeda426dcd97589c05362797f8cb3a883d8a5e9ad03e5886f9fbdb"
+      "output": "sha256:9a9d759f0865b2b8aafad26db387165f917069281b8420413a44758e9dc29997"
     },
     {
       "name": "model_patch",
@@ -130,14 +130,14 @@
     {
       "name": "part_edit",
       "title": "Edit custom part",
-      "input": "sha256:a1568237104d1f1c59e11f27391563e923dd19854705eaa1a4c759c3ee37708f",
+      "input": "sha256:e5e651df8e0c75c1d25579fbae8a96622dbed5a0baf9122eee0383ca49061459",
       "output": "sha256:0e8561dad1ddcb35de0826cbaa4bc038ff346af79fd14e468f188ec647acf238"
     },
     {
       "name": "part_get",
       "title": "Read custom part",
-      "input": "sha256:aa2a072531e63b5bf876b73ccc631f13852f4f324c92336306bb58a3221430d0",
-      "output": "sha256:d32176ff97a30d1a253d4493874a374ba1fa3b2774c8f39dc8fca4cf7db0bf70"
+      "input": "sha256:9b933f37d536fcfa931fa1575fc51161017bc6b8b116eb793510d920345b0541",
+      "output": "sha256:c1c1fdbb9114cd2666c09ff7886e0e196cd9a61ff8c4990f1d4553f3bdb9f12c"
     },
     {
       "name": "part_help",
@@ -162,6 +162,12 @@
       "title": "List part names",
       "input": "sha256:3c3ee47ed4299b108cbda50f00e6e4b3c62da45d4b7760fbcda7a39b28f71c9d",
       "output": "sha256:b9a982ed939fd6926e20a4931fdb1d775a753c31b257806fdcedd0774c03a705"
+    },
+    {
+      "name": "part_render",
+      "title": "Draw custom part",
+      "input": "sha256:917443d08f0aa2a9c1cfc8827785fcdc38bb8ade6137e7f12f13240aca7b8c5a",
+      "output": "sha256:f5a3dfcffc8e1c43b5debbe216aadd3a123e65abe3b42b3ee1ececd81bef8e29"
     },
     {
       "name": "project_create",

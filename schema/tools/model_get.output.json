@@ -653,6 +653,41 @@
           "format": "double",
           "minimum": 0.0,
           "maximum": 1.0
+        },
+        "refractive_index": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly a clear part bends light: 1 for air, about 1.5 for plastic.",
+          "minimum": 1.0,
+          "maximum": 3.0
+        },
+        "tint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour light takes on inside a clear part.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour it gives off.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission_strength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly it glows, 1 (the default with `emission`) being as bright\nas white paper in daylight.",
+          "minimum": 0.0
         }
       },
       "description": "Renderer appearance (R2.5). Presets map to PBR materials."
@@ -1777,6 +1812,13 @@
             "$ref": "#/$defs/PartFrame"
           },
           "description": "Mate frames by the id of their feature."
+        },
+        "looks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLook"
+          },
+          "description": "Bodies and faces that do not look as the component does."
         }
       },
       "required": [
@@ -1829,6 +1871,124 @@
       ],
       "description": "A mate frame. Its y axis is `z` cross `x`."
     },
+    "PartLook": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "By the names they have in `part_get`."
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "By their lasting names, as in the mesh files. The copies a pattern made\nof a face are named too."
+        },
+        "look": {
+          "$ref": "#/$defs/Appearance"
+        }
+      },
+      "required": [
+        "look"
+      ],
+      "description": "How some bodies or faces of a built part look. A face looks as the entry\nthat names it says; else as the entry of its body; and what that leaves out,\nor a face with no entry, as the `appearance` of the component."
+    },
+    "EvalMount": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "type": "string",
+          "description": "The component the part sits on."
+        },
+        "at": {
+          "type": "string",
+          "description": "The frame there, or the lasting name of the face."
+        },
+        "face": {
+          "type": "boolean",
+          "description": "True when `at` names a face."
+        },
+        "status": {
+          "$ref": "#/$defs/MountStatus"
+        },
+        "pose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartPose"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Takes a point of the part to where it is before the component's own\nroll and its copies. Only while `status` is `current`; without it the\npart sits where `attach` alone puts it."
+        }
+      },
+      "required": [
+        "on",
+        "at",
+        "status"
+      ],
+      "description": "What a frame of the part is joined to, and where that puts the part."
+    },
+    "MountStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "current"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "The part, the part it sits on, or the face it sits on is not worked out\nfor what the project says now."
+        },
+        {
+          "type": "string",
+          "const": "invalid",
+          "description": "The mount names what is not there."
+        }
+      ]
+    },
+    "PartPose": {
+      "type": "object",
+      "properties": {
+        "turn": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Row by row."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        }
+      },
+      "required": [
+        "turn",
+        "at"
+      ],
+      "description": "A rigid turn and move: a point `p` goes to `turn` times `p`, plus `at`."
+    },
     "PlacedPart": {
       "type": "object",
       "properties": {
@@ -1873,6 +2033,17 @@
             }
           ],
           "description": "What was built, only when it is current. No older number is ever shown\nin its place."
+        },
+        "mount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalMount"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where `mount` puts it, for a component that has one."
         }
       },
       "required": [
@@ -3075,6 +3246,13 @@
             "$ref": "#/$defs/PartFrame"
           },
           "description": "Mate frames by the id of their feature."
+        },
+        "looks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLook"
+          },
+          "description": "Bodies and faces that do not look as the component does."
         },
         "names": {
           "$ref": "#/$defs/PartNames"

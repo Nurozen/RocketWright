@@ -24,9 +24,10 @@ time, so a file outlives any one kernel.
 - **Two hashes.** `content_hash` covers everything but records and comments;
   `record_hash` covers the records. A record is what the adapter noted about a
   feature when it built it; writing one must never make the part look edited.
-- **Persistent names are opaque.** `{ face = "...", label = "..." }`: only the
-  adapter reads the name. The label is for people, as things were when it was
-  picked.
+- **Persistent names are opaque.** `{ face = "...", label = "..." }`: the
+  adapter makes the name and finds the thing by it. The label is for people, as
+  things were when it was picked. `rw_part::looks` alone takes names apart, to
+  find the copies of a face (see Looks).
 
 ## Expressions
 
@@ -71,7 +72,8 @@ sketch item that is not there. `PartDoc::check` finds what reads well and does
 not build: a feature that was deleted or comes later, a missing parameter, a
 number out of range. Such a part is still held and can be edited, because
 deleting a feature others use must not lock the document. `project_validate`
-reports both. The codes are `RW-E070` to `RW-E079`, in `rw_part::diag` to keep
+reports both. The codes are `RW-E070` to `RW-E079` and `RW-W079`, in
+`rw_part::diag` to keep
 them out of the WASM build.
 
 ## The part lock
@@ -88,8 +90,8 @@ never a part document.
   in `uses`; the value of the parameter tells.
 - **A row for each set of values** in use, the document's own and those each
   component gives it: bodies, volume, area, centre,
-  inertia at 1 kg/m^3, box, mate frames, how many persistent names there are and
-  their hash. SI, rounded, so that noise does not change the file.
+  inertia at 1 kg/m^3, box, mate frames, looks, how many persistent names there
+  are and their hash. SI, rounded, so that noise does not change the file.
 
 A row is found by its **key**: a hash of both document hashes, every parameter's
 value, every expression in `uses`, the shape and place of every component
@@ -112,6 +114,37 @@ numbers alone until somebody accepts new ones.
 
 When a build adds records, the row is filed under the key of the document that
 holds them.
+
+## Looks
+
+`[[appearances]]` of a document gives a look to bodies and faces: `on`, and
+`color`, `roughness`, `metalness`, `transmission`, `refractive_index`, `tint`,
+`emission`, `emission_strength`. A component's `appearance` has the same fields
+(`types::Appearance`). Code: `crates/rw-part/src/looks.rs`.
+
+- **The document names one, the row names all.** A look for a face is also for
+  its pieces and for every copy a pattern makes of it; a look for a body is for
+  the copies of the body. `looks::land` puts them on the built part, and the row
+  has the result in `looks`: names of bodies and faces, and the whole look of
+  each. So one recess of a light strip is named in the document, and the row has
+  as many as the count says. The later entry wins.
+- **The session does it, not the CAD worker**, from the names in the worker's
+  answer (`PartBuilt.bodies` and `named`). It rests on how the worker spells
+  names, listed at the top of `looks.rs`. If the worker changes the spelling of
+  a copy, that file changes with it. A face without an exact name gets no look
+  of its own.
+- **A look for something that is not there** is a warning (`RW-W079`), and the
+  part still builds.
+- **What is drawn** is worked out by `components::appearance::face`: the look of
+  the face, what it leaves out from its body, and the rest from the component's
+  `appearance`, its preset and its material.
+- **It is a fact about the document**, so changing a look changes the key and
+  asks for a build, but no number of the row.
+- **A 3MF of the part** has the colour of each triangle
+  (`ThreeMfObject.colors`, in the core specification's `basematerials`), when
+  the document gives any look. It is `color`, never `emission`: a print has no
+  light of its own. The appearance of a component is not in it, because the file
+  is of the document and not of one place it is used.
 
 ## In the project
 
@@ -145,10 +178,34 @@ A component of `type = "part"` places a document: values for its parameters
   while components are placed and again from the finished model; both must see
   the same, or a component and its document disagree on one key.
 - **Where it sits.** Its own +X is aft, its own X axis is the component's axis,
-  and `fore` is the fore side of its box. `PlacedPart::origin` is the only place
+  and `fore` is the fore side of its box. `PlacedPart::pose` is the only place
   that says so; mass, geometry and exports go through it. On the outside of a
   body its axis lies on the surface, with +Y outward. Nothing attaches to its
   inside or outside: a component attached to its `aft` is in the same tube.
+- **A mount** (`mount.rs`) replaces that place. It makes a frame of the part
+  come to lie on a frame of something else, then moves, turns and flips the part
+  in it. The result is `PlacedPart.mount.pose`, on the first copy of what holds
+  the part, before `attach.spin` and `instances`; `radial` is 0, and `x_fore`
+  and `x_aft` are the ends of the turned box. `attach` still says what the part
+  belongs to: its bay, its copies in a cluster, its parent. A pose is part of
+  the shape digest of a mounted cutting tool, so a tool that is turned makes
+  another key. The sine is our own, because both evaluators must reach the same
+  bits.
+- **A mount can have to wait** for the row of the part, of the part it is on, or
+  of the face it is on. Then it has no pose, the part sits where `attach` alone
+  puts it, and the check says so (`RW-W153`). `place_order` puts the target of a
+  mount first; two that wait for one another are `RW-E083`.
+- **A named face of a typed component** has its frame in the lock, `[[faces]]`,
+  under a digest of that component's solid with everything that cuts it, told
+  from its fore end. So the row holds while the component moves and not when it
+  changes. `Rocket::faces` lists the rows the mounts ask for; whoever makes
+  solids of components puts them in with `PartLock::put_face`. The session
+  never makes one up, and drops those nothing asks for when it next writes the
+  lock.
+- **`parent`** in a value of the component is the component `attach.to` names.
+  `parent.length` and `parent.bore` are read from the fields as written, not
+  from the finished parent, so that a part's values are known before anything is
+  placed. Any other field of the parent is `c.<id>.<field>`.
 - **Mass** is volume times density, or the stated mass, for one copy, before the
   copies are placed. `override.mass` is that of all copies. The inertia of the
   row is scaled by the mass.
@@ -165,10 +222,32 @@ caller is told is made from the definitions here and never written twice:
 - `part_help` prints the fields of a kind from its row of the feature table,
   the fields of an op from its Rust type, and an example (`document/example.rs`)
   that a test applies.
-- Names and labels come from the worker and are opaque. A command compares them
-  and returns them; it never takes one apart.
+- Names and labels come from the worker. A command compares them and returns
+  them; it never takes one apart.
 - An id is assigned by the session (`id_prefix` and a number), so an op names
   what an earlier op of its call made by the name it gave.
 
 When a part is built, and what happens when that fails:
 [project-session.md](project-session.md#custom-parts-sessionparts).
+
+## In the app
+
+The Parts page (`app/apps/web/src/pages/parts/`, state in
+`state/slices/parts.ts`) is behind the `partsWorkspace` setting until the
+workspace is whole. Each of its actions is one `part.edit`, so one step of the
+history.
+
+- **Duplicate** has no op of its own. The page sends the ops that make the part
+  again (`duplicate.ts`), in the order of the ids and spending the ids the
+  original no longer uses, because the names of faces and edges are made of ids:
+  a copy with other ids would refer to other faces. It is tried with `dry_run`
+  first and refused if an id differs.
+- **Axes.** The view is Y-up; a part's x, y, z are the world's x, -z, y. The
+  view cube, the section plane and its position speak in the part's axes.
+- **Rebuilds** keep the person's camera; only another part is framed afresh.
+- **The rocket's section** (Assembly) has the same position bar. The store keeps
+  a share, -1 to 1, of how far the visible parts reach from the centre line, so
+  it holds when the rocket changes. Each `AssemblyModel` owns its plane.
+
+`app/e2e/parts-view.spec.ts` looks at a part and the rocket with the stand-in
+worker that `make bin-doubles` puts beside the doubles CLI.

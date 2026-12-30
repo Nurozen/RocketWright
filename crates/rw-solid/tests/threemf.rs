@@ -38,11 +38,13 @@ fn threemf_two_evaluated_solids_make_one_model() {
             name: "Body tube (body)",
             solid: &body,
             offset_mm: [0.0; 3],
+            colors: &[],
         },
         ThreeMfObject {
             name: "Forward ring (ring_fwd)",
             solid: &ring,
             offset_mm: [50.0, 0.0, 0.0],
+            colors: &[],
         },
     ];
     let meta = ThreeMfMeta {

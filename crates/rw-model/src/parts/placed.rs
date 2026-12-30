@@ -4,14 +4,16 @@
 //! A part's row may depend on the shape and place of other components
 //! ([`super::USES_COMPONENT`]), and its own length moves what is attached to
 //! it. So a component a part is made with is placed before the part, as an
-//! attachment is placed before what hangs on it. A part that hangs on
-//! something it is also cut with has no place to start from: it is `cyclic`.
+//! attachment is placed before what hangs on it, and so is what a part is
+//! mounted on. A part that hangs on something it is also cut with has no place
+//! to start from: it is `cyclic`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use rw_units::QtyRaw;
 use serde_json::Value;
 
+use super::mount::{mount_of, mounted_on};
 use super::{Overrides, PartLock, Resolver, USES_COMPONENT, USES_PART, digest, rounded};
 use crate::attach::Tree;
 use crate::diag::{self, Diagnostic};
@@ -66,21 +68,43 @@ pub(crate) fn shape_digest(look: &LookOf<'_>, id: &str) -> Option<String> {
 fn describe(look: &LookOf<'_>, id: &str, out: &mut String) -> Option<()> {
     let c = look(id)?;
     let place = (c.x_fore, c.radial, c.roll, c.instances);
-    let text = match c.shape {
+    let made = match c.shape {
         // Its key says what it is, and its corner where that is.
         EvalShape::Part(p) => {
             let corner = p.solid.as_ref().map(|s| s.min);
-            serde_json::to_string(&((&p.key, corner), place))
+            match p.mounted() {
+                Some(pose) => serde_json::to_value(((&p.key, corner, pose), place)),
+                None => serde_json::to_value(((&p.key, corner), place)),
+            }
         }
         // A tuple of five, as it was before a part could be placed: the keys
         // of rows already kept depend on it.
-        shape => serde_json::to_string(&(shape, place.0, place.1, place.2, place.3)),
+        shape => serde_json::to_value((shape, place.0, place.1, place.2, place.3)),
     };
-    canonical(&serde_json::from_str(&text.ok()?).ok()?, out);
+    canonical(&made.ok()?, out);
     for cut in c.cuts {
         describe(look, cut, out);
     }
     Some(())
+}
+
+/// What the faces of a component are made by, told from its fore end: its shape
+/// and what cuts it. A component that only slides along the rocket keeps it.
+pub(crate) fn solid_digest(look: &LookOf<'_>, id: &str) -> Option<String> {
+    let c = look(id)?;
+    let mut out = String::new();
+    let mut add = |c: &Look<'_>, from: f64| {
+        // To a picometre: the last bits of a difference are the stations'.
+        let x = ((c.x_fore - from) * 1e12).round() / 1e12;
+        let made = serde_json::to_value((c.shape, x, c.radial, c.roll, c.instances));
+        canonical(&made.ok()?, &mut out);
+        Some(())
+    };
+    add(&c, c.x_fore)?;
+    for cut in &c.cuts {
+        add(&look(cut)?, c.x_fore);
+    }
+    Some(digest("rw-solid", [out.as_str()]))
 }
 
 /// JSON with sorted keys and numbers of [`super::KEY_DIGITS`] digits.
@@ -136,9 +160,12 @@ pub(crate) struct PlaceOrder {
     pub ids: Vec<String>,
     /// Parts made with something whose place depends on the part itself.
     pub cyclic: BTreeSet<String>,
+    /// Parts mounted on such a thing.
+    pub mounted_in_circle: BTreeSet<String>,
 }
 
-/// `tree.order`, with what a part is made with before the part.
+/// `tree.order`, with what a part is made with, and mounted on, before the
+/// part.
 pub(crate) fn place_order(
     tree: &Tree,
     components: &BTreeMap<String, Component>,
@@ -158,6 +185,11 @@ pub(crate) fn place_order(
             let target = node.and_then(|n| n.target.as_ref()).map(|t| t.0.as_str());
             let parent = node.and_then(|n| n.parent.as_deref());
             target.into_iter().chain(parent)
+        }
+
+        /// What the mount of `id` names.
+        fn mounted_on(&self, id: &str) -> Option<&'a str> {
+            mounted_on(mount_of(self.components.get(id)?)?)
         }
 
         /// What `id` is made with, and what cuts that, which is part of how it
@@ -192,6 +224,7 @@ pub(crate) fn place_order(
                 }
                 if seen.insert(id) {
                     open.extend(self.hangs_on(id));
+                    open.extend(self.mounted_on(id));
                     open.extend(self.made_with(id));
                 }
             }
@@ -199,7 +232,8 @@ pub(crate) fn place_order(
         }
 
         /// The attachments are a tree, so every circle goes through something
-        /// a part is made with. Leaving those steps out leaves an order.
+        /// a part is made with or mounted on. Leaving those steps out leaves an
+        /// order.
         fn visit(&mut self, id: &'a str) {
             if !self.tree.nodes.contains_key(id) || !self.done.insert(id) {
                 return;
@@ -214,6 +248,13 @@ pub(crate) fn place_order(
                     self.visit(tool);
                 }
             }
+            if let Some(on) = self.mounted_on(id) {
+                if self.waits_for(on, id) {
+                    self.out.mounted_in_circle.insert(id.to_owned());
+                } else {
+                    self.visit(on);
+                }
+            }
             self.out.ids.push(id.to_owned());
         }
     }
@@ -225,6 +266,7 @@ pub(crate) fn place_order(
         out: PlaceOrder {
             ids: Vec::new(),
             cyclic: BTreeSet::new(),
+            mounted_in_circle: BTreeSet::new(),
         },
     };
     for id in &tree.order {
@@ -252,6 +294,7 @@ pub(crate) fn place(id: &str, c: &CustomPart, known: &Known<'_>, f: &mut Fields)
         key: None,
         mass: (c.mass.as_ref()).map(|m| f.at(m, &format!("c.{id}.mass"))),
         solid: None,
+        mount: None,
     };
     let Some(part) = known.lock.parts.get(&c.document) else {
         let ids: Vec<String> = known.lock.parts.keys().map(|k| format!("`{k}`")).collect();

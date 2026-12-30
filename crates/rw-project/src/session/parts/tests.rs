@@ -4,6 +4,9 @@
 //! let the project change while it works.
 
 mod commands;
+mod looks;
+mod mounts;
+mod pictures;
 mod placed;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -16,7 +19,7 @@ use rw_model::PatchOp;
 use rw_model::parts::HEADER;
 use rw_part::document::{PartDoc, QuantityKind, Value as PartValue};
 use rw_part::worker::double::{self, Act};
-use rw_part::worker::{BuildPart, Call, Output};
+use rw_part::worker::{BuildPart, Call, Output, PartBuilt};
 use serde_json::json;
 
 use super::super::{SessionOptions, SyncOutcome};
@@ -28,6 +31,9 @@ use crate::testutil::{TempDir, fixture_project, wait_until};
 
 type Hook = Box<dyn FnMut(&BuildPart) -> Option<CadErrorCode> + Send>;
 
+/// Changes an answer and the mesh files that go with it.
+type Rework = Box<dyn Fn(&BuildPart, &mut PartBuilt, &mut Vec<u8>) + Send>;
+
 /// A kernel with no process: `double`'s numbers, times `scale`.
 struct Fake {
     pin: String,
@@ -35,6 +41,7 @@ struct Fake {
     asked: Mutex<Vec<BuildPart>>,
     /// Runs while the "kernel works"; a code it returns ends the build.
     hook: Mutex<Option<Hook>>,
+    rework: Mutex<Option<Rework>>,
     gone: AtomicBool,
 }
 
@@ -49,6 +56,7 @@ impl Fake {
             scale,
             asked: Mutex::default(),
             hook: Mutex::default(),
+            rework: Mutex::default(),
             gone: AtomicBool::new(false),
         })
     }
@@ -119,8 +127,11 @@ impl CadService for Fake {
         }
         match double::build(&b) {
             Act::Answer(mut built) | Act::Slow(_, mut built) => {
-                let payload = double::payload(&built);
+                let mut payload = double::payload(&built);
                 built.summary.volume *= self.scale;
+                if let Some(f) = &*self.rework.lock().unwrap() {
+                    f(&b, &mut built, &mut payload);
+                }
                 Ok(CadAnswer {
                     output: Output::PartBuilt(built),
                     payload,

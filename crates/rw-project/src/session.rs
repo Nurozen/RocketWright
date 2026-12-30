@@ -674,6 +674,11 @@ impl Session {
             Command::PartEdit(i) => Response::PartEdit(self.part_edit(i, ctx)?),
             Command::PartMeasure(i) => Response::PartMeasure(self.part_measure(i)?),
             Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
+            Command::PartBuild(_) => {
+                self.require_writable()?;
+                self.fill_parts()?;
+                Response::PartBuild(self.part_list())
+            }
             Command::CadDoctor(_) => Response::CadDoctor(crate::cad::doctor(self.cad.as_ref())),
             Command::Fmt(i) => Response::Fmt(self.fmt(i, ctx)?),
             Command::EngineDesign(i) => Response::EngineDesign(self.engine_design(&i.engine)?),
@@ -1941,9 +1946,9 @@ mod runs_cmd;
 mod visual_cmd;
 pub use interop_cmd::export_file_shared;
 pub use parts::{
-    EditInfo, PartFiller, PartState, Preflight, asked_for_something_else, builds_parts,
-    edit_part_shared, execute_answered, execute_json_shared, execute_shared, fill_parts_shared,
-    part_help,
+    EditInfo, PartFiller, PartPicture, PartState, Preflight, Scene, asked_for_something_else,
+    builds_parts, edit_part_shared, execute_answered, execute_json_shared, execute_shared,
+    fill_parts_shared, part_help, part_picture_shared,
 };
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 

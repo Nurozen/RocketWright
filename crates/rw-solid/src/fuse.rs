@@ -2791,6 +2791,7 @@ fn mesh_passes(placed: &Node, opts: &MeshOptions) -> Option<MeshSolid> {
             name: &placed.id,
             solid: &mesh,
             offset_mm: [0.0; 3],
+            colors: &[],
         };
         let meta = crate::write::threemf::ThreeMfMeta {
             title: &placed.id,

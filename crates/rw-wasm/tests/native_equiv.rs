@@ -8,8 +8,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use rw_api::{CallCtx, Command, ModelPatchIn, Origin};
+use rw_model::parts::{LockedFace, Rocket};
 use rw_model::source::PART_LOCK;
-use rw_model::{PartNames, PartRow, PartStatus, PatchOp};
+use rw_model::{MountStatus, PartFrame, PartNames, PartRow, PartStatus, PatchOp};
 use rw_project::session::{Session, SessionOptions};
 use rw_project::testutil::TempDir;
 use serde_json::Value;
@@ -114,6 +115,7 @@ fn custom_parts_read_alike() {
         min: [0.0; 3],
         max: [0.15, 0.058, 0.02],
         frames: BTreeMap::new(),
+        looks: Vec::new(),
         names: PartNames {
             count: 26,
             hash: "n".into(),
@@ -212,6 +214,7 @@ attach = { to = "sled_a.aft", at = "fore" }
             min: [0.0, -0.01, -0.01],
             max: [length, 0.01, 0.01],
             frames: BTreeMap::new(),
+            looks: Vec::new(),
             names: PartNames {
                 count: 26,
                 hash: "n".into(),
@@ -239,6 +242,138 @@ attach = { to = "sled_a.aft", at = "fore" }
     assert!(draft.check.mass.dry < built.check.mass.dry);
     let glb = rw_wasm::api::mesh_glb(&serde_json::to_string(s.model()).unwrap(), "{}").unwrap();
     assert_eq!(&glb[0..4], b"glTF");
+}
+
+/// A part on the mate frame of another, and one on a named face of a tube: both
+/// evaluators put them at the same place, and both say it is not known as soon
+/// as a draft changes what they sit on.
+#[test]
+fn mounted_parts_sit_alike() {
+    let d = TempDir::new("wasm-mount");
+    rw_project::testutil::copy_dir(&fixture(), d.path());
+    std::fs::create_dir_all(d.path().join("parts")).unwrap();
+    let write = |rel: &str, text: &str| std::fs::write(d.path().join(rel), text).unwrap();
+    let rocket = std::fs::read_to_string(d.path().join("rocket.rw.toml")).unwrap();
+    let placed = r#"
+[params.sled_gap]
+value = "3 mm"
+
+[c.sled_a]
+type = "part"
+document = "sled"
+mass = "20 g"
+params = { length = "= parent.length / 2" }
+attach = { to = "airframe.mid", at = "mid" }
+
+[c.on_part]
+type = "part"
+document = "sled"
+mass = "5 g"
+attach = { to = "airframe.fore", spin = "20 deg" }
+mount = { on = "sled_a.f2", frame = "f2", turn = "33 deg", flip = true, offset = { x = "5 mm", z = "1 mm" } }
+instances = { count = 3, pattern = "radial" }
+
+[c.on_face]
+type = "part"
+document = "sled"
+mass = "5 g"
+attach = { to = "airframe.aft", at = "aft" }
+mount = { on = { component = "airframe", face = "s1/aft", label = "Aft end" }, turn = "12 deg" }
+"#;
+    write("rocket.rw.toml", &format!("{rocket}{placed}"));
+    let frame = "\n[[features]]\nid = \"f2\"\nname = \"Seat\"\nkind = \"mate_frame\"\norigin = { point = \"origin\" }\n";
+    write("parts/sled.part.toml", &format!("{}{frame}", sled("90 mm")));
+
+    let shape = |m: &rw_model::EvaluatedModel, id: &str| {
+        let c = m.components.iter().find(|c| c.id == id).unwrap();
+        match &c.shape {
+            rw_model::EvalShape::Part(p) => (**p).clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let status = |m: &rw_model::EvaluatedModel, id: &str| shape(m, id).mount.unwrap().status;
+    let alike = |s: &Session| {
+        let got = rw_wasm::api::apply_and_eval(&files_json(s), "[]").unwrap();
+        assert_eq!(&got.evaluated, s.model());
+        assert_eq!(&got.check, s.report());
+        got.evaluated
+    };
+    let s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let before = alike(&s);
+    let errors = |d: &&rw_model::Diagnostic| d.code.starts_with("RW-E");
+    assert_eq!(before.diagnostics.iter().find(errors), None);
+    for id in ["on_part", "on_face"] {
+        assert_eq!(status(&before, id), MountStatus::Pending);
+    }
+    let mut lock = s.store().lock().clone();
+    let faces = Rocket::new(s.store().sources().clone(), s.model()).faces();
+    drop(s);
+    let up = |origin: [f64; 3]| PartFrame {
+        origin,
+        x: [0.6, 0.8, 0.0],
+        z: [0.0, 0.0, 1.0],
+    };
+    for (id, length) in [("sled_a", 0.15), ("on_part", 0.09)] {
+        lock.parts.get_mut("sled").unwrap().put_row(PartRow {
+            key: shape(&before, id).key.unwrap(),
+            pin: "test".into(),
+            inputs: BTreeMap::new(),
+            bodies: 1,
+            volume: length * 2.0e-4,
+            area: 0.012,
+            center: [length / 2.0, 0.001, 0.0],
+            inertia: [1e-9, 2e-9, 2e-9, 1e-10, 0.0, 0.0],
+            min: [0.0, -0.01, -0.01],
+            max: [length, 0.01, 0.01],
+            frames: [("f2".to_owned(), up([length / 3.0, 0.002, 0.01]))].into(),
+            looks: Vec::new(),
+            names: PartNames {
+                count: 26,
+                hash: "n".into(),
+            },
+        });
+    }
+    assert_eq!(faces.len(), 1);
+    for f in faces {
+        lock.put_face(LockedFace {
+            component: f.component,
+            face: f.face,
+            key: f.key,
+            pin: "test".into(),
+            frame: up([0.3, 0.02, 0.0]),
+        });
+    }
+    write(PART_LOCK, &lock.to_text());
+    let s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let built = alike(&s);
+    for id in ["on_part", "on_face"] {
+        assert_eq!(status(&built, id), MountStatus::Current);
+        assert!(shape(&built, id).mount.unwrap().pose.is_some());
+    }
+    assert_ne!(built.model_hash, before.model_hash);
+
+    // Drafts of the tube: another length changes the first part, and with it
+    // both of what they sit on; one of its bore only the face.
+    let draft = |field: &str, value: &str| {
+        let op = format!(r#"[{{"op":"replace","path":"/c/airframe/{field}","value":"{value}"}}]"#);
+        let got = rw_wasm::api::apply_and_eval(&files_json(&s), &op).unwrap();
+        (
+            status(&got.evaluated, "on_part"),
+            status(&got.evaluated, "on_face"),
+        )
+    };
+    assert_eq!(
+        draft("length", "333 mm"),
+        (MountStatus::Pending, MountStatus::Pending)
+    );
+    assert_eq!(
+        draft("id", "52 mm"),
+        (MountStatus::Current, MountStatus::Pending)
+    );
+    assert_eq!(
+        draft("name", "Tube"),
+        (MountStatus::Current, MountStatus::Current)
+    );
 }
 
 #[test]

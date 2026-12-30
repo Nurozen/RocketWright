@@ -139,6 +139,7 @@ pub fn execute_session(
                 diagnostics: Vec::new(),
             })
         }
+        Command::PartRender(i) => to_json(crate::render3d::part(s, i, ctx)?),
         // `visual`: the compare profile of `b` against `a` (rw-draw lives here).
         Command::HistoryCompare(i) if i.visual => {
             let mut out = match s.execute(cmd, ctx)? {
@@ -238,6 +239,12 @@ pub fn execute_answered(
             Command::CadDoctor(_) => {
                 let cad = lock(s).cad().clone();
                 to_json(rw_project::cad::doctor(cad.as_ref()))
+            }
+            // The part is built and drawn outside the lock.
+            Command::PartRender(i) => to_json(crate::render3d::part_shared(s, i, ctx)?),
+            Command::PartBuild(_) => {
+                rw_project::session::fill_parts_shared(s)?;
+                execute_session(&mut lock(s), cmd, ctx)
             }
             // So can the custom parts an edit changes.
             _ if rw_project::session::builds_parts(cmd) => {

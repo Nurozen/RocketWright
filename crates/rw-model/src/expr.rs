@@ -10,7 +10,8 @@
 //! power   := primary ('^' unary)?                      -- right-associative
 //! primary := number unit? | ref | func '(' expr (',' expr)* ')' | 'pi' | '(' expr ')'
 //! number  := digits ('.' digits?)? exp? ('/' digits)?  -- `1/4 in` is a fraction literal
-//! ref     := ('params' | 'c') ('.' ident)+           -- also 'rocket.params.' ident in a part
+//! ref     := ('params' | 'c') ('.' ident)+           -- also 'rocket.params.' ident in a part,
+//!                                                    -- 'parent.' ident in a component
 //! func    := min | max | clamp | abs | sqrt
 //! ```
 //!
@@ -19,6 +20,10 @@
 //! every other bare number is dimensionless. Refs read source inputs only, never
 //! evaluated outputs, so the reference graph is the source graph and a cycle is
 //! an error (`RW-E042`). Shared vectors: `schema/testdata/exprs.json`.
+//!
+//! `parent.bore` and `parent.length` (N2) are worked out from the fields the
+//! parent's source gives ([`Scope::set_parents`]): a tube may say its wall and
+//! not its bore. Only the fields of a custom part read them.
 
 use std::collections::BTreeMap;
 
@@ -219,10 +224,14 @@ pub fn is_expr(s: &str) -> bool {
 
 // ---- parser ------------------------------------------------------------------
 
+/// What a custom part's values call the component it is in.
+const PARENT: &str = "parent";
+
 /// Whose names an expression reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Roots {
-    /// A rocket document: `params.<name>` and `c.<id>.<field>`.
+    /// A rocket document: `params.<name>` and `c.<id>.<field>`, and
+    /// `parent.<field>` in a component.
     Rocket,
     /// A part document: `params.<name>` is the part's own, and the rocket is
     /// `rocket.params.<name>` and `c.<id>.<field>`.
@@ -614,14 +623,17 @@ impl<'a> P<'a> {
         }
         let root = path.split('.').next().unwrap_or("");
         let parts = path.split('.').count();
-        let (of_rocket, hint) = match self.roots {
-            Roots::Rocket => (false, "refer to `params.<name>` or `c.<id>.<field>`"),
+        let (more, hint) = match self.roots {
+            Roots::Rocket => (
+                parts == 2 && root == PARENT,
+                "refer to `params.<name>` or `c.<id>.<field>`",
+            ),
             Roots::Part => (
                 parts == 3 && path.starts_with("rocket.params."),
                 "refer to `params.<name>`, `rocket.params.<name>` or `c.<id>.<field>`",
             ),
         };
-        if !of_rocket && !matches!((root, parts), ("params", 2) | ("c", 3..)) {
+        if !more && !matches!((root, parts), ("params", 2) | ("c", 3..)) {
             return Err(ExprError::new(
                 ExprErrorKind::UnknownRef,
                 format!("`{path}` is not a ref"),
@@ -838,6 +850,8 @@ pub fn expect_dim(v: Val, expected: DimKind) -> Result<f64, ExprError> {
 /// results and detecting cycles.
 pub struct Scope<'a> {
     root: &'a Value,
+    /// The component each one is in.
+    parents: BTreeMap<String, String>,
     memo: BTreeMap<String, Result<Val, ExprError>>,
     stack: Vec<String>,
 }
@@ -846,9 +860,68 @@ impl<'a> Scope<'a> {
     pub fn new(root: &'a Value) -> Self {
         Scope {
             root,
+            parents: BTreeMap::new(),
             memo: BTreeMap::new(),
             stack: Vec::new(),
         }
+    }
+
+    /// Says which component each one is in, for `parent.bore` and
+    /// `parent.length`. Before anything is evaluated: a value is kept.
+    pub fn set_parents(&mut self, parents: BTreeMap<String, String>) {
+        self.parents = parents;
+    }
+
+    /// `parent.<field>` as the field being evaluated reads it.
+    fn of_parent(&mut self, field: &str) -> Result<Val, ExprError> {
+        let unknown = |m: String| ExprError::new(ExprErrorKind::UnknownRef, m);
+        let id = (self.stack.last())
+            .and_then(|at| at.strip_prefix("c.")?.split('.').next())
+            .filter(|id| written(self.root, id, "type").is_some_and(|t| t == "part"));
+        let Some(id) = id else {
+            return Err(unknown(format!("`parent.{field}` means nothing here"))
+                .hint("only the values of a custom part (`type = \"part\"`) read `parent`"));
+        };
+        let Some(parent) = self.parents.get(id).cloned() else {
+            return Err(unknown(format!("`{id}` is in no other component"))
+                .hint("attach it to a tube to use `parent.bore` or `parent.length`"));
+        };
+        let root = self.root;
+        let has = |field: &str| written(root, &parent, field).is_some();
+        let of = |field: &str| format!("c.{parent}.{field}");
+        let length = |s: &mut Self, path: &str| {
+            let v = s.value_of(path)?;
+            expect_dim(v, DimKind::Length)
+        };
+        let v = match field {
+            "length" => length(self, &of("length"))?,
+            "bore" if has("id") => length(self, &of("id"))?,
+            "bore" => {
+                let (wall, tube) = (has("thickness"), has("od") && !has("shape"));
+                if !wall && !tube {
+                    return Err(unknown(format!("`{parent}` is solid and has no bore"))
+                        .hint("give it a `thickness`, or write the size out"));
+                }
+                // The narrower end of a transition is what fits all of it.
+                let od = if has("od") {
+                    length(self, &of("od"))?
+                } else {
+                    let fore = length(self, &of("fore_od"))?;
+                    fore.min(length(self, &of("aft_od"))?)
+                };
+                match wall {
+                    true => od - 2.0 * length(self, &of("thickness"))?,
+                    false => od,
+                }
+            }
+            _ => {
+                return Err(unknown(format!("`parent.{field}` does not exist"))
+                    .hint(format!(
+                        "`parent` has `bore` and `length`; for another field write `c.{parent}.<field>`"
+                    )));
+            }
+        };
+        Ok(Val::new(v, DimKind::Length.dimension()))
     }
 
     /// The source value a ref points at.
@@ -951,6 +1024,11 @@ impl<'a> Scope<'a> {
     }
 }
 
+/// A field of a component, if its source gives it.
+fn written<'v>(root: &'v Value, id: &str, field: &str) -> Option<&'v Value> {
+    root.get("c")?.get(id)?.get(field)
+}
+
 fn nested(mut e: ExprError, at: &str) -> ExprError {
     if !at.is_empty() {
         e.message = format!("in `{at}`: {}", e.message);
@@ -960,7 +1038,10 @@ fn nested(mut e: ExprError, at: &str) -> ExprError {
 
 impl Resolve for Scope<'_> {
     fn resolve(&mut self, path: &str) -> Result<Val, ExprError> {
-        self.value_of(path)
+        match path.split_once('.') {
+            Some((PARENT, field)) => self.of_parent(field),
+            _ => self.value_of(path),
+        }
     }
 }
 

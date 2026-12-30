@@ -1,16 +1,18 @@
 //! Appearance (R2.5): renderer presets and their PBR parameters.
 //!
-//! `appearance = { preset, color, roughness, metalness, transmission }`.
+//! `appearance = { preset, color, roughness, metalness, transmission,
+//! refractive_index, tint, emission, emission_strength }`.
 //! The evaluated model keeps the appearance as written; [`resolve`] gives
 //! the PBR parameters (preset values, then explicit fields on top) for flat
 //! check renders and as the base the viewport refines (M3.1). Display data,
-//! not physics.
+//! not physics. Faces and bodies of a custom part can look unlike the rest
+//! of it: [`face`].
 
 use serde::{Deserialize, Serialize};
 
 use super::Check;
 use crate::diag;
-use crate::types::{Appearance, AppearancePreset};
+use crate::types::{Appearance, AppearancePreset, PartLook};
 
 /// Metallic-roughness PBR parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -20,6 +22,14 @@ pub struct Pbr {
     pub roughness: f64,
     pub metalness: f64,
     pub transmission: f64,
+    /// Index of refraction, for what is clear.
+    pub refractive_index: f64,
+    /// The colour of light that went through, sRGB; white changes nothing.
+    pub tint: [u8; 3],
+    /// The colour given off, sRGB; black gives off none.
+    pub emission: [u8; 3],
+    /// 1 is as bright as white paper in daylight; 0 without an emission.
+    pub emission_strength: f64,
 }
 
 /// The preset used when a component has no appearance.
@@ -46,6 +56,13 @@ pub const fn preset_pbr(p: AppearancePreset) -> Pbr {
         roughness,
         metalness,
         transmission,
+        refractive_index: match p {
+            P::ClearPolycarbonate => 1.585,
+            _ => 1.5,
+        },
+        tint: [0xff; 3],
+        emission: [0; 3],
+        emission_strength: 0.0,
     }
 }
 
@@ -62,8 +79,22 @@ pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
 /// The PBR parameters of an appearance: the preset (default
 /// [`DEFAULT_PRESET`]) with any explicit, valid fields applied on top.
 pub fn resolve(a: Option<&Appearance>) -> Pbr {
-    let mut p = preset_pbr(a.and_then(|a| a.preset).unwrap_or(DEFAULT_PRESET));
-    let Some(a) = a else { return p };
+    let p = preset_pbr(a.and_then(|a| a.preset).unwrap_or(DEFAULT_PRESET));
+    a.map_or(p, |a| over(p, a))
+}
+
+/// The PBR parameters of the face `face` of the body `body` of a custom part,
+/// whose component looks like `component`.
+pub fn face(component: Option<&Appearance>, looks: &[PartLook], body: &str, face: &str) -> Pbr {
+    let named = |l: &&PartLook| !face.is_empty() && l.faces.iter().any(|n| n == face);
+    let entry = (looks.iter().find(named))
+        .or_else(|| looks.iter().find(|l| l.bodies.iter().any(|n| n == body)));
+    let p = resolve(component);
+    entry.map_or(p, |l| over(p, &l.look))
+}
+
+/// `p` with the explicit, valid fields of `a` in place of its own.
+fn over(mut p: Pbr, a: &Appearance) -> Pbr {
     if let Some(c) = a.color.as_deref().and_then(parse_hex) {
         p.color = c;
     }
@@ -77,34 +108,71 @@ pub fn resolve(a: Option<&Appearance>) -> Pbr {
     if let Some(v) = unit(a.transmission) {
         p.transmission = v;
     }
+    if let Some(v) = a.refractive_index.filter(|v| INDEX.contains(v)) {
+        p.refractive_index = v;
+    }
+    if let Some(c) = a.tint.as_deref().and_then(parse_hex) {
+        p.tint = c;
+    }
+    if let Some(c) = a.emission.as_deref().and_then(parse_hex) {
+        p.emission = c;
+        p.emission_strength = if c == [0; 3] { 0.0 } else { 1.0 };
+    }
+    if let Some(v) = a.emission_strength.filter(|v| STRENGTH.contains(v))
+        && p.emission != [0; 3]
+    {
+        p.emission_strength = v;
+    }
     p
 }
 
+/// What an index of refraction can be: air to beyond diamond.
+const INDEX: std::ops::RangeInclusive<f64> = 1.0..=3.0;
+const STRENGTH: std::ops::RangeInclusive<f64> = 0.0..=f64::MAX;
+
 pub(crate) fn check(chk: &mut Check, a: Option<&Appearance>) {
     let Some(a) = a else { return };
-    if let Some(c) = &a.color
-        && parse_hex(c).is_none()
-    {
-        chk.push(
-            diag::E_APPEARANCE,
-            "appearance/color",
-            format!("`{}.appearance.color` is {c:?}, not `#rrggbb`", chk.id),
-            "write a hex color, e.g. \"#ff6a1a\"",
-        );
-    }
-    for (k, v) in [
-        ("roughness", a.roughness),
-        ("metalness", a.metalness),
-        ("transmission", a.transmission),
+    for (k, c) in [
+        ("color", &a.color),
+        ("tint", &a.tint),
+        ("emission", &a.emission),
     ] {
-        if let Some(v) = v
-            && !(0.0..=1.0).contains(&v)
+        if let Some(c) = c
+            && parse_hex(c).is_none()
         {
             chk.push(
                 diag::E_APPEARANCE,
                 &format!("appearance/{k}"),
-                format!("`{}.appearance.{k}` is {v}; it must be in 0..1", chk.id),
-                format!("set `{k}` between 0 and 1"),
+                format!("`{}.appearance.{k}` is {c:?}, not `#rrggbb`", chk.id),
+                "write a hex color, e.g. \"#ff6a1a\"",
+            );
+        }
+    }
+    for (k, v, range, words) in [
+        ("roughness", a.roughness, 0.0..=1.0, "between 0 and 1"),
+        ("metalness", a.metalness, 0.0..=1.0, "between 0 and 1"),
+        ("transmission", a.transmission, 0.0..=1.0, "between 0 and 1"),
+        (
+            "refractive_index",
+            a.refractive_index,
+            INDEX,
+            "between 1 and 3",
+        ),
+        (
+            "emission_strength",
+            a.emission_strength,
+            STRENGTH,
+            "0 or more",
+        ),
+    ] {
+        if let Some(v) = v
+            && !range.contains(&v)
+        {
+            chk.push(
+                diag::E_APPEARANCE,
+                &format!("appearance/{k}"),
+                format!("`{}.appearance.{k}` is {v}; it must be {words}", chk.id),
+                format!("set `{k}` to a number {words}"),
             );
         }
     }
@@ -149,17 +217,84 @@ mod tests {
             preset: Some(AppearancePreset::NylonOrange),
             color: Some("#102030".into()),
             roughness: Some(0.2),
-            metalness: None,
             transmission: Some(3.0),
+            ..Appearance::default()
         };
         let p = resolve(Some(&a));
         assert_eq!(p.color, [0x10, 0x20, 0x30]);
         assert_eq!(p.roughness, 0.2);
         assert_eq!(p.transmission, 0.0, "out-of-range values are ignored");
+        assert_eq!((p.emission, p.emission_strength), ([0; 3], 0.0));
         assert_eq!(resolve(None), preset_pbr(DEFAULT_PRESET));
         assert_eq!(parse_hex("#FFa000"), Some([255, 160, 0]));
         assert_eq!(parse_hex("ffa000"), None);
         assert_eq!(parse_hex("#ffa00"), None);
+    }
+
+    #[test]
+    fn a_face_looks_as_its_entry_then_its_body_then_the_component_says() {
+        let of = |color: &str| Appearance {
+            color: Some(color.into()),
+            ..Appearance::default()
+        };
+        let strip = PartLook {
+            bodies: vec!["f1".into()],
+            look: of("#ffffff"),
+            ..PartLook::default()
+        };
+        let window = PartLook {
+            faces: vec!["f5:base".into(), "f5:base@f6(1)".into()],
+            look: Appearance {
+                emission: Some("#3366ff".into()),
+                ..of("#ffffff")
+            },
+            ..PartLook::default()
+        };
+        let looks = [strip, window];
+        let part = Appearance {
+            roughness: Some(0.3),
+            emission_strength: Some(2.0),
+            ..of("#101010")
+        };
+        let face = |body: &str, name: &str| face(Some(&part), &looks, body, name);
+        let lit = face("f1", "f5:base@f6(1)");
+        assert_eq!(
+            (lit.emission, lit.emission_strength),
+            ([0x33, 0x66, 0xff], 1.0)
+        );
+        assert_eq!((lit.color, lit.roughness), ([255; 3], 0.3));
+        // Another face of the strip, one that has no lasting name, and one of
+        // another body.
+        for name in ["f5:side", ""] {
+            assert_eq!(face("f1", name).color, [255; 3]);
+            assert_eq!(face("f1", name).emission_strength, 0.0);
+        }
+        assert_eq!(face("f2", "f2:side").color, [0x10; 3]);
+    }
+
+    #[test]
+    fn clear_and_glowing_are_kept_and_checked() {
+        let clear = |more: &str| {
+            model(&format!(
+                "[c.body]\ntype = \"body_tube\"\nlength = \"300 mm\"\nod = \"25 mm\"\nthickness = \"1 mm\"\nappearance = {{ preset = \"clear_polycarbonate\", {more} }}\n"
+            ))
+        };
+        let m = clear(
+            "refractive_index = 1.49, tint = \"#ccffcc\", emission = \"#ff0000\", emission_strength = 0.5",
+        );
+        assert!(codes(&m).is_empty(), "{:?}", codes(&m));
+        let p = resolve(comp(&m, "body").appearance.as_ref());
+        assert_eq!((p.refractive_index, p.tint), (1.49, [0xcc, 0xff, 0xcc]));
+        assert_eq!((p.emission, p.emission_strength), ([255, 0, 0], 0.5));
+        for (more, field) in [
+            ("refractive_index = 0.9", "refractive_index"),
+            ("tint = \"green\"", "tint"),
+            ("emission = \"#ff\"", "emission"),
+            ("emission_strength = -1", "emission_strength"),
+        ] {
+            let at = format!("/c/body/appearance/{field}");
+            assert_diag(&clear(more), "RW-E066", &at);
+        }
     }
 
     #[test]

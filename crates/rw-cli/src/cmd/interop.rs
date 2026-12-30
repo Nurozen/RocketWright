@@ -416,6 +416,10 @@ pub fn export(opts: &Opts, a: ExportArgs) -> CmdResult {
         e
     })?;
     let human = export_human(&v);
+    let mut v = v;
+    if v["solids"].as_array().is_some_and(|s| !s.is_empty()) {
+        v["units"] = crate::display::part_units_map(&v);
+    }
     Ok(Outcome::ok(v, human))
 }
 

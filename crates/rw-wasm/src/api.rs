@@ -22,10 +22,10 @@ use serde_json::{Value, json};
 
 /// `{"ok": payload}` or `{"error": ApiError}` as a JSON string.
 pub fn envelope<T: Serialize>(r: Result<T, ApiError>) -> String {
-    // Straight to text: `model_hash` already instantiates the byte serializer
-    // for the model types, so this adds no second (Value) serializer.
+    // By way of `Value`, as everything else that writes a type of the model does
+    // (`model_hash`): one serializer for each type (M1.32 size budget).
     match r.and_then(|t| {
-        serde_json::to_string(&t).map_err(|e| err(ApiErrorCode::Internal, e.to_string()))
+        serde_json::to_value(&t).map_err(|e| err(ApiErrorCode::Internal, e.to_string()))
     }) {
         Ok(s) => format!("{{\"ok\":{s}}}"),
         Err(e) => json!({ "error": e }).to_string(),
@@ -226,7 +226,7 @@ pub fn apply_and_eval(sources_json: &str, patch_json: &str) -> Result<DraftEval,
     for (path, doc) in &set.docs {
         let h = match (texts.get(path), base.docs.get(path)) {
             (Some(t), Some(b)) if b == doc => blake3_hex(t),
-            _ => blake3_hex(&serde_json::to_string(doc).unwrap_or_default()),
+            _ => blake3_hex(&serde_json::to_value(doc).unwrap_or_default().to_string()),
         };
         inputs.insert(path.clone(), h);
     }

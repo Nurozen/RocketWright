@@ -44,7 +44,10 @@ const CARDS: &[(&str, &[&str])] = &[
             "history_show",
         ],
     ),
-    ("ui://rw/render-card", &["render", "history_compare"]),
+    (
+        "ui://rw/render-card",
+        &["render", "part_render", "history_compare"],
+    ),
 ];
 
 fn tools(s: &mut Sidecar) -> Vec<Value> {

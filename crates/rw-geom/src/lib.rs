@@ -319,14 +319,11 @@ fn fin_set(
 /// surface the air flows over. Nothing at all until it is built.
 fn part_geometry(c: &EvalComponent, p: &PlacedPart) -> ComponentGeometry {
     let insts = model_instances(c, c.radial);
-    let origin = p.origin(c.x_fore);
-    let corners: Vec<[f64; 3]> = p.solid.as_ref().map_or_else(Vec::new, |s| {
-        let pick = |bit: usize, k: usize| if bit == 0 { s.min[k] } else { s.max[k] };
-        (0..8)
-            .map(|n| [pick(n & 1, 0), pick(n & 2, 1), pick(n & 4, 2)])
-            .map(|q| [0, 1, 2].map(|k| q[k] + origin[k]))
-            .collect()
-    });
+    let pose = p.pose(c.x_fore);
+    let corners: Vec<[f64; 3]> = (p.solid.iter())
+        .flat_map(|s| s.corners())
+        .map(|q| pose.apply(q))
+        .collect();
     let bbox = bbox_of(insts.iter().flat_map(|i| {
         corners.iter().map(|q| {
             let q = roll_about_x(*q, i.roll);

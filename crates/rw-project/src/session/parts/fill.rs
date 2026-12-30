@@ -16,10 +16,11 @@ use std::sync::{Arc, Weak, mpsc};
 use rw_api::{ApiError, ApiErrorCode, CallCtx, MutationOut, Origin, STEP_FILL};
 use rw_model::parts::{self, Rocket};
 use rw_model::{EvalPart, PartRow, PartStatus};
+use rw_part::document::path_of;
 use rw_part::worker::BuildPart;
 
 use super::settle::{Kernel, Wanted, agree, request, row};
-use super::{BuildTicket, PartRules, Session, SharedSession, Task, err, unavailable};
+use super::{BuildTicket, Missing, PartRules, Session, SharedSession, Task, err, unavailable};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadRole, CadService};
 use crate::session::CommitOptions;
@@ -142,7 +143,9 @@ impl Comparison {
         self.cache.confirm(&build);
         let row = built.and_then(|b| {
             let inputs = self.held.inputs.clone();
-            row(self.held.key.clone(), kernel.pin, inputs, &b.summary)
+            let part = &self.request.part;
+            let doc = rw_part::document::parse(&path_of(&part.id), &part.document).ok();
+            row(self.held.key.clone(), kernel.pin, inputs, &b, doc.as_ref())
         });
         Some(row.filter(|r| !agree(r, &self.held)))
     }
@@ -238,6 +241,38 @@ impl Session {
 
     pub(super) fn rocket(&self) -> Rocket {
         Rocket::new(self.library.eval_sources(self.store.sources()), &self.model)
+    }
+
+    /// Writes down the row of the part `id` as it is now, when a command has
+    /// just had it built: what a build made is in the project whoever asked for
+    /// it. Returns whether there was anything to write. A project this session
+    /// may not write keeps its pending row, which is no error of a read.
+    pub(super) fn file_built(&mut self, id: &str) -> bool {
+        let pending = (self.model.parts.get(id))
+            .is_some_and(|p| p.status == PartStatus::Pending && p.key.is_some());
+        if !pending || !self.writable || !self.external.is_empty() || self.unfinished {
+            return false;
+        }
+        // A fill leaves what is not in the cache; it never asks for a build.
+        let missing = std::mem::replace(&mut self.parts.missing, Missing::Leave);
+        let done = self.commit_fill(id);
+        self.parts.missing = missing;
+        if let Err(e) = &done {
+            eprintln!("rocketwright: writing a built part: {}", e.message);
+        }
+        done.is_ok()
+    }
+
+    /// True when a session that only reads has a build of a part at hand which
+    /// the project does not have the row of. Whoever may write can then file it
+    /// by running the same command.
+    pub fn has_unfiled_builds(&self) -> bool {
+        let pin = self.cad.kernel_pin();
+        !self.writable
+            && self.model.parts.values().any(|p| {
+                let key = p.key.as_ref().filter(|_| p.status == PartStatus::Pending);
+                key.is_some_and(|k| self.parts.cache.get(&parts::build_key(k, pin)).is_some())
+            })
     }
 
     /// Commits the row of the use `id` from the cache. Writes nothing when it

@@ -59,7 +59,7 @@ an export, and `rw check` never reports them.
 | `RW-E063` | `material-unknown` | error | A component names a material that is not defined under `[materials]`. |
 | `RW-E064` | `material-density` | error | A material lacks the density kind the component needs (bulk for solids, surface for canopies and streamers, line for cords), or a density is not positive. |
 | `RW-E065` | `joint-invalid` | error | A `joint` sits on a component that cannot carry one, or has a zero `count`. |
-| `RW-E066` | `appearance-invalid` | error | An `appearance` color is not `#rrggbb`, or roughness, metalness, or transmission is outside 0..1. |
+| `RW-E066` | `appearance-invalid` | error | An `appearance` color is not `#rrggbb`, or one of its numbers is outside its range. |
 | `RW-E067` | `sim-conditions-invalid` | error | A simulation condition is out of range (rail length, rod angle, site, atmosphere, wind, gravity, or integrator settings). |
 | `RW-E068` | `visual-flow-invalid` | error | A `kind = "visual_flow"` study is inconsistent: it has no `[visual_flow]` table (or a flight has one), names an unknown engine or tank, has a duration or period that is not positive or a tilt outside 0..90 deg, or its `run` attitude names no flight sim to replay. |
 | `RW-E070` | `part-unknown-kind` | error | A part document names a kind of feature, sketch entity, constraint, dimension or quantity that does not exist, or an option its field does not have. |
@@ -74,6 +74,7 @@ an export, and `rw check` never reports them.
 | `RW-E080` | `part-unknown` | error | A `part` component names a part document that is not in the project. |
 | `RW-E081` | `part-param-unknown` | error | A `part` component gives a value to a parameter its document does not have. |
 | `RW-E082` | `part-place-cycle` | error | A `part` component is made with a component whose place depends on the part itself. |
+| `RW-E083` | `part-mount-invalid` | error | A `part` component's `mount` cannot be followed: it names a frame, a component or a face that is not there, something whose place depends on the part itself, or `attach` says the same thing. |
 | `RW-E100` | `no-reference-diameter` | error | The model has no reference diameter, so stability margins cannot be computed. |
 | `RW-E101` | `unstable` | error | The CP is forward of the CG at liftoff or during the burn (negative stability margin). |
 | `RW-E150` | `coupler-fit` | error | A coupler or shoulder is wider than the inner diameter of the tube it slides into. |
@@ -101,12 +102,14 @@ an export, and `rw check` never reports them.
 | `RW-W003` | `lib-unrecorded` | warning | A file under `lib/` has no sha256 in `rocketwright.toml [lib]`. |
 | `RW-W004` | `material-missing` | warning | A component that draws its mass from a material names none, so it has no mass in checks or flights. |
 | `RW-W010` | `import-approximated` | warning | An imported file holds something RocketWright cannot represent exactly; it was approximated or skipped (the message says which). |
+| `RW-W079` | `part-look-lost` | warning | A look of a part document is for a face or body the finished part does not have. |
 | `RW-W101` | `motor-unresolved` | warning | A configured motor was not resolved to a thrust curve, so it is missing from mass and motor checks. |
 | `RW-W102` | `low-thrust-to-weight` | warning | The liftoff thrust-to-weight ratio is below 5. |
 | `RW-W103` | `motor-substituted` | warning | An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor. |
 | `RW-W150` | `fin-tab-short` | warning | A fin tab is shallower than the body wall, so it does not reach through it. |
 | `RW-W151` | `part-not-built` | warning | A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing. |
 | `RW-W152` | `part-drag` | warning | A custom part is placed on the outside of the airframe, and its drag is not modelled. |
+| `RW-W153` | `part-mount-pending` | warning | What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it. |
 | `RW-W210` | `fluid-model-missing` | warning | A liquid engine has no `fluid_model`, so its tank and feed analysis cannot run (missing input). |
 | `RW-W211` | `feed-bc-missing` | warning | A feed-graph edge has no boundary condition `bc` (open, closed, check_valve, orifice) (missing input). |
 | `RW-W212` | `engine-input-missing` | warning | A liquid engine lacks an input its design needs (nozzle area ratio or exit pressure, L*, contraction ratio, injector pressure drop, or a tank's fluid, pressure, pressurant, geometry, or fill) (missing input). |

@@ -34,7 +34,8 @@ pub(super) struct Looked {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GaveUp {
     IsAnError,
-    /// The state before an edit: the edit may be what mends it.
+    /// The state before an edit, which may be what mends it, and a picture,
+    /// which can do without. So is that there is nobody to ask.
     IsAnAnswer,
 }
 
@@ -47,6 +48,19 @@ impl Session {
         doc: &PartDoc,
         gave_up: GaveUp,
     ) -> Result<Looked, ApiError> {
+        self.look_at(&PartUse::plain(id), doc, gave_up, false)
+    }
+
+    /// [`Session::look`] at a part with the values of `used`. `meshes`: what it
+    /// is drawn from has to be at hand too.
+    pub(super) fn look_at(
+        &mut self,
+        used: &PartUse,
+        doc: &PartDoc,
+        gave_up: GaveUp,
+        meshes: bool,
+    ) -> Result<Looked, ApiError> {
+        let id = used.document.as_str();
         let (mut next, _) = (self.store.preview_part(id, Some(doc))).map_err(|ds| {
             let mut e = err(
                 ApiErrorCode::InvalidInput,
@@ -61,39 +75,42 @@ impl Session {
         self.refuse_cycle(&next)?;
         let model = self.evaluate(&next, &EvalOptions::default());
         let mut rocket = Rocket::new(self.library.eval_sources(next.sources()), &model);
-        let used = PartUse::plain(id);
         // What it is made with first: that may give it another key.
-        let first = Wanted::Only(rocket.needs(next.lock(), &used));
+        let first = Wanted::Only(rocket.needs(next.lock(), used));
         let kernel = Kernel {
             cache: &self.parts.cache,
             pin: self.cad.kernel_pin(),
             worker: None,
         };
         settle(&mut next, &mut rocket, &first, &kernel)?;
-        let (part, _) = rocket.part(next.lock(), &used);
+        let (part, _) = rocket.part(next.lock(), used);
         let Some(key) = part.key else {
             return Err(cyclic(id));
         };
         let pin = self.cad.kernel_pin().to_owned();
-        let Some(request) = request(&next, &rocket, &used, &key, &pin) else {
+        let Some(request) = request(&next, &rocket, used, &key, &pin) else {
             return Err(err(ApiErrorCode::Internal, format!("`{id}` is gone")));
         };
-        let unresolved = source(&next, &rocket, &used).map_or_else(Vec::new, |s| s.unresolved);
+        let unresolved = source(&next, &rocket, used).map_or_else(Vec::new, |s| s.unresolved);
         let looked = |built| Looked {
             built,
             values: request.part.values.clone(),
             unresolved,
             request: request.clone(),
         };
-        if let Some(b) = self.parts.cache.get(&request.key) {
+        let held = self.parts.cache.get(&request.key);
+        if let Some(b) = held.filter(|b| !meshes || self.parts.cache.meshes.has_all(&b.meshes)) {
             return Ok(looked(Some(b)));
         }
-        if gave_up == GaveUp::IsAnAnswer && self.parts.cache.fault(&request.key).is_some() {
+        let nobody = self.parts.missing == Missing::Leave;
+        if gave_up == GaveUp::IsAnAnswer
+            && (nobody || self.parts.cache.fault(&request.key).is_some())
+        {
             return Ok(looked(None));
         }
         // A row says nothing of names or features: it is the answer itself
         // that is wanted.
-        let wanted = Wanted::Answer(id.to_owned());
+        let wanted = Wanted::Answer(used.id());
         let what = format!("build {}", request.key);
         Err(self.leave(
             what,
@@ -106,8 +123,16 @@ impl Session {
         ))
     }
 
-    /// The part `id` as the project has it.
+    /// The part `id` as the project has it. When it had to be built for this,
+    /// its row is written down before the command goes on ([`super::fill`]), so
+    /// that the revision in the answer is the one the part keeps.
     pub(super) fn look_now(&mut self, id: &str) -> Result<Looked, ApiError> {
+        let doc = self.document(id)?.clone();
+        let looked = self.look(id, &doc, GaveUp::IsAnError)?;
+        if !self.file_built(id) {
+            return Ok(looked);
+        }
+        // The build may have added records.
         let doc = self.document(id)?.clone();
         self.look(id, &doc, GaveUp::IsAnError)
     }

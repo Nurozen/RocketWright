@@ -180,6 +180,23 @@ export interface Appearance {
   roughness?: number | null;
   metalness?: number | null;
   transmission?: number | null;
+  /**
+   * How strongly a clear part bends light: 1 for air, about 1.5 for plastic.
+   */
+  refractive_index?: number | null;
+  /**
+   * `#rrggbb`: the colour light takes on inside a clear part.
+   */
+  tint?: string | null;
+  /**
+   * `#rrggbb`: the colour it gives off.
+   */
+  emission?: string | null;
+  /**
+   * How strongly it glows, 1 (the default with `emission`) being as bright
+   * as white paper in daylight.
+   */
+  emission_strength?: number | null;
 }
 
 export type AppearancePreset =
@@ -709,8 +726,16 @@ export type Command =
       input: PartMeasureIn;
     }
   | {
+      command: "part_render";
+      input: PartRenderIn;
+    }
+  | {
       command: "part_help";
       input: PartHelpIn;
+    }
+  | {
+      command: "part_build";
+      input: PartBuildIn;
     }
   | {
       command: "cad_doctor";
@@ -1099,6 +1124,11 @@ export interface CustomPart {
    * is the mass of all copies together.)
    */
   mass?: (string | 0) | null;
+  /**
+   * Joins a frame of the part to a frame of what it sits on. `attach` still
+   * says which tube the part is in.
+   */
+  mount?: Mount | null;
 }
 
 export type DeployEvent = "ejection" | "apogee" | "altitude" | "timer" | "never";
@@ -1652,6 +1682,31 @@ export interface EvalMotorMount {
   accept_substitution?: boolean;
 }
 
+/**
+ * What a frame of the part is joined to, and where that puts the part.
+ */
+export interface EvalMount {
+  /**
+   * The component the part sits on.
+   */
+  on: string;
+  /**
+   * The frame there, or the lasting name of the face.
+   */
+  at: string;
+  /**
+   * True when `at` names a face.
+   */
+  face?: boolean;
+  status: MountStatus;
+  /**
+   * Takes a point of the part to where it is before the component's own
+   * roll and its copies. Only while `status` is `current`; without it the
+   * part sits where `attach` alone puts it.
+   */
+  pose?: PartPose | null;
+}
+
 export interface EvalOverride {
   mass?: number | null;
   /**
@@ -2132,16 +2187,18 @@ export interface ExportFileIn {
    */
   merge?: boolean;
   /**
-   * Default `one`.
+   * Default `one`. A custom part (`part`) is one.
    */
   instances?: ExportInstances | null;
   /**
-   * Default `print`.
+   * Default `print` for components; a custom part (`part`) is always
+   * written where it was drawn, `design`.
    */
   placement?: ExportPlacement | null;
   /**
    * Largest distance between a curved surface and its facets, e.g.
-   * `"0.01 mm"` (the default); `"0.001 mm"` to `"1 mm"`.
+   * `"0.01 mm"` (the default; `"0.02 mm"` for a custom part);
+   * `"0.001 mm"` to `"1 mm"`.
    */
   tolerance?: (string | 0) | null;
   /**
@@ -3553,6 +3610,67 @@ export type MotorSource =
     };
 
 /**
+ * `mount = { frame = "f7", on = "carrier.f9", offset = { z = "0.2 mm" }, turn,
+ * flip }`: the part's frame comes to lie on the other one, then is moved,
+ * turned and flipped in it. The patterns of `instances` and `attach.spin` then
+ * turn the whole about the rocket's axis.
+ *
+ * The x axis of a component's own frames points aft. The z axis points up for
+ * `fore`, `mid`, `aft` and `axis`, which are on the component's axis, out of
+ * the surface for `outer`, and towards the axis for `bore`.
+ */
+export interface Mount {
+  /**
+   * The part's side: the id of a mate frame of the document, or `fore`,
+   * `mid`, `aft` or `axis`. By default the point `attach.at`, with the
+   * part's own axes; with `on` and no `attach.at`, `fore`.
+   */
+  frame?: string | null;
+  /**
+   * The other side. By default the anchor `attach.to` names.
+   */
+  on?: MountTarget | null;
+  /**
+   * Moves the part along the axes of the other frame.
+   */
+  offset?: MountOffset | null;
+  /**
+   * Turns the part about the z axis of the other frame.
+   */
+  turn?: (string | 0) | null;
+  /**
+   * Turns the part half round about its frame's x axis, so that the two z
+   * axes point against each other: two faces that touch.
+   */
+  flip?: boolean;
+}
+
+/**
+ * A face of a component that is no custom part.
+ */
+export interface MountFace {
+  component: string;
+  /**
+   * Its lasting name.
+   */
+  face: string;
+  /**
+   * The face in words, as it was when it was picked.
+   */
+  label?: string | null;
+}
+
+export interface MountOffset {
+  x?: (string | 0) | null;
+  y?: (string | 0) | null;
+  z?: (string | 0) | null;
+}
+
+export type MountStatus = "current" | "pending" | "invalid";
+
+export type MountTarget = string | MountFace;
+
+/**
  * A motor placed in a mount for one configuration.
  */
 export interface MountedMotor {
@@ -3945,6 +4063,11 @@ export interface PartBodyChange {
 }
 
 /**
+ * Answered with the list, as it is afterwards.
+ */
+export interface PartBuildIn {}
+
+/**
  * Where a part stands with the CAD worker that builds it.
  */
 export type PartBuildState = "current" | "pending" | "building" | "failed" | "cyclic" | "differs" | "unreadable";
@@ -4171,6 +4294,13 @@ export interface PartFeature {
   resolved?: {
     [k: string]: number | undefined;
   };
+  /**
+   * With `outline`: the sizes it has. Those of a sketch are its dimensions,
+   * by the name `edit_sketch` takes in `set`; those of another feature are
+   * its fields, by the name `change_feature` takes in `set`. A field at its
+   * default is left out.
+   */
+  values?: PartFeatureValue[];
 }
 
 export interface PartFeatureChange {
@@ -4204,6 +4334,23 @@ export type PartFeatureChangeKind = "added" | "changed" | "rebuilt" | "moved" | 
  * How one feature came out.
  */
 export type PartFeatureStatus = "ok" | "suppressed" | "failed" | "unknown";
+
+/**
+ * One size of a feature.
+ */
+export interface PartFeatureValue {
+  name: string;
+  /**
+   * As it is written: `"54 mm"`, `4`, `"= params.width / 2"`.
+   */
+  value: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * What an expression comes to, in mm, degrees or as a plain number.
+   */
+  resolved?: number | null;
+}
 
 /**
  * A mate frame. Its y axis is `z` cross `x`.
@@ -4257,7 +4404,8 @@ export interface PartGetIn {
    */
   feature?: string | null;
   /**
-   * Leave out what each feature holds: the list with its status only.
+   * The short form: of each feature its status and, in `values`, the sizes
+   * that can be changed, and nothing else of what it holds.
    */
   outline?: boolean;
 }
@@ -4372,6 +4520,24 @@ export interface PartListIn {}
 
 export interface PartListOut {
   parts: PartEntry[];
+}
+
+/**
+ * How some bodies or faces of a built part look. A face looks as the entry
+ * that names it says; else as the entry of its body; and what that leaves out,
+ * or a face with no entry, as the `appearance` of the component.
+ */
+export interface PartLook {
+  /**
+   * By the names they have in `part_get`.
+   */
+  bodies?: string[];
+  /**
+   * By their lasting names, as in the mesh files. The copies a pattern made
+   * of a face are named too.
+   */
+  faces?: string[];
+  look: Appearance;
 }
 
 /**
@@ -4662,6 +4828,10 @@ export type PartOp =
        */
       kind?: string | null;
       description?: string | null;
+      /**
+       * Add it although nothing uses it yet.
+       */
+      add?: boolean;
     }
   | {
       op: "delete_param";
@@ -4728,6 +4898,24 @@ export interface PartParam {
   resolved?: number | null;
 }
 
+/**
+ * A rigid turn and move: a point `p` goes to `turn` times `p`, plus `at`.
+ */
+export interface PartPose {
+  /**
+   * Row by row.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  turn: [[number, number, number], [number, number, number], [number, number, number]];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  at: [number, number, number];
+}
+
 export interface PartRefusal {
   /**
    * `op`: an op is wrong or names something that is not there, and nothing
@@ -4757,6 +4945,64 @@ export interface PartRefusal {
  * Why nothing was written.
  */
 export type PartRefusalReason = "op" | "expect" | "feature_errors";
+
+export interface PartRenderIn {
+  part: string;
+  /**
+   * Left out: `iso`.
+   */
+  view?: PartView | null;
+  /**
+   * Another direction than the view's, or a closer look, in the part's own
+   * axes.
+   */
+  camera?: PictureFrom | null;
+  section?: SectionCut | null;
+  /**
+   * Draw only these bodies, by name or label.
+   */
+  isolate?: string[];
+  /**
+   * Leave these bodies out.
+   */
+  hide?: string[];
+  /**
+   * Draw these bodies as clear, to see what is behind them.
+   */
+  clear?: string[];
+  /**
+   * Pixels; 1200 by 800 when both are left out.
+   */
+  width?: number | null;
+  height?: number | null;
+}
+
+/**
+ * The MCP reply also carries the PNG as image content.
+ */
+export interface PartRenderOut {
+  part: string;
+  revision: string;
+  /**
+   * PNG path (project-relative), named by what is in the picture.
+   */
+  path: string;
+  png_sha256: string;
+  width: number;
+  height: number;
+  /**
+   * Where it was taken from; `camera` takes it back, changed or not.
+   */
+  camera: PictureFrom;
+  /**
+   * The labels of the bodies drawn, or their names.
+   */
+  bodies: string[];
+  /**
+   * What in the picture is not as the part is, and why.
+   */
+  notes?: string[];
+}
 
 /**
  * What a custom part came out as: one row of the part lock. In SI units and
@@ -4814,6 +5060,10 @@ export interface PartRow {
   frames?: {
     [k: string]: PartFrame | undefined;
   };
+  /**
+   * Bodies and faces that do not look as the component does.
+   */
+  looks?: PartLook[];
   names: PartNames;
 }
 
@@ -4859,9 +5109,18 @@ export interface PartSolid {
   frames?: {
     [k: string]: PartFrame | undefined;
   };
+  /**
+   * Bodies and faces that do not look as the component does.
+   */
+  looks?: PartLook[];
 }
 
 export type PartStatus = "current" | "pending" | "cyclic";
+
+/**
+ * The side a picture is taken from.
+ */
+export type PartView = "iso" | "top" | "bottom" | "side" | "front" | "rear";
 
 /**
  * One RFC 6902 operation. `path` and `from` are JSON pointers into the source
@@ -4899,6 +5158,39 @@ export type PatchOp =
     };
 
 /**
+ * Where a picture is taken from. What is left out comes from the view and
+ * from what is drawn. There is no perspective: every place has one scale.
+ */
+export interface PictureFrom {
+  /**
+   * The direction from the thing to the eye.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  from?: [number, number, number] | null;
+  /**
+   * The direction that is up in the picture.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  up?: [number, number, number] | null;
+  /**
+   * The point in the middle of the picture.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  center_mm?: [number, number, number] | null;
+  /**
+   * How much the picture shows from its lower to its upper edge: a small
+   * one is a close look.
+   */
+  height_mm?: number | null;
+}
+
+/**
  * A custom part as one component places it (`type = "part"`). In SI and the
  * part's own axes: +X aft, with the X axis on the component's axis.
  */
@@ -4931,6 +5223,10 @@ export interface PlacedPart {
    * in its place.
    */
   solid?: PartSolid | null;
+  /**
+   * Where `mount` puts it, for a component that has one.
+   */
+  mount?: EvalMount | null;
 }
 
 /**
@@ -5322,8 +5618,16 @@ export type Response =
       output: PartMeasureOut;
     }
   | {
+      command: "part_render";
+      output: PartRenderOut;
+    }
+  | {
       command: "part_help";
       output: PartHelpOut;
+    }
+  | {
+      command: "part_build";
+      output: PartListOut;
     }
   | {
       command: "cad_doctor";
@@ -5633,6 +5937,25 @@ export interface SchemaGetIn {
 export interface SchemaGetOut {
   names: string[];
   schema?: unknown;
+}
+
+/**
+ * A cut through what is drawn. The side `normal` points to is taken away and
+ * the cut faces are filled.
+ */
+export interface SectionCut {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  normal: [number, number, number];
+  /**
+   * A point the plane goes through; the middle when it is left out.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  through_mm?: [number, number, number] | null;
 }
 
 export type SeparationEvent = "upper_ignition" | "burnout" | "ejection" | "launch" | "never";
@@ -6397,6 +6720,8 @@ export type RwContract =
   | PartEditOut
   | PartMeasureIn
   | PartMeasureOut
+  | PartRenderIn
+  | PartRenderOut
   | PartHelpIn
   | PartHelpOut
   | EngineDesignIn

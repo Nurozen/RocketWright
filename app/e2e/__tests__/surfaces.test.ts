@@ -13,7 +13,9 @@ import { PANE_OVERLAY_SELECTOR } from "../../apps/desktop/src/surfacePane.ts";
 import { OVERLAY_SELECTOR } from "../../apps/web/src/embed/bridge.ts";
 import { createHash } from "node:crypto";
 import { buildSurfacePacket } from "../bar/packet.ts";
-import { BAR_DATA_DIR, FABRICATE_CRITIC_PROMPT_PATH, isSurfaceId, REPO_ROOT, SURFACE_CRITIC_PROMPT_PATH, SURFACES, type SurfaceId } from "../bar/paths.ts";
+import { BAR_DATA_DIR, FABRICATE_CRITIC_PROMPT_PATH, isSurfaceId, PARTS_CRITIC_PROMPT_PATH, REPO_ROOT, SURFACE_CRITIC_PROMPT_PATH, SURFACES, type SurfaceId } from "../bar/paths.ts";
+import { createPreferences } from "../../apps/desktop/src/preferences.ts";
+import { STAND_IN_NOTE, stepMeta } from "../bar/seed-steps.ts";
 import { chooseSidecar, loadSurfaces, NO_STEP_NOTE, sidecarKindOf, surfaceFailures, surfacePromptPath, type SurfaceSpec } from "../bar/surfaces.ts";
 import { headCommit, notBuiltLine, parseArgs, SEEDED_RECENTS, seedSurfaceFixture, SURFACE_CAPTURE_DIR, SURFACE_CLOCK_MS, surfaceDesktopArgs, surfaceReport, surfaceScript, writeCaptureManifest, writeSurfaceSeed } from "../bar/visual.ts";
 
@@ -29,8 +31,8 @@ afterEach(() => {
 });
 
 describe("surface table (tests/bar/surfaces.json)", () => {
-  it("lists exactly the plan's fifteen surfaces, each with its mockup and checks", () => {
-    expect(SURFACES).toHaveLength(15);
+  it("lists exactly the twenty-one surfaces, each with its mockup and checks", () => {
+    expect(SURFACES).toHaveLength(21);
     expect(Object.keys(specs).sort()).toEqual([...SURFACES].sort());
     for (const id of SURFACES) {
       expect(specs[id].mockup, id).toMatch(/^(0[1-9]|10)-.+\.png$/);
@@ -217,13 +219,71 @@ describe("seeded surface fixture", () => {
 
 describe("surface scripts", () => {
   // Captures run the real app with RW_TEST_HOOKS off (`captureSurface`), where `Hooks.open` throws.
+  // `Hooks.seedOnly` hands a script the thread importer alone.
   it("never open the test hooks", () => {
     const scripts = SURFACES.map((id) => surfaceScript(id, SURFACE_CAPTURE_DIR)).filter((s) => s !== null);
     expect(scripts.filter((s) => /\bHooks\.open\b/.test(readFileSync(s, "utf8")))).toEqual([]);
   });
 
+  it("seed a thread only where the surface has one, so the server serves the hook they use", () => {
+    for (const id of SURFACES) {
+      const script = surfaceScript(id, SURFACE_CAPTURE_DIR);
+      if (script === null) continue;
+      expect(/\bHooks\.seedOnly\b/.test(readFileSync(script, "utf8")), id).toBe(specs[id].thread !== undefined);
+    }
+  });
+
   it("seeds Check issues from the research vehicle, with one edit", () => {
     expect(specs["s-check-issues"].seed).toMatchObject({ fixture: "research-vehicle", ops: [{ path: "/c/nose/shoulder/od" }] });
+  });
+});
+
+describe("custom-part surfaces", () => {
+  const ids = ["s-parts-studio", "s-parts-sketch", "s-parts-fillet", "s-assembly-custom", "s-parts-agent", "s-assembly-night"] as const;
+
+  it("stand on night-launch with its custom parts, and carry their own prompt, two existing pages and what the mockup is not held to", () => {
+    expect(SURFACES.filter((id) => specs[id].bar === "cad")).toEqual([...ids]);
+    ids.forEach((id, i) => {
+      const s = specs[id];
+      expect(s.mockup.slice(0, 2), id).toBe(`0${i + 1}`);
+      expect([s.existing, s.existing2], id).toEqual(["design-assembly.png", "design-fins.png"]);
+      expect(s.seed, id).toMatchObject({ fixture: "night-launch", parts: true });
+      expect(surfacePromptPath(s), id).toBe(PARTS_CRITIC_PROMPT_PATH);
+      expect(s.mockup_differences?.length, id).toBeGreaterThan(0);
+      expect(s.settings?.partsWorkspace === true, id).toBe(id.startsWith("s-parts-"));
+    });
+  });
+
+  it("tells the story of the shared part with a person's step and then the agent's", () => {
+    const steps = specs["s-parts-agent"].seed?.steps ?? [];
+    expect(steps.map((s) => [s.author, s.label])).toEqual([
+      ["person", "Tube without its flats"],
+      ["person", "Move the wire hole"],
+      ["agent", "Cut the first flat"],
+      ["agent", "Cut four flats"],
+    ]);
+    expect(stepMeta(steps[1]!)).toEqual({ "rw/origin": "ui", "rw/thread": "ui", "rw/label": "Move the wire hole" });
+    expect(stepMeta(steps[3]!)).toEqual({ "rw/origin": "mcp", "rw/thread": "seeded", "rw/label": "Cut four flats" });
+  });
+
+  it("refuses an unknown author, a reference that is a path, and a thread that is not a fixture", () => {
+    const dir = temp();
+    const load = (patch: Partial<SurfaceSpec>) => {
+      const p = join(dir, "surfaces.json");
+      writeFileSync(p, JSON.stringify({ ...specs, "s-parts-agent": { ...specs["s-parts-agent"], ...patch } }));
+      return () => loadSurfaces(p);
+    };
+    const seed = specs["s-parts-agent"].seed!;
+    expect(load({ seed: { ...seed, steps: [{ ...seed.steps![0]!, author: "robot" as never }] } })).toThrow(/author is person or agent, not robot/);
+    expect(load({ seed: { ...seed, fixture: "simple" } })).toThrow(/only night-launch has custom parts/);
+    expect(load({ references: ["../README.md"] })).toThrow(/not a file name/);
+    expect(load({ thread: "s-nope" })).toThrow(/thread s-nope is not a fixture/);
+  });
+
+  it("writes the settings a surface needs into the profile main reads", () => {
+    const f = seedSurfaceFixture("zero-project", SURFACE_CLOCK_MS, (dir) => mkdirSync(dir, { recursive: true }), null, { partsWorkspace: true });
+    temps.push(f.scratch);
+    expect(createPreferences({ file: join(f.profile, "preferences.json"), readOnly: true }).get().partsWorkspace).toBe(true);
   });
 });
 
@@ -334,7 +394,7 @@ describe("surface critic packet", () => {
     expect(readFileSync(join(out, "existing.png"), "utf8")).toBe("exist");
     expect(readFileSync(join(out, "critic-prompt.md"), "utf8")).toBe(readFileSync(SURFACE_CRITIC_PROMPT_PATH, "utf8"));
     expect(JSON.parse(readFileSync(join(out, "checks.json"), "utf8"))).toEqual({ surface: "s-welcome", checks: specs["s-welcome"].checks });
-    expect(manifest.references["mockup.png"].source).toBe("mockups/01-welcome.png");
+    expect(manifest.references["mockup.png"]!.source).toBe("mockups/01-welcome.png");
     expect(JSON.parse(readFileSync(join(out, "manifest.json"), "utf8"))).toEqual(manifest);
   });
 
@@ -366,6 +426,58 @@ describe("surface critic packet", () => {
     expect(prompt).toMatch(/\*\*Section\.\*\* Only mockup 05/);
     // The verdict carries gate.py b3's clause and readback names.
     for (const key of ["content_layout", "consistent", "no_broken", "readback", "destination", "skipped", "reason", "capture_sha256", "run_id"]) expect(prompt).toContain(`"${key}"`);
+  });
+
+  describe("of a custom-part surface", () => {
+    const bars = () => {
+      const [bar, cadBar] = [temp(), temp()];
+      for (const d of [join(bar, "existing"), join(cadBar, "mockups"), join(cadBar, "reference/onshape")]) mkdirSync(d, { recursive: true });
+      for (const n of ["design-assembly.png", "design-fins.png"]) writeFileSync(join(bar, "existing", n), n);
+      writeFileSync(join(cadBar, "mockups/01-part-studio.png"), "mock");
+      writeFileSync(join(cadBar, "mockups/index.md"), "Intro.\n\n## 01-part-studio.png\n\n**On screen.** The sled.\n\n## 02-sketch-mode.png\n\nAnother.\n");
+      const refs = specs["s-parts-studio"].references!;
+      for (const n of refs) writeFileSync(join(cadBar, "reference/onshape", n), n);
+      writeFileSync(join(cadBar, "reference/onshape/README.md"), `# R\n\n## Images\n\n${refs.map((n) => `### ${n}\n\nWhat ${n} shows.\n\nPins: a thing.\n`).join("\n")}\n## Rules\n\nNot for critics.\n`);
+      const dir = temp();
+      writeFileSync(join(dir, "capture.png"), "cap");
+      return { bar, cadBar, dir, refs };
+    };
+
+    it("holds every file its bar entry lists, with the bar's words on each", () => {
+      const { bar, cadBar, dir, refs } = bars();
+      const manifest = buildSurfacePacket({ surface: "s-parts-studio", capture: join(dir, "capture.png"), out: join(dir, "packet"), bar, cadBar });
+      const spec = specs["s-parts-studio"];
+      expect(refs.length).toBeGreaterThan(0);
+      expect(Object.keys(manifest.files).sort()).toEqual(["capture.png", "checks.json", "critic-prompt.md", "existing-2.png", "existing.png", "mockup.png", ...refs.map((r) => `reference-${r}`), "references.md"].sort());
+      const read = (f: string) => readFileSync(join(dir, "packet", f), "utf8");
+      expect([read("mockup.png"), read("existing.png"), read("existing-2.png")]).toEqual(["mock", "design-assembly.png", "design-fins.png"]);
+      expect(read("critic-prompt.md")).toBe(readFileSync(PARTS_CRITIC_PROMPT_PATH, "utf8"));
+      const said = read("references.md");
+      expect(said).toContain("**On screen.** The sled.");
+      expect(said).not.toContain("Another.");
+      expect(said).not.toContain("Not for critics.");
+      for (const r of refs) expect(said).toContain(`## reference-${r}\n\nWhat ${r} shows.`);
+      for (const d of spec.mockup_differences!) expect(said).toContain(d);
+      expect(Object.keys(manifest.references).sort()).toEqual(["existing-2.png", "existing.png", "mockup.png", ...refs.map((r) => `reference-${r}`)].sort());
+    });
+
+    it("refuses a missing picture, and one the bar does not describe", () => {
+      const { bar, cadBar, dir } = bars();
+      const packet = (out: string) => () => buildSurfacePacket({ surface: "s-parts-studio", capture: join(dir, "capture.png"), out: join(dir, out), bar, cadBar });
+      rmSync(join(bar, "existing/design-fins.png"));
+      expect(packet("a")).toThrow(/missing input .*design-fins/);
+      writeFileSync(join(bar, "existing/design-fins.png"), "");
+      writeFileSync(join(cadBar, "mockups/index.md"), "## 02-sketch-mode.png\n\nAnother.\n");
+      expect(packet("b")).toThrow(/no entry for 01-part-studio\.png/);
+    });
+
+    it("tells critics how to read the mockup, the reference pictures and a stand-in's parts", () => {
+      const prompt = readFileSync(PARTS_CRITIC_PROMPT_PATH, "utf8");
+      expect(prompt).toMatch(/Not held against the capture/);
+      expect(prompt).toMatch(/a capture that copied them would be wrong/);
+      for (const key of ["same_screen", "same_app", "no_broken"]) expect(prompt).toContain(`"${key}"`);
+      expect(STAND_IN_NOTE).toMatch(/^## Known difference/);
+    });
   });
 
   it("refuses a missing mockup rather than building a packet without it", () => {

@@ -24,10 +24,20 @@ export function isTopTab(tab: string): tab is TopTab {
 export const DESIGN_TABS = [
   { id: "assembly", label: "Assembly" },
   { id: "components", label: "Components" },
+  { id: "parts", label: "Parts" },
   { id: "configurations", label: "Configurations" },
   { id: "fabricate", label: "Fabricate" },
 ] as const;
 export type DesignTab = (typeof DESIGN_TABS)[number]["id"];
+
+/**
+ * The Design tabs shown. Parts is behind a setting until its workspace is
+ * whole; while it is the page (an agent's thread or a link can open it) its
+ * tab is there either way, so there is a tab to leave from.
+ */
+export function designTabs(partsWorkspace: boolean, active: string | null | undefined): readonly { id: DesignTab; label: string }[] {
+  return partsWorkspace || active === "parts" ? DESIGN_TABS : DESIGN_TABS.filter((t) => t.id !== "parts");
+}
 
 /** Bar page id (tests/bar/regions.json) → header tab and Design local tab. */
 export const BAR_PAGES = {
@@ -63,6 +73,13 @@ export const BAR_SURFACES = {
   "s-fab-warning": "01",
   "s-fab-result": "01",
   "s-quick-export": "01",
+  // Custom parts: each starts on Assembly; the `s-parts-*` drives open Parts by its tab. Parts is not a bar page either.
+  "s-parts-studio": "01",
+  "s-parts-sketch": "01",
+  "s-parts-fillet": "01",
+  "s-assembly-custom": "01",
+  "s-parts-agent": "01",
+  "s-assembly-night": "01",
 } as const satisfies Record<string, BarPage>;
 export type BarSurface = keyof typeof BAR_SURFACES;
 
@@ -75,6 +92,7 @@ export const PAGE_TABS: Readonly<Record<PageId, { tab: TopTab; local: DesignTab 
   assembly: { tab: "design", local: "assembly" },
   components: { tab: "design", local: "components" },
   configurations: { tab: "design", local: "configurations" },
+  parts: { tab: "design", local: "parts" },
   fabricate: { tab: "design", local: "fabricate" },
   results: { tab: "results", local: null },
   liquid: { tab: "propulsion", local: null },
@@ -209,6 +227,7 @@ export const COMPOSER_PLACEHOLDER: Record<TopTab, string> = {
 export const PAGE_COMPOSER_PLACEHOLDER: Partial<Record<PageId, string>> = {
   configurations: "Ask about this configuration…",
   liquid: "Ask about this design…",
+  parts: "Ask about this part…",
 };
 
 /** Composer placeholder for a page: its own, else its header tab's. */

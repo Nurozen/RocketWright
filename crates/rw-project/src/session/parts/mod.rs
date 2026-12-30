@@ -14,8 +14,11 @@
 //!   command is run again from the start on the project as it then is
 //!   ([`drive`]). What it needs is then in the cache, unless the project moved
 //!   under it. Document and rows are one step.
-//! - **Reading never builds.** A sync, an open, an import leave their rows
-//!   pending. The [`filler`](fill) builds them later, in steps of their own.
+//! - **Taking a change in never builds.** A sync, an open, an import leave
+//!   their rows pending. The [`filler`](fill) builds them later, in steps of
+//!   their own. A command that needs the finished shape (`part_names`,
+//!   `part_measure`, an export) has it built then, and files the row the same
+//!   way.
 //!
 //! A build that ends in a fault (no worker, a crash, a deadline) has written
 //! nothing: nothing is written before every result is there.
@@ -27,6 +30,7 @@ mod fill;
 mod find;
 mod guard;
 mod ops;
+mod picture;
 mod read;
 mod settle;
 #[cfg(test)]
@@ -51,6 +55,7 @@ use crate::store::{self, TomlStore};
 
 pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
+pub use picture::{PartPicture, Scene, part_picture_shared};
 pub use read::part_help;
 use settle::{Fault, Kernel, Wanted, settle};
 
@@ -610,6 +615,15 @@ impl Session {
                         found = true;
                     }
                 }
+                for u in rocket.faces() {
+                    let at = |l: &PartLock| l.face(&u.component, &u.face, &u.key).cloned();
+                    if at(&lock).is_none()
+                        && let Some(row) = at(self.store.lock())
+                    {
+                        lock.put_face(row);
+                        found = true;
+                    }
+                }
                 if !found {
                     break;
                 }
@@ -722,6 +736,12 @@ impl Session {
                     part.keep_rows(&keys.iter().map(String::as_str).collect());
                 }
             }
+            // A face nothing is mounted on any more goes. A stale row stays,
+            // as the rows of a pending part do.
+            let faces = rocket.faces();
+            lock.faces.retain(|f| {
+                (faces.iter()).any(|u| (&u.component, &u.face) == (&f.component, &f.face))
+            });
             if lock != *next.lock() {
                 next.set_lock(lock);
             }
@@ -785,7 +805,10 @@ fn used_parts<'l>(lock: &'l PartLock, id: &str) -> impl Iterator<Item = &'l str>
 
 fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLock> {
     let old = store.lock();
-    let mut lock = PartLock::default();
+    let mut lock = PartLock {
+        faces: old.faces.clone(),
+        ..PartLock::default()
+    };
     for (id, doc) in store.parts() {
         let mut header = doc.lock_header();
         if let Some(p) = old.parts.get(id) {

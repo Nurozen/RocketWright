@@ -6,7 +6,7 @@ use std::fmt::Write;
 use rw_units::DimKind;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{PartFrame, PartRow};
+use crate::types::{Appearance, PartFrame, PartRow};
 
 /// The format this version writes, and the newest it reads.
 pub const LOCK_FORMAT: u32 = 1;
@@ -25,6 +25,26 @@ pub struct PartLock {
     /// By document id.
     #[serde(default)]
     pub parts: BTreeMap<String, LockedPart>,
+    /// Faces of other components that parts are mounted on, sorted.
+    #[serde(default)]
+    pub faces: Vec<LockedFace>,
+}
+
+/// Where a face of a component that is no custom part is: what a mount onto it
+/// needs, and an evaluator, which has no solid, cannot work out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LockedFace {
+    pub component: String,
+    /// The face's lasting name.
+    pub face: String,
+    /// The solid it was measured on ([`super::FaceUse::key`]). On another one
+    /// the row says nothing.
+    pub key: String,
+    /// The kernel source that measured it.
+    pub pin: String,
+    /// In the component's own axes, from its fore end: x aft, z out of the
+    /// solid.
+    pub frame: PartFrame,
 }
 
 impl Default for PartLock {
@@ -32,6 +52,7 @@ impl Default for PartLock {
         PartLock {
             format: LOCK_FORMAT,
             parts: BTreeMap::new(),
+            faces: Vec::new(),
         }
     }
 }
@@ -86,6 +107,18 @@ impl LockedPart {
 }
 
 impl PartLock {
+    #[must_use]
+    pub fn face(&self, component: &str, face: &str, key: &str) -> Option<&LockedFace> {
+        (self.faces.iter()).find(|f| f.component == component && f.face == face && f.key == key)
+    }
+
+    /// Adds `row`, in the place of every other row of its face.
+    pub fn put_face(&mut self, row: LockedFace) {
+        (self.faces).retain(|f| (&f.component, &f.face) != (&row.component, &row.face));
+        self.faces.push(row);
+        (self.faces).sort_by(|a, b| (&a.component, &a.face).cmp(&(&b.component, &b.face)));
+    }
+
     /// The file. One text for one content: fixed order, one line for each
     /// fact, so that a rebuilt part is a small diff.
     #[must_use]
@@ -120,6 +153,17 @@ impl PartLock {
                 out.push('\n');
                 write_row(&mut out, &format!("{at}.rows"), r);
             }
+        }
+        for f in &self.faces {
+            let _ = write!(
+                out,
+                "\n[[faces]]\ncomponent = {}\nface = {}\nkey = {}\npin = {}\nframe = {}\n",
+                text(&f.component),
+                text(&f.face),
+                text(&f.key),
+                text(&f.pin),
+                frame(&f.frame),
+            );
         }
         out
     }
@@ -158,17 +202,48 @@ pub(super) fn write_row(out: &mut String, at: &str, r: &PartRow) {
     }
     if !r.frames.is_empty() {
         let _ = write!(out, "\n[{at}.frames]\n");
-        for (id, PartFrame { origin, x, z }) in &r.frames {
-            let _ = writeln!(
-                out,
-                "{} = {{ origin = {}, x = {}, z = {} }}",
-                key(id),
-                numbers(origin),
-                numbers(x),
-                numbers(z)
-            );
+        for (id, f) in &r.frames {
+            let _ = writeln!(out, "{} = {}", key(id), frame(f));
         }
     }
+    for l in &r.looks {
+        let _ = write!(out, "\n[[{at}.looks]]\n");
+        for (name, of) in [("bodies", &l.bodies), ("faces", &l.faces)] {
+            if !of.is_empty() {
+                let of: Vec<String> = of.iter().map(|n| text(n)).collect();
+                let _ = writeln!(out, "{name} = [{}]", of.join(", "));
+            }
+        }
+        let _ = writeln!(out, "look = {{ {} }}", look(&l.look));
+    }
+}
+
+fn look(a: &Appearance) -> String {
+    let said = |v: &Option<String>| v.as_ref().map(|v| text(v));
+    let part = |v: Option<f64>| v.map(number);
+    let all = [
+        ("color", said(&a.color)),
+        ("roughness", part(a.roughness)),
+        ("metalness", part(a.metalness)),
+        ("transmission", part(a.transmission)),
+        ("refractive_index", part(a.refractive_index)),
+        ("tint", said(&a.tint)),
+        ("emission", said(&a.emission)),
+        ("emission_strength", part(a.emission_strength)),
+    ];
+    let given = all
+        .into_iter()
+        .filter_map(|(k, v)| Some(format!("{k} = {}", v?)));
+    given.collect::<Vec<_>>().join(", ")
+}
+
+fn frame(PartFrame { origin, x, z }: &PartFrame) -> String {
+    format!(
+        "{{ origin = {}, x = {}, z = {} }}",
+        numbers(origin),
+        numbers(x),
+        numbers(z)
+    )
 }
 
 /// The shortest text that reads back as `x`. `Debug` always has a point or an

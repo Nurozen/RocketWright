@@ -9,8 +9,9 @@ Lecturn part_edit is rw_part_edit.
 ## The working loop
 
 1. **Read.** part_list says which parts there are. For a part that exists,
-   part_get gives its parameters, its features and their status, and its
-   `revision`. For a kind of feature you have not used in this session,
+   part_get with `outline: true` gives its parameters, its features and their
+   status, every size that can be changed, and its `revision`; without it, all
+   that each feature holds. For a kind of feature you have not used in this session,
    part_help with its name gives the fields and an example. Read what the part
    has to fit with model_get, and take sizes from there, not from memory.
 2. **State expectations.** Work out what the result must be before you send
@@ -21,8 +22,9 @@ Lecturn part_edit is rw_part_edit.
    your numbers in `expect` and, for a part that exists, its `if_revision`.
    Either all of it is written or nothing.
 4. **Look.** Read the reply: `summary` first, then the bodies before and
-   after. part_get with `outline: true` is the short list of features, and
-   part_names shows what faces and edges there are and where.
+   after. part_names shows what faces and edges there are and where.
+   part_render draws the part and gives you the picture: once whole, and once
+   cut open with `section` when there is something inside.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
    bore, the distance between two holes, a clearance, the mass with
    `density_kg_m3`. Then design_check, for the rocket as a whole.
@@ -151,6 +153,17 @@ holes stay halfway along because their dimension says so.
  "ops": [{"op": "set_param", "name": "rail_length", "value": "70 mm"}]}
 ```
 
+Not every size is a parameter. part_get with `outline: true` lists the rest
+under `values` of each feature: the dimensions of a sketch, which edit_sketch
+sets, and the fields of the others, which change_feature sets.
+
+```json
+{"id": "f41", "name": "Screw position", "kind": "sketch", "status": "ok",
+ "values": [
+  {"name": "Screw from the end", "value": "= params.rail_length / 2", "resolved": 25},
+  {"name": "Screw from the middle", "value": "6 mm"}]}
+```
+
 A dimension of a sketch changes by its name:
 
 ```json part_edit
@@ -186,6 +199,30 @@ Its volume is pi x 12^2 x 30 / 3 = 4523.8934 mm^3.
     "profiles": {"sketch": "Half section"}, "axis": {"axis": "z"}}}]}
 ```
 
+## How it looks
+
+A component's `appearance` is for the whole part. For one face or one body, use
+set_appearance in part_edit:
+
+```json
+{"op": "set_appearance",
+ "on": [{"face": "flat face of \"Window\", facing +Z"}],
+ "look": {"color": "#ffffff", "emission": "#fff2d8", "emission_strength": 3}}
+```
+
+- `color`, `roughness` and `metalness` are its surface. `transmission` makes it
+  clear, with `refractive_index` (about 1.5 for plastic) and `tint` for the
+  color inside it. `emission` is light it gives off, `emission_strength` how
+  much. What you leave out is as on the rest of the part.
+- **Name one, not every copy.** A look for a face is also for the copies a
+  pattern makes of it, however many there are. Give it to the first recess of a
+  row, and it stays right when the count changes.
+- The same op without `look` takes the look away.
+- RW-W079 says that a look is for a face the part no longer has. Give it to the
+  face that took its place, or take it away.
+- A 3MF of the part (`rw export 3mf part.3mf --part <id>`) has these colors,
+  for a printer that changes filament. It has `color` and not `emission`.
+
 ## A refusal is an answer
 
 Here the expectation is the volume of the cylinder around the cone. Nothing is
@@ -209,6 +246,9 @@ written, and the reply says what the volume is instead:
 
 ## Things that go wrong
 
+- set_param with a name the part does not have is refused, unless the same call
+  uses the parameter or the op says `"add": true`. Read the names in the hint: a
+  misspelt one is not a new one.
 - An outline drawn inside another is a hole in it. For all of it, set
   `"pick": "every_region"` in `profiles`.
 - A cut or an added piece says so: `"operation": "remove"` or `"add"`. Left
@@ -226,8 +266,44 @@ written, and the reply says what the volume is instead:
 ## A part in the rocket
 
 A part can be complete without a place in the rocket. Leave it out unless the
-person wants it in. After you place parts, or change one that is placed, look
-at three things, and put right or report what you find:
+person wants it in. To put it in, add a component of `type = "part"`:
+
+```toml
+[c.carrier]
+type = "part"
+document = "carrier"
+material = "petg"
+params = { carrier_length = "= parent.length - 20 mm" }
+attach = { to = "payload_tube.mid", at = "mid" }
+
+[c.strip]
+type = "part"
+document = "light_strip"
+mass = "7.97 g"                  # of one copy, instead of a material
+params = { length = "= c.carrier.params.carrier_length - 5 mm" }
+attach = { to = "payload_tube.mid" }
+mount = { on = "carrier.f45", frame = "f2" }
+instances = { count = 4, pattern = "radial" }
+```
+
+- `params` gives the part other values than its document has. Write them as
+  expressions of what they have to fit, and the part is built again whenever
+  that changes. `parent` is the component in `attach.to`: `parent.length`, and
+  `parent.bore` for the inside diameter of a tube or ring.
+- `attach` puts the part's x axis on the axis of the tube, or on its surface
+  with `<body>.outer`, and lines up two stations along it.
+- `mount` is for a part that sits on something. `frame` is a frame of this part
+  and `on` is the one it comes to lie on: axis on axis, origin on origin. Both
+  can be `fore`, `mid`, `aft`, or a mate frame of a custom part, named by its
+  feature's id. `on` can also be `<tube>.bore` or `<body>.outer`, whose z axis
+  points into the room beside the wall. Then `offset = { x, y, z }`, `turn`
+  about z and `flip = true` (the two z axes point against each other) are told
+  in the frame of `on`.
+- Prefer a mate frame to numbers. Put one in the document where the other part
+  is to sit, and what is mounted there follows it when the part changes.
+
+After you place parts, or change one that is placed, look at three things, and
+put right or report what you find:
 
 - **Interference.** design_check lists solids that overlap, with how much they
   share. A part that meant to slide in must not.

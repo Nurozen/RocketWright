@@ -804,14 +804,16 @@ pub struct ExportFileIn {
     /// Union the whole selection into one solid, named after the first id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub merge: bool,
-    /// Default `one`.
+    /// Default `one`. A custom part (`part`) is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instances: Option<ExportInstances>,
-    /// Default `print`.
+    /// Default `print` for components; a custom part (`part`) is always
+    /// written where it was drawn, `design`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<ExportPlacement>,
     /// Largest distance between a curved surface and its facets, e.g.
-    /// `"0.01 mm"` (the default); `"0.001 mm"` to `"1 mm"`.
+    /// `"0.01 mm"` (the default; `"0.02 mm"` for a custom part);
+    /// `"0.001 mm"` to `"1 mm"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tolerance: Option<QLength>,
     /// Cut a slot in a parent for each fin tab that enters it. Default true.

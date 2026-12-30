@@ -21,7 +21,7 @@ required-features = ["doubles"]
 # Contract-fixture doubles for tool and resource bodies (stub-first rule).
 # Test builds only: enabled through the dev-dependency below; `xtask audit`
 # fails if a non-test build turns it on.
-doubles = ["dep:rw-part", "rw-part/doubles", "rw-project/doubles"]
+doubles = ["rw-part/doubles", "rw-project/doubles"]
 # Native NASA CEA for propellants outside the shipped tables (plan M4.6);
 # needs gfortran + cmake (docs/dev/environment.md).
 cea = ["rw-project/cea", "rw-cea-sys/cea"]
@@ -32,7 +32,7 @@ step = ["rw-project/step", "rw-occt-sys/step"]
 [dependencies]
 rw-api.workspace = true
 rw-project.workspace = true
-rw-part = { workspace = true, optional = true }
+rw-part.workspace = true
 rw-cea-sys.workspace = true
 # Named here only so build.rs sees DEP_RWOCC_* and links the binary to match
 # (plan D25); the code reaches the kernel through rw-project.

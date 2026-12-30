@@ -21,9 +21,10 @@ import { applyCuts, cutAttrs } from "./cuts.ts";
 import { glbModelHash, loadAssemblyGlb, type GlbDeps, type GlbSource } from "./glb-source.ts";
 import { layoutLabels, type PlacedLabel, type Rect } from "./labels.ts";
 import { clearActiveViewport, setActiveViewport, type ViewportController } from "./registry.ts";
-import { AssemblyModel, SECTION_PLANE, type PartMeta } from "./scene.ts";
+import { AssemblyModel, SECTION_AT_MAX, type PartMeta } from "./scene.ts";
 import { ASSEMBLY_SPACING } from "./explode.ts";
 import { StillPanel } from "./StillPanel.tsx";
+import { SectionBar } from "./SectionBar.tsx";
 import type { StencilCapStats } from "../render/section.ts";
 import type { ViewPose } from "./views.ts";
 
@@ -68,6 +69,10 @@ export interface AssemblyViewportProps {
   shadowOpacity?: number;
   /** Body radius (m) the contact shadow's softness scales with (default the assembly's body radius). */
   shadowRadius?: (model: AssemblyModel) => number;
+  /** Moves the section plane; with it the plane's controls show while the section is on. */
+  onSectionAt?: ((at: number) => void) | undefined;
+  /** How far the plane is from the centre line, in the page's units (default mm). */
+  formatLength?: ((metres: number) => string) | undefined;
   /** The page's fit margins (default the assembly's, with label room on the right). */
   fitMargin?: FitMargin;
   /** Draw the studio light pool under the model (default: the meshed assembly only). */
@@ -168,10 +173,17 @@ interface Insets {
   height: number | undefined;
 }
 
+/** Where the plane is, in words: on the rocket's centre line, or how far in front of it or behind it. */
+export function sectionText(at: number, depth: number, format: (m: number) => string = (m) => `${(m * 1000).toFixed(1)} mm`): string {
+  if (Math.abs(at) < 0.005) return "On the centre line";
+  return `${format(Math.abs(at) * depth)} ${at > 0 ? "in front" : "behind"}`;
+}
+
 /** Screen keep-outs (viewport px): the inspector strip and the gizmo beside it. */
-function occludersFor(w: number, h: number, inset: Insets): Rect[] {
+function occludersFor(w: number, h: number, inset: Insets, sectionBar = false): Rect[] {
   // The gizmo and the Render still button under it (M3.4).
   const out: Rect[] = [{ x: w - inset.right - GIZMO_GAP - GIZMO_SIZE - 8, y: 0, w: GIZMO_GAP + GIZMO_SIZE + 8, h: GIZMO_SIZE + 56 }];
+  if (sectionBar) out.push({ x: 0, y: h - 62, w: w - inset.right, h: 62 });
   if (inset.right > 0) out.push({ x: w - inset.right - 8, y: 0, w: inset.right + 8, h: Math.min(h, inset.height ?? h) });
   return out;
 }
@@ -196,6 +208,8 @@ export function AssemblyViewport({
   fitMargin,
   lightPool,
   shadowRadius,
+  onSectionAt,
+  formatLength,
 }: AssemblyViewportProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -375,6 +389,7 @@ export function AssemblyViewport({
       data-explode-shown={(overlay.anim?.shown ?? state.explode).toFixed(3)}
       data-explode-anim={overlay.anim?.running ? (overlay.anim.paused ? "paused" : "running") : "idle"}
       data-section={String(state.section)}
+      data-section-at={state.section ? (state.sectionAt ?? 0).toFixed(3) : undefined}
       data-internals={String(state.showInternals)}
       data-shadows={String(state.shadows)}
       data-selected={state.selected.join(",")}
@@ -472,6 +487,18 @@ export function AssemblyViewport({
           );
         })}
       <AxisGizmo axes={overlay.gizmo} right={insetRight + GIZMO_GAP} view={state.view} />
+      {state.section && onSectionAt !== undefined && model !== null && (
+        <SectionBar
+          value={state.sectionAt ?? 0}
+          min={-SECTION_AT_MAX}
+          max={SECTION_AT_MAX}
+          step={0.01}
+          insetRight={insetRight}
+          text={sectionText(state.sectionAt ?? 0, model.sectionDepth(), formatLength)}
+          onChange={onSectionAt}
+          onCentre={() => onSectionAt(0)}
+        />
+      )}
       {backend === "webgpu" && model !== null && (
         <button
           type="button"
@@ -544,7 +571,7 @@ function computeOverlay(engine: ViewportEngine, state: EngineState, names: Reado
   if (normal[0] < 0 || (normal[0] === 0 && normal[1] > 0)) normal = [-normal[0], -normal[1]];
   const { w, h } = engine.viewSize();
   // The meshed assembly spreads its labels evenly along the diagonal on one side (concept 01).
-  const labels = layoutLabels(anchors, { width: w, height: h, charWidth: LABEL_CHAR_WIDTH, normal, avoid: occludersFor(w, h, inset), obstacles: engine.partFootprints(16), spread: assembly ? "even" : "alternate" });
+  const labels = layoutLabels(anchors, { width: w, height: h, charWidth: LABEL_CHAR_WIDTH, normal, avoid: occludersFor(w, h, inset, state.section), obstacles: engine.partFootprints(16), spread: assembly ? "even" : "alternate" });
   return { labels, gizmo: gizmoAxes(engine.basis(), GIZMO_SIZE), axis: engine.axisGaps(), anim: engine.explodeAnimState(), pool: pool ? engine.poolOnScreen() : null };
 }
 
@@ -629,7 +656,7 @@ function probeApi(engine: ViewportEngine, canvas: HTMLCanvasElement): ViewportPr
         const row = { method: [] as string[], bodyVolume: 0, volume: 0, capArea: 0 };
         for (const mesh of p.meshes) {
           if (mesh.userData["rwProvenance"] === "visual") continue;
-          const r = cutMeshForStill(mf, mesh.geometry as THREE.BufferGeometry, mesh.matrixWorld, SECTION_PLANE);
+          const r = cutMeshForStill(mf, mesh.geometry as THREE.BufferGeometry, mesh.matrixWorld, m.sectionPlane);
           row.method.push(r.method);
           row.bodyVolume += r.bodyVolume ?? 0;
           row.volume += r.volume ?? 0;

@@ -31,7 +31,8 @@
  * One `ProjectHost` (sidecar, mirror, jobs) per open project. The agent is
  * Lecturn's (B17 removed the old chat engine and its `thread.*` and
  * `approval.*` methods). Test hooks
- * (`test.call`) exist only with `RW_TEST_HOOKS=1` (I12).
+ * (`test.call`) exist only with `RW_TEST_HOOKS=1` (I12), or
+ * `RW_TEST_SEED_THREADS=1` for `app_seed_thread` alone.
  *
  * Lecturn (B8, `lecturn/connection.ts`): with a `lecturn` link, every opened
  * project is registered as a Lecturn workspace by realpath (D13), the
@@ -86,7 +87,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partEditArgs, partGetArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -97,6 +98,8 @@ export interface AppServerOptions {
   port?: number;
   /** Accept `test.call` (default: `RW_TEST_HOOKS=1`). */
   testHooks?: boolean;
+  /** Accept `test.call` for `app_seed_thread` alone (default: `RW_TEST_SEED_THREADS=1`). */
+  seedThreads?: boolean;
   /** `hello.coreVersion`; default: `rocketwright --version` of the sidecar binary. */
   coreVersion?: string;
   bin?: string;
@@ -239,7 +242,7 @@ export class AppServer {
         log: this.log,
       }) ?? null;
     this.testHooks = opts.testHooks ?? process.env.RW_TEST_HOOKS === "1";
-    this.broker = new ViewportBroker({ testHooks: this.testHooks, log: this.log, ...(opts.brokerTimeoutMs === undefined ? {} : { timeoutMs: opts.brokerTimeoutMs }) });
+    this.broker = new ViewportBroker({ testHooks: this.testHooks, log: this.log, ...(opts.seedThreads === undefined ? {} : { seedThreads: opts.seedThreads }), ...(opts.brokerTimeoutMs === undefined ? {} : { timeoutMs: opts.brokerTimeoutMs }) });
     this.coreVersion = coreVersion;
     this.rpcToken = opts.rpcToken ?? randomBytes(32).toString("base64url");
     const projectTools = new ProjectTools({
@@ -382,7 +385,7 @@ export class AppServer {
         ...(this.opts.jobPollMs === undefined ? {} : { jobPollMs: this.opts.jobPollMs }),
         ...(this.opts.connect === undefined ? {} : { connect: this.opts.connect }),
         broker: this.broker,
-        ...(this.testHooks && this.lecturn !== null ? { seedBundle: (args: SeedBundleArgs) => this.seedLecturnBundle(info, args) } : {}),
+        ...(this.broker.seedThreads && this.lecturn !== null ? { seedBundle: (args: SeedBundleArgs) => this.seedLecturnBundle(info, args) } : {}),
       },
       {
         patch: (patch) => {
@@ -534,7 +537,7 @@ export class AppServer {
   }
 
   /**
-   * `app_seed_thread` with a Lecturn bundle (B13, RW_TEST_HOOKS only): the
+   * `app_seed_thread` with a Lecturn bundle (B13, RW_TEST_HOOKS or RW_TEST_SEED_THREADS only): the
    * bundle for this project (its realpath and name, timestamps at `now`,
    * `{runId:<sim>}` as the sim's complete run, B14, and each thread's step
    * links in its appData for the pane strip's thread history),
@@ -747,6 +750,12 @@ export class AppServer {
 
     "component.remove": (_c, params) => this.hostOf(params).tool<MutationOut>("component_remove", { ...componentRemoveArgs(params) }, optStr(params, "label")),
 
+    "part.list": (_c, params) => this.hostOf(params).tool<schema.PartListOut>("part_list", {}),
+
+    "part.get": (_c, params) => this.hostOf(params).tool<schema.PartGetOut>("part_get", { ...partGetArgs(params) }),
+
+    "part.edit": (_c, params) => this.hostOf(params).tool<schema.PartEditOut>("part_edit", { ...partEditArgs(params) }),
+
     // Browser mode types the path (D18), and the sidecar reads a leading `~` as a folder in the project.
     "import.file": (_c, params) => {
       const args = importFileArgs(params);
@@ -863,10 +872,12 @@ export class AppServer {
     },
 
     "test.call": async (_c, params) => {
-      if (!this.testHooks) throw new RpcFail("hooks_disabled", "test hooks need RW_TEST_HOOKS=1");
+      const hooks = this.broker.hookOps();
+      if (hooks.length === 0) throw new RpcFail("hooks_disabled", "test hooks need RW_TEST_HOOKS=1");
       const p = this.hostOf(params);
       const op = params.op;
       if (typeof op !== "string" || !(TEST_HOOK_OPS as readonly string[]).includes(op)) throw new RpcFail("invalid_params", "op: not a test hook");
+      if (!(hooks as readonly string[]).includes(op)) throw new RpcFail("hooks_disabled", `${op} needs RW_TEST_HOOKS=1; this server serves ${hooks.join(", ")} alone`);
       if (!isObject(params.args)) throw new RpcFail("invalid_params", "args: expected an object");
       const r = await this.requestBroker(p.info.projectId, op as BrokerOp, params.args as never, null);
       if (!r.ok) throw new RpcFail(r.error.code === "no_host" ? "not_found" : "internal", `${r.error.code}: ${r.error.message}`);

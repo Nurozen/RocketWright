@@ -600,6 +600,23 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_render"
+        },
+        "input": {
+          "$ref": "#/$defs/PartRenderIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Draw a custom part to an image, whole or cut open (rw part render)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_help"
         },
         "input": {
@@ -611,6 +628,23 @@
         "input"
       ],
       "description": "What a feature or a part_edit op takes, with an example (rw part help)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_build"
+        },
+        "input": {
+          "$ref": "#/$defs/PartBuildIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Build every custom part that is pending and keep what came out (rw part build); CLI only, an open project does it by itself."
     },
     {
       "type": "object",
@@ -1830,6 +1864,41 @@
           "format": "double",
           "minimum": 0.0,
           "maximum": 1.0
+        },
+        "refractive_index": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly a clear part bends light: 1 for air, about 1.5 for plastic.",
+          "minimum": 1.0,
+          "maximum": 3.0
+        },
+        "tint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour light takes on inside a clear part.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour it gives off.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission_strength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly it glows, 1 (the default with `emission`) being as bright\nas white paper in daylight.",
+          "minimum": 0.0
         }
       },
       "description": "Renderer appearance (R2.5). Presets map to PBR materials."
@@ -3774,6 +3843,168 @@
       ],
       "description": "A param value: a number, a bool, or a string (`\"140 mm\"`, `\"= expr\"`, or a choice)."
     },
+    "Mount": {
+      "type": "object",
+      "properties": {
+        "frame": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The part's side: the id of a mate frame of the document, or `fore`,\n`mid`, `aft` or `axis`. By default the point `attach.at`, with the\npart's own axes; with `on` and no `attach.at`, `fore`."
+        },
+        "on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MountTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The other side. By default the anchor `attach.to` names."
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MountOffset"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Moves the part along the axes of the other frame."
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "angle",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Turns the part about the z axis of the other frame."
+        },
+        "flip": {
+          "type": "boolean",
+          "description": "Turns the part half round about its frame's x axis, so that the two z\naxes point against each other: two faces that touch."
+        }
+      },
+      "description": "`mount = { frame = \"f7\", on = \"carrier.f9\", offset = { z = \"0.2 mm\" }, turn,\nflip }`: the part's frame comes to lie on the other one, then is moved,\nturned and flipped in it. The patterns of `instances` and `attach.spin` then\nturn the whole about the rocket's axis.\n\nThe x axis of a component's own frames points aft. The z axis points up for\n`fore`, `mid`, `aft` and `axis`, which are on the component's axis, out of\nthe surface for `outer`, and towards the axis for `bore`."
+    },
+    "MountTarget": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "`<id>.<frame>`: `fore`, `mid`, `aft`, `axis`, `bore` or `outer`, or the\nid of a mate frame of another custom part.",
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+        },
+        {
+          "$ref": "#/$defs/MountFace"
+        }
+      ]
+    },
+    "MountFace": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "face": {
+          "type": "string",
+          "description": "Its lasting name."
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The face in words, as it was when it was picked."
+        }
+      },
+      "required": [
+        "component",
+        "face"
+      ],
+      "description": "A face of a component that is no custom part."
+    },
+    "MountOffset": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "z": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "CustomPart": {
       "type": "object",
       "properties": {
@@ -3810,6 +4041,18 @@
           ],
           "description": "Mass of one copy, in place of volume times density. (`override.mass`\nis the mass of all copies together.)",
           "x-ui-group": "Mass"
+        },
+        "mount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mount"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Joins a frame of the part to a frame of what it sits on. `attach` still\nsays which tube the part is in.",
+          "x-ui-group": "Attachment"
         }
       },
       "required": [
@@ -4493,7 +4736,7 @@
               "type": "null"
             }
           ],
-          "description": "Default `one`."
+          "description": "Default `one`. A custom part (`part`) is one."
         },
         "placement": {
           "anyOf": [
@@ -4504,7 +4747,7 @@
               "type": "null"
             }
           ],
-          "description": "Default `print`."
+          "description": "Default `print` for components; a custom part (`part`) is always\nwritten where it was drawn, `design`."
         },
         "tolerance": {
           "anyOf": [
@@ -4525,7 +4768,7 @@
               "type": "null"
             }
           ],
-          "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default); `\"0.001 mm\"` to `\"1 mm\"`."
+          "description": "Largest distance between a curved surface and its facets, e.g.\n`\"0.01 mm\"` (the default; `\"0.02 mm\"` for a custom part);\n`\"0.001 mm\"` to `\"1 mm\"`."
         },
         "tab_slots": {
           "type": [
@@ -4711,7 +4954,7 @@
         },
         "outline": {
           "type": "boolean",
-          "description": "Leave out what each feature holds: the list with its status only."
+          "description": "The short form: of each feature its status and, in `values`, the sizes\nthat can be changed, and nothing else of what it holds."
         }
       },
       "required": [
@@ -5100,13 +5343,17 @@
                 "string",
                 "null"
               ]
+            },
+            "add": {
+              "type": "boolean",
+              "description": "Add it although nothing uses it yet."
             }
           },
           "required": [
             "op",
             "name"
           ],
-          "description": "Sets a parameter of the part, or adds one."
+          "description": "Sets a parameter of the part. A name the part does not have adds one,\nwhen something in the same call uses it (`\"= params.<name>\"`) or `add`\nis true; otherwise the call is refused with the names there are."
         },
         {
           "type": "object",
@@ -5196,7 +5443,7 @@
             "op",
             "on"
           ],
-          "description": "Sets how bodies or faces look. With `on` alone it takes their look\naway."
+          "description": "Sets how bodies or faces look, and with them the copies a pattern makes\nof them. With `on` alone it takes their look away."
         },
         {
           "type": "object",
@@ -5334,6 +5581,211 @@
         "part"
       ]
     },
+    "PartRenderIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "view": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartView"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Left out: `iso`."
+        },
+        "camera": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PictureFrom"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Another direction than the view's, or a closer look, in the part's own\naxes."
+        },
+        "section": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SectionCut"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "isolate": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Draw only these bodies, by name or label."
+        },
+        "hide": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Leave these bodies out."
+        },
+        "clear": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Draw these bodies as clear, to see what is behind them."
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Pixels; 1200 by 800 when both are left out.",
+          "maximum": 4096
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1,
+          "maximum": 4096
+        }
+      },
+      "required": [
+        "part"
+      ]
+    },
+    "PartView": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "iso",
+          "description": "From +x, -y and +z."
+        },
+        {
+          "type": "string",
+          "const": "top",
+          "description": "From +z, +y up."
+        },
+        {
+          "type": "string",
+          "const": "bottom",
+          "description": "From -z, +y up."
+        },
+        {
+          "type": "string",
+          "const": "side",
+          "description": "From -y, +z up."
+        },
+        {
+          "type": "string",
+          "const": "front",
+          "description": "From -x, +z up."
+        },
+        {
+          "type": "string",
+          "const": "rear",
+          "description": "From +x, +z up."
+        }
+      ],
+      "description": "The side a picture is taken from."
+    },
+    "PictureFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction from the thing to the eye."
+        },
+        "up": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction that is up in the picture."
+        },
+        "center_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point in the middle of the picture."
+        },
+        "height_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
+        }
+      },
+      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
+    },
+    "SectionCut": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "through_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point the plane goes through; the middle when it is left out."
+        }
+      },
+      "required": [
+        "normal"
+      ],
+      "description": "A cut through what is drawn. The side `normal` points to is taken away and\nthe cut faces are filled."
+    },
     "PartHelpIn": {
       "type": "object",
       "additionalProperties": false,
@@ -5346,6 +5798,11 @@
           "description": "A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).\nLeft out: the list of both."
         }
       }
+    },
+    "PartBuildIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answered with the list, as it is afterwards."
     },
     "CadDoctorIn": {
       "type": "object"

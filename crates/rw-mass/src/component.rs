@@ -181,9 +181,9 @@ fn rail_button(d: Density, c: &EvalComponent, g: &ComponentGeometry) -> RigidBod
 /// cite: amcp-706-280 sec 6-2.2 p 108
 fn part_body(p: &PlacedPart, d: Density, x_fore: f64) -> RigidBody {
     let mass = p.copy_mass(d.bulk).unwrap_or(0.0);
-    let origin = p.origin(x_fore);
+    let pose = p.pose(x_fore);
     let Some(s) = p.solid.as_ref().filter(|s| s.volume > 0.0) else {
-        return RigidBody::point(mass, origin);
+        return RigidBody::point(mass, pose.at);
     };
     let [xx, yy, zz, xy, xz, yz] = s.inertia.map(|i| i * mass / s.volume);
     RigidBody {
@@ -191,7 +191,8 @@ fn part_body(p: &PlacedPart, d: Density, x_fore: f64) -> RigidBody {
         cg: s.center,
         inertia: [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]],
     }
-    .translated(origin)
+    .rotated(&pose.turn)
+    .translated(pose.at)
 }
 
 /// Mass of one instance of a recovery item or lump, from its material (or

@@ -1,6 +1,7 @@
 /**
  * RocketWright's own settings (R3.4): the default units new projects start
- * with, written at once by whichever host keeps them. The Agent providers
+ * with, and whether the Parts tab is shown, written at once by whichever host
+ * keeps them. The Agent providers
  * entry opens Lecturn's panel in the agent pane, so it is absent with no
  * project on screen (Welcome).
  */
@@ -22,6 +23,8 @@ export interface SettingsDialogProps {
   onClose: () => void;
   /** Absent on Welcome, where there is no pane to open the panel in. */
   onOpenProviders?: (() => void) | undefined;
+  /** The Parts tab was turned on or off, and that is saved. */
+  onPartsWorkspace?: ((on: boolean) => void) | undefined;
 }
 
 const lengthOf = (units: DisplayUnits | null): string => {
@@ -29,17 +32,21 @@ const lengthOf = (units: DisplayUnits | null): string => {
   return length !== undefined && (LENGTH_UNITS as readonly string[]).includes(length) ? length : NONE;
 };
 
-export function SettingsDialog({ host, onClose, onOpenProviders }: SettingsDialogProps) {
+export function SettingsDialog({ host, onClose, onOpenProviders, onPartsWorkspace }: SettingsDialogProps) {
   const [units, setUnits] = useState<string | null>(null);
+  const [parts, setParts] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selectId = useId();
   const hintId = useId();
+  const partsHintId = useId();
 
   useEffect(() => {
     let live = true;
     host.prefs().then(
       (p) => {
-        if (live) setUnits(lengthOf(p.defaultDisplayUnits));
+        if (!live) return;
+        setUnits(lengthOf(p.defaultDisplayUnits));
+        setParts(p.partsWorkspace === true);
       },
       (e: unknown) => {
         if (live) setError(`Could not read your settings: ${errorText(e)}`);
@@ -58,6 +65,18 @@ export function SettingsDialog({ host, onClose, onOpenProviders }: SettingsDialo
       setUnits(previous);
       setError(`Could not save that setting: ${errorText(e)}`);
     });
+  };
+
+  const showParts = (on: boolean) => {
+    setParts(on);
+    setError(null);
+    host.setPrefs({ partsWorkspace: on }).then(
+      () => onPartsWorkspace?.(on),
+      (e: unknown) => {
+        setParts(!on);
+        setError(`Could not save that setting: ${errorText(e)}`);
+      },
+    );
   };
 
   return (
@@ -91,6 +110,15 @@ export function SettingsDialog({ host, onClose, onOpenProviders }: SettingsDialo
         </div>
         <p id={hintId} className="rw-ui-field__hint">
           Each project keeps its own units; the Units control changes them for the project that is open.
+        </p>
+      </div>
+      <div className="rw-ui-field" data-layout="stacked">
+        <label className="rw-check">
+          <input type="checkbox" data-testid="settings.parts-workspace" aria-describedby={partsHintId} disabled={parts === null} checked={parts ?? false} onChange={(e) => showParts(e.currentTarget.checked)} />
+          <span>Show the Parts tab</span>
+        </label>
+        <p id={partsHintId} className="rw-ui-field__hint">
+          A workspace under Design for parts of your own, made from sketches and features. It is still being built.
         </p>
       </div>
       {onOpenProviders !== undefined && (

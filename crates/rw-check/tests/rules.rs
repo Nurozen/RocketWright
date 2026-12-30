@@ -331,6 +331,24 @@ fn a_part_that_is_not_built_is_said_to_be_missing() {
 }
 
 #[test]
+fn a_part_whose_mount_is_not_worked_out_says_where_it_is_checked() {
+    let mounted = |status: &str, face: bool| {
+        with_part(|p| {
+            p["shape"]["mount"] =
+                json!({ "on": "mount", "at": "s1/2", "face": face, "status": status });
+        })
+    };
+    for (face, what) in [(true, "a face of `mount`"), (false, "the part `mount`")] {
+        let r = mounted("pending", face);
+        let d = r.diagnostics.iter().find(|d| d.code == "RW-W153").unwrap();
+        assert_eq!(d.path.as_deref(), Some("/c/sled/mount"));
+        assert!(d.message.contains(what), "{}", d.message);
+    }
+    // The evaluator's own error says why there is none.
+    assert!(!codes(&mounted("invalid", false)).contains(&"RW-W153"));
+}
+
+#[test]
 fn a_part_on_the_outside_has_no_drag_and_says_so() {
     let r = with_part(|p| {
         p["containment"] = json!("surface");

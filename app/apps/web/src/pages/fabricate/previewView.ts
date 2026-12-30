@@ -29,6 +29,8 @@ export interface PreviewLook {
   section: boolean;
   /** Dimension lines and their labels. */
   dimensions: boolean;
+  /** A direction of the page's own, in place of `view`'s (the Parts page's view cube). Compared by identity: a new object frames again. */
+  pose?: ViewPose | undefined;
 }
 
 /** Where the subject may reach on screen (fractions, y down): room for the caption below and the gizmo at the right. */
@@ -79,13 +81,19 @@ export class PreviewView {
   private placement: "print" | "design" = "print";
   private look: PreviewLook = { view: "iso", bed: true, shadows: true, section: false, dimensions: true };
   private size = { w: 1, h: 1 };
+  private readonly target = new THREE.Vector3();
+  /** Of the subject as last framed (mm). */
+  private radius = 1;
   private dirty = true;
   private disposed = false;
   private readonly listeners = new Set<() => void>();
   /** Frames drawn since the last scene was set (the page waits for two). */
   framesSinceScene = 0;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly fit: FitRect = FIT,
+  ) {
     this.scene.add(new THREE.HemisphereLight(0xe4ecf5, 0x1a1d21, STUDIO.hemisphere));
     this.key.castShadow = true;
     this.key.shadow.mapSize.set(2048, 2048);
@@ -132,7 +140,10 @@ export class PreviewView {
       if (this.disposed) return this.backend;
       const controls = new OrbitControls(this.camera, this.canvas);
       controls.enableDamping = false;
-      controls.addEventListener("change", () => this.invalidate());
+      controls.addEventListener("change", () => {
+        this.clip();
+        this.invalidate();
+      });
       this.controls = controls;
       renderer.setAnimationLoop(() => this.tick());
     } catch (e) {
@@ -168,8 +179,12 @@ export class PreviewView {
     return this.size;
   }
 
-  /** Shows `content` (the view owns it from now on and disposes the one it replaces). */
-  setScene(content: PreviewScene | null, placement: "print" | "design"): void {
+  /**
+   * Shows `content` (the view owns it from now on and disposes the one it
+   * replaces). `keepCamera` leaves the person's own view of a model that only
+   * changed.
+   */
+  setScene(content: PreviewScene | null, placement: "print" | "design", keepCamera = false): void {
     if (this.content !== null) {
       this.scene.remove(this.content.root);
       this.content.dispose();
@@ -180,7 +195,7 @@ export class PreviewView {
     if (content !== null) {
       this.scene.add(content.root);
       this.applyLook();
-      this.frame();
+      if (!keepCamera) this.frame();
     }
     this.invalidate();
   }
@@ -190,7 +205,7 @@ export class PreviewView {
   }
 
   setLook(look: PreviewLook): void {
-    const reframe = look.view !== this.look.view || look.bed !== this.look.bed || look.dimensions !== this.look.dimensions;
+    const reframe = look.view !== this.look.view || look.pose !== this.look.pose || look.bed !== this.look.bed || look.dimensions !== this.look.dimensions;
     this.look = look;
     this.applyLook();
     if (reframe) this.frame();
@@ -240,22 +255,19 @@ export class PreviewView {
     const points = this.subjectPoints();
     const box = new THREE.Box3().setFromArray(points.flat());
     if (box.isEmpty()) return;
-    const pose = previewPose(this.look.view, this.placement);
+    const pose = this.look.pose ?? previewPose(this.look.view, this.placement);
     const basis = cameraBasis(pose);
-    const fit = fitCamera(points, basis, FOV_DEG, this.size.w / this.size.h, FIT);
+    const fit = fitCamera(points, basis, FOV_DEG, this.size.w / this.size.h, this.fit);
     this.camera.fov = FOV_DEG;
     this.camera.position.set(...fit.position);
     this.camera.up.set(...fit.up);
     this.camera.lookAt(...fit.target);
     const radius = box.getBoundingSphere(new THREE.Sphere()).radius;
-    const dist = this.camera.position.distanceTo(new THREE.Vector3(...fit.target));
-    this.camera.near = Math.max(0.1, dist - radius * 3);
-    this.camera.far = dist + radius * 6;
-    this.camera.updateProjectionMatrix();
-    if (this.controls !== null) {
-      this.controls.target.set(...fit.target);
-      this.controls.update();
-    }
+    this.target.set(...fit.target);
+    this.radius = radius;
+    this.controls?.target.copy(this.target);
+    this.clip();
+    this.controls?.update();
     // Key light from upper left front, its shadow box around the subject.
     const centre = box.getCenter(new THREE.Vector3());
     this.key.target.position.copy(centre);
@@ -270,6 +282,14 @@ export class PreviewView {
     cam.updateProjectionMatrix();
     this.key.target.updateMatrixWorld();
     this.invalidate();
+  }
+
+  /** The near and far planes for where the camera is: a closer look must not cut into the subject. */
+  private clip(): void {
+    const dist = this.camera.position.distanceTo(this.controls?.target ?? this.target);
+    this.camera.near = Math.max(this.radius * 0.002, 1e-3, dist - this.radius * 3);
+    this.camera.far = dist + this.radius * 6;
+    this.camera.updateProjectionMatrix();
   }
 
   /** A world point to canvas pixels (y down); `z` > 1 is behind the camera. */

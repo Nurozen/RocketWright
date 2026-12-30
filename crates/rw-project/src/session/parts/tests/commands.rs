@@ -24,17 +24,17 @@ fn try_edit(s: &mut Session, input: Value) -> Result<PartEditOut, ApiError> {
 }
 
 /// An edit that is answered, whatever the answer is.
-fn edit(s: &mut Session, part: &str, ops: Value) -> PartEditOut {
+pub(super) fn edit(s: &mut Session, part: &str, ops: Value) -> PartEditOut {
     try_edit(s, json!({ "part": part, "ops": ops })).unwrap()
 }
 
-fn done(s: &mut Session, part: &str, ops: Value) -> PartEditOut {
+pub(super) fn done(s: &mut Session, part: &str, ops: Value) -> PartEditOut {
     let out = edit(s, part, ops);
     assert!(out.applied, "{:?}", out.refused);
     out
 }
 
-fn get(s: &mut Session, part: &str) -> PartGetOut {
+pub(super) fn get(s: &mut Session, part: &str) -> PartGetOut {
     let i = PartGetIn {
         part: part.into(),
         ..PartGetIn::default()
@@ -692,8 +692,16 @@ fn a_part_is_measured() {
 }
 
 fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
+    export_of(s, "shroud", i)
+}
+
+pub(super) fn export_of(
+    s: &mut Session,
+    part: &str,
+    i: ExportFileIn,
+) -> Result<ExportOut, ApiError> {
     let i = ExportFileIn {
-        part: Some("shroud".into()),
+        part: Some(part.into()),
         ..i
     };
     s.execute(&Command::ExportFile(i), &ctx()).map(|r| match r {
@@ -702,7 +710,7 @@ fn export(s: &mut Session, i: ExportFileIn) -> Result<ExportOut, ApiError> {
     })
 }
 
-fn to(format: ExportFormat, path: &str) -> ExportFileIn {
+pub(super) fn to(format: ExportFormat, path: &str) -> ExportFileIn {
     ExportFileIn {
         format,
         path: Some(path.into()),
@@ -994,4 +1002,96 @@ fn an_answer_holds_for_what_was_asked() {
     // Asked about it as it is, it goes.
     let done = run(&one, &ask(&one)).unwrap();
     assert_eq!(done["applied"], true, "{done}");
+}
+
+/// A name that is misspelt is no new parameter: it is refused with the names
+/// there are, unless something in the call uses it or the op says `add`.
+#[test]
+fn a_parameter_nothing_asks_for_is_not_added() {
+    let (d, _, mut s) = with_shroud("tool-param");
+    let before = (disk(&d), steps(&s).len());
+    let misspelt = json!({ "op": "set_param", "name": "heigth", "value": "30 mm" });
+    let out = edit(&mut s, "shroud", json!([misspelt.clone()]));
+    let r = out.refused.as_ref().expect("it was taken");
+    assert_eq!((r.reason, r.op), (Reason::Op, Some(0)));
+    let said = &r.messages[0];
+    assert!(said.contains("no parameter `heigth`"), "{said}");
+    let hint = r.hint.as_deref().unwrap();
+    assert!(hint.contains("`height`") && hint.contains("add"), "{hint}");
+    assert_eq!(r.candidates[0].name, "height");
+    // Nor is one that nothing but another unused one reads.
+    let chain = json!([
+        { "op": "set_param", "name": "a", "value": "1 mm" },
+        { "op": "set_param", "name": "b", "value": "= params.a", "kind": "length" }
+    ]);
+    let out = edit(&mut s, "shroud", chain);
+    assert_eq!(out.refused.unwrap().op, Some(1));
+    assert_eq!((disk(&d), steps(&s).len()), before);
+
+    let mut meant = misspelt;
+    meant["add"] = json!(true);
+    done(&mut s, "shroud", json!([meant]));
+    let used = json!([
+        { "op": "set_param", "name": "bore", "value": "18 mm" },
+        { "op": "edit_sketch", "feature": "Outline", "set": { "Bore": "= params.bore" } }
+    ]);
+    done(&mut s, "shroud", used);
+    let params = get(&mut s, "shroud").params;
+    let names: Vec<&str> = params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["bore", "height", "heigth"]);
+}
+
+/// The short form has every size an edit can set, by the name it is set by.
+#[test]
+fn the_outline_says_what_can_be_changed() {
+    let (_d, _, mut s) = with_shroud("tool-outline");
+    let i = PartGetIn {
+        part: "shroud".into(),
+        outline: true,
+        ..PartGetIn::default()
+    };
+    let p = s.part_get(&i).unwrap();
+    let sizes: Vec<(&str, &str, Value, Option<f64>)> = (p.features.iter())
+        .flat_map(|f| f.values.iter().map(|v| (f.name.as_str(), v)))
+        .map(|(f, v)| (f, v.name.as_str(), v.value.clone(), v.resolved))
+        .collect();
+    let all = [
+        ("Outline", "Bore", json!("20 mm"), None),
+        ("Shell", "distance", json!("= params.height"), Some(20.0)),
+        ("Round", "radius", json!("2 mm"), None),
+    ];
+    assert_eq!(sizes, all);
+    assert!(p.features.iter().all(|f| f.fields.is_empty()));
+    // What it says can be sent back.
+    let ops = json!([
+        { "op": "edit_sketch", "feature": "Outline", "set": { "Bore": "22 mm" } },
+        { "op": "change_feature", "feature": "Round", "set": { "radius": "1 mm" } }
+    ]);
+    done(&mut s, "shroud", ops);
+    assert!(get(&mut s, "shroud").features[0].values.is_empty());
+}
+
+/// What a read had built is in the project, and the revision the read gave is
+/// the one the part keeps.
+#[test]
+fn a_part_that_a_read_had_built_is_current() {
+    let (d, cad, mut s) = with_shroud("tool-read-build");
+    let text = s_text(&disk(&d), "shroud").replace("20 mm", "26 mm");
+    hand_edit(&d, &mut s, "shroud", &text);
+    assert_eq!(status(&s, "shroud"), PartStatus::Pending);
+    let measure = json!({ "part": "shroud" });
+    let Response::PartMeasure(m) = call(&mut s, "part_measure", measure.clone()).unwrap() else {
+        panic!("not a measurement");
+    };
+    assert_eq!(cad.asked(), ["shroud"]);
+    assert_eq!(status(&s, "shroud"), PartStatus::Current);
+    let (_, title, is_fill) = steps(&s).pop().unwrap();
+    assert_eq!((title.as_str(), is_fill), ("Built shroud", true));
+    let now = get(&mut s, "shroud");
+    assert_eq!((now.revision, now.numbers), (m.revision, m.numbers));
+    assert_true(&d, &s);
+    // Once.
+    let n = steps(&s).len();
+    call(&mut s, "part_measure", measure).unwrap();
+    assert_eq!((steps(&s).len(), cad.asked().len()), (n, 0));
 }

@@ -43,6 +43,8 @@ export interface EngineState {
   view: ViewId;
   explode: number;
   section: boolean;
+  /** Where the section plane is (`PartStateInput.sectionAt`); absent: on the centre line. */
+  sectionAt?: number;
   showInternals: boolean;
   shadows: boolean;
   hidden: readonly string[];
@@ -1021,7 +1023,7 @@ export class ViewportEngine {
 
   private partState(explode: number) {
     const s = this.state;
-    return { explode, hidden: s?.hidden ?? [], showInternals: s?.showInternals ?? false, section: s?.section ?? false };
+    return { explode, hidden: s?.hidden ?? [], showInternals: s?.showInternals ?? false, section: s?.section ?? false, sectionAt: s?.sectionAt ?? 0 };
   }
 
   private camPose(): CamPose {

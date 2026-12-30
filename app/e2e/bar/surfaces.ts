@@ -7,7 +7,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { measureSelectorRects, type PageLike } from "../regions.ts";
-import { BAR_DATA_DIR, isSurfaceId, readJson, SURFACE_CRITIC_PROMPT_PATH, SURFACES, SURFACES_PATH, type SurfaceId } from "./paths.ts";
+import { BAR_DATA_DIR, isSurfaceId, readJson, SURFACE_CRITIC_PROMPT_PATH, SURFACES, SURFACES_PATH, THREAD_FIXTURES, type SurfaceId } from "./paths.ts";
 
 /**
  * How the window starts. `zero-project`: no project open, a seeded profile
@@ -32,7 +32,25 @@ export interface SurfaceSeed {
   label: string;
   /** Empty: the fixture is opened as it is, with no `model_patch` (which would record a step). */
   ops: { op: string; path: string; value?: unknown }[];
+  /** Put the fixture's custom parts in the project (`night-launch` only: `scripts/fixtures/night-launch-parts.ts`), built and not placed. */
+  parts?: boolean;
+  /** Tool calls made after `ops`, in this order, each recorded as a design step of its author. */
+  steps?: SeedStep[];
 }
+
+/** Whose step a seeded call becomes: the person at the app, or the agent in a thread. */
+export type SeedAuthor = "person" | "agent";
+export const SEED_AUTHORS: readonly SeedAuthor[] = ["person", "agent"];
+
+export interface SeedStep {
+  author: SeedAuthor;
+  label: string;
+  tool: string;
+  arguments: Record<string, unknown>;
+}
+
+/** Which bar a surface's mockup comes from (`usabilityBarDir`, `cadBarDir`). */
+export type BarId = "usability" | "cad";
 
 /**
  * The sidecar build a surface needs: `step` (built with the STEP backend) or
@@ -48,6 +66,18 @@ export interface SurfaceSpec {
   /** Files in the usability bar's `mockups/` and `existing/` (one mockup may serve two surfaces). */
   mockup: string;
   existing: string;
+  /** A second capture of an existing page, when one does not show enough of the app's look. */
+  existing2?: string;
+  /** Whose `mockups/` the mockup is in; absent: the usability bar's. The `cad` bar describes each mockup, and the packet carries the description. */
+  bar?: BarId;
+  /** Images of the `cad` bar's `reference/onshape/` a critic of this surface sees, each with its description. */
+  references?: string[];
+  /** What the mockup draws that this surface is not held to. */
+  mockup_differences?: string[];
+  /** The canned thread in the agent pane: a bundle of `tests/fixtures/lecturn/`. The capture's server then serves the seed hook, and no other. */
+  thread?: string;
+  /** Tabs behind a setting that is off as shipped: the capture's profile turns it on. */
+  settings?: { partsWorkspace?: boolean };
   /** What must be in the page, and the overlay's element when the surface has one. Null until the surface is built. */
   ready: string | null;
   overlay: string | null;
@@ -68,6 +98,13 @@ export function loadSurfaces(path = SURFACES_PATH): SurfacesSpec {
   for (const id of SURFACES) {
     const { sidecar, prompt } = spec[id];
     if (sidecar !== undefined && sidecar !== "step" && sidecar !== "plain") throw new Error(`surfaces.json: ${id}: sidecar must be step or plain, not ${String(sidecar)}`);
+    const { bar, references, seed, thread } = spec[id];
+    if (bar !== undefined && bar !== "usability" && bar !== "cad") throw new Error(`surfaces.json: ${id}: bar must be usability or cad, not ${String(bar)}`);
+    if (references !== undefined && bar !== "cad") throw new Error(`surfaces.json: ${id}: only the cad bar has reference images`);
+    for (const r of references ?? []) if (!/^\d\d-[a-z0-9-]+\.png$/.test(r)) throw new Error(`surfaces.json: ${id}: reference ${r} is not a file name`);
+    if (seed?.parts === true && seed.fixture !== "night-launch") throw new Error(`surfaces.json: ${id}: only night-launch has custom parts to add`);
+    for (const s of seed?.steps ?? []) if (!SEED_AUTHORS.includes(s.author)) throw new Error(`surfaces.json: ${id}: a step's author is person or agent, not ${String(s.author)}`);
+    if (thread !== undefined && !(THREAD_FIXTURES as readonly string[]).includes(thread)) throw new Error(`surfaces.json: ${id}: thread ${thread} is not a fixture`);
     if (prompt !== undefined && (!/^[a-z0-9-]+\.md$/.test(prompt) || !existsSync(join(BAR_DATA_DIR, prompt)))) throw new Error(`surfaces.json: ${id}: prompt ${prompt} is not a file in tests/bar/`);
   }
   return spec;

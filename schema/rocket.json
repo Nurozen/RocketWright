@@ -1025,6 +1025,41 @@
           "format": "double",
           "minimum": 0.0,
           "maximum": 1.0
+        },
+        "refractive_index": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly a clear part bends light: 1 for air, about 1.5 for plastic.",
+          "minimum": 1.0,
+          "maximum": 3.0
+        },
+        "tint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour light takes on inside a clear part.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`#rrggbb`: the colour it gives off.",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "emission_strength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How strongly it glows, 1 (the default with `emission`) being as bright\nas white paper in daylight.",
+          "minimum": 0.0
         }
       },
       "description": "Renderer appearance (R2.5). Presets map to PBR materials."
@@ -2954,6 +2989,168 @@
       "description": "A propellant tank (inner component) used by liquid engines (R2.5, R2.7).",
       "x-ui-group": "Tank"
     },
+    "Mount": {
+      "type": "object",
+      "properties": {
+        "frame": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The part's side: the id of a mate frame of the document, or `fore`,\n`mid`, `aft` or `axis`. By default the point `attach.at`, with the\npart's own axes; with `on` and no `attach.at`, `fore`."
+        },
+        "on": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MountTarget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The other side. By default the anchor `attach.to` names."
+        },
+        "offset": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MountOffset"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Moves the part along the axes of the other frame."
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "angle",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Turns the part about the z axis of the other frame."
+        },
+        "flip": {
+          "type": "boolean",
+          "description": "Turns the part half round about its frame's x axis, so that the two z\naxes point against each other: two faces that touch."
+        }
+      },
+      "description": "`mount = { frame = \"f7\", on = \"carrier.f9\", offset = { z = \"0.2 mm\" }, turn,\nflip }`: the part's frame comes to lie on the other one, then is moved,\nturned and flipped in it. The patterns of `instances` and `attach.spin` then\nturn the whole about the rocket's axis.\n\nThe x axis of a component's own frames points aft. The z axis points up for\n`fore`, `mid`, `aft` and `axis`, which are on the component's axis, out of\nthe surface for `outer`, and towards the axis for `bore`."
+    },
+    "MountTarget": {
+      "anyOf": [
+        {
+          "type": "string",
+          "description": "`<id>.<frame>`: `fore`, `mid`, `aft`, `axis`, `bore` or `outer`, or the\nid of a mate frame of another custom part.",
+          "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+        },
+        {
+          "$ref": "#/$defs/MountFace"
+        }
+      ]
+    },
+    "MountFace": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "face": {
+          "type": "string",
+          "description": "Its lasting name."
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The face in words, as it was when it was picked."
+        }
+      },
+      "required": [
+        "component",
+        "face"
+      ],
+      "description": "A face of a component that is no custom part."
+    },
+    "MountOffset": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "y": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "z": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\s*(=.+|[-+]?[0-9.][0-9.eE+/ -]*\\s*[^\\s0-9.].*)$"
+                },
+                {
+                  "const": 0
+                }
+              ],
+              "x-unit-dimension": "length",
+              "x-expr": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "CustomPart": {
       "type": "object",
       "properties": {
@@ -2990,6 +3187,18 @@
           ],
           "description": "Mass of one copy, in place of volume times density. (`override.mass`\nis the mass of all copies together.)",
           "x-ui-group": "Mass"
+        },
+        "mount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Mount"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Joins a frame of the part to a frame of what it sits on. `attach` still\nsays which tube the part is in.",
+          "x-ui-group": "Attachment"
         }
       },
       "required": [

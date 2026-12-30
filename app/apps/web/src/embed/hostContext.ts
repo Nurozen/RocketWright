@@ -24,6 +24,7 @@ const PAGE_NAMES: Record<AppState["ui"]["page"], string> = {
   assembly: "Design › Assembly",
   components: "Design › Components",
   configurations: "Design › Configurations",
+  parts: "Design › Parts",
   fabricate: "Design › Fabricate",
   results: "Results",
   liquid: "Propulsion › Liquid propulsion",

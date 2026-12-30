@@ -299,6 +299,8 @@ offset = "= max(c.body.length / 2 - 20 mm, 0)"
 
 - Refs: `params.<name>` (the param's value) and `c.<id>.<field>` (another
   component's *input* field, never an evaluated output such as its station).
+- In a `type = "part"` component, `parent` is the component in its `attach.to`:
+  `parent.length`, and `parent.bore`, the inside diameter of a tube or ring.
 - Operators `+ - * / ^` and parentheses; functions `min`, `max`, `clamp`,
   `abs`, `sqrt`; the constant `pi`.
 - Dimensions must agree: `40 mm + 1 kg` is `RW-E043`. A bare `0` matches any
@@ -406,6 +408,16 @@ does. Attach every cutter to the part itself: a cut attached
 inside another cut stops that part's export. `rw export ork` leaves these cuts out and lists them under
 `skipped`.
 
+`appearance` is how a part looks and changes no number: `{ color = "#c03020",
+roughness = 0.4 }`. Every field is optional, and `rw schema rocket` lists the
+presets. Without a preset it follows the material. `color`, `roughness` and
+`metalness` are the surface. `transmission` (0 to 1) makes a part clear, with
+`refractive_index` (1 to 3, about 1.5 for plastic) and `tint`, the color light
+takes on inside it. `emission` is the color of light it gives off, and
+`emission_strength` how much of it: 1 is as bright as white paper in daylight.
+A custom part can also have looks for single faces and bodies
+([custom-parts.md](custom-parts.md), How it looks).
+
 ## Commands
 
 | Command | Use it to |
@@ -436,11 +448,13 @@ inside another cut stops that part's export. `rw export ork` leaves these cuts o
 | `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` or `3mf` (every part a closed solid in mm, where the model puts it), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app (`ork`, `rasp`, `glb`, `stl` or `csv`) or File > Export parts… (parts, in any part format) |
 | `rw export <format> [<path>] --component <id> [--dry-run]` | write parts for printing, cutting, or CAD: `stl`, `3mf`, `step`, `dxf`, or `svg`, each part a closed solid in mm (see [Exporting parts](#6-export-parts-for-printing-cutting-or-cad)); in the app, File > Export parts… |
 | `rw export stl\|3mf\|step <path> --part <id> [--dry-run]` | write a custom part by itself, where it was drawn, whether it is in the rocket or not |
-| `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies |
+| `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies (`--outline`: the short form, with every size that can be changed and its name) |
+| `rw part build` | build every part that is `pending` and keep its numbers; exit `1` when one is left without. An edit, a measurement and an open project build by themselves |
 | `rw part help [<topic>]` | the kinds of feature and the ops; the fields and an example of one |
 | `rw part edit <id> '<ops JSON>' [--dry-run] [--if-revision <r>] [--expect '<JSON>'] [--allow-errors] [--confirm-delete]` | make or change a custom part, all ops or none (`@file.json` or `-` for stdin); exit `1` and nothing written when it is refused |
 | `rw part names <id> [--kind face] [--feature <f>] [--text <t>]` | the faces, edges, corners, bodies, profiles and frames that can be referred to |
 | `rw part measure <id> [<a> [<b>]] [--density <kg/m^3>]` | size, volume and mass; or the distance and angle between two things, each as `face=<name or label>` or `edge=<x>,<y>,<z>` |
+| `rw part render <id> [--view iso] [--section -y] [--from <x,y,z>] [--span <mm>]` | draw a custom part to `renders/parts/`, in the rocket or not; see [Pictures of a part](#pictures-of-a-part) |
 | `rw cad doctor` | whether the CAD worker, the program that builds custom parts, is there and works |
 | `rw history log`, `rw history show <version>` | list steps, show one |
 | `rw history compare <a> <b> [--visual] [--breakdown]` | metric deltas with units, components removed/changed/added, and the edits between versions; `--breakdown` adds each component's mass and CG and each aero term's CNa and CP (before -> after, absolute change, percent) |
@@ -593,6 +607,7 @@ name your host lists.
 | `cfd_import` | `rw cfd import` | `{"path":"fixtures/cfd","study":"tank"}`; writes `runs/cfd.<id>/<run>/`, `provenance` `cfd`; needs the user's approval |
 | `part_list`, `part_get`, `part_names`, `part_measure`, `part_help` | `rw part ...` | read-only; see [Custom parts](#custom-parts) |
 | `part_edit` | `rw part edit` | `{"part":"shroud","if_revision":"<revision>","ops":[{"op":"set_param","name":"height","value":"24 mm"}]}`; a refused edit is a normal result with `applied: false` |
+| `part_render` | `rw part render` | `{"part":"shroud","section":{"normal":[0,-1,0]}}`; returns the picture; needs no app and leaves the window alone |
 | `project_validate`, `schema_get` | `rw validate`, `rw schema` | |
 | `project_rename` | | `{"name":"Solstice"}`; one step, both files; runs read as outdated afterwards |
 | `import_file`, `export_file` | `rw import ork`, `rw motor import`, `rw export` | need the user's approval; `export_file` stays inside the project, so point the person at File > Export parts… for parts, or File > Export for `ork`, `rasp`, `glb`, `stl` or `csv`, for anywhere else. With `components` it exports parts and takes the `rw export` part options as fields; `dry_run: true` writes nothing but still asks |
@@ -659,13 +674,16 @@ examples to start from. The loop, over MCP or with `rw part ...`:
 
 1. `part_help`, then `part_help` with the topic of each kind of feature you
    mean to use. It gives the fields as a JSON Schema and an example.
-2. For a part that exists, `part_get`. Keep its `revision`.
+2. For a part that exists, `part_get`. Keep its `revision`. With
+   `outline: true` it is short: the parameters, and the sizes of each feature
+   under `values`, by the names an op takes.
 3. `part_edit` with every op of the change in one call, and the revision as
    `if_revision`. Later ops can use what earlier ones made, by the names you
    gave. RocketWright assigns the ids and returns them in `ids`.
 4. Read the result. It holds only what changed: the features and bodies,
    before and after, and the problems that are new.
-5. `part_measure` for a size, a clearance or a mass, `rw export` for a file.
+5. `part_render` to see it, `part_measure` for a size, a clearance or a mass,
+   `rw export` for a file.
 
 ```json
 → part_edit  {"part": "spacer", "expect": {"bodies": 1}, "ops": [
@@ -690,6 +708,10 @@ examples to start from. The loop, over MCP or with `rw part ...`:
   `size_mm`, `features`. When it is not so, the edit is refused and says what
   it is instead. Use it for anything you worked out beforehand.
 - **`dry_run`** builds and reports without writing.
+- **`set_param`** sets a parameter the part has. To add one, use it in the same
+  call (`"= params.<name>"` in a dimension or a field), or say `"add": true`. A
+  name that is new and that nothing uses is refused, with the names there are,
+  so a misspelt one is not taken for a change.
 - **`if_revision`** that is out of date is a `conflict`: somebody changed the
   part. Read it again and repeat the edit on what is there now.
 - **Deleting** the part, or more than half of its features in one call, needs a
@@ -701,11 +723,14 @@ examples to start from. The loop, over MCP or with `rw part ...`:
 - **References.** A face, edge, corner or body is `{"face": "<label or
   name>"}` as `part_names` lists it, or `{"face": [x, y, z]}`, the one nearest
   to that point in mm.
-- Numbers in replies carry their unit in the field's name. In an op a plain
+- Numbers in replies carry their unit in the field's name, and with `--json`
+  the `units` map of `rw part` and of a part export says mm too. In an op a plain
   number is mm or degrees, a text has its unit (`"12 mm"`), and `"= ..."` is an
   expression with the part's `params.<name>` or the rocket's values.
 - A part's `state` is `current`; `pending` or `building` (changed since its
-  last build, or not buildable here); `failed` (the reason is with it);
+  last build, or not buildable here). `part_measure`, `part_names` and an export
+  build a pending part and keep what came out, as an edit does; `rw part build`
+  does it for all of them. The other states are `failed` (the reason is with it);
   `cyclic` (it is made from itself); `unreadable` (its file has errors); or
   `differs` (this version makes something else of it than the version that
   built it; the op `accept_rebuilt` takes the new numbers).
@@ -713,7 +738,34 @@ examples to start from. The loop, over MCP or with `rw part ...`:
   build took too long) or `cad_worker_died`. Nothing was written, and `hint` says
   what to try.
 - `rw export step part.step --part <id>` needs the CAD worker and no STEP
-  backend. A custom part exports as `stl`, `3mf` or `step`.
+  backend. A custom part exports as `stl`, `3mf` or `step`. The `3mf` has the
+  colors that set_appearance gave its faces and bodies.
+
+### Pictures of a part
+
+`part_render` (`rw part render`) draws a part with its edges and its colors, and
+returns the picture. The file goes to `renders/parts/`, named by what is in it,
+so each picture has its own and the last 200 are kept. It needs no app, and what
+the person sees in the window does not change.
+
+- `view` is `iso`, `top`, `bottom`, `side`, `front` or `rear`, in the part's own
+  axes: the side is seen from -y, the front from -x, the top from +z.
+- `camera` looks from any other direction (`from` points from the part to the
+  eye, `up` is up in the picture) or closer: `height_mm` is what the picture
+  shows from its lower to its upper edge, `center_mm` the point in its middle.
+  The reply has the camera that was used. Change a number and send it back.
+- `section` cuts it open with a plane. The side `normal` points to goes, from
+  the middle or from the point `through_mm`, and the cut faces are hatched.
+- `isolate`, `hide` and `clear` name bodies, for a part that has several.
+- There is no perspective. A length across the picture has the same scale
+  everywhere, but take sizes from `part_measure`, not from pixels.
+- `notes` says when a marked box stands in for a part that could not be built.
+  Do not describe a part from such a picture.
+
+```sh
+rw part render sled --section -y
+rw part render sled --from 1,-1,-1 --center 40,0,-5 --span 30
+```
 
 ## Liquid engines
 
@@ -1256,7 +1308,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E063` | `material-unknown` | error | A component names a material that is not defined under `[materials]`. |
 | `RW-E064` | `material-density` | error | A material lacks the density kind the component needs (bulk for solids, surface for canopies and streamers, line for cords), or a density is not positive. |
 | `RW-E065` | `joint-invalid` | error | A `joint` sits on a component that cannot carry one, or has a zero `count`. |
-| `RW-E066` | `appearance-invalid` | error | An `appearance` color is not `#rrggbb`, or roughness, metalness, or transmission is outside 0..1. |
+| `RW-E066` | `appearance-invalid` | error | An `appearance` color is not `#rrggbb`, or one of its numbers is outside its range. |
 | `RW-E067` | `sim-conditions-invalid` | error | A simulation condition is out of range (rail length, rod angle, site, atmosphere, wind, gravity, or integrator settings). |
 | `RW-E068` | `visual-flow-invalid` | error | A `kind = "visual_flow"` study is inconsistent: it has no `[visual_flow]` table (or a flight has one), names an unknown engine or tank, has a duration or period that is not positive or a tilt outside 0..90 deg, or its `run` attitude names no flight sim to replay. |
 | `RW-E070` | `part-unknown-kind` | error | A part document names a kind of feature, sketch entity, constraint, dimension or quantity that does not exist, or an option its field does not have. |
@@ -1271,6 +1323,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E080` | `part-unknown` | error | A `part` component names a part document that is not in the project. |
 | `RW-E081` | `part-param-unknown` | error | A `part` component gives a value to a parameter its document does not have. |
 | `RW-E082` | `part-place-cycle` | error | A `part` component is made with a component whose place depends on the part itself. |
+| `RW-E083` | `part-mount-invalid` | error | A `part` component's `mount` cannot be followed: it names a frame, a component or a face that is not there, something whose place depends on the part itself, or `attach` says the same thing. |
 | `RW-E100` | `no-reference-diameter` | error | The model has no reference diameter, so stability margins cannot be computed. |
 | `RW-E101` | `unstable` | error | The CP is forward of the CG at liftoff or during the burn (negative stability margin). |
 | `RW-E150` | `coupler-fit` | error | A coupler or shoulder is wider than the inner diameter of the tube it slides into. |
@@ -1298,12 +1351,14 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W003` | `lib-unrecorded` | warning | A file under `lib/` has no sha256 in `rocketwright.toml [lib]`. |
 | `RW-W004` | `material-missing` | warning | A component that draws its mass from a material names none, so it has no mass in checks or flights. |
 | `RW-W010` | `import-approximated` | warning | An imported file holds something RocketWright cannot represent exactly; it was approximated or skipped (the message says which). |
+| `RW-W079` | `part-look-lost` | warning | A look of a part document is for a face or body the finished part does not have. |
 | `RW-W101` | `motor-unresolved` | warning | A configured motor was not resolved to a thrust curve, so it is missing from mass and motor checks. |
 | `RW-W102` | `low-thrust-to-weight` | warning | The liftoff thrust-to-weight ratio is below 5. |
 | `RW-W103` | `motor-substituted` | warning | An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor. |
 | `RW-W150` | `fin-tab-short` | warning | A fin tab is shallower than the body wall, so it does not reach through it. |
 | `RW-W151` | `part-not-built` | warning | A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing. |
 | `RW-W152` | `part-drag` | warning | A custom part is placed on the outside of the airframe, and its drag is not modelled. |
+| `RW-W153` | `part-mount-pending` | warning | What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it. |
 | `RW-W210` | `fluid-model-missing` | warning | A liquid engine has no `fluid_model`, so its tank and feed analysis cannot run (missing input). |
 | `RW-W211` | `feed-bc-missing` | warning | A feed-graph edge has no boundary condition `bc` (open, closed, check_valve, orifice) (missing input). |
 | `RW-W212` | `engine-input-missing` | warning | A liquid engine lacks an input its design needs (nozzle area ratio or exit pressure, L*, contraction ratio, injector pressure drop, or a tank's fluid, pressure, pressurant, geometry, or fill) (missing input). |

@@ -123,6 +123,9 @@ describe("mock RPC: every method", () => {
     expect((await call("motor.thrustcurveFetch", { ...P, motor: "5f0000000000000000000001", dry_run: true })).imported).toEqual(["lib:motors/Acme_C6.eng#C6"]);
     expect((await call("component.remove", { ...P, id: "lug", dry_run: true })).dry_run).toBe(true);
     expect((await call("component.remove", { ...P, id: "lug", label: "Remove lug" })).step).toMatch(/^step:\d+$/);
+    expect((await call("part.list", P)).parts.map((p) => p.id)).toEqual(["shroud"]);
+    expect((await call("part.get", { ...P, part: "shroud" })).part).toBe("shroud");
+    expect((await call("part.edit", { ...P, part: "shroud", ops: [{ op: "set_param", name: "height", value: "24 mm" }] })).applied).toBe(true);
     expect((await call("import.file", { ...P, path: "/elsewhere/C6.eng", kind: "motor", dry_run: true })).dry_run).toBe(true);
     expect((await call("import.file", { ...P, path: "/elsewhere/C6.eng", kind: "motor" })).imported.length).toBeGreaterThan(0);
     expect((await call("export.file", { ...P, format: "csv", path: "exports/a.csv" })).path).toBe("exports/a.csv");

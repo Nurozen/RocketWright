@@ -499,6 +499,10 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
         "uiGroup": "Mass",
         "unitDimension": "mass",
         "expr": true
+      },
+      "mount": {
+        "uiGroup": "Attachment",
+        "ref": "Mount"
       }
     }
   },
@@ -1448,6 +1452,30 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       }
     }
   },
+  "Mount": {
+    "fields": {
+      "turn": {
+        "unitDimension": "angle",
+        "expr": true
+      }
+    }
+  },
+  "MountOffset": {
+    "fields": {
+      "x": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "y": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "z": {
+        "unitDimension": "length",
+        "expr": true
+      }
+    }
+  },
   "MountedMotor": {
     "fields": {
       "x_fore": {
@@ -1539,6 +1567,13 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
   "PartFrame": {
     "fields": {
       "origin": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "PartPose": {
+    "fields": {
+      "at": {
         "unitDimension": "length"
       }
     }
@@ -2586,6 +2621,18 @@ export const SCHEMA_REGISTRY = [
     "tsName": "PartMeasureOut"
   },
   {
+    "name": "tools/part_render.input",
+    "file": "tools/part_render.input.json",
+    "iface": "IF8",
+    "tsName": "PartRenderIn"
+  },
+  {
+    "name": "tools/part_render.output",
+    "file": "tools/part_render.output.json",
+    "iface": "IF8",
+    "tsName": "PartRenderOut"
+  },
+  {
     "name": "tools/part_help.input",
     "file": "tools/part_help.input.json",
     "iface": "IF8",
@@ -3073,6 +3120,19 @@ export const MCP_TOOL_CATALOG = [
       "read_only": true,
       "destructive": false,
       "idempotent": true,
+      "open_world": false,
+      "mutating": false
+    }
+  },
+  {
+    "name": "part_render",
+    "input": "tools/part_render.input",
+    "output": "tools/part_render.output",
+    "approval": "never",
+    "hints": {
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
       "open_world": false,
       "mutating": false
     }

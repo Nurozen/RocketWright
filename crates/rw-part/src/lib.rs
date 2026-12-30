@@ -7,6 +7,7 @@
 //! - [`diag`]: the codes of what can be wrong with one.
 //! - [`worker`]: the messages between a session and its worker processes, and
 //!   the frames that carry them.
+//! - [`looks`]: which faces of a finished part each look of its document is on.
 //! - [`mesh`]: the file a built body is drawn, picked and measured from.
 //!
 //! Pure crate (invariant I5): builds for native and wasm32, with no filesystem,
@@ -16,5 +17,6 @@
 
 pub mod diag;
 pub mod document;
+pub mod looks;
 pub mod mesh;
 pub mod worker;

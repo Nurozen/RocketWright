@@ -1,6 +1,6 @@
-//! Diagnostics about part documents, `RW-E070` to `RW-E079`. Mistakes a
-//! rocket document can also hold (syntax, units, expressions) keep the codes
-//! they have there.
+//! Diagnostics about part documents, `RW-E070` to `RW-E079` and `RW-W079`.
+//! Mistakes a rocket document can also hold (syntax, units, expressions) keep
+//! the codes they have there.
 //!
 //! The rows live here and not in `rw-model`'s table so they stay out of the
 //! WASM build.
@@ -8,25 +8,26 @@
 use rw_model::diag::{CodeInfo, Diagnostic, Severity};
 
 macro_rules! codes {
-    ($( $konst:ident = $code:literal, $slug:literal, $summary:literal; )*) => {
+    ($( $konst:ident = $code:literal, $slug:literal, $severity:ident, $summary:literal; )*) => {
         $( #[doc = $summary] pub const $konst: &str = $code; )*
-        /// Every code this crate owns, sorted. All are errors.
+        /// Every code this crate owns, sorted.
         pub const CODES: &[CodeInfo] = &[
-            $( CodeInfo { code: $code, slug: $slug, severity: Severity::Error, summary: $summary }, )*
+            $( CodeInfo { code: $code, slug: $slug, severity: Severity::$severity, summary: $summary }, )*
         ];
     };
 }
 
 codes! {
-    E_KIND = "RW-E070", "part-unknown-kind", "A part document names a kind of feature, sketch entity, constraint, dimension or quantity that does not exist, or an option its field does not have.";
-    E_DUPLICATE = "RW-E071", "part-duplicate", "Two features of a part share an id or a name, or two items of one sketch share an id.";
-    E_REF_KIND = "RW-E072", "part-reference-kind", "A reference in a part document points at the wrong kind of thing, such as an edge where a face is needed.";
-    E_REF_MISSING = "RW-E073", "part-reference-missing", "A part document refers to a feature or sketch item that does not exist, or to a feature that comes later in the list.";
-    E_FIELD = "RW-E074", "part-unknown-field", "A part document holds a field its place does not have, or one that its other options rule out.";
-    E_FORMAT = "RW-E075", "part-format", "A part document has no `format`, or one this version does not read.";
-    E_ID = "RW-E076", "part-bad-id", "An id in a part document, or the name of its file, is not spelt as ids are.";
-    E_RANGE = "RW-E077", "part-value-range", "A number in a part document lies outside the range its field allows.";
-    E_CYCLE = "RW-E078", "part-cycle", "Parts use one another in a circle, so none of them can be built first.";
+    E_KIND = "RW-E070", "part-unknown-kind", Error, "A part document names a kind of feature, sketch entity, constraint, dimension or quantity that does not exist, or an option its field does not have.";
+    E_DUPLICATE = "RW-E071", "part-duplicate", Error, "Two features of a part share an id or a name, or two items of one sketch share an id.";
+    E_REF_KIND = "RW-E072", "part-reference-kind", Error, "A reference in a part document points at the wrong kind of thing, such as an edge where a face is needed.";
+    E_REF_MISSING = "RW-E073", "part-reference-missing", Error, "A part document refers to a feature or sketch item that does not exist, or to a feature that comes later in the list.";
+    E_FIELD = "RW-E074", "part-unknown-field", Error, "A part document holds a field its place does not have, or one that its other options rule out.";
+    E_FORMAT = "RW-E075", "part-format", Error, "A part document has no `format`, or one this version does not read.";
+    E_ID = "RW-E076", "part-bad-id", Error, "An id in a part document, or the name of its file, is not spelt as ids are.";
+    E_RANGE = "RW-E077", "part-value-range", Error, "A number in a part document lies outside the range its field allows.";
+    E_CYCLE = "RW-E078", "part-cycle", Error, "Parts use one another in a circle, so none of them can be built first.";
+    W_LOOK_LOST = "RW-W079", "part-look-lost", Warning, "A look of a part document is for a face or body the finished part does not have.";
 }
 
 /// Looks a code up in [`CODES`].
@@ -35,7 +36,7 @@ pub fn code_info(code: &str) -> Option<&'static CodeInfo> {
     CODES.iter().find(|c| c.code == code)
 }
 
-/// A diagnostic at `path`, a JSON pointer into the document.
+/// An error at `path`, a JSON pointer into the document.
 pub(crate) fn error(
     code: &str,
     path: &str,
@@ -82,11 +83,12 @@ mod tests {
         for c in CODES {
             assert!(rw_model::diag::code_info(c.code).is_none(), "{}", c.code);
             let n: u32 = c.code[4..].parse().unwrap();
-            assert!(
-                (70..80).contains(&n) && c.code.starts_with("RW-E"),
-                "{}",
-                c.code
-            );
+            let letter = match c.severity {
+                Severity::Error => "RW-E",
+                _ => "RW-W",
+            };
+            assert!((70..80).contains(&n), "{}", c.code);
+            assert!(c.code.starts_with(letter), "{}", c.code);
         }
     }
 }

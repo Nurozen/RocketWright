@@ -80,6 +80,9 @@ def sled(project):
     near(whole["numbers"]["volume_mm3"], VOLUMES[150], 1e-3, "the volume")
     near(whole["mass_kg"], VOLUMES[150] * 1240e-9, 1e-8, "the mass")
     check(whole["numbers"]["bodies"] == 1, "the sled is one body")
+    # What a read builds is kept: the part is not left reading as unbuilt.
+    p = project.listed()
+    check(p["state"] == "current", f"after a measurement built it the part is {p['state']}")
     said("built and measured whole", start)
 
     start = time.monotonic()
@@ -112,6 +115,8 @@ def sled(project):
     said("measured by points and names", start)
 
     start = time.monotonic()
+    lock = project.root / "parts" / "parts.lock.toml"
+    rows, document = lock.read_bytes(), (project.root / "parts" / f"{PART}.part.toml").read_bytes()
     end = {"edge": [148, 20, 10]}
     round_end = {"op": "add_feature", "name": "Wall end", "feature":
                  {"kind": "fillet", "edges": [end], "radius": "0.5 mm"}}
@@ -125,7 +130,8 @@ def sled(project):
     round_end["feature"]["radius"] = "30 mm"
     refused = project.edit(round_end, more=["--dry-run"], code=1)
     check("it builds with a radius of 1 mm" in refused["refused"]["hint"], f"too large a round: {refused}")
-    check(project.listed()["state"] == "pending", "a dry run wrote a row")
+    check(lock.read_bytes() == rows, "a dry run wrote a row")
+    check((project.root / "parts" / f"{PART}.part.toml").read_bytes() == document, "a dry run wrote the document")
     said("tried a round at a picked edge; refused one of 30 mm", start)
 
 
