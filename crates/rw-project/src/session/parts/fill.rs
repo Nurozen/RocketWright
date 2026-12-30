@@ -243,13 +243,12 @@ impl Session {
         Rocket::new(self.library.eval_sources(self.store.sources()), &self.model)
     }
 
-    /// Writes down the row of the part `id` as it is now, when a command has
-    /// just had it built: what a build made is in the project whoever asked for
+    /// Writes down the row of the use `id` ([`parts::PartUse::id`]) as it is
+    /// now, when a command has just had it built: what a build made is in the project whoever asked for
     /// it. Returns whether there was anything to write. A project this session
     /// may not write keeps its pending row, which is no error of a read.
     pub(super) fn file_built(&mut self, id: &str) -> bool {
-        let pending = (self.model.parts.get(id))
-            .is_some_and(|p| p.status == PartStatus::Pending && p.key.is_some());
+        let pending = self.pending().any(|(used, _)| used == id);
         if !pending || !self.writable || !self.external.is_empty() || self.unfinished {
             return false;
         }
@@ -268,11 +267,21 @@ impl Session {
     /// by running the same command.
     pub fn has_unfiled_builds(&self) -> bool {
         let pin = self.cad.kernel_pin();
-        !self.writable
-            && self.model.parts.values().any(|p| {
-                let key = p.key.as_ref().filter(|_| p.status == PartStatus::Pending);
-                key.is_some_and(|k| self.parts.cache.get(&parts::build_key(k, pin)).is_some())
-            })
+        let built = |k: &str| self.parts.cache.get(&parts::build_key(k, pin)).is_some();
+        !self.writable && self.pending().any(|(_, key)| built(key))
+    }
+
+    /// What waits for its row, by [`parts::PartUse::id`], and its key: parts as
+    /// their documents are, and at the values the rocket gives them.
+    fn pending(&self) -> impl Iterator<Item = (String, &str)> {
+        let plain = self.model.parts.iter();
+        let plain = plain.map(|(id, p)| (id.clone(), p.status, &p.key));
+        let placed = super::placed(&self.model);
+        let placed = placed.map(|(_, p)| (parts::used_by(p).id(), p.status, &p.key));
+        plain
+            .chain(placed)
+            .filter(|(_, status, _)| *status == PartStatus::Pending)
+            .filter_map(|(id, _, key)| Some((id, key.as_deref()?)))
     }
 
     /// Commits the row of the use `id` from the cache. Writes nothing when it
