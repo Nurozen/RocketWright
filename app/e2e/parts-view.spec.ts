@@ -6,36 +6,12 @@
  * are plain blocks: enough to look at from each side and to cut.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { makeProject } from "../../scripts/fixtures/night-launch-parts.ts";
-import { auxProject, REPO, type AuxProject } from "./aux-project.ts";
-import { SCRATCH } from "./live.ts";
-import { frames, viewport, vp, WEB } from "./viewport-helpers.ts";
+import { nightLaunch, openPart, type NightLaunch } from "./parts-helpers.ts";
+import { frames, viewport, vp } from "./viewport-helpers.ts";
 
-let src: string;
-let aux: AuxProject;
-
-test.beforeAll(async () => {
-  const worker = process.env["RW_CAD_WORKER"] || join(dirname(process.env["RW_SIDECAR_BIN"] ?? join(REPO, "target/rw-doubles/rocketwright")), "rw-cad-worker-stand-in");
-  if (!existsSync(worker)) throw new Error(`no CAD worker at ${worker}: run \`make bin-doubles\`, or set RW_CAD_WORKER`);
-  src = join(mkdtempSync(join(SCRATCH, "rw-e2e-parts-")), "Night launch");
-  makeProject(src);
-  aux = await auxProject(src, "Night launch", { RW_CAD_WORKER: worker });
-});
-test.afterAll(async () => {
-  await aux?.stop();
-  if (src !== undefined) rmSync(dirname(src), { recursive: true, force: true });
-});
-
-/** Opens the project on Assembly with the Parts tab switched on. */
-async function openProject(page: Page): Promise<void> {
-  await page.goto(`${WEB}?rpc=${encodeURIComponent(aux.rpc)}&http=${encodeURIComponent(aux.http)}&page=01`);
-  await expect(viewport(page)).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
-  await page.getByRole("button", { name: "Settings" }).first().click();
-  await page.getByText("Show the Parts tab").click();
-  await page.keyboard.press("Escape");
-}
+let night: NightLaunch;
+test.beforeAll(async () => void (night = await nightLaunch()));
+test.afterAll(async () => night?.stop());
 
 /** What is on screen at `what`: a number for the whole picture, and how many pixels are the green of a cut part's inside (nothing else in the view is green). */
 async function look(page: Page, what: Locator): Promise<{ green: number; picture: number }> {
@@ -62,15 +38,9 @@ async function look(page: Page, what: Locator): Promise<{ green: number; picture
 test("the view cube sets standard views, and a section cuts the part or the rocket on a plane the user can move", async ({ page }) => {
   // Nine views and four cuts of two models, drawn in software where there is no GPU.
   test.slow();
-  await openProject(page);
-  test.skip((await vp<string>(page, "backend")) === "none", "looking at a part needs a renderer");
-
   // The part.
-  await page.getByRole("tab", { name: "Parts", exact: true }).click();
-  await page.locator('[data-testid="parts.tab"][data-part="sled"]').click();
+  test.skip(!(await openPart(page, night.aux, "sled")), "looking at a part needs a renderer");
   const view = page.getByTestId("parts.view");
-  await expect(view).toHaveAttribute("data-part", "sled");
-  await expect(view).toHaveAttribute("data-state", "ready", { timeout: 90_000 });
   const cube = page.getByTestId("parts.view-cube");
   const canvas = view.locator("canvas");
   await expect(cube).toHaveAttribute("data-view", "iso");
