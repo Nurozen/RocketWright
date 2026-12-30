@@ -105,12 +105,11 @@ impl Fault {
         let each: Vec<String> = lost
             .iter()
             .map(|l| {
-                let what = if l.label.is_empty() {
-                    format!("`{}`", l.name)
-                } else {
-                    format!("{} (`{}`)", l.label, l.name)
+                let words = match l.label.as_str() {
+                    "" => String::new(),
+                    label => format!(" ({label})"),
                 };
-                format!("{} {what}: {}", l.kind.key(), l.why)
+                format!("{} `{}`{words}: {}", l.kind.key(), l.name, l.why)
             })
             .collect();
         Fault {

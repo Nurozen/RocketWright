@@ -192,6 +192,11 @@ fn a_lost_reference_is_reported_and_the_rest_is_built() {
         let b = make(&last(bossed(&cut, 60.0, &e)));
         let fault = failure(&b, "f9");
         assert_eq!(fault.code, Code::ReferenceLost);
+        assert!(
+            fault.message.contains("` (Upright corner): "),
+            "{}",
+            fault.message
+        );
         assert_eq!(fault.lost[0].label, "Upright corner");
         assert_eq!(fault.lost[0].kind, RefKind::Edge);
         // Offered instead: edges that are there, those of its faces first.

@@ -156,7 +156,8 @@ fn cpu() -> Duration {
     Duration::from_secs_f64(parts.iter().fold(0.0, |all, p| all * 60.0 + p))
 }
 
-/// Meaningful only alone: `--ignored --exact examples::the_sled_rebuilds_in_time`.
+/// Meaningful only alone and optimised: `cargo test --release -p rw-cad --test
+/// parts -- --ignored --exact examples::the_sled_rebuilds_in_time`.
 #[test]
 #[ignore = "measures processor time; run it alone"]
 fn the_sled_rebuilds_in_time() {
