@@ -1,0 +1,175 @@
+# LEDs in a row on one strip: x runs along the strip, z up from its back.
+format = 1
+name = "Light strip"
+description = "A strip of addressable LEDs, as one solid."
+next_id = 48
+
+[params.led_count]
+value = 16
+kind = "count"
+description = "How many LEDs the strip has. Its length follows."
+
+[params.led_pitch]
+value = "16.6 mm"
+kind = "length"
+description = "From one LED to the next, and the length of each one's piece of strip."
+
+[[features]]
+id = "f1"
+name = "Strip outline"
+kind = "sketch"
+suppressed = false
+on = { plane = "xy" }
+flip = false
+turn = "0 deg"
+entities = [
+  { id = "p2", type = "point", at = [0, -5] },
+  { id = "p3", type = "point", at = [265.6, -5] },
+  { id = "p4", type = "point", at = [265.6, 5] },
+  { id = "p5", type = "point", at = [0, 5] },
+  { id = "l6", type = "line", start = "p2", end = "p3" },
+  { id = "l7", type = "line", start = "p3", end = "p4" },
+  { id = "l8", type = "line", start = "p4", end = "p5" },
+  { id = "l9", type = "line", start = "p5", end = "p2" },
+]
+constraints = [
+  { id = "k10", type = "horizontal", of = ["l6"] },
+  { id = "k11", type = "vertical", of = ["l7"] },
+  { id = "k12", type = "horizontal", of = ["l8"] },
+  { id = "k13", type = "vertical", of = ["l9"] },
+  { id = "k14", type = "midpoint", of = ["origin", "l9"] },
+]
+dimensions = [
+  { id = "d15", name = "Strip length", type = "length", of = ["l6"], value = "= params.led_count * params.led_pitch" },
+  { id = "d16", name = "Strip width", type = "length", of = ["l7"], value = "10 mm" },
+]
+shapes = [
+  { id = "s17", type = "rectangle", name = "Strip", members = ["l6", "l7", "l8", "l9"] },
+]
+
+[[features]]
+id = "f18"
+name = "Strip"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f1", pick = "material" }
+operation = "new_body"
+extent = "blind"
+distance = "0.3 mm"
+flip = false
+start_offset = "0 mm"
+
+[[features]]
+id = "f19"
+name = "Package outline"
+kind = "sketch"
+suppressed = false
+on = { plane = "xy" }
+flip = false
+turn = "0 deg"
+entities = [
+  { id = "p20", type = "point", at = [5.8, -2.5] },
+  { id = "p21", type = "point", at = [10.8, -2.5] },
+  { id = "p22", type = "point", at = [10.8, 2.5] },
+  { id = "p23", type = "point", at = [5.8, 2.5] },
+  { id = "p24", type = "point", at = [8.3, 0] },
+  { id = "l25", type = "line", start = "p20", end = "p21" },
+  { id = "l26", type = "line", start = "p21", end = "p22" },
+  { id = "l27", type = "line", start = "p22", end = "p23" },
+  { id = "l28", type = "line", start = "p23", end = "p20" },
+  { id = "l29", type = "line", start = "p20", end = "p22", construction = true },
+]
+constraints = [
+  { id = "k30", type = "horizontal", of = ["l25"] },
+  { id = "k31", type = "vertical", of = ["l26"] },
+  { id = "k32", type = "horizontal", of = ["l27"] },
+  { id = "k33", type = "vertical", of = ["l28"] },
+  { id = "k34", type = "midpoint", of = ["p24", "l29"] },
+  { id = "k35", type = "coincident", of = ["p24", "x_axis"] },
+  { id = "k36", type = "equal", of = ["l25", "l26"] },
+]
+dimensions = [
+  { id = "d37", name = "Package middle from end", type = "distance", of = ["p24", "y_axis"], along = "shortest", value = "= params.led_pitch / 2" },
+  { id = "d38", name = "Package width", type = "length", of = ["l25"], value = "5 mm" },
+]
+shapes = [
+  { id = "s39", type = "rectangle", name = "Package", members = ["l25", "l26", "l27", "l28"] },
+]
+
+[[features]]
+id = "f40"
+name = "Package"
+kind = "extrude"
+suppressed = false
+profiles = { sketch = "f19", pick = "material" }
+operation = "add"
+bodies = []
+extent = "blind"
+distance = "1.6 mm"
+flip = false
+start_offset = "0.3 mm"
+
+# The light comes out of the floor of this recess.
+[[features]]
+id = "f41"
+name = "Window plane"
+kind = "plane"
+suppressed = false
+by = "offset"
+base = { plane = "xy" }
+offset = "1.9 mm"
+flip = false
+
+[[features]]
+id = "f42"
+name = "Window position"
+kind = "sketch"
+suppressed = false
+on = { plane = "f41" }
+flip = false
+turn = "0 deg"
+entities = [
+  { id = "p43", type = "point", at = [8.3, 0] },
+]
+constraints = [
+  { id = "k44", type = "coincident", of = ["p43", "x_axis"] },
+]
+dimensions = [
+  { id = "d47", name = "Window middle from end", type = "distance", of = ["p43", "y_axis"], along = "shortest", value = "= params.led_pitch / 2" },
+]
+shapes = []
+
+[[features]]
+id = "f45"
+name = "Window"
+kind = "hole"
+suppressed = false
+place = "sketch_points"
+points = [
+  { sketch_point = "f42/p43" },
+]
+flip = false
+bodies = []
+mouth = "simple"
+diameter = "4 mm"
+extent = "blind"
+depth = "0.6 mm"
+tip_angle = "180 deg"
+keep_clear = true
+
+[[features]]
+id = "f46"
+name = "LEDs"
+kind = "linear_pattern"
+suppressed = false
+of = "features"
+features = [
+  { feature = "f40" },
+  { feature = "f45" },
+]
+direction = { axis = "x" }
+flip = false
+count = "= params.led_count"
+spacing_is = "step"
+spacing = "= params.led_pitch"
+second = false

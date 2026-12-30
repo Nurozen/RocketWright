@@ -60,23 +60,23 @@ distance = "3 mm"
 flip = true
 start_offset = "0 mm"
 
-# The edge names below stand in for real ones. Names are made when the part is
-# first built; the labels say which edges are meant until then.
 [[features]]
 id = "f19"
 name = "Plate corners"
 kind = "fillet"
 suppressed = false
 edges = [
-  { edge = "placeholder/plate/corner/1", label = "Upright edge at the near end, right side" },
-  { edge = "placeholder/plate/corner/2", label = "Upright edge at the far end, right side" },
-  { edge = "placeholder/plate/corner/3", label = "Upright edge at the far end, left side" },
-  { edge = "placeholder/plate/corner/4", label = "Upright edge at the near end, left side" },
+  { edge = "f18:side:l6|f18:side:l9", label = "Upright edge at the near end, right side" },
+  { edge = "f18:side:l6|f18:side:l7", label = "Upright edge at the far end, right side" },
+  { edge = "f18:side:l7|f18:side:l8", label = "Upright edge at the far end, left side" },
+  { edge = "f18:side:l8|f18:side:l9", label = "Upright edge at the near end, left side" },
 ]
 radius = "1 mm"
 tangent_chain = true
 overflow = "keep_edges"
 
+# Turned so that the seam each circle starts at points up, where the plate takes
+# it away: a seam left on a rail would be an edge of the part.
 [[features]]
 id = "f20"
 name = "Rail ends"
@@ -84,23 +84,23 @@ kind = "sketch"
 suppressed = false
 on = { plane = "yz" }
 flip = false
-turn = "0 deg"
+turn = "90 deg"
 entities = [
-  { id = "p21", type = "point", at = [-20, -7.5] },
-  { id = "p22", type = "point", at = [20, -7.5] },
+  { id = "p21", type = "point", at = [-7.5, 20] },
+  { id = "p22", type = "point", at = [-7.5, -20] },
   { id = "c23", type = "circle", center = "p21", radius = 5.5 },
   { id = "c24", type = "circle", center = "p22", radius = 5.5 },
   { id = "c25", type = "circle", center = "p21", radius = 3.3 },
   { id = "c26", type = "circle", center = "p22", radius = 3.3 },
 ]
 constraints = [
-  { id = "k27", type = "symmetric", of = ["p21", "p22", "y_axis"] },
+  { id = "k27", type = "symmetric", of = ["p21", "p22", "x_axis"] },
   { id = "k28", type = "equal", of = ["c23", "c24"] },
   { id = "k29", type = "equal", of = ["c25", "c26"] },
 ]
 dimensions = [
-  { id = "d30", name = "Rail spacing", type = "distance", of = ["p21", "p22"], along = "x", value = "40 mm" },
-  { id = "d31", name = "Rail depth", type = "distance", of = ["p21", "x_axis"], along = "shortest", value = "7.5 mm" },
+  { id = "d30", name = "Rail spacing", type = "distance", of = ["p21", "p22"], along = "y", value = "40 mm" },
+  { id = "d31", name = "Rail depth", type = "distance", of = ["p21", "y_axis"], along = "shortest", value = "7.5 mm" },
   { id = "d32", name = "Rail diameter", type = "diameter", of = ["c23"], value = "11 mm" },
   { id = "d33", name = "Rod clearance", type = "diameter", of = ["c25"], value = "6.6 mm" },
 ]
@@ -224,30 +224,26 @@ entities = [
   { id = "l72", type = "line", start = "p68", end = "p69" },
   { id = "l73", type = "line", start = "p69", end = "p66" },
   { id = "p74", type = "point", at = [113, 18] },
-  { id = "p75", type = "point", at = [108.5, 12] },
-  { id = "p76", type = "point", at = [117.5, 12] },
-  { id = "p77", type = "point", at = [113, 12] },
-  { id = "p78", type = "point", at = [108.5, 13.5] },
-  { id = "p79", type = "point", at = [117.5, 13.5] },
-  { id = "p80", type = "point", at = [108.5, 10.5] },
-  { id = "p81", type = "point", at = [117.5, 10.5] },
-  { id = "l82", type = "line", start = "p75", end = "p76", construction = true },
-  { id = "l83", type = "line", start = "p78", end = "p79" },
-  { id = "a84", type = "arc", center = "p76", start = "p81", end = "p79" },
-  { id = "l85", type = "line", start = "p80", end = "p81" },
-  { id = "a86", type = "arc", center = "p75", start = "p78", end = "p80" },
-  { id = "p87", type = "point", at = [108.5, -12] },
-  { id = "p88", type = "point", at = [117.5, -12] },
+  { id = "p75", type = "point", at = [107, 10.5] },
+  { id = "p76", type = "point", at = [119, 10.5] },
+  { id = "p77", type = "point", at = [119, 13.5] },
+  { id = "p78", type = "point", at = [107, 13.5] },
+  { id = "p79", type = "point", at = [113, 12] },
+  { id = "l80", type = "line", start = "p75", end = "p76" },
+  { id = "l81", type = "line", start = "p76", end = "p77" },
+  { id = "l82", type = "line", start = "p77", end = "p78" },
+  { id = "l83", type = "line", start = "p78", end = "p75" },
+  { id = "l84", type = "line", start = "p75", end = "p77", construction = true },
+  { id = "p85", type = "point", at = [107, -13.5] },
+  { id = "p86", type = "point", at = [119, -13.5] },
+  { id = "p87", type = "point", at = [119, -10.5] },
+  { id = "p88", type = "point", at = [107, -10.5] },
   { id = "p89", type = "point", at = [113, -12] },
-  { id = "p90", type = "point", at = [108.5, -10.5] },
-  { id = "p91", type = "point", at = [117.5, -10.5] },
-  { id = "p92", type = "point", at = [108.5, -13.5] },
-  { id = "p93", type = "point", at = [117.5, -13.5] },
-  { id = "l94", type = "line", start = "p87", end = "p88", construction = true },
-  { id = "l95", type = "line", start = "p90", end = "p91" },
-  { id = "a96", type = "arc", center = "p88", start = "p93", end = "p91" },
-  { id = "l97", type = "line", start = "p92", end = "p93" },
-  { id = "a98", type = "arc", center = "p87", start = "p90", end = "p92" },
+  { id = "l90", type = "line", start = "p85", end = "p86" },
+  { id = "l91", type = "line", start = "p86", end = "p87" },
+  { id = "l92", type = "line", start = "p87", end = "p88" },
+  { id = "l93", type = "line", start = "p88", end = "p85" },
+  { id = "l94", type = "line", start = "p85", end = "p87", construction = true },
 ]
 constraints = [
   { id = "k99", type = "horizontal", of = ["l62"] },
@@ -259,40 +255,36 @@ constraints = [
   { id = "k105", type = "symmetric", of = ["p60", "p68", "x_axis"] },
   { id = "k106", type = "symmetric", of = ["p61", "p69", "x_axis"] },
   { id = "k107", type = "midpoint", of = ["p74", "l62"] },
-  { id = "k108", type = "horizontal", of = ["l82"] },
-  { id = "k109", type = "midpoint", of = ["p77", "l82"] },
-  { id = "k110", type = "vertical", of = ["p77", "p74"] },
-  { id = "k111", type = "tangent", of = ["l83", "a86"] },
-  { id = "k112", type = "tangent", of = ["l83", "a84"] },
-  { id = "k113", type = "tangent", of = ["l85", "a86"] },
-  { id = "k114", type = "tangent", of = ["l85", "a84"] },
-  { id = "k115", type = "equal", of = ["a86", "a84"] },
-  { id = "k116", type = "horizontal", of = ["l94"] },
-  { id = "k117", type = "midpoint", of = ["p89", "l94"] },
-  { id = "k118", type = "vertical", of = ["p89", "p74"] },
-  { id = "k119", type = "tangent", of = ["l95", "a98"] },
-  { id = "k120", type = "tangent", of = ["l95", "a96"] },
-  { id = "k121", type = "tangent", of = ["l97", "a98"] },
-  { id = "k122", type = "tangent", of = ["l97", "a96"] },
-  { id = "k123", type = "equal", of = ["a98", "a96"] },
-  { id = "k124", type = "equal", of = ["l82", "l94"] },
-  { id = "k125", type = "equal", of = ["a86", "a98"] },
+  { id = "k108", type = "horizontal", of = ["l80"] },
+  { id = "k109", type = "vertical", of = ["l81"] },
+  { id = "k110", type = "horizontal", of = ["l82"] },
+  { id = "k111", type = "vertical", of = ["l83"] },
+  { id = "k112", type = "midpoint", of = ["p79", "l84"] },
+  { id = "k113", type = "vertical", of = ["p79", "p74"] },
+  { id = "k114", type = "horizontal", of = ["l90"] },
+  { id = "k115", type = "vertical", of = ["l91"] },
+  { id = "k116", type = "horizontal", of = ["l92"] },
+  { id = "k117", type = "vertical", of = ["l93"] },
+  { id = "k118", type = "midpoint", of = ["p89", "l94"] },
+  { id = "k119", type = "vertical", of = ["p89", "p74"] },
+  { id = "k120", type = "equal", of = ["l80", "l90"] },
+  { id = "k121", type = "equal", of = ["l81", "l91"] },
 ]
 dimensions = [
   { id = "d126", name = "Cradle far end", type = "distance", of = ["p59", "y_axis"], along = "shortest", value = "= params.sled_length - 2 mm" },
   { id = "d127", name = "Cradle length", type = "length", of = ["l62"], value = "70 mm" },
   { id = "d128", name = "Wall thickness", type = "length", of = ["l63"], value = "2 mm" },
   { id = "d129", name = "Between walls", type = "distance", of = ["p58", "p66"], along = "y", value = "36 mm" },
-  { id = "d130", name = "Strap slot straight", type = "length", of = ["l82"], value = "9 mm" },
-  { id = "d131", name = "Strap slot width", type = "diameter", of = ["a86"], value = "3 mm" },
-  { id = "d132", name = "Left strap slot from middle", type = "distance", of = ["p77", "x_axis"], along = "shortest", value = "12 mm" },
+  { id = "d130", name = "Strap slot length", type = "length", of = ["l80"], value = "12 mm" },
+  { id = "d131", name = "Strap slot width", type = "length", of = ["l81"], value = "3 mm" },
+  { id = "d132", name = "Left strap slot from middle", type = "distance", of = ["p79", "x_axis"], along = "shortest", value = "12 mm" },
   { id = "d133", name = "Right strap slot from middle", type = "distance", of = ["p89", "x_axis"], along = "shortest", value = "12 mm" },
 ]
 shapes = [
   { id = "s134", type = "rectangle", name = "Left wall", members = ["l62", "l63", "l64", "l65"] },
   { id = "s135", type = "rectangle", name = "Right wall", members = ["l70", "l71", "l72", "l73"] },
-  { id = "s136", type = "slot", name = "Left strap slot", members = ["l83", "a84", "l85", "a86"] },
-  { id = "s137", type = "slot", name = "Right strap slot", members = ["l95", "a96", "l97", "a98"] },
+  { id = "s136", type = "rectangle", name = "Left strap slot", members = ["l80", "l81", "l82", "l83"] },
+  { id = "s137", type = "rectangle", name = "Right strap slot", members = ["l90", "l91", "l92", "l93"] },
 ]
 
 [[features]]
@@ -313,7 +305,7 @@ id = "f139"
 name = "Strap slots"
 kind = "extrude"
 suppressed = false
-profiles = { sketch = "f57", pick = "regions", regions = [{ outer = ["l83", "a84", "l85", "a86"] }, { outer = ["l95", "a96", "l97", "a98"] }] }
+profiles = { sketch = "f57", pick = "regions", regions = [{ outer = ["l80", "l81", "l82", "l83"] }, { outer = ["l90", "l91", "l92", "l93"] }] }
 operation = "remove"
 bodies = []
 extent = "through_all"
@@ -356,18 +348,16 @@ diameter = "6.2 mm"
 extent = "through_all"
 keep_clear = false
 
-# The edge names below stand in for real ones. Names are made when the part is
-# first built; the labels say which edges are meant until then.
 [[features]]
 id = "f145"
 name = "Wall tops"
 kind = "fillet"
 suppressed = false
 edges = [
-  { edge = "placeholder/wall/left/top/inner", label = "Top inner edge of the left battery wall" },
-  { edge = "placeholder/wall/left/top/outer", label = "Top outer edge of the left battery wall" },
-  { edge = "placeholder/wall/right/top/inner", label = "Top inner edge of the right battery wall" },
-  { edge = "placeholder/wall/right/top/outer", label = "Top outer edge of the right battery wall" },
+  { edge = "f138:side:l62|f138:top#[f138:side:l62,f138:side:l63,f138:side:l64,f138:side:l65]", label = "Top inner edge of the left battery wall" },
+  { edge = "f138:side:l64|f138:top#[f138:side:l62,f138:side:l63,f138:side:l64,f138:side:l65]", label = "Top outer edge of the left battery wall" },
+  { edge = "f138:side:l70|f138:top#[f138:side:l70,f138:side:l71,f138:side:l72,f138:side:l73]", label = "Top inner edge of the right battery wall" },
+  { edge = "f138:side:l72|f138:top#[f138:side:l70,f138:side:l71,f138:side:l72,f138:side:l73]", label = "Top outer edge of the right battery wall" },
 ]
 radius = "1 mm"
 tangent_chain = true
