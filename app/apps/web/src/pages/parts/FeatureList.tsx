@@ -25,7 +25,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
   const dialog = useAppState(store, (s) => s.parts.dialog);
   const bar = useAppState(store, (s) => s.parts.bar);
   const rolling = useAppState(store, (s) => s.parts.rolling);
-  const { madeBy, renaming } = usePartsUi(ui);
+  const { madeBy, overBy, renaming } = usePartsUi(ui);
   const [query, setQuery] = useState<string | null>(null);
   const [failing, setFailing] = useState(false);
   const [barChosen, setBarChosen] = useState(false);
@@ -231,6 +231,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
               data-status={f.status}
               data-rolled={rolled ? "true" : undefined}
               data-editing={dialog?.feature === f.id ? "true" : undefined}
+              data-over={overBy === f.id ? "true" : undefined}
               data-made={madeBy.includes(f.id) ? "true" : undefined}
               data-dragging={drag?.what === f.id ? "true" : undefined}
               data-drop={drag === null ? undefined : drag.slot === at ? "before" : drag.slot === features.length && at === features.length - 1 ? "after" : undefined}

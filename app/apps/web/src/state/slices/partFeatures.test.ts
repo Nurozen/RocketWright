@@ -90,6 +90,15 @@ describe("a dialog", () => {
     await parts().refresh();
     await wait(50);
     expect(parts().dialog!.base!.meshes[0]!.key).toBe("slab8");
+    // Its own fields too, but for those the person has changed.
+    parts().setField("radius", "2 mm");
+    part.edit({ ops: [{ op: "change_feature", feature: "f5", set: { radius: "3 mm", overflow: "roll_past" } }], label: "agent" });
+    await parts().refresh();
+    expect(parts().dialog!.values).toMatchObject({ radius: "2 mm", overflow: "roll_past" });
+    parts().setField("radius", "3 mm");
+    part.edit({ ops: [{ op: "change_feature", feature: "f5", set: { radius: "1 mm" } }], label: "agent" });
+    await parts().refresh();
+    expect(parts().dialog!.values).toMatchObject({ radius: "1 mm" });
     part.edit({ ops: [{ op: "delete_feature", feature: "f5" }], label: "agent" });
     await parts().refresh();
     expect(parts().dialog).toBeNull();

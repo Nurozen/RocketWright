@@ -803,6 +803,11 @@
   color: var(--rw-accent);
 }
 
+/* The one that made what is under the pointer. */
+.rw-feature-row[data-over="true"]:not([aria-selected="true"], [data-made="true"]) {
+  background: color-mix(in srgb, var(--rw-accent-fill) 45%, transparent);
+}
+
 /* ---- the feature list ------------------------------------------------------- */
 
 .rw-feature-failed {

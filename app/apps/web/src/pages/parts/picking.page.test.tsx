@@ -179,6 +179,12 @@ describe("selecting", () => {
     });
     const lit = marks();
     const marked = () => qa("parts.feature").filter((f) => f.dataset["made"] === "true").map((f) => f.dataset["feature"]);
+    // The pointer alone already shows whose it is.
+    const over = () => qa("parts.feature").filter((f) => f.dataset["over"] === "true").map((f) => f.dataset["feature"]);
+    await hoverAt(thing("face", /^Rounded edge/).at);
+    expect([over(), marked()]).toEqual([["f5"], []]);
+    await hoverAt(nowhere);
+    expect(over()).toEqual([]);
     await clickAt(thing("face", TOP).at);
     expect(marked()).toEqual(["f4"]);
     await clickAt(thing("face", /^Rounded edge/).at);

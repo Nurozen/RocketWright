@@ -30,6 +30,9 @@ export const barIndex = (features: readonly PartFeature[], bar: string | null): 
 
 const suppressed = (features: readonly PartFeature[]): Record<string, unknown>[] => features.filter((f) => f.status !== "suppressed").map((f) => ({ op: "suppress_feature", feature: f.id }));
 
+/** The fields of a feature that its form shows. */
+const saved = (form: FeatureForm, fields: Values): Values => Object.fromEntries(form.fields.flatMap((f) => (fields[f.key] === undefined ? [] : [[f.key, fields[f.key]]])));
+
 /** The field picks go into at first: one that still wants something, else one that has what it needs from the view. Fields that can stay empty wait to be chosen. */
 function firstActive(form: FeatureForm, values: Values): string | null {
   const refs = shownFields(form, values).filter((f): f is FormField & { type: "refs" } => f.type === "refs" && (f.many ? f.min > 0 : isRequired(form, values, f.key)));
@@ -325,6 +328,13 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
         close();
         return;
       }
+      const now = doc.features.find((f) => f.id === dialog.feature);
+      if (now !== undefined) {
+        // What somebody else changed meanwhile shows, unless the person has typed over it.
+        const mine = changedFields(dialog.form, dialog.values, dialog.was, units());
+        const was = (now.fields ?? {}) as Values;
+        patchDialog({ name: now.name, was, values: { ...dialog.values, ...saved(dialog.form, was), ...Object.fromEntries(Object.keys(mine).map((key) => [key, dialog.values[key]])) } });
+      }
       void readBase();
       tryIt(0);
     },
@@ -335,7 +345,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
         const now = doc.features.find((x) => x.id === id);
         if (now === undefined) return null;
         const was = (now.fields ?? {}) as Values;
-        return { feature: id, name: now.name, was, values: { ...newValues(form, null, {}), ...Object.fromEntries(form.fields.flatMap((x) => (was[x.key] === undefined ? [] : [[x.key, was[x.key]]]))) } };
+        return { feature: id, name: now.name, was, values: { ...newValues(form, null, {}), ...saved(form, was) } };
       });
     },
     newFeature(kind, picks = slice().picks, chosen = slice().feature): Promise<void> {

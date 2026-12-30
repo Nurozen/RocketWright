@@ -96,6 +96,8 @@ export interface PartsUiState {
   measure: boolean;
   /** The features that made what is picked, by id: the list marks them. */
   madeBy: readonly string[];
+  /** The feature that made what is under the pointer. */
+  overBy: string | null;
   /** The material a part is weighed as, by the part's id: the document names none. */
   materials: Readonly<Record<string, string>>;
   /** The canvas's words for what is on it; null where there is no canvas. */
@@ -119,6 +121,7 @@ export interface PartsUi {
   setBox(on: boolean): void;
   setMeasure(open: boolean): void;
   setMadeBy(features: readonly string[]): void;
+  setOverBy(feature: string | null): void;
   weighAs(part: string, material: string): void;
   setNaming(naming: PartsUiState["naming"]): void;
   setRenaming(feature: string | null): void;
@@ -129,7 +132,7 @@ export interface PartsUi {
 }
 
 export function createPartsUi(): PartsUi {
-  let state: PartsUiState = { view: "iso", pose: standardPose("iso"), section: DEFAULT_SECTION, folded: null, filter: "any", box: false, measure: false, madeBy: [], materials: {}, naming: null, renaming: null, sheet: false };
+  let state: PartsUiState = { view: "iso", pose: standardPose("iso"), section: DEFAULT_SECTION, folded: null, filter: "any", box: false, measure: false, madeBy: [], overBy: null, materials: {}, naming: null, renaming: null, sheet: false };
   let hover: Hover | null = null;
   const hovering = new Set<() => void>();
   const listeners = new Set<() => void>();
@@ -149,6 +152,9 @@ export function createPartsUi(): PartsUi {
     setMeasure: (measure) => set({ measure }),
     setMadeBy(madeBy) {
       if (madeBy.join() !== state.madeBy.join()) set({ madeBy });
+    },
+    setOverBy(overBy) {
+      if (overBy !== state.overBy) set({ overBy });
     },
     weighAs: (part, material) => set({ materials: { ...state.materials, [part]: material } }),
     setNaming: (naming) => set({ naming }),

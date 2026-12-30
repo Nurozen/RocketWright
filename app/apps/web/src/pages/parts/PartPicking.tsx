@@ -293,6 +293,11 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   useEffect(() => {
     ui.setMadeBy(model === null ? [] : [...new Set(picks.flatMap((t) => model.words.of(t).maker ?? []))]);
   }, [ui, model, picks]);
+  const overBy = model === null || over === null ? null : (model.words.of(over.topo).maker ?? null);
+  useEffect(() => {
+    ui.setOverBy(overBy);
+    return () => ui.setOverBy(null);
+  }, [ui, overBy]);
 
   // A rebuilt part keeps the picks it still has.
   useEffect(() => {
