@@ -90,9 +90,10 @@ export async function featureMenu({ page }: DriveContext, feature: string, actio
   if (wrong !== null) throw new Error(`capture: ${wrong}`);
 }
 
-/** Moves the rollback bar to just after a feature, and waits for the part as it stood there. */
+/** Moves the rollback bar to just after a feature, and waits for the part as it stood there, with nothing chosen. */
 export async function rollTo(ctx: DriveContext, feature: string): Promise<void> {
   await featureMenu(ctx, feature, "Roll to here");
+  await ctx.page.evaluate(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true })), null);
   await waitFor(
     ctx.page,
     `the part as it stood after ${feature}`,
@@ -106,19 +107,24 @@ export async function rollTo(ctx: DriveContext, feature: string): Promise<void> 
 
 function hover(words: string): { x: number; y: number } | null {
   const probe = (window as unknown as { __rwParts?: { topo(kind: string): { words: string; at: { x: number; y: number } | null }[] } }).__rwParts;
-  const at = probe?.topo("face").find((t) => t.words === words)?.at ?? null;
+  // Of several with the same words the one lowest on screen, which is nearest to the viewer.
+  const at = (probe?.topo("face") ?? []).flatMap((t) => (t.words === words && t.at !== null ? [t.at] : [])).toSorted((a, b) => b.y - a.y)[0] ?? null;
   if (at !== null) document.querySelector('[data-testid="parts.view"] canvas')?.dispatchEvent(new PointerEvent("pointermove", { clientX: at.x, clientY: at.y, bubbles: true }));
   return at;
 }
 
 /** Puts the pointer on a face by its words, and requires the tooltip and the row of the feature that made it. Returns the tooltip. */
 export async function pointAt({ page }: DriveContext, words: string, maker: string): Promise<string> {
-  if ((await page.evaluate(hover, words)) === null) throw new Error(`capture: no face in sight is called ${words}`);
   const read = (): { tip: string; row: string } => ({ tip: document.querySelector('[data-testid="parts.tip"] .rw-part-picking__words')?.textContent ?? "", row: document.querySelector('[data-testid="parts.feature"][data-over="true"] .rw-feature-row__name')?.textContent ?? "" });
-  await settle(page, 300);
-  const got = await page.evaluate(read, null);
-  if (got.tip !== words || got.row !== maker) throw new Error(`capture: the pointer is on ${got.tip || "nothing"}, made by ${got.row || "nothing"}, not on ${words} of ${maker}`);
-  return got.tip;
+  // A shape that has just been drawn may be drawn again when its names come, which lets go of the pointer.
+  let got = { tip: "", row: "" };
+  for (let tries = 0; tries < 20; tries++) {
+    if ((await page.evaluate(hover, words)) === null) throw new Error(`capture: no face in sight is called ${words}`);
+    await settle(page, 300);
+    got = await page.evaluate(read, null);
+    if (got.tip === words && got.row === maker) return got.tip;
+  }
+  throw new Error(`capture: the pointer is on ${got.tip || "nothing"}, made by ${got.row || "nothing"}, not on ${words} of ${maker}`);
 }
 
 export interface DialogState {
