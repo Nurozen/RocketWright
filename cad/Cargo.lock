@@ -682,6 +682,10 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 name = "rw-cad"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "rw-model",
+ "rw-part",
+ "serde_json",
  "solidcraft-doc",
  "solidcraft-kernel",
  "solidcraft-sketch",
@@ -691,8 +695,11 @@ dependencies = [
 name = "rw-cad-worker"
 version = "0.1.0"
 dependencies = [
+ "blake3",
+ "libc",
  "rw-cad",
  "rw-part",
+ "serde_json",
 ]
 
 [[package]]

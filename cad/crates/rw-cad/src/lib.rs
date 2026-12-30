@@ -4,7 +4,23 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
+pub mod build;
+pub mod fault;
+mod label;
+mod names;
+pub mod place;
+pub mod record;
+pub mod result;
+pub mod sketch;
+mod solids;
+mod trust;
+pub mod values;
+pub mod vector;
+
 use solidcraft_kernel::{self as kernel, api::Vec3};
+
+pub use build::{Built, Outcome, Status, Warning, build, operands};
+pub use fault::{Code, Fault, LostReference};
 
 /// What the kernel in this build was made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

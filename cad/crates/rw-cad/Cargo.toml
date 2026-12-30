@@ -11,3 +11,9 @@ publish = false
 solidcraft-kernel = { workspace = true }
 solidcraft-sketch = { workspace = true }
 solidcraft-doc = { workspace = true }
+# The part document, the mesh file and the wire's types, as the rest of
+# RocketWright has them.
+rw-part = { path = "../../../crates/rw-part" }
+rw-model = { path = "../../../crates/rw-model" }
+serde_json = "1"
+blake3 = "1"

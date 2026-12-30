@@ -1,0 +1,827 @@
+//! A document's sketch in the kernel's solver.
+//!
+//! The solver keeps the side a dimension is drawn on, so it is started from
+//! the document's stored positions and never from positions worked out here.
+//! Once solved, the drawing goes to the kernel's document with every point
+//! fixed and no constraints: what was solved and reported is then exactly what
+//! the features are built on.
+
+use std::collections::BTreeMap;
+
+use rw_part::document::sketch::{self as doc, Geometry, ORIGIN, X_AXIS, Y_AXIS};
+use solidcraft_sketch::{
+    ConstraintKind, CurveKind, LinkGeom, Sketch, TextAlign, TextStyle, solve_after_value_edit,
+    text_geometry_styled,
+};
+
+use crate::fault::{Code, Fault};
+use crate::vector::vec2;
+
+pub type P2 = [f64; 2];
+
+/// The one font the kernel carries. Any other would be a file, which the
+/// worker is not sent.
+pub const BUILT_IN_FONT: &str = "Liberation Sans";
+
+/// Lengths and positions closer than this are one, in millimetres: what the
+/// solver's own answers are good to.
+const NEAR: f64 = 1e-6;
+
+/// What a dimension or constraint that cannot hold is called.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clash {
+    /// The constraint's or dimension's id in the sketch.
+    pub id: String,
+    /// The dimension's name; empty for a constraint, or when it has none.
+    pub name: String,
+}
+
+/// What the constraints and dimensions leave open.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Freedom {
+    /// Every point and curve has one place.
+    Full,
+    /// This many numbers can still change.
+    Under(usize),
+    /// These say what the others already say; the sketch still solves.
+    Over(Vec<Clash>),
+    /// These cannot all hold.
+    Conflict(Vec<Clash>),
+}
+
+/// How a sketch solved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SketchReport {
+    /// The sketch feature.
+    pub id: String,
+    pub freedom: Freedom,
+    /// Where every point is now, in the sketch's axes.
+    pub points: BTreeMap<String, P2>,
+    /// Every circle's radius, and an ellipse's short one.
+    pub radii: BTreeMap<String, f64>,
+    /// What each driven dimension measures, in mm or degrees.
+    pub driven: BTreeMap<String, f64>,
+}
+
+/// Something from outside the sketch, seen square to its plane.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Projection {
+    Point(P2),
+    Line(P2, P2),
+    Circle(P2, f64),
+    /// Centre, start and end, counter-clockwise.
+    Arc(P2, P2, P2),
+    /// Centre, one end of the long axis, half the short axis.
+    Ellipse(P2, P2, f64),
+}
+
+/// What a sketch takes from the model around it.
+#[derive(Clone, Debug, Default)]
+pub struct Outside {
+    /// By the id of the `projected` entity.
+    pub projections: BTreeMap<String, Projection>,
+    /// Where the curve of a `pierce` passes the plane, by the constraint's id.
+    pub pierced: BTreeMap<String, P2>,
+}
+
+/// A curve of a solved sketch, for features that point at it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Curve {
+    Line(P2, P2),
+    /// A circle or arc about a centre.
+    Round(P2, f64),
+    Other,
+}
+
+/// A solved sketch.
+#[derive(Clone, Debug)]
+pub struct Drawing {
+    /// Every point fixed, no constraints.
+    pub sketch: Sketch,
+    pub points: BTreeMap<String, P2>,
+    pub curves: BTreeMap<String, Curve>,
+}
+
+impl Drawing {
+    /// True for a round curve that does not close.
+    pub fn is_arc(&self, id: &str) -> bool {
+        let curve = self.sketch.curves.iter().find(|c| c.id == id);
+        curve.is_some_and(|c| matches!(c.kind, CurveKind::Arc { .. }))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Item {
+    Point(usize),
+    Line(usize),
+    Round(usize),
+    Other(usize),
+}
+
+struct Work<'a> {
+    from: &'a doc::Sketch,
+    outside: &'a Outside,
+    sk: Sketch,
+    items: BTreeMap<String, Item>,
+    /// The document's id and name for each of the solver's constraint ids.
+    said: BTreeMap<String, Clash>,
+}
+
+/// Solves `from`. The report is there whenever the solver ran, also when the
+/// constraints clash.
+///
+/// `value` gives the number of a value of the sketch by its place:
+/// `entities/2/height`, `dimensions/0/value`.
+///
+/// # Errors
+/// What is wrong with the sketch.
+pub fn solve(
+    id: &str,
+    from: &doc::Sketch,
+    outside: &Outside,
+    value: &dyn Fn(&str) -> Result<f64, Fault>,
+) -> (Option<SketchReport>, Result<Drawing, Fault>) {
+    let mut work = Work {
+        from,
+        outside,
+        sk: Sketch::new(),
+        items: BTreeMap::from([(ORIGIN.to_owned(), Item::Point(0))]),
+        said: BTreeMap::new(),
+    };
+    match work.lay_out(value) {
+        Ok(()) => work.finish(id, value),
+        Err(e) => (None, Err(e)),
+    }
+}
+
+fn wrong(what: impl std::fmt::Display) -> Fault {
+    Fault::kernel(what)
+}
+
+impl Work<'_> {
+    fn lay_out(&mut self, value: &dyn Fn(&str) -> Result<f64, Fault>) -> Result<(), Fault> {
+        // Points first: curves name points that may come after them.
+        for e in &self.from.entities {
+            if let Geometry::Point { at } = &e.geometry {
+                self.point(&e.id, *at, false)?;
+            }
+        }
+        for e in &self.from.entities {
+            self.curve(e)?;
+        }
+        for c in &self.from.constraints {
+            self.constrain(c)
+                .map_err(|e| at_item(&e, "constraint", &c.id, ""))?;
+        }
+        for (n, d) in self.from.dimensions.iter().enumerate() {
+            if d.is_driven() {
+                continue;
+            }
+            let v = value(&format!("dimensions/{n}/value"))?;
+            self.dimension(d, v)
+                .map_err(|e| at_item(&e, "dimension", &d.id, &d.name))?;
+        }
+        Ok(())
+    }
+
+    fn point(&mut self, id: &str, at: P2, fixed: bool) -> Result<usize, Fault> {
+        let p = self.sk.add_point(vec2(at), Some(id)).map_err(wrong)?;
+        self.sk.points[p].fixed = fixed;
+        self.items.insert(id.to_owned(), Item::Point(p));
+        Ok(p)
+    }
+
+    fn curve(&mut self, e: &doc::Entity) -> Result<(), Fault> {
+        let id = Some(e.id.as_str());
+        let item = match &e.geometry {
+            // Text is drawn once its anchor is solved.
+            Geometry::Point { .. } | Geometry::Text { .. } => return Ok(()),
+            Geometry::Line { start, end } => {
+                let (a, b) = (self.p(start)?, self.p(end)?);
+                Item::Line(self.sk.add_line_pts(a, b, id).map_err(wrong)?)
+            }
+            Geometry::Circle { center, radius } => {
+                let c = self.p(center)?;
+                let at = self.sk.points[c].pos;
+                Item::Round(
+                    self.sk
+                        .add_circle(at, *radius, Some(c), id)
+                        .map_err(wrong)?,
+                )
+            }
+            Geometry::Arc { center, start, end } => {
+                let [c, a, b] = [self.p(center)?, self.p(start)?, self.p(end)?];
+                let at = |i: usize| self.sk.points[i].pos;
+                let (pc, pa, pb) = (at(c), at(a), at(b));
+                let ends = [Some(c), Some(a), Some(b)];
+                Item::Round(self.sk.add_arc(pc, pa, pb, ends, id).map_err(wrong)?)
+            }
+            Geometry::Ellipse {
+                center,
+                major,
+                minor_radius,
+            } => {
+                let (c, m) = (self.p(center)?, self.p(major)?);
+                let kind = CurveKind::Ellipse {
+                    c,
+                    m,
+                    r: *minor_radius,
+                };
+                Item::Other(self.sk.add_curve(kind, id).map_err(wrong)?)
+            }
+            Geometry::Spline { through, closed } => {
+                let pts = through
+                    .iter()
+                    .map(|p| self.p(p))
+                    .collect::<Result<_, _>>()?;
+                let kind = CurveKind::Spline {
+                    pts,
+                    control: false,
+                    degree: 3,
+                    periodic: *closed,
+                    nurbs: None,
+                    handles: Vec::new(),
+                };
+                Item::Other(self.sk.add_curve(kind, id).map_err(wrong)?)
+            }
+            Geometry::Projected { .. } => self.projected(&e.id)?,
+        };
+        if let Item::Line(c) | Item::Round(c) | Item::Other(c) = item {
+            self.sk.curves[c].construction = e.construction;
+        }
+        self.items.insert(e.id.clone(), item);
+        Ok(())
+    }
+
+    fn projected(&mut self, id: &str) -> Result<Item, Fault> {
+        let Some(p) = self.outside.projections.get(id) else {
+            return Err(Fault::input(format!("`{id}` has nothing to project")));
+        };
+        let end = |what: &str| format!("{id}.{what}");
+        Ok(match *p {
+            Projection::Point(at) => Item::Point(self.point(id, at, true)?),
+            Projection::Line(a, b) => {
+                let a = self.point(&end("start"), a, true)?;
+                let b = self.point(&end("end"), b, true)?;
+                Item::Line(self.sk.add_line_pts(a, b, Some(id)).map_err(wrong)?)
+            }
+            Projection::Circle(c, r) => {
+                let i = self.point(&end("center"), c, true)?;
+                let k = self.sk.add_circle(vec2(c), r, Some(i), Some(id));
+                let k = k.map_err(wrong)?;
+                self.sk.curves[k].fixed = true;
+                Item::Round(k)
+            }
+            Projection::Arc(c, a, b) => {
+                let ends = [
+                    Some(self.point(&end("center"), c, true)?),
+                    Some(self.point(&end("start"), a, true)?),
+                    Some(self.point(&end("end"), b, true)?),
+                ];
+                let k = self.sk.add_arc(vec2(c), vec2(a), vec2(b), ends, Some(id));
+                Item::Round(k.map_err(wrong)?)
+            }
+            Projection::Ellipse(c, m, r) => {
+                let c = self.point(&end("center"), c, true)?;
+                let m = self.point(&end("major"), m, true)?;
+                let kind = CurveKind::Ellipse { c, m, r };
+                let k = self.sk.add_curve(kind, Some(id)).map_err(wrong)?;
+                self.sk.curves[k].fixed = true;
+                Item::Other(k)
+            }
+        })
+    }
+
+    /// What `id` stands for. The sketch's own axes are drawn when first used.
+    fn item(&mut self, id: &str) -> Result<Item, Fault> {
+        if let Some(i) = self.items.get(id) {
+            return Ok(*i);
+        }
+        let along = match id {
+            X_AXIS => [100.0, 0.0],
+            Y_AXIS => [0.0, 100.0],
+            _ => return Err(Fault::input(format!("there is no `{id}` in the sketch"))),
+        };
+        let far = self.sk.add_point(vec2(along), Some(&format!("{id}.far")));
+        let far = far.map_err(wrong)?;
+        self.sk.points[far].fixed = true;
+        let l = self.sk.add_line_pts(0, far, Some(id)).map_err(wrong)?;
+        self.sk.curves[l].construction = true;
+        self.sk.curves[l].infinite = true;
+        self.items.insert(id.to_owned(), Item::Line(l));
+        Ok(Item::Line(l))
+    }
+
+    fn p(&mut self, id: &str) -> Result<usize, Fault> {
+        match self.item(id)? {
+            Item::Point(p) => Ok(p),
+            _ => Err(Fault::input(format!("`{id}` is not a point"))),
+        }
+    }
+
+    /// Adds a constraint of the document's item `clash`.
+    fn put(&mut self, clash: &Clash, kind: ConstraintKind) -> Result<(), Fault> {
+        let id = self.sk.add_constraint(kind, None).map_err(wrong)?;
+        self.said.insert(id, clash.clone());
+        Ok(())
+    }
+
+    fn constrain(&mut self, c: &doc::Constraint) -> Result<(), Fault> {
+        use ConstraintKind as K;
+        let of = c.of.iter().map(|id| self.item(id));
+        let of = of.collect::<Result<Vec<Item>, Fault>>()?;
+        let clash = Clash {
+            id: c.id.clone(),
+            name: String::new(),
+        };
+        let kind = match (c.kind, of.as_slice()) {
+            ("coincident", [Item::Point(p), Item::Point(q)]) => K::Coincident { p: *p, q: *q },
+            (
+                "coincident",
+                [
+                    Item::Point(p),
+                    Item::Line(c) | Item::Round(c) | Item::Other(c),
+                ],
+            ) => K::PointOnCurve { p: *p, c: *c },
+            ("horizontal", [Item::Line(l)]) => K::Horizontal { l: *l },
+            ("horizontal", [Item::Point(p), Item::Point(q)]) => {
+                K::HorizontalPoints { p: *p, q: *q }
+            }
+            ("vertical", [Item::Line(l)]) => K::Vertical { l: *l },
+            ("vertical", [Item::Point(p), Item::Point(q)]) => K::VerticalPoints { p: *p, q: *q },
+            ("parallel", [Item::Line(a), Item::Line(b)]) => K::Parallel { a: *a, b: *b },
+            ("perpendicular", [Item::Line(a), Item::Line(b)]) => K::Perpendicular { a: *a, b: *b },
+            (
+                "tangent",
+                [
+                    Item::Line(a) | Item::Round(a) | Item::Other(a),
+                    Item::Line(b) | Item::Round(b) | Item::Other(b),
+                ],
+            ) => K::Tangent { a: *a, b: *b },
+            ("equal", [Item::Line(a), Item::Line(b)] | [Item::Round(a), Item::Round(b)]) => {
+                K::Equal { a: *a, b: *b }
+            }
+            ("concentric", [a, b]) => {
+                let (p, q) = (self.center(*a)?, self.center(*b)?);
+                if p == q {
+                    return Ok(());
+                }
+                K::Coincident { p, q }
+            }
+            ("midpoint", [Item::Point(p), Item::Line(l)]) => K::Midpoint { p: *p, l: *l },
+            ("symmetric", [Item::Point(p), Item::Point(q), Item::Line(l)]) => K::Symmetric {
+                p: *p,
+                q: *q,
+                l: *l,
+            },
+            ("symmetric", [Item::Line(a), Item::Line(b), Item::Line(l)]) => K::SymmetricLines {
+                a: *a,
+                b: *b,
+                l: *l,
+            },
+            ("collinear", [Item::Line(a), Item::Line(b)]) => K::Collinear { a: *a, b: *b },
+            ("fix", [Item::Point(p)]) => K::Fix { p: *p },
+            ("fix", [Item::Line(c) | Item::Round(c) | Item::Other(c)]) => {
+                for p in self.sk.curves[*c].kind.point_ids() {
+                    self.put(&clash, K::Fix { p })?;
+                }
+                self.sk.curves[*c].fixed = true;
+                return Ok(());
+            }
+            ("pierce", [Item::Point(p)]) => {
+                let Some(at) = self.outside.pierced.get(&c.id).copied() else {
+                    return Err(Fault::input("there is no curve to pass through"));
+                };
+                self.sk.points[*p].pos = vec2(at);
+                K::Fix { p: *p }
+            }
+            (kind, _) => {
+                let what = format!("`{kind}` cannot be put on {}", c.of.join(", "));
+                return Err(Fault::input(what));
+            }
+        };
+        self.put(&clash, kind)
+    }
+
+    fn center(&self, i: Item) -> Result<usize, Fault> {
+        let kind = match i {
+            Item::Round(c) | Item::Other(c) => Some(&self.sk.curves[c].kind),
+            _ => None,
+        };
+        match kind {
+            Some(
+                CurveKind::Circle { c, .. }
+                | CurveKind::Arc { c, .. }
+                | CurveKind::Ellipse { c, .. },
+            ) => Ok(*c),
+            _ => Err(Fault::input("only a round curve has a centre")),
+        }
+    }
+
+    fn dimension(&mut self, d: &doc::Dimension, v: f64) -> Result<(), Fault> {
+        use ConstraintKind as K;
+        let of = d.of.iter().map(|id| self.item(id));
+        let of = of.collect::<Result<Vec<Item>, Fault>>()?;
+        let clash = Clash {
+            id: d.id.clone(),
+            name: d.name.clone(),
+        };
+        if v < 0.0 {
+            let what = "a sketch's size cannot be less than zero: draw it on the other side";
+            return Err(Fault::new(Code::Value, format!("{what} ({v})")));
+        }
+        // The solver reads no side from a distance of nothing, so a zero is
+        // said as the constraint it is.
+        let zero = v < NEAR;
+        let kind = match (d.kind, of.as_slice()) {
+            ("length" | "radius" | "diameter", _) if zero => {
+                return Err(Fault::new(Code::Value, "it must be more than zero"));
+            }
+            ("length", [Item::Line(l)]) => K::Length { l: *l, value: v },
+            ("radius", [Item::Round(c) | Item::Other(c)]) => K::Radius { c: *c, value: v },
+            ("diameter", [Item::Round(c)]) => K::Diameter { c: *c, value: v },
+            ("distance", [Item::Point(p), Item::Point(q)]) => {
+                let (p, q) = (*p, *q);
+                match (d.along, zero) {
+                    ("x", false) => K::DistanceX { p, q, value: v },
+                    ("x", true) => K::VerticalPoints { p, q },
+                    ("y", false) => K::DistanceY { p, q, value: v },
+                    ("y", true) => K::HorizontalPoints { p, q },
+                    (_, false) => K::Distance { p, q, value: v },
+                    (_, true) => K::Coincident { p, q },
+                }
+            }
+            ("distance", [Item::Point(p), Item::Line(l)]) => {
+                let (p, l) = (*p, *l);
+                if zero {
+                    K::PointOnCurve { p, c: l }
+                } else {
+                    K::PointLineDistance { p, l, value: v }
+                }
+            }
+            ("distance", [Item::Line(a), Item::Line(b)]) => {
+                let CurveKind::Line { a: p, .. } = self.sk.curves[*a].kind else {
+                    return Err(Fault::input("it is not between lines"));
+                };
+                if zero {
+                    K::PointOnCurve { p, c: *b }
+                } else {
+                    K::PointLineDistance { p, l: *b, value: v }
+                }
+            }
+            ("angle", [Item::Line(a), Item::Line(b)]) => {
+                let drawn = angle_between(self.line(*a), self.line(*b));
+                let whole = if d.supplement { 180.0 - v } else { v };
+                K::Angle {
+                    a: *a,
+                    b: *b,
+                    value: whole.to_radians().copysign(drawn),
+                    flip: false,
+                }
+            }
+            (kind, _) => {
+                let what = format!("a {kind} cannot be put on {}", d.of.join(", "));
+                return Err(Fault::input(what));
+            }
+        };
+        self.put(&clash, kind)
+    }
+
+    fn line(&self, l: usize) -> (P2, P2) {
+        let at = |i: usize| <P2>::from(self.sk.points[i].pos);
+        match self.sk.curves[l].kind {
+            CurveKind::Line { a, b } => (at(a), at(b)),
+            _ => ([0.0; 2], [0.0; 2]),
+        }
+    }
+
+    fn finish(
+        mut self,
+        id: &str,
+        value: &dyn Fn(&str) -> Result<f64, Fault>,
+    ) -> (Option<SketchReport>, Result<Drawing, Fault>) {
+        let report = solve_after_value_edit(&mut self.sk, &BTreeMap::new());
+        let clashes = |ids: &[String]| {
+            let mut out: Vec<Clash> = Vec::new();
+            for c in ids.iter().filter_map(|i| self.said.get(i)) {
+                if !out.contains(c) {
+                    out.push(c.clone());
+                }
+            }
+            out
+        };
+        let parallel = self.check_line_distances();
+        let freedom = if !report.ok() {
+            Freedom::Conflict(clashes(&report.failing))
+        } else if !report.redundant.is_empty() {
+            Freedom::Over(clashes(&report.redundant))
+        } else if report.shown_dof() > 0 {
+            Freedom::Under(report.shown_dof())
+        } else {
+            Freedom::Full
+        };
+        let points = self.points();
+        let said = SketchReport {
+            id: id.to_owned(),
+            freedom,
+            radii: self.radii(),
+            driven: self.driven(),
+            points,
+        };
+        if !report.keeps_orientation() {
+            let what = report.failure(|_| match &said.freedom {
+                Freedom::Conflict(c) if !c.is_empty() => {
+                    let names: Vec<String> = c.iter().map(Clash::to_string).collect();
+                    format!(
+                        "the sketch cannot be solved: {} cannot all hold",
+                        names.join(", ")
+                    )
+                }
+                _ => "the sketch cannot be solved".to_owned(),
+            });
+            return (Some(said), Err(Fault::new(Code::SketchConflict, what)));
+        }
+        if let Err(e) = parallel {
+            return (Some(said), Err(e));
+        }
+        if let Err(e) = self.texts(value) {
+            return (Some(said), Err(e));
+        }
+        let curves = self.curves();
+        let points = said.points.clone();
+        self.sk.constraints.clear();
+        for p in self.sk.points.iter_mut() {
+            p.fixed = true;
+        }
+        for c in self.sk.curves.iter_mut() {
+            c.fixed = true;
+        }
+        let drawing = Drawing {
+            sketch: self.sk,
+            points,
+            curves,
+        };
+        (Some(said), Ok(drawing))
+    }
+
+    /// A distance between lines holds the first line's start; that it is the
+    /// distance all along needs the lines parallel.
+    fn check_line_distances(&self) -> Result<(), Fault> {
+        for d in self.from.dimensions.iter().filter(|d| !d.is_driven()) {
+            let of: Vec<Item> = (d.of.iter())
+                .filter_map(|id| self.items.get(id).copied())
+                .collect();
+            let ("distance", [Item::Line(a), Item::Line(b)]) = (d.kind, of.as_slice()) else {
+                continue;
+            };
+            let turn = angle_between(self.line(*a), self.line(*b)).to_radians();
+            if turn.sin().abs() > 1e-7 {
+                let what = "a distance between lines needs them parallel";
+                let e = Fault::new(Code::SketchConflict, what);
+                return Err(at_item(&e, "dimension", &d.id, &d.name));
+            }
+        }
+        Ok(())
+    }
+
+    fn points(&self) -> BTreeMap<String, P2> {
+        (self.items.iter())
+            .filter_map(|(id, i)| match i {
+                Item::Point(p) => Some((id.clone(), self.sk.points[*p].pos.into())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn radii(&self) -> BTreeMap<String, f64> {
+        let mut out = BTreeMap::new();
+        for c in self.sk.curves.iter() {
+            if let CurveKind::Circle { r, .. } | CurveKind::Ellipse { r, .. } = c.kind {
+                out.insert(c.id.clone(), r);
+            }
+        }
+        out
+    }
+
+    fn curves(&self) -> BTreeMap<String, Curve> {
+        let at = |i: usize| <P2>::from(self.sk.points[i].pos);
+        let mut out = BTreeMap::new();
+        for c in self.sk.curves.iter() {
+            let curve = match c.kind {
+                CurveKind::Line { a, b } => Curve::Line(at(a), at(b)),
+                CurveKind::Circle { c, r } => Curve::Round(at(c), r),
+                CurveKind::Arc { c, a, .. } => Curve::Round(at(c), distance(at(c), at(a))),
+                _ => Curve::Other,
+            };
+            out.insert(c.id.clone(), curve);
+        }
+        out
+    }
+
+    /// What the driven dimensions measure. One that cannot be measured is
+    /// left out.
+    fn driven(&self) -> BTreeMap<String, f64> {
+        let mut out = BTreeMap::new();
+        for d in self.from.dimensions.iter().filter(|d| d.is_driven()) {
+            let of: Vec<Item> = (d.of.iter())
+                .filter_map(|id| self.items.get(id).copied())
+                .collect();
+            if let Some(v) = self.measure(d, &of) {
+                out.insert(d.id.clone(), v);
+            }
+        }
+        out
+    }
+
+    fn measure(&self, d: &doc::Dimension, of: &[Item]) -> Option<f64> {
+        let at = |i: usize| <P2>::from(self.sk.points[i].pos);
+        let radius = |c: usize| match self.sk.curves[c].kind {
+            CurveKind::Circle { r, .. } | CurveKind::Ellipse { r, .. } => Some(r),
+            CurveKind::Arc { c, a, .. } => Some(distance(at(c), at(a))),
+            _ => None,
+        };
+        let from_line = |p: P2, l: usize| {
+            let (a, b) = self.line(l);
+            let (u, w) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+            ((u[0] * w[1] - u[1] * w[0]) / u[0].hypot(u[1])).abs()
+        };
+        Some(match (d.kind, of) {
+            ("length", [Item::Line(l)]) => {
+                let (a, b) = self.line(*l);
+                distance(a, b)
+            }
+            ("radius", [Item::Round(c) | Item::Other(c)]) => radius(*c)?,
+            ("diameter", [Item::Round(c)]) => 2.0 * radius(*c)?,
+            ("distance", [Item::Point(p), Item::Point(q)]) => {
+                let (p, q) = (at(*p), at(*q));
+                match d.along {
+                    "x" => (p[0] - q[0]).abs(),
+                    "y" => (p[1] - q[1]).abs(),
+                    _ => distance(p, q),
+                }
+            }
+            ("distance", [Item::Point(p), Item::Line(l)]) => from_line(at(*p), *l),
+            ("distance", [Item::Line(a), Item::Line(b)]) => from_line(self.line(*a).0, *b),
+            ("angle", [Item::Line(a), Item::Line(b)]) => {
+                let v = angle_between(self.line(*a), self.line(*b)).abs();
+                if d.supplement { 180.0 - v } else { v }
+            }
+            _ => return None,
+        })
+    }
+
+    /// Draws every text as plain curves at its solved anchor. The curves are
+    /// numbered in the order the font gives them: `t5.1`, `t5.2`.
+    fn texts(&mut self, value: &dyn Fn(&str) -> Result<f64, Fault>) -> Result<(), Fault> {
+        for (n, e) in self.from.entities.iter().enumerate() {
+            let Geometry::Text {
+                at,
+                text,
+                font,
+                align,
+                bold,
+                italic,
+                ..
+            } = &e.geometry
+            else {
+                continue;
+            };
+            if font != BUILT_IN_FONT {
+                let what = format!("the font `{font}` is not available to the CAD worker");
+                return Err(Fault::unsupported(what));
+            }
+            let p = self.p(at)?;
+            let height = value(&format!("entities/{n}/height"))?;
+            let turn = value(&format!("entities/{n}/turn"))?;
+            let style = TextStyle {
+                bold: *bold,
+                italic: *italic,
+                align: match align.as_str() {
+                    "center" => TextAlign::Center,
+                    "right" => TextAlign::Right,
+                    _ => TextAlign::Left,
+                },
+                ..TextStyle::default()
+            };
+            let at = self.sk.points[p].pos;
+            let turn = turn.to_radians();
+            let geom = text_geometry_styled(None, text, at, height, turn, &style, None);
+            for (k, g) in geom.map_err(wrong)?.iter().enumerate() {
+                self.outline(&format!("{}.{}", e.id, k + 1), g, e.construction)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn outline(&mut self, id: &str, g: &LinkGeom, construction: bool) -> Result<(), Fault> {
+        let sk = &mut self.sk;
+        // Ends that meet must be one point for the outline to close.
+        let point = |sk: &mut Sketch, at: solidcraft_kernel::api::Vec2| {
+            let near = sk
+                .points
+                .iter()
+                .position(|p| distance(p.pos.into(), at.into()) < NEAR);
+            near.map_or_else(|| sk.add_point(at, None), Ok)
+        };
+        let made = match g {
+            LinkGeom::Point(_) => return Ok(()),
+            LinkGeom::Line(a, b) => {
+                let a = point(sk, *a).map_err(wrong)?;
+                let b = point(sk, *b).map_err(wrong)?;
+                if a == b {
+                    return Ok(());
+                }
+                sk.add_line_pts(a, b, Some(id))
+            }
+            LinkGeom::Circle(c, r) => sk.add_circle(*c, *r, None, Some(id)),
+            LinkGeom::Arc { c, a, b } => {
+                let ends = [
+                    None,
+                    Some(point(sk, *a).map_err(wrong)?),
+                    Some(point(sk, *b).map_err(wrong)?),
+                ];
+                sk.add_arc(*c, *a, *b, ends, Some(id))
+            }
+            LinkGeom::Conic { a, apex, b, rho } => {
+                let a = point(sk, *a).map_err(wrong)?;
+                let b = point(sk, *b).map_err(wrong)?;
+                let apex = sk.add_point(*apex, None).map_err(wrong)?;
+                let kind = CurveKind::Conic {
+                    a,
+                    b,
+                    apex,
+                    rho: *rho,
+                };
+                sk.add_curve(kind, Some(id))
+            }
+            LinkGeom::Ellipse { c, major, minor } => {
+                let c = sk.add_point(*c, None).map_err(wrong)?;
+                let m = sk.add_point(*major, None).map_err(wrong)?;
+                sk.add_curve(CurveKind::Ellipse { c, m, r: *minor }, Some(id))
+            }
+            LinkGeom::Spline {
+                pts,
+                control,
+                degree,
+                periodic,
+                nurbs,
+            } => {
+                let last = pts.len().saturating_sub(1);
+                let mut at = Vec::new();
+                for (i, p) in pts.iter().enumerate() {
+                    at.push(if i == 0 || i == last {
+                        point(sk, *p).map_err(wrong)?
+                    } else {
+                        sk.add_point(*p, None).map_err(wrong)?
+                    });
+                }
+                let kind = CurveKind::Spline {
+                    pts: at,
+                    control: *control,
+                    degree: *degree,
+                    periodic: *periodic,
+                    nurbs: nurbs.clone(),
+                    handles: Vec::new(),
+                };
+                sk.add_curve(kind, Some(id))
+            }
+        };
+        let made = made.map_err(wrong)?;
+        sk.curves[made].construction = construction;
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for Clash {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.name.is_empty() {
+            write!(f, "`{}`", self.id)
+        } else {
+            write!(f, "\"{}\"", self.name)
+        }
+    }
+}
+
+fn at_item(e: &Fault, what: &str, id: &str, name: &str) -> Fault {
+    let clash = Clash {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    };
+    Fault {
+        message: format!("{what} {clash}: {}", e.message),
+        ..e.clone()
+    }
+}
+
+fn distance(a: P2, b: P2) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// From the first line's direction to the second's, -180 to 180 degrees,
+/// counter-clockwise.
+fn angle_between(a: (P2, P2), b: (P2, P2)) -> f64 {
+    let dir = |l: (P2, P2)| [l.1[0] - l.0[0], l.1[1] - l.0[1]];
+    let (u, w) = (dir(a), dir(b));
+    let (cross, dot) = (u[0] * w[1] - u[1] * w[0], u[0] * w[0] + u[1] * w[1]);
+    cross.atan2(dot).to_degrees()
+}

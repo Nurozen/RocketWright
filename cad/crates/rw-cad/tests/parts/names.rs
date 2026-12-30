@@ -1,0 +1,423 @@
+//! Stored names: what they must survive, and what must make them fail.
+
+use rw_cad::Code;
+
+use super::*;
+
+/// The block with a boss on top and a round on one of the boss's upright
+/// edges. The round is `f9`, so that features can go in before it.
+fn bossed(before: &[String], block_length: f64, edge: &str) -> PartDoc {
+    let mut all = vec![
+        rect("f1", XY, [0.0, 0.0, block_length, 40.0]),
+        extrude("f2", "f1", "new_body", 10.0),
+        rect("f3", XY, [10.0, 10.0, 30.0, 30.0]),
+        extrude("f4", "f3", "add", 25.0),
+    ];
+    all.extend(before.iter().cloned());
+    if !edge.is_empty() {
+        let on = format!(
+            "edges = [{{ edge = \"{edge}\", label = \"Upright corner\" }}]\nradius = \"2 mm\""
+        );
+        all.push(feature("f9", "fillet", &on));
+    }
+    doc(&all)
+}
+
+fn corner() -> String {
+    edge(&sound(&bossed(&[], 60.0, "")), "f4:side:l1", "f4:side:l2")
+}
+
+/// What a 2 mm round on 15 mm of upright edge takes away.
+const ROUND: f64 = (1.0 - std::f64::consts::FRAC_PI_4) * 4.0 * 15.0;
+const BOSS: f64 = 400.0 * 15.0;
+
+#[test]
+fn references_survive_changes_that_keep_the_faces() {
+    deep(|| {
+        let e = corner();
+        close(volume(&sound(&bossed(&[], 60.0, &e))), BLOCK + BOSS - ROUND);
+        // A dimension.
+        close(
+            volume(&sound(&bossed(&[], 90.0, &e))),
+            36_000.0 + BOSS - ROUND,
+        );
+        // A feature put in before it that does not touch the faces.
+        let slot = [
+            rect("f5", XY, [45.0, -1.0, 50.0, 41.0]),
+            feature(
+                "f6",
+                "extrude",
+                "profiles = { sketch = \"f5\", pick = \"material\" }\noperation = \"remove\"\nextent = \"through_all\"",
+            ),
+        ];
+        let cut = sound(&bossed(&slot, 60.0, &e));
+        close(volume(&cut), BLOCK + BOSS - ROUND - 2000.0);
+        // The same feature suppressed again.
+        let off = [
+            slot[0].clone(),
+            slot[1].replace("kind =", "suppressed = true\nkind ="),
+        ];
+        let b = make(&bossed(&off, 60.0, &e));
+        assert_eq!(b.status("f6"), Some(&Status::Suppressed));
+        assert_eq!(b.status("f9"), Some(&Status::Ok));
+        close(volume(&b), BLOCK + BOSS - ROUND);
+    });
+}
+
+fn holed(count: u32, refer: &str) -> PartDoc {
+    let mut all = block();
+    all.push(circles("f3", XY, &[[10.0, 10.0, 2.5]]));
+    all.push(feature(
+        "f4",
+        "extrude",
+        "profiles = { sketch = \"f3\", pick = \"material\" }\noperation = \"remove\"\nextent = \"through_all\"",
+    ));
+    all.push(feature(
+        "f5",
+        "linear_pattern",
+        &format!(
+            "features = [{{ feature = \"f4\" }}]\ndirection = {{ axis = \"x\" }}\ncount = 2\nspacing = \"15 mm\"\nsecond = true\nsecond_direction = {{ axis = \"y\" }}\nsecond_count = {count}\nsecond_spacing = \"10 mm\""
+        ),
+    ));
+    if !refer.is_empty() {
+        let on = format!("edges = [{{ edge = \"{refer}\" }}]\ndistance = \"0.5 mm\"");
+        all.push(feature("f6", "chamfer", &on));
+    }
+    doc(&all)
+}
+
+/// The names of the bores, sorted.
+fn bores(b: &Built) -> Vec<String> {
+    let mut out: Vec<_> = b.names().faces.into_iter().map(|f| f.name).collect();
+    out.retain(|n| n.starts_with("f4:side"));
+    out.sort();
+    out
+}
+
+#[test]
+fn a_grown_pattern_names_its_copies_as_a_new_one_does() {
+    deep(|| {
+        let two = bores(&sound(&holed(2, "")));
+        assert_eq!(
+            two,
+            [
+                "f4:side:c1",
+                "f4:side:c1@f5(0,1)",
+                "f4:side:c1@f5(1,0)",
+                "f4:side:c1@f5(1,1)"
+            ]
+        );
+        let three = sound(&holed(3, ""));
+        let names = bores(&three);
+        assert_eq!(names.len(), 6);
+        assert!(two.iter().all(|n| names.contains(n)), "{names:?}");
+        // And they are the same holes: one step along x is 15 mm.
+        for (name, x, y) in [
+            ("f4:side:c1@f5(1,1)", 25.0, 20.0),
+            ("f4:side:c1@f5(0,2)", 10.0, 30.0),
+        ] {
+            let at = |side: &str| {
+                three
+                    .measure(&face_ref(name), Some(&face_ref(side)))
+                    .unwrap()
+                    .distance
+                    .unwrap()
+            };
+            close(at("f2:side:l4"), x - 2.5);
+            close(at("f2:side:l1"), y - 2.5);
+        }
+    });
+}
+
+#[test]
+fn a_reference_to_a_seed_survives_a_count_and_one_to_a_copy_does_not() {
+    deep(|| {
+        let base = sound(&holed(3, ""));
+        let top = base
+            .names()
+            .faces
+            .iter()
+            .find(|f| f.label.ends_with("+Z"))
+            .unwrap()
+            .name
+            .clone();
+        let seed = edge(&base, "f4:side:c1", &top);
+        for count in [1, 2, 3, 4] {
+            let b = make(&holed(count, &seed));
+            if count < 4 {
+                all_ok(&b);
+            } else {
+                // The fourth row runs into the block's edge; the seed's
+                // chamfer does not care.
+                assert_eq!(b.status("f6"), Some(&Status::Ok));
+            }
+        }
+        let copy = edge(&base, "f4:side:c1@f5(0,2)", &top);
+        assert_eq!(sound(&holed(3, &copy)).status("f6"), Some(&Status::Ok));
+        let b = make(&holed(2, &copy));
+        let e = failure(&b, "f6");
+        assert_eq!((e.code, e.lost.len()), (Code::ReferenceLost, 1));
+        assert!(
+            e.message.starts_with("reference lost, 1 missing"),
+            "{}",
+            e.message
+        );
+        close(volume(&b), BLOCK - 4.0 * std::f64::consts::PI * 62.5);
+    });
+}
+
+#[test]
+fn a_lost_reference_is_reported_and_the_rest_is_built() {
+    deep(|| {
+        let e = corner();
+        let last = |d: PartDoc| {
+            let mut d = d;
+            let more = doc(&[
+                circles("f20", XY, &[[50.0, 20.0, 3.0]]),
+                extrude("f21", "f20", "add", 20.0),
+            ]);
+            d.features.extend(more.features);
+            d
+        };
+        let pin = std::f64::consts::PI * 9.0 * 10.0;
+        // The edge is taken away.
+        let cut = [
+            rect("f5", XY, [25.0, 5.0, 35.0, 35.0]),
+            feature(
+                "f6",
+                "extrude",
+                "profiles = { sketch = \"f5\", pick = \"material\" }\noperation = \"remove\"\nextent = \"through_all\"\nstart_offset = \"10 mm\"",
+            ),
+        ];
+        let b = make(&last(bossed(&cut, 60.0, &e)));
+        let fault = failure(&b, "f9");
+        assert_eq!(fault.code, Code::ReferenceLost);
+        assert_eq!(fault.lost[0].label, "Upright corner");
+        assert_eq!(b.status("f21"), Some(&Status::Ok));
+        close(volume(&b), BLOCK + BOSS * 0.75 + pin);
+        // The sketch is drawn again with other lines.
+        let mut d = last(bossed(&[], 60.0, &e));
+        let mut again = doc(&[rect("f3", XY, [10.0, 10.0, 30.0, 30.0])
+            .replace("\"l1", "\"m1")
+            .replace("\"l2", "\"m2")
+            .replace("\"l3", "\"m3")
+            .replace("\"l4", "\"m4")]);
+        d.features[2] = again.features.remove(0);
+        let b = make(&d);
+        assert_eq!(failure(&b, "f9").code, Code::ReferenceLost);
+        close(volume(&b), BLOCK + BOSS + pin);
+        // The feature that made it is suppressed.
+        let mut d = last(bossed(&[], 60.0, &e));
+        d.features[3].suppressed = true;
+        let b = make(&d);
+        assert_eq!(failure(&b, "f9").code, Code::ReferenceLost);
+        close(volume(&b), BLOCK + pin);
+    });
+}
+
+/// A slot across the block, `x` from one end, that cuts it to `deep` mm.
+fn slotted(x: f64, refer: &str) -> PartDoc {
+    let mut all = block();
+    all.push(rect("f3", XY, [x, -1.0, x + 10.0, 41.0]));
+    all.push(feature(
+        "f4",
+        "extrude",
+        "profiles = { sketch = \"f3\", pick = \"material\" }\noperation = \"remove\"\nextent = \"through_all\"\nstart_offset = \"4 mm\"",
+    ));
+    if !refer.is_empty() {
+        let on = format!("edges = [{{ edge = \"{refer}\" }}]\nradius = \"1 mm\"");
+        all.push(feature("f5", "fillet", &on));
+    }
+    doc(&all)
+}
+
+/// The end of the block at `x`, where nothing else of the part reaches.
+fn front_edge_of_piece(b: &Built, near: &str) -> Option<String> {
+    let all = b.names().edges;
+    let front: Vec<_> = (all.iter())
+        .filter(|e| e.exact && e.label.contains("facing +Z") && e.name.contains("f2:side:l1"))
+        .collect();
+    front
+        .iter()
+        .find(|e| {
+            let d = b.measure(
+                &Reference::new(RefKind::Edge, &e.name),
+                Some(&face_ref(near)),
+            );
+            d.unwrap().distance.unwrap() < 1e-6
+        })
+        .map(|e| e.name.clone())
+}
+
+#[test]
+fn the_pieces_of_a_split_face_keep_their_names_or_refuse() {
+    deep(|| {
+        // The slot cuts the top in a 10 and a 40 mm piece, then in a 40 and a
+        // 10 mm one: whichever goes by size swaps them.
+        let first = sound(&slotted(10.0, ""));
+        let Some(name) = front_edge_of_piece(&first, "f2:side:l4") else {
+            panic!("{:#?}", first.names().edges);
+        };
+        for x in [10.0, 25.0, 40.0] {
+            let b = make(&slotted(x, &name));
+            match b.status("f5") {
+                Some(Status::Ok) => {
+                    // The round is x long: it is on the piece at the near end.
+                    let took = BLOCK - 10.0 * 40.0 * 6.0 - volume(&b);
+                    close(took, (1.0 - std::f64::consts::FRAC_PI_4) * x);
+                }
+                Some(Status::Failed(e)) => assert_eq!(e.code, Code::ReferenceLost),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(make(&slotted(40.0, &name)).status("f5"), Some(&Status::Ok));
+        // An edge that was whole is refused once it is in two pieces.
+        let whole = sound(&doc(&block()));
+        let top = whole
+            .names()
+            .faces
+            .iter()
+            .find(|f| f.label.ends_with("+Z"))
+            .unwrap()
+            .name
+            .clone();
+        let long = edge(&whole, "f2:side:l1", &top);
+        assert_eq!(
+            failure(&make(&slotted(25.0, &long)), "f5").code,
+            Code::ReferenceLost
+        );
+    });
+}
+
+/// A slot right through the block, leaving two bodies.
+fn parted(x: f64) -> PartDoc {
+    with(
+        block(),
+        [
+            rect("f3", XY, [x, -1.0, x + 10.0, 41.0]),
+            feature(
+                "f4",
+                "extrude",
+                "profiles = { sketch = \"f3\", pick = \"material\" }\noperation = \"remove\"\nextent = \"through_all\"",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn the_record_keeps_the_names_of_bodies() {
+    deep(|| {
+        let first = sound(&parted(10.0));
+        let of = |b: &Built, name: &str| {
+            let all = b.body_reports().unwrap();
+            all.iter().find(|r| r.name == name).unwrap().clone()
+        };
+        let mut names = first.bodies();
+        names.sort();
+        assert_eq!(names, ["f2", "f4"]);
+        let record = first.records["f4"].clone();
+        let left = if of(&first, "f2").min[0] < 1.0 {
+            "f2"
+        } else {
+            "f4"
+        };
+        // The other piece is now the larger one.
+        let mut d = parted(40.0);
+        d.feature_mut("f4").unwrap().record = Some(record.clone());
+        let second = sound(&d);
+        assert!(of(&second, left).min[0].abs() < 1e-6);
+        assert_eq!(second.records["f4"], record);
+        assert!(second.warnings.is_empty(), "{:?}", second.warnings);
+        // A record of another version is not read, and nothing breaks.
+        let mut other = record;
+        other.insert("v".to_owned(), 99.into());
+        d.feature_mut("f4").unwrap().record = Some(other);
+        assert_eq!(sound(&d).bodies().len(), 2);
+    });
+}
+
+#[test]
+fn a_mate_frame_follows_its_face() {
+    deep(|| {
+        let at = |length: f64| {
+            let mut all = vec![
+                rect("f1", XY, [0.0, 0.0, length, 40.0]),
+                extrude("f2", "f1", "new_body", 10.0),
+            ];
+            all.push(feature(
+                "f3",
+                "mate_frame",
+                "origin = { face = \"f2:side:l2\" }",
+            ));
+            sound(&doc(&all)).frames()["f3"]
+        };
+        for length in [60.0, 95.0] {
+            let f = at(length);
+            for (got, want) in f.origin.into_iter().zip([length, 20.0, 5.0]) {
+                close(got, want);
+            }
+            assert_eq!(f.z, [1.0, 0.0, 0.0]);
+        }
+    });
+}
+
+#[test]
+fn a_reference_into_a_round_finds_it_again() {
+    deep(|| {
+        let e = corner();
+        let round = format!("f9:round({e})");
+        let refer = |length: f64| {
+            let mut d = bossed(&[], length, &e);
+            d.features.extend(
+                doc(&[feature(
+                    "f10",
+                    "axis",
+                    &format!("by = \"round_face\"\nface = {{ face = \"{round}\" }}"),
+                )])
+                .features,
+            );
+            d
+        };
+        for length in [60.0, 90.0] {
+            let b = sound(&refer(length));
+            let (p, along) = b.axes()["f10"];
+            assert_eq!(along, [0.0, 0.0, 1.0]);
+            close(p[0], 28.0);
+            close(p[1], 12.0);
+        }
+        let mut d = refer(60.0);
+        d.features[4].suppressed = true;
+        assert_eq!(failure(&make(&d), "f10").code, Code::ReferenceLost);
+    });
+}
+
+#[test]
+fn every_exact_name_finds_its_own_thing_and_labels_are_words() {
+    deep(|| {
+        let b = sound(&bossed(&[], 60.0, &corner()));
+        let n = b.names();
+        for (kind, list) in [
+            (RefKind::Face, &n.faces),
+            (RefKind::Edge, &n.edges),
+            (RefKind::Vertex, &n.vertices),
+        ] {
+            for l in list {
+                assert!(l.exact, "{} is not exact", l.name);
+                assert!(
+                    !l.label.is_empty() && !l.label.contains("F4"),
+                    "{}",
+                    l.label
+                );
+                let r = Reference::new(kind, &l.name);
+                assert!(b.measure(&r, None).is_ok(), "{}", l.name);
+                assert_eq!(b.label(&r).as_deref(), Some(l.label.as_str()));
+            }
+        }
+        // A cube has 6, 12 and 8; the boss adds 5, 12 and 8; the round 1, 3
+        // and 2.
+        assert_eq!(
+            (n.faces.len(), n.edges.len(), n.vertices.len()),
+            (12, 27, 18)
+        );
+    });
+}

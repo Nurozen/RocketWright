@@ -1,0 +1,735 @@
+//! Builds a part document, one feature after another.
+//!
+//! Every build starts from nothing, so that the same document gives the same
+//! bytes whatever was built before it. The kernel's own document grows by one
+//! solid feature at a time: a feature is worked out on the model as it is,
+//! handed over, and checked. One that fails is taken out again and the rest
+//! goes on without it.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use rw_part::document::sketch::Geometry;
+use rw_part::document::{
+    Feature, FeatureKind as Kind, FieldType, FieldValue, PartDoc, QuantityKind, RefKind, Reference,
+};
+use rw_part::mesh::MeshFile;
+use serde_json::{Map, Value};
+use solidcraft_doc as kdoc;
+use solidcraft_doc::{Document, FeatureKind, Model, ModelState, Touching};
+
+use crate::fault::{Code, Fault, each};
+use crate::names::{History, Index};
+use crate::place::{Frame, Line, Made, Scene, through};
+use crate::record::{self, Bodies};
+use crate::sketch::{self, Freedom, Outside, SketchReport};
+use crate::solids::{self, Fields, Plan};
+use crate::trust::{self, Asked, Measured};
+use crate::vector::{V3, Z, cross, dot, from_vec3, neg, squared, sub, unit};
+
+/// How a feature came out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Ok,
+    Suppressed,
+    Failed(Fault),
+}
+
+/// One feature's result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    pub id: String,
+    pub status: Status,
+    /// What it took, by the caller's clock.
+    pub ms: f64,
+}
+
+/// Something worth knowing that stopped nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warning {
+    pub feature: Option<String>,
+    pub message: String,
+}
+
+/// A part that was built, with everything that can be asked of it.
+pub struct Built {
+    /// In document order.
+    pub outcomes: Vec<Outcome>,
+    /// One for every sketch the solver ran on.
+    pub sketches: Vec<SketchReport>,
+    /// The new `[record]` of every feature that needs one, by id.
+    pub records: BTreeMap<String, Map<String, Value>>,
+    pub warnings: Vec<Warning>,
+    pub(crate) state: Arc<ModelState>,
+    pub(crate) index: Index,
+    pub(crate) made: Made,
+    pub(crate) measured: Vec<Measured>,
+    pub(crate) titles: BTreeMap<u64, String>,
+    pub(crate) mate_frames: BTreeMap<String, Frame>,
+}
+
+struct Builder<'a> {
+    doc: &'a PartDoc,
+    values: &'a BTreeMap<String, f64>,
+    kernel: Document,
+    model: Model,
+    state: Arc<ModelState>,
+    index: Index,
+    history: History,
+    /// The stored name of each body by the kernel's.
+    bodies: BTreeMap<String, String>,
+    made: Made,
+    mate_frames: BTreeMap<String, Frame>,
+    measured: Vec<Measured>,
+    status: BTreeMap<String, Status>,
+    sketches: Vec<SketchReport>,
+    records: BTreeMap<String, Map<String, Value>>,
+    warnings: Vec<Warning>,
+}
+
+/// What the kernel says about a result that is still the one asked for; it is
+/// passed on. Its other warnings mean it made something else, and are errors
+/// here.
+const HARMLESS: &[&str] = &["the cut leaves a closed cavity"];
+
+/// Builds `doc` with the numbers in `values` (by JSON pointer, in millimetres,
+/// degrees and plain numbers, as `PartDoc::values` lists them). `clock` gives
+/// the time spent so far in milliseconds; this crate reads no clock itself.
+///
+/// Every kernel call needs a deep stack: run it on a thread with 64 MiB.
+pub fn build(doc: &PartDoc, values: &BTreeMap<String, f64>, clock: &dyn Fn() -> f64) -> Built {
+    let model = Model::new();
+    let mut b = Builder {
+        doc,
+        values,
+        kernel: Document::new(&doc.name),
+        state: model.state(),
+        model,
+        index: Index::default(),
+        history: History::default(),
+        bodies: BTreeMap::new(),
+        made: Made::default(),
+        mate_frames: BTreeMap::new(),
+        measured: Vec::new(),
+        status: BTreeMap::new(),
+        sketches: Vec::new(),
+        records: BTreeMap::new(),
+        warnings: Vec::new(),
+    };
+    let mut outcomes = Vec::new();
+    for (i, f) in doc.features.iter().enumerate() {
+        let start = clock();
+        let status = if f.suppressed {
+            Status::Suppressed
+        } else {
+            b.feature(i, f).map_or_else(Status::Failed, |()| Status::Ok)
+        };
+        b.status.insert(f.id.clone(), status.clone());
+        outcomes.push(Outcome {
+            id: f.id.clone(),
+            status,
+            ms: clock() - start,
+        });
+    }
+    let said = b.harmless();
+    b.warnings.extend(said);
+    let titles = (b.history.ids.iter())
+        .filter_map(|(n, id)| Some((*n, doc.feature(id)?.name.clone())))
+        .collect();
+    Built {
+        outcomes,
+        sketches: b.sketches,
+        records: b.records,
+        warnings: b.warnings,
+        state: b.state,
+        index: b.index,
+        made: b.made,
+        measured: b.measured,
+        titles,
+        mate_frames: b.mate_frames,
+    }
+}
+
+/// The meshes of the bodies a boolean is given, before it runs: what another
+/// program needs to check the outcome. The target comes first, then the tools
+/// in the document's order.
+///
+/// # Errors
+/// When `id` is no boolean, or a body it names is not there.
+pub fn operands(
+    doc: &PartDoc,
+    values: &BTreeMap<String, f64>,
+    id: &str,
+    chord: f64,
+) -> Result<Vec<(String, MeshFile)>, Fault> {
+    let is_it = |f: &Feature| f.id == id && f.kind == Kind::Boolean;
+    let at = (doc.features.iter().position(is_it))
+        .ok_or_else(|| Fault::input(format!("`{id}` is no boolean")))?;
+    let mut before = doc.clone();
+    let of = before.features.split_off(at).swap_remove(0);
+    let built = build(&before, values, &|| 0.0);
+    let given: Vec<&Reference> = (of.references("target").iter())
+        .chain(of.references("tools"))
+        .collect();
+    let scene = Scene {
+        state: &built.state,
+        index: &built.index,
+        made: &built.made,
+    };
+    each(given, |r| {
+        let b = scene.body(r)?;
+        Ok((built.index.bodies[b].name.clone(), built.mesh(b, chord)?))
+    })
+}
+
+/// Every reference a feature holds.
+fn references(f: &Feature) -> Vec<Reference> {
+    let mut out = Vec::new();
+    for value in f.fields.values() {
+        match value {
+            FieldValue::References(list) => out.extend(list.iter().cloned()),
+            FieldValue::Profiles(p) => out.push(Reference::new(RefKind::Sketch, &p.sketch)),
+            _ => {}
+        }
+    }
+    for e in f.sketch.iter().flat_map(|s| &s.entities) {
+        if let Geometry::Projected { from } = &e.geometry {
+            out.push(from.clone());
+        }
+    }
+    let curves = f.sketch.iter().flat_map(|s| &s.constraints);
+    out.extend(curves.filter_map(|c| c.curve.clone()));
+    out
+}
+
+impl Builder<'_> {
+    fn scene(&self) -> Scene<'_> {
+        Scene {
+            state: &self.state,
+            index: &self.index,
+            made: &self.made,
+        }
+    }
+
+    fn feature(&mut self, i: usize, f: &Feature) -> Result<(), Fault> {
+        self.check_needs(f)?;
+        let numbers = self.numbers(i, f)?;
+        let number = solids::feature_number(&f.id)
+            .ok_or_else(|| Fault::input(format!("`{}` has no usable number", f.id)))?;
+        if let Some(other) = self.history.ids.get(&number) {
+            let what = format!("`{}` has the same number as `{other}`", f.id);
+            return Err(Fault::input(what));
+        }
+        self.history.ids.insert(number, f.id.clone());
+        let fields = Fields {
+            feature: f,
+            number,
+            numbers,
+        };
+        match f.kind {
+            Kind::Sketch => self.sketch(i, &fields),
+            Kind::Plane => {
+                let p = plane(&fields, &self.scene())?;
+                self.made.planes.insert(f.id.clone(), p);
+                Ok(())
+            }
+            Kind::Axis => {
+                let l = axis(&fields, &self.scene())?;
+                self.made.axes.insert(f.id.clone(), l);
+                Ok(())
+            }
+            Kind::Point => {
+                let p = point(&fields, &self.scene())?;
+                self.made.points.insert(f.id.clone(), p);
+                Ok(())
+            }
+            Kind::MateFrame => {
+                let m = mate_frame(&fields, &self.scene())?;
+                self.made.frames.insert(f.id.clone(), m);
+                self.mate_frames.insert(f.id.clone(), m);
+                Ok(())
+            }
+            _ => match solids::plan(&fields, &self.scene())? {
+                Some(plan) => self.solid(&fields, plan),
+                None => Ok(()),
+            },
+        }
+    }
+
+    /// Refuses a feature that uses one that is not there.
+    fn check_needs(&self, f: &Feature) -> Result<(), Fault> {
+        for r in references(f) {
+            let Some(id) = r.feature_id() else { continue };
+            let named = |id: &str| {
+                let other = self.doc.feature(id);
+                other.map_or_else(|| format!("`{id}`"), |o| format!("\"{}\"", o.name))
+            };
+            let why = match self.status.get(id) {
+                Some(Status::Ok) => continue,
+                Some(Status::Suppressed) => "which is suppressed",
+                Some(Status::Failed(_)) => "which could not be built",
+                None if self.doc.feature(id).is_some() => "which comes after it",
+                None => "which is no longer there",
+            };
+            let what = format!("it needs {}, {why}", named(id));
+            return Err(Fault::new(Code::Depends, what));
+        }
+        Ok(())
+    }
+
+    fn value(&self, at: &str) -> Result<f64, Fault> {
+        match self.values.get(at) {
+            Some(v) if v.is_finite() => Ok(*v),
+            Some(_) => Err(Fault::new(Code::Value, format!("{at} is not a number"))),
+            None => Err(Fault::new(Code::Value, format!("{at} has no value"))),
+        }
+    }
+
+    /// The feature's numbers, each inside what its field allows. The document
+    /// checks plain numbers itself; what an expression comes to is first known
+    /// here.
+    fn numbers(&self, i: usize, f: &Feature) -> Result<BTreeMap<&'static str, f64>, Fault> {
+        let mut out = BTreeMap::new();
+        for d in f.kind.def().fields {
+            let (FieldType::Quantity { quantity }, Some(FieldValue::Quantity(_))) =
+                (d.ty, f.fields.get(d.name))
+            else {
+                continue;
+            };
+            let v = self.value(&format!("/features/{i}/{}", d.name))?;
+            let refuse = |what: String| {
+                let what = format!("{} is {v}, but must be {what}", d.title);
+                Err(Fault::new(Code::Value, what))
+            };
+            if let Some(min) = d.min {
+                if min.inclusive && v < min.value {
+                    return refuse(format!("at least {}", min.value));
+                }
+                if !min.inclusive && v <= min.value {
+                    return refuse(format!("more than {}", min.value));
+                }
+            }
+            if let Some(max) = d.max {
+                if max.inclusive && v > max.value {
+                    return refuse(format!("at most {}", max.value));
+                }
+                if !max.inclusive && v >= max.value {
+                    return refuse(format!("less than {}", max.value));
+                }
+            }
+            if quantity == QuantityKind::Count && v.fract() != 0.0 {
+                return refuse("a whole number".to_owned());
+            }
+            if v.abs() > 1e6 {
+                return refuse("within a million".to_owned());
+            }
+            out.insert(d.name, v);
+        }
+        Ok(out)
+    }
+
+    fn sketch(&mut self, i: usize, f: &Fields<'_>) -> Result<(), Fault> {
+        let id = &f.feature.id;
+        let Some(content) = &f.feature.sketch else {
+            return Err(Fault::input("the sketch is empty"));
+        };
+        let scene = self.scene();
+        let on = f.reference("on")?;
+        let mut frame = scene.plane(on)?;
+        if on.kind == RefKind::Face && f.choice("origin") == "center" {
+            let spot = scene.face(on)?;
+            let middle = scene.flat(spot).map(|f| f.origin);
+            frame.origin = middle.ok_or_else(|| Fault::lost(on, "it is not flat"))?;
+        }
+        if f.flag("flip") {
+            frame = frame.flipped();
+        }
+        frame = frame.spun(f.number("turn"));
+        let mut outside = Outside::default();
+        each(&content.entities, |e| {
+            if let Geometry::Projected { from } = &e.geometry {
+                let seen = scene.project(from, &frame)?;
+                outside.projections.insert(e.id.clone(), seen);
+            }
+            Ok(())
+        })?;
+        each(&content.constraints, |c| {
+            if let Some(curve) = &c.curve {
+                let at = scene.pierce(curve, &frame)?;
+                outside.pierced.insert(c.id.clone(), at);
+            }
+            Ok(())
+        })?;
+        let value = |at: &str| self.value(&format!("/features/{i}/{at}"));
+        let (report, drawing) = sketch::solve(id, content, &outside, &value);
+        if let Some(r) = report {
+            if let Freedom::Over(what) = &r.freedom {
+                let names: Vec<String> = what.iter().map(ToString::to_string).collect();
+                self.warnings.push(Warning {
+                    feature: Some(id.clone()),
+                    message: format!("{} say what others already say", names.join(", ")),
+                });
+            }
+            self.sketches.push(r);
+        }
+        self.made.drawings.insert(id.clone(), (frame, drawing?));
+        Ok(())
+    }
+
+    fn solid(&mut self, f: &Fields<'_>, plan: Plan) -> Result<(), Fault> {
+        let before = (self.state.clone(), self.index.clone(), self.bodies.clone());
+        let added: Vec<u64> = (plan.helpers.iter().map(|(n, _)| *n))
+            .chain([f.number])
+            .collect();
+        let made = self.try_solid(f, plan);
+        if made.is_err() {
+            for n in added.iter().rev() {
+                // Not there when it was refused before it went in.
+                let _ = self.kernel.delete_feature(*n);
+            }
+            self.history.copies.remove(&f.number);
+            self.history.rounded.remove(&f.number);
+            (self.state, self.index, self.bodies) = before;
+            self.model.evaluate(&self.kernel);
+        }
+        made
+    }
+
+    fn try_solid(&mut self, f: &Fields<'_>, plan: Plan) -> Result<(), Fault> {
+        let title = &f.feature.name;
+        for (n, kind) in plan.helpers {
+            self.insert(feature(n, title, kind))?;
+        }
+        let mut kind = plan.kind;
+        if let (
+            FeatureKind::Hole {
+                points: Some(points),
+                ..
+            },
+            Some(way),
+        ) = (&mut kind, plan.drill)
+        {
+            // The kernel picks the side to drill by where the material is; the
+            // document says it. So ask, and turn it round when they differ.
+            self.model.evaluate(&self.kernel);
+            let state = self.model.state();
+            let own = kdoc::sketch_hole_direction(&state, points.sketch.0, &points.ids, false);
+            let own = own.ok_or_else(|| Fault::kernel("the hole's points are not there"))?;
+            points.flip = dot(from_vec3(own), way) < 0.0;
+        }
+        if matches!(f.feature.kind, Kind::Fillet | Kind::Chamfer) {
+            let edges = self.index.edges_by_kernel_name(&self.state);
+            self.history.rounded.insert(f.number, edges);
+        }
+        if let Some(c) = plan.copies {
+            self.history.copies.insert(f.number, c);
+        }
+        let mut own = feature(f.number, title, kind);
+        own.participants = plan.participants;
+        for e in plan.edges {
+            own.edge_refs.push(e.reference);
+            own.edge_names.push(e.name);
+        }
+        self.insert(own)?;
+        self.evaluate()?;
+        if let Some(side) = &plan.first_side {
+            let wrong = solids::lies_wrong(side, &self.scene())?;
+            if wrong {
+                if let Some(FeatureKind::Chamfer { flip, .. }) =
+                    self.kernel.feature_mut(f.number).map(|f| &mut f.kind)
+                {
+                    *flip = true;
+                }
+                self.evaluate()?;
+                if solids::lies_wrong(side, &self.scene())? {
+                    let what = "result not trusted: the chamfer is not the size asked for";
+                    return Err(Fault::new(Code::NotTrusted, what));
+                }
+            }
+        }
+        let after = trust::measure(&self.state, &self.measured)?;
+        trust::check(&asked(f), &self.measured, &after)?;
+        self.name_bodies(f, &after);
+        self.measured = after;
+        Ok(())
+    }
+
+    fn insert(&mut self, f: kdoc::Feature) -> Result<(), Fault> {
+        let given = self.kernel.insert_feature(f, Vec::new());
+        given.map(|_| ()).map_err(Fault::kernel)
+    }
+
+    /// Runs the kernel and takes over its model when it has nothing to say
+    /// against it.
+    fn evaluate(&mut self) -> Result<(), Fault> {
+        self.model.evaluate(&self.kernel);
+        if let Some((what, why)) = self.model.param_errors.iter().next() {
+            return Err(Fault::kernel(format!("{what}: {why}")));
+        }
+        for r in &self.model.results {
+            if let Some(e) = &r.error {
+                return Err(Fault::kernel(self.in_our_names(e)));
+            }
+            if r.skipped || r.stale {
+                return Err(Fault::kernel("the kernel did not build it"));
+            }
+            let known = |w: &str| HARMLESS.iter().any(|h| w.trim().starts_with(h));
+            if let Some(w) = &r.warning
+                && !w.split("; ").all(known)
+            {
+                return Err(Fault::new(Code::Warning, self.in_our_names(w)));
+            }
+        }
+        self.state = self.model.state();
+        self.index = Index::new(&self.state, &self.history, &self.bodies);
+        Ok(())
+    }
+
+    /// The kernel's words with the stored names of the bodies in them.
+    fn in_our_names(&self, said: &str) -> String {
+        self.bodies
+            .iter()
+            .fold(said.to_owned(), |all, (theirs, ours)| {
+                all.replace(&format!("`{theirs}`"), &format!("`{ours}`"))
+            })
+    }
+
+    /// What the kernel has to say about the finished part. A cavity one cut
+    /// leaves can be opened by a later one, so this waits for the end.
+    fn harmless(&self) -> Vec<Warning> {
+        let said = self.model.results.iter().filter_map(|r| {
+            Some(Warning {
+                feature: self.history.ids.get(&r.id).cloned(),
+                message: self.in_our_names(r.warning.as_ref()?),
+            })
+        });
+        said.collect()
+    }
+
+    /// Gives every body of the new model its stored name.
+    fn name_bodies(&mut self, f: &Fields<'_>, after: &[Measured]) {
+        let id = &f.feature.id;
+        let new: Vec<usize> = (0..after.len())
+            .filter(|b| !self.bodies.contains_key(&after[*b].name))
+            .collect();
+        // A face only this body has.
+        let marks: Vec<Option<String>> = (self.index.bodies.iter())
+            .map(|b| {
+                let exact = b.faces.iter().filter(|f| f.exact).map(|f| &f.text);
+                exact.min().cloned()
+            })
+            .collect();
+        let kept = record::read(f.feature.record.as_ref());
+        let mut names: Vec<Option<String>> = vec![None; after.len()];
+        if !new.is_empty() {
+            for (name, face) in &kept {
+                if let Ok((b, _)) = self.index.face(face) {
+                    names[b] = Some(name.clone());
+                }
+            }
+            if !kept.is_empty() && names.iter().flatten().count() < kept.len() {
+                self.warnings.push(Warning {
+                    feature: Some(id.clone()),
+                    message: "a body it left before is not among the ones it leaves now; \
+                              its bodies may have changed names"
+                        .to_owned(),
+                });
+            }
+        }
+        // Those that were there keep their names, then the new ones are
+        // counted in the order of their marks.
+        for (b, m) in after.iter().enumerate() {
+            if let Some(old) = self.bodies.get(&m.name)
+                && names[b].is_none()
+                && !names.iter().flatten().any(|n| n == old)
+            {
+                names[b] = Some(old.clone());
+            }
+        }
+        let mut left: Vec<usize> = (0..after.len()).filter(|b| names[*b].is_none()).collect();
+        left.sort_by_key(|b| (marks[*b].is_none(), marks[*b].clone(), *b));
+        for b in left {
+            let free = (1..).map(|k: u32| match k {
+                1 => id.clone(),
+                k => format!("{id}.{k}"),
+            });
+            let taken = |n: &String| names.iter().flatten().any(|t| t == n);
+            names[b] = free.into_iter().find(|n| !taken(n));
+        }
+        let makes = matches!(asked(f).operation, "new_body");
+        if new.len() > 1 || (!new.is_empty() && !makes) {
+            let touched =
+                (0..after.len()).filter(|b| !(self.measured.iter()).any(|m| m.is_same(&after[*b])));
+            let bodies: Bodies = touched
+                .filter_map(|b| Some((names[b].clone()?, marks[b].clone()?)))
+                .collect();
+            if let Some(r) = record::write(&bodies) {
+                self.records.insert(id.clone(), r);
+            }
+        }
+        self.bodies.clear();
+        for (b, name) in names.into_iter().enumerate() {
+            let name = name.unwrap_or_default();
+            self.index.bodies[b].name.clone_from(&name);
+            self.bodies.insert(after[b].name.clone(), name);
+        }
+    }
+}
+
+fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
+    Asked {
+        kind: f.feature.kind,
+        operation: f.choice("operation"),
+        size: ["radius", "distance", "second_distance"]
+            .map(|n| f.number(n))
+            .into_iter()
+            .fold(0.0, f64::max),
+        of_features: f.choice("of") == "features",
+        keep_tools: f.flag("keep_tools"),
+        tools: f.feature.references("tools").len(),
+        join: f.flag("join"),
+    }
+}
+
+/// A feature of the kernel's document. Every switch is off that keeps an
+/// older file's behaviour.
+fn feature(id: u64, name: &str, kind: FeatureKind) -> kdoc::Feature {
+    kdoc::Feature {
+        id,
+        name: name.to_owned(),
+        suppressed: false,
+        body_names: Vec::new(),
+        requested_body_names: Vec::new(),
+        param_names: Vec::new(),
+        component: 0,
+        started_component: 0,
+        edge_refs: Vec::new(),
+        edge_names: Vec::new(),
+        face_names: Vec::new(),
+        plain_face_names: false,
+        piece_face_names: false,
+        sheet_by_order: false,
+        old_cap_names: Vec::new(),
+        require_sheet_faces: false,
+        exact_box_pick: false,
+        participants: Vec::new(),
+        participant_features: Vec::new(),
+        shell_piece_order: false,
+        kernel_piece_order: false,
+        least_face_piece_order: false,
+        numbered_piece_order: false,
+        name_kept_by: None,
+        section_face_order: false,
+        section_whole_sides: false,
+        continuous_pipe_seat: false,
+        sheet_walls: Vec::new(),
+        plate_face_history: false,
+        closed_surface_models: false,
+        pattern_names_in_order: false,
+        pattern_names_by_place: false,
+        inactive_pattern_pieces: None,
+        made_component: None,
+        link_faces: Arc::default(),
+        link_threads: Vec::new(),
+        touching: Touching::Separate,
+        keep_removed: false,
+        kept_names: Vec::new(),
+        requested_kept_names: Vec::new(),
+        split_names: Vec::new(),
+        profile_frame: None,
+        added_by_open: None,
+        kind,
+    }
+}
+
+// ---- features that make no solid ---------------------------------------------
+
+fn plane(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Frame, Fault> {
+    let p = match f.choice("by") {
+        "points" => {
+            let at = each(f.feature.references("points"), |r| scene.point(r))?;
+            let [o, x, side] = at.as_slice() else {
+                return Err(Fault::input("a plane needs three points"));
+            };
+            let p = through(*o, *x, *side);
+            p.ok_or_else(|| Fault::input("the three points lie on one line"))?
+        }
+        "face" => scene.plane(f.reference("face")?)?,
+        _ => {
+            let base = scene.plane(f.reference("base")?)?;
+            base.moved([0.0, 0.0, f.number("offset")])
+        }
+    };
+    Ok(if f.flag("flip") { p.flipped() } else { p })
+}
+
+fn axis(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Line, Fault> {
+    let l = match f.choice("by") {
+        "round_face" => {
+            let r = f.reference("face")?;
+            let line = scene.round_axis(scene.face(r)?);
+            line.ok_or_else(|| Fault::lost(r, "it has no middle line"))?
+        }
+        "two_points" => {
+            let at = each(f.feature.references("points"), |r| scene.point(r))?;
+            let [a, b] = at.as_slice() else {
+                return Err(Fault::input("an axis needs two points"));
+            };
+            let along = unit(sub(*b, *a));
+            Line {
+                point: *a,
+                along: along.ok_or_else(|| Fault::input("the two points are one"))?,
+            }
+        }
+        "normal" => Line {
+            point: scene.point(f.reference("through")?)?,
+            along: scene.plane(f.reference("plane")?)?.z,
+        },
+        _ => scene.axis(f.reference("line")?)?,
+    };
+    let along = if f.flag("flip") {
+        neg(l.along)
+    } else {
+        l.along
+    };
+    Ok(Line { along, ..l })
+}
+
+fn point(f: &Fields<'_>, scene: &Scene<'_>) -> Result<V3, Fault> {
+    let from = f.reference("from")?;
+    let base = if from.kind == RefKind::Frame {
+        scene.plane(from)?
+    } else {
+        Frame {
+            origin: scene.point(from)?,
+            ..Frame::XY
+        }
+    };
+    Ok(base.moved(["x", "y", "z"].map(|n| f.number(n))).origin)
+}
+
+fn mate_frame(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Frame, Fault> {
+    let on = f.reference("origin")?;
+    let origin = scene.point(on)?;
+    let z = if f.choice("z_from") == "reference" {
+        scene.axis(f.reference("z")?)?.along
+    } else {
+        match on.kind {
+            RefKind::Point | RefKind::Vertex | RefKind::SketchPoint => Z,
+            _ => scene.axis(on)?.along,
+        }
+    };
+    let mut m = Frame::facing(origin, z);
+    if f.choice("x_from") == "reference" {
+        let along = scene.axis(f.reference("x")?)?.along;
+        let x = squared(along, z);
+        m.x = x.ok_or_else(|| Fault::input("the x axis would run along the z axis"))?;
+        m.y = cross(m.z, m.x);
+    }
+    if f.flag("flip") {
+        m.z = neg(m.z);
+        m.y = neg(m.y);
+    }
+    let m = m.spun(f.number("turn"));
+    Ok(m.moved(["offset_x", "offset_y", "offset_z"].map(|n| f.number(n))))
+}
