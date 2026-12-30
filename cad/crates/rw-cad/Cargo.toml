@@ -7,6 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+# Its tests are one program, tests/parts: each one that links the kernel takes
+# minutes of every processor to link.
+[lib]
+test = false
+doctest = false
+
 [dependencies]
 solidcraft-kernel = { workspace = true }
 solidcraft-sketch = { workspace = true }

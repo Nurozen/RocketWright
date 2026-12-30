@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rw_part::document::RefKind;
 use solidcraft_doc::persistent_name::{Base, EdgeName, FaceName, Role, Rounds, Suffix};
 use solidcraft_doc::{ModelBody, ModelState, naming};
 
@@ -69,6 +70,8 @@ pub struct BodyNames {
     /// The stored name.
     pub name: String,
     pub faces: Vec<Name>,
+    /// The id of the feature each face is from; a copy is from its pattern.
+    pub makers: Vec<Option<String>>,
     /// By the kernel's edge index; `None` for the seam of a round face, which
     /// is no edge of the part.
     pub edges: Vec<Option<EdgeEntry>>,
@@ -92,7 +95,16 @@ impl History {
         self.ids.get(&n).map(String::as_str)
     }
 
-    fn face(&self, f: &FaceName) -> Option<String> {
+    fn maker(&self, f: &FaceName) -> Option<String> {
+        let copied = f.suffixes.iter().rev().find_map(|s| match s {
+            Suffix::Copy { feature, .. } => Some(*feature),
+            _ => None,
+        });
+        let by = copied.or_else(|| f.made_by())?;
+        self.feature(by.0).map(str::to_owned)
+    }
+
+    pub fn face(&self, f: &FaceName) -> Option<String> {
         let mut out = match &f.base {
             Base::Made { feature, role } => {
                 let id = self.feature(feature.0)?;
@@ -301,6 +313,60 @@ impl Index {
         (self.bodies.iter().position(|b| b.name == name)).ok_or_else(|| GONE.to_owned())
     }
 
+    /// The same names for somebody who only looks: things that share one are
+    /// numbered, and every name finds its thing. None of these may be stored
+    /// unless it is exact in the index itself.
+    #[must_use]
+    pub fn looking(&self) -> Index {
+        let mut out = self.clone();
+        let (mut faces, mut edges, mut vertices) = (Vec::new(), Vec::new(), Vec::new());
+        for b in &mut out.bodies {
+            faces.extend(b.faces.iter_mut());
+            edges.extend(b.edges.iter_mut().flatten().map(|e| &mut e.name));
+            vertices.extend(b.vertices.iter_mut().flatten());
+        }
+        for all in [faces, edges, vertices] {
+            let mut seen: BTreeMap<String, u32> = BTreeMap::new();
+            for n in all.iter().filter(|n| !n.exact) {
+                *seen.entry(n.text.clone()).or_default() += 1;
+            }
+            seen.retain(|_, n| *n > 1);
+            let mut next: BTreeMap<String, u32> = BTreeMap::new();
+            for n in all {
+                if !n.exact && seen.contains_key(&n.text) {
+                    let k = next.entry(n.text.clone()).or_default();
+                    *k += 1;
+                    n.text = format!("{} ({k})", n.text);
+                }
+                n.exact = true;
+            }
+        }
+        out
+    }
+
+    /// The exact names of `kind` most like the lost `name`: those that share
+    /// the most with its history, with where they are.
+    pub fn alike(&self, kind: RefKind, name: &str) -> Vec<(Spot, &str)> {
+        let all = match kind {
+            RefKind::Face => self.spots(|b| b.faces.iter().map(Some).collect()),
+            RefKind::Edge => self.spots(|b| {
+                (b.edges.iter())
+                    .map(|e| e.as_ref().map(|e| &e.name))
+                    .collect()
+            }),
+            RefKind::Vertex => self.spots(|b| b.vertices.iter().map(Option::as_ref).collect()),
+            _ => return Vec::new(),
+        };
+        let lost = faces_in(name);
+        let mut ranked: Vec<(u32, Spot, &str)> = (all.into_iter())
+            .filter(|(_, n)| n.exact)
+            .map(|(spot, n)| (likeness(&lost, &faces_in(&n.text)), spot, n.text.as_str()))
+            .filter(|(score, ..)| *score > 0)
+            .collect();
+        ranked.sort_by_key(|(score, spot, _)| (std::cmp::Reverse(*score), *spot));
+        ranked.into_iter().map(|(_, spot, n)| (spot, n)).collect()
+    }
+
     fn spots<'a>(
         &'a self,
         of: impl Fn(&'a BodyNames) -> Vec<Option<&'a Name>>,
@@ -333,6 +399,49 @@ impl Index {
         }
         out
     }
+}
+
+/// The names of the faces a face's, edge's or corner's name is made of, without
+/// what is said of its ends.
+pub fn faces_in(name: &str) -> Vec<&str> {
+    let (mut out, mut from, mut depth) = (Vec::new(), 0, 0_i32);
+    let mut end = name.len();
+    for (i, c) in name.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            '|' if depth == 0 => {
+                out.push(&name[from..i]);
+                from = i + 1;
+            }
+            '<' if depth == 0 => {
+                end = i;
+                break;
+            }
+            _ => {}
+        }
+    }
+    out.push(&name[from..end]);
+    out
+}
+
+/// How much two lists of faces share: a face is worth the most, then a piece or
+/// a copy of the same one, then any other of the same feature.
+pub fn likeness(lost: &[&str], other: &[&str]) -> u32 {
+    let stem = |f: &str| f.find(['#', '@']).unwrap_or(f.len());
+    let maker = |f: &str| f.find(':').unwrap_or(f.len());
+    let one = |a: &str, b: &str| {
+        if a == b {
+            16
+        } else if a[..stem(a)] == b[..stem(b)] {
+            12
+        } else {
+            u32::from(a[..maker(a)] == b[..maker(b)])
+        }
+    };
+    (lost.iter())
+        .map(|a| other.iter().map(|b| one(a, b)).max().unwrap_or(0))
+        .sum()
 }
 
 const GONE: &str = "it is no longer there";
@@ -374,6 +483,9 @@ fn faces_of(b: &ModelBody, name: String, history: &History) -> BodyNames {
     BodyNames {
         name,
         faces: faces.collect(),
+        makers: (parsed.iter())
+            .map(|f| history.maker(f.as_ref()?))
+            .collect(),
         edges: Vec::new(),
         vertices: Vec::new(),
         corners: Vec::new(),
@@ -485,41 +597,11 @@ impl BodyNames {
 }
 
 /// `own<a;b>` with `next` put in its place.
-fn add_neighbour(now: &str, own: &str, next: &str) -> String {
+pub fn add_neighbour(now: &str, own: &str, next: &str) -> String {
     let inside = now[own.len()..].trim_start_matches('<');
     let inside = inside.strip_suffix('>').unwrap_or(inside);
     let mut all: Vec<&str> = inside.split(';').filter(|s| !s.is_empty()).collect();
     all.push(next);
     all.sort_unstable();
     format!("{own}<{}>", all.join(";"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn face(h: &History, kernel: &str) -> Option<String> {
-        h.face(&FaceName::parse(kernel).unwrap())
-    }
-
-    #[test]
-    fn a_copy_is_named_by_its_steps() {
-        let mut h = History {
-            ids: [(2, "f2"), (4, "f4")]
-                .map(|(n, id)| (n, id.to_owned()))
-                .into(),
-            ..History::default()
-        };
-        h.copies.insert(4, Copies::Grid { across: 3 });
-        assert_eq!(face(&h, "F2:side:l1@F4.5").unwrap(), "f2:side:l1@f4(1,2)");
-        h.copies.insert(4, Copies::Row);
-        assert_eq!(face(&h, "F2:side:l1@F4.5").unwrap(), "f2:side:l1@f4(5)");
-    }
-
-    #[test]
-    fn a_neighbour_goes_in_its_place() {
-        let one = add_neighbour("a|b|c", "a|b|c", "x");
-        assert_eq!(one, "a|b|c<x>");
-        assert_eq!(add_neighbour(&one, "a|b|c", "d"), "a|b|c<d;x>");
-    }
 }

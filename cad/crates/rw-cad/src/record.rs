@@ -41,18 +41,3 @@ pub fn read(record: Option<&Map<String, Value>>) -> Bodies {
     each.filter_map(|(name, face)| Some((name.clone(), face.as_str()?.to_owned())))
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_record_reads_back() {
-        let b = Bodies::from([("f6".to_owned(), "f1:side:l2".to_owned())]);
-        assert_eq!(read(write(&b).as_ref()), b);
-        assert_eq!(write(&Bodies::new()), None);
-        let mut other = write(&b).unwrap();
-        other.insert("v".to_owned(), json!(2));
-        assert!(read(Some(&other)).is_empty());
-    }
-}

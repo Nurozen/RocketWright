@@ -25,6 +25,16 @@ fn rounds_and_cuts_that_cannot_be_made() {
             )
         };
         assert_eq!(code([round(500.0)], "f3"), Code::Kernel);
+        // The size it offers instead builds.
+        let refused = make(&with(block(), [round(500.0)]));
+        let hint = failure(&refused, "f3").hint.clone().unwrap();
+        let fits = hint
+            .strip_prefix("it builds with a radius of ")
+            .and_then(|h| h.strip_suffix(" mm"))
+            .and_then(|r| r.parse::<f64>().ok());
+        let fits = fits.unwrap_or_else(|| panic!("{hint}"));
+        assert!((20.0..500.0).contains(&fits), "{hint}");
+        sound(&with(block(), [round(fits)]));
         // Off to the side of everything.
         let away = rect("f3", XY, [100.0, 0.0, 110.0, 10.0]);
         for operation in ["remove", "intersect", "add"] {

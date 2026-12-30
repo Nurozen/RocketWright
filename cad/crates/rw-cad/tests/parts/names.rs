@@ -193,6 +193,16 @@ fn a_lost_reference_is_reported_and_the_rest_is_built() {
         let fault = failure(&b, "f9");
         assert_eq!(fault.code, Code::ReferenceLost);
         assert_eq!(fault.lost[0].label, "Upright corner");
+        assert_eq!(fault.lost[0].kind, RefKind::Edge);
+        // Offered instead: edges that are there, those of its faces first.
+        let offered = &fault.lost[0].candidates;
+        assert!(!offered.is_empty() && offered.len() <= 3);
+        assert!(offered[0].name.contains("f4:side:l"), "{offered:?}");
+        let edges = b.names().edges;
+        for c in offered {
+            let there = edges.iter().find(|e| e.name == c.name).unwrap();
+            assert!(there.exact && there.label == c.label, "{c:?}");
+        }
         assert_eq!(b.status("f21"), Some(&Status::Ok));
         close(volume(&b), BLOCK + BOSS * 0.75 + pin);
         // The sketch is drawn again with other lines.

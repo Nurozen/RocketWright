@@ -48,6 +48,20 @@ fn the_example_parts_have_the_right_volumes() {
     });
 }
 
+/// A name that is not exact cannot be referred to: an example has none.
+#[test]
+fn every_name_in_the_example_parts_is_exact() {
+    deep(|| {
+        for text in ALL {
+            let b = sound(&parse(text));
+            let named = b.named().unwrap();
+            let not: Vec<_> = named.iter().filter(|n| !n.exact).collect();
+            assert!(not.is_empty(), "{not:#?}");
+            assert!(b.warnings.is_empty(), "{:?}", b.warnings);
+        }
+    });
+}
+
 #[test]
 fn the_sled_s_mesh_is_small_and_whole() {
     deep(|| {

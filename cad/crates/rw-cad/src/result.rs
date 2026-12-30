@@ -6,19 +6,21 @@ use rw_model::{PartFrame, PartNames};
 use rw_part::document::{RefKind, Reference};
 use rw_part::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_part::worker::PartSummary;
-use solidcraft_kernel::{self as kernel, EdgeCurveKind, Members, MeshTolerance};
+use solidcraft_kernel::{self as kernel, MeshTolerance};
 
 use crate::build::{Built, Status};
 use crate::fault::{Code, Fault};
 use crate::label;
-use crate::names::{Name, Spot};
+use crate::names::{Index, Name};
 use crate::place::{Frame, Scene};
-use crate::vector::{V3, cross, dist, dot, from_vec3, len, sub, unit};
+use crate::vector::{V3, cross, from_vec3, sub, unit};
 
 /// One body's numbers, in mm.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BodyReport {
     pub name: String,
+    /// The same in words.
+    pub label: String,
     pub volume: f64,
     pub area: f64,
     pub center: V3,
@@ -47,32 +49,25 @@ pub struct Names {
     pub vertices: Vec<Listed>,
 }
 
-/// What two named things, or one, measure. Lengths in mm, angles in degrees.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Measurement {
-    /// The shortest distance between the two.
-    pub distance: Option<f64>,
-    /// Between flat faces, straight edges and round ones' axes: 0 to 90.
-    pub angle: Option<f64>,
-    /// The first one's radius, when it is round.
-    pub radius: Option<f64>,
-    /// The first one's length, when it is an edge.
-    pub length: Option<f64>,
-    /// The first one's area, when it is a face.
-    pub area: Option<f64>,
-}
-
-fn failed(what: impl std::fmt::Display) -> Fault {
+pub(crate) fn failed(what: impl std::fmt::Display) -> Fault {
     Fault::kernel(what)
 }
 
 impl Built {
-    fn scene(&self) -> Scene<'_> {
+    /// The finished part with the names of `index`.
+    pub(crate) fn scene<'a>(&'a self, index: &'a Index) -> Scene<'a> {
         Scene {
             state: &self.state,
-            index: &self.index,
+            index,
             made: &self.made,
         }
+    }
+
+    pub(crate) fn body_label(&self, name: &str) -> String {
+        let maker = name.split('.').next();
+        let number = maker.and_then(crate::solids::feature_number);
+        let title = number.and_then(|n| self.titles.get(&n));
+        label::body(name, title.map(String::as_str))
     }
 
     /// The stored names of the bodies.
@@ -91,8 +86,10 @@ impl Built {
                 None => (kernel::measure_inertia(&b.body).map_err(failed)?)
                     .ok_or_else(|| failed("the kernel gives no moments for this body"))?,
             };
+            let name = self.index.bodies[out.len()].name.clone();
             out.push(BodyReport {
-                name: self.index.bodies[out.len()].name.clone(),
+                label: self.body_label(&name),
+                name,
                 volume: mass.volume,
                 area: mass.area,
                 center: from_vec3(mass.centroid),
@@ -189,7 +186,7 @@ impl Built {
         self.outcomes.iter().find(|o| o.id == id).map(|o| &o.status)
     }
 
-    fn face_labels(&self, b: usize) -> Vec<String> {
+    pub(crate) fn face_labels(&self, b: usize) -> Vec<String> {
         label::faces(&self.state.bodies[b], &|n| self.titles.get(&n).cloned())
     }
 
@@ -241,106 +238,6 @@ impl Built {
             _ => return None,
         };
         list.into_iter().find(|l| l.name == r.name).map(|l| l.label)
-    }
-
-    /// Measures one named thing, or two against each other. Faces, edges and
-    /// corners of the part, and every plane, axis, point and frame can be
-    /// named.
-    ///
-    /// # Errors
-    /// Which name finds nothing.
-    pub fn measure(&self, a: &Reference, b: Option<&Reference>) -> Result<Measurement, Fault> {
-        let scene = self.scene();
-        let mut out = Measurement {
-            radius: self.radius(a, &scene)?,
-            ..Measurement::default()
-        };
-        match a.kind {
-            RefKind::Edge => {
-                let (body, e) = scene.edge(a)?;
-                let all = scene.at(body).body.edges(0.01).map_err(failed)?;
-                out.length = all.iter().find(|i| i.index == e).map(|i| i.length);
-            }
-            RefKind::Face => {
-                let (body, f) = scene.face(a)?;
-                let all = scene.at(body).body.faces(0.01).map_err(failed)?;
-                out.area = all.iter().find(|i| i.index == f).map(|i| i.area);
-            }
-            _ => {}
-        }
-        let Some(b) = b else { return Ok(out) };
-        out.distance = Some(self.distance(a, b, &scene)?);
-        if let (Some(u), Some(w)) = (direction(a, &scene)?, direction(b, &scene)?) {
-            // Of a flat face the normal is known, of a line its direction: one
-            // of each is square when they are parallel.
-            let turn = len(cross(u.1, w.1)).atan2(dot(u.1, w.1).abs()).to_degrees();
-            out.angle = Some(if u.0 == w.0 { turn } else { 90.0 - turn });
-        }
-        Ok(out)
-    }
-
-    fn radius(&self, r: &Reference, scene: &Scene<'_>) -> Result<Option<f64>, Fault> {
-        use kernel::FaceSurface as S;
-        Ok(match r.kind {
-            RefKind::Edge => {
-                let (b, e) = scene.edge(r)?;
-                match scene.at(b).body.edge_curve_kind(e) {
-                    EdgeCurveKind::Circle { radius, .. } => Some(radius),
-                    _ => None,
-                }
-            }
-            RefKind::Face => {
-                let (b, f) = scene.face(r)?;
-                match kernel::face_surface(&scene.at(b).body, f) {
-                    Some(S::Cylinder { radius, .. } | S::Sphere { radius, .. }) => Some(radius),
-                    Some(S::Torus { minor, .. }) => Some(minor),
-                    _ => None,
-                }
-            }
-            _ => None,
-        })
-    }
-
-    fn distance(&self, a: &Reference, b: &Reference, scene: &Scene<'_>) -> Result<f64, Fault> {
-        let far = |d: kernel::Result<Option<kernel::BodyDistance>>| {
-            let d = d.map_err(failed)?;
-            d.map(|d| d.distance)
-                .ok_or_else(|| failed("the distance cannot be measured"))
-        };
-        let spot = |r: &Reference| -> Result<Option<Spot>, Fault> {
-            match r.kind {
-                RefKind::Face => scene.face(r).map(Some),
-                RefKind::Edge => scene.edge(r).map(Some),
-                _ => Ok(None),
-            }
-        };
-        match (spot(a)?, spot(b)?) {
-            (Some((ba, i)), Some((bb, j))) => {
-                let (p, q) = (&scene.at(ba).body, &scene.at(bb).body);
-                match (a.kind, b.kind) {
-                    (RefKind::Face, RefKind::Face) => far(kernel::faces_closest(p, &[i], q, &[j])),
-                    (RefKind::Edge, RefKind::Edge) => {
-                        far(kernel::edges_closest(p, &[i], q, Members::Edges(&[j])))
-                    }
-                    (RefKind::Edge, _) => {
-                        far(kernel::edges_closest(p, &[i], q, Members::Faces(&[j])))
-                    }
-                    _ => far(kernel::edges_closest(q, &[j], p, Members::Faces(&[i]))),
-                }
-            }
-            (Some((ba, i)), None) | (None, Some((ba, i))) => {
-                let (solid, other) = if spot(a)?.is_some() { (a, b) } else { (b, a) };
-                let p = crate::vector::vec3(scene.point(other)?);
-                let to = [i];
-                let to = if solid.kind == RefKind::Face {
-                    Members::Faces(&to)
-                } else {
-                    Members::Edges(&to)
-                };
-                far(kernel::point_closest(p, &scene.at(ba).body, to))
-            }
-            (None, None) => Ok(dist(scene.point(a)?, scene.point(b)?)),
-        }
     }
 
     /// The bodies as one STEP file. Its header has no date and names no
@@ -460,16 +357,50 @@ impl Built {
     }
 }
 
-/// The direction `r` has, and whether it is a flat face's normal.
-fn direction(r: &Reference, scene: &Scene<'_>) -> Result<Option<(bool, V3)>, Fault> {
-    let flat = match r.kind {
-        RefKind::Face => scene.flat(scene.face(r)?).is_some(),
-        RefKind::Plane => return Ok(Some((true, scene.plane(r)?.z))),
-        RefKind::Edge | RefKind::Axis | RefKind::SketchCurve | RefKind::Frame => false,
-        _ => return Ok(None),
-    };
-    // A curve with no direction has no angle, which is no fault.
-    Ok(scene.axis(r).ok().map(|l| (flat, l.along)))
+/// How many faces of each surface type `step`, a file of [`Built::step`],
+/// holds: `plane`, `cylinder`, ... The file may cut a round face in two, so
+/// they are counted there and not on the bodies.
+pub fn step_faces(step: &str) -> BTreeMap<String, u32> {
+    let mut of_entity: BTreeMap<&str, &'static str> = BTreeMap::new();
+    let mut faces: Vec<&str> = Vec::new();
+    for line in step.split(";\n") {
+        let Some((id, what)) = line.trim().split_once('=') else {
+            continue;
+        };
+        let what = what.trim_start();
+        if let Some(face) = what.strip_prefix("ADVANCED_FACE(") {
+            // `'',(#bounds),#surface,.T.)`: the surface is the last but one.
+            faces.extend(face.rsplit(',').nth(1).map(str::trim));
+        } else if let Some(kind) = surface_of(what) {
+            of_entity.insert(id.trim(), kind);
+        }
+    }
+    let mut out = BTreeMap::new();
+    for f in faces {
+        let kind = of_entity.get(f).copied().unwrap_or("other");
+        *out.entry(kind.to_owned()).or_default() += 1;
+    }
+    out
+}
+
+/// The surface a STEP entity is, in the words of `ExportedSolid`.
+fn surface_of(entity: &str) -> Option<&'static str> {
+    const PLAIN: [(&str, &str); 7] = [
+        ("PLANE(", "plane"),
+        ("CYLINDRICAL_SURFACE(", "cylinder"),
+        ("CONICAL_SURFACE(", "cone"),
+        ("SPHERICAL_SURFACE(", "sphere"),
+        ("TOROIDAL_SURFACE(", "torus"),
+        ("SURFACE_OF_REVOLUTION(", "revolution"),
+        ("SURFACE_OF_LINEAR_EXTRUSION(", "extrusion"),
+    ];
+    let plain = PLAIN.iter().find(|(start, _)| entity.starts_with(start));
+    // A spline with weights is several entities in one pair of brackets.
+    plain.map(|(_, kind)| *kind).or_else(|| {
+        let spline = entity.starts_with("B_SPLINE_SURFACE")
+            || (entity.starts_with('(') && entity.contains("B_SPLINE_SURFACE"));
+        spline.then_some("bspline")
+    })
 }
 
 /// The unit normal of a triangle, for a file that wants one.

@@ -1,6 +1,8 @@
 //! Why a feature could not be built.
 
 use rw_part::document::Reference;
+pub use rw_part::worker::LostReference;
+use solidcraft_kernel::{BlendFit, named_blend_fit};
 
 /// What kind of thing went wrong, for a program to act on. The words are for
 /// people.
@@ -43,22 +45,13 @@ impl Code {
     }
 }
 
-/// A reference that no longer finds what it was picked on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LostReference {
-    /// The key of its kind: `edge`, `face`.
-    pub kind: &'static str,
-    pub name: String,
-    /// The words it was picked with; empty when the document has none.
-    pub label: String,
-    pub why: String,
-}
-
 /// Why a feature has the status `failed`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fault {
     pub code: Code,
     pub message: String,
+    /// What would make it build, when the kernel can say.
+    pub hint: Option<String>,
     /// For [`Code::ReferenceLost`]: every one, so that all of them can be
     /// picked again at once.
     pub lost: Vec<LostReference>,
@@ -69,6 +62,7 @@ impl Fault {
         Fault {
             code,
             message: message.into(),
+            hint: None,
             lost: Vec::new(),
         }
     }
@@ -83,16 +77,27 @@ impl Fault {
 
     /// The kernel's own words.
     pub fn kernel(message: impl std::fmt::Display) -> Fault {
-        Fault::new(Code::Kernel, message.to_string())
+        let message = message.to_string();
+        // The kernel says a size only when it built the round or cut at it.
+        let hint = match named_blend_fit(&message) {
+            Some(BlendFit::Radius(r)) => Some(format!("it builds with a radius of {r} mm")),
+            Some(BlendFit::Distance(d)) => Some(format!("it builds with a distance of {d} mm")),
+            _ => None,
+        };
+        Fault {
+            hint,
+            ..Fault::new(Code::Kernel, message)
+        }
     }
 
     /// One reference lost.
     pub fn lost(r: &Reference, why: impl Into<String>) -> Fault {
         Fault::all_lost(vec![LostReference {
-            kind: r.kind.key(),
+            kind: r.kind,
             name: r.name.clone(),
             label: r.label.clone(),
             why: why.into(),
+            candidates: Vec::new(),
         }])
     }
 
@@ -105,7 +110,7 @@ impl Fault {
                 } else {
                     format!("{} (`{}`)", l.label, l.name)
                 };
-                format!("{} {what}: {}", l.kind, l.why)
+                format!("{} {what}: {}", l.kind.key(), l.why)
             })
             .collect();
         Fault {
@@ -115,6 +120,7 @@ impl Fault {
                 lost.len(),
                 each.join("; ")
             ),
+            hint: None,
             lost,
         }
     }

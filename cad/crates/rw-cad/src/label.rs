@@ -3,10 +3,12 @@
 //! The words come from the shape as it is, not from the kernel's name: which
 //! feature made a face, whether it is flat or round, and where it looks.
 
+use rw_part::document::RefKind;
 use solidcraft_doc::persistent_name::{Base, FaceName, Role, Suffix};
-use solidcraft_doc::{ModelBody, naming};
+use solidcraft_doc::{ModelBody, ModelState, naming};
 use solidcraft_kernel::{self as kernel, FaceSurface};
 
+use crate::names::{Index, Spot};
 use crate::vector::{V3, from_vec3};
 
 /// The words of every face of `body`, in face order. `title` gives a feature's
@@ -80,6 +82,38 @@ fn tidy(x: f64) -> String {
         "0".to_owned()
     } else {
         text.to_owned()
+    }
+}
+
+/// The words for the face, edge or corner at `spot`.
+pub fn spot(
+    state: &ModelState,
+    index: &Index,
+    kind: RefKind,
+    (b, i): Spot,
+    title: &dyn Fn(u64) -> Option<String>,
+) -> String {
+    let (words, named) = (faces(&state.bodies[b], title), &index.bodies[b]);
+    let of = |f: usize| words[f].as_str();
+    match kind {
+        RefKind::Face => words[i].clone(),
+        RefKind::Edge => match named.edges.get(i) {
+            Some(Some(e)) => edge(e.faces.map(of)),
+            _ => String::new(),
+        },
+        RefKind::Vertex => vertex(&named.corner_faces(i).map(of).collect::<Vec<_>>()),
+        _ => String::new(),
+    }
+}
+
+/// The words for the body `name`, `f6` or `f6.2`, from the name of its feature.
+pub fn body(name: &str, title: Option<&str>) -> String {
+    let Some(title) = title else {
+        return name.to_owned();
+    };
+    match name.split_once('.') {
+        Some((_, n)) => format!("{title}, body {n}"),
+        None => title.to_owned(),
     }
 }
 

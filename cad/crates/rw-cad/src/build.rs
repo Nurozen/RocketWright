@@ -14,11 +14,13 @@ use rw_part::document::{
     Feature, FeatureKind as Kind, FieldType, FieldValue, PartDoc, QuantityKind, RefKind, Reference,
 };
 use rw_part::mesh::MeshFile;
+use rw_part::worker::Candidate;
 use serde_json::{Map, Value};
 use solidcraft_doc as kdoc;
 use solidcraft_doc::{Document, FeatureKind, Model, ModelState, Touching};
 
 use crate::fault::{Code, Fault, each};
+use crate::label;
 use crate::names::{History, Index};
 use crate::place::{Frame, Line, Made, Scene, through};
 use crate::record::{self, Bodies};
@@ -122,7 +124,10 @@ pub fn build(doc: &PartDoc, values: &BTreeMap<String, f64>, clock: &dyn Fn() -> 
         let status = if f.suppressed {
             Status::Suppressed
         } else {
-            b.feature(i, f).map_or_else(Status::Failed, |()| Status::Ok)
+            match b.feature(i, f) {
+                Ok(()) => Status::Ok,
+                Err(fault) => Status::Failed(b.with_candidates(fault)),
+            }
         };
         b.status.insert(f.id.clone(), status.clone());
         outcomes.push(Outcome {
@@ -181,6 +186,9 @@ pub fn operands(
         Ok((built.index.bodies[b].name.clone(), built.mesh(b, chord)?))
     })
 }
+
+/// The most things offered in the place of a lost one.
+const OFFERED: usize = 3;
 
 /// Every reference a feature holds.
 fn references(f: &Feature) -> Vec<Reference> {
@@ -254,6 +262,22 @@ impl Builder<'_> {
                 None => Ok(()),
             },
         }
+    }
+
+    /// Adds to each lost reference what it may have become, on the model the
+    /// feature was refused on.
+    fn with_candidates(&self, mut fault: Fault) -> Fault {
+        let title = |n: u64| Some(self.doc.feature(self.history.ids.get(&n)?)?.name.clone());
+        for l in &mut fault.lost {
+            let like = self.index.alike(l.kind, &l.name);
+            l.candidates = (like.into_iter().take(OFFERED))
+                .map(|(spot, name)| Candidate {
+                    name: name.to_owned(),
+                    label: label::spot(&self.state, &self.index, l.kind, spot, &title),
+                })
+                .collect();
+        }
+        fault
     }
 
     /// Refuses a feature that uses one that is not there.

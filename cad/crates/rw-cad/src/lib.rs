@@ -7,7 +7,8 @@
 pub mod build;
 pub mod fault;
 mod label;
-mod names;
+mod look;
+pub mod names;
 pub mod place;
 pub mod record;
 pub mod result;
@@ -70,18 +71,4 @@ pub fn cube_volume(edge_mm: f64) -> Result<f64, String> {
     }
     let mass = kernel::measure_mass(&cube).map_err(|e| e.to_string())?;
     Ok(mass.volume)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_pin_names_the_version_that_was_built() {
-        let v = kernel_versions();
-        assert_eq!(v.pin_tag.strip_prefix('v'), Some(v.solidcraft));
-        assert_eq!(v.pin_commit.len(), 40);
-        assert!(!v.solidcore.is_empty());
-        assert_eq!(v.pin(), format!("{}@{}", v.pin_tag, v.pin_commit));
-    }
 }
