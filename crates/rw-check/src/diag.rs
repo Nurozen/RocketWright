@@ -35,6 +35,7 @@ codes! {
     W_FIN_TAB_SHORT = "RW-W150", "fin-tab-short", Warning, "A fin tab is shallower than the body wall, so it does not reach through it.";
     W_PART_PENDING = "RW-W151", "part-not-built", Warning, "A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing.";
     W_PART_DRAG = "RW-W152", "part-drag", Warning, "A custom part is placed on the outside of the airframe, and its drag is not modelled.";
+    W_MOUNT_PENDING = "RW-W153", "part-mount-pending", Warning, "What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it.";
     W_NO_DEPLOYMENT = "RW-W250", "recovery-never-deploys", Warning, "A parachute or streamer deploys in no configuration: its event is `never` everywhere, or `ejection` with only plugged motors (no `delay`).";
 }
 

@@ -127,6 +127,7 @@ codes! {
     E_PART_UNKNOWN = "RW-E080", "part-unknown", Error, "A `part` component names a part document that is not in the project.";
     E_PART_PARAM = "RW-E081", "part-param-unknown", Error, "A `part` component gives a value to a parameter its document does not have.";
     E_PART_CYCLE = "RW-E082", "part-place-cycle", Error, "A `part` component is made with a component whose place depends on the part itself.";
+    E_MOUNT = "RW-E083", "part-mount-invalid", Error, "A `part` component's `mount` cannot be followed: it names a frame, a component or a face that is not there, something whose place depends on the part itself, or `attach` says the same thing.";
     E_FEED_GRAPH = "RW-E200", "feed-graph-invalid", Error, "A liquid engine's feed graph is inconsistent: an edge names an unknown node, a tank node names a component that is not a `tank`, the graph has no single `engine` node, or a tank has no open path to the engine.";
     E_ENGINE_INPUT = "RW-E201", "engine-input-invalid", Error, "A liquid engine input is out of range (a pressure, thrust, ratio, or volume that must be positive is not; a fraction outside 0..1; a tank fill larger than the tank; a node `volume` that disagrees with its tank geometry).";
     W_UNKNOWN_FIELD = "RW-W001", "unknown-field", Warning, "A key is not part of the schema and is ignored.";

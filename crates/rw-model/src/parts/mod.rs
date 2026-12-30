@@ -20,15 +20,17 @@
 //! a row stale on another machine.
 
 mod lock;
+mod mount;
 mod placed;
 mod resolve;
 
 use std::collections::BTreeMap;
 
-pub use lock::{HEADER, LOCK_FORMAT, LockedParam, LockedPart, PartLock};
+pub use lock::{HEADER, LOCK_FORMAT, LockedFace, LockedParam, LockedPart, PartLock};
+pub(crate) use mount::{Attached, mount};
 pub(crate) use placed::{Known, Look, place, place_order};
 pub use resolve::{
-    Order, Overrides, PartUse, PartValues, Resolver, Rocket, evaluate, order, used_by,
+    FaceUse, Order, Overrides, PartUse, PartValues, Resolver, Rocket, evaluate, order, used_by,
 };
 
 use crate::types::PartRow;
@@ -99,6 +101,8 @@ pub fn rounded(x: f64, digits: usize) -> f64 {
     text.parse::<f64>().unwrap_or(x) + 0.0
 }
 
+#[cfg(test)]
+mod mount_tests;
 #[cfg(test)]
 mod placed_tests;
 #[cfg(test)]

@@ -286,3 +286,45 @@ fn the_box_is_that_of_every_copy() {
     assert_close("volume", c.volume, 2.0 * strip().volume(), 1e-12);
     assert_eq!((c.wetted_area, c.planform_area), (0.0, 0.0));
 }
+
+fn mounted(turn: Value, at: [f64; 3]) -> Value {
+    json!({ "mount": {
+        "on": "carrier", "at": "f7", "status": "current", "pose": { "turn": turn, "at": at }
+    } })
+}
+
+#[test]
+fn a_mounted_part_is_turned_whole() {
+    // Across the rocket: its length along y, so its moments about x and y
+    // change places.
+    let b = strip();
+    let pose = mounted(json!([[0, -1, 0], [1, 0, 0], [0, 0, 1]]), [0.6, 0.03, 0.0]);
+    let m = placed(part(strip_solid(), pose), |_| {});
+    let [xx, yy, zz] = b.inertia().map(|i| i * RHO);
+    let want = [[yy, 0.0, 0.0], [0.0, xx, 0.0], [0.0, 0.0, zz]];
+    assert_body(&m, RHO * b.volume(), [0.577, 0.1, 0.0], want);
+    let (g, _) = build(&m);
+    let c = &g.components[1];
+    for (got, want) in [
+        (c.bbox.min, [0.574, 0.04, -0.004]),
+        (c.bbox.max, [0.58, 0.16, 0.004]),
+    ] {
+        for k in 0..3 {
+            assert!((got[k] - want[k]).abs() < 1e-12, "{:?}", c.bbox);
+        }
+    }
+
+    // A mount that turns it about the rocket is the roll that does.
+    let mut six = [xx / RHO, yy / RHO, zz / RHO, 0.0, 0.0, 0.0];
+    six[3] = 0.2 * six[0];
+    six[5] = 0.1 * six[0];
+    let shape = |more: Value| part(solid(b.volume(), b.center(), six, &b), more);
+    let rolled = placed(shape(json!({})), |p| {
+        p["radial"] = json!(0.05);
+        p["roll"] = json!(FRAC_PI_2);
+    });
+    let pose = mounted(json!([[1, 0, 0], [0, 0, -1], [0, 1, 0]]), [0.49, 0.0, 0.05]);
+    let want = body_of(&rolled);
+    let m = placed(shape(pose), |_| {});
+    assert_body(&m, want.mass, want.cg, want.inertia);
+}

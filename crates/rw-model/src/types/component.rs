@@ -701,6 +701,72 @@ pub struct CustomPart {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-ui-group" = "Mass"))]
     pub mass: Option<QMass>,
+    /// Joins a frame of the part to a frame of what it sits on. `attach` still
+    /// says which tube the part is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-ui-group" = "Attachment"))]
+    pub mount: Option<Mount>,
+}
+
+/// `mount = { frame = "f7", on = "carrier.f9", offset = { z = "0.2 mm" }, turn,
+/// flip }`: the part's frame comes to lie on the other one, then is moved,
+/// turned and flipped in it. The patterns of `instances` and `attach.spin` then
+/// turn the whole about the rocket's axis.
+///
+/// The x axis of a component's own frames points aft. The z axis points up for
+/// `fore`, `mid`, `aft` and `axis`, which are on the component's axis, out of
+/// the surface for `outer`, and towards the axis for `bore`.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct Mount {
+    /// The part's side: the id of a mate frame of the document, or `fore`,
+    /// `mid`, `aft` or `axis`. By default the point `attach.at`, with the
+    /// part's own axes; with `on` and no `attach.at`, `fore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<String>,
+    /// The other side. By default the anchor `attach.to` names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<MountTarget>,
+    /// Moves the part along the axes of the other frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<MountOffset>,
+    /// Turns the part about the z axis of the other frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<QAngle>,
+    /// Turns the part half round about its frame's x axis, so that the two z
+    /// axes point against each other: two faces that touch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum MountTarget {
+    /// `<id>.<frame>`: `fore`, `mid`, `aft`, `axis`, `bore` or `outer`, or the
+    /// id of a mate frame of another custom part.
+    Frame(#[schemars(extend("pattern" = r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$"))] String),
+    Face(MountFace),
+}
+
+/// A face of a component that is no custom part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct MountFace {
+    #[schemars(extend("pattern" = ID_PATTERN))]
+    pub component: String,
+    /// Its lasting name.
+    pub face: String,
+    /// The face in words, as it was when it was picked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct MountOffset {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<QLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<QLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<QLength>,
 }
 
 /// Default anchor kind of each named anchor.

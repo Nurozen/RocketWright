@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rw_units::{DimKind, parse_quantity};
 use serde_json::Value;
 
-use super::placed::{look_in, shape_digest};
+use super::placed::{look_in, shape_digest, solid_digest};
 use super::{KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_COMPONENT, USES_PART, digest};
 use crate::eval::eval_with_parts;
 use crate::expr::{self, ExprError, ExprErrorKind, Resolve, Roots, Scope, Val};
@@ -149,6 +149,9 @@ impl Rocket {
                 open.extend(c.parent.as_deref());
                 let on = c.attach.as_ref().and_then(|a| a.to.split_once('.'));
                 open.extend(on.map(|(id, _)| id));
+                if let EvalShape::Part(p) = &c.shape {
+                    open.extend(p.mount.as_ref().map(|m| m.on.as_str()));
+                }
             }
         }
         out.remove(&used.id());
@@ -158,14 +161,41 @@ impl Rocket {
     /// Every part of `lock` at its default values, as an evaluation has them.
     #[must_use]
     pub fn parts(&self, lock: &PartLock) -> BTreeMap<String, EvalPart> {
-        evaluate(lock, &mut Scope::new(&self.value), &self.components)
+        evaluate(lock, &mut self.scope(), &self.components)
+    }
+
+    fn scope(&self) -> Scope<'_> {
+        let mut scope = Scope::new(&self.value);
+        let parents = self.components.iter();
+        scope.set_parents(
+            (parents.filter_map(|c| Some((c.id.clone(), c.parent.clone()?)))).collect(),
+        );
+        scope
+    }
+
+    /// The faces parts are mounted on, each once.
+    #[must_use]
+    pub fn faces(&self) -> Vec<FaceUse> {
+        let mounts = self.placed().filter_map(|(_, p)| p.mount.as_ref());
+        let mut out: Vec<FaceUse> = (mounts.filter(|m| m.face))
+            .filter_map(|m| {
+                Some(FaceUse {
+                    component: m.on.clone(),
+                    face: m.at.clone(),
+                    key: solid_digest(&|id| look_in(&self.components, id), &m.on)?,
+                })
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     /// One use of a part, and what its key is made from.
     #[must_use]
     pub fn part(&self, lock: &PartLock, used: &PartUse) -> (EvalPart, BTreeMap<String, String>) {
         let shape = |id: &str| shape_digest(&|id| look_in(&self.components, id), id);
-        let mut scope = Scope::new(&self.value);
+        let mut scope = self.scope();
         let mut resolver = Resolver::new(lock, &mut scope, &shape);
         let part = resolver.look_up(&used.document, &used.values);
         let inputs = resolver.inputs(&used.document, &used.values);
@@ -180,12 +210,22 @@ impl Rocket {
         overrides: &Overrides,
         fields: impl IntoIterator<Item = (&'f str, DimKind)>,
     ) -> Vec<Result<f64, ExprError>> {
-        let mut scope = Scope::new(&self.value);
+        let mut scope = self.scope();
         let mut values = PartValues::new(&part.params, overrides, &mut scope);
         (fields.into_iter())
             .map(|(text, dim)| values.value(text, dim))
             .collect()
     }
+}
+
+/// A face a part is mounted on, which the lock has a row for
+/// ([`PartLock::face`]) once somebody has measured the solid.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FaceUse {
+    pub component: String,
+    pub face: String,
+    /// Names the solid as it is now: what shapes it and what cuts it.
+    pub key: String,
 }
 
 /// The use a component makes of its part.

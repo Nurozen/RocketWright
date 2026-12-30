@@ -10,7 +10,7 @@
     {
       "name": "component_add",
       "title": "Add component",
-      "input": "sha256:798ca32cc4ee98270c66f2179d03a72caeabb97bedd0a9e2b589dd274fdd6e39",
+      "input": "sha256:029329cbcec73bbe0bcacf23d362bb9893dc5e8c024fbc8ee25cb8ec0b7532ba",
       "output": "sha256:581eb699e5981eb6ef61f7a9237efaa08d23c25d9aad1f806c0e26467fbe0375"
     },
     {
@@ -107,7 +107,7 @@
       "name": "model_get",
       "title": "Read model",
       "input": "sha256:6e0cc4f399c735c8daf645d19b095ab5dc8301ba01b6303d9134945cbf94c3b0",
-      "output": "sha256:116a15d53ceeda426dcd97589c05362797f8cb3a883d8a5e9ad03e5886f9fbdb"
+      "output": "sha256:8ec122431eba4450c1e192a0db0458fcfc9f4583428162b420ef77b13efb4f55"
     },
     {
       "name": "model_patch",

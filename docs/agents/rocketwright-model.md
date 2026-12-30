@@ -299,6 +299,8 @@ offset = "= max(c.body.length / 2 - 20 mm, 0)"
 
 - Refs: `params.<name>` (the param's value) and `c.<id>.<field>` (another
   component's *input* field, never an evaluated output such as its station).
+- In a `type = "part"` component, `parent` is the component in its `attach.to`:
+  `parent.length`, and `parent.bore`, the inside diameter of a tube or ring.
 - Operators `+ - * / ^` and parentheses; functions `min`, `max`, `clamp`,
   `abs`, `sqrt`; the constant `pi`.
 - Dimensions must agree: `40 mm + 1 kg` is `RW-E043`. A bare `0` matches any
@@ -1271,6 +1273,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E080` | `part-unknown` | error | A `part` component names a part document that is not in the project. |
 | `RW-E081` | `part-param-unknown` | error | A `part` component gives a value to a parameter its document does not have. |
 | `RW-E082` | `part-place-cycle` | error | A `part` component is made with a component whose place depends on the part itself. |
+| `RW-E083` | `part-mount-invalid` | error | A `part` component's `mount` cannot be followed: it names a frame, a component or a face that is not there, something whose place depends on the part itself, or `attach` says the same thing. |
 | `RW-E100` | `no-reference-diameter` | error | The model has no reference diameter, so stability margins cannot be computed. |
 | `RW-E101` | `unstable` | error | The CP is forward of the CG at liftoff or during the burn (negative stability margin). |
 | `RW-E150` | `coupler-fit` | error | A coupler or shoulder is wider than the inner diameter of the tube it slides into. |
@@ -1304,6 +1307,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-W150` | `fin-tab-short` | warning | A fin tab is shallower than the body wall, so it does not reach through it. |
 | `RW-W151` | `part-not-built` | warning | A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing. |
 | `RW-W152` | `part-drag` | warning | A custom part is placed on the outside of the airframe, and its drag is not modelled. |
+| `RW-W153` | `part-mount-pending` | warning | What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it. |
 | `RW-W210` | `fluid-model-missing` | warning | A liquid engine has no `fluid_model`, so its tank and feed analysis cannot run (missing input). |
 | `RW-W211` | `feed-bc-missing` | warning | A feed-graph edge has no boundary condition `bc` (open, closed, check_valve, orifice) (missing input). |
 | `RW-W212` | `engine-input-missing` | warning | A liquid engine lacks an input its design needs (nozzle area ratio or exit pressure, L*, contraction ratio, injector pressure drop, or a tank's fluid, pressure, pressurant, geometry, or fill) (missing input). |

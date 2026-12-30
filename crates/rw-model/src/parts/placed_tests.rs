@@ -31,11 +31,11 @@ fn two() -> String {
     format!("{ROCKET}{TWO}")
 }
 
-fn at<'m>(m: &'m EvaluatedModel, id: &str) -> &'m EvalComponent {
+pub(super) fn at<'m>(m: &'m EvaluatedModel, id: &str) -> &'m EvalComponent {
     m.components.iter().find(|c| c.id == id).unwrap()
 }
 
-fn placed<'m>(m: &'m EvaluatedModel, id: &str) -> &'m PlacedPart {
+pub(super) fn placed<'m>(m: &'m EvaluatedModel, id: &str) -> &'m PlacedPart {
     match &at(m, id).shape {
         EvalShape::Part(p) => p,
         other => panic!("{other:?}"),
@@ -44,7 +44,7 @@ fn placed<'m>(m: &'m EvaluatedModel, id: &str) -> &'m PlacedPart {
 
 /// `lock` with the row each placed part of `text` waits for, `long` metres
 /// long.
-fn filled(text: &str, mut lock: PartLock, long: f64) -> PartLock {
+pub(super) fn filled(text: &str, mut lock: PartLock, long: f64) -> PartLock {
     // One at a time: a row may move what the next one is made with.
     for _ in 0..8 {
         let m = model(text, &lock);
@@ -62,7 +62,7 @@ fn filled(text: &str, mut lock: PartLock, long: f64) -> PartLock {
     lock
 }
 
-fn codes(m: &EvaluatedModel) -> Vec<(&str, &str)> {
+pub(super) fn codes(m: &EvaluatedModel) -> Vec<(&str, &str)> {
     (m.diagnostics.iter())
         .map(|d| (d.code.as_str(), d.path.as_deref().unwrap_or_default()))
         .collect()
@@ -231,7 +231,7 @@ fn a_stated_mass_needs_no_material() {
 }
 
 /// A clamp made with the tube `body`, and one made with a sled of the rocket.
-fn made_with(uses: &str) -> LockedPart {
+pub(super) fn made_with(uses: &str) -> LockedPart {
     LockedPart {
         document: "c".repeat(64),
         uses: vec![uses.into()],

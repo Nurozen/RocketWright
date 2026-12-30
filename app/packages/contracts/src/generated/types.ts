@@ -1099,6 +1099,11 @@ export interface CustomPart {
    * is the mass of all copies together.)
    */
   mass?: (string | 0) | null;
+  /**
+   * Joins a frame of the part to a frame of what it sits on. `attach` still
+   * says which tube the part is in.
+   */
+  mount?: Mount | null;
 }
 
 export type DeployEvent = "ejection" | "apogee" | "altitude" | "timer" | "never";
@@ -1650,6 +1655,31 @@ export interface EvalMotorMount {
    * The substituted generic curve is accepted (no `RW-W103`).
    */
   accept_substitution?: boolean;
+}
+
+/**
+ * What a frame of the part is joined to, and where that puts the part.
+ */
+export interface EvalMount {
+  /**
+   * The component the part sits on.
+   */
+  on: string;
+  /**
+   * The frame there, or the lasting name of the face.
+   */
+  at: string;
+  /**
+   * True when `at` names a face.
+   */
+  face?: boolean;
+  status: MountStatus;
+  /**
+   * Takes a point of the part to where it is before the component's own
+   * roll and its copies. Only while `status` is `current`; without it the
+   * part sits where `attach` alone puts it.
+   */
+  pose?: PartPose | null;
 }
 
 export interface EvalOverride {
@@ -3553,6 +3583,67 @@ export type MotorSource =
     };
 
 /**
+ * `mount = { frame = "f7", on = "carrier.f9", offset = { z = "0.2 mm" }, turn,
+ * flip }`: the part's frame comes to lie on the other one, then is moved,
+ * turned and flipped in it. The patterns of `instances` and `attach.spin` then
+ * turn the whole about the rocket's axis.
+ *
+ * The x axis of a component's own frames points aft. The z axis points up for
+ * `fore`, `mid`, `aft` and `axis`, which are on the component's axis, out of
+ * the surface for `outer`, and towards the axis for `bore`.
+ */
+export interface Mount {
+  /**
+   * The part's side: the id of a mate frame of the document, or `fore`,
+   * `mid`, `aft` or `axis`. By default the point `attach.at`, with the
+   * part's own axes; with `on` and no `attach.at`, `fore`.
+   */
+  frame?: string | null;
+  /**
+   * The other side. By default the anchor `attach.to` names.
+   */
+  on?: MountTarget | null;
+  /**
+   * Moves the part along the axes of the other frame.
+   */
+  offset?: MountOffset | null;
+  /**
+   * Turns the part about the z axis of the other frame.
+   */
+  turn?: (string | 0) | null;
+  /**
+   * Turns the part half round about its frame's x axis, so that the two z
+   * axes point against each other: two faces that touch.
+   */
+  flip?: boolean;
+}
+
+/**
+ * A face of a component that is no custom part.
+ */
+export interface MountFace {
+  component: string;
+  /**
+   * Its lasting name.
+   */
+  face: string;
+  /**
+   * The face in words, as it was when it was picked.
+   */
+  label?: string | null;
+}
+
+export interface MountOffset {
+  x?: (string | 0) | null;
+  y?: (string | 0) | null;
+  z?: (string | 0) | null;
+}
+
+export type MountStatus = "current" | "pending" | "invalid";
+
+export type MountTarget = string | MountFace;
+
+/**
  * A motor placed in a mount for one configuration.
  */
 export interface MountedMotor {
@@ -4728,6 +4819,24 @@ export interface PartParam {
   resolved?: number | null;
 }
 
+/**
+ * A rigid turn and move: a point `p` goes to `turn` times `p`, plus `at`.
+ */
+export interface PartPose {
+  /**
+   * Row by row.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  turn: [[number, number, number], [number, number, number], [number, number, number]];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  at: [number, number, number];
+}
+
 export interface PartRefusal {
   /**
    * `op`: an op is wrong or names something that is not there, and nothing
@@ -4931,6 +5040,10 @@ export interface PlacedPart {
    * in its place.
    */
   solid?: PartSolid | null;
+  /**
+   * Where `mount` puts it, for a component that has one.
+   */
+  mount?: EvalMount | null;
 }
 
 /**

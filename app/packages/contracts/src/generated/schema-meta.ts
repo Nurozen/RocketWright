@@ -499,6 +499,10 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
         "uiGroup": "Mass",
         "unitDimension": "mass",
         "expr": true
+      },
+      "mount": {
+        "uiGroup": "Attachment",
+        "ref": "Mount"
       }
     }
   },
@@ -1448,6 +1452,30 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       }
     }
   },
+  "Mount": {
+    "fields": {
+      "turn": {
+        "unitDimension": "angle",
+        "expr": true
+      }
+    }
+  },
+  "MountOffset": {
+    "fields": {
+      "x": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "y": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "z": {
+        "unitDimension": "length",
+        "expr": true
+      }
+    }
+  },
   "MountedMotor": {
     "fields": {
       "x_fore": {
@@ -1539,6 +1567,13 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
   "PartFrame": {
     "fields": {
       "origin": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "PartPose": {
+    "fields": {
+      "at": {
         "unitDimension": "length"
       }
     }

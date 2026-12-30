@@ -1799,6 +1799,98 @@
       ],
       "description": "A mate frame. Its y axis is `z` cross `x`."
     },
+    "EvalMount": {
+      "type": "object",
+      "properties": {
+        "on": {
+          "type": "string",
+          "description": "The component the part sits on."
+        },
+        "at": {
+          "type": "string",
+          "description": "The frame there, or the lasting name of the face."
+        },
+        "face": {
+          "type": "boolean",
+          "description": "True when `at` names a face."
+        },
+        "status": {
+          "$ref": "#/$defs/MountStatus"
+        },
+        "pose": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartPose"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Takes a point of the part to where it is before the component's own\nroll and its copies. Only while `status` is `current`; without it the\npart sits where `attach` alone puts it."
+        }
+      },
+      "required": [
+        "on",
+        "at",
+        "status"
+      ],
+      "description": "What a frame of the part is joined to, and where that puts the part."
+    },
+    "MountStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "current"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "The part, the part it sits on, or the face it sits on is not worked out\nfor what the project says now."
+        },
+        {
+          "type": "string",
+          "const": "invalid",
+          "description": "The mount names what is not there."
+        }
+      ]
+    },
+    "PartPose": {
+      "type": "object",
+      "properties": {
+        "turn": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Row by row."
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        }
+      },
+      "required": [
+        "turn",
+        "at"
+      ],
+      "description": "A rigid turn and move: a point `p` goes to `turn` times `p`, plus `at`."
+    },
     "PlacedPart": {
       "type": "object",
       "properties": {
@@ -1843,6 +1935,17 @@
             }
           ],
           "description": "What was built, only when it is current. No older number is ever shown\nin its place."
+        },
+        "mount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvalMount"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where `mount` puts it, for a component that has one."
         }
       },
       "required": [
