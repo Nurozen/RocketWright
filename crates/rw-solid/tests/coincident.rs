@@ -195,6 +195,7 @@ fn fin_wedge_tab_from_under_the_tips_leading_edge_is_one_checked_solid() {
                 name: &s.name,
                 solid: &mesh,
                 offset_mm: [0.0; 3],
+                colors: &[],
             };
             let meta = ThreeMfMeta {
                 title: "kit",

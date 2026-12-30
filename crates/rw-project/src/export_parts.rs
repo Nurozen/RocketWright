@@ -828,6 +828,7 @@ fn threemf_bytes(
                 name,
                 solid: mesh,
                 offset_mm: *offset,
+                colors: &[],
             },
         )
         .collect();

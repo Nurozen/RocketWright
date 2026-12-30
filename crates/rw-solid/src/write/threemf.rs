@@ -13,6 +13,7 @@
 //! vertex sees it: a slicer does that, and so judges the file by the welded
 //! mesh. A solid that fails either is an error, not a file.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::error::{SolidError, SolidErrorKind};
@@ -61,6 +62,9 @@ pub struct ThreeMfObject<'a> {
     pub solid: &'a MeshSolid,
     /// Where the build item puts the object on the bed, millimetres.
     pub offset_mm: [f64; 3],
+    /// The colour of each triangle, sRGB, in the order of the triangles; empty
+    /// for an object without colours.
+    pub colors: &'a [[u8; 3]],
 }
 
 /// The metadata of a 3MF file.
@@ -85,6 +89,12 @@ pub struct ThreeMfMeta<'a> {
 /// A failure is a [`SolidErrorKind::CheckFailed`] whose message names the
 /// object; no component is set, for the caller to name. No objects, or an
 /// offset that is not finite, is a [`SolidErrorKind::InvalidRequest`].
+///
+/// Colours are written as the base materials of the core specification, one
+/// table for the file, which every reader knows and none has to use. An object
+/// has its most frequent colour as its own, and the triangles of another name
+/// theirs. A file without colours has no table, and is as it was before there
+/// were any.
 /// cite: n/a file format encoding (3MF core specification), no physics
 pub fn threemf_model(
     objects: &[ThreeMfObject<'_>],
@@ -122,10 +132,27 @@ pub fn threemf_model(
     }
 
     out.push_str("<resources>\n");
+    let palette: BTreeSet<[u8; 3]> = (objects.iter().flat_map(|o| o.colors).copied()).collect();
+    let base = |c: &[u8; 3]| palette.range(..*c).count();
+    // The objects have the numbers from 1.
+    let table = objects.len() + 1;
+    if !palette.is_empty() {
+        let _ = writeln!(out, "<basematerials id=\"{table}\">");
+        for [r, g, b] in &palette {
+            let hex = format!("#{r:02X}{g:02X}{b:02X}");
+            let _ = writeln!(out, "<base name=\"{hex}\" displaycolor=\"{hex}\"/>");
+        }
+        out.push_str("</basematerials>\n");
+    }
     for (n, object) in objects.iter().enumerate() {
         let _ = write!(out, "<object id=\"{}\" type=\"model\" name=\"", n + 1);
         escape_into(&mut out, object.name);
-        out.push_str("\">\n<mesh>\n<vertices>\n");
+        out.push('"');
+        let most = most_frequent(object.colors);
+        if let Some(c) = &most {
+            let _ = write!(out, " pid=\"{table}\" pindex=\"{}\"", base(c));
+        }
+        out.push_str(">\n<mesh>\n<vertices>\n");
         for [x, y, z] in &object.solid.positions {
             out.push_str("<vertex x=\"");
             number_into(&mut out, *x);
@@ -136,8 +163,13 @@ pub fn threemf_model(
             out.push_str("\"/>\n");
         }
         out.push_str("</vertices>\n<triangles>\n");
-        for [a, b, c] in &object.solid.triangles {
-            let _ = writeln!(out, "<triangle v1=\"{a}\" v2=\"{b}\" v3=\"{c}\"/>");
+        for (t, [a, b, c]) in object.solid.triangles.iter().enumerate() {
+            let _ = write!(out, "<triangle v1=\"{a}\" v2=\"{b}\" v3=\"{c}\"");
+            let color = object.colors.get(t);
+            if let Some(c) = color.filter(|c| most.as_ref() != Some(*c)) {
+                let _ = write!(out, " pid=\"{table}\" p1=\"{}\"", base(c));
+            }
+            out.push_str("/>\n");
         }
         out.push_str("</triangles>\n</mesh>\n</object>\n");
     }
@@ -172,6 +204,16 @@ pub fn threemf_model(
     })
 }
 
+/// The colour most triangles have, and of several the first in order.
+fn most_frequent(colors: &[[u8; 3]]) -> Option<[u8; 3]> {
+    let mut count: BTreeMap<[u8; 3], usize> = BTreeMap::new();
+    for c in colors {
+        *count.entry(*c).or_default() += 1;
+    }
+    let most = count.values().max().copied()?;
+    count.into_iter().find(|(_, n)| *n == most).map(|(c, _)| c)
+}
+
 /// The three parts of a 3MF package around `model_xml`, in the order they
 /// are written: the content types, the package relationships, the model.
 /// cite: n/a file format encoding (Open Packaging Conventions), no physics
@@ -196,6 +238,12 @@ fn check_object(object: &ThreeMfObject<'_>) -> Result<(), SolidError> {
         return Err(SolidError::new(
             SolidErrorKind::InvalidRequest,
             "the offset on the bed is not finite",
+        ));
+    }
+    if !object.colors.is_empty() && object.colors.len() != solid.triangles.len() {
+        return Err(SolidError::new(
+            SolidErrorKind::InvalidRequest,
+            "there is not one colour for each triangle",
         ));
     }
     check_closed(&solid.positions, &solid.triangles)?;
@@ -419,6 +467,7 @@ mod tests {
     }
 
     /// An object as read back from the file.
+    #[derive(Debug, PartialEq)]
     struct Read {
         id: String,
         name: String,
@@ -432,6 +481,7 @@ mod tests {
             .one("resources")
             .children
             .iter()
+            .filter(|c| c.name != "basematerials")
             .map(|object| {
                 assert_eq!(object.name, "object");
                 assert_eq!(object.child_names(), ["mesh"]);
@@ -462,6 +512,28 @@ mod tests {
                     positions,
                     triangles,
                 }
+            })
+            .collect()
+    }
+
+    /// The colour of every triangle of every object, as a reader works it out.
+    fn read_colors(model: &El) -> Vec<Vec<String>> {
+        let table = model.one("resources").one("basematerials");
+        let bases = table.all("base");
+        let color = |of: &El, index: &str| {
+            assert_eq!(of.attr("pid"), table.attr("id"));
+            let base = bases[of.attr(index).parse::<usize>().unwrap()];
+            assert_eq!(base.attr("name"), base.attr("displaycolor"));
+            base.attr("displaycolor").to_owned()
+        };
+        (model.one("resources").all("object").iter())
+            .map(|o| {
+                (o.one("mesh").one("triangles").children.iter())
+                    .map(|t| match t.attrs.iter().any(|(k, _)| k == "pid") {
+                        true => color(t, "p1"),
+                        false => color(o, "pindex"),
+                    })
+                    .collect()
             })
             .collect()
     }
@@ -513,6 +585,7 @@ mod tests {
             name,
             solid,
             offset_mm,
+            colors: &[],
         }
     }
 
@@ -769,6 +842,54 @@ mod tests {
             assert_eq!(signed_volume(&got.positions, &got.triangles), want.volume);
             assert_eq!(bounds(&got.positions).unwrap(), want.bbox);
         }
+    }
+
+    #[test]
+    fn threemf_colors_read_back_for_every_triangle() {
+        let boxed = box_solid([0.0; 3], [10.0, 20.0, 30.0]);
+        let other = box_solid([50.0, 0.0, 0.0], [5.0; 3]);
+        let (white, amber, black) = ([0xf4, 0xf4, 0xf0], [0xff, 0xb0, 0x00], [0, 0, 0]);
+        let mut colors = vec![white; boxed.triangles.len()];
+        colors[3] = amber;
+        colors[7] = amber;
+        colors[8] = black;
+        let one = vec![amber; other.triangles.len()];
+        let objects = [
+            ThreeMfObject {
+                colors: &colors,
+                ..object("strip", &boxed, [0.0; 3])
+            },
+            ThreeMfObject {
+                colors: &one,
+                ..object("lamp", &other, [0.0; 3])
+            },
+        ];
+        let file = threemf_model(&objects, &META).unwrap();
+        let model = parse(&file.text);
+        let hex = |[r, g, b]: [u8; 3]| format!("#{r:02X}{g:02X}{b:02X}");
+        let want = [&colors, &one].map(|c| c.iter().map(|c| hex(*c)).collect::<Vec<_>>());
+        assert_eq!(read_colors(&model), want);
+        // The table has a number of its own and stands before what uses it.
+        let resources = model.one("resources");
+        assert_eq!(
+            resources.child_names(),
+            ["basematerials", "object", "object"]
+        );
+        let ids: Vec<&str> = resources.children.iter().map(|c| c.attr("id")).collect();
+        assert_eq!(ids, ["3", "1", "2"]);
+        // The solids are those of the same file without colours.
+        let plain = objects.map(|o| ThreeMfObject { colors: &[], ..o });
+        let plain = threemf_model(&plain, &META).unwrap();
+        assert_eq!(read_objects(&model), read_objects(&parse(&plain.text)));
+        assert!(!plain.text.contains("pid") && !plain.text.contains("basematerials"));
+
+        let short = ThreeMfObject {
+            colors: &colors[1..],
+            ..objects[0]
+        };
+        let e = threemf_model(&[short], &META).unwrap_err();
+        assert_eq!(e.kind, SolidErrorKind::InvalidRequest);
+        assert!(e.message.contains("one colour for each triangle"), "{e}");
     }
 
     #[test]
