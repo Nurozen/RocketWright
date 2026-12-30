@@ -79,6 +79,13 @@ export const VISUAL_RUN_PATH = "/api/projects/:projectId/runs/:sim/:runId/visual
  * `provenance` `cfd`, units, and every step's columns; M5.4, R6.15).
  */
 export const CFD_RUN_PATH = "/api/projects/:projectId/runs/:sim/:runId/cfd.json" as const;
+/**
+ * One body of a custom part as triangles (`partMesh.ts`), by the key a part
+ * tool's `meshes` or a part's row names it with: the BLAKE3 of the file, so an
+ * answer never changes. 404 once the cache has let it go; building the part
+ * again brings it back. Never on a WebSocket frame.
+ */
+export const PART_MESH_PATH = "/api/projects/:projectId/parts/meshes/:key" as const;
 
 // ---- shared shapes -------------------------------------------------------------
 

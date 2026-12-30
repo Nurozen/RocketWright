@@ -637,6 +637,11 @@ fn real_session_tool_bodies() {
         "thrustcurve_search".to_string(),
         "thrustcurve_fetch".to_string(),
     ]);
+    // The part tools need a CAD worker: tests/parts.rs runs them with one.
+    let parts = mcp_tools()
+        .into_iter()
+        .filter(|d| d.name.starts_with("part_"));
+    seen.borrow_mut().extend(parts.map(|d| d.name.to_string()));
     let all: BTreeSet<String> = mcp_tools().iter().map(|d| d.name.to_string()).collect();
     assert_eq!(*seen.borrow(), all, "every registry tool is exercised");
 

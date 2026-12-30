@@ -56,6 +56,12 @@ describe("RPC params refuse unknown fields", () => {
     expect(e.message).toBe("dryRun: unknown field");
   });
 
+  it("export.file passes a custom part's id on and refuses one that is not text", () => {
+    const request = { projectId, format: "step", path: "exports/shroud.step", part: "shroud" };
+    expect(exportFileArgs(request)).toEqual({ format: "step", path: "exports/shroud.step", part: "shroud" });
+    expect(refusal(() => exportFileArgs({ ...request, part: 3 })).code).toBe("invalid_params");
+  });
+
   it("an absent (undefined) field is not a field", () => {
     const p = { name: "Rocket", location: undefined, template: undefined, other: undefined } as unknown as JsonObject;
     expect(() => checkFields("project.create", p)).not.toThrow();

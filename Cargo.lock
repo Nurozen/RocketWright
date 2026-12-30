@@ -2949,6 +2949,7 @@ dependencies = [
  "rw-model",
  "rw-motor",
  "rw-occt-sys",
+ "rw-part",
  "rw-project",
  "rw-sim",
  "rw-units",

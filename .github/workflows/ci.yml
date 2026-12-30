@@ -284,11 +284,16 @@ jobs:
         with:
           cache-key: cad
 
-      # `make cad-worker` put the worker beside this binary, where it looks.
+      # The CLI looks for the worker beside itself. It is copied there again
+      # here because the cargo cache restored above brings back target/, and
+      # with it the worker an earlier run left beside the binary.
       - name: rocketwright cad doctor
         shell: bash
+        env:
+          WORKER: ${{ steps.worker.outputs.worker }}
         run: |
           make bin-plain
+          install -m 755 "$WORKER" target/rw-plain/rw-cad-worker
           {
             echo '```'
             target/rw-plain/rocketwright cad doctor

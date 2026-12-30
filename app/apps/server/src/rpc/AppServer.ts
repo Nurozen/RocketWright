@@ -164,11 +164,22 @@ export function allowedOrigin(origin: string | undefined): boolean {
 }
 
 
+/** The CORS grant for the app's own pages on another local origin; none for any other page. */
+function corsFor(req: IncomingMessage): Record<string, string> {
+  const origin = req.headers.origin;
+  return origin !== undefined && allowedOrigin(origin) ? { "access-control-allow-origin": origin, vary: "Origin" } : {};
+}
+
 const RUN_FILE_RE = /^\/api\/projects\/([^/]+)\/runs\/([^/]+)\/([^/]+)\/(series\.csv|events\.json|engine\.json|visual\.json|cfd\.json)$/;
 const RUN_FILE_TYPE: Record<string, string> = { "series.csv": "text/csv; charset=utf-8", "events.json": "application/json", "engine.json": "application/json", "visual.json": "application/json", "cfd.json": "application/json" };
 const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 /** PNG only: the drawing's SVG could run script if opened as a page on this origin. */
 const RENDER_FILE_RE = /^\/api\/projects\/([^/]+)\/renders\/([^/]+\.png)$/;
+
+/** A mesh of a custom part, named by its hash (`PART_MESH_PATH`). */
+const PART_MESH_RE = /^\/api\/projects\/([^/]+)\/parts\/meshes\/([0-9a-f]{64})$/;
+/** Where the sidecar keeps them (`rw-project`, `cad/meshes.rs`). */
+const PART_MESH_DIR = [".rw", "cache", "parts"] as const;
 
 /** `realpath`, or `path` itself when it cannot be resolved. */
 function realpathOr(path: string): string {
@@ -410,6 +421,8 @@ export class AppServer {
     if (m !== null && req.method === "GET") return this.runFile(req, res, m[1]!, m[2]!, m[3]!, m[4]!);
     const r = RENDER_FILE_RE.exec(path);
     if (r !== null && req.method === "GET") return this.renderFile(res, r[1]!, r[2]!);
+    const mesh = PART_MESH_RE.exec(path);
+    if (mesh !== null && req.method === "GET") return this.partMesh(req, res, mesh[1]!, mesh[2]!);
     res.writeHead(404, { "content-type": "text/plain" }).end("not found");
   }
 
@@ -456,10 +469,33 @@ export class AppServer {
       res.writeHead(404, { "content-type": "text/plain" }).end("not found");
       return;
     }
-    const origin = req.headers.origin;
-    const cors: Record<string, string> = origin !== undefined && origin !== "" && allowedOrigin(origin) ? { "access-control-allow-origin": origin, vary: "Origin" } : {};
-    res.writeHead(200, { "content-type": RUN_FILE_TYPE[name]!, "cache-control": "no-store", ...cors });
+    res.writeHead(200, { "content-type": RUN_FILE_TYPE[name]!, "cache-control": "no-store", ...corsFor(req) });
     createReadStream(file).pipe(res);
+  }
+
+  /**
+   * A mesh from the sidecar's cache, as it is on disk. The page checks it
+   * against the hash it asked for, so a damaged file is found there.
+   */
+  private partMesh(req: IncomingMessage, res: ServerResponse, rawProject: string, key: string): void {
+    const cors = corsFor(req);
+    const notFound = () => void res.writeHead(404, { "content-type": "text/plain", ...cors }).end("not found");
+    let projectId: string;
+    try {
+      projectId = decodeURIComponent(rawProject);
+    } catch {
+      return notFound();
+    }
+    const p = this.projects.get(projectId);
+    if (p === undefined) return notFound();
+    // As for a drawing: a link in the folder does not lead out of it.
+    const real = realpathOr(join(p.info.dir, ...PART_MESH_DIR, `${key}.rwmesh`));
+    const stat = real.startsWith(`${join(realpathOr(p.info.dir), ...PART_MESH_DIR)}${sep}`) ? statSync(real, { throwIfNoEntry: false }) : undefined;
+    if (stat?.isFile() !== true) return notFound();
+    res.writeHead(200, { "content-type": "application/octet-stream", "content-length": stat.size, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff", ...cors });
+    createReadStream(real)
+      .on("error", () => res.destroy())
+      .pipe(res);
   }
 
   // ---- WebSocket RPC ----

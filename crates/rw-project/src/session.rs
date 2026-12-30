@@ -4,7 +4,9 @@
 //! Mutation pipeline (every mutating command, every front end):
 //!
 //! 1. **ops → apply**: `TomlStore::preview` (decor-preserving, pure);
-//! 2. **eval**: library materials merged in ([`crate::library`]);
+//! 2. **eval**: library materials merged in ([`crate::library`]), custom parts
+//!    from the part lock; parts the change leaves without a row are built
+//!    first, outside the session's lock ([`parts`]);
 //! 3. **check**: the session's [`Checker`] (`rw_check::check_static` by default);
 //! 4. **dry run** returns here: the delta, nothing written (I6);
 //! 5. **atomic write**: temp file + rename for one file; several files go
@@ -32,7 +34,7 @@ use rw_api::{
 };
 use rw_check::CheckReport;
 use rw_model::diag::{self, Diagnostic};
-use rw_model::source::{SourceKind, parse_source_with_warnings, source_kind};
+use rw_model::source::{PART_LOCK, SourceKind, parse_source_with_warnings, source_kind};
 use rw_model::{EvalOptions, EvaluatedModel, ModelValue, PatchError, PatchOp, SourceSet};
 use serde_json::Value;
 
@@ -222,6 +224,10 @@ pub struct Session {
     /// A commit failed after its journal was written: it is finished before
     /// anything else is written or read from disk.
     unfinished: bool,
+    parts: parts::Parts,
+    /// The part lock on disk (`None` inside: there is none) while the session
+    /// holds another, whose headers it brought in line and could not write.
+    lock_on_disk: Option<Option<String>>,
 }
 
 /// How [`Session::commit_with`] writes.
@@ -232,6 +238,7 @@ pub(crate) struct CommitOptions {
     pub journal: bool,
     /// The step's kind ([`rw_api::HistoryStep::kind`]).
     pub kind: Option<String>,
+    pub parts: parts::PartRules,
 }
 
 impl std::fmt::Debug for Session {
@@ -392,6 +399,7 @@ impl Session {
         let snapshot_title = opts.snapshot_title;
         let snapshot_origin = opts.snapshot_origin;
         let runs = RunStore::new(&root);
+        let parts = parts::Parts::new(&root);
         let placeholder = rw_model::eval(&SourceSet::default(), &EvalOptions::default());
         let report = checker.check(&placeholder, &[], &BTreeMap::new(), &|_| None);
         let mut s = Session {
@@ -417,10 +425,10 @@ impl Session {
             disk_stamp,
             conflicts: Vec::new(),
             unfinished: false,
+            parts,
+            lock_on_disk: None,
         };
         s.note_conflicts(conflicts);
-        s.model = s.evaluate(&s.store, &EvalOptions::default());
-        s.report = s.check(&s.model, &s.known);
         // Edits made while no owner was running become one step (D3 dedupes
         // a tree that is already the head).
         if s.writable && s.external.is_empty() {
@@ -439,7 +447,9 @@ impl Session {
                 tool_call: None,
                 label: None,
             };
-            s.record_step(&ctx, None, title, None)?;
+            s.take_in(Some((&ctx, title)))?;
+        } else {
+            s.take_in(None)?;
         }
         Ok(s)
     }
@@ -541,7 +551,7 @@ impl Session {
 
     fn evaluate(&self, store: &TomlStore, opts: &EvalOptions) -> EvaluatedModel {
         let sources = self.library.eval_sources(store.sources());
-        let mut m = rw_model::eval(&sources, opts);
+        let mut m = rw_model::eval_with_parts(&sources, store.lock(), opts);
         if !self.library.diagnostics.is_empty() {
             m.diagnostics
                 .extend(self.library.diagnostics.iter().cloned());
@@ -594,10 +604,8 @@ impl Session {
 
     // ---- execute ------------------------------------------------------------------
 
-    /// Runs one command (I2) on the project as it is on disk now
-    /// ([`Session::catch_up`]). Commands whose bodies land later answer
-    /// `NotImplemented`.
-    pub fn execute(&mut self, cmd: &Command, ctx: &CallCtx) -> Result<Response, ApiError> {
+    /// One go at a command ([`Session::execute`]).
+    fn execute_once(&mut self, cmd: &Command, ctx: &CallCtx) -> Result<Response, ApiError> {
         self.catch_up();
         Ok(match cmd {
             Command::ModelGet(i) => Response::ModelGet(self.model_get(i)?),
@@ -630,6 +638,7 @@ impl Session {
                 ctx,
             )?),
             Command::HistoryRestore(i) => {
+                self.permit(cmd, ctx)?;
                 Response::HistoryRestore(self.history_restore(&i.version, i.dry_run, ctx)?)
             }
             Command::LibrarySearch(i) => {
@@ -659,6 +668,12 @@ impl Session {
             Command::MotorSearch(i) => Response::MotorSearch(self.motor_search(i)?),
             Command::MotorShow(i) => Response::MotorShow(self.motor_show(&i.id)?),
             Command::SchemaGet(i) => Response::SchemaGet(schema_get(i.name.as_deref())?),
+            Command::PartList(_) => Response::PartList(self.part_list()),
+            Command::PartGet(i) => Response::PartGet(self.part_get(i)?),
+            Command::PartNames(i) => Response::PartNames(self.part_names(i)?),
+            Command::PartEdit(i) => Response::PartEdit(self.part_edit(i, ctx)?),
+            Command::PartMeasure(i) => Response::PartMeasure(self.part_measure(i)?),
+            Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
             Command::CadDoctor(_) => Response::CadDoctor(crate::cad::doctor(self.cad.as_ref())),
             Command::Fmt(i) => Response::Fmt(self.fmt(i, ctx)?),
             Command::EngineDesign(i) => Response::EngineDesign(self.engine_design(&i.engine)?),
@@ -682,9 +697,7 @@ impl Session {
 
     /// Executes and returns the output JSON (`tools/<name>.output`).
     pub fn execute_json(&mut self, cmd: &Command, ctx: &CallCtx) -> Result<Value, ApiError> {
-        let r = self.execute(cmd, ctx)?;
-        let v = serde_json::to_value(&r).map_err(|e| err(ApiErrorCode::Internal, e.to_string()))?;
-        Ok(v.get("output").cloned().unwrap_or(Value::Null))
+        output_json(&self.execute(cmd, ctx)?)
     }
 
     /// Reads a `rw://project/*` resource.
@@ -806,7 +819,7 @@ impl Session {
             files.push(path.clone());
             let found = match source_kind(path) {
                 Some(SourceKind::Part) => rw_part::document::validate(path, text),
-                Some(SourceKind::PartLock) => crate::store::check_lock(path, text)
+                Some(SourceKind::PartLock) => rw_model::source::parse_lock(path, text)
                     .err()
                     .unwrap_or_default(),
                 Some(SourceKind::Rocket(..)) | None => {
@@ -1099,7 +1112,12 @@ impl Session {
             .label
             .clone()
             .unwrap_or_else(|| format!("Restore {version}"));
-        self.commit(next, writes, dry_run, ctx, Some("history_restore"), title)
+        let options = CommitOptions {
+            dry_run,
+            parts: parts::PartRules::Restore,
+            ..CommitOptions::default()
+        };
+        self.commit_with(next, writes, ctx, Some("history_restore"), title, options)
     }
 
     /// Steps 2-9 of the pipeline for a computed next state.
@@ -1122,11 +1140,12 @@ impl Session {
     /// [`Session::commit`], and how to write it. Several files, or one the
     /// caller marks, are written all or none ([`crate::journal`]); a file
     /// another program changed meanwhile is reported by
-    /// [`Session::take_conflicts`].
+    /// [`Session::take_conflicts`]. Custom parts come along with their rows
+    /// ([`parts`]).
     pub(crate) fn commit_with(
         &mut self,
-        next: TomlStore,
-        writes: Vec<(String, Option<String>)>,
+        mut next: TomlStore,
+        mut writes: Vec<(String, Option<String>)>,
         ctx: &CallCtx,
         tool: Option<&str>,
         title: String,
@@ -1136,7 +1155,11 @@ impl Session {
             dry_run,
             journal,
             kind,
+            parts: rules,
         } = options;
+        let mut model = self.evaluate(&next, &EvalOptions::default());
+        let warnings = self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
+        let journal = journal || writes.iter().any(|(p, _)| parts::is_part_file(p));
         let files: Vec<FileChange> = writes
             .iter()
             .map(|(p, t)| FileChange {
@@ -1155,7 +1178,6 @@ impl Session {
                 None => next_known.remove(p),
             };
         }
-        let model = self.evaluate(&next, &EvalOptions::default());
         if dry_run || writes.is_empty() {
             let report = self.check(&model, &next_known);
             return Ok(MutationOut {
@@ -1164,7 +1186,7 @@ impl Session {
                 dry_run,
                 files: if dry_run { files } else { Vec::new() },
                 delta: self.checker.delta(&self.report, &report, None),
-                warnings: Vec::new(),
+                warnings,
             });
         }
         self.require_writable()?;
@@ -1218,6 +1240,9 @@ impl Session {
             let before = std::mem::replace(&mut self.report, report);
             (before, self.record_step(ctx, tool, title, kind)?)
         };
+        if writes.iter().any(|(p, _)| p == PART_LOCK) {
+            self.lock_on_disk = None;
+        }
         let step_ref = step.as_ref().map(|s| format!("step:{}", s.seq));
         let delta = self.checker.delta(&before, &self.report, step_ref.clone());
         self.emit(SessionEvent {
@@ -1235,7 +1260,7 @@ impl Session {
             dry_run: false,
             files,
             delta,
-            warnings: Vec::new(),
+            warnings,
         })
     }
 
@@ -1297,7 +1322,7 @@ impl Session {
     /// A file it has seen and could not parse counts as it is now, so that a
     /// restore can repair it.
     fn held(&self, path: &str) -> Option<String> {
-        let known = self.known.get(path);
+        let known = self.known_on_disk(path);
         if let Ok(b) = std::fs::read(self.root.join(path))
             && (self.external.contains_key(path)
                 // The text of a file that is not UTF-8 is not its bytes.
@@ -1364,6 +1389,60 @@ impl Session {
 
     // ---- external edits -----------------------------------------------------------
 
+    /// Makes the files just read from disk the project's state, and records it
+    /// as `step`. The headers of the part lock follow the documents, here as in
+    /// a commit: a part edited by hand is pending at once, in this evaluator
+    /// and in every other that is given the files. The lock is written with the
+    /// step; a session that cannot write keeps it to itself.
+    fn take_in(
+        &mut self,
+        step: Option<(&CallCtx, String)>,
+    ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
+        let lock = self.refreshed(&self.store);
+        let Some(lock) = lock else {
+            self.model = self.evaluate(&self.store, &EvalOptions::default());
+            self.report = self.check(&self.model, &self.known);
+            return match step {
+                Some((ctx, title)) => self.record_step(ctx, None, title, None),
+                None => Ok(None),
+            };
+        };
+        let on_disk = self.known.get(PART_LOCK).cloned();
+        self.store.set_lock(lock);
+        let text = self.store.text(PART_LOCK);
+        let mut known = self.known.clone();
+        match &text {
+            Some(t) => known.insert(PART_LOCK.to_owned(), t.clone()),
+            None => known.remove(PART_LOCK),
+        };
+        self.model = self.evaluate(&self.store, &EvalOptions::default());
+        if let (Some((ctx, title)), true) = (step, self.writable) {
+            // `held` is asked for the text on disk, so `known` is set after.
+            let model = self.model.clone();
+            let writes = [(PART_LOCK.to_owned(), text)];
+            let written = self.write_journaled(&writes, &known, &model, |s, report| {
+                s.step_meta(&model, report, ctx, None, title, None)
+            });
+            return match written {
+                Ok((report, step)) => {
+                    self.known = known;
+                    self.report = report;
+                    Ok(step)
+                }
+                Err(e) => {
+                    self.lock_on_disk = Some(on_disk);
+                    self.known = known;
+                    self.report = self.check(&self.model, &self.known);
+                    Err(e)
+                }
+            };
+        }
+        self.lock_on_disk = Some(on_disk);
+        self.known = known;
+        self.report = self.check(&self.model, &self.known);
+        Ok(None)
+    }
+
     /// Re-reads the project and applies external edits (edits made while no
     /// owner ran, tests). Unchanged content (own writes, replayed events,
     /// touches) is a no-op; a file that does not parse keeps the last good
@@ -1406,7 +1485,7 @@ impl Session {
         let own_writes = std::mem::take(&mut self.own_writes);
         let mut changed: Vec<(String, Option<String>)> = Vec::new();
         for (p, t) in &disk.sources {
-            if self.known.get(p) == Some(t) {
+            if self.known_on_disk(p) == Some(t) {
                 continue;
             }
             if own_writes.get(p) == Some(&Some(blake3_hex(t))) {
@@ -1415,7 +1494,10 @@ impl Session {
             changed.push((p.clone(), Some(t.clone())));
         }
         for p in self.known.keys() {
-            if !disk.sources.contains_key(p) && own_writes.get(p) != Some(&None) {
+            if !disk.sources.contains_key(p)
+                && self.known_on_disk(p).is_some()
+                && own_writes.get(p) != Some(&None)
+            {
                 changed.push((p.clone(), None));
             }
         }
@@ -1449,12 +1531,17 @@ impl Session {
         let broken: Vec<String> = self.external.keys().cloned().collect();
         for p in broken {
             let on_disk = disk.sources.get(&p);
-            if on_disk == self.known.get(&p) || on_disk.is_none() {
+            if on_disk == self.known_on_disk(&p) || on_disk.is_none() {
                 self.external.remove(&p);
                 cleared = true;
             }
         }
-        if changed.is_empty() && !lib_changed {
+        // A lock that was held back by such a file, or still speaks of it.
+        let lock_behind = cleared
+            && self.external.is_empty()
+            && (self.refreshed(&self.store).is_some()
+                || (self.writable && self.lock_on_disk.is_some()));
+        if changed.is_empty() && !lib_changed && !lock_behind {
             if cleared {
                 self.report = self.check(&self.model, &self.known);
                 self.emit(SessionEvent {
@@ -1512,12 +1599,27 @@ impl Session {
             // The recorded hashes may have changed.
             self.library = Library::load(&disk.lib, manifest_lib(next.sources()));
         }
+        if let Some(lock) = self.lock_on_disk.take()
+            && !changed.iter().any(|(p, _)| p == PART_LOCK)
+        {
+            // From the files as they are on disk; what the lock lacks is
+            // found below. It parsed when it was read.
+            match lock {
+                Some(t) if next.insert(PART_LOCK, &t).is_ok() => {
+                    next_known.insert(PART_LOCK.to_owned(), t);
+                }
+                _ => {
+                    next.remove(PART_LOCK);
+                    next_known.remove(PART_LOCK);
+                }
+            }
+        }
         self.store = next;
         self.known = next_known;
-        self.model = self.evaluate(&self.store, &EvalOptions::default());
-        self.report = self.check(&self.model, &self.known);
         let names: Vec<&str> = changed.iter().map(|(p, _)| p.as_str()).collect();
-        let title = if names.is_empty() {
+        let title = if names.is_empty() && lock_behind {
+            format!("Edited {PART_LOCK}")
+        } else if names.is_empty() {
             "Library change".to_string()
         } else {
             format!("Edited {}", names.join(", "))
@@ -1528,7 +1630,7 @@ impl Session {
             tool_call: None,
             label: None,
         };
-        let step = self.record_step(&ctx, None, title, None)?;
+        let step = self.take_in(Some((&ctx, title)))?;
         self.emit(SessionEvent {
             uris: if step.is_some() {
                 MUTATION_URIS.to_vec()
@@ -1814,6 +1916,11 @@ fn ops_title(ops: &[PatchOp]) -> String {
     }
 }
 
+fn output_json(r: &Response) -> Result<Value, ApiError> {
+    let v = serde_json::to_value(r).map_err(|e| err(ApiErrorCode::Internal, e.to_string()))?;
+    Ok(v.get("output").cloned().unwrap_or(Value::Null))
+}
+
 /// The id-keyed model value of a snapshot (unparseable files skipped).
 fn value_of(snap: &Snapshot) -> Value {
     let mut store = TomlStore::new();
@@ -1828,10 +1935,16 @@ mod cfd_cmd;
 mod engine_cmd;
 mod import;
 pub(crate) mod interop_cmd;
+pub mod parts;
 mod phases;
 mod runs_cmd;
 mod visual_cmd;
 pub use interop_cmd::export_file_shared;
+pub use parts::{
+    EditInfo, PartFiller, PartState, Preflight, asked_for_something_else, builds_parts,
+    edit_part_shared, execute_answered, execute_json_shared, execute_shared, fill_parts_shared,
+    part_help,
+};
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 
 #[cfg(test)]

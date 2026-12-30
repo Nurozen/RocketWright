@@ -1,0 +1,161 @@
+{
+  "provenance": "contract-fixture",
+  "type": "tools/part_get.output",
+  "payload": {
+    "part": "shroud",
+    "name": "Camera shroud",
+    "revision": "a83a196c2f6bdbec0f4f3095b457bc36068643bb903c8fcb02effbb34bd80e8c",
+    "state": "current",
+    "params": [
+      {
+        "name": "height",
+        "value": "20 mm",
+        "kind": "length",
+        "resolved": 20.0
+      }
+    ],
+    "features": [
+      {
+        "id": "f1",
+        "name": "Outline",
+        "kind": "sketch",
+        "status": "ok",
+        "fields": {
+          "shapes": [],
+          "on": {
+            "plane": "xy"
+          },
+          "flip": false,
+          "turn": "0 deg",
+          "entities": [
+            {
+              "id": "p2",
+              "type": "point",
+              "at": [
+                0,
+                0
+              ]
+            },
+            {
+              "id": "c3",
+              "type": "circle",
+              "center": "p2",
+              "radius": 10
+            }
+          ],
+          "constraints": [
+            {
+              "id": "k4",
+              "type": "coincident",
+              "of": [
+                "p2",
+                "origin"
+              ]
+            }
+          ],
+          "dimensions": [
+            {
+              "id": "d5",
+              "name": "Bore",
+              "type": "diameter",
+              "of": [
+                "c3"
+              ],
+              "value": "20 mm"
+            }
+          ]
+        }
+      },
+      {
+        "id": "f6",
+        "name": "Shell",
+        "kind": "extrude",
+        "status": "ok",
+        "fields": {
+          "start_offset": "0 mm",
+          "profiles": {
+            "sketch": "f1",
+            "pick": "material"
+          },
+          "operation": "new_body",
+          "extent": "blind",
+          "distance": "= params.height",
+          "flip": false
+        },
+        "resolved": {
+          "/distance": 20.0
+        }
+      },
+      {
+        "id": "f7",
+        "name": "Round",
+        "kind": "fillet",
+        "status": "ok",
+        "fields": {
+          "overflow": "keep_edges",
+          "edges": [
+            {
+              "edge": "f6/end+side",
+              "label": "Shell · end and side"
+            }
+          ],
+          "radius": "2 mm",
+          "tangent_chain": true
+        }
+      }
+    ],
+    "numbers": {
+      "bodies": 1,
+      "volume_mm3": 63.0,
+      "area_mm2": 94.9973677,
+      "center_mm": [
+        1.989529,
+        1.989529,
+        1.989529
+      ],
+      "min_mm": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max_mm": [
+        3.979057,
+        3.979057,
+        3.979057
+      ]
+    },
+    "bodies": [
+      {
+        "name": "f6",
+        "label": "Body 1",
+        "volume_mm3": 62.9999901,
+        "area_mm2": 94.9973677,
+        "center_mm": [
+          1.989529,
+          1.989529,
+          1.989529
+        ],
+        "min_mm": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max_mm": [
+          3.979057,
+          3.979057,
+          3.979057
+        ]
+      }
+    ],
+    "meshes": [
+      {
+        "body": "f6",
+        "key": "dd9d76948350e4d1457bdaa55feb765ab223c88532745d979a6dfabab9a1a414",
+        "bytes": 1094
+      }
+    ],
+    "warnings": [
+      "this part was not built: a stand-in made its numbers up"
+    ]
+  }
+}

@@ -228,6 +228,15 @@ describe("the format cards", () => {
     expect(formatCards(kitDry({ formats: [], writable_formats: ["stl", "3mf", "step"] })).find((c) => c.format === "step")?.writable).toBe(true);
   });
 
+  it("offer STEP of a custom part in a build that cannot write it for the rocket's parts", () => {
+    // What `export_file` with `part` answers in every build: the CAD worker writes the file.
+    const flat = "a custom part exports as stl, 3mf or step";
+    const formats = kitDry().formats!.map((f) => (f.format === "step" ? { format: "step" as const, writable: true } : f.writable ? f : { ...f, reason: flat }));
+    const cards = formatCards(kitDry({ formats, writable_formats: ["stl", "3mf", "step"] }));
+    expect(cards.filter((c) => c.writable).map((c) => c.format)).toEqual(["stl", "3mf", "step"]);
+    expect(formatReasons(cards)).toEqual([{ reason: flat, formats: ["dxf", "svg"] }]);
+  });
+
   it("offer every format before the first answer", () => {
     expect(formatCards(null).every((c) => c.writable)).toBe(true);
   });

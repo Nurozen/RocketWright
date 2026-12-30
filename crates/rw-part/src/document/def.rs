@@ -18,13 +18,13 @@
 //! - Limits judge plain numbers only; an expression is judged once it has a
 //!   value.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::value::QuantityKind;
 
 /// What a reference may point at. The spelling is the key a reference is
 /// written under (`{ face = "...", label = "..." }`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RefKind {
     /// A face of a body, by persistent name.

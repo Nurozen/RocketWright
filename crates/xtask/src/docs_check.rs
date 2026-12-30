@@ -299,14 +299,17 @@ impl CliNode {
                 out.status
             ));
         }
-        let help = parse_help(&String::from_utf8_lossy(&out.stdout));
+        let text = String::from_utf8_lossy(&out.stdout);
+        // Every command has clap's own `help`; `rw part help` is one of ours.
+        let claps_help = text.contains("Print this message or the help of");
+        let help = parse_help(&text);
         let mut node = CliNode {
             flags: help.flags,
             valued: help.valued,
             subs: BTreeMap::new(),
         };
         for s in help.subs {
-            if s == "help" {
+            if s == "help" && claps_help {
                 continue;
             }
             let mut p = path.to_vec();

@@ -53,11 +53,25 @@ export interface SidecarStartOptions {
  * The SDK's per-request timeout is 60 s. A part export, or the preview of
  * one, can take longer (ten solids at up to 5 s each, plus STEP's mesh
  * pass; R3.5), and the sidecar keeps computing after the client gives up,
- * so the caller would see a timeout for work that then lands. Those tools
- * get 300 s; every other call keeps the SDK default.
+ * so the caller would see a timeout for work that then lands. A tool that may
+ * have custom parts built first (`builds_parts` in `rw-project`) waits for the
+ * CAD worker, up to 120 s a part. Those tools get 300 s; every other call keeps
+ * the SDK default.
  */
 export const LONG_TOOL_TIMEOUT_MS = 300_000;
-const LONG_TOOLS: ReadonlySet<string> = new Set(["export_file", "export_preview"]);
+const LONG_TOOLS: ReadonlySet<string> = new Set([
+  "export_file",
+  "export_preview",
+  "part_edit",
+  "part_names",
+  "part_measure",
+  "model_patch",
+  "project_rename",
+  "component_add",
+  "component_remove",
+  "component_move",
+  "history_restore",
+]);
 
 /** The SDK request options for one tool call, chosen by tool name (`undefined`: the SDK default). */
 export function toolRequestOptions(name: string): { timeout: number } | undefined {

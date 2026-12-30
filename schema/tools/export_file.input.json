@@ -36,6 +36,13 @@
       },
       "description": "Component ids to export as parts (`stl`, `3mf`, `step`, `dxf`, `svg`),\neach as its own closed solid in millimetres. Empty means the whole\nrocket, which only `ork`, `rasp`, `glb`, `stl`, `3mf` and `csv` hold.\n`include_children`, `merge`, `instances`, `placement` and `bed` choose\nor place parts and need `components`; `tolerance`, `tab_slots`,\n`slot_clearance` and `min_wall` also apply to the whole rocket as\n`stl` or `3mf`; `dry_run` and `approved` apply to every export."
     },
+    "part": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, where it was drawn,\nwith no component selected. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
+    },
     "include_children": {
       "type": "boolean",
       "description": "Also export the parts mounted on and inside each selected component."

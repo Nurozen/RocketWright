@@ -55,6 +55,12 @@ pub fn feature_to_json(f: &Feature) -> Json {
     Node::from(table(out)).to_json()
 }
 
+/// A look in the form [`super::appearance_from_json`] reads.
+#[must_use]
+pub fn appearance_to_json(a: &Appearance) -> Json {
+    Node::from(table(appearance(a))).to_json()
+}
+
 /// What [`PartDoc::content_hash`] is taken over.
 pub(super) fn content(doc: &PartDoc) -> String {
     text(doc, false)

@@ -135,7 +135,7 @@ fn when(name: &str) -> &'static str {
         }
         "history_restore" => {
             "Restore an earlier version as a new step (nothing is lost). Use to undo; dry_run previews \
-             the delta."
+             the delta. A version without a custom part deletes it, and that needs the user's approval."
         }
         "import_file" => {
             "Import an OpenRocket .ork or a motor file (.eng, .rse) into the project. Needs the user's \
@@ -151,9 +151,58 @@ fn when(name: &str) -> &'static str {
              one: one fin of a set, and the solid's instance_count says how many the set has. With \
              no components, stl and 3mf hold the whole rocket: every part a closed solid in mm where \
              the model puts it, cuts and fin-tab slots applied, parts with no solid listed in \
-             skipped. dry_run computes the export and returns its files, sizes and warnings without \
+             skipped. A custom part (the part_list tool) is exported by itself with part (its id) and no \
+             components, as stl, 3mf or step; in the rocket or not. dry_run computes the export and returns its files, sizes and warnings without \
              writing. Needs the user's approval. To save anywhere else, ask the person to use File > \
              Export parts… for parts, or File > Export for ork, rasp, glb, stl and csv."
+        }
+        "part_list" => {
+            "List the custom parts of the project (parts/<id>.part.toml, solids made of features such as \
+             extrude, hole and fillet) with the state, size and volume of each, and which parts are made \
+             with which. Reads only; nothing is built."
+        }
+        "part_get" => {
+            "Read one custom part: its parameters with the values they come to, its features in order \
+             with how each came out (and for one that failed, why and what would mend it), its bodies \
+             with volume and box, and its revision. Read it before editing it and pass revision to the \
+             part_edit tool as if_revision. feature limits it to one feature, outline: true leaves out \
+             what each holds. Lengths are mm, angles degrees."
+        }
+        "part_names" => {
+            "List what can be named on a custom part: faces, edges, corners (vertex), bodies, sketch \
+             profiles and mate frames, each with its lasting name, a label in words, its type, its area \
+             or length and a point on it. Filter by kind, by the feature that made it, by body or by \
+             text in the label. Use it to pick the edge for a fillet or the face for a sketch. A name \
+             with exact: false can be measured and not referred to. Pages: pass next_offset as offset."
+        }
+        "part_edit" => {
+            "Make or change a custom part with an ordered list of ops, all or none: create_part, \
+             set_param, add_feature, change_feature, move_feature, suppress_feature, delete_feature, \
+             rename_feature, edit_sketch, set_appearance and others; the part_help tool has the fields \
+             and an example of each op and each kind of feature. Put all the ops of one change in one \
+             call: later ops can use what earlier ones made, by the names you gave. Name a feature by \
+             its name or id; a face, edge, corner or body by {\"face\": \"<name or label>\"} or by a \
+             point on it, {\"face\": [x, y, z]} in mm. State what you expect in expect (bodies, \
+             volume_mm3, size_mm, features) and the call is refused when it is not so. A refused call \
+             is a normal result: applied is false, nothing is written, and refused says why, with a \
+             hint and candidates. So is one that would leave a feature in error, unless allow_errors \
+             is true. The result lists the features and bodies that changed, before and after; read \
+             summary first, it says when the number of bodies changed. A part does not have to be in \
+             the rocket. Deleting the part, or more than half of its features in one call, needs the \
+             user's approval. draft_open is always false for now."
+        }
+        "part_measure" => {
+            "Measure a custom part: with a and b, the shortest distance and the angle between two \
+             things (two bodies: their clearance); with a alone, its radius, length or area; with \
+             neither, the volume, surface, centre and box of the whole part. a and b are references as \
+             in the part_edit tool. density_kg_m3 adds the mass. It measures one part by itself, not \
+             the rocket: for that use the design_check tool."
+        }
+        "part_help" => {
+            "How to write a custom part. With no topic, the kinds of feature and the ops of the \
+             part_edit tool. With a kind (extrude, hole, sketch, ...) or an op as the topic, its fields \
+             as a JSON Schema and an example to put into the part_edit tool. Read the topic of a kind \
+             before using it for the first time."
         }
         "schema_get" => {
             "Read a published JSON Schema by name (check-report, tools/model_patch.input, ...), or list \

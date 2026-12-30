@@ -81,6 +81,12 @@ const MCP_TOOLS: &[&str] = &[
     "cfd_import",
     "thrustcurve_search",
     "thrustcurve_fetch",
+    "part_list",
+    "part_get",
+    "part_names",
+    "part_edit",
+    "part_measure",
+    "part_help",
 ];
 
 #[test]

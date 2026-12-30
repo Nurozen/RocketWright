@@ -1,0 +1,224 @@
+//! What the kernel made of each part, by build key (M8): the numbers of the
+//! part lock, and what became of each feature. In memory, and in `.rw/parts`
+//! for the next session. A build whose result is here is not asked for again,
+//! so a change that is worked out a second time costs no second build, and an
+//! undo to a state that was built once fills its rows at once.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::SystemTime;
+
+use rw_part::worker::PartBuilt;
+
+use super::CadAnswer;
+use super::meshes::MeshStore;
+use crate::fsutil;
+
+/// Where results are kept, relative to the project.
+pub const PART_CACHE: &str = ".rw/parts";
+/// The most results held in memory. More than the parts of one command, whose
+/// results have to be here when it is worked out again.
+const IN_MEMORY: usize = 512;
+/// The most files. A few kilobytes each.
+const ON_DISK: usize = 1000;
+/// The most answers to other questions held. Enough for one call to find the
+/// ones it asked for; a STEP file among them can be large.
+const ANSWERS: usize = 8;
+
+#[derive(Debug)]
+pub(crate) struct PartCache {
+    dir: PathBuf,
+    /// What the parts are drawn from.
+    pub(crate) meshes: MeshStore,
+    in_memory: usize,
+    on_disk: usize,
+    inner: Mutex<Inner>,
+}
+
+#[derive(Debug, Default)]
+struct Inner {
+    built: BTreeMap<String, Arc<PartBuilt>>,
+    /// The keys of `built`, oldest first.
+    order: VecDeque<String>,
+    /// Builds that ended in a fault, and how. Nobody asks for one again on
+    /// their own: a part that hangs the kernel would do so for ever.
+    faults: BTreeMap<String, String>,
+    /// Rows of another kernel found to be what this one makes too.
+    confirmed: BTreeSet<String>,
+    /// Measurements and files, by a hash of what was asked, oldest first.
+    answers: VecDeque<(String, Arc<CadAnswer>)>,
+}
+
+impl PartCache {
+    pub(crate) fn new(root: &Path) -> Self {
+        Self {
+            dir: root.join(PART_CACHE),
+            meshes: MeshStore::new(root),
+            in_memory: IN_MEMORY,
+            on_disk: ON_DISK,
+            inner: Mutex::default(),
+        }
+    }
+
+    fn inner(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn file(&self, key: &str) -> PathBuf {
+        self.dir.join(format!("{key}.json"))
+    }
+
+    pub(crate) fn get(&self, key: &str) -> Option<Arc<PartBuilt>> {
+        if let Some(b) = self.inner().built.get(key) {
+            return Some(b.clone());
+        }
+        // One written by another version may not read: it is built again.
+        let bytes = std::fs::read(self.file(key)).ok()?;
+        let built: PartBuilt = serde_json::from_slice(&bytes).ok()?;
+        let built = Arc::new(built);
+        self.inner().keep(key, built.clone(), self.in_memory);
+        Some(built)
+    }
+
+    /// Keeps a result. A disk that refuses it costs a build later, no more.
+    pub(crate) fn put(&self, key: &str, built: Arc<PartBuilt>) {
+        if let Ok(bytes) = serde_json::to_vec(&*built) {
+            let kept = std::fs::create_dir_all(&self.dir)
+                .and_then(|()| fsutil::write_atomic(&self.file(key), &bytes));
+            if kept.is_ok() {
+                self.sweep();
+            }
+        }
+        let mut inner = self.inner();
+        inner.faults.remove(key);
+        inner.keep(key, built, self.in_memory);
+    }
+
+    /// Removes the oldest files past the limit.
+    fn sweep(&self) {
+        let Ok(dir) = std::fs::read_dir(&self.dir) else {
+            return;
+        };
+        let mut files: Vec<(SystemTime, PathBuf)> = dir
+            .flatten()
+            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .collect();
+        if files.len() <= self.on_disk {
+            return;
+        }
+        files.sort();
+        for (_, p) in &files[..files.len() - self.on_disk] {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    pub(crate) fn note_fault(&self, key: &str, how: String) {
+        self.inner().faults.insert(key.to_owned(), how);
+    }
+
+    pub(crate) fn fault(&self, key: &str) -> Option<String> {
+        self.inner().faults.get(key).cloned()
+    }
+
+    pub(crate) fn confirm(&self, key: &str) {
+        self.inner().confirmed.insert(key.to_owned());
+    }
+
+    pub(crate) fn answer(&self, asked: &str) -> Option<Arc<CadAnswer>> {
+        let inner = self.inner();
+        let found = inner.answers.iter().find(|(k, _)| k == asked);
+        found.map(|(_, a)| a.clone())
+    }
+
+    pub(crate) fn keep_answer(&self, asked: &str, answer: Arc<CadAnswer>) {
+        let mut inner = self.inner();
+        inner.answers.retain(|(k, _)| k != asked);
+        inner.answers.push_back((asked.to_owned(), answer));
+        while inner.answers.len() > ANSWERS {
+            inner.answers.pop_front();
+        }
+    }
+
+    pub(crate) fn is_confirmed(&self, key: &str) -> bool {
+        self.inner().confirmed.contains(key)
+    }
+}
+
+impl Inner {
+    fn keep(&mut self, key: &str, built: Arc<PartBuilt>, limit: usize) {
+        if self.built.insert(key.to_owned(), built).is_none() {
+            self.order.push_back(key.to_owned());
+        }
+        while self.order.len() > limit {
+            if let Some(old) = self.order.pop_front() {
+                self.built.remove(&old);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+    use rw_model::PartNames;
+    use rw_part::worker::PartSummary;
+
+    fn built(volume: f64) -> Arc<PartBuilt> {
+        Arc::new(PartBuilt {
+            summary: PartSummary {
+                bodies: 1,
+                volume,
+                area: 1.0,
+                center: [0.0; 3],
+                inertia: [0.0; 6],
+                min: [0.0; 3],
+                max: [1.0; 3],
+                frames: BTreeMap::new(),
+                names: PartNames {
+                    count: 1,
+                    hash: "h".into(),
+                },
+            },
+            features: Vec::new(),
+            records: BTreeMap::new(),
+            meshes: Vec::new(),
+            warnings: Vec::new(),
+            bodies: Vec::new(),
+            named: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn a_result_outlives_the_session_and_a_fault_does_not() {
+        let d = TempDir::new("part-cache");
+        let cache = PartCache::new(d.path());
+        assert_eq!(cache.get("k"), None);
+        cache.note_fault("k", "cad_deadline".into());
+        cache.put("k", built(2.0));
+        assert_eq!(cache.fault("k"), None, "it was built after all");
+        cache.note_fault("other", "cad_deadline".into());
+
+        let next = PartCache::new(d.path());
+        assert_eq!(next.get("k"), Some(built(2.0)));
+        assert_eq!(next.fault("other"), None);
+        std::fs::write(next.file("bad"), "{").unwrap();
+        assert_eq!(next.get("bad"), None);
+    }
+
+    #[test]
+    fn memory_and_disk_have_a_limit() {
+        let d = TempDir::new("part-cache-full");
+        let mut cache = PartCache::new(d.path());
+        (cache.in_memory, cache.on_disk) = (2, 5);
+        for i in 0..8 {
+            cache.put(&format!("{i}"), built(1.0));
+        }
+        assert_eq!(cache.inner().built.len(), 2);
+        assert_eq!(std::fs::read_dir(&cache.dir).unwrap().count(), 5);
+        // Out of memory, still on disk.
+        assert!(cache.get("5").is_some());
+        assert_eq!(cache.get("0"), None);
+    }
+}

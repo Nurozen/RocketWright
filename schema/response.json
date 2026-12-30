@@ -485,6 +485,102 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_list"
+        },
+        "output": {
+          "$ref": "#/$defs/PartListOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_get"
+        },
+        "output": {
+          "$ref": "#/$defs/PartGetOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_names"
+        },
+        "output": {
+          "$ref": "#/$defs/PartNamesOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_edit"
+        },
+        "output": {
+          "$ref": "#/$defs/PartEditOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_measure"
+        },
+        "output": {
+          "$ref": "#/$defs/PartMeasureOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "part_help"
+        },
+        "output": {
+          "$ref": "#/$defs/PartHelpOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "cad_doctor"
         },
         "output": {
@@ -6655,6 +6751,1071 @@
       },
       "required": [
         "names"
+      ]
+    },
+    "PartListOut": {
+      "type": "object",
+      "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartEntry"
+          }
+        }
+      },
+      "required": [
+        "parts"
+      ]
+    },
+    "PartEntry": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The part's id: its file is `parts/<id>.part.toml`."
+        },
+        "name": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/PartBuildState",
+          "description": "`current`: built as it is now. `pending`, `building`: changed since; a\nworker builds it in the background. `failed`: the worker gave up on it.\n`cyclic`: it is made from itself. `differs`: another CAD version built\nit and this one makes something else of it. `unreadable`: its file has\nerrors."
+        },
+        "state_message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why, for `failed`, `cyclic`, `differs` and `unreadable`."
+        },
+        "features": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "numbers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartNumbers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent until the part is built."
+        },
+        "used_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts that are made with this one."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "state",
+        "features"
+      ]
+    },
+    "PartBuildState": {
+      "type": "string",
+      "enum": [
+        "current",
+        "pending",
+        "building",
+        "failed",
+        "cyclic",
+        "differs",
+        "unreadable"
+      ],
+      "description": "Where a part stands with the CAD worker that builds it."
+    },
+    "PartNumbers": {
+      "type": "object",
+      "properties": {
+        "bodies": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many separate bodies it has."
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "center_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Centre of volume."
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "bodies",
+        "volume_mm3",
+        "area_mm2",
+        "center_mm",
+        "min_mm",
+        "max_mm"
+      ],
+      "description": "The finished part in numbers, in its own axes."
+    },
+    "PartGetOut": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string",
+          "description": "Identifies the part as it is now: pass it to `part_edit` as\n`if_revision` to edit only what was read here."
+        },
+        "state": {
+          "$ref": "#/$defs/PartBuildState",
+          "description": "As in `part_list`."
+        },
+        "state_message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartParam"
+          }
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartFeature"
+          },
+          "description": "In the order they are built."
+        },
+        "appearances": {
+          "type": "array",
+          "items": true,
+          "description": "Looks of bodies and faces; a later one wins."
+        },
+        "numbers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartNumbers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent until the part is built."
+        },
+        "bodies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartBody"
+          },
+          "description": "Each body. Empty when only the totals are known: the part was built on\nanother machine."
+        },
+        "frames": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartFrameOut"
+          },
+          "description": "Mate frames by feature id, in the part's axes."
+        },
+        "meshes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartMesh"
+          },
+          "description": "The meshes at hand."
+        },
+        "rebuilt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartNumbers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For `differs`: what this CAD version makes of the part. The op\n`accept_rebuilt` of `part_edit` takes it."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the CAD worker said of the build."
+        },
+        "diagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "description": "What is wrong with the document."
+        }
+      },
+      "required": [
+        "part",
+        "name",
+        "revision",
+        "state",
+        "params",
+        "features"
+      ]
+    },
+    "PartParam": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "description": "As it is written: `\"54 mm\"`, `4`, `\"= params.width / 2\"`."
+        },
+        "kind": {
+          "type": "string",
+          "description": "What it measures: `length`, `angle`, `count` or `ratio`."
+        },
+        "description": {
+          "type": "string"
+        },
+        "resolved": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The value it comes to, in mm, degrees or as a plain number. Absent when\nit cannot be worked out."
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "kind"
+      ]
+    },
+    "PartFeature": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "description": "`sketch`, `extrude`, `fillet`, ... (see `part_help`)."
+        },
+        "status": {
+          "$ref": "#/$defs/PartFeatureStatus",
+          "description": "`unknown` when the build is not at hand on this machine."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why it failed."
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What would make it build."
+        },
+        "lost": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLostReference"
+          }
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "What it holds, in the form `change_feature` takes."
+        },
+        "resolved": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "What its expressions come to, by the field's pointer in `fields`\n(`/distance`, `/dimensions/0/value`), in mm, degrees or plain numbers."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "status"
+      ]
+    },
+    "PartFeatureStatus": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "suppressed",
+        "failed",
+        "unknown"
+      ],
+      "description": "How one feature came out."
+    },
+    "PartLostReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "`face`, `edge`, `vertex` or `body`."
+        },
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartCandidate"
+          },
+          "description": "What it can be pointed at instead, the likeliest first."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "description": "A stored reference that names nothing in the shape any more."
+    },
+    "PartCandidate": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "label"
+      ],
+      "description": "Something a reference may have meant."
+    },
+    "PartBody": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double"
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "center_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "volume_mm3",
+        "area_mm2",
+        "center_mm",
+        "min_mm",
+        "max_mm"
+      ],
+      "description": "One body in numbers."
+    },
+    "PartFrameOut": {
+      "type": "object",
+      "properties": {
+        "origin_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "z": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": [
+        "origin_mm",
+        "x",
+        "z"
+      ],
+      "description": "Where a mate frame is: its origin and two of its axes."
+    },
+    "PartMesh": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string",
+          "description": "blake3 of the file.",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "body",
+        "key",
+        "bytes"
+      ],
+      "description": "The mesh of one body: a file under `.rw/cache/parts/`, named by its bytes."
+    },
+    "PartNamesOut": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "total": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many match, on every page together."
+        },
+        "next_offset": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Absent on the last page."
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartName"
+          }
+        }
+      },
+      "required": [
+        "part",
+        "revision",
+        "total",
+        "names"
+      ]
+    },
+    "PartName": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/PartNameKind"
+        },
+        "name": {
+          "type": "string",
+          "description": "What a reference says: `{\"<kind>\": \"<name>\"}`. For a profile it is the\nsketch's id: `{\"sketch\": \"<name>\"}`."
+        },
+        "label": {
+          "type": "string"
+        },
+        "exact": {
+          "type": "boolean",
+          "description": "False: it can be looked at and measured, and no feature may refer to\nit, because the name would not survive an edit."
+        },
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The id of the feature that made it."
+        },
+        "shape": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`plane`, `cylinder`, `line`, `circle`, ..."
+        },
+        "area_mm2": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "length_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "at_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point on it."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "label",
+        "exact"
+      ]
+    },
+    "PartNameKind": {
+      "type": "string",
+      "enum": [
+        "face",
+        "edge",
+        "vertex",
+        "body",
+        "profile",
+        "frame"
+      ],
+      "description": "What `part_names` lists."
+    },
+    "PartEditOut": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "The result in a sentence. It opens with the number of bodies when that\nchanged."
+        },
+        "applied": {
+          "type": "boolean",
+          "description": "Whether the edit was written. False for a dry run and a refused edit."
+        },
+        "refused": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartRefusal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "part": {
+          "type": "string"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The part's revision now: the new one after a write, else the one it\nstill has. Absent when there is no such part."
+        },
+        "ids": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "What the names a call gave to new things became: a feature's name, or\n`<feature id>/<your id>` for an item of a sketch."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartFeatureChange"
+          }
+        },
+        "bodies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartBodyChange"
+          },
+          "description": "The bodies that changed."
+        },
+        "numbers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartNumbers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The part after the edit. Absent when nothing was built."
+        },
+        "meshes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartMesh"
+          },
+          "description": "Meshes of the result."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "description": "Problems of the part's document that were not there before."
+        },
+        "draft_open": {
+          "type": "boolean",
+          "description": "A person has this part open with changes of their own."
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Recorded step (`None` for dry runs and edits that change nothing, D3)."
+        },
+        "model_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileChange"
+          }
+        },
+        "delta": {
+          "$ref": "#/$defs/CheckDelta"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+        }
+      },
+      "required": [
+        "summary",
+        "applied",
+        "part",
+        "draft_open",
+        "model_hash",
+        "dry_run",
+        "files",
+        "delta"
+      ],
+      "description": "What an edit did, or would have done: only what changed, and only problems\nthat are new. A refused edit answers with this too, `applied` false."
+    },
+    "PartRefusal": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/PartRefusalReason",
+          "description": "`op`: an op is wrong or names something that is not there, and nothing\nwas built. `expect`: the result is not what the call expected.\n`feature_errors`: a feature that was sound would be left in error."
+        },
+        "op": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The op at fault, from 0."
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "One line for each thing that is wrong."
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What to do about it."
+        },
+        "candidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartCandidate"
+          },
+          "description": "What a name that is not there may have meant."
+        }
+      },
+      "required": [
+        "reason",
+        "messages"
+      ]
+    },
+    "PartRefusalReason": {
+      "type": "string",
+      "enum": [
+        "op",
+        "expect",
+        "feature_errors"
+      ],
+      "description": "Why nothing was written."
+    },
+    "PartFeatureChange": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "change": {
+          "$ref": "#/$defs/PartFeatureChangeKind",
+          "description": "`rebuilt`: what it says is the same, and a number it uses or how it\ncame out is not."
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartFeatureStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for one that was deleted."
+        },
+        "was": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartFeatureStatus"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The status before, when it was another."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lost": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartLostReference"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "change"
+      ]
+    },
+    "PartFeatureChangeKind": {
+      "type": "string",
+      "enum": [
+        "added",
+        "changed",
+        "rebuilt",
+        "moved",
+        "deleted"
+      ],
+      "description": "What became of a feature."
+    },
+    "PartBodyChange": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "before": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartBody"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "after": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartBody"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "description": "A body before and after; one side is absent for a body that is new or gone."
+    },
+    "PartMeasureOut": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "a": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartCandidate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "b": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartCandidate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "distance_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The shortest distance from `a` to `b`."
+        },
+        "angle_deg": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Between flat faces, straight edges and the axes of round ones, 0 to 90."
+        },
+        "radius_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Of `a`, when it is round."
+        },
+        "length_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Of `a`, when it is an edge."
+        },
+        "area_mm2": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Of `a`, when it is a face."
+        },
+        "numbers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartNumbers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The whole part, or the body `a`."
+        },
+        "mass_kg": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Of `numbers`, at the density given."
+        }
+      },
+      "required": [
+        "part",
+        "revision"
+      ]
+    },
+    "PartHelpOut": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the answer is about; absent for the list."
+        },
+        "summary": {
+          "type": "string",
+          "description": "What it does."
+        },
+        "kinds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartHelpTopic"
+          },
+          "description": "The kinds of feature."
+        },
+        "ops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartHelpTopic"
+          },
+          "description": "The ops of `part_edit`."
+        },
+        "schema": {
+          "description": "The JSON Schema of a feature of this kind, or of the op."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the schema does not say."
+        },
+        "example": {
+          "description": "An op to put into `part_edit`. Names in `<...>` stand for ones\n`part_names` lists."
+        }
+      },
+      "required": [
+        "summary"
+      ]
+    },
+    "PartHelpTopic": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "summary"
       ]
     },
     "CadDoctorOut": {

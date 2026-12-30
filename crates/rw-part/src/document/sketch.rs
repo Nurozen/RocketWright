@@ -277,6 +277,25 @@ const fn kind(name: &'static str, summary: &'static str) -> KindDef {
     KindDef { name, summary }
 }
 
+/// The letter an id begins with, for a new item of the list `list` that is of
+/// the type `ty`. It only helps a reader: the number is what tells ids apart.
+#[must_use]
+pub fn id_prefix(list: &str, ty: &str) -> &'static str {
+    match (list, ty) {
+        ("constraints", _) => "k",
+        ("dimensions", _) => "d",
+        ("shapes", _) => "s",
+        (_, "point") => "p",
+        (_, "circle") => "c",
+        (_, "arc") => "a",
+        (_, "ellipse") => "e",
+        (_, "spline") => "b",
+        (_, "text") => "t",
+        (_, "projected") => "j",
+        _ => "l",
+    }
+}
+
 pub static ENTITIES: &[KindDef] = &[
     kind("point", "A point, at its x and y in mm."),
     kind("line", "A straight line between two points."),

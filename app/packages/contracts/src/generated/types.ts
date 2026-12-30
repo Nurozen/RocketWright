@@ -689,6 +689,30 @@ export type Command =
       input: SchemaGetIn;
     }
   | {
+      command: "part_list";
+      input: PartListIn;
+    }
+  | {
+      command: "part_get";
+      input: PartGetIn;
+    }
+  | {
+      command: "part_names";
+      input: PartNamesIn;
+    }
+  | {
+      command: "part_edit";
+      input: PartEditIn;
+    }
+  | {
+      command: "part_measure";
+      input: PartMeasureIn;
+    }
+  | {
+      command: "part_help";
+      input: PartHelpIn;
+    }
+  | {
       command: "cad_doctor";
       input: CadDoctorIn;
     }
@@ -2059,6 +2083,13 @@ export interface ExportFileIn {
    */
   components?: string[];
   /**
+   * A custom part of the project (`part_list`) to export by itself, whether
+   * or not the rocket has it: `stl`, `3mf` or `step`, where it was drawn,
+   * with no component selected. A STEP file has the part's exact surfaces,
+   * also where this build cannot write STEP for components.
+   */
+  part?: string | null;
+  /**
    * Also export the parts mounted on and inside each selected component.
    */
   include_children?: boolean;
@@ -2708,6 +2739,11 @@ export interface HistoryListOut {
 export interface HistoryRestoreIn {
   version: string;
   dry_run?: boolean;
+  /**
+   * A person agreed to lose the custom parts, or the most of one, that the
+   * version does not have. Needed only where RocketWright cannot ask them.
+   */
+  confirm_delete?: boolean;
 }
 
 export interface HistoryShowIn {
@@ -3841,6 +3877,295 @@ export interface Param {
 export type ParamValue = boolean | number | string;
 
 /**
+ * One body in numbers.
+ */
+export interface PartBody {
+  name: string;
+  label: string;
+  volume_mm3: number;
+  area_mm2: number;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  center_mm: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  min_mm: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  max_mm: [number, number, number];
+}
+
+/**
+ * A body before and after; one side is absent for a body that is new or gone.
+ */
+export interface PartBodyChange {
+  name: string;
+  before?: PartBody | null;
+  after?: PartBody | null;
+}
+
+/**
+ * Where a part stands with the CAD worker that builds it.
+ */
+export type PartBuildState = "current" | "pending" | "building" | "failed" | "cyclic" | "differs" | "unreadable";
+
+/**
+ * Something a reference may have meant.
+ */
+export interface PartCandidate {
+  name: string;
+  label: string;
+}
+
+export interface PartEditIn {
+  /**
+   * The part to edit, or with a first op `create_part` the id of a new one:
+   * lower-case letters, digits and `_`.
+   */
+  part: string;
+  /**
+   * Applied in order, all or none. An op may use what the ones before it
+   * made.
+   */
+  ops: PartOp[];
+  /**
+   * Refuse the call unless the part still has this `revision`
+   * (`part_get`).
+   */
+  if_revision?: string | null;
+  /**
+   * What the result has to be. Nothing is written when it is not.
+   */
+  expect?: PartExpect | null;
+  /**
+   * Build the result and report it, and write nothing.
+   */
+  dry_run?: boolean;
+  /**
+   * Write the result even when it leaves a feature in error that was not
+   * before.
+   */
+  allow_errors?: boolean;
+  /**
+   * A person agreed to lose what this call deletes: the part, or more than
+   * half of its features. Needed only where RocketWright cannot ask them.
+   */
+  confirm_delete?: boolean;
+  /**
+   * What the history step is called.
+   */
+  label?: string | null;
+}
+
+/**
+ * What an edit did, or would have done: only what changed, and only problems
+ * that are new. A refused edit answers with this too, `applied` false.
+ */
+export interface PartEditOut {
+  /**
+   * The result in a sentence. It opens with the number of bodies when that
+   * changed.
+   */
+  summary: string;
+  /**
+   * Whether the edit was written. False for a dry run and a refused edit.
+   */
+  applied: boolean;
+  refused?: PartRefusal | null;
+  part: string;
+  /**
+   * The part's revision now: the new one after a write, else the one it
+   * still has. Absent when there is no such part.
+   */
+  revision?: string | null;
+  /**
+   * What the names a call gave to new things became: a feature's name, or
+   * `<feature id>/<your id>` for an item of a sketch.
+   */
+  ids?: {
+    [k: string]: string | undefined;
+  };
+  features?: PartFeatureChange[];
+  /**
+   * The bodies that changed.
+   */
+  bodies?: PartBodyChange[];
+  /**
+   * The part after the edit. Absent when nothing was built.
+   */
+  numbers?: PartNumbers | null;
+  /**
+   * Meshes of the result.
+   */
+  meshes?: PartMesh[];
+  /**
+   * Problems of the part's document that were not there before.
+   */
+  problems?: Diagnostic[];
+  /**
+   * A person has this part open with changes of their own.
+   */
+  draft_open: boolean;
+  /**
+   * Recorded step (`None` for dry runs and edits that change nothing, D3).
+   */
+  step?: string | null;
+  model_hash: string;
+  dry_run: boolean;
+  files: FileChange[];
+  delta: CheckDelta;
+  /**
+   * What the change left undone, in words: custom parts it affects that are
+   * not rebuilt yet, so that their numbers read as pending.
+   */
+  warnings?: string[];
+}
+
+export interface PartEntry {
+  /**
+   * The part's id: its file is `parts/<id>.part.toml`.
+   */
+  id: string;
+  name: string;
+  /**
+   * `current`: built as it is now. `pending`, `building`: changed since; a
+   * worker builds it in the background. `failed`: the worker gave up on it.
+   * `cyclic`: it is made from itself. `differs`: another CAD version built
+   * it and this one makes something else of it. `unreadable`: its file has
+   * errors.
+   */
+  state: PartBuildState;
+  /**
+   * Why, for `failed`, `cyclic`, `differs` and `unreadable`.
+   */
+  state_message?: string | null;
+  features: number;
+  /**
+   * Absent until the part is built.
+   */
+  numbers?: PartNumbers | null;
+  /**
+   * The parts that are made with this one.
+   */
+  used_by?: string[];
+}
+
+/**
+ * What an edit has to come to. Leave out what does not matter.
+ */
+export interface PartExpect {
+  /**
+   * How many bodies.
+   */
+  bodies?: number | null;
+  volume_mm3?: number | null;
+  /**
+   * How far off the volume may be, in percent. Default 1.
+   */
+  volume_within_pct?: number | null;
+  /**
+   * The bounding box's size.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  size_mm?: [number, number, number] | null;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  min_mm?: [number, number, number] | null;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  max_mm?: [number, number, number] | null;
+  /**
+   * How far off the box may be. Default 0.1.
+   */
+  within_mm?: number | null;
+  /**
+   * Status by feature id or name.
+   */
+  features?: {
+    [k: string]: PartFeatureStatus | undefined;
+  };
+}
+
+export interface PartFeature {
+  id: string;
+  name: string;
+  /**
+   * `sketch`, `extrude`, `fillet`, ... (see `part_help`).
+   */
+  kind: string;
+  /**
+   * `unknown` when the build is not at hand on this machine.
+   */
+  status: PartFeatureStatus;
+  /**
+   * Why it failed.
+   */
+  message?: string | null;
+  /**
+   * What would make it build.
+   */
+  hint?: string | null;
+  lost?: PartLostReference[];
+  /**
+   * What it holds, in the form `change_feature` takes.
+   */
+  fields?: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * What its expressions come to, by the field's pointer in `fields`
+   * (`/distance`, `/dimensions/0/value`), in mm, degrees or plain numbers.
+   */
+  resolved?: {
+    [k: string]: number | undefined;
+  };
+}
+
+export interface PartFeatureChange {
+  id: string;
+  name: string;
+  kind: string;
+  /**
+   * `rebuilt`: what it says is the same, and a number it uses or how it
+   * came out is not.
+   */
+  change: PartFeatureChangeKind;
+  /**
+   * Absent for one that was deleted.
+   */
+  status?: PartFeatureStatus | null;
+  /**
+   * The status before, when it was another.
+   */
+  was?: PartFeatureStatus | null;
+  message?: string | null;
+  hint?: string | null;
+  lost?: PartLostReference[];
+}
+
+/**
+ * What became of a feature.
+ */
+export type PartFeatureChangeKind = "added" | "changed" | "rebuilt" | "moved" | "deleted";
+
+/**
+ * How one feature came out.
+ */
+export type PartFeatureStatus = "ok" | "suppressed" | "failed" | "unknown";
+
+/**
  * A mate frame. Its y axis is `z` cross `x`.
  */
 export interface PartFrame {
@@ -3862,6 +4187,277 @@ export interface PartFrame {
 }
 
 /**
+ * Where a mate frame is: its origin and two of its axes.
+ */
+export interface PartFrameOut {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  origin_mm: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  x: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  z: [number, number, number];
+}
+
+export interface PartGetIn {
+  /**
+   * The part's id (see `part_list`).
+   */
+  part: string;
+  /**
+   * Only this feature, by id or name.
+   */
+  feature?: string | null;
+  /**
+   * Leave out what each feature holds: the list with its status only.
+   */
+  outline?: boolean;
+}
+
+export interface PartGetOut {
+  part: string;
+  name: string;
+  description?: string;
+  /**
+   * Identifies the part as it is now: pass it to `part_edit` as
+   * `if_revision` to edit only what was read here.
+   */
+  revision: string;
+  /**
+   * As in `part_list`.
+   */
+  state: PartBuildState;
+  state_message?: string | null;
+  params: PartParam[];
+  /**
+   * In the order they are built.
+   */
+  features: PartFeature[];
+  /**
+   * Looks of bodies and faces; a later one wins.
+   */
+  appearances?: unknown[];
+  /**
+   * Absent until the part is built.
+   */
+  numbers?: PartNumbers | null;
+  /**
+   * Each body. Empty when only the totals are known: the part was built on
+   * another machine.
+   */
+  bodies?: PartBody[];
+  /**
+   * Mate frames by feature id, in the part's axes.
+   */
+  frames?: {
+    [k: string]: PartFrameOut | undefined;
+  };
+  /**
+   * The meshes at hand.
+   */
+  meshes?: PartMesh[];
+  /**
+   * For `differs`: what this CAD version makes of the part. The op
+   * `accept_rebuilt` of `part_edit` takes it.
+   */
+  rebuilt?: PartNumbers | null;
+  /**
+   * What the CAD worker said of the build.
+   */
+  warnings?: string[];
+  /**
+   * What is wrong with the document.
+   */
+  diagnostics?: Diagnostic[];
+}
+
+export interface PartHelpIn {
+  /**
+   * A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).
+   * Left out: the list of both.
+   */
+  topic?: string | null;
+}
+
+export interface PartHelpOut {
+  /**
+   * What the answer is about; absent for the list.
+   */
+  topic?: string | null;
+  /**
+   * What it does.
+   */
+  summary: string;
+  /**
+   * The kinds of feature.
+   */
+  kinds?: PartHelpTopic[];
+  /**
+   * The ops of `part_edit`.
+   */
+  ops?: PartHelpTopic[];
+  /**
+   * The JSON Schema of a feature of this kind, or of the op.
+   */
+  schema?: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * What the schema does not say.
+   */
+  notes?: string[];
+  /**
+   * An op to put into `part_edit`. Names in `<...>` stand for ones
+   * `part_names` lists.
+   */
+  example?: {
+    [k: string]: unknown | undefined;
+  };
+}
+
+export interface PartHelpTopic {
+  name: string;
+  summary: string;
+}
+
+export interface PartListIn {}
+
+export interface PartListOut {
+  parts: PartEntry[];
+}
+
+/**
+ * A stored reference that names nothing in the shape any more.
+ */
+export interface PartLostReference {
+  /**
+   * `face`, `edge`, `vertex` or `body`.
+   */
+  kind: string;
+  name: string;
+  label?: string;
+  /**
+   * What it can be pointed at instead, the likeliest first.
+   */
+  candidates?: PartCandidate[];
+}
+
+export interface PartMeasureIn {
+  part: string;
+  /**
+   * What to measure, as a reference: `{"face": "<name>"}`, or its label, or
+   * a point on it (`{"edge": [x, y, z]}`, in mm). Left out: the whole part.
+   */
+  a?: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * The distance and angle from `a` to this. Two bodies give their
+   * clearance.
+   */
+  b?: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * A material's density in kg/m^3, for the mass.
+   */
+  density_kg_m3?: number | null;
+}
+
+export interface PartMeasureOut {
+  part: string;
+  revision: string;
+  a?: PartCandidate | null;
+  b?: PartCandidate | null;
+  /**
+   * The shortest distance from `a` to `b`.
+   */
+  distance_mm?: number | null;
+  /**
+   * Between flat faces, straight edges and the axes of round ones, 0 to 90.
+   */
+  angle_deg?: number | null;
+  /**
+   * Of `a`, when it is round.
+   */
+  radius_mm?: number | null;
+  /**
+   * Of `a`, when it is an edge.
+   */
+  length_mm?: number | null;
+  /**
+   * Of `a`, when it is a face.
+   */
+  area_mm2?: number | null;
+  /**
+   * The whole part, or the body `a`.
+   */
+  numbers?: PartNumbers | null;
+  /**
+   * Of `numbers`, at the density given.
+   */
+  mass_kg?: number | null;
+}
+
+/**
+ * The mesh of one body: a file under `.rw/cache/parts/`, named by its bytes.
+ */
+export interface PartMesh {
+  body: string;
+  /**
+   * blake3 of the file.
+   */
+  key: string;
+  bytes: number;
+}
+
+export interface PartName {
+  kind: PartNameKind;
+  /**
+   * What a reference says: `{"<kind>": "<name>"}`. For a profile it is the
+   * sketch's id: `{"sketch": "<name>"}`.
+   */
+  name: string;
+  label: string;
+  /**
+   * False: it can be looked at and measured, and no feature may refer to
+   * it, because the name would not survive an edit.
+   */
+  exact: boolean;
+  body?: string | null;
+  /**
+   * The id of the feature that made it.
+   */
+  feature?: string | null;
+  /**
+   * `plane`, `cylinder`, `line`, `circle`, ...
+   */
+  shape?: string | null;
+  area_mm2?: number | null;
+  length_mm?: number | null;
+  /**
+   * A point on it.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at_mm?: [number, number, number] | null;
+}
+
+/**
+ * What `part_names` lists.
+ */
+export type PartNameKind = "face" | "edge" | "vertex" | "body" | "profile" | "frame";
+
+/**
  * The persistent names of a part's faces, edges and corners, in short: two
  * builds with the same count and hash have the same set.
  */
@@ -3869,6 +4465,258 @@ export interface PartNames {
   count: number;
   hash: string;
 }
+
+export interface PartNamesIn {
+  part: string;
+  /**
+   * Only `face`, `edge`, `vertex`, `body`, `profile` (what a sketch
+   * outlines) or `frame` (a mate frame).
+   */
+  kind?: PartNameKind | null;
+  /**
+   * Only what this feature made, by its id or name.
+   */
+  feature?: string | null;
+  /**
+   * Only what is on this body.
+   */
+  body?: string | null;
+  /**
+   * Only labels that contain this text, in any case.
+   */
+  text?: string | null;
+  /**
+   * How many to skip: `next_offset` of the page before.
+   */
+  offset?: number | null;
+  /**
+   * At most this many. Default 100.
+   */
+  limit?: number | null;
+}
+
+export interface PartNamesOut {
+  part: string;
+  revision: string;
+  /**
+   * How many match, on every page together.
+   */
+  total: number;
+  /**
+   * Absent on the last page.
+   */
+  next_offset?: number | null;
+  names: PartName[];
+}
+
+/**
+ * The finished part in numbers, in its own axes.
+ */
+export interface PartNumbers {
+  /**
+   * How many separate bodies it has.
+   */
+  bodies: number;
+  volume_mm3: number;
+  area_mm2: number;
+  /**
+   * Centre of volume.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  center_mm: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  min_mm: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  max_mm: [number, number, number];
+}
+
+/**
+ * One change to a part. Features are named by id or by name. A length or
+ * angle is written with its unit (`"54 mm"`) or as an expression
+ * (`"= params.width / 2"`).
+ */
+export type PartOp =
+  | {
+      op: "create_part";
+      name: string;
+      description?: string | null;
+    }
+  | {
+      op: "describe_part";
+      name?: string | null;
+      description?: string | null;
+    }
+  | {
+      op: "delete_part";
+    }
+  | {
+      op: "add_feature";
+      /**
+       * Left out: its kind and a number.
+       */
+      name?: string | null;
+      /**
+       * Put it after this feature. Left out: at the end.
+       */
+      after?: string | null;
+      /**
+       * Put it before this feature.
+       */
+      before?: string | null;
+      /**
+       * Its `kind` and that kind's fields: `part_help` with the kind as the
+       * topic gives them and an example. A face, edge, corner or body is
+       * `{"face": "<name>"}`, or `{"face": "<label>"}`, or
+       * `{"face": [x, y, z]}` with a point on it in mm. Items of a sketch
+       * may have ids of your own; the reply's `ids` says what they became.
+       */
+      feature: {
+        [k: string]: unknown | undefined;
+      };
+    }
+  | {
+      op: "change_feature";
+      feature: string;
+      /**
+       * The fields to change, as in `add_feature`.
+       */
+      set: {
+        [k: string]: unknown | undefined;
+      };
+    }
+  | {
+      op: "move_feature";
+      feature: string;
+      after?: string | null;
+      before?: string | null;
+    }
+  | {
+      op: "suppress_feature";
+      feature: string;
+      suppressed?: boolean;
+    }
+  | {
+      op: "delete_feature";
+      feature: string;
+    }
+  | {
+      op: "rename_feature";
+      feature: string;
+      name: string;
+    }
+  | {
+      op: "set_param";
+      name: string;
+      value?: unknown;
+      /**
+       * What it measures: `length`, `angle`, `count` or `ratio`. Needed for
+       * a new one whose value does not tell.
+       */
+      kind?: string | null;
+      description?: string | null;
+    }
+  | {
+      op: "delete_param";
+      name: string;
+    }
+  | {
+      op: "edit_sketch";
+      feature: string;
+      /**
+       * Points, lines, circles and the other things a sketch holds
+       * (`part_help` topic `sketch`). Each may have an id of your own, which
+       * later items and ops can use.
+       */
+      entities?: unknown[];
+      constraints?: unknown[];
+      dimensions?: unknown[];
+      shapes?: unknown[];
+      /**
+       * Ids of items to take out.
+       */
+      remove?: string[];
+      /**
+       * New values of dimensions, by id or name.
+       */
+      set?: {
+        [k: string]: unknown | undefined;
+      };
+    }
+  | {
+      op: "set_appearance";
+      /**
+       * What it is for: `[{"body": "<name or label>"}, {"face": ...}]`.
+       */
+      on: unknown[];
+      /**
+       * `color` (`"#rrggbb"`), `roughness`, `metalness`, `transmission`,
+       * `refractive_index`, `tint`, `emission`, `emission_strength`.
+       */
+      look?: {
+        [k: string]: unknown | undefined;
+      };
+    }
+  | {
+      op: "accept_rebuilt";
+    };
+
+export interface PartParam {
+  name: string;
+  /**
+   * As it is written: `"54 mm"`, `4`, `"= params.width / 2"`.
+   */
+  value: {
+    [k: string]: unknown | undefined;
+  };
+  /**
+   * What it measures: `length`, `angle`, `count` or `ratio`.
+   */
+  kind: string;
+  description?: string;
+  /**
+   * The value it comes to, in mm, degrees or as a plain number. Absent when
+   * it cannot be worked out.
+   */
+  resolved?: number | null;
+}
+
+export interface PartRefusal {
+  /**
+   * `op`: an op is wrong or names something that is not there, and nothing
+   * was built. `expect`: the result is not what the call expected.
+   * `feature_errors`: a feature that was sound would be left in error.
+   */
+  reason: PartRefusalReason;
+  /**
+   * The op at fault, from 0.
+   */
+  op?: number | null;
+  /**
+   * One line for each thing that is wrong.
+   */
+  messages: string[];
+  /**
+   * What to do about it.
+   */
+  hint?: string | null;
+  /**
+   * What a name that is not there may have meant.
+   */
+  candidates?: PartCandidate[];
+}
+
+/**
+ * Why nothing was written.
+ */
+export type PartRefusalReason = "op" | "expect" | "feature_errors";
 
 /**
  * What a custom part came out as: one row of the part lock. In SI units and
@@ -4333,6 +5181,30 @@ export type Response =
   | {
       command: "schema_get";
       output: SchemaGetOut;
+    }
+  | {
+      command: "part_list";
+      output: PartListOut;
+    }
+  | {
+      command: "part_get";
+      output: PartGetOut;
+    }
+  | {
+      command: "part_names";
+      output: PartNamesOut;
+    }
+  | {
+      command: "part_edit";
+      output: PartEditOut;
+    }
+  | {
+      command: "part_measure";
+      output: PartMeasureOut;
+    }
+  | {
+      command: "part_help";
+      output: PartHelpOut;
     }
   | {
       command: "cad_doctor";
@@ -5396,6 +6268,18 @@ export type RwContract =
   | ExportOut
   | SchemaGetIn
   | SchemaGetOut
+  | PartListIn
+  | PartListOut
+  | PartGetIn
+  | PartGetOut
+  | PartNamesIn
+  | PartNamesOut
+  | PartEditIn
+  | PartEditOut
+  | PartMeasureIn
+  | PartMeasureOut
+  | PartHelpIn
+  | PartHelpOut
   | EngineDesignIn
   | EngineDesignOut
   | EngineSimulateIn

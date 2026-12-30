@@ -28,10 +28,12 @@
 //! typed JSON, so the diff never touches them. Every write is TOML 1.0.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use rw_model::diag::{self, Diagnostic};
+use rw_model::parts::PartLock;
 use rw_model::patch::{MERGED_TABLES, Origins, json_eq, merge, parse_pointer};
-use rw_model::source::{SourceKind, parse_source, source_kind};
+use rw_model::source::{PART_LOCK, SourceKind, parse_lock, parse_source, source_kind};
 use rw_model::{PatchError, PatchOp, SourceDoc, SourceSet};
 use rw_part::document::PartDoc;
 use serde_json::{Map, Value as Json};
@@ -107,6 +109,8 @@ pub struct TomlStore {
     sources: SourceSet,
     /// Part documents and the part lock, by path. Never a path of `docs`.
     parts: BTreeMap<String, PartFile>,
+    /// What the part lock says; empty when there is none.
+    lock: Arc<PartLock>,
 }
 
 /// A file kept as it was written, with the part document it holds; the part
@@ -115,18 +119,6 @@ pub struct TomlStore {
 struct PartFile {
     text: String,
     doc: Option<PartDoc>,
-}
-
-/// Reads the part lock as far as this version knows it: it has to be TOML.
-pub(crate) fn check_lock(path: &str, text: &str) -> Result<(), Vec<Diagnostic>> {
-    text.parse::<DocumentMut>()
-        .map(|_| ())
-        .map_err(|e| {
-            let d = Diagnostic::new(diag::E_PARSE, None, e.message().to_string()).with_hint(
-                "RocketWright writes this file; delete it to have it written again, or take it back from history",
-            );
-            vec![rw_part::diag::placed(d, path, text, e.span())]
-        })
 }
 
 impl TomlStore {
@@ -165,7 +157,7 @@ impl TomlStore {
         let part = match source_kind(&path) {
             Some(SourceKind::Part) => Some(rw_part::document::parse(&path, text)?),
             Some(SourceKind::PartLock) => {
-                check_lock(&path, text)?;
+                self.lock = Arc::new(parse_lock(&path, text)?);
                 None
             }
             Some(SourceKind::Rocket(..)) | None => return self.insert_rocket(path, text),
@@ -192,6 +184,9 @@ impl TomlStore {
 
     /// Forgets a file (e.g. after an external delete).
     pub fn remove(&mut self, path: &str) -> bool {
+        if source_kind(path) == Some(SourceKind::PartLock) {
+            self.lock = Arc::default();
+        }
         self.sources.docs.remove(path);
         self.docs.remove(path).is_some() || self.parts.remove(path).is_some()
     }
@@ -233,6 +228,24 @@ impl TomlStore {
             .get(&rw_part::document::path_of(id))?
             .doc
             .as_ref()
+    }
+
+    /// The part lock: the header and the rows of every custom part.
+    pub fn lock(&self) -> &PartLock {
+        &self.lock
+    }
+
+    /// Puts `lock` in the place of the part lock; one that says nothing is no
+    /// file.
+    pub(crate) fn set_lock(&mut self, lock: PartLock) {
+        if lock.parts.is_empty() {
+            self.parts.remove(PART_LOCK);
+        } else {
+            let text = lock.to_text();
+            self.parts
+                .insert(PART_LOCK.to_owned(), PartFile { text, doc: None });
+        }
+        self.lock = Arc::new(lock);
     }
 
     /// Every part document by id, sorted.
@@ -386,6 +399,7 @@ impl TomlStore {
                 docs,
                 sources: target,
                 parts: self.parts.clone(),
+                lock: self.lock.clone(),
             },
             changes,
         ))

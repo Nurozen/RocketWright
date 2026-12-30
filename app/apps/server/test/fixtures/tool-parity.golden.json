@@ -5,19 +5,19 @@
       "name": "cfd_import",
       "title": "Import CFD data",
       "input": "sha256:7a33072c2db4697d5e9ad8f8018c9d6f07539bf13deba23c916909820f3f8e6f",
-      "output": "sha256:31bf37ee00599b7fee52d1a81d4c4a4e53a067c30bab8852bac0ffd20e76b0bb"
+      "output": "sha256:00f9bd18006fdb387c3f01350a4b20da29776f2d102950327008ce20ef5134d6"
     },
     {
       "name": "component_add",
       "title": "Add component",
       "input": "sha256:c6529fd722fb7b1f8ce8583d447bccfb2351e2f4f76fede6080e1fd5a5a075de",
-      "output": "sha256:71ae9fde90bb846788e65cfb7b328edddab63a36326580d3e8c9a0de55ab997b"
+      "output": "sha256:581eb699e5981eb6ef61f7a9237efaa08d23c25d9aad1f806c0e26467fbe0375"
     },
     {
       "name": "component_remove",
       "title": "Remove component",
       "input": "sha256:181ad18e5346b7a73cadcd76b69d41bb188573efa8317a980b9d8eccf539b1e1",
-      "output": "sha256:0e60070b31fa85f98ddd5c9587dd075bd79d49f86ac664d6863dc65fe2a0d063"
+      "output": "sha256:69c606915b79f0d45c88041898e35f4bc84fe850b249f864610f6bb667425d73"
     },
     {
       "name": "design_check",
@@ -40,7 +40,7 @@
     {
       "name": "export_file",
       "title": "Export file",
-      "input": "sha256:ebd3747ed0bedfabf375362d12e7da52fd6ba60c05f9e76de2928bcaeedbaaf9",
+      "input": "sha256:19ed523debe2376813f27d042d1f6da6069a5411b2baf98da4e894128bde3191",
       "output": "sha256:a34d8e1a3d1af037de13b336998a19ca799e9e5d680bcf76c42e9529f7934b8a"
     },
     {
@@ -53,19 +53,19 @@
       "name": "history_list",
       "title": "List history",
       "input": "sha256:6c7fbe34096325fc855d6567898f2b17b4a711053d47570ba56320717ea5cfd3",
-      "output": "sha256:5bcd900c7ecac9583a4391a3ba29af0b8934028386ad1683ddfd1e1ce3feabe1"
+      "output": "sha256:d24d0be4ae9d45d844a6d6f529ac37a8981aa9754ddf8a278e879de0483375ff"
     },
     {
       "name": "history_restore",
       "title": "Restore version",
-      "input": "sha256:508e1853c65926c43e174ac47c0def4f650c1885a3e9746e0eb539d8000d914e",
-      "output": "sha256:90e08a69f42d57d0809260e47e63781207033287653de782c160aff09b7ebb19"
+      "input": "sha256:de6ec7e8a0fc28503d3a1d3e3d3fd3efe02ac03fea9c1ab8f00ec222ed1cfc7e",
+      "output": "sha256:03390a288642f592b0a719ea0e640353ddf6bcf7c5ba97eea125a41f23c1f46b"
     },
     {
       "name": "history_show",
       "title": "Show history step",
       "input": "sha256:a8c2c0f4ece19494b1b74d5650401cb5fcc00d896fd42dc44f22318ffa1dba03",
-      "output": "sha256:577d3f0792a3c1c53890ce111cf9b684672853c9ccfaf68770da841e8e2f925f"
+      "output": "sha256:16552356199ab31490295a4b19637581c0eecb17176fb1e987a2babc04f9b107"
     },
     {
       "name": "history_tag",
@@ -77,7 +77,7 @@
       "name": "import_file",
       "title": "Import file",
       "input": "sha256:fb223f97a88435feb8a6bf93c31e34c9fa26f176b032d19a2d32901c1c3df7ef",
-      "output": "sha256:5d80f8ca9ccfe6592ef868a4f63ab928b418b34568be2dfbd3753ff5eabf1ad6"
+      "output": "sha256:e7a10581c0dc24ae19c167a8461b32cc1316119b9e2ffc0ea900038be3592b7f"
     },
     {
       "name": "job_cancel",
@@ -107,13 +107,13 @@
       "name": "model_get",
       "title": "Read model",
       "input": "sha256:6e0cc4f399c735c8daf645d19b095ab5dc8301ba01b6303d9134945cbf94c3b0",
-      "output": "sha256:8b101b97160e32cd2d493777cb2182d56a3125ea32c699af53aa49839f8c3ed1"
+      "output": "sha256:1232ebb5c0559bf00338a2478b34dd5f99d3125cb0c527a22801868e791fccce"
     },
     {
       "name": "model_patch",
       "title": "Edit model",
       "input": "sha256:757152a1518a64199cf4442b14feb2f8cb92a3d42e3148842034ea56594f11db",
-      "output": "sha256:ee2edf2f8e898343640008f5acfa072c593fae1b3221b522a70255aa8b926bbc"
+      "output": "sha256:e7ab84a352699c2f04e6a45ff689c72fe258b199c2899868ee094f3c06340a69"
     },
     {
       "name": "motor_search",
@@ -128,16 +128,52 @@
       "output": "sha256:95ad4e9ea6d725fbd3a8389519af8a38e489a4fa063767d8a6cf409a6cfa9fd1"
     },
     {
+      "name": "part_edit",
+      "title": "Edit custom part",
+      "input": "sha256:a1568237104d1f1c59e11f27391563e923dd19854705eaa1a4c759c3ee37708f",
+      "output": "sha256:0e8561dad1ddcb35de0826cbaa4bc038ff346af79fd14e468f188ec647acf238"
+    },
+    {
+      "name": "part_get",
+      "title": "Read custom part",
+      "input": "sha256:aa2a072531e63b5bf876b73ccc631f13852f4f324c92336306bb58a3221430d0",
+      "output": "sha256:d32176ff97a30d1a253d4493874a374ba1fa3b2774c8f39dc8fca4cf7db0bf70"
+    },
+    {
+      "name": "part_help",
+      "title": "Read part help",
+      "input": "sha256:4644827b786d372576f8af9c4ebc8691f18195b9f2642c174d57fd7fdde21a29",
+      "output": "sha256:e94cb3b819077a46bf78d59e4360916925561c4fc477f8b4f4844d0631bdc03e"
+    },
+    {
+      "name": "part_list",
+      "title": "List custom parts",
+      "input": "sha256:cac1adab0c3847ef0a5398c75a5b4d02ecc0ba180941e7180731999e5386207b",
+      "output": "sha256:4ab486a3112eac53591b2214730f798221f25a9cc5285d73992c2f30593c64dc"
+    },
+    {
+      "name": "part_measure",
+      "title": "Measure custom part",
+      "input": "sha256:52aef59623c557b2c8b8b93daffa966d12eb813fde48732d8526b303130c0201",
+      "output": "sha256:296f823f2e67e33d218bd8134564b58af83c363a514338fa1b0859584645f66b"
+    },
+    {
+      "name": "part_names",
+      "title": "List part names",
+      "input": "sha256:3c3ee47ed4299b108cbda50f00e6e4b3c62da45d4b7760fbcda7a39b28f71c9d",
+      "output": "sha256:b9a982ed939fd6926e20a4931fdb1d775a753c31b257806fdcedd0774c03a705"
+    },
+    {
       "name": "project_create",
       "title": "Create project",
       "input": "sha256:6036be994e171e4516cd80250acfb704b2bf439fd5c622f5f9e8b3f6a5f79a19",
-      "output": "sha256:893bc1f1eb27219bbda7b9f70935508695213b2516e81ef343e21169ee135d6d"
+      "output": "sha256:b4e3a8f0ad37a84ec4cd1eeb1f045b327f83608edbdaf24869608c7482c66210"
     },
     {
       "name": "project_rename",
       "title": "Rename project",
       "input": "sha256:cbf9533f9575b7eda5856274110640959bbc730b7fe65d278691548501c9c0e5",
-      "output": "sha256:2d8f07fe70739ca01ee521edfe054c9bbd2aeebf2b5357e20070263f36129d44"
+      "output": "sha256:deb9b01a964af558c117d6161dc42650cd659ca7245f5c1f538eb12a13c63031"
     },
     {
       "name": "project_validate",
@@ -162,7 +198,7 @@
       "name": "run_delete",
       "title": "Delete run",
       "input": "sha256:2858ff17150d94ced8af2ee9dacae514d8bf907e3ce612b4727d4ec11b90bcaf",
-      "output": "sha256:e7f301f258735f4a240f209ed01d3d35691c28da775d01e2e4a18d5f33e9b56d"
+      "output": "sha256:9ad1fc72d85757c110500b9adc6f8eb4c7b29e451637bc78b5899c65292964bf"
     },
     {
       "name": "run_diff",
@@ -199,7 +235,7 @@
       "name": "thrustcurve_fetch",
       "title": "Download motor",
       "input": "sha256:2287c55fa711e670c602e04ae82301b40d82e4b8a58003e45c4ce4dea2ce9c34",
-      "output": "sha256:d287a2192053c937e673f19043efd3be79d850fcd0b1a05e76291ae5312fc9ba"
+      "output": "sha256:42316c200ee2146058efadbf8fa2dca84077d85ac83c158e538f798898a247c3"
     },
     {
       "name": "thrustcurve_search",

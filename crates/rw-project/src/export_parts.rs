@@ -193,7 +193,7 @@ fn length(q: &QLength, what: &str) -> Result<f64, ApiError> {
     }
 }
 
-fn optional_length(q: Option<&QLength>, what: &str) -> Result<Option<f64>, ApiError> {
+pub(crate) fn optional_length(q: Option<&QLength>, what: &str) -> Result<Option<f64>, ApiError> {
     q.map(|q| length(q, what)).transpose()
 }
 
@@ -831,19 +831,33 @@ fn threemf_bytes(
             },
         )
         .collect();
+    let Some(&(first, _, _)) = objects.first() else {
+        return Err(internal("a 3MF file holds at least one solid"));
+    };
+    // A check that fails names the object; the first solid names the file.
+    let xml = guarded(first, || threemf_xml(&model.name, file_name, &listed))?;
+    threemf_zip(file_name, &xml)
+}
+
+/// The model XML of a 3MF file of the project `project`.
+pub(crate) fn threemf_xml(
+    project: &str,
+    file_name: &str,
+    listed: &[rw_solid::write::threemf::ThreeMfObject<'_>],
+) -> Result<String, SolidError> {
     let stem = file_name.strip_suffix(".3mf").unwrap_or(file_name);
-    let title = format!("{}: {stem}", model.name);
+    let title = format!("{project}: {stem}");
     let application = format!("RocketWright {}", env!("CARGO_PKG_VERSION"));
     let meta = rw_solid::write::threemf::ThreeMfMeta {
         title: &title,
         application: &application,
     };
-    let Some(&(first, _, _)) = objects.first() else {
-        return Err(internal("a 3MF file holds at least one solid"));
-    };
-    // A check that fails names the object; the first solid names the file.
-    let xml = guarded(first, || rw_solid::write::threemf_model(&listed, &meta))?;
-    crate::container::write_entries(&rw_solid::write::threemf::package_parts(&xml.text))
+    Ok(rw_solid::write::threemf_model(listed, &meta)?.text)
+}
+
+/// The 3MF file around its model XML.
+pub(crate) fn threemf_zip(file_name: &str, xml: &str) -> Result<Vec<u8>, ApiError> {
+    crate::container::write_entries(&rw_solid::write::threemf::package_parts(xml))
         .map_err(|e| internal(&format!("could not assemble {file_name}: {e}")))
 }
 

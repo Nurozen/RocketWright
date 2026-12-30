@@ -21,6 +21,7 @@
 //! people and can change; positions mean nothing.
 
 pub mod def;
+mod example;
 mod read;
 mod schema;
 pub mod sketch;
@@ -35,11 +36,12 @@ use rw_model::parts::{LockedParam, LockedPart, USES_COMPONENT, USES_PART};
 use serde_json::{Map, Value as Json};
 
 pub use def::{Choice, FeatureDef, FeatureKind, FieldDef, FieldType, KINDS, Preset, RefKind};
-pub use read::{feature_from_json, parse, validate};
+pub use example::example;
+pub use read::{appearance_from_json, feature_from_json, parse, validate};
 pub use schema::{add_feature_schema, feature_schema};
 pub use sketch::Sketch;
 pub use value::{QuantityKind, Value};
-pub use write::{feature_to_json, format, format_text, to_json};
+pub use write::{appearance_to_json, feature_to_json, format, format_text, to_json};
 
 /// The format this version writes, and the newest it reads.
 pub const FORMAT: u32 = 1;
@@ -353,7 +355,7 @@ impl PartDoc {
     }
 
     /// Every reference in the document, looks aside.
-    fn references(&self) -> impl Iterator<Item = &Reference> {
+    pub fn references(&self) -> impl Iterator<Item = &Reference> {
         self.features.iter().flat_map(|f| {
             let fields = f.fields.values().flat_map(|v| match v {
                 FieldValue::References(r) => r.as_slice(),
@@ -428,7 +430,15 @@ impl PartDoc {
     /// can be edited; it does not build whole.
     #[must_use]
     pub fn check(&self) -> Vec<Diagnostic> {
-        read::check(self)
+        read::check(self, &BTreeMap::new())
+    }
+
+    /// [`PartDoc::check`], and whether what the expressions come to is in
+    /// range. `values` is by the pointers of [`PartDoc::values`], in mm,
+    /// degrees and plain numbers.
+    #[must_use]
+    pub fn check_with(&self, values: &BTreeMap<String, f64>) -> Vec<Diagnostic> {
+        read::check(self, values)
     }
 }
 

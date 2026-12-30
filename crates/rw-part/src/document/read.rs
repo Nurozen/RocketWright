@@ -95,6 +95,16 @@ pub fn feature_from_json(id: &str, name: &str, json: &Json) -> Result<Feature, V
     }
 }
 
+/// Reads a look in the form an edit gives it in, as in a document.
+pub fn appearance_from_json(json: &Json) -> Result<Appearance, Vec<Diagnostic>> {
+    let node = Node::from_json(json);
+    let mut cx = Cx::default();
+    match appearance(&mut cx, &node, "") {
+        Some(a) if cx.found.is_empty() => Ok(a),
+        _ => Err(cx.found.into_iter().map(|(d, _)| d).collect()),
+    }
+}
+
 // ---- reading a tree --------------------------------------------------------------
 
 #[derive(Default)]
@@ -1480,7 +1490,7 @@ fn appearance(cx: &mut Cx, n: &Node, ptr: &str) -> Option<Appearance> {
 
 // ---- what reads well but is not right --------------------------------------------------
 
-pub(super) fn check(doc: &PartDoc) -> Vec<Diagnostic> {
+pub(super) fn check(doc: &PartDoc, values: &BTreeMap<String, f64>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     for (ptr, _, v) in doc.values() {
         for r in v.refs() {
@@ -1526,7 +1536,8 @@ pub(super) fn check(doc: &PartDoc) -> Vec<Diagnostic> {
                 }
                 Some(FieldValue::Quantity(v)) => {
                     if let FieldType::Quantity { quantity } = d.ty {
-                        out.extend(range(v, quantity, d.min, d.max, &ptr, d.title));
+                        let known = values.get(&ptr).copied();
+                        out.extend(range(v, known, quantity, (d.min, d.max), &ptr, d.title));
                     }
                 }
                 _ => {}
@@ -1550,7 +1561,15 @@ pub(super) fn check(doc: &PartDoc) -> Vec<Diagnostic> {
                     inclusive: true,
                 });
                 let ptr = format!("{at}/dimensions/{k}/value");
-                out.extend(range(v, d.quantity(), zero, None, &ptr, "Dimension"));
+                let known = values.get(&ptr).copied();
+                out.extend(range(
+                    v,
+                    known,
+                    d.quantity(),
+                    (zero, None),
+                    &ptr,
+                    "Dimension",
+                ));
             }
         }
     }
@@ -1663,15 +1682,16 @@ fn curves(doc: &PartDoc, p: &Profiles, ptr: &str) -> Option<Diagnostic> {
     })
 }
 
+/// `known`: what an expression comes to.
 fn range(
     v: &Value,
+    known: Option<f64>,
     kind: QuantityKind,
-    min: Option<Limit>,
-    max: Option<Limit>,
+    (min, max): (Option<Limit>, Option<Limit>),
     ptr: &str,
     title: &str,
 ) -> Option<Diagnostic> {
-    let x = v.literal_in(kind)?;
+    let x = v.literal_in(kind).or(known)?;
     // The unit's own arithmetic must not push a limit past itself.
     let slack = 1e-9 * x.abs().max(1.0);
     let low = min.filter(|l| {
@@ -1703,7 +1723,10 @@ fn range(
     Some(diag::error(
         diag::E_RANGE,
         ptr,
-        format!("{title} is {v}; it must be {want}"),
+        match v {
+            Value::Expr(_) => format!("{title} is {x}{unit} ({v}); it must be {want}"),
+            _ => format!("{title} is {v}; it must be {want}"),
+        },
         format!("give a value {want}"),
     ))
 }

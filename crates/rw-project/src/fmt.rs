@@ -27,7 +27,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use rw_model::diag::{self, Diagnostic};
-use rw_model::source::{DocKind, SourceKind, doc_kind, parse_source, source_kind};
+use rw_model::source::{DocKind, SourceKind, doc_kind, parse_lock, parse_source, source_kind};
 use rw_model::{ConfigDoc, EngineDoc, ProjectManifest, RocketDoc, SimDoc, SourceDoc};
 pub use rw_units::normalize_quantity;
 use serde_json::{Map, Value as Json};
@@ -45,7 +45,7 @@ pub fn format_text(path: &str, text: &str) -> Result<String, Vec<Diagnostic>> {
         Some(SourceKind::Part) => return rw_part::document::format_text(path, text),
         // Written by RocketWright alone, in its own order.
         Some(SourceKind::PartLock) => {
-            return crate::store::check_lock(path, text).map(|()| text.to_owned());
+            return parse_lock(path, text).map(|_| text.to_owned());
         }
         Some(SourceKind::Rocket(..)) | None => {}
     }

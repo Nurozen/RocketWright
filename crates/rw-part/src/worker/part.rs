@@ -17,13 +17,25 @@
 //!   whose record no longer fits what the feature says; it is then in the
 //!   document of every later request, and the row of this build is filed
 //!   under the document that holds it.
-//! - [`PartBuilt::meshes`], one for each body, their files in the payload.
+//! - [`PartBuilt::meshes`], one for each body, their files in the payload,
+//!   made at [`MESH_CHORD_MM`].
+//! - [`PartBuilt::bodies`] and [`PartBuilt::named`]: each body in numbers, and
+//!   every face, edge and corner that has a name. The part tools list them,
+//!   compare them before and after an edit, and find in them what a caller
+//!   means by a label or a point.
 
 use std::collections::BTreeMap;
 
 use rw_model::{PartFrame, PartNames};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+use crate::document::RefKind;
+
+/// How far a triangle of [`PartBuilt::meshes`] may be from the surface it
+/// stands for, in mm: a tenth of what a printer shows. An export that names no
+/// tolerance of its own writes these meshes.
+pub const MESH_CHORD_MM: f64 = 0.02;
 
 /// One part to build.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -62,6 +74,55 @@ pub struct PartBuilt {
     pub meshes: Vec<BodyMesh>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<PartWarning>,
+    /// In the order the kernel holds them, one for each body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<BodyReport>,
+    /// Faces, then edges, then corners, body by body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<Named>,
+}
+
+/// One body in numbers, as [`PartSummary`] has them for the whole part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BodyReport {
+    /// Its persistent name.
+    pub name: String,
+    /// The same in words; empty when the kernel's side has none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    pub volume: f64,
+    pub area: f64,
+    pub center: [f64; 3],
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+/// A face, an edge or a corner of a finished body.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Named {
+    /// [`RefKind::Face`], [`RefKind::Edge`] or [`RefKind::Vertex`].
+    pub kind: RefKind,
+    /// The name of the body it is on.
+    pub body: String,
+    /// Its persistent name.
+    pub name: String,
+    /// The same in words.
+    pub label: String,
+    /// False: the name was made from where the thing is, and may come to mean
+    /// another one. Nothing may refer to it.
+    pub exact: bool,
+    /// `plane`, `cylinder`, `line`, `circle`, ...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
+    /// mm^2 for a face, mm for an edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+    /// A point on it, away from its rim or ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<[f64; 3]>,
+    /// The id of the feature that made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
 }
 
 /// The finished part in numbers, in its own axes.
@@ -93,6 +154,13 @@ pub struct FeatureReport {
     /// Why it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// What would make it build, when the kernel can say: the largest radius
+    /// that fits, for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+    /// The references it could not find again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lost: Vec<LostReference>,
     /// How long it took. Shown to people, never kept with the part.
     pub ms: u32,
 }
@@ -104,6 +172,26 @@ pub enum FeatureStatus {
     /// Switched off in the document.
     Suppressed,
     Failed,
+}
+
+/// A reference that names nothing in the shape as the feature found it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LostReference {
+    pub kind: RefKind,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub why: String,
+    /// What it may have become, the likeliest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub candidates: Vec<Candidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub name: String,
+    pub label: String,
 }
 
 /// The mesh file (`rw_part::mesh`) of one body.
@@ -122,4 +210,94 @@ pub struct PartWarning {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
     pub message: String,
+}
+
+/// Measures something of a part, or between two things of it. The worker
+/// builds the part when it does not have it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MeasurePart {
+    pub part: BuildPart,
+    pub a: Target,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub b: Option<Target>,
+}
+
+/// What a measurement is taken of, by the name a reference would use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Target {
+    pub kind: RefKind,
+    pub name: String,
+}
+
+/// Lengths in mm, angles in degrees. What does not apply is left out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Measurement {
+    /// The shortest distance between the two; for two bodies, their clearance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<f64>,
+    /// Between flat faces, straight edges, and the axes of round ones: 0 to 90.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
+    /// The first one's radius, when it is round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
+    /// The first one's length, when it is an edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub length: Option<f64>,
+    /// The first one's area, when it is a face.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<f64>,
+}
+
+/// Finds the face, edge, corner or body of a finished part that passes within
+/// [`PICK_MM`] of a point.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PickPart {
+    pub part: BuildPart,
+    pub what: RefKind,
+    pub at: [f64; 3],
+}
+
+/// How near a picked thing has to be, in mm.
+pub const PICK_MM: f64 = 0.01;
+
+/// Everything of the kind asked for that is near enough, the nearest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picked {
+    pub found: Vec<Candidate>,
+}
+
+/// Writes a part for somebody else. The answer may depend on nothing but the
+/// request and the kernel: two processes write the same bytes, so no time, no
+/// host and no user in a STEP header.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportPart {
+    pub part: BuildPart,
+    pub format: PartFormat,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "as")]
+pub enum PartFormat {
+    /// One STEP file with every body, exact. Its product is called `product`.
+    Step { product: String },
+    /// A mesh file for each body, no further than `chord_mm` from the shape.
+    Mesh { chord_mm: f64 },
+}
+
+/// The files are the reply's payload, one after another, `files` in order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PartExported {
+    pub files: Vec<ExportedPart>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportedPart {
+    /// The body in it; absent for a file that holds them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    pub bytes: u64,
+    /// How many faces of each surface type a STEP file holds.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub faces_by_surface: BTreeMap<String, u32>,
 }

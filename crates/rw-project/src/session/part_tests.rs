@@ -13,7 +13,6 @@ const SLED: &str = "parts/electronics_sled.part.toml";
 const CARRIER: &str = "parts/carrier_tube.part.toml";
 const SLED_TEXT: &str = include_str!("../../../rw-part/tests/data/electronics_sled.part.toml");
 const CARRIER_TEXT: &str = include_str!("../../../rw-part/tests/data/carrier_tube.part.toml");
-const LOCK_TEXT: &str = "# Written by RocketWright.\nformat   =   1\n";
 
 fn write(d: &TempDir, rel: &str, text: &str) {
     std::fs::write(d.path().join(rel), text).unwrap();
@@ -23,13 +22,19 @@ fn read(d: &TempDir, rel: &str) -> Option<String> {
     std::fs::read_to_string(d.path().join(rel)).ok()
 }
 
-/// The fixture rocket with both example parts and a lock.
+/// The fixture rocket with both example parts, and the lock a session gave
+/// it: nothing is built.
 fn project(tag: &str) -> TempDir {
     let d = TempDir::new(tag);
     fixture_project(d.path());
     write(&d, SLED, SLED_TEXT);
     write(&d, CARRIER, CARRIER_TEXT);
-    write(&d, PART_LOCK, LOCK_TEXT);
+    drop(open(&d));
+    assert!(
+        read(&d, PART_LOCK)
+            .unwrap()
+            .contains("[parts.carrier_tube]")
+    );
     d
 }
 
@@ -71,6 +76,7 @@ fn restore(s: &mut Session, version: &str) -> MutationOut {
     let cmd = Command::HistoryRestore(HistoryRestoreIn {
         version: version.into(),
         dry_run: false,
+        confirm_delete: true,
     });
     match s.execute(&cmd, &ctx()).unwrap() {
         Response::HistoryRestore(out) => out,
@@ -111,9 +117,15 @@ fn a_project_with_parts_opens_and_is_valid_without_a_worker() {
     let ids: Vec<&str> = s.store.parts().map(|(id, _)| id).collect();
     assert_eq!(ids, ["carrier_tube", "electronics_sled"]);
 
-    // The rocket does not know of them.
+    // The rocket does not know of them; the model says they are not built.
     assert_eq!(s.model().model_hash, without.model().model_hash);
-    assert_eq!(s.model(), without.model());
+    let mut rocket = s.model().clone();
+    let parts = std::mem::take(&mut rocket.parts);
+    assert_eq!(&rocket, without.model());
+    assert_eq!(parts.len(), 2);
+    assert!(parts.values().all(|p| {
+        p.status == rw_model::PartStatus::Pending && p.row.is_none() && p.key.is_some()
+    }));
     assert_eq!(s.store.sources(), without.store.sources());
     let inputs = &s.report().inputs;
     assert!(!inputs.contains_key(SLED) && !inputs.contains_key(CARRIER));
@@ -208,9 +220,11 @@ fn an_edit_is_one_step_and_comes_back_and_forth() {
             .iter()
             .map(|f| f.path.as_str())
             .collect::<Vec<_>>(),
-        [SLED]
+        [SLED, PART_LOCK]
     );
     assert_eq!(out.model_hash, hash, "the rocket is as it was");
+    // Nobody could be asked to build it.
+    assert!(out.warnings[0].contains("`electronics_sled`"));
     let after = out.step.clone().unwrap();
     assert_eq!(s.steps().unwrap().len(), first + 1);
     let longer = read(&d, SLED).unwrap();
@@ -296,6 +310,7 @@ fn formatting_rewrites_a_part_and_not_the_lock() {
     let d = project("part-fmt");
     let untidy = SLED_TEXT.replace("value = \"150 mm\"", "value   = \"150mm\"");
     write(&d, SLED, &untidy);
+    let lock = read(&d, PART_LOCK).unwrap();
     let mut s = open(&d);
     assert_eq!(
         fmt(&mut s, true)
@@ -308,7 +323,7 @@ fn formatting_rewrites_a_part_and_not_the_lock() {
     let changed = fmt(&mut s, false);
     assert!(changed.contains(&SLED.to_string()) && !changed.contains(&PART_LOCK.to_string()));
     assert_eq!(read(&d, SLED).unwrap(), SLED_TEXT);
-    assert_eq!(read(&d, PART_LOCK).unwrap(), LOCK_TEXT);
+    assert_eq!(read(&d, PART_LOCK).unwrap(), lock, "the same part");
 }
 
 #[test]

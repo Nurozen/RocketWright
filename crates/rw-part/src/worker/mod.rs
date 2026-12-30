@@ -23,8 +23,10 @@ mod serve;
 
 pub use error::{CadError, CadErrorCode};
 pub use part::{
-    BodyMesh, BuildPart, FeatureReport, FeatureStatus, PartBuilt, PartSource, PartSummary,
-    PartWarning,
+    BodyMesh, BodyReport, BuildPart, Candidate, ExportPart, ExportedPart, FeatureReport,
+    FeatureStatus, LostReference, MESH_CHORD_MM, MeasurePart, Measurement, Named, PICK_MM,
+    PartBuilt, PartExported, PartFormat, PartSource, PartSummary, PartWarning, PickPart, Picked,
+    Target,
 };
 pub use serve::{Answer, Identity, serve};
 
@@ -32,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 /// Version of everything in this module except [`Hello`] and [`HelloReply`],
 /// whose shape must not change: they are how two versions find out they differ.
-pub const PROTOCOL: u32 = 3;
+pub const PROTOCOL: u32 = 4;
 
 /// The only environment variables a worker keeps. The kernel's libraries read
 /// theirs (thread counts, tuning switches), and a part must not depend on whose
@@ -129,6 +131,15 @@ pub enum Call {
     /// whole. A feature that cannot be built is part of the answer, not an
     /// error of the request.
     BuildPart(Box<BuildPart>),
+    /// Answers [`Output::Measured`]. A name that is not in the part is a
+    /// [`CadErrorCode::BadRequest`].
+    MeasurePart(Box<MeasurePart>),
+    /// Answers [`Output::Picked`].
+    PickPart(Box<PickPart>),
+    /// Answers [`Output::PartExported`]. A part with a feature that fails is
+    /// still written, as the others make it: the session decides whether to
+    /// ask.
+    ExportPart(Box<ExportPart>),
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -143,6 +154,9 @@ impl Call {
             Call::Ping => "ping",
             Call::KernelInfo => "kernel_info",
             Call::BuildPart(_) => "build_part",
+            Call::MeasurePart(_) => "measure_part",
+            Call::PickPart(_) => "pick_part",
+            Call::ExportPart(_) => "export_part",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -213,6 +227,10 @@ pub enum Output {
     /// Its payload is the mesh files of [`PartBuilt::meshes`], one after
     /// another.
     PartBuilt(Box<PartBuilt>),
+    Measured(Measurement),
+    Picked(Picked),
+    /// Its payload is the files of [`PartExported::files`].
+    PartExported(PartExported),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,

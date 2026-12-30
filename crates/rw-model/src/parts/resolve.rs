@@ -7,7 +7,8 @@ use serde_json::Value;
 
 use super::{KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_COMPONENT, USES_PART, digest};
 use crate::expr::{self, ExprError, ExprErrorKind, Resolve, Roots, Scope, Val};
-use crate::types::{EvalComponent, EvalPart, PartStatus};
+use crate::patch::merge;
+use crate::types::{EvalComponent, EvalPart, EvaluatedModel, PartStatus, SourceSet};
 
 /// Parameters given another value than the document's, already worked out.
 pub type Overrides = BTreeMap<String, Val>;
@@ -31,6 +32,57 @@ pub fn evaluate(
     (lock.parts.keys())
         .map(|id| (id.clone(), resolver.look_up(id, &Overrides::new())))
         .collect()
+}
+
+/// An evaluated rocket as the parts of its project read it, for a caller that
+/// works out keys and values outside an evaluation.
+#[derive(Debug, Clone)]
+pub struct Rocket {
+    value: Value,
+    components: Vec<EvalComponent>,
+}
+
+impl Rocket {
+    /// `model` is `sources`, evaluated with no options.
+    #[must_use]
+    pub fn new(sources: &SourceSet, model: &EvaluatedModel) -> Self {
+        Rocket {
+            value: merge(sources).0.0,
+            components: model.components.clone(),
+        }
+    }
+
+    /// Every part of `lock` at its default values, as an evaluation has them.
+    #[must_use]
+    pub fn parts(&self, lock: &PartLock) -> BTreeMap<String, EvalPart> {
+        evaluate(lock, &mut Scope::new(&self.value), &self.components)
+    }
+
+    /// One of them, and what its key is made from.
+    #[must_use]
+    pub fn part(&self, lock: &PartLock, id: &str) -> (EvalPart, BTreeMap<String, String>) {
+        let shape = |id: &str| shape_digest(&self.components, id);
+        let mut scope = Scope::new(&self.value);
+        let mut resolver = Resolver::new(lock, &mut scope, &shape);
+        let part = resolver.look_up(id, &Overrides::new());
+        let inputs = resolver.inputs(id, &Overrides::new());
+        (part, inputs.unwrap_or_default())
+    }
+
+    /// What each of `fields`, a text and what it measures, comes to inside
+    /// `part`, in SI.
+    pub fn values<'f>(
+        &self,
+        part: &LockedPart,
+        fields: impl IntoIterator<Item = (&'f str, DimKind)>,
+    ) -> Vec<Result<f64, ExprError>> {
+        let mut scope = Scope::new(&self.value);
+        let none = Overrides::new();
+        let mut values = PartValues::new(&part.params, &none, &mut scope);
+        (fields.into_iter())
+            .map(|(text, dim)| values.value(text, dim))
+            .collect()
+    }
 }
 
 /// Works out keys. `shape` gives the digest of a component's shape, `None`

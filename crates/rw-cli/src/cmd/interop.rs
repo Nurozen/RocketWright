@@ -90,6 +90,8 @@ pub struct ExportArgs {
     pub allow_outside: bool,
     /// `--component <id>`, repeatable.
     pub components: Vec<String>,
+    /// `--part <id>`: a custom part by itself.
+    pub part: Option<String>,
     pub children: bool,
     pub merge: bool,
     /// `--instances one|all`.
@@ -147,6 +149,9 @@ fn export_tool_args(a: &ExportArgs) -> Result<Value, ApiError> {
     }
     if !a.components.is_empty() {
         args["components"] = json!(a.components);
+    }
+    if let Some(p) = &a.part {
+        args["part"] = json!(p);
     }
     if a.children {
         args["include_children"] = json!(true);
@@ -438,6 +443,7 @@ mod tests {
             config: Some("default".into()),
             run: None,
             allow_outside: true,
+            part: None,
             components: vec!["body".into(), "fins".into()],
             children: true,
             merge: true,

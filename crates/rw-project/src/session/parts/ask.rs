@@ -1,0 +1,186 @@
+//! Asking the kernel something in the middle of a command: what a part that is
+//! not in the project would come out as, a distance, a file.
+//!
+//! A command asks as if the answer were at hand. When it is not, the question
+//! becomes the command's [`BuildTicket`], is put to the kernel without the
+//! session, and the command runs again from the start ([`super::drive`]). It
+//! then finds the answer in the cache.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use rw_api::{ApiError, ApiErrorCode};
+use rw_model::EvalOptions;
+use rw_model::parts::Rocket;
+use rw_part::document::PartDoc;
+use rw_part::worker::{BuildPart, Call, PartBuilt};
+
+use super::settle::{request, source};
+use super::{BuildTicket, Missing, PartRules, Session, Task, err, with_hint};
+use crate::cad::CadAnswer;
+
+/// A part as it is, or as an edit would leave it.
+pub(super) struct Looked {
+    /// What the kernel makes of it; `None` when it gave up on it before.
+    pub built: Option<Arc<PartBuilt>>,
+    /// Every number in the document, by [`PartDoc::values`]' pointers. One
+    /// that cannot be worked out is in `unresolved`.
+    pub values: BTreeMap<String, f64>,
+    pub unresolved: Vec<(String, rw_model::expr::ExprError)>,
+    pub request: BuildPart,
+}
+
+/// Whether a part the kernel gave up on ends the command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GaveUp {
+    IsAnError,
+    /// The state before an edit: the edit may be what mends it.
+    IsAnAnswer,
+}
+
+impl Session {
+    /// What `doc` comes to as the part `id`, built if it has to be. Nothing in
+    /// the project changes.
+    pub(super) fn look(
+        &mut self,
+        id: &str,
+        doc: &PartDoc,
+        gave_up: GaveUp,
+    ) -> Result<Looked, ApiError> {
+        let (mut next, _) = (self.store.preview_part(id, Some(doc))).map_err(|ds| {
+            let mut e = err(
+                ApiErrorCode::InvalidInput,
+                format!("the part `{id}` would not read back"),
+            );
+            e.diagnostics = ds;
+            e
+        })?;
+        if let Some(lock) = self.refreshed(&next) {
+            next.set_lock(lock);
+        }
+        self.refuse_cycle(&next)?;
+        // A row says nothing of names or features: it is the answer itself
+        // that is wanted.
+        let mut lock = next.lock().clone();
+        if let Some(p) = lock.parts.get_mut(id) {
+            p.rows.clear();
+        }
+        next.set_lock(lock);
+        let model = self.evaluate(&next, &EvalOptions::default());
+        let rocket = Rocket::new(&self.library.eval_sources(next.sources()), &model);
+        let (part, _) = rocket.part(next.lock(), id);
+        let Some(key) = part.key else {
+            return Err(cyclic(id));
+        };
+        let pin = self.cad.kernel_pin().to_owned();
+        let Some(request) = request(&next, &rocket, id, &key, &pin) else {
+            return Err(err(ApiErrorCode::Internal, format!("`{id}` is gone")));
+        };
+        let unresolved = source(&next, &rocket, id).map_or_else(Vec::new, |s| s.unresolved);
+        let looked = |built| Looked {
+            built,
+            values: request.part.values.clone(),
+            unresolved,
+            request: request.clone(),
+        };
+        if let Some(b) = self.parts.cache.get(&request.key) {
+            return Ok(looked(Some(b)));
+        }
+        if gave_up == GaveUp::IsAnAnswer && self.parts.cache.fault(&request.key).is_some() {
+            return Ok(looked(None));
+        }
+        let wanted = self.wanted(&next, &rocket, &PartRules::Fill(id.to_owned()));
+        let what = format!("build {}", request.key);
+        Err(self.leave(
+            what,
+            Task::Parts {
+                next: Box::new(next),
+                rocket: Box::new(rocket),
+                wanted,
+                forgiving: gave_up == GaveUp::IsAnAnswer,
+            },
+        ))
+    }
+
+    /// The part `id` as the project has it.
+    pub(super) fn look_now(&mut self, id: &str) -> Result<Looked, ApiError> {
+        let doc = self.document(id)?.clone();
+        self.look(id, &doc, GaveUp::IsAnError)
+    }
+
+    /// The document of the part `id`, or why there is none.
+    pub(super) fn document(&self, id: &str) -> Result<&PartDoc, ApiError> {
+        if let Some(doc) = self.store.part(id) {
+            return Ok(doc);
+        }
+        let path = rw_part::document::path_of(id);
+        if let Some(ds) = self.external.get(&path) {
+            let mut e = with_hint(
+                err(
+                    ApiErrorCode::InvalidInput,
+                    format!("{path} has errors, so the part cannot be used"),
+                ),
+                "mend the file; project_validate lists what is wrong and where",
+            );
+            e.diagnostics.clone_from(ds);
+            return Err(e);
+        }
+        let known: Vec<String> = self.store.parts().map(|(p, _)| format!("`{p}`")).collect();
+        Err(with_hint(
+            err(ApiErrorCode::NotFound, format!("there is no part `{id}`")),
+            if known.is_empty() {
+                "the project has no custom parts; make one with part_edit and the op create_part"
+                    .to_owned()
+            } else {
+                format!("the parts are {}", known.join(", "))
+            },
+        ))
+    }
+
+    /// The kernel's answer to `call`. The same question has the same answer.
+    pub(super) fn ask(&mut self, call: Call) -> Result<Arc<CadAnswer>, ApiError> {
+        let text =
+            serde_json::to_vec(&call).map_err(|e| err(ApiErrorCode::Internal, e.to_string()))?;
+        let asked = blake3::hash(&text).to_hex().to_string();
+        if let Some(a) = self.parts.cache.answer(&asked) {
+            return Ok(a);
+        }
+        let what = format!("ask {asked}");
+        Err(self.leave(
+            what,
+            Task::Ask {
+                asked,
+                call: Box::new(call),
+            },
+        ))
+    }
+
+    /// Leaves a ticket for `task`. The error is nobody's: [`super::drive`]
+    /// takes the ticket and runs the command again.
+    fn leave(&mut self, what: String, task: Task) -> ApiError {
+        if let Missing::Ask(role) = self.parts.missing {
+            self.parts.ticket = Some(Box::new(BuildTicket {
+                revision: self.project_revision(),
+                what,
+                task,
+                cad: self.cad.clone(),
+                cache: self.parts.cache.clone(),
+                role,
+            }));
+        }
+        err(
+            ApiErrorCode::Internal,
+            "the CAD worker has to be asked first",
+        )
+    }
+}
+
+fn cyclic(id: &str) -> ApiError {
+    with_hint(
+        err(
+            ApiErrorCode::InvalidInput,
+            format!("the part `{id}` is made from itself, so it cannot be built"),
+        ),
+        "take the feature out that uses the other part",
+    )
+}

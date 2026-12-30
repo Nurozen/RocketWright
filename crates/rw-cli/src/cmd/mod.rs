@@ -21,6 +21,7 @@ pub mod history;
 pub mod interop;
 pub mod library;
 pub mod motor;
+pub mod part;
 pub mod project;
 pub mod sim;
 
@@ -241,6 +242,9 @@ pub fn mutation_human(
             f["status"].as_str().unwrap_or("?"),
             f["path"].as_str().unwrap_or("?")
         ));
+    }
+    for w in v["warnings"].as_array().into_iter().flatten() {
+        out.push_str(&format!("warning: {}\n", w.as_str().unwrap_or("?")));
     }
     let d = &v["delta"];
     // `delta:`, not `check:`: this is the lenient post-edit delta; the strict

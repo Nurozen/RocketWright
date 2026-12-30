@@ -1,6 +1,8 @@
 //! The part document: text and back, hashes, located mistakes, and the
 //! feature table against its schemas.
 
+use std::collections::BTreeMap;
+
 use rw_model::diag::Diagnostic;
 use rw_part::document::sketch::{CONSTRAINTS, DIMENSIONS, ENTITIES, SHAPES};
 use rw_part::document::{
@@ -1271,4 +1273,33 @@ fn the_table_is_in_order() {
     assert_eq!(v[1]["kind"], "extrude");
     assert_eq!(v[1]["fields"][4]["type"], "quantity");
     assert_eq!(v[1]["fields"][4]["quantity"], "length");
+}
+
+/// An expression that comes to a number its field does not allow is found once
+/// its value is known.
+#[test]
+fn what_an_expression_comes_to_is_in_range_too() {
+    let text = r#"format = 1
+name = "Round"
+next_id = 3
+[params.r]
+value = "2 mm"
+kind = "length"
+[[features]]
+id = "f1"
+name = "Round"
+kind = "fillet"
+edges = [{ edge = "e" }]
+radius = "= params.r - 3 mm"
+"#;
+    let doc = parse("parts/round.part.toml", text).unwrap();
+    assert_eq!(doc.check(), []);
+    let values = BTreeMap::from([("/features/0/radius".to_owned(), -1.0)]);
+    let found = doc.check_with(&values);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].code, rw_part::diag::E_RANGE);
+    assert_eq!(
+        found[0].message,
+        "Radius is -1 mm (= params.r - 3 mm); it must be above 0 mm"
+    );
 }

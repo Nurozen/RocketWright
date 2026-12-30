@@ -4,12 +4,29 @@
 //! A line of the part's description asks for trouble: `double: hang`,
 //! `double: crash`, `double: slow 500` (milliseconds), `double: fail f18` (that
 //! feature fails, which is an ordinary answer).
+//!
+//! Two things fail on their own, so that a test can cause them by an edit: a
+//! fillet of more than [`MOST_MM`], which says so, and a reference to a face,
+//! edge or corner written as `<feature>/...` that no feature before it made.
+//!
+//! Every body is a cube, in a row along x. Every feature that makes a shape
+//! gives its body two flat faces, a round one, two edges and a corner.
+
+use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
-use super::{BuildPart, FeatureReport, FeatureStatus, PartBuilt, PartSummary, PartWarning};
-use crate::document::{FeatureKind, PartDoc, parse, path_of};
+use super::{
+    BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Candidate, ExportPart, ExportedPart,
+    FeatureReport, FeatureStatus, LostReference, MeasurePart, Measurement, Named, PICK_MM,
+    PartBuilt, PartExported, PartFormat, PartSummary, PartWarning, PickPart, Picked, Target,
+};
+use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
+use crate::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_model::{PartFrame, PartNames};
+
+/// The largest radius a fillet can have here.
+pub const MOST_MM: f64 = 10.0;
 
 /// What a stand-in does with a request.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,29 +69,83 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
             .flat_map(|p| p.values.values())
             .map(|v| v.abs())
             .sum::<f64>();
-    let edge = size.cbrt();
-    let fails = |id: &str| asked.iter().any(|a| a.strip_prefix("fail ") == Some(id));
-    let features = doc.features.iter().map(|f| FeatureReport {
-        id: f.id.clone(),
-        status: match (f.suppressed, fails(&f.id)) {
-            (true, _) => FeatureStatus::Suppressed,
-            (false, true) => FeatureStatus::Failed,
-            (false, false) => FeatureStatus::Ok,
-        },
-        message: fails(&f.id).then(|| "it was asked to fail".to_owned()),
-        ms: 1,
+    let told = |id: &str| asked.iter().any(|a| a.strip_prefix("fail ") == Some(id));
+    let mut named: Vec<Named> = Vec::new();
+    let mut bodies: Vec<String> = Vec::new();
+    let mut features = Vec::new();
+    for (i, f) in doc.features.iter().enumerate() {
+        let mut report = FeatureReport {
+            id: f.id.clone(),
+            status: FeatureStatus::Ok,
+            message: None,
+            hint: None,
+            lost: lost(f, &named),
+            ms: 1,
+        };
+        let radius = request.part.values.get(&format!("/features/{i}/radius"));
+        if f.suppressed {
+            report.status = FeatureStatus::Suppressed;
+            report.lost.clear();
+        } else if told(&f.id) {
+            report.status = FeatureStatus::Failed;
+            report.message = Some("it was asked to fail".to_owned());
+        } else if !report.lost.is_empty() {
+            report.status = FeatureStatus::Failed;
+            report.message = Some(format!("reference lost, {} missing", report.lost.len()));
+        } else if f.kind == FeatureKind::Fillet && radius.is_some_and(|r| *r > MOST_MM) {
+            report.status = FeatureStatus::Failed;
+            report.message = Some("the radius does not fit beside these edges".to_owned());
+            report.hint = Some(format!("the largest radius that builds is {MOST_MM} mm"));
+        } else if makes_a_shape(f) {
+            if bodies.is_empty() || f.choice("operation") == Some("new_body") {
+                bodies.push(f.id.clone());
+            }
+            named.extend(made(f, i, &bodies[bodies.len() - 1]));
+        }
+        features.push(report);
+    }
+    if bodies.is_empty() {
+        bodies.push("f0".to_owned());
+    }
+    named.sort_by_key(|n| n.kind);
+
+    // Rounded: the last bit of a cube root is the platform's own, and the
+    // files made from it are named by their bytes.
+    let edge = ((size / bodies.len() as f64).cbrt() * 1e6).round() / 1e6;
+    let bodies: Vec<BodyReport> = (bodies.into_iter().enumerate())
+        .map(|(i, name)| {
+            let x = 2.0 * edge * i as f64;
+            BodyReport {
+                label: format!("Body {}", i + 1),
+                name,
+                volume: edge * edge * edge,
+                area: 6.0 * edge * edge,
+                center: [x + edge / 2.0, edge / 2.0, edge / 2.0],
+                min: [x, 0.0, 0.0],
+                max: [x + edge, edge, edge],
+            }
+        })
+        .collect();
+    let far = bodies.last().map_or(edge, |b| b.max[0]);
+    let meshes = bodies.iter().map(|b| {
+        let file = mesh(b);
+        BodyMesh {
+            body: b.name.clone(),
+            key: blake3::hash(&file).to_hex().to_string(),
+            bytes: file.len() as u64,
+        }
     });
-    let made = |id: &str| Map::from_iter([("made".to_owned(), Value::from(id))]);
+    let record = |id: &str| Map::from_iter([("made".to_owned(), Value::from(id))]);
     let frames = (doc.features.iter()).filter(|f| f.kind == FeatureKind::MateFrame);
     PartBuilt {
         summary: PartSummary {
-            bodies: 1,
+            bodies: bodies.len() as u32,
             volume: size,
-            area: 6.0 * edge * edge,
-            center: [edge / 2.0; 3],
+            area: 6.0 * edge * edge * bodies.len() as f64,
+            center: [far / 2.0, edge / 2.0, edge / 2.0],
             inertia: [size * edge * edge / 6.0, size, size, 0.0, 0.0, 0.0],
             min: [0.0; 3],
-            max: [edge; 3],
+            max: [far, edge, edge],
             frames: frames
                 .map(|f| {
                     let frame = PartFrame {
@@ -90,15 +161,230 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
                 hash: doc.content_hash(),
             },
         },
-        features: features.collect(),
+        features,
         records: (doc.features.iter())
             .filter(|f| f.record.is_none())
-            .map(|f| (f.id.clone(), made(&f.id)))
+            .map(|f| (f.id.clone(), record(&f.id)))
             .collect(),
-        meshes: Vec::new(),
+        meshes: meshes.collect(),
         warnings: vec![PartWarning {
             feature: None,
             message: "this part was not built: a stand-in made its numbers up".into(),
         }],
+        bodies,
+        named,
+    }
+}
+
+fn makes_a_shape(f: &Feature) -> bool {
+    use FeatureKind as K;
+    !matches!(
+        f.kind,
+        K::Sketch | K::Plane | K::Axis | K::Point | K::MateFrame
+    )
+}
+
+fn made(f: &Feature, i: usize, body: &str) -> Vec<Named> {
+    use RefKind::{Edge, Face, Vertex};
+    let one = |k: usize, kind, name: &str, shape: Option<&str>, size: Option<f64>| Named {
+        kind,
+        body: body.to_owned(),
+        name: format!("{}/{name}", f.id),
+        label: format!("{} \u{b7} {}", f.name, name.replace('+', " and ")),
+        exact: name != "seam",
+        shape: shape.map(str::to_owned),
+        size,
+        at: Some([i as f64, k as f64, 0.0]),
+        feature: Some(f.id.clone()),
+    };
+    vec![
+        one(0, Face, "start", Some("plane"), Some(4.0)),
+        one(1, Face, "end", Some("plane"), Some(4.0)),
+        one(2, Face, "side", Some("cylinder"), Some(12.5)),
+        one(3, Edge, "end+side", Some("circle"), Some(6.25)),
+        one(4, Edge, "seam", Some("line"), Some(2.0)),
+        one(5, Vertex, "corner", None, None),
+    ]
+}
+
+/// The references of `f` written as a feature's that nothing in `named` is.
+fn lost(f: &Feature, named: &[Named]) -> Vec<LostReference> {
+    let of_a_shape = [RefKind::Face, RefKind::Edge, RefKind::Vertex];
+    (f.fields.values())
+        .filter_map(|v| match v {
+            FieldValue::References(r) => Some(r),
+            _ => None,
+        })
+        .flatten()
+        .filter(|r| of_a_shape.contains(&r.kind) && r.name.contains('/'))
+        .filter(|r| !named.iter().any(|n| n.name == r.name))
+        .map(|r| LostReference {
+            kind: r.kind,
+            name: r.name.clone(),
+            label: r.label.clone(),
+            why: "nothing has this name any more".to_owned(),
+            candidates: (named.iter())
+                .filter(|n| n.kind == r.kind && n.exact)
+                .take(2)
+                .map(|n| Candidate {
+                    name: n.name.clone(),
+                    label: n.label.clone(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// The mesh files of `built`, as its reply carries them.
+#[must_use]
+pub fn payload(built: &PartBuilt) -> Vec<u8> {
+    built.bodies.iter().flat_map(mesh).collect()
+}
+
+/// A cube: each face with corners of its own, as the format asks.
+fn mesh(b: &BodyReport) -> Vec<u8> {
+    #[allow(clippy::cast_possible_truncation)]
+    let corner = |bits: usize| {
+        let at = |axis: usize| if bits >> axis & 1 == 1 { b.max } else { b.min }[axis] as f32;
+        [at(0), at(1), at(2)]
+    };
+    let mut out = MeshFile::default();
+    for axis in 0..3 {
+        for side in 0..2 {
+            // The other two axes, in the order that turns left seen from outside.
+            let (u, v) = match side {
+                0 => ((axis + 2) % 3, (axis + 1) % 3),
+                _ => ((axis + 1) % 3, (axis + 2) % 3),
+            };
+            let mut normal = [0.0; 3];
+            normal[axis] = if side == 1 { 1.0 } else { -1.0 };
+            let first = out.positions.len() as u32;
+            let base = side << axis;
+            for bits in [base, base | 1 << u, base | 1 << u | 1 << v, base | 1 << v] {
+                out.positions.push(corner(bits));
+                out.normals.push(normal);
+            }
+            let start = out.triangles.len() as u32;
+            out.triangles.push([first, first + 1, first + 2]);
+            out.triangles.push([first, first + 2, first + 3]);
+            out.faces.push(Face {
+                triangles: start..start + 2,
+                name: format!("{}/{axis}{side}", b.name),
+                label: format!("{}, side {}", b.label, 2 * axis + side + 1),
+            });
+        }
+    }
+    out.edges.push(Edge {
+        points: vec![corner(0), corner(1)],
+        name: format!("{}/edge", b.name),
+    });
+    out.vertices.push(Vertex {
+        position: corner(0),
+        name: format!("{}/corner", b.name),
+    });
+    out.encode().unwrap_or_default()
+}
+
+fn whole(request: &BuildPart) -> PartBuilt {
+    match build(request) {
+        Act::Answer(b) | Act::Slow(_, b) => *b,
+        Act::Hang | Act::Crash => panic!("a part that does not build is not asked about"),
+    }
+}
+
+/// What the stand-in measures.
+///
+/// # Errors
+/// When a target is not in the part.
+pub fn measure(request: &MeasurePart) -> Result<Measurement, CadError> {
+    let built = whole(&request.part);
+    let find = |t: &Target| {
+        let body = (t.kind == RefKind::Body)
+            .then(|| built.bodies.iter().find(|b| b.name == t.name))
+            .flatten()
+            .map(|b| (b.min, None));
+        let named = built.named.iter().find(|n| n.name == t.name);
+        body.or_else(|| named.and_then(|n| n.at.map(|at| (at, Some(n)))))
+            .ok_or_else(|| {
+                CadError::new(
+                    CadErrorCode::BadRequest,
+                    format!("the part has no `{}`", t.name),
+                )
+            })
+    };
+    let (at, first) = find(&request.a)?;
+    let mut out = Measurement::default();
+    if let Some(n) = first {
+        match n.kind {
+            RefKind::Face => out.area = n.size,
+            _ => out.length = n.size,
+        }
+        out.radius = matches!(n.shape.as_deref(), Some("cylinder" | "circle")).then_some(1.0);
+    }
+    if let Some(b) = &request.b {
+        let (to, second) = find(b)?;
+        let d: f64 = at.iter().zip(to).map(|(a, b)| (a - b) * (a - b)).sum();
+        out.distance = Some(d.sqrt());
+        out.angle = second.map(|_| 90.0);
+    }
+    Ok(out)
+}
+
+/// What is at a point: the things whose own point ([`Named::at`]) it is, and the
+/// bodies whose box it is in.
+#[must_use]
+pub fn pick(request: &PickPart) -> Picked {
+    let built = whole(&request.part);
+    let near = |a: [f64; 3]| (a.iter().zip(request.at)).all(|(a, b)| (a - b).abs() <= PICK_MM);
+    let named = (built.named.iter())
+        .filter(|n| n.kind == request.what && n.at.is_some_and(near))
+        .map(|n| (&n.name, &n.label));
+    let inside = |b: &BodyReport| {
+        (0..3).all(|k| b.min[k] - PICK_MM <= request.at[k] && request.at[k] <= b.max[k] + PICK_MM)
+    };
+    let bodies = (built.bodies.iter())
+        .filter(|b| request.what == RefKind::Body && inside(b))
+        .map(|b| (&b.name, &b.label));
+    let found = named.chain(bodies).map(|(name, label)| Candidate {
+        name: name.clone(),
+        label: label.clone(),
+    });
+    Picked {
+        found: found.collect(),
+    }
+}
+
+/// The files the stand-in writes, and what it says of them.
+#[must_use]
+pub fn export(request: &ExportPart) -> (PartExported, Vec<u8>) {
+    let built = whole(&request.part);
+    match &request.format {
+        PartFormat::Mesh { .. } => {
+            let files = (built.meshes.iter()).map(|m| ExportedPart {
+                body: Some(m.body.clone()),
+                bytes: m.bytes,
+                faces_by_surface: BTreeMap::new(),
+            });
+            let files = files.collect();
+            (PartExported { files }, payload(&built))
+        }
+        PartFormat::Step { product } => {
+            let bodies: Vec<String> = (built.bodies.iter().enumerate())
+                .map(|(i, b)| format!("#{}=STAND_IN('{}',{});\n", i + 1, b.name, b.max[1]))
+                .collect();
+            let text = format!(
+                "ISO-10303-21;\nHEADER;\nFILE_NAME('{product}','',(''),(''),'','','');\nENDSEC;\nDATA;\n{}ENDSEC;\nEND-ISO-10303-21;\n",
+                bodies.concat()
+            );
+            let file = ExportedPart {
+                body: None,
+                bytes: text.len() as u64,
+                faces_by_surface: BTreeMap::from([(
+                    "plane".to_owned(),
+                    6 * built.bodies.len() as u32,
+                )]),
+            };
+            (PartExported { files: vec![file] }, text.into_bytes())
+        }
     }
 }
