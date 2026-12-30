@@ -653,7 +653,8 @@ parameters. The CAD worker builds it. `rw cad doctor` says whether this
 machine has one. Without it parts are still read, with the numbers of their
 last build, and an edit answers `cad_unavailable` and writes nothing.
 
-The loop, over MCP or with `rw part ...`:
+[custom-parts.md](custom-parts.md) is how to work with them, with worked
+examples to start from. The loop, over MCP or with `rw part ...`:
 
 1. `part_help`, then `part_help` with the topic of each kind of feature you
    mean to use. It gives the fields as a JSON Schema and an example.

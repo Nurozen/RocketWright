@@ -1,0 +1,243 @@
+# Making a custom part
+
+How to model a part so that it is right, can be changed later, and is only
+called done when it is. The tools and their replies are described under Custom
+parts in [rocketwright-model.md](rocketwright-model.md); this page is the way
+to work with them. Tool names are bare here. A host may add a prefix; in
+Lecturn part_edit is rw_part_edit.
+
+## The working loop
+
+1. **Read.** part_list says which parts there are. For a part that exists,
+   part_get gives its parameters, its features and their status, and its
+   `revision`. For a kind of feature you have not used in this session,
+   part_help with its name gives the fields and an example. Read what the part
+   has to fit with model_get, and take sizes from there, not from memory.
+2. **State expectations.** Work out what the result must be before you send
+   it: the number of bodies, the volume, the size of its box. A plain solid's
+   volume is a line of arithmetic, and a wrong one is the cheapest way to find
+   a hole that missed.
+3. **Edit in a batch.** Send every op of one change in one part_edit, with
+   your numbers in `expect` and, for a part that exists, its `if_revision`.
+   Either all of it is written or nothing.
+4. **Look.** Read the reply: `summary` first, then the bodies before and
+   after. part_get with `outline: true` is the short list of features, and
+   part_names shows what faces and edges there are and where.
+5. **Check.** part_measure for the sizes that matter to the person: a wall, a
+   bore, the distance between two holes, a clearance, the mass with
+   `density_kg_m3`. Then design_check, for the rocket as a whole.
+6. **Report done**, and name what you verified: "The rail is one body of
+   5400 mm^3, 50 by 20 by 15 mm, and the design check has no new error."
+
+Report a part as done only when it is built with no feature in error, is what
+was asked for in every number the person gave, and the design check has no new
+error. Otherwise say that it is not done, and what is missing. An honest "not
+done" can be acted on. A wrong "done" gets printed.
+
+## Draw it so that it can be changed
+
+- **Every number the person may want to change is a parameter**, under the name
+  they gave it. Use it wherever it counts: `"= params.rail_length"`,
+  `"= params.rail_length / 2"`. A parameter nothing uses is a promise that is
+  not kept, so change it once and see that the part follows. A bare number says
+  nothing of what it measures: for how many of something, give set_param
+  `"value": 4, "kind": "count"`.
+- **Fix every sketch to the origin and size it with dimensions.** The numbers
+  in `at` are only where a point is drawn. Constraints and dimensions are what
+  holds when something changes. `origin`, `x_axis` and `y_axis` can be named in
+  both. Put the drawing's middle on the origin when the part is symmetric.
+- **Give features and dimensions the names a person would use**: `Rail`,
+  `Screw holes`, `Hole from the end`. You refer to them by these names, and the
+  person reads them in the feature list.
+- **One feature for one thing.** A pattern or a mirror for what repeats, not
+  copies. Rounded edges last, so that nothing after them needs an edge they
+  took away.
+
+## Worked example: a rail
+
+A T-shaped rail, 50 mm long: a flange 20 mm wide and 3 mm thick with a web 4 mm
+thick standing 12 mm above it. The section is 20 x 3 + 4 x 12 = 108 mm^2, so
+the rail is 5400 mm^3.
+
+```json part_edit
+{"part": "rail", "label": "A rail",
+ "expect": {"bodies": 1, "volume_mm3": 5400, "volume_within_pct": 0.01, "size_mm": [50, 20, 15]},
+ "ops": [
+  {"op": "create_part", "name": "Rail"},
+  {"op": "set_param", "name": "rail_length", "value": "50 mm"},
+  {"op": "add_feature", "name": "Section", "feature": {"kind": "sketch", "on": {"plane": "yz"},
+    "entities": [
+      {"id": "a", "type": "point", "at": [-10, 0]}, {"id": "b", "type": "point", "at": [10, 0]},
+      {"id": "c", "type": "point", "at": [10, 3]}, {"id": "d", "type": "point", "at": [2, 3]},
+      {"id": "e", "type": "point", "at": [2, 15]}, {"id": "f", "type": "point", "at": [-2, 15]},
+      {"id": "g", "type": "point", "at": [-2, 3]}, {"id": "h", "type": "point", "at": [-10, 3]},
+      {"id": "under", "type": "line", "start": "a", "end": "b"},
+      {"id": "edge_right", "type": "line", "start": "b", "end": "c"},
+      {"id": "top_right", "type": "line", "start": "c", "end": "d"},
+      {"id": "web_right", "type": "line", "start": "d", "end": "e"},
+      {"id": "crest", "type": "line", "start": "e", "end": "f"},
+      {"id": "web_left", "type": "line", "start": "f", "end": "g"},
+      {"id": "top_left", "type": "line", "start": "g", "end": "h"},
+      {"id": "edge_left", "type": "line", "start": "h", "end": "a"}],
+    "constraints": [
+      {"type": "horizontal", "of": ["under"]}, {"type": "horizontal", "of": ["top_right"]},
+      {"type": "horizontal", "of": ["crest"]}, {"type": "horizontal", "of": ["top_left"]},
+      {"type": "vertical", "of": ["edge_right"]}, {"type": "vertical", "of": ["web_right"]},
+      {"type": "vertical", "of": ["web_left"]}, {"type": "vertical", "of": ["edge_left"]},
+      {"type": "midpoint", "of": ["origin", "under"]},
+      {"type": "equal", "of": ["edge_right", "edge_left"]},
+      {"type": "equal", "of": ["top_right", "top_left"]}],
+    "dimensions": [
+      {"name": "Flange width", "type": "length", "of": ["under"], "value": "20 mm"},
+      {"name": "Flange thickness", "type": "length", "of": ["edge_right"], "value": "3 mm"},
+      {"name": "Web thickness", "type": "length", "of": ["crest"], "value": "4 mm"},
+      {"name": "Web height", "type": "length", "of": ["web_right"], "value": "12 mm"}]}},
+  {"op": "add_feature", "name": "Rail", "feature": {"kind": "extrude",
+    "profiles": {"sketch": "Section"}, "distance": "= params.rail_length"}}]}
+```
+
+The ids inside a sketch are your own words. RocketWright gives each a lasting
+id and lists them in `ids` of the reply. The sketch lies on the plane yz, so its
+first axis is the part's y, its second is z, and the extrude goes along x.
+
+## Worked example: two holes, one of them mirrored
+
+A 3.4 mm hole through the flange beside the web, halfway along the rail, and
+the same on the other side. The holes take 2 x pi x 1.7^2 x 3 = 54.4752 mm^3,
+which leaves 5345.5248.
+
+```json part_edit
+{"part": "rail", "label": "Screw holes",
+ "expect": {"bodies": 1, "volume_mm3": 5345.5248, "volume_within_pct": 0.001},
+ "ops": [
+  {"op": "add_feature", "name": "Screw position", "feature": {"kind": "sketch", "on": {"plane": "xy"},
+    "entities": [{"id": "screw", "type": "point", "at": [25, 6]}],
+    "dimensions": [
+      {"name": "Screw from the end", "type": "distance", "of": ["screw", "y_axis"], "along": "shortest", "value": "= params.rail_length / 2"},
+      {"name": "Screw from the middle", "type": "distance", "of": ["screw", "x_axis"], "along": "shortest", "value": "6 mm"}]}},
+  {"op": "add_feature", "name": "Screw hole", "feature": {"kind": "hole",
+    "points": [{"sketch_point": "Screw position/screw"}], "diameter": "3.4 mm", "flip": true}},
+  {"op": "add_feature", "name": "Other screw hole", "feature": {"kind": "mirror",
+    "features": [{"feature": "Screw hole"}], "plane": {"plane": "xz"}}}]}
+```
+
+A hole drills backward from its sketch, into a face the sketch lies on. This
+sketch lies under the rail, so the hole has to go forward: `flip` is true.
+Without it the hole goes into the air, and the volume says so.
+
+## Worked example: round two edges
+
+Name an edge by a point on it when you know where it is, or take its name from
+part_names. A rounded edge of radius r takes (1 - pi / 4) r^2 for each mm of
+its length: two edges of 50 mm at 1 mm take 21.4602 mm^3.
+
+```json part_edit
+{"part": "rail", "label": "Soft crest",
+ "expect": {"bodies": 1, "volume_mm3": 5324.0646, "volume_within_pct": 0.001},
+ "ops": [
+  {"op": "add_feature", "name": "Soft crest", "feature": {"kind": "fillet",
+    "edges": [{"edge": [25, -2, 15]}, {"edge": [25, 2, 15]}], "radius": "1 mm"}}]}
+```
+
+## Worked example: change it, and see what follows
+
+Prove the parameter before you report. The section is 107.5708 mm^2 with its
+round edges, so 70 mm of it, less the two holes, is 7475.4805 mm^3. The screw
+holes stay halfway along because their dimension says so.
+
+```json part_edit
+{"part": "rail", "dry_run": true,
+ "expect": {"bodies": 1, "volume_mm3": 7475.4805, "volume_within_pct": 0.001, "size_mm": [70, 20, 15]},
+ "ops": [{"op": "set_param", "name": "rail_length", "value": "70 mm"}]}
+```
+
+A dimension of a sketch changes by its name:
+
+```json part_edit
+{"part": "rail", "label": "Screws further out",
+ "expect": {"bodies": 1, "volume_mm3": 5324.0646, "volume_within_pct": 0.001},
+ "ops": [{"op": "edit_sketch", "feature": "Screw position", "set": {"Screw from the middle": "7 mm"}}]}
+```
+
+## Worked example: a part that is turned
+
+A solid cone 24 mm across and 30 mm high: half its section, turned about z.
+Its volume is pi x 12^2 x 30 / 3 = 4523.8934 mm^3.
+
+```json part_edit
+{"part": "tip", "label": "A tip",
+ "expect": {"bodies": 1, "volume_mm3": 4523.8934, "volume_within_pct": 0.001, "size_mm": [24, 24, 30]},
+ "ops": [
+  {"op": "create_part", "name": "Tip"},
+  {"op": "add_feature", "name": "Half section", "feature": {"kind": "sketch", "on": {"plane": "xz"},
+    "entities": [
+      {"id": "middle", "type": "point", "at": [0, 0]}, {"id": "rim", "type": "point", "at": [12, 0]},
+      {"id": "peak", "type": "point", "at": [0, 30]},
+      {"id": "base", "type": "line", "start": "middle", "end": "rim"},
+      {"id": "slope", "type": "line", "start": "rim", "end": "peak"},
+      {"id": "axis", "type": "line", "start": "peak", "end": "middle"}],
+    "constraints": [
+      {"type": "coincident", "of": ["middle", "origin"]},
+      {"type": "horizontal", "of": ["base"]}, {"type": "vertical", "of": ["axis"]}],
+    "dimensions": [
+      {"name": "Base radius", "type": "length", "of": ["base"], "value": "12 mm"},
+      {"name": "Height", "type": "length", "of": ["axis"], "value": "30 mm"}]}},
+  {"op": "add_feature", "name": "Tip", "feature": {"kind": "revolve",
+    "profiles": {"sketch": "Half section"}, "axis": {"axis": "z"}}}]}
+```
+
+## A refusal is an answer
+
+Here the expectation is the volume of the cylinder around the cone. Nothing is
+written, and the reply says what the volume is instead:
+
+```json part_edit refused
+{"part": "tip", "expect": {"volume_mm3": 13571.6803},
+ "ops": [{"op": "describe_part", "description": "Glued into the nose."}]}
+```
+
+- Find out which is wrong, the drawing or your number, before you send it
+  again. Do not widen `volume_within_pct` or leave `expect` out to get past it.
+- `refused.reason` is `op` when an op makes no sense (`op` is its place in the
+  list, from 0), `feature_errors` when a feature would not build, `expect` when
+  the result is another. `hint` and `candidates` say what would do.
+- A fillet that is too large says at which edge and which radius it still
+  builds with. Tell the person when that is not the one they asked for.
+- Never use `allow_errors` to call a part finished.
+- If a part was deleted or changed by mistake, history_list shows the steps and
+  history_restore goes back.
+
+## Things that go wrong
+
+- An outline drawn inside another is a hole in it. For all of it, set
+  `"pick": "every_region"` in `profiles`.
+- A cut or an added piece says so: `"operation": "remove"` or `"add"`. Left
+  out, an extrude and a revolve make a new body, and `bodies` in the reply goes
+  up by one.
+- `through_all` goes one way from the sketch. For a sketch in the middle of the
+  part add `"both_sides": true`.
+- To join two bodies, take their names from `bodies` in the reply and use the
+  feature boolean. Pieces that only touch along an edge do not join.
+- When something moves with a parameter, give its dimension the parameter too.
+  A hole placed from the near end stays there when the far end moves.
+- Deleting a part, or most of its features, needs the person's agreement.
+  Change features where you can; do not delete a part to start over.
+
+## A part in the rocket
+
+A part can be complete without a place in the rocket. Leave it out unless the
+person wants it in. After you place parts, or change one that is placed, look
+at three things, and put right or report what you find:
+
+- **Interference.** design_check lists solids that overlap, with how much they
+  share. A part that meant to slide in must not.
+- **Fit.** Compare what has to pass with what it passes through: the part's
+  widest corner against the bore, a rod against its hole, with room to spare on
+  each side. Quote both numbers.
+- **Openings that have to stay clear.** Wire holes, vent holes, and the way in
+  for a screwdriver or a rod. A hole can be the right size in the right place
+  and still end against the part beside it, and no overlap shows it. For each
+  opening, name what lies in front of it and how far away it is.
+
+Say which of the three you looked at. If one could not be checked, say that
+too.
