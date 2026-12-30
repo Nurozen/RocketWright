@@ -22,6 +22,7 @@
 
 pub mod def;
 mod example;
+mod polygon;
 mod read;
 mod schema;
 pub mod sketch;
@@ -37,6 +38,7 @@ use serde_json::{Map, Value as Json};
 
 pub use def::{Choice, FeatureDef, FeatureKind, FieldDef, FieldType, KINDS, Preset, RefKind};
 pub use example::example;
+pub use polygon::{Across, RegularPolygon};
 pub use read::{appearance_from_json, feature_from_json, parse, validate};
 pub use schema::{add_feature_schema, feature_schema};
 pub use sketch::Sketch;
