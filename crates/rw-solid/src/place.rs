@@ -309,6 +309,7 @@ mod tests {
             json!({ "type": "shock_cord", "cord_length": 2.0, "packed_length": 0.03,
                     "packed_diameter": 0.04 }),
             json!({ "type": "mass_component", "mass": 0.1, "length": 0.03, "od": 0.04 }),
+            json!({ "type": "part", "document": "rail_strip", "status": "pending" }),
             json!({ "type": "tank", "length": 0.3, "od": 0.09, "wall": 0.002, "end_cap": "flat",
                     "volume": 0.001, "propellant_mass": 0.5 }),
         ]

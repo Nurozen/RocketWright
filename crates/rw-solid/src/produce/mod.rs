@@ -373,7 +373,13 @@ mod tests {
             .collect();
         assert_eq!(
             not,
-            ["parachute", "streamer", "shock_cord", "mass_component"]
+            [
+                "parachute",
+                "streamer",
+                "shock_cord",
+                "mass_component",
+                "part"
+            ]
         );
     }
 }
