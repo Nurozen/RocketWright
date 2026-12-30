@@ -258,7 +258,9 @@ mod tests {
         let body = &bytes[HEADER_LEN + 4..];
         assert_eq!(body.len() % TRIANGLE_LEN, 0);
         assert_eq!(body.len() / TRIANGLE_LEN, count_field(bytes) as usize);
-        body.chunks_exact(TRIANGLE_LEN)
+        body.as_chunks::<TRIANGLE_LEN>()
+            .0
+            .iter()
             .map(|r| Record {
                 normal: vec3_at(r, 0),
                 corners: [12, 24, 36].map(|o| vec3_at(r, o)),
@@ -398,8 +400,8 @@ mod tests {
             [-1.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
         ];
-        for (pair, face) in normals.chunks_exact(2).zip(want) {
-            assert_eq!(pair, [face, face]);
+        for (pair, face) in normals.as_chunks::<2>().0.iter().zip(want) {
+            assert_eq!(*pair, [face, face]);
         }
         // Zero is written as zero, never as negative zero.
         let zero = 0.0_f32.to_bits();

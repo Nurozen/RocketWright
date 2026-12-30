@@ -126,7 +126,9 @@ fn plan_kit_fin_goes_through_the_stl_writer_whole() {
     assert_eq!(file.bytes.len(), 84 + 28 * 50);
     // The lowest z written is exactly zero: the fin lies on the bed.
     let min_z = file.bytes[84..]
-        .chunks_exact(50)
+        .as_chunks::<50>()
+        .0
+        .iter()
         .flat_map(|t| (1..4).map(move |v| &t[12 * v + 8..12 * v + 12]))
         .map(|z| f32::from_le_bytes(z.try_into().unwrap()))
         .fold(f32::INFINITY, f32::min);

@@ -155,11 +155,15 @@ mod tests {
         let f = |c: &[u8]| f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
         let u = |c: &[u8]| u32::from_le_bytes([c[0], c[1], c[2], c[3]]);
         let positions = p
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|v| [f(&v[0..4]), f(&v[4..8]), f(&v[8..12])])
             .collect();
         let triangles = t
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .map(|v| [u(&v[0..4]), u(&v[4..8]), u(&v[8..12])])
             .collect();
         (positions, triangles)

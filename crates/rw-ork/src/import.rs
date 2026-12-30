@@ -1116,10 +1116,9 @@ impl Emitter<'_, '_> {
                 ComponentKind::MassComponent(MassComponent {
                     mass: q::<Mass>(num("mass").unwrap_or(0.0), "g"),
                     length: len(n.len),
-                    od: Some(self.packed_dia(i, el)).filter(|_| {
-                        radius(el, "packedradius").auto
-                            || num("packedradius").is_some_and(|r| r > 0.0)
-                    }),
+                    od: (radius(el, "packedradius").auto
+                        || num("packedradius").is_some_and(|r| r > 0.0))
+                    .then(|| self.packed_dia(i, el)),
                     role,
                 })
             }
@@ -1434,9 +1433,9 @@ pub fn import(files: &OrkFiles, opts: &ImportOptions<'_>) -> Result<OrkImport, O
         name: rocket.text_of("name").map(str::to_string),
         ..RocketDoc::default()
     };
-    for i in 0..tree.nodes.len() {
+    for (i, node) in tree.nodes.iter().enumerate() {
         let c = em.component(i);
-        doc.c.insert(tree.nodes[i].id.clone(), c);
+        doc.c.insert(node.id.clone(), c);
     }
     doc.materials = std::mem::take(&mut em.materials);
     let stage_overrides: Vec<Option<Overrides>> = tree

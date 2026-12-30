@@ -5,7 +5,7 @@ that fixes each failure. Optional tools print a warning naming what needs them.
 
 | Tool | Version | Notes |
 |---|---|---|
-| Rust (rustup) | 1.92.0, pinned by `rust-toolchain.toml` with target `wasm32-unknown-unknown`, `rustfmt`, `clippy` | Crates declare `rust-version = "1.89"` |
+| Rust (rustup) | 1.100.1, pinned by `rust-toolchain.toml` with target `wasm32-unknown-unknown`, `rustfmt`, `clippy` | Crates declare `rust-version = "1.89"` |
 | wasm-bindgen-cli | 0.2.129 | Must equal the `wasm-bindgen = "=0.2.129"` crate pin: `cargo install wasm-bindgen-cli --version 0.2.129 --locked` |
 | Node | 24.x | |
 | pnpm | 12.x | The `app/` workspace; `app/package.json` pins `packageManager` |

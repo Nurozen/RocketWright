@@ -180,7 +180,7 @@ pub fn profile_moments(poly: &[[f64; 2]], tau: impl Fn(f64) -> f64) -> ProfileMo
             if c <= 0.0 {
                 continue;
             }
-            for pair in xs.chunks_exact(2) {
+            for pair in xs.as_chunks::<2>().0 {
                 let i = if xs.len() == 2 {
                     full
                 } else {
