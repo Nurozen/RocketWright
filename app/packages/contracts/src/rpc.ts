@@ -46,6 +46,8 @@ import type {
   PartListOut,
   PartMeasureIn,
   PartMeasureOut,
+  PartNamesIn,
+  PartNamesOut,
   RenderIn,
   RenderResult,
   ThrustcurveFetchOut,
@@ -301,6 +303,8 @@ export interface RpcMethods {
   "part.edit": { params: P & Omit<PartEditIn, "confirm_delete">; result: PartEditOut };
   /** The sidecar's `part_measure`: sizes of one thing on a part, and the distance and angle to another. */
   "part.measure": { params: P & PartMeasureIn; result: PartMeasureOut };
+  /** The sidecar's `part_names`: what can be referred to on a part, each with the feature that made it. */
+  "part.names": { params: P & PartNamesIn; result: PartNamesOut };
   /** The sidecar's `part_help`: the kinds of feature, and the schema of one, which the Parts page draws its dialog from. */
   "part.help": { params: P & PartHelpIn; result: PartHelpOut };
   /**
@@ -412,6 +416,7 @@ export const RPC_METHODS = [
   "part.get",
   "part.edit",
   "part.measure",
+  "part.names",
   "part.help",
   "import.file",
   "export.file",

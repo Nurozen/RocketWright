@@ -127,6 +127,7 @@ describe("mock RPC: every method", () => {
     expect((await call("part.get", { ...P, part: "shroud" })).part).toBe("shroud");
     expect((await call("part.edit", { ...P, part: "shroud", ops: [{ op: "set_param", name: "height", value: "24 mm" }] })).applied).toBe(true);
     expect((await call("part.measure", { ...P, part: "shroud" })).part).toBe("shroud");
+    expect((await call("part.names", { ...P, part: "shroud" })).names.length).toBeGreaterThan(0);
     expect((await call("part.help", P)).summary).not.toBe("");
     expect((await call("import.file", { ...P, path: "/elsewhere/C6.eng", kind: "motor", dry_run: true })).dry_run).toBe(true);
     expect((await call("import.file", { ...P, path: "/elsewhere/C6.eng", kind: "motor" })).imported.length).toBeGreaterThan(0);

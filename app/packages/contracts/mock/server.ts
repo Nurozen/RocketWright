@@ -63,7 +63,7 @@ import type {
   RunListOut,
   SimulateOut,
 } from "../src/types.ts";
-import type { CfdImportOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, PartEditOut, PartGetOut, PartHelpOut, PartListOut, PartMeasureOut, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
+import type { CfdImportOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, PartEditOut, PartGetOut, PartHelpOut, PartListOut, PartMeasureOut, PartNamesOut, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
 import type { HostRequest, HostResponse, HostShow } from "../src/projectTools.ts";
 import { PROJECT_TEMPLATES } from "../src/projectTools.ts";
 import { clone, DEFAULT_FIXTURES_DIR, type FixtureSet, loadFixtures } from "./fixtures.ts";
@@ -720,6 +720,11 @@ export class MockRpc {
     "part.measure": (_c, params) => {
       this.project(str(params, "projectId")!);
       return this.fixtures.payload<PartMeasureOut>("tools/part_measure.output");
+    },
+
+    "part.names": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return this.fixtures.payload<PartNamesOut>("tools/part_names.output");
     },
 
     "part.help": (_c, params) => {

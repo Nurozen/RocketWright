@@ -101,6 +101,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.get": { projectId: true, part: true, feature: true, outline: true },
   "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
+  "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
   "part.help": { projectId: true, topic: true },
   "import.file": { projectId: true, path: true, kind: true, dry_run: true },
   "export.file": EXPORT_FILE_FIELDS,
@@ -467,6 +468,29 @@ export function partMeasureArgs(p: JsonObject): schema.PartMeasureIn {
   if (density !== undefined && density !== null) {
     if (typeof density !== "number" || !(density > 0)) throw new RpcFail("invalid_params", "density_kg_m3: expected a number above 0");
     out.density_kg_m3 = density;
+  }
+  return out;
+}
+
+const PART_NAME_KINDS: readonly schema.PartNameKind[] = ["face", "edge", "vertex", "body", "profile", "frame"];
+
+/** `part.names` params. */
+export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
+  const out: schema.PartNamesIn = { part: str(p, "part") };
+  const kind = optStr(p, "kind");
+  if (kind !== undefined) {
+    if (!(PART_NAME_KINDS as readonly string[]).includes(kind)) throw new RpcFail("invalid_params", `kind: expected ${PART_NAME_KINDS.join("|")}`);
+    out.kind = kind as schema.PartNameKind;
+  }
+  for (const key of ["feature", "body", "text"] as const) {
+    const value = optStr(p, key);
+    if (value !== undefined) out[key] = value;
+  }
+  for (const key of ["offset", "limit"] as const) {
+    const value = p[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new RpcFail("invalid_params", `${key}: expected a whole number`);
+    out[key] = value;
   }
   return out;
 }
