@@ -1,6 +1,7 @@
 //! Diagnostics with stable codes (invariant I9). Code ranges per owner:
 //! E000-049 parse/units/expr and files (E015-019: the opt-in ThrustCurve
-//! download), E050-099 anchors/containment, E100-149
+//! download), E050-099 anchors/containment (E070-079: part documents, in
+//! `rw-part`'s own table, `rw_part::diag::CODES`), E100-149
 //! aero/stability, E150-199 clearance, W100-149 motor, W200-249 liquid missing
 //! inputs, W250-299 recovery deployment, E200-249 liquid rules (E200-219 here: feed graph and input ranges;
 //! E220-249 in `rw-liquid`: design rules), W300-349 part export warnings (in

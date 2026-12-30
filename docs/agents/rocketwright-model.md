@@ -1177,6 +1177,14 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E066` | `appearance-invalid` | error | An `appearance` color is not `#rrggbb`, or roughness, metalness, or transmission is outside 0..1. |
 | `RW-E067` | `sim-conditions-invalid` | error | A simulation condition is out of range (rail length, rod angle, site, atmosphere, wind, gravity, or integrator settings). |
 | `RW-E068` | `visual-flow-invalid` | error | A `kind = "visual_flow"` study is inconsistent: it has no `[visual_flow]` table (or a flight has one), names an unknown engine or tank, has a duration or period that is not positive or a tilt outside 0..90 deg, or its `run` attitude names no flight sim to replay. |
+| `RW-E070` | `part-unknown-kind` | error | A part document names a kind of feature, sketch entity, constraint, dimension or quantity that does not exist, or an option its field does not have. |
+| `RW-E071` | `part-duplicate` | error | Two features of a part share an id or a name, or two items of one sketch share an id. |
+| `RW-E072` | `part-reference-kind` | error | A reference in a part document points at the wrong kind of thing, such as an edge where a face is needed. |
+| `RW-E073` | `part-reference-missing` | error | A part document refers to a feature or sketch item that does not exist, or to a feature that comes later in the list. |
+| `RW-E074` | `part-unknown-field` | error | A part document holds a field its place does not have, or one that its other options rule out. |
+| `RW-E075` | `part-format` | error | A part document has no `format`, or one this version does not read. |
+| `RW-E076` | `part-bad-id` | error | An id in a part document, or the name of its file, is not spelt as ids are. |
+| `RW-E077` | `part-value-range` | error | A number in a part document lies outside the range its field allows. |
 | `RW-E100` | `no-reference-diameter` | error | The model has no reference diameter, so stability margins cannot be computed. |
 | `RW-E101` | `unstable` | error | The CP is forward of the CG at liftoff or during the burn (negative stability margin). |
 | `RW-E150` | `coupler-fit` | error | A coupler or shoulder is wider than the inner diameter of the tube it slides into. |

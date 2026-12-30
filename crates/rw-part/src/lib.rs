@@ -2,6 +2,9 @@
 //! builds it. The kernel runs in a separate worker program; both sides of that
 //! pipe link this crate, so it names nothing of the kernel's.
 //!
+//! - [`document`]: the part document, `parts/<id>.part.toml`: its types, its
+//!   text form, and the table that says what each kind of feature holds.
+//! - [`diag`]: the codes of what can be wrong with one.
 //! - [`worker`]: the messages between a session and its worker processes, and
 //!   the frames that carry them.
 //! - [`mesh`]: the file a built body is drawn, picked and measured from.
@@ -11,5 +14,7 @@
 //! framing works over any `Read` and `Write`; `rw-project` owns the processes.
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
+pub mod diag;
+pub mod document;
 pub mod mesh;
 pub mod worker;
