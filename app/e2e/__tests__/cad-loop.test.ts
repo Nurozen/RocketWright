@@ -120,7 +120,8 @@ describe("the briefing's examples", () => {
   const found = examples("custom-parts.md", readFileSync(join(REPO_ROOT, "docs/agents/custom-parts.md"), "utf8"));
   it("are found, each a call with its numbers", () => {
     expect(found.length).toBeGreaterThanOrEqual(6);
-    for (const e of found) expect((JSON.parse(e.text) as { expect?: object }).expect, `line ${e.line}`).toBeDefined();
+    expect(new Set(found.map((e) => e.tool))).toEqual(new Set(["part_edit", "part_place"]));
+    for (const e of found.filter((e) => e.tool === "part_edit")) expect((JSON.parse(e.text) as { expect?: object }).expect, `line ${e.line}`).toBeDefined();
     expect(found.some((e) => e.refused)).toBe(true);
   });
   it("are wrong when the product says so, and skipped when nothing could be built", () => {

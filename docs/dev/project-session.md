@@ -463,6 +463,18 @@ the STEP kernel's statics under the worker thread.
   file is `renders/parts/<part>.<hash of the request>.png`; the newest 200 stay.
   The part is built outside the session's lock when its meshes are not at hand.
   With no worker its row's box is drawn, marked, and `notes` says so.
+- Pictures of the rocket with custom parts in it, or cut, or with something
+  hidden or clear (`render`), go the same way (`session/parts/rocket.rs`). The
+  other components are meshed by `rw-solid` one at a time, so that one that
+  cannot be made falls back to `rw-geom` alone, with a note. These meshes are
+  named by their hash like the worker's and stay in memory. Files are
+  `renders/views/<config>.<view>.<hash>.png`, not in the manifest, newest 200
+  kept. `rocketwright-render` still draws every other 3D view, and `compare`.
+- No render tool goes to the window. `viewport_show` is the one agent op whose
+  purpose is to change what the person sees; it is refused over an unsaved edit.
+- `part_place` is a patch of the rocket (`session/parts/place.rs`) and commits
+  as one. A dry run works its `sits` out a second time, because a preview's
+  model is not kept.
 - Window renders (`viewport_render`, `plot_render`): the app server stores
   each PNG through the internal `render_store` (`mcp/store.rs`) at
   `renders/window/<op>.<sha256 prefix>.png`. Each store keeps the newest 50

@@ -4,7 +4,7 @@
  * The web window registers per project with `broker.hostRegister`; an op is
  * pushed to it as `broker.request` and answered with `broker.respond`. The
  * agent reaches the agent ops (`viewport_render`, `viewport_select`,
- * `viewport_set_camera`, `plot_render`) as tools on the app HTTP MCP. The
+ * `viewport_set_camera`, `viewport_show`, `plot_render`) as tools on the app HTTP MCP. The
  * `app_*` test hooks exist only when the server runs with `RW_TEST_HOOKS=1`
  * (I12): without it they are neither listed nor callable, over MCP or RPC.
  * `RW_TEST_SEED_THREADS=1` serves `app_seed_thread` alone, for a capture that
@@ -311,7 +311,7 @@ export const BROKER_TOOLS: Record<BrokerOp, SidecarTool> = {
   viewport_render: tool(
     "viewport_render",
     "Captures the live 3D viewport in the RocketWright window as a PNG (the tone-mapped image the user sees). " +
-      "Use it to confirm a geometry edit visually after `design_check` passes. Returns an image plus " +
+      "It brings the assembly up in the window, in `view` when that is given. To look at the design without touching the window, use render or part_render. Returns an image plus " +
       "`{width, height, backend, adapter}`. Needs the project open in the app.",
     { view: VIEW, width: SIZE, height: SIZE },
     [],
@@ -329,6 +329,16 @@ export const BROKER_TOOLS: Record<BrokerOp, SidecarTool> = {
     "viewport_set_camera",
     "Moves the viewport camera to a named view or a position/target (metres, body frame), and sets explode (0..1) and the section cut.",
     { view: VIEW, position: VEC3, target: VEC3, explode: { type: "number", minimum: 0, maximum: 1 }, section: { type: "boolean" } },
+    [],
+    false,
+  ),
+  viewport_show: tool(
+    "viewport_show",
+    "Shows something to the person in the RocketWright window: a component (`ref`: rw:c/<id>) in the assembly, or a custom part (`part`: its id, in the rocket or not) on the Parts page. " +
+      "With neither, the whole rocket. `view`, `explode` (0..1) and `section` set how the assembly is seen. " +
+      "Use it when the person should look at something; to look yourself, use render or part_render, which leave the window alone. " +
+      "Returns `{page, selected}`. Refused while the person has an unsaved edit open on another page. Needs the project open in the app.",
+    { ref: REF, part: { type: "string", pattern: "^[a-z][a-z0-9_]*$" }, view: VIEW, explode: { type: "number", minimum: 0, maximum: 1 }, section: { type: "boolean" } },
     [],
     false,
   ),
@@ -416,6 +426,10 @@ export function brokerSummary(op: BrokerOp, args: Record<string, unknown>, r: Br
         if (typeof args.explode === "number" && args.explode > 0) parts.push(`exploded ${Math.round(args.explode * 100)}%`);
         if (args.section === true) parts.push("section");
         return parts.join(" · ");
+      }
+      case "viewport_show": {
+        const what = typeof args.part === "string" ? args.part : typeof args.ref === "string" ? args.ref.replace(/^rw:c\//, "") : "Rocket";
+        return [what, viewName(args.view)].filter((t) => t !== undefined).join(" · ");
       }
       case "plot_render": {
         const plot = typeof args.plot === "string" && args.plot.length > 0 ? `${args.plot[0]!.toUpperCase()}${args.plot.slice(1)} plot` : "Plot";

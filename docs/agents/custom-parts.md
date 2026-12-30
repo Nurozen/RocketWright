@@ -223,6 +223,60 @@ set_appearance in part_edit:
 - A 3MF of the part (`rw export 3mf part.3mf --part <id>`) has these colors,
   for a printer that changes filament. It has `color` and not `emission`.
 
+## In the rocket
+
+A part counts in the rocket's mass, checks and pictures only when it is placed.
+Leave it out unless the person wants it in. part_place puts it in as a
+component, and `attach` says which tube and where along it. Here the middle of
+the rail comes to the middle of the electronics bay, and the rail is made to fit
+the length of the bay:
+
+```json part_place
+{"part": "rail", "material": "petg",
+ "attach": {"to": "electronics_bay.mid", "at": "mid"},
+ "params": {"rail_length": "= parent.length - 120 mm"}}
+```
+
+- **`attach` alone puts the part on the tube's axis**, as it was drawn: its x
+  axis is the tube's axis and runs aft.
+- **`params` are the sizes of this one.** The document keeps its own, and two of
+  the same part can differ (give the second its own `id`). A size that follows
+  from the rocket is an expression, so that it still fits when the tube changes.
+- **`material`, or `mass` when it was weighed.** Without one the part weighs
+  nothing, and the check says so.
+- `instances` puts several of it round the axis:
+  `{"count": 4, "pattern": "radial"}`.
+
+For any other place add `mount`. It lays a frame of the part (`frame`) on a
+frame of what it sits on (`on`), then moves the part by `offset`, turns it about
+z by `turn`, and turns it over with `flip`. A tube, a ring and other round parts
+have `fore`, `mid`, `aft` and `axis`, and on the walls `bore` and `outer`, whose
+x axis runs aft and whose z axis points off the wall. A custom part has the same
+first four, and every mate_frame feature in it, by its id (part_names with
+`"kind": "frame"` lists them). This stands the rail's flange on the wall of the
+bay, 80 mm from its fore end. The flange is flat and 20 mm wide, so its middle is
+31.5 - sqrt(31.5^2 - 10^2) = 1.63 mm off the wall of the 63 mm bore:
+
+```json part_place
+{"part": "rail",
+ "mount": {"frame": "fore", "on": "electronics_bay.bore", "offset": {"x": "80 mm", "z": "1.63 mm"}}}
+```
+
+The component was there, so only its place changed: the mount says it now, and
+`at` is gone. To seat one custom part on
+another, give the first a mate_frame where the second goes and mount on it:
+`"on": "sled.f12"`. When the first moves, the second goes with it.
+
+- Read `sits` in the reply: from where to where the part reaches, in mm from the
+  nose tip, how many there are, and whether its mount holds.
+- **Look at it where it is.** render with `"isolate": ["electronics_bay", "rail"]`
+  and `"clear": ["electronics_bay"]` shows the part in its tube, and with
+  `"section": {"normal": [0, -1, 0]}` the rocket cut open. render and
+  part_render change nothing the person sees. viewport_show shows them the
+  part or the component, when they should look.
+- Then check for interference, for fit, and that wire holes, vent holes and the
+  way to fasteners stay clear. Then design_check.
+
 ## A refusal is an answer
 
 Here the expectation is the volume of the cylinder around the cone. Nothing is

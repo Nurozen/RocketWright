@@ -23,6 +23,12 @@ export interface BrokerArgs {
   viewport_select: { refs: RwRef[] };
   viewport_set_camera: { view?: ViewId; position?: [number, number, number]; target?: [number, number, number]; explode?: number; section?: boolean };
   /**
+   * Puts something in front of the person: `ref` (a component) in the
+   * assembly, or `part` (a custom part's id, placed or not) on the Parts page.
+   * The one agent op whose purpose is to change what the person sees.
+   */
+  viewport_show: { ref?: RwRef; part?: string; view?: ViewId; explode?: number; section?: boolean };
+  /**
    * A Results plot of up to two runs, drawn off-screen in the window
    * (`apps/web/src/broker/plot.ts`). `runs`: run ids, `rw:run/<id>`,
    * `<sim>/<run id>` or sim ids; empty plots what the Results page overlays.
@@ -73,6 +79,8 @@ export interface BrokerResults {
   viewport_render: { png_base64: string; width: number; height: number; backend: "webgpu" | "webgl2"; adapter: string; path?: string };
   viewport_select: { selected: RwRef[] };
   viewport_set_camera: Record<string, never>;
+  /** The page the person now has, and what is selected on it. */
+  viewport_show: { page: PageId; selected: RwRef[] };
   /** The image, plus which runs it plots (`ref` is `rw:run/<id>`). */
   plot_render: { png_base64: string; width: number; height: number; plot?: PlotId; runs?: Array<{ ref: RwRef; sim: string; run_id: string; name: string }>; path?: string };
   app_navigate: Record<string, never>;
@@ -84,7 +92,7 @@ export interface BrokerResults {
 
 export type BrokerOp = keyof BrokerArgs;
 
-export const AGENT_OPS = ["viewport_render", "viewport_select", "viewport_set_camera", "plot_render"] as const satisfies readonly BrokerOp[];
+export const AGENT_OPS = ["viewport_render", "viewport_select", "viewport_set_camera", "viewport_show", "plot_render"] as const satisfies readonly BrokerOp[];
 export const TEST_HOOK_OPS = ["app_navigate", "app_select", "app_set_view", "app_seed_thread"] as const satisfies readonly BrokerOp[];
 export type AgentOp = (typeof AGENT_OPS)[number];
 /**
@@ -103,6 +111,7 @@ export const BROKER_OP_TITLES = {
   viewport_render: "Render view",
   viewport_select: "Select parts",
   viewport_set_camera: "Move camera",
+  viewport_show: "Show in window",
   plot_render: "Plot results",
   app_navigate: "Navigate (test hook)",
   app_select: "Select (test hook)",

@@ -128,6 +128,22 @@ describe("Lecturn registration (B8, W2.1)", () => {
       expect(text).toMatch(/check for interference, for fit, and that wire holes, vent holes and the way to fasteners stay clear/);
     });
 
+    // The tools for custom parts as the sidecar lists them (`crates/rw-cli/tests/golden/cli/schema.names.txt` holds the
+    // contract's names, checked against the binary): one that is added and not explained here is one no agent will use.
+    const partTools = readFileSync(join(REPO, "crates/rw-cli/tests/golden/cli/schema.names.txt"), "utf8")
+      .split("\n")
+      .flatMap((l) => /^tools\/(part_[a-z_]+)\.input$/.exec(l.trim())?.[1] ?? []);
+    it.each([
+      ["registration.ts", RW_LECTURN_INSTRUCTIONS, "rw_"],
+      ["SKILL.md", flat, "rw_"],
+      ["custom-parts.md", readFileSync(join(REPO, "docs/agents/custom-parts.md"), "utf8"), ""],
+      ["rocketwright-model.md", readFileSync(join(REPO, "docs/agents/rocketwright-model.md"), "utf8"), ""],
+    ])("%s names every part tool there is", (_where, text, prefix) => {
+      expect(partTools).toEqual(expect.arrayContaining(["part_edit", "part_place", "part_render"]));
+      expect(partTools.filter((t) => !new RegExp(`\\b${prefix}${t}\\b`).test(text))).toEqual([]);
+      for (const t of ["render", "viewport_show"]) expect(text).toMatch(new RegExp(`\\b${prefix}${t}\\b`));
+    });
+
     it("scopes the rw init guidance to the CLI and standalone MCP", () => {
       expect(skill).toMatch(/Outside the app \(CLI or standalone MCP\), create projects/);
       expect(readFileSync(join(REPO, "docs/agents/rocketwright-model.md"), "utf8")).toMatch(/\| `rw init --template simple-rocket \[dir\]` \| outside the app/);

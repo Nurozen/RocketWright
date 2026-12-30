@@ -186,7 +186,7 @@ describe("live tools route (B9)", () => {
       expect(tools.map((t) => t.name)).toEqual([...AGENT_OPS, ...PROJECT_TOOLS]);
       expect(tools.slice(0, AGENT_OPS.length)).toEqual(server.broker.tools());
       const ui = Object.fromEntries(tools.map((t) => [t.name, (t._meta?.ui as { resourceUri?: string } | undefined)?.resourceUri]));
-      expect(ui).toEqual({ viewport_render: RENDER_CARD_URI, viewport_select: undefined, viewport_set_camera: undefined, plot_render: RENDER_CARD_URI, project_new: undefined, project_open: undefined });
+      expect(ui).toEqual({ viewport_render: RENDER_CARD_URI, viewport_select: undefined, viewport_set_camera: undefined, viewport_show: undefined, plot_render: RENDER_CARD_URI, project_new: undefined, project_open: undefined });
       expect(BROKER_TOOLS.viewport_render._meta?.["rw/approval"]).toBe("never");
     } finally {
       await c.close();

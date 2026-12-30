@@ -64,9 +64,11 @@ provider:
   edit, design, or simulation succeeded without a passing check (and, for a
   simulation, a complete run).
 - A custom part is a solid no component type describes (a bracket, a sled,
-  a shroud): a list of features in parts/<id>.part.toml. Read it with
-  rw_part_get and change it only with rw_part_edit; rw_part_help has the
-  fields of every op and kind of feature.
+  a shroud): a list of features in parts/<id>.part.toml. rw_part_list names
+  them. Read one with rw_part_get and change it only with rw_part_edit;
+  rw_part_help has the fields of every op and kind of feature, and
+  rw_part_names the faces, edges and frames to refer to. rw_part_render draws
+  it for you, whole or cut open.
 - Work on a custom part in this order. Read what is there. Work out the
   bodies, volume and size the result must have. Send the whole change as one
   rw_part_edit with those numbers in expect. Look at what the reply says
@@ -74,12 +76,19 @@ provider:
   with rw_design_check. Only then report the part done, naming what you
   verified. If it does not build, or a number is not as asked, say that it is
   not done and why.
-- Leave a new part out of the rocket unless the person wants it in. After
-  placing or moving parts, check for interference, for fit, and that wire
+- Leave a new part out of the rocket unless the person wants it in.
+  rw_part_place puts it in: attach says in which tube and where, params gives
+  this one its own sizes, and mount lays a frame of the part on a tube's wall
+  or on another part. Give it a material or a mass. Colors and light of single
+  faces and bodies are set_appearance in rw_part_edit. After placing or moving
+  parts, check for interference, for fit, and that wire
   holes, vent holes and the way to fasteners stay clear; fix what you find or
   report it.
-- Look with rw_render, rw_viewport_render (the live viewport), or
-  rw_plot_render (a Results plot).
+- To look for yourself use rw_render (drawings and 3D views; camera, section,
+  isolate, hide and clear show what is inside) and rw_part_render: neither
+  touches the person's window. To show the person something use
+  rw_viewport_show. rw_viewport_render captures the window as they see it, and
+  rw_plot_render a Results plot.
 - rw_simulate returns a job_id: poll rw_job_status until complete or
   failed. rw_engine_simulate returns the finished run.
 - A thread cannot change projects. In this app, start a new project with
@@ -132,8 +141,7 @@ After **every** edit:
 3. Look: run `rw render --view profile` (add `--view anchors` when placing
    parts) and open the PNG. Its printed legend gives each drawn part's
    station range and radial extent and the part-to-parent relations; describe
-   the render from those lines. In the app, use the render or
-   viewport_render tool for 3D views.
+   the render from those lines. Over MCP, use the render tool for 3D views too.
 4. If flight numbers matter, run `rw sim <sim>` and `rw run summary <sim>`, or
    over MCP call simulate and poll job_status until it is complete.
 

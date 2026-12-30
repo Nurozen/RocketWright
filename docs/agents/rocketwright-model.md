@@ -60,7 +60,7 @@ code here is wrong. The tables marked "generated" come from the code
 4. **Look before you describe.** Run `rw render --view profile` (and
    `--view anchors` when placing parts), then open the PNG. Describe it with
    the legend the command prints (station range, radial extent, relations).
-   In the app, use `render` with an `iso` view or `viewport_render`.
+   In the app, use `render` with an `iso` view.
 5. **Units always.** Every dimensional value is a string with a unit,
    `"54 mm"`. A bare number is accepted only for `0` and for dimensionless
    fields (`cd`, `count`).
@@ -455,6 +455,7 @@ A custom part can also have looks for single faces and bodies
 | `rw part names <id> [--kind face] [--feature <f>] [--text <t>]` | the faces, edges, corners, bodies, profiles and frames that can be referred to |
 | `rw part measure <id> [<a> [<b>]] [--density <kg/m^3>]` | size, volume and mass; or the distance and angle between two things, each as `face=<name or label>` or `edge=<x>,<y>,<z>` |
 | `rw part render <id> [--view iso] [--section -y] [--from <x,y,z>] [--span <mm>]` | draw a custom part to `renders/parts/`, in the rocket or not; see [Pictures of a part](#pictures-of-a-part) |
+| `rw part place <id> --to <tube>.<anchor> [--at mid] [--on <id>.<frame> --frame <f>] [--param <name>=<value>] [--material <m>]` | put a custom part into the rocket as a component, or change the one that is there; see [Parts in the rocket](#parts-in-the-rocket) |
 | `rw cad doctor` | whether the CAD worker, the program that builds custom parts, is there and works |
 | `rw history log`, `rw history show <version>` | list steps, show one |
 | `rw history compare <a> <b> [--visual] [--breakdown]` | metric deltas with units, components removed/changed/added, and the edits between versions; `--breakdown` adds each component's mass and CG and each aero term's CNa and CP (before -> after, absolute change, percent) |
@@ -528,7 +529,9 @@ and runs no strict check; try a what-if with `rw check --strict --set`.
   These 2D views need nothing but the CLI.
 - `iso`, `top`, `side`, `front`, `rear`, `exploded`, `section`: 3D views that
   need `rocketwright-render` (shipped with the app). Without it the command
-  exits 2 with a hint. In the app, call `render` or `viewport_render`.
+  exits 2 with a hint. With a custom part in the rocket, or with one of the
+  options below, the engine draws them itself and needs no app
+  ([Pictures of the rocket](#pictures-of-the-rocket)).
   `exploded` pulls the parts apart along the axis (`--explode`, default 1).
   `section` cuts the model open on the body x-z plane: cut faces are
   hatched, so the bays and the motor mount show inside.
@@ -590,7 +593,7 @@ name your host lists.
 | `component_add` | `rw add` | `{"id":"lug2","component":{...}}` |
 | `component_remove` | `rw rm` | destructive; also removes the part's `motors` and `deploy` entries in every configuration; `also` lists more parts for the same step |
 | `design_check` | `rw check` | `{"strict":true}`, the gate after every edit |
-| `render` | `rw render` | `{"view":"profile"}` |
+| `render` | `rw render` | `{"view":"profile"}`; the 3D views also take `camera`, `section`, `isolate`, `hide` and `clear`; leaves the window alone |
 | `simulate` | `rw sim` | returns `job_id` unless the run is cached |
 | `job_status` | | poll a job until `complete` or `failed` |
 | `job_cancel` | | |
@@ -608,6 +611,7 @@ name your host lists.
 | `part_list`, `part_get`, `part_names`, `part_measure`, `part_help` | `rw part ...` | read-only; see [Custom parts](#custom-parts) |
 | `part_edit` | `rw part edit` | `{"part":"shroud","if_revision":"<revision>","ops":[{"op":"set_param","name":"height","value":"24 mm"}]}`; a refused edit is a normal result with `applied: false` |
 | `part_render` | `rw part render` | `{"part":"shroud","section":{"normal":[0,-1,0]}}`; returns the picture; needs no app and leaves the window alone |
+| `part_place` | `rw part place` | `{"part":"sled","material":"petg","attach":{"to":"electronics_bay.mid","at":"mid"}}`; an edit of the rocket like any other, and `sits` in its reply says where the part is |
 | `project_validate`, `schema_get` | `rw validate`, `rw schema` | |
 | `project_rename` | | `{"name":"Solstice"}`; one step, both files; runs read as outdated afterwards |
 | `import_file`, `export_file` | `rw import ork`, `rw motor import`, `rw export` | need the user's approval; `export_file` stays inside the project, so point the person at File > Export parts… for parts, or File > Export for `ork`, `rasp`, `glb`, `stl` or `csv`, for anywhere else. With `components` it exports parts and takes the `rw export` part options as fields; `dry_run: true` writes nothing but still asks |
@@ -618,7 +622,8 @@ App-only tools (they act on the live window the user sees):
 
 | Tool | Use |
 |---|---|
-| `viewport_render` | capture the 3D viewport as an image |
+| `viewport_show` | show the person something: a component (`ref`), or a custom part (`part`) on the Parts page. The one tool to use when they should look |
+| `viewport_render` | capture the 3D viewport as an image, as the person sees it; brings the assembly up in the window |
 | `viewport_select`, `viewport_set_camera` | select a component; move the camera |
 | `plot_render` | capture a results plot |
 | `project_new`, `project_open` | start a new project or open an existing one. A thread cannot change projects: the user confirms in a dialog, the window switches, and a new thread in that project takes `request`, which holds only the work left to do. If the user cancels or the call is refused, stop and do not retry |
@@ -629,8 +634,8 @@ results. `simulate`, `engine_simulate`, `job_status` and `run_diff` declare
 both runs' altitude traces); a `simulate` that starts a job shows a one-line
 status there, and the full card is on the `job_status` that completes the run;
 the editing
-tools (`component_add`, `component_remove`, `model_patch`, `import_file`,
-`history_restore`) and `history_show` declare `ui://rw/step-card`; `render` and
+tools (`component_add`, `component_remove`, `part_place`, `model_patch`,
+`import_file`, `history_restore`) and `history_show` declare `ui://rw/step-card`; `render` and
 `history_compare` declare `ui://rw/render-card`. Cards read a run's samples
 with `run_series` and a stored render's PNG with `render_picture`, tools listed
 with `_meta.ui.visibility: ["app"]` that hosts hide from you; read summaries
@@ -684,6 +689,7 @@ examples to start from. The loop, over MCP or with `rw part ...`:
    before and after, and the problems that are new.
 5. `part_render` to see it, `part_measure` for a size, a clearance or a mass,
    `rw export` for a file.
+6. `part_place` when it belongs in the rocket.
 
 ```json
 → part_edit  {"part": "spacer", "expect": {"bodies": 1}, "ops": [
@@ -766,6 +772,52 @@ the person sees in the window does not change.
 rw part render sled --section -y
 rw part render sled --from 1,-1,-1 --center 40,0,-5 --span 30
 ```
+
+### Parts in the rocket
+
+`part_place` (`rw part place`) makes a component of type `part` that refers to
+the document. It then has a mass, a place and a look like any other, and
+`component_remove` takes it out again, which leaves the document.
+
+- `attach` works as for every component. A `part` has the anchors `fore`,
+  `mid`, `aft` and `cg`, and its x axis lies on the axis of its tube.
+- `params` gives this one its own sizes; the names not given are as in the
+  document. `parent.length` and `parent.bore` read the tube it is in.
+- `mount` puts it anywhere else: `frame` of the part on the frame `on`, then
+  `offset` (`x`, `y`, `z`), `turn` and `flip`. `on` is `"<component>.<frame>"`
+  with `fore`, `mid`, `aft`, `axis`, `bore`, `outer`, or the id of a mate frame
+  of another custom part. `attach` still says which tube it belongs to.
+- `material` or `mass` is for one of them. `instances` makes several.
+- For a component that is there, only what the call gives is changed. A mount
+  with a `frame` takes the place of `attach.at`, and an `attach` with `at` that
+  of the mount.
+- `appearance` is for the whole component. Single faces and bodies have theirs
+  in the part ([custom-parts.md](custom-parts.md), How it looks).
+- `sits` in the reply: `parent`, `x_fore_mm` and `x_aft_mm` from the nose tip,
+  `copies`, `built`, and `mount`: `current`, `pending` (something it depends on
+  is not built) or `invalid` (it names something that is not there).
+
+```sh
+rw part place sled --to electronics_bay.mid --at mid --material petg
+rw part place strip --to payload_tube.mid --on sled.f12 --frame f2 --count 4
+```
+
+### Pictures of the rocket
+
+The 3D views of `render` take what `part_render` takes, with components in the
+place of bodies: `camera`, `section`, `isolate`, `hide` and `clear`. Points are
+in mm from the nose tip, x aft and z up. The engine then draws the picture
+itself, as it does whenever a custom part is in the rocket: `backend` is `cpu`,
+the file has a name of its own in `renders/views/`, and `taken_from` in the
+reply can be changed and sent back as `camera`. `notes` says what is not drawn
+as it is, such as a box in the place of a part that is not built.
+
+```sh
+rw render --view side --isolate electronics_bay --isolate sled --clear electronics_bay
+rw render --view iso --section -y --center 640,0,0 --span 120
+```
+
+`--compare` shows the whole rocket and none of its custom parts.
 
 ## Liquid engines
 
