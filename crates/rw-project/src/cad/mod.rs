@@ -5,6 +5,7 @@
 //! [`rw_part::worker`]. A session reaches it as a [`CadService`], injected
 //! through `SessionOptions` like the checker, so tests can answer in its place.
 
+pub(crate) mod cache;
 mod doctor;
 mod memory;
 mod process;

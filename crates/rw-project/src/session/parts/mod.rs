@@ -1,0 +1,677 @@
+//! Custom parts in a session: when a part is built, and how what comes out
+//! gets into the project (M1, M5, M8).
+//!
+//! The part lock says what each part came out as ([`rw_model::parts`]). Three
+//! rules keep it true:
+//!
+//! - **The headers follow the documents.** Whatever changes a document, a hand
+//!   edit found on disk included, the header is written again
+//!   ([`refreshed`]). A row that no longer fits is then pending in every
+//!   evaluator, without anything having been built.
+//! - **An edit brings its rows.** A commit that leaves a part without a row
+//!   ([`Session::settle_parts`]) does not go through: it hands out a
+//!   [`BuildTicket`], the parts are built without the session's lock, and the
+//!   command is run again from the start on the project as it then is
+//!   ([`drive`]). What it needs is then in the cache, unless the project moved
+//!   under it. Document and rows are one step.
+//! - **Reading never builds.** A sync, an open, an import leave their rows
+//!   pending. The [`filler`](fill) builds them later, in steps of their own.
+//!
+//! A build that ends in a fault (no worker, a crash, a deadline) has written
+//! nothing: nothing is written before every result is there.
+
+mod fill;
+mod settle;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, MutationOut, Origin, Response};
+use rw_model::diag::Diagnostic;
+use rw_model::parts::{self, PartLock, Rocket};
+use rw_model::source::{PART_LOCK, SourceKind, source_kind};
+use rw_model::{EvaluatedModel, PartRow, PartStatus};
+use rw_part::document::path_of;
+use rw_part::worker::PartBuilt;
+use serde_json::Value;
+
+use super::{Session, SharedSession, err, with_hint};
+use crate::cad::cache::PartCache;
+use crate::cad::{CadError, CadErrorCode, CadRole, CadService, api_error};
+use crate::store::{self, TomlStore};
+
+pub use fill::{PartFiller, fill_parts_shared};
+use settle::{Fault, Kernel, settle};
+
+/// How often a command is worked out again because the project changed while
+/// its parts were built.
+const REPLAYS: u32 = 3;
+
+/// The project's custom parts, beside what the store holds of them.
+#[derive(Debug)]
+pub(super) struct Parts {
+    cache: Arc<PartCache>,
+    missing: Missing,
+    /// What the commit that just failed for want of a build would need.
+    ticket: Option<Box<BuildTicket>>,
+    /// The part the filler has with the kernel.
+    building: Option<String>,
+    /// What this kernel makes of a part another one built, where the two do
+    /// not agree, by part, with the key both were built from.
+    differs: BTreeMap<String, PartRow>,
+}
+
+impl Parts {
+    pub(super) fn new(root: &std::path::Path) -> Self {
+        Self {
+            cache: Arc::new(PartCache::new(root)),
+            missing: Missing::Leave,
+            ticket: None,
+            building: None,
+            differs: BTreeMap::new(),
+        }
+    }
+}
+
+/// What a commit does about a part it changes and nobody has built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Missing {
+    /// Commits without its row and says so.
+    Leave,
+    /// Fails and leaves a ticket.
+    Ask(CadRole),
+}
+
+/// How a commit treats the parts it touches.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum PartRules {
+    #[default]
+    Edit,
+    /// The state is one the project was in: taken as it is.
+    Restore,
+    /// Only the row of this part.
+    Fill(String),
+    /// This part's row again, in the place of the one another kernel made.
+    Accept(String),
+}
+
+/// Where a custom part stands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PartState {
+    Current,
+    /// Changed since it was built; it waits for the filler.
+    Pending,
+    Building,
+    /// Its build ended in a fault, and is not tried again until something it
+    /// is made from changes.
+    Failed(String),
+    /// It uses itself.
+    Cyclic,
+    /// Another kernel built it, and this one makes something else of it:
+    /// this. [`Session::accept_rebuilt`] takes it.
+    Differs(Box<PartRow>),
+}
+
+/// Everything a command needs built, to be built without the session.
+pub(crate) struct BuildTicket {
+    /// The project revision it was planned at.
+    revision: String,
+    next: TomlStore,
+    rocket: Rocket,
+    /// The parts to build.
+    wanted: BTreeSet<String>,
+    cad: Arc<dyn CadService>,
+    cache: Arc<PartCache>,
+    role: CadRole,
+}
+
+impl std::fmt::Debug for BuildTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BuildTicket")
+            .field("revision", &self.revision)
+            .field("wanted", &self.wanted)
+            .finish_non_exhaustive()
+    }
+}
+
+impl BuildTicket {
+    /// Builds everything on it into the cache. Blocks for as long as the
+    /// kernel works.
+    fn build(mut self) -> Result<(), Fault> {
+        let kernel = Kernel {
+            cache: &self.cache,
+            pin: self.cad.kernel_pin(),
+            worker: Some((self.cad.as_ref(), self.role)),
+        };
+        settle(&mut self.next, &self.rocket, &self.wanted, &kernel).map(|_| ())
+    }
+}
+
+/// What a command does when one of its builds ends in a fault.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnFault {
+    /// A part edit: nothing is written.
+    Refuse,
+    /// A rocket edit: a machine that cannot build parts can still edit the
+    /// rocket. Any other fault is the edit's own.
+    LeaveIfUnavailable,
+    /// Going back to a state: always possible.
+    Leave,
+}
+
+/// The commands that can be worked out again from the start, and so may have
+/// their parts built outside the session's lock.
+fn replayable(cmd: &Command) -> Option<OnFault> {
+    match cmd {
+        Command::ModelPatch(_)
+        | Command::ProjectRename(_)
+        | Command::ComponentAdd(_)
+        | Command::ComponentRemove(_)
+        | Command::ComponentMove(_) => Some(OnFault::LeaveIfUnavailable),
+        Command::HistoryRestore(_) => Some(OnFault::Leave),
+        _ => None,
+    }
+}
+
+/// True for a command that may build custom parts, which takes as long as the
+/// kernel does: run it with [`execute_shared`].
+pub fn builds_parts(cmd: &Command) -> bool {
+    replayable(cmd).is_some()
+}
+
+/// A person at the screen has a worker of their own, so an agent's long batch
+/// is not in their way.
+fn role_of(ctx: &CallCtx) -> CadRole {
+    match ctx.origin {
+        Origin::Ui => CadRole::Build,
+        _ => CadRole::Batch,
+    }
+}
+
+enum Attempt<T> {
+    Done(Result<T, ApiError>),
+    /// Nothing was written: these have to be built first.
+    Build(Box<BuildTicket>),
+}
+
+/// Runs a command that may need parts built: attempts it, builds what it
+/// lacks, and attempts it again. Every attempt starts from the command itself,
+/// so its preconditions are checked against the project as it is then.
+fn drive<T>(
+    on_fault: OnFault,
+    role: CadRole,
+    mut attempt: impl FnMut(Missing) -> Attempt<T>,
+) -> Result<T, ApiError> {
+    let mut planned: Option<String> = None;
+    let mut moves = 0;
+    loop {
+        let ticket = match attempt(Missing::Ask(role)) {
+            Attempt::Done(r) => return r,
+            Attempt::Build(t) => t,
+        };
+        match planned.replace(ticket.revision.clone()) {
+            None => {}
+            Some(before) if before == ticket.revision => {
+                return Err(err(
+                    ApiErrorCode::Internal,
+                    "a part was built and its result was not kept; nothing is written",
+                ));
+            }
+            Some(_) if moves == REPLAYS => {
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::Busy,
+                        "the project kept changing while this was built; nothing is written",
+                    ),
+                    "try again when the other edits are done",
+                ));
+            }
+            Some(_) => moves += 1,
+        }
+        let Err(fault) = ticket.build() else { continue };
+        let leave = match on_fault {
+            OnFault::Refuse => false,
+            OnFault::LeaveIfUnavailable => fault.is_unavailable(),
+            OnFault::Leave => true,
+        };
+        if !leave {
+            return Err(fault.into());
+        }
+        return match attempt(Missing::Leave) {
+            Attempt::Done(r) => r,
+            Attempt::Build(_) => Err(err(ApiErrorCode::Internal, "a commit asked for a build")),
+        };
+    }
+}
+
+fn lock(session: &SharedSession) -> std::sync::MutexGuard<'_, Session> {
+    session.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// [`Session::execute`] on a shared session. The lock is free while parts are
+/// built, so other commands are answered meanwhile, and may change what this
+/// one was worked out from: it is then worked out again.
+pub fn execute_shared(
+    session: &SharedSession,
+    cmd: &Command,
+    ctx: &CallCtx,
+) -> Result<Response, ApiError> {
+    match replayable(cmd) {
+        Some(f) => drive(f, role_of(ctx), |m| {
+            lock(session).attempt(m, |s| s.execute_once(cmd, ctx))
+        }),
+        None => lock(session).execute_once(cmd, ctx),
+    }
+}
+
+/// [`execute_shared`], returning the output JSON (`tools/<name>.output`).
+pub fn execute_json_shared(
+    session: &SharedSession,
+    cmd: &Command,
+    ctx: &CallCtx,
+) -> Result<Value, ApiError> {
+    super::output_json(&execute_shared(session, cmd, ctx)?)
+}
+
+/// Works out an edit of the project's parts from the project as it is: the
+/// new files and their changes ([`TomlStore::preview_part`]). It may run more
+/// than once, each time on the state the edit would then be made to, so
+/// everything it depends on is to be read, and every precondition checked,
+/// from the session it is given.
+pub type PlanEdit<'a> = dyn Fn(&Session) -> Result<PlannedEdit, ApiError> + 'a;
+pub type PlannedEdit = (TomlStore, Vec<store::FileChange>);
+
+/// What the step of a part edit says.
+#[derive(Debug, Clone, Copy)]
+pub struct EditInfo<'a> {
+    pub tool: &'a str,
+    pub title: &'a str,
+    pub dry_run: bool,
+}
+
+/// [`Session::edit_part`] on a shared session, its lock free while the parts
+/// are built.
+pub fn edit_part_shared(
+    session: &SharedSession,
+    plan: &PlanEdit<'_>,
+    info: EditInfo<'_>,
+    ctx: &CallCtx,
+) -> Result<MutationOut, ApiError> {
+    drive(OnFault::Refuse, role_of(ctx), |m| {
+        lock(session).attempt(m, |s| s.edit_part_once(plan, info, ctx))
+    })
+}
+
+impl Session {
+    /// The project's files as the session holds them.
+    pub fn store(&self) -> &TomlStore {
+        &self.store
+    }
+
+    fn attempt<T>(
+        &mut self,
+        missing: Missing,
+        run: impl FnOnce(&mut Session) -> Result<T, ApiError>,
+    ) -> Attempt<T> {
+        self.parts.missing = missing;
+        self.parts.ticket = None;
+        let r = run(self);
+        self.parts.missing = Missing::Leave;
+        match self.parts.ticket.take() {
+            Some(t) => Attempt::Build(t),
+            None => Attempt::Done(r),
+        }
+    }
+
+    /// Runs one command (I2) on the project as it is on disk now
+    /// ([`Session::catch_up`]), with the parts it changes built
+    /// ([`execute_shared`] for one whose lock others wait for). Commands whose
+    /// bodies land later answer `NotImplemented`.
+    pub fn execute(&mut self, cmd: &Command, ctx: &CallCtx) -> Result<Response, ApiError> {
+        match replayable(cmd) {
+            Some(f) => drive(f, role_of(ctx), |m| {
+                self.attempt(m, |s| s.execute_once(cmd, ctx))
+            }),
+            None => self.execute_once(cmd, ctx),
+        }
+    }
+
+    /// Edits custom parts: the documents and what their parts come out as are
+    /// one step. A build that ends in a fault, one for want of a worker
+    /// included, writes nothing.
+    pub fn edit_part(
+        &mut self,
+        plan: &PlanEdit<'_>,
+        info: EditInfo<'_>,
+        ctx: &CallCtx,
+    ) -> Result<MutationOut, ApiError> {
+        drive(OnFault::Refuse, role_of(ctx), |m| {
+            self.attempt(m, |s| s.edit_part_once(plan, info, ctx))
+        })
+    }
+
+    fn edit_part_once(
+        &mut self,
+        plan: &PlanEdit<'_>,
+        info: EditInfo<'_>,
+        ctx: &CallCtx,
+    ) -> Result<MutationOut, ApiError> {
+        self.catch_up();
+        let (next, changes) = plan(self)?;
+        let writes = changes.into_iter().map(|c| (c.path, c.text)).collect();
+        let title = ctx.label.clone().unwrap_or_else(|| info.title.to_owned());
+        self.commit(next, writes, info.dry_run, ctx, Some(info.tool), title)
+    }
+
+    /// Where each custom part stands.
+    pub fn part_states(&self) -> BTreeMap<String, PartState> {
+        let pin = self.cad.kernel_pin();
+        (self.model.parts.iter())
+            .map(|(id, p)| {
+                let fault = || {
+                    let key = parts::build_key(p.key.as_deref()?, pin);
+                    self.parts.cache.fault(&key)
+                };
+                let state = match p.status {
+                    PartStatus::Cyclic => PartState::Cyclic,
+                    PartStatus::Current => match self.parts.differs.get(id) {
+                        Some(r) if Some(&r.key) == p.key.as_ref() => {
+                            PartState::Differs(Box::new(r.clone()))
+                        }
+                        _ => PartState::Current,
+                    },
+                    PartStatus::Pending if self.parts.building.as_ref() == Some(id) => {
+                        PartState::Building
+                    }
+                    PartStatus::Pending => fault().map_or(PartState::Pending, PartState::Failed),
+                };
+                (id.clone(), state)
+            })
+            .collect()
+    }
+
+    /// All the kernel said of a part as it is now: what became of each
+    /// feature, warnings, times. `None` when it is not at hand, which says
+    /// nothing about the part's row: another machine may have built it.
+    pub fn part_built(&self, id: &str) -> Option<Arc<PartBuilt>> {
+        let key = self.model.parts.get(id)?.key.as_deref()?;
+        let key = parts::build_key(key, self.cad.kernel_pin());
+        self.parts.cache.get(&key)
+    }
+
+    /// Identifies the part `id` as it is now, for a caller who wants to
+    /// change that and nothing else ([`parts::part_revision`]).
+    pub fn part_revision(&self, id: &str) -> Option<String> {
+        let part = self.store.lock().parts.get(id)?;
+        let current = self.model.parts.get(id)?.row.as_ref();
+        Some(parts::part_revision(part, current))
+    }
+
+    /// Identifies the project's files as they are now
+    /// ([`parts::project_revision`]).
+    pub fn project_revision(&self) -> String {
+        // No feature reads a library file yet.
+        parts::project_revision(&self.known, [])
+    }
+
+    /// The part lock of `store` with its headers brought in line with the
+    /// documents, or `None` when they are. A document that does not parse
+    /// keeps the header and the rows it had.
+    pub(super) fn refreshed(&self, store: &TomlStore) -> Option<PartLock> {
+        refreshed(store, &|id| self.external.contains_key(&path_of(id)))
+    }
+
+    /// The text of `path` as the session last saw it on disk. That is what it
+    /// holds, except for a part lock it could not write: a session that only
+    /// reads brings its headers in line for itself.
+    pub(super) fn known_on_disk(&self, path: &str) -> Option<&String> {
+        match &self.lock_on_disk {
+            Some(text) if path == PART_LOCK => text.as_ref(),
+            _ => self.known.get(path),
+        }
+    }
+
+    /// Brings the parts of a commit up to date: the headers, the rows that
+    /// are at hand, and the files to write. `model` is `next`, evaluated.
+    /// Returns what to warn of. When rows are missing and the caller asked for
+    /// them, leaves a ticket and fails.
+    pub(super) fn settle_parts(
+        &mut self,
+        next: &mut TomlStore,
+        writes: &mut Vec<(String, Option<String>)>,
+        model: &mut EvaluatedModel,
+        rules: &PartRules,
+        dry_run: bool,
+    ) -> Result<Vec<String>, ApiError> {
+        if next.lock().parts.is_empty() && next.parts().next().is_none() {
+            return Ok(Vec::new());
+        }
+        if let Some(lock) = self.refreshed(next) {
+            next.set_lock(lock);
+        }
+        if *rules == PartRules::Edit {
+            self.refuse_cycle(next)?;
+        }
+        let rocket = Rocket::new(&self.library.eval_sources(next.sources()), model);
+        let mut lock = next.lock().clone();
+        match rules {
+            PartRules::Accept(id) => {
+                if let Some(p) = lock.parts.get_mut(id) {
+                    p.rows.clear();
+                }
+            }
+            // A state may come back without a row the project has by now.
+            _ => {
+                for (id, p) in rocket.parts(&lock) {
+                    let held = self.store.lock().parts.get(&id);
+                    if let (PartStatus::Pending, Some(key), Some(held)) = (p.status, &p.key, held)
+                        && let (Some(row), Some(part)) = (held.row(key), lock.parts.get_mut(&id))
+                    {
+                        part.put_row(row.clone());
+                    }
+                }
+            }
+        }
+        if lock != *next.lock() {
+            next.set_lock(lock);
+        }
+
+        let wanted = self.wanted(next, &rocket, rules);
+        let kernel = Kernel {
+            cache: &self.parts.cache,
+            pin: self.cad.kernel_pin(),
+            worker: None,
+        };
+        let left = settle(next, &rocket, &wanted, &kernel)?;
+        if !left.is_empty()
+            && let Missing::Ask(role) = self.parts.missing
+            && !self.unfinished
+        {
+            if !dry_run {
+                self.require_writable()?;
+            }
+            self.parts.ticket = Some(Box::new(BuildTicket {
+                revision: self.project_revision(),
+                next: next.clone(),
+                rocket,
+                wanted,
+                cad: self.cad.clone(),
+                cache: self.parts.cache.clone(),
+                role,
+            }));
+            return Err(err(ApiErrorCode::Internal, "parts have to be built first"));
+        }
+        self.write_parts(next, writes, &rocket);
+        model.parts = rocket.parts(next.lock());
+        Ok(warnings(&left, rules))
+    }
+
+    /// The parts a commit has to bring rows for: those it leaves pending that
+    /// were not so before, and the pending parts those are made with.
+    fn wanted(&self, next: &TomlStore, rocket: &Rocket, rules: &PartRules) -> BTreeSet<String> {
+        let now = rocket.parts(next.lock());
+        let pending = |id: &str| (now.get(id)).is_some_and(|p| p.status == PartStatus::Pending);
+        let mut open: Vec<String> = match rules {
+            PartRules::Fill(id) | PartRules::Accept(id) => vec![id.clone()],
+            PartRules::Edit | PartRules::Restore => (now.iter())
+                .filter(|(id, p)| {
+                    let before = self.model.parts.get(*id);
+                    before.is_none_or(|b| b.status != PartStatus::Pending || b.key != p.key)
+                })
+                .map(|(id, _)| id.clone())
+                .collect(),
+        };
+        let mut out = BTreeSet::new();
+        while let Some(id) = open.pop() {
+            if pending(&id) && out.insert(id.clone()) {
+                open.extend(used_parts(next.lock(), &id).map(String::from));
+            }
+        }
+        out
+    }
+
+    /// Puts the part files `next` has and the disk does not into `writes`,
+    /// without the rows nothing refers to any more.
+    fn write_parts(
+        &self,
+        next: &mut TomlStore,
+        writes: &mut Vec<(String, Option<String>)>,
+        rocket: &Rocket,
+    ) {
+        // Records a build added. A file that does not parse is left as it is,
+        // unless the commit replaces it.
+        let paths: Vec<String> = next.parts().map(|(id, _)| path_of(id)).collect();
+        for path in paths {
+            let text = next.text(&path);
+            if let Some(w) = writes.iter_mut().find(|(p, _)| *p == path) {
+                w.1 = text;
+            } else if !self.external.contains_key(&path)
+                && self.known_on_disk(&path) != text.as_ref()
+            {
+                writes.push((path, text));
+            }
+        }
+        if next.text(PART_LOCK).as_ref() != self.known_on_disk(PART_LOCK) {
+            let mut lock = next.lock().clone();
+            for (id, p) in rocket.parts(&lock) {
+                // The rows of a pending part may be wanted again: an edit by
+                // hand is often taken back by hand.
+                if let (PartStatus::Current, Some(key)) = (p.status, &p.key)
+                    && let Some(part) = lock.parts.get_mut(&id)
+                {
+                    part.keep_rows(&BTreeSet::from([key.as_str()]));
+                }
+            }
+            if lock != *next.lock() {
+                next.set_lock(lock);
+            }
+        }
+        // A restore brings its own lock along; what counts is `next`'s.
+        writes.retain(|(p, _)| p != PART_LOCK);
+        let text = next.text(PART_LOCK);
+        if self.external.contains_key(PART_LOCK) || self.known_on_disk(PART_LOCK) != text.as_ref() {
+            writes.push((PART_LOCK.to_owned(), text));
+        }
+    }
+
+    /// Refuses an edit that makes a part use itself.
+    fn refuse_cycle(&self, next: &TomlStore) -> Result<(), ApiError> {
+        let Some(circle) = parts::order(next.lock()).cycle else {
+            return Ok(());
+        };
+        if parts::order(self.store.lock()).cycle.is_some() {
+            // It was there before, and this edit may be the first half of
+            // taking it apart.
+            return Ok(());
+        }
+        let message = format!(
+            "a part cannot be made from itself: {}",
+            circle.join(" uses ")
+        );
+        let mut d = Diagnostic::new(rw_part::diag::E_CYCLE, None, message.clone());
+        d.file = circle.first().map(|id| path_of(id));
+        let mut e = with_hint(
+            err(ApiErrorCode::InvalidInput, message),
+            "cut the parts with a third one, or draw one of them without the other",
+        );
+        e.diagnostics.push(d);
+        Err(e)
+    }
+}
+
+/// True when `path` holds a part document or the part lock: a commit that
+/// writes one goes through the journal, alone or not.
+pub(super) fn is_part_file(path: &str) -> bool {
+    matches!(
+        source_kind(path),
+        Some(SourceKind::Part | SourceKind::PartLock)
+    )
+}
+
+/// The parts `id` is made with.
+fn used_parts<'l>(lock: &'l PartLock, id: &str) -> impl Iterator<Item = &'l str> {
+    (lock.parts.get(id).into_iter())
+        .flat_map(|p| &p.uses)
+        .filter_map(|u| u.strip_prefix(parts::USES_PART))
+}
+
+fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLock> {
+    let old = store.lock();
+    let mut lock = PartLock::default();
+    for (id, doc) in store.parts() {
+        let mut header = doc.lock_header();
+        if let Some(p) = old.parts.get(id) {
+            header.rows.clone_from(&p.rows);
+        }
+        lock.parts.insert(id.to_owned(), header);
+    }
+    for (id, p) in &old.parts {
+        if !lock.parts.contains_key(id) && unread(id) {
+            lock.parts.insert(id.clone(), p.clone());
+        }
+    }
+    (lock.parts != old.parts).then_some(lock)
+}
+
+fn warnings(left: &[String], rules: &PartRules) -> Vec<String> {
+    if left.is_empty() || matches!(rules, PartRules::Fill(_) | PartRules::Accept(_)) {
+        return Vec::new();
+    }
+    let names: Vec<String> = left.iter().map(|id| format!("`{id}`")).collect();
+    let them = match names.len() {
+        1 => "this part has",
+        _ => "these parts have",
+    };
+    vec![format!(
+        "not built yet: {}; {them} no volume, mass or box until the CAD worker has built what changed",
+        names.join(", ")
+    )]
+}
+
+impl From<Fault> for ApiError {
+    fn from(f: Fault) -> Self {
+        let mut e = api_error(f.error);
+        e.message = format!(
+            "part `{}` could not be built, and nothing is written: {}",
+            f.part, e.message
+        );
+        e
+    }
+}
+
+impl Fault {
+    /// There is no worker to ask, or not the right one: nothing is wrong with
+    /// the part.
+    fn is_unavailable(&self) -> bool {
+        unavailable(&self.error)
+    }
+}
+
+fn unavailable(e: &CadError) -> bool {
+    matches!(
+        e.code,
+        CadErrorCode::Unavailable | CadErrorCode::ProtocolMismatch | CadErrorCode::PinMismatch
+    )
+}

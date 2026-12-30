@@ -1,0 +1,372 @@
+//! From parts without rows to a lock that has them: what a build is asked for,
+//! and what is made of its answer.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use rw_model::parts::{self, Rocket, rounded};
+use rw_model::{PartFrame, PartRow, PartStatus};
+use rw_part::document::{QuantityKind, format, path_of};
+use rw_part::worker::{BuildPart, Call, DeadlineClass, Output, PartBuilt, PartSource, PartSummary};
+
+use super::{refreshed, unavailable, used_parts};
+use crate::cad::cache::PartCache;
+use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService};
+use crate::store::TomlStore;
+
+/// Significant digits of a volume, an area and an inertia in the lock.
+const DIGITS: usize = 10;
+/// Decimals of a length in metres (a nanometre) and of an axis.
+const DECIMALS: usize = 9;
+
+/// A build that did not come to an answer.
+#[derive(Debug)]
+pub(super) struct Fault {
+    pub part: String,
+    pub error: CadError,
+}
+
+/// Where results come from.
+pub(super) struct Kernel<'a> {
+    pub cache: &'a PartCache,
+    pub pin: &'a str,
+    /// Who to ask for one that is not in the cache.
+    pub worker: Option<(&'a dyn CadService, CadRole)>,
+}
+
+impl Kernel<'_> {
+    /// The answer to `request`; `None` when there is nobody to ask.
+    pub(super) fn get(&self, request: BuildPart) -> Result<Option<Arc<PartBuilt>>, CadError> {
+        let key = request.key.clone();
+        if let Some(b) = self.cache.get(&key) {
+            return Ok(Some(b));
+        }
+        let Some((cad, role)) = self.worker else {
+            return Ok(None);
+        };
+        let call = Call::BuildPart(Box::new(request));
+        let answer = cad
+            .call(CadRequest::new(role, call).with_deadline(DeadlineClass::Call))
+            .and_then(|a| match a.output {
+                Output::PartBuilt(b) => Ok(Arc::new(*b)),
+                _ => Err(bad_reply("the worker answered a build with something else")),
+            });
+        match answer {
+            Ok(b) => {
+                self.cache.put(&key, b.clone());
+                Ok(Some(b))
+            }
+            Err(e) => {
+                if !unavailable(&e) {
+                    self.cache.note_fault(&key, e.to_string());
+                }
+                Err(e)
+            }
+        }
+    }
+}
+
+fn bad_reply(message: impl Into<String>) -> CadError {
+    CadError::new(CadErrorCode::BadReply, message)
+}
+
+/// Gives every part of `wanted` that has none its row, in the order they are
+/// made from one another. Returns the parts nobody could be asked for.
+pub(super) fn settle(
+    store: &mut TomlStore,
+    rocket: &Rocket,
+    wanted: &BTreeSet<String>,
+    kernel: &Kernel<'_>,
+) -> Result<Vec<String>, Fault> {
+    let mut left: Vec<String> = Vec::new();
+    for id in parts::order(store.lock()).ids {
+        if !wanted.contains(&id) {
+            continue;
+        }
+        // Looked up now: the parts it is made with have their records.
+        let (part, _) = rocket.part(store.lock(), &id);
+        let (PartStatus::Pending, Some(key)) = (part.status, &part.key) else {
+            continue;
+        };
+        let waits = used_parts(store.lock(), &id).any(|u| left.iter().any(|l| l == u));
+        let request = (!waits)
+            .then(|| request(store, rocket, &id, key, kernel.pin))
+            .flatten();
+        let fault = |error| Fault {
+            part: id.clone(),
+            error,
+        };
+        let built = match request {
+            Some(r) => {
+                let asked = r.key.clone();
+                kernel.get(r).map_err(fault)?.map(|b| (asked, b))
+            }
+            None => None,
+        };
+        let Some((asked, built)) = built else {
+            left.push(id);
+            continue;
+        };
+        file(store, rocket, &id, &built, kernel).map_err(|e| {
+            // An answer that cannot be used is no better the next time.
+            kernel.cache.note_fault(&asked, e.to_string());
+            fault(e)
+        })?;
+    }
+    Ok(left)
+}
+
+/// What to send for the part `id` with the row key `key`. `None` when its
+/// document is not at hand.
+pub(super) fn request(
+    store: &TomlStore,
+    rocket: &Rocket,
+    id: &str,
+    key: &str,
+    pin: &str,
+) -> Option<BuildPart> {
+    let mut made_with = BTreeSet::new();
+    let mut open = vec![id.to_owned()];
+    while let Some(p) = open.pop() {
+        for u in used_parts(store.lock(), &p) {
+            if made_with.insert(u.to_owned()) {
+                open.push(u.to_owned());
+            }
+        }
+    }
+    Some(BuildPart {
+        key: parts::build_key(key, pin),
+        part: source(store, rocket, id)?,
+        // One that is not in the project fails the feature that names it.
+        uses: (parts::order(store.lock()).ids.iter())
+            .filter(|u| made_with.contains(*u))
+            .filter_map(|u| source(store, rocket, u))
+            .collect(),
+    })
+}
+
+fn source(store: &TomlStore, rocket: &Rocket, id: &str) -> Option<PartSource> {
+    let doc = store.part(id)?;
+    let header = store.lock().parts.get(id)?;
+    let fields = doc.values();
+    let texts: Vec<String> = fields.iter().map(|(_, _, v)| v.to_string()).collect();
+    let numbers = rocket.values(
+        header,
+        (fields.iter().zip(&texts)).map(|((_, q, _), t)| (t.as_str(), q.dimension())),
+    );
+    let mut values = BTreeMap::new();
+    for ((at, quantity, _), si) in fields.iter().zip(numbers) {
+        let v = si.ok().map(|x| in_document_units(*quantity, x));
+        if let Some(v) = v.filter(|v| v.is_finite())
+            && (*quantity != QuantityKind::Count || v.fract() == 0.0)
+        {
+            values.insert(at.clone(), v);
+        }
+    }
+    Some(PartSource {
+        id: id.to_owned(),
+        document: format(doc),
+        values,
+    })
+}
+
+/// Millimetres and degrees. Rounded as a key is, so that one key is one
+/// request, and 54.1 mm is not 54.10000000000001.
+fn in_document_units(quantity: QuantityKind, si: f64) -> f64 {
+    let v = match quantity {
+        QuantityKind::Length => si * 1000.0,
+        QuantityKind::Angle => si.to_degrees(),
+        QuantityKind::Count | QuantityKind::Ratio => si,
+    };
+    rounded(v, parts::KEY_DIGITS)
+}
+
+/// Writes a result down: the records into the document, the numbers into the
+/// lock under the key of the state that leaves.
+fn file(
+    store: &mut TomlStore,
+    rocket: &Rocket,
+    id: &str,
+    built: &PartBuilt,
+    kernel: &Kernel<'_>,
+) -> Result<(), CadError> {
+    if !built.records.is_empty() {
+        let mut doc = (store.part(id).cloned())
+            .ok_or_else(|| bad_reply(format!("{} is gone", path_of(id))))?;
+        for (feature, record) in &built.records {
+            let f = doc.feature_mut(feature).ok_or_else(|| {
+                bad_reply(format!(
+                    "the worker recorded a feature `{feature}` that is not in the part"
+                ))
+            })?;
+            f.record = Some(record.clone());
+        }
+        let (next, _) = store.preview_part(id, Some(&doc)).map_err(|ds| {
+            let why = ds.first().map_or_else(String::new, |d| d.message.clone());
+            bad_reply(format!(
+                "the worker recorded what a document cannot hold: {why}"
+            ))
+        })?;
+        *store = next;
+        if let Some(lock) = refreshed(store, &|_| true) {
+            store.set_lock(lock);
+        }
+    }
+    let (part, inputs) = rocket.part(store.lock(), id);
+    let key = part
+        .key
+        .ok_or_else(|| bad_reply(format!("`{id}` has no key")))?;
+    if !built.records.is_empty() {
+        // The same state is asked for under this key from now on.
+        let plain = PartBuilt {
+            records: BTreeMap::new(),
+            ..built.clone()
+        };
+        let left = parts::build_key(&key, kernel.pin);
+        if kernel.cache.get(&left).is_none() {
+            kernel.cache.put(&left, Arc::new(plain));
+        }
+    }
+    let row = row(key, kernel.pin, inputs, &built.summary)
+        .ok_or_else(|| bad_reply("the worker measured something that is not a number"))?;
+    let mut lock = store.lock().clone();
+    if let Some(p) = lock.parts.get_mut(id) {
+        p.put_row(row);
+    }
+    store.set_lock(lock);
+    Ok(())
+}
+
+/// The numbers of a build as the lock has them: SI, and rounded, so that the
+/// last bits of an integral do not change a file people keep. `None` when one
+/// is not finite.
+pub(super) fn row(
+    key: String,
+    pin: &str,
+    inputs: BTreeMap<String, String>,
+    s: &PartSummary,
+) -> Option<PartRow> {
+    let length = |v: [f64; 3]| v.map(|x| decimals(x / 1000.0, DECIMALS));
+    let axis = |v: [f64; 3]| v.map(|x| decimals(x, DECIMALS));
+    // The small terms of a tensor are only as good as its large ones.
+    let largest = s.inertia.iter().fold(0.0_f64, |a, x| a.max(x.abs())) * 1e-15;
+    let places = if largest > 0.0 {
+        (DIGITS as i32 - 1 - largest.log10().floor() as i32).max(0) as usize
+    } else {
+        0
+    };
+    let row = PartRow {
+        key,
+        pin: pin.to_owned(),
+        inputs,
+        bodies: s.bodies,
+        volume: rounded(s.volume * 1e-9, DIGITS),
+        area: rounded(s.area * 1e-6, DIGITS),
+        center: length(s.center),
+        inertia: s.inertia.map(|x| decimals(x * 1e-15, places)),
+        min: length(s.min),
+        max: length(s.max),
+        frames: (s.frames.iter())
+            .map(|(id, f)| {
+                let frame = PartFrame {
+                    origin: length(f.origin),
+                    x: axis(f.x),
+                    z: axis(f.z),
+                };
+                (id.clone(), frame)
+            })
+            .collect(),
+        names: s.names.clone(),
+    };
+    let frames = (row.frames.values()).flat_map(|f| [f.origin, f.x, f.z]);
+    let numbers = [row.volume, row.area].into_iter().chain(row.inertia).chain(
+        [row.center, row.min, row.max]
+            .into_iter()
+            .chain(frames)
+            .flatten(),
+    );
+    numbers.into_iter().all(f64::is_finite).then_some(row)
+}
+
+/// `x` with so many decimals, and one zero.
+fn decimals(x: f64, places: usize) -> f64 {
+    format!("{x:.places$}").parse::<f64>().unwrap_or(x) + 0.0
+}
+
+/// True when two kernels agree on a part (R12.4): the same bodies and names,
+/// the volume to 1e-7 of itself, and the centre and the box to 1e-4 mm.
+pub(super) fn agree(a: &PartRow, b: &PartRow) -> bool {
+    let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1e-7);
+    a.bodies == b.bodies
+        && a.names == b.names
+        && (a.volume - b.volume).abs() <= 1e-7 * a.volume.abs().max(b.volume.abs())
+        && near(a.center, b.center)
+        && near(a.min, b.min)
+        && near(a.max, b.max)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rw_model::PartNames;
+
+    fn summary() -> PartSummary {
+        PartSummary {
+            bodies: 1,
+            volume: 31_337.123_456_789_123,
+            area: 9_000.0,
+            center: [54.1, -0.0, 1e-9],
+            inertia: [2.0e7 / 3.0, 5.0e6, 4.0e6, 3.0e-9, -0.0, 0.0],
+            min: [0.0; 3],
+            max: [108.2, 20.0, 10.0],
+            frames: BTreeMap::new(),
+            names: PartNames {
+                count: 3,
+                hash: "n".into(),
+            },
+        }
+    }
+
+    #[test]
+    fn a_row_is_in_si_and_has_no_noise() {
+        let r = row("k".into(), "pin", BTreeMap::new(), &summary()).unwrap();
+        assert_eq!(r.volume, 3.133712346e-5);
+        assert_eq!(r.area, 9.0e-3);
+        assert_eq!(r.center, [0.0541, 0.0, 0.0]);
+        assert!(r.center[1].is_sign_positive());
+        assert_eq!(r.max, [0.1082, 0.02, 0.01]);
+        // 6.67e6 mm^5 at 1 kg/m^3; a product of 3e-9 is nothing beside it.
+        assert_eq!(r.inertia, [6.666666667e-9, 5e-9, 4e-9, 0.0, 0.0, 0.0]);
+        let bad = PartSummary {
+            volume: f64::NAN,
+            ..summary()
+        };
+        assert_eq!(row("k".into(), "pin", BTreeMap::new(), &bad), None);
+    }
+
+    #[test]
+    fn kernels_agree_within_the_tolerance() {
+        let of = |edit: &dyn Fn(&mut PartSummary)| {
+            let mut s = summary();
+            edit(&mut s);
+            row("k".into(), "pin", BTreeMap::new(), &s).unwrap()
+        };
+        let base = of(&|_| {});
+        assert!(agree(&base, &of(&|s| s.volume *= 1.0 + 5e-8)));
+        assert!(!agree(&base, &of(&|s| s.volume *= 1.0 + 1e-6)));
+        assert!(agree(&base, &of(&|s| s.max[0] += 5e-5)));
+        assert!(!agree(&base, &of(&|s| s.max[0] += 5e-4)));
+        assert!(!agree(&base, &of(&|s| s.names.count += 1)));
+        assert!(!agree(&base, &of(&|s| s.bodies += 1)));
+    }
+
+    #[test]
+    fn requests_are_in_the_units_of_a_document() {
+        assert_eq!(in_document_units(QuantityKind::Length, 0.0541), 54.1);
+        assert_eq!(
+            in_document_units(QuantityKind::Angle, std::f64::consts::FRAC_PI_6),
+            30.0
+        );
+        assert_eq!(in_document_units(QuantityKind::Count, 4.0), 4.0);
+    }
+}

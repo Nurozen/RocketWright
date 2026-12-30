@@ -46,7 +46,9 @@ pub use journal::ConflictCopy;
 pub use library::Library;
 pub use lock::{LockInfo, LockState, ProjectLock};
 pub use runs::RunStore;
-pub use session::{LockMode, Session, SessionEvent, SessionOptions, SharedSession, SyncOutcome};
+pub use session::{
+    LockMode, PartFiller, Session, SessionEvent, SessionOptions, SharedSession, SyncOutcome,
+};
 pub use store::{FileChange, TomlStore};
 pub use watch::Watcher;
 

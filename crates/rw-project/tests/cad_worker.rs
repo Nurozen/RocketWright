@@ -19,8 +19,9 @@ use rw_project::cad::{
     CadConfig, CadError, CadErrorCode, CadLimits, CadRequest, CadRole, CadService, CadSupervisor,
     PASSED_ENV, doctor,
 };
+use rw_project::session::{EditInfo, PartState, edit_part_shared, execute_shared};
 use rw_project::testutil::{TempDir, fixture_project};
-use rw_project::{Session, SessionOptions};
+use rw_project::{Session, SessionOptions, SharedSession};
 
 const WORKER: &str = env!("CARGO_BIN_EXE_rw-cad-worker-double");
 const PIN: &str = "double";
@@ -309,6 +310,141 @@ fn a_session_without_a_worker_opens_and_says_what_is_missing() {
 }
 
 // ---- the doctor ------------------------------------------------------------------
+
+// ---- parts built by a worker process --------------------------------------------
+
+/// A part whose description tells the stand-in what to do.
+fn block(length: &str, asks: &str) -> String {
+    format!(
+        r#"format = 1
+name = "Block"
+description = "{asks}"
+next_id = 9
+
+[params.length]
+value = "{length}"
+kind = "length"
+
+[[features]]
+id = "f1"
+name = "Up"
+kind = "plane"
+base = {{ plane = "xy" }}
+offset = "= params.length"
+"#
+    )
+}
+
+fn ctx() -> CallCtx {
+    CallCtx {
+        origin: Origin::Mcp,
+        thread: None,
+        tool_call: None,
+        label: None,
+    }
+}
+
+/// The fixture rocket, served by `cad`.
+fn session(dir: &TempDir, cad: Arc<CadSupervisor>) -> SharedSession {
+    fixture_project(dir.path());
+    let options = SessionOptions::writer().with_cad(cad);
+    Session::open_shared(dir.path(), options).unwrap()
+}
+
+/// Puts `text` in the place of the part `block`, as one edit.
+fn put(session: &SharedSession, text: &str) -> Result<rw_api::MutationOut, rw_api::ApiError> {
+    let plan = |s: &Session| {
+        let doc = rw_part::document::parse("parts/block.part.toml", text).unwrap();
+        Ok(s.store().preview_part("block", Some(&doc)).unwrap())
+    };
+    let info = EditInfo {
+        tool: "part_edit",
+        title: "Edit",
+        dry_run: false,
+    };
+    edit_part_shared(session, &plan, info, &ctx())
+}
+
+fn state(
+    session: &SharedSession,
+) -> (usize, PartState, std::collections::BTreeMap<String, String>) {
+    let s = session.lock().unwrap();
+    let files = rw_project::layout::read_project(s.root()).unwrap().sources;
+    assert_eq!(files, s.files().files);
+    let state = s.part_states()["block"].clone();
+    (s.steps().unwrap().len(), state, files)
+}
+
+#[test]
+fn a_part_built_by_a_worker_is_committed_with_its_numbers() {
+    let dir = TempDir::new("cad-part");
+    let s = session(&dir, Arc::new(supervisor(|_| {})));
+    let out = put(&s, &block("20 mm", "")).unwrap();
+    assert_eq!(out.files.len(), 2, "{out:?}");
+    assert_eq!(state(&s).1, PartState::Current);
+    let row = s.lock().unwrap().model().parts["block"]
+        .row
+        .clone()
+        .unwrap();
+    assert_eq!((row.volume, row.pin.as_str()), (41e-9, PIN));
+}
+
+/// Whatever ends a build, no file and no step has changed.
+#[test]
+fn a_worker_that_crashes_or_hangs_in_a_build_leaves_the_project_as_it_was() {
+    let dir = TempDir::new("cad-part-fault");
+    // Only the hang has to run into it.
+    let cad = Arc::new(supervisor(|l| l.call = Duration::from_secs(20)));
+    let s = session(&dir, cad);
+    put(&s, &block("20 mm", "")).unwrap();
+    let was = state(&s);
+    for (asks, reason) in [
+        ("double: crash", "cad_worker_died"),
+        ("double: hang", "cad_deadline"),
+    ] {
+        let e = put(&s, &block("30 mm", asks)).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::CadFailed);
+        assert!(e.message.contains(reason), "{e:?}");
+        assert_eq!(state(&s), was, "{asks}");
+    }
+    put(&s, &block("30 mm", "")).unwrap();
+    assert_eq!(state(&s).1, PartState::Current);
+}
+
+#[test]
+fn a_worker_killed_in_the_middle_of_a_build_changes_nothing_and_blocks_nobody() {
+    let dir = TempDir::new("cad-part-kill");
+    let cad = Arc::new(supervisor(|_| {}));
+    let s = session(&dir, cad.clone());
+    put(&s, &block("20 mm", "")).unwrap();
+    let was = state(&s);
+    let worker = ping(cad.as_ref(), CadRole::Batch);
+
+    let editor = s.clone();
+    let edit = std::thread::spawn(move || {
+        put(
+            &editor,
+            &block("30 mm", &format!("double: slow {FOREVER_MS}")),
+        )
+    });
+    // The session is free while the part is built, however long that takes.
+    let get = Command::ModelGet(rw_api::ModelGetIn::default());
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        assert!(!edit.is_finished());
+        execute_shared(&s, &get, &ctx()).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(state(&s), was);
+    assert_eq!(
+        unsafe { libc::kill(worker as libc::pid_t, libc::SIGKILL) },
+        0
+    );
+    let e = edit.join().unwrap().unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::CadFailed);
+    assert!(e.message.contains("cad_worker_died"), "{e:?}");
+    assert_eq!(state(&s), was);
+}
 
 #[test]
 fn the_doctor_reports_each_step_of_a_working_worker() {

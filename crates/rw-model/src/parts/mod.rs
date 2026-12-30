@@ -25,7 +25,7 @@ mod resolve;
 use std::collections::BTreeMap;
 
 pub use lock::{HEADER, LOCK_FORMAT, LockedParam, LockedPart, PartLock};
-pub use resolve::{Order, Overrides, PartValues, Resolver, evaluate, order};
+pub use resolve::{Order, Overrides, PartValues, Resolver, Rocket, evaluate, order};
 
 use crate::types::PartRow;
 

@@ -8,6 +8,7 @@ use std::process::{ExitCode, exit};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use rw_part::worker::double::{self, Act};
 use rw_part::worker::frame::FrameLimits;
 use rw_part::worker::{
     Answer, CadError, CadErrorCode, Call, Identity, KernelInfo, Output, TestCall, serve,
@@ -69,6 +70,21 @@ fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
                 cube_mm3: 1000.0,
             };
             return Ok((Output::KernelInfo(info), Vec::new()));
+        }
+        Call::BuildPart(request) => {
+            let built = match double::build(&request) {
+                Act::Answer(b) => b,
+                Act::Slow(ms, b) => {
+                    std::thread::sleep(Duration::from_millis(ms));
+                    b
+                }
+                // Far past any deadline of a test.
+                Act::Hang => loop {
+                    std::thread::sleep(Duration::from_secs(60));
+                },
+                Act::Crash => exit(101),
+            };
+            return Ok((Output::PartBuilt(built), Vec::new()));
         }
         other => {
             return Err(CadError::new(
