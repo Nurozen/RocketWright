@@ -101,7 +101,10 @@ pub fn thrust_curve(
         .samples
         .first()
         .map_or(0.0, |s| s.ox_liquid * ox_rho + s.fuel_liquid * fuel_rho);
-    let json = serde_json::to_string(&(&spec.engine, &pts)).unwrap_or_default();
+    // By way of `Value`, as `rw_model::model_hash` does: the same text.
+    let json = serde_json::to_value((&spec.engine, &pts))
+        .unwrap_or_default()
+        .to_string();
     let sha: String = Sha256::digest(json.as_bytes())
         .iter()
         .map(|x| format!("{x:02x}"))

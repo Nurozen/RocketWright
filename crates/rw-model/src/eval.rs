@@ -965,8 +965,10 @@ pub fn model_hash(m: &EvaluatedModel) -> String {
     let mut m = m.clone();
     m.model_hash = String::new();
     m.parts.clear();
-    let bytes = serde_json::to_vec(&m).unwrap_or_default();
-    blake3::hash(&bytes).to_hex().to_string()
+    // By way of `Value`, which keeps the order of the fields: the same bytes,
+    // and WASM needs one serializer for the types of the model, not two.
+    let text = serde_json::to_value(&m).unwrap_or_default().to_string();
+    blake3::hash(text.as_bytes()).to_hex().to_string()
 }
 
 #[cfg(test)]
