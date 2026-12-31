@@ -270,6 +270,30 @@ caller has to know beyond the types.
     ran out on the way says `more`, and the same frame sent again goes on.
   - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
     Exchange them in the document as well when the positions are written down.
+- **`apply_sketch_tool`** draws a shape in a sketch or changes it by a tool. It
+  takes what `solve_sketch` takes, the tool with what was picked for it
+  (`SketchTool`), and the document's `next_id`; it answers the whole changed
+  feature, to be saved as it is with the new `next_id`, the number of every value
+  in it, what is new, changed and gone, and `solved`, the answer `solve_sketch`
+  would give.
+  - The tools are `draw` (every shape of `document::draw::NewShape`), `trim`,
+    `split`, `extend`, `fillet`, `chamfer`, `offset`, `mirror`,
+    `linear_pattern` and `circular_pattern`. A pick is an id, and a place where
+    it matters which piece, end or side is meant.
+  - A tool leaves entities, constraints and dimensions a person could have drawn
+    and nothing else: a document has no relation that only the kernel knows. So
+    an offset, a pattern and a rounded corner go on being what they are because of
+    constraints and construction lines, and each can be edited afterwards. Where
+    one number needs several dimensions they all have the text that was asked
+    for; name a parameter in it and there is one place to change.
+  - Nothing that was there moves. A change after which the sketch would not
+    solve, or would solve somewhere else, is refused in words for the person who
+    asked. Only `draw` works in a sketch that does not solve.
+  - Refused because no plain curve is the answer: the offset of a spline or an
+    ellipse, a trim of either, and a copy of a text or of a projected edge.
+    `notes` says what was let go, a length that no longer holds for one.
+  - The names of a sketch's sides come from its curves' ids. A trimmed curve
+    keeps its id; of a curve cut in two the first piece does.
 - **A build says how each sketch stands** in the report of its feature:
   `sketch` has the solved positions, the freedom, the state of every rule and
   the sketch's axes. `code` says what kind of failure a feature has

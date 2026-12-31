@@ -93,6 +93,7 @@ fn handle(parts: &mut parts::Parts, call: Call, payload: &[u8]) -> Answer {
         Call::CheckSolids(request) => parts.check(&request),
         Call::ExportSolids(request) => parts.export_solids(&request),
         Call::SolveSketch(request) => parts.sketch(*request),
+        Call::ApplySketchTool(request) => parts.change_sketch(&request),
         Call::ReadBody(request) => parts.body(&request),
         other => Err(CadError::new(
             CadErrorCode::BadRequest,

@@ -14,6 +14,7 @@
 
 mod sketch;
 mod solids;
+mod tools;
 
 use std::collections::BTreeMap;
 
@@ -32,6 +33,7 @@ use rw_model::{PartFrame, PartNames};
 
 pub use sketch::solve;
 pub use solids::{check, export_solids};
+pub use tools::apply;
 
 /// The largest radius a fillet can have here.
 pub const MOST_MM: f64 = 10.0;
@@ -319,6 +321,9 @@ pub fn answer_to(call: &Call) -> Option<Answer> {
         Call::BuildShape(r) => plain(Output::ShapeBuilt(Box::new(shape(&r.shape)))),
         Call::CheckSolids(r) => check(r).map(|c| (Output::SolidsChecked(c), Vec::new())),
         Call::SolveSketch(r) => solve(r).map(|s| (Output::SketchSolved(Box::new(s)), Vec::new())),
+        Call::ApplySketchTool(r) => {
+            apply(r).map(|s| (Output::SketchChanged(Box::new(s)), Vec::new()))
+        }
         Call::ReadBody(r) => plain(Output::BodyRead(Box::new(read_body(&r.file)))),
         Call::ExportSolids(r) => {
             export_solids(r).map(|(said, file)| (Output::SolidsExported(said), file))

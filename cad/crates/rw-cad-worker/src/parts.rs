@@ -6,14 +6,15 @@ use std::rc::Rc;
 
 use rw_cad::outside::{FromFile, Solids, of_file, of_part};
 use rw_cad::placed::{Placed, Scene, Source};
+use rw_cad::sketch::Outside;
 use rw_cad::{Built, Fault, Given, Status, build_with, result, typed};
 use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
 use rw_part::worker::{
-    Answer, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate, CheckSolids,
-    ComponentShape, ExportPart, ExportSolids, ExportedPart, FeatureReport, FeatureStatus,
-    MESH_CHORD_MM, MadeWith, MeasurePart, OutlineFace, Output, PartBuilt, PartExported, PartFormat,
-    PartSource, PartWarning, PickPart, Picked, ReadBody, SolidScene, SolidSource, SolidsChecked,
-    SolidsExported, SolveSketch, Target,
+    Answer, ApplySketchTool, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, Call,
+    CheckPlate, CheckSolids, ComponentShape, ExportPart, ExportSolids, ExportedPart, FeatureReport,
+    FeatureStatus, MESH_CHORD_MM, MadeWith, MeasurePart, OutlineFace, Output, PartBuilt,
+    PartExported, PartFormat, PartSource, PartWarning, PickPart, Picked, ReadBody, SolidScene,
+    SolidSource, SolidsChecked, SolidsExported, SolveSketch, Target,
 };
 
 use crate::clock;
@@ -238,18 +239,26 @@ impl Parts {
 
     pub fn sketch(&mut self, request: SolveSketch) -> Answer {
         let mut sketches = std::mem::take(&mut self.sketches);
-        let answer = sketches.solve(request, |r| {
-            if !sketch::looks_out(r)? {
-                return Ok(None);
-            }
-            let Some(part) = &r.part else {
-                let what = "the part the sketch takes edges from was not sent";
-                return Err(CadError::new(CadErrorCode::BadRequest, what));
-            };
-            Ok(Some(sketch::around(r, &self.part(part)?.built)?))
-        });
+        let answer = sketches.solve(request, |r| self.around(r));
         self.sketches = sketches;
         answer
+    }
+
+    /// The sketch that a drag holds is not touched: the changed one is another.
+    pub fn change_sketch(&mut self, request: &ApplySketchTool) -> Answer {
+        sketch::change(request, |r| self.around(r))
+    }
+
+    /// What a sketch takes from the part it is drawn on, when it does.
+    fn around(&mut self, r: &SolveSketch) -> Result<Outside, CadError> {
+        if !sketch::looks_out(r)? {
+            return Ok(Outside::default());
+        }
+        let Some(part) = &r.part else {
+            let what = "the part the sketch takes edges from was not sent";
+            return Err(CadError::new(CadErrorCode::BadRequest, what));
+        };
+        sketch::around(r, &self.part(part)?.built)
     }
 
     fn component(&mut self, shape: &ComponentShape) -> Source {

@@ -12,11 +12,12 @@ use rw_part::document::RefKind;
 use rw_part::mesh::MeshFile;
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
 use rw_part::worker::{
-    BodyFile, BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate, CheckSolids,
-    ComponentShape, ComponentSolid, DeadlineClass, ExportPart, ExportSolids, FeatureStatus, Hello,
-    HelloReply, MadeWith, MeasurePart, Meets, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt,
-    PartFormat, PartSource, PickPart, PlacedSolid, ReadBody, Reply, ReplyBody, Request, STAY,
-    SketchDrag, SketchStatus, SolidAnswer, SolidAsk, SolidScene, SolidSource, SolveSketch, Target,
+    ApplySketchTool, BodyFile, BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate,
+    CheckSolids, ComponentShape, ComponentSolid, DeadlineClass, ExportPart, ExportSolids,
+    FeatureStatus, Hello, HelloReply, MadeWith, MeasurePart, Meets, OutlineFace, Output,
+    PROBE_CUBE_MM, PartBuilt, PartFormat, PartSource, PickPart, PlacedSolid, ReadBody, Reply,
+    ReplyBody, Request, STAY, SketchDrag, SketchSolved, SketchStatus, SolidAnswer, SolidAsk,
+    SolidScene, SolidSource, SolveSketch, Target,
 };
 use serde_json::json;
 
@@ -865,6 +866,64 @@ fn a_sketch_is_solved_and_dragged_over_the_pipe() {
         .try_ask(20, Call::SolveSketch(Box::new(gone)))
         .unwrap_err();
     assert_eq!(e.code, CadErrorCode::BadRequest);
+}
+
+#[test]
+fn a_tool_changes_a_sketch_and_what_comes_back_is_a_sketch_again() {
+    let mut worker = Worker::start();
+    worker.greet(pin());
+    let sketch = row_of_plates(2);
+    let ask = |sketch: SolveSketch, next_id, tool: serde_json::Value| {
+        Call::ApplySketchTool(Box::new(ApplySketchTool {
+            sketch,
+            next_id,
+            tool: serde_json::from_value(tool).unwrap(),
+        }))
+    };
+    // The square corner at the top left of the first plate, 20 by 12.
+    let round = json!({
+        "do": "fillet", "of": ["l12", "l13"], "radius": { "value": "2 mm", "is": 2.0 },
+    });
+    let Output::SketchChanged(once) = worker.ask(1, ask(sketch.clone(), 100, round)) else {
+        panic!("not changed")
+    };
+    let area = |s: &SketchSolved| {
+        let mut all: Vec<f64> = (s.regions.as_ref().unwrap().closed.iter())
+            .map(|r| r.area)
+            .collect();
+        all.sort_by(f64::total_cmp);
+        all
+    };
+    let quarter = 1.0 - std::f64::consts::FRAC_PI_4;
+    let plate = 240.0 - 9.0 * quarter;
+    let got = area(&once.solved);
+    assert!((got[0] - (plate - 4.0 * quarter)).abs() < 1e-6, "{got:?}");
+    assert!((got[1] - plate).abs() < 1e-6, "{got:?}");
+    assert!(once.next_id > 100 && once.removed.contains(&"p14".to_owned()));
+    let last = format!("dimensions/{}/value", once.values.len() - 1);
+    assert_eq!(once.values[&last], 2.0);
+
+    // What came back can be asked about, and changed again, as it is.
+    let next = SolveSketch {
+        sketch: once.sketch.clone(),
+        values: once.values.clone(),
+        ..sketch.clone()
+    };
+    let Output::SketchSolved(same) = worker.ask(2, Call::SolveSketch(Box::new(next.clone())))
+    else {
+        panic!("not solved")
+    };
+    assert_eq!(*same, once.solved);
+    let beside = json!({ "do": "mirror", "of": ["l12"], "line": "y_axis" });
+    let Output::SketchChanged(twice) = worker.ask(3, ask(next, once.next_id, beside)) else {
+        panic!("not changed")
+    };
+    assert_eq!(twice.solved.state.freedom, once.solved.state.freedom);
+
+    let gone = json!({ "do": "trim", "of": "l99", "at": [0.0, 0.0] });
+    let e = worker.try_ask(4, ask(sketch, 100, gone)).unwrap_err();
+    assert_eq!(e.code, CadErrorCode::BadRequest);
+    assert!(e.message.contains("l99"), "{e:?}");
 }
 
 /// Experiment E5, the worker's share: `cargo test --release -p rw-cad-worker
