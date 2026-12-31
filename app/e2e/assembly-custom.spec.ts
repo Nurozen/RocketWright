@@ -9,7 +9,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "smol-toml";
-import { RpcClient } from "../../scripts/bar/live-smoke.ts";
 import { clickPart, openPart, real, seededProject, type NightLaunch } from "./parts-helpers.ts";
 import { chip, frames, row, saveArtifact, viewport, vp, WEB } from "./viewport-helpers.ts";
 
@@ -244,19 +243,17 @@ test("K26: a sketch, a feature, a parameter and a placement are one step each, u
     targets.push(await undo.getAttribute("data-target"));
   };
 
-  // The app has no sketch mode yet: the call is the one its commit will make.
-  const rpc = await RpcClient.connect(night.aux.rpc);
-  try {
-    const { projects } = await rpc.call<{ projects: { projectId: string }[] }>("project.list", {});
-    await rpc.call("part.edit", {
-      projectId: projects[0]!.projectId,
-      part: "sled",
-      label: "Sketch a mark",
-      ops: [{ op: "add_feature", name: "Mark", feature: { kind: "sketch", on: { plane: "xy" }, entities: [{ id: "a", type: "point", at: [0, 0] }, { id: "mark", type: "circle", center: "a", radius: 2 }], constraints: [{ type: "coincident", of: ["origin", "a"] }], dimensions: [{ name: "Mark width", type: "diameter", of: ["mark"], value: "4 mm" }] } }],
-    });
-  } finally {
-    rpc.close();
-  }
+  await page.keyboard.press("Shift+S");
+  await page.getByTestId("sketch.planes.item").first().click();
+  await expect(page.getByTestId("sketch")).toBeVisible(SLOW);
+  await page.keyboard.press("c");
+  const view = (await page.getByTestId("parts.view").locator("canvas").boundingBox())!;
+  for (const [x, y] of [[0.5, 0.6], [0.55, 0.6]] as const) await page.mouse.click(view.x + x * view.width, view.y + y * view.height);
+  await expect(page.locator('[data-testid="sketch.curve"][data-kind="circle"]')).toHaveCount(1);
+  await expect(page.getByTestId("sketch")).not.toHaveAttribute("data-asking", /./, SLOW);
+  // What is drawn on the way is not a step of the project's; the whole of it is one.
+  expect(await at()).toEqual(seen[0]);
+  await page.getByTestId("sketch.confirm").click();
   await done({ features: count + 1 });
 
   await plate.click();
