@@ -164,19 +164,13 @@ function colour(img: Image, [x, y]: XY, r = 5): { r: number; g: number; b: numbe
   return { r: red!, g: green!, b: blue! };
 }
 
-test("the strips light what is next to them, warm and fading, and the view goes to them", async ({ page }) => {
+test("the strips light what is next to them, warm and fading", async ({ page }) => {
   test.skip(!real, "the stand-in's parts light nothing");
   test.skip((await vp<string>(page, "backend")) === "none", "nothing is drawn");
-  const long = async () => {
-    const [a, b] = await besideTube(page);
-    return Math.hypot(b!.edge[0] - a!.edge[0], b!.edge[1] - a!.edge[1]);
-  };
-  const studio = await long();
   await page.getByTestId("look.night").click();
   await expect.poll(async () => (await vp<{ lamps: number }>(page, "look")).lamps, { timeout: 120_000 }).toBe(4);
-  // Where the view was not moved it goes to the lit tube.
-  const length = await long();
-  expect(length).toBeGreaterThan(1.1 * studio);
+  const [a, b] = await besideTube(page);
+  const length = Math.hypot(b!.edge[0] - a!.edge[0], b!.edge[1] - a!.edge[1]);
   const lit = await picture(page, "night-spill");
   const level = ({ r, g, b }: { r: number; g: number; b: number }) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   // Forward on the nose and aft on the bay, from beside the tube to half its length away.
@@ -187,6 +181,24 @@ test("the strips light what is next to them, warm and fading, and the view goes 
     expect(levels[1], `${levels}`).toBeGreaterThan(levels[2]!);
     expect(patches[0]!.r, JSON.stringify(patches[0])).toBeGreaterThan(1.05 * patches[0]!.b);
     console.log(`the light along the body: ${levels.map((l) => l.toFixed(0)).join(", ")}, ${(patches[0]!.r / patches[0]!.b).toFixed(2)} red over blue`);
+  }
+});
+
+test("all of the rocket is in the view at Night, where the studio had it, at every size", async ({ page }) => {
+  test.skip(!real, "the stand-in's parts light nothing");
+  for (const [width, height] of [[1536, 1024], [1440, 900], [1280, 800]] as const) {
+    await page.setViewportSize({ width, height });
+    await frames(page, 4);
+    const studio = JSON.stringify(await vp(page, "screenCentres"));
+    await page.getByTestId("look.night").click();
+    await expect(viewport(page)).toHaveAttribute("data-look", "night");
+    await frames(page, 4);
+    expect(await vp<number>(page, "room"), `at ${width}x${height}`).toBeGreaterThanOrEqual(8);
+    expect(JSON.stringify(await vp(page, "screenCentres"))).toBe(studio);
+    // The tail is seen, and not only somewhere behind the rest.
+    for (const id of ["nose", "fins", "airframe"]) expect(await vp(page, "pointFor", id), id).not.toBeNull();
+    await page.getByTestId("look.studio").click();
+    await expect(viewport(page)).toHaveAttribute("data-look", "studio");
   }
 });
 

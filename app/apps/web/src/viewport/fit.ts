@@ -68,9 +68,6 @@ function alignments(steps: number, prefer: readonly [number, number]): [number, 
 /** How much of the view's width, and at most of its height, what is in focus takes: the rest is what is next to it. */
 export const FOCUS_SHARE = { w: 0.56, h: 0.5 } as const;
 
-/** The same for the lit parts at Night, seen from any side: what they light is next to them. */
-export const LIT_SHARE = { w: 0.42, h: 0.42 } as const;
-
 const within = (r: FitRect, w: number, h: number): FitRect | null => {
   const x = Math.max(0, r.x);
   const y = Math.max(0, r.y);

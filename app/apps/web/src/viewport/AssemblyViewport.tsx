@@ -144,6 +144,8 @@ export interface ViewportProbeApi {
    * state: the tween's end is the store's explode either way.
    */
   seekExplode(t: number | null): void;
+  /** The room between the drawn rocket and the nearest edge of the view (px); less than 0 where some of it is out of the view. */
+  room(): number;
   /** Screen centres of the visible parts (canvas px), for motion checks on captured clips. */
   screenCentres(): Record<string, [number, number]>;
   /** Unit screen direction (px, y down) of the body axis. */
@@ -923,6 +925,10 @@ function probeApi(engine: ViewportEngine, canvas: HTMLCanvasElement, mateAt: (x:
         out[p.id] = row;
       }
       return out;
+    },
+    room() {
+      const { w, h } = engine.viewSize();
+      return Math.min(...engine.partFootprints().flatMap((r) => [r.x, r.y, w - r.x - r.w, h - r.y - r.h]));
     },
     screenCentres() {
       const out: Record<string, [number, number]> = {};
