@@ -261,7 +261,8 @@ fn when(name: &str) -> &'static str {
              box around them in min_mm and max_mm in the file's own axes, and what surfaces they have; \
              those stay exact. Check the size against what the user said, in case the file has the wrong \
              unit. Then name it in a boolean feature of the part_edit tool, \
-             {\"tools\": [{\"part\": \"<id>\"}]}. dry_run: true only reads it. replace: true puts a new \
+             {\"tools\": [{\"part\": \"<id>\"}]}, or have a transform feature place it as a solid of \
+             its own, {\"bodies\": [{\"part\": \"<id>\"}]}. dry_run: true only reads it. replace: true puts a new \
              file in the place of one with that id, and the parts in used_by wait until they are built again. A file \
              the CAD worker cannot use is refused with RW-E079 and the reason; tell the user, or draw \
              the shape as a part. Needs the user's approval."
@@ -272,7 +273,8 @@ fn when(name: &str) -> &'static str {
              the part_edit tool. Before the first edit work out which kinds the part needs and ask for \
              all of them in one call, {\"topics\": [\"sketch\", \"extrude\", \"hole\"]}; read each once. \
              The kinds are sketch, extrude, revolve, hole, fillet, chamfer, linear_pattern, \
-             circular_pattern, mirror, boolean, shell, sweep, loft, split, transform, delete_body, \
+             circular_pattern, mirror, boolean, shell, sweep, loft, helix, draft, variable_fillet, \
+             thicken, offset_face, thread, emboss, split, transform, delete_body, \
              plane, axis, point and mate_frame. topic is for a single one. With neither, a line on \
              each kind, op and other topic. Leave schema out: it adds the same as a long JSON Schema, \
              for programs."
