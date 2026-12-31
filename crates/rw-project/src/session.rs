@@ -239,6 +239,29 @@ pub(crate) struct CommitOptions {
     /// The step's kind ([`rw_api::HistoryStep::kind`]).
     pub kind: Option<String>,
     pub parts: parts::PartRules,
+    /// What a `part_edit` has to say of its step, beside what the documents
+    /// tell.
+    pub edited: Option<rw_api::PartStepRecord>,
+}
+
+/// What a step says of itself.
+struct StepWords<'a> {
+    tool: Option<&'a str>,
+    title: String,
+    kind: Option<String>,
+    parts: Vec<rw_api::PartStepRecord>,
+}
+
+impl StepWords<'_> {
+    /// An edit no tool made.
+    fn by_hand(title: String, parts: Vec<rw_api::PartStepRecord>) -> Self {
+        Self {
+            tool: None,
+            title,
+            kind: None,
+            parts,
+        }
+    }
 }
 
 impl std::fmt::Debug for Session {
@@ -447,9 +470,9 @@ impl Session {
                 tool_call: None,
                 label: None,
             };
-            s.take_in(Some((&ctx, title)))?;
+            s.take_in(Some((&ctx, title)), None)?;
         } else {
-            s.take_in(None)?;
+            s.take_in(None, None)?;
         }
         Ok(s)
     }
@@ -626,7 +649,7 @@ impl Session {
             Command::DesignCheck(i) => Response::DesignCheck(self.design_check(i)?),
             Command::ProjectValidate(i) => Response::ProjectValidate(self.validate(i)?),
             Command::ModelDiff(i) => Response::ModelDiff(self.model_diff(&i.a, &i.b)?),
-            Command::HistoryList(i) => Response::HistoryList(self.history_list(i)?),
+            Command::HistoryList(i) => Response::HistoryList(self.history_list_short(i)?),
             Command::HistoryShow(i) => Response::HistoryShow(self.history_show(&i.version)?),
             Command::HistoryCompare(i) => {
                 Response::HistoryCompare(self.history_compare(&i.a, &i.b, i.breakdown)?)
@@ -1166,6 +1189,7 @@ impl Session {
             journal,
             kind,
             parts: rules,
+            edited,
         } = options;
         let mut model = self.evaluate(&next, &EvalOptions::default());
         let warnings = self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
@@ -1218,10 +1242,16 @@ impl Session {
                 "look at history_list and the model, then try again",
             ));
         }
+        let done = StepWords {
+            tool,
+            title,
+            kind,
+            parts: parts::steps(Some(&self.store), &next, &model, edited),
+        };
         let (before, step) = if journal || writes.len() > 1 {
             let (report, step) =
                 self.write_journaled(&writes, &next_known, &model, |s, report| {
-                    s.step_meta(&model, report, ctx, tool, title, kind)
+                    s.step_meta(&model, report, ctx, done)
                 })?;
             self.store = next;
             self.known = next_known;
@@ -1248,7 +1278,7 @@ impl Session {
             self.model = model;
             let report = self.check(&self.model, &self.known);
             let before = std::mem::replace(&mut self.report, report);
-            (before, self.record_step(ctx, tool, title, kind)?)
+            (before, self.record_step(ctx, done)?)
         };
         if writes.iter().any(|(p, _)| p == PART_LOCK) {
             self.lock_on_disk = None;
@@ -1366,17 +1396,16 @@ impl Session {
         model: &EvaluatedModel,
         report: &CheckReport,
         ctx: &CallCtx,
-        tool: Option<&str>,
-        title: String,
-        kind: Option<String>,
+        done: StepWords<'_>,
     ) -> StepMeta {
         StepMeta {
             origin: ctx.origin,
             thread: ctx.thread.clone(),
-            tool: tool.map(String::from),
+            tool: done.tool.map(String::from),
             tool_call: ctx.tool_call.clone(),
-            kind,
-            title,
+            kind: done.kind,
+            title: done.title,
+            parts: done.parts,
             model_hash: model.model_hash.clone(),
             metrics: self.checker.metrics(report),
             time: clock::now(),
@@ -1386,14 +1415,12 @@ impl Session {
     fn record_step(
         &mut self,
         ctx: &CallCtx,
-        tool: Option<&str>,
-        title: String,
-        kind: Option<String>,
+        done: StepWords<'_>,
     ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
         let (Some(h), true) = (&self.history, self.writable) else {
             return Ok(None);
         };
-        let meta = self.step_meta(&self.model, &self.report, ctx, tool, title, kind);
+        let meta = self.step_meta(&self.model, &self.report, ctx, done);
         h.record(&self.known, &meta).map_err(history_err)
     }
 
@@ -1403,17 +1430,22 @@ impl Session {
     /// as `step`. The headers of the part lock follow the documents, here as in
     /// a commit: a part edited by hand is pending at once, in this evaluator
     /// and in every other that is given the files. The lock is written with the
-    /// step; a session that cannot write keeps it to itself.
+    /// step; a session that cannot write keeps it to itself. `was`: the files
+    /// before, where they are known.
     fn take_in(
         &mut self,
         step: Option<(&CallCtx, String)>,
+        was: Option<&TomlStore>,
     ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
         let lock = self.refreshed(&self.store);
         let Some(lock) = lock else {
             self.model = self.evaluate(&self.store, &EvalOptions::default());
             self.report = self.check(&self.model, &self.known);
             return match step {
-                Some((ctx, title)) => self.record_step(ctx, None, title, None),
+                Some((ctx, title)) => {
+                    let parts = parts::steps(was, &self.store, &self.model, None);
+                    self.record_step(ctx, StepWords::by_hand(title, parts))
+                }
                 None => Ok(None),
             };
         };
@@ -1430,8 +1462,9 @@ impl Session {
             // `held` is asked for the text on disk, so `known` is set after.
             let model = self.model.clone();
             let writes = [(PART_LOCK.to_owned(), text)];
+            let parts = parts::steps(was, &self.store, &model, None);
             let written = self.write_journaled(&writes, &known, &model, |s, report| {
-                s.step_meta(&model, report, ctx, None, title, None)
+                s.step_meta(&model, report, ctx, StepWords::by_hand(title, parts))
             });
             return match written {
                 Ok((report, step)) => {
@@ -1624,7 +1657,7 @@ impl Session {
                 }
             }
         }
-        self.store = next;
+        let was = std::mem::replace(&mut self.store, next);
         self.known = next_known;
         let names: Vec<&str> = changed.iter().map(|(p, _)| p.as_str()).collect();
         let title = if names.is_empty() && lock_behind {
@@ -1640,7 +1673,7 @@ impl Session {
             tool_call: None,
             label: None,
         };
-        let step = self.take_in(Some((&ctx, title)))?;
+        let step = self.take_in(Some((&ctx, title)), Some(&was))?;
         self.emit(SessionEvent {
             uris: if step.is_some() {
                 MUTATION_URIS.to_vec()
@@ -1686,6 +1719,16 @@ impl Session {
     }
 
     // ---- history ------------------------------------------------------------------
+
+    /// `history_list` for a caller who reads the list: what each step did to
+    /// the parts is in `history_show`. The resource has all of it.
+    fn history_list_short(&self, i: &HistoryListIn) -> Result<HistoryListOut, ApiError> {
+        let mut out = self.history_list(i)?;
+        for s in &mut out.steps {
+            s.parts.clear();
+        }
+        Ok(out)
+    }
 
     fn history_list(&self, i: &HistoryListIn) -> Result<HistoryListOut, ApiError> {
         let Some(h) = &self.history else {

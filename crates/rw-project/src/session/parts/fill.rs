@@ -108,7 +108,11 @@ fn fill(
                         s.commit_fill(&id)?;
                     }
                     // With no worker there is none for the next part either.
-                    Ok(if gone { None } else { s.next_job(Some((&id, &key))) })
+                    Ok(if gone {
+                        None
+                    } else {
+                        s.next_job(Some((&id, &key)))
+                    })
                 })?
             }
             Job::Compare(c) => {

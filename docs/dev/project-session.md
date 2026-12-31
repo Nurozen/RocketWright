@@ -107,6 +107,12 @@ file is a single rename and does not use any of this. Order:
   the journal.
 - `HistoryStep.kind` is absent on ordinary steps. `fill` marks the row of a
   part built after the fact (below); the app's undo steps over it.
+- `HistoryStep.parts` says what a step did to each custom part it changed. The
+  features come from the documents before and after (`session/parts/step.rs`),
+  so an edit by hand and a restore have them as a `part_edit` does; only that
+  adds what the call expected and the new problems. A snapshot taken on opening
+  has nothing to compare with and says nothing. `history_list` leaves them out,
+  for they are long: `history_show` and `rw://project/history` have them.
 - Tests stop a commit at every boundary with `journal::on_point`
   (`session/journal_tests.rs`), which exists in test builds only.
 

@@ -50,7 +50,7 @@ pub(super) fn numbers(s: &PartSummary) -> PartNumbers {
 }
 
 /// The same from the part lock, which has metres.
-fn numbers_of_row(r: &PartRow) -> PartNumbers {
+pub(super) fn numbers_of_row(r: &PartRow) -> PartNumbers {
     let metres = |v: [f64; 3]| mm(v.map(|x| x * 1000.0));
     PartNumbers {
         bodies: r.bodies,

@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use rw_api::{
     ApiError, ApiErrorCode, CallCtx, Command, MutationOut, PartBodyChange, PartCandidate,
     PartEditIn, PartEditOut, PartExpect, PartFeatureChange, PartFeatureChangeKind as Kind,
-    PartFeatureStatus, PartOp, PartRefusal, PartRefusalReason,
+    PartFeatureStatus, PartOp, PartRefusal, PartRefusalReason, PartStepRecord,
 };
 use rw_model::diag::{Diagnostic, Severity};
 use rw_model::patch::valid_id;
@@ -24,7 +24,9 @@ use rw_part::worker::{FeatureReport, FeatureStatus, PartBuilt};
 use super::ask::{GaveUp, Looked};
 use super::find::{Stop, Wrong, feature};
 use super::read::{body, hint, lost, numbers, status};
+use super::step::same;
 use super::{Session, err, used_parts, with_hint};
+use crate::session::CommitOptions;
 
 /// How far off a volume may be when the call does not say, in percent.
 const VOLUME_WITHIN: f64 = 1.0;
@@ -94,7 +96,19 @@ impl Session {
             let title = ctx.label.clone().or_else(|| i.label.clone());
             let title = title.unwrap_or_else(|| title_of(&i.ops, &draft.doc.name));
             let writes = changes.into_iter().map(|c| (c.path, c.text)).collect();
-            out.mutation = self.commit(next, writes, i.dry_run, ctx, Some("part_edit"), title)?;
+            let options = CommitOptions {
+                dry_run: i.dry_run,
+                edited: Some(PartStepRecord {
+                    part: id.to_owned(),
+                    features: Vec::new(),
+                    numbers: out.numbers.clone(),
+                    expect: i.expect.clone(),
+                    problems: out.problems.clone(),
+                }),
+                ..CommitOptions::default()
+            };
+            out.mutation =
+                self.commit_with(next, writes, ctx, Some("part_edit"), title, options)?;
             out.applied = !i.dry_run;
             out.revision = self.part_revision(id);
         }
@@ -392,10 +406,6 @@ fn feature_changes(
         let had = was.report(&f.id);
         let said =
             |r: Option<&FeatureReport>| r.map(|r| (r.status, r.message.clone(), r.lost.clone()));
-        let same = |a: &Feature, b: &Feature| {
-            (&a.name, a.suppressed, &a.fields, &a.sketch)
-                == (&b.name, b.suppressed, &b.fields, &b.sketch)
-        };
         let kind = if !same(f, old) {
             Kind::Changed
         } else if moved.contains(&f.id) {

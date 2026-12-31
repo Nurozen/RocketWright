@@ -281,11 +281,12 @@ one step of the history.
   of a geometry in `three/webgpu` deletes attributes it shares with another.
 - **Whose work is whose** (`coedit.ts`). A feature is the agent's while the
   last step to make or change it was: origin `mcp`. What a step did to a part is
-  read from the step (`HistoryStep.parts`, `contracts/coedit.ts`), which the
-  session does not record yet. Until it does the page goes by what it saw: its
-  own edits by their answers, an agent's by how the document differs from the
-  one read before. So the marks are gone after a reload, and what was expected
-  is never shown. Where it cannot be told, nothing is marked.
+  read from the step (`HistoryStep.parts`), so the marks, and what a call
+  expected and got, outlast a reload. For a step that does not say, one
+  recorded before the session did or found when the project was opened, the page
+  goes by what it saw: its own edits by their answers, an agent's by how the
+  document differs from the one read before. Where it cannot be told, nothing
+  is marked.
 - **A dialog on a part that changed.** With nothing typed it follows the part.
   With something typed, or for a new feature, it is out of date
   (`FeatureDialog.stale`): nothing is tried or written until the person

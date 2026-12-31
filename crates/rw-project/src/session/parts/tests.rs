@@ -10,6 +10,7 @@ mod pictures;
 mod place;
 mod placed;
 mod rocket;
+mod told;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;

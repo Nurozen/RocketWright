@@ -5,25 +5,13 @@
  * type here is what the app reads when it does, so all of it is optional or
  * behind a call that may be refused.
  */
-import type { Diagnostic, Origin, PartExpect, PartFeatureChange, PartNumbers } from "./generated/types.ts";
+import type { HistoryStep, Origin } from "./generated/types.ts";
 
-/** What one step of the history did to one custom part (`HistoryStep.parts`). */
-export interface PartStepRecord {
-  part: string;
-  /** Features the call added, changed or deleted; not those that only came out otherwise. */
-  features: Pick<PartFeatureChange, "id" | "name" | "change">[];
-  /** The part once the step was written. */
-  numbers?: PartNumbers | null;
-  /** The call's `expect`, as it was sent. */
-  expect?: PartExpect | null;
-  /** Problems that were not there before the step. */
-  problems?: Diagnostic[];
-}
+/** What one step of the history did to one custom part (`HistoryStep.parts`), as the session records it. */
+export type { PartStepFeature, PartStepRecord } from "./generated/types.ts";
 
 /** A history step with what it did to the parts. */
-export interface WithPartSteps {
-  parts?: PartStepRecord[] | null;
-}
+export type WithPartSteps = Pick<HistoryStep, "parts">;
 
 /** A write to a part that is on its way: from when its call begins until it is written or refused. */
 export interface PartWriting {

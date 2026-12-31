@@ -37,6 +37,7 @@ mod place;
 mod read;
 mod rocket;
 mod settle;
+mod step;
 #[cfg(test)]
 mod tests;
 
@@ -63,6 +64,7 @@ pub use help::part_help;
 pub use picture::{PartPicture, Scene, part_picture_shared};
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, settle};
+pub(super) use step::steps;
 
 /// How often a command is worked out again because the project changed while
 /// its parts were built.

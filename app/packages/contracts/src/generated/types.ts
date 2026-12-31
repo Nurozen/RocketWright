@@ -2922,6 +2922,11 @@ export interface HistoryStep {
    */
   title: string;
   files: FileChange[];
+  /**
+   * What the step did to the custom parts it changed. Not in the answer of
+   * `history_list`, which names their files; `history_show` has it.
+   */
+  parts?: PartStepRecord[];
   model_hash: string;
   metrics: StepMetrics;
   /**
@@ -5275,6 +5280,44 @@ export interface PartSolid {
 }
 
 export type PartStatus = "current" | "pending" | "cyclic";
+
+/**
+ * A feature a step of the history changed.
+ */
+export interface PartStepFeature {
+  id: string;
+  name: string;
+  /**
+   * `added`, `changed` or `deleted`: what was done to it, not what it only
+   * came out as.
+   */
+  change: PartFeatureChangeKind;
+}
+
+/**
+ * What one step of the history did to one custom part.
+ */
+export interface PartStepRecord {
+  part: string;
+  /**
+   * Empty for a step that changed only a parameter, an order, or a look.
+   */
+  features: PartStepFeature[];
+  /**
+   * The part once the step was written. Absent when it was not built then,
+   * or is gone.
+   */
+  numbers?: PartNumbers | null;
+  /**
+   * What the call expected of the part, as it said it.
+   */
+  expect?: PartExpect | null;
+  /**
+   * Problems of the part's document that were not there before, where the
+   * step is a `part_edit`.
+   */
+  problems?: Diagnostic[];
+}
 
 /**
  * The side a picture is taken from.

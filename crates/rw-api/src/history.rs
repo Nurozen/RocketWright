@@ -8,6 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::command::Origin;
+use crate::parts::PartStepRecord;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum FileStatus {
@@ -68,6 +69,10 @@ pub struct HistoryStep {
     /// Short human title, e.g. `Exploded assembly`.
     pub title: String,
     pub files: Vec<FileChange>,
+    /// What the step did to the custom parts it changed. Not in the answer of
+    /// `history_list`, which names their files; `history_show` has it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartStepRecord>,
     #[schemars(extend("pattern" = rw_model::HEX64_PATTERN))]
     pub model_hash: String,
     pub metrics: StepMetrics,

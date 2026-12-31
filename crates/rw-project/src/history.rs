@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use gix::ObjectId;
 use gix::objs::{Tree, tree};
 use gix::refs::transaction::PreviousValue;
-use rw_api::{FileChange, FileStatus, HistoryStep, Origin, Revision, StepMetrics};
+use rw_api::{FileChange, FileStatus, HistoryStep, Origin, PartStepRecord, Revision, StepMetrics};
 use serde::{Deserialize, Serialize};
 
 /// The linear step ref.
@@ -74,6 +74,7 @@ pub struct StepMeta {
     pub tool_call: Option<String>,
     pub kind: Option<String>,
     pub title: String,
+    pub parts: Vec<PartStepRecord>,
     pub model_hash: String,
     pub metrics: StepMetrics,
     /// Unix seconds and the RFC 3339 form ([`crate::clock`]).
@@ -351,6 +352,7 @@ impl History {
                 kind: meta.kind.clone(),
                 title: meta.title.clone(),
                 files: changes,
+                parts: meta.parts.clone(),
                 model_hash: meta.model_hash.clone(),
                 metrics: meta.metrics.clone(),
                 rev: None,

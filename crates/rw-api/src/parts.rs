@@ -599,6 +599,35 @@ pub struct PartFeatureChange {
     pub lost: Vec<PartLostReference>,
 }
 
+/// A feature a step of the history changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartStepFeature {
+    pub id: String,
+    pub name: String,
+    /// `added`, `changed` or `deleted`: what was done to it, not what it only
+    /// came out as.
+    pub change: PartFeatureChangeKind,
+}
+
+/// What one step of the history did to one custom part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartStepRecord {
+    pub part: String,
+    /// Empty for a step that changed only a parameter, an order, or a look.
+    pub features: Vec<PartStepFeature>,
+    /// The part once the step was written. Absent when it was not built then,
+    /// or is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<PartNumbers>,
+    /// What the call expected of the part, as it said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<PartExpect>,
+    /// Problems of the part's document that were not there before, where the
+    /// step is a `part_edit`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<Diagnostic>,
+}
+
 /// A body before and after; one side is absent for a body that is new or gone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PartBodyChange {
