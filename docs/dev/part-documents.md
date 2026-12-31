@@ -284,6 +284,30 @@ caller has to know beyond the types.
   needs that shape in `BuildPart.uses.components`; without it the feature fails
   with "not available for ...". The shape is part of what the result depends on,
   so its digest goes in the build's key.
+- **Another part, or a STEP file, is a tool too**: `{ part = "<id>" }` means a
+  part of `BuildPart.uses.parts` or a file of `BuildPart.uses.bodies`, laid over
+  the part's own axes. One id may not mean both. A used part is built whole, with
+  the parts sent before it, the same components and the same files; when one of
+  its features fails, so does the feature that uses it, because what is left of a
+  part is not the part that was meant.
+  - A file goes in the payload of every request about a part made with it, not in
+    the message: `Call::files` gives the order, `BodyFile::new` the digest that
+    belongs in the build's key. The worker keeps what it read by that digest.
+  - A face of a used part keeps the name it has there, `f7:clip/f2:side:c1`. A
+    file has no history, so a face of it is named after its kind, its place and
+    its size, `f7:battery/plane 1a2b3c4d`: in a new version of the file the faces
+    that stayed keep their names, and a reference to one that moved is lost rather
+    than given to its neighbour.
+  - A `transform` whose `bodies` name a part leaves a copy of it as a body of its
+    own, moved and turned as the transform says. A `projected` entity whose `from`
+    is a flat face, of the part or of a component, takes the whole outline of it,
+    `j1.1`, `j1.2` and on; its plane must be parallel to the face. Nothing may
+    refer to one piece of an outline or to a wall made from it. The worker does
+    both; the document's reader refuses both, because no field takes them yet.
+- **`read_body`** says what is in a STEP file before a part is made with it: each
+  solid with its volume and box, in mm whatever the file's unit, and how many
+  faces lie on each kind of surface. A file with an open or an unsound solid is
+  refused whole. The surfaces are the file's own, not a mesh of them.
 - **`build_shape`** builds a component by itself: its bodies, the names of its
   faces and edges, and a frame for each face a mount can use. Send the shape in
   the component's own axes, from its fore end, and the frames are the rows

@@ -13,6 +13,7 @@ mod label;
 mod look;
 mod mesh;
 pub mod names;
+pub mod outside;
 pub mod place;
 pub mod placed;
 pub mod record;
@@ -30,6 +31,7 @@ use solidcraft_kernel::{self as kernel, api::Vec3};
 
 pub use build::{Built, Outcome, Status, Warning, build, build_with, operands};
 pub use fault::{Code, Fault, LostReference};
+pub use outside::Given;
 
 /// What the kernel in this build was made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

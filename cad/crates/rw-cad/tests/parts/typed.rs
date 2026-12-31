@@ -587,7 +587,7 @@ fn with(text: &str, components: &[ComponentShape]) -> Built {
     build_with(
         &doc,
         &values::resolve(&doc, &[]).unwrap(),
-        components,
+        components.into(),
         &|| 0.0,
     )
 }

@@ -8,7 +8,7 @@
 //!
 //! [`Sketcher`] keeps a solved one, for the frames of a drag.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use rw_part::document::sketch::{self as doc, Geometry, ORIGIN, X_AXIS, Y_AXIS};
@@ -17,8 +17,8 @@ use rw_part::worker::{
     SketchSolved, SketchState, SketchStatus,
 };
 use solidcraft_sketch::{
-    ConstraintKind, CurveKind, LinkGeom, Sketch, TextAlign, TextStyle, solve_after_value_edit,
-    text_geometry_styled,
+    ConstraintKind, CurveKind, LinkGeom, Nurbs, Sketch, SketchError, TextAlign, TextStyle,
+    solve_after_value_edit, text_geometry_styled,
 };
 
 use crate::drag::{self, Thing};
@@ -94,6 +94,8 @@ pub enum Projection {
     Arc(P2, P2, P2),
     /// Centre, one end of the long axis, half the short axis.
     Ellipse(P2, P2, f64),
+    /// Everything around a flat face, loop by loop.
+    Outline(Vec<OutlineCurve>),
 }
 
 /// What a sketch takes from the model around it.
@@ -121,6 +123,8 @@ pub struct Drawing {
     pub sketch: Sketch,
     pub points: BTreeMap<String, P2>,
     pub curves: BTreeMap<String, Curve>,
+    /// Those of them that are a piece of a projected outline, `j1.3`.
+    pub traced: BTreeSet<String>,
     /// Whether it encloses anything.
     pub closed: bool,
     /// What is wrong with its loops.
@@ -141,6 +145,8 @@ enum Item {
     Line(usize),
     Round(usize),
     Other(usize),
+    /// Curves that nothing can be said about one by one: `j1.1`, `j1.2`.
+    Several,
 }
 
 struct Work {
@@ -150,6 +156,8 @@ struct Work {
     items: BTreeMap<String, Item>,
     /// The document's id and name for each of the solver's constraint ids.
     said: BTreeMap<String, Clash>,
+    /// The curves that are a piece of a projected outline.
+    traced: BTreeSet<String>,
 }
 
 /// Solves `from`. The report is there whenever the solver ran, also when the
@@ -197,6 +205,7 @@ impl Work {
             sk: Sketch::new(),
             items: BTreeMap::from([(ORIGIN.to_owned(), Item::Point(0))]),
             said: BTreeMap::new(),
+            traced: BTreeSet::new(),
         };
         work.lay_out(value)?;
         Ok(work)
@@ -292,7 +301,7 @@ impl Work {
                 };
                 Item::Other(self.sk.add_curve(kind, id).map_err(wrong)?)
             }
-            Geometry::Projected { .. } => self.projected(&e.id)?,
+            Geometry::Projected { .. } => self.projected(e)?,
         };
         if let Item::Line(c) | Item::Round(c) | Item::Other(c) = item {
             self.sk.curves[c].construction = e.construction;
@@ -301,13 +310,22 @@ impl Work {
         Ok(())
     }
 
-    fn projected(&mut self, id: &str) -> Result<Item, Fault> {
+    fn projected(&mut self, e: &doc::Entity) -> Result<Item, Fault> {
+        let id = e.id.as_str();
         let outside = Rc::clone(&self.outside);
         let Some(p) = outside.projections.get(id) else {
             return Err(Fault::input(format!("`{id}` has nothing to project")));
         };
         let end = |what: &str| format!("{id}.{what}");
         Ok(match *p {
+            Projection::Outline(ref curves) => {
+                for (k, c) in curves.iter().enumerate() {
+                    let id = format!("{id}.{}", k + 1);
+                    self.outline(&id, &geometry(c), e.construction, true)?;
+                    self.traced.insert(id);
+                }
+                Item::Several
+            }
             Projection::Point(at) => Item::Point(self.point(id, at, true)?),
             Projection::Line(a, b) => {
                 let a = self.point(&end("start"), a, true)?;
@@ -607,6 +625,7 @@ impl Work {
         let free = self.items.iter().filter(|(_, item)| match item {
             Item::Point(p) => open(&report.point_determined, *p),
             Item::Line(c) | Item::Round(c) | Item::Other(c) => open(&report.curve_determined, *c),
+            Item::Several => false,
         });
         let state = SketchState {
             status,
@@ -670,6 +689,7 @@ impl Work {
             sketch: self.sk,
             points: said.state.points.clone(),
             curves,
+            traced: self.traced,
             closed,
             faults: said.faults.clone(),
         };
@@ -743,15 +763,9 @@ impl Work {
                 Geometry::Projected { .. } => (self.items.get(&e.id)).map(|i| match i {
                     Item::Line(c) | Item::Round(c) | Item::Other(c) => joined(self.pieces(*c)),
                     Item::Point(_) => Vec::new(),
+                    Item::Several => self.pieces_of(&e.id),
                 }),
-                Geometry::Text { .. } => {
-                    let of = format!("{}.", e.id);
-                    let own = (0..self.sk.curves.len()).filter(|&c| {
-                        let id = &self.sk.curves[c].id;
-                        id.starts_with(&of) && !self.items.contains_key(id)
-                    });
-                    Some(own.flat_map(|c| self.pieces(c)).collect())
-                }
+                Geometry::Text { .. } => Some(self.pieces_of(&e.id)),
                 _ => None,
             };
             if let Some(shape) = shape.filter(|s: &Vec<OutlineCurve>| !s.is_empty()) {
@@ -759,6 +773,16 @@ impl Work {
             }
         }
         out
+    }
+
+    /// Of the entity `id`, which became several curves.
+    fn pieces_of(&self, id: &str) -> Vec<OutlineCurve> {
+        let of = format!("{id}.");
+        let own = (0..self.sk.curves.len()).filter(|&c| {
+            let id = &self.sk.curves[c].id;
+            id.starts_with(&of) && !self.items.contains_key(id)
+        });
+        own.flat_map(|c| self.pieces(c)).collect()
     }
 
     fn pieces(&self, c: usize) -> Vec<OutlineCurve> {
@@ -870,21 +894,35 @@ impl Work {
             let turn = turn.to_radians();
             let geom = text_geometry_styled(None, text, at, height, turn, &style, None);
             for (k, g) in geom.map_err(wrong)?.iter().enumerate() {
-                self.outline(&format!("{}.{}", e.id, k + 1), g, e.construction)?;
+                self.outline(&format!("{}.{}", e.id, k + 1), g, e.construction, false)?;
             }
         }
         Ok(())
     }
 
-    fn outline(&mut self, id: &str, g: &LinkGeom, construction: bool) -> Result<(), Fault> {
+    /// Draws `g`. What is `fixed` ends on points of its own kind only: one that a
+    /// constraint can move would take it along.
+    fn outline(
+        &mut self,
+        id: &str,
+        g: &LinkGeom,
+        construction: bool,
+        fixed: bool,
+    ) -> Result<(), Fault> {
         let sk = &mut self.sk;
+        let had = sk.points.len();
         // Ends that meet must be one point for the outline to close.
         let point = |sk: &mut Sketch, at: solidcraft_kernel::api::Vec2| {
             let near = sk
                 .points
                 .iter()
-                .position(|p| distance(p.pos.into(), at.into()) < NEAR);
-            near.map_or_else(|| sk.add_point(at, None), Ok)
+                .position(|p| (p.fixed || !fixed) && distance(p.pos.into(), at.into()) < NEAR);
+            if let Some(near) = near {
+                return Ok::<usize, SketchError>(near);
+            }
+            let new = sk.add_point(at, None)?;
+            sk.points[new].fixed = fixed;
+            Ok(new)
         };
         let made = match g {
             LinkGeom::Point(_) => return Ok(()),
@@ -951,7 +989,48 @@ impl Work {
         };
         let made = made.map_err(wrong)?;
         sk.curves[made].construction = construction;
+        sk.curves[made].fixed = fixed;
+        for p in had..sk.points.len() {
+            sk.points[p].fixed |= fixed;
+        }
         Ok(())
+    }
+}
+
+/// A curve of an outline as the sketch draws it: an arc always turns left.
+fn geometry(c: &OutlineCurve) -> LinkGeom {
+    match c {
+        OutlineCurve::Line { from, to } => LinkGeom::Line(vec2(*from), vec2(*to)),
+        OutlineCurve::Circle { center, radius, .. } => LinkGeom::Circle(vec2(*center), *radius),
+        OutlineCurve::Arc {
+            from,
+            to,
+            center,
+            ccw,
+            ..
+        } => {
+            let (a, b) = if *ccw { (from, to) } else { (to, from) };
+            LinkGeom::Arc {
+                c: vec2(*center),
+                a: vec2(*a),
+                b: vec2(*b),
+            }
+        }
+        OutlineCurve::Spline {
+            degree,
+            knots,
+            points,
+            weights,
+        } => LinkGeom::Spline {
+            pts: points.iter().map(|p| vec2(*p)).collect(),
+            control: true,
+            degree: *degree as u8,
+            periodic: false,
+            nurbs: Some(Nurbs {
+                knots: knots.clone(),
+                weights: weights.clone(),
+            }),
+        },
     }
 }
 
@@ -1102,7 +1181,7 @@ impl Sketcher {
         let thing = match known {
             Some(Item::Point(p)) => Some(Thing::Point(*p)),
             Some(Item::Line(c) | Item::Round(c) | Item::Other(c)) => Some(Thing::Curve(*c)),
-            None => None,
+            None | Some(Item::Several) => None,
         };
         let own = match thing {
             Some(Thing::Point(p)) => self.work.sk.point(p).map(P2::from),

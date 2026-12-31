@@ -577,7 +577,7 @@ fn between(a: &Line, b: &Line) -> Axes {
     }
 }
 
-fn face_shape(body: &kernel::Body, f: usize) -> Option<&'static str> {
+pub(crate) fn face_shape(body: &kernel::Body, f: usize) -> Option<&'static str> {
     Some(match kernel::face_surface_kind(body, f) {
         FaceSurfaceKind::Analytic(s) => match s {
             FaceSurface::Plane { .. } => "plane",

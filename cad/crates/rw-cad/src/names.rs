@@ -53,7 +53,11 @@ pub struct History {
     /// and what is left of each face it went through, and only the body tells
     /// one from the other.
     pub pieces: BTreeSet<String>,
-    /// The faces of the rocket's components, by the kernel's number of the
+    /// For each feature made from a sketch with a projected outline: the curves
+    /// that are pieces of it. They are numbered, and so nothing may refer to what
+    /// is made from one.
+    pub traced: BTreeMap<u64, BTreeSet<String>>,
+    /// The faces of solids from outside the part, by the kernel's number of the
     /// import they came in with and what it calls them there.
     pub linked: BTreeMap<(u64, String), Name>,
 }
@@ -205,13 +209,18 @@ impl History {
         self.linked.get(&(feature, role.to_owned()))
     }
 
-    /// Whether a name is made of a component's face that nothing may refer to.
+    /// Whether a name is made of something from outside that nothing may refer
+    /// to.
     fn vague(&self, f: &FaceName) -> bool {
         let base = match &f.base {
             Base::Made {
                 feature,
                 role: Role::Other(text),
             } => self.link(feature.0, text).is_some_and(|n| !n.exact),
+            Base::Made {
+                feature,
+                role: Role::Side { curve, .. },
+            } => (self.traced.get(&feature.0)).is_some_and(|t| t.contains(&curve.to_string())),
             Base::Blend {
                 rounds: Rounds::Edge(e),
                 ..

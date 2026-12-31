@@ -41,7 +41,7 @@ pub fn regions(sk: &Sketch, shapes: &[doc::Shape]) -> Vec<SketchRegion> {
         };
         let mut name = match shapes.iter().find(is_shape) {
             Some(s) => s.name.clone(),
-            None => outer.join(", "),
+            None => one_of(outer).unwrap_or_else(|| outer.join(", ")),
         };
         let times = used.entry(name.clone()).or_default();
         *times += 1;
@@ -69,6 +69,13 @@ pub fn regions(sk: &Sketch, shapes: &[doc::Shape]) -> Vec<SketchRegion> {
         });
     }
     out
+}
+
+/// The entity all of `outer` are pieces of: `t5` for `t5.1` and `t5.2`.
+fn one_of(outer: &[String]) -> Option<String> {
+    let mut of = outer.iter().map(|id| id.split_once('.').map(|(e, _)| e));
+    let first = of.next()??;
+    of.all(|e| e == Some(first)).then(|| first.to_owned())
 }
 
 fn distinct(ids: &[String]) -> Vec<String> {

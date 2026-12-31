@@ -14,6 +14,7 @@
 //! a variant in [`Output`] when the answer is new, and an arm in the worker's
 //! handler. Bump [`PROTOCOL`] with any change to these types.
 
+mod body;
 #[cfg(feature = "doubles")]
 pub mod double;
 mod error;
@@ -25,6 +26,7 @@ mod sketch;
 mod solids;
 mod typed;
 
+pub use body::{BodyFile, BodyRead, ReadBody};
 pub use error::{CadError, CadErrorCode};
 pub use flat::{
     CheckPlate, FaceOutline, OutlineCurve, OutlineFace, OutlineLoop, Plate, PlateCheck,
@@ -139,7 +141,7 @@ pub struct Request {
 }
 
 /// What a worker can be asked. Large binary inputs travel as the frame's
-/// payload, not in here.
+/// payload, not in here ([`Call::files`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Call {
@@ -183,6 +185,10 @@ pub enum Call {
     /// answer; one that names something it does not have is a
     /// [`CadErrorCode::BadRequest`].
     SolveSketch(Box<SolveSketch>),
+    /// Answers [`Output::BodyRead`]: what is in a STEP file. One without a closed
+    /// solid, or with a solid that is not sound, is a
+    /// [`CadErrorCode::BadRequest`].
+    ReadBody(Box<ReadBody>),
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -206,6 +212,7 @@ impl Call {
             Call::CheckSolids(_) => "check_solids",
             Call::ExportSolids(_) => "export_solids",
             Call::SolveSketch(_) => "solve_sketch",
+            Call::ReadBody(_) => "read_body",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -287,6 +294,7 @@ pub enum Output {
     /// Its payload is the file.
     SolidsExported(SolidsExported),
     SketchSolved(Box<SketchSolved>),
+    BodyRead(Box<BodyRead>),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,

@@ -20,11 +20,11 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use super::{
-    Answer, Axes, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Call, Candidate,
-    CheckPlate, ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline, FeatureReport,
-    FeatureStatus, LostReference, MeasurePart, Measurement, Named, OutlineCurve, OutlineFace,
-    OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary, PartWarning,
-    PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target,
+    Answer, Axes, BodyFile, BodyMesh, BodyRead, BodyReport, BuildPart, CadError, CadErrorCode,
+    Call, Candidate, CheckPlate, ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline,
+    FeatureReport, FeatureStatus, LostReference, MeasurePart, Measurement, Named, OutlineCurve,
+    OutlineFace, OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary,
+    PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target,
 };
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
@@ -319,6 +319,7 @@ pub fn answer_to(call: &Call) -> Option<Answer> {
         Call::BuildShape(r) => plain(Output::ShapeBuilt(Box::new(shape(&r.shape)))),
         Call::CheckSolids(r) => check(r).map(|c| (Output::SolidsChecked(c), Vec::new())),
         Call::SolveSketch(r) => solve(r).map(|s| (Output::SketchSolved(Box::new(s)), Vec::new())),
+        Call::ReadBody(r) => plain(Output::BodyRead(Box::new(read_body(&r.file)))),
         Call::ExportSolids(r) => {
             export_solids(r).map(|(said, file)| (Output::SolidsExported(said), file))
         }
@@ -518,6 +519,31 @@ pub fn outline(request: &OutlineFace) -> Result<FaceOutline, CadError> {
             OutlineLoop { curves: vec![hole] },
         ],
     })
+}
+
+/// What the stand-in reads in a file: one cube, whose size is made up from how
+/// long the file is.
+#[must_use]
+pub fn read_body(file: &BodyFile) -> BodyRead {
+    let edge = ((1.0 + file.bytes as f64).cbrt() * 1e6).round() / 1e6;
+    let (volume, area) = (edge * edge * edge, 6.0 * edge * edge);
+    BodyRead {
+        bodies: vec![BodyReport {
+            name: "1".to_owned(),
+            label: file.id.clone(),
+            volume,
+            area,
+            center: [edge / 2.0; 3],
+            min: [0.0; 3],
+            max: [edge; 3],
+        }],
+        volume,
+        area,
+        min: [0.0; 3],
+        max: [edge; 3],
+        surfaces: BTreeMap::from([("plane".to_owned(), 6)]),
+        notes: Vec::new(),
+    }
 }
 
 /// A component as the stand-in builds it: every copy of every solid is a tube

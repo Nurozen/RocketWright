@@ -1639,5 +1639,61 @@
         }
       }
     }
+  },
+  {
+    "request": {
+      "id": 19,
+      "deadline": "call",
+      "kind": "read_body",
+      "file": {
+        "id": "battery",
+        "digest": "2f0a5c1b7e64d9830c1f5be2a47d608b9e3c5f7a1d2b4c6e8f90a1b2c3d4e5f6",
+        "bytes": 999
+      }
+    },
+    "reply": {
+      "id": 19,
+      "result": {
+        "kind": "body_read",
+        "bodies": [
+          {
+            "name": "1",
+            "label": "battery",
+            "volume": 1000.0,
+            "area": 600.0,
+            "center": [
+              5.0,
+              5.0,
+              5.0
+            ],
+            "min": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "max": [
+              10.0,
+              10.0,
+              10.0
+            ]
+          }
+        ],
+        "volume": 1000.0,
+        "area": 600.0,
+        "min": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max": [
+          10.0,
+          10.0,
+          10.0
+        ],
+        "surfaces": {
+          "plane": 6
+        }
+      }
+    }
   }
 ]

@@ -1,15 +1,16 @@
 //! The worker wire (`rw_part::worker`): frames, the handshake, and the
 //! worker's request loop, over in-memory pipes.
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use rw_part::document::RefKind;
 use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame, write_frame};
 use rw_part::worker::{
-    CadError, CadErrorCode, Call, CheckPlate, DeadlineClass, Hello, HelloReply, Identity,
-    KernelInfo, LoopFaultKind, OutlineCurve, Output, PROGRAM_VERSION, PROTOCOL, Reply, ReplyBody,
-    Request, RuleState, SketchDrag, SketchStatus, SolidProgram, SolveSketch, TestCall, double,
-    serve,
+    BodyFile, BuildPart, CadError, CadErrorCode, Call, CheckPlate, CheckSolids, DeadlineClass,
+    Hello, HelloReply, Identity, KernelInfo, LoopFaultKind, MadeWith, OutlineCurve, Output,
+    PROGRAM_VERSION, PROTOCOL, PartSource, Reply, ReplyBody, Request, RuleState, SketchDrag,
+    SketchStatus, SolidProgram, SolidScene, SolveSketch, TestCall, double, serve,
 };
 use serde_json::{Value, json};
 
@@ -493,6 +494,53 @@ fn a_curve_run_the_other_way_is_the_same_curve() {
         }
         assert_eq!(back.reversed(), c);
     }
+}
+
+/// A file goes in the payload, once, however many parts are made with it.
+#[test]
+fn files_travel_in_the_payload() {
+    let (one, two) = (b"ISO-10303-21; one".as_slice(), b"ISO-10303-21; the other");
+    let part = |id: &str, bodies: Vec<BodyFile>| BuildPart {
+        key: id.to_owned(),
+        part: PartSource {
+            id: id.to_owned(),
+            document: "format = 1\nname = \"Tray\"\n".to_owned(),
+            values: BTreeMap::new(),
+        },
+        uses: MadeWith {
+            bodies,
+            ..MadeWith::default()
+        },
+    };
+    let (a, b) = (BodyFile::new("battery", one), BodyFile::new("switch", two));
+    let call = Call::CheckSolids(Box::new(CheckSolids {
+        scene: SolidScene {
+            parts: vec![
+                part("tray", vec![a.clone(), b.clone()]),
+                part("lid", vec![b.clone(), a.clone()]),
+            ],
+            shapes: Vec::new(),
+            solids: Vec::new(),
+        },
+        asks: Vec::new(),
+    }));
+    assert_eq!(call.files(), [&a, &b]);
+    let sent = [one, two].concat();
+    assert_eq!(
+        call.split(&sent).unwrap(),
+        [(&a, one), (&b, two.as_slice())]
+    );
+    let refused = |payload: &[u8]| {
+        let e = call.split(payload).unwrap_err();
+        assert_eq!(e.code, CadErrorCode::BadRequest);
+        e.message
+    };
+    assert!(refused(&sent[1..]).contains("another one"));
+    assert!(refused(&sent[..20]).contains("not sent whole"));
+    assert!(refused(&[sent.as_slice(), b"x"].concat()).contains("1 bytes"));
+    // A part that is made with none says nothing of it, as before.
+    let plain = serde_json::to_value(part("lid", Vec::new())).unwrap();
+    assert!(plain.get("bodies").is_none());
 }
 
 /// The recorded part is round at an edge; without that it is a plate.

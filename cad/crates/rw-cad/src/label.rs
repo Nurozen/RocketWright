@@ -28,9 +28,11 @@ pub fn faces(body: &ModelBody, says: Says<'_>) -> Vec<String> {
         .collect()
 }
 
-/// The words for a face of a component, `tube/bore`: its own, and whose it is.
+/// The words for a face from outside the part, `tube/bore`: its own, and whose it
+/// is. What it is called in another part is a name of features there.
 fn linked(name: &str) -> String {
     match name.split_once('/') {
+        Some((of, own)) if own.contains(':') => format!(", from the part `{of}`"),
         Some((of, own)) => format!(", the {own} of `{of}`"),
         None => format!(", the {name}"),
     }

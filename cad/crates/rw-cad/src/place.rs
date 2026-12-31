@@ -10,6 +10,7 @@ use solidcraft_doc::{ModelBody, ModelState};
 use solidcraft_kernel::{self as kernel, EdgeCurveKind, FaceSurface};
 
 use crate::fault::{Code, Fault};
+use crate::flat;
 use crate::names::{Index, Spot};
 use crate::sketch::{Curve, Drawing, P2, Projection};
 use crate::typed::Components;
@@ -198,6 +199,10 @@ impl<'a> Scene<'a> {
     fn drawn<'r>(&self, r: &'r Reference) -> Result<(&(Frame, Drawing), &'r str), Fault> {
         let (sketch, item) = r.name.split_once('/').unwrap_or((&r.name, ""));
         let drawn = self.made.drawings.get(sketch).ok_or_else(|| missing(r))?;
+        if drawn.1.traced.contains(item) {
+            let what = "a piece of a projected outline has no name that lasts";
+            return Err(Fault::lost(r, what));
+        }
         Ok((drawn, item))
     }
 
@@ -459,6 +464,20 @@ impl<'a> Scene<'a> {
                     Some(_) => Err(cannot()),
                     None => Err(missing(r)),
                 }
+            }
+            RefKind::Face => {
+                let (face, loops) = flat::around(self, r)?;
+                if len(cross(face.z, on.z)) > SAME_DIRECTION {
+                    let what =
+                        "the outline of a face can only be projected onto a plane parallel to it";
+                    return Err(Fault::unsupported(what));
+                }
+                let mirrored = dot(face.z, on.z) < 0.0;
+                let to = |p: P2| on.drop(face.at(p));
+                let all = loops.into_iter().flat_map(|l| l.curves);
+                Ok(Projection::Outline(
+                    all.map(|c| flat::moved(c, &to, mirrored)).collect(),
+                ))
             }
             _ => Err(cannot()),
         }

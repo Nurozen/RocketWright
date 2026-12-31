@@ -30,7 +30,7 @@ use rw_model::{PartFrame, PartNames};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{BuiltSketch, ComponentShape};
+use super::{BodyFile, BuiltSketch, ComponentShape};
 use crate::document::RefKind;
 
 /// How far a triangle of [`PartBuilt::meshes`] may be from the surface it
@@ -56,7 +56,8 @@ pub struct BuildPart {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MadeWith {
     /// The parts it is made with (`{ part = "<id>" }`), and theirs. Each comes
-    /// after the parts it uses itself.
+    /// after the parts it uses itself. One that does not build whole fails the
+    /// feature that names it.
     #[serde(default, rename = "uses", skip_serializing_if = "Vec::is_empty")]
     pub parts: Vec<PartSource>,
     /// The rocket's components it names, as tools or for their edges, where they
@@ -64,13 +65,16 @@ pub struct MadeWith {
     /// it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<ComponentShape>,
+    /// The STEP files it is made with, named as the parts are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<BodyFile>,
 }
 
 impl FromIterator<PartSource> for MadeWith {
     fn from_iter<T: IntoIterator<Item = PartSource>>(parts: T) -> Self {
         MadeWith {
             parts: parts.into_iter().collect(),
-            components: Vec::new(),
+            ..MadeWith::default()
         }
     }
 }

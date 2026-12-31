@@ -67,7 +67,7 @@ fn run() -> ExitCode {
         &mut std::io::stdout(),
         &me,
         &FrameLimits::default(),
-        |call, _, _| handle(&mut parts, call),
+        |call, _, payload| handle(&mut parts, call, &payload),
     );
     match served {
         Ok(()) => ExitCode::SUCCESS,
@@ -79,7 +79,8 @@ fn run() -> ExitCode {
 }
 
 /// Answers one request. `serve` answers `ping` and `shutdown` itself.
-fn handle(parts: &mut parts::Parts, call: Call) -> Answer {
+fn handle(parts: &mut parts::Parts, call: Call, payload: &[u8]) -> Answer {
+    parts.receive(&call, payload)?;
     match call {
         Call::KernelInfo => Ok((Output::KernelInfo(kernel_info()), Vec::new())),
         Call::BuildPart(request) => parts.build(&request),
@@ -92,6 +93,7 @@ fn handle(parts: &mut parts::Parts, call: Call) -> Answer {
         Call::CheckSolids(request) => parts.check(&request),
         Call::ExportSolids(request) => parts.export_solids(&request),
         Call::SolveSketch(request) => parts.sketch(*request),
+        Call::ReadBody(request) => parts.body(&request),
         other => Err(CadError::new(
             CadErrorCode::BadRequest,
             format!("this CAD worker has no `{}`", other.name()),
