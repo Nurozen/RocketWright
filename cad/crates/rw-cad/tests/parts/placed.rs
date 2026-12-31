@@ -395,6 +395,85 @@ profiles = { sketch = "f1" }
 distance = "20 mm"
 "#;
 
+/// How the second solid, put at `on`, meets the first.
+fn pair(a: &Source, b: &Source, on: &Motion, all: &Motion) -> Meets {
+    let s = Scene::new(vec![
+        Placed::new("a", a, all).unwrap(),
+        Placed::new("b", b, &typed::after(all, on)).unwrap(),
+    ]);
+    meetings(&s.unwrap()).remove(0).1
+}
+
+/// The smallest pair that shows it: two blocks, one on the other. The boolean
+/// takes faces 1e-5 mm apart for one and gives no volume; the kernel's proof
+/// tells them apart from 1e-9 of their size on, and says that they share one.
+#[test]
+fn a_rounding_into_a_flat_is_contact_and_a_real_overlap_is_not() {
+    deep(|| {
+        let block = part("block", BLOCK);
+        let slot = rect("f3", "{ plane = \"xy\" }", [-1.0, 5.1, 41.0, 25.1])
+            + "\n[[features]]\nid = \"f4\"\nname = \"Slot\"\nkind = \"extrude\"\nprofiles = { sketch = \"f3\" }\noperation = \"remove\"\nstart_offset = \"15 mm\"\ndistance = \"6 mm\"\n";
+        let slotted = part("slotted", &format!("{BLOCK}{slot}"));
+        let bar = part("bar", &(BLOCK.replace("30]", "20]")));
+        for all in [STAY, askew()] {
+            let on = |deep: f64| pair(&block, &block, &at(7.0, 6.0, 20.0 - deep), &all);
+            assert_eq!(on(-2e-3), Meets::Apart);
+            for deep in [0.0, 1e-7, 5e-7, 1e-6, 1e-5] {
+                assert_eq!(on(deep), Meets::Contact, "{deep}");
+            }
+            for deep in [2.5e-5, 1e-3, 0.05, 0.2] {
+                let v = volume_of(&on(deep));
+                let want = 33.0 * 24.0 * deep;
+                assert!((v - want).abs() < 1e-6 * want + 1e-6, "{deep}: {v}");
+            }
+            // In a slot as wide as it is, a rounding into one side or the floor.
+            let held = |y: f64, z: f64| pair(&slotted, &bar, &at(3.0, y, z), &all);
+            for (y, z) in [(5.1, 15.0), (5.1, 15.0 - 5e-7), (5.1 + 5e-7, 15.0)] {
+                assert_eq!(held(y, z), Meets::Contact, "{y} {z}");
+            }
+            let v = volume_of(&held(5.1 + 0.05, 15.0));
+            assert!((v - 37.0 * 5.0 * 0.05).abs() < 1e-5, "{v}");
+        }
+    });
+}
+
+/// The strip where its mate frame puts it: a frame is known to a nanometre, and
+/// the flat is 0.5 nm higher than that. The twelve lights are clear of the wire
+/// hole, which is what the kernel's proof needs to see so little.
+#[test]
+fn a_strip_on_its_flat_is_told_from_one_sunk_into_it() {
+    deep(|| {
+        let carrier = part("carrier", CARRIER);
+        let strip = |lights: &str| {
+            let built = make_with(&parse(STRIP), &[("led_count", lights)]);
+            all_ok(&built);
+            Source::part("strip", &built, None).unwrap()
+        };
+        let (long, short) = (strip("16"), strip("12"));
+        let flat = seat();
+        let frame = (flat * 1e6).round() / 1e6;
+        assert!((1e-7..1e-6).contains(&(flat - frame)));
+        let hole = std::f64::consts::PI * 9.0;
+        for all in [STAY, askew()] {
+            // Over the hole, over half of it, and clear of it.
+            for (strip, length, x, open) in [
+                (&long, 265.6, 7.2, hole),
+                (&short, 199.2, 15.0, hole / 2.0),
+                (&short, 199.2, 40.4, 0.0),
+            ] {
+                let on = |z: f64| pair(&carrier, strip, &at(x, 0.0, z), &all);
+                assert_eq!(on(flat), Meets::Contact, "{x}");
+                assert_eq!(on(frame), Meets::Contact, "{x}");
+                for deep in [0.05, 0.2] {
+                    let v = volume_of(&on(frame - deep));
+                    let want = (10.0 * length - open) * (deep + flat - frame);
+                    assert!((v - want).abs() < 1e-3, "{x} {deep}: {v} not {want}");
+                }
+            }
+        }
+    });
+}
+
 /// Round holes in the block: one along `normal` of a plane through the origin.
 fn drill(n: u32, plane: &str, [x, y, r]: [f64; 3], distance: &str) -> String {
     let (sketch, cut) = (2 * n + 1, 2 * n + 2);

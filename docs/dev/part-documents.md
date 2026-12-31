@@ -404,7 +404,9 @@ caller has to know beyond the types.
   what is built is kept, so asks may also be spread over requests to put a
   limit on each. It reports and does not judge: the checker has the limits.
   - `meetings`: apart, in contact, or the volume two solids share. Contact is
-    not a finding.
+    not a finding. A lap of up to 1e-5 mm is contact: a frame is kept to 1e-6 mm,
+    and the kernel has no volume for so little
+    ([cad-upstream-gaps.md](cad-upstream-gaps.md)).
   - `bore_fit`: what is left between a solid and a bore's wall, below zero by how
     much it is too wide, and how far it reaches beyond the bore's ends. The bore
     is given in numbers, so the tube need not be built.
