@@ -824,7 +824,7 @@ fn an_imported_cylinder_stays_a_cylinder() {
         other => panic!("{other:?}"),
     };
     // Between two circles turned about the axis, 0.6 mm apart: worked out by hand.
-    assert!((r.volume_mm3 - 10_198.9789).abs() < 0.01, "{r:?}");
+    assert!((r.volume_mm3 - 10_198.978_9).abs() < 0.01, "{r:?}");
     let size = [0, 1, 2].map(|k| r.max_mm[k] - r.min_mm[k]);
     for (got, want) in size.into_iter().zip([54.0, 54.0, 150.0]) {
         assert!((got - want).abs() < 1e-3, "{size:?}");
