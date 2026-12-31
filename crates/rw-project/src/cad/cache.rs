@@ -6,7 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::thread::ThreadId;
 use std::time::SystemTime;
 
 use rw_part::worker::{BodyFile, Call, Output, PartBuilt};
@@ -34,6 +35,9 @@ pub(crate) struct PartCache {
     in_memory: usize,
     on_disk: usize,
     inner: Mutex<Inner>,
+    /// Whose build the worker of each role has ([`PartCache::turn`]).
+    turns: Mutex<BTreeMap<&'static str, ThreadId>>,
+    turned: Condvar,
 }
 
 #[derive(Debug, Default)]
@@ -50,6 +54,8 @@ struct Inner {
     /// pin: where a component's faces are, and how solids meet.
     told: BTreeMap<String, Arc<Output>>,
     worker_gone: bool,
+    /// The builds that are with a worker now.
+    making: Vec<String>,
     /// Measurements and files, by a hash of what was asked, oldest first.
     answers: VecDeque<(String, Arc<CadAnswer>)>,
     /// The files parts are made with, the STEP files and the fonts, by their
@@ -67,11 +73,41 @@ impl PartCache {
             in_memory: IN_MEMORY,
             on_disk: ON_DISK,
             inner: Mutex::default(),
+            turns: Mutex::default(),
+            turned: Condvar::new(),
         }
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Waits until the worker of `role` has no other build. Whoever has its turn
+    /// looks again whether what it wants is there by now: another worker may
+    /// have made it in the meantime. `None` for a build in the middle of one's
+    /// own, which only a kernel in this process can ask for.
+    pub(crate) fn turn(&self, role: CadRole) -> Option<Turn<'_>> {
+        let (role, me) = (role.name(), std::thread::current().id());
+        let turns = self.turns.lock().unwrap_or_else(|e| e.into_inner());
+        if turns.get(role) == Some(&me) {
+            return None;
+        }
+        let free = self.turned.wait_while(turns, |t| t.contains_key(role));
+        (free.unwrap_or_else(|e| e.into_inner())).insert(role, me);
+        Some(Turn { cache: self, role })
+    }
+
+    /// Says that a worker has the build `key`, for as long as the answer lives.
+    pub(crate) fn making(&self, key: &str) -> Making<'_> {
+        self.inner().making.push(key.to_owned());
+        Making {
+            cache: self,
+            key: key.to_owned(),
+        }
+    }
+
+    pub(crate) fn is_making(&self, key: &str) -> bool {
+        self.inner().making.iter().any(|k| k == key)
     }
 
     fn file(&self, key: &str) -> PathBuf {
@@ -227,6 +263,37 @@ impl PartCache {
 
     pub(crate) fn is_confirmed(&self, key: &str) -> bool {
         self.inner().confirmed.contains(key)
+    }
+}
+
+/// The worker of a role, for one build ([`PartCache::turn`]).
+#[derive(Debug)]
+pub(crate) struct Turn<'a> {
+    cache: &'a PartCache,
+    role: &'static str,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        let turns = &self.cache.turns;
+        (turns.lock().unwrap_or_else(|e| e.into_inner())).remove(self.role);
+        self.cache.turned.notify_all();
+    }
+}
+
+/// A build that is with a worker ([`PartCache::making`]).
+#[derive(Debug)]
+pub(crate) struct Making<'a> {
+    cache: &'a PartCache,
+    key: String,
+}
+
+impl Drop for Making<'_> {
+    fn drop(&mut self) {
+        let making = &mut self.cache.inner().making;
+        if let Some(at) = making.iter().position(|k| *k == self.key) {
+            making.swap_remove(at);
+        }
     }
 }
 

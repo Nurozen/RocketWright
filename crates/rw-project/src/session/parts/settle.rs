@@ -45,17 +45,27 @@ pub(super) struct Kernel<'a> {
 }
 
 impl Kernel<'_> {
+    /// What is kept of the build `key`, if its meshes are too: they are part of
+    /// the answer, and may have been swept.
+    fn whole(&self, key: &str) -> Option<Arc<PartBuilt>> {
+        let held = self.cache.get(key);
+        held.filter(|b| self.cache.meshes.has_all(&b.meshes))
+    }
+
     /// The answer to `request`; `None` when there is nobody to ask.
     pub(super) fn get(&self, request: BuildPart) -> Result<Option<Arc<PartBuilt>>, CadError> {
         let key = request.key.clone();
-        let held = self.cache.get(&key);
         let Some((cad, role)) = self.worker else {
-            return Ok(held);
+            return Ok(self.cache.get(&key));
         };
-        // The meshes are part of the answer, and may have been swept.
-        if let Some(b) = held.filter(|b| self.cache.meshes.has_all(&b.meshes)) {
+        if let Some(b) = self.whole(&key) {
             return Ok(Some(b));
         }
+        let _turn = self.cache.turn(role);
+        if let Some(b) = self.whole(&key) {
+            return Ok(Some(b));
+        }
+        let _making = self.cache.making(&key);
         let call = Call::BuildPart(Box::new(request));
         let request = self.cache.request(role, call)?;
         let answer = cad

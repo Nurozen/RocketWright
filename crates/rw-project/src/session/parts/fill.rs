@@ -9,6 +9,10 @@
 //! When nothing is pending, the filler looks at the rows another kernel made.
 //! One this kernel agrees with stays as it is; a difference is kept for a
 //! person to accept ([`Session::accept_rebuilt`]).
+//!
+//! A clone has the rows of its parts and nothing they are drawn from. The filler
+//! has those made next, from the last part on: whoever opens the project asks for
+//! them from the first, of another worker, and the two meet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak, mpsc};
@@ -74,23 +78,32 @@ impl PartFiller {
 }
 
 /// One thing to do without the session.
-enum Job {
+pub(super) enum Job {
     Fill {
         id: String,
         key: String,
         ticket: Box<BuildTicket>,
     },
     Compare(Box<Comparison>),
+    /// The meshes of a part whose row is there.
+    Draw(Box<Drawing>),
     /// Questions about solids the report waits for.
     Solids(Box<BuildTicket>),
 }
 
 /// A row of another kernel to be built again.
-struct Comparison {
+pub(super) struct Comparison {
     request: BuildPart,
     cad: Arc<dyn CadService>,
     cache: Arc<PartCache>,
     held: PartRow,
+}
+
+/// A part to be built for what it is drawn from.
+pub(super) struct Drawing {
+    pub(super) request: BuildPart,
+    cad: Arc<dyn CadService>,
+    cache: Arc<PartCache>,
 }
 
 /// Runs a step with the session, and returns the next job.
@@ -98,14 +111,18 @@ type Step<'a> = dyn FnMut(&mut Session) -> Result<Option<Job>, ApiError> + 'a;
 
 /// Builds everything pending that can be built. `with` gives the session to a
 /// step; it is free in between, while the kernel works. `solids`: then has the
-/// solids checked too, for the report that people look at.
+/// meshes made and the solids checked too, for the people who look at them.
 fn fill(
     solids: bool,
     mut with: impl FnMut(&mut Step<'_>) -> Result<Option<Job>, ApiError>,
 ) -> Result<(), ApiError> {
     let next = |s: &mut Session, last: Option<(&str, &str)>| {
         let job = s.next_job(last);
-        job.or_else(|| s.next_solids().filter(|_| solids).map(Job::Solids))
+        if !solids {
+            return job;
+        }
+        job.or_else(|| s.next_drawing())
+            .or_else(|| s.next_solids().map(Job::Solids))
     };
     let mut job = with(&mut |s| Ok(next(s, None)))?;
     while let Some(now) = job {
@@ -134,6 +151,10 @@ fn fill(
                     Ok(next(s, None))
                 })?
             }
+            Job::Draw(d) => {
+                let gone = d.run();
+                with(&mut |s| Ok(if gone { None } else { next(s, None) }))?
+            }
             Job::Solids(ticket) => {
                 let gone = ticket.build().is_err();
                 with(&mut |s| {
@@ -150,6 +171,19 @@ fn fill(
         };
     }
     Ok(())
+}
+
+impl Drawing {
+    /// Returns whether there is no worker to ask. A part this kernel gives up on
+    /// has its row, and is looked at as such by whoever asks for it.
+    fn run(self) -> bool {
+        let kernel = Kernel {
+            cache: &self.cache,
+            pin: self.cad.kernel_pin(),
+            worker: Some((self.cad.as_ref(), CadRole::Batch)),
+        };
+        (kernel.get(self.request)).is_err_and(|e| unavailable(&e))
+    }
 }
 
 impl Comparison {
@@ -295,6 +329,39 @@ impl Session {
             })));
         }
         None
+    }
+
+    /// The next part whose meshes are gone, or were never made here. One that
+    /// another worker has now is left to it, and none is made twice: more parts
+    /// than the disk is given room for would go round for ever.
+    pub(super) fn next_drawing(&mut self) -> Option<Job> {
+        if !self.external.is_empty() || self.unfinished {
+            return None;
+        }
+        let pin = self.cad.kernel_pin().to_owned();
+        let lock = self.store.lock();
+        let rocket = self.rocket();
+        let uses = rocket.uses(lock);
+        let cache = &self.parts.cache;
+        let request = uses.values().rev().find_map(|used| {
+            let held = rocket.part(lock, used).0.row?;
+            let build = parts::build_key(&held.key, &pin);
+            let there = cache.get(&build);
+            if there.is_some_and(|b| cache.meshes.has_all(&b.meshes))
+                || self.parts.drawn.contains(&build)
+                || cache.is_making(&build)
+                || cache.fault(&build).is_some()
+            {
+                return None;
+            }
+            request(&self.store, &rocket, used, &held.key, &pin)
+        })?;
+        self.parts.drawn.insert(request.key.clone());
+        Some(Job::Draw(Box::new(Drawing {
+            request,
+            cad: self.cad.clone(),
+            cache: self.parts.cache.clone(),
+        })))
     }
 
     /// To build the use or measure the face `id` by itself.

@@ -199,6 +199,14 @@ ended in a fault is not tried again until the part's key changes
 (`Session::part_states` says `Failed`); a missing worker is asked for again at
 the next event. `Session::fill_parts` does one round in place.
 
+With nothing pending, `PartFiller` has the parts drawn whose rows are there and
+whose meshes are not, as in a fresh clone (`next_drawing`), each once in a
+session and from the last part on, and then has the solids checked. Whoever opens
+the project asks for the same meshes from the first part, of the other worker.
+`PartCache` keeps the two apart: a build waits for its worker's turn and then
+looks again whether another has made it (`turn`), and the filler passes over one
+that is being made (`making`), so that none is built twice.
+
 - A row the project has already is carried along: undoing to a state from before
   a fill keeps the numbers of a part that did not change.
 - Rows no use refers to go with the next commit that writes the lock. A document
