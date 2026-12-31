@@ -208,6 +208,37 @@ describe("a still cut of a body with several looks", () => {
 });
 
 describe("live stencil caps (M3.3)", () => {
+  it("closes a clear part's wall with a plain face, before the hatch of the solid ones", () => {
+    const glass = new THREE.MeshBasicMaterial();
+    glass.userData["rwClear"] = true;
+    const [tube, wall] = [new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), glass), new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1))];
+    const caps = new StencilCaps([tube, wall], new THREE.Plane(new THREE.Vector3(0, 0, -1), 0));
+    const orders = (m: THREE.Mesh) => m.children.map((w) => w.renderOrder);
+    expect(caps.caps).toEqual([caps.clearCap, caps.cap]);
+    // Its own count, drawn and reset before the others are counted.
+    expect(Math.max(...orders(tube))).toBeLessThan(caps.clearCap!.renderOrder);
+    expect(caps.clearCap!.renderOrder).toBeLessThan(Math.min(...orders(wall)));
+    expect((caps.clearCap!.material as THREE.Material).stencilZPass).toBe(THREE.ReplaceStencilOp);
+    caps.setEnabled(true);
+    expect(caps.caps.every((c) => c.visible)).toBe(true);
+    caps.dispose();
+    expect(new StencilCaps([wall], new THREE.Plane()).caps).toHaveLength(1);
+  });
+
+  it("does not count what is left whole", () => {
+    const [node, other] = [new THREE.Group(), new THREE.Group()];
+    const meshes = [new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)), new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1))];
+    node.add(meshes[0]!);
+    other.add(meshes[1]!);
+    const caps = new StencilCaps(meshes, new THREE.Plane(new THREE.Vector3(0, 0, -1), 0));
+    caps.setUncut(new Set([node]));
+    expect(caps.stats().activeWriters).toBe(0);
+    caps.setEnabled(true);
+    expect(caps.stats().activeWriters).toBe(2);
+    caps.setUncut(new Set());
+    expect(caps.stats().activeWriters).toBe(4);
+  });
+
   it("adds two hidden writers per source mesh and a cap quad on the plane", () => {
     const meshes = [new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)), new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1))];
     const plane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
