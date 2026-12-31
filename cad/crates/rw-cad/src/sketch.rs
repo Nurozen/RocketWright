@@ -1072,6 +1072,7 @@ struct Grab {
     from: Option<P2>,
     thing: Option<Thing>,
     at: P2,
+    blocked: Option<drag::Blocked>,
 }
 
 /// A solved sketch that stays, so that each frame of a drag goes on from the
@@ -1162,7 +1163,8 @@ impl Sketcher {
         };
         let mut more = false;
         if let Some(thing) = grab.thing {
-            let got = drag::drag(&mut self.work.sk, thing, vec2(grab.at), vec2(to.to));
+            let (at, to) = (vec2(grab.at), vec2(to.to));
+            let got = drag::drag(&mut self.work.sk, thing, at, to, &mut grab.blocked);
             grab.at = got.at.into();
             more = got.more;
         }
@@ -1229,6 +1231,7 @@ impl Sketcher {
             from: to.from,
             thing: thing.filter(|_| moves),
             at: own.or(to.from).unwrap_or(to.to),
+            blocked: None,
         })
     }
 }

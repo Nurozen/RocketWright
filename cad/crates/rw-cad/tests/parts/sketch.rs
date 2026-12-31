@@ -582,6 +582,52 @@ dimensions = [
 }
 
 #[test]
+fn a_large_blocked_drag_settles_when_the_pointer_rests() {
+    // Forty circles of one size, the first with its middle on the x axis.
+    let mut all = String::new();
+    let mut rules = String::from(
+        "constraints = [\n  { id = \"k1\", type = \"coincident\", of = [\"p1\", \"x_axis\"] },\n",
+    );
+    for i in 1..=40 {
+        all += &points(&[(format!("p{i}").as_str(), [20.0 * f64::from(i - 1), 0.0])]);
+        all +=
+            &format!("{{ id = \"c{i}\", type = \"circle\", center = \"p{i}\", radius = 5.0 }},\n");
+        if i > 1 {
+            rules +=
+                &format!("  {{ id = \"k{i}\", type = \"equal\", of = [\"c1\", \"c{i}\"] }},\n");
+        }
+    }
+    let holds = |s: &SketchState| near(s.points["p1"][1], 0.0);
+    deep(|| {
+        let mut s = open(
+            &sketch(&all, &(rules.clone() + "]")),
+            "f1",
+            &Outside::default(),
+        );
+        // While the pointer goes on, a frame looks only at what is near by.
+        let moving = drag(&mut s, "p1", [0.0, 0.0], [30.0, 40.0], 20, holds);
+        let how = moving.drag.unwrap();
+        assert!(!how.reached && how.more, "{how:?}");
+        near(apart(how.at, [30.0, 0.0]), 0.0);
+        // The same frame again, until there is no more to do.
+        let mut rest = moving;
+        for _ in 0..5 {
+            if !rest.drag.unwrap().more {
+                break;
+            }
+            rest = s.drag(&to("p1", [0.0, 0.0], [30.0, 40.0])).unwrap();
+            holds(&rest.state);
+        }
+        let how = rest.drag.unwrap();
+        assert!(!how.reached && !how.more, "{how:?}");
+        near(apart(how.at, [30.0, 0.0]), 0.0);
+        // And back to where it can go.
+        let back = drag(&mut s, "p1", [0.0, 0.0], [-10.0, 0.0], 1, holds);
+        assert!(back.drag.unwrap().reached, "{:?}", back.drag);
+    });
+}
+
+#[test]
 fn round_things_take_the_pointer_for_their_radius_or_their_place() {
     let things = points(&[
         ("p1", [0.0, 0.0]),

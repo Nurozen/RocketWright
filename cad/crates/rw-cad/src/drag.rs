@@ -58,6 +58,9 @@ const PLACING_WORK: usize = 1_000_000;
 /// The same for looking for the nearest place that can be reached. With less it
 /// does not get along what is in the way.
 const NEAREST_WORK: usize = 200_000_000;
+/// The search costs the cube of the unknowns it may move. While the pointer goes
+/// on it moves this many around what is held, and all of them once it rests.
+const AROUND: usize = 60;
 /// The pointer is reached within this, in mm.
 const THERE: f64 = 1e-6;
 
@@ -66,6 +69,18 @@ const THERE: f64 = 1e-6;
 pub enum Thing {
     Point(usize),
     Curve(usize),
+}
+
+/// What a drag remembers of the frame before, when that one was blocked.
+#[derive(Clone, Copy, Debug)]
+pub struct Blocked {
+    /// Where the pointer was.
+    to: Vec2,
+    /// Where it was when the way to it was last walked, and how much was left.
+    walked: Vec2,
+    left: f64,
+    /// Everything was tried: the same frame again finds nothing else.
+    settled: bool,
 }
 
 /// How far a frame got.
@@ -287,7 +302,14 @@ fn sweep(center: Vec2, a: Vec2, b: Vec2) -> f64 {
 }
 
 /// Moves `thing`, held at `from`, towards `to`. `sk` is solved and stays so.
-pub fn drag(sk: &mut Sketch, thing: Thing, from: Vec2, to: Vec2) -> Got {
+/// `blocked` is kept from frame to frame of one drag.
+pub fn drag(
+    sk: &mut Sketch,
+    thing: Thing,
+    from: Vec2,
+    to: Vec2,
+    blocked: &mut Option<Blocked>,
+) -> Got {
     let stays = Got {
         at: from,
         more: false,
@@ -301,13 +323,13 @@ pub fn drag(sk: &mut Sketch, thing: Thing, from: Vec2, to: Vec2) -> Got {
             return stays;
         };
         let way = to - from;
-        let got = walk(sk, Thing::Point(center), &ends, at, at + way);
+        let got = walk(sk, Thing::Point(center), &ends, at, at + way, blocked);
         return Got {
             at: got.at - at + from,
             ..got
         };
     }
-    walk(sk, thing, &[], from, to)
+    walk(sk, thing, &[], from, to, blocked)
 }
 
 /// How a step went. One that did not solve is taken back.
@@ -378,11 +400,30 @@ impl Walker {
     }
 }
 
-fn walk(sk: &mut Sketch, thing: Thing, along: &[usize], from: Vec2, to: Vec2) -> Got {
+fn walk(
+    sk: &mut Sketch,
+    thing: Thing,
+    along: &[usize],
+    from: Vec2,
+    to: Vec2,
+    before: &mut Option<Blocked>,
+) -> Got {
     let stays = Got {
         at: from,
         more: false,
     };
+    let was = before.take();
+    // The pointer rests.
+    let rests = was.is_some_and(|b| b.to == to);
+    if was.is_some_and(|b| rests && b.settled) {
+        *before = was;
+        return stays;
+    }
+    // On the blocked side a step fails after all its rounds, a third of what a
+    // frame costs, and the search along what is in the way gets to the pointer
+    // too when it comes back. Only what is behind it has to be walked to: that is
+    // tried again once the pointer is somewhere else.
+    let skip = was.filter(|b| !rests && b.walked.dist(to) < b.left / 2.0);
     let Some((mut path, hold)) = plan(sk, thing, from, to) else {
         return stays;
     };
@@ -408,7 +449,7 @@ fn walk(sk: &mut Sketch, thing: Thing, along: &[usize], from: Vec2, to: Vec2) ->
     let mut size = 1.0 / walker.steps(sk, STEP) as f64;
     let (mut t, mut good) = (0.0, 0.0);
     let (mut blocked, mut wrapped, mut more, mut short) = (false, false, false, false);
-    'walk: while t < 1.0 {
+    'walk: while t < 1.0 && skip.is_none() {
         if walker.stop.is_cancelled() {
             // The rest of the way is for the next frame.
             more = good > 0.0;
@@ -481,20 +522,125 @@ fn walk(sk: &mut Sketch, thing: Thing, along: &[usize], from: Vec2, to: Vec2) ->
                 && fillets_kept(before, after)
         };
         let mut nearest = for_nearest(sk);
+        let fixed = (!rests).then(|| fix_far(sk, &walker.hold.points, &together));
+        let part = fixed.as_ref().is_some_and(|f| !f.is_empty());
         let budget = Some(&mut nearest);
         match (thing, on_line) {
             (Thing::Point(p), _) => move_point_towards(sk, p, to, most, budget, sound),
             (_, Some(l)) => move_line_towards(sk, l.curve, l.local, to, most, budget, sound),
             _ => false,
         };
-        more = nearest.exhausted()
-            && place(sk).is_some_and(|at| at.dist(from) > 1e-9 && at.dist(to) > THERE);
+        fixed.unwrap_or_default().free(sk);
+        let at = place(sk).filter(|at| at.dist(to) > THERE);
+        let ran_out = nearest.exhausted() && at.is_some_and(|at| at.dist(from) > 1e-9);
+        more = at.is_some() && (part || ran_out);
+        *before = at.map(|at| Blocked {
+            to,
+            walked: skip.map_or(to, |b| b.walked),
+            left: skip.map_or(at.dist(to), |b| b.left),
+            settled: !more,
+        });
     }
     let at = place(sk).unwrap_or_else(|| match &walker.path {
         Path::Slide { by, .. } => from + *by * good,
         Path::Radius { .. } | Path::ArcRadius { .. } => rim(sk, thing, to).unwrap_or(from),
     });
     Got { at, more }
+}
+
+/// The points and radii that were fixed for a search.
+#[derive(Default)]
+struct Fixed {
+    points: Vec<usize>,
+    curves: Vec<usize>,
+}
+
+impl Fixed {
+    fn is_empty(&self) -> bool {
+        self.points.is_empty() && self.curves.is_empty()
+    }
+
+    fn free(self, sk: &mut Sketch) {
+        for p in self.points {
+            sk.points[p].fixed = false;
+        }
+        for c in self.curves {
+            sk.curves[c].fixed = false;
+        }
+    }
+}
+
+/// Fixes what the drag could move but for the [`AROUND`] unknowns nearest to the
+/// `held` points, counted by the constraints between them.
+fn fix_far(sk: &mut Sketch, held: &[usize], together: &(Vec<bool>, Vec<bool>)) -> Fixed {
+    let n = sk.points.len();
+    let round = |c: usize| {
+        let kind = &sk.curves[c].kind;
+        matches!(kind, CurveKind::Circle { .. } | CurveKind::Ellipse { .. })
+    };
+    // Points, then the radii of circles; what an equation is about is linked.
+    let mut links: Vec<Vec<usize>> = Vec::new();
+    for k in &sk.constraints {
+        let mut all = sk.constraint_points(&k.kind);
+        all.extend(
+            (k.kind.indices().1.into_iter())
+                .filter(|c| round(*c))
+                .map(|c| n + c),
+        );
+        links.push(all);
+    }
+    for (i, c) in sk.curves.iter().enumerate() {
+        match c.kind {
+            CurveKind::Arc { .. } => links.push(c.kind.point_ids()),
+            // Fixing its radius fixes its centre too.
+            CurveKind::Circle { c, .. } | CurveKind::Ellipse { c, .. } => {
+                links.push(vec![c, n + i])
+            }
+            _ => {}
+        }
+    }
+    let mut at: Vec<Vec<usize>> = vec![Vec::new(); n + sk.curves.len()];
+    for (i, link) in links.iter().enumerate() {
+        for &v in link {
+            at[v].push(i);
+        }
+    }
+    let moves = |v: usize| match v.checked_sub(n) {
+        None => together.0[v] && !sk.point_locked(v),
+        Some(c) => together.1[c] && !sk.curves[c].fixed,
+    };
+    let mut near = vec![false; at.len()];
+    let mut used = vec![false; links.len()];
+    let mut queue: std::collections::VecDeque<usize> = held.iter().copied().collect();
+    held.iter().for_each(|p| near[*p] = true);
+    let mut room = AROUND;
+    while let Some(v) = queue.pop_front() {
+        for &i in &at[v] {
+            if std::mem::replace(&mut used[i], true) {
+                continue;
+            }
+            for &w in &links[i] {
+                let takes = if w < n { 2 } else { 1 };
+                if !near[w] && room >= takes && moves(w) {
+                    near[w] = true;
+                    room -= takes;
+                    queue.push_back(w);
+                }
+            }
+        }
+    }
+    let far = |v: &usize| !near[*v] && moves(*v);
+    let fixed = Fixed {
+        points: (0..n).filter(far).collect(),
+        curves: (n..at.len()).filter(far).map(|v| v - n).collect(),
+    };
+    for &p in &fixed.points {
+        sk.points[p].fixed = true;
+    }
+    for &c in &fixed.curves {
+        sk.curves[c].fixed = true;
+    }
+    fixed
 }
 
 /// The point of a round curve that is nearest to `to`.

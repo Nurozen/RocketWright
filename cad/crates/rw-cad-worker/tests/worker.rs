@@ -928,13 +928,20 @@ fn a_tool_changes_a_sketch_and_what_comes_back_is_a_sketch_again() {
 
 /// Experiment E5, the worker's share: `cargo test --release -p rw-cad-worker
 /// frame_rate -- --ignored --nocapture`, with `RW_CAD_WORKER` naming the worker
-/// to time.
+/// to time and `RW_PLATES` how many plates each sketch has (`10,20,40`).
 #[test]
 #[ignore = "a measurement"]
 fn the_frame_rate_of_a_drag() {
+    let plates = std::env::var("RW_PLATES").unwrap_or_else(|_| "20".into());
+    for n in plates.split(',') {
+        frame_rate(n.parse().unwrap());
+    }
+}
+
+fn frame_rate(plates: usize) {
     let mut worker = Worker::start();
     worker.greet(pin());
-    let sketch = row_of_plates(20);
+    let sketch = row_of_plates(plates);
     let count = |list: &str| sketch.sketch[list].as_array().unwrap().len();
     println!(
         "{} points and curves, {} constraints, {} dimensions",
@@ -953,12 +960,20 @@ fn the_frame_rate_of_a_drag() {
         still.state.freedom,
         still.state.status,
     );
-    // The far corner of the tenth plate goes round in a loop; the round of the
-    // fifth is pulled at, which changes all twenty; and the first plate's
-    // corner is pulled where its own constraints will not let it.
+    // The far corner of the middle plate goes round in a loop; the round of a
+    // plate before it is pulled at, which changes all of them; and the first
+    // plate's corner is pulled where its own constraints will not let it.
+    let (middle, before) = (plates / 2, plates / 4);
+    let (x, r) = (25.0 * (middle as f64 - 1.0), 25.0 * (before as f64 - 1.0));
+    let (corner, round) = (format!("p{middle}4"), format!("a{before}0"));
     let loops: [(&str, &str, [f64; 2], [f64; 2]); 3] = [
-        ("a corner", "p104", [225.0, 12.0], [9.0, 6.0]),
-        ("a round, which all share", "a50", [119.1, 11.1], [2.0, 2.0]),
+        ("a corner", &corner, [x, 12.0], [9.0, 6.0]),
+        (
+            "a round, which all share",
+            &round,
+            [r + 19.1, 11.1],
+            [2.0, 2.0],
+        ),
         (
             "a point that cannot leave its line",
             "p11",
@@ -968,28 +983,38 @@ fn the_frame_rate_of_a_drag() {
     ];
     for (what, of, from, wide) in loops {
         let mut took: Vec<f64> = Vec::new();
-        let (mut reached, mut more) = (0, 0);
+        let (mut reached, mut more, mut left) = (0, 0, 0.0);
+        let mut rests: Vec<f64> = Vec::new();
         for i in 0..600 {
             let t = f64::from(i + 1) / 600.0 * std::f64::consts::TAU * 3.0;
             let to = [
                 from[0] + wide[0] * t.sin(),
                 from[1] + wide[1] * (t.cos() - 1.0),
             ];
-            let ask = frame(&sketch, of, from, to);
-            let start = Instant::now();
-            let answer = worker.ask(i as u64 + 2, ask);
-            took.push(start.elapsed().as_secs_f64() * 1e3);
-            let Output::SketchSolved(now) = answer else {
-                panic!("not solved")
+            let mut ask = |took: &mut Vec<f64>| {
+                let ask = frame(&sketch, of, from, to);
+                let start = Instant::now();
+                let answer = worker.ask(i as u64 + 2, ask);
+                took.push(start.elapsed().as_secs_f64() * 1e3);
+                let Output::SketchSolved(now) = answer else {
+                    panic!("not solved")
+                };
+                now.drag.unwrap()
             };
-            let drag = now.drag.unwrap();
+            let drag = ask(&mut took);
             reached += usize::from(drag.reached);
             more += usize::from(drag.more);
+            left += (to[0] - drag.at[0]).hypot(to[1] - drag.at[1]) / 600.0;
+            // Now and then the pointer rests, and the frame is sent again.
+            if drag.more && i % 50 == 49 {
+                ask(&mut rests);
+            }
         }
         took.sort_by(f64::total_cmp);
         let at = |q: f64| took[((took.len() - 1) as f64 * q).round() as usize];
+        let rest = rests.iter().copied().fold(0.0, f64::max);
         println!(
-            "{what}: p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms; {reached} of 600 at the pointer, {more} out of time",
+            "{what}: p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms; {reached} of 600 at the pointer, {left:.3} mm from it on average; {more} with more to do, {rest:.2} ms at most when it rests",
             at(0.5),
             at(0.95),
             at(1.0),

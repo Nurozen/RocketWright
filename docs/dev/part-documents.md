@@ -267,7 +267,10 @@ caller has to know beyond the types.
     without `drag` when it ends. The worker keeps one sketch, so two people who
     drag two sketches through one worker each start from nothing on every frame.
     A frame does a counted amount of work and never looks at a clock; one that
-    ran out on the way says `more`, and the same frame sent again goes on.
+    ran out on the way says `more`, and the same frame sent again goes on. Where
+    the constraints are in the way, a frame of a large sketch moves only what is
+    nearest to the pointer and says `more` too: send the frame again once the
+    pointer rests, until it no longer does, and the whole sketch gives way.
   - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
     Exchange them in the document as well when the positions are written down.
 - **`apply_sketch_tool`** draws a shape in a sketch or changes it by a tool. It
