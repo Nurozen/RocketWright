@@ -1,49 +1,41 @@
 /**
  * A row of labels that may have more than it has room for. While it has, it
- * scrolls, with an arrow at each end that says whether there is more that
- * way and goes there, and a label that does not fit whole is not drawn: none
- * is ever cut in the middle of a word.
+ * shows the run of whole labels that fits, with an arrow at each end that
+ * says whether there is more that way and goes there. The others are out of
+ * the layout, so none is cut and none leaves a hole where it would be.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Icon } from "../shell/Icon.tsx";
-import { moreIn } from "./scrollCue.ts";
 
-export interface StripView {
-  at: number;
-  room: number;
-}
 export interface StripItem {
   start: number;
   end: number;
 }
-
-const whole = ({ at, room }: StripView, { start, end }: StripItem): boolean => start >= at - 1 && end <= at + room + 1;
-
-/** Where the row scrolls to have `item` whole: not at all when it is, else as little as does it, its start first. */
-export function toWhole(view: StripView, item: StripItem): number {
-  if (whole(view, item)) return view.at;
-  return Math.max(0, item.start < view.at ? item.start : Math.min(item.start, item.end - view.room));
+/** The label a run is laid from, and the way it is filled first. */
+export interface StripAnchor {
+  at: number;
+  way: "before" | "after";
 }
 
-/** Where an arrow goes: the first that did not fit comes next to the arrow it was behind. */
-export function pageTo(view: StripView, items: readonly StripItem[], way: "before" | "after"): number {
-  if (way === "after") {
-    const next = items.find((i) => i.end > view.at + view.room + 1 && i.start > view.at + 1);
-    return next?.start ?? view.at;
+/** The run of labels, first and last, that `room` holds whole when it is laid from `anchor`. What is left over goes to the other side of it. */
+export function runOf(items: readonly StripItem[], room: number, { at, way }: StripAnchor): { first: number; last: number } {
+  const from = Math.max(0, Math.min(items.length - 1, at));
+  let [first, last] = [from, from];
+  const fits = (a: number, b: number): boolean => a >= 0 && b < items.length && items[b]!.end - items[a]!.start <= room + 1;
+  for (const side of way === "after" ? (["after", "before"] as const) : (["before", "after"] as const)) {
+    if (side === "after") while (fits(first, last + 1)) last++;
+    else while (fits(first - 1, last)) first--;
   }
-  const last = items.findLast((i) => i.start < view.at - 1);
-  return last === undefined ? 0 : Math.max(0, Math.min(last.start, last.end - view.room));
+  return { first, last };
 }
 
-const itemsOf = (row: HTMLElement): { el: HTMLElement; item: StripItem }[] => {
-  const from = row.getBoundingClientRect().left + row.clientLeft - row.scrollLeft;
-  return [...row.children].map((c) => {
-    const el = c as HTMLElement;
-    const { left, width } = el.getBoundingClientRect();
-    return { el, item: { start: left - from, end: left - from + width } };
-  });
-};
-const viewOf = (row: HTMLElement): StripView => ({ at: row.scrollLeft, room: row.clientWidth });
+/** Where a run is laid from to have `item` in it: as it is when it has, else with it at the end it was past. */
+export function toHave(run: { first: number; last: number }, item: number, now: StripAnchor): StripAnchor {
+  return item < run.first ? { at: item, way: "after" } : item > run.last ? { at: item, way: "before" } : now;
+}
+
+/** What joins two labels, such as a history's hairlines; it is no label itself. */
+const joins = (el: HTMLElement): boolean => el.getAttribute("aria-hidden") === "true";
 
 /**
  * `current` finds what stays in sight whatever the width becomes; `on` is what
@@ -52,52 +44,72 @@ const viewOf = (row: HTMLElement): StripView => ({ at: row.scrollLeft, room: row
 export function Strip({ current, on, names, className, children }: { current: string; on: readonly unknown[]; names: readonly [string, string]; className?: string; children: (row: RefObject<HTMLElement | null>) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const row = useRef<HTMLElement>(null);
+  const anchor = useRef<StripAnchor>({ at: 0, way: "after" });
+  const run = useRef({ first: 0, last: 0 });
   const [state, setState] = useState({ scrolls: false, before: false, after: false });
 
-  const look = useCallback((): void => {
-    const el = row.current;
-    if (box.current === null || el === null) return;
-    const view = viewOf(el);
-    const style = getComputedStyle(box.current);
-    const room = box.current.clientWidth - (Number.parseFloat(style.paddingLeft) || 0) - (Number.parseFloat(style.paddingRight) || 0);
-    // Both arrows take their room, so what decides is the room without them.
-    const scrolls = el.scrollWidth > el.clientWidth + 1 || (box.current.dataset["scrolls"] === "true" && el.scrollWidth > room + 1);
-    const items = itemsOf(el);
-    const some = items.some(({ item }) => whole(view, item));
-    for (const { el: child, item } of items) {
-      if (scrolls && some && !whole(view, item)) child.dataset["cut"] = "true";
-      else delete child.dataset["cut"];
-    }
-    const more = moreIn(el, "x");
-    setState((s) => (s.scrolls === scrolls && s.before === more.before && s.after === more.after ? s : { scrolls, ...more }));
-  }, []);
-  const show = useCallback((): void => {
-    const el = row.current;
-    const found = el?.querySelectorAll<HTMLElement>(current);
-    const target = found === undefined ? undefined : itemsOf(el!).find(({ el: c }) => [...found].some((f) => c.contains(f)));
-    if (el === null || target === undefined) return;
-    const to = toWhole(viewOf(el), target.item);
-    if (to !== el.scrollLeft) el.scrollLeft = to;
-  }, [current]);
+  /** Measures the row with every label in it, then takes out those past the run. With `seek`, the run is moved to have the current label. */
+  const look = useCallback(
+    (seek: boolean): void => {
+      const el = row.current;
+      if (box.current === null || el === null) return;
+      const children = [...el.children] as HTMLElement[];
+      for (const c of children) delete c.dataset["cut"];
+      const style = getComputedStyle(box.current);
+      const room = box.current.clientWidth - (Number.parseFloat(style.paddingLeft) || 0) - (Number.parseFloat(style.paddingRight) || 0);
+      const arrows = box.current.dataset["scrolls"] === "true";
+      // Both arrows take their room, so what decides is the room without them.
+      const scrolls = arrows ? el.scrollWidth > room + 1 : el.scrollWidth > el.clientWidth + 1;
+      const tell = (before: boolean, after: boolean): void => setState((s) => (s.scrolls === scrolls && s.before === before && s.after === after ? s : { scrolls, before, after }));
+      // The arrows are drawn first; what is left beside them is the room there is.
+      if (!scrolls || !arrows) return tell(false, false);
+      const labels = children.filter((c) => !joins(c));
+      if (labels.length === 0) return tell(false, false);
+      const items = labels.map((c): StripItem => {
+        const { left, right } = c.getBoundingClientRect();
+        return { start: left, end: right };
+      });
+      const width = el.clientWidth;
+      run.current = runOf(items, width, anchor.current);
+      const wanted = seek ? labels.findIndex((c) => c.matches(current) || c.querySelector(current) !== null) : -1;
+      if (wanted >= 0) {
+        anchor.current = toHave(run.current, wanted, anchor.current);
+        run.current = runOf(items, width, anchor.current);
+      }
+      const { first, last } = run.current;
+      const from = children.indexOf(labels[first]!);
+      const to = children.indexOf(labels[last]!);
+      children.forEach((c, i) => {
+        if (i < from || i > to) c.dataset["cut"] = "true";
+      });
+      tell(first > 0, last < labels.length - 1);
+    },
+    [current],
+  );
 
-  useLayoutEffect(show, [show, state.scrolls, ...on]);
-  // Every render can change what is in it.
-  useLayoutEffect(look);
+  // Every render can change what is in it; the current label is looked for only when it is another, so the arrows can leave it.
+  const sought = useRef<readonly unknown[]>([]);
+  useLayoutEffect(() => {
+    const now = [current, state.scrolls, ...on];
+    const other = now.length !== sought.current.length || now.some((v, i) => v !== sought.current[i]);
+    sought.current = now;
+    look(other);
+  });
   useEffect(() => {
-    const el = row.current;
-    if (el === null) return;
-    el.addEventListener("scroll", look, { passive: true });
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
-      show();
-      look();
+    if (box.current === null || typeof ResizeObserver === "undefined") return;
+    // Its bar, too: a strip no wider than its labels does not grow with that. Only another width of the bar
+    // looks for the current label again; a run the arrows chose has another width of its own.
+    const bar = box.current.parentElement;
+    let was = -1;
+    const ro = new ResizeObserver(() => {
+      const now = bar?.clientWidth ?? 0;
+      look(now !== was);
+      was = now;
     });
-    ro?.observe(box.current!);
-    ro?.observe(el);
-    return () => {
-      el.removeEventListener("scroll", look);
-      ro?.disconnect();
-    };
-  }, [show, look]);
+    ro.observe(box.current);
+    if (bar !== null) ro.observe(bar);
+    return () => ro.disconnect();
+  }, [look]);
 
   const arrow = (way: "before" | "after", name: string) =>
     state.scrolls && (
@@ -109,10 +121,8 @@ export function Strip({ current, on, names, className, children }: { current: st
         title={name}
         disabled={!state[way]}
         onClick={() => {
-          const el = row.current;
-          if (el === null) return;
-          el.scrollLeft = pageTo(viewOf(el), itemsOf(el).map((i) => i.item), way);
-          look();
+          anchor.current = way === "after" ? { at: run.current.last + 1, way } : { at: run.current.first - 1, way };
+          look(false);
         }}
       >
         <Icon name="chevron-right" size={16} />
