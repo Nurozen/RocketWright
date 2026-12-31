@@ -107,6 +107,12 @@ file is a single rename and does not use any of this. Order:
   the journal.
 - `HistoryStep.kind` is absent on ordinary steps. `fill` marks the row of a
   part built after the fact (below); the app's undo steps over it.
+- `HistoryStep.parts` says what a step did to each custom part it changed. The
+  features come from the documents before and after (`session/parts/step.rs`),
+  so an edit by hand and a restore have them as a `part_edit` does; only that
+  adds what the call expected and the new problems. A snapshot taken on opening
+  has nothing to compare with and says nothing. `history_list` leaves them out,
+  for they are long: `history_show` and `rw://project/history` have them.
 - Tests stop a commit at every boundary with `journal::on_point`
   (`session/journal_tests.rs`), which exists in test builds only.
 
@@ -117,7 +123,8 @@ What a part comes out as is a row of `parts/parts.lock.toml`
 it is slow and may be missing, so there are two ways for a row to get there.
 
 **With its edit.** The commands of `replayable` (`model_patch`,
-`project_rename`, `component_*`, `history_restore`, `part_edit`) and
+`project_rename`, `component_*`, `history_restore`, `snapshot_restore`,
+`part_edit`) and
 `Session::edit_part` bring the rows they change, in the same step:
 
 1. Under the lock, `commit_with` works out the next state and which parts it
@@ -143,11 +150,19 @@ in a ticket, a fill's title and a fault. `settle` takes them one at a time:
   component it is made with its shape or its place (`Rocket::needs`). After each
   row the rocket is evaluated again (`Rocket::refresh`), since a part's length
   moves what is attached to it.
+- A face of a typed component that a part is mounted on (`FaceUse`) is wanted like
+  a use, and is measured before the next part is built: where a part is mounted
+  can be part of what is made with it.
 - A build that adds records to a document changes the key of every use of it. So
   a commit does not list what it needs beforehand: it brings everything that is
   pending by then and was not before (`Wanted::AllBut`). The document's own use
   goes first, and a build at placed values adds a record and never changes one;
   otherwise two uses would take turns.
+- What was pending before a commit is left to the filler, but for a part that
+  the commit puts into the rocket or gives other values: that one is built with
+  it. A project that was just copied has an empty lock, and `rw call` has no
+  filler beside it, so the other parts of such a copy stay pending until
+  `rw part build`, an edit of them, or a session that stays open.
 - The committed model is evaluated once more when a part is placed: its masses,
   places and `model_hash` are those of the rows.
 
@@ -160,13 +175,14 @@ A build that ends in a fault has written nothing. What the command then does:
 |---|---|---|
 | part edit | refused | refused |
 | rocket edit | committed, parts pending, named in `warnings` | refused |
-| `history_restore` | committed, parts pending | committed, parts pending |
+| `history_restore`, `snapshot_restore` | committed, parts pending | committed, parts pending |
 
 **Later, in a fill.** Opening, a disk sync, `fmt`, and an import never build.
 They write the headers of the lock again (`refreshed`, called by `take_in` and
 `settle_parts`), in the step that records the change; a row that no longer fits
 is then pending in every evaluator. `PartFiller`, a thread beside the watcher,
-wakes on every session event, builds pending parts one by one without the lock,
+wakes on every session event, builds pending parts and then measures pending
+faces one by one without the lock,
 and commits each as a step of kind `fill`, if the part still has the key it was
 built for. It writes nothing while a source file does not parse. A build that
 ended in a fault is not tried again until the part's key changes
@@ -187,9 +203,13 @@ the next event. `Session::fill_parts` does one round in place.
 - An edit that makes a part use itself is refused (`RW-E078`). A hand edit is
   not: those parts read `cyclic` and have no row until it is undone.
 - `.rw/parts/<build key>.json` keeps every answer of the kernel (`cad/cache.rs`):
-  the newest 1000, never needed, only faster. `.rw/cache/parts/<hash>.rwmesh`
+  the newest 1000, never needed, only faster. What it said of a component or of
+  solids together is kept there too (`PartCache::tell`), under a hash of the
+  question. `.rw/cache/parts/<hash>.rwmesh`
   keeps the meshes that came with them (`cad/meshes.rs`), named by the hash of
-  their bytes, up to a size, least recently used out first. No reply holds a
+  their bytes, up to a size, least recently used out first. A caller that draws
+  the part asks for lost ones (`want_meshes`); that ticket is `spare`: when it
+  cannot be had the command goes on without the files. No reply holds a
   mesh: it holds the hash. The app server gives the file out at
   `PART_MESH_PATH`, and the page checks the hash before it draws
   (`viewport/kernel-source.ts`).
@@ -229,19 +249,92 @@ the next event. `Session::fill_parts` does one round in place.
   `part_list` and `part_get`; neither has a tool of its own.
 - A custom part's STEP is written by the worker, whatever backend this build
   has (`export.rs`). STL and 3MF are written by the mesh writers of
-  `export_parts.rs` from the worker's mesh. So `writable_formats` of such an
-  export is `stl`, `3mf`, `step` in every build.
+  `export_parts.rs` from the worker's mesh. DXF and SVG are written by theirs
+  from the outline of a plate (`flat.rs`), where a B-spline becomes points at the
+  tolerance. So `writable_formats` of such an export is `stl`, `3mf`, `step` in
+  every build, and `dxf` and `svg` for a part that is flat. A dry run asks that
+  for every format; when nobody can answer it goes on, and says so.
+- **`export_file` with `assembly`** (`assembly.rs`) has the worker write the
+  rocket, or some components, as one STEP file at design placement, typed
+  components alone too: the STEP backend writes one solid a file. Each copy is a
+  solid under the name its own export would give it. The bodies the worker says
+  it wrote are compared with the evaluated project (names, boxes, and the volume
+  of custom parts) before anything is written.
 - **Another kernel.** A row built with another pin stays current. When nothing
   is pending the filler builds such a part again and compares (`agree`): within
   the tolerance nothing is written; otherwise the part `Differs`, and
   `Session::accept_rebuilt` takes the new numbers of all its uses as an ordinary
   step.
+- **Checking solids** has a section of its own, below.
 - Tests: `session/parts/tests.rs`, and `tests/commands.rs` and
   `tests/placed.rs` beside it (a kernel in
   the process that can fail, or change the project while it works),
   `tests/cad_worker.rs` (a real process),
   `crates/rw-cli/tests/parts.rs` (the whole program with a stand-in worker),
   and `crates/rw-wasm/tests/native_equiv.rs` (both evaluators).
+
+### Checking solids
+
+Whether custom parts run into what is near them, fit their tubes, keep their
+holes clear and can be printed is asked of the kernel (`parts/solids.rs`), and
+judged by `rw_check::solids` with the limits of `[cad]` in `rocketwright.toml`.
+The findings are ordinary diagnostics, and the numbers behind them are
+`CheckReport.solids`. A rocket without a custom part has neither.
+
+- **A check never asks the kernel.** `Session::solids` works out the questions,
+  takes the answers that are kept (`PartCache::told`), and with one missing says
+  `state: pending`. So the check that runs under the lock at every commit stays
+  fast.
+- **One question, one request**, in the axes of the part it is about, with the
+  solids beside it told from that part. An answer then holds while the whole
+  assembly moves, and one that takes too long costs no other. Only pairs with a
+  custom part in them, whose boxes come near, are asked about.
+- **Who asks.** `design_check` always waits for the answers, and so do the edits
+  of an agent or the CLI that change the model (`waits_for_solids`): the ticket
+  has `Task::Solids`, and the command runs again when they are kept. An edit from
+  the window does not wait, nor does `part_edit`; there the filler asks, some at
+  a time, and announces the new check (`URI_CHECK`). `rw part build` does not
+  ask.
+- **A delta compares like with like.** While either of two reports still waits,
+  `comparable` leaves the findings about solids out of the difference, so an
+  edit does not seem to have solved what was only not looked at yet.
+- **A worker that is not there** is one warning for the project (`RW-W158`,
+  `state: unavailable`). A question that ran into a fault is remembered with its
+  reason and is a warning by itself; the session does not ask it again until
+  something about the question changes.
+- The page's own evaluator has no kernel, so its check has no such findings.
+- The stand-in's shapes are made up, so what it says of them is made up too. It
+  finds nothing unless a document has `double: solids` in its text
+  (`bin/double/quiet.rs`).
+
+## People and agents on one project (`session/coedit.rs`, `copies.rs`)
+
+The session is where a person's edits and an agent's meet, so it says who is at
+what. None of this is written into the project.
+
+- `rw://project/writing` lists the `part_edit` calls that are on their way, with
+  an update when one begins and when it ends. A dry run is not in it. The filler
+  does not wake on those updates.
+- `part_draft` is the app's word for the parts a person has open with unsaved
+  changes, always the whole list. An edit of such a part by anybody but the
+  window has `draft_open: true` and says so in its `summary`; it is not refused.
+  The list goes with the connection that sent it (`Hub::drop_conn`).
+- **Copies.** Before the first write of an agent's turn the sources and library
+  files are copied to `<user data>/copies/<project>-<hash of its path>/<id>/`,
+  outside the project, since an agent with a shell can delete `.rw/` with the
+  rest. A turn is the `threadId` and `turnId` of `lecturn/context`; a client
+  that sends no turn has no copies. The turn's own edits of files by hand come
+  before its first tool call and are in the copy. 50 stay for each project. A
+  copy that cannot be made is a warning on the edit, which goes on. The folder
+  is `RW_USER_DATA_DIR` or the app's own (`rw-cli/src/userdata.rs`); tests set it.
+- `snapshot_restore` puts the sources back as one step, and the library files.
+  A library file that came later stays, for the history does not hold those and
+  could not bring it back. A source that did not parse when it was copied stays
+  as it is now. Parts that the copy does not have are deleted, which asks as
+  `history_restore` does (`guard.rs`).
+- `part_draft`, `snapshot_list` and `snapshot_restore` are the app's, and
+  `rw snapshot` has the last two. They are in no `tools/list`, and a call that
+  Lecturn proxied is told they are unknown.
 
 ## Lock and forwarding (D4; `lock.rs`, `forward.rs`)
 
@@ -391,7 +484,8 @@ the next event. `Session::fill_parts` does one round in place.
 
 ## Exports and the lock (`session/interop_cmd.rs`, `export_parts.rs`)
 
-A part export, or the whole rocket as STL or 3MF, takes the session lock
+What the CAD worker writes (`part`, `assembly`) runs as a `replayable` command,
+above. Any other part export, or the whole rocket as STL or 3MF, takes the session lock
 twice and builds between the two, so a STEP build of up to a minute never
 holds `model_get` or a patch:
 

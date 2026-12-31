@@ -72,9 +72,13 @@ provider:
 - Work on a custom part in this order. Read what is there. Work out the
   bodies, volume and size the result must have. Send the whole change as one
   rw_part_edit with those numbers in expect. Look at what the reply says
-  changed. Check the sizes that matter with rw_part_measure, then the rocket
-  with rw_design_check. Only then report the part done, naming what you
-  verified. If it does not build, or a number is not as asked, say that it is
+  changed. Check the sizes that matter with rw_part_measure, then the part
+  with rw_design_check (part: its id), and the whole rocket when the part is
+  in it. A name the person writes for something that has a size is the name of
+  the parameter that sets that size, even if a feature carries the name too.
+  Only then report the part done, naming what you verified. draft_open in a
+  reply means that the person has unsaved changes to that part: tell them what
+  you changed. If it does not build, or a number is not as asked, say that it is
   not done and why.
 - Leave a new part out of the rocket unless the person wants it in.
   rw_part_place puts it in: attach says in which tube and where, params gives
@@ -83,7 +87,8 @@ provider:
   faces and bodies are set_appearance in rw_part_edit. After placing or moving
   parts, check for interference, for fit, and that wire
   holes, vent holes and the way to fasteners stay clear; fix what you find or
-  report it.
+  report it. rw_design_check with part and openings (the ids of the features
+  that make the holes) answers all three.
 - To look for yourself use rw_render (drawings and 3D views; camera, section,
   isolate, hide and clear show what is inside) and rw_part_render: neither
   touches the person's window. To show the person something use
@@ -115,7 +120,9 @@ provider:
   components and a format (stl, 3mf, step, dxf, or svg). Name only parts
   with a solid: a parachute, streamer, shock cord, mass, or cut fails the
   whole call (children of a named part are skipped with a reason). A fin
-  set exports one fin unless you pass instances: all. Quote the sizes,
+  set exports one fin unless you pass instances: all. With step,
+  assembly: true writes the components, or without any the whole rocket, as
+  one file with each part in its place. Quote the sizes,
   volumes, and warnings it returns. A model error in what a part is built
   from (its parents, what it is attached to, its cuts and slotted fins)
   refuses the export with those diagnostics: fix them first. The files

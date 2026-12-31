@@ -668,6 +668,57 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_draft"
+        },
+        "input": {
+          "$ref": "#/$defs/PartDraftIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Say which parts a person has open with changes of their own; the app's, for no agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "snapshot_list"
+        },
+        "input": {
+          "$ref": "#/$defs/SnapshotListIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "The copies of the project from before an agent's turns (rw snapshot list); for a person, not for an agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "snapshot_restore"
+        },
+        "input": {
+          "$ref": "#/$defs/SnapshotRestoreIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Put the project back as a copy has it, as one step (rw snapshot restore); for a person, not for an agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "cad_doctor"
         },
         "input": {
@@ -4162,6 +4213,20 @@
               "type": "null"
             }
           ]
+        },
+        "part": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The id of a custom part: only its own problems and, when it is placed,\nthe checks that involve it."
+        },
+        "openings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Holes of `part` to look at from both ends, each the id of the feature that\nmakes it or the name of its round face: whether anything is in the way\nwithin 5 mm of a mouth. Holes marked `keep_clear` are always looked at."
         }
       }
     },
@@ -4862,7 +4927,11 @@
             "string",
             "null"
           ],
-          "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, where it was drawn,\nwith no component selected. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
+          "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when\nit is flat, where it was drawn, with no component selected. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
+        },
+        "assembly": {
+          "type": "boolean",
+          "description": "One `step` file of all the selected components, or of the whole rocket\nwithout `components`: every copy of each a solid of its own, where the\nrocket has it, named as in `solids` of the result. The one way to export\ncustom parts together with what is around them; it needs the CAD worker.\n`include_children`, `tab_slots` and `slot_clearance` apply."
         },
         "include_children": {
           "type": "boolean",
@@ -5100,6 +5169,10 @@
         "outline": {
           "type": "boolean",
           "description": "The short form: of each feature its status and, in `values`, the sizes\nthat can be changed, and nothing else of what it holds."
+        },
+        "meshes": {
+          "type": "boolean",
+          "description": "For a program that draws the part: when it is built and its mesh files\nare gone from this computer, they are made again first."
         }
       },
       "required": [
@@ -5498,7 +5571,7 @@
             "op",
             "name"
           ],
-          "description": "Sets a parameter of the part. A name the part does not have adds one,\nwhen something in the same call uses it (`\"= params.<name>\"`) or `add`\nis true; otherwise the call is refused with the names there are."
+          "description": "Sets a parameter of the part. `value` is `\"20 mm\"`, a plain number for a\ncount, or an expression. A name the part does not have adds one, when\nsomething in the same call uses it (`\"= params.<name>\"`) or `add` is\ntrue; otherwise the call is refused with the names there are."
         },
         {
           "type": "object",
@@ -5959,7 +6032,11 @@
             "string",
             "null"
           ],
-          "description": "A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).\nLeft out: the list of both."
+          "description": "A kind of feature (`extrude`), an op of `part_edit` (`add_feature`), or\nanother topic of the list. Left out: the list."
+        },
+        "schema": {
+          "type": "boolean",
+          "description": "Adds the JSON Schema of the kind or op. It is long and says nothing\nthat `fields` does not; it is for programs that make forms of it."
         }
       }
     },
@@ -5967,6 +6044,46 @@
       "type": "object",
       "additionalProperties": false,
       "description": "Answered with the list, as it is afterwards."
+    },
+    "PartDraftIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "parts"
+      ],
+      "description": "The parts a person has open with changes of their own, all of them: the\nlist takes the place of the one before."
+    },
+    "SnapshotListIn": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "SnapshotRestoreIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "As `snapshot_list` has it."
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "confirm_delete": {
+          "type": "boolean",
+          "description": "Somebody agreed that parts the copy does not have are deleted, where\nnobody can be asked."
+        }
+      },
+      "required": [
+        "id"
+      ]
     },
     "CadDoctorIn": {
       "type": "object"

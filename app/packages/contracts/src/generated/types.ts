@@ -367,12 +367,55 @@ export interface CadKernel {
 }
 
 /**
+ * `[cad]`: what the check holds the solids of custom parts to, and how much
+ * the CAD worker may take. Quantities here are written out, not computed.
+ */
+export interface CadSettings {
+  /**
+   * The least room between a custom part and the wall of the tube it is in
+   * (`RW-W154`). Absent or 0: any.
+   */
+  clearance?: (string | 0) | null;
+  /**
+   * Two solids interfere when they share more than this (`RW-E158`); 0.01
+   * mm^3 unless set.
+   */
+  interference?: (string | 0) | null;
+  /**
+   * The thinnest wall the printer makes (`RW-W156`); 0.8 mm unless set.
+   */
+  min_wall?: (string | 0) | null;
+  /**
+   * The size of the printer bed and its height (`RW-W157`); 256 mm each way
+   * unless set.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  bed?: [string | 0, string | 0, string | 0] | null;
+  /**
+   * How long the CAD worker may take over one part, or one question about
+   * parts; 120 s unless set.
+   */
+  timeout?: (string | 0) | null;
+  /**
+   * How much memory the CAD worker may use, in MB; 4096 unless set.
+   */
+  memory_mb?: number | null;
+}
+
+/**
  * Call context; the app sets it from MCP `_meta`
- * (`rw/thread`, `rw/tool_call`, `rw/label`).
+ * (`rw/thread`, `rw/tool_call`, `rw/label`), Lecturn the thread and the turn
+ * of an agent's call (`lecturn/context`).
  */
 export interface CallCtx {
   origin: Origin;
   thread?: string | null;
+  /**
+   * The agent's turn the call is part of.
+   */
+  turn?: string | null;
   tool_call?: string | null;
   label?: string | null;
 }
@@ -547,6 +590,16 @@ export interface CheckReport {
    * Present with `--sim quick`.
    */
   sim?: RunSummary | null;
+  /**
+   * Present when custom parts are placed.
+   */
+  solids?: SolidsReport | null;
+  /**
+   * Present when one custom part was asked about. The lists of the report
+   * then hold only what involves it, and `status` is that of its
+   * diagnostics.
+   */
+  part?: CheckedPart | null;
 }
 
 export type CheckSimMode = "quick";
@@ -558,6 +611,29 @@ export type CheckSimMode = "quick";
 export type CheckStatus = "errors" | "warnings" | "clean";
 
 export type CheckTier = "static" | "quick_sim";
+
+export interface CheckedPart {
+  id: string;
+  /**
+   * Whether its numbers are of the part as it is: `current` when they are,
+   * else as `part_list` says it.
+   */
+  state: string;
+  /**
+   * Its features that do not build, each with why.
+   */
+  failed?: string[];
+  /**
+   * The components that place it. Empty: it is not in the rocket, so the
+   * report has its own problems only.
+   */
+  placed_by: string[];
+  /**
+   * Problems that are not of this part and are left out.
+   */
+  errors_elsewhere: number;
+  warnings_elsewhere: number;
+}
 
 export interface Clearance {
   rule: ClearanceRule;
@@ -740,6 +816,18 @@ export type Command =
   | {
       command: "part_build";
       input: PartBuildIn;
+    }
+  | {
+      command: "part_draft";
+      input: PartDraftIn;
+    }
+  | {
+      command: "snapshot_list";
+      input: SnapshotListIn;
+    }
+  | {
+      command: "snapshot_restore";
+      input: SnapshotRestoreIn;
     }
   | {
       command: "cad_doctor";
@@ -1189,6 +1277,17 @@ export interface DesignCheckIn {
    */
   strict?: boolean;
   sim?: CheckSimMode | null;
+  /**
+   * The id of a custom part: only its own problems and, when it is placed,
+   * the checks that involve it.
+   */
+  part?: string | null;
+  /**
+   * Holes of `part` to look at from both ends, each the id of the feature that
+   * makes it or the name of its round face: whether anything is in the way
+   * within 5 mm of a mouth. Holes marked `keep_clear` are always looked at.
+   */
+  openings?: string[];
 }
 
 /**
@@ -2177,11 +2276,19 @@ export interface ExportFileIn {
   components?: string[];
   /**
    * A custom part of the project (`part_list`) to export by itself, whether
-   * or not the rocket has it: `stl`, `3mf` or `step`, where it was drawn,
-   * with no component selected. A STEP file has the part's exact surfaces,
+   * or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
+   * it is flat, where it was drawn, with no component selected. A STEP file has the part's exact surfaces,
    * also where this build cannot write STEP for components.
    */
   part?: string | null;
+  /**
+   * One `step` file of all the selected components, or of the whole rocket
+   * without `components`: every copy of each a solid of its own, where the
+   * rocket has it, named as in `solids` of the result. The one way to export
+   * custom parts together with what is around them; it needs the CAD worker.
+   * `include_children`, `tab_slots` and `slot_clearance` apply.
+   */
+  assembly?: boolean;
   /**
    * Also export the parts mounted on and inside each selected component.
    */
@@ -2292,6 +2399,10 @@ export interface ExportOptionsUsed {
    * @maxItems 3
    */
   bed_mm: [number, number, number];
+  /**
+   * The solids are in one file, where the rocket has them.
+   */
+  assembly?: boolean;
 }
 
 export interface ExportOut {
@@ -2888,6 +2999,11 @@ export interface HistoryStep {
    */
   title: string;
   files: FileChange[];
+  /**
+   * What the step did to the custom parts it changed. Not in the answer of
+   * `history_list`, which names their files; `history_show` has it.
+   */
+  parts?: PartStepRecord[];
   model_hash: string;
   metrics: StepMetrics;
   /**
@@ -4067,6 +4183,22 @@ export interface PartBodyChange {
 }
 
 /**
+ * Corners in the part's own axes.
+ */
+export interface PartBox {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  min: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  max: [number, number, number];
+}
+
+/**
  * Answered with the list, as it is afterwards.
  */
 export interface PartBuildIn {}
@@ -4082,6 +4214,21 @@ export type PartBuildState = "current" | "pending" | "building" | "failed" | "cy
 export interface PartCandidate {
   name: string;
   label: string;
+}
+
+/**
+ * The parts a person has open with changes of their own, all of them: the
+ * list takes the place of the one before.
+ */
+export interface PartDraftIn {
+  parts: string[];
+}
+
+/**
+ * The same list, as the session has it now.
+ */
+export interface PartDraftOut {
+  parts: string[];
 }
 
 export interface PartEditIn {
@@ -4412,6 +4559,11 @@ export interface PartGetIn {
    * that can be changed, and nothing else of what it holds.
    */
   outline?: boolean;
+  /**
+   * For a program that draws the part: when it is built and its mesh files
+   * are gone from this computer, they are made again first.
+   */
+  meshes?: boolean;
 }
 
 export interface PartGetOut {
@@ -4473,10 +4625,15 @@ export interface PartGetOut {
 
 export interface PartHelpIn {
   /**
-   * A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).
-   * Left out: the list of both.
+   * A kind of feature (`extrude`), an op of `part_edit` (`add_feature`), or
+   * another topic of the list. Left out: the list.
    */
   topic?: string | null;
+  /**
+   * Adds the JSON Schema of the kind or op. It is long and says nothing
+   * that `fields` does not; it is for programs that make forms of it.
+   */
+  schema?: boolean;
 }
 
 export interface PartHelpOut {
@@ -4497,13 +4654,23 @@ export interface PartHelpOut {
    */
   ops?: PartHelpTopic[];
   /**
-   * The JSON Schema of a feature of this kind, or of the op.
+   * More to ask for by name.
+   */
+  topics?: PartHelpTopic[];
+  /**
+   * One line for each field: its name, its type, limits and default, when
+   * it applies, and what it does.
+   */
+  fields?: string[];
+  /**
+   * The JSON Schema of a feature of this kind, or of the op, when asked
+   * for.
    */
   schema?: {
     [k: string]: unknown | undefined;
   };
   /**
-   * What the schema does not say.
+   * How values and references are written, and what else to know.
    */
   notes?: string[];
   /**
@@ -5228,9 +5395,62 @@ export interface PartSolid {
 export type PartStatus = "current" | "pending" | "cyclic";
 
 /**
+ * A feature a step of the history changed.
+ */
+export interface PartStepFeature {
+  id: string;
+  name: string;
+  /**
+   * `added`, `changed` or `deleted`: what was done to it, not what it only
+   * came out as.
+   */
+  change: PartFeatureChangeKind;
+}
+
+/**
+ * What one step of the history did to one custom part.
+ */
+export interface PartStepRecord {
+  part: string;
+  /**
+   * Empty for a step that changed only a parameter, an order, or a look.
+   */
+  features: PartStepFeature[];
+  /**
+   * The part once the step was written. Absent when it was not built then,
+   * or is gone.
+   */
+  numbers?: PartNumbers | null;
+  /**
+   * What the call expected of the part, as it said it.
+   */
+  expect?: PartExpect | null;
+  /**
+   * Problems of the part's document that were not there before, where the
+   * step is a `part_edit`.
+   */
+  problems?: Diagnostic[];
+}
+
+/**
  * The side a picture is taken from.
  */
 export type PartView = "iso" | "top" | "bottom" | "side" | "front" | "rear";
+
+/**
+ * A `part_edit` that is on its way: from when its call begins until it is
+ * written or refused. One that only tries is not in the list.
+ */
+export interface PartWriting {
+  part: string;
+  origin: Origin;
+  thread?: string | null;
+}
+
+/**
+ * `rw://project/writing`, in the order the calls began.
+ */
+export type PartsWriting = PartWriting[];
 
 /**
  * One RFC 6902 operation. `path` and `from` are JSON pointers into the source
@@ -5334,6 +5554,12 @@ export interface PlacedPart {
    */
   solid?: PartSolid | null;
   /**
+   * How big it was when it was last built, only while it is `pending`: for
+   * a box to stand in its place on a screen. Nothing is worked out from it,
+   * and `model_hash` leaves it out.
+   */
+  last_box?: PartBox | null;
+  /**
    * Where `mount` puts it, for a component that has one.
    */
   mount?: EvalMount | null;
@@ -5345,6 +5571,24 @@ export interface PlacedPart {
 export interface ProfilePoint {
   x: number;
   r: number;
+}
+
+/**
+ * A copy of the project's source and library files from before an agent's
+ * turn wrote its first.
+ */
+export interface ProjectCopy {
+  id: string;
+  /**
+   * RFC 3339.
+   */
+  ts: string;
+  thread?: string | null;
+  /**
+   * The last step of the history when it was taken; absent before the
+   * first.
+   */
+  step?: number | null;
 }
 
 export interface ProjectCreateIn {
@@ -5398,6 +5642,7 @@ export interface ProjectManifest {
     [k: string]: string | undefined;
   };
   lib?: LibManifest | null;
+  cad?: CadSettings | null;
 }
 
 export interface ProjectRenameIn {
@@ -5772,6 +6017,18 @@ export type Response =
   | {
       command: "part_build";
       output: PartListOut;
+    }
+  | {
+      command: "part_draft";
+      output: PartDraftOut;
+    }
+  | {
+      command: "snapshot_list";
+      output: SnapshotListOut;
+    }
+  | {
+      command: "snapshot_restore";
+      output: MutationOut;
     }
   | {
       command: "cad_doctor";
@@ -6241,6 +6498,204 @@ export interface SimulateOut {
   job_id?: string | null;
   summary?: RunSummary | null;
 }
+
+export interface SnapshotListIn {}
+
+/**
+ * The newest first.
+ */
+export interface SnapshotListOut {
+  snapshots: ProjectCopy[];
+}
+
+export interface SnapshotRestoreIn {
+  /**
+   * As `snapshot_list` has it.
+   */
+  id: string;
+  dry_run?: boolean;
+  /**
+   * Somebody agreed that parts the copy does not have are deleted, where
+   * nobody can be asked.
+   */
+  confirm_delete?: boolean;
+}
+
+export interface SolidCover {
+  /**
+   * The part itself, when the hole does not go through it.
+   */
+  b: SolidRef;
+  /**
+   * From the mouth to where it begins.
+   */
+  gap: number;
+}
+
+export interface SolidFit {
+  a: SolidRef;
+  /**
+   * The component whose bore it is in.
+   */
+  tube: string;
+  /**
+   * What is left between the part and the wall; below zero, by how much too
+   * far out the part reaches. Absent when it was not checked.
+   */
+  clearance?: number | null;
+  /**
+   * How far it reaches out of the front and the rear end of the tube.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  beyond?: [number, number];
+  /**
+   * Which of these ends has nothing after it: a part that reaches out there
+   * is outside the rocket.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  open?: [boolean, boolean];
+  /**
+   * Where it is closest to the wall, or farthest out.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at?: [number, number, number] | null;
+  why?: string | null;
+}
+
+export interface SolidMeeting {
+  a: SolidRef;
+  b: SolidRef;
+  how: SolidMeets;
+  /**
+   * What they share.
+   */
+  volume?: number | null;
+  /**
+   * The middle of what they share: from the nose tip, and off the axis.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at?: [number, number, number] | null;
+  /**
+   * Why it was not checked.
+   */
+  why?: string | null;
+}
+
+/**
+ * How two solids are to one another.
+ */
+export type SolidMeets = ("apart" | "overlap" | "not_checked") | "contact";
+
+export interface SolidOpening {
+  a: SolidRef;
+  /**
+   * The part's name for the hole's wall.
+   */
+  face: string;
+  /**
+   * The hole is marked `keep_clear` in the part.
+   */
+  keep_clear: boolean;
+  diameter?: number | null;
+  /**
+   * Both ends of the hole. Empty when it was not checked.
+   */
+  ends?: SolidOpeningEnd[];
+  why?: string | null;
+}
+
+export interface SolidOpeningEnd {
+  /**
+   * The middle of the hole's mouth.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at: [number, number, number];
+  /**
+   * Whether something is in the way within 5 mm of it. Absent when that could
+   * not be told.
+   */
+  covered?: boolean | null;
+  by?: SolidCover[];
+  not_checked?: string[];
+}
+
+/**
+ * A component, or one of its copies.
+ */
+export interface SolidRef {
+  component: string;
+  /**
+   * Counted from 1, for a component with several.
+   */
+  copy?: number | null;
+}
+
+export interface SolidWall {
+  /**
+   * The first component that places the part at these sizes.
+   */
+  component: string;
+  /**
+   * Absent when it was not measured.
+   */
+  thickness?: number | null;
+  /**
+   * The faces it is between, by the part's names.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  faces?: [string, string] | null;
+  /**
+   * The part's box, in its own axes.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  size: [number, number, number];
+  why?: string | null;
+}
+
+/**
+ * The solids of the placed custom parts: how they meet each other and the
+ * components near them, how they fit their tubes, and their walls. Made by the
+ * CAD worker after the rest of the check.
+ */
+export interface SolidsReport {
+  state: SolidsState;
+  /**
+   * Every two solids that are near enough to touch.
+   */
+  meetings?: SolidMeeting[];
+  /**
+   * Each copy of a part in the bore of the tube it is in.
+   */
+  fits?: SolidFit[];
+  /**
+   * The holes marked `keep_clear`, and those a call asked about.
+   */
+  openings?: SolidOpening[];
+  /**
+   * The thinnest wall and the size of each part that is printed: one with a
+   * material and no stated mass.
+   */
+  walls?: SolidWall[];
+}
+
+/**
+ * Where the numbers of [`SolidsReport`] stand.
+ */
+export type SolidsState = "done" | "pending" | "unavailable";
 
 export interface StabilityReport {
   /**
@@ -6803,6 +7258,7 @@ export type RwContract =
   | CallCtx
   | ApiError
   | HistoryStep
+  | PartsWriting
   | RunManifest
   | VisualRun
   | JobInfo

@@ -364,11 +364,19 @@ export class StencilCaps {
 /** Merge tolerance for welding a triangle soup into a manifold (metres). */
 const WELD_TOL = 1e-7;
 
+/** Which material each triangle of a grouped geometry is drawn with; 0 throughout for one without groups. */
+function trianglesMaterials(geometry: THREE.BufferGeometry, triangles: number): Uint32Array {
+  const of = new Uint32Array(triangles);
+  for (const g of geometry.groups) of.fill(g.materialIndex ?? 0, Math.ceil(g.start / 3), Math.floor((g.start + g.count) / 3));
+  return of;
+}
+
 /**
  * World-space positions and welded triangle indices of a mesh geometry
- * (`matrix` applied). Vertices closer than `tol` share an index.
+ * (`matrix` applied), sorted by the material each triangle is drawn with.
+ * Vertices closer than `tol` share an index.
  */
-export function weldedTriangles(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, tol = WELD_TOL): { positions: Float32Array; indices: Uint32Array } {
+export function weldedTriangles(geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, tol = WELD_TOL): { positions: Float32Array; indices: Uint32Array; materials: Uint32Array } {
   const pos = geometry.getAttribute("position");
   const index = geometry.getIndex();
   const triCount = index ? index.count : pos.count;
@@ -390,19 +398,37 @@ export function weldedTriangles(geometry: THREE.BufferGeometry, matrix: THREE.Ma
     tris[i] = k;
   }
   // Drop triangles collapsed by the weld (manifold rejects them).
+  const of = trianglesMaterials(geometry, tris.length / 3);
   const kept: number[] = [];
   for (let t = 0; t + 2 < tris.length; t += 3) {
     const a = tris[t]!, b = tris[t + 1]!, c = tris[t + 2]!;
-    if (a !== b && b !== c && a !== c) kept.push(a, b, c);
+    if (a !== b && b !== c && a !== c) kept.push(t);
   }
-  return { positions: new Float32Array(out), indices: new Uint32Array(kept) };
+  kept.sort((s, t) => of[s / 3]! - of[t / 3]! || s - t);
+  return { positions: new Float32Array(out), indices: new Uint32Array(kept.flatMap((t) => [tris[t]!, tris[t + 1]!, tris[t + 2]!])), materials: Uint32Array.from(kept, (t) => of[t / 3]!) };
 }
 
-/** A closed manifold from welded triangles, or null when the surface is open or not 2-manifold. */
-export function toManifold(mf: ManifoldToplevel, positions: Float32Array, indices: Uint32Array): Manifold | null {
+/** Where each run of equal values ends, and the value. */
+function runsOf(materials: ArrayLike<number>): { end: number; material: number }[] {
+  const runs: { end: number; material: number }[] = [];
+  for (let t = 0; t < materials.length; t++) {
+    const last = runs.at(-1);
+    if (last !== undefined && last.material === materials[t]) last.end = t + 1;
+    else runs.push({ end: t + 1, material: materials[t]! });
+  }
+  return runs;
+}
+
+/**
+ * A closed manifold from welded triangles, or null when the surface is open
+ * or not 2-manifold. With `runs`, each run of triangles keeps an original ID
+ * of its own (`firstId` on, in their order) through any boolean.
+ */
+export function toManifold(mf: ManifoldToplevel, positions: Float32Array, indices: Uint32Array, runs: { ends: readonly number[]; firstId: number } | null = null): Manifold | null {
   if (indices.length < 12) return null;
   try {
-    const mesh = new mf.Mesh({ numProp: 3, vertProperties: positions, triVerts: indices });
+    const tags = runs === null ? {} : { runIndex: new Uint32Array([0, ...runs.ends.map((t) => 3 * t)]), runOriginalID: Uint32Array.from(runs.ends, (_, i) => runs.firstId + i) };
+    const mesh = new mf.Mesh({ numProp: 3, vertProperties: positions, triVerts: indices, ...tags });
     mesh.merge();
     const m = new mf.Manifold(mesh);
     if (m.status() !== "NoError" || m.isEmpty()) {
@@ -439,17 +465,19 @@ export interface StillCutResult {
   bodyVolume: number | null;
   volume: number | null;
   capArea: number;
-  /** World-space geometry with groups 0 = surface, 1 = cap; null when dropped. */
+  /** World-space geometry whose groups name the materials it was drawn with, then `looks` for the cap; null when dropped. */
   geometry: THREE.BufferGeometry | null;
 }
 
 /**
  * Cuts one mesh (world transform `matrix`) by `plane` for a still. Closed
- * meshes go through manifold-3d (caps tagged group 1); open ones are
- * clipped per triangle.
+ * meshes go through manifold-3d (caps in the group after its `looks`
+ * materials); open ones are clipped per triangle.
  */
-export function cutMeshForStill(mf: ManifoldToplevel, geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, plane: THREE.Plane): StillCutResult {
-  const { positions, indices } = weldedTriangles(geometry, matrix);
+export function cutMeshForStill(mf: ManifoldToplevel, geometry: THREE.BufferGeometry, matrix: THREE.Matrix4, plane: THREE.Plane, looks = 1): StillCutResult {
+  const { positions, indices, materials } = weldedTriangles(geometry, matrix);
+  // A mesh with one material is drawn with it whatever its groups say.
+  if (looks === 1) materials.fill(0);
   let lo = Infinity;
   let hi = -Infinity;
   const p = new THREE.Vector3();
@@ -459,69 +487,76 @@ export function cutMeshForStill(mf: ManifoldToplevel, geometry: THREE.BufferGeom
     hi = Math.max(hi, d);
   }
   if (hi <= 0) return { method: "dropped", bodyVolume: null, volume: null, capArea: 0, geometry: null };
-  const solid = toManifold(mf, positions, indices);
+  const runs = runsOf(materials);
+  const firstId = mf.Manifold.reserveIDs(runs.length);
+  const solid = toManifold(mf, positions, indices, { ends: runs.map((r) => r.end), firstId });
   if (lo >= 0) {
     const vol = solid ? solid.volume() : null;
     solid?.delete();
-    return { method: "kept", bodyVolume: vol, volume: vol, capArea: 0, geometry: groupedGeometry(positions, indices, []) };
+    return { method: "kept", bodyVolume: vol, volume: vol, capArea: 0, geometry: groupedGeometry(positions, indices, materials) };
   }
   if (solid) {
-    const tagged = solid.asOriginal();
-    const cutter0 = planeCutter(mf, tagged, plane);
+    const cutter0 = planeCutter(mf, solid, plane);
     const cutter = cutter0.asOriginal();
     cutter0.delete();
-    const kept = tagged.subtract(cutter);
+    const kept = solid.subtract(cutter);
     const mesh = kept.getMesh();
     const n = mesh.vertProperties.length / mesh.numProp;
     const pos = new Float32Array(n * 3);
     for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) pos[v * 3 + k] = mesh.vertProperties[v * mesh.numProp + k] ?? 0;
-    const capTris: number[] = [];
-    const bodyTris: number[] = [];
     const cutterId = cutter.originalID();
+    const tris = new Map<number, number[]>();
     for (let r = 0; r < mesh.runOriginalID.length; r++) {
       const s = mesh.runIndex[r] ?? 0;
       const e = mesh.runIndex[r + 1] ?? mesh.triVerts.length;
-      const dst = mesh.runOriginalID[r] === cutterId ? capTris : bodyTris;
+      const id = mesh.runOriginalID[r]!;
+      const material = id === cutterId ? looks : runs[id - firstId]!.material;
+      const dst = tris.get(material) ?? [];
       for (let i = s; i < e; i++) dst.push(mesh.triVerts[i]!);
+      tris.set(material, dst);
     }
-    const all = new Uint32Array([...bodyTris, ...capTris]);
-    const capIdx = all.subarray(bodyTris.length);
+    // The cap's group comes last.
+    const sorted = [...tris].sort((a, b) => a[0] - b[0]);
+    const all = new Uint32Array(sorted.flatMap(([, t]) => t));
+    const capIdx = new Uint32Array(tris.get(looks) ?? []);
     const result: StillCutResult = {
       method: "manifold",
       bodyVolume: solid.volume(),
       volume: kept.volume(),
       capArea: meshArea(pos, capIdx),
-      geometry: groupedGeometry(pos, all, [[bodyTris.length, capTris.length]]),
+      geometry: groupedGeometry(pos, all, sorted.flatMap(([material, t]) => Array<number>(t.length / 3).fill(material))),
     };
-    for (const m of [solid, tagged, cutter, kept]) m.delete();
+    for (const m of [solid, cutter, kept]) m.delete();
     return result;
   }
-  return { method: "clip", bodyVolume: null, volume: null, capArea: 0, geometry: clipTriangles(positions, indices, plane) };
+  return { method: "clip", bodyVolume: null, volume: null, capArea: 0, geometry: clipTriangles(positions, indices, plane, materials) };
 }
 
-/** Non-indexed geometry with creased normals; `capRanges` ([start, count] in indices) become group 1. */
-function groupedGeometry(positions: Float32Array, indices: Uint32Array, capRanges: [number, number][]): THREE.BufferGeometry {
+/** Non-indexed geometry with creased normals and a group for each run of triangles of one material. */
+function groupedGeometry(positions: Float32Array, indices: Uint32Array, materials: ArrayLike<number>): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   g.setIndex(new THREE.BufferAttribute(indices, 1));
   const flat = g.toNonIndexed();
   flat.computeVertexNormals();
   flat.clearGroups();
-  const caps = [...capRanges].sort((a, b) => a[0] - b[0]);
-  let at = 0;
-  for (const [start, count] of caps) {
-    if (start > at) flat.addGroup(at, start - at, 0);
-    if (count > 0) flat.addGroup(start, count, 1);
-    at = start + count;
-  }
-  if (at < indices.length) flat.addGroup(at, indices.length - at, 0);
+  addRuns(flat, materials);
   g.dispose();
   return flat;
 }
 
+function addRuns(g: THREE.BufferGeometry, materials: ArrayLike<number>): void {
+  let at = 0;
+  for (const { end, material } of runsOf(materials)) {
+    g.addGroup(3 * at, 3 * (end - at), material);
+    at = end;
+  }
+}
+
 /** Clips an open triangle surface to `plane.distanceToPoint >= 0` (Sutherland-Hodgman per triangle). */
-export function clipTriangles(positions: Float32Array, indices: Uint32Array, plane: THREE.Plane): THREE.BufferGeometry {
+export function clipTriangles(positions: Float32Array, indices: Uint32Array, plane: THREE.Plane, materials: ArrayLike<number> = new Uint32Array(indices.length / 3)): THREE.BufferGeometry {
   const out: number[] = [];
+  const of: number[] = [];
   const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   for (let t = 0; t + 2 < indices.length; t += 3) {
     for (let k = 0; k < 3; k++) v[k]!.fromArray(positions, indices[t + k]! * 3);
@@ -533,12 +568,15 @@ export function clipTriangles(positions: Float32Array, indices: Uint32Array, pla
       if (da >= 0) poly.push(a.clone());
       if ((da >= 0) !== (db >= 0)) poly.push(a.clone().lerp(b, da / (da - db)));
     }
-    for (let k = 1; k + 1 < poly.length; k++) out.push(...poly[0]!.toArray(), ...poly[k]!.toArray(), ...poly[k + 1]!.toArray());
+    for (let k = 1; k + 1 < poly.length; k++) {
+      out.push(...poly[0]!.toArray(), ...poly[k]!.toArray(), ...poly[k + 1]!.toArray());
+      of.push(materials[t / 3]!);
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
   g.computeVertexNormals();
-  g.addGroup(0, out.length / 3, 0);
+  addRuns(g, of);
   return g;
 }
 
@@ -554,8 +592,8 @@ export interface StillCutReport {
 
 /**
  * Builds the cut copy of every visible mesh under `root` (world space) for a
- * still: a new group holding one mesh per cut, with `[surface material,
- * cap material]`. `partOf` names the part a mesh belongs to (report keys).
+ * still: a new group holding one mesh per cut, with the materials the mesh
+ * was drawn with, then the cap material. `partOf` names the part a mesh belongs to (report keys).
  * The source scene is untouched; hide it while the copy renders.
  */
 export function cutObjectForStill(
@@ -584,7 +622,8 @@ export function cutObjectForStill(
   });
   for (const m of meshes) {
     report.meshes++;
-    const r = cutMeshForStill(mf, m.geometry as THREE.BufferGeometry, m.matrixWorld, plane);
+    const surfaces = Array.isArray(m.material) ? (m.material as THREE.Material[]) : [m.material as THREE.Material];
+    const r = cutMeshForStill(mf, m.geometry as THREE.BufferGeometry, m.matrixWorld, plane, surfaces.length);
     report[r.method]++;
     const id = partOf(m);
     if (id !== null) {
@@ -598,8 +637,7 @@ export function cutObjectForStill(
       row.capArea += r.capArea;
     }
     if (!r.geometry) continue;
-    const surface = Array.isArray(m.material) ? m.material[0]! : m.material;
-    const copy = new THREE.Mesh(r.geometry, [surface, cap]);
+    const copy = new THREE.Mesh(r.geometry, [...surfaces, cap]);
     copy.castShadow = m.castShadow;
     copy.receiveShadow = m.receiveShadow;
     copy.renderOrder = m.renderOrder;

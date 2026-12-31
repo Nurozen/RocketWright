@@ -186,6 +186,13 @@
       "ts_name": "HistoryStep"
     },
     {
+      "name": "parts-writing",
+      "file": "parts-writing.json",
+      "iface": "IF8",
+      "rust_type": "crate::PartsWriting",
+      "ts_name": "PartsWriting"
+    },
+    {
       "name": "run-manifest",
       "file": "run-manifest.json",
       "iface": "IF8",
@@ -1343,6 +1350,11 @@
     {
       "uri": "rw://project/history",
       "type": "tools/history_list.output",
+      "subscribable": true
+    },
+    {
+      "uri": "rw://project/writing",
+      "type": "parts-writing",
       "subscribable": true
     },
     {

@@ -3,13 +3,21 @@
 //! is a stand-in in this process ([`Fake`]) that can be told to fail, and can
 //! let the project change while it works.
 
+mod assembly;
 mod commands;
 mod looks;
 mod mounts;
 mod pictures;
 mod place;
 mod placed;
+mod real;
 mod rocket;
+mod shapes;
+mod solids;
+mod told;
+
+#[path = "../../bin/double/quiet.rs"]
+mod quiet;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
@@ -24,6 +32,8 @@ use rw_part::worker::double::{self, Act};
 use rw_part::worker::{BuildPart, Call, Output, PartBuilt};
 use serde_json::json;
 
+use quiet::quiet;
+
 use super::super::{SessionOptions, SyncOutcome};
 use super::*;
 use crate::cad::{CadAnswer, CadRequest};
@@ -36,11 +46,19 @@ type Hook = Box<dyn FnMut(&BuildPart) -> Option<CadErrorCode> + Send>;
 /// Changes an answer and the mesh files that go with it.
 type Rework = Box<dyn Fn(&BuildPart, &mut PartBuilt, &mut Vec<u8>) + Send>;
 
+/// Changes the answer to any other question.
+type Change = Box<dyn Fn(&Call, &mut Output) + Send>;
+
 /// A kernel with no process: `double`'s numbers, times `scale`.
 struct Fake {
     pin: String,
     scale: f64,
     asked: Mutex<Vec<BuildPart>>,
+    /// Everything else it was asked.
+    questions: Mutex<Vec<Call>>,
+    /// Runs before any of these is answered.
+    asking: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    changing: Mutex<Option<Change>>,
     /// Runs while the "kernel works"; a code it returns ends the build.
     hook: Mutex<Option<Hook>>,
     rework: Mutex<Option<Rework>>,
@@ -57,6 +75,9 @@ impl Fake {
             pin: pin.into(),
             scale,
             asked: Mutex::default(),
+            questions: Mutex::default(),
+            asking: Mutex::default(),
+            changing: Mutex::default(),
             hook: Mutex::default(),
             rework: Mutex::default(),
             gone: AtomicBool::new(false),
@@ -67,6 +88,11 @@ impl Fake {
     fn asked(&self) -> Vec<String> {
         let mut asked = self.asked.lock().unwrap();
         asked.drain(..).map(|b| b.part.id).collect()
+    }
+
+    /// What was asked since the last call but builds.
+    fn questions(&self) -> Vec<Call> {
+        self.questions.lock().unwrap().drain(..).collect()
     }
 
     fn during(&self, f: impl FnMut(&BuildPart) -> Option<CadErrorCode> + Send + 'static) {
@@ -96,26 +122,20 @@ impl CadService for Fake {
         }
         let b = match request.call {
             Call::BuildPart(b) => b,
-            Call::MeasurePart(m) => {
-                return double::measure(&m).map(|m| CadAnswer {
-                    output: Output::Measured(m),
-                    payload: Vec::new(),
+            other => {
+                self.questions.lock().unwrap().push(other.clone());
+                if let Some(f) = &mut *self.asking.lock().unwrap() {
+                    f();
+                }
+                let answer = double::answer_to(&other);
+                let answer = answer.unwrap_or_else(|| panic!("asked for {other:?}"));
+                return quiet(&other, answer).map(|(mut output, payload)| {
+                    if let Some(f) = &*self.changing.lock().unwrap() {
+                        f(&other, &mut output);
+                    }
+                    CadAnswer { output, payload }
                 });
             }
-            Call::PickPart(p) => {
-                return Ok(CadAnswer {
-                    output: Output::Picked(double::pick(&p)),
-                    payload: Vec::new(),
-                });
-            }
-            Call::ExportPart(e) => {
-                let (said, payload) = double::export(&e);
-                return Ok(CadAnswer {
-                    output: Output::PartExported(said),
-                    payload,
-                });
-            }
-            other => panic!("asked for {other:?}"),
         };
         self.asked.lock().unwrap().push((*b).clone());
         // Out of its place while it runs: it may cause a build itself.
@@ -208,6 +228,7 @@ fn ctx() -> CallCtx {
     CallCtx {
         origin: Origin::Mcp,
         thread: None,
+        turn: None,
         tool_call: None,
         label: None,
     }
@@ -368,6 +389,19 @@ fn an_edit_and_its_row_are_one_step() {
     let out = s.edit_part(&set_length("a", "40 mm"), dry, &ctx()).unwrap();
     assert_eq!(out.files.len(), 2);
     assert_eq!((disk(&d), steps(&s)), was);
+}
+
+/// A part and a copy of its file have one key, and both get their row.
+#[test]
+fn a_part_and_its_copy_are_both_filled() {
+    let (d, _, mut s) = project("pl-copy", &[("a", plain("10 mm"))]);
+    let text = disk(&d)[&file("a")].clone();
+    hand_edit(&d, &mut s, "b", &text);
+    hand_edit(&d, &mut s, "c", &text);
+    s.fill_parts().unwrap();
+    for id in ["b", "c"] {
+        assert_eq!(status(&s, id), PartStatus::Current, "{id}");
+    }
 }
 
 /// A build adds the records it needs to the document, and the part is then

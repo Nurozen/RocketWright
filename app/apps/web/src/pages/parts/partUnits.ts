@@ -18,6 +18,9 @@ const number = (x: number, digits: number): string => {
   return s === "-0" ? "0" : s;
 };
 
+/** "42,400": a comma where a row of digits gets hard to count. */
+const grouped = (s: string): string => s.replace(/^(-?)(\d{5,})/, (_, sign: string, whole: string) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ","));
+
 /** At least three figures that say something, however small it is. */
 function figures(x: number, digits: number): number {
   const lead = x === 0 ? 0 : -Math.floor(Math.log10(Math.abs(x))) + 2;
@@ -37,12 +40,12 @@ export function pointText(mm: readonly number[], units: Units): string {
 
 export function areaText(mm2: number, units: Units): string {
   const x = mm2 * LENGTH[units].per ** 2;
-  return `${number(x, figures(x, 1))} ${units}²`;
+  return `${grouped(number(x, figures(x, 1)))} ${units}²`;
 }
 
 export function volumeText(mm3: number, units: Units): string {
   const x = mm3 * LENGTH[units].per ** 3;
-  return `${number(x, figures(x, 1))} ${units}³`;
+  return `${grouped(number(x, figures(x, 1)))} ${units}³`;
 }
 
 export function angleText(deg: number): string {

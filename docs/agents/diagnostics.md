@@ -85,6 +85,8 @@ an export, and `rw check` never reports them.
 | `RW-E155` | `recovery-volume` | error | The packed recovery items need more volume than their bay holds. |
 | `RW-E156` | `overlap` | error | Two internal components occupy the same space. |
 | `RW-E157` | `protrusion` | error | An internal component sticks out of its parent tube. |
+| `RW-E158` | `solid-interference` | error | A custom part shares space with another solid: more than the `interference` of the project's `[cad]` table (0.01 mm^3 unless set). Faces that touch are no interference. |
+| `RW-E159` | `part-bore-fit` | error | A custom part does not fit in the tube it is in: it reaches beyond the wall of the bore, or out of an end where the rocket ends. |
 | `RW-E200` | `feed-graph-invalid` | error | A liquid engine's feed graph is inconsistent: an edge names an unknown node, a tank node names a component that is not a `tank`, the graph has no single `engine` node, or a tank has no open path to the engine. |
 | `RW-E201` | `engine-input-invalid` | error | A liquid engine input is out of range (a pressure, thrust, ratio, or volume that must be positive is not; a fraction outside 0..1; a tank fill larger than the tank; a node `volume` that disagrees with its tank geometry). |
 | `RW-E220` | `injector-pressure-drop` | error | The injector pressure drop lies outside 15-25% of chamber pressure (SP-125 p 137): lower risks chugging, higher wastes feed pressure. |
@@ -110,6 +112,11 @@ an export, and `rw check` never reports them.
 | `RW-W151` | `part-not-built` | warning | A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing. |
 | `RW-W152` | `part-drag` | warning | A custom part is placed on the outside of the airframe, and its drag is not modelled. |
 | `RW-W153` | `part-mount-pending` | warning | What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it. |
+| `RW-W154` | `part-clearance` | warning | A custom part is closer to the wall of its tube than the `clearance` of the project's `[cad]` table. Off until a project sets one. |
+| `RW-W155` | `opening-covered` | warning | Something is within 5 mm of the mouth of a hole that its custom part marks `keep_clear`. |
+| `RW-W156` | `part-thin-wall` | warning | The thinnest wall of a custom part is thinner than the project prints (`min_wall` in the `[cad]` table, 0.8 mm unless set). A part with a stated mass is bought and not measured. |
+| `RW-W157` | `part-too-big` | warning | A custom part is larger than the printer bed, whichever side it stands on and however it is turned (`bed` in the `[cad]` table, 256 x 256 x 256 mm unless set). |
+| `RW-W158` | `solids-not-checked` | warning | The CAD worker could not check a pair of solids, a fit, an opening or a wall, and why. It is not a pass. |
 | `RW-W210` | `fluid-model-missing` | warning | A liquid engine has no `fluid_model`, so its tank and feed analysis cannot run (missing input). |
 | `RW-W211` | `feed-bc-missing` | warning | A feed-graph edge has no boundary condition `bc` (open, closed, check_valve, orifice) (missing input). |
 | `RW-W212` | `engine-input-missing` | warning | A liquid engine lacks an input its design needs (nozzle area ratio or exit pressure, L*, contraction ratio, injector pressure drop, or a tank's fluid, pressure, pressurant, geometry, or fill) (missing input). |

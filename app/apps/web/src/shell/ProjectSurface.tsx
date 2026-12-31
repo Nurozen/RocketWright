@@ -16,6 +16,7 @@ import { FabricatePage } from "../pages/fabricate/FabricatePage.tsx";
 import { FabricatePreview } from "../pages/fabricate/FabricatePreview.tsx";
 import { createPreviewUi } from "../pages/fabricate/previewUi.ts";
 import { PreviewToolbar } from "../pages/fabricate/PreviewToolbar.tsx";
+import { withPartPreviews } from "../pages/fabricate/partPreviews.ts";
 import { writeArgsOf, type ExportRefusal } from "../pages/fabricate/model.ts";
 import { browserExportRefusal } from "../host/browserHost.ts";
 import { ComparePage } from "../pages/compare/ComparePage.tsx";
@@ -179,6 +180,8 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   useEffect(() => () => onSidecarState?.(null), [onSidecarState]);
 
   const meshDeps = useMemo(browserKernelMeshDeps, []);
+  // What Fabricate and Quick export ask with: a custom part's preview is drawn from the meshes the Parts page draws.
+  const exportClient = useMemo(() => withPartPreviews(client, httpBase, meshDeps), [client, httpBase, meshDeps]);
   const glbDeps = useMemo(() => browserGlbDeps(import.meta.env.BASE_URL, projectPartShapes(client, projectId, httpBase, meshDeps)), [client, projectId, httpBase, meshDeps]);
   const assembly = useMemo(() => assemblySlots(store, glbDeps, client, httpBase), [store, glbDeps, client, httpBase]);
   const [componentsUi] = useState(createComponentsUi);
@@ -231,11 +234,11 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
         title: fabricateMode === "result" ? "Export result" : "Export parts",
         testId: "fabricate.panel",
         mode: fabricateMode,
-        body: <ExportPartsBody store={store} client={client} refusal={exportRefusal} />,
+        body: <ExportPartsBody store={store} client={exportClient} refusal={exportRefusal} />,
         footer: <ExportPartsFooter store={store} exportParts={writeParts} refusal={exportRefusal} />,
       },
     }),
-    [store, client, assembly.nav, assembly.navAdd, fabricateMode, writeParts, previewUi, exportRefusal],
+    [store, exportClient, assembly.nav, assembly.navAdd, fabricateMode, writeParts, previewUi, exportRefusal],
   );
   const pageSlots = (p: PageId): PageSlots | null =>
     p === "assembly"
@@ -259,7 +262,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
     p === "assembly"
       ? assembly.content
       : p === "fabricate"
-        ? <FabricatePage store={store} client={client} renderPreview={(p) => <FabricatePreview {...p} ui={previewUi} />} showInFolder={host?.showInFolder} onError={onError} />
+        ? <FabricatePage store={store} client={exportClient} renderPreview={(p) => <FabricatePreview {...p} ui={previewUi} />} showInFolder={host?.showInFolder} onError={onError} />
         : p === "components"
         ? components.content
         : p === "configurations"
@@ -275,7 +278,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
                   : null;
   const renderCompare = () => <ComparePage store={store} client={client} glbDeps={glbDeps} />;
   // The tree menu's Quick export flyout dry-runs and writes as Fabricate does (R7.4).
-  const quickExport: QuickExportDeps = useMemo(() => ({ client, writeParts, refusal: exportRefusal }), [client, writeParts, exportRefusal]);
+  const quickExport: QuickExportDeps = useMemo(() => ({ client: exportClient, writeParts, refusal: exportRefusal }), [exportClient, writeParts, exportRefusal]);
   return (
     <QuickExportContext.Provider value={quickExport}>
       <ConnectedShell store={store} client={client} renderPage={renderPage} renderCompare={renderCompare} pageSlots={pageSlots} onSwitchProject={onSwitchProject} onError={onError} projectMenu={projectMenu} commandsRef={commandsRef} onOpenHelp={onOpenHelp} onOpenSettings={onOpenSettings} />

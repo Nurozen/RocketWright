@@ -1,0 +1,399 @@
+//! What the solids of placed parts say, one test for each code. The stand-in
+//! takes every solid for the box round it (`double: solids`), so the numbers
+//! here are those of cubes.
+
+use rw_api::DesignCheckIn;
+use rw_check::{CheckReport, SolidMeets, SolidsState};
+use rw_model::PatchOp;
+use rw_part::worker::SolidAsk;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::session::PartFiller;
+
+fn patch(s: &mut Session, ops: Value) -> Result<MutationOut, ApiError> {
+    patch_as(s, ops, &ctx())
+}
+
+fn patch_as(s: &mut Session, ops: Value, ctx: &CallCtx) -> Result<MutationOut, ApiError> {
+    let ops: Vec<PatchOp> = serde_json::from_value(ops).unwrap();
+    let cmd = Command::ModelPatch(ModelPatchIn {
+        ops,
+        dry_run: false,
+        label: None,
+    });
+    patched(s.execute(&cmd, ctx))
+}
+
+/// A cube of 1 + 2 * `length` mm^3 whose neighbours count.
+fn cube(length: &str, more: &str) -> String {
+    let text = part(length, "= params.length", more);
+    let loud = text.replace("description = \"\"", "description = \"double: solids\"");
+    assert_ne!(loud, text);
+    loud
+}
+
+/// The edge of that cube.
+fn edge(length: f64) -> f64 {
+    (((1.0 + 2.0 * length).cbrt() * 1e6).round() / 1e6) / 1000.0
+}
+
+fn add(id: &str, document: &str, offset: &str) -> Value {
+    json!({ "op": "add", "path": format!("/c/{id}"), "value": {
+        "type": "part", "document": document, "material": "test_pla",
+        "attach": { "to": "body.fore", "at": "fore", "offset": offset }
+    }})
+}
+
+fn material() -> Value {
+    json!({ "op": "add", "path": "/materials/test_pla", "value": { "density": "1000 kg/m^3" } })
+}
+
+fn setting(name: &str, value: Value) -> Value {
+    json!([{ "op": "add", "path": "/project/cad", "value": { name: value } }])
+}
+
+fn check(s: &mut Session, i: DesignCheckIn) -> CheckReport {
+    match s.execute(&Command::DesignCheck(i), &ctx()).unwrap() {
+        Response::DesignCheck(r) => r,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The findings about solids in `r`: code and message.
+fn found(r: &CheckReport) -> Vec<(&str, &str)> {
+    let ours = [
+        "RW-E158", "RW-E159", "RW-W154", "RW-W155", "RW-W156", "RW-W157", "RW-W158",
+    ];
+    let all = r.diagnostics.iter().filter(|d| ours.contains(&&*d.code));
+    all.map(|d| (d.code.as_str(), d.message.as_str())).collect()
+}
+
+#[track_caller]
+fn only(r: &CheckReport, code: &str, starts: &str) {
+    let got = found(r);
+    assert!(
+        got.len() == 1 && got[0].0 == code && got[0].1.starts_with(starts),
+        "{got:?}"
+    );
+}
+
+fn usual(s: &mut Session) -> CheckReport {
+    check(s, DesignCheckIn::default())
+}
+
+#[test]
+fn parts_that_share_space_are_told_with_the_volume() {
+    let (d, cad, mut s) = project("so-meet", &[("a", cube("10 mm", ""))]);
+    let e = edge(10.0);
+    // The second begins half way along the first.
+    let half = format!("{} mm", 60.0 + e * 500.0);
+    let ops = json!([material(), add("one", "a", "60 mm"), add("two", "a", &half)]);
+    let out = patch(&mut s, ops).unwrap();
+    // The reply to an agent has waited for it.
+    let new: Vec<&str> = (out.delta.new_diagnostics.iter())
+        .map(|d| d.code.as_str())
+        .collect();
+    assert_eq!(new, ["RW-E158"]);
+    assert!(!cad.questions().is_empty());
+    let r = usual(&mut s);
+    assert_eq!(cad.questions(), []);
+    only(&r, "RW-E158", "`one` and `two` share 10.5 mm^3, ");
+    let solids = r.solids.unwrap();
+    assert_eq!(solids.state, SolidsState::Done);
+    let m = &solids.meetings[0];
+    assert_eq!((solids.meetings.len(), m.how), (1, SolidMeets::Overlap));
+    assert!((m.volume.unwrap() - e.powi(3) / 2.0).abs() < 1e-14);
+    let x = s
+        .model
+        .components
+        .iter()
+        .find(|c| c.id == "one")
+        .unwrap()
+        .x_fore;
+    assert!((m.at.unwrap()[0] - x - 0.75 * e).abs() < 1e-8);
+    assert_eq!(s.report.status, rw_check::CheckStatus::Errors);
+
+    // The same finding is not new to the next edit, and one that is gone is
+    // resolved by the edit that did it.
+    let rename = json!([{ "op": "add", "path": "/name", "value": "Other" }]);
+    let out = patch(&mut s, rename).unwrap();
+    assert_eq!(out.delta.new_diagnostics, []);
+    assert_eq!(cad.questions(), []);
+    let away = json!([{ "op": "replace", "path": "/c/two/attach/offset", "value": "80 mm" }]);
+    let out = patch(&mut s, away).unwrap();
+    assert_eq!(out.delta.resolved_diagnostics, ["RW-E158@/c/one"]);
+    // Too far apart to ask about; only how it fits the tube there.
+    let fits = |c: &Call| match c {
+        Call::CheckSolids(c) => matches!(c.asks[..], [SolidAsk::BoreFit { .. }]),
+        _ => false,
+    };
+    let asked = cad.questions();
+    assert!(asked.iter().all(fits), "{asked:?}");
+    assert_eq!(found(&usual(&mut s)), []);
+
+    // The answers are kept: another session on these files asks nothing.
+    drop(s);
+    let mut s = open_with(&d, &cad);
+    patch(
+        &mut s,
+        json!([{ "op": "replace", "path": "/c/two/attach/offset", "value": half }]),
+    )
+    .unwrap();
+    assert_eq!(found(&usual(&mut s)).len(), 1);
+    assert_eq!(cad.questions(), []);
+    // What the project calls interference is its own.
+    patch(&mut s, setting("interference", json!("11 mm^3"))).unwrap();
+    let r = usual(&mut s);
+    assert_eq!(found(&r), []);
+    assert_eq!(r.solids.unwrap().meetings[0].how, SolidMeets::Contact);
+    let bad = patch(&mut s, setting("interference", json!("11 kg"))).unwrap();
+    let bad = bad.delta.new_diagnostics;
+    let unread = bad.iter().find(|d| d.code == "RW-E023").unwrap();
+    assert_eq!(unread.path.as_deref(), Some("/project/cad/interference"));
+}
+
+#[test]
+fn a_part_is_held_to_its_bore_and_to_the_clearance_of_the_project() {
+    let (_d, _, mut s) = project("so-fit", &[("a", cube("10 mm", ""))]);
+    patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+    let r = usual(&mut s);
+    assert_eq!(found(&r), []);
+    let fit = &r.solids.unwrap().fits[0];
+    let far = edge(10.0) * 2.0_f64.sqrt();
+    assert_eq!(
+        (fit.a.component.as_str(), fit.tube.as_str()),
+        ("one", "body")
+    );
+    assert!(
+        (fit.clearance.unwrap() - (0.0199 - far)).abs() < 1e-8,
+        "{fit:?}"
+    );
+    patch(&mut s, setting("clearance", json!("17 mm"))).unwrap();
+    only(
+        &usual(&mut s),
+        "RW-W154",
+        "`one` has 15.998 mm to the wall of `body`",
+    );
+
+    // A cube of 21.5 mm reaches past the wall with a corner.
+    patch(&mut s, setting("clearance", json!("0 mm"))).unwrap();
+    patch(
+        &mut s,
+        json!([{ "op": "add", "path": "/c/one/params", "value": { "length": "5000 mm" } }]),
+    )
+    .unwrap();
+    let r = usual(&mut s);
+    let got = found(&r);
+    assert_eq!(got[0].0, "RW-E158", "with the wall itself: {got:?}");
+    assert_eq!(got[1].0, "RW-E159");
+    let says = "`one` does not fit the bore of `body`: it reaches 10.569 mm beyond the wall";
+    assert!(got[1].1.starts_with(says), "{got:?}");
+}
+
+const HOLE: &str = r#"[[features]]
+id = "f2"
+name = "Wire hole"
+kind = "hole"
+place = "position"
+at = { point = "origin" }
+along = { axis = "z" }
+mouth = "simple"
+diameter = "4 mm"
+extent = "through_all"
+keep_clear = true
+"#;
+
+#[test]
+fn an_opening_that_is_to_be_kept_clear_is_looked_at() {
+    let parts = [
+        ("a", cube("10 mm", HOLE)),
+        (
+            "b",
+            cube(
+                "10 mm",
+                &HOLE.replace("keep_clear = true", "keep_clear = false"),
+            ),
+        ),
+    ];
+    let (_d, cad, mut s) = project("so-open", &parts);
+    let ops = json!([
+        material(),
+        add("one", "a", "60 mm"),
+        add("two", "b", "80 mm")
+    ]);
+    patch(&mut s, ops).unwrap();
+    let r = usual(&mut s);
+    assert_eq!(found(&r), []);
+    let open = r.solids.unwrap().openings;
+    assert_eq!(open.len(), 1, "the other one is not marked: {open:?}");
+    assert_eq!(
+        (open[0].face.as_str(), open[0].ends[0].covered),
+        ("f2/side", Some(false))
+    );
+    let near = json!([
+        { "op": "replace", "path": "/c/two/attach", "value": { "to": "body.fore" } },
+        { "op": "add", "path": "/c/two/mount", "value": {
+            "on": "one.fore", "frame": "fore", "offset": { "z": "4 mm" }
+        }}
+    ]);
+    patch(&mut s, near).unwrap();
+    let r = usual(&mut s);
+    let got = found(&r);
+    let covered = "the opening `f2/side` of `one`, which is to be kept clear, is covered by `two`";
+    let all = (got.iter()).all(|(c, m)| *c == "RW-W155" && m.starts_with(covered));
+    assert!(!got.is_empty() && all, "{got:?}");
+
+    // The hole of the other, for who asks.
+    cad.questions();
+    let asked = |part: &str, of: &str| DesignCheckIn {
+        part: Some(part.into()),
+        openings: vec![of.into()],
+        ..DesignCheckIn::default()
+    };
+    let r = check(&mut s, asked("b", "f2"));
+    let open = r.solids.unwrap().openings;
+    assert_eq!((open.len(), open[0].keep_clear), (1, false));
+    assert_eq!(open[0].a.component, "two");
+    assert_eq!(cad.questions().len(), 1);
+    // It is no part of the usual report.
+    assert_eq!(usual(&mut s).solids.unwrap().openings.len(), 1);
+    let alone = DesignCheckIn {
+        openings: vec!["f2".into()],
+        ..DesignCheckIn::default()
+    };
+    let e = s.execute(&Command::DesignCheck(alone), &ctx()).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::InvalidInput);
+    let e = s
+        .execute(&Command::DesignCheck(asked("b", "f9")), &ctx())
+        .unwrap_err();
+    assert!(e.message.contains("`b` has no round hole `f9`"), "{e:?}");
+}
+
+#[test]
+fn walls_and_sizes_are_held_to_the_printer() {
+    let (_d, _, mut s) = project("so-print", &[("a", cube("10 mm", ""))]);
+    patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+    assert_eq!(found(&usual(&mut s)), []);
+    patch(&mut s, setting("min_wall", json!("3 mm"))).unwrap();
+    only(
+        &usual(&mut s),
+        "RW-W156",
+        "the thinnest wall of `one` is 2.759 mm, between `start` and `end`, thinner than 3 mm",
+    );
+    patch(&mut s, setting("bed", json!(["2 mm", "2 mm", "2 mm"]))).unwrap();
+    only(
+        &usual(&mut s),
+        "RW-W157",
+        "`one` is 2.759 x 2.759 x 2.759 mm, larger than the 2 x 2 x 2 mm printer bed",
+    );
+    // What is bought is not printed.
+    patch(
+        &mut s,
+        json!([{ "op": "add", "path": "/c/one/mass", "value": "1 g" }]),
+    )
+    .unwrap();
+    assert_eq!(found(&usual(&mut s)), []);
+}
+
+#[test]
+fn what_cannot_be_checked_is_told_with_why() {
+    let broken = cube("10 mm", "").replace("double: solids", "double: solids\\ndouble: fail f1");
+    let (d, cad, mut s) = project("so-none", &[("a", broken)]);
+    patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+    let r = usual(&mut s);
+    let got = found(&r);
+    assert_eq!(got.len(), 2, "the fit and the walls: {got:?}");
+    for (code, message) in got {
+        assert_eq!(code, "RW-W158");
+        assert!(message.starts_with("not checked: "), "{message}");
+        assert!(
+            message.contains("feature `f1` of `a` does not build"),
+            "{message}"
+        );
+    }
+
+    // Without a worker the check is not a pass either, and the rest of it is
+    // there.
+    drop(s);
+    std::fs::remove_dir_all(d.path().join(".rw/parts")).unwrap();
+    let mut s = open_with(&d, &cad);
+    assert_eq!(
+        s.report.solids.as_ref().unwrap().state,
+        SolidsState::Pending
+    );
+    assert_eq!(found(&s.report), []);
+    cad.gone.store(true, Ordering::SeqCst);
+    let r = usual(&mut s);
+    assert_eq!(r.solids.as_ref().unwrap().state, SolidsState::Unavailable);
+    only(&r, "RW-W158", "not checked: the solids of the custom parts");
+    // An edit goes through, and nothing is said to have changed.
+    let rename = json!([{ "op": "add", "path": "/name", "value": "Other" }]);
+    let out = patch(&mut s, rename).unwrap();
+    assert_eq!(out.delta.new_diagnostics, []);
+    cad.gone.store(false, Ordering::SeqCst);
+    assert_eq!(found(&usual(&mut s)).len(), 2);
+}
+
+/// A person's edit does not wait; the check follows by itself.
+#[test]
+fn the_check_follows_an_edit_made_on_the_screen() {
+    let (_d, cad, mut s) = project("so-ui", &[("a", cube("10 mm", ""))]);
+    let ui = CallCtx {
+        origin: Origin::Ui,
+        ..ctx()
+    };
+    cad.questions();
+    let ops = json!([
+        material(),
+        add("one", "a", "60 mm"),
+        add("two", "a", "61 mm")
+    ]);
+    let out = patch_as(&mut s, ops, &ui).unwrap();
+    assert_eq!(cad.questions(), []);
+    assert_eq!(out.delta.new_diagnostics, []);
+    assert_eq!(
+        s.report.solids.as_ref().unwrap().state,
+        SolidsState::Pending
+    );
+    let s = shared(s);
+    let (tx, rx) = std::sync::mpsc::channel();
+    lock(&s).on_event(move |e| {
+        let _ = tx.send(e.uris.clone());
+    });
+    let filler = PartFiller::start(&s).unwrap();
+    let done = || found(&lock(&s).report).len() == 1;
+    assert!(wait_until(60_000, done));
+    assert_eq!(rx.recv().unwrap(), [crate::session::URI_CHECK]);
+    drop(s);
+    filler._thread.join().unwrap();
+}
+
+/// The project can be read, and changed, while solids are looked at.
+#[test]
+fn reads_are_answered_while_solids_are_checked() {
+    let (_d, cad, mut s) = project("so-reads", &[("a", cube("10 mm", ""))]);
+    patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+    let s = shared(s);
+    let other = s.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut tx = Some(tx);
+    *cad.asking.lock().unwrap() = Some(Box::new(move || {
+        let Some(tx) = tx.take() else { return };
+        let mut s = other.try_lock().expect("the session is free");
+        let read = s.execute(&Command::ModelGet(ModelGetIn::default()), &ctx());
+        tx.send(matches!(read, Ok(Response::ModelGet(_)))).unwrap();
+    }));
+    let cmd = |ops: Value| {
+        Command::ModelPatch(ModelPatchIn {
+            ops: serde_json::from_value(ops).unwrap(),
+            dry_run: false,
+            label: None,
+        })
+    };
+    // Values nobody has built: a row and then the solids, neither with the lock.
+    let ops = json!([{ "op": "add", "path": "/c/one/params", "value": { "length": "12 mm" } }]);
+    super::super::execute_shared(&s, &cmd(ops), &ctx()).unwrap();
+    assert!(rx.try_recv().unwrap());
+    *cad.asking.lock().unwrap() = None;
+}

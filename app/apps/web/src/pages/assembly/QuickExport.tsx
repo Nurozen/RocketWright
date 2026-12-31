@@ -20,6 +20,7 @@ import { Banner } from "../../ui/Banner.tsx";
 import { useMenuClose } from "../../ui/Menu.tsx";
 import { Phrases } from "../../ui/Phrases.tsx";
 import { latestWins, type LatestWins } from "../fabricate/dryRun.ts";
+import { documentOf, exportBasis } from "../fabricate/customPart.ts";
 import { approvedOut, bedFit, componentIndex, dryRunParams, EXPORT_CONFLICT, exportFileRequest, fileNamesOf, fitsParts, formatCards, formatReasons, primaryAction, requestKey, warningsOf, type DryState, type ExportOut, type ExportRefusal } from "../fabricate/model.ts";
 import { ExportWarning } from "../fabricate/ExportWarning.tsx";
 import { fetchPreview } from "../fabricate/previewFetch.ts";
@@ -103,8 +104,8 @@ export function clearQuickPictures(): void {
  * per part and model, so the format and instance choices ask nothing more.
  * Null until it lands, or when it cannot be made (the model thumbnail shows).
  */
-function useSolidPicture(client: RpcLike | null, projectId: string | null, id: string, count: number, hash: string | null, answered: boolean): { url: string | null; state: "loading" | "solid" | "model" } {
-  const params = useMemo(() => (projectId === null ? null : { projectId, ...quickRequest(id, { format: "stl", instances: count > 1 ? "one" : null }) }), [projectId, id, count]);
+function useSolidPicture(client: RpcLike | null, projectId: string | null, id: string, part: string | null, count: number, hash: string | null, answered: boolean): { url: string | null; state: "loading" | "solid" | "model" } {
+  const params = useMemo(() => (projectId === null ? null : { projectId, ...quickRequest(id, { format: "stl", instances: count > 1 ? "one" : null }, part) }), [projectId, id, part, count]);
   const key = params === null ? null : `quick|${requestKey(params, hash) ?? ""}`;
   const [shown, setShown] = useState<{ key: string | null; url: string | null; done: boolean }>({ key: null, url: null, done: false });
   useEffect(() => {
@@ -204,15 +205,16 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
   const { client, writeParts, refusal = null } = useContext(QuickExportContext);
   const close = useMenuClose();
   const projectId = useAppState(store, (s) => s.project.projectId);
-  const hash = useAppState(store, (s) => s.project.snapshot?.evaluated?.model_hash ?? null);
   const component = useAppState(store, (s) => s.project.snapshot?.evaluated?.components.find((c) => c.id === id));
+  const part = documentOf(component);
+  const hash = useAppState(store, (s) => exportBasis(s, part));
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const thumb = useAppState(store, (s) => s.thumbs.urls[thumbKey(id, "card")] ?? s.thumbs.urls[thumbKey(id)]);
   const count = instanceCount(component);
   // A host that takes one file at a time (a browser) starts a fin set on one fin: every fin is several files.
   const allRefused = count > 1 ? (refusal?.("stl", Array.from({ length: count }, (_, i) => `${id}-${i + 1}.stl`)) ?? null) : null;
   const [choice, setChoice] = useState<QuickChoice>(() => (allRefused !== null ? { ...QUICK_DEFAULT, instances: "one" } : QUICK_DEFAULT));
-  const request = useMemo(() => quickRequest(id, choice), [id, choice]);
+  const request = useMemo(() => quickRequest(id, choice, part), [id, choice, part]);
   const dry = useQuickDryRun(client, projectId, request, hash);
   const out = dry.out;
   const names = out === null ? [] : fileNamesOf(out);
@@ -220,7 +222,7 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
   const current = requestKey(request, hash);
   const action = primaryAction({ components: 1, dry, current, format: choice.format, exporting: false, refusal });
   const refused = out === null || dry.status !== "ready" ? null : (refusal?.(choice.format, names) ?? null);
-  const picture = useSolidPicture(client, projectId, id, count, hash, dry.status === "ready");
+  const picture = useSolidPicture(client, projectId, id, part, count, hash, dry.status === "ready");
   const blocked = writeParts === null ? "This build cannot write files." : null;
   const state = dry.status === "ready" ? "ready" : dry.status === "error" ? "error" : "computing";
   const summary = quickSummary(out);
@@ -230,7 +232,7 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
 
   const go = () => {
     // Only the finished answer to this request on the model as it is now names the files (finding A2).
-    const approved = approvedOut(dry, requestKey(request, store.getState().project.snapshot?.evaluated?.model_hash ?? null));
+    const approved = approvedOut(dry, requestKey(request, exportBasis(store.getState(), part)));
     if (action.disabled || blocked !== null || approved === null || projectId === null || writeParts === null) return;
     // Bound to `approved` (A3): a design change before the write refuses it, and nothing is written.
     const write = exportFileRequest(projectId, request, approved);
@@ -273,6 +275,11 @@ export function QuickExport({ store, id }: { store: AppStore; id: string }) {
         {settings !== null && (
           <p className="rw-qx__settings">
             <Phrases text={settings} />
+          </p>
+        )}
+        {component?.shape.type === "part" && Object.keys(component.shape.params ?? {}).length > 0 && (
+          <p className="rw-qx__note" data-testid="quick-export.own-values">
+            The rocket gives this part values of its own. The file has the part's own values.
           </p>
         )}
         {fit !== null && fit.fits && (

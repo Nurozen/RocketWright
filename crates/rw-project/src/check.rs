@@ -234,6 +234,8 @@ impl Checker for StaticCheckDouble {
             report: BTreeMap::new(),
             inputs: inputs.clone(),
             sim: None,
+            solids: None,
+            part: None,
         }
     }
 

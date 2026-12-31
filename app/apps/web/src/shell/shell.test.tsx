@@ -120,10 +120,12 @@ describe("BC0 polish (concept 01)", () => {
     expect(css).toMatch(/\.rw-step__name,\s*\.rw-step__date \{[^}]*overflow-wrap: anywhere;/);
     const narrow = /@container rw-steps \(max-width: 479\.98px\) \{[\s\S]*?\n\}\n/.exec(css)?.[0] ?? "";
     expect(narrow).toMatch(/\.rw-step__name,\s*\.rw-step__date \{[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
-    // Nor is there room for more than five steps: those keep one line each, and the strip scrolls.
+    // Nor is there room for more than five steps: those keep their whole label on one line, and the strip scrolls.
     const crowded = /\.rw-history__steps\[data-crowded="true"\] :is\(\.rw-step__name, \.rw-step__date\) \{[^}]*\}/.exec(css)?.[0] ?? "";
-    expect(crowded).toMatch(/white-space: nowrap;[^}]*text-overflow: ellipsis;/);
-    expect(css.replace(narrow, "").replace(crowded, "")).not.toMatch(/\.rw-step__(name|date)[^{]*\{[^}]*text-overflow: ellipsis;/);
+    expect(crowded).toMatch(/white-space: nowrap;/);
+    expect(css).toMatch(/\.rw-history__steps\[data-crowded="true"\] \{[^}]*overflow-x: auto;/);
+    expect(css.replace(narrow, "")).not.toMatch(/\.rw-step__(name|date)[^{]*\{[^}]*text-overflow: ellipsis;/);
+    expect(css).not.toMatch(/\[data-crowded="true"\] \.rw-step \{[^}]*max-width/);
     const strip = (n: number) => renderToStaticMarkup(<HistoryStrip steps={Array.from({ length: n }, (_, i) => ({ id: `s${i}`, number: i + 1, name: "Step", date: "" }))} currentStepId={null} />);
     expect(strip(5)).not.toContain("data-crowded");
     expect(strip(6)).toContain('data-crowded="true"');

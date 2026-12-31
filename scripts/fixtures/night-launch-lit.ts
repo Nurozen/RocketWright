@@ -46,6 +46,7 @@ import {
   type Expected,
   type PartGet,
 } from "./night-launch-parts.ts";
+import { assemblyProblems, shifted, swapped, type Placed } from "../bar/cad-score.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
@@ -131,11 +132,14 @@ interface Fixture {
   about: string;
   parts: Record<string, () => string>;
   placed: readonly Placement[];
+  /** What `rocketwright.toml` ends with. */
+  settings?: string;
 }
 
 export const FIXTURES: Record<string, Fixture> = {
   "night-launch-lit": {
     about: "The night-launch rocket with its light: a carrier with four strips of LEDs in the\nclear payload section, and the electronics sled in the bay below.",
+    settings: '\n# The thinnest web of the carrier is 0.77 mm.\n[cad]\nmin_wall = "0.7 mm"\n',
     parts: { sled: partText.sled, carrier: () => carrier(true), light_strip: () => lights(true), led: () => lights(false) },
     placed: [
       SLED,
@@ -184,6 +188,14 @@ function rwIn(rw: string, project: string, args: readonly string[]): string {
   return r.stdout;
 }
 
+/** What `rw check` finds. Without a kernel it says that the solids were not checked (RW-W158), and that alone is as it should be. */
+function checkProblems(rw: string, project: string, kernel: boolean): string[] {
+  const r = spawnSync(rw, ["-C", project, "check", "--json"], { encoding: "utf8", maxBuffer: 1 << 28 });
+  if (!r.stdout) throw new Error(`rw check: ${r.stderr || String(r.error)}`);
+  const { diagnostics } = JSON.parse(r.stdout) as { diagnostics: { code: string; severity: string; message: string }[] };
+  return diagnostics.filter((d) => d.severity !== "info" && (kernel || d.code !== "RW-W158")).map((d) => `rw check: ${d.code} ${d.message}`);
+}
+
 /** Makes the fixture at `dir` with the product, and has its parts built when `build`. */
 export function makeFixture(rw: string, name: string, dir: string, build: boolean): void {
   const f = FIXTURES[name]!;
@@ -193,7 +205,7 @@ export function makeFixture(rw: string, name: string, dir: string, build: boolea
   for (const [id, text] of Object.entries(f.parts)) writeFileSync(partFile(history, id), text());
   const about = `${f.about.split("\n").map((l) => `# ${l}\n`).join("")}`;
   const settings = join(history, "rocketwright.toml");
-  writeFileSync(settings, about + readFileSync(settings, "utf8").replace(/^(#.*\n)+/, ""));
+  writeFileSync(settings, about + readFileSync(settings, "utf8").replace(/^(#.*\n)+/, "") + (f.settings ?? ""));
   for (const p of f.placed) rwIn(rw, history, ["call", "part_place", JSON.stringify(p)]);
   if (build) rwIn(rw, history, ["part", "build"]);
   cpSync(history, dir, { recursive: true, filter: (p) => !/\/(\.rw|renders|runs|out)$/.test(p) });
@@ -305,6 +317,38 @@ export function differences(a: unknown, b: unknown, where = ""): string[] {
   return a === b ? [] : [`${where}: ${JSON.stringify(a)}, now ${JSON.stringify(b)}`];
 }
 
+/** The rocket and its payload section as one STEP file each: every solid by its name and in its place, and a file in which two have changed names, or all are moved to the nose tip, is told from it. */
+function assembled(rw: string, project: string, judge: boolean): string[] {
+  const { components } = (JSON.parse(rwIn(rw, project, ["eval", "--json"])) as { model: { components: Placed[] } }).model;
+  const written = (name: string, more: readonly string[]) => {
+    const file = join(project, "out", name);
+    const o = JSON.parse(rwIn(rw, project, ["export", "step", file, "--assembly", ...more, "--json"])) as { files: { component_ids: string[] }[] };
+    return { file, text: readFileSync(file, "utf8"), ids: o.files[0]!.component_ids };
+  };
+  mkdirSync(join(project, "out"), { recursive: true });
+  const whole = written("rocket.step", []);
+  const bad = assemblyProblems(whole.text, components, whole.ids);
+  const parts = components.filter((c) => c.shape.type === "part").map((c) => c.id);
+  bad.push(...parts.filter((id) => !whole.ids.includes(id)).map((id) => `${id} is not in the STEP file of the rocket`));
+  if (["carrier", "light_strip"].every((id) => parts.includes(id))) {
+    const section = ["payload_tube", "carrier", "light_strip"];
+    const { file, text } = written("payload.step", section.flatMap((id) => ["--component", id]));
+    bad.push(...assemblyProblems(text, components, section));
+    const fore = components.find((c) => c.id === "payload_tube")!.x_fore * 1000;
+    const planted: [string, string][] = [
+      ["the names of the tube and the carrier swapped", swapped(text, "payload_tube", "carrier")],
+      ["the names of two strips swapped", swapped(text, "light_strip-1", "light_strip-2")],
+      ["the section moved to the nose tip", shifted(text, -fore)],
+    ];
+    for (const [what, wrong] of planted) if (wrong === text || !assemblyProblems(wrong, components, section).length) bad.push(`nothing is found in a file with ${what}`);
+    if (judge) {
+      const r = spawnSync(join(REPO_ROOT, "tests/bar/cad/judge.sh"), ["--gold", "light-assembly", "--step", file], { encoding: "utf8" });
+      if (r.status !== 0) bad.push(`the payload section: the judge: ${`${r.stdout}${r.stderr}`.trim() || String(r.error)}`);
+    }
+  }
+  return bad;
+}
+
 /** The bar's judge on what the product exports of one part, in the forms the brief asks for. */
 function judged(rw: string, project: string, id: string): string[] {
   const files = ["step", "stl", "3mf"].map((format) => {
@@ -342,7 +386,7 @@ export function check(rw: string | undefined, judge = false): { problems: string
       const listed = JSON.parse(rwIn(rw, project, ["part", "list", "--json"])) as { parts: { id: string; state?: string; status?: string }[] };
       bad(Object.keys(f.parts).filter((id) => !listed.parts.some((p) => p.id === id && (p.state ?? p.status) === "current")).map((id) => `${id} is not current: ${JSON.stringify(listed.parts.find((p) => p.id === id))}`));
       bad(placeProblems((JSON.parse(rwIn(rw, project, ["eval", "--json"])) as { model: Evaluated }).model, name));
-      rwIn(rw, project, ["check", "--strict"]);
+      bad(checkProblems(rw, project, kernel));
       said.push(`${name}: ${f.placed.map((p) => p.part).join(", ")} placed as in the brief`);
 
       // The same made again.
@@ -352,6 +396,8 @@ export function check(rw: string | undefined, judge = false): { problems: string
         const [had, has] = [filesOf(project), filesOf(again)];
         bad([...new Set([...had, ...has])].filter((p) => p !== LOCK && (!had.includes(p) || !has.includes(p) || readFileSync(join(project, p), "utf8") !== readFileSync(join(again, p), "utf8"))).map((p) => `${p} is not what the script writes`));
         bad(differences(toml(join(project, LOCK)), toml(join(again, LOCK))).map((d) => `the lock: ${d}`));
+        // After the comparisons: this writes its exports into the project.
+        bad(assembled(rw, project, judge));
       }
       for (const id of Object.keys(f.parts)) {
         const want = LIT_EXPECTED[id]!;

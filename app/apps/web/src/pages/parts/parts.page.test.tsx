@@ -157,6 +157,16 @@ describe("the document list", () => {
     expect((q("part-delete.confirm") as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("opens Fabricate on the part its menu exports", async () => {
+    const { store } = await open();
+    await click(qa("parts.tab")[1]);
+    await settle();
+    await click(q("parts.menu"));
+    await click(menuItem("Export…"));
+    expect(store.getState().ui.page).toBe("fabricate");
+    expect(store.getState().fabricate).toMatchObject({ part: "sled", components: [], previous: expect.any(String) });
+  });
+
   it("says a refusal where it was asked for: in the dialog, else over the view", async () => {
     const { world } = await open();
     world.edit = () => refused(["there is a part `part_1` already"]);

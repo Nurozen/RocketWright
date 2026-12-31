@@ -64,9 +64,16 @@ export function HistoryStrip({
   // With more than there is room for, the step that is on show is in sight, and the newest while that is it.
   useEffect(() => {
     const el = list.current;
-    const step = el?.querySelector<HTMLElement>('[aria-current="step"]') ?? el?.querySelector<HTMLElement>(".rw-step:last-child");
-    if (el == null || step == null || !crowded) return;
-    el.scrollLeft = Math.max(0, step.offsetLeft + step.offsetWidth - el.offsetLeft - el.clientWidth);
+    if (el === null || !crowded) return;
+    const show = () => {
+      const step = el.querySelector<HTMLElement>('[aria-current="step"]') ?? el.querySelector<HTMLElement>(".rw-step:last-child");
+      if (step !== null) el.scrollLeft = Math.max(0, step.offsetLeft + step.offsetWidth - el.offsetLeft - el.clientWidth);
+    };
+    show();
+    // Whatever the window's width becomes.
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(show);
+    ro?.observe(el);
+    return () => ro?.disconnect();
   }, [crowded, steps.length, currentStepId]);
   useEffect(() => {
     if (!menu) return;

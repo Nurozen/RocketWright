@@ -109,6 +109,8 @@ impl Session {
 
         if !dry_run {
             self.require_writable()?;
+            // The commit comes after the file, and says so if there is none.
+            let _ = self.copy_before_turn(ctx);
             if existing.is_none() {
                 fsutil::write_atomic(&dest, &bytes).map_err(|e| io_err(&plan.path, e))?;
             }

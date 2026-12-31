@@ -136,8 +136,16 @@ fn listed(v: &Value) -> String {
 }
 
 /// `rw part get <part> [--feature <f>] [--outline]`.
-pub fn get(opts: &Opts, part: &str, feature: Option<String>, outline: bool) -> CmdResult {
-    let args = given(json!({ "part": part, "feature": feature, "outline": outline }));
+pub fn get(
+    opts: &Opts,
+    part: &str,
+    feature: Option<String>,
+    outline: bool,
+    meshes: bool,
+) -> CmdResult {
+    let args = json!({ "part": part, "feature": feature, "outline": outline,
+        "meshes": meshes.then_some(true) });
+    let args = given(args);
     let v = opts.call("part_get", args, None)?;
     let mut lines = vec![format!(
         "{} ({part}): {}",
@@ -387,11 +395,15 @@ pub fn measure(
 }
 
 /// `rw part help [<topic>]`. It needs no project.
-pub fn help(topic: Option<String>) -> CmdResult {
-    let out = rw_project::session::part_help(&PartHelpIn { topic })?;
+pub fn help(topic: Option<String>, schema: bool) -> CmdResult {
+    let out = rw_project::session::part_help(&PartHelpIn { topic, schema })?;
     let v = serde_json::to_value(&out).map_err(|e| usage(e.to_string()))?;
     let mut lines = vec![out.summary];
-    for (title, topics) in [("kinds of feature", &out.kinds), ("ops", &out.ops)] {
+    for (title, topics) in [
+        ("kinds of feature", &out.kinds),
+        ("ops", &out.ops),
+        ("other topics", &out.topics),
+    ] {
         if !topics.is_empty() {
             lines.push(format!("{title}:"));
             let rows: Vec<Vec<String>> = (topics.iter())
@@ -400,6 +412,7 @@ pub fn help(topic: Option<String>) -> CmdResult {
             lines.push(table(&rows));
         }
     }
+    lines.extend(out.fields.iter().map(|f| format!("  {f}")));
     lines.extend(out.notes.iter().cloned());
     for (title, x) in [("schema", &out.schema), ("example op", &out.example)] {
         if let Some(x) = x {

@@ -133,6 +133,13 @@ enum Cmd {
         /// `path=value` overrides (not written).
         #[arg(long = "set")]
         set: Vec<String>,
+        /// Only what involves this custom part.
+        #[arg(long)]
+        part: Option<String>,
+        /// A hole of the part to look at from both ends (repeat it): the id of
+        /// its feature, or the name of its round face.
+        #[arg(long = "opening", requires = "part")]
+        openings: Vec<String>,
     },
     /// Render a view to renders/<config>.<view>.png.
     Render {
@@ -181,6 +188,11 @@ enum Cmd {
     History {
         #[command(subcommand)]
         what: HistoryCmd,
+    },
+    /// Copies of the project from before an agent's turns.
+    Snapshot {
+        #[command(subcommand)]
+        what: SnapshotCmd,
     },
     /// Motors (generic curves and lib/motors).
     Motor {
@@ -239,9 +251,14 @@ enum Cmd {
         /// Export this component as a part, a closed solid in mm (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
-        /// Export this custom part by itself, where it was drawn (stl, 3mf, step).
+        /// Export this custom part by itself, where it was drawn (stl, 3mf, step;
+        /// dxf and svg when it is flat).
         #[arg(long, value_name = "ID", conflicts_with = "components")]
         part: Option<String>,
+        /// One STEP file of the components, or of the whole rocket: every solid by
+        /// name where the rocket has it, custom parts among them (step only).
+        #[arg(long, conflicts_with = "part")]
+        assembly: bool,
         /// Also export the parts mounted on and inside each component.
         #[arg(long)]
         children: bool,
@@ -256,7 +273,7 @@ enum Cmd {
         /// frame. A custom part (--part) is always where it was drawn (`design`).
         #[arg(long, value_name = "print|design", value_parser = ["print", "design"])]
         placement: Option<String>,
-        /// Largest gap between a curve and its facets, for stl and 3mf (default
+        /// Largest gap between a curve and its facets, for all but step (default
         /// 0.01mm; 0.02mm for a custom part, --part).
         #[arg(long, value_name = "LENGTH")]
         tolerance: Option<String>,
@@ -372,6 +389,21 @@ enum HistoryCmd {
         /// term's CNa and CP change (which component a change came from).
         #[arg(long)]
         breakdown: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SnapshotCmd {
+    /// List the copies, the newest first.
+    List,
+    /// Put the project back as it is in a copy, as one step of the history.
+    Restore {
+        id: String,
+        #[arg(long)]
+        dry_run: bool,
+        /// Custom parts the copy does not have may be deleted.
+        #[arg(long)]
+        confirm_delete: bool,
     },
 }
 
@@ -499,6 +531,9 @@ enum PartCmd {
         /// changed, by the names `rw part edit` takes.
         #[arg(long)]
         outline: bool,
+        /// Make its mesh files again if they are gone from this computer.
+        #[arg(long)]
+        meshes: bool,
     },
     /// What can be named on a part: faces, edges, corners, bodies, profiles
     /// and frames.
@@ -574,7 +609,12 @@ enum PartCmd {
     Place(#[command(flatten)] Box<cmd::place::Place>),
     /// The kinds of feature and the ops of `rw part edit`; with a topic, its
     /// fields and an example.
-    Help { topic: Option<String> },
+    Help {
+        topic: Option<String>,
+        /// Print the JSON Schema of the kind or op as well
+        #[arg(long)]
+        schema: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -709,7 +749,12 @@ fn main() -> ExitCode {
             config,
             variant,
             set,
-        } => cmd::check::check(&opts, strict, sim, config, variant, &set),
+            part,
+            openings,
+        } => {
+            let of = part.as_deref().map(|p| (p, &*openings));
+            cmd::check::check(&opts, strict, sim, config, variant, &set, of)
+        }
         Cmd::Render {
             view,
             config,
@@ -752,6 +797,14 @@ fn main() -> ExitCode {
                 visual,
                 breakdown,
             } => cmd::history::compare(&opts, &a, &b, visual, breakdown),
+        },
+        Cmd::Snapshot { what } => match what {
+            SnapshotCmd::List => cmd::snapshot::list(&opts),
+            SnapshotCmd::Restore {
+                id,
+                dry_run,
+                confirm_delete,
+            } => cmd::snapshot::restore(&opts, &id, dry_run, confirm_delete),
         },
         Cmd::Motor { what } => match what {
             MotorCmd::Search {
@@ -813,7 +866,8 @@ fn main() -> ExitCode {
                 part,
                 feature,
                 outline,
-            } => cmd::part::get(&opts, &part, feature, outline),
+                meshes,
+            } => cmd::part::get(&opts, &part, feature, outline, meshes),
             PartCmd::Names {
                 part,
                 kind,
@@ -864,7 +918,7 @@ fn main() -> ExitCode {
                 imgsize,
             } => cmd::part::render(&opts, &part, view, &look, imgsize.as_deref()),
             PartCmd::Place(p) => cmd::place::place(&opts, &p),
-            PartCmd::Help { topic } => cmd::part::help(topic),
+            PartCmd::Help { topic, schema } => cmd::part::help(topic, schema),
         },
         Cmd::Cad { what } => match what {
             CadCmd::Doctor => cmd::cad::doctor(),
@@ -891,6 +945,7 @@ fn main() -> ExitCode {
             allow_outside,
             components,
             part,
+            assembly,
             children,
             merge,
             instances,
@@ -911,6 +966,7 @@ fn main() -> ExitCode {
                 allow_outside,
                 components,
                 part,
+                assembly,
                 children,
                 merge,
                 instances,

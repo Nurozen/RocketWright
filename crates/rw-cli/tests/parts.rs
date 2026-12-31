@@ -26,6 +26,7 @@ fn part_with(worker: &str, project: &Path, args: &[&str], code: i32) -> Output {
         .unwrap()
         .env("RW_CLOCK", "2026-10-16T12:00:00Z")
         .env("RW_CAD_WORKER", worker)
+        .env("RW_USER_DATA_DIR", user_data(project))
         .env_remove("RW_TEST_HOOKS")
         .arg("--project")
         .arg(project)
@@ -41,6 +42,10 @@ fn part_with(worker: &str, project: &Path, args: &[&str], code: i32) -> Output {
         stderr(&o)
     );
     o
+}
+
+fn printed(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
 }
 
 fn rw_ok(project: &Path, args: &[&str]) -> Output {
@@ -781,4 +786,136 @@ fn a_picture_says_nothing_to_the_window() {
         assert_eq!(said(&mut s, tool, args), [] as [Value; 0], "{tool}");
     }
     assert!(s.stop().success());
+}
+
+/// A person and an agent on one part: the app hears of an agent's edit as it
+/// begins and ends, tells of a person's draft, and puts the project back as it
+/// was before the agent's turn; none of it is an agent's to call.
+#[test]
+fn the_app_follows_an_agents_turn_and_can_go_back_before_it() {
+    let p = project_with_tube();
+    let mut s = sidecar(&p.0, &worker());
+    let agent = json!({"lecturn/context": {"projectId": "p1", "threadId": "t-7", "workspaceRoot": "/w", "turnId": "u1"},
+        "lecturn/approval": {"approved": true}});
+    let height = |s: &mut Sidecar, mm: u32| {
+        let args = json!({"part": "tube",
+            "ops": [{"op": "set_param", "name": "height", "value": format!("{mm} mm")}]});
+        let call = json!({"name": "part_edit", "arguments": args, "_meta": agent});
+        s.rpc.result("tools/call", call)["structuredContent"].clone()
+    };
+    let writing = |s: &mut Sidecar| {
+        let r = s
+            .rpc
+            .result("resources/read", json!({"uri": "rw://project/writing"}));
+        serde_json::from_str::<Value>(r["contents"][0]["text"].as_str().unwrap()).unwrap()
+    };
+    s.rpc.result(
+        "resources/subscribe",
+        json!({"uri": "rw://project/writing"}),
+    );
+    assert_eq!(writing(&mut s), json!([]));
+    assert_eq!(
+        s.rpc.ok("snapshot_list", json!({})),
+        json!({"snapshots": []})
+    );
+
+    let listed = s.rpc.result("tools/list", json!({})).to_string();
+    for name in ["part_draft", "snapshot_list", "snapshot_restore"] {
+        assert!(!listed.contains(name), "{name} is listed");
+        let call = json!({"name": name, "arguments": {}, "_meta": agent});
+        let e = s.rpc.call("tools/call", call);
+        assert_eq!(e["error"]["message"], format!("unknown tool `{name}`"));
+    }
+
+    // Nobody has the part open; the edit is announced as it begins and ends.
+    let out = height(&mut s, 30);
+    assert_eq!(out["draft_open"], false, "{out}");
+    let told = s
+        .rpc
+        .notifications("notifications/resources/updated", Duration::from_secs(1));
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(writing(&mut s), json!([]));
+
+    assert_eq!(
+        s.rpc.ok("part_draft", json!({"parts": ["tube"]})),
+        json!({"parts": ["tube"]})
+    );
+    let out = height(&mut s, 40);
+    assert_eq!(out["draft_open"], true, "{out}");
+    assert!(out["summary"].as_str().unwrap().contains("not saved"));
+
+    // The drafts go with the window that told of them.
+    let line = std::os::unix::net::UnixStream::connect(p.socket()).unwrap();
+    let copy = || line.try_clone().unwrap();
+    let mut window = Rpc::new(Box::new(copy()), Box::new(copy()));
+    window.initialize("2025-11-25");
+    window.ok("part_draft", json!({"parts": ["tube"]}));
+    line.shutdown(std::net::Shutdown::Both).unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    let mut mm = 41;
+    while height(&mut s, mm)["draft_open"] == true {
+        assert!(Instant::now() < until, "the draft is still open");
+        mm += 1;
+    }
+    height(&mut s, 40);
+
+    // One copy for the turn, from before its first write.
+    let copies = s.rpc.ok("snapshot_list", json!({}));
+    let copies = copies["snapshots"].as_array().unwrap();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(copies[0]["thread"], "t-7");
+    let id = copies[0]["id"].as_str().unwrap();
+    let said = rw_ok(&p.0, &["snapshot", "list"]);
+    assert!(String::from_utf8_lossy(&said.stdout).starts_with(id));
+    let doc = |p: &TempProject| std::fs::read_to_string(p.0.join("parts/tube.part.toml")).unwrap();
+    assert!(doc(&p).contains("40 mm"));
+    let back = s.rpc.ok("snapshot_restore", json!({"id": id}));
+    assert!(back["step"].is_string(), "{back}");
+    assert!(doc(&p).contains("20 mm") && !doc(&p).contains("40 mm"));
+    s.stop();
+
+    // With no sidecar the command line does it, and the copy stays.
+    rw_ok(&p.0, &["snapshot", "restore", id, "--dry-run"]);
+    let none = &["snapshot", "restore", "nope", "--json"];
+    let none = json_error(&part_with(&worker(), &p.0, none, 1));
+    assert_eq!(none["code"], "not_found", "{none}");
+}
+
+/// A rocket without a diameter is an error the part has nothing to do with: the
+/// edit is fine, and what makes the exit code 1 is said.
+#[test]
+fn an_edit_beside_older_errors_says_why_it_exits_1() {
+    let p = TempProject::fixture("fixtures/simple");
+    std::fs::write(p.0.join("rocket.rw.toml"), "name = \"Empty\"\n").unwrap();
+    let ops = tube().to_string();
+    let dry = part_with(
+        &worker(),
+        &p.0,
+        &["part", "edit", "tube", &ops, "--dry-run"],
+        1,
+    );
+    let text = printed(&dry);
+    assert!(
+        text.contains("exit 1: the model has errors, all of them from before"),
+        "{text}"
+    );
+    let o = part_with(&worker(), &p.0, &["part", "edit", "tube", &ops], 1);
+    let text = printed(&o);
+    assert!(
+        text.contains("RW-E100") && text.contains("as it did before this edit"),
+        "{text}"
+    );
+    // A length has its unit, as everywhere, and a hint is in the form of an op.
+    let bare = r#"[{"op":"set_param","name":"height","value":20}]"#;
+    let o = part_with(&worker(), &p.0, &["part", "edit", "tube", bare], 1);
+    let text = printed(&o);
+    assert!(text.contains("unit") && text.contains("54 mm"), "{text}");
+    let form =
+        r#"[{"op":"add_feature","feature":{"kind":"fillet","edges":["x"],"radius":"1 mm"}}]"#;
+    let o = part_with(&worker(), &p.0, &["part", "edit", "tube", form], 1);
+    let text = printed(&o);
+    assert!(
+        text.contains(r#"{ "edge": "...", "label": "..." }"#),
+        "{text}"
+    );
 }

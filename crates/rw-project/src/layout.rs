@@ -415,6 +415,7 @@ mod tests {
         let ctx = rw_api::CallCtx {
             origin: rw_api::Origin::Cli,
             thread: None,
+            turn: None,
             tool_call: None,
             label: None,
         };

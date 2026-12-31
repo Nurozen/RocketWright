@@ -24,17 +24,24 @@
 //! nothing: nothing is written before every result is there.
 
 mod ask;
+mod assembly;
+mod check;
 mod edit;
 mod export;
 mod fill;
 mod find;
+mod flat;
 mod guard;
+mod help;
 mod ops;
 mod picture;
 mod place;
 mod read;
 mod rocket;
 mod settle;
+mod shapes;
+mod solids;
+mod step;
 #[cfg(test)]
 mod tests;
 
@@ -43,24 +50,27 @@ use std::sync::Arc;
 
 use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, MutationOut, Origin, Response};
 use rw_model::diag::Diagnostic;
-use rw_model::parts::{self, PartLock, Rocket};
+use rw_model::parts::{self, FaceUse, PartLock, Rocket};
 use rw_model::source::{PART_LOCK, SourceKind, source_kind};
 use rw_model::{EvalOptions, EvalShape, EvaluatedModel, PartRow, PartStatus, PlacedPart};
 use rw_part::document::path_of;
 use rw_part::worker::{Call, FeatureStatus, PartBuilt};
 use serde_json::Value;
 
-use super::{Session, SharedSession, err, with_hint};
+use super::coedit::Writing;
+use super::{Session, SharedSession, URI_WRITING, err, with_hint};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService, api_error};
 use crate::store::{self, TomlStore};
 
 pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
+pub use help::part_help;
 pub use picture::{PartPicture, Scene, part_picture_shared};
-pub use read::part_help;
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
-use settle::{Fault, Kernel, Wanted, settle};
+use settle::{Fault, Kernel, Wanted, no_such_face, settle};
+pub(super) use solids::{AskedOpenings, comparable};
+pub(super) use step::steps;
 
 /// How often a command is worked out again because the project changed while
 /// its parts were built.
@@ -100,8 +110,9 @@ impl Parts {
 enum Missing {
     /// Commits without its row and says so.
     Leave,
-    /// Fails and leaves a ticket.
-    Ask(CadRole),
+    /// Fails and leaves a ticket. `meshes`: for the mesh files of a part that
+    /// is built too, when they are wanted and gone.
+    Ask { role: CadRole, meshes: bool },
 }
 
 /// How a commit treats the parts it touches.
@@ -146,6 +157,8 @@ pub(crate) struct BuildTicket {
     cad: Arc<dyn CadService>,
     cache: Arc<PartCache>,
     role: CadRole,
+    /// Only for meshes the command can do without.
+    spare: bool,
 }
 
 enum Task {
@@ -159,6 +172,9 @@ enum Task {
     },
     /// Anything else, answered into the cache under `asked`.
     Ask { asked: String, call: Box<Call> },
+    /// How solids meet and fit. One that ends in a fault is an answer too: it
+    /// was not checked.
+    Solids(Vec<solids::Question>),
 }
 
 impl std::fmt::Debug for BuildTicket {
@@ -197,6 +213,14 @@ impl BuildTicket {
                 self.cache.keep_answer(&asked, Arc::new(answer));
                 Ok(())
             }
+            Task::Solids(questions) => {
+                let kernel = Kernel {
+                    cache: &self.cache,
+                    pin: self.cad.kernel_pin(),
+                    worker: Some((self.cad.as_ref(), self.role)),
+                };
+                (solids::answer(questions, &kernel)).map_err(|error| Fault { part: None, error })
+            }
         }
     }
 }
@@ -223,11 +247,14 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         | Command::PartPlace(_)
         | Command::ComponentRemove(_)
         | Command::ComponentMove(_) => Some(OnFault::LeaveIfUnavailable),
-        Command::HistoryRestore(_) => Some(OnFault::Leave),
+        Command::HistoryRestore(_) | Command::SnapshotRestore(_) => Some(OnFault::Leave),
+        // What is not checked is in the report.
+        Command::DesignCheck(_) => Some(OnFault::Leave),
+        Command::PartGet(i) if i.meshes => Some(OnFault::Leave),
         Command::PartEdit(_) | Command::PartNames(_) | Command::PartMeasure(_) => {
             Some(OnFault::Refuse)
         }
-        Command::ExportFile(i) if i.part.is_some() => Some(OnFault::Refuse),
+        Command::ExportFile(i) if i.part.is_some() || i.assembly => Some(OnFault::Refuse),
         _ => None,
     }
 }
@@ -264,8 +291,9 @@ fn drive<T>(
     let mut planned: Option<String> = None;
     let mut asked: BTreeSet<String> = BTreeSet::new();
     let mut moves = 0;
+    let mut meshes = true;
     loop {
-        let ticket = match attempt(Missing::Ask(role)) {
+        let ticket = match attempt(Missing::Ask { role, meshes }) {
             Attempt::Done(r) => return r,
             Attempt::Build(t) => t,
         };
@@ -274,6 +302,10 @@ fn drive<T>(
             None => {}
             // One command may need several things, one after another.
             Some(before) if before == ticket.revision && !again => {}
+            Some(before) if before == ticket.revision && ticket.spare => {
+                meshes = false;
+                continue;
+            }
             Some(before) if before == ticket.revision => {
                 return Err(err(
                     ApiErrorCode::Internal,
@@ -294,7 +326,12 @@ fn drive<T>(
                 asked = BTreeSet::from([ticket.what.clone()]);
             }
         }
+        let spare = ticket.spare;
         let Err(fault) = ticket.build() else { continue };
+        if spare {
+            meshes = false;
+            continue;
+        }
         let leave = match on_fault {
             OnFault::Refuse => false,
             OnFault::LeaveIfUnavailable => fault.is_unavailable(),
@@ -333,6 +370,7 @@ pub fn execute_answered(
     ctx: &CallCtx,
     answer: Option<&Preflight>,
 ) -> Result<Response, ApiError> {
+    let _writing = Writing::begin(session, cmd, ctx);
     match replayable(cmd) {
         Some(f) => drive(f, role_of(ctx), |m| {
             lock(session).attempt(m, |s| {
@@ -547,23 +585,19 @@ impl Session {
         let mut rocket = Rocket::new(self.library.eval_sources(next.sources()), model);
         self.keep_held(next, &mut rocket, rules);
         let wanted = self.wanted(next, &rocket, rules);
-        let kernel = Kernel {
-            cache: &self.parts.cache,
-            pin: self.cad.kernel_pin(),
-            worker: None,
-        };
-        let left = settle(next, &mut rocket, &wanted, &kernel)?;
+        let left = settle(next, &mut rocket, &wanted, &self.at_hand())?;
         if !left.is_empty()
-            && let Missing::Ask(role) = self.parts.missing
+            && let Missing::Ask { role, .. } = self.parts.missing
             && !self.unfinished
         {
             if !dry_run {
                 self.require_writable()?;
             }
             let uses = rocket.uses(next.lock());
-            let what: Vec<String> = (left.iter())
-                .filter_map(|id| rocket.part(next.lock(), uses.get(id)?).0.key)
-                .collect();
+            let rows = (left.iter()).filter_map(|id| rocket.part(next.lock(), uses.get(id)?).0.key);
+            let faces = rocket.faces().into_iter();
+            let faces = faces.filter(|u| left.contains(&u.id())).map(|u| u.key);
+            let what: Vec<String> = rows.chain(faces).collect();
             self.parts.ticket = Some(Box::new(BuildTicket {
                 revision: self.project_revision(),
                 what: format!("rows {}", what.join(" ")),
@@ -576,6 +610,7 @@ impl Session {
                 cad: self.cad.clone(),
                 cache: self.parts.cache.clone(),
                 role,
+                spare: false,
             }));
             return Err(err(ApiErrorCode::Internal, "parts have to be built first"));
         }
@@ -589,6 +624,13 @@ impl Session {
             model.parts = rocket.parts(next.lock());
         }
         let mut said = warnings(&left, rules);
+        if *rules == PartRules::Edit {
+            said.extend(
+                self.faces_not_there(next.lock(), &rocket)
+                    .into_iter()
+                    .map(|(_, why)| why),
+            );
+        }
         if is_placed && *rules == PartRules::Edit {
             said.extend(self.newly_failed(model));
         }
@@ -641,7 +683,8 @@ impl Session {
     }
 
     /// What a commit has to bring rows for: everything it leaves pending that
-    /// was not so before.
+    /// was not so before, and the parts an edit puts into the rocket, which
+    /// may have waited since the project was opened with nobody to build them.
     fn wanted(&self, next: &TomlStore, rocket: &Rocket, rules: &PartRules) -> Wanted {
         match rules {
             PartRules::Fill(id) => Wanted::Only(BTreeSet::from([id.clone()])),
@@ -649,19 +692,65 @@ impl Session {
             PartRules::Edit | PartRules::Restore => {
                 let plain = self.model.parts.iter();
                 let plain = plain.map(|(id, p)| (id.clone(), p.status, p.key.as_ref()));
-                let placed = placed(&self.model)
+                let in_rocket = placed(&self.model)
                     .map(|(_, p)| (parts::used_by(p).id(), p.status, p.key.as_ref()));
-                let waited: BTreeMap<String, &String> = (plain.chain(placed))
+                let waited: BTreeMap<String, &String> = (plain.chain(in_rocket))
                     .filter(|(_, status, _)| *status == PartStatus::Pending)
                     .filter_map(|(id, _, key)| Some((id, key?)))
                     .collect();
+                let had: BTreeSet<(&str, String)> = (placed(&self.model))
+                    .map(|(c, p)| (c, parts::used_by(p).id()))
+                    .collect();
+                let put_in: BTreeSet<String> = (rocket.placed())
+                    .map(|(c, p)| (c.id.as_str(), parts::used_by(p).id()))
+                    .filter(|p| *rules == PartRules::Edit && !had.contains(p))
+                    .map(|(_, used)| used)
+                    .collect();
                 let still = (rocket.uses(next.lock()).into_iter()).filter(|(id, used)| {
-                    (waited.get(id))
-                        .is_some_and(|k| rocket.part(next.lock(), used).0.key.as_ref() == Some(*k))
+                    !put_in.contains(id)
+                        && (waited.get(id)).is_some_and(|k| {
+                            rocket.part(next.lock(), used).0.key.as_ref() == Some(*k)
+                        })
                 });
-                Wanted::AllBut(still.map(|(id, _)| id).collect())
+                let known = self.store.lock();
+                let before: BTreeSet<_> = (self.rocket().faces().into_iter())
+                    .filter(|u| known.face(&u.component, &u.face, &u.key).is_none())
+                    .collect();
+                // A mount somebody has just made is wanted, whoever else waits for
+                // the same face.
+                let mounts = |m: &EvaluatedModel| -> BTreeSet<String> {
+                    (placed(m).filter(|(_, p)| p.mount.as_ref().is_some_and(|m| m.face)))
+                        .map(|(id, p)| {
+                            format!("{id} {:?}", p.mount.as_ref().map(|m| (&m.on, &m.at)))
+                        })
+                        .collect()
+                };
+                let new = !mounts(&rocket.model(next.lock())).is_subset(&mounts(&self.model));
+                let faces = (rocket.faces().into_iter()).filter(|u| !new && before.contains(u));
+                let faces: Vec<String> = faces.map(|u| u.id()).collect();
+                Wanted::AllBut(still.map(|(id, _)| id).chain(faces).collect())
             }
         }
+    }
+
+    /// What the kernel has answered already, with nobody to ask for more.
+    fn at_hand(&self) -> Kernel<'_> {
+        Kernel {
+            cache: &self.parts.cache,
+            pin: self.cad.kernel_pin(),
+            worker: None,
+        }
+    }
+
+    /// The faces parts are to be mounted on that the kernel says are not there,
+    /// and what it says.
+    fn faces_not_there(&self, lock: &PartLock, rocket: &Rocket) -> Vec<(FaceUse, String)> {
+        (rocket.faces().into_iter())
+            .filter_map(|u| {
+                let why = no_such_face(lock, rocket, &u, &self.at_hand())?;
+                Some((u, why))
+            })
+            .collect()
     }
 
     /// Features that fail at the values the rocket now gives a placed part:
@@ -832,15 +921,29 @@ fn warnings(left: &[String], rules: &PartRules) -> Vec<String> {
     if left.is_empty() || matches!(rules, PartRules::Fill(_) | PartRules::Accept(_)) {
         return Vec::new();
     }
-    let names: Vec<String> = left.iter().map(|id| format!("`{id}`")).collect();
-    let them = match names.len() {
-        1 => "this part has",
-        _ => "these parts have",
-    };
-    vec![format!(
-        "not built yet: {}; {them} no volume, mass or box until the CAD worker has built what changed",
-        names.join(", ")
-    )]
+    // The name of a face is in quotes already ([`FaceUse::id`]).
+    let (faces, parts): (Vec<&String>, Vec<&String>) =
+        left.iter().partition(|id| id.starts_with('`'));
+    let mut out = Vec::new();
+    if !parts.is_empty() {
+        let names: Vec<String> = parts.iter().map(|id| format!("`{id}`")).collect();
+        let them = match names.len() {
+            1 => "this part has",
+            _ => "these parts have",
+        };
+        out.push(format!(
+            "not built yet: {}; {them} no volume, mass or box until the CAD worker has built what changed",
+            names.join(", ")
+        ));
+    }
+    if !faces.is_empty() {
+        let names: Vec<&str> = faces.iter().map(|f| f.as_str()).collect();
+        out.push(format!(
+            "not worked out yet: where {} is; what is mounted there sits where `attach` alone puts it until the CAD worker has looked",
+            names.join(", ")
+        ));
+    }
+    out
 }
 
 impl From<Fault> for ApiError {

@@ -1,0 +1,45 @@
+{
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/PartWriting"
+  },
+  "description": "`rw://project/writing`, in the order the calls began.",
+  "title": "PartsWriting",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rocketwright.dev/schema/1/parts-writing.json",
+  "$defs": {
+    "PartWriting": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "origin": {
+          "$ref": "#/$defs/Origin"
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "part",
+        "origin"
+      ],
+      "description": "A `part_edit` that is on its way: from when its call begins until it is\nwritten or refused. One that only tries is not in the list."
+    },
+    "Origin": {
+      "type": "string",
+      "enum": [
+        "cli",
+        "mcp",
+        "socket",
+        "watcher",
+        "ui"
+      ],
+      "description": "Where a command came from."
+    }
+  }
+}

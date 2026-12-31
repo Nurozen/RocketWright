@@ -48,7 +48,8 @@ test("features are rolled back, changed with a preview, moved and renamed, and o
   await expect(row(page, "Battery walls")).not.toHaveAttribute("data-rolled", "true");
   await bar.click();
   await page.keyboard.press("ArrowUp");
-  await expect.poll(() => names(page)).toEqual([...before.slice(0, 12), "bar", ...before.slice(12, -1)]);
+  const walls = before.indexOf("Battery walls");
+  await expect.poll(() => names(page)).toEqual([...before.slice(0, walls), "bar", ...before.slice(walls, -1)]);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await expect(row(page, "Strap slots")).not.toHaveAttribute("data-rolled", "true");
@@ -63,12 +64,16 @@ test("features are rolled back, changed with a preview, moved and renamed, and o
   await expect(radius).toHaveValue("1 mm");
   await expect(dialog).toHaveAttribute("data-state", "ready", SLOW);
   await expect(page.getByTestId("parts.view.preview")).toBeVisible();
-  // On the sled as it is drawn the kernel names no radius that would do; the stand-in does.
-  await radius.fill(real ? "14 mm" : "12 mm");
+  await radius.fill(real ? "1.5 mm" : "12 mm");
   await expect(dialog).toHaveAttribute("data-state", "failed", SLOW);
   const said = page.getByTestId("parts.dialog.said");
-  await expect(said).toContainText(real ? /\w+/ : /10 mm/);
+  await expect(said).toContainText(real ? /Radius 1\.5 mm is too large for .+\. It builds at 0\.9\d* mm\./ : /10 mm/);
   await expect(said).not.toContainText(/`|part_edit|\bf\d+[:/]/);
+  if (real) {
+    await page.getByTestId("parts.dialog.fix").click();
+    await expect(dialog).toHaveAttribute("data-state", "ready", SLOW);
+    await expect(radius).toHaveValue(/^0\.9\d* mm$/);
+  }
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   expect(await undo.getAttribute("data-target")).toBe(undoTo);
@@ -107,13 +112,13 @@ test("features are rolled back, changed with a preview, moved and renamed, and o
   await expect(row(page, "Insert holes")).toHaveCount(1, SLOW);
   await expect(dialog).toHaveCount(0);
 
-  // K17, K20: moved before the plate it rounds, the fillet stays in the list, marked, and the count filters to it.
+  // K17, K20: moved before the walls it rounds, the fillet stays in the list, marked, and the count filters to it.
   if (real) {
-    await drag(page, row(page, "Fillet edges"), row(page, "Extrude plate"), "above");
+    await drag(page, row(page, "Wall tops, inside"), row(page, "Battery walls"), "above");
     const failed = page.getByTestId("parts.features.failed");
     await expect(failed).toBeVisible(SLOW);
-    await expect(row(page, "Fillet edges")).toHaveAttribute("data-status", "failed");
-    await expect(row(page, "Fillet edges")).toContainText(/\d+ edges? it was made on (is|are) no longer there/);
+    await expect(row(page, "Wall tops, inside")).toHaveAttribute("data-status", "failed");
+    await expect(row(page, "Wall tops, inside")).toContainText(/\d+ edges? it was made on (is|are) no longer there/);
     await failed.click();
     for (const f of await page.getByTestId("parts.feature").all()) await expect(f).toHaveAttribute("data-status", "failed");
     await failed.click();

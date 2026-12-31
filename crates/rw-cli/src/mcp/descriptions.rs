@@ -60,7 +60,16 @@ fn when(name: &str) -> &'static str {
              assertions. Run it after every edit and before claiming a design works. set: what-if \
              overrides (rw set paths), nothing written. sim: \"quick\" adds a flight summary of the \
              checked model (overrides included) and sim-based assertions; strict: true treats warnings \
-             as failures."
+             as failures. part: the id of a custom part, for a short report on that part alone while \
+             you work on it: its own problems and, when it is placed, its mass and place and the \
+             checks that involve it. What is wrong elsewhere is counted, not listed. With custom \
+             parts in the rocket it waits for the CAD worker, a minute or more the first time, and solids \
+             in the report holds, in meters: meetings (what overlaps, with its volume in m^3, or touches), \
+             fits (clearance on each side of the tube around a part), walls (the thinnest one of each \
+             printed part, and its size) and openings (what lies within 5 mm of each end of a hole). \
+             openings: holes of part to look at besides those marked keep_clear, each by the id of its \
+             feature. The limits are the [cad] table of rocketwright.toml: clearance, interference, \
+             min_wall, bed."
         }
         "render" => {
             "Render a view to renders/<config>.<view>.png and return it as an image: the 2D drawings \
@@ -160,7 +169,10 @@ fn when(name: &str) -> &'static str {
              no components, stl and 3mf hold the whole rocket: every part a closed solid in mm where \
              the model puts it, cuts and fin-tab slots applied, parts with no solid listed in \
              skipped. A custom part (the part_list tool) is exported by itself with part (its id) and no \
-             components, as stl, 3mf or step, where it was drawn; in the rocket or not. dry_run computes the export and returns its files, sizes and warnings without \
+             components, as stl, 3mf or step, or dxf or svg when it is flat, where it was drawn; in the rocket or not. assembly: true writes one step \
+             file of the components (or of the whole rocket), custom parts among them, each solid named \
+             after its component and where the rocket has it: use it to look at how things go together \
+             in another CAD program. dry_run computes the export and returns its files, sizes and warnings without \
              writing. Needs the user's approval. To save anywhere else, ask the person to use File > \
              Export parts… for parts, or File > Export for ork, rasp, glb, stl and csv."
         }
@@ -200,7 +212,8 @@ fn when(name: &str) -> &'static str {
              is true. The result lists the features and bodies that changed, before and after; read \
              summary first, it says when the number of bodies changed. A part does not have to be in \
              the rocket. Deleting the part, or more than half of its features in one call, needs the \
-             user's approval. draft_open is always false for now."
+             user's approval. draft_open true: a person has this part open with changes that are not \
+             saved; summary says so. Tell the user what you changed."
         }
         "part_measure" => {
             "Measure a custom part: with a and b, the shortest distance and the angle between two \
@@ -234,10 +247,11 @@ fn when(name: &str) -> &'static str {
              sits; look with the render tool, and check with the design_check tool."
         }
         "part_help" => {
-            "How to write a custom part. With no topic, the kinds of feature and the ops of the \
-             part_edit tool. With a kind (extrude, hole, sketch, ...) or an op as the topic, its fields \
-             as a JSON Schema and an example to put into the part_edit tool. Read the topic of a kind \
-             before using it for the first time."
+            "How to write a custom part. With no topic, what there is to ask for: the kinds of feature, \
+             the ops of the part_edit tool, and a few topics more. With a kind (extrude, hole, sketch, \
+             ...) or an op as the topic, one line for each field and an example to put into the \
+             part_edit tool. Read the topic of a kind before using it for the first time, once. Leave \
+             schema out: it adds the same as a long JSON Schema, for programs."
         }
         "schema_get" => {
             "Read a published JSON Schema by name (check-report, tools/model_patch.input, ...), or list \

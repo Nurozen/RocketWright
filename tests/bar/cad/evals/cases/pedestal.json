@@ -9,7 +9,7 @@
  "follow_up": {
   "bevel": "7 mm"
  },
- "prompt": "Add a custom part to this project; it stays out of the rocket for now. A pedestal for the display stand: a solid block 40 mm square and 20 mm high, with a 45 degree bevel along all four edges of the top. The bevel takes 5 mm off each way and is called `bevel`.",
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A pedestal for the display stand: a solid block 40 mm square and 20 mm high, with a 45 degree bevel along all four edges of the top. The bevel takes 5 mm off each way; call that size `bevel`.",
  "picks": true,
  "replay": [
   {

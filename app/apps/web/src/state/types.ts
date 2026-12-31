@@ -398,11 +398,17 @@ export interface PartsSlice extends PartFeatures {
 export interface FabricateSlice {
   /** The page Fabricate returns to (close, Cancel, the approval badge); null until it first opens. Never Fabricate itself. */
   previous: PageId | null;
-  /** Component ids the panel exports (its chips), in the order chosen. */
+  /** Component ids the panel exports (its chips), in the order chosen; empty while it exports a custom part. */
   components: string[];
-  /** Fabricate became the page, from `from`: keeps `from` to go back to, and takes the tree's selected parts as the chips when there are any. */
+  /** The custom part it exports, by its document's id. The engine writes a custom part by itself, so never with components. */
+  part: string | null;
+  /** Components picked with these that cannot go in the same export. */
+  leftOut: string[];
+  /** Fabricate became the page, from `from`: keeps `from` to go back to, and takes the tree's selected parts as the chips when there are any; from Parts, the open part. */
   enter(from: PageId): void;
+  /** A component that places a custom part stands for that part. */
   setComponents(ids: readonly string[]): void;
+  setPart(part: string | null): void;
   /** The panel's options; null fields take the sidecar's defaults (`pages/fabricate/model.ts`). */
   panel: PanelOptions;
   setPanel(patch: Partial<PanelOptions>): void;

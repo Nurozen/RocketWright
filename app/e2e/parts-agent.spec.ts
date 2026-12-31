@@ -11,13 +11,13 @@ import { stepArguments, stepMeta } from "./bar/seed-steps.ts";
 import { loadSurfaces, type SeedStep } from "./bar/surfaces.ts";
 import { readAgentWork } from "./capture/surfaces/parts.ts";
 import { AGENT_FEATURES, LAST_STEPS } from "./capture/surfaces/s-parts-agent.ts";
-import { nightLaunch, openPart, real, shaped, type NightLaunch } from "./parts-helpers.ts";
+import { openPart, real, seededProject, shaped, type NightLaunch } from "./parts-helpers.ts";
 
 const SLOW = { timeout: 90_000 };
 let night: NightLaunch;
 let other: SidecarClient;
 test.beforeAll(async () => {
-  night = await nightLaunch();
+  night = await seededProject("s-parts-agent");
   other = new SidecarClient();
   await other.start({ projectDir: night.aux.dir, stderr: "ignore" });
 });
@@ -29,7 +29,7 @@ test.afterAll(async () => {
 /** One step by somebody other than the page, once the page has it. */
 async function play(page: Page, step: SeedStep): Promise<void> {
   const r = await other.callTool(step.tool, stepArguments(step, !real), stepMeta(step));
-  expect(r.structuredContent, JSON.stringify(r.content)).toMatchObject({ applied: true });
+  expect(r.structuredContent, JSON.stringify(r.content)).toMatchObject({ step: expect.stringMatching(/^step:/) });
   await expect(page.getByTestId("history.step").last()).toContainText(step.label, SLOW);
   await shaped(page, "carrier");
 }
@@ -45,7 +45,7 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   expect(work.legend).toBe("Made by agent");
   // More steps than have room: the newest is in sight.
   await expect(page.getByTestId("history.step").last()).toBeInViewport({ ratio: 0.9 });
-  expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { measured: expect.stringMatching(/^\d+ bod(y|ies) · [\d.]+ mm³$/) } });
+  expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { measured: expect.stringMatching(/^\d+ bod(y|ies) · [\d.,]+ mm³$/) } });
 
   // Something typed in a dialog, and the agent writes under it.
   const dialog = page.getByTestId("parts.dialog");

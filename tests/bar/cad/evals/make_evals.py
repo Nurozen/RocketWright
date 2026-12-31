@@ -298,7 +298,7 @@ def grip_ops(h):
 
 case("grip", "grip", "A grip with two soft edges",
      LEAD + "A grip for the launch box: a straight bar 90 mm long, 14 mm wide and 10 mm high. Round only the two long edges on top, at 4 mm, and leave every other "
-     "edge sharp. The rounding is `edge_radius`.",
+     "edge sharp. Give the radius the name `edge_radius`.",
      grip(10), grip(10, 2.5), {"edge_radius": "2.5 mm"}, grip_ops(10), picks=True)
 
 
@@ -312,7 +312,7 @@ def pedestal(b):
 
 case("pedestal", "pedestal", "A bevelled pedestal",
      LEAD + "A pedestal for the display stand: a solid block 40 mm square and 20 mm high, with a 45 degree bevel along all four edges of the top. The bevel takes "
-     "5 mm off each way and is called `bevel`.",
+     "5 mm off each way; call that size `bevel`.",
      pedestal(5), pedestal(7), {"bevel": "7 mm"},
      create("Pedestal", "The foot of the display stand.", bevel="5 mm")
      + [add("Footprint", Sketch(XY).box(40, 40, "40 mm", "40 mm")), add("Block", extrude("Footprint", "20 mm")),

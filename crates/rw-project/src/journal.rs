@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use rw_api::{HistoryStep, Origin, StepMetrics};
+use rw_api::{HistoryStep, Origin, PartStepRecord, StepMetrics};
 use serde::{Deserialize, Serialize};
 
 use crate::fsutil;
@@ -135,6 +135,8 @@ struct StepRecord {
     tool_call: Option<String>,
     kind: Option<String>,
     title: String,
+    #[serde(default)]
+    parts: Vec<PartStepRecord>,
     model_hash: String,
     metrics: MetricBits,
     time: (i64, String),
@@ -158,6 +160,7 @@ impl From<&StepMeta> for StepRecord {
             tool_call,
             kind,
             title,
+            parts,
             model_hash,
             metrics:
                 StepMetrics {
@@ -174,6 +177,7 @@ impl From<&StepMeta> for StepRecord {
             tool_call,
             kind,
             title,
+            parts,
             model_hash,
             metrics: MetricBits {
                 stability_liftoff: stability_liftoff.map(f64::to_bits),
@@ -194,6 +198,7 @@ impl From<StepRecord> for StepMeta {
             tool_call: r.tool_call,
             kind: r.kind,
             title: r.title,
+            parts: r.parts,
             model_hash: r.model_hash,
             metrics: StepMetrics {
                 stability_liftoff: r.metrics.stability_liftoff.map(f64::from_bits),

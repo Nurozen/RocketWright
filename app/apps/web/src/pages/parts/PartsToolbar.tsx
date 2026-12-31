@@ -1,9 +1,10 @@
 /**
  * The Parts page's tools, in the shell's toolbar row under the view: one for
  * each kind of feature the document takes, in the order a part is made. A kind
- * this page has no place for still gets its button, after the others.
+ * this page has no place for still gets its button, after the others. In a
+ * window too narrow for them all, those used least are in a "More" menu.
  */
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
@@ -14,13 +15,21 @@ import { pageKey } from "./PartPicking.tsx";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
 import { SHORTCUTS, TOOL_KEYS } from "./shortcuts.ts";
 
-type Tool = string | { label: string; icon: string; kinds: readonly string[] };
+type Tool = string | { id: string; label: string; icon: string; kinds: readonly string[] };
 
 const GROUPS: readonly (readonly Tool[])[] = [
   ["sketch", "extrude", "revolve", "sweep", "loft"],
   ["fillet", "chamfer", "shell"],
-  ["hole", { label: "Pattern", icon: "linear_pattern", kinds: ["linear_pattern", "circular_pattern"] }, "mirror", "boolean"],
-  [{ label: "Plane", icon: "plane", kinds: ["plane", "axis", "point", "mate_frame"] }],
+  ["hole", { id: "linear_patterns", label: "Pattern", icon: "linear_pattern", kinds: ["linear_pattern", "circular_pattern"] }, "mirror", "boolean"],
+  [
+    { id: "planes", label: "Plane", icon: "plane", kinds: ["plane", "axis", "point", "mate_frame"] },
+    { id: "bodies", label: "Bodies", icon: "split", kinds: ["split", "transform", "delete_body"] },
+  ],
+];
+/** What the "More" menu takes when the row is narrower than `under` px: those used least first. */
+const LATER: readonly { under: number; kinds: readonly string[] }[] = [
+  { under: 1030, kinds: ["boolean", "plane", "axis", "point", "mate_frame", "split", "transform", "delete_body"] },
+  { under: 890, kinds: ["sweep", "loft", "shell", "mirror"] },
 ];
 const PLACED = new Set(GROUPS.flat().flatMap((t) => (typeof t === "string" ? [t] : t.kinds)));
 
@@ -34,6 +43,18 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
   const busy = useAppState(store, (s) => s.parts.busy);
   const dialog = useAppState(store, (s) => s.parts.dialog);
   const { measure, sheet } = usePartsUi(ui);
+  const row = useRef<HTMLDivElement>(null);
+  /** How many of `LATER` apply. */
+  const [tight, setTight] = useState(0);
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    const fit = () => setTight(el.clientWidth === 0 ? 0 : LATER.filter((l) => el.clientWidth < l.under).length);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [open === null]);
   useEffect(() => {
     if (open !== null) void store.getState().parts.readKinds();
   }, [store, open]);
@@ -83,23 +104,28 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
       </button>
     );
   };
-  const groups = [...GROUPS, [...known.keys()].filter((k) => !PLACED.has(k))].flatMap((group) => {
+  const others = [...known.keys()].filter((k) => !PLACED.has(k));
+  const later = LATER.slice(0, tight).flatMap((l) => l.kinds);
+  const more: Tool = { id: "more", label: "More", icon: "more", kinds: [...GROUPS.flat().flatMap((t) => (typeof t === "string" ? [t] : t.kinds)).filter((k) => later.includes(k)), ...others] };
+  const layout: readonly (readonly Tool[])[] = tight > 0 ? [...GROUPS.map((g) => g.filter((t) => !later.includes(typeof t === "string" ? t : t.kinds[0]!))), [more]] : [...GROUPS, others];
+  const groups = layout.flatMap((group) => {
     const tools = group.flatMap((t) => {
       if (typeof t === "string") return known.has(t) ? [button(t)] : [];
       const has = t.kinds.filter((k) => known.has(k));
       if (has.length < 2) return has.map(button);
+      const icon = <Icon name={t.id === "more" ? "more" : kindIcon(t.icon)} size={20} />;
       if (held !== null) {
         const on = dialog !== null && has.includes(dialog.kind);
         return [
-          <button key={t.label} type="button" className="rw-part-tool" data-testid={`parts.tool.${t.icon}s`} aria-pressed={on ? true : undefined} aria-disabled={on ? undefined : true} title={held}>
-            <Icon name={kindIcon(t.icon)} size={20} />
+          <button key={t.label} type="button" className="rw-part-tool" data-testid={`parts.tool.${t.id}`} aria-pressed={on ? true : undefined} aria-disabled={on ? undefined : true} title={held}>
+            {icon}
             {t.label}
           </button>,
         ];
       }
       return [
-        <MenuButton key={t.label} testId={`parts.tool.${t.icon}s`} label={t.label} className="rw-part-tool" items={has.map((k): MenuEntry => ({ id: k, label: kindLabel(k), icon: <Icon name={kindIcon(k)} size={18} />, onSelect: () => make(k) }))}>
-          <Icon name={kindIcon(t.icon)} size={20} />
+        <MenuButton key={t.label} testId={`parts.tool.${t.id}`} label={t.label} className="rw-part-tool" items={has.map((k): MenuEntry => ({ id: k, label: kindLabel(k), icon: <Icon name={kindIcon(k)} size={18} />, onSelect: () => make(k) }))}>
+          {icon}
           <span className="rw-part-tool__menu">
             {t.label}
             <Icon name="chevron-down" size={12} />
@@ -110,7 +136,7 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
     return tools.length === 0 ? [] : [tools];
   });
   return (
-    <div className="rw-toolbar rw-part-tools" role="toolbar" aria-label="Part tools" data-rw-region="viewport-toolbar" data-testid="parts.tools">
+    <div ref={row} className="rw-toolbar rw-part-tools" data-tight={tight === 0 ? undefined : tight} role="toolbar" aria-label="Part tools" data-rw-region="viewport-toolbar" data-testid="parts.tools">
       {groups.map((tools, i) => (
         <div key={i} className="rw-part-tools__group">
           {i > 0 && <span className="rw-part-tools__sep" aria-hidden />}

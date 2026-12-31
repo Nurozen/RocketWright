@@ -29,6 +29,8 @@ codes! {
     E_RECOVERY_VOLUME = "RW-E155", "recovery-volume", Error, "The packed recovery items need more volume than their bay holds.";
     E_OVERLAP = "RW-E156", "overlap", Error, "Two internal components occupy the same space.";
     E_PROTRUSION = "RW-E157", "protrusion", Error, "An internal component sticks out of its parent tube.";
+    E_SOLIDS_OVERLAP = "RW-E158", "solid-interference", Error, "A custom part shares space with another solid: more than the `interference` of the project's `[cad]` table (0.01 mm^3 unless set). Faces that touch are no interference.";
+    E_PART_BORE_FIT = "RW-E159", "part-bore-fit", Error, "A custom part does not fit in the tube it is in: it reaches beyond the wall of the bore, or out of an end where the rocket ends.";
     W_MOTOR_UNRESOLVED = "RW-W101", "motor-unresolved", Warning, "A configured motor was not resolved to a thrust curve, so it is missing from mass and motor checks.";
     W_LOW_THRUST_TO_WEIGHT = "RW-W102", "low-thrust-to-weight", Warning, "The liftoff thrust-to-weight ratio is below 5.";
     W_MOTOR_SUBSTITUTED = "RW-W103", "motor-substituted", Warning, "An imported motor had no curve offline, so the nearest built-in generic curve by impulse class and diameter stands in for it. Accept it with `accept_substitution = true` on the configuration's motor.";
@@ -36,6 +38,11 @@ codes! {
     W_PART_PENDING = "RW-W151", "part-not-built", Warning, "A placed custom part is not built for what the project says now, so its size, its material mass and its centre of mass are missing.";
     W_PART_DRAG = "RW-W152", "part-drag", Warning, "A custom part is placed on the outside of the airframe, and its drag is not modelled.";
     W_MOUNT_PENDING = "RW-W153", "part-mount-pending", Warning, "What a custom part is mounted on is not worked out for what the project says now, so the part is where `attach` alone puts it.";
+    W_PART_CLEARANCE = "RW-W154", "part-clearance", Warning, "A custom part is closer to the wall of its tube than the `clearance` of the project's `[cad]` table. Off until a project sets one.";
+    W_OPENING_COVERED = "RW-W155", "opening-covered", Warning, "Something is within 5 mm of the mouth of a hole that its custom part marks `keep_clear`.";
+    W_PART_THIN_WALL = "RW-W156", "part-thin-wall", Warning, "The thinnest wall of a custom part is thinner than the project prints (`min_wall` in the `[cad]` table, 0.8 mm unless set). A part with a stated mass is bought and not measured.";
+    W_PART_TOO_BIG = "RW-W157", "part-too-big", Warning, "A custom part is larger than the printer bed, whichever side it stands on and however it is turned (`bed` in the `[cad]` table, 256 x 256 x 256 mm unless set).";
+    W_SOLIDS_UNCHECKED = "RW-W158", "solids-not-checked", Warning, "The CAD worker could not check a pair of solids, a fit, an opening or a wall, and why. It is not a pass.";
     W_NO_DEPLOYMENT = "RW-W250", "recovery-never-deploys", Warning, "A parachute or streamer deploys in no configuration: its event is `never` everywhere, or `ejection` with only plugged motors (no `delay`).";
 }
 

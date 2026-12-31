@@ -114,6 +114,10 @@ pub trait CadService: Send + Sync {
         KERNEL_PIN
     }
 
+    /// What the project gives one request, from the next one on (`[cad]` of the
+    /// manifest); `None`: as this service was set up.
+    fn limit(&self, _time: Option<Duration>, _memory_bytes: Option<u64>) {}
+
     /// The worker program it would start. Only [`doctor`] asks.
     fn find_worker(&self) -> Result<PathBuf, CadError> {
         Err(unavailable("this session has no CAD worker".to_string()))

@@ -19,11 +19,11 @@ use rw_model::{EvalPart, PartRow, PartStatus};
 use rw_part::document::path_of;
 use rw_part::worker::BuildPart;
 
-use super::settle::{Kernel, Wanted, agree, request, row};
+use super::settle::{Kernel, Wanted, agree, no_such_face, request, row};
 use super::{BuildTicket, Missing, PartRules, Session, SharedSession, Task, err, unavailable};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadRole, CadService};
-use crate::session::CommitOptions;
+use crate::session::{CommitOptions, SessionEvent, URI_CHECK};
 
 /// Builds pending parts in the background. It ends with the session.
 pub struct PartFiller {
@@ -42,8 +42,11 @@ impl PartFiller {
     pub fn start(session: &SharedSession) -> std::io::Result<PartFiller> {
         let (tx, rx) = mpsc::channel::<()>();
         let _ = tx.send(());
-        super::lock(session).on_event(move |_| {
-            let _ = tx.send(());
+        super::lock(session).on_event(move |e| {
+            // That a call began or ended changes no part.
+            if e.uris != [super::URI_WRITING] {
+                let _ = tx.send(());
+            }
         });
         let session: Weak<_> = Arc::downgrade(session);
         let thread = std::thread::Builder::new()
@@ -54,7 +57,7 @@ impl PartFiller {
                     while rx.try_recv().is_ok() {}
                     // Not held while the kernel works, so that closing the
                     // project does not wait for it.
-                    let r = fill(|step| {
+                    let r = fill(true, |step| {
                         let Some(s) = session.upgrade() else {
                             return Ok(None);
                         };
@@ -77,6 +80,8 @@ enum Job {
         ticket: Box<BuildTicket>,
     },
     Compare(Box<Comparison>),
+    /// Questions about solids the report waits for.
+    Solids(Box<BuildTicket>),
 }
 
 /// A row of another kernel to be built again.
@@ -91,11 +96,17 @@ struct Comparison {
 type Step<'a> = dyn FnMut(&mut Session) -> Result<Option<Job>, ApiError> + 'a;
 
 /// Builds everything pending that can be built. `with` gives the session to a
-/// step; it is free in between, while the kernel works.
+/// step; it is free in between, while the kernel works. `solids`: then has the
+/// solids checked too, for the report that people look at.
 fn fill(
+    solids: bool,
     mut with: impl FnMut(&mut Step<'_>) -> Result<Option<Job>, ApiError>,
 ) -> Result<(), ApiError> {
-    let mut job = with(&mut |s| Ok(s.next_job(None)))?;
+    let next = |s: &mut Session, last: Option<(&str, &str)>| {
+        let job = s.next_job(last);
+        job.or_else(|| s.next_solids().filter(|_| solids).map(Job::Solids))
+    };
+    let mut job = with(&mut |s| Ok(next(s, None)))?;
     while let Some(now) = job {
         job = match now {
             Job::Fill { id, key, ticket } => {
@@ -108,7 +119,11 @@ fn fill(
                         s.commit_fill(&id)?;
                     }
                     // With no worker there is none for the next part either.
-                    Ok(if gone { None } else { s.next_job(Some(&key)) })
+                    Ok(if gone {
+                        None
+                    } else {
+                        next(s, Some((&id, &key)))
+                    })
                 })?
             }
             Job::Compare(c) => {
@@ -117,7 +132,20 @@ fn fill(
                     if let Some(row) = found.clone() {
                         s.parts.differs.insert(row.key.clone(), row);
                     }
-                    Ok(s.next_job(None))
+                    Ok(next(s, None))
+                })?
+            }
+            Job::Solids(ticket) => {
+                let gone = ticket.build().is_err();
+                with(&mut |s| {
+                    if s.look_again() {
+                        s.emit(SessionEvent {
+                            uris: vec![URI_CHECK],
+                            origin: Origin::Watcher,
+                            step: None,
+                        });
+                    }
+                    Ok(if gone { None } else { next(s, None) })
                 })?
             }
         };
@@ -154,19 +182,21 @@ impl Comparison {
 /// [`Session::fill_parts`] on a shared session, its lock free while the kernel
 /// works.
 pub fn fill_parts_shared(session: &SharedSession) -> Result<(), ApiError> {
-    fill(|step| step(&mut super::lock(session)))
+    fill(false, |step| step(&mut super::lock(session)))
 }
 
 impl Session {
     /// Builds every pending part that can be built, each in a step of its own.
     /// Without a worker they stay pending, which is no error.
     pub fn fill_parts(&mut self) -> Result<(), ApiError> {
-        fill(|step| step(self))
+        fill(false, |step| step(self))
     }
 
-    /// The next part to build, or to compare. `last` is the key just built: a
-    /// part that still wants it could not be filed.
-    fn next_job(&mut self, last: Option<&str>) -> Option<Job> {
+    /// The next part to build, or to compare. `last` is the use just built and
+    /// its key: if it still wants that, it could not be filed. Another part may
+    /// have the same key, when one document is a copy of the other.
+    fn next_job(&mut self, last: Option<(&str, &str)>) -> Option<Job> {
+        self.limit_worker();
         // A file that does not parse holds text this must not write over.
         if !self.writable || !self.external.is_empty() || self.unfinished {
             return None;
@@ -190,7 +220,7 @@ impl Session {
                 continue;
             };
             let build = parts::build_key(key, &pin);
-            if last == Some(key) && self.parts.cache.fault(&build).is_none() {
+            if last == Some((id.as_str(), key)) && self.parts.cache.fault(&build).is_none() {
                 let how = "its result could not be written".to_owned();
                 self.parts.cache.note_fault(&build, how);
             }
@@ -199,26 +229,23 @@ impl Session {
             {
                 continue;
             }
-            let ticket = BuildTicket {
-                revision: self.project_revision(),
-                what: String::new(),
-                task: Task::Parts {
-                    next: Box::new(self.store.clone()),
-                    rocket: Box::new(rocket.clone()),
-                    wanted: Wanted::Only(BTreeSet::from([(*id).clone()])),
-                    forgiving: false,
-                },
-                cad: self.cad.clone(),
-                cache: self.parts.cache.clone(),
-                role: CadRole::Batch,
-            };
+            let ticket = self.fill_ticket(&rocket, id);
             let (id, key) = ((*id).clone(), key.to_owned());
             self.parts.building = Some(key.clone());
-            return Some(Job::Fill {
-                id,
-                key,
-                ticket: Box::new(ticket),
-            });
+            return Some(Job::Fill { id, key, ticket });
+        }
+        for u in rocket.faces() {
+            let (id, key) = (u.id(), u.key.clone());
+            // One just measured that is still not there could not be written.
+            if lock.face(&u.component, &u.face, &u.key).is_some()
+                || last == Some((id.as_str(), key.as_str()))
+                || no_such_face(lock, &rocket, &u, &self.at_hand()).is_some()
+            {
+                continue;
+            }
+            let ticket = self.fill_ticket(&rocket, &id);
+            self.parts.building = Some(key.clone());
+            return Some(Job::Fill { id, key, ticket });
         }
         for id in &ids {
             let Some(held) = now.get(id).and_then(|p| p.row.as_ref()) else {
@@ -237,6 +264,24 @@ impl Session {
             })));
         }
         None
+    }
+
+    /// To build the use or measure the face `id` by itself.
+    fn fill_ticket(&self, rocket: &Rocket, id: &str) -> Box<BuildTicket> {
+        Box::new(BuildTicket {
+            revision: self.project_revision(),
+            what: String::new(),
+            task: Task::Parts {
+                next: Box::new(self.store.clone()),
+                rocket: Box::new(rocket.clone()),
+                wanted: Wanted::Only(BTreeSet::from([id.to_owned()])),
+                forgiving: false,
+            },
+            cad: self.cad.clone(),
+            cache: self.parts.cache.clone(),
+            role: CadRole::Batch,
+            spare: false,
+        })
     }
 
     pub(super) fn rocket(&self) -> Rocket {
@@ -294,6 +339,7 @@ impl Session {
         let ctx = CallCtx {
             origin: Origin::Watcher,
             thread: None,
+            turn: None,
             tool_call: None,
             label: None,
         };

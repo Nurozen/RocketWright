@@ -231,7 +231,7 @@ pub fn execute_answered(
             }
             // An export builds its solids outside the session lock (a STEP
             // build can take a minute) and writes under it again.
-            Command::ExportFile(i) if i.part.is_none() => {
+            Command::ExportFile(i) if i.part.is_none() && !i.assembly => {
                 to_json(rw_project::session::export_file_shared(s, i)?)
             }
             // Starting a worker can take as long.
@@ -322,6 +322,7 @@ mod tests {
         CallCtx {
             origin: Origin::Mcp,
             thread: None,
+            turn: None,
             tool_call: None,
             label: None,
         }

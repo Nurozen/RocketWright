@@ -198,10 +198,11 @@ A component of `type = "part"` places a document: values for its parameters
 - **A named face of a typed component** has its frame in the lock, `[[faces]]`,
   under a digest of that component's solid with everything that cuts it, told
   from its fore end. So the row holds while the component moves and not when it
-  changes. `Rocket::faces` lists the rows the mounts ask for; whoever makes
-  solids of components puts them in with `PartLock::put_face`. The session
-  never makes one up, and drops those nothing asks for when it next writes the
-  lock.
+  changes. `Rocket::faces` lists the rows the mounts ask for, and the session has
+  them measured where it brings rows (`settle.rs`, `measure_faces`). It drops
+  those nothing asks for when it next writes the lock. A face the component does
+  not have leaves the mount waiting, and the edit that made it says which names
+  there are (`no_such_face`).
 - **`parent`** in a value of the component is the component `attach.to` names.
   `parent.length` and `parent.bore` are read from the fields as written, not
   from the finished parent, so that a part's values are known before anything is
@@ -219,9 +220,12 @@ The commands that read and edit parts (`part_*`, `rw part`, and `export_file`
 with `part`) are in `session/parts/`; their types are `rw_api::parts`. What a
 caller is told is made from the definitions here and never written twice:
 
-- `part_help` prints the fields of a kind from its row of the feature table,
-  the fields of an op from its Rust type, and an example (`document/example.rs`)
-  that a test applies.
+- `part_help` (`session/parts/help.rs`) prints a line for each field of a kind
+  from its row of the feature table, the fields of an op from its Rust type, and
+  an example (`document/example.rs`) that a test applies. A model reads it at
+  every use, so a test keeps each topic under 6,000 characters: what few uses
+  need goes under a topic of its own (`MORE`). `schema: true` adds the JSON
+  Schema, which the app server asks for because the dialogs are made from it.
 - Names and labels come from the worker. A command compares them and returns
   them; it never takes one apart.
 - An id is assigned by the session (`id_prefix` and a number), so an op names
@@ -284,8 +288,12 @@ caller has to know beyond the types.
   program's axes to those of the part that uses it. A build that names
   `{ component = "..." }` as a tool or as what a sketch edge is projected from
   needs that shape in `BuildPart.uses.components`; without it the feature fails
-  with "not available for ...". The shape is part of what the result depends on,
-  so its digest goes in the build's key.
+  with "not available for ...". The session sends each in the rocket's own axes
+  (x aft from the nose tip), because the row of a part is for its values and not
+  for one of its places: what a part is to meet of a component is drawn where
+  that is in the rocket. The digest of the shape and its place is in the key of
+  the row (`rw_model::parts`), so a changed tube builds the part again. The slots
+  of fin tabs are in neither (`session/parts/shapes.rs`, `Taken`).
 - **Another part, or a STEP file, is a tool too**: `{ part = "<id>" }` means a
   part of `BuildPart.uses.parts` or a file of `BuildPart.uses.bodies`, laid over
   the part's own axes. One id may not mean both. A used part is built whole, with
@@ -336,6 +344,9 @@ caller has to know beyond the types.
   - "Not checked" comes with a reason in each of these and is never a pass: a
     feature of the part fails, the component is not available, the kernel gives
     no answer or two that differ, or there is no round hole to look at.
+  - The design check asks it, one thing at a time
+    ([project-session.md](project-session.md#checking-solids)), and only for a hole
+    that is wanted: every hole of one assembly took 108 s.
 - **`export_solids`** writes the solids of such a scene as one STEP file, each at
   its pose in the numbers of its surfaces and named after its id; with ids that
   are the rocket's own and poses in the rocket's axes that is a section at its
@@ -381,7 +392,7 @@ one step of the history.
   nothing out. A document names no material, so a part is weighed as the
   component that places it, or as a material the person chooses.
 - **Dialogs** are not written by kind. `featureForm.ts` reads the schema
-  `part_help` gives of a kind: the fields, their words, their choices and when
+  `part_help` gives of a kind when asked for it: the fields, their words, their choices and when
   each applies. A kind the document gains has a dialog without a change here,
   if its fields are of the types the form knows; one that requires another type
   is refused with the advice to ask the agent. What the schema's descriptions
@@ -405,24 +416,27 @@ one step of the history.
   of a geometry in `three/webgpu` deletes attributes it shares with another.
 - **Whose work is whose** (`coedit.ts`). A feature is the agent's while the
   last step to make or change it was: origin `mcp`. What a step did to a part is
-  read from the step (`HistoryStep.parts`, `contracts/coedit.ts`), which the
-  session does not record yet. Until it does the page goes by what it saw: its
-  own edits by their answers, an agent's by how the document differs from the
-  one read before. So the marks are gone after a reload, and what was expected
-  is never shown. Where it cannot be told, nothing is marked.
+  read from the step (`HistoryStep.parts`), so the marks, and what a call
+  expected and got, outlast a reload. For a step that does not say, one
+  recorded before the session did or found when the project was opened, the page
+  goes by what it saw: its own edits by their answers, an agent's by how the
+  document differs from the one read before. Where it cannot be told, nothing
+  is marked.
 - **A dialog on a part that changed.** With nothing typed it follows the part.
   With something typed, or for a new feature, it is out of date
   (`FeatureDialog.stale`): nothing is tried or written until the person
   re-applies or discards it. An undo outdates it like anybody's change; only
   what the page itself writes does not. Dialogs of parts that are not on screen
-  wait in `parts.drafts`. `part.draft` tells the session which parts have one;
-  a session that refuses it is not asked again.
+  wait in `parts.drafts`. `part.draft` tells the session which parts have one,
+  so that an agent's edit of such a part says so (`draft_open`).
 - **"Agent is working"** shows while `ProjectSnapshot.writing` names the open
   part with origin `mcp`. The app server mirrors that from
-  `rw://project/writing`, which no session serves yet: the page cannot find it
-  out, because an agent's calls do not pass through the app server.
-- **Snapshots** (`shell/Snapshots.tsx`) come from `snapshot.list` and are there
-  only where the session has any. A restore is a step of the history.
+  `rw://project/writing`: the page cannot find it out, because an agent's calls
+  do not pass through the app server.
+- **Snapshots** (`shell/Snapshots.tsx`) come from `snapshot.list`: the copies
+  the session keeps from before an agent's turns
+  ([project-session.md](project-session.md#people-and-agents-on-one-project-sessioncoeditrs-copiesrs)).
+  A restore is a step of the history.
 - **In the rocket's views** (Assembly, Components, Compare, thumbnails) a placed
   part is a node beside the typed components' (`viewport/assembly-model.ts`), so
   caps, picks and the exploded view need nothing of their own. The model has the
@@ -430,15 +444,30 @@ one step of the history.
   component with values of its own from a dry run with those values, and are
   taken only if the answer's numbers are the model's. A part without its shape
   is an amber box: at its size when it is built and the mesh is not on this
-  computer, at the size last seen in the window while it waits for a build. A
+  computer, at the size last seen in the window while it waits for a build. The
+  model has that size too (`last_box`), for a window that never saw the part
+  built: the box of the kept row whose inputs are most like the component's. No
+  mass, place or `model_hash` comes from it. `part_get` with `meshes: true` has
+  the mesh files made again when the cache no longer has them, and so has a dry
+  run of `part_edit` that the window sends. A
   box is never capped, and no thumbnail is kept of it. A face's look is a
   material group of the body's one mesh, which stays the closed solid a cut
-  needs; a still's cut has only the look that covers most of it.
+  needs; a still's cut keeps the groups and adds the cap's.
 - **The rocket's section** (Assembly) has the same position bar. The store keeps
   a share, -1 to 1, of how far the visible parts reach from the centre line, so
   it holds when the rocket changes. Each `AssemblyModel` owns its plane.
+- **Fabricate** (`pages/fabricate/customPart.ts`) has a custom part or
+  components, never both, because `export_file` takes one part by itself. The
+  part is a document: every one is listed, placed or not, and a component that
+  places one stands for it, with the document's own values. The rocket's hash
+  says nothing of a part that no component places, so a dry run of a part is
+  asked again after each step of the history; the approval is what guards the
+  write. `export.preview` refuses a part, so `partPreviews.ts` answers it from
+  the worker's meshes. The panel has no placement, bed or wall for a part: the
+  engine writes it where it was drawn and checks neither.
 
-The Playwright specs `app/e2e/parts-*.spec.ts` run with the stand-in worker that
+The Playwright specs `app/e2e/parts-*.spec.ts` and
+`fabricate-parts-electron.spec.ts` run with the stand-in worker that
 `make bin-doubles` puts beside the doubles CLI, or with the worker
 `RW_CAD_WORKER` names, on a copy of night-launch. The stand-in's meshes carry
 other names than its answers to `part_measure` and `part_names`, so what a

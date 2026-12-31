@@ -161,6 +161,10 @@ pub struct PartGetIn {
     /// that can be changed, and nothing else of what it holds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outline: bool,
+    /// For a program that draws the part: when it is built and its mesh files
+    /// are gone from this computer, they are made again first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub meshes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -449,11 +453,14 @@ pub enum PartOp {
     DeleteFeature { feature: String },
     /// Gives a feature another name. What refers to it stays.
     RenameFeature { feature: String, name: String },
-    /// Sets a parameter of the part. A name the part does not have adds one,
-    /// when something in the same call uses it (`"= params.<name>"`) or `add`
-    /// is true; otherwise the call is refused with the names there are.
+    /// Sets a parameter of the part. `value` is `"20 mm"`, a plain number for a
+    /// count, or an expression. A name the part does not have adds one, when
+    /// something in the same call uses it (`"= params.<name>"`) or `add` is
+    /// true; otherwise the call is refused with the names there are.
     SetParam {
         name: String,
+        // Any value: a doc comment here would make an object of it in the
+        // generated TypeScript, so what it is stands above.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<Value>,
         /// What it measures: `length`, `angle`, `count` or `ratio`. Needed for
@@ -596,6 +603,35 @@ pub struct PartFeatureChange {
     pub lost: Vec<PartLostReference>,
 }
 
+/// A feature a step of the history changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartStepFeature {
+    pub id: String,
+    pub name: String,
+    /// `added`, `changed` or `deleted`: what was done to it, not what it only
+    /// came out as.
+    pub change: PartFeatureChangeKind,
+}
+
+/// What one step of the history did to one custom part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartStepRecord {
+    pub part: String,
+    /// Empty for a step that changed only a parameter, an order, or a look.
+    pub features: Vec<PartStepFeature>,
+    /// The part once the step was written. Absent when it was not built then,
+    /// or is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub numbers: Option<PartNumbers>,
+    /// What the call expected of the part, as it said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<PartExpect>,
+    /// Problems of the part's document that were not there before, where the
+    /// step is a `part_edit`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<Diagnostic>,
+}
+
 /// A body before and after; one side is absent for a body that is new or gone.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PartBodyChange {
@@ -702,13 +738,17 @@ pub struct PartMeasureOut {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartHelpIn {
-    /// A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).
-    /// Left out: the list of both.
+    /// A kind of feature (`extrude`), an op of `part_edit` (`add_feature`), or
+    /// another topic of the list. Left out: the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Adds the JSON Schema of the kind or op. It is long and says nothing
+    /// that `fields` does not; it is for programs that make forms of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub schema: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PartHelpOut {
     /// What the answer is about; absent for the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -721,10 +761,18 @@ pub struct PartHelpOut {
     /// The ops of `part_edit`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ops: Vec<PartHelpTopic>,
-    /// The JSON Schema of a feature of this kind, or of the op.
+    /// More to ask for by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<PartHelpTopic>,
+    /// One line for each field: its name, its type, limits and default, when
+    /// it applies, and what it does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+    /// The JSON Schema of a feature of this kind, or of the op, when asked
+    /// for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<Value>,
-    /// What the schema does not say.
+    /// How values and references are written, and what else to know.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// An op to put into `part_edit`. Names in `<...>` stand for ones

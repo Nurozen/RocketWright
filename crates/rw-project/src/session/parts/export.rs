@@ -5,25 +5,29 @@
 //! STEP backend that components need. STL and 3MF go through the same writers
 //! as a component's, from the worker's meshes. All of it is asked for before
 //! anything is written ([`super::ask`]), and a file is written the way every
-//! export is ([`export_parts::deliver`]).
+//! export is ([`export_parts::deliver`]). DXF and SVG are for a part that is a
+//! plate ([`super::flat`]).
 
 use std::collections::{BTreeMap, HashMap};
 
 use rw_api::{
-    ApiError, ApiErrorCode, ExportFileIn, ExportFormat, ExportFormatAvailability, ExportInstances,
-    ExportOptionsUsed, ExportOut, ExportPlacement, ExportedFile, ExportedSolid,
+    ApiError, ApiErrorCode, ExportEntityCount, ExportFileIn, ExportFormat,
+    ExportFormatAvailability, ExportInstances, ExportOptionsUsed, ExportOut, ExportPlacement,
+    ExportedFile, ExportedSolid,
 };
 use rw_model::PartLook;
 use rw_model::components::appearance;
 use rw_part::looks::land;
 use rw_part::mesh::MeshFile;
 use rw_part::worker::{
-    BodyReport, Call, ExportPart, MESH_CHORD_MM, Output, PartBuilt, PartExported, PartFormat,
+    BodyReport, BuildPart, Call, ExportPart, MESH_CHORD_MM, Output, PartBuilt, PartExported,
+    PartFormat, Plate,
 };
+use rw_solid::outline::Outline;
 use rw_solid::write::threemf::ThreeMfObject;
 use rw_solid::{ExportOptions, MeshSolid};
 
-use super::{Session, bad_answer, err, with_hint};
+use super::{Missing, Session, bad_answer, err, with_hint};
 use crate::export_parts::{self, Computed, FileBytes, six};
 use crate::layout::sha256_hex;
 use crate::session::interop_cmd::export_path;
@@ -31,12 +35,25 @@ use crate::session::interop_cmd::export_path;
 /// The finest and the coarsest mesh there is a use for, as for components.
 const CHORD_MM: std::ops::RangeInclusive<f64> = 0.001..=1.0;
 
-/// The formats a custom part can be written in, on every build.
-const FORMATS: [ExportFormat; 3] = [ExportFormat::Stl, ExportFormat::ThreeMf, ExportFormat::Step];
+/// The formats a custom part can be written in, on every build; the last two if
+/// it is flat.
+const FORMATS: [ExportFormat; 5] = [
+    ExportFormat::Stl,
+    ExportFormat::ThreeMf,
+    ExportFormat::Step,
+    ExportFormat::Dxf,
+    ExportFormat::Svg,
+];
 
-/// The STEP file, or a mesh for each body in the order of the bodies.
+fn is_drawing(f: ExportFormat) -> bool {
+    matches!(f, ExportFormat::Dxf | ExportFormat::Svg)
+}
+
+/// The STEP file, or a mesh or a drawing for each body in the order of the
+/// bodies.
 enum Shape {
     Step(PartExported, Vec<u8>),
+    Drawings(Vec<Outline>),
     Meshes(Vec<(MeshSolid, Colors)>),
 }
 
@@ -57,6 +74,7 @@ impl Session {
             (looked.built).ok_or_else(|| bad_answer("a part was looked at and is not there"))?;
         let name = self.document(id)?.name.clone();
 
+        let flat = self.flat(i, &looked.request, &built)?;
         let kept = || self.kept_meshes(&built).filter(|_| chord == MESH_CHORD_MM);
         let shape = if i.format == ExportFormat::Step {
             let format = PartFormat::Step {
@@ -64,6 +82,24 @@ impl Session {
             };
             let (said, bytes) = self.exported(looked.request, format)?;
             Shape::Step(said, bytes)
+        } else if is_drawing(i.format) {
+            let plates = match flat.clone() {
+                Ok(plates) => plates,
+                Err(why) => {
+                    return Err(with_hint(
+                        err(
+                            ApiErrorCode::InvalidInput,
+                            format!("`{id}` has no flat outline to cut along: {why}"),
+                        ),
+                        "a plate has two flat sides and every edge square to them; export \
+                         another shape as stl, 3mf or step",
+                    ));
+                }
+            };
+            let drawn = plates
+                .iter()
+                .map(|p| self.drawing(&looked.request, p, chord));
+            Shape::Drawings(drawn.collect::<Result<_, _>>()?)
         } else {
             let files = match kept() {
                 Some(files) => files,
@@ -78,7 +114,7 @@ impl Session {
             let solids = solids.map(|(b, f)| solid(b, f, &looks));
             Shape::Meshes(solids.collect::<Result<_, _>>()?)
         };
-        let computed = files(i, id, (&self.model.name, &name), &built, shape)?;
+        let computed = files(i, id, (&self.model.name, &name), &built, chord, shape)?;
 
         let options = options(i, chord);
         // The rocket's hash says nothing of a part, so the digest does.
@@ -93,10 +129,34 @@ impl Session {
         let targets = export_parts::targets(&self.root, target, &names, i.allow_outside)?;
         let mut out = export_parts::deliver(computed, &targets, i.dry_run)?;
         out.options = Some(options);
-        out.formats = formats();
-        out.writable_formats = FORMATS.to_vec();
+        out.formats = formats(flat.err());
+        let can = out.formats.iter().filter(|f| f.writable);
+        out.writable_formats = can.map(|f| f.format).collect();
         out.approval = Some(export_parts::approval(&hash, names, digest));
         Ok(out)
+    }
+
+    /// The plates a drawing of the part is made from, or why it has none. A dry
+    /// run is to say so for every format, but goes on when nobody can: the
+    /// ticket is then a `spare` one.
+    fn flat(
+        &mut self,
+        i: &ExportFileIn,
+        part: &BuildPart,
+        built: &PartBuilt,
+    ) -> Result<Result<Vec<Plate>, String>, ApiError> {
+        let unknown = || Ok(Err("whether it is flat was not looked at".to_owned()));
+        if is_drawing(i.format) {
+            return self.plates(part, built);
+        }
+        if !i.dry_run || !matches!(self.parts.missing, Missing::Ask { meshes: true, .. }) {
+            return unknown();
+        }
+        let flat = self.plates(part, built);
+        if let (Err(_), Some(t)) = (&flat, &mut self.parts.ticket) {
+            t.spare = true;
+        }
+        flat
     }
 
     /// The meshes of a build, when every one is still at hand.
@@ -111,7 +171,7 @@ impl Session {
 
     fn exported(
         &mut self,
-        part: rw_part::worker::BuildPart,
+        part: BuildPart,
         format: PartFormat,
     ) -> Result<(PartExported, Vec<u8>), ApiError> {
         let call = Call::ExportPart(Box::new(ExportPart { part, format }));
@@ -133,7 +193,7 @@ fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
     if !FORMATS.contains(&i.format) {
         return wrong(
             format!("a custom part cannot be written as {}", i.format.name()),
-            "export it as stl, 3mf or step",
+            "export it as stl, 3mf or step, or a flat part as dxf or svg",
         );
     }
     let step = i.format == ExportFormat::Step;
@@ -154,8 +214,9 @@ fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
         }
         Some("tolerance") => {
             return wrong(
-                "`tolerance` is for meshes; a STEP file has the exact surfaces".to_owned(),
-                "leave it out, or export stl or 3mf",
+                "`tolerance` is for meshes and drawings; a STEP file has the exact surfaces"
+                    .to_owned(),
+                "leave it out, or export another format",
             );
         }
         Some("placement") => {
@@ -167,7 +228,7 @@ fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
         Some(o) => {
             return wrong(
                 format!("`{o}` does not apply to a custom part"),
-                "leave it out; `tolerance` is the one option, for stl and 3mf",
+                "leave it out; `tolerance` is the one option, for every format but step",
             );
         }
     }
@@ -199,19 +260,21 @@ fn options(i: &ExportFileIn, chord: f64) -> ExportOptionsUsed {
         include_children: false,
         min_wall_mm: d.min_wall_mm,
         bed_mm: d.bed_mm,
+        assembly: false,
     }
 }
 
-fn formats() -> Vec<ExportFormatAvailability> {
-    let outline = "a custom part has no flat outline to cut along yet";
-    let of = |format, writable| ExportFormatAvailability {
-        format,
-        writable,
-        reason: (!writable).then(|| outline.to_owned()),
+/// `round`: why there is no drawing of the part.
+fn formats(round: Option<String>) -> Vec<ExportFormatAvailability> {
+    let of = |format: ExportFormat| {
+        let reason = round.clone().filter(|_| is_drawing(format));
+        ExportFormatAvailability {
+            format,
+            writable: reason.is_none(),
+            reason: reason.map(|why| format!("DXF and SVG need a flat part: {why}")),
+        }
     };
-    (FORMATS.iter().map(|f| of(*f, true)))
-        .chain([of(ExportFormat::Dxf, false), of(ExportFormat::Svg, false)])
-        .collect()
+    FORMATS.into_iter().map(of).collect()
 }
 
 /// The mesh of each body of `built`, in their order.
@@ -290,6 +353,7 @@ fn files(
     id: &str,
     names: (&str, &str),
     built: &PartBuilt,
+    tolerance: f64,
     shape: Shape,
 ) -> Result<Computed, ApiError> {
     let (project, part) = names;
@@ -323,6 +387,33 @@ fn files(
                 ..told(id.to_owned(), s.volume, s.min, s.max)
             });
             add(&mut out, format!("{id}.step"), bytes, vec![id.to_owned()]);
+        }
+        Shape::Drawings(drawings) => {
+            for (n, (b, outline)) in built.bodies.iter().zip(&drawings).enumerate() {
+                let written = match i.format {
+                    ExportFormat::Dxf => rw_solid::write::dxf(outline, tolerance),
+                    _ => rw_solid::write::svg(outline, tolerance),
+                };
+                let written = written.map_err(|e| export_parts::api_error(&e))?;
+                // The drawing's own frame, as for a component; the volume is the
+                // part's.
+                let (lo, hi) = outline.bbox();
+                let size = [hi[0] - lo[0], hi[1] - lo[1], 0.0];
+                let name = named(n);
+                out.solids
+                    .push(told(name.clone(), b.volume, [0.0; 3], size));
+                let file = format!("{name}.{}", i.format.name());
+                add(&mut out, file, written.text.into_bytes(), vec![name]);
+                if let Some(f) = out.files.last_mut() {
+                    f.entities = (written.entities.into_iter())
+                        .map(|e| ExportEntityCount {
+                            layer: e.layer,
+                            kind: e.kind,
+                            count: e.count,
+                        })
+                        .collect();
+                }
+            }
         }
         Shape::Meshes(solids) => {
             for (n, (b, (m, _))) in built.bodies.iter().zip(&solids).enumerate() {

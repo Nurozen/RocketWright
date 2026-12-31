@@ -5,14 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use rw_units::{DimKind, parse_quantity};
 use serde_json::Value;
 
+use super::mount::own_axes;
 use super::placed::{look_in, shape_digest, solid_digest};
 use super::{KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_COMPONENT, USES_PART, digest};
 use crate::eval::eval_with_parts;
 use crate::expr::{self, ExprError, ExprErrorKind, Resolve, Roots, Scope, Val};
 use crate::patch::merge;
 use crate::types::{
-    EvalComponent, EvalOptions, EvalPart, EvalShape, EvaluatedModel, PartStatus, PlacedPart,
-    SourceSet,
+    EvalComponent, EvalOptions, EvalPart, EvalShape, EvaluatedModel, PartPose, PartStatus,
+    PlacedPart, SourceSet,
 };
 
 /// Parameters given another value than the document's, already worked out.
@@ -98,6 +99,19 @@ impl Rocket {
             self.components =
                 eval_with_parts(&self.sources, lock, &EvalOptions::default()).components;
         }
+    }
+
+    /// The whole model with what `lock` says, for whoever makes solids of its
+    /// components.
+    #[must_use]
+    pub fn model(&self, lock: &PartLock) -> EvaluatedModel {
+        eval_with_parts(&self.sources, lock, &EvalOptions::default())
+    }
+
+    /// Where the axes a row of `[[faces]]` is told in lie in the rocket.
+    #[must_use]
+    pub fn axes_of(&self, component: &str) -> Option<PartPose> {
+        look_in(&self.components, component).map(|c| own_axes(&c))
     }
 
     /// The components that place a part.
@@ -215,6 +229,14 @@ impl Rocket {
         (fields.into_iter())
             .map(|(text, dim)| values.value(text, dim))
             .collect()
+    }
+}
+
+impl FaceUse {
+    /// Names it for people: `` `bore` of `tube` ``.
+    #[must_use]
+    pub fn id(&self) -> String {
+        format!("`{}` of `{}`", self.face, self.component)
     }
 }
 

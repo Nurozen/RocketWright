@@ -63,6 +63,7 @@ const LONG_TOOLS: ReadonlySet<string> = new Set([
   "export_file",
   "export_preview",
   "part_edit",
+  "part_get",
   "part_names",
   "part_measure",
   "part_render",
@@ -74,6 +75,7 @@ const LONG_TOOLS: ReadonlySet<string> = new Set([
   "component_remove",
   "component_move",
   "history_restore",
+  "snapshot_restore",
 ]);
 
 /** The SDK request options for one tool call, chosen by tool name (`undefined`: the SDK default). */

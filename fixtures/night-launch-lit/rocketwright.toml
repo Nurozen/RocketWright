@@ -6,3 +6,7 @@ default_config = "i261"
 
 [display_units]
 length = "mm"
+
+# The thinnest web of the carrier is 0.77 mm.
+[cad]
+min_wall = "0.7 mm"

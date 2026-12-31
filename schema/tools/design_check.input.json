@@ -34,6 +34,20 @@
           "type": "null"
         }
       ]
+    },
+    "part": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The id of a custom part: only its own problems and, when it is placed,\nthe checks that involve it."
+    },
+    "openings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Holes of `part` to look at from both ends, each the id of the feature that\nmakes it or the name of its round face: whether anything is in the way\nwithin 5 mm of a mouth. Holes marked `keep_clear` are always looked at."
     }
   },
   "title": "DesignCheckIn",

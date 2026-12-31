@@ -54,6 +54,68 @@ fn a_part_goes_in_with_its_values_built_in_one_step() {
     assert_eq!(held(&s, "spare")["document"], "a");
 }
 
+/// A project that has just been copied has no rows, and a command of the CLI has
+/// no filler beside it: what is placed is built with the edit all the same.
+#[test]
+fn a_part_that_waited_for_its_build_gets_it_when_it_is_placed() {
+    let d = TempDir::new("pp-fresh");
+    fixture_project(d.path());
+    for id in ["a", "b"] {
+        write(&d, &file(id), &plain("10 mm"));
+    }
+    let cad = Fake::new();
+    let mut s = open_with(&d, &cad);
+    assert_eq!(status(&s, "a"), PartStatus::Pending);
+    let i = json!({ "part": "a", "mass": "5 g", "attach": { "to": "body.fore", "at": "fore" } });
+    let out = place(&mut s, i).unwrap();
+    assert!(out.sits.unwrap().built);
+    assert_eq!(cad.asked(), ["a"], "and nothing else");
+    assert_eq!(status(&s, "a"), PartStatus::Current);
+    assert_eq!(status(&s, "b"), PartStatus::Pending);
+    assert!(disk(&d)["parts/parts.lock.toml"].contains("[[parts.a.rows]]"));
+    assert_true(&d, &s);
+
+    // The design check of one part: what involves it, and no more.
+    let check = |s: &mut Session, part: &str| {
+        let i = serde_json::from_value(json!({ "part": part })).unwrap();
+        match s.execute(&Command::DesignCheck(i), &ctx()).unwrap() {
+            Response::DesignCheck(r) => r,
+            other => panic!("{other:?}"),
+        }
+    };
+    let whole = s.report().clone();
+    let of = check(&mut s, "a");
+    let part = of.part.clone().unwrap();
+    assert_eq!(
+        (&*part.state, &part.placed_by),
+        ("current", &vec!["a".to_owned()])
+    );
+    let names = |r: &rw_check::CheckReport| -> Vec<String> {
+        r.mass
+            .components
+            .iter()
+            .map(|c| c.component.clone())
+            .collect()
+    };
+    assert_eq!(names(&of), ["a"]);
+    assert_eq!(of.dims.components.len(), 1);
+    assert!(of.inputs.keys().all(|p| *p == file("a")));
+    let left_out = (part.errors_elsewhere + part.warnings_elsewhere) as usize;
+    assert!(of.diagnostics.len() + left_out >= whole.diagnostics.len());
+    // One that is not placed has nothing of the rocket.
+    let of = check(&mut s, "b");
+    let part = of.part.clone().unwrap();
+    assert_eq!((&*part.state, part.placed_by.len()), ("pending", 0));
+    assert_eq!((names(&of).len(), of.clearance.len()), (0, 0));
+    assert_eq!(of.status, rw_check::CheckStatus::Clean);
+    assert!(serde_json::to_string(&of).unwrap().len() < 1500);
+    let none = s.execute(
+        &Command::DesignCheck(serde_json::from_value(json!({ "part": "lid" })).unwrap()),
+        &ctx(),
+    );
+    assert_eq!(none.unwrap_err().code, ApiErrorCode::NotFound);
+}
+
 #[test]
 fn one_that_is_there_keeps_what_the_call_does_not_say() {
     let (d, _cad, mut s) = night("pp-change");

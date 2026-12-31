@@ -9,7 +9,7 @@
  "follow_up": {
   "edge_radius": "2.5 mm"
  },
- "prompt": "Add a custom part to this project; it stays out of the rocket for now. A grip for the launch box: a straight bar 90 mm long, 14 mm wide and 10 mm high. Round only the two long edges on top, at 4 mm, and leave every other edge sharp. The rounding is `edge_radius`.",
+ "prompt": "Add a custom part to this project; it stays out of the rocket for now. A grip for the launch box: a straight bar 90 mm long, 14 mm wide and 10 mm high. Round only the two long edges on top, at 4 mm, and leave every other edge sharp. Give the radius the name `edge_radius`.",
  "picks": true,
  "replay": [
   {

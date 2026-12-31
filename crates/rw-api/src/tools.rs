@@ -250,6 +250,15 @@ pub struct DesignCheckIn {
     pub strict: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim: Option<CheckSimMode>,
+    /// The id of a custom part: only its own problems and, when it is placed,
+    /// the checks that involve it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    /// Holes of `part` to look at from both ends, each the id of the feature that
+    /// makes it or the name of its round face: whether anything is in the way
+    /// within 5 mm of a mouth. Holes marked `keep_clear` are always looked at.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openings: Vec<String>,
 }
 
 // ---- render ----------------------------------------------------------------
@@ -812,11 +821,18 @@ pub struct ExportFileIn {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<String>,
     /// A custom part of the project (`part_list`) to export by itself, whether
-    /// or not the rocket has it: `stl`, `3mf` or `step`, where it was drawn,
-    /// with no component selected. A STEP file has the part's exact surfaces,
+    /// or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
+    /// it is flat, where it was drawn, with no component selected. A STEP file has the part's exact surfaces,
     /// also where this build cannot write STEP for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// One `step` file of all the selected components, or of the whole rocket
+    /// without `components`: every copy of each a solid of its own, where the
+    /// rocket has it, named as in `solids` of the result. The one way to export
+    /// custom parts together with what is around them; it needs the CAD worker.
+    /// `include_children`, `tab_slots` and `slot_clearance` apply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assembly: bool,
     /// Also export the parts mounted on and inside each selected component.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_children: bool,
@@ -893,6 +909,7 @@ impl ExportFileIn {
         let set = [
             ("components", !self.components.is_empty()),
             ("part", self.part.is_some()),
+            ("assembly", self.assembly),
             ("include_children", self.include_children),
             ("merge", self.merge),
             ("instances", self.instances.is_some()),
@@ -1012,6 +1029,9 @@ pub struct ExportOptionsUsed {
     pub min_wall_mm: f64,
     /// Printer bed `[x, y, z]`.
     pub bed_mm: [f64; 3],
+    /// The solids are in one file, where the rocket has them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assembly: bool,
 }
 
 /// Whether one format can be written for this selection by this build.

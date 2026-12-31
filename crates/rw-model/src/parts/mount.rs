@@ -421,6 +421,12 @@ fn first_copy(c: &Look<'_>) -> PartPose {
     p
 }
 
+/// The axes the rows of [`super::LockedFace`] are told in, as they lie in the
+/// rocket: those of the first copy of `c`, from its fore end.
+pub(super) fn own_axes(c: &Look<'_>) -> PartPose {
+    then(&first_copy(c), &PartPose::moved([c.x_fore, 0.0, 0.0]))
+}
+
 /// What the first copy of `c` does to a copy of a component inside it
 /// (`eval::replicate`): it is turned with the copy, and not with `c` itself.
 fn held(c: &Look<'_>) -> PartPose {

@@ -425,6 +425,7 @@ fn draft_preview_equals_the_committed_patch() {
     let ctx = CallCtx {
         origin: Origin::Ui,
         thread: None,
+        turn: None,
         tool_call: None,
         label: None,
     };

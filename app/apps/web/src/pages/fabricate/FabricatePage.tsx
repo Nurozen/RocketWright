@@ -19,12 +19,15 @@ import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { ExportWarnings } from "./ExportWarning.tsx";
 import { FitPhrases } from "./FitPhrases.tsx";
 import { FolderPath } from "./FolderPath.tsx";
+import { usePartsSync } from "../parts/usePartsSync.ts";
+import { choiceOf, partNames } from "./customPart.ts";
 import { useFabricateDryRun } from "./fabricateDryRun.ts";
 import { FilesTable } from "./FilesTable.tsx";
 import { useRowThumbs } from "./rowThumbs.ts";
 import {
   bedFit,
   bedLineParts,
+  chosenCount,
   componentIndex,
   destinationOf,
   fileNamesOf,
@@ -55,7 +58,10 @@ function useTreePicks(store: AppStore): void {
     const s = store.getState();
     if (s.selection.source !== "tree") return;
     const ids = selectedComponentIds(s.selection.refs);
-    if (ids.length > 0 && ids.join() !== s.fabricate.components.join()) s.fabricate.setComponents(ids);
+    if (ids.length === 0) return;
+    const next = choiceOf(ids, s.project.snapshot?.evaluated?.components);
+    const now = s.fabricate;
+    if (next.part !== now.part || next.components.join() !== now.components.join() || next.leftOut.join() !== now.leftOut.join()) now.setComponents(ids);
   }, [seq, store]);
 }
 
@@ -148,8 +154,13 @@ export function previewNeedsTable(rows: readonly FileRow[]): boolean {
 export function FabricatePage({ store, client, renderPreview, showInFolder, onError }: FabricatePageProps) {
   useFabricateDryRun(store, client);
   useTreePicks(store);
+  usePartsSync(store);
   const solidThumbs = useRowThumbs(store, client);
   const components = useAppState(store, (s) => s.fabricate.components);
+  const part = useAppState(store, (s) => s.fabricate.part);
+  const list = useAppState(store, (s) => s.parts.list);
+  const customs = useMemo(() => partNames(list), [list]);
+  const chosen = chosenCount({ components, part });
   const panel = useAppState(store, (s) => s.fabricate.panel);
   const view = useAppState(store, (s) => s.fabricate.view);
   const dry = useAppState(store, (s) => s.fabricate.dry);
@@ -159,7 +170,7 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const index = useMemo(() => componentIndex(evaluated), [evaluated]);
   const flat = panel.format === "dxf" || panel.format === "svg";
-  const state = pageState({ components: components.length, dry, exporting, written: result !== null, cancelled });
+  const state = pageState({ components: chosen, dry, exporting, written: result !== null, cancelled });
   const shownView = result !== null ? "files" : view === "preview" ? (flat ? "outline" : "preview") : "files";
 
   let head: ReactNode;
@@ -191,7 +202,7 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
     );
     body = (
       <>
-        <FilesTable store={store} rows={fileRows(result.out, index, true)} index={index} state="written" merged={result.out.options?.merge === true} solidThumbs={solidThumbs} />
+        <FilesTable store={store} rows={fileRows(result.out, index, true, customs)} index={index} state="written" merged={result.out.options?.merge === true} solidThumbs={solidThumbs} />
         <Notes store={store} written />
         <ExportWarnings store={store} out={result.out} testId="fabricate.warning" className="rw-fab-banner" />
       </>
@@ -199,25 +210,26 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
   } else {
     const out = dry.out;
     const files = out === null || dry.status === "error" ? null : fileNamesOf(out).length;
-    const subject = subjectOf(index, components, panel.includeChildren);
+    const subject = part !== null ? (customs.get(part) ?? part) : subjectOf(index, components, panel.includeChildren);
+    const merge = part === null && panel.merge;
     // Over a preview the heading names the part it shows (mockup 05).
-    const previewShown = shownView !== "files" && components.length > 0;
+    const previewShown = shownView !== "files" && chosen > 0;
     head = (
       <>
         <div className="rw-fab__titles">
           <h1 className="rw-page-title" data-testid="page.title">
-            {pageTitle({ merge: panel.merge, written: null, subject: previewShown ? subject : null })}
+            {pageTitle({ merge, written: null, subject: previewShown ? subject : null })}
           </h1>
           <p className="rw-fab__subtitle" data-testid="fabricate.subtitle">
-            {components.length === 0 ? "Nothing chosen" : previewShown ? previewSubtitle(out, panel.format, files) : pageSubtitle(subject, panel.format, files)}
+            {chosen === 0 ? "Nothing chosen" : previewShown ? previewSubtitle(out, panel.format, files) : pageSubtitle(subject, panel.format, files)}
           </p>
         </div>
         <ViewToggle store={store} flat={flat} />
       </>
     );
-    const rows = out !== null && dry.status !== "error" ? fileRows(out, index, false) : null;
+    const rows = out !== null && dry.status !== "error" ? fileRows(out, index, false, customs) : null;
     // Under a preview, one ready file is the panel's card again: the preview takes its height.
-    const table = rows !== null && (shownView === "files" || previewNeedsTable(rows)) ? <FilesTable store={store} rows={rows} index={index} state="ready" merged={panel.merge} dense={shownView !== "files"} solidThumbs={solidThumbs} /> : null;
+    const table = rows !== null && (shownView === "files" || previewNeedsTable(rows)) ? <FilesTable store={store} rows={rows} index={index} state="ready" merged={merge} dense={shownView !== "files"} solidThumbs={solidThumbs} /> : null;
     const preview =
       shownView === "files" ? null : renderPreview !== undefined ? (
         renderPreview({ store, client })
@@ -227,7 +239,7 @@ export function FabricatePage({ store, client, renderPreview, showInFolder, onEr
         </div>
       );
     body =
-      components.length === 0 ? (
+      chosen === 0 ? (
         <div className="rw-fab-empty">
           <Icon name="layers" size={28} />
           <p>{PICK_PARTS}</p>

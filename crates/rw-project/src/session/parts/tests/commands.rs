@@ -1,7 +1,7 @@
 //! The part tools: what they answer, and what they leave on disk.
 
 use rw_api::{
-    ExportFileIn, ExportFormat, ExportOut, PartEditOut, PartFeatureChangeKind as Kind,
+    ExportFileIn, ExportFormat, ExportOut, PartEditIn, PartEditOut, PartFeatureChangeKind as Kind,
     PartFeatureStatus as Status, PartGetIn, PartGetOut, PartHelpIn, PartMeasureIn, PartNameKind,
     PartNamesIn, PartNamesOut, PartRefusalReason as Reason,
 };
@@ -565,6 +565,59 @@ fn a_part_is_deleted_when_nothing_uses_it() {
 }
 
 #[test]
+fn meshes_that_are_gone_are_made_again_for_who_draws_them() {
+    let (d, cad, mut s) = with_shroud("tool-lost-meshes");
+    let lose = || std::fs::remove_dir_all(d.path().join(crate::cad::MESH_CACHE)).unwrap();
+    let drawn = |s: &mut Session, meshes: bool| {
+        let i = PartGetIn {
+            part: "shroud".into(),
+            meshes,
+            ..PartGetIn::default()
+        };
+        match s.execute(&Command::PartGet(i), &ctx()).unwrap() {
+            Response::PartGet(p) => p,
+            other => panic!("{other:?}"),
+        }
+    };
+    let files = disk(&d);
+    let keys = drawn(&mut s, false).meshes;
+    assert_eq!(keys.len(), 1);
+
+    lose();
+    assert_eq!(drawn(&mut s, false).meshes, []);
+    assert!(cad.asked().is_empty(), "a read builds nothing");
+    assert_eq!(drawn(&mut s, true).meshes, keys);
+    assert_eq!(cad.asked().len(), 1);
+    drawn(&mut s, true);
+    assert!(cad.asked().is_empty());
+
+    // The page tries an edit to see it; an agent's try has the numbers.
+    let ops = json!([{ "op": "set_param", "name": "height", "value": "25 mm" }]);
+    let i: PartEditIn =
+        serde_json::from_value(json!({ "part": "shroud", "ops": ops, "dry_run": true })).unwrap();
+    let tried = |s: &mut Session, origin: Origin| {
+        let ctx = CallCtx { origin, ..ctx() };
+        match s.execute(&Command::PartEdit(i.clone()), &ctx).unwrap() {
+            Response::PartEdit(p) => p.meshes.len(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(tried(&mut s, Origin::Ui), 1);
+    lose();
+    assert_eq!(tried(&mut s, Origin::Mcp), 0);
+    assert_eq!(tried(&mut s, Origin::Ui), 1);
+    cad.asked();
+
+    // With nobody to make them the answer is as good as without.
+    lose();
+    cad.gone.store(true, Ordering::SeqCst);
+    assert_eq!(tried(&mut s, Origin::Ui), 0);
+    let p = drawn(&mut s, true);
+    assert!(p.meshes.is_empty() && p.numbers.is_some());
+    assert_eq!(disk(&d), files);
+}
+
+#[test]
 fn without_a_worker_reads_work_and_edits_write_nothing() {
     let (d, _, s) = with_shroud("tool-no-worker");
     drop(s);
@@ -764,11 +817,67 @@ fn a_part_is_exported_by_itself() {
     assert_eq!(step.solids[0].parts, 2);
 }
 
+/// The stand-in calls a part without a round edge a plate, with a round hole.
+#[test]
+fn a_flat_part_is_exported_as_a_drawing() {
+    let (d, _, mut s) = with_shroud("tool-flat");
+    let read = |rel: &str| std::fs::read(d.path().join(rel)).unwrap();
+    let e = export(&mut s, to(ExportFormat::Dxf, "out/")).unwrap_err();
+    assert!(e.message.contains("not square"), "{e:?}");
+    // A dry run says so for the formats that were not asked for.
+    let dry = ExportFileIn {
+        dry_run: true,
+        ..to(ExportFormat::Stl, "out/")
+    };
+    let out = export(&mut s, dry.clone()).unwrap();
+    let can = [ExportFormat::Stl, ExportFormat::ThreeMf, ExportFormat::Step];
+    assert_eq!(out.writable_formats, can);
+    assert!(
+        out.formats[3]
+            .reason
+            .as_ref()
+            .unwrap()
+            .contains("not square")
+    );
+
+    let sharp = json!([{ "op": "suppress_feature", "feature": "Round" }]);
+    done(&mut s, "shroud", sharp);
+    let out = export(&mut s, dry.clone()).unwrap();
+    assert_eq!(out.writable_formats.len(), 5);
+    let dxf = export(&mut s, to(ExportFormat::Dxf, "out/")).unwrap();
+    assert_eq!(dxf.files[0].path, "out/shroud.dxf");
+    let of = dxf.files[0].entities.iter();
+    let of: Vec<_> = of.map(|e| (&*e.layer, &*e.kind, e.count)).collect();
+    assert_eq!(of, [("HOLES", "CIRCLE", 1), ("OUTLINE", "LWPOLYLINE", 1)]);
+    let [w, h, _] = out.solids[0].size_mm;
+    assert_eq!(dxf.solids[0].size_mm, [w, h, 0.0]);
+    let svg = export(&mut s, to(ExportFormat::Svg, "out/")).unwrap();
+    assert_eq!(svg.solids, dxf.solids);
+    assert!(read("out/shroud.svg").starts_with(b"<?xml"));
+
+    // One file for each of two bodies.
+    let more = json!([{ "op": "add_feature", "feature": {
+        "kind": "extrude", "profiles": { "sketch": "Outline" }, "distance": "3 mm" } }]);
+    done(&mut s, "shroud", more);
+    let two = export(&mut s, to(ExportFormat::Dxf, "two/")).unwrap();
+    assert_eq!(two.files.len(), 2);
+
+    // With nobody to say whether it is flat, a mesh that is at hand is written
+    // as ever, and a dry run of it goes on.
+    drop(s);
+    let cad = Fake::new();
+    cad.gone.store(true, Ordering::SeqCst);
+    let mut s = open_with(&d, &cad);
+    let out = export(&mut s, dry).unwrap();
+    assert_eq!(out.writable_formats, can);
+    export(&mut s, to(ExportFormat::Dxf, "two/")).unwrap_err();
+}
+
 #[test]
 fn an_export_takes_what_applies_and_what_was_approved() {
     let (d, _, mut s) = with_shroud("tool-approve");
     let wrong = [
-        json!({ "format": "dxf" }),
+        json!({ "format": "glb" }),
         json!({ "format": "stl", "components": ["fins"] }),
         json!({ "format": "stl", "merge": true }),
         json!({ "format": "stl", "placement": "print" }),
@@ -863,12 +972,36 @@ fn reads_are_answered_while_a_batch_is_built() {
 fn help_is_made_from_the_definitions() {
     let list = part_help(&PartHelpIn::default()).unwrap();
     assert_eq!(list.kinds.len(), rw_part::document::KINDS.len());
-    for t in list.kinds.iter().chain(&list.ops) {
+    for t in list.kinds.iter().chain(&list.ops).chain(&list.topics) {
         let topic = PartHelpIn {
             topic: Some(t.name.clone()),
+            schema: false,
         };
         let h = part_help(&topic).unwrap();
         assert_eq!(h.summary, t.summary);
+        assert!(h.schema.is_none(), "{}", t.name);
+        // It is read again and again, so it has a size.
+        let size = serde_json::to_string(&h).unwrap().len();
+        assert!(size < 6000, "{}: {size} characters", t.name);
+        if list.topics.contains(t) {
+            let op: rw_api::PartOp = serde_json::from_value(h.example.unwrap()).unwrap();
+            assert!(matches!(
+                op,
+                rw_api::PartOp::AddFeature { .. } | rw_api::PartOp::EditSketch { .. }
+            ));
+            continue;
+        }
+        // Every field of the definition is there, under its name.
+        let schema = part_help(&PartHelpIn {
+            schema: true,
+            ..topic
+        });
+        let schema = schema.unwrap().schema.unwrap();
+        for field in schema["properties"].as_object().unwrap().keys() {
+            let row = |f: &String| f.starts_with(&format!("{field} ("));
+            let said = matches!(field.as_str(), "kind" | "op") || h.fields.iter().any(row);
+            assert!(said, "{} does not tell of {field}", t.name);
+        }
         let op: rw_api::PartOp = serde_json::from_value(h.example.unwrap()).unwrap();
         if let rw_api::PartOp::AddFeature { feature, .. } = op {
             // The op's own example names a sketch; a kind's stands by itself.
@@ -876,12 +1009,53 @@ fn help_is_made_from_the_definitions() {
                 continue;
             }
             assert_eq!(feature["kind"], t.name.as_str());
+            // A sketch is written with ids of the caller's own, which only a
+            // call takes; below it is sent.
+            if t.name == "sketch" {
+                continue;
+            }
             rw_part::document::feature_from_json("f1", "x", &feature.clone().into()).unwrap();
         }
     }
-    let e = part_help(&PartHelpIn {
-        topic: Some("knit".into()),
-    });
+    // The sketch, and then what the topics about sketches draw in it.
+    let (_d, _, mut s) = project("tool-help", &[]);
+    let example = |t: &str| {
+        let i = PartHelpIn {
+            topic: Some(t.into()),
+            schema: false,
+        };
+        part_help(&i).unwrap().example.unwrap()
+    };
+    let made = done(
+        &mut s,
+        "plate",
+        json!([
+            { "op": "create_part", "name": "Plate" },
+            { "op": "set_param", "name": "edge", "value": "5 mm", "add": true },
+            example("sketch"),
+        ]),
+    );
+    let two_holes = json!({ "op": "edit_sketch", "feature": "Sketch", "entities": [
+        { "id": "p9", "type": "point", "at": [5, 5] }, { "id": "p11", "type": "point", "at": [25, 5] }] });
+    let topics = ["entities", "constraints", "dimensions", "shapes"];
+    let mut ops = vec![two_holes];
+    ops.extend(topics.map(|t| example(&format!("sketch_{t}"))));
+    // Their ids are those of the example; here the sketch has its own.
+    let mut text = Value::from(ops).to_string();
+    for (name, id) in &made.ids {
+        if let Some((_, own)) = name.split_once('/') {
+            text = text.replace(&format!("\"{own}\""), &format!("\"{id}\""));
+        }
+    }
+    done(&mut s, "plate", serde_json::from_str(&text).unwrap());
+
+    // A topic is found however its words are joined.
+    let topic = |t: &str| PartHelpIn {
+        topic: Some(t.into()),
+        schema: false,
+    };
+    assert!(part_help(&topic("Sketch constraints")).is_ok());
+    let e = part_help(&topic("knit"));
     assert!(e.unwrap_err().hint.unwrap().contains("extrude"));
 }
 

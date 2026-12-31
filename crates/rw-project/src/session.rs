@@ -32,14 +32,17 @@ use rw_api::{
     HistoryListOut, HistoryShowOut, ModelDiff, ModelGetIn, ModelGetOut, MutationOut, Origin,
     ProjectFiles, ProjectRenameIn, ProjectValidateIn, Response, ValidateOut,
 };
-use rw_check::CheckReport;
+use rw_check::{CheckDelta, CheckReport};
 use rw_model::diag::{self, Diagnostic};
 use rw_model::source::{PART_LOCK, SourceKind, parse_source_with_warnings, source_kind};
 use rw_model::{EvalOptions, EvaluatedModel, ModelValue, PatchError, PatchOp, SourceSet};
 use serde_json::Value;
 
+use self::parts::{AskedOpenings, comparable};
+use self::runs_cmd::check_options;
 use crate::cad::{CadConfig, CadService, CadSupervisor};
 use crate::check::{Checker, StaticChecker, sort_diagnostics};
+use crate::copies::Copies;
 pub use crate::history::compare::model_diff;
 use crate::history::compare::{breakdown_rows, component_marks, escape, report_rows, summary_rows};
 use crate::history::{History, HistoryError, Snapshot, StepMeta};
@@ -57,6 +60,8 @@ pub const URI_MODEL: &str = "rw://project/model";
 pub const URI_CHECK: &str = "rw://project/check";
 pub const URI_FILES: &str = "rw://project/files";
 pub const URI_HISTORY: &str = "rw://project/history";
+/// The parts that are being written to.
+pub const URI_WRITING: &str = "rw://project/writing";
 pub const MUTATION_URIS: [&str; 4] = [URI_MODEL, URI_CHECK, URI_FILES, URI_HISTORY];
 /// `run_list` as a resource.
 pub const URI_RUNS: &str = "rw://runs/index";
@@ -107,6 +112,9 @@ pub struct SessionOptions {
     /// Origin of that snapshot step (default: `watcher`, an edit made while
     /// no owner ran; `rw init` / `project_create` pass their caller's).
     pub snapshot_origin: Origin,
+    /// The folder of the copies made before an agent's turns, for all
+    /// projects. Default: none, and none are made.
+    pub copies: Option<PathBuf>,
 }
 
 impl SessionOptions {
@@ -120,6 +128,7 @@ impl SessionOptions {
             jobs: JobQueue::default(),
             snapshot_title: None,
             snapshot_origin: Origin::Watcher,
+            copies: None,
         }
     }
 
@@ -133,6 +142,7 @@ impl SessionOptions {
             jobs: JobQueue::default(),
             snapshot_title: None,
             snapshot_origin: Origin::Watcher,
+            copies: None,
         }
     }
 
@@ -157,6 +167,13 @@ impl SessionOptions {
             worker: Some(path.into()),
             ..CadConfig::default()
         })))
+    }
+
+    /// Keeps copies from before an agent's turns under `folder`
+    /// ([`crate::copies`]).
+    pub fn with_copies(mut self, folder: Option<PathBuf>) -> Self {
+        self.copies = folder;
+        self
     }
 
     pub fn with_jobs(mut self, jobs: JobQueue) -> Self {
@@ -225,6 +242,7 @@ pub struct Session {
     /// anything else is written or read from disk.
     unfinished: bool,
     parts: parts::Parts,
+    coedit: coedit::Coedit,
     /// The part lock on disk (`None` inside: there is none) while the session
     /// holds another, whose headers it brought in line and could not write.
     lock_on_disk: Option<Option<String>>,
@@ -239,6 +257,29 @@ pub(crate) struct CommitOptions {
     /// The step's kind ([`rw_api::HistoryStep::kind`]).
     pub kind: Option<String>,
     pub parts: parts::PartRules,
+    /// What a `part_edit` has to say of its step, beside what the documents
+    /// tell.
+    pub edited: Option<rw_api::PartStepRecord>,
+}
+
+/// What a step says of itself.
+struct StepWords<'a> {
+    tool: Option<&'a str>,
+    title: String,
+    kind: Option<String>,
+    parts: Vec<rw_api::PartStepRecord>,
+}
+
+impl StepWords<'_> {
+    /// An edit no tool made.
+    fn by_hand(title: String, parts: Vec<rw_api::PartStepRecord>) -> Self {
+        Self {
+            tool: None,
+            title,
+            kind: None,
+            parts,
+        }
+    }
 }
 
 impl std::fmt::Debug for Session {
@@ -400,6 +441,7 @@ impl Session {
         let snapshot_origin = opts.snapshot_origin;
         let runs = RunStore::new(&root);
         let parts = parts::Parts::new(&root);
+        let coedit = coedit::Coedit::new(opts.copies.map(|c| Copies::new(&c, &root)));
         let placeholder = rw_model::eval(&SourceSet::default(), &EvalOptions::default());
         let report = checker.check(&placeholder, &[], &BTreeMap::new(), &|_| None);
         let mut s = Session {
@@ -426,6 +468,7 @@ impl Session {
             conflicts: Vec::new(),
             unfinished: false,
             parts,
+            coedit,
             lock_on_disk: None,
         };
         s.note_conflicts(conflicts);
@@ -444,12 +487,13 @@ impl Session {
             let ctx = CallCtx {
                 origin: snapshot_origin,
                 thread: None,
+                turn: None,
                 tool_call: None,
                 label: None,
             };
-            s.take_in(Some((&ctx, title)))?;
+            s.take_in(Some((&ctx, title)), None)?;
         } else {
-            s.take_in(None)?;
+            s.take_in(None, None)?;
         }
         Ok(s)
     }
@@ -598,8 +642,23 @@ impl Session {
 
     fn check(&self, model: &EvaluatedModel, known: &BTreeMap<String, String>) -> CheckReport {
         let resolve = self.motor_resolver(model);
-        self.checker
-            .check(model, &self.external_diags(), &self.inputs(known), &resolve)
+        let mut extra = self.external_diags();
+        let solids = self.solids(model, known, &AskedOpenings::default());
+        let solids = solids.map(|mut l| {
+            extra.append(&mut l.diagnostics);
+            l.report
+        });
+        let mut report = (self.checker).check(model, &extra, &self.inputs(known), &resolve);
+        report.solids = solids;
+        report
+    }
+
+    /// What changed between two reports ([`comparable`]).
+    fn delta(&self, before: &CheckReport, after: &CheckReport, step: Option<String>) -> CheckDelta {
+        match comparable(before, after) {
+            Some((b, a)) => self.checker.delta(&b, &a, step),
+            None => self.checker.delta(before, after, step),
+        }
     }
 
     // ---- execute ------------------------------------------------------------------
@@ -607,6 +666,7 @@ impl Session {
     /// One go at a command ([`Session::execute`]).
     fn execute_once(&mut self, cmd: &Command, ctx: &CallCtx) -> Result<Response, ApiError> {
         self.catch_up();
+        self.limit_worker();
         Ok(match cmd {
             Command::ModelGet(i) => Response::ModelGet(self.model_get(i)?),
             Command::ModelPatch(i) => {
@@ -626,7 +686,7 @@ impl Session {
             Command::DesignCheck(i) => Response::DesignCheck(self.design_check(i)?),
             Command::ProjectValidate(i) => Response::ProjectValidate(self.validate(i)?),
             Command::ModelDiff(i) => Response::ModelDiff(self.model_diff(&i.a, &i.b)?),
-            Command::HistoryList(i) => Response::HistoryList(self.history_list(i)?),
+            Command::HistoryList(i) => Response::HistoryList(self.history_list_short(i)?),
             Command::HistoryShow(i) => Response::HistoryShow(self.history_show(&i.version)?),
             Command::HistoryCompare(i) => {
                 Response::HistoryCompare(self.history_compare(&i.a, &i.b, i.breakdown)?)
@@ -669,7 +729,7 @@ impl Session {
             Command::MotorShow(i) => Response::MotorShow(self.motor_show(&i.id)?),
             Command::SchemaGet(i) => Response::SchemaGet(schema_get(i.name.as_deref())?),
             Command::PartList(_) => Response::PartList(self.part_list()),
-            Command::PartGet(i) => Response::PartGet(self.part_get(i)?),
+            Command::PartGet(i) => Response::PartGet(self.part_shown(i)?),
             Command::PartNames(i) => Response::PartNames(self.part_names(i)?),
             Command::PartEdit(i) => Response::PartEdit(self.part_edit(i, ctx)?),
             Command::PartPlace(i) => Response::PartPlace(self.part_place(i, ctx)?),
@@ -679,6 +739,12 @@ impl Session {
                 self.require_writable()?;
                 self.fill_parts()?;
                 Response::PartBuild(self.part_list())
+            }
+            Command::PartDraft(i) => Response::PartDraft(self.part_draft(i)),
+            Command::SnapshotList(_) => Response::SnapshotList(self.snapshot_list()),
+            Command::SnapshotRestore(i) => {
+                self.permit(cmd, ctx)?;
+                Response::SnapshotRestore(self.snapshot_restore(i, ctx)?)
             }
             Command::CadDoctor(_) => Response::CadDoctor(crate::cad::doctor(self.cad.as_ref())),
             Command::Fmt(i) => Response::Fmt(self.fmt(i, ctx)?),
@@ -718,6 +784,7 @@ impl Session {
             URI_HISTORY => to(serde_json::to_value(
                 self.history_list(&HistoryListIn::default())?,
             )),
+            URI_WRITING => to(serde_json::to_value(self.writing())),
             URI_RUNS => to(serde_json::to_value(self.run_list(None)?)),
             _ => {
                 if let Some(id) = uri
@@ -808,8 +875,34 @@ impl Session {
         })
     }
 
-    fn design_check(&self, i: &DesignCheckIn) -> Result<CheckReport, ApiError> {
-        self.design_check_sim(i)
+    fn design_check(&mut self, i: &DesignCheckIn) -> Result<CheckReport, ApiError> {
+        let openings = self.asked_openings(i.part.as_deref(), &i.openings)?;
+        let (opts, asked) = (check_options(i), !i.openings.is_empty());
+        let model = if opts == EvalOptions::default() {
+            self.model.clone()
+        } else {
+            self.evaluate(&self.store, &opts)
+        };
+        let known = self.known.clone();
+        self.wait_for_solids(&model, &known, &openings)?;
+        let mut report = self.design_check_sim(i)?;
+        if asked && let Some(looked) = self.solids(&model, &known, &openings) {
+            if let ([first, ..], Some(part)) = (&looked.unknown[..], &i.part) {
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::InvalidInput,
+                        format!("`{part}` has no round hole `{first}`"),
+                    ),
+                    "give the id of a hole feature, or the name of a round face (part_names \
+                     lists them)",
+                ));
+            }
+            report.solids = Some(looked.report);
+        }
+        match &i.part {
+            Some(part) => self.check_of_part(report, part),
+            None => Ok(report),
+        }
     }
 
     fn validate(&self, i: &ProjectValidateIn) -> Result<ValidateOut, ApiError> {
@@ -1085,6 +1178,25 @@ impl Session {
         self.patch(&ops, i.dry_run, ctx, "component_move", title)
     }
 
+    /// What has to be written for the sources to be `snap`. It is compared with
+    /// the disk, not the last good text: a corrupted file the session still
+    /// knows as good is repaired by a restore.
+    fn writes_to(&self, snap: &BTreeMap<String, String>) -> Vec<(String, Option<String>)> {
+        let mut writes = Vec::new();
+        for (p, t) in snap {
+            let on_disk = std::fs::read_to_string(self.root.join(p)).ok();
+            if on_disk.as_ref() != Some(t) {
+                writes.push((p.clone(), Some(t.clone())));
+            }
+        }
+        for p in self.known.keys() {
+            if !snap.contains_key(p) {
+                writes.push((p.clone(), None));
+            }
+        }
+        writes
+    }
+
     fn history_restore(
         &mut self,
         version: &str,
@@ -1100,20 +1212,7 @@ impl Session {
                 ),
             ));
         }
-        // Compare with the disk, not the last good text: a corrupted file the
-        // session still knows as good is repaired by the restore.
-        let mut writes = Vec::new();
-        for (p, t) in &snap {
-            let on_disk = std::fs::read_to_string(self.root.join(p)).ok();
-            if on_disk.as_ref() != Some(t) {
-                writes.push((p.clone(), Some(t.clone())));
-            }
-        }
-        for p in self.known.keys() {
-            if !snap.contains_key(p) {
-                writes.push((p.clone(), None));
-            }
-        }
+        let writes = self.writes_to(&snap);
         let title = ctx
             .label
             .clone()
@@ -1162,9 +1261,11 @@ impl Session {
             journal,
             kind,
             parts: rules,
+            edited,
         } = options;
         let mut model = self.evaluate(&next, &EvalOptions::default());
-        let warnings = self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
+        let mut warnings =
+            self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
         let journal = journal || writes.iter().any(|(p, _)| parts::is_part_file(p));
         let files: Vec<FileChange> = writes
             .iter()
@@ -1184,6 +1285,9 @@ impl Session {
                 None => next_known.remove(p),
             };
         }
+        if rules == parts::PartRules::Edit && Self::waits_for_solids(ctx.origin, tool) {
+            self.wait_for_solids(&model, &next_known, &AskedOpenings::default())?;
+        }
         if dry_run || writes.is_empty() {
             let report = self.check(&model, &next_known);
             return Ok(MutationOut {
@@ -1191,7 +1295,7 @@ impl Session {
                 model_hash: model.model_hash.clone(),
                 dry_run,
                 files: if dry_run { files } else { Vec::new() },
-                delta: self.checker.delta(&self.report, &report, None),
+                delta: self.delta(&self.report, &report, None),
                 warnings,
             });
         }
@@ -1214,10 +1318,17 @@ impl Session {
                 "look at history_list and the model, then try again",
             ));
         }
+        warnings.extend(self.copy_before_turn(ctx));
+        let done = StepWords {
+            tool,
+            title,
+            kind,
+            parts: parts::steps(Some(&self.store), &next, &model, edited),
+        };
         let (before, step) = if journal || writes.len() > 1 {
             let (report, step) =
                 self.write_journaled(&writes, &next_known, &model, |s, report| {
-                    s.step_meta(&model, report, ctx, tool, title, kind)
+                    s.step_meta(&model, report, ctx, done)
                 })?;
             self.store = next;
             self.known = next_known;
@@ -1244,13 +1355,13 @@ impl Session {
             self.model = model;
             let report = self.check(&self.model, &self.known);
             let before = std::mem::replace(&mut self.report, report);
-            (before, self.record_step(ctx, tool, title, kind)?)
+            (before, self.record_step(ctx, done)?)
         };
         if writes.iter().any(|(p, _)| p == PART_LOCK) {
             self.lock_on_disk = None;
         }
         let step_ref = step.as_ref().map(|s| format!("step:{}", s.seq));
-        let delta = self.checker.delta(&before, &self.report, step_ref.clone());
+        let delta = self.delta(&before, &self.report, step_ref.clone());
         self.emit(SessionEvent {
             uris: if step.is_some() {
                 MUTATION_URIS.to_vec()
@@ -1362,17 +1473,16 @@ impl Session {
         model: &EvaluatedModel,
         report: &CheckReport,
         ctx: &CallCtx,
-        tool: Option<&str>,
-        title: String,
-        kind: Option<String>,
+        done: StepWords<'_>,
     ) -> StepMeta {
         StepMeta {
             origin: ctx.origin,
             thread: ctx.thread.clone(),
-            tool: tool.map(String::from),
+            tool: done.tool.map(String::from),
             tool_call: ctx.tool_call.clone(),
-            kind,
-            title,
+            kind: done.kind,
+            title: done.title,
+            parts: done.parts,
             model_hash: model.model_hash.clone(),
             metrics: self.checker.metrics(report),
             time: clock::now(),
@@ -1382,14 +1492,12 @@ impl Session {
     fn record_step(
         &mut self,
         ctx: &CallCtx,
-        tool: Option<&str>,
-        title: String,
-        kind: Option<String>,
+        done: StepWords<'_>,
     ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
         let (Some(h), true) = (&self.history, self.writable) else {
             return Ok(None);
         };
-        let meta = self.step_meta(&self.model, &self.report, ctx, tool, title, kind);
+        let meta = self.step_meta(&self.model, &self.report, ctx, done);
         h.record(&self.known, &meta).map_err(history_err)
     }
 
@@ -1399,17 +1507,22 @@ impl Session {
     /// as `step`. The headers of the part lock follow the documents, here as in
     /// a commit: a part edited by hand is pending at once, in this evaluator
     /// and in every other that is given the files. The lock is written with the
-    /// step; a session that cannot write keeps it to itself.
+    /// step; a session that cannot write keeps it to itself. `was`: the files
+    /// before, where they are known.
     fn take_in(
         &mut self,
         step: Option<(&CallCtx, String)>,
+        was: Option<&TomlStore>,
     ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
         let lock = self.refreshed(&self.store);
         let Some(lock) = lock else {
             self.model = self.evaluate(&self.store, &EvalOptions::default());
             self.report = self.check(&self.model, &self.known);
             return match step {
-                Some((ctx, title)) => self.record_step(ctx, None, title, None),
+                Some((ctx, title)) => {
+                    let parts = parts::steps(was, &self.store, &self.model, None);
+                    self.record_step(ctx, StepWords::by_hand(title, parts))
+                }
                 None => Ok(None),
             };
         };
@@ -1426,8 +1539,9 @@ impl Session {
             // `held` is asked for the text on disk, so `known` is set after.
             let model = self.model.clone();
             let writes = [(PART_LOCK.to_owned(), text)];
+            let parts = parts::steps(was, &self.store, &model, None);
             let written = self.write_journaled(&writes, &known, &model, |s, report| {
-                s.step_meta(&model, report, ctx, None, title, None)
+                s.step_meta(&model, report, ctx, StepWords::by_hand(title, parts))
             });
             return match written {
                 Ok((report, step)) => {
@@ -1620,7 +1734,7 @@ impl Session {
                 }
             }
         }
-        self.store = next;
+        let was = std::mem::replace(&mut self.store, next);
         self.known = next_known;
         let names: Vec<&str> = changed.iter().map(|(p, _)| p.as_str()).collect();
         let title = if names.is_empty() && lock_behind {
@@ -1633,10 +1747,11 @@ impl Session {
         let ctx = CallCtx {
             origin,
             thread: None,
+            turn: None,
             tool_call: None,
             label: None,
         };
-        let step = self.take_in(Some((&ctx, title)))?;
+        let step = self.take_in(Some((&ctx, title)), Some(&was))?;
         self.emit(SessionEvent {
             uris: if step.is_some() {
                 MUTATION_URIS.to_vec()
@@ -1682,6 +1797,16 @@ impl Session {
     }
 
     // ---- history ------------------------------------------------------------------
+
+    /// `history_list` for a caller who reads the list: what each step did to
+    /// the parts is in `history_show`. The resource has all of it.
+    fn history_list_short(&self, i: &HistoryListIn) -> Result<HistoryListOut, ApiError> {
+        let mut out = self.history_list(i)?;
+        for s in &mut out.steps {
+            s.parts.clear();
+        }
+        Ok(out)
+    }
 
     fn history_list(&self, i: &HistoryListIn) -> Result<HistoryListOut, ApiError> {
         let Some(h) = &self.history else {
@@ -1938,6 +2063,7 @@ fn value_of(snap: &Snapshot) -> Value {
 
 mod catch_up;
 mod cfd_cmd;
+mod coedit;
 mod engine_cmd;
 mod import;
 pub(crate) mod interop_cmd;

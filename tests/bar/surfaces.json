@@ -290,7 +290,7 @@
     "title": "Parts workspace",
     "boot": "project",
     "seed": {
-      "fixture": "night-launch",
+      "fixture": "night-launch-lit",
       "name": "Night launch",
       "label": "Night launch",
       "ops": [],
@@ -329,7 +329,7 @@
     "title": "Sketch mode",
     "boot": "project",
     "seed": {
-      "fixture": "night-launch",
+      "fixture": "night-launch-lit",
       "name": "Night launch",
       "label": "Night launch",
       "ops": [],
@@ -371,7 +371,7 @@
     "title": "Fillet dialog",
     "boot": "project",
     "seed": {
-      "fixture": "night-launch",
+      "fixture": "night-launch-lit",
       "name": "Night launch",
       "label": "Night launch",
       "ops": [],
@@ -407,7 +407,7 @@
     "title": "Custom part in the rocket",
     "boot": "project",
     "seed": {
-      "fixture": "night-launch",
+      "fixture": "night-launch-lit",
       "name": "Night launch",
       "label": "Night launch",
       "ops": [],
@@ -442,13 +442,14 @@
     "title": "Agent and person on one part",
     "boot": "project",
     "seed": {
-      "fixture": "night-launch",
+      "fixture": "night-launch-lit",
       "name": "Night launch",
       "label": "Night launch",
       "ops": [],
       "parts": true,
       "steps": [
-        {"author": "person", "label": "Tube without its flats", "tool": "part_edit", "arguments": {"part": "carrier", "ops": [{"op": "delete_feature", "feature": "Flats"}, {"op": "delete_feature", "feature": "First flat"}, {"op": "delete_feature", "feature": "Flat section"}]}},
+        {"author": "person", "label": "Take the light strips off", "tool": "model_patch", "arguments": {"ops": [{"op": "remove", "path": "/c/light_strip"}]}},
+        {"author": "person", "label": "Tube without its flats", "tool": "part_edit", "arguments": {"part": "carrier", "ops": [{"op": "delete_feature", "feature": "Strip seat"}, {"op": "delete_feature", "feature": "Flats"}, {"op": "delete_feature", "feature": "First flat"}, {"op": "delete_feature", "feature": "Flat section"}]}},
         {"author": "person", "label": "Move the wire hole", "tool": "part_edit", "arguments": {"part": "carrier", "ops": [{"op": "edit_sketch", "feature": "Wire hole position", "set": {"Wire hole from end": "23 mm"}}]}},
         {"author": "agent", "label": "Cut the first flat", "tool": "part_edit", "arguments": {"part": "carrier", "ops": [{"op": "add_feature", "name": "Flat section", "before": "Above the first flat", "feature": {"kind": "sketch", "on": {"plane": "yz"}, "entities": [{"id": "c", "type": "circle", "center": "origin", "radius": 19, "construction": true}, {"id": "p", "type": "point", "at": [-5.2, 18.274572]}, {"id": "q", "type": "point", "at": [5.2, 18.274572]}, {"id": "w", "type": "line", "start": "p", "end": "q", "construction": true}, {"id": "a", "type": "point", "at": [-10, 18.274572]}, {"id": "b", "type": "point", "at": [10, 18.274572]}, {"id": "r", "type": "point", "at": [10, 20]}, {"id": "s", "type": "point", "at": [-10, 20]}, {"id": "ab", "type": "line", "start": "a", "end": "b"}, {"id": "br", "type": "line", "start": "b", "end": "r"}, {"id": "rs", "type": "line", "start": "r", "end": "s"}, {"id": "sa", "type": "line", "start": "s", "end": "a"}], "constraints": [{"type": "coincident", "of": ["p", "c"]}, {"type": "coincident", "of": ["q", "c"]}, {"type": "horizontal", "of": ["w"]}, {"type": "horizontal", "of": ["ab"]}, {"type": "vertical", "of": ["br"]}, {"type": "horizontal", "of": ["rs"]}, {"type": "vertical", "of": ["sa"]}, {"type": "collinear", "of": ["ab", "w"]}, {"type": "symmetric", "of": ["a", "b", "y_axis"]}], "dimensions": [{"name": "Outside diameter", "type": "diameter", "of": ["c"], "value": "38 mm"}, {"name": "Flat width", "type": "length", "of": ["w"], "value": "10.4 mm"}, {"name": "Cut width", "type": "length", "of": ["ab"], "value": "20 mm"}, {"name": "Cut top", "type": "distance", "of": ["r", "x_axis"], "along": "shortest", "value": "20 mm"}]}}, {"op": "add_feature", "name": "First flat", "before": "Above the first flat", "feature": {"kind": "extrude", "profiles": {"sketch": "Flat section", "pick": "material"}, "operation": "remove", "extent": "through_all"}}], "expect": {"bodies": 1, "volume_mm3": 46600, "volume_within_pct": 1}}},
         {"author": "agent", "label": "Cut four flats", "tool": "part_edit", "arguments": {"part": "carrier", "ops": [{"op": "add_feature", "name": "Flats", "before": "Above the first flat", "feature": {"kind": "circular_pattern", "of": "features", "features": [{"feature": "First flat"}], "axis": {"axis": "x"}, "count": 4, "spread": "full", "turn_copies": true}}], "expect": {"bodies": 1, "volume_mm3": 42400, "volume_within_pct": 1}}}
@@ -484,7 +485,7 @@
     "title": "Night look",
     "boot": "project",
     "seed": {
-      "fixture": "night-launch",
+      "fixture": "night-launch-lit",
       "name": "Night launch",
       "label": "Night launch",
       "ops": [],

@@ -4,10 +4,10 @@
  * (those are per page); readiness and the overlay's presence stand in for
  * them, and critics compare the capture with its mockup and nearest page.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { measureSelectorRects, type PageLike } from "../regions.ts";
-import { BAR_DATA_DIR, isSurfaceId, readJson, SURFACE_CRITIC_PROMPT_PATH, SURFACES, SURFACES_PATH, THREAD_FIXTURES, type SurfaceId } from "./paths.ts";
+import { BAR_DATA_DIR, isSurfaceId, readJson, REPO_ROOT, SURFACE_CRITIC_PROMPT_PATH, SURFACES, SURFACES_PATH, THREAD_FIXTURES, type SurfaceId } from "./paths.ts";
 
 /**
  * How the window starts. `zero-project`: no project open, a seeded profile
@@ -32,7 +32,7 @@ export interface SurfaceSeed {
   label: string;
   /** Empty: the fixture is opened as it is, with no `model_patch` (which would record a step). */
   ops: { op: string; path: string; value?: unknown }[];
-  /** Put the fixture's custom parts in the project (`night-launch` only: `scripts/fixtures/night-launch-parts.ts`), built and not placed. */
+  /** The fixture has custom parts: each is built before the window opens, for a fixture carries their numbers and not their shapes. */
   parts?: boolean;
   /** Tool calls made after `ops`, in this order, each recorded as a design step of its author. */
   steps?: SeedStep[];
@@ -91,6 +91,8 @@ export interface SurfaceSpec {
 
 export type SurfacesSpec = Record<SurfaceId, SurfaceSpec>;
 
+const hasCustomParts = (project: string): boolean => existsSync(join(project, "parts")) && readdirSync(join(project, "parts")).some((f) => f.endsWith(".part.toml"));
+
 export function loadSurfaces(path = SURFACES_PATH): SurfacesSpec {
   const spec = readJson<SurfacesSpec>(path);
   for (const id of SURFACES) if (spec[id] === undefined) throw new Error(`surfaces.json: missing ${id}`);
@@ -102,7 +104,7 @@ export function loadSurfaces(path = SURFACES_PATH): SurfacesSpec {
     if (bar !== undefined && bar !== "usability" && bar !== "cad") throw new Error(`surfaces.json: ${id}: bar must be usability or cad, not ${String(bar)}`);
     if (references !== undefined && bar !== "cad") throw new Error(`surfaces.json: ${id}: only the cad bar has reference images`);
     for (const r of references ?? []) if (!/^\d\d-[a-z0-9-]+\.png$/.test(r)) throw new Error(`surfaces.json: ${id}: reference ${r} is not a file name`);
-    if (seed?.parts === true && seed.fixture !== "night-launch") throw new Error(`surfaces.json: ${id}: only night-launch has custom parts to add`);
+    if (seed?.parts === true && !hasCustomParts(join(REPO_ROOT, "fixtures", seed.fixture))) throw new Error(`surfaces.json: ${id}: fixtures/${seed.fixture} has no custom parts`);
     for (const s of seed?.steps ?? []) if (!SEED_AUTHORS.includes(s.author)) throw new Error(`surfaces.json: ${id}: a step's author is person or agent, not ${String(s.author)}`);
     if (thread !== undefined && !(THREAD_FIXTURES as readonly string[]).includes(thread)) throw new Error(`surfaces.json: ${id}: thread ${thread} is not a fixture`);
     if (prompt !== undefined && (!/^[a-z0-9-]+\.md$/.test(prompt) || !existsSync(join(BAR_DATA_DIR, prompt)))) throw new Error(`surfaces.json: ${id}: prompt ${prompt} is not a file in tests/bar/`);

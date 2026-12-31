@@ -31,6 +31,7 @@ fn ctx() -> CallCtx {
     CallCtx {
         origin: Origin::Mcp,
         thread: Some("t1".into()),
+        turn: None,
         tool_call: Some("tc1".into()),
         label: None,
     }

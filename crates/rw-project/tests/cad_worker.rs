@@ -339,6 +339,7 @@ fn ctx() -> CallCtx {
     CallCtx {
         origin: Origin::Mcp,
         thread: None,
+        turn: None,
         tool_call: None,
         label: None,
     }
@@ -491,6 +492,7 @@ fn a_session_answers_the_doctor_command() {
     let ctx = CallCtx {
         origin: Origin::Cli,
         thread: None,
+        turn: None,
         tool_call: None,
         label: None,
     };

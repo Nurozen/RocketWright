@@ -11,9 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use rw_api::{
-    ApiError, ApiErrorCode, CallCtx, Command, MutationOut, PartBodyChange, PartCandidate,
+    ApiError, ApiErrorCode, CallCtx, Command, MutationOut, Origin, PartBodyChange, PartCandidate,
     PartEditIn, PartEditOut, PartExpect, PartFeatureChange, PartFeatureChangeKind as Kind,
-    PartFeatureStatus, PartOp, PartRefusal, PartRefusalReason,
+    PartFeatureStatus, PartOp, PartRefusal, PartRefusalReason, PartStepRecord,
 };
 use rw_model::diag::{Diagnostic, Severity};
 use rw_model::patch::valid_id;
@@ -24,7 +24,9 @@ use rw_part::worker::{FeatureReport, FeatureStatus, PartBuilt};
 use super::ask::{GaveUp, Looked};
 use super::find::{Stop, Wrong, feature};
 use super::read::{body, hint, lost, numbers, status};
+use super::step::same;
 use super::{Session, err, used_parts, with_hint};
+use crate::session::CommitOptions;
 
 /// How far off a volume may be when the call does not say, in percent.
 const VOLUME_WITHIN: f64 = 1.0;
@@ -37,6 +39,17 @@ impl Session {
         i: &PartEditIn,
         ctx: &CallCtx,
     ) -> Result<PartEditOut, ApiError> {
+        let mut out = self.edited(i, ctx)?;
+        // The document's reader speaks of the file, and these are for a call.
+        let refused = out.refused.iter_mut().map(|r| &mut r.hint);
+        for h in refused.chain(out.problems.iter_mut().map(|d| &mut d.hint)) {
+            *h = h.as_deref().map(as_json);
+        }
+        self.tell_draft(&mut out, ctx);
+        Ok(out)
+    }
+
+    fn edited(&mut self, i: &PartEditIn, ctx: &CallCtx) -> Result<PartEditOut, ApiError> {
         let id = i.part.as_str();
         let creates = matches!(i.ops.first(), Some(PartOp::CreatePart { .. }));
         let doc = if creates {
@@ -75,6 +88,10 @@ impl Session {
             None => None,
         };
         let after = self.look(id, &draft.doc, GaveUp::IsAnError)?;
+        if i.dry_run && ctx.origin == Origin::Ui {
+            // The page tries an edit to draw what comes of it.
+            self.want_meshes(id, &draft.doc, after.built.as_deref())?;
+        }
         let state = |doc, looked| State::of(doc, looked);
         let was = doc.as_ref().zip(before.as_ref()).map(|(d, l)| state(d, l));
         let now = state(&draft.doc, &after);
@@ -94,7 +111,19 @@ impl Session {
             let title = ctx.label.clone().or_else(|| i.label.clone());
             let title = title.unwrap_or_else(|| title_of(&i.ops, &draft.doc.name));
             let writes = changes.into_iter().map(|c| (c.path, c.text)).collect();
-            out.mutation = self.commit(next, writes, i.dry_run, ctx, Some("part_edit"), title)?;
+            let options = CommitOptions {
+                dry_run: i.dry_run,
+                edited: Some(PartStepRecord {
+                    part: id.to_owned(),
+                    features: Vec::new(),
+                    numbers: out.numbers.clone(),
+                    expect: i.expect.clone(),
+                    problems: out.problems.clone(),
+                }),
+                ..CommitOptions::default()
+            };
+            out.mutation =
+                self.commit_with(next, writes, ctx, Some("part_edit"), title, options)?;
             out.applied = !i.dry_run;
             out.revision = self.part_revision(id);
         }
@@ -257,7 +286,6 @@ impl Session {
             numbers: None,
             meshes: Vec::new(),
             problems: Vec::new(),
-            // Drafts are the workspace's, which does not say yet.
             draft_open: false,
             mutation,
         }
@@ -392,10 +420,6 @@ fn feature_changes(
         let had = was.report(&f.id);
         let said =
             |r: Option<&FeatureReport>| r.map(|r| (r.status, r.message.clone(), r.lost.clone()));
-        let same = |a: &Feature, b: &Feature| {
-            (&a.name, a.suppressed, &a.fields, &a.sketch)
-                == (&b.name, b.suppressed, &b.fields, &b.sketch)
-        };
         let kind = if !same(f, old) {
             Kind::Changed
         } else if moved.contains(&f.id) {
@@ -455,6 +479,32 @@ fn new_problems(was: Option<&State<'_>>, now: &State<'_>) -> Vec<Diagnostic> {
         })
         .cloned()
         .collect()
+}
+
+/// `hint` with what it writes in TOML, `{ face = "..." }` or `name = "Plate"`, the
+/// way an op has it.
+fn as_json(hint: &str) -> String {
+    let mut out = String::with_capacity(hint.len() + 8);
+    let mut rest = hint;
+    let mut depth = 0i32;
+    while let Some(at) = rest.find(" = ") {
+        let (before, after) = (&rest[..at], &rest[at + 3..]);
+        depth += before.matches('{').count() as i32 - before.matches('}').count() as i32;
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let head = before.trim_end_matches(word);
+        let key = &before[head.len()..];
+        let value = after.starts_with(['"', '[', '{']);
+        out.push_str(head);
+        if !key.is_empty() && (depth > 0 || value || head.ends_with('`')) {
+            out.push_str(&format!("\"{key}\": "));
+        } else {
+            out.push_str(key);
+            out.push_str(" = ");
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Why the result is not to be written, if it is not.
@@ -689,4 +739,32 @@ fn summary(out: &PartEditOut, was: Option<&State<'_>>, now: &State<'_>) -> Strin
         let _ = write!(text, " {}, {} mm^3.", bodies(n.bodies), n.volume_mm3);
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_json;
+
+    #[test]
+    fn hints_for_ops_are_in_json() {
+        let same = |h: &str| assert_eq!(as_json(h), h);
+        for (toml, json) in [
+            (
+                r#"write it as { edge = "...", label = "..." }"#,
+                r#"write it as { "edge": "...", "label": "..." }"#,
+            ),
+            (
+                r#"list each as { outer = [the ids] }, or use pick = "material""#,
+                r#"list each as { "outer": [the ids] }, or use "pick": "material""#,
+            ),
+            (
+                r#"such as `on = [{ body = "..." }]`"#,
+                r#"such as `"on": [{ "body": "..." }]`"#,
+            ),
+        ] {
+            assert_eq!(as_json(toml), json);
+        }
+        same(r#"such as "54 mm", or as an expression, such as "= params.width / 2""#);
+        same("where a = b, nothing is to be written");
+    }
 }

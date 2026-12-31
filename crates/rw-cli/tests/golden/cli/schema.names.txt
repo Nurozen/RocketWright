@@ -24,6 +24,7 @@ response
 call-ctx
 api-error
 history-step
+parts-writing
 run-manifest
 visual-run
 job-info

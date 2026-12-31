@@ -17,6 +17,7 @@ fn meta(title: &str) -> StepMeta {
         tool_call: None,
         kind: None,
         title: title.into(),
+        parts: Vec::new(),
         model_hash: "0".repeat(64),
         metrics: StepMetrics::default(),
         time: (1_791_900_240, "2026-10-14T13:24:00Z".into()),
@@ -34,6 +35,7 @@ fn ctx(origin: Origin) -> CallCtx {
     CallCtx {
         origin,
         thread: None,
+        turn: None,
         tool_call: None,
         label: None,
     }

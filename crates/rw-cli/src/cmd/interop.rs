@@ -92,6 +92,8 @@ pub struct ExportArgs {
     pub components: Vec<String>,
     /// `--part <id>`: a custom part by itself.
     pub part: Option<String>,
+    /// `--assembly`: one STEP file, everything where the rocket has it.
+    pub assembly: bool,
     pub children: bool,
     pub merge: bool,
     /// `--instances one|all`.
@@ -152,6 +154,9 @@ fn export_tool_args(a: &ExportArgs) -> Result<Value, ApiError> {
     }
     if let Some(p) = &a.part {
         args["part"] = json!(p);
+    }
+    if a.assembly {
+        args["assembly"] = json!(true);
     }
     if a.children {
         args["include_children"] = json!(true);
@@ -392,7 +397,7 @@ fn export_human(v: &Value) -> String {
 
 /// `rw export <format> [path] [--config <id>] [--run <ref>] [--allow-outside]`
 /// and, for parts, `[--component <id>]... [--children] [--merge]
-/// [--instances one|all] [--placement print|design] [--tolerance <length>]
+/// [--instances one|all] [--placement print|design] [--assembly] [--tolerance <length>]
 /// [--no-tab-slots] [--slot-clearance <length>] [--min-wall <length>]
 /// [--bed <x>,<y>,<z>] [--dry-run]`. The formats are the contract's
 /// (`ExportFormat`). A relative path is relative to the working directory; it
@@ -448,6 +453,7 @@ mod tests {
             run: None,
             allow_outside: true,
             part: None,
+            assembly: false,
             components: vec!["body".into(), "fins".into()],
             children: true,
             merge: true,

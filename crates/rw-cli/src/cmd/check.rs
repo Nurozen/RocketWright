@@ -15,8 +15,16 @@ pub fn check(
     config: Option<String>,
     variant: Option<String>,
     set: &[String],
+    // A custom part, and the holes of it to look at.
+    part: Option<(&str, &[String])>,
 ) -> CmdResult {
     let mut args = json!({"strict": strict});
+    if let Some((p, openings)) = part {
+        args["part"] = json!(p);
+        if !openings.is_empty() {
+            args["openings"] = json!(openings);
+        }
+    }
     if let Some(s) = sim {
         if s != "quick" {
             return Err(usage(format!("--sim takes `quick`, got `{s}`")));
@@ -45,10 +53,102 @@ pub fn check(
         _ => false,
     };
     Ok(Outcome {
-        human: report_titled(&v, &opts.units(), "check"),
+        human: match part {
+            Some(_) => of_part(&v),
+            None => report_titled(&v, &opts.units(), "check"),
+        },
         value: v,
         ok,
     })
+}
+
+/// What `rw check --part` says: the numbers of the rocket are not of the part.
+fn of_part(v: &Value) -> String {
+    let p = &v["part"];
+    let list = |v: &Value| -> Vec<String> {
+        let all = v.as_array().into_iter().flatten().filter_map(Value::as_str);
+        all.map(str::to_owned).collect()
+    };
+    let mut lines = vec![format!(
+        "check of the part {}: {} ({})",
+        p["id"].as_str().unwrap_or("?"),
+        v["status"].as_str().unwrap_or("?"),
+        p["state"].as_str().unwrap_or("?")
+    )];
+    lines.push(match list(&p["placed_by"]) {
+        by if by.is_empty() => "  not in the rocket".to_owned(),
+        by => format!("  placed by {}", by.join(", ")),
+    });
+    lines.extend(
+        list(&p["failed"])
+            .iter()
+            .map(|f| format!("  in error: {f}")),
+    );
+    for c in v["clearance"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "  {}: {} with {}: {}",
+            c["rule"].as_str().unwrap_or("?"),
+            c["a"].as_str().unwrap_or("?"),
+            c["b"].as_str().unwrap_or("-"),
+            if c["pass"] == true { "ok" } else { "fails" }
+        ));
+    }
+    lines.extend(of_solids(&v["solids"]));
+    lines.extend(diag_lines(&v["diagnostics"]));
+    let (errors, warnings) = (&p["errors_elsewhere"], &p["warnings_elsewhere"]);
+    if errors != 0 || warnings != 0 {
+        lines.push(format!(
+            "  elsewhere in the rocket: {errors} errors, {warnings} warnings"
+        ));
+    }
+    lines.join("\n")
+}
+
+/// What the solids of a placed part came to: its fit, its thinnest wall and
+/// what lies in front of its holes, in the mm its document is written in.
+fn of_solids(s: &Value) -> Vec<String> {
+    let mm = |v: &Value| num(&json!(v.as_f64().map(|m| (m * 1e6).round() / 1e3)));
+    let named = |v: &Value| {
+        let id = v["component"].as_str().unwrap_or("?");
+        match v["copy"].as_u64() {
+            Some(n) => format!("{id} (copy {n})"),
+            None => id.to_owned(),
+        }
+    };
+    let each = |k: &str| s[k].as_array().cloned().unwrap_or_default();
+    let mut lines = Vec::new();
+    for f in each("fits").iter().filter(|f| !f["clearance"].is_null()) {
+        lines.push(format!(
+            "  fit: {} in {}: {} mm to spare on each side",
+            named(&f["a"]),
+            f["tube"].as_str().unwrap_or("?"),
+            mm(&f["clearance"])
+        ));
+    }
+    for w in each("walls").iter().filter(|w| !w["thickness"].is_null()) {
+        let id = w["component"].as_str().unwrap_or("?");
+        lines.push(format!("  wall: {id}: {} mm at least", mm(&w["thickness"])));
+    }
+    for o in each("openings") {
+        let ends = o["ends"].as_array().into_iter().flatten();
+        let ends: Vec<String> = ends
+            .map(|e| {
+                let by = e["by"].as_array().into_iter().flatten();
+                let by: Vec<String> = by
+                    .map(|b| format!("{} {} mm away", named(&b["b"]), mm(&b["gap"])))
+                    .collect();
+                match (e["covered"].as_bool(), by.is_empty()) {
+                    (Some(false), true) => "clear".to_owned(),
+                    (None, true) => "not checked".to_owned(),
+                    (_, _) => by.join(", "),
+                }
+            })
+            .collect();
+        let face = o["face"].as_str().unwrap_or("?");
+        let of = named(&o["a"]);
+        lines.push(format!("  opening: {face} of {of}: {}", ends.join(" | ")));
+    }
+    lines
 }
 
 /// The human form of a check report in display units, headed

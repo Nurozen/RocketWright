@@ -21,7 +21,7 @@ const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] =
   ["motor.thrustcurveSearch", thrustcurveSearchQuery, { projectId, query: "C6" }],
   ["motor.thrustcurveFetch", thrustcurveFetchQuery, { projectId, motor: "C6", dry_run: true }],
   ["component.remove", componentRemoveArgs, { projectId, id: "fins", recursive: true, label: "Delete Fins" }],
-  ["part.get", partGetArgs, { projectId, part: "sled", outline: true }],
+  ["part.get", partGetArgs, { projectId, part: "sled", outline: true, meshes: true }],
   ["part.edit", partEditArgs, { projectId, part: "sled", ops: [{ op: "set_param", name: "length", value: "150 mm" }], label: "Longer sled" }],
   ["part.measure", partMeasureArgs, { projectId, part: "sled", a: { edge: [0, 0, 3] }, b: { face: "f2:end" } }],
   ["part.names", partNamesArgs, { projectId, part: "sled", kind: "face", limit: 1000 }],
@@ -69,6 +69,11 @@ describe("RPC params refuse unknown fields", () => {
     expect(partMeasureArgs({ projectId, part: "sled", a: { body: "f2" }, b: null, density_kg_m3: 1240 })).toEqual({ part: "sled", a: { body: "f2" }, density_kg_m3: 1240 });
     expect(refusal(() => partMeasureArgs({ projectId, part: "sled", a: "f2" })).code).toBe("invalid_params");
     expect(refusal(() => partMeasureArgs({ projectId, part: "sled", density_kg_m3: 0 })).code).toBe("invalid_params");
+  });
+
+  it("part.help asks for the schema the dialogs are made from, of a topic only", () => {
+    expect(partHelpArgs({ projectId, topic: "fillet" })).toEqual({ topic: "fillet", schema: true });
+    expect(partHelpArgs({ projectId })).toEqual({});
   });
 
   it("export.file: a misspelled dryRun is refused, never dropped into a write", () => {

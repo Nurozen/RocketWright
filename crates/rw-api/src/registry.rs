@@ -148,6 +148,7 @@ const TYPES: &[SchemaEntry] = entries! {
     "call-ctx" => crate::CallCtx, If8, true;
     "api-error" => crate::ApiError, If8, true;
     "history-step" => crate::HistoryStep, If8, true;
+    "parts-writing" => crate::PartsWriting, If8, true;
     "run-manifest" => crate::RunManifest, If8, true;
     "visual-run" => crate::VisualRun, If8, false;
     "job-info" => crate::JobInfo, If8, true;

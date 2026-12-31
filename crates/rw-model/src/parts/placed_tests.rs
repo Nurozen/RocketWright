@@ -119,6 +119,32 @@ fn the_hash_takes_the_rows_that_are_used_and_not_who_built_them() {
 }
 
 #[test]
+fn a_waiting_part_says_how_big_it_was_and_nothing_follows_from_it() {
+    let mut l = lock([("sled", sled())]);
+    let never = model(&two(), &l);
+    assert_eq!(placed(&never, "long").last_box, None);
+    // Built from other values than either has now, one of each length.
+    for (key, long, gap) in [("1", "0.05 m", 0.5), ("2", "0.02 m", 0.2)] {
+        let mut r = row(&key.repeat(64));
+        r.inputs = [
+            ("params.length".into(), long.into()),
+            ("rocket.params.gap".into(), "9".into()),
+        ]
+        .into();
+        r.max[0] = gap;
+        l.parts.get_mut("sled").unwrap().put_row(r);
+    }
+    let m = model(&two(), &l);
+    assert_eq!(placed(&m, "long").solid, None);
+    assert_eq!(placed(&m, "long").last_box.unwrap().max[0], 0.5);
+    assert_eq!(placed(&m, "short").last_box.unwrap().min[1], -0.029);
+    assert_eq!(at(&m, "long").x_aft, at(&never, "long").x_aft);
+    assert_eq!(m.model_hash, never.model_hash);
+    let m = model(&two(), &filled(&two(), l, 0.15));
+    assert_eq!(placed(&m, "long").last_box, None);
+}
+
+#[test]
 fn what_hangs_on_a_part_follows_its_length() {
     let l = lock([("sled", sled())]);
     let m = model(&two(), &l);

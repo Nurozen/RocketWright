@@ -762,6 +762,15 @@
   background: var(--rw-line);
 }
 
+.rw-part-tools[data-tight="2"] .rw-part-tool {
+  min-width: 46px;
+  padding: 0 4px;
+}
+
+.rw-part-tools[data-tight="2"] .rw-part-tools__sep {
+  margin: 0 4px;
+}
+
 .rw-part-tool {
   display: flex;
   flex: none;

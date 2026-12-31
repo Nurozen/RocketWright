@@ -53,6 +53,7 @@ const EXPORT_FILE_FIELDS: FieldSet<RpcParams<"export.file">> = {
   run: true,
   allow_outside: true,
   part: true,
+  assembly: true,
   components: true,
   include_children: true,
   merge: true,
@@ -98,11 +99,11 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "motor.thrustcurveFetch": { projectId: true, motor: true, manufacturer: true, format: true, dry_run: true },
   "component.remove": { projectId: true, id: true, also: true, recursive: true, dry_run: true, label: true },
   "part.list": { projectId: true },
-  "part.get": { projectId: true, part: true, feature: true, outline: true },
+  "part.get": { projectId: true, part: true, feature: true, outline: true, meshes: true },
   "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
-  "part.help": { projectId: true, topic: true },
+  "part.help": { projectId: true, topic: true, schema: true },
   "part.draft": { projectId: true, parts: true },
   "snapshot.list": { projectId: true },
   "snapshot.restore": { projectId: true, id: true },
@@ -259,6 +260,7 @@ export function partGetArgs(p: JsonObject): schema.PartGetIn {
   const feature = optStr(p, "feature");
   if (feature !== undefined) out.feature = feature;
   if (optBool(p, "outline") === true) out.outline = true;
+  if (optBool(p, "meshes") === true) out.meshes = true;
   return out;
 }
 
@@ -498,10 +500,10 @@ export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
   return out;
 }
 
-/** `part.help` params: a topic, or none for the list of them. */
+/** `part.help` params: a topic, or none for the list of them. The page makes its dialogs from the schema, which an agent is not given unasked. */
 export function partHelpArgs(p: JsonObject): schema.PartHelpIn {
   const topic = optStr(p, "topic");
-  return topic === undefined ? {} : { topic };
+  return topic === undefined ? {} : { topic, schema: true };
 }
 
 /** `part.draft` params: the ids of parts, or none. */

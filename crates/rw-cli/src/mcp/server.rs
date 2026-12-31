@@ -59,6 +59,8 @@ pub struct Hub {
     clients: Mutex<BTreeMap<u64, String>>,
     /// The session's job queue (read without the session lock).
     jobs: OnceLock<rw_project::JobQueue>,
+    /// The connection that said last which parts a person has a draft on.
+    drafter: AtomicU64,
     /// What people were asked about calls that delete custom parts.
     questions: super::preflight::Questions,
 }
@@ -95,6 +97,7 @@ impl Hub {
             relays: AtomicUsize::new(0),
             clients: Mutex::new(BTreeMap::new()),
             jobs: OnceLock::new(),
+            drafter: AtomicU64::new(0),
             questions: super::preflight::Questions::default(),
         }
     }
@@ -256,8 +259,26 @@ impl Hub {
     }
 
     /// Forgets a closed connection's subscriptions.
-    pub fn drop_conn(&self, conn: u64) {
+    pub fn drop_conn(self: &Arc<Self>, conn: u64) {
         self.lock().remove(&conn);
+        // A window that is gone has no drafts, and cannot say so any more.
+        if self.drafter.load(Ordering::SeqCst) == conn
+            && let Some(s) = self.session().cloned()
+        {
+            let hub = self.clone();
+            // The session may be at work for a while; the next window may have
+            // told of its own drafts by then, and those stay.
+            std::thread::spawn(move || {
+                let mut s = s.lock().unwrap_or_else(|e| e.into_inner());
+                if hub
+                    .drafter
+                    .compare_exchange(conn, 0, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+                {
+                    s.forget_drafts();
+                }
+            });
+        }
     }
 
     /// Number of subscribed URIs across connections (diagnostics, tests).
@@ -301,6 +322,10 @@ fn exit_for_tests(var: &str, tool: &str) {
         std::process::exit(70);
     }
 }
+
+/// Commands of the desktop app that are no agent's: they are in no
+/// `tools/list`, and a call Lecturn proxied finds them unknown.
+const APP_COMMANDS: &[&str] = &["part_draft", "snapshot_list", "snapshot_restore"];
 
 /// One connection's handler.
 #[derive(Clone)]
@@ -603,11 +628,17 @@ impl ServerHandler for RwServer {
             }
             .into());
         }
-        // Socket clients (CLI forwarding, D4) may also run CLI-only commands.
+        // Socket clients (CLI forwarding, D4) may also run CLI-only commands,
+        // and the desktop app its own.
         let def: Option<&'static CommandDef> = catalog::mcp_command(&request.name).or_else(|| {
-            (self.origin(&context) == Origin::Socket)
-                .then(|| rw_api::command_def(&request.name))
-                .flatten()
+            let agents = || {
+                let (_, m) = self.ctx(&request, &context);
+                m.contains_key(meta::LECTURN_CONTEXT)
+            };
+            (self.origin(&context) == Origin::Socket
+                || (APP_COMMANDS.contains(&&*request.name) && !agents()))
+            .then(|| rw_api::command_def(&request.name))
+            .flatten()
         });
         let Some(def) = def else {
             return Err(McpError::new(
@@ -658,6 +689,9 @@ impl ServerHandler for RwServer {
             None => {
                 let hub = self.hub.clone();
                 exit_for_tests(TEST_EXIT_BEFORE, def.name);
+                if def.name == "part_draft" {
+                    hub.drafter.store(self.conn, Ordering::SeqCst);
+                }
                 let outcome = tokio::task::block_in_place(|| {
                     super::tools::call(&hub, def, args.clone(), &ctx, answer.as_ref())
                 });

@@ -12,7 +12,9 @@ Lecturn part_edit is rw_part_edit.
    part_get with `outline: true` gives its parameters, its features and their
    status, every size that can be changed, and its `revision`; without it, all
    that each feature holds. For a kind of feature you have not used in this session,
-   part_help with its name gives the fields and an example. Read what the part
+   part_help with its name gives the fields and an example; once is enough.
+   What it lists under `topics` says more of one matter, such as
+   sketch_constraints. Read what the part
    has to fit with model_get, and take sizes from there, not from memory.
 2. **State expectations.** Work out what the result must be before you send
    it: the number of bodies, the volume, the size of its box. A plain solid's
@@ -27,9 +29,17 @@ Lecturn part_edit is rw_part_edit.
    cut open with `section` when there is something inside.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
    bore, the distance between two holes, a clearance, the mass with
-   `density_kg_m3`. Then design_check, for the rocket as a whole.
+   `density_kg_m3`. Then design_check with `part`: the problems of this part
+   and, when it is placed, the checks that involve it. What is wrong elsewhere
+   is only counted. Without `part` it is about the rocket as a whole, which you
+   need once the part is in it.
 6. **Report done**, and name what you verified: "The rail is one body of
    5400 mm^3, 50 by 20 by 15 mm, and the design check has no new error."
+
+When the reply has `draft_open: true`, a person has this part open with changes
+of their own that are not saved. Your edit is written all the same, and theirs
+has to be fitted to it: say what you changed, and leave the part alone until they
+are done if you can.
 
 Report a part as done only when it is built with no feature in error, is what
 was asked for in every number the person gave, and the design check has no new
@@ -44,6 +54,10 @@ done" can be acted on. A wrong "done" gets printed.
   not kept, so change it once and see that the part follows. A bare number says
   nothing of what it measures: for how many of something, give set_param
   `"value": 4, "kind": "count"`.
+- **A name the person writes for something that has a size is the name of the
+  parameter that sets that size**, even if a feature carries the name too. "A
+  groove called `groove`" asks for a parameter `groove`, its width or whichever
+  size was given with it: the name is what they will ask you to change.
 - **Fix every sketch to the origin and size it with dimensions.** The numbers
   in `at` are only where a point is drawn. Constraints and dimensions are what
   holds when something changes. `origin`, `x_axis` and `y_axis` can be named in
@@ -275,7 +289,8 @@ another, give the first a mate_frame where the second goes and mount on it:
   part_render change nothing the person sees. viewport_show shows them the
   part or the component, when they should look.
 - Then check for interference, for fit, and that wire holes, vent holes and the
-  way to fasteners stay clear. Then design_check.
+  way to fasteners stay clear: design_check with `part` and `openings` answers
+  all three (see "How the parts go together").
 
 ## A refusal is an answer
 
@@ -359,15 +374,39 @@ instances = { count = 4, pattern = "radial" }
 After you place parts, or change one that is placed, look at three things, and
 put right or report what you find:
 
-- **Interference.** design_check lists solids that overlap, with how much they
-  share. A part that meant to slide in must not.
-- **Fit.** Compare what has to pass with what it passes through: the part's
-  widest corner against the bore, a rod against its hole, with room to spare on
-  each side. Quote both numbers.
+- **Interference.** design_check lists solids that overlap (`RW-E158`), with how
+  much they share. A part that meant to slide in must not. Faces that only touch
+  are no problem.
+- **Fit.** `solids.fits` has the room each part leaves on every side in the tube
+  around it, at its widest corner; `RW-E159` says a part does not go in and by
+  how much. For a rod in a hole, compare the two yourself with part_measure.
+  Quote both numbers.
 - **Openings that have to stay clear.** Wire holes, vent holes, and the way in
   for a screwdriver or a rod. A hole can be the right size in the right place
-  and still end against the part beside it, and no overlap shows it. For each
-  opening, name what lies in front of it and how far away it is.
+  and still end against the part beside it, and no overlap shows it. Give
+  design_check the ids of the features that make them:
+  `{"part": "sled", "openings": ["f7", "f9"]}`. `solids.openings` then names, for
+  each end, what lies in front of it within 5 mm and how far away it is. A hole
+  whose feature has `keep_clear = true` is looked at every time, and a covered
+  one is a warning (`RW-W155`).
+
+It also says when a wall is thinner than the project prints (`RW-W156`) or a part
+is larger than the printer's bed (`RW-W157`). What it could not work out is a
+warning too (`RW-W158`), never silence. The limits are in `rocketwright.toml`:
+
+```toml
+[cad]
+clearance = "0.2 mm"        # the least room on each side of a part in its tube (0)
+interference = "0.01 mm^3"  # the least shared volume that counts
+min_wall = "0.8 mm"         # the thinnest printable wall
+bed = ["256 mm", "256 mm", "256 mm"]
+```
 
 Say which of the three you looked at. If one could not be checked, say that
 too.
+
+To give all of it to somebody who works in another CAD program, export it as one
+STEP file: export_file with `{"format": "step", "assembly": true, "path":
+"exports/rocket.step"}`, and `components` for a section. Every part is a solid
+under its own name where the rocket has it. A flat part by itself can also be
+exported as `dxf` or `svg`, to cut along.

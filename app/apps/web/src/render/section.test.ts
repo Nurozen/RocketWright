@@ -160,6 +160,53 @@ describe("still section cuts (M3.3)", () => {
   });
 });
 
+describe("a still cut of a body with several looks", () => {
+  /** A block 2 x 2 x 2 whose +z face is look 1 and whose -z face is look 2; the rest look 0. */
+  const block = (): THREE.Mesh => {
+    const box = new THREE.BoxGeometry(2, 2, 2);
+    const sides = box.groups.map((g) => ({ ...g }));
+    box.clearGroups();
+    // BoxGeometry's sides are +x, -x, +y, -y, +z, -z.
+    sides.forEach((g, i) => box.addGroup(g.start, g.count, i === 4 ? 1 : i === 5 ? 2 : 0));
+    return new THREE.Mesh(box, [0, 1, 2].map(() => new THREE.MeshStandardNodeMaterial()));
+  };
+  const areas = (g: THREE.BufferGeometry): Record<number, number> => {
+    const p = g.getAttribute("position").array as Float32Array;
+    const out: Record<number, number> = {};
+    for (const { start, count, materialIndex } of g.groups) out[materialIndex!] = meshArea(p, Uint32Array.from({ length: count }, (_, i) => start + i));
+    return out;
+  };
+
+  it("keeps each look on its faces and gives the cut face the cap's", async () => {
+    const mf = await loadManifold();
+    const mesh = block();
+    const cap = capMaterial("check");
+    const { group } = cutObjectForStill(mf, mesh, new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0), cap);
+    const cut = group.children[0] as THREE.Mesh;
+    expect(cut.userData["rwStillCut"]).toBe("manifold");
+    expect(cut.material).toEqual([...(mesh.material as THREE.Material[]), cap]);
+    const got = areas(cut.geometry);
+    // Half of each z face, the whole -x face with half of both y faces, and the cut face.
+    expect(got).toEqual({ 0: expect.closeTo(8, 6), 1: expect.closeTo(2, 6), 2: expect.closeTo(2, 6), 3: expect.closeTo(4, 6) });
+    // Look 1 is still the +z face.
+    const p = cut.geometry.getAttribute("position");
+    const one = cut.geometry.groups.find((g) => g.materialIndex === 1)!;
+    for (let i = one.start; i < one.start + one.count; i++) expect(p.getZ(i)).toBeCloseTo(1, 9);
+  });
+
+  it("keeps them on a body the cut does not touch, and drops the ones cut away", async () => {
+    const mf = await loadManifold();
+    const { material, geometry } = block();
+    const looks = (material as THREE.Material[]).length;
+    const whole = cutMeshForStill(mf, geometry, new THREE.Matrix4().makeTranslation(-5, 0, 0), new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0), looks);
+    expect(whole.method).toBe("kept");
+    expect(areas(whole.geometry!)).toEqual({ 0: expect.closeTo(16, 6), 1: expect.closeTo(4, 6), 2: expect.closeTo(4, 6) });
+    // Keep z <= 0: the +z face goes.
+    const lower = cutMeshForStill(mf, geometry, new THREE.Matrix4(), new THREE.Plane(new THREE.Vector3(0, 0, -1), 0), looks);
+    expect(areas(lower.geometry!)).toEqual({ 0: expect.closeTo(8, 6), 2: expect.closeTo(4, 6), 3: expect.closeTo(4, 6) });
+  });
+});
+
 describe("live stencil caps (M3.3)", () => {
   it("adds two hidden writers per source mesh and a cap quad on the plane", () => {
     const meshes = [new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)), new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1))];

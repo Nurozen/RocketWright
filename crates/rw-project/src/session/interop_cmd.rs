@@ -74,6 +74,8 @@ impl Session {
         let new_library = Library::load(&lib, manifest_lib(next.sources()));
         if !dry_run {
             self.require_writable()?;
+            // The commit comes after the files, and says so if there is none.
+            let _ = self.copy_before_turn(ctx);
             for (p, b) in &lib_files {
                 fsutil::write_atomic(&self.root.join(p), b).map_err(|e| io_err(p, e))?;
             }
@@ -94,6 +96,9 @@ impl Session {
     }
 
     pub(super) fn export_file(&mut self, i: &ExportFileIn) -> Result<ExportOut, ApiError> {
+        if i.assembly {
+            return self.export_assembly(i);
+        }
         if i.part.is_some() {
             return self.export_part(i);
         }
@@ -114,10 +119,10 @@ impl Session {
     pub(crate) fn export_start(&mut self, i: &ExportFileIn) -> Result<ExportStart, ApiError> {
         // Entered from `execute`, and directly by the sidecar's shared path.
         self.catch_up();
-        if i.part.is_some() {
+        if i.part.is_some() || i.assembly {
             return Err(err(
                 ApiErrorCode::Internal,
-                "a custom part is not exported this way",
+                "what the CAD worker writes is not exported this way",
             ));
         }
         // A read-only session writes no file; its dry runs still answer.

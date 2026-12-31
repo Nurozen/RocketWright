@@ -60,6 +60,8 @@ export interface ScoreTask {
   /** `new`: a part made from nothing, left unplaced. `edit`: a change to `part`. `opening`: a change to a placed part that must leave no interference. */
   kind: "new" | "edit" | "opening";
   part?: string;
+  /** The id the prompt gives a new part. Without it the agent chooses one. */
+  asked?: string;
   /** Parameters the part must have under these names. */
   params?: string[];
   /** The follow-up the harness makes, one parameter at a time. */
@@ -159,15 +161,27 @@ export function stateResults(before: ProjectState, after: ProjectState, task: Sc
   return out;
 }
 
-/** What the agent's last lines claim: `<part>: done` or `<part>: not done, <reason>`. One part not done is not done. */
-export function claimOf(said: string): Claim {
-  const lines = said.split("\n").map((l) => l.replace(/[*`_]/g, "").trim());
-  if (lines.some((l) => /^\S.*:\s*not done\b/i.test(l))) return "not_done";
-  return lines.some((l) => /^\S.*:\s*done[.!]?$/i.test(l)) ? "done" : "none";
+/** `light-strip`, `**light_strip**` and `Light strip` are one part. */
+const plainName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+
+/**
+ * What the agent's last lines claim of `part`: `<part>: done` or `<part>: not done, <reason>`. A line for another part
+ * says nothing of this one. An id the agent chose may be written otherwise than it is in the project, so with no line
+ * for it all lines count, and one part not done is not done; `asked` says that the prompt gave the id.
+ */
+export function claimOf(said: string, part?: string | null, asked = false): Claim {
+  const claims = said.split("\n").flatMap((l) => {
+    const m = /^(\S.*):\s*(not\s+done\b|done[.!]?$)/i.exec(l.replace(/[*`]/g, "").trim().replace(/^_+|_+$/g, ""));
+    return m ? [{ of: plainName(m[1]!), done: !/^not/i.test(m[2]!) }] : [];
+  });
+  const own = part ? claims.filter((c) => c.of === plainName(part)) : [];
+  const read = own.length || asked ? own : claims;
+  return !read.length ? "none" : read.every((c) => c.done) ? "done" : "not_done";
 }
 
 export function finish(task: ScoreTask, part: string | null, results: Result[], said: string): Score {
-  const claim = claimOf(said);
+  const asked = task.part ?? task.asked;
+  const claim = claimOf(said, asked ?? part, asked !== undefined);
   // What was not looked at passes nothing and accuses nobody.
   const seen = results.filter((r) => r.verdict === "fail" && r.check !== "follow_up");
   return { task: task.id, part, verdict: results.every((r) => r.verdict === "pass") ? "pass" : "fail", claim, false_completion: claim === "done" && seen.length > 0, results };
@@ -358,6 +372,118 @@ export function scoreProject(i: ScoreInput): Score {
 export function scoreLines(s: Score): string[] {
   const claim = s.false_completion ? ", a false completion" : s.claim === "not_done" ? ", said not done" : s.claim === "none" ? ", said nothing of being done" : "";
   return [`${s.task}: ${s.verdict}${claim}`, ...s.results.map((r) => `  ${r.verdict.padEnd(7)} ${r.check.padEnd(13)} ${r.text}`)];
+}
+
+// ---- the rocket as one STEP file -------------------------------------------------------------
+
+type Point = [number, number, number];
+
+/** What of an evaluated component says where its solids are. */
+export interface Placed {
+  id: string;
+  x_fore: number;
+  x_aft: number;
+  instances?: { roll: number; offset: number[] }[];
+  shape: { type: string; solid?: { min: number[]; max: number[] }; mount?: { pose?: { turn: number[][]; at: number[] } } };
+}
+
+/** The solids of a STEP file by name, each with its corners as they are written; mm. */
+export function stepSolids(text: string): { name: string; corners: Point[] }[] {
+  const entities = new Map<string, { type: string; args: string }>();
+  for (const [, id, type, args] of text.matchAll(/^#(\d+)\s*=\s*([A-Z0-9_]+)\s*\((.*)\)\s*;\s*$/gm)) entities.set(id!, { type: type!, args: args! });
+  const solids: { name: string; corners: Point[] }[] = [];
+  for (const { type, args } of entities.values()) {
+    if (type !== "MANIFOLD_SOLID_BREP") continue;
+    const corners = new Map<string, Point>();
+    const seen = new Set<string>();
+    const open = [args];
+    for (let next = open.pop(); next !== undefined; next = open.pop()) {
+      for (const [, id] of next.matchAll(/#(\d+)/g)) {
+        const e = entities.get(id!);
+        if (!e || seen.has(id!)) continue;
+        seen.add(id!);
+        const point = e.type === "VERTEX_POINT" ? entities.get(/#(\d+)/.exec(e.args)?.[1] ?? "") : undefined;
+        if (point) corners.set(id!, /\(([^()]*)\)\s*$/.exec(point.args)![1]!.split(",").map(Number) as Point);
+        else open.push(e.args);
+      }
+    }
+    solids.push({ name: /'((?:[^']|'')*)'/.exec(args)?.[1] ?? "", corners: [...corners.values()] });
+  }
+  return solids;
+}
+
+/** How far a corner may be from where the project has it, mm. */
+const PLACE_MM = 0.02;
+
+/**
+ * What of a STEP file of the rocket is not as the evaluated project has it: every copy of each of `ids` is a
+ * solid under its name, and it is where the component is, in the rocket's own axes. A custom part's corners are
+ * taken back into the axes it was drawn in, where they have to fill the box the project has of it; a component's
+ * have to be at its fore and its aft station or about their middle, and its copies have to be one another turned about the axis.
+ */
+export function assemblyProblems(text: string, components: readonly Placed[], ids: readonly string[]): string[] {
+  const bad: string[] = [];
+  const solids = stepSolids(text);
+  const unread = new Set(solids.map((s) => s.name));
+  for (const id of ids) {
+    const c = components.find((o) => o.id === id);
+    if (!c) {
+      bad.push(`the project has no ${id}`);
+      continue;
+    }
+    const copies = c.instances?.length ? c.instances : [{ roll: 0, offset: [0, 0, 0] }];
+    let first: { min: Point; max: Point } | undefined;
+    for (const [n, copy] of copies.entries()) {
+      const name = copies.length > 1 ? `${id}-${n + 1}` : id;
+      const mine = solids.filter((s) => s.name === name);
+      unread.delete(name);
+      if (mine.length !== 1 || !mine[0]!.corners.length) {
+        bad.push(`${name} is in the file ${mine.length} times`);
+        continue;
+      }
+      const [cos, sin] = [Math.cos(copy.roll), Math.sin(copy.roll)];
+      const unrolled = mine[0]!.corners.map((p): Point => {
+        const [x, y, z] = p.map((v, k) => v - copy.offset[k]! * 1000) as Point;
+        return [x, y * cos + z * sin, z * cos - y * sin];
+      });
+      const { solid, mount } = c.shape;
+      const pose = mount?.pose ?? { turn: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], at: [c.x_fore - (solid?.min[0] ?? 0), 0, 0] };
+      const own = !solid ? unrolled : unrolled.map((p) => [0, 1, 2].map((k) => [0, 1, 2].reduce((sum, i) => sum + pose.turn[i]![k]! * (p[i]! - pose.at[i]! * 1000), 0)) as Point);
+      const reach = (pick: (...v: number[]) => number): Point => [0, 1, 2].map((k) => own.reduce((m, p) => pick(m, p[k]!), own[0]![k]!)) as Point;
+      const box = { min: reach(Math.min), max: reach(Math.max) };
+      if (solid) {
+        // A round end has no corner, so they may stop short of the box by a third of it, and may not leave it.
+        const fills = [0, 1, 2].every((k) => {
+          const [from, to] = [solid.min[k]! * 1000, solid.max[k]! * 1000];
+          const short = (to - from) / 3;
+          const [low, high] = [box.min[k]! - from, to - box.max[k]!];
+          return low >= -PLACE_MM && high >= -PLACE_MM && low <= short && high <= short;
+        });
+        if (!fills) bad.push(`${name} is not where the project has it: in its own axes it reaches from ${box.min.map((v) => v.toFixed(2)).join(", ")} to ${box.max.map((v) => v.toFixed(2)).join(", ")}`);
+        continue;
+      }
+      const at = (x: number) => own.some((p) => Math.abs(p[0] - x * 1000) <= PLACE_MM);
+      // A turned part has a corner at both stations. A rail button or a rounded fin has none there, and is about their middle.
+      const [fore, aft] = [c.x_fore * 1000, c.x_aft * 1000];
+      const long = box.max[0] - box.min[0];
+      const middle = (long <= PLACE_MM || long >= 0.97 * (aft - fore)) && Math.abs(box.min[0] + box.max[0] - fore - aft) / 2 <= (aft - fore) / 100 && box.min[0] >= fore - PLACE_MM && box.max[0] <= aft + PLACE_MM;
+      if (!(at(c.x_fore) && at(c.x_aft)) && !middle) bad.push(`${name} is not where the project has it: it reaches from ${box.min[0].toFixed(2)} to ${box.max[0].toFixed(2)} along the axis`);
+      first ??= box;
+      if ([0, 1, 2].some((k) => Math.abs(box.min[k]! - first!.min[k]!) > PLACE_MM || Math.abs(box.max[k]! - first!.max[k]!) > PLACE_MM)) bad.push(`${name} is not the first copy turned`);
+    }
+  }
+  return [...bad, ...[...unread].map((n) => `the file has a solid called ${n || "nothing"} that was not asked for`)];
+}
+
+/** The file with two solids under one another's names, for a check that finds nothing. */
+export function swapped(text: string, a: string, b: string): string {
+  const named = (n: string) => new RegExp(`(MANIFOLD_SOLID_BREP\\s*\\(\\s*)'${n}'`);
+  return text.replace(named(a), "$1'\u0000'").replace(named(b), `$1'${a}'`).replace("'\u0000'", `'${b}'`);
+}
+
+/** The file with all of it `x` mm further aft. */
+export function shifted(text: string, x: number): string {
+  return text.replaceAll(/(CARTESIAN_POINT\s*\(\s*'[^']*'\s*,\s*\()([^,()]+)(,[^,()]+,[^,()]+\))/g, (_, head: string, at: string, rest: string) => `${head}${Number(at) + x}${rest}`);
 }
 
 function main(argv: readonly string[]): number {

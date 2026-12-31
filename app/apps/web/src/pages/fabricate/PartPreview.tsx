@@ -18,7 +18,7 @@ import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { AXIS_COLORS, gizmoAxes, type GizmoAxis } from "../../viewport/gizmo.ts";
-import { bedFit, componentIndex, fmtBed, fmtLength, type ExportOut } from "./model.ts";
+import { bedFit, componentIndex, fmtBed, fmtLength, ofPart, type ExportOut } from "./model.ts";
 import { hangingPieces } from "./pieces.ts";
 import { usePreviewRequest } from "./previewFetch.ts";
 import { buildPreviewScene, solidBounds, type Bounds, type PreviewScene } from "./previewScene.ts";
@@ -26,7 +26,7 @@ import { usePreviewUi, type PreviewUi } from "./previewUi.ts";
 import { PreviewView, type PreviewBackend } from "./previewView.ts";
 import { bedVerdict } from "./warningCopy.ts";
 import { FitPhrases } from "./FitPhrases.tsx";
-import { labelBesideLine, labelOnLeader, labelSize } from "./overlayPlace.ts";
+import { keptIn, labelBesideLine, labelOnLeader, labelSize } from "./overlayPlace.ts";
 import "./preview.css";
 
 const GIZMO_SIZE = 64;
@@ -57,7 +57,8 @@ declare global {
 type OutSolid = NonNullable<ExportOut["solids"]>[number];
 
 /** The caption under the preview: the bed and its size (print), or where the origin is (design). Sizes are the dry run's. */
-export function previewCaption(placement: "print" | "design", bedMm: readonly number[] | null, bedShown: boolean): string {
+export function previewCaption(placement: "print" | "design", bedMm: readonly number[] | null, bedShown: boolean, part = false): string {
+  if (part) return "As drawn · in the part's own axes";
   if (placement === "design") return "Design position · origin at the nose tip, +X aft, +Z up";
   if (bedMm === null) return "Print orientation";
   return bedShown ? `Print bed · ${fmtBed(bedMm)} mm` : `Print orientation · bed ${fmtBed(bedMm)} mm hidden`;
@@ -183,7 +184,9 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
             const b = view.project(toWorld(d.b));
             if (a.z > 1 || b.z > 1) return [];
             const at = labelBesideLine(a, b, centre, labelSize(text), DIM_GAP);
-            return [{ x: at.x, y: at.y, text, axis: d.axis }];
+            const host = hostRef.current;
+            const { x, y } = host === null ? at : keptIn(at, labelSize(text), { w: host.clientWidth, h: host.clientHeight });
+            return [{ x, y, text, axis: d.axis }];
           })
         : [];
       const p = placement === "design" ? view.project(toWorld([0, 0, 0])) : null;
@@ -195,7 +198,7 @@ export function PartPreview({ store, client, ui }: { store: AppStore; client: Rp
   const ready = shown !== null && shown.key === req.key && req.phase === "ready" && buildError === null;
   const state = backend === "none" ? "disabled" : req.phase === "error" || buildError !== null ? "error" : ready ? "ready" : "loading";
   const bedShown = placement === "print" && look.bed && bedMm !== null;
-  const caption = previewCaption(placement, bedMm, bedShown);
+  const caption = previewCaption(placement, bedMm, bedShown, ofPart(out));
   // Loose pieces: which of them rest on the bed is read from the meshes on show, once they answer this request.
   const hanging = useMemo(() => {
     const fit = bedFit(out);

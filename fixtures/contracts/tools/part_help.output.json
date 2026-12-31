@@ -4,6 +4,12 @@
   "payload": {
     "topic": "fillet",
     "summary": "Rounds edges with one radius.",
+    "fields": [
+      "edges (list of references edge|face, required): The edges to round; a face stands for all of its edges.",
+      "radius (length, above 0 mm, required): The radius of the round.",
+      "tangent_chain (true or false, default true): Also takes the edges that run on smoothly from the given ones.",
+      "overflow (a choice, default keep_edges): What happens where the new face would pass a neighbouring edge. keep_edges: Neighbouring edges stay where they are; it is an error if they cannot. roll_past: The new face may run over a neighbouring edge."
+    ],
     "schema": {
       "type": "object",
       "properties": {
@@ -105,8 +111,8 @@
       }
     },
     "notes": [
-      "In part_edit a face, edge, corner or body may also be given by its label or by a point on it in mm, {\"face\": [x, y, z]}, on the part as the features before this one leave it.",
-      "In part_edit a feature may be given by its name as well as its id."
+      "Values: a length is \"54 mm\"; or an expression such as \"= params.width / 2\", which can also use the rocket's rocket.params.<name> and c.<id>.<field>.",
+      "A reference to a face or edge has that as its key: {\"face\": \"<name or label as part_names lists it>\"}, or {\"face\": [x, y, z]} with a point on it in mm, on the part as the features before this one leave it."
     ],
     "example": {
       "op": "add_feature",
