@@ -13,6 +13,8 @@ import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
+import { draftedParts } from "../../state/slices/partFeatures.ts";
+import { AgentSteps } from "./AgentSteps.tsx";
 import { DeletePartDialog, NamePartDialog } from "./PartDialogs.tsx";
 import { newPartName, unbuilt } from "./model.ts";
 import { PartsRail } from "./PartsRail.tsx";
@@ -34,6 +36,10 @@ export function usePartsSync(store: AppStore): void {
   useEffect(() => {
     if (connected) void store.getState().parts.refresh();
   }, [store, connected, history, evaluated]);
+  const drafted = useAppState(store, (s) => draftedParts(s.parts, s.ui.units).join());
+  useEffect(() => {
+    if (connected) void store.getState().parts.tellDrafts();
+  }, [store, connected, drafted]);
   useEffect(() => {
     if (!connected || !waiting) return;
     const timer = setInterval(() => void store.getState().parts.refresh(), BUILD_POLL_MS);
@@ -45,6 +51,7 @@ export function partsSlots(store: AppStore, ui: PartsUi, httpBase: string, meshD
   return {
     railNav: <PartsRail store={store} ui={ui} />,
     toolbar: <PartsToolbar store={store} ui={ui} />,
+    agentExtra: <AgentSteps store={store} />,
     content: <PartsWorkspace store={store} ui={ui} httpBase={httpBase} meshDeps={meshDeps} />,
   };
 }
@@ -92,6 +99,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
                 >
                   {unbuilt(p.state) ? <Icon name="spinner" size={14} className="rw-spin" label="Building" /> : p.state !== "current" ? <Icon name="alert" size={14} className="rw-part-docs__tab-alert" label="Needs attention" /> : null}
                   <span className="rw-part-docs__tab-text">{p.name}</span>
+                  {parts.drafts[p.id] !== undefined && <span className="rw-part-docs__tab-draft" data-testid="parts.tab.draft" role="img" aria-label="Unsaved feature" title={`${parts.drafts[p.id]!.dialog.name} is not saved yet`} />}
                 </button>
                 {p.id === parts.open && (
                   <MenuButton testId="parts.menu" label={`${p.name}: actions`} className="rw-icon-button rw-part-docs__tab-menu" items={menu(p.id)}>

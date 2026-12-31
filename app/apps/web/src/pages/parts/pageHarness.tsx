@@ -6,7 +6,7 @@
  * (`slabMeshes.ts`). Test data only.
  */
 import type { schema } from "@rw/contracts";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import type { AppStore } from "../../state/store.ts";
 import { byTestId as q, renderInto } from "../../testing/render.tsx";
 import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
@@ -25,6 +25,7 @@ export interface World {
   measure: (p: Record<string, unknown>) => unknown;
   help: (topic: string | undefined) => unknown;
   names: (p: Record<string, unknown>) => unknown;
+  draft: (parts: string[]) => unknown;
 }
 
 export const MESH = [{ body: "f4", key: "slab", bytes: 1 }];
@@ -40,7 +41,7 @@ export interface Page {
 
 const deps: KernelMeshDeps = { fetchMesh: async () => new Uint8Array(), hash: async () => "" };
 
-export async function openPage(over: Partial<World> = {}): Promise<Page> {
+export async function openPage(over: Partial<World> = {}, beside?: (store: AppStore) => ReactNode): Promise<Page> {
   const world: World = {
     parts: [entry("plate")],
     doc: () => slabDoc(),
@@ -48,6 +49,7 @@ export async function openPage(over: Partial<World> = {}): Promise<Page> {
     measure: (p) => ({ part: p["part"], revision: "r1" }),
     help: () => ({ summary: "", kinds: [], ops: [] }),
     names: (p) => ({ part: p["part"], revision: "r1", total: 0, names: [] }),
+    draft: () => ({}),
     ...over,
   };
   const { client, sent, edits } = fakeSession({
@@ -57,6 +59,7 @@ export async function openPage(over: Partial<World> = {}): Promise<Page> {
     "part.measure": (p) => world.measure(p),
     "part.help": (p) => world.help(p["topic"] as string | undefined),
     "part.names": (p) => world.names(p),
+    "part.draft": (p) => world.draft(p["parts"] as string[]),
   });
   const store = await partsStore(client);
   const ui = createPartsUi();
@@ -65,6 +68,7 @@ export async function openPage(over: Partial<World> = {}): Promise<Page> {
       <PartsRail store={store} ui={ui} />
       <PartsWorkspace store={store} ui={ui} httpBase="http://127.0.0.1:9" meshDeps={deps} />
       <PartsToolbar store={store} ui={ui} />
+      {beside?.(store)}
     </>,
   );
   await settle();

@@ -8,8 +8,9 @@
  * fetches them.
  */
 import type { schema } from "@rw/contracts";
+import { agentSteps, noticed, newProblems, stepKey, stepsOn, type Seen } from "../../pages/parts/coedit.ts";
 import { copyName, duplicateOps, sameIds } from "../../pages/parts/duplicate.ts";
-import { partIdFor } from "../../pages/parts/model.ts";
+import { partIdFor, type PartDoc } from "../../pages/parts/model.ts";
 import { topoKey } from "../../viewport/topo.ts";
 import { trackWrite } from "../dirtyFields.ts";
 import { noteLanded } from "../mutate.ts";
@@ -17,10 +18,10 @@ import type { PartsSlice, SliceCtx } from "../types.ts";
 import { createPartFeatures, EMPTY_FEATURES } from "./partFeatures.ts";
 
 /** What disconnecting goes back to. */
-export const EMPTY_PARTS = { list: null, listError: null, open: null, doc: null, docError: null, feature: null, picks: [], makers: null, busy: false, problem: null, ...EMPTY_FEATURES } as const;
+export const EMPTY_PARTS = { list: null, listError: null, open: null, doc: null, docError: null, feature: null, picks: [], makers: null, busy: false, problem: null, seen: {}, ...EMPTY_FEATURES } as const;
 
 /** What goes with the part that was open. */
-const OTHER_PART = { feature: null, picks: [], bar: null, rolled: null, rolling: false, dialog: null } as const;
+const OTHER_PART = { feature: null, picks: [], bar: null, rolled: null, rolling: false } as const;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -48,20 +49,69 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     }
     if (!mine()) return;
     const id = openIn(list, open ?? slice().open);
+    if (id !== slice().open) park();
     // The name and the tabs show at once; the document follows.
     ctx.patch("parts", (p) => ({ list, listError: null, open: id, ...(id === p.open ? {} : OTHER_PART), ...(id === p.doc?.part ? {} : { doc: null, docError: null }) }));
     if (id === null) return;
+    const asOf = headOf();
     try {
       const doc = await client.call("part.get", { projectId, part: id });
       if (!mine()) return;
       const was = slice().doc;
       ctx.patch("parts", (p) => ({ doc, docError: null, feature: doc.features.some((f) => f.id === p.feature) ? p.feature : null }));
+      if (asOf === headOf()) watch(doc);
       if (was?.part !== doc.part || was.revision !== doc.revision || was.state !== doc.state) rebuilt();
       void readMakers(doc);
     } catch (e) {
       // A document that cannot be read has no features to show; the list says what is wrong with it.
       if (mine()) ctx.patch("parts", { doc: null, docError: message(e) });
     }
+  };
+
+  // ---- who did what ----------------------------------------------------------------
+
+  const history = () => ctx.get().project.snapshot?.history ?? null;
+  const headOf = (): number | null => history()?.steps.reduce((n, s) => Math.max(n, s.seq), 0) ?? null;
+
+  /** Each part as it was last read, with the history of that moment. */
+  let lastRead: { client: unknown; of: Map<string, Seen> } = { client: null, of: new Map() };
+  /** A step whose part is still being built, and the part as it was before it. */
+  let unmeasured: { step: string; before: PartDoc } | null = null;
+
+  /** Works out what an agent's step did to the part, where the session does not say (`coedit.ts`). */
+  const watch = (doc: PartDoc): void => {
+    const now = history();
+    const seq = headOf();
+    if (now === null || seq === null) return;
+    if (lastRead.client !== ctx.client) lastRead = { client: ctx.client, of: new Map() };
+    const was = lastRead.of.get(doc.part);
+    if (was !== undefined) {
+      // The step of a change that was just made is not in the history yet.
+      if (was.doc.revision !== doc.revision && !stepsOn(now, doc.part).some((s) => s.seq > was.seq)) return;
+      const found = noticed(was, doc, now, slice().seen);
+      if (found !== null) {
+        const step = stepKey(found.step);
+        unmeasured = { step, before: was.doc };
+        ctx.patch("parts", (p) => ({ seen: { ...p.seen, [step]: found.record } }));
+      }
+    }
+    lastRead.of.set(doc.part, { doc, seq });
+    if (unmeasured === null || unmeasured.before.part !== doc.part) return;
+    const { step, before } = unmeasured;
+    const newest = agentSteps(now, doc.part, slice().seen)[0];
+    if (newest?.newest !== true || stepKey(newest.step.seq) !== step) unmeasured = null;
+    else if (doc.state === "current" && doc.numbers != null) {
+      unmeasured = null;
+      ctx.patch("parts", (p) => ({ seen: { ...p.seen, [step]: { ...p.seen[step]!, numbers: doc.numbers!, problems: newProblems(before, doc) } } }));
+    }
+  };
+
+  /** A change of the page's own was written. */
+  const wrote = (part: string, out: schema.PartEditOut): void => {
+    noteLanded(ctx, out.model_hash);
+    if (out.step == null) return;
+    const features = (out.features ?? []).map(({ id, name, change }) => ({ id, name, change }));
+    ctx.patch("parts", (p) => ({ seen: { ...p.seen, [out.step!]: { part, features, numbers: out.numbers ?? null } } }));
   };
 
   /**
@@ -98,7 +148,7 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
         ctx.patch("parts", { problem: { title, messages: out.refused?.messages ?? [out.summary], hint: out.refused?.hint ?? null } });
         return false;
       }
-      noteLanded(ctx, out.model_hash);
+      wrote(args.part, out);
       await read(open);
       return true;
     } catch (e) {
@@ -109,7 +159,7 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     }
   };
 
-  const { rebuilt, ...features } = createPartFeatures(ctx, () => read());
+  const { rebuilt, park, ...features } = createPartFeatures(ctx, () => read(), wrote);
   const names = (): string[] => (slice().list ?? []).map((p) => p.name);
   const ids = (): string[] => (slice().list ?? []).map((p) => p.id);
   const nameOf = (id: string): string => slice().list?.find((p) => p.id === id)?.name ?? id;
@@ -120,6 +170,7 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     refresh: () => read(),
     show(id): void {
       if (slice().open === id) return;
+      park();
       ctx.patch("parts", { open: id, doc: null, docError: null, ...OTHER_PART });
       void read(id);
     },
@@ -176,7 +227,12 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
       const all = ids();
       const at = all.indexOf(id);
       const next = slice().open === id ? (all[at + 1] ?? all[at - 1]) : undefined;
-      return edit("The part was not deleted", { part: id, ops: [{ op: "delete_part" }], label: `Delete part ${nameOf(id)}` }, next);
+      // What was begun on it goes with it.
+      const drop = (gone: boolean): boolean => {
+        if (gone) ctx.patch("parts", ({ drafts: { [id]: _, ...drafts } }) => ({ drafts }));
+        return gone;
+      };
+      return edit("The part was not deleted", { part: id, ops: [{ op: "delete_part" }], label: `Delete part ${nameOf(id)}` }, next).then(drop);
     },
     async duplicate(id): Promise<boolean> {
       const title = `${nameOf(id)} was not duplicated`;
@@ -209,7 +265,7 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
         .call("part.edit", { projectId, part: id, ops: [{ op: "set_param", name, value }], label: `Set ${name} to ${value}` })
         .then(async (out) => {
           if (!out.applied) return out.refused?.messages.join(" ") ?? out.summary;
-          noteLanded(ctx, out.model_hash);
+          wrote(id, out);
           await read();
           return null;
         }, message)

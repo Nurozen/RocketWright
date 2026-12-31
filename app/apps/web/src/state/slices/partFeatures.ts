@@ -10,10 +10,20 @@ import { cannotSay, changedFields, featureForm, formProblems, isRequired, newVal
 import { explain, refusalText, sentence, type Failure } from "../../pages/parts/featureText.ts";
 import type { PartDoc, PartFeature } from "../../pages/parts/model.ts";
 import type { Topo } from "../../viewport/topo.ts";
-import { noteLanded } from "../mutate.ts";
-import type { FeatureDialog, PartFeatures, PartShape, PartsSlice, SliceCtx } from "../types.ts";
+import type { FeatureDialog, PartFeatures, PartShape, PartsSlice, SliceCtx, Units } from "../types.ts";
 
-export const EMPTY_FEATURES = { bar: null, rolled: null, rolling: false, dialog: null, kinds: null } as const;
+export const EMPTY_FEATURES = { bar: null, rolled: null, rolling: false, dialog: null, drafts: {}, kinds: null } as const;
+
+/** The dialog holds something the person would miss: a new feature, or a change to one. */
+export const isDraft = (d: FeatureDialog, units: Units): boolean => d.feature === null || Object.keys(changedFields(d.form, d.values, d.was, units)).length > 0;
+
+/** The feature a draft changes was deleted, and it had what a dialog cannot say (a sketch its drawing), so it cannot be made again from here. */
+export const beyondReach = (d: FeatureDialog, doc: PartDoc): boolean => d.feature !== null && !doc.features.some((f) => f.id === d.feature) && d.form.beyond.some((key) => d.was[key] !== undefined);
+
+/** The parts with unsaved features, on screen or not. */
+export function draftedParts({ dialog, drafts }: Pick<PartsSlice, "dialog" | "drafts">, units: Units): string[] {
+  return [...new Set([...Object.keys(drafts), ...(dialog !== null && isDraft(dialog, units) ? [dialog.part] : [])])].sort();
+}
 
 /** A typed value is tried once the person has stopped for this long (ms). */
 const TRY_AFTER_MS = 120;
@@ -40,7 +50,7 @@ function firstActive(form: FeatureForm, values: Values): string | null {
   return (refs.find(short) ?? refs.find((f) => f.takes.some((k) => PICKABLE.has(k))))?.key ?? null;
 }
 
-export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): PartFeatures & { rebuilt(): void } {
+export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wrote: (part: string, out: schema.PartEditOut) => void): PartFeatures & { rebuilt(): void; park(): void } {
   const slice = (): PartsSlice => ctx.get().parts;
   const units = () => ctx.get().ui.units;
   const forms = new Map<string, Promise<FeatureForm>>();
@@ -116,8 +126,6 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
     return { op: "add_feature", name: d.name, ...place, feature: { kind: d.kind, ...fields } };
   };
 
-  const changed = (d: FeatureDialog): boolean => d.feature === null || Object.keys(changedFields(d.form, d.values, d.was, units())).length > 0;
-
   /** What the session says of the dialog's feature: by field where it names one, and of the whole. */
   const said = (d: FeatureDialog, doc: PartDoc, out: schema.PartEditOut): Pick<FeatureDialog, "said" | "wrong"> => {
     const wrong: Record<string, string> = {};
@@ -154,7 +162,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
       do {
         again = false;
         const { dialog: d, doc } = slice();
-        if (d === null || doc === null || d.part !== doc.part) return;
+        if (d === null || doc === null || d.part !== doc.part || d.stale) return;
         const missing = formProblems(d.form, d.values, units());
         if (Object.keys(missing).length > 0) {
           patchDialog({ result: null, asking: false, said: null, wrong: {} });
@@ -184,7 +192,8 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
 
   const tryIt = (wait = TRY_AFTER_MS): void => {
     clearTimeout(timer);
-    if (slice().dialog === null) return;
+    const d = slice().dialog;
+    if (d === null || d.stale) return;
     patchDialog({ asking: true, refused: null });
     timer = setTimeout(() => void attempt(), wait);
   };
@@ -216,7 +225,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
         problem: null,
         picks: [],
         feature: d.feature,
-        dialog: { part: doc.part, kind, form, ...d, active: firstActive(form, d.values), preview: true, base: null, result: null, made: d.feature, asking: true, said: null, wrong: {}, refused: null },
+        dialog: { part: doc.part, kind, form, on: doc.revision, stale: false, ...d, active: firstActive(form, d.values), preview: true, base: null, result: null, made: d.feature, asking: true, said: null, wrong: {}, refused: null },
       });
       await readBase();
       if (n === opened) tryIt(0);
@@ -229,6 +238,36 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
     opened++;
     clearTimeout(timer);
     ctx.patch("parts", (p) => ({ dialog: null, feature: p.dialog?.feature ?? p.feature }));
+  };
+
+  /** What a dialog shows of a part that is no longer the one it was tried on. */
+  const UNTRIED = { base: null, result: null, asking: false, said: null, wrong: {}, refused: null } as const;
+
+  /** Keeps the dialog for when its part is on screen again. */
+  const park = (): void => {
+    const { dialog: d, bar } = slice();
+    if (d === null) return;
+    opened++;
+    clearTimeout(timer);
+    ctx.patch("parts", (p) => ({ dialog: null, ...(isDraft(d, units()) ? { drafts: { ...p.drafts, [d.part]: { dialog: { ...d, ...UNTRIED }, bar } } } : {}) }));
+  };
+
+  /** The dialog on the part as it is now. What somebody else changed shows, unless the person has typed over it. */
+  const follow = (d: FeatureDialog, doc: PartDoc): void => {
+    opened++;
+    const now = doc.features.find((f) => f.id === d.feature);
+    const mine = changedFields(d.form, d.values, d.was, units());
+    const was = (now?.fields ?? {}) as Values;
+    patchDialog({
+      on: doc.revision,
+      stale: false,
+      asking: true,
+      refused: null,
+      // The feature it changed is gone: what it holds becomes a new one.
+      ...(now === undefined ? { feature: null, made: null, was: {} } : { name: now.name, was, values: { ...d.values, ...saved(d.form, was), ...Object.fromEntries(Object.keys(mine).map((key) => [key, d.values[key]])) } }),
+    });
+    void readBase();
+    tryIt(0);
   };
 
   const setValues = (values: Values): void => {
@@ -245,7 +284,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
   const give = (refs: readonly Ref[], toggle: boolean): boolean => {
     const d = slice().dialog;
     const field = d?.form.fields.find((f) => f.key === d.active);
-    if (d === null || field?.type !== "refs") return false;
+    if (d === null || d.stale || field?.type !== "refs") return false;
     const fits = refs.filter((r) => field.takes.includes(refTarget(r).kind));
     if (fits.length === 0) return false;
     let held = [...refsOf(d.values[field.key])];
@@ -282,7 +321,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
         });
         return false;
       }
-      noteLanded(ctx, out.model_hash);
+      wrote(doc.part, out);
       await read();
       return true;
     } catch (e) {
@@ -290,6 +329,27 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
       return false;
     } finally {
       ctx.patch("parts", { busy: false });
+    }
+  };
+
+  /** The dialog is on its way to be written: the answer says whether a change that is seen meanwhile was this one. */
+  let accepting = false;
+  /** What was last said of drafts, and to whom; a session that knows nothing of them is not asked again. */
+  let told: { client: unknown; parts: string; deaf: boolean } | null = null;
+
+  /** The part has another revision than the dialog's, or the dialog came back to it. */
+  const meet = (doc: PartDoc): void => {
+    const d = slice().dialog;
+    if (d === null || accepting) return;
+    const there = d.feature === null || doc.features.some((f) => f.id === d.feature);
+    // A change the person makes beside the dialog is no news to them.
+    if (d.on === doc.revision || slice().busy || !isDraft(d, units())) {
+      if (there) follow(d, doc);
+      else close();
+    } else if (!d.stale) {
+      opened++;
+      clearTimeout(timer);
+      patchDialog({ ...UNTRIED, stale: true });
     }
   };
 
@@ -316,27 +376,38 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
       void roll();
     },
     rebuilt(): void {
-      const { doc, bar, dialog } = slice();
+      const { doc } = slice();
       if (doc === null) return;
+      const left = slice().dialog === null ? slice().drafts[doc.part] : undefined;
+      if (left !== undefined) ctx.patch("parts", ({ drafts: { [doc.part]: _, ...drafts } }) => ({ drafts, dialog: left.dialog, bar: left.bar, feature: left.dialog.feature }));
+      else if (slice().dialog !== null && slice().dialog!.part !== doc.part) park();
+      const { bar } = slice();
       const ids = new Set(doc.features.map((f) => f.id));
       // The feature the bar stood after is gone: the nearest before it that is left takes its place.
       if (bar !== null && bar !== "" && !ids.has(bar)) ctx.patch("parts", { bar: order.slice(0, Math.max(0, order.indexOf(bar))).findLast((id) => ids.has(id)) ?? "" });
       order = [...ids];
       void roll();
-      if (dialog === null) return;
-      if (dialog.part !== doc.part || (dialog.feature !== null && !doc.features.some((f) => f.id === dialog.feature))) {
-        close();
-        return;
+      meet(doc);
+    },
+    park,
+    reapplyDialog(): void {
+      const { dialog: d, doc } = slice();
+      if (d === null || doc === null || !d.stale || d.part !== doc.part || beyondReach(d, doc)) return;
+      follow(d, doc);
+    },
+    async tellDrafts(): Promise<void> {
+      if (ctx.client === null || ctx.projectId === null) return;
+      const { client, projectId } = ctx.conn();
+      const parts = draftedParts(slice(), units());
+      if (told?.client !== client) told = { client, parts: "", deaf: false };
+      if (told.deaf || told.parts === parts.join()) return;
+      const mine = told;
+      mine.parts = parts.join();
+      try {
+        await client.call("part.draft", { projectId, parts });
+      } catch {
+        mine.deaf = true;
       }
-      const now = doc.features.find((f) => f.id === dialog.feature);
-      if (now !== undefined) {
-        // What somebody else changed meanwhile shows, unless the person has typed over it.
-        const mine = changedFields(dialog.form, dialog.values, dialog.was, units());
-        const was = (now.fields ?? {}) as Values;
-        patchDialog({ name: now.name, was, values: { ...dialog.values, ...saved(dialog.form, was), ...Object.fromEntries(Object.keys(mine).map((key) => [key, dialog.values[key]])) } });
-      }
-      void readBase();
-      tryIt(0);
     },
     editFeature(id): Promise<void> {
       const f = slice().doc?.features.find((x) => x.id === id);
@@ -422,13 +493,13 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
     },
     async acceptDialog(force = false): Promise<boolean> {
       const { dialog: d, doc, busy } = slice();
-      if (d === null || doc === null || busy) return false;
+      if (d === null || doc === null || busy || d.stale) return false;
       const missing = formProblems(d.form, d.values, units());
       if (Object.keys(missing).length > 0) {
         patchDialog({ pressed: true });
         return false;
       }
-      if (!changed(d)) {
+      if (!isDraft(d, units())) {
         close();
         return true;
       }
@@ -436,6 +507,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
       const { client, projectId } = ctx.conn();
       clearTimeout(timer);
       ctx.patch("parts", { busy: true });
+      accepting = true;
       try {
         const set = d.feature === null ? opOf(d, doc) : { op: "change_feature", feature: d.feature, set: changedFields(d.form, d.values, d.was, units()) };
         const out = await client.call("part.edit", { projectId, part: d.part, ops: ops([set]), label: `${d.feature === null ? "Add" : "Change"} ${d.name}`, ...(force ? { allow_errors: true } : {}) });
@@ -450,14 +522,18 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>): Pa
         opened++;
         // The bar goes to just after what was added at it.
         ctx.patch("parts", (p) => ({ dialog: null, feature: made, ...(p.bar !== null && d.feature === null && made !== null ? { bar: made, rolled: d.result ?? p.rolled } : {}) }));
-        noteLanded(ctx, out.model_hash);
+        wrote(d.part, out);
         await read();
         return true;
       } catch (e) {
         if (n === opened) patchDialog({ asking: false, said: { text: message(e), fix: null, lost: [] } });
         return false;
       } finally {
+        accepting = false;
         ctx.patch("parts", { busy: false });
+        // It was not written, and the part became another while it was tried.
+        const now = slice();
+        if (now.dialog !== null && now.doc?.part === now.dialog.part && now.doc.revision !== now.dialog.on) meet(now.doc);
       }
     },
     closeDialog: close,

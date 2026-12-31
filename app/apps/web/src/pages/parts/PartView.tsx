@@ -15,6 +15,8 @@ import { cameraBasis } from "../../viewport/views.ts";
 import { overlayOpen } from "../assembly/partOps.ts";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { PreviewView, type PreviewBackend, type PreviewLook } from "../fabricate/previewView.ts";
+import { useAgentWork } from "./AgentSteps.tsx";
+import { agentWriting } from "./coedit.ts";
 import { bodiesOf, bodyCount, stateNote, unbuilt, type PartDoc, type PartEntry } from "./model.ts";
 import { buildPartScene, looksOf, sectionAt, sectionRange, type PartBodyMesh, type PartScene } from "./partScene.ts";
 import { DragHandle } from "./DragHandle.tsx";
@@ -60,6 +62,10 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const rolled = useAppState(store, (s) => s.parts.rolled);
   const units = useAppState(store, (s) => s.ui.units);
   const makers = useAppState(store, (s) => s.parts.makers);
+  const writing = useAppState(store, (s) => agentWriting(s.project.snapshot?.writing, entry.id));
+  const { steps } = useAgentWork(store, doc);
+  const did = steps[0]?.newest === true && bar === null ? steps[0].record : null;
+  const agent = useMemo(() => (did?.features ?? []).filter((f) => f.change !== "deleted").map((f) => f.id), [did]);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<PreviewView | null>(null);
@@ -261,13 +267,13 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const step = range === null ? 1 : sliderStep(range.max - range.min);
 
   return (
-    <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null ? (dialog.preview && dialog.result !== null ? "preview" : "before") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? at.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
+    <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null && !dialog.stale ? (dialog.preview && dialog.result !== null ? "preview" : "before") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? at.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
       <div className="rw-part-view__stage" ref={hostRef} data-stale={dialog === null && onScreen && (state === "building" || state === "loading") ? "true" : undefined}>
         <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. Arrow keys step through its faces and edges, Enter picks.`} />
-        <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} actions={{ fit }} />
+        <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} agent={agent} actions={{ fit }} />
         {handle !== null && <DragHandle store={store} view={viewRef} handle={handle} title={dialog?.form.fields.find((f) => f.key === handle.field)?.title ?? "Size"} frame={basis} />}
       </div>
-      {dialog !== null && dialog.preview ? (
+      {dialog !== null && dialog.preview && !dialog.stale ? (
         <p className="rw-part-view__name" data-tone="warning" data-testid="parts.view.preview" role="status">
           <Icon name="alert" size={18} />
           Preview · not applied
@@ -276,7 +282,9 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
         <p className="rw-part-view__name" data-testid="parts.view.name">
           <Icon name="part" size={18} />
           <span className="rw-part-view__title">{entry.name}</span>
-          {dialog !== null ? (
+          {dialog?.stale === true ? (
+            <span className="rw-part-view__bodies">· as it is now, without {dialog.name}</span>
+          ) : dialog !== null ? (
             <span className="rw-part-view__bodies">· before {dialog.name}</span>
           ) : at0 !== null ? (
             <span className="rw-part-view__bodies" data-testid="parts.view.rolled">· rolled back to {at0}</span>
@@ -285,6 +293,14 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
           )}
         </p>
       )}
+      <div className="rw-part-view__agent" role="status" data-testid="parts.view.agent" data-writing={writing ? "true" : undefined}>
+        {writing && (
+          <p className="rw-part-view__working">
+            <span className="rw-part-view__beat" aria-hidden />
+            Agent is working on this part
+          </p>
+        )}
+      </div>
       <ViewCube basis={basis} onView={ui.look} />
       <div className="rw-part-view__foot">
         {(state === "building" || (state === "loading" && dialog === null)) && (
