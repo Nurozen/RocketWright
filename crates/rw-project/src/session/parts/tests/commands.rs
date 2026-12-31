@@ -1345,3 +1345,49 @@ fn a_part_that_a_read_had_built_is_current() {
     call(&mut s, "part_measure", measure).unwrap();
     assert_eq!((steps(&s).len(), cad.asked().len()), (n, 0));
 }
+
+/// The forms the window's unit tests build are the ones it is given.
+#[test]
+fn the_page_tests_have_the_forms_as_they_are() {
+    const KINDS: [&str; 13] = [
+        "sketch",
+        "extrude",
+        "fillet",
+        "plane",
+        "mirror",
+        "hole",
+        "draft",
+        "variable_fillet",
+        "thicken",
+        "offset_face",
+        "thread",
+        "emboss",
+        "helix",
+    ];
+    let line = |kind: &&str| {
+        let asked = PartHelpIn {
+            topic: Some((*kind).into()),
+            schema: true,
+        };
+        let told = serde_json::to_value(part_help(&asked).unwrap()).unwrap();
+        let of = |key: &str| format!("\"{key}\":{}", told[key]);
+        format!(
+            "{{{}}}",
+            ["topic", "summary", "schema", "example"].map(of).join(",")
+        )
+    };
+    let want = format!(
+        "[\n{}\n]\n",
+        KINDS.iter().map(line).collect::<Vec<_>>().join(",\n")
+    );
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../app/apps/web/src/pages/parts/featureDefs.json");
+    if std::env::var_os("RW_BLESS").is_some() {
+        std::fs::write(&file, &want).unwrap();
+    }
+    let is = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        is == want,
+        "featureDefs.json is not part_help's answer; look at what changed and rerun with RW_BLESS=1"
+    );
+}

@@ -522,4 +522,6 @@ The Playwright specs `app/e2e/parts-*.spec.ts` and
 other names than its answers to `part_measure` and `part_names`, so what a
 picked face or edge measures, or a fillet on one, is only looked at with the
 real worker. `featureDefs.json`, which the unit tests build their forms from, is
-`part_help`'s answer for five kinds; take it again when those kinds change.
+`part_help`'s answer for the kinds whose forms they try. The test
+`the_page_tests_have_the_forms_as_they_are` compares the two, and with
+`RW_BLESS=1` writes the file again.
