@@ -38,6 +38,7 @@ const CARDS: &[(&str, &[&str])] = &[
         &[
             "component_add",
             "part_place",
+            "part_edit",
             "component_remove",
             "model_patch",
             "import_file",
