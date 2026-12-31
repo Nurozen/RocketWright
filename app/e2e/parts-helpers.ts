@@ -28,7 +28,8 @@ export interface NightLaunch {
   stop(): Promise<void>;
 }
 
-const workerHere = (): string => {
+/** The CAD worker the specs use. */
+export const workerHere = (): string => {
   const worker = process.env["RW_CAD_WORKER"] || join(dirname(process.env["RW_SIDECAR_BIN"] ?? join(REPO, "target/rw-doubles/rocketwright")), "rw-cad-worker-stand-in");
   if (!existsSync(worker)) throw new Error(`no CAD worker at ${worker}: run \`make bin-doubles\`, or set RW_CAD_WORKER`);
   return worker;

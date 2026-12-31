@@ -9,6 +9,7 @@ import type { ViewId } from "@rw/contracts";
 import { LockedUnits, ViewportToolbar, type ViewChip } from "../../shell/ViewportToolbar.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { VIEW_IDS, VIEW_LABELS } from "../../viewport/views.ts";
+import { chosenCount } from "./model.ts";
 import { usePreviewUi, type PreviewUi } from "./previewUi.ts";
 
 /** Why the previews' Units stay mm: what the files hold. */
@@ -28,7 +29,7 @@ function Check({ testId, label, on, set }: { testId: string; label: string; on: 
 
 export function PreviewToolbar({ store, ui }: { store: AppStore; ui: PreviewUi }) {
   const look = usePreviewUi(ui);
-  const shown = useAppState(store, (s) => s.fabricate.view === "preview" && s.fabricate.result === null && s.fabricate.components.length > 0);
+  const shown = useAppState(store, (s) => s.fabricate.view === "preview" && s.fabricate.result === null && chosenCount(s.fabricate) > 0);
   const format = useAppState(store, (s) => s.fabricate.panel.format);
   const placement = useAppState(store, (s) => s.fabricate.dry.out?.options?.placement ?? s.fabricate.panel.placement ?? "print");
   if (!shown) return null;

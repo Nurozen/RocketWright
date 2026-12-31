@@ -19,14 +19,17 @@ import { Icon } from "../../shell/Icon.tsx";
 import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { Chip, ChipBox } from "../../ui/Chip.tsx";
-import { MenuButton } from "../../ui/Menu.tsx";
+import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { Phrases } from "../../ui/Phrases.tsx";
+import { exportBasis, leftOutLine, ownValues, partNames } from "./customPart.ts";
 import { useFabricateDryRun, useFabricateRequestKey } from "./fabricateDryRun.ts";
 import {
   approvedOut,
+  AS_DRAWN,
   baseName,
+  chosenCount,
   EXPORT_CONFLICT,
   componentIndex,
   contourWords,
@@ -60,7 +63,7 @@ import {
   type PartFormat,
 } from "./model.ts";
 import { useRowThumbs } from "./rowThumbs.ts";
-import { warningCopy, warningText } from "./warningCopy.ts";
+import { listWords, warningCopy, warningText } from "./warningCopy.ts";
 import "./fabricate.css";
 
 type OutSolid = NonNullable<ExportOut["solids"]>[number];
@@ -150,15 +153,28 @@ function ComponentsField({ store }: { store: AppStore }) {
   const components = useAppState(store, (s) => s.fabricate.components);
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const thumbs = useAppState(store, (s) => s.thumbs.urls);
+  const part = useAppState(store, (s) => s.fabricate.part);
+  const leftOut = useAppState(store, (s) => s.fabricate.leftOut);
+  const list = useAppState(store, (s) => s.parts.list);
   const index = componentIndex(evaluated);
   const f = store.getState().fabricate;
   const chosen = new Set(components);
   const toggle = (id: string) => store.getState().fabricate.setComponents(chosen.has(id) ? components.filter((c) => c !== id) : [...components, id]);
+  // A custom part is listed once, as itself and not as the components that place it: one nothing places is there too.
+  const typed = (evaluated ?? []).filter((c) => c.shape.type !== "part");
+  const items: MenuEntry[] = [
+    ...typed.map((c) => ({ id: c.id, label: c.name, checked: chosen.has(c.id), onSelect: () => toggle(c.id) })),
+    ...((list ?? []).length > 0 ? [{ kind: "heading" as const, id: "parts", label: "Custom parts, one at a time" }] : []),
+    ...(list ?? []).map((p) => ({ id: `part:${p.id}`, testId: "part", label: p.name, checked: part === p.id, onSelect: () => store.getState().fabricate.setPart(part === p.id ? null : p.id) })),
+  ];
+  const left = leftOutLine(leftOut.map((id) => nameOf(index, id)), part !== null);
+  const own = part === null ? [] : ownValues(part, evaluated);
   return (
+    <>
     <ChipBox
       label="Components"
       testId="fabricate.components"
-      count={components.length}
+      count={chosenCount({ components, part })}
       empty={PICK_PARTS}
       trailing={
         <MenuButton
@@ -166,7 +182,7 @@ function ComponentsField({ store }: { store: AppStore }) {
           label="Choose components"
           className="rw-icon-button"
           align="right"
-          items={(evaluated ?? []).map((c) => ({ id: c.id, label: c.name, checked: chosen.has(c.id), onSelect: () => toggle(c.id) }))}
+          items={items}
         >
           <Icon name="chevron-down" size={18} />
         </MenuButton>
@@ -177,7 +193,21 @@ function ComponentsField({ store }: { store: AppStore }) {
         const leading = c === undefined ? undefined : <PartThumb url={thumbs[thumbKey(id)]} icon={iconFor(c)} size={24} width={18} testId="fabricate.chip.thumb" />;
         return <Chip key={id} id={id} testId="fabricate.chip" label={nameOf(index, id)} leading={leading} onRemove={() => f.setComponents(components.filter((x) => x !== id))} />;
       })}
+      {part !== null && <Chip key={`part:${part}`} id={part} testId="fabricate.chip.part" label={partNames(list).get(part) ?? part} leading={<Icon name="part" size={18} />} onRemove={() => f.setPart(null)} />}
     </ChipBox>
+    {left !== null && (
+      <p className="rw-fab-note" data-testid="fabricate.left-out">
+        <Icon name="info" size={16} />
+        {left}
+      </p>
+    )}
+    {own.length > 0 && (
+      <p className="rw-fab-note" data-testid="fabricate.own-values">
+        <Icon name="info" size={16} />
+        {listWords(own)} {own.length === 1 ? "gives" : "give"} the part values of {own.length === 1 ? "its" : "their"} own. The file has the part's own values.
+      </p>
+    )}
+    </>
   );
 }
 
@@ -238,10 +268,10 @@ function FileCard({ row, out, solid, thumb, icon }: { row: FileRow; out: ExportO
   const surfaces = step ? surfaceWords(solid?.faces_by_surface) : null;
   const holds = flat
     ? contours
-    : [row.parts === null ? null : row.parts === 1 ? "1 connected solid" : `${row.parts} loose parts`, step && solid?.faces != null ? `${solid.faces} faces` : null].filter((x) => x !== null).join(" · ") || null;
+    : [row.parts === null ? null : row.part !== null ? `${row.parts} ${row.parts === 1 ? "body" : "bodies"}` : row.parts === 1 ? "1 connected solid" : `${row.parts} loose parts`, step && solid?.faces != null ? `${solid.faces} faces` : null].filter((x) => x !== null).join(" · ") || null;
   return (
     // The same `data-*` as a Files row: with one ready file the preview shows no table, and the card is what is read.
-    <div className="rw-fab-filecard" data-testid="fabricate.summary.file" data-file={row.file} data-component={row.componentId} data-bytes={row.bytes} data-status={row.status} data-size={row.size ?? undefined}>
+    <div className="rw-fab-filecard" data-testid="fabricate.summary.file" data-file={row.file} data-component={row.componentId} data-part={row.part ?? undefined} data-bytes={row.bytes} data-status={row.status} data-size={row.size ?? undefined}>
       <div className="rw-fab-filecard__head">
         {icon !== null && <PartThumb url={thumb} icon={icon} size={44} width={48} testId="fabricate.summary.thumb" className="rw-fab-filecard__thumb" />}
         <div className="rw-fab-filecard__titles">
@@ -280,7 +310,8 @@ function FileCard({ row, out, solid, thumb, icon }: { row: FileRow; out: ExportO
 }
 
 function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike | null; refusal: ExportRefusal | null }) {
-  const components = useAppState(store, (s) => s.fabricate.components.length);
+  const components = useAppState(store, (s) => chosenCount(s.fabricate));
+  const list = useAppState(store, (s) => s.parts.list);
   const dry = useAppState(store, (s) => s.fabricate.dry);
   const format = useAppState(store, (s) => s.fabricate.panel.format);
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
@@ -320,7 +351,7 @@ function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike 
       </div>
     );
   else {
-    const rows = files <= 3 ? fileRows(out, index, false) : [];
+    const rows = files <= 3 ? fileRows(out, index, false, partNames(list)) : [];
     body = (
       <>
         {!oneFile && (
@@ -336,8 +367,8 @@ function Summary({ store, client, refusal }: { store: AppStore; client: RpcLike 
         {rows.map((r) => {
           const solid = solids.find((x) => x.name === r.solid) ?? solids.find((x) => r.file.startsWith(`${x.name}.`)) ?? solids.find((x) => x.component_ids[0] === r.componentId);
           const c = index.get(r.componentId);
-          const thumb = (r.solid === null ? undefined : solidThumbs.urls[r.solid]) ?? modelThumbs[thumbKey(r.componentId)];
-          return <FileCard key={r.key} row={r} out={out} solid={solid} thumb={thumb} icon={c === undefined ? null : iconFor(c)} />;
+          const thumb = (r.solid === null ? undefined : solidThumbs.urls[r.solid]) ?? (r.part === null ? modelThumbs[thumbKey(r.componentId)] : undefined);
+          return <FileCard key={r.key} row={r} out={out} solid={solid} thumb={thumb} icon={r.part !== null ? "part" : c === undefined ? null : iconFor(c)} />;
         })}
         {warnings.map((d, i) => {
           const copy = warningCopy(d, { index, out });
@@ -398,6 +429,8 @@ const PLACEMENTS = [
 function Options({ store, client, refusal }: { store: AppStore; client: RpcLike | null; refusal: ExportRefusal | null }) {
   const panel = useAppState(store, (s) => s.fabricate.panel);
   const components = useAppState(store, (s) => s.fabricate.components);
+  // A custom part has fewer choices: the engine writes it whole, once, where it was drawn.
+  const custom = useAppState(store, (s) => s.fabricate.part !== null);
   const out = useAppState(store, (s) => s.fabricate.dry.out);
   const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const [advanced, setAdvanced] = useState(false);
@@ -419,8 +452,12 @@ function Options({ store, client, refusal }: { store: AppStore; client: RpcLike 
     <>
       <Section title="Components">
         <ComponentsField store={store} />
-        <Check label="Include children" testId="fabricate.include-children" checked={panel.includeChildren} onChange={(v) => set({ includeChildren: v })} />
-        <Check label="Merge into one solid" testId="fabricate.merge" checked={panel.merge} onChange={(v) => set({ merge: v })} />
+        {!custom && (
+          <>
+            <Check label="Include children" testId="fabricate.include-children" checked={panel.includeChildren} onChange={(v) => set({ includeChildren: v })} />
+            <Check label="Merge into one solid" testId="fabricate.merge" checked={panel.merge} onChange={(v) => set({ merge: v })} />
+          </>
+        )}
         {fins &&
           (panel.merge ? (
             <div className="rw-fab-row" data-testid="fabricate.instances" data-value="all">
@@ -447,7 +484,12 @@ function Options({ store, client, refusal }: { store: AppStore; client: RpcLike 
         <FormatList format={panel.format} out={out} refusal={refusal} onChange={(format) => set({ format })} />
       </Section>
       <Section>
-        {flat ? (
+        {custom ? (
+          <div className="rw-fab-row" data-testid="fabricate.placement" data-value="design">
+            <span className="rw-fab-row__label rw-fab-row__label--muted">Placement</span>
+            <span className="rw-fab-row__field rw-fab-row__field--text">{AS_DRAWN}</span>
+          </div>
+        ) : flat ? (
           // An outline is drawn flat at 1:1 whatever the placement: the engine does not place it, so there is nothing to choose (mockup 06).
           <div className="rw-fab-row" data-testid="fabricate.drawing-scale">
             <span className="rw-fab-row__label rw-fab-row__label--muted">Drawing scale</span>
@@ -469,8 +511,8 @@ function Options({ store, client, refusal }: { store: AppStore; client: RpcLike 
           </span>
         </label>
         )}
-        <MmField label="Tolerance" testId="fabricate.tolerance" value={panel.tolerance} fallback={mmText(used?.tolerance_mm)} onCommit={(v) => set({ tolerance: v })} />
-        {panel.format === "step" && <p className="rw-fab-note">Applies to spline-fitted surfaces only.</p>}
+        {!(custom && panel.format === "step") && <MmField label="Tolerance" testId="fabricate.tolerance" value={panel.tolerance} fallback={mmText(used?.tolerance_mm)} onCommit={(v) => set({ tolerance: v })} />}
+        {!custom && panel.format === "step" && <p className="rw-fab-note">Applies to spline-fitted surfaces only.</p>}
         {slots === "merged" && <p className="rw-fab-note">No slots needed for merged fins.</p>}
         {slots === "controls" && (
           <>
@@ -478,11 +520,13 @@ function Options({ store, client, refusal }: { store: AppStore; client: RpcLike 
             {tabSlots && <MmField label="Slot clearance per side" testId="fabricate.slot-clearance" value={panel.slotClearance} fallback={mmText(used?.slot_clearance_mm)} onCommit={(v) => set({ slotClearance: v })} />}
           </>
         )}
-        <button type="button" className="rw-fab-disclosure" aria-expanded={advanced} data-testid="fabricate.advanced" onClick={() => setAdvanced((a) => !a)}>
-          <Icon name={advanced ? "chevron-down" : "chevron-right"} size={16} />
-          Advanced
-        </button>
-        {advanced && (
+        {!custom && (
+          <button type="button" className="rw-fab-disclosure" aria-expanded={advanced} data-testid="fabricate.advanced" onClick={() => setAdvanced((a) => !a)}>
+            <Icon name={advanced ? "chevron-down" : "chevron-right"} size={16} />
+            Advanced
+          </button>
+        )}
+        {!custom && advanced && (
           <div className="rw-fab-advanced">
             <MmField label="Minimum wall" testId="fabricate.min-wall" value={panel.minWall} fallback={mmText(used?.min_wall_mm)} onCommit={(v) => set({ minWall: v })} />
             <div className="rw-fab-row">
@@ -599,7 +643,7 @@ export function ExportPartsBody({ store, client = null, refusal = null }: { stor
 export function ExportPartsFooter({ store, exportParts, refusal = null }: { store: AppStore; exportParts: ExportParts; refusal?: ExportRefusal | null }) {
   const close = useCloseCover();
   const mode = useAppState(store, (s) => (s.fabricate.result === null ? "options" : "result"));
-  const components = useAppState(store, (s) => s.fabricate.components);
+  const chosen = useAppState(store, (s) => chosenCount(s.fabricate));
   const panel = useAppState(store, (s) => s.fabricate.panel);
   const dry = useAppState(store, (s) => s.fabricate.dry);
   const exporting = useAppState(store, (s) => s.fabricate.exporting);
@@ -626,14 +670,15 @@ export function ExportPartsFooter({ store, exportParts, refusal = null }: { stor
       </>
     );
   }
-  const action = primaryAction({ components: components.length, dry, current, format: panel.format, exporting, refusal });
+  const action = primaryAction({ components: chosen, dry, current, format: panel.format, exporting, refusal });
   const go = async () => {
     // What the store holds now, not what this render saw: the save dialog gets only the answer to this very request and model.
     const now = store.getState();
-    const request = partRequest(now.fabricate.components, now.fabricate.panel);
-    const answered = approvedOut(now.fabricate.dry, requestKey(request, now.project.snapshot?.evaluated?.model_hash ?? null));
+    const request = partRequest(now.fabricate.components, now.fabricate.panel, now.fabricate.part);
+    const answered = approvedOut(now.fabricate.dry, requestKey(request, exportBasis(now, now.fabricate.part)));
     if (request === null || answered === null || projectId === null || action.disabled) return;
-    const subject = subjectOf(componentIndex(evaluated), now.fabricate.components, now.fabricate.panel.includeChildren);
+    const { part } = now.fabricate;
+    const subject = part !== null ? (partNames(now.parts.list).get(part) ?? part) : subjectOf(componentIndex(evaluated), now.fabricate.components, now.fabricate.panel.includeChildren);
     const f = store.getState().fabricate;
     f.exportStarted();
     let done: ExportFileResult | null = null;

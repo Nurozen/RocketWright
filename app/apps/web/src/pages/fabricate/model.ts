@@ -54,8 +54,17 @@ export function mmQuantity(text: string | null): string | null {
   return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t) ? `${t} mm` : t;
 }
 
-/** The part request of the panel: what `export_file` (dry run or real) and `ExportFileRequest` take. Null with no component chosen: Fabricate never sends an empty selection (R7.4). */
-export function partRequest(components: readonly string[], panel: PanelOptions): (ExportPartOptions & { format: PartFormat }) | null {
+/**
+ * The part request of the panel: what `export_file` (dry run or real) and
+ * `ExportFileRequest` take. Null with nothing chosen: Fabricate never sends
+ * an empty selection (R7.4). `part` is a custom part, exported by itself: of
+ * the panel's options only the format and a mesh's tolerance are its (R6.11).
+ */
+export function partRequest(components: readonly string[], panel: PanelOptions, part: string | null = null): (ExportPartOptions & { format: PartFormat }) | null {
+  if (part !== null) {
+    const fine = panel.format === "step" ? null : mmQuantity(panel.tolerance);
+    return { format: panel.format, part, ...(fine === null ? {} : { tolerance: fine }) };
+  }
   if (components.length === 0) return null;
   const out: ExportPartOptions & { format: PartFormat } = { format: panel.format, components: [...components] };
   if (panel.includeChildren) out.include_children = true;
@@ -261,14 +270,26 @@ export function idsIn(components: readonly string[], out: ExportOut | null): str
 
 // ---- the Files view --------------------------------------------------------
 
+/** The answer is about a custom part: no component is in it. */
+export function ofPart(out: ExportOut | null): boolean {
+  const solids = out?.solids ?? [];
+  return solids.length > 0 && solids.every((s) => s.component_ids.length === 0);
+}
+
+/** The custom parts' names by id. */
+export type PartNames = ReadonlyMap<string, string>;
+const NO_PARTS: PartNames = new Map();
+
 export type RowStatus = "ready" | "written" | "loose" | "approximated" | "error";
 
 export const STATUS_LABEL: Record<RowStatus, string> = { ready: "Ready", written: "Written", loose: "Loose", approximated: "Approximated", error: "Error" };
 
 export interface FileRow {
   key: string;
-  /** The component its thumbnail and `data-component` name (the first one in a merge). */
+  /** The component its thumbnail and `data-component` name (the first one in a merge); empty for a custom part. */
   componentId: string;
+  /** The custom part it holds, by id. */
+  part: string | null;
   label: string;
   file: string;
   bytes: number;
@@ -285,7 +306,16 @@ export interface FileRow {
 type OutSolid = NonNullable<ExportOut["solids"]>[number];
 type OutFile = NonNullable<ExportOut["files"]>[number];
 
-function rowLabel(index: ComponentIndex, solid: OutSolid | undefined, file: OutFile): string {
+/** The custom part a row is of, and which of its files, when it has one for each body. */
+function partOf(solid: OutSolid | undefined, parts: PartNames): { id: string; body: string | null } | null {
+  if (solid === undefined || solid.component_ids.length > 0) return null;
+  const nth = parts.has(solid.name) ? null : /^(.+)-part(\d+)$/.exec(solid.name);
+  return nth === null ? { id: solid.name, body: null } : { id: nth[1]!, body: nth[2]! };
+}
+
+function rowLabel(index: ComponentIndex, parts: PartNames, solid: OutSolid | undefined, file: OutFile): string {
+  const custom = partOf(solid, parts);
+  if (custom !== null) return `${parts.get(custom.id) ?? custom.id}${custom.body === null ? "" : `, body ${custom.body}`}`;
   const ids = solid?.component_ids ?? file.component_ids ?? [];
   if (ids.length > 1) return ids.map((id) => nameOf(index, id)).join(" + ");
   const name = nameOf(index, ids[0] ?? baseName(file.path));
@@ -310,7 +340,7 @@ export function approximatedIds(lines: readonly string[] | null | undefined): Se
 }
 
 /** One row per file, or per solid of a file that holds several (a 3MF). */
-export function fileRows(out: ExportOut, index: ComponentIndex, written: boolean): FileRow[] {
+export function fileRows(out: ExportOut, index: ComponentIndex, written: boolean, custom: PartNames = NO_PARTS): FileRow[] {
   const solids = new Map((out.solids ?? []).map((s) => [s.name, s]));
   const approximated = approximatedIds(out.approximated);
   const listed: readonly OutFile[] = out.files ?? [];
@@ -322,11 +352,14 @@ export function fileRows(out: ExportOut, index: ComponentIndex, written: boolean
       const componentId = solid?.component_ids[0] ?? f.component_ids?.[0] ?? "";
       const parts = solid?.parts ?? null;
       const ids = solid?.component_ids ?? f.component_ids ?? [];
-      const status: RowStatus = written ? "written" : parts !== null && parts > 1 ? "loose" : ids.some((id) => approximated.has(id)) ? "approximated" : "ready";
+      const part = partOf(solid, custom)?.id ?? null;
+      // A custom part has as many bodies as it was drawn with; only components are to hang together.
+      const status: RowStatus = written ? "written" : part === null && parts !== null && parts > 1 ? "loose" : ids.some((id) => approximated.has(id)) ? "approximated" : "ready";
       return {
         key: `${fi}:${si}`,
         componentId,
-        label: rowLabel(index, solid, f),
+        part,
+        label: rowLabel(index, custom, solid, f),
         file: baseName(f.path),
         bytes: f.bytes,
         size: solid === undefined ? null : fmtSize(isFlatFile(f.path) ? solid.size_mm.slice(0, 2) : solid.size_mm),
@@ -345,10 +378,13 @@ export interface SkippedPart {
   reason: string | null;
 }
 
+/** A reason without the command the engine adds for its CLI and agents: `(`rw export step <path> --part sled`)`. */
+const forPeople = (reason: string): string => reason.replace(/ \(`rw export [^`]*`\)/g, "");
+
 export function skippedParts(out: ExportOut | null, index: ComponentIndex): SkippedPart[] {
   if (out === null) return [];
   const listed = out.skipped_reasons ?? [];
-  const reasons = new Map(listed.map((r) => [r.id, r.reason]));
+  const reasons = new Map(listed.map((r) => [r.id, forPeople(r.reason)]));
   const ids = [...new Set([...(out.skipped ?? []), ...listed.map((r) => r.id)])];
   return ids.map((id) => ({ id, name: nameOf(index, id), reason: reasons.get(id) ?? null }));
 }
@@ -494,11 +530,20 @@ export function pageTitle(o: { merge: boolean; written: number | null; subject?:
   return o.merge ? "Merged preview" : "Export preview";
 }
 
+/** Where a custom part is in its file: the export does not turn it for a printer. */
+export const AS_DRAWN = "As drawn";
+
+/** How a custom part's file was made, in words: a STEP file has no facets to be off by. */
+export function partSettings(out: ExportOut): string {
+  const mm = out.options?.tolerance_mm ?? 0;
+  return `${AS_DRAWN} · ${mm > 0 ? `Tolerance ${fmtMm(mm)} mm` : "Exact surfaces"}`;
+}
+
 /** The line under a preview's heading, which names the part already: how it is placed and what it writes (`Design position · 1 STEP file`). */
 export function previewSubtitle(out: ExportOut | null, format: string, files: number | null): string {
   const flat = format === "dxf" || format === "svg";
   const placement = out?.options?.placement;
-  const how = flat ? "Drawn 1:1" : placement === "design" ? "Design position" : placement === "print" ? "Print orientation" : null;
+  const how = flat ? "Drawn 1:1" : ofPart(out) ? AS_DRAWN : placement === "design" ? "Design position" : placement === "print" ? "Print orientation" : null;
   const count = files === null ? null : `${files} ${formatLabel(format)} ${files === 1 ? "file" : "files"}`;
   return [how, count].filter((x): x is string => x !== null).join(" · ");
 }
@@ -546,10 +591,12 @@ export function formatCards(out: ExportOut | null, refusal: ExportRefusal | null
     const sidecarCan = (availability?.writable ?? true) && buildCan;
     const hostRefuses = sidecarCan ? (refusal?.(format, undefined) ?? null) : null;
     const writable = sidecarCan && hostRefuses === null;
-    const reason = writable ? null : (hostRefuses ?? availability?.reason ?? (buildCan ? null : `This build cannot write ${label}`));
+    const reason = writable ? null : (hostRefuses ?? (availability?.reason == null ? null : capital(availability.reason)) ?? (buildCan ? null : `This build cannot write ${label}`));
     return { format, label, description: formatDescription(format), writable, reason };
   });
 }
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** The disabled formats' reasons, each said once (`DXF and SVG require flat parts`). */
 export function formatReasons(cards: readonly FormatCard[]): { reason: string; formats: PartFormat[] }[] {
@@ -649,6 +696,9 @@ export interface PrimaryAction {
 
 export const PICK_PARTS = "Pick parts in the tree to export them.";
 
+/** How much is chosen: components, or one custom part. */
+export const chosenCount = (f: { components: readonly string[]; part: string | null }): number => (f.part === null ? f.components.length : 1);
+
 /**
  * The panel's primary button (R7.4): Export… for one file, Choose folder…
  * for several, Export anyway… when there are warnings, which never disable
@@ -726,6 +776,7 @@ export function folderLabel(folder: string, keep = Number.POSITIVE_INFINITY): st
 export function settingsLines(out: ExportOut, subject: string): string[] {
   const o = out.options;
   if (o === null || o === undefined) return [subject];
+  if (ofPart(out)) return [subject, partSettings(out)];
   const lines = [subject];
   lines.push(o.merge ? "Merged into one solid" : o.instances === "all" ? "Every fin instance" : "One instance per fin set");
   // An outline is drawn flat at 1:1 whatever the placement (the engine does not place it).
