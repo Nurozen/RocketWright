@@ -7,9 +7,14 @@
  * origin `ui` and an agent's origin `mcp` with a thread, which is what the
  * history shows as who made a step.
  */
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { schema } from "../../packages/contracts/src/index.ts";
 import { META_LABEL, META_THREAD, SidecarClient } from "../../apps/server/src/sidecar/SidecarClient.ts";
 import { META_ORIGIN, UI_THREAD } from "../../apps/server/src/project/ProjectHost.ts";
+import { readWhole, restoreOps } from "./earlier.ts";
+import { REPO_ROOT } from "./paths.ts";
 import type { SeedAuthor, SeedStep, SurfaceSeed } from "./surfaces.ts";
 
 /** The thread an agent's seeded steps belong to. */
@@ -62,22 +67,44 @@ async function partsBuilt(sidecar: SidecarClient): Promise<SeededParts> {
   }
 }
 
-/** Makes a seed's steps, each by its author, and has its parts built. */
-export async function recordSeedSteps(seed: SurfaceSeed, dir: string, rw: string): Promise<SeededParts> {
-  if (seed.parts !== true && (seed.steps ?? []).length === 0) return { standIn: false };
+async function session<T>(dir: string, rw: string, use: (sidecar: SidecarClient) => Promise<T>): Promise<T> {
   const sidecar = new SidecarClient();
   await sidecar.start({ projectDir: dir, bin: rw, stderr: "ignore" });
   try {
+    return await use(sidecar);
+  } finally {
+    await sidecar.stop();
+  }
+}
+
+/** A part cut back has no numbers yet, and the session would record a step for finding them: they are found in a copy of the project. */
+async function buildBefore(dir: string, rw: string): Promise<void> {
+  const scratch = mkdtempSync(join(tmpdir(), "rw-seed-build-"));
+  try {
+    cpSync(dir, join(scratch, "p"), { recursive: true });
+    await session(join(scratch, "p"), rw, partsBuilt);
+    cpSync(join(scratch, "p/parts/parts.lock.toml"), join(dir, "parts/parts.lock.toml"));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Makes a seed's steps, each by its author, and has its parts built. */
+export async function recordSeedSteps(seed: SurfaceSeed, dir: string, rw: string): Promise<SeededParts> {
+  if (seed.parts !== true && (seed.steps ?? []).length === 0) return { standIn: false };
+  const whole = seed.earlier === undefined ? null : readWhole(seed, join(REPO_ROOT, "fixtures"), rw);
+  if (whole !== null) await buildBefore(dir, rw);
+  return session(dir, rw, async (sidecar) => {
     const { standIn } = seed.parts === true ? await partsBuilt(sidecar) : { standIn: false };
-    for (const step of seed.steps ?? []) {
+    for (const told of seed.steps ?? []) {
+      const { restore } = told;
+      const step = restore === undefined || whole === null ? told : { ...told, arguments: { ...told.arguments, ops: restoreOps(whole, restore.features, restore.params) } };
       const out = await call<{ applied?: boolean; refused?: unknown }>(sidecar, step.tool, stepArguments(step, standIn), stepMeta(step));
       // A refused edit is an ordinary answer, and a seed that lost a step would show another history.
       if (out.applied === false) throw new Error(`seed: "${step.label}" was refused: ${JSON.stringify(out.refused)}`);
     }
     return seed.parts === true ? await partsBuilt(sidecar) : { standIn: false };
-  } finally {
-    await sidecar.stop();
-  }
+  });
 }
 
 /** What critics are told when the stand-in worker made the parts. */

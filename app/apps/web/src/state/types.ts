@@ -21,12 +21,9 @@ import type { FeatureForm, Ref, Values } from "../pages/parts/featureForm.ts";
 import type { Topo } from "../viewport/topo.ts";
 import type { RpcLike } from "./rpc.ts";
 import type { PreviewCore, WasmStatus } from "./wasm.ts";
+import type { DeepReadonly } from "./deepReadonly.ts";
 
-export type DeepReadonly<T> = T extends (infer U)[]
-  ? readonly DeepReadonly<U>[]
-  : T extends object
-    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
-    : T;
+export type { DeepReadonly };
 
 export type ConnectionState = "idle" | "connecting" | "open" | "closed" | "error";
 

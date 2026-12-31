@@ -294,7 +294,13 @@
       "name": "Night launch",
       "label": "Night launch",
       "ops": [],
-      "parts": true
+      "parts": true,
+      "earlier": {"part": "sled", "upTo": "Rails"},
+      "steps": [
+        {"author": "person", "label": "Standoffs and switch hole", "tool": "part_edit", "arguments": {"part": "sled", "expect": {"bodies": 1}}, "restore": {"features": ["Standoff tops", "Standoff layout", "Standoffs", "Pilot holes", "Switch position", "Switch hole"]}},
+        {"author": "agent", "label": "Battery walls", "tool": "part_edit", "arguments": {"part": "sled", "expect": {"bodies": 1, "volume_mm3": 49000, "volume_within_pct": 1}}, "restore": {"features": ["Battery cradle", "Battery walls"], "params": ["wall_height", "wall_length"]}},
+        {"author": "agent", "label": "Strap slots and rounded tops", "tool": "part_edit", "arguments": {"part": "sled", "expect": {"bodies": 1, "volume_mm3": 48700, "volume_within_pct": 1}}, "restore": {"features": ["Strap slots", "Wall tops, inside", "Fillet edges"]}}
+      ]
     },
     "bar": "cad",
     "prompt": "parts-critic-prompt.md",
@@ -322,7 +328,8 @@
       "A parameters table under the features gives each parameter's name, value and unit.",
       "The sled fills the middle, with a labelled view cube at the top right of the view.",
       "The outer face of the near battery wall is highlighted under the pointer, a tooltip names it in words, and the row of the feature that made it is highlighted too.",
-      "The agent pane shows a conversation about this part."
+      "The agent pane shows a conversation about this part, with a card for each step the agent made: its name, and what was expected and measured.",
+      "The design history shows the steps the conversation tells of, and who made each."
     ]
   },
   "s-parts-sketch": {
@@ -468,6 +475,7 @@
     "settings": {
       "partsWorkspace": true
     },
+    "thread": "s-parts-agent",
     "references": [
       "02-feature-list-rollback-bar.png"
     ],

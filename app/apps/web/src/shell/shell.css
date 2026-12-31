@@ -758,6 +758,11 @@ h2 {
   border-bottom: var(--rw-hairline) solid var(--rw-line);
 }
 
+/* A page with nothing to say here takes no strip, and no second rule under the pane's head. */
+.rw-agent-extras:empty {
+  display: none;
+}
+
 .rw-start-chat {
   display: flex;
   flex-direction: column;

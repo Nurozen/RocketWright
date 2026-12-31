@@ -1,5 +1,9 @@
 /** What the `s-parts-*` drives share: the Parts tab opened by its tab, and a part opened by its own. */
-import { settle, waitFor, type DriveContext } from "../hooks.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { REPO_ROOT } from "../../bar/paths.ts";
+import { seedEmbedThreads } from "../embed.ts";
+import { Hooks, readRecorded, settle, waitFor, type DriveContext, type HistoryStepLike } from "../hooks.ts";
 
 export interface PartsState {
   open: string;
@@ -208,6 +212,48 @@ export function readAgentWork(): AgentWork {
     history: all("history.step").map((s) => ({ title: text(s.querySelector(".rw-step__name")), agent: s.querySelector('[data-icon="agent"]') !== null })),
     cards: all("parts.agent-step").map((c) => ({ title: text(c.querySelector(".rw-agent-step__title")), rows: Object.fromEntries([...c.querySelectorAll<HTMLElement>("[data-row]")].map((r) => [r.dataset["row"] ?? "", text(r.querySelector("dd"))])) })),
   };
+}
+
+/** A step's card in the conversation (runs in each frame of the pane); null in a frame that is none. */
+export function readChatCard(): { title: string; rows: Record<string, string> } | null {
+  const root = document.querySelector('[data-tool="part_edit"]');
+  if (root === null) return null;
+  const text = (sel: string) => root.querySelector(sel)?.textContent?.trim() ?? "";
+  const list = [...(root.querySelector('[data-testid="rw.step-card.numbers"]')?.children ?? [])].map((c) => c.textContent?.trim() ?? "");
+  return { title: text('[data-testid="rw.step-card.title"]'), rows: Object.fromEntries(list.flatMap((name, i) => (i % 2 === 0 ? [[name.toLowerCase(), list[i + 1] ?? ""]] : []))) };
+}
+
+/** A canned thread's `part_edit` calls: what its cards say of each step. */
+export function cannedSteps(page: "s-parts-studio" | "s-parts-agent"): { part: string; step: number; title: string; volume: number }[] {
+  const { threads } = JSON.parse(readFileSync(join(REPO_ROOT, "app/e2e/fixtures/threads", `${page}.json`), "utf8")) as { threads: { messages: { steps?: { tool: string; input: { part: string; label: string }; output: { numbers: { volume_mm3: number } }; card?: { ref: string } }[] }[] }[] };
+  return threads.at(-1)!.messages.flatMap((m) => (m.steps ?? []).filter((s) => s.tool === "part_edit").map((s) => ({ part: s.input.part, step: Number(/(\d+)$/.exec(s.card?.ref ?? "")?.[1]), title: s.input.label, volume: s.output.numbers.volume_mm3 })));
+}
+
+/** Throws unless the project's history has each step the thread tells of, as it tells it. The stand-in's volumes are made up, so they are not compared. */
+export function requireTold(told: ReturnType<typeof cannedSteps>, history: readonly HistoryStepLike[], standIn: boolean): void {
+  if (told.length === 0) throw new Error("capture: the thread tells of no step");
+  for (const t of told) {
+    const step = history.find((s) => s.seq === t.step);
+    if (step?.title !== t.title || step.origin !== "mcp") throw new Error(`capture: the thread calls step ${t.step} "${t.title}" and the history has "${step?.title ?? "none"}" by ${step?.origin ?? "nobody"}`);
+    const made = step.parts?.find((p) => p.part === t.part)?.numbers?.volume_mm3;
+    if (!standIn && (made === undefined || Math.abs(made - t.volume) > 1)) throw new Error(`capture: the thread gives ${t.title} ${t.volume} mm³ and it measured ${made ?? "nothing"}`);
+  }
+}
+
+/** Puts the surface's canned thread in the pane, and answers with its cards once they agree with the history. */
+export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-parts-agent"): Promise<{ chat: unknown; cards: AgentWork["cards"] }> {
+  const told = cannedSteps(page);
+  const { steps, standIn } = await readRecorded(ctx.rpcUrl, told[0]?.part ?? "");
+  requireTold(told, steps, standIn);
+  const chat = await Hooks.seedOnly(ctx.rpcUrl, (hooks) => seedEmbedThreads(ctx, hooks, page));
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const cards = ((await ctx.guest?.()?.evaluateFrames(readChatCard, null)) ?? []).filter((c) => c !== null);
+    const missing = told.filter((t) => !cards.some((c) => c.title === t.title && (c.rows["expected"] ?? "") !== "" && (c.rows["measured"] ?? "") !== ""));
+    if (missing.length === 0) return { chat, cards };
+    if (Date.now() > deadline) throw new Error(`capture: the conversation has no card with numbers for ${missing.map((m) => m.title).join(", ")}: ${JSON.stringify(cards)}`);
+    await settle(ctx.page, 300);
+  }
 }
 
 /** Throws unless the marks, the history and the newest card say what `want` does. */

@@ -66,7 +66,7 @@ export type SurfaceId = (typeof SURFACES)[number];
  * bundle in `tests/fixtures/lecturn/`): every page, and the surfaces that show
  * one. A surface joins when its thread is written.
  */
-export const THREAD_FIXTURES = [...PAGES, "s-parts-studio"] as const satisfies readonly (PageId | SurfaceId)[];
+export const THREAD_FIXTURES = [...PAGES, "s-parts-studio", "s-parts-agent"] as const satisfies readonly (PageId | SurfaceId)[];
 export type ThreadFixtureId = (typeof THREAD_FIXTURES)[number];
 
 export function isSurfaceId(s: string): s is SurfaceId {

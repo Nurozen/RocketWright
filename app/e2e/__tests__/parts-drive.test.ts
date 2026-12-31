@@ -1,7 +1,8 @@
 /** The `s-parts-*` drives refuse to capture a page that is not in the state their surface describes. */
 import { describe, expect, it } from "vitest";
 import type { DriveContext } from "../capture/hooks.ts";
-import { openPart, requireAgentWork, requireParts, requireTooLarge, type AgentWork, type DialogState, type PartsState } from "../capture/surfaces/parts.ts";
+import { cannedSteps, openPart, requireAgentWork, requireParts, requireTold, requireTooLarge, type AgentWork, type DialogState, type PartsState } from "../capture/surfaces/parts.ts";
+import { loadSurfaces } from "../bar/surfaces.ts";
 import { surfaceScript } from "../bar/visual.ts";
 
 const right: PartsState = {
@@ -74,6 +75,26 @@ describe("a Parts drive", () => {
       [{ cards: [{ title: "Cut four flats", rows: { measured: "1 body" } }] }, "does not say what was expected"],
     ];
     for (const [change, says] of wrong) expect(() => requireAgentWork({ ...work, ...change }, need), says).toThrow(says);
+  });
+
+  it("holds a canned thread to the steps of the project's history and the numbers they measured", () => {
+    for (const [page, part, titles] of [
+      ["s-parts-studio", "sled", ["Battery walls", "Strap slots and rounded tops"]],
+      ["s-parts-agent", "carrier", ["Cut the first flat", "Cut four flats"]],
+    ] as const) {
+      const told = cannedSteps(page);
+      expect(told.map((t) => t.title)).toEqual(titles);
+      // The seed makes those steps, under those numbers: the project opens on step 1.
+      const seeded = loadSurfaces()[page].seed!.steps!;
+      for (const t of told) expect(seeded[t.step - 2]).toMatchObject({ label: t.title, author: "agent", arguments: { part } });
+      const history = told.map((t) => ({ seq: t.step, title: t.title, origin: "mcp" as const, parts: [{ part, features: [], numbers: { volume_mm3: t.volume } as never }] }));
+      expect(() => requireTold(told, history, false)).not.toThrow();
+      expect(() => requireTold(told, history.slice(1), false)).toThrow(/the history has "none"/);
+      expect(() => requireTold(told, history.map((s) => ({ ...s, origin: "ui" as const })), false)).toThrow(/by ui/);
+      const other = history.map((s) => ({ ...s, parts: [{ part, features: [], numbers: { volume_mm3: 1 } as never }] }));
+      expect(() => requireTold(told, other, false)).toThrow(/measured 1/);
+      expect(() => requireTold(told, other, true)).not.toThrow();
+    }
   });
 
   it("exists for the part studio, the fillet dialog and the agent's work", () => {

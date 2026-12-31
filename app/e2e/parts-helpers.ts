@@ -35,9 +35,10 @@ export const workerHere = (): string => {
   return worker;
 };
 
-/** The project of a surface's seed, as it is before the seed's steps, with its parts built. */
-export async function seededProject(id: SurfaceId): Promise<NightLaunch> {
-  const seed = { ...loadSurfaces()[id].seed!, steps: [] };
+/** The project of a surface's seed with its parts built: as it is before the seed's steps, or `played`, after them. */
+export async function seededProject(id: SurfaceId, played = false): Promise<NightLaunch> {
+  const whole = loadSurfaces()[id].seed!;
+  const seed = played ? whole : { ...whole, steps: [] };
   const bin = process.env["RW_SIDECAR_BIN"] ?? join(REPO, "target/rw-doubles/rocketwright");
   const scratch = mkdtempSync(join(SCRATCH, "rw-e2e-parts-"));
   const src = join(scratch, seed.name);

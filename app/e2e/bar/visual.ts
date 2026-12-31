@@ -55,6 +55,7 @@ import { dirname, join, resolve } from "node:path";
 import type { TokenReport } from "../visual-tokens.ts";
 import { buildPacket, buildSurfacePacket } from "./packet.ts";
 import { isPageId, isSurfaceId, REPO_ROOT, stableStringify, SURFACES, type PageId, type SurfaceId } from "./paths.ts";
+import { writeEarlier } from "./earlier.ts";
 import { recordSeedSteps, STAND_IN_NOTE } from "./seed-steps.ts";
 import { gateReport, type RowsMode } from "./shell-rows.ts";
 import { MILESTONES, type Milestone } from "./spec.ts";
@@ -243,6 +244,7 @@ export function seedSurfaceFixture(
  */
 export function writeSurfaceSeed(seed: SurfaceSeed, dir: string, rw: string, fixtures = join(REPO_ROOT, "fixtures")): void {
   cpSync(join(fixtures, seed.fixture), dir, { recursive: true, filter: (src) => !/\/seed(\.sh|\.expected\.json)$/.test(src) });
+  writeEarlier(seed, dir);
   if (seed.ops.length === 0) return;
   execFileSync(rw, ["-C", dir, "call", "--label", seed.label, "model_patch", JSON.stringify({ ops: seed.ops })], { stdio: ["ignore", "ignore", "pipe"] });
 }

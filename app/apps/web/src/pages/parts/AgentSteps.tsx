@@ -1,13 +1,15 @@
 /**
  * What the agent did to the open part, over its chat: a card for each of its
  * latest steps, with what the step was expected to give and what was measured
- * of it. The numbers are the session's; nothing here is worked out.
+ * of it. The numbers are the session's; nothing here is worked out. A step the
+ * open conversation tells of has its card there, in its place, and none here.
  */
 import { useMemo } from "react";
 import { Icon } from "../../shell/Icon.tsx";
 import { stepLabel } from "../../shell/model.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { agentMarks, agentSteps, expectedText, measuredText, type AgentMark, type AgentStep } from "./coedit.ts";
+import { openThreadSteps } from "../components/thread-history.ts";
 import type { PartDoc } from "./model.ts";
 
 /** As many as the pane has room for beside the chat; the history has them all. */
@@ -27,11 +29,20 @@ export function useAgentWork(store: AppStore, doc: PartDoc | null): { marks: Rea
   );
 }
 
+/** The steps the open conversation shows itself. */
+function useTold(store: AppStore): ReadonlySet<number> {
+  const history = useAppState(store, (s) => s.project.snapshot?.history?.steps ?? null);
+  const lecturn = useAppState(store, (s) => s.chat.lecturn);
+  return useMemo(() => new Set(openThreadSteps(history ?? [], { lecturn }, null).flatMap((i) => (i.baseline ? [] : [i.seq]))), [history, lecturn]);
+}
+
 export function AgentSteps({ store }: { store: AppStore }) {
   const open = useAppState(store, (s) => s.parts.open);
   const read = useAppState(store, (s) => s.parts.doc);
   const doc = read?.part === open ? read : null;
-  const { steps } = useAgentWork(store, doc);
+  const work = useAgentWork(store, doc);
+  const told = useTold(store);
+  const steps = work.steps.filter((s) => !told.has(s.step.seq));
   if (doc === null || steps.length === 0) return null;
   return (
     <section className="rw-agent-steps" data-testid="parts.agent-steps" aria-label={`What the agent did to ${doc.name}`}>

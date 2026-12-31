@@ -3,8 +3,8 @@
  * hole and an agent cut its flats: whose each feature and step is, and the
  * agent's card with what was expected and measured.
  */
-import type { DriveContext } from "../hooks.ts";
-import { openPart, readAgentWork, requireAgentWork, requireParts } from "./parts.ts";
+import { requireEmbed, type DriveContext } from "../hooks.ts";
+import { openPart, openTold, readAgentWork, requireAgentWork, requireParts } from "./parts.ts";
 
 /** What the surface's seed has the agent add. */
 export const AGENT_FEATURES = ["Flat section", "First flat", "Flats"];
@@ -15,9 +15,14 @@ export const LAST_STEPS = [
 ];
 
 export default async function drive(ctx: DriveContext): Promise<unknown> {
+  await requireEmbed(ctx.page);
+  const unready = (await ctx.paneReady?.()) ?? null;
+  if (unready !== null) throw new Error(`capture: ${unready}`);
   const state = await openPart(ctx, "carrier");
   requireParts(state, { open: "carrier", features: state.features.length, params: state.params.map((p) => p.name) });
-  const work = await ctx.page.evaluate(readAgentWork, null);
+  // The conversation has a card for each of its steps; the page repeats none of them.
+  const { chat, cards } = await openTold(ctx, "s-parts-agent");
+  const work = { ...(await ctx.page.evaluate(readAgentWork, null)), cards: cards.toReversed() };
   requireAgentWork(work, { marked: AGENT_FEATURES, steps: LAST_STEPS });
-  return { state, work };
+  return { state, chat, work };
 }

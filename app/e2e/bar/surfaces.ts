@@ -34,6 +34,8 @@ export interface SurfaceSeed {
   ops: { op: string; path: string; value?: unknown }[];
   /** The fixture has custom parts: each is built before the window opens, for a fixture carries their numbers and not their shapes. */
   parts?: boolean;
+  /** This part opens as it was up to one of its features; `steps` make the rest again (`SeedStep.restore`). */
+  earlier?: { part: string; upTo: string };
   /** Tool calls made after `ops`, in this order, each recorded as a design step of its author. */
   steps?: SeedStep[];
 }
@@ -47,6 +49,8 @@ export interface SeedStep {
   label: string;
   tool: string;
   arguments: Record<string, unknown>;
+  /** For a `part_edit` of the seed's `earlier` part: its ops are those that make these features and parameters as the fixture has them. */
+  restore?: { features: string[]; params?: string[] };
 }
 
 /** Which bar a surface's mockup comes from (`usabilityBarDir`, `cadBarDir`). */
@@ -106,6 +110,7 @@ export function loadSurfaces(path = SURFACES_PATH): SurfacesSpec {
     for (const r of references ?? []) if (!/^\d\d-[a-z0-9-]+\.png$/.test(r)) throw new Error(`surfaces.json: ${id}: reference ${r} is not a file name`);
     if (seed?.parts === true && !hasCustomParts(join(REPO_ROOT, "fixtures", seed.fixture))) throw new Error(`surfaces.json: ${id}: fixtures/${seed.fixture} has no custom parts`);
     for (const s of seed?.steps ?? []) if (!SEED_AUTHORS.includes(s.author)) throw new Error(`surfaces.json: ${id}: a step's author is person or agent, not ${String(s.author)}`);
+    if (seed?.steps?.some((s) => s.restore !== undefined && (s.tool !== "part_edit" || s.arguments["part"] !== seed.earlier?.part)) === true) throw new Error(`surfaces.json: ${id}: only a part_edit of the seed's earlier part restores features`);
     if (thread !== undefined && !(THREAD_FIXTURES as readonly string[]).includes(thread)) throw new Error(`surfaces.json: ${id}: thread ${thread} is not a fixture`);
     if (prompt !== undefined && (!/^[a-z0-9-]+\.md$/.test(prompt) || !existsSync(join(BAR_DATA_DIR, prompt)))) throw new Error(`surfaces.json: ${id}: prompt ${prompt} is not a file in tests/bar/`);
   }

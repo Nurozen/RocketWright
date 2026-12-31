@@ -121,6 +121,18 @@ describe("the agent's work", () => {
     expect(cards()).toEqual([{ step: "2", title: "Drill the wire hole", rows: { Expected: "1 body · about 6380 mm³", Measured: "1 body · 6371.7 mm³", "New issues": "None" } }]);
   });
 
+  it("leaves a step to the conversation that tells of it, and shows it over any other", async () => {
+    const { write, store } = await open();
+    await write("mcp", "Drill the wire hole", [HOLE], { tool: "part_edit", thread: "t-hole" });
+    expect(cards().map((c) => c.step)).toEqual(["2"]);
+    const show = (threadId: string) => act(async () => store.setState((s) => ({ ...s, chat: { ...s.chat, lecturn: { ...s.chat.lecturn, embedded: true, activeThreadId: threadId } } })));
+    await show("t-hole");
+    expect(cards()).toEqual([]);
+    expect(q("parts.agent-steps")).toBeNull();
+    await show("t-other");
+    expect(cards().map((c) => c.step)).toEqual(["2"]);
+  });
+
   it("is told by how the part changed where the session does not say, and a feature the person changes is theirs again", async () => {
     const { write, parts, push } = await open();
     await write("mcp", "Thicken the slab and drill it", [{ op: "change_feature", feature: "f4", set: { distance: "6 mm" } }, HOLE]);
