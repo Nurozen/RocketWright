@@ -148,6 +148,11 @@ in a ticket, a fill's title and a fault. `settle` takes them one at a time:
   pending by then and was not before (`Wanted::AllBut`). The document's own use
   goes first, and a build at placed values adds a record and never changes one;
   otherwise two uses would take turns.
+- What was pending before a commit is left to the filler, but for a part that
+  the commit puts into the rocket or gives other values: that one is built with
+  it. A project that was just copied has an empty lock, and `rw call` has no
+  filler beside it, so the other parts of such a copy stay pending until
+  `rw part build`, an edit of them, or a session that stays open.
 - The committed model is evaluated once more when a part is placed: its masses,
   places and `model_hash` are those of the rows.
 

@@ -652,15 +652,25 @@ impl Session {
             PartRules::Edit | PartRules::Restore => {
                 let plain = self.model.parts.iter();
                 let plain = plain.map(|(id, p)| (id.clone(), p.status, p.key.as_ref()));
-                let placed = placed(&self.model)
+                let in_rocket = placed(&self.model)
                     .map(|(_, p)| (parts::used_by(p).id(), p.status, p.key.as_ref()));
-                let waited: BTreeMap<String, &String> = (plain.chain(placed))
+                let waited: BTreeMap<String, &String> = (plain.chain(in_rocket))
                     .filter(|(_, status, _)| *status == PartStatus::Pending)
                     .filter_map(|(id, _, key)| Some((id, key?)))
                     .collect();
+                let had: BTreeSet<(&str, String)> = (placed(&self.model))
+                    .map(|(c, p)| (c, parts::used_by(p).id()))
+                    .collect();
+                let put_in: BTreeSet<String> = (rocket.placed())
+                    .map(|(c, p)| (c.id.as_str(), parts::used_by(p).id()))
+                    .filter(|p| *rules == PartRules::Edit && !had.contains(p))
+                    .map(|(_, used)| used)
+                    .collect();
                 let still = (rocket.uses(next.lock()).into_iter()).filter(|(id, used)| {
-                    (waited.get(id))
-                        .is_some_and(|k| rocket.part(next.lock(), used).0.key.as_ref() == Some(*k))
+                    !put_in.contains(id)
+                        && (waited.get(id)).is_some_and(|k| {
+                            rocket.part(next.lock(), used).0.key.as_ref() == Some(*k)
+                        })
                 });
                 Wanted::AllBut(still.map(|(id, _)| id).collect())
             }
