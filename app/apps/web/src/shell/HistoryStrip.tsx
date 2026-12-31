@@ -1,11 +1,12 @@
 /**
  * Design history strip (concepts.md §3): numbered steps joined by hairlines
  * (separate flex items that share the free width evenly, so a connector never
- * runs into a label),
+ * runs into a label; more steps than have room scroll, each label whole),
  * each with its name, date, and named revision; Compare (selected step vs
  * the latest) and the menu. A compare result or run snapshot row sits below.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Strip } from "../ui/Strip.tsx";
 import { Icon } from "./Icon.tsx";
 import { stepLabel, type ShellHistoryStep } from "./model.ts";
 
@@ -33,9 +34,6 @@ export interface HistoryStripProps {
   children?: ReactNode;
 }
 
-/** As many steps as fit beside each other with their names whole; more than that scroll. */
-const ROOMY = 5;
-
 /** The strip's meta shows the revision number only (`Rev 07`); the step's tooltip has its name. */
 export function shortRevision(rev: string): string {
   return rev.split(" · ")[0] ?? rev;
@@ -59,22 +57,6 @@ export function HistoryStrip({
 }: HistoryStripProps) {
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const list = useRef<HTMLOListElement>(null);
-  const crowded = steps.length > ROOMY;
-  // With more than there is room for, the step that is on show is in sight, and the newest while that is it.
-  useEffect(() => {
-    const el = list.current;
-    if (el === null || !crowded) return;
-    const show = () => {
-      const step = el.querySelector<HTMLElement>('[aria-current="step"]') ?? el.querySelector<HTMLElement>(".rw-step:last-child");
-      if (step !== null) el.scrollLeft = Math.max(0, step.offsetLeft + step.offsetWidth - el.offsetLeft - el.clientWidth);
-    };
-    show();
-    // Whatever the window's width becomes.
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(show);
-    ro?.observe(el);
-    return () => ro?.disconnect();
-  }, [crowded, steps.length, currentStepId]);
   useEffect(() => {
     if (!menu) return;
     const close = (e: MouseEvent) => {
@@ -83,44 +65,50 @@ export function HistoryStrip({
     window.addEventListener("pointerdown", close);
     return () => window.removeEventListener("pointerdown", close);
   }, [menu]);
+  // The step on show stays in sight, and the newest while none is chosen.
+  const shown = steps.some((s) => s.id === currentStepId) ? '[aria-current="step"]' : ".rw-step:last-child";
   return (
     <footer className="rw-history" data-rw-region="history-strip" data-testid="history-strip">
       <div className="rw-history__row">
         <h2 className="rw-history__title">Design history</h2>
-        <ol ref={list} className="rw-history__steps" data-crowded={crowded ? "true" : undefined}>
-          {steps.length === 0 && <li className="rw-history__empty">No steps yet. Every change is recorded here.</li>}
-          {steps.flatMap((s, i) => [
-            ...(i > 0 ? [<li key={`${s.id}:link`} className="rw-step__link" aria-hidden data-testid="history.link" />] : []),
-            <li
-              key={s.id}
-              className="rw-step"
-              data-testid="history.step"
-              data-ref={s.ref}
-              data-head={s.id === headStepId ? "true" : undefined}
-              data-origin={s.origin}
-              aria-current={s.id === currentStepId ? "step" : undefined}
-              title={`${s.revision ? `${s.name} (${s.revision})` : s.name}${s.origin === "mcp" ? " · by the agent" : ""}`}
-              onClick={() => onSelectStep?.(s)}
-            >
-              <span className="rw-step__ring">{stepLabel(s.number)}</span>
-              <span className="rw-step__text">
-                <span className="rw-step__name">
-                  {s.origin === "mcp" && <Icon name="agent" size={14} className="rw-step__agent" label="By the agent:" />}
-                  {s.name}
-                </span>
-                <span className="rw-step__date">
-                  {s.date}
-                  {s.revision && (
-                    <span className="rw-step__rev" data-testid="history.revision" data-name={s.revision}>
-                      {" · "}
-                      {shortRevision(s.revision)}
+        <Strip className="rw-history__strip" names={["Earlier steps", "Later steps"]} current={shown} on={[steps.length, currentStepId]}>
+          {(row) => (
+            <ol ref={row as RefObject<HTMLOListElement | null>} className="rw-history__steps">
+              {steps.length === 0 && <li className="rw-history__empty">No steps yet. Every change is recorded here.</li>}
+              {steps.flatMap((s, i) => [
+                ...(i > 0 ? [<li key={`${s.id}:link`} className="rw-step__link" aria-hidden data-testid="history.link" />] : []),
+                <li
+                  key={s.id}
+                  className="rw-step"
+                  data-testid="history.step"
+                  data-ref={s.ref}
+                  data-head={s.id === headStepId ? "true" : undefined}
+                  data-origin={s.origin}
+                  aria-current={s.id === currentStepId ? "step" : undefined}
+                  title={`${s.revision ? `${s.name} (${s.revision})` : s.name}${s.origin === "mcp" ? " · by the agent" : ""}`}
+                  onClick={() => onSelectStep?.(s)}
+                >
+                  <span className="rw-step__ring">{stepLabel(s.number)}</span>
+                  <span className="rw-step__text">
+                    <span className="rw-step__name">
+                      {s.origin === "mcp" && <Icon name="agent" size={14} className="rw-step__agent" label="By the agent:" />}
+                      {s.name}
                     </span>
-                  )}
-                </span>
-              </span>
-            </li>,
-          ])}
-        </ol>
+                    <span className="rw-step__date">
+                      {s.date}
+                      {s.revision && (
+                        <span className="rw-step__rev" data-testid="history.revision" data-name={s.revision}>
+                          {" · "}
+                          {shortRevision(s.revision)}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                </li>,
+              ])}
+            </ol>
+          )}
+        </Strip>
         <button
           type="button"
           className="rw-button"

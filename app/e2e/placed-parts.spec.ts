@@ -13,6 +13,8 @@ import { join } from "node:path";
 import { nightLaunch, type NightLaunch } from "./parts-helpers.ts";
 import { chip, frames, row, saveArtifact, viewport, vp, WEB } from "./viewport-helpers.ts";
 
+/** Where the page gets a part's shape. */
+const MESHES = /\/parts\/meshes\//;
 let night: NightLaunch;
 
 test.beforeAll(async () => {
@@ -90,7 +92,9 @@ test("a part that is built, and whose shape is not on this computer, is a box of
   await open(page);
   await built(page);
   // As after a clone: the lock file has the numbers, and the shapes are not kept in git.
+  // The page has them made again; where that cannot be done, none comes.
   rmSync(join(night.aux.dir, ".rw/cache/parts"), { recursive: true, force: true });
+  await page.route(MESHES, (r) => r.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" } }));
   await page.reload();
   await expect(viewport(page)).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
   await expect(viewport(page)).toHaveAttribute("data-stand-ins", "carrier,sled");
@@ -102,4 +106,10 @@ test("a part that is built, and whose shape is not on this computer, is a box of
   await page.getByTestId("toolbar.section").click();
   await frames(page, 3);
   saveArtifact("placed", "stand-ins.png", (await vp<{ png_base64: string }>(page, "capture")).png_base64);
+
+  await page.unroute(MESHES);
+  await page.reload();
+  await expect(viewport(page)).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
+  await built(page);
+  await expect(viewport(page)).not.toHaveAttribute("data-stand-ins", /./, { timeout: 60_000 });
 });

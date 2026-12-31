@@ -746,6 +746,7 @@ export class MockRpc {
       const p = this.project(str(params, "projectId")!);
       const id = str(params, "id")!;
       if (id !== "s1") throw new RpcFail("api_error", `there is no snapshot ${id}`);
+      if (bool(params, "dry_run")) return this.dryRun(p, "tools/history_restore.output", `restore snapshot ${id}`);
       const out = this.commit(p, { title: `Restore snapshot ${id}`, origin: "ui", thread: "ui", tool: "snapshot_restore", toolCall: null, salt: `snapshot ${id}`, base: "tools/history_restore.output" });
       after(() => this.resourcesUpdated(p.info.projectId, COMMIT_URIS));
       return out;

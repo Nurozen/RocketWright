@@ -21,12 +21,9 @@ import type { FeatureForm, Ref, Values } from "../pages/parts/featureForm.ts";
 import type { Topo } from "../viewport/topo.ts";
 import type { RpcLike } from "./rpc.ts";
 import type { PreviewCore, WasmStatus } from "./wasm.ts";
+import type { DeepReadonly } from "./deepReadonly.ts";
 
-export type DeepReadonly<T> = T extends (infer U)[]
-  ? readonly DeepReadonly<U>[]
-  : T extends object
-    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
-    : T;
+export type { DeepReadonly };
 
 export type ConnectionState = "idle" | "connecting" | "open" | "closed" | "error";
 
@@ -280,7 +277,9 @@ export interface FeatureDialog {
   base: PartShape | null;
   /** The part with it; null while it does not build. */
   result: PartShape | null;
-  /** The feature's id in `result`. */
+  /** While it does not build: the part with the one size changed that the session says would build. */
+  would: (PartShape & { field: string; value: string }) | null;
+  /** The feature's id in `result`, or in `would`. */
   made: string | null;
   asking: boolean;
   /** Why it does not build. */
@@ -382,6 +381,8 @@ export interface PartsSlice extends PartFeatures {
   setPicks(what: readonly Topo[]): void;
   /** Lets go of every pick and of the chosen feature. */
   clearSelection(): void;
+  /** Makes the shape of a part that was built on another computer here; false when it could not be, and `problem` says why. */
+  buildHere(id: string): Promise<boolean>;
   /** The session's measurement, or why there is none. Nothing is written. */
   measure(id: string, what: Omit<schema.PartMeasureIn, "part">): Promise<schema.PartMeasureOut | { error: string }>;
   dismissProblem(): void;

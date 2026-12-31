@@ -211,6 +211,16 @@ describe("the view", () => {
     expect(said).toContain("needs WebGPU or WebGL");
   });
 
+  it("offers to build a part that was built on another computer", async () => {
+    const { world } = await open({ parts: [entry("plate")], doc: () => plate({ meshes: [] }) });
+    expect(view().dataset["state"]).toBe("error");
+    world.doc = () => plate({ meshes: MESHES });
+    await click(q("parts.view.build"));
+    await settle();
+    expect(view().dataset["state"]).toBe("ready");
+    expect(q("parts.view.build")).toBeNull();
+  });
+
   it("goes to each standard view from the cube or its menu, and cuts on a plane that moves", async () => {
     await open();
     const pose = () => (canvas.look as PreviewLook).pose!.dir.map((x) => Math.round(x * 100) / 100);
@@ -314,7 +324,12 @@ describe("the parameters", () => {
     world.doc = (id) => docOf(world, id, { params: [{ ...plate().params[0]!, value: "54 mm" as never }] });
     await enter(input("width"), " 54 mm ");
     expect(edits()).toMatchObject([{ ops: [{ op: "set_param", name: "width", value: "54 mm" }] }]);
-    expect(input("width").value).toBe("54 mm");
+    expect([input("width").value, input("width").nextElementSibling!.textContent]).toEqual(["54", "mm"]);
+    // A bare number is in the unit beside it.
+    await enter(input("width"), "54");
+    expect(edits()).toHaveLength(1);
+    await enter(input("width"), "6");
+    expect(edits().at(-1)).toMatchObject({ ops: [{ op: "set_param", name: "width", value: "6 mm" }] });
     expect(store.getState().parts.problem).toBeNull();
   });
 
@@ -329,7 +344,7 @@ describe("the parameters", () => {
     expect(edits()).toHaveLength(1);
     await act(async () => input("width").focus());
     await key(input("width"), "Escape");
-    expect(input("width").value).toBe("40 mm");
+    expect(input("width").value).toBe("40");
     expect(q("parts.param.error")).toBeNull();
     expect(edits()).toHaveLength(1);
   });

@@ -15,6 +15,8 @@ export const GLYPH_BODIES = {
   copy: '<rect x="7" y="7" width="9.5" height="9.5" rx="1.2"/><path d="M13 7V4.5A1 1 0 0 0 12 3.5H4.5a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1H7"/>',
   /** The agent's: on what it made, and on its steps of the history. */
   agent: '<path d="M10 2.8l6.2 3.6v7.2L10 17.2l-6.2-3.6V6.4z"/><circle cx="10" cy="10" r="1.2" fill="currentColor" stroke="none"/>',
+  /** What the person did by hand. */
+  hand: '<path d="M6.5 10.5V5.2a1.2 1.2 0 0 1 2.4 0v4M8.9 9V3.9a1.2 1.2 0 0 1 2.4 0V9M11.3 9.2V5a1.2 1.2 0 0 1 2.4 0v7.2c0 3-1.8 5-4.4 5-2 0-3.2-.8-4.2-2.6L3 10.9c-.6-1.2 1-2.2 1.9-1.1l1.6 2"/>',
   /** The project as it was. */
   history: '<path d="M3.6 8.2A6.8 6.8 0 1 1 3.4 12"/><path d="M3.2 4.6v3.8H7"/><path d="M10 6.6V10l2.4 1.6"/>',
   /** Rename. */

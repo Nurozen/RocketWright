@@ -41,7 +41,7 @@ export interface Page {
 
 const deps: KernelMeshDeps = { fetchMesh: async () => new Uint8Array(), hash: async () => "" };
 
-export async function openPage(over: Partial<World> = {}, beside?: (store: AppStore) => ReactNode): Promise<Page> {
+export async function openPage(over: Partial<World> = {}, beside?: (store: AppStore, ui: PartsUi) => ReactNode): Promise<Page> {
   const world: World = {
     parts: [entry("plate")],
     doc: () => slabDoc(),
@@ -68,7 +68,7 @@ export async function openPage(over: Partial<World> = {}, beside?: (store: AppSt
       <PartsRail store={store} ui={ui} />
       <PartsWorkspace store={store} ui={ui} httpBase="http://127.0.0.1:9" meshDeps={deps} />
       <PartsToolbar store={store} ui={ui} />
-      {beside?.(store)}
+      {beside?.(store, ui)}
     </>,
   );
   await settle();

@@ -5,10 +5,10 @@
  * What can be done with the part is in the shell's toolbar row
  * (`PartsToolbar`); picking and measuring are the view's.
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 import type { PageSlots } from "../../shell/ConnectedShell.tsx";
 import { Icon } from "../../shell/Icon.tsx";
-import { useTabInView } from "../../shell/Workspace.tsx";
+import { Strip } from "../../ui/Strip.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
 import { Banner } from "../../ui/Banner.tsx";
@@ -30,7 +30,7 @@ export function partsSlots(store: AppStore, ui: PartsUi, httpBase: string, meshD
   return {
     railNav: <PartsRail store={store} ui={ui} />,
     toolbar: <PartsToolbar store={store} ui={ui} />,
-    agentExtra: <AgentSteps store={store} />,
+    agentExtra: <AgentSteps store={store} ui={ui} />,
     content: <PartsWorkspace store={store} ui={ui} httpBase={httpBase} meshDeps={meshDeps} />,
   };
 }
@@ -44,8 +44,6 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
   const { section, filter, box } = usePartsUi(ui);
   const [dialog, setDialog] = useState<Dialog>(null);
   const list = parts.list;
-  const tabs = useRef<HTMLDivElement>(null);
-  useTabInView(tabs, '[data-open="true"]', [parts.open, list]);
   const entry = list?.find((p) => p.id === parts.open) ?? null;
   const target = dialog !== null && dialog.kind !== "new" ? (list?.find((p) => p.id === dialog.id) ?? null) : null;
 
@@ -65,32 +63,36 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
     <div className="rw-part-docs" data-testid="parts" data-open={parts.open ?? ""} data-busy={parts.busy ? "true" : undefined}>
       {list !== null && list.length > 0 && (
         <div className="rw-part-docs__bar">
-          <div ref={tabs} className="rw-part-docs__tabs" role="tablist" aria-label="Parts" data-testid="parts.tabs">
-            {list.map((p) => (
-              <span key={p.id} className="rw-part-docs__tab" data-open={p.id === parts.open ? "true" : undefined}>
-                <button
-                  type="button"
-                  role="tab"
-                  className="rw-part-docs__tab-name"
-                  data-testid="parts.tab"
-                  data-part={p.id}
-                  data-state={p.state}
-                  aria-selected={p.id === parts.open}
-                  title={p.name}
-                  onClick={() => store.getState().parts.show(p.id)}
-                >
-                  {unbuilt(p.state) ? <Icon name="spinner" size={14} className="rw-spin" label="Building" /> : p.state !== "current" ? <Icon name="alert" size={14} className="rw-part-docs__tab-alert" label="Needs attention" /> : null}
-                  <span className="rw-part-docs__tab-text">{p.name}</span>
-                  {parts.drafts[p.id] !== undefined && <span className="rw-part-docs__tab-draft" data-testid="parts.tab.draft" role="img" aria-label="Unsaved feature" title={`${parts.drafts[p.id]!.dialog.name} is not saved yet`} />}
-                </button>
-                {p.id === parts.open && (
-                  <MenuButton testId="parts.menu" label={`${p.name}: actions`} className="rw-icon-button rw-part-docs__tab-menu" items={menu(p.id)}>
-                    <Icon name="more" size={16} />
-                  </MenuButton>
-                )}
-              </span>
-            ))}
-          </div>
+          <Strip className="rw-part-docs__strip" names={["Parts before", "Parts after"]} current='[data-open="true"]' on={[parts.open, list?.length]}>
+            {(row) => (
+              <div ref={row as RefObject<HTMLDivElement | null>} className="rw-part-docs__tabs" role="tablist" aria-label="Parts" data-testid="parts.tabs">
+                {list.map((p) => (
+                  <span key={p.id} className="rw-part-docs__tab" data-open={p.id === parts.open ? "true" : undefined}>
+                    <button
+                      type="button"
+                      role="tab"
+                      className="rw-part-docs__tab-name"
+                      data-testid="parts.tab"
+                      data-part={p.id}
+                      data-state={p.state}
+                      aria-selected={p.id === parts.open}
+                      title={p.name}
+                      onClick={() => store.getState().parts.show(p.id)}
+                    >
+                      {unbuilt(p.state) ? <Icon name="spinner" size={14} className="rw-spin" label="Building" /> : p.state !== "current" ? <Icon name="alert" size={14} className="rw-part-docs__tab-alert" label="Needs attention" /> : null}
+                      <span className="rw-part-docs__tab-text">{p.name}</span>
+                      {parts.drafts[p.id] !== undefined && <span className="rw-part-docs__tab-draft" data-testid="parts.tab.draft" role="img" aria-label="Unsaved feature" title={`${parts.drafts[p.id]!.dialog.name} is not saved yet`} />}
+                    </button>
+                    {p.id === parts.open && (
+                      <MenuButton testId="parts.menu" label={`${p.name}: actions`} className="rw-icon-button rw-part-docs__tab-menu" items={menu(p.id)}>
+                        <Icon name="more" size={16} />
+                      </MenuButton>
+                    )}
+                  </span>
+                ))}
+              </div>
+            )}
+          </Strip>
           <button type="button" className="rw-icon-button" data-testid="parts.new" aria-label="New part" title="New part" disabled={parts.busy} onClick={newPart}>
             <Icon name={parts.busy ? "spinner" : "plus"} size={18} className={parts.busy ? "rw-spin" : undefined} />
           </button>

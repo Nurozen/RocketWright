@@ -30,8 +30,8 @@ export interface PartShapes {
   /** The bodies of `placed` as it is in this model, or `null` when they are not at hand. */
   bodies: (placed: PlacedPart, ownKey: string | null) => Promise<PartBody[] | null>;
   /**
-   * How big `component` is: its size in this model, or the last one seen. A
-   * part that waits for its build has no size of its own in the model.
+   * How big `component` is: its size in this model; while it waits for its
+   * build, the one it was last built at, or the last one seen here.
    */
   box: (component: EvalComponent) => PartBox | null;
 }
@@ -87,7 +87,7 @@ export function projectPartShapes(client: Pick<RpcLike, "call">, projectId: stri
     const params = Object.entries(placed.params ?? {});
     if (!own && params.length === 0) return null;
     const answer = own
-      ? await client.call("part.get", { projectId, part: placed.document, outline: true })
+      ? await client.call("part.get", { projectId, part: placed.document, outline: true, meshes: true })
       : await client.call("part.edit", { projectId, part: placed.document, dry_run: true, ops: params.map(([name, p]) => ({ op: "set_param", name, value: editValue(p!) })) });
     const named = answer.meshes ?? [];
     if (named.length === 0 || !sameNumbers(solid, answer.numbers)) return null;
@@ -108,8 +108,9 @@ export function projectPartShapes(client: Pick<RpcLike, "call">, projectId: stri
       return got;
     },
     box: (c) => {
-      const solid = placedPart(c)?.solid ?? null;
-      if (solid !== null) boxes.set(c.id, { min: solid.min, max: solid.max });
+      const placed = placedPart(c);
+      const known = placed?.solid ?? placed?.last_box ?? null;
+      if (known !== null) boxes.set(c.id, { min: known.min, max: known.max });
       return boxes.get(c.id) ?? null;
     },
   };

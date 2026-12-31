@@ -1,5 +1,5 @@
 {
-  "description": "The canned chat of the Parts workspace surface (night-launch with its two custom parts). Seeded with app_seed_thread; the last thread is the one the capture opens. Illustrative chat text, not engineering output: its numbers are the sled document's own dimensions.",
+  "description": "The canned chat of the Parts workspace surface (night-launch with its two custom parts). Seeded with app_seed_thread; the last thread is the one the capture opens. Its two part_edit cards are the agent's steps 3 and 4 of the surface's seed, with what the real CAD worker measures of them (the drive compares them).",
   "threads": [
     {
       "thread": "Night launch",
@@ -54,10 +54,43 @@
               "input": {
                 "part": "sled",
                 "ops": [],
-                "label": "Battery walls"
+                "label": "Battery walls",
+                "expect": {
+                  "bodies": 1,
+                  "volume_mm3": 49000,
+                  "volume_within_pct": 1
+                }
               },
-              "output": {},
-              "summary": "Added Battery cradle and Battery walls"
+              "output": {
+                "part": "sled",
+                "applied": true,
+                "numbers": {
+                  "bodies": 1,
+                  "volume_mm3": 49007.2076,
+                  "area_mm2": 37861.8324,
+                  "center_mm": [
+                    79.198039,
+                    0,
+                    -2.351013
+                  ],
+                  "min_mm": [
+                    0,
+                    -29,
+                    -13
+                  ],
+                  "max_mm": [
+                    150,
+                    29,
+                    20
+                  ]
+                }
+              },
+              "summary": "Added Battery cradle and Battery walls",
+              "card": {
+                "kind": "step",
+                "ref": "rw:step/3",
+                "title": "Battery walls"
+              }
             }
           ]
         },
@@ -74,10 +107,43 @@
               "input": {
                 "part": "sled",
                 "ops": [],
-                "label": "Strap slots and rounded tops"
+                "label": "Strap slots and rounded tops",
+                "expect": {
+                  "bodies": 1,
+                  "volume_mm3": 48700,
+                  "volume_within_pct": 1
+                }
               },
-              "output": {},
-              "summary": "Added Strap slots, Wall tops, inside and Fillet edges"
+              "output": {
+                "part": "sled",
+                "applied": true,
+                "numbers": {
+                  "bodies": 1,
+                  "volume_mm3": 48731.1191,
+                  "area_mm2": 37775.9385,
+                  "center_mm": [
+                    79.006532,
+                    0,
+                    -2.38207
+                  ],
+                  "min_mm": [
+                    0,
+                    -29,
+                    -13
+                  ],
+                  "max_mm": [
+                    150,
+                    29,
+                    20
+                  ]
+                }
+              },
+              "summary": "Added Strap slots, Wall tops, inside and Fillet edges",
+              "card": {
+                "kind": "step",
+                "ref": "rw:step/4",
+                "title": "Strap slots and rounded tops"
+              }
             },
             {
               "tool": "part_measure",

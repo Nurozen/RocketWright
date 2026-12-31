@@ -12,7 +12,7 @@
  * kept.
  */
 import type { schema } from "@rw/contracts";
-import type { DeepReadonly } from "../../state/types.ts";
+import type { DeepReadonly } from "../../state/deepReadonly.ts";
 
 type Json = Record<string, unknown>;
 type Part = DeepReadonly<Pick<schema.PartGetOut, "name" | "description" | "params" | "features" | "appearances">>;

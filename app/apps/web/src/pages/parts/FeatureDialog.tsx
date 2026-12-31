@@ -8,13 +8,14 @@ import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { FeatureDialog as Dialog } from "../../state/types.ts";
 import { displayUnit, toSource } from "../../ui/fields/units.ts";
+import { useScrollCue } from "../../ui/scrollCue.ts";
 import { overlayOpen } from "../assembly/partOps.ts";
 import { formProblems, isRequired, refKey, refsOf, refTarget, shownFields, shownNumber, type Choice, type FormField, type Ref } from "./featureForm.ts";
 import { beyondReach } from "../../state/slices/partFeatures.ts";
 import { byAgent, stepsOn } from "./coedit.ts";
 import { explain } from "./featureText.ts";
 import { kindIcon, type PartDoc } from "./model.ts";
-import { inUnits } from "./partUnits.ts";
+import { inUnits, lengthText } from "./partUnits.ts";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
 import { refOptions, refWords, type RefContext } from "./refWords.ts";
 
@@ -46,6 +47,8 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
   const components = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const { naming } = usePartsUi(ui);
   const root = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  useScrollCue(body);
   const titleId = useId();
   const actions = () => store.getState().parts;
   const { form, values, said, wrong, refused } = dialog;
@@ -96,7 +99,12 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
     const held = form.fields.flatMap((f) => (f.type === "refs" ? refsOf(values[f.key]) : [])).find((r) => refKey(r) === `edge ${edge}`);
     return inUnits(refWords(held ?? { edge }, context), units);
   };
-  const text = said === null ? "" : said.message == null ? said.text : explain({ ...said, lost: said.lost }, { fields: values, title: (key) => form.fields.find((f) => f.key === key)?.title ?? key, near }, doc).text;
+  const wall = (point: readonly [number, number, number]) => {
+    const w = naming?.wallAt(point) ?? null;
+    return w === null ? null : { name: w.feature, thick: lengthText(Number(w.thick.toFixed(2)), units) };
+  };
+  const told = said === null || said.message == null ? null : explain({ ...said, lost: said.lost }, { fields: values, title: (key) => form.fields.find((f) => f.key === key)?.title ?? key, near, wall }, doc);
+  const text = (atField ? told?.short : undefined) ?? told?.text ?? said?.text ?? "";
   const why = said === null ? null : <Why text={text} fix={atField ? said.fix : null} use={(field, value) => actions().setField(field, value)} />;
   const lost = new Set((said?.lost ?? []).map((l) => `${l.kind} ${l.name}`));
   const missing = Object.keys(problems).length > 0;
@@ -127,7 +135,7 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
         </button>
       </header>
       {stale && <Stale store={store} dialog={dialog} doc={doc} />}
-      <div className="rw-feature-dialog__body">
+      <div ref={body} className="rw-feature-dialog__body">
         {shownFields(form, values).map((f) => (
           <Field key={f.key} store={store} field={f} value={values[f.key]} context={context} active={dialog.active === f.key} required={isRequired(form, values, f.key)} complaint={complaint(f)} lost={lost} missing={said?.lost ?? []}>
             {said?.fix?.field === f.key ? why : null}

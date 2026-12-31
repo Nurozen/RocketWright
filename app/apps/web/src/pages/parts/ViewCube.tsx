@@ -1,7 +1,7 @@
 /**
  * The view cube: a cube that turns with the part, each face named for the
  * view a click on it gives. The faces turned away cannot be pressed, so a
- * menu under the cube lists all the standard views.
+ * menu in the corner under it lists all the standard views.
  */
 import { Icon } from "../../shell/Icon.tsx";
 import { AXIS_COLORS } from "../../viewport/gizmo.ts";
@@ -111,34 +111,36 @@ export function ViewCube({ basis, onView }: { basis: CubeBasis; onView: (view: S
   const mid = SIZE / 2;
   const view = viewOf(basis);
   return (
-    <div className="rw-view-cube" role="group" aria-label="View cube" data-testid="parts.view-cube" data-view={view ?? "turned"}>
-      <div className="rw-view-cube__stage" style={{ width: SIZE, height: SIZE }}>
-        <Axes basis={basis} behind />
-        {FACES.map((f) => {
-          const facing = onScreen(basis, f.normal)[2] > FACING;
-          return (
-            <button
-              key={f.view}
-              type="button"
-              className="rw-view-cube__face"
-              data-testid={`parts.view-cube.${f.view}`}
-              data-facing={facing ? "true" : "false"}
-              aria-label={`${f.label} view`}
-              aria-hidden={facing ? undefined : true}
-              tabIndex={facing ? 0 : -1}
-              style={{ width: HALF * 2, height: HALF * 2, left: mid - HALF, top: mid - HALF, transform: faceTransform(basis, f, HALF) }}
-              onClick={() => onView(f.view)}
-            >
-              {f.label}
-            </button>
-          );
-        })}
-        <Axes basis={basis} behind={false} />
+    <>
+      <div className="rw-view-cube" role="group" aria-label="View cube" data-testid="parts.view-cube" data-view={view ?? "turned"}>
+        <div className="rw-view-cube__stage" style={{ width: SIZE, height: SIZE }}>
+          <Axes basis={basis} behind />
+          {FACES.map((f) => {
+            const facing = onScreen(basis, f.normal)[2] > FACING;
+            return (
+              <button
+                key={f.view}
+                type="button"
+                className="rw-view-cube__face"
+                data-testid={`parts.view-cube.${f.view}`}
+                data-facing={facing ? "true" : "false"}
+                aria-label={`${f.label} view`}
+                aria-hidden={facing ? undefined : true}
+                tabIndex={facing ? 0 : -1}
+                style={{ width: HALF * 2, height: HALF * 2, left: mid - HALF, top: mid - HALF, transform: faceTransform(basis, f, HALF) }}
+                onClick={() => onView(f.view)}
+              >
+                {f.label}
+              </button>
+            );
+          })}
+          <Axes basis={basis} behind={false} />
+        </div>
       </div>
       <MenuButton label="Standard views" testId="parts.views" className="rw-view-cube__menu" items={STANDARD_VIEWS.map((v) => ({ id: v.id, label: v.label, checked: v.id === view, onSelect: () => onView(v.id) }))}>
         {STANDARD_VIEWS.find((v) => v.id === view)?.label ?? "Views"}
         <Icon name="chevron-down" size={14} />
       </MenuButton>
-    </div>
+    </>
   );
 }

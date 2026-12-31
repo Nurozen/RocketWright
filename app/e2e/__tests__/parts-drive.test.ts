@@ -1,7 +1,8 @@
 /** The `s-parts-*` drives refuse to capture a page that is not in the state their surface describes. */
 import { describe, expect, it } from "vitest";
 import type { DriveContext } from "../capture/hooks.ts";
-import { openPart, requireAgentWork, requireParts, requireTooLarge, type AgentWork, type DialogState, type PartsState } from "../capture/surfaces/parts.ts";
+import { cannedSteps, openPart, requireAgentWork, requireParts, requireTold, requireTooLarge, type AgentWork, type DialogState, type PartsState } from "../capture/surfaces/parts.ts";
+import { loadSurfaces } from "../bar/surfaces.ts";
 import { surfaceScript } from "../bar/visual.ts";
 
 const right: PartsState = {
@@ -42,9 +43,9 @@ describe("a Parts drive", () => {
       state: "failed",
       refs: ["Outer top edge of the right wall"],
       fields: [{ name: "radius", value: "1.5 mm" }],
-      said: "Radius 1.5 mm is too large for the faces beside its edges. It builds at 0.999 mm.",
+      said: "Too large for Battery walls, 2 mm thick. It builds at 0.999 mm.",
       preview: true,
-      notApplied: "Preview: not applied",
+      notApplied: "Preview at 0.999 mm · not applied",
     };
     expect(() => requireTooLarge(dialog, "radius", "1.5 mm")).not.toThrow();
     const wrong: [Partial<DialogState>, string][] = [
@@ -54,6 +55,7 @@ describe("a Parts drive", () => {
       [{ refs: ["An edge"] }, "not in words"],
       [{ said: "It could not be built." }, "the dialog says It could not be built."],
       [{ preview: false }, "not applied"],
+      [{ notApplied: "Preview · not applied" }, "not which size it shows"],
     ];
     for (const [change, says] of wrong) expect(() => requireTooLarge({ ...dialog, ...change }, "radius", "1.5 mm"), says).toThrow(says);
   });
@@ -63,8 +65,8 @@ describe("a Parts drive", () => {
       { title: "Move the wire hole", agent: false },
       { title: "Cut four flats", agent: true },
     ];
-    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body" } }] };
-    const need = { marked: ["Flats"], steps };
+    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body" } }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you", section: "Section of Light carrier, across X" };
+    const need = { marked: ["Flats"], steps, changed: "Wire hole position" };
     expect(() => requireAgentWork(work, need)).not.toThrow();
     const wrong: [Partial<AgentWork>, string][] = [
       [{ history: steps.map((s) => ({ ...s, agent: false })) }, "the history ends with Move the wire hole, Cut four flats, not"],
@@ -72,8 +74,31 @@ describe("a Parts drive", () => {
       [{ marked: ["Flats", "Tube"] }, "marked as the agent's are Flats, Tube"],
       [{ cards: [] }, "the newest step card is missing"],
       [{ cards: [{ title: "Cut four flats", rows: { measured: "1 body" } }] }, "does not say what was expected"],
+      [{ picked: "" }, "not that Wire hole position was picked up"],
+      [{ yours: "" }, "marked on the model as the person's change is nothing"],
+      [{ section: "" }, "no picture of the section"],
     ];
     for (const [change, says] of wrong) expect(() => requireAgentWork({ ...work, ...change }, need), says).toThrow(says);
+  });
+
+  it("holds a canned thread to the steps of the project's history and the numbers they measured", () => {
+    for (const [page, part, titles] of [
+      ["s-parts-studio", "sled", ["Battery walls", "Strap slots and rounded tops"]],
+      ["s-parts-agent", "carrier", ["Cut the first flat", "Cut four flats"]],
+    ] as const) {
+      const told = cannedSteps(page);
+      expect(told.map((t) => t.title)).toEqual(titles);
+      // The seed makes those steps, under those numbers: the project opens on step 1.
+      const seeded = loadSurfaces()[page].seed!.steps!;
+      for (const t of told) expect(seeded[t.step - 2]).toMatchObject({ label: t.title, author: "agent", arguments: { part } });
+      const history = told.map((t) => ({ seq: t.step, title: t.title, origin: "mcp" as const, parts: [{ part, features: [], numbers: { volume_mm3: t.volume } as never }] }));
+      expect(() => requireTold(told, history, false)).not.toThrow();
+      expect(() => requireTold(told, history.slice(1), false)).toThrow(/the history has "none"/);
+      expect(() => requireTold(told, history.map((s) => ({ ...s, origin: "ui" as const })), false)).toThrow(/by ui/);
+      const other = history.map((s) => ({ ...s, parts: [{ part, features: [], numbers: { volume_mm3: 1 } as never }] }));
+      expect(() => requireTold(told, other, false)).toThrow(/measured 1/);
+      expect(() => requireTold(told, other, true)).not.toThrow();
+    }
   });
 
   it("exists for the part studio, the fillet dialog and the agent's work", () => {
