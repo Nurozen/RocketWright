@@ -342,9 +342,10 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
                 ("length_mm", "mm"),
                 ("area_mm2", "mm²"),
             ];
-            let one = (told.iter()).find_map(|(k, unit)| Some((out[*k].as_f64()?, *unit)));
+            let axes = || Some((out["axes"]["distance_mm"].as_f64()?, "mm between axes"));
+            let one = || (told.iter()).find_map(|(k, unit)| Some((out[*k].as_f64()?, *unit)));
             let volume = || Some((out["numbers"]["volume_mm3"].as_f64()?, "mm³"));
-            match one.or_else(volume) {
+            match axes().or_else(one).or_else(volume) {
                 Some((x, unit)) => format!("{} {unit}", rw_check::canon::round_sig(x, 5)),
                 None => "Measured".into(),
             }

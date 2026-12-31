@@ -28,7 +28,8 @@ Lecturn part_edit is rw_part_edit.
    part_render draws the part and gives you the picture: once whole, and once
    cut open with `section` when there is something inside.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
-   bore, the distance between two holes, a clearance, the mass with
+   bore, the distance between two holes (`axes.distance_mm`, from axis to axis;
+   `distance_mm` is from wall to wall), a clearance, the mass with
    `density_kg_m3`. Then design_check with `part`: the problems of this part
    and, when it is placed, the checks that involve it. What is wrong elsewhere
    is only counted. Without `part` it is about the rocket as a whole, which you

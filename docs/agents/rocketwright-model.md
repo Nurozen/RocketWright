@@ -455,7 +455,7 @@ A custom part can also have looks for single faces and bodies
 | `rw part help [<topic>]` | the kinds of feature and the ops; the fields and an example of one |
 | `rw part edit <id> '<ops JSON>' [--dry-run] [--if-revision <r>] [--expect '<JSON>'] [--allow-errors] [--confirm-delete]` | make or change a custom part, all ops or none (`@file.json` or `-` for stdin); exit `1` and nothing written when it is refused |
 | `rw part names <id> [--kind face] [--feature <f>] [--text <t>]` | the faces, edges, corners, bodies, profiles and frames that can be referred to |
-| `rw part measure <id> [<a> [<b>]] [--density <kg/m^3>]` | size, volume and mass; or the distance and angle between two things, each as `face=<name or label>` or `edge=<x>,<y>,<z>` |
+| `rw part measure <id> [<a> [<b>]] [--density <kg/m^3>]` | size, volume and mass; or the distance and angle between two things, each as `face=<name or label>` or `edge=<x>,<y>,<z>`. Of a hole or a rim it also gives the axis, and of two how far their axes are apart |
 | `rw part render <id> [--view iso] [--section -y] [--from <x,y,z>] [--span <mm>]` | draw a custom part to `renders/parts/`, in the rocket or not; see [Pictures of a part](#pictures-of-a-part) |
 | `rw part place <id> --to <tube>.<anchor> [--at mid] [--on <id>.<frame> --frame <f>] [--param <name>=<value>] [--material <m>]` | put a custom part into the rocket as a component, or change the one that is there; see [Parts in the rocket](#parts-in-the-rocket) |
 | `rw cad doctor` | whether the CAD worker, the program that builds custom parts, is there and works |

@@ -218,8 +218,11 @@ fn when(name: &str) -> &'static str {
         "part_measure" => {
             "Measure a custom part: with a and b, the shortest distance and the angle between two \
              things (two bodies: their clearance); with a alone, its radius, length or area; with \
-             neither, the volume, surface, centre and box of the whole part. a and b are references as \
-             in the part_edit tool. density_kg_m3 adds the mass. It measures one part by itself, not \
+             neither, the volume, surface, centre and box of the whole part. Of a round face or edge \
+             (a hole, a peg, a rim) round has where its axis is, the way it runs and the diameter, \
+             other_round the same of b, and axes the distance from axis to axis: that is how far two \
+             holes are apart, while distance_mm is from wall to wall. A hole square to a flat face has \
+             an angle of 90 to it. a and b are references as in the part_edit tool. density_kg_m3 adds the mass. It measures one part by itself, not \
              the rocket: for that use the design_check tool."
         }
         "part_render" => {

@@ -4149,6 +4149,18 @@ export interface Param {
 export type ParamValue = boolean | number | string;
 
 /**
+ * How two axes lie to each other, both taken without ends.
+ */
+export interface PartAxes {
+  /**
+   * The shortest distance between them: the spacing when they are parallel,
+   * 0 when they are one line or cross.
+   */
+  distance_mm: number;
+  parallel: boolean;
+}
+
+/**
  * One body in numbers.
  */
 export interface PartBody {
@@ -4759,7 +4771,8 @@ export interface PartMeasureOut {
    */
   distance_mm?: number | null;
   /**
-   * Between flat faces, straight edges and the axes of round ones, 0 to 90.
+   * Between flat faces, straight edges and the axes of round ones, 0 to 90;
+   * a hole square to a flat face is at 90 to it.
    */
   angle_deg?: number | null;
   /**
@@ -4774,6 +4787,20 @@ export interface PartMeasureOut {
    * Of `a`, when it is a face.
    */
   area_mm2?: number | null;
+  /**
+   * The axis of `a`, when it is a round face or edge.
+   */
+  round?: PartRound | null;
+  /**
+   * The axis of `b`, when that is one.
+   */
+  other_round?: PartRound | null;
+  /**
+   * From axis to axis, as a drawing gives the spacing of two holes, or from
+   * the axis of a round thing to a straight line; `distance_mm` is from wall
+   * to wall.
+   */
+  axes?: PartAxes | null;
   /**
    * The whole part, or the body `a`.
    */
@@ -5253,6 +5280,30 @@ export interface PartRenderOut {
    * What in the picture is not as the part is, and why.
    */
   notes?: string[];
+}
+
+/**
+ * The axis of a hole, a peg or a rim.
+ */
+export interface PartRound {
+  /**
+   * The point of it halfway along the face, or the middle of the rim.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at_mm: [number, number, number];
+  /**
+   * Its direction, of length one. Of the two ways, always the same one.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  along: [number, number, number];
+  /**
+   * Absent where it is not one number, as on a cone.
+   */
+  diameter_mm?: number | null;
 }
 
 /**

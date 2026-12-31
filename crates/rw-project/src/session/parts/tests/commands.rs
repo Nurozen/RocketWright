@@ -3,7 +3,7 @@
 use rw_api::{
     ExportFileIn, ExportFormat, ExportOut, PartEditIn, PartEditOut, PartFeatureChangeKind as Kind,
     PartFeatureStatus as Status, PartGetIn, PartGetOut, PartHelpIn, PartMeasureIn, PartNameKind,
-    PartNamesIn, PartNamesOut, PartRefusalReason as Reason,
+    PartNamesIn, PartNamesOut, PartRefusalReason as Reason, PartRound,
 };
 use serde_json::Value;
 
@@ -733,8 +733,20 @@ fn a_part_is_measured() {
     let two = two.unwrap();
     assert_eq!(two.b.unwrap().label, "Round \u{b7} end and side");
     assert!((two.distance_mm.unwrap() - 2f64.sqrt()).abs() < 1e-8);
-    // Both are round, and the stand-in gives every round thing the same axis.
+    // Both are round, and the stand-in gives every round thing an axis along z.
     assert_eq!(two.angle_deg, Some(0.0));
+    let axis = |at_mm| PartRound {
+        at_mm,
+        along: [0.0, 0.0, 1.0],
+        diameter_mm: Some(2.0),
+    };
+    assert_eq!(side.round, Some(axis([1.0, 2.0, 0.0])));
+    assert_eq!((side.other_round, side.axes), (None, None));
+    assert_eq!(two.round, side.round);
+    assert_eq!(two.other_round, Some(axis([2.0, 3.0, 0.0])));
+    let axes = two.axes.unwrap();
+    assert!(axes.parallel);
+    assert!((axes.distance_mm - 2f64.sqrt()).abs() < 1e-8);
     for wrong in [
         json!({ "a": { "bolt": "x" } }),
         json!({ "a": "x" }),

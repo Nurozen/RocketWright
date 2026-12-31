@@ -713,7 +713,8 @@ pub struct PartMeasureOut {
     /// The shortest distance from `a` to `b`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distance_mm: Option<f64>,
-    /// Between flat faces, straight edges and the axes of round ones, 0 to 90.
+    /// Between flat faces, straight edges and the axes of round ones, 0 to 90;
+    /// a hole square to a flat face is at 90 to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle_deg: Option<f64>,
     /// Of `a`, when it is round.
@@ -725,12 +726,44 @@ pub struct PartMeasureOut {
     /// Of `a`, when it is a face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area_mm2: Option<f64>,
+    /// The axis of `a`, when it is a round face or edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<PartRound>,
+    /// The axis of `b`, when that is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_round: Option<PartRound>,
+    /// From axis to axis, as a drawing gives the spacing of two holes, or from
+    /// the axis of a round thing to a straight line; `distance_mm` is from wall
+    /// to wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axes: Option<PartAxes>,
     /// The whole part, or the body `a`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub numbers: Option<PartNumbers>,
     /// Of `numbers`, at the density given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mass_kg: Option<f64>,
+}
+
+/// The axis of a hole, a peg or a rim.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartRound {
+    /// The point of it halfway along the face, or the middle of the rim.
+    pub at_mm: [f64; 3],
+    /// Its direction, of length one. Of the two ways, always the same one.
+    pub along: [f64; 3],
+    /// Absent where it is not one number, as on a cone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameter_mm: Option<f64>,
+}
+
+/// How two axes lie to each other, both taken without ends.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartAxes {
+    /// The shortest distance between them: the spacing when they are parallel,
+    /// 0 when they are one line or cross.
+    pub distance_mm: f64,
+    pub parallel: bool,
 }
 
 // ---- part_help -------------------------------------------------------------

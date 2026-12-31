@@ -384,6 +384,29 @@ pub fn measure(
             lines.push(format!("{what}: {} {unit}", told(&v[key], 4)));
         }
     }
+    let xyz = |p: &Value| {
+        let of = p.as_array().into_iter().flatten();
+        of.map(|x| told(x, 4)).collect::<Vec<_>>().join(", ")
+    };
+    for (key, what) in [("round", "axis"), ("other_round", "axis of the other")] {
+        let r = &v[key];
+        if r.is_object() {
+            let wide = match r["diameter_mm"].is_number() {
+                true => format!(", {} mm across", told(&r["diameter_mm"], 4)),
+                false => String::new(),
+            };
+            let (at, along) = (xyz(&r["at_mm"]), xyz(&r["along"]));
+            lines.push(format!("{what}: through {at} mm, along {along}{wide}"));
+        }
+    }
+    if v["axes"].is_object() {
+        let far = told(&v["axes"]["distance_mm"], 4);
+        let how = match v["axes"]["parallel"].as_bool() {
+            Some(true) => "parallel",
+            _ => "not parallel",
+        };
+        lines.push(format!("from axis to axis: {far} mm, {how}"));
+    }
     let n = numbers(&v["numbers"]);
     if !n.is_empty() {
         lines.push(n);

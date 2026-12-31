@@ -5,10 +5,10 @@
 use std::collections::BTreeMap;
 
 use rw_api::{
-    ApiError, ApiErrorCode, PartBody, PartBuildState, PartCandidate, PartEntry, PartFeature,
-    PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn, PartGetOut, PartListOut,
-    PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName, PartNameKind,
-    PartNamesIn, PartNamesOut, PartNumbers, PartParam,
+    ApiError, ApiErrorCode, PartAxes, PartBody, PartBuildState, PartCandidate, PartEntry,
+    PartFeature, PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn, PartGetOut,
+    PartListOut, PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName,
+    PartNameKind, PartNamesIn, PartNamesOut, PartNumbers, PartParam, PartRound,
 };
 use rw_model::parts::{PartUse, rounded};
 use rw_model::{PartFrame, PartRow};
@@ -19,7 +19,7 @@ use rw_part::document::{
 use rw_part::looks;
 use rw_part::worker::{
     BodyReport, Call, FeatureReport, FeatureStatus, LostReference, MeasurePart, Named, Output,
-    PartBuilt, PartSummary, Target,
+    PartBuilt, PartSummary, Round, Target,
 };
 use serde_json::{Map, Value};
 
@@ -460,6 +460,9 @@ impl Session {
             radius_mm: None,
             length_mm: None,
             area_mm2: None,
+            round: None,
+            other_round: None,
+            axes: None,
             numbers: None,
             mass_kg: None,
         };
@@ -501,6 +504,18 @@ impl Session {
         out.radius_mm = round(m.radius);
         out.length_mm = round(m.length);
         out.area_mm2 = round(m.area);
+        let axis = |r: Option<Round>| {
+            r.map(|r| PartRound {
+                at_mm: mm(r.at),
+                along: r.along.map(|x| (x * 1e9).round() / 1e9 + 0.0),
+                diameter_mm: round(r.diameter),
+            })
+        };
+        (out.round, out.other_round) = (axis(m.round), axis(m.other_round));
+        out.axes = m.axes.map(|x| PartAxes {
+            distance_mm: rounded(x.distance, DIGITS),
+            parallel: x.parallel,
+        });
         Ok(out)
     }
 
