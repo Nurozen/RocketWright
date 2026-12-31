@@ -139,6 +139,8 @@ export interface DialogState {
   said: string;
   preview: boolean;
   notApplied: string;
+  /** The size on the tag beside the handle in the view. */
+  tag: string;
 }
 
 /** The open dialog as a person reads it; plain data. */
@@ -157,6 +159,7 @@ export function readDialog(): DialogState | null {
     said: d.querySelector('[data-testid="parts.dialog.said"] p')?.textContent?.trim() ?? "",
     preview: d.querySelector('[data-testid="parts.dialog.preview"]')?.getAttribute("aria-checked") === "true",
     notApplied: document.querySelector('[data-testid="parts.view.preview"]')?.textContent?.trim() ?? "",
+    tag: document.querySelector('[data-testid="parts.handle.tag"]')?.textContent?.trim() ?? "",
   };
 }
 
@@ -208,8 +211,9 @@ export function requireTooLarge(d: DialogState, field: string, value: string): v
   const typed = d.fields.find((f) => f.name === field)?.value;
   if (typed !== value) throw new Error(`capture: ${field} reads ${typed ?? "nothing"}, not ${value}`);
   if (d.refs.length === 0 || d.refs.some((r) => /^(A|An) (edge|face)$|[`|:]/.test(r))) throw new Error(`capture: what is picked is not in words: ${d.refs.join("; ") || "nothing"}`);
-  const builds = /too large for .+ It builds at ([\d.]+ mm)/i.exec(d.said)?.[1];
+  const builds = /too large: .+ Use ([\d.]+ mm), which builds/i.exec(d.said)?.[1];
   if (builds === undefined) throw new Error(`capture: the dialog says ${d.said || "nothing"}`);
+  if (!d.tag.endsWith(builds)) throw new Error(`capture: the tag on the model says "${d.tag}", not the size that is drawn: ${builds}`);
   if (!d.preview || !/not applied/.test(d.notApplied)) throw new Error("capture: the view does not say that its preview is not applied");
   if (!d.notApplied.includes(builds)) throw new Error(`capture: the view says "${d.notApplied}", not which size it shows: ${builds} builds`);
 }
@@ -220,10 +224,9 @@ export interface AgentWork {
   legend: string;
   history: { title: string; agent: boolean }[];
   cards: { title: string; rows: Record<string, string> }[];
-  /** What the agent's pane says of the person's change, the name on its mark on the model, and what the section is of. */
+  /** What the agent's pane says of the person's change, and the name on its mark on the model. */
   picked: string;
   yours: string;
-  section: string;
 }
 
 export function readAgentWork(): AgentWork {
@@ -236,19 +239,27 @@ export function readAgentWork(): AgentWork {
     cards: all("parts.agent-step").map((c) => ({ title: text(c.querySelector(".rw-agent-step__title")), rows: Object.fromEntries([...c.querySelectorAll<HTMLElement>("[data-row]")].map((r) => [r.dataset["row"] ?? "", text(r.querySelector("dd"))])) })),
     picked: text(document.querySelector('[data-testid="parts.agent-picked"]')),
     yours: text(document.querySelector('[data-testid="parts.yours"]')),
-    section: document.querySelector('[data-testid="parts.agent-section.drawing"]')?.getAttribute("aria-label") ?? "",
   };
 }
 
 /** A step's card in the conversation (runs in each frame of the pane); null in a frame that is none. */
-export function readChatCard(): { title: string; rows: Record<string, string>; whole: boolean } | null {
+export function readChatCard(): { title: string; rows: Record<string, string>; whole: boolean; picture: boolean } | null {
   const root = document.querySelector('[data-tool="part_edit"]');
   if (root === null) return null;
   const text = (sel: string) => root.querySelector(sel)?.textContent?.trim() ?? "";
   const list = [...(root.querySelector('[data-testid="rw.step-card.numbers"]')?.children ?? [])].map((c) => c.textContent?.trim() ?? "");
   // The conversation gives a card its height once the card has said what it needs.
   const whole = root.getBoundingClientRect().bottom <= innerHeight + 1;
-  return { whole, title: text('[data-testid="rw.step-card.title"]'), rows: Object.fromEntries(list.flatMap((name, i) => (i % 2 === 0 ? [[name.toLowerCase(), list[i + 1] ?? ""]] : []))) };
+  // Its section comes with the tool's result, where the session put one in.
+  const picture = (root.querySelector<HTMLImageElement>('[data-testid="rw.step-card.picture"]')?.naturalWidth ?? 0) > 0;
+  return { whole, picture, title: text('[data-testid="rw.step-card.title"]'), rows: Object.fromEntries(list.flatMap((name, i) => (i % 2 === 0 ? [[name.toLowerCase(), list[i + 1] ?? ""]] : []))) };
+}
+
+/** What the conversation cuts of its tool rows, each by its text (runs in the pane's guest). The app has the rows wrap (`apps/desktop/src/paneStyle.ts`). */
+export function readCutRows(): string[] {
+  return [...document.querySelectorAll<HTMLElement>('[data-testid="app-tool-row"]')].flatMap((row) =>
+    [...row.querySelectorAll<HTMLElement>('[data-testid="app-tool-row-label"] *, [data-testid="app-tool-row-summary"]')].filter((e) => getComputedStyle(e).overflowX !== "visible" && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent?.trim() ?? ""),
+  );
 }
 
 /** A canned thread's `part_edit` calls: what its cards say of each step. */
@@ -269,7 +280,7 @@ export function requireTold(told: ReturnType<typeof cannedSteps>, history: reado
 }
 
 /** Puts the surface's canned thread in the pane, and answers with its cards once they agree with the history. */
-export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-parts-agent"): Promise<{ chat: unknown; cards: AgentWork["cards"]; cut: string[]; standIn: boolean }> {
+export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-parts-agent"): Promise<{ chat: unknown; cards: AgentWork["cards"]; cut: string[]; pictures: string[]; standIn: boolean }> {
   const told = cannedSteps(page);
   const { steps, standIn } = await readRecorded(ctx.rpcUrl, told[0]?.part ?? "");
   requireTold(told, steps, standIn);
@@ -281,13 +292,15 @@ export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-pa
     const missing = told.filter((t) => !cards.some((c) => c.title === t.title && (c.rows["expected"] ?? "") !== "" && (c.rows["measured"] ?? "") !== ""));
     // Now and then the conversation misses what height a card asked for last, and keeps it cut: the capture's record says so.
     const cut = cards.filter((c) => !c.whole).map((c) => c.title);
-    if (missing.length === 0 && (cut.length === 0 || Date.now() > whole)) return { chat, cards: cards.map(({ title, rows }) => ({ title, rows })), cut, standIn };
+    const rows = missing.length === 0 ? ((await ctx.guest?.()?.evaluate(readCutRows, null)) ?? []) : [];
+    if (rows.length > 0) throw new Error(`capture: the conversation cuts its tool rows: ${rows.join("; ")}`);
+    if (missing.length === 0 && (cut.length === 0 || Date.now() > whole)) return { chat, cards: cards.map(({ title, rows }) => ({ title, rows })), cut, pictures: cards.filter((c) => c.picture).map((c) => c.title), standIn };
     if (Date.now() > deadline) throw new Error(`capture: the conversation has no card with numbers for ${missing.map((m) => m.title).join(", ")}: ${JSON.stringify(cards)}`);
     await settle(ctx.page, 300);
   }
 }
 
-/** Throws unless the marks, the history and the newest card say what `want` does. The stand-in worker's shapes do not say what made each face, so nothing is marked on them or cut from them. */
+/** Throws unless the marks, the history and the newest card say what `want` does. The stand-in worker's shapes do not say what made each face, so nothing is marked on them. */
 export function requireAgentWork(work: AgentWork, want: { marked: readonly string[]; steps: readonly { title: string; agent: boolean }[]; changed: string }, standIn = false): void {
   const told = work.history.slice(-want.steps.length);
   const says = (steps: AgentWork["history"]) => steps.map((s) => `${s.title}${s.agent ? " (agent)" : ""}`).join(", ") || "nothing";
@@ -298,6 +311,5 @@ export function requireAgentWork(work: AgentWork, want: { marked: readonly strin
   if (card?.title !== last) throw new Error(`capture: the newest step card is ${card?.title ?? "missing"}, not ${last ?? "none"}`);
   if (!work.picked.startsWith(`You changed ${want.changed}.`)) throw new Error(`capture: the agent's pane says "${work.picked}" of the person's change, not that ${want.changed} was picked up`);
   if (!standIn && !work.yours.startsWith(want.changed)) throw new Error(`capture: marked on the model as the person's change is ${work.yours || "nothing"}, not ${want.changed}`);
-  if (!standIn && work.section === "") throw new Error("capture: the newest step has no picture of the section");
   for (const row of ["expected", "measured"]) if ((card?.rows[row] ?? "") === "") throw new Error(`capture: the card of ${card!.title} does not say what was ${row}`);
 }

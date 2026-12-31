@@ -18,6 +18,7 @@
  * Visual tier only (I13): nothing here feeds mass or aero.
  */
 import * as THREE from "three/webgpu";
+import { ownGlassTargets } from "../render/glassTargets.ts";
 import type { PbrLook } from "./materials.ts";
 
 export interface PhysicalOptions {
@@ -72,6 +73,7 @@ export function applyLook(m: THREE.MeshPhysicalNodeMaterial, look: PbrLook, opts
   m.emissiveIntensity = look.emission !== undefined ? (look.emissionStrength ?? 1) : 0;
   m.transmission = look.transmission;
   if (look.transmission > 0) {
+    ownGlassTargets();
     m.ior = THIN_WALL_IOR;
     m.thickness = opts.thickness ?? 0.0016;
     m.attenuationColor = new THREE.Color(look.color);

@@ -12,8 +12,9 @@
  * never lost.
  */
 import type { PartMeshFile } from "@rw/contracts";
+import * as THREE from "three/webgpu";
 import type { Topo, TopoKind } from "../../viewport/topo.ts";
-import { edgeOf, neighbours, type Neighbours } from "../../viewport/topoPick.ts";
+import { edgeOf, flatNormal, neighbours, type Neighbours } from "../../viewport/topoPick.ts";
 import { wallsOf, type Wall, type WallFace } from "./walls.ts";
 
 export interface FaceWords {
@@ -74,8 +75,20 @@ export interface Words {
   of(t: Topo): TopoWords;
   /** The same, and which of a feature's alike walls it is on: for a list, where nothing points at it. */
   full(t: Topo): string;
-  /** The wall that has an edge at a point of the part (mm). */
-  wallAt(at: readonly [number, number, number]): Wall | null;
+  /** The narrowest flat face beside the edge at a point of the part (mm). */
+  tightAt(at: readonly [number, number, number]): Tight | null;
+}
+
+/** A face as wide as an edge has to itself, and what is on its other side. */
+export interface Tight {
+  /** "top face" */
+  noun: string;
+  /** From the edge to the one across it (mm). */
+  wide: number;
+  /** The lasting name of that one. */
+  across: string | null;
+  /** The feature whose face begins there, where it is another than the face's own. */
+  beside: string | null;
 }
 
 export interface WordsContext {
@@ -85,6 +98,34 @@ export interface WordsContext {
   makers?: Readonly<Record<string, string>> | undefined;
   /** The name of a body for a person. */
   bodyName: (body: string) => string;
+}
+
+/** How far a flat face goes from one of its straight edges, and whether a line lies there. Null for any other. */
+function widthFrom(mesh: PartMeshFile, edge: number, face: number): { mm: number; reaches: (points: ArrayLike<number>) => boolean } | null {
+  const points = mesh.edges[edge]?.points ?? [];
+  const f = mesh.faces[face];
+  const normal = flatNormal(mesh, face);
+  if (normal === null || f === undefined || points.length < 6) return null;
+  const from = new THREE.Vector3(points[0], points[1], points[2]);
+  const along = new THREE.Vector3().fromArray(points as unknown as number[], points.length - 3).sub(from);
+  const inward = normal.clone().cross(along).normalize();
+  if (inward.lengthSq() < 0.5) return null;
+  const v = new THREE.Vector3();
+  const off = (list: ArrayLike<number>, i: number): number => v.fromArray(list as number[], 3 * i).sub(from).dot(inward);
+  for (let i = 0; i < points.length / 3; i++) if (Math.abs(off(points, i)) > 1e-3) return null;
+  let far = 0;
+  for (let i = 3 * f.firstTriangle; i < 3 * (f.firstTriangle + f.triangleCount); i++) {
+    const d = off(mesh.positions, mesh.triangles[i]!);
+    if (Math.abs(d) > Math.abs(far)) far = d;
+  }
+  if (Math.abs(far) < 1e-6) return null;
+  return {
+    mm: Number(Math.abs(far).toFixed(4)),
+    reaches: (list) => {
+      for (let i = 0; i < list.length / 3; i++) if (Math.abs(off(list, i) - far) > 1e-3) return false;
+      return list.length > 0;
+    },
+  };
 }
 
 /** The words of one part's meshes. Edges and corners are worked out when they are asked for. */
@@ -173,10 +214,21 @@ export function topoWords(bodies: readonly { body: string; mesh: PartMeshFile }[
       const which = mesh === undefined || t.kind === "body" ? null : (wallOf(t.body, mesh, around(t.body, mesh, t.kind, t.index))?.which ?? null);
       return which === null ? text : `${text}, ${which}`;
     },
-    wallAt(at) {
+    tightAt(at) {
       const edge = edgeOf(bodies, at);
       const mesh = edge === null ? undefined : meshes.get(edge.body);
-      return edge === null || mesh === undefined ? null : wallOf(edge.body, mesh, around(edge.body, mesh, "edge", edge.index));
+      if (edge === null || mesh === undefined) return null;
+      let out: Tight | null = null;
+      for (const face of around(edge.body, mesh, "edge", edge.index)) {
+        const wide = widthFrom(mesh, edge.index, face);
+        if (wide === null || (out !== null && out.wide <= wide.mm)) continue;
+        const own = faceWords(mesh.faces[face]!.label);
+        const across = mesh.edges.findIndex((e, i) => i !== edge.index && wide.reaches(e.points) && around(edge.body, mesh, "edge", i).includes(face));
+        const other = across === -1 ? undefined : around(edge.body, mesh, "edge", across).find((f) => f !== face);
+        const beside = other === undefined ? null : faceWords(mesh.faces[other]!.label).feature;
+        out = { noun: short(own.noun), wide: wide.mm, across: mesh.edges[across]?.name ?? null, beside: beside === own.feature ? null : beside };
+      }
+      return out;
     },
   };
 }

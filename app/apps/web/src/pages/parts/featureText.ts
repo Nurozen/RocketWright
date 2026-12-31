@@ -5,9 +5,11 @@
  * names, field pointers and the names of its tools; none of that belongs here.
  */
 import type { schema } from "@rw/contracts";
-import type { DeepReadonly } from "../../state/types.ts";
+import type { DeepReadonly, Units } from "../../state/types.ts";
 import { words } from "./featureForm.ts";
 import type { PartDoc } from "./model.ts";
+import { lengthText } from "./partUnits.ts";
+import type { Tight } from "./topoWords.ts";
 
 type Lost = DeepReadonly<schema.PartLostReference>;
 
@@ -19,7 +21,7 @@ export interface Failure {
 
 export interface Explained {
   text: string;
-  /** The same beside the field it is about, which gives the size and its name; where there is a shorter way. */
+  /** The same beside the field it is about and the offer of the size that builds; where there is a shorter way. */
   short?: string;
   /** A size the kernel tried and could build. */
   fix: { field: string; value: string } | null;
@@ -32,8 +34,8 @@ export interface About {
   title?: (field: string) => string;
   /** What is picked nearest to a point of the part (mm), in words. */
   near?: (at: readonly [number, number, number]) => string | null;
-  /** The wall at a point of the part, and how thick it is, in words. */
-  wall?: (at: readonly [number, number, number]) => { name: string; thick: string } | null;
+  /** What a size at a point of the part runs out of, in words, where that comes to about the size that builds: "the top face is 2 mm wide". */
+  tight?: (at: readonly [number, number, number], builds: string) => string | null;
 }
 
 const THINGS: Record<string, [string, string]> = { face: ["face", "faces"], edge: ["edge", "edges"], vertex: ["corner", "corners"], body: ["body", "bodies"] };
@@ -94,19 +96,34 @@ export function explain(f: Failure, about: About, doc: PartDoc | null = null): E
     const typed = about.fields[fix.field];
     const at = /\bat \((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)/.exec(message);
     const point = at === null ? null : ([Number(at[1]), Number(at[2]), Number(at[3])] as const);
-    const wall = point === null ? null : (about.wall?.(point) ?? null);
+    const tight = point === null ? null : (about.tight?.(point, fix.value) ?? null);
     const near = point === null ? null : (about.near?.(point) ?? null);
     const where = large[1]!.replace(/\bits edges\b/, near === null ? "its edges" : `“${near}”`);
     const size = typed == null || String(typed).trimStart().startsWith("=") ? title : `${title} ${String(typed)}`;
-    if (wall !== null) {
-      const thin = `too large for ${wall.name}, ${wall.thick} thick. It builds at ${fix.value}.`;
-      return { text: `${size} is ${thin}`, short: `T${thin.slice(1)}`, fix };
+    if (tight !== null) {
+      return { text: `${size} is too large: ${tight}. It builds at ${fix.value}.`, short: `Too large: ${tight}.`, fix };
     }
     return { text: `${size} is too large for ${where}. It builds at ${fix.value}.`, fix };
   }
   const said = sentence(tidy(message, about, doc));
   const hint = fix === null ? sentence(tidy(f.hint ?? "", about, doc)) : `It builds at ${fix.value}.`;
   return { text: [said === "" ? "It could not be built." : said, said.includes(hint) ? "" : hint].filter((x) => x !== "").join(" "), fix };
+}
+
+/**
+ * Why a round or a cut beside a narrow face is too large for it. Null where
+ * the face is not what stopped it: the size that builds is then well under
+ * what the face has, or over it.
+ */
+export function tightText(face: DeepReadonly<Tight> | null, builds: number, held: (edge: string) => boolean, units: Units): string | null {
+  if (face === null) return null;
+  // A round on each side of it: they share it.
+  const shared = face.across !== null && held(face.across);
+  const room = shared ? face.wide / 2 : face.wide;
+  if (builds > 1.01 * room || builds < 0.8 * room) return null;
+  const wide = lengthText(Number(face.wide.toFixed(2)), units);
+  if (shared) return `the ${face.noun} is ${wide} wide, and both its edges are picked`;
+  return face.beside === null ? `the ${face.noun} is ${wide} wide` : `“${face.beside}” leaves ${wide} of the ${face.noun}`;
 }
 
 /** Why an edit was refused, when the reasons are not about one feature. */

@@ -464,6 +464,19 @@ one step of the history.
   box is never capped, and no thumbnail is kept of it. A face's look is a
   material group of the body's one mesh, which stays the closed solid a cut
   needs; a still's cut keeps the groups and adds the cap's.
+- **Night** (Assembly, `viewport/night.ts`) is a render pipeline of its own over
+  the same scene; the studio's is not touched, and what the two share (the
+  lights, the environment, the strength of `emission`) is set when the look
+  changes and put back as it was. An emitting face lights what is round it with
+  one area light a copy of its part, hung from the part's mesh. The glow is
+  drawn in a pass of its own, with opaque parts only: a clear part is drawn
+  over what is inside it, so in the scene's own pass there is no emission left
+  where the lights in a clear tube are. Look and brightness are the window's
+  (`ui.look`, `ui.brightness`), never the project's.
+- **A clear part drawn small** (a thumbnail) must not disturb the view: three
+  keeps what is behind a clear part once for each target, but all at one size.
+  `render/glassTargets.ts` gives each its own. Without it the view stops at the
+  last frame it drew, with "Destroyed texture used in a submit" in the console.
 - **The rocket's section** (Assembly) has the same position bar. The store keeps
   a share, -1 to 1, of how far the visible parts reach from the centre line, so
   it holds when the rocket changes. Each `AssemblyModel` owns its plane.
@@ -489,3 +502,27 @@ other names than its answers to `part_measure` and `part_names`, so what a
 picked face or edge measures, or a fillet on one, is only looked at with the
 real worker. `featureDefs.json`, which the unit tests build their forms from, is
 `part_help`'s answer for five kinds; take it again when those kinds change.
+
+On the Assembly page (`app/apps/web/src/pages/assembly/`):
+
+- **Placement** (`placement.ts`) is read from the sources, not from the
+  evaluated model, so an expression survives being looked at. It writes
+  `attach` alone where that says the same, and a `mount` beside it otherwise.
+  What a mounted part is attached to decides what it is inside of, so it
+  follows from what it is mounted on (`hostAnchor`).
+- **What can be picked** (`viewport/mates.ts`): the computed frames of every
+  component (ends, middle, axis, bore, outside) and the mate frames of placed
+  parts. Each frame has to lie where the model puts a part mounted on it; the
+  tests compare the two. The session gives the app no faces of the other
+  components, so a click on a surface means the frame it belongs to. A mount on
+  a named face is shown and kept.
+- **Nothing is written** until the tick: the edits are one draft, and one step.
+  Undo with the panel open takes the draft away and nothing else. A placement
+  the model cannot be worked out with is refused.
+- **Interference and fit** are the check's `solids`, which a dry run does not
+  have. While a part is being moved the page says that they are to come, and
+  never repeats those of where the part was. `pending` and `unavailable` are
+  said too: neither is a pass.
+- **Mass, centre of gravity and stability** come from the preview of the draft,
+  or from the dry run where the preview has none. The change a placement made
+  stays in the status line until the rocket changes again (`ui.placed`).

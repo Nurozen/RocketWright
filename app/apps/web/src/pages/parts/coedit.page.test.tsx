@@ -118,7 +118,7 @@ describe("the agent's work", () => {
     expect(row("f4").getAttribute("aria-label")).not.toContain("agent");
     expect(q("parts.features.legend")!.textContent).toBe("Made by agent");
     // The card: its two rows.
-    expect(cards()).toEqual([{ step: "2", title: "Drill the wire hole", rows: { Expected: "1 body · about 6380 mm³", Measured: "1 body · 6371.7 mm³", "New issues": "None" } }]);
+    expect(cards()).toEqual([{ step: "2", title: "Drill the wire hole", rows: { Expected: "1 body · about 6,380 mm³", Measured: "1 body · 6,371.7 mm³", "New issues": "None" } }]);
   });
 
   it("leaves a step to the conversation that tells of it, and shows it over any other", async () => {
@@ -131,6 +131,18 @@ describe("the agent's work", () => {
     expect(q("parts.agent-steps")).toBeNull();
     await show("t-other");
     expect(cards().map((c) => c.step)).toEqual(["2"]);
+  });
+
+  it("proves a step in one place: with its picture on its own card, and nothing of it over the conversation that has the card", async () => {
+    const { write, store } = await open();
+    await write("ui", "Round the edge less", [{ op: "change_feature", feature: "f5", set: { radius: "0.5 mm" } }], { parts: [{ part: "plate", features: [{ id: "f5", name: "Rounded edge", change: "changed" }] }] } as Partial<Step>);
+    await write("mcp", "Thicken the slab", [{ op: "change_feature", feature: "f4", set: { distance: "6 mm" } }], { tool: "part_edit", thread: "t-slab", parts: [{ part: "plate", features: [{ id: "f4", name: "Slab", change: "changed" }], expect: { bodies: 1 }, numbers: NUMBERS }] } as Partial<Step>);
+    const drawn = () => qa("parts.agent-section.drawing");
+    expect(drawn().map((d) => d.closest<HTMLElement>('[data-testid="parts.agent-step"]')?.dataset["step"])).toEqual(["3"]);
+    await act(async () => store.setState((s) => ({ ...s, chat: { ...s.chat, lecturn: { ...s.chat.lecturn, embedded: true, activeThreadId: "t-slab" } } })));
+    // Only the notice is left, which no card says.
+    expect([...q("parts.agent-steps")!.children].map((c) => (c as HTMLElement).dataset["testid"])).toEqual(["parts.agent-picked"]);
+    expect(drawn()).toEqual([]);
   });
 
   it("says that it went on from the person's change, and marks that on the model until something is picked", async () => {
@@ -156,7 +168,7 @@ describe("the agent's work", () => {
     expect(marked()).toEqual(["f4 changed", "f10 made"]);
     expect(q("parts.features.legend")!.textContent).toBe("Made or changed by agent");
     // Nothing was said of what was expected, so nothing is claimed.
-    expect(cards()).toEqual([{ step: "2", title: "Thicken the slab and drill it", rows: { Measured: "1 body · 6400 mm³", "New issues": "None" } }]);
+    expect(cards()).toEqual([{ step: "2", title: "Thicken the slab and drill it", rows: { Measured: "1 body · 6,400 mm³", "New issues": "None" } }]);
 
     await act(async () => void (await parts().change("no", [{ op: "change_feature", feature: "f10", set: { diameter: "4 mm" } }], "Widen the hole")));
     await push();

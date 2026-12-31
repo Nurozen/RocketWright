@@ -1,5 +1,6 @@
 /** `ui`: page, local tab, and viewport presentation state (not model data). */
 import type { DesktopPrefs, PageId, ViewId } from "@rw/contracts";
+import { NIGHT_BRIGHTNESS } from "../../viewport/look.ts";
 import { VIEW_IDS } from "../../viewport/views.ts";
 import { displayLengthOps, MANIFEST } from "../displayUnits.ts";
 import { discardDirtyFields, flushProject, hasUnsavedWork } from "../dirtyFields.ts";
@@ -75,7 +76,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     return pending.done;
   };
 
-  const goTo = (page: PageId, tab?: string): Promise<void> => leaving(() => ctx.patch("ui", { page, tab: tab ?? null }));
+  const goTo = (page: PageId, tab?: string): Promise<void> => leaving(() => ctx.patch("ui", (u) => ({ page, tab: tab ?? null, ...(page !== u.page ? { placing: null } : {}) })));
 
   return {
     page: "assembly",
@@ -87,6 +88,8 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     sectionAt: 0,
     showInternals: false,
     shadows: true,
+    look: "studio",
+    brightness: NIGHT_BRIGHTNESS,
     units: "mm",
     partsWorkspace: false,
     setPartsWorkspace(on): void {
@@ -96,6 +99,8 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     compare: null,
     focusStep: null,
     partDialog: null,
+    placing: null,
+    placed: null,
     leaving: null,
     answerLeave(leave: boolean): void {
       answer?.(leave);
@@ -115,6 +120,8 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
       if (v.sectionAt !== undefined) out.sectionAt = Number.isFinite(v.sectionAt) ? Math.min(1, Math.max(-1, v.sectionAt)) : 0;
       if (v.showInternals !== undefined) out.showInternals = v.showInternals;
       if (v.shadows !== undefined) out.shadows = v.shadows;
+      if (v.look !== undefined) out.look = v.look;
+      if (v.brightness !== undefined && Number.isFinite(v.brightness)) out.brightness = clamp01(v.brightness);
       ctx.patch("ui", out);
     },
     setUnits(units): void {
@@ -144,6 +151,12 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     },
     setPartDialog(partDialog): void {
       ctx.patch("ui", { partDialog });
+    },
+    setPlacing(placing): void {
+      ctx.patch("ui", { placing });
+    },
+    setPlaced(placed): void {
+      ctx.patch("ui", { placed });
     },
     toggleHidden(id: string): void {
       ctx.patch("ui", (u) => ({ hidden: u.hidden.includes(id) ? u.hidden.filter((x) => x !== id) : [...u.hidden, id] }));

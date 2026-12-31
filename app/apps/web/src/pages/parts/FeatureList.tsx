@@ -20,29 +20,40 @@ import { useRowDrag } from "./useRowDrag.ts";
 /** The bar, where a feature's id is expected; no feature has it. */
 const BAR = "bar";
 
-/** Scrolls the list to show `row` whole, clear of the bar, with a whole row first. */
-function bring(list: HTMLElement | null, row: HTMLElement | null | undefined): void {
-  if (list === null || row == null) return;
-  const bar = list.querySelector<HTMLElement>(".rw-rollback");
-  // The bar stays at the edge it would have left by.
-  const covered = bar === null ? 0 : bar.offsetHeight + 8;
-  const before = bar !== null && (row.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
-  const to = restingScroll({ at: list.scrollTop, room: list.clientHeight, starts: rowStarts(list), top: row.offsetTop, bottom: row.offsetTop + row.offsetHeight, edge: before ? { top: covered, bottom: 0 } : { top: 0, bottom: covered } });
-  if (to !== list.scrollTop) list.scrollTop = to;
-}
-
 const rowStarts = (list: HTMLElement): number[] => [...list.querySelectorAll<HTMLElement>(".rw-feature-row")].map((r) => r.offsetTop);
 
-/** The list's end is made to rest on a whole row too, and the bar says where it belongs while it waits at an edge. */
+/** Scrolls the list to show `row` whole, with a whole row first. The bar comes along with a row it is beside, where both fit. */
+function bring(list: HTMLElement | null, row: HTMLElement | null | undefined): void {
+  if (list === null || row == null) return;
+  const bar = [row.previousElementSibling, row.nextElementSibling].find((e) => e?.classList.contains("rw-rollback")) as HTMLElement | undefined;
+  for (const el of [bar, row]) {
+    if (el === undefined) continue;
+    const to = restingScroll({ at: list.scrollTop, room: list.clientHeight, starts: rowStarts(list), top: el.offsetTop, bottom: el.offsetTop + el.offsetHeight });
+    if (to !== list.scrollTop) list.scrollTop = to;
+  }
+}
+
+/** What a row can lose at an edge and still be in sight (px): the shade over the edge is on the rest of it. */
+const SLIVER = 2;
+const NONE = { over: false, above: 0, below: 0, bar: null as "above" | "below" | null };
+
+/** How many features the list has out of sight at each end, and at which the rollback bar is. A row that is cut is one. */
+export function outOfSight(list: HTMLElement): typeof NONE {
+  const pad = Number.parseFloat(list.style.getPropertyValue("--rw-rest") || "0");
+  const room = list.clientHeight;
+  if (list.scrollHeight - pad <= room + 1) return NONE;
+  const at = list.scrollTop;
+  const side = (e: HTMLElement): "above" | "below" | null => (e.offsetTop < at - SLIVER ? "above" : e.offsetTop + e.offsetHeight > at + room + SLIVER ? "below" : null);
+  const sides = [...list.querySelectorAll<HTMLElement>(".rw-feature-row")].map(side);
+  const bar = list.querySelector<HTMLElement>(".rw-rollback");
+  return { over: true, above: sides.filter((s) => s === "above").length, below: sides.filter((s) => s === "below").length, bar: bar === null ? null : side(bar) };
+}
+
+/** The list's end is made to rest on a whole row too. */
 function settle(list: HTMLElement): void {
   const pad = Number.parseFloat(list.style.getPropertyValue("--rw-rest") || "0");
   const to = restingEnd({ room: list.clientHeight, all: list.scrollHeight - pad, starts: rowStarts(list) });
   if (to !== pad) list.style.setProperty("--rw-rest", `${to}px`);
-  const bar = list.querySelector<HTMLElement>(".rw-rollback");
-  if (bar === null) return;
-  const [before, after] = [bar.previousElementSibling, bar.nextElementSibling] as [HTMLElement | null, HTMLElement | null];
-  const away = (before !== null && bar.offsetTop < before.offsetTop + before.offsetHeight) || (after !== null && bar.offsetTop + bar.offsetHeight > after.offsetTop);
-  bar.toggleAttribute("data-away", away);
 }
 
 /** Why a feature failed, for a person. */
@@ -71,7 +82,21 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
   const rows = useRef(new Map<string, HTMLLIElement>());
   const parts = () => store.getState().parts;
 
-  useScrollCue(list, "y", settle);
+  const [hidden, setHidden] = useState(NONE);
+  useScrollCue(list, "y", (el) => {
+    settle(el);
+    const now = outOfSight(el);
+    setHidden((was) => (was.over === now.over && was.above === now.above && was.below === now.below && was.bar === now.bar ? was : now));
+  });
+  /** By as many whole rows as it shows, less one that stays in sight. */
+  const page = (way: 1 | -1): void => {
+    const el = list.current;
+    if (el === null) return;
+    const starts = rowStarts(el);
+    const row = (starts[1] ?? el.clientHeight) - (starts[0] ?? 0);
+    const to = el.scrollTop + way * Math.max(row, el.clientHeight - row);
+    el.scrollTop = starts.find((s) => s >= to - row / 2) ?? el.scrollHeight;
+  };
   useEffect(() => {
     if (selected !== null) setBarChosen(false);
   }, [selected]);
@@ -196,9 +221,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
         }}
       >
         <Icon name="grip" size={16} />
-        <span>
-          Rollback<span className="rw-rollback__where">{` · ${barName}`}</span>
-        </span>
+        <span>Rollback</span>
         {rolling && <Icon name="spinner" size={14} className="rw-spin" />}
       </li>
     );
@@ -221,6 +244,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
       {!folded && <span className="rw-feature-row__name">{dialog.name}</span>}
     </li>
   );
+  const byAgentText = [...marks.values()].includes("changed") ? "Made or changed by agent" : "Made by agent";
   return (
     <section className="rw-rail__nav rw-parts-rail__features" aria-label="Features" data-testid="parts.features">
       <div className="rw-rail__nav-head">
@@ -314,11 +338,21 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
         })}
       </ul>
       {!folded && doc !== null && features.length === 0 && dialog === null && <p className="rw-rail__empty">No features yet.</p>}
-      {!folded && marks.size > 0 && dialog === null && (
-        <p className="rw-parts-rail__legend" data-testid="parts.features.legend">
-          <Icon name="agent" size={16} className="rw-feature-row__agent" />
-          {[...marks.values()].includes("changed") ? "Made or changed by agent" : "Made by agent"}
-        </p>
+      {!folded && (hidden.over || (marks.size > 0 && dialog === null)) && (
+        <div className="rw-parts-rail__foot">
+          {marks.size > 0 && dialog === null && (
+            <span className="rw-parts-rail__legend" data-testid="parts.features.legend" title={byAgentText}>
+              <Icon name="agent" size={16} className="rw-feature-row__agent" />
+              {hidden.over ? "By agent" : byAgentText}
+            </span>
+          )}
+          {hidden.over && (
+            <span className="rw-parts-rail__more">
+              <More way="above" count={hidden.above} bar={hidden.bar === "above"} go={() => page(-1)} />
+              <More way="below" count={hidden.below} bar={hidden.bar === "below"} go={() => page(1)} />
+            </span>
+          )}
+        </div>
       )}
       {!folded && features.length > 0 && shown.length === 0 && <p className="rw-rail__empty">{NO_RAIL_MATCHES}</p>}
       <Menu
@@ -330,6 +364,19 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
         items={menu === null || doc === null ? [] : menu.of === BAR ? barMenu(store) : menuOf === null ? [] : featureMenu({ store, ui, doc, feature: menuOf })}
       />
     </section>
+  );
+}
+
+/** What the list has past one of its ends, and the way there. */
+function More({ way, count, bar, go }: { way: "above" | "below"; count: number; bar: boolean; go: () => void }) {
+  if (count === 0 && !bar) return null;
+  const what = count === 0 ? "Rollback" : `${count} ${way}`;
+  const all = [count > 0 && `${count} ${count === 1 ? "feature" : "features"}`, bar && "the rollback bar"].filter(Boolean).join(" and ");
+  return (
+    <button type="button" className="rw-parts-rail__page" data-testid={`parts.features.${way}`} data-count={count} aria-label={`Show what is ${way}: ${all}`} title={`${all[0]!.toUpperCase()}${all.slice(1)} ${way}`} onClick={go}>
+      <Icon name={way === "above" ? "chevron-up" : "chevron-down"} size={14} />
+      {what}
+    </button>
   );
 }
 

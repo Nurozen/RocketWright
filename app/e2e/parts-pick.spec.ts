@@ -131,7 +131,7 @@ test("hover names and colours what is under the pointer, clicks and boxes pick i
   if (!real) return;
 
   await page.mouse.click(again.at.x, again.at.y);
-  await expect(row("area")).toHaveText("1330 mm²", { timeout: 60_000 });
+  await expect(row("area")).toHaveText("1,330 mm²", { timeout: 60_000 });
   const top = await inSight(page, "edge", /^Extrude plate · edge between the (top and front|front and top) faces$/);
   await page.mouse.click(top.at.x, top.at.y);
   await expect(row("distance")).toHaveText(/^[\d.]+ mm$/, { timeout: 60_000 });

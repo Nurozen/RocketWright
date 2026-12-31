@@ -6,6 +6,9 @@
 import type { ReactNode } from "react";
 import "./sectionBar.css";
 
+/** What the controls take up of the view's foot (px), the gap over them included. */
+export const SECTION_BAR_HEIGHT = 62;
+
 export interface SectionBarProps {
   value: number;
   min: number;

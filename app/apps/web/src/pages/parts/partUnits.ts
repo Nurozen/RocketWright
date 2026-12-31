@@ -13,13 +13,13 @@ const LENGTH: Record<Units, { per: number; digits: number }> = {
   in: { per: 1 / 25.4, digits: 4 },
 };
 
+/** "42,400": every number the page says, whatever it is of, has its thousands apart. */
+const grouped = (s: string): string => s.replace(/^(-?)(\d{4,})/, (_, sign: string, whole: string) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ","));
+
 const number = (x: number, digits: number): string => {
   const s = trimNum(x.toFixed(digits));
-  return s === "-0" ? "0" : s;
+  return s === "-0" ? "0" : grouped(s);
 };
-
-/** "42,400": a comma where a row of digits gets hard to count. */
-const grouped = (s: string): string => s.replace(/^(-?)(\d{5,})/, (_, sign: string, whole: string) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ","));
 
 /** At least three figures that say something, however small it is. */
 function figures(x: number, digits: number): number {
@@ -40,12 +40,12 @@ export function pointText(mm: readonly number[], units: Units): string {
 
 export function areaText(mm2: number, units: Units): string {
   const x = mm2 * LENGTH[units].per ** 2;
-  return `${grouped(number(x, figures(x, 1)))} ${units}²`;
+  return `${number(x, figures(x, 1))} ${units}²`;
 }
 
 export function volumeText(mm3: number, units: Units): string {
   const x = mm3 * LENGTH[units].per ** 3;
-  return `${grouped(number(x, figures(x, 1)))} ${units}³`;
+  return `${number(x, figures(x, 1))} ${units}³`;
 }
 
 export function angleText(deg: number): string {

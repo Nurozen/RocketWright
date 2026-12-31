@@ -54,6 +54,27 @@ function join(...blocks: [string, readonly number[], readonly number[]][]): Part
   return { ...out, positions: new Float32Array(out.positions), normals: new Float32Array(out.normals), triangles: new Uint32Array(out.triangles) };
 }
 
+describe("the narrow face beside an edge", () => {
+  const { mesh } = boxMesh([0, 0, 0], [70, 2, 20], "Walls");
+  // The inner top edge is rounded by 1 mm already: a slope stands in for the round.
+  const rounded = { ...mesh, positions: mesh.positions.map((v, i) => (i % 3 === 1 && v === 2 && mesh.positions[i + 1] === 20 ? 1 : v)) };
+  const words = (m: PartMeshFile) => topoWords([{ body: "f1", mesh: m }], { features: [{ id: "f1", name: "Walls" }], bodyName: () => "Walls" });
+
+  it("is measured across, to the edge on its other side", () => {
+    const [near, far] = [mesh.edges.find((e) => e.name === "Walls/ex01")!, mesh.edges.find((e) => e.name === "Walls/ex11")!];
+    expect([...near.points].filter((_, i) => i % 3 === 1)).toEqual([0, 0]);
+    expect(words(mesh).tightAt([35, 0, 20])).toEqual({ noun: "top face", wide: 2, across: far.name, beside: null });
+  });
+
+  it("says which feature took the rest of it", () => {
+    const at = (name: string) => rounded.edges.findIndex((e) => e.name === name);
+    const edges = rounded.edges.map((e, i) => (i === at("Walls/ex11") ? { ...e, points: new Float32Array(e.points).map((v, k) => (k % 3 === 1 ? 1 : v)) } : e));
+    const faces = rounded.faces.map((f) => (f.name === "Walls/y1" ? { ...f, label: 'round of "Wall tops, inside", radius 1 mm' } : f));
+    const m = { ...rounded, positions: new Float32Array(rounded.positions), edges, faces };
+    expect(words(m).tightAt([35, 0, 20])).toEqual({ noun: "top face", wide: 1, across: "Walls/ex11", beside: "Wall tops, inside" });
+  });
+});
+
 describe("a wall", () => {
   const mesh = join(["Plate", [0, -29, -3], [150, 29, 0]], ["Walls", [78, -20, 0], [148, -18, 20]], ["Walls", [78, 18, 0], [148, 20, 20]]);
   const words = topoWords([{ body: "f1", mesh }], { features: [{ id: "f1", name: "Plate" }, { id: "f2", name: "Walls" }], bodyName: () => "Plate" });
@@ -67,11 +88,9 @@ describe("a wall", () => {
     expect(words.of(edge("1/Walls/ex01")).text).toBe("Walls · top outer edge");
   });
 
-  it("is told from its twin in a list, and gives its thickness to what is wrong at its edge", () => {
+  it("is told from its twin in a list", () => {
     expect([edge("1/Walls/ex01"), edge("2/Walls/ex11")].map(words.full)).toEqual(["Walls · top outer edge, −Y side", "Walls · top outer edge, +Y side"]);
     expect(words.full(face("0/Plate/z1"))).toBe("Plate · top face");
-    expect(words.wallAt([100, -20, 20])).toMatchObject({ feature: "Walls", thick: 2, which: "−Y side" });
-    expect(words.wallAt([10, -29, 0])).toBeNull();
   });
 });
 
@@ -93,7 +112,10 @@ describe("the project's units", () => {
   it("scales the session's millimetres and keeps what they say", () => {
     expect(lengthText(150, "mm")).toBe("150 mm");
     expect(lengthText(25.4, "in")).toBe("1 in");
-    expect(areaText(1330, "mm")).toBe("1330 mm²");
+    expect(areaText(1330, "mm")).toBe("1,330 mm²");
+    expect(lengthText(-1250.5, "mm")).toBe("-1,250.5 mm");
+    expect(massText(1.2345, "mm")).toBe("1,234.5 g");
+    expect(pointText([1500, 999, 0], "mm")).toBe("1,500, 999, 0 mm");
     expect(areaText(1330, "m")).toBe("0.00133 m²");
     expect(volumeText(48731.1191, "cm")).toBe("48.7 cm³");
     expect(volumeText(42410.6637, "mm")).toBe("42,410.7 mm³");

@@ -73,8 +73,10 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   await page.setViewportSize(wide);
   expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { expected: real ? "1 body · about 42,400 mm³" : "1 body", measured: expect.stringMatching(/^1 body · [\d.,]+ mm³$/), problems: "None" } });
 
-  // The agent went on from the person's change, which is marked, and the card has a section of what was cut.
-  await expect.poll(() => page.evaluate(readAgentWork), SLOW).toMatchObject({ picked: `You changed ${CHANGED}. The agent picked up your change.`, yours: real ? `${CHANGED} · changed by you` : "", section: real ? "Section of Light carrier, across X" : "" });
+  // The agent went on from the person's change, which is marked.
+  await expect.poll(() => page.evaluate(readAgentWork), SLOW).toMatchObject({ picked: `You changed ${CHANGED}. The agent picked up your change.`, yours: real ? `${CHANGED} · changed by you` : "" });
+  // The card is whole where there is no conversation to have it, with the section of what was cut.
+  await expect(page.getByTestId("parts.agent-step").first().getByTestId("parts.agent-section.drawing")).toHaveCount(real ? 1 : 0);
 
   // Something typed in a dialog, and the agent writes under it.
   const dialog = page.getByTestId("parts.dialog");

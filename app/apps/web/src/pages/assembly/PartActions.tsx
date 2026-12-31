@@ -18,6 +18,7 @@ import { Modal } from "../../ui/Modal.tsx";
 import { TextField } from "../../ui/TextField.tsx";
 import { QuickExport } from "./QuickExport.tsx";
 import { openExportPart } from "./quickExport.ts";
+import { openPlacement } from "./openPlacement.ts";
 import { attachedParts, deleteAlso, deletePart, duplicatePart, movePart, moveTargets, removalPartsOf, renamePart } from "./partOps.ts";
 
 type Part = DeepReadonly<schema.EvalComponent>;
@@ -36,7 +37,9 @@ export function partMenuItems(store: AppStore, components: readonly Part[], id: 
   if (part === undefined) return [];
   const targets = moveTargets(components, id);
   const ui = () => store.getState().ui;
+  const placement: MenuEntry[] = part.shape.type === "part" ? [{ id: "placement", testId: "part.placement", label: "Placement…", icon: <Icon name="mate-frame" size={16} />, onSelect: () => openPlacement(store, { id }) }] : [];
   return [
+    ...placement,
     { id: "rename", label: "Rename", icon: <Icon name="pencil" size={16} />, onSelect: () => ui().setPartDialog({ kind: "rename", id }) },
     { id: "duplicate", label: "Duplicate", icon: <Icon name="copy" size={16} />, disabled: duplicateRefusal(part) !== null, onSelect: () => report(store, "Could not duplicate the part", duplicatePart(store, id)) },
     {

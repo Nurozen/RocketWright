@@ -356,6 +356,9 @@ describe("a feature's dialog", () => {
     // The view shows the size that builds, and says that it is another.
     expect(q("parts.view")!.dataset["showing"]).toBe("would");
     expect(q("parts.view.preview")!.textContent).toBe("Preview at 0.9 mm · not applied");
+    // So does the tag beside what is drawn, and the handle stands there.
+    expect(q("parts.handle.tag")!.textContent).toBe("R 0.9 mm");
+    expect(q("parts.handle")!.getAttribute("aria-valuetext")).toBe("0.9 mm");
     const tried = edits().length;
     await type(size("radius"), "1.2 mm");
     await settle(250);

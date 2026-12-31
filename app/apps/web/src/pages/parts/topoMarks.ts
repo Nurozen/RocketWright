@@ -17,8 +17,9 @@ const LOOK: Record<MarkRole, { color: number; opacity: number; ghost: number; wi
   // What the person changed under the agent's hands.
   yours: { color: 0xe0a23c, opacity: 0.5, ghost: 0, width: 4, order: 1 },
   made: { color: 0x3f9f96, opacity: 0.66, ghost: 0, width: 2.5, order: 1 },
-  // Amber, as the message that goes with it: not what was asked for, but what builds.
-  would: { color: 0xe0a23c, opacity: 0.85, ghost: 0, width: 2.5, order: 1 },
+  // What would build in place of what was typed. The bright green of a thing being made: amber is the message's, and
+  // that of what the person changed.
+  would: { color: 0x4fd8cc, opacity: 0.9, ghost: 0, width: 2.5, order: 1 },
   pick: { color: 0x2fa69b, opacity: 0.82, ghost: 0.16, width: 4, order: 2 },
   hover: { color: 0x7fe0d6, opacity: 0.62, ghost: 0.22, width: 4, order: 3 },
 };

@@ -46,12 +46,12 @@ export function restingEnd({ room, all, starts }: { room: number; all: number; s
 /**
  * Where a list scrolls to show the row from `top` to `bottom` whole: not at
  * all when it is in sight, else as little as leaves a whole row (one of
- * `starts`) at the list's top. `edge` is what covers its first and last px.
+ * `starts`) at the list's top.
  */
-export function restingScroll({ at, room, starts, top, bottom, edge }: { at: number; room: number; starts: readonly number[]; top: number; bottom: number; edge: { top: number; bottom: number } }): number {
-  if (top >= at + edge.top - 1 && bottom <= at + room - edge.bottom + 1) return at;
-  const above = top < at + edge.top;
-  const whole = starts.filter((s) => (above ? s <= top - edge.top + 1 : s >= bottom + edge.bottom - room - 1));
+export function restingScroll({ at, room, starts, top, bottom }: { at: number; room: number; starts: readonly number[]; top: number; bottom: number }): number {
+  if (top >= at - 1 && bottom <= at + room + 1) return at;
+  const above = top < at;
+  const whole = starts.filter((s) => (above ? s <= top + 1 : s >= bottom - room - 1));
   // Where no row's start will do, the row itself comes first.
-  return Math.max(0, above ? (whole.at(-1) ?? 0) : Math.min(whole[0] ?? top, top - edge.top));
+  return Math.max(0, above ? (whole.at(-1) ?? 0) : Math.min(whole[0] ?? top, top));
 }
