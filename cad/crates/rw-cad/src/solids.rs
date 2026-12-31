@@ -527,7 +527,7 @@ fn hole(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
     let participants = bodies(f.feature.references("bodies"), scene)?;
     // Both ways of placing a hole become points of a sketch the hole is square
     // to, so that every hole is named after its point.
-    let (frame, sketch, ids, d) = if f.choice("place") == "position" {
+    let (mut frame, sketch, ids, d) = if f.choice("place") == "position" {
         let at = scene.point(f.reference("at")?)?;
         let along = scene.axis(f.reference("along")?)?.along;
         let d = if f.flag("flip") { neg(along) } else { along };
@@ -563,7 +563,14 @@ fn hole(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         (*frame, drawing.sketch.clone(), ids, d)
     };
     let first = (sketch.points.iter()).find(|p| Some(&p.id) == ids.first());
-    let mouth = first.map_or(frame.origin, |p| frame.at(p.pos.into()));
+    let at = |frame: &Frame| first.map_or(frame.origin, |p| frame.at(p.pos.into()));
+    if f.choice("extent") == "through_all" && f.choice("mouth") == "simple" && f.flag("both_sides")
+    {
+        // One way through everything, from where nothing is behind it any more.
+        let behind = reach(scene, frame.origin, d)?.map_or(0.0, |(least, _)| least.min(0.0));
+        frame.origin = add(frame.origin, scale(d, behind - 1.0));
+    }
+    let mouth = at(&frame);
     let depth = match f.choice("extent") {
         "blind" => Some(f.number("depth")),
         "up_to_face" => Some(distance_to(f.reference("to")?, 0.0, mouth, d, scene)?),

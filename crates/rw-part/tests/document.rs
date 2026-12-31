@@ -358,6 +358,27 @@ fn every_change_of_content_changes_its_hash() {
     }
 }
 
+/// A field that came after documents were saved is written only when it says
+/// something, so those keep their text and their hash.
+#[test]
+fn a_later_field_leaves_saved_documents_as_they_are() {
+    let with = |more: &str| {
+        let hole = "\n[[features]]\nid = \"f2\"\nname = \"Hole\"\nkind = \"hole\"\npoints = [{ sketch_point = \"f1/p2\" }]\ndiameter = \"5 mm\"\n";
+        doc(&part(&format!("{TRIANGLE}{hole}{more}")))
+    };
+    let saved = with("");
+    assert!(!format(&saved).contains("both_sides"));
+    let no = with("both_sides = false\n");
+    assert_eq!(format(&no), format(&saved));
+    assert_eq!(no.content_hash(), saved.content_hash());
+    let yes = with("both_sides = true\n");
+    assert!(format(&yes).contains("\nboth_sides = true\n"));
+    assert_eq!(doc(&format(&yes)), yes);
+    assert_ne!(yes.content_hash(), saved.content_hash());
+    // Every other default is written.
+    assert!(format(&saved).contains("\nflip = false\n"));
+}
+
 // ---- ids --------------------------------------------------------------------------
 
 #[test]

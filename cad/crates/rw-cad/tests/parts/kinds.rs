@@ -295,6 +295,58 @@ fn fillet_and_chamfer() {
     });
 }
 
+/// From a sketch in the middle of the part a hole through all goes one way, and
+/// with `both_sides` all the way, whichever way it is said to go.
+#[test]
+fn a_hole_from_the_middle_goes_through_both_sides() {
+    deep(|| {
+        let plane = |at: &str| {
+            let fields = format!("base = {{ plane = \"xy\" }}\noffset = \"{at} mm\"");
+            feature("f3", "plane", &fields)
+        };
+        let points = circles(
+            "f4",
+            "{ plane = \"f3\" }",
+            &[[15.0, 20.0, 0.0], [45.0, 20.0, 0.0]],
+        );
+        let hole = |at: &str, fields: &str| {
+            let on = "points = [{ sketch_point = \"f4/p1\" }, { sketch_point = \"f4/p2\" }]";
+            let fields = format!("{on}\ndiameter = \"5 mm\"\n{fields}");
+            change([plane(at), points.clone(), feature("f5", "hole", &fields)]) / -2.0
+        };
+        let bore = PI * 6.25;
+        close(hole("4", "both_sides = true"), bore * 10.0);
+        close(hole("4", "both_sides = true\nflip = true"), bore * 10.0);
+        // From a face it is the hole it was.
+        close(hole("10", "both_sides = true"), bore * 10.0);
+        // From a point in the middle, along the block.
+        let along = change([
+            feature("f3", "point", "x = \"25 mm\"\ny = \"20 mm\"\nz = \"5 mm\""),
+            feature(
+                "f4",
+                "hole",
+                "place = \"position\"\nat = { point = \"f3\" }\nalong = { axis = \"x\" }\ndiameter = \"5 mm\"\nboth_sides = true",
+            ),
+        ]);
+        close(along, -bore * 60.0);
+        // A start in the air between walls goes one way only without it. Out of
+        // the bore of a tube: both walls, each as one way takes it.
+        let tube = |fields: &str| {
+            let on = "points = [{ sketch_point = \"f3/p1\" }]\ndiameter = \"5 mm\"";
+            volume(&sound(&doc(&[
+                circles("f1", XY, &[[0.0, 0.0, 15.0], [0.0, 0.0, 13.0]]),
+                extrude("f2", "f1", "new_body", 40.0),
+                circles("f3", "{ plane = \"xz\" }", &[[0.0, 20.0, 0.0]]),
+                feature("f4", "hole", &format!("{on}\n{fields}")),
+            ])))
+        };
+        let whole = PI * (225.0 - 169.0) * 40.0;
+        let one = whole - tube("");
+        assert!((35.0..45.0).contains(&one), "{one}");
+        close(whole - tube("both_sides = true"), 2.0 * one);
+    });
+}
+
 /// A 5 mm hole through the block at (10, 10).
 fn drilled() -> Vec<String> {
     let mut all = block();

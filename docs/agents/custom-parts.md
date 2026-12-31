@@ -139,7 +139,8 @@ which leaves 5345.5248.
 
 A hole drills backward from its sketch, into a face the sketch lies on. This
 sketch lies under the rail, so the hole has to go forward: `flip` is true.
-Without it the hole goes into the air, and the volume says so.
+Without it the hole goes into the air, and the volume says so. For a hole that
+goes through everything, `"both_sides": true` needs no direction.
 
 ## Worked example: round two edges
 
@@ -324,7 +325,8 @@ written, and the reply says what the volume is instead:
   out, an extrude and a revolve make a new body, and `bodies` in the reply goes
   up by one.
 - `through_all` goes one way from the sketch. For a sketch in the middle of the
-  part add `"both_sides": true`.
+  part add `"both_sides": true`. A hole has the same field: without it a hole
+  that starts in the open between two walls goes through one of them.
 - To join two bodies, take their names from `bodies` in the reply and use the
   feature boolean. Pieces that only touch along an edge do not join.
 - When something moves with a parameter, give its dimension the parameter too.

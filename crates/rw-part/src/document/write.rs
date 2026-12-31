@@ -278,6 +278,9 @@ fn fields(f: &Feature) -> Entries<'static> {
         let Some(v) = f.fields.get(d.name) else {
             continue;
         };
+        if d.later && d.default.is_some_and(|p| FieldValue::from(p) == *v) {
+            continue;
+        }
         let single = matches!(d.ty, FieldType::Reference { max: Some(1), .. });
         out.push((
             d.name,

@@ -12,7 +12,10 @@ time, so a file outlives any one kernel.
 
 - **Every option is written.** `format()` writes each field that applies, with
   its default when nobody chose one. A default that changes later must not
-  change a saved part, and a kernel's own default is never relied on.
+  change a saved part, and a kernel's own default is never relied on. A field
+  added after parts were saved is marked `.later()` in `def.rs` and is left out
+  at its default, which keeps those parts' text and hashes: for such a field the
+  default is what a missing one means, and must never change.
 - **One text per document.** Fixed key order, one spelling for a unit, one line
   for each sketch item and reference. `rw fmt` and every edit write that text,
   so a changed number is one changed line. Comments stay beside what they were
@@ -45,7 +48,8 @@ JSON Schemas (`feature_schema`, `add_feature_schema`) and dialogs read the same
 rows. To add a kind, add a row and a line in `kinds!` (`def/shaping.rs` holds
 those of shell, sweep, loft, split, transform and delete body, and
 `def/finishing.rs` those of the kinds after them); to add an option to an
-existing kind, give it the default that keeps the shape of parts already saved.
+existing kind, give it the default that keeps the shape of parts already saved,
+and mark it `.later()`.
 `tests/document.rs` then tries every option of every row against the parser and
 the schema.
 

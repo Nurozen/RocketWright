@@ -220,6 +220,10 @@ pub struct FieldDef {
     pub min: Option<Limit>,
     pub max: Option<Limit>,
     pub summary: &'static str,
+    /// It came after documents were saved without it. At its default it is not
+    /// written, so that those keep their text and their hash.
+    #[serde(skip)]
+    pub later: bool,
 }
 
 impl FieldDef {
@@ -238,7 +242,13 @@ impl FieldDef {
             min: None,
             max: None,
             summary,
+            later: false,
         }
+    }
+
+    const fn later(mut self) -> FieldDef {
+        self.later = true;
+        self
     }
 
     const fn or(mut self, default: Preset) -> FieldDef {
@@ -779,6 +789,16 @@ static HOLE: FeatureDef = FeatureDef {
             ],
             "How deep it goes.",
         ),
+        switch(
+            "both_sides",
+            "Both sides",
+            "Goes through everything on both sides of where it starts, as from a sketch in the middle of a part. Without it, a start in the open between two walls goes one way only.",
+        )
+        .when(&[
+            is("extent", &["through_all"]),
+            is("mouth", &["simple"]),
+        ])
+        .later(),
         length(
             "depth",
             "Depth",
