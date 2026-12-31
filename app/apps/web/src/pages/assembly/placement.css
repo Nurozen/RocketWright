@@ -347,6 +347,10 @@
   cursor: pointer;
 }
 
+.rw-place__more {
+  font-size: var(--rw-font-size-secondary);
+}
+
 .rw-place__more:hover,
 .rw-place__flip:hover,
 .rw-place__flip[aria-pressed="true"] {
