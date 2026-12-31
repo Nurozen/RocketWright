@@ -376,7 +376,9 @@ for (const width of [1024, 1200, 1519, 1520, 1536]) {
         const r = el.getBoundingClientRect();
         return { name: (el.textContent ?? "").trim().slice(0, 24), left: r.left, right: r.right, top: r.top, bottom: r.bottom };
       });
-      return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom, overflow: root.scrollWidth - root.clientWidth, boxes };
+      const lines = [...root.querySelectorAll(".rw-toolbar__sep")].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+      const sides = lines.flatMap((r) => [r.left - Math.max(...boxes.filter((b) => b.right <= r.left + 1).map((b) => b.right)), Math.min(...boxes.filter((b) => b.left >= r.right - 1).map((b) => b.left)) - r.right]);
+      return { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom, overflow: root.scrollWidth - root.clientWidth, boxes, sides };
     });
     await page.screenshot({ path: join(REPO, `.playwright/toolbar/toolbar-${width}.png`) });
     expect(measured.overflow, "the row scrolls sideways").toBeLessThanOrEqual(0);
@@ -395,5 +397,10 @@ for (const width of [1024, 1200, 1519, 1520, 1536]) {
     }
     // The default window keeps the one row the page is drawn with.
     if (width === 1536) expect(measured.bottom - measured.top).toBe(67);
+    // Where the groups have lines between them, each line stands as far from both, and not against either.
+    if (measured.sides.length > 0) {
+      expect(Math.min(...measured.sides), `${measured.sides}`).toBeGreaterThanOrEqual(11);
+      expect(Math.max(...measured.sides) - Math.min(...measured.sides), `${measured.sides}`).toBeLessThanOrEqual(5);
+    }
   });
 }

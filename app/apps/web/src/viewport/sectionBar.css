@@ -38,7 +38,7 @@
 .rw-section-bar__slider::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
-  background: linear-gradient(to right, var(--rw-accent) var(--rw-section-pct, 50%), var(--rw-line) var(--rw-section-pct, 50%));
+  background: linear-gradient(to right, var(--rw-accent) var(--rw-section-pct, 50%), color-mix(in srgb, var(--rw-text-secondary) 70%, var(--rw-panel)) var(--rw-section-pct, 50%));
 }
 
 .rw-section-bar__slider::-webkit-slider-thumb {
@@ -80,14 +80,20 @@
 
 .rw-section-bar__button {
   flex: none;
+  box-sizing: border-box;
   height: 26px;
   padding: 0 8px;
-  border: 0;
+  border: var(--rw-hairline) solid transparent;
   border-radius: var(--rw-radius-sm);
   background: none;
   color: var(--rw-text-primary);
   font: inherit;
   cursor: pointer;
+}
+
+/* On the panel's own colour a line of the panel's is not seen. */
+.rw-section-bar > .rw-section-bar__button {
+  border-color: color-mix(in srgb, var(--rw-text-secondary) 50%, var(--rw-panel));
 }
 
 .rw-section-bar__button:hover {
