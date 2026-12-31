@@ -1,5 +1,5 @@
 /** The handle that pulls a feature's size in the view, with the size on a tag beside it. */
-import { useRef, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
+import { useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from "react";
 import type { AppStore } from "../../state/store.ts";
 import { useAppState } from "../../state/store.ts";
 import { toSource } from "../../ui/fields/units.ts";
@@ -11,17 +11,20 @@ import { roundPulled, type FeatureHandle } from "./featureHandle.ts";
 /** Seen end on, a pull along the direction says nothing; then the pointer's way across the screen does (share of the full length). */
 const END_ON = 0.3;
 
-export function DragHandle({ store, view, handle, title, frame }: { store: AppStore; view: RefObject<PreviewView | null>; handle: FeatureHandle; title: string; frame: unknown }) {
+export function DragHandle({ store, view, handle: drawn, title, frame }: { store: AppStore; view: RefObject<PreviewView | null>; handle: FeatureHandle; title: string; frame: unknown }) {
   void frame;
   const units = useAppState(store, (s) => s.ui.units);
   const pull = useRef<{ x: number; y: number; from: number; per: { x: number; y: number }; px: number } | null>(null);
+  const [pulling, setPulling] = useState(false);
+  // Under the hand it goes where it is pulled; let go, it stands at the size that is drawn.
+  const handle = pulling && drawn.typed !== null ? { ...drawn, ...drawn.typed } : drawn;
   const camera = view.current?.pickCamera() ?? null;
   if (camera === null) return null;
   const along = (value: number) => handle.origin.clone().addScaledVector(handle.dir, value * handle.rate);
   const at = project(camera, along(handle.value));
   if (at === null) return null;
   const set = (mm: number): void => store.getState().parts.setField(handle.field, String(toSource((mm / 1000) * displayUnit("length", units).per, "length", units)));
-  const text = handle.fixed ? `${Number(handle.value.toFixed(3))} mm` : String(store.getState().parts.dialog?.values[handle.field] ?? "");
+  const { text } = handle;
 
   const down = (e: PointerEvent<HTMLButtonElement>): void => {
     if (e.button !== 0 || handle.fixed) return;
@@ -30,6 +33,7 @@ export function DragHandle({ store, view, handle, title, frame }: { store: AppSt
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const { per, px } = screenWay(camera, handle, along(handle.value));
     pull.current = { x: e.clientX, y: e.clientY, from: handle.value, per, px };
+    setPulling(true);
   };
   const move = (e: PointerEvent): void => {
     const p = pull.current;
@@ -40,6 +44,7 @@ export function DragHandle({ store, view, handle, title, frame }: { store: AppSt
   };
   const up = (): void => {
     pull.current = null;
+    setPulling(false);
   };
   const key = (e: KeyboardEvent): void => {
     const way = e.key === "ArrowUp" || e.key === "ArrowRight" ? 1 : e.key === "ArrowDown" || e.key === "ArrowLeft" ? -1 : 0;

@@ -213,7 +213,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
               return t === undefined ? null : model.words.full(t);
             },
             edgeAt: (at) => edgeAt(model.bodies, at),
-            wallAt: (at) => model.words.wallAt(at),
+            tightAt: (at) => model.words.tightAt(at),
           },
     );
     return () => ui.setNaming(null);
@@ -232,7 +232,10 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
         if (mesh !== undefined && f !== undefined) for (let i = 3 * f.firstTriangle; i < 3 * (f.firstTriangle + f.triangleCount); i++) made.push(v(mesh, i));
       }
     }
-    return featureHandle({ dialog, doc, base: model.bodies as readonly PartBodyMesh[], made, units });
+    // A size that does not build is drawn as the one that does; the handle and its tag are of what is drawn.
+    const would = dialog.preview && dialog.result === null ? dialog.would : null;
+    const shown = would === null ? dialog : { ...dialog, values: { ...dialog.values, [would.field]: would.value } };
+    return featureHandle({ dialog: shown, typed: dialog, doc, base: model.bodies as readonly PartBodyMesh[], made, units });
   }, [dialog, doc, model, shape, units]);
 
   const [making, setMaking] = useState(false);

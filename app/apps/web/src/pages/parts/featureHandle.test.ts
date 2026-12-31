@@ -45,6 +45,13 @@ describe("the handle of a size", () => {
     expect(at("fillet", { edges: [{ edge: "gone" }], radius: "2 mm" })).toBeNull();
   });
 
+  it("stands at the size that is drawn, and knows the one that was typed", () => {
+    const of = (radius: string) => ({ kind: "fillet", form: formOf("fillet"), feature: null, values: { edges: [{ edge: "Slab/ex01" }], radius } }) as unknown as FeatureDialog;
+    const h = featureHandle({ dialog: of("0.999 mm"), typed: of("1.5 mm"), doc, base, made: [], units: SI })!;
+    expect(h).toMatchObject({ value: 0.999, text: "0.999 mm", typed: { value: 1.5, text: "1.5 mm" } });
+    expect(featureHandle({ dialog: of("1.5 mm"), typed: of("1.5 mm"), doc, base, made: [], units: SI })).toMatchObject({ text: "1.5 mm", typed: null });
+  });
+
   it("pulls in steps that a few pixels make", () => {
     expect(roundPulled(12.347, 5, true)).toBe(12.3);
     expect(roundPulled(12.347, 50, true)).toBe(12.35);

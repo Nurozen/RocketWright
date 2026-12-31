@@ -26,6 +26,10 @@ export interface FeatureHandle {
   /** How much the value changes for each millimetre it is pulled. */
   pull: number;
   value: number;
+  /** The value as its tag has it. */
+  text: string;
+  /** What the dialog holds, where another size is drawn: the handle goes by it while it is pulled. */
+  typed: { value: number; text: string } | null;
   positive: boolean;
   /** An expression sets the size, so it is not pulled. */
   fixed: boolean;
@@ -35,6 +39,8 @@ export interface FeatureHandle {
 
 export interface HandleIn {
   dialog: FeatureDialog;
+  /** The dialog as it was filled in, where `dialog` has the size that is drawn. */
+  typed?: FeatureDialog;
   doc: PartDoc;
   /** The part before the feature. */
   base: readonly PartBodyMesh[];
@@ -61,7 +67,7 @@ const millimetres = (v: unknown, resolved: number | undefined, units: Units): nu
   if (resolved !== undefined) return resolved;
   const q = quantity(String(v ?? ""), "length", units);
   const si = q === null ? null : parseLiteral(q);
-  return si === null ? null : si * 1000;
+  return si === null ? null : Number((si * 1000).toFixed(9));
 };
 
 function faceOf(bodies: readonly PartBodyMesh[], name: string): { mesh: PartMeshFile; body: string; index: number } | null {
@@ -149,7 +155,10 @@ export function featureHandle(input: HandleIn): FeatureHandle | null {
   const known = !fixed ? undefined : saved?.fields?.[size.key] === typed ? saved?.resolved?.[`/${size.key}`] : (doc.params.find((p) => p.name === named)?.resolved ?? undefined);
   const value = millimetres(typed, known, units);
   if (value === null) return null;
-  const out = { field: size.key, prefix: size.key === "radius" ? "R " : "", value, positive: size.positive, fixed, outline: null };
+  const asked = input.typed === undefined ? null : String(input.typed.values[size.key] ?? "");
+  const held = asked === null || asked === String(typed ?? "") ? null : millimetres(asked, undefined, units);
+  const text = fixed ? `${Number(value.toFixed(3))} mm` : String(typed ?? "");
+  const out = { field: size.key, prefix: size.key === "radius" ? "R " : "", value, text, typed: held === null ? null : { value: held, text: asked! }, positive: size.positive, fixed, outline: null };
 
   const edges = shown.find((f) => f.type === "refs" && f.takes.includes("edge") && f.many && f.min > 0);
   if (edges !== undefined) {

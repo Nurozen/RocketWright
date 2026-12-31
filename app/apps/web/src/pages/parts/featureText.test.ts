@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explain, lostText, refusalText } from "./featureText.ts";
+import { explain, lostText, refusalText, tightText } from "./featureText.ts";
 import { plate } from "./fixtures.ts";
 
 const TOO_LARGE = {
@@ -15,12 +15,24 @@ describe("why a feature failed", () => {
       text: "Radius 1.5 mm is too large for the faces beside “Slab · top face, right edge”. It builds at 0.9 mm.",
       fix: { field: "radius", value: "0.9 mm" },
     });
-    // Where the page knows the wall, that says more than the edge; beside the field the size is there to be read.
-    expect(explain(TOO_LARGE, { fields: { radius: "1.5 mm" }, near: () => "x", wall: () => ({ name: "Walls", thick: "1.8 mm" }) })).toMatchObject({
-      text: "Radius 1.5 mm is too large for Walls, 1.8 mm thick. It builds at 0.9 mm.",
-      short: "Too large for Walls, 1.8 mm thick. It builds at 0.9 mm.",
+    // Where the page knows what it ran out of, that says why; beside the field the size is there to be read.
+    expect(explain(TOO_LARGE, { fields: { radius: "1.5 mm" }, near: () => "x", tight: (_, builds) => (builds === "0.9 mm" ? "the top face is 0.9 mm wide" : null) })).toMatchObject({
+      text: "Radius 1.5 mm is too large: the top face is 0.9 mm wide. It builds at 0.9 mm.",
+      short: "Too large: the top face is 0.9 mm wide.",
     });
     expect(explain(TOO_LARGE, { fields: { radius: "= params.r" } }).text).toBe("Radius is too large for the faces beside its edges. It builds at 0.9 mm.");
+  });
+
+  it("blames a narrow face only where the size that builds is what the face has", () => {
+    const top = { noun: "top face", wide: 1, across: "inner", beside: "Wall tops, inside" };
+    const none = () => false;
+    expect(tightText(top, 0.999, none, "mm")).toBe("“Wall tops, inside” leaves 1 mm of the top face");
+    expect(tightText({ ...top, beside: null }, 0.999, none, "mm")).toBe("the top face is 1 mm wide");
+    // A wall of 2 mm with a round on each side has 1 mm for each.
+    expect(tightText({ ...top, wide: 2, beside: null }, 0.999, (e) => e === "inner", "mm")).toBe("the top face is 2 mm wide, and both its edges are picked");
+    expect(tightText({ ...top, wide: 2, beside: null }, 0.999, none, "mm")).toBeNull();
+    expect(tightText({ ...top, wide: 0.5 }, 0.999, none, "mm")).toBeNull();
+    expect(tightText(null, 1, none, "mm")).toBeNull();
   });
 
   it("says how many of the picked faces and edges are gone, and which when they had words", () => {
