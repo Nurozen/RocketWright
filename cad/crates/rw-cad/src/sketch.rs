@@ -219,7 +219,12 @@ impl Work {
                 self.point(&e.id, *at, false)?;
             }
         }
-        for e in &from.entities {
+        // So may what is projected, whose ends are points too.
+        let projected = |e: &&doc::Entity| matches!(e.geometry, Geometry::Projected { .. });
+        for e in from.entities.iter().filter(projected) {
+            self.curve(e)?;
+        }
+        for e in from.entities.iter().filter(|e| !projected(e)) {
             self.curve(e)?;
         }
         for c in &from.constraints {
@@ -1112,6 +1117,31 @@ impl Sketcher {
             },
             grab: None,
         })
+    }
+
+    /// How `from` stands, without its regions and texts.
+    ///
+    /// # Errors
+    /// As for [`Sketcher::new`].
+    pub(crate) fn look(
+        from: &doc::Sketch,
+        outside: &Outside,
+        value: &dyn Fn(&str) -> Result<f64, Fault>,
+    ) -> Result<SketchState, Fault> {
+        Ok(Work::new(from, outside, value)?.settle().state)
+    }
+
+    /// The solver's sketch, as it solved.
+    pub(crate) fn sketch(&self) -> &Sketch {
+        &self.rest
+    }
+
+    pub(crate) fn state(&self) -> &SketchState {
+        &self.solved.state
+    }
+
+    pub(crate) fn solved(self) -> SketchSolved {
+        self.solved
     }
 
     /// The sketch at rest. It ends a drag.

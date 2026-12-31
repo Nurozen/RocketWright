@@ -11,7 +11,7 @@ use rw_part::worker::{
 use super::examples::SLED;
 use super::*;
 
-type P2 = [f64; 2];
+pub(super) type P2 = [f64; 2];
 
 /// The sketch `id` of `doc`, solved as the worker solves it.
 fn open(doc: &PartDoc, id: &str, outside: &Outside) -> Sketcher {
@@ -22,7 +22,7 @@ fn open(doc: &PartDoc, id: &str, outside: &Outside) -> Sketcher {
 }
 
 /// A sketch by its lists, as lines of TOML.
-fn sketch(entities: &str, rules: &str) -> PartDoc {
+pub(super) fn sketch(entities: &str, rules: &str) -> PartDoc {
     doc(&[format!(
         "\n[[features]]\nid = \"f1\"\nname = \"Sketch\"\nkind = \"sketch\"\non = {XY}\nentities = [\n{entities}\n]\n{rules}\n"
     )])
@@ -32,22 +32,22 @@ fn solved(entities: &str, rules: &str) -> SketchSolved {
     open(&sketch(entities, rules), "f1", &Outside::default()).at_rest()
 }
 
-fn points(list: &[(&str, P2)]) -> String {
+pub(super) fn points(list: &[(&str, P2)]) -> String {
     let one = |(id, [x, y]): &(&str, P2)| {
         format!("{{ id = \"{id}\", type = \"point\", at = [{x:?}, {y:?}] }},\n")
     };
     list.iter().map(one).collect()
 }
 
-fn line(id: &str, a: &str, b: &str) -> String {
+pub(super) fn line(id: &str, a: &str, b: &str) -> String {
     format!("{{ id = \"{id}\", type = \"line\", start = \"{a}\", end = \"{b}\" }},\n")
 }
 
-fn circle(id: &str, center: &str, r: f64) -> String {
+pub(super) fn circle(id: &str, center: &str, r: f64) -> String {
     format!("{{ id = \"{id}\", type = \"circle\", center = \"{center}\", radius = {r:?} }},\n")
 }
 
-fn arc(id: &str, center: &str, a: &str, b: &str) -> String {
+pub(super) fn arc(id: &str, center: &str, a: &str, b: &str) -> String {
     format!(
         "{{ id = \"{id}\", type = \"arc\", center = \"{center}\", start = \"{a}\", end = \"{b}\" }},\n"
     )
@@ -470,7 +470,7 @@ fn to(of: &str, from: P2, to: P2) -> SketchDrag {
 
 /// Drags `of` from `from` to `end` in `n` frames; every frame stays on the
 /// constraints, which `sound` looks at.
-fn drag(
+pub(super) fn drag(
     s: &mut Sketcher,
     of: &str,
     from: P2,

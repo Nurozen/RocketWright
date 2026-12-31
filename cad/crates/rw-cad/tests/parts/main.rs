@@ -14,6 +14,7 @@ mod refusals;
 mod rules;
 mod shaping;
 mod sketch;
+mod tools;
 mod typed;
 
 use rw_cad::result::Listed;

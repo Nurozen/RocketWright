@@ -21,6 +21,7 @@ mod regions;
 pub mod result;
 mod shaping;
 pub mod sketch;
+pub mod sketch_tools;
 mod solids;
 mod trust;
 pub mod typed;
