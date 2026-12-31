@@ -4,6 +4,7 @@
 format = 1
 
 [parts.carrier]
+name = "Light carrier"
 document = "44667f2b2e44231259d88ddac2340459feaab449306f371e8327a23bcb37f73f"
 record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
 uses = []
@@ -30,6 +31,7 @@ names = { count = 65, hash = "b34bc605f58dab821b16dc2f51e0b6915dd8f6bdebc07a414f
 f45 = { origin = [0.14, 0.0, 0.018274572], x = [1.0, 0.0, 0.0], z = [0.0, 0.0, 1.0] }
 
 [parts.led]
+name = "LED light"
 document = "65c4c5027d1beca9ea64c288c82adc37efd95b6c56fe92b34c8519099b62ac2e"
 record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
 uses = []
@@ -61,6 +63,7 @@ faces = ["f46:point:p43:bore:base"]
 look = { color = "#ffffff", roughness = 0.6, emission = "#fff2d8", emission_strength = 3.0 }
 
 [parts.light_strip]
+name = "Light strip"
 document = "e7012ed976737d5a6cbdc84b982ba9942e0b2ee694427806005f834f51bac984"
 record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
 uses = []
@@ -94,6 +97,7 @@ faces = ["f46:point:p43:bore:base", "f46:point:p43:bore:base@f47(1)", "f46:point
 look = { color = "#ffffff", roughness = 0.6, emission = "#fff2d8", emission_strength = 3.0 }
 
 [parts.sled]
+name = "Electronics sled"
 document = "05f141d48bd6be79620ad135e35618587b7f0d3cbd3c346be308a1cf1afb6965"
 record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
 uses = []

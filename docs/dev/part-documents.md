@@ -83,7 +83,8 @@ commit it, so a machine with no kernel, the WASM preview and a past step all
 have the numbers. Code: `rw_model::parts`. An evaluator reads the lock and
 never a part document.
 
-- **A header for each document**: its two hashes, the default of each
+- **A header for each document**: its name, which a component that places the part
+  goes by when it has none of its own (`EvalComponent.name`), its two hashes, the default of each
   parameter as an expression, and `uses`, everything else its shape depends on:
   rocket expressions its features read, `component:<id>` and `part:<id>`.
   `PartDoc::lock_header` makes it. What only a parameter's default reads is not

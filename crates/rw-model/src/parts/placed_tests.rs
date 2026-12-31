@@ -266,6 +266,22 @@ pub(super) fn made_with(uses: &str) -> LockedPart {
 }
 
 #[test]
+fn a_placed_part_without_a_name_goes_by_its_documents() {
+    let place = |more: &str| {
+        format!(
+            "{ROCKET}\n[c.bay]\ntype = \"part\"\ndocument = \"sled\"\n{more}mass = \"5 g\"\nattach = {{ to = \"nose.base\", at = \"fore\" }}\n"
+        )
+    };
+    let name = |text: &str, l: &PartLock| at(&model(text, l), "bay").name.clone();
+    let mut l = lock([("sled", sled())]);
+    // Built or not: the name is not something the kernel makes.
+    assert_eq!(name(&place(""), &l), "Electronics \"sled\"");
+    assert_eq!(name(&place("name = \"Bay\"\n"), &l), "Bay");
+    l.parts.get_mut("sled").unwrap().name = String::new();
+    assert_eq!(name(&place(""), &l), "bay");
+}
+
+#[test]
 fn a_change_to_a_cutting_tool_leaves_the_placed_part_pending() {
     // Named to be placed first, were it not for what it is made with.
     let text = format!(
