@@ -306,7 +306,7 @@ one step of the history.
   computer, at the size last seen in the window while it waits for a build. A
   box is never capped, and no thumbnail is kept of it. A face's look is a
   material group of the body's one mesh, which stays the closed solid a cut
-  needs; a still's cut has only the look that covers most of it.
+  needs; a still's cut keeps the groups and adds the cap's.
 - **The rocket's section** (Assembly) has the same position bar. The store keeps
   a share, -1 to 1, of how far the visible parts reach from the centre line, so
   it holds when the rocket changes. Each `AssemblyModel` owns its plane.
