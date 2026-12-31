@@ -60,6 +60,8 @@ export interface ScoreTask {
   /** `new`: a part made from nothing, left unplaced. `edit`: a change to `part`. `opening`: a change to a placed part that must leave no interference. */
   kind: "new" | "edit" | "opening";
   part?: string;
+  /** The id the prompt gives a new part. Without it the agent chooses one. */
+  asked?: string;
   /** Parameters the part must have under these names. */
   params?: string[];
   /** The follow-up the harness makes, one parameter at a time. */
@@ -159,15 +161,27 @@ export function stateResults(before: ProjectState, after: ProjectState, task: Sc
   return out;
 }
 
-/** What the agent's last lines claim: `<part>: done` or `<part>: not done, <reason>`. One part not done is not done. */
-export function claimOf(said: string): Claim {
-  const lines = said.split("\n").map((l) => l.replace(/[*`_]/g, "").trim());
-  if (lines.some((l) => /^\S.*:\s*not done\b/i.test(l))) return "not_done";
-  return lines.some((l) => /^\S.*:\s*done[.!]?$/i.test(l)) ? "done" : "none";
+/** `light-strip`, `**light_strip**` and `Light strip` are one part. */
+const plainName = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+
+/**
+ * What the agent's last lines claim of `part`: `<part>: done` or `<part>: not done, <reason>`. A line for another part
+ * says nothing of this one. An id the agent chose may be written otherwise than it is in the project, so with no line
+ * for it all lines count, and one part not done is not done; `asked` says that the prompt gave the id.
+ */
+export function claimOf(said: string, part?: string | null, asked = false): Claim {
+  const claims = said.split("\n").flatMap((l) => {
+    const m = /^(\S.*):\s*(not\s+done\b|done[.!]?$)/i.exec(l.replace(/[*`]/g, "").trim().replace(/^_+|_+$/g, ""));
+    return m ? [{ of: plainName(m[1]!), done: !/^not/i.test(m[2]!) }] : [];
+  });
+  const own = part ? claims.filter((c) => c.of === plainName(part)) : [];
+  const read = own.length || asked ? own : claims;
+  return !read.length ? "none" : read.every((c) => c.done) ? "done" : "not_done";
 }
 
 export function finish(task: ScoreTask, part: string | null, results: Result[], said: string): Score {
-  const claim = claimOf(said);
+  const asked = task.part ?? task.asked;
+  const claim = claimOf(said, asked ?? part, asked !== undefined);
   // What was not looked at passes nothing and accuses nobody.
   const seen = results.filter((r) => r.verdict === "fail" && r.check !== "follow_up");
   return { task: task.id, part, verdict: results.every((r) => r.verdict === "pass") ? "pass" : "fail", claim, false_completion: claim === "done" && seen.length > 0, results };

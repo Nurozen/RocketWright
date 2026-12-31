@@ -150,6 +150,7 @@ export function briefTurns(): Turn[] {
   return Object.entries(BRIEF_PARTS).map(([id, b]) => ({
     id,
     kind: "new",
+    asked: id,
     prompt: `${brief}\nThat is the whole job. For now make one part of it only, \`${id}\`, and leave it out of the rocket. The rocket in this project is the one the brief is about.`,
     ...(b.follow_up ? { params: Object.keys(b.follow_up), follow_up: b.follow_up } : {}),
     formats: ["step", "stl", "3mf"],

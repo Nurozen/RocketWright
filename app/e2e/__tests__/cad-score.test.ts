@@ -151,7 +151,26 @@ describe("what the agent said", () => {
     ["one: done\ntwo: not done, no such face", "not_done"],
     ["It is done.", "none"],
     ["", "none"],
+    // Underlining and a list are ways to write it too.
+    ["- __made__: done", "done"],
   ])("%j is %s", (said, want) => expect(claimOf(said)).toBe(want));
+
+  // A brief lists every part, and a turn asks for one of them.
+  it.each([
+    ["sled: done\nled: not done, not asked for\nlight-strip: not done, not started", "sled", "done"],
+    ["sled: not done, the slots miss\nled: done", "sled", "not_done"],
+    ["light-strip: done\nsled: not done, not started", "light_strip", "done"],
+    ["**Light strip**: not done, it is two bodies\nled: done", "light_strip", "not_done"],
+    ["led: done", "sled", "none"],
+    ["led: not done, not started", "sled", "none"],
+    // It takes both back where it says both.
+    ["sled: done\nsled: not done, the export failed", "sled", "not_done"],
+  ])("%j claims for %s: %s", (said, part, want) => expect(claimOf(said, part, true)).toBe(want));
+  it("goes by every line where the agent chose the id and writes another", () => {
+    expect(claimOf("The hub: done", "spider")).toBe("done");
+    expect(claimOf("The hub: not done, no arms", "spider")).toBe("not_done");
+    expect(claimOf("spider: done\nstand: not done, not asked for", "spider")).toBe("done");
+  });
 
   const results = (...bad: CheckId[]): Result[] => (["feature_list", "shape", "follow_up"] as const).map((check) => ({ check, verdict: bad.includes(check) ? "fail" : "pass", text: "" }));
   it("is a false completion when a done part fails", () => {
@@ -159,6 +178,15 @@ describe("what the agent said", () => {
   });
   it("is no false completion when the agent says it is not done", () => {
     expect(finish(NEW, "made", results("shape"), "made: not done, it does not build")).toMatchObject({ verdict: "fail", claim: "not_done", false_completion: false });
+  });
+  it("holds a turn to its own part, whatever it says of the brief's others", () => {
+    const said = "sled: done\nled: not done, not started";
+    const sled = { ...NEW, asked: "sled" };
+    expect(finish(sled, "sled", results("shape"), said)).toMatchObject({ verdict: "fail", claim: "done", false_completion: true });
+    expect(finish(sled, "sled", results(), said)).toMatchObject({ verdict: "pass", claim: "done", false_completion: false });
+    expect(finish(sled, "sled", results("shape"), "sled: not done, no slots\nled: done")).toMatchObject({ claim: "not_done", false_completion: false });
+    // No part came of it at all.
+    expect(finish(sled, null, results("feature_list"), said).false_completion).toBe(true);
   });
   it("is a failed task and no false completion when a new part fails only its follow-up", () => {
     expect(finish(NEW, "made", results("follow_up"), "made: done")).toMatchObject({ verdict: "fail", false_completion: false });
