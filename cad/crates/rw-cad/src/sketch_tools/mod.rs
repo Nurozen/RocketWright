@@ -13,6 +13,7 @@
 mod corner;
 mod cut;
 mod hits;
+mod offset;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -88,6 +89,12 @@ pub fn apply(
             let [a, b] = of;
             corner::chamfer(&mut d, [a, b], *near, distance, second.as_ref())?;
         }
+        SketchTool::Offset {
+            of,
+            distance,
+            toward,
+            alone,
+        } => offset::offset(&mut d, of, distance, *toward, !alone)?,
     }
     let old: BTreeSet<&str> = start.ids().collect();
     if stands {

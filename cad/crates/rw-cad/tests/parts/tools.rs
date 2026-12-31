@@ -771,3 +771,157 @@ fn a_chamfer_is_as_far_along_each_side_as_it_says() {
         assert!(e.unwrap().message.contains("only 20.0000 mm long"));
     });
 }
+
+fn offset(of: &[&str], distance: f64, toward: P2) -> SketchTool {
+    SketchTool::Offset {
+        of: of.iter().map(|s| (*s).to_owned()).collect(),
+        distance: mm(distance),
+        toward,
+        alone: false,
+    }
+}
+
+/// Places along a line or arc.
+fn along(s: &Sketch, state: &SketchState, id: &str) -> Vec<P2> {
+    let (a, b, r) = ends(s, state, id);
+    let place = |k: i32| {
+        let t = f64::from(k) / 10.0;
+        let Geometry::Arc { center, .. } = &s.entity(id).unwrap().geometry else {
+            return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        };
+        let c = state.points[center];
+        let from = (a[1] - c[1]).atan2(a[0] - c[0]);
+        let to = (b[1] - c[1]).atan2(b[0] - c[0]);
+        let at = from + (to - from).rem_euclid(2.0 * PI) * t;
+        [c[0] + r * at.cos(), c[1] + r * at.sin()]
+    };
+    (0..=10).map(place).collect()
+}
+
+/// How near `q` is to the line or arc `id`.
+fn near(s: &Sketch, state: &SketchState, id: &str, q: P2) -> f64 {
+    let (a, b, r) = ends(s, state, id);
+    let ends_at = far(a, q).min(far(b, q));
+    let Geometry::Arc { center, .. } = &s.entity(id).unwrap().geometry else {
+        let u = [(b[0] - a[0]) / far(a, b), (b[1] - a[1]) / far(a, b)];
+        let t = (q[0] - a[0]) * u[0] + (q[1] - a[1]) * u[1];
+        return if (0.0..=far(a, b)).contains(&t) {
+            off((a, b, 0.0), q)
+        } else {
+            ends_at
+        };
+    };
+    let c = state.points[center];
+    let turn = |p: P2| (p[1] - c[1]).atan2(p[0] - c[0]);
+    let from_start = |p: P2| (turn(p) - turn(a)).rem_euclid(2.0 * PI);
+    if from_start(q) <= from_start(b) {
+        (far(c, q) - r).abs()
+    } else {
+        ends_at
+    }
+}
+
+/// Every place of a copy is `d` from the sources, and never nearer.
+#[track_caller]
+fn apart(c: &Change, state: &SketchState, sources: &[&str], d: f64) {
+    let s = &c.after.sketch;
+    let copies = c.done.added.iter().filter(|id| {
+        let e = s.entity(id);
+        e.is_some_and(|e| !e.construction && matches!(e.geometry.kind(), "line" | "arc"))
+    });
+    let mut some = 0;
+    for id in copies {
+        some += 1;
+        for q in along(s, state, id) {
+            let least = sources.iter().map(|o| near(s, state, o, q));
+            let least = least.fold(f64::INFINITY, f64::min);
+            assert!((least - d).abs() < 1e-5, "{id} at {q:?} is {least} away");
+        }
+    }
+    assert!(some > 0);
+}
+
+#[test]
+fn an_offset_is_as_far_away_everywhere() {
+    deep(|| {
+        let sides = ["l1", "l2", "l3", "l4"];
+        let start = plate(SIZES);
+        let was = start.open().at_rest().state.freedom;
+        // Inwards it keeps sharp corners, and every side is the distance away.
+        let c = start.tool(&offset(&["l1"], 3.0, [15.0, 2.0]));
+        assert_eq!(c.of("line").len(), 4);
+        apart(&c, &c.state, &sides, 3.0);
+        close(c.area(), 600.0);
+        assert_eq!(c.state.freedom, was);
+        // It follows when the plate gets larger.
+        let mut wide = c.after.clone();
+        wide.values.insert("dimensions/0/value".into(), 50.0);
+        let now = wide.open().at_rest();
+        apart(&c, &now.state, &sides, 3.0);
+
+        // Outwards, around rounded corners.
+        let mut c = start.tool(&fillet("l1", "l2", 5.0));
+        let first = c.of("arc")[0].to_owned();
+        c = c.after.tool(&fillet("l2", "l3", 4.0));
+        let second = c.of("arc")[0].to_owned();
+        let all = ["l1", "l2", "l3", "l4", first.as_str(), second.as_str()];
+        let rounded = c.after.clone();
+        let was = c.state.freedom;
+        let c = rounded.tool(&offset(&["l2"], 2.0, [35.0, 10.0]));
+        assert_eq!((c.of("line").len(), c.of("arc").len()), (4, 2));
+        assert_eq!(c.state.freedom, was);
+        for id in c.of("arc") {
+            let r = c.curve(id).2;
+            assert!((r - 7.0).abs() < 1e-6 || (r - 6.0).abs() < 1e-6, "{r}");
+        }
+        // Inwards past a round: the sides meet in a corner, as they were rounded.
+        let c = rounded.tool(&offset(&["l2"], 4.5, [15.0, 10.0]));
+        assert_eq!((c.of("line").len(), c.of("arc").len()), (4, 1));
+        apart(&c, &c.state, &all, 4.5);
+
+        // A row that is open, and only one of its curves.
+        let open = drawn(
+            &(points(&[
+                ("p1", [0.0, 0.0]),
+                ("p2", [10.0, 0.0]),
+                ("p3", [15.0, 5.0]),
+                ("p4", [10.0, 5.0]),
+                ("p5", [15.0, 12.0]),
+            ]) + &line("l1", "p1", "p2")
+                + &arc("a1", "p4", "p2", "p3")
+                + &line("l2", "p3", "p5")),
+            "constraints = [\n{ id = \"k1\", type = \"tangent\", of = [\"l1\", \"a1\"] },\n{ id = \"k2\", type = \"tangent\", of = [\"a1\", \"l2\"] },\n]",
+        );
+        let c = open.tool(&offset(&["l1"], 1.0, [5.0, -3.0]));
+        apart(&c, &c.state, &["l1", "a1", "l2"], 1.0);
+        let c = open.tool(&SketchTool::Offset {
+            of: vec!["a1".into()],
+            distance: mm(1.0),
+            toward: [12.0, 4.0],
+            alone: true,
+        });
+        apart(&c, &c.state, &["a1"], 1.0);
+        close(c.curve(c.of("arc")[0]).2, 4.0);
+
+        // A circle, held in the middle and as far when it grows.
+        let round = drawn(
+            &(points(&[("p1", [3.0, 4.0])]) + &circle("c1", "p1", 5.0)),
+            "dimensions = [\n{ id = \"d1\", type = \"radius\", of = [\"c1\"], value = \"5 mm\" },\n]",
+        );
+        let c = round.tool(&offset(&["c1"], 2.0, [3.0, 4.5]));
+        close(c.state.radii[c.of("circle")[0]], 3.0);
+        assert_eq!(c.state.freedom, 2);
+        let mut more = c.after.clone();
+        more.values.insert("dimensions/0/value".into(), 9.0);
+        close(more.open().at_rest().state.radii[c.of("circle")[0]], 7.0);
+
+        for (from, tool, why) in [
+            (&start, offset(&["l1"], 11.0, [15.0, 2.0]), "further than"),
+            (&round, offset(&["c1"], 5.0, [3.0, 4.5]), "further than"),
+            (&start, offset(&["l1"], 1.0, [15.0, 0.0]), "beside"),
+        ] {
+            let e = from.try_tool(&tool).err().unwrap();
+            assert!(e.message.contains(why), "{e:?}");
+        }
+    });
+}

@@ -64,6 +64,18 @@ pub enum SketchTool {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         second: Option<Size>,
     },
+    /// Copies lines and arcs that follow each other, everywhere as far from them,
+    /// or a circle. Every dimension it adds has the same text: the distance is
+    /// changed in all of them, or in the parameter it names.
+    Offset {
+        of: Vec<String>,
+        distance: Size,
+        /// A place on the side the copy goes.
+        toward: [f64; 2],
+        /// Only the curves picked, not the ones that follow on from them.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        alone: bool,
+    },
 }
 
 /// The answer to [`ApplySketchTool`].

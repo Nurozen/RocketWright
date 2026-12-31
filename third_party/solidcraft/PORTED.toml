@@ -13,3 +13,4 @@
 "cad/crates/rw-cad/src/sketch_tools/cut.rs" = ["crates/engine/src/cmd/sketch_modify.rs"]
 "cad/crates/rw-cad/src/sketch_tools/hits.rs" = ["crates/engine/src/cmd/sketch_modify.rs"]
 "cad/crates/rw-cad/src/sketch_tools/mod.rs" = ["crates/engine/src/cmd/sketch_modify.rs"]
+"cad/crates/rw-cad/src/sketch_tools/offset.rs" = ["crates/engine/src/cmd/sketch_modify.rs"]
