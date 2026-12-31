@@ -448,7 +448,7 @@ caller has to know beyond the types.
 ## In the app
 
 The Parts page (`app/apps/web/src/pages/parts/`, state in
-`state/slices/parts.ts` and `partFeatures.ts`) is behind the `partsWorkspace`
+`state/slices/parts.ts`, `partFeatures.ts` and `partSketch.ts`) is behind the `partsWorkspace`
 setting until the workspace is whole. Each of its actions is one `part.edit`, so
 one step of the history.
 
@@ -504,8 +504,35 @@ one step of the history.
   (`FeatureDialog.stale`): nothing is tried or written until the person
   re-applies or discards it. An undo outdates it like anybody's change; only
   what the page itself writes does not. Dialogs of parts that are not on screen
-  wait in `parts.drafts`. `part.draft` tells the session which parts have one,
+  wait in `parts.drafts`, and an open sketch in `parts.sketches` by the same
+  rules. What the page wrote is known by the revision in the answer, because the
+  part is often read again only after something else was opened on it.
+  `part.draft` tells the session which parts have one,
   so that an agent's edit of such a part says so (`draft_open`).
+- **Sketch mode** (`pages/parts/sketch/`) keeps the whole drawing in the window
+  and writes it with Confirm, as one step. Undo and redo go through the drawing
+  while it is open. The page draws shapes itself, with the entities and
+  constraints the worker's `draw` tool makes, because a pointer cannot wait for
+  an answer; the other tools are a dry run of `sketch_tool` whose answer becomes
+  the drawing.
+- **Who solves a sketch.** `part.sketch`, asked with the window's drawing
+  through any sketch the part has. A part's first sketch has none to ask
+  through: a dry run with a tool that says nothing of the drawing stands in, so
+  that sketch answers in a second or two and is not solved while it is dragged.
+- **What an answer does not say.** The solver names the constraints it could not
+  meet, often only the last. `fights.ts` finds what they stand against, by
+  leaving others out for as long as it still does not solve. Lines that lie
+  along each other cannot be made square from there, so one is turned a little
+  in what the solver is sent (`startable`). An inferred constraint that turns
+  out to say nothing new is taken out again.
+- **Where a sketch lies** is worked out in `sketch/frame.ts` by the worker's
+  rules (`rw-cad/src/place.rs`), because no answer gives it: change the two
+  together. A plane those few lines do not cover (one by three points, say, or
+  a face's own middle) gives null, and the sketch is then drawn on an empty
+  sheet that says so, rather than in a wrong place on the part.
+- **Places of dimensions** are not in the document. They are found on each
+  opening, outside the drawing, and one that is pulled stays only while the
+  sketch is open.
 - **"Agent is working"** shows while `ProjectSnapshot.writing` names the open
   part with origin `mcp`. The app server mirrors that from
   `rw://project/writing`: the page cannot find it out, because an agent's calls

@@ -1,7 +1,7 @@
 /** The `s-parts-*` drives refuse to capture a page that is not in the state their surface describes. */
 import { describe, expect, it } from "vitest";
 import type { DriveContext } from "../capture/hooks.ts";
-import { cannedSteps, openPart, requireAgentWork, requireParts, requireTold, requireTooLarge, type AgentWork, type DialogState, type PartsState } from "../capture/surfaces/parts.ts";
+import { cannedSteps, openPart, requireAgentWork, requireParts, requireSketch, requireTold, requireTooLarge, type AgentWork, type DialogState, type PartsState, type SketchState } from "../capture/surfaces/parts.ts";
 import { loadSurfaces } from "../bar/surfaces.ts";
 import { surfaceScript } from "../bar/visual.ts";
 
@@ -62,6 +62,23 @@ describe("a Parts drive", () => {
     for (const [change, says] of wrong) expect(() => requireTooLarge({ ...dialog, ...change }, "radius", "1.5 mm"), says).toThrow(says);
   });
 
+  it("holds the sketch to both colours, what is left to settle and the size that is being typed", () => {
+    const sketch: SketchState = { name: "Battery cradle", plane: "on Sled plate, top", status: "under", freedom: 2, curves: { full: 8, under: 10 }, legend: ["Fully constrained", "Under-constrained"], marks: ["horizontal"], field: "12 mm", buttons: ["confirm", "cancel", "tool.line", "tool.rectangle", "tool.dimension"], featureTools: false };
+    const need = { name: "Battery cradle", freedom: 2, field: "12 mm" };
+    expect(() => requireSketch(sketch, need)).not.toThrow();
+    const wrong: [Partial<SketchState>, string][] = [
+      [{ name: "Rail ends" }, "the open sketch is Rail ends"],
+      [{ status: "full", freedom: 0 }, "with 0 degrees of freedom, not 2"],
+      [{ curves: { under: 18 } }, 'in the colour of "full"'],
+      [{ legend: [] }, "no legend"],
+      [{ marks: [] }, "no constraint shows its mark"],
+      [{ field: "" }, "field reads nothing"],
+      [{ featureTools: true }, "the feature tools are still there"],
+      [{ buttons: ["confirm", "tool.line"] }, "not in view: cancel, tool.rectangle, tool.dimension"],
+    ];
+    for (const [change, says] of wrong) expect(() => requireSketch({ ...sketch, ...change }, need), says).toThrow(says);
+  });
+
   it("holds the agent's surface to whose each step and feature is, and to the card's two rows", () => {
     const steps = [
       { title: "Move the wire hole", agent: false },
@@ -102,7 +119,8 @@ describe("a Parts drive", () => {
     }
   });
 
-  it("exists for the part studio, the fillet dialog and the agent's work", () => {
+  it("exists for the part studio, the sketch, the fillet dialog and the agent's work", () => {
+    expect(surfaceScript("s-parts-sketch")).not.toBeNull();
     expect(surfaceScript("s-parts-agent")).not.toBeNull();
     expect(surfaceScript("s-parts-studio")).not.toBeNull();
     expect(surfaceScript("s-parts-fillet")).not.toBeNull();

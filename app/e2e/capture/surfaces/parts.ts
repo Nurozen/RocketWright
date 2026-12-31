@@ -218,6 +218,119 @@ export function requireTooLarge(d: DialogState, field: string, value: string): v
   if (!d.notApplied.includes(builds)) throw new Error(`capture: the view says "${d.notApplied}", not which size it shows: ${builds} builds`);
 }
 
+/** The open sketch as a person reads it; plain data. */
+export interface SketchState {
+  name: string;
+  plane: string;
+  status: string;
+  freedom: number;
+  /** How many curves are in each state's colour. */
+  curves: Record<string, number>;
+  legend: string[];
+  /** The kinds of constraint that show a mark. */
+  marks: string[];
+  /** What is typed in the open field of a dimension. */
+  field: string;
+  buttons: string[];
+  /** The part's own tools, which the sketch's stand in for. */
+  featureTools: boolean;
+}
+
+export function readSketch(): SketchState | null {
+  const root = document.querySelector<HTMLElement>('[data-testid="sketch"]');
+  if (root === null) return null;
+  const all = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
+  const text = (sel: string) => document.querySelector(sel)?.textContent?.trim() ?? "";
+  const curves: Record<string, number> = {};
+  for (const c of all('[data-testid="sketch.curve"]')) curves[c.dataset["state"] ?? ""] = (curves[c.dataset["state"] ?? ""] ?? 0) + 1;
+  return {
+    name: text('[data-testid="sketch.bar"] h2'),
+    plane: text('[data-testid="sketch.plane"]'),
+    status: root.dataset["status"] ?? "",
+    freedom: Number(document.querySelector<HTMLElement>('[data-testid="sketch.freedom"]')?.dataset["freedom"] ?? Number.NaN),
+    curves,
+    legend: all('[data-testid="sketch.legend"] li').map((l) => l.textContent?.trim() ?? ""),
+    marks: [...new Set(all('[data-testid="sketch.mark"]').map((m) => m.dataset["type"] ?? ""))].toSorted(),
+    field: document.querySelector<HTMLInputElement>('[data-testid="sketch.field.input"]')?.value ?? "",
+    buttons: all('[data-testid="sketch.confirm"], [data-testid="sketch.cancel"], [data-testid^="sketch.tool."]').filter((b) => b.getClientRects().length > 0).map((b) => (b.dataset["testid"] ?? "").replace(/^sketch\./, "")),
+    featureTools: document.querySelector('[data-testid="parts.tools"]') !== null,
+  };
+}
+
+/** Opens a sketch by its row and waits until the solver has said how it stands. */
+export async function openSketch({ page }: DriveContext, feature: string): Promise<void> {
+  const opened = await page.evaluate((name: string) => {
+    const row = [...document.querySelectorAll<HTMLElement>('[data-testid="parts.feature"]')].find((f) => f.querySelector(".rw-feature-row__name")?.textContent === name);
+    row?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true }));
+    return row !== undefined;
+  }, feature);
+  if (!opened) throw new Error(`capture: no feature is called ${feature}`);
+  await solved(page, feature);
+}
+
+const solved = (page: DriveContext["page"], feature: string): Promise<unknown> =>
+  waitFor(
+    page,
+    `${feature} open and solved`,
+    () => {
+      const s = document.querySelector<HTMLElement>('[data-testid="sketch"]');
+      return s !== null && s.dataset["asking"] === undefined && s.dataset["status"] !== "none";
+    },
+    null,
+  );
+
+/** What a person does with the pointer and one key: goes to a place of the sheet (mm) and clicks there. */
+function clickSheet(at: readonly [number, number]): boolean {
+  const p = (window as unknown as { __rwParts?: { sheet(at: readonly [number, number]): { x: number; y: number } | null } }).__rwParts?.sheet(at) ?? null;
+  const canvas = document.querySelector<HTMLElement>('[data-testid="parts.view"] canvas');
+  if (p === null || canvas === null) return false;
+  canvas.focus();
+  canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: p.x, clientY: p.y, bubbles: true }));
+  // Enter clicks where the pointer is; a pointer that is not there cannot be pressed.
+  setTimeout(() => canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })), 60);
+  return true;
+}
+
+/** Rests the pointer on a place of the sheet, so that what lies there shows its constraints. */
+export async function pointAtSheet({ page }: DriveContext, at: readonly [number, number]): Promise<SketchState> {
+  await page.evaluate((place: readonly [number, number]) => {
+    const p = (window as unknown as { __rwParts?: { sheet(at: readonly [number, number]): { x: number; y: number } | null } }).__rwParts?.sheet(place) ?? null;
+    if (p !== null) document.querySelector('[data-testid="parts.view"] canvas')?.dispatchEvent(new PointerEvent("pointermove", { clientX: p.x, clientY: p.y, bubbles: true }));
+  }, at);
+  await settle(page, 400);
+  const state = await page.evaluate(readSketch, null);
+  if (state === null) throw new Error("capture: the sketch closed");
+  return state;
+}
+
+/** Puts a dimension on what lies at the first places, its number at the last, and types a size without accepting it. */
+export async function typeDimension({ page }: DriveContext, places: readonly (readonly [number, number])[], value: string): Promise<void> {
+  await page.evaluate(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "d", code: "KeyD", bubbles: true, cancelable: true })), null);
+  for (const at of places) {
+    if (!(await page.evaluate(clickSheet, at))) throw new Error("capture: no sketch is open to click on");
+    await settle(page, 250);
+  }
+  await waitFor(page, "the field of the new dimension", () => document.querySelector('[data-testid="sketch.field.input"]') !== null, null);
+  await page.evaluate((typed: string) => {
+    const input = document.querySelector<HTMLInputElement>('[data-testid="sketch.field.input"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, typed);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
+}
+
+/** Throws unless the sketch shows both states, what is left to settle, and a size being typed. */
+export function requireSketch(s: SketchState, want: { name: string; freedom: number; field: string }): void {
+  if (s.name !== want.name) throw new Error(`capture: the open sketch is ${s.name || "none"}, not ${want.name}`);
+  if (s.status !== "under" || s.freedom !== want.freedom) throw new Error(`capture: ${want.name} is "${s.status}" with ${s.freedom} degrees of freedom, not ${want.freedom}: did the seed take its two sizes out?`);
+  for (const state of ["full", "under"]) if ((s.curves[state] ?? 0) === 0) throw new Error(`capture: no curve is in the colour of "${state}"`);
+  if (s.legend.length < 2) throw new Error("capture: the colours have no legend");
+  if (s.marks.length === 0) throw new Error("capture: no constraint shows its mark");
+  if (s.field !== want.field) throw new Error(`capture: the dimension's field reads ${s.field || "nothing"}, not ${want.field}`);
+  if (s.featureTools) throw new Error("capture: the feature tools are still there");
+  const missing = ["confirm", "cancel", "tool.line", "tool.rectangle", "tool.dimension"].filter((b) => !s.buttons.includes(b));
+  if (missing.length > 0) throw new Error(`capture: not in view: ${missing.join(", ")}`);
+}
+
 /** Who did what to the open part, as the page says it; plain data. */
 export interface AgentWork {
   marked: string[];

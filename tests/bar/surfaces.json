@@ -363,9 +363,9 @@
       "04-sketch-constraints-dimensions-manager.png",
       "05-sketch-toolbar.png"
     ],
-    "ready": null,
+    "ready": "[data-testid=\"sketch\"][data-status=\"under\"]",
     "overlay": null,
-    "pane": null,
+    "pane": "visible",
     "checks": [
       "The sketch of the battery walls and strap slots is open, seen square on, with the rest of the part dimmed behind it.",
       "Fully constrained and under-constrained geometry are different colours, and a legend says which is which.",
