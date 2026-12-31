@@ -663,8 +663,8 @@ h2 {
   }
 }
 
-/* More steps than have room: each keeps a readable width on one line, and the
-   row scrolls to the one on show. */
+/* More steps than have room: each keeps its whole label on one line, and the
+   row scrolls to the one on show. A label is never cut short here. */
 .rw-history__steps[data-crowded="true"] {
   overflow-x: auto;
   scrollbar-width: none;
@@ -672,13 +672,11 @@ h2 {
 
 .rw-history__steps[data-crowded="true"] .rw-step {
   flex: none;
-  max-width: 190px;
 }
 
 .rw-history__steps[data-crowded="true"] :is(.rw-step__name, .rw-step__date) {
-  overflow: hidden;
+  overflow-wrap: normal;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 /* ---- agent pane ---------------------------------------------------------- */
