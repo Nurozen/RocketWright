@@ -5,9 +5,10 @@
  * What can be done with the part is in the shell's toolbar row
  * (`PartsToolbar`); picking and measuring are the view's.
  */
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { PageSlots } from "../../shell/ConnectedShell.tsx";
 import { Icon } from "../../shell/Icon.tsx";
+import { useTabInView } from "../../shell/Workspace.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
 import { Banner } from "../../ui/Banner.tsx";
@@ -43,6 +44,8 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
   const { section, filter, box } = usePartsUi(ui);
   const [dialog, setDialog] = useState<Dialog>(null);
   const list = parts.list;
+  const tabs = useRef<HTMLDivElement>(null);
+  useTabInView(tabs, '[data-open="true"]', [parts.open, list]);
   const entry = list?.find((p) => p.id === parts.open) ?? null;
   const target = dialog !== null && dialog.kind !== "new" ? (list?.find((p) => p.id === dialog.id) ?? null) : null;
 
@@ -62,7 +65,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
     <div className="rw-part-docs" data-testid="parts" data-open={parts.open ?? ""} data-busy={parts.busy ? "true" : undefined}>
       {list !== null && list.length > 0 && (
         <div className="rw-part-docs__bar">
-          <div className="rw-part-docs__tabs" role="tablist" aria-label="Parts" data-testid="parts.tabs">
+          <div ref={tabs} className="rw-part-docs__tabs" role="tablist" aria-label="Parts" data-testid="parts.tabs">
             {list.map((p) => (
               <span key={p.id} className="rw-part-docs__tab" data-open={p.id === parts.open ? "true" : undefined}>
                 <button

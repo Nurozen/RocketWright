@@ -118,7 +118,7 @@ test("hover names and colours what is under the pointer, clicks and boxes pick i
   const measure = page.getByTestId("parts.measure");
   const row = (id: string) => measure.locator(`[data-reading="${id}"] dd`);
   await expect(measure).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
-  await expect(row("volume").first()).toHaveText(/^[\d.]+ mm³$/);
+  await expect(row("volume").first()).toHaveText(/^[\d.,]+ mm³$/);
   await page.getByTestId("parts.measure.material").selectOption({ index: 1 });
   await expect(row("mass")).toHaveText(/^[\d.]+ g$/, { timeout: 60_000 });
   await page.getByTestId("parts.filter").selectOption("body");

@@ -82,7 +82,7 @@ export function outlineAt(basis: CubeBasis, dx: number, dy: number, half: number
   return best;
 }
 
-/** The part's axes, each leaving the cube by the middle of a face: those that point away are drawn before the faces, which hide what is behind them. */
+/** The part's axes. One toward the viewer starts where it leaves the cube's outline, clear of the face's name; those that point away are drawn before the faces, which hide what is behind them. */
 function Axes({ basis, behind }: { basis: CubeBasis; behind: boolean }) {
   const mid = SIZE / 2;
   return (
@@ -96,7 +96,7 @@ function Axes({ basis, behind }: { basis: CubeBasis; behind: boolean }) {
         const out = outlineAt(basis, dx, dy, HALF);
         return (
           <g key={axis} data-axis={axis}>
-            <line x1={mid + x * HALF} y1={mid + y * HALF} x2={mid + dx * (out + REACH)} y2={mid + dy * (out + REACH)} stroke={AXIS_COLORS[axis]} />
+            <line x1={mid + (behind ? x * HALF : dx * out)} y1={mid + (behind ? y * HALF : dy * out)} x2={mid + dx * (out + REACH)} y2={mid + dy * (out + REACH)} stroke={AXIS_COLORS[axis]} />
             <text x={mid + dx * (out + LETTER)} y={mid + dy * (out + LETTER)} fill={AXIS_COLORS[axis]} textAnchor="middle" dominantBaseline="central">
               {axis}
             </text>

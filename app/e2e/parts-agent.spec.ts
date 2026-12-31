@@ -45,7 +45,7 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   expect(work.legend).toBe("Made by agent");
   // More steps than have room: the newest is in sight.
   await expect(page.getByTestId("history.step").last()).toBeInViewport({ ratio: 0.9 });
-  expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { measured: expect.stringMatching(/^\d+ bod(y|ies) · [\d.]+ mm³$/) } });
+  expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { measured: expect.stringMatching(/^\d+ bod(y|ies) · [\d.,]+ mm³$/) } });
 
   // Something typed in a dialog, and the agent writes under it.
   const dialog = page.getByTestId("parts.dialog");

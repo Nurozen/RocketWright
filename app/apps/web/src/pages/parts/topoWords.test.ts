@@ -59,6 +59,8 @@ describe("the project's units", () => {
     expect(areaText(1330, "mm")).toBe("1330 mm²");
     expect(areaText(1330, "m")).toBe("0.00133 m²");
     expect(volumeText(48731.1191, "cm")).toBe("48.7 cm³");
+    expect(volumeText(42410.6637, "mm")).toBe("42,410.7 mm³");
+    expect(areaText(1234567, "mm")).toBe("1,234,567 mm²");
     expect(pointText([0, -4.25, 1e-9], "mm")).toBe("0, -4.25, 0 mm");
     expect(massText(0.0604, "mm")).toBe("60.4 g");
     expect(massText(0.0604, "mm", "kg")).toBe("0.0604 kg");

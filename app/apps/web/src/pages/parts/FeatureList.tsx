@@ -44,16 +44,23 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
 
   // What made the pick shows, wherever the list had been scrolled to.
   useEffect(() => {
+    if (dialog !== null) return;
     const row = madeBy.length === 0 ? undefined : rows.current.get(madeBy.at(-1)!);
     row?.scrollIntoView?.({ block: "nearest" });
   }, [madeBy]);
   useEffect(() => {
     if (selected !== null) setBarChosen(false);
   }, [selected]);
-  // So does the feature a dialog is about.
+  // While a dialog is open its own feature shows instead, however much room the dialog leaves the list.
   const about = dialog === null ? null : (dialog.feature ?? "");
   useEffect(() => {
-    if (about !== null) list.current?.querySelector('[data-editing="true"], [data-draft="true"]')?.scrollIntoView?.({ block: "nearest" });
+    const el = list.current;
+    if (about === null || el === null) return;
+    const show = () => el.querySelector('[data-editing="true"], [data-draft="true"]')?.scrollIntoView?.({ block: "nearest" });
+    show();
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(show);
+    ro?.observe(el);
+    return () => ro?.disconnect();
   }, [about]);
 
   /** How many features stand above the bar. While a dialog is open the part is shown up to its feature, and while that is out of date, whole. */
