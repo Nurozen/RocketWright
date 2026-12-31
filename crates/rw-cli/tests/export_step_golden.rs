@@ -53,7 +53,8 @@ fn projects() -> Vec<String> {
 
 /// The components of a project that export as a solid, in model order: not a
 /// cut, of a kind with a solid, and with a volume (`export_parts.rs` holds
-/// the refusal of one without).
+/// the refusal of one without). A custom part goes out by itself, through the
+/// CAD worker.
 fn exportable(root: &Path) -> Vec<String> {
     use rw_model::ComponentType as T;
     let session = rw_project::Session::open(root, rw_project::SessionOptions::read_only()).unwrap();
@@ -65,7 +66,7 @@ fn exportable(root: &Path) -> Vec<String> {
                 && g.volume > 0.0
                 && !matches!(
                     g.kind,
-                    T::Parachute | T::Streamer | T::ShockCord | T::MassComponent
+                    T::Parachute | T::Streamer | T::ShockCord | T::MassComponent | T::Part
                 )
         })
         .map(|g| g.id.clone())

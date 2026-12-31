@@ -1,0 +1,8 @@
+# The night-launch rocket with its light: a carrier with four strips of LEDs in the
+# clear payload section, and the electronics sled in the bay below.
+format = 1
+name = "Night launch"
+default_config = "i261"
+
+[display_units]
+length = "mm"

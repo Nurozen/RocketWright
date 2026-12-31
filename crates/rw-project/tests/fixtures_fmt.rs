@@ -1,6 +1,6 @@
 //! Every source file of the committed example projects (`fixtures/case1`,
 //! `fixtures/simple`, `fixtures/research-vehicle`), the geometry-only
-//! `fixtures/printable-kit`, and the `rw init` templates is already in
+//! `fixtures/printable-kit`, the `night-launch` rockets, and the `rw init` templates is already in
 //! `rw fmt` canonical form, so formatting a fresh project or a seeded fixture
 //! never produces a diff (plan M1.54b, M1.54c). Set `RW_FMT_FIXTURES=1` to
 //! rewrite them in place.
@@ -16,6 +16,9 @@ const PROJECTS: &[&str] = &[
     "fixtures/simple",
     "fixtures/research-vehicle",
     "fixtures/printable-kit",
+    "fixtures/night-launch",
+    "fixtures/night-launch-lit",
+    "fixtures/night-launch-with-sled",
     "templates/simple-rocket",
     "templates/minimum",
     "templates/sample",

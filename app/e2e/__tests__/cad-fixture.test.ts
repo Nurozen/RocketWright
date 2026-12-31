@@ -1,9 +1,15 @@
-/** The committed sled and carrier are what the generator writes, and its check sees what is wrong with a part. */
+/** The committed parts and the rockets they are placed in are what the generators write, and the checks see what is wrong with one. */
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { check, EXPECTED, shapeProblems, structureProblems, type PartGet } from "../../../scripts/fixtures/night-launch-parts.ts";
+import { check as checkPlaced, FIXTURES, lockProblems, placeProblems, textProblems } from "../../../scripts/fixtures/night-launch-lit.ts";
+import { REPO_ROOT } from "../bar/paths.ts";
 
 it("has the committed parts as the generator writes them", () => {
   expect(check(undefined).problems).toEqual([]);
+  expect(checkPlaced(undefined).problems).toEqual([]);
 });
 
 const want = EXPECTED.carrier;
@@ -27,6 +33,7 @@ describe("the check", () => {
     ["a parameter with another value", (p) => (p.params[0]!.resolved = 281), "carrier_length"],
     ["features in another order", (p) => p.features.reverse(), "in its place"],
     ["a dimension without its name", (p) => (p.features.at(-1)!.fields = { dimensions: [] }), "Flat width"],
+    ["a fillet on an edge another fillet left", (p) => p.features.push({ id: "f99", name: "Round", kind: "fillet", status: "ok", fields: { edges: [{ edge: "f98:edge:1" }] } }), "which no extrude made"],
     ["a fillet nobody asked for", (p) => p.features.push({ id: "f99", name: "Round", kind: "fillet", status: "ok" }), "fillets"],
   ])("sees %s", (_, change, why) => {
     const p = good();
@@ -44,5 +51,70 @@ describe("the check", () => {
     const p = good();
     change(p);
     expect(shapeProblems(p, want).join("; ")).toContain(why);
+  });
+});
+
+describe("the rockets with parts in them", () => {
+  it.each<[string, string, string]>([
+    ["a part in another place", 'to = "electronics_bay.mid"', 'to = "electronics_bay.fore"'],
+    ["a strip on nothing", 'mount = { frame = "mid", on = "carrier.f45" }\n', ""],
+    ["a part that is not placed", '[c.sled]\ntype = "part"', '[c.sled]\ntype = "mass"'],
+    ["another change to the rocket", "Night launch", "Day launch"],
+  ])("are not the script's with %s", (_, was, is) => {
+    const dir = mkdtempSync(join(tmpdir(), "rw-placed-"));
+    try {
+      cpSync(join(REPO_ROOT, "fixtures/night-launch-lit"), dir, { recursive: true });
+      expect(textProblems("night-launch-lit", dir)).toEqual([]);
+      const file = join(dir, "rocket.rw.toml");
+      const text = readFileSync(file, "utf8").replace(/^#.*\n/gm, "");
+      expect(text).toContain(was);
+      writeFileSync(file, text.replace(was, is));
+      expect(textProblems("night-launch-lit", dir)).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  type Model = Parameters<typeof placeProblems>[0];
+  const placed = (): Model => {
+    const quarter = [0, 1, 2, 3].map((n) => ({ roll: (n * Math.PI) / 2, offset: [0, 0, 0] }));
+    const one = (id: string, parent: string, x_fore: number, x_aft: number, more: object = {}) => ({ id, parent, x_fore, x_aft, radial: 0, roll: 0, instances: [quarter[0]!], shape: { status: "current" }, ...more });
+    const pose = { turn: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], at: [0.2172, 0, 0.018274572] };
+    return {
+      components: [
+        one("payload_tube", "nose", 0.2, 0.5),
+        one("electronics_bay", "payload_tube", 0.5, 0.78),
+        one("sled", "electronics_bay", 0.565, 0.715),
+        one("carrier", "payload_tube", 0.21, 0.49),
+        one("light_strip", "payload_tube", 0.2172, 0.4828, { instances: quarter, shape: { status: "current", mount: { status: "current", pose } } }),
+      ],
+    } as Model;
+  };
+  const strip = (m: Model) => m.components.at(-1)!;
+  it("are right with each part where the brief has it", () => {
+    expect(placeProblems(placed(), "night-launch-lit")).toEqual([]);
+    expect(FIXTURES["night-launch-lit"]!.placed.map((p) => p.part)).not.toContain("led");
+  });
+  it.each<[string, (m: Model) => void, string]>([
+    ["a sled moved along", (m) => (m.components[2]!.x_fore += 0.001), "sled reaches"],
+    ["a strip off its flat", (m) => (strip(m).shape.mount!.pose!.at[2] = 0.019), "from the axis"],
+    ["a strip on its side", (m) => (strip(m).shape.mount!.pose!.turn = [[1, 0, 0], [0, 0, 1], [0, 1, 0]]), "turned on its mount"],
+    ["a mount that is lost", (m) => (strip(m).shape.mount!.status = "lost"), "is lost"],
+    ["three strips", (m) => strip(m).instances!.pop(), "3 times"],
+    ["strips off the flats", (m) => strip(m).instances!.forEach((i) => (i.roll += 0.1)), "evenly"],
+    ["a part without its numbers", (m) => (m.components[3]!.shape.status = "pending"), "carrier is pending"],
+    ["no carrier", (m) => m.components.splice(3, 1), "carrier is not in the rocket"],
+  ])("are wrong with %s", (_, change, why) => {
+    const m = placed();
+    change(m);
+    expect(placeProblems(m, "night-launch-lit").join("; ")).toContain(why);
+  });
+
+  it("have a lock that may differ in the last digits and nothing else", () => {
+    const row = (volume: number, key = "k") => ({ parts: { sled: { rows: [{ key, volume }] } } });
+    expect(lockProblems(row(4.873111908e-5), row(4.873111909e-5))).toEqual([]);
+    expect(lockProblems(row(4.873111908e-5), row(4.8732e-5))).toHaveLength(1);
+    expect(lockProblems(row(1), row(1, "other"))).toHaveLength(1);
+    expect(lockProblems(row(1), {})).toHaveLength(1);
   });
 });

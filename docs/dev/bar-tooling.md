@@ -117,6 +117,7 @@ tasks and the eval suite are in `tests/bar/cad/` (its README has the judge's mod
 | `cad-score.ts` | What a task did to the project, and the follow-up change. |
 | `cad-docs.ts` | Runs the worked examples of `docs/agents/custom-parts.md`. |
 | `../fixtures/night-launch-parts.ts` | Writes the sled and the carrier the edit tasks start from. |
+| `../fixtures/night-launch-lit.ts` | Writes the two rockets with parts placed in them. `--check --judge` also has the judge look at what the product exports of each part. |
 
 ```sh
 make bar-cad                            # replay the evals, no model

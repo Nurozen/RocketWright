@@ -486,6 +486,7 @@ bar-cad-live:
 	$(cad_loop) --live --set "$(or $(SET),evals)" $(if $(MODEL),--model "$(MODEL)",) $(if $(EFFORT),--effort "$(EFFORT)",) $(if $(SUBAGENTS),--subagents,)
 bar-cad-check:
 	node scripts/fixtures/night-launch-parts.ts --check
+	node scripts/fixtures/night-launch-lit.ts --check
 	python3 tests/bar/cad/evals/make_evals.py --check
 	python3 tests/bar/cad/check_heldout.py --selftest
 	python3 tests/bar/cad/check_heldout.py

@@ -1,0 +1,8 @@
+name = "I261"
+
+[motors.mount]
+motor = "generic:RW_I261G"
+delay = "10 s"
+
+[deploy.chute]
+event = "apogee"
