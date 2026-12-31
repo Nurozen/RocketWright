@@ -85,10 +85,12 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
       sectionAt: ui.sectionAt,
       showInternals: ui.showInternals,
       shadows: ui.shadows,
+      look: ui.look,
+      brightness: ui.brightness,
       hidden: ui.hidden,
       selected,
     }),
-    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.hidden, selected],
+    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.look, ui.brightness, ui.hidden, selected],
   );
   const first = selected[0] ?? null;
   const view = useMemo(() => (first === null ? null : inspectorView(first, evaluated, check, ui.units, files)), [first, evaluated, check, ui.units, files]);
@@ -150,6 +152,7 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
           stations={stations}
           onMention={mentionInChat}
           onSectionAt={(sectionAt) => store.getState().ui.setView({ sectionAt })}
+          onLook={(v) => store.getState().ui.setView(v)}
           formatLength={(m) => formatLength(m, ui.units)}
           onPick={(id) => store.getState().selection.select(id === null ? [] : [componentRef(id)], "viewport")}
         />

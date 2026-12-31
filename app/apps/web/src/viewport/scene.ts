@@ -117,6 +117,8 @@ export class AssemblyModel {
   private sectionOn = false;
   /** Compare marks (M2.7); null when not comparing. */
   private markState: MarkMap | null = null;
+  /** Share of the light its parts give off that is drawn (`setEmission`). */
+  private emission = 1;
   /** Where each part's bounds were last found, and what they were. */
   private readonly boxes = new Map<string, { detail: Part["detail"]; at: THREE.Matrix4; box: THREE.Box3 }>();
   private readonly disposers: (() => void)[] = [];
@@ -260,7 +262,20 @@ export class AssemblyModel {
         }
       }
     }
+    this.emit();
     return true;
+  }
+
+  /** Draws the light the parts give off at `share` of what their looks say; 1 is the look itself. */
+  setEmission(share: number): void {
+    this.emission = share;
+    this.emit();
+  }
+
+  private emit(): void {
+    // A mark's colour is its own light.
+    if (this.markState !== null) return;
+    for (const p of this.parts.values()) for (const [i, m] of p.materials.entries()) if (p.looks[i]!.emission !== undefined) m.emissiveIntensity = (p.looks[i]!.emissionStrength ?? 1) * this.emission;
   }
 
   /** Applies explode, visibility, x-ray, and section. Returns true when anything changed. */

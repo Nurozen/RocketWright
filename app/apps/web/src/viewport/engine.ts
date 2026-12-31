@@ -17,6 +17,8 @@ import type { ViewId } from "@rw/contracts";
 import type { MarkMap } from "./marks.ts";
 import { SELECTION_TEAL } from "./materials.ts";
 import { crispOutline, loadStudioRig, readCanvas, STUDIO, STUDIO_RIG } from "./lighting.ts";
+import { NIGHT_BRIGHTNESS, type Look } from "./look.ts";
+import { isLit, NIGHT, NightView } from "./night.ts";
 import { analyzeOutput, type OutputProbe } from "./outputProbe.ts";
 import { freshCapture, nextRenderFrame } from "./renderFrame.ts";
 import { bakeStage, POOL_GRADIENT, STAGE_LOOK, type StageBake } from "./stage.ts";
@@ -51,6 +53,10 @@ export interface EngineState {
   selected: readonly string[];
   /** Compare marks (M2.7): id → removed/changed/added, the rest dimmed; absent or null = normal look. */
   marks?: MarkMap | null;
+  /** Night lights the rocket by its own parts (`night.ts`); a rocket with no light of its own stays in the studio. */
+  look?: Look;
+  /** How bright those parts are drawn at Night, 0 to 1. */
+  brightness?: number;
   /**
    * M3.2: ease a change of `explode` (Assembled/Exploded buttons, agent
    * requests) instead of jumping to it (slider drags). The camera eases
@@ -153,6 +159,15 @@ export class ViewportEngine {
   private readonly aoCamera = new THREE.PerspectiveCamera();
   private readonly outlineCamera = new THREE.PerspectiveCamera();
   private controls: OrbitControls | null = null;
+  /** The Night look, made when it is first asked for. */
+  private night: NightView | null = null;
+  /** It could not be made here: the plain scene is drawn in its place. */
+  private nightFailed = false;
+  private readonly sky = new THREE.HemisphereLight(0xe4ecf5, 0x1a1d21, STUDIO_RIG.hemisphere);
+  private readonly rim = new THREE.DirectionalLight(0xa9c8ff, STUDIO_RIG.rim);
+  private environmentLight: number = STUDIO.envIntensity;
+  /** What the camera last framed. */
+  private readonly framedSphere = new THREE.Sphere();
   private readonly points = new WeakMap<THREE.Object3D, { at: THREE.Matrix4; points: Float64Array }>();
   private readonly key = new THREE.DirectionalLight(0xfff8f0, STUDIO_RIG.key);
   private readonly ground: THREE.Mesh;
@@ -164,6 +179,8 @@ export class ViewportEngine {
   private stageFloor: number | null = null;
   /** Parts moved, hid, or reframed since the last bake. */
   private stageDirty = true;
+  /** Whether the shadow was asked for at the last state. */
+  private shadows: boolean | null = null;
   /** The last bake (tests and the probe). */
   private stageBake: StageBake | null = null;
   private readonly raycaster = new THREE.Raycaster();
@@ -193,14 +210,13 @@ export class ViewportEngine {
     this.camera.layers.enable(CAP_LAYER);
     this.raycaster.layers.enableAll();
     // No scene background: the canvas is transparent over the CSS viewport vignette (bg/viewport tokens).
-    this.scene.add(new THREE.HemisphereLight(0xe4ecf5, 0x1a1d21, STUDIO_RIG.hemisphere));
+    this.scene.add(this.sky);
     // The floor shadow is baked (`stage.ts`): the key light lights, it casts no shadow map.
     this.key.castShadow = false;
     this.scene.add(this.key, this.key.target);
-    const rim = new THREE.DirectionalLight(0xa9c8ff, STUDIO_RIG.rim);
-    rim.position.set(-3, 1.5, -2);
-    rim.castShadow = false;
-    this.scene.add(rim);
+    this.rim.position.set(-3, 1.5, -2);
+    this.rim.castShadow = false;
+    this.scene.add(this.rim);
     // Studio floor (BC5): a baked soft contact shadow on a quad under the model.
     this.stageTexture.magFilter = THREE.LinearFilter;
     this.stageTexture.minFilter = THREE.LinearFilter;
@@ -251,6 +267,7 @@ export class ViewportEngine {
       try {
         // The studio rig (BC5): the panorama plus HDR softboxes; the procedural room is the fallback.
         this.scene.environment = await loadStudioRig();
+        this.environmentLight = STUDIO_RIG.envIntensity;
         this.scene.environmentIntensity = STUDIO_RIG.envIntensity;
         if (this.model) boostGlass(this.model.root, this.scene.environment, STUDIO_RIG.glassReflection);
       } catch {
@@ -301,6 +318,7 @@ export class ViewportEngine {
       controls.update();
       controls.addEventListener("change", () => this.invalidate());
       this.controls = controls;
+      this.applyLook();
       this.applySelection();
       renderer.setAnimationLoop(() => this.tick());
     } catch (e) {
@@ -357,10 +375,41 @@ export class ViewportEngine {
     } else {
       this.anim.jump(target);
     }
-    if (this.ground.visible !== s.shadows) this.stageDirty = true;
-    this.ground.visible = s.shadows;
+    if (this.shadows !== s.shadows) this.stageDirty = true;
+    this.shadows = s.shadows;
+    this.ground.visible = s.shadows && this.look() === "studio";
+    this.applyLook();
     this.applySelection();
     this.invalidate();
+  }
+
+  /** The look on screen: the one asked for, or the studio while nothing of the rocket gives off light. */
+  look(): Look {
+    return this.state?.look === "night" && isLit(this.model) ? "night" : "studio";
+  }
+
+  /** How many of the rocket's lights are on. */
+  lamps(): number {
+    return this.night?.lit() ?? 0;
+  }
+
+  /** Sets what the two looks share. The studio's side is what it is without a Night. */
+  private applyLook(): void {
+    const on = this.look() === "night";
+    if (on && this.night === null && !this.nightFailed && this.renderer !== null) {
+      try {
+        this.night = new NightView(this.renderer, this.scene, { view: this.camera, opaque: this.aoCamera, outline: this.outlineCamera }, this.stageTexture);
+        this.stageDirty = true;
+      } catch {
+        this.nightFailed = true;
+      }
+    }
+    this.sky.intensity = STUDIO_RIG.hemisphere * (on ? NIGHT.hemisphere : 1);
+    this.key.intensity = STUDIO_RIG.key * (on ? NIGHT.key : 1);
+    this.rim.intensity = STUDIO_RIG.rim * (on ? NIGHT.rim : 1);
+    this.scene.environmentIntensity = this.environmentLight * (on ? NIGHT.environment : 1);
+    if (this.model) dimGlass(this.model.root, on ? NIGHT.glass : 1);
+    this.night?.set(this.model, on ? (this.state?.brightness ?? NIGHT_BRIGHTNESS) : null);
   }
 
   resize(w: number, h: number, insetRight = this.insetRight): void {
@@ -398,6 +447,7 @@ export class ViewportEngine {
    */
   poolOnScreen(): PoolScreen | null {
     const b = this.stageBake;
+    // At Night the floor is lit by the rocket, in the picture itself.
     if (!b || !this.ground.visible || this.stageFloor === null) return null;
     const y = this.stageFloor;
     const c = this.project(new THREE.Vector3(b.pool.cx, y, b.pool.cz));
@@ -425,7 +475,7 @@ export class ViewportEngine {
   /** Parts the outline pass currently draws (empty without a render pipeline). */
   outlinedParts(): string[] {
     const ids = new Set<string>();
-    for (const o of this.outlinePass?.selectedObjects ?? []) {
+    for (const o of this.drawing()?.outline.selectedObjects ?? []) {
       const id = this.model?.partOf(o);
       if (id) ids.add(id);
     }
@@ -449,7 +499,7 @@ export class ViewportEngine {
 
   /** Whether the studio floor (contact shadow, and with it the light pool) shows. */
   shadowsOn(): boolean {
-    return this.ground.visible;
+    return this.shadows === true;
   }
 
   /** Canvas size in CSS px. */
@@ -899,12 +949,11 @@ export class ViewportEngine {
    * task). Null without a render pipeline.
    */
   async probeOutput(): Promise<OutputProbe | null> {
-    if (!this.renderer || !this.pipeline || !this.outlinePass) return null;
-    const pipeline = this.pipeline;
-    const o = this.outlinePass;
+    if (!this.renderer || this.drawing() === null) return null;
+    const { pipeline, outline: o } = this.drawing()!;
     const render = async () => {
       await this.freshFrame();
-      if (this.stageDirty && this.ground.visible) this.bakeStage();
+      if (this.stageDirty && this.floorShows()) this.bakeStage();
       this.syncCameras();
       pipeline.render();
       return readCanvas(this.canvas);
@@ -942,6 +991,7 @@ export class ViewportEngine {
       this.renderer.dispose();
     }
     this.pipeline?.dispose();
+    this.night?.dispose();
     this.model?.dispose();
   }
 
@@ -951,7 +1001,7 @@ export class ViewportEngine {
    * output). Null without the pipeline.
    */
   async probeAO(): Promise<{ darkened: number; meanDelta: number; maxDelta: number } | null> {
-    if (!this.renderer || !this.pipeline || !this.aoStrength) return null;
+    if (!this.renderer || !this.pipeline || !this.aoStrength || this.look() === "night") return null;
     const pipeline = this.pipeline;
     const strength = this.aoStrength;
     const luma = (d: Uint8ClampedArray, i: number) => 0.2126 * d[i]! + 0.7152 * d[i + 1]! + 0.0722 * d[i + 2]!;
@@ -1039,12 +1089,26 @@ export class ViewportEngine {
 
   // ---- internals --------------------------------------------------------------
 
+  /** The pipeline of the look on screen, with its selection outline; null where none could be made. */
+  private drawing(): { pipeline: THREE.RenderPipeline; outline: ReturnType<typeof outline> } | null {
+    if (this.look() === "night") return this.night;
+    return this.pipeline && this.outlinePass ? { pipeline: this.pipeline, outline: this.outlinePass } : null;
+  }
+
+  /** Whether the floor's shadow is drawn, in either look. */
+  private floorShows(): boolean {
+    return this.ground.visible || this.night?.floor.visible === true;
+  }
+
   /** Renders one frame through the pipeline (or plainly), with the helper cameras synced. */
   private renderFrame(): void {
     if (!this.renderer) return;
-    if (this.stageDirty && this.ground.visible) this.bakeStage();
+    // Asked for before there was a renderer to make it with.
+    if (this.night === null && this.look() === "night") this.applyLook();
+    if (this.stageDirty && this.floorShows()) this.bakeStage();
     this.syncCameras();
-    if (this.pipeline) this.pipeline.render();
+    const drawing = this.drawing();
+    if (drawing) drawing.pipeline.render();
     else this.renderer.render(this.scene, this.camera);
   }
 
@@ -1149,6 +1213,7 @@ export class ViewportEngine {
 
   private placeStage(box: THREE.Box3, sphere: THREE.Sphere): void {
     const r = sphere.radius;
+    this.framedSphere.copy(sphere);
     // The floor sits a little under the body (`contactFloor`), not under the fin tips,
     // so the shadow pools under the model instead of a fin-span lower (a detached diagonal copy).
     this.stageFloor = this.floorFor && this.model ? this.floorFor(box, this.model) : this.model ? contactFloor(this.model, box) : box.min.y;
@@ -1170,6 +1235,7 @@ export class ViewportEngine {
     const tris = drawnTriangles(m.root, STAGE_MAX_TRIANGLES);
     const bake = bakeStage(tris, this.stageFloor, Math.max(1e-3, this.shadowRadiusFor ? this.shadowRadiusFor(m) : m.plan.diameter / 2));
     this.stageBake = bake;
+    if (!bake || this.shadows !== true) this.night?.place(this.stageFloor, this.framedSphere, null);
     if (!bake) return;
     const { grid } = bake;
     const tex = this.stageTexture;
@@ -1178,6 +1244,7 @@ export class ViewportEngine {
     this.ground.position.set(grid.x0 + (grid.nx * grid.cell) / 2, this.stageFloor, grid.z0 + (grid.nz * grid.cell) / 2);
     this.ground.scale.set(grid.nx * grid.cell, grid.nz * grid.cell, 1);
     this.ground.updateMatrixWorld(true);
+    if (this.shadows === true) this.night?.place(this.stageFloor, this.framedSphere, { x: grid.x0, z: grid.z0, w: grid.nx * grid.cell, d: grid.nz * grid.cell });
   }
 
   /** Optical centre shifted left by half the right inset (the model centres in the free area). */
@@ -1188,7 +1255,7 @@ export class ViewportEngine {
   }
 
   private applySelection(): void {
-    if (!this.outlinePass || !this.model || !this.state) return;
+    if (!this.model || !this.state) return;
     const sel = new Set(this.state.selected);
     const objs: THREE.Object3D[] = [];
     for (const p of this.model.parts.values()) if (sel.has(p.id) && p.node.visible) objs.push(...p.meshes);
@@ -1196,9 +1263,13 @@ export class ViewportEngine {
   }
 
   private setOutlined(objs: THREE.Object3D[]): void {
-    if (!this.outlinePass) return;
-    this.outlinePass.selectedObjects = objs;
-    if (this.outlineOn) this.outlineOn.value = objs.length > 0 ? 1 : 0;
+    for (const [pass, on] of [
+      [this.outlinePass, this.outlineOn],
+      [this.night?.outline ?? null, this.night?.outlineOn ?? null],
+    ] as const) {
+      if (pass) pass.selectedObjects = objs;
+      if (on) on.value = objs.length > 0 ? 1 : 0;
+    }
   }
 
   invalidate(): void {
@@ -1219,7 +1290,14 @@ export class ViewportEngine {
     try {
       this.renderFrame();
     } catch (e) {
-      if (this.pipeline) {
+      if (this.night !== null && this.look() === "night") {
+        // As below: the dark scene without the glow.
+        this.night.dispose();
+        this.scene.remove(this.night.floor);
+        this.night = null;
+        this.nightFailed = true;
+        this.dirty = true;
+      } else if (this.pipeline) {
         // Keep the plain scene render if the post pipeline cannot compile here.
         this.pipeline = null;
         this.outlinePass = null;
@@ -1268,6 +1346,17 @@ export function boostGlass(root: THREE.Object3D, env: THREE.Texture | null, gain
       m.envMap = env;
       m.envMapIntensity = base * gain;
       m.needsUpdate = true;
+    }
+  });
+}
+
+/** The share of the clear glass's reflections that shows (`boostGlass` sets the whole; without it the scene's environment does). */
+function dimGlass(root: THREE.Object3D, share: number): void {
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.MeshPhysicalNodeMaterial[]) {
+      const base = m.userData["rwGlassEnv"] as number | undefined;
+      if (base !== undefined) m.envMapIntensity = base * STUDIO_RIG.glassReflection * share;
     }
   });
 }

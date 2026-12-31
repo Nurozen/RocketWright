@@ -25,7 +25,10 @@ import { UndrawnParts, undrawnAttrs } from "./UndrawnParts.tsx";
 import { SECTION_AT_MAX, type AssemblyModel } from "./scene.ts";
 import { ASSEMBLY_SPACING } from "./explode.ts";
 import { StillPanel } from "./StillPanel.tsx";
-import { SectionBar } from "./SectionBar.tsx";
+import { SECTION_BAR_HEIGHT, SectionBar } from "./SectionBar.tsx";
+import { BrightnessBar, LOOK_SWITCH, LookSwitch } from "./LookControls.tsx";
+import { NIGHT_BACKDROP, NIGHT_BRIGHTNESS, type Look } from "./look.ts";
+import { isLit } from "./night.ts";
 import { mateUnder, type MateFrame, type MateTarget } from "./mates.ts";
 import { MATE_AXIS, mateFrame, MateMark, mateOnScreen, StationMark, stationsOnScreen, type MateOnScreen, type MatePick, type Station, type StationOnScreen } from "./PlacementMarks.tsx";
 import type { StencilCapStats } from "../render/section.ts";
@@ -74,6 +77,8 @@ export interface AssemblyViewportProps {
   shadowRadius?: (model: AssemblyModel) => number;
   /** Moves the section plane; with it the plane's controls show while the section is on. */
   onSectionAt?: ((at: number) => void) | undefined;
+  /** Changes the look, or how bright the rocket's lights are drawn; with it a rocket with lights has the controls for both. */
+  onLook?: ((v: { look?: Look; brightness?: number }) => void) | undefined;
   /** How far the plane is from the centre line, in the page's units (default mm). */
   formatLength?: ((metres: number) => string) | undefined;
   /** The page's fit margins (default the assembly's, with label room on the right). */
@@ -109,6 +114,8 @@ export interface ViewportProbeApi {
   /** Parts drawn with the teal selection outline. */
   outlined(): string[];
   shadowsOn(): boolean;
+  /** The look on screen, and how many lights the rocket has in it. */
+  look(): { look: Look; lamps: number };
   /** Whether the section clipping group is active. */
   sectionOn(): boolean;
   backend(): RenderBackend;
@@ -118,6 +125,8 @@ export interface ViewportProbeApi {
   probeOutput(): Promise<OutputProbe | null>;
   /** The broker's `viewport_render` capture (PNG base64 of the tone-mapped canvas over the vignette). */
   capture(width?: number, height?: number): { png_base64: string; width: number; height: number };
+  /** `capture` in a frame of its own, so what changed since the last frame is in the picture. */
+  captureFresh(width?: number, height?: number): Promise<{ png_base64: string; width: number; height: number }>;
   /** The exploded-view tween (M3.2): shown factor, target, running, pinned, normalised time. */
   explodeAnim(): ExplodeAnimState;
   /**
@@ -190,6 +199,8 @@ const NO_STATIONS: readonly Station[] = [];
 interface Insets {
   right: number;
   height: number | undefined;
+  /** The switch between Studio and Night is shown. */
+  look: boolean;
 }
 
 /** Where the plane is, in words: on the rocket's centre line, or how far in front of it or behind it. */
@@ -198,11 +209,15 @@ export function sectionText(at: number, depth: number, format: (m: number) => st
   return `${format(Math.abs(at) * depth)} ${at > 0 ? "in front" : "behind"}`;
 }
 
+/** Where the switch of looks ends, from the view's right edge: beside the gizmo. */
+const lookRight = (insetRight: number): number => insetRight + GIZMO_GAP + GIZMO_SIZE + 14;
+
 /** Screen keep-outs (viewport px): the inspector strip and the gizmo beside it. */
 function occludersFor(w: number, h: number, inset: Insets, sectionBar = false): Rect[] {
   // The gizmo and the Render still button under it (M3.4).
   const out: Rect[] = [{ x: w - inset.right - GIZMO_GAP - GIZMO_SIZE - 8, y: 0, w: GIZMO_GAP + GIZMO_SIZE + 8, h: GIZMO_SIZE + 56 }];
-  if (sectionBar) out.push({ x: 0, y: h - 62, w: w - inset.right, h: 62 });
+  if (inset.look) out.push({ x: w - lookRight(inset.right) - LOOK_SWITCH.w, y: 0, w: LOOK_SWITCH.w, h: LOOK_SWITCH.h + 12 });
+  if (sectionBar) out.push({ x: 0, y: h - SECTION_BAR_HEIGHT, w: w - inset.right, h: SECTION_BAR_HEIGHT });
   if (inset.right > 0) out.push({ x: w - inset.right - 8, y: 0, w: inset.right + 8, h: Math.min(h, inset.height ?? h) });
   return out;
 }
@@ -231,6 +246,7 @@ export function AssemblyViewport({
   lightPool,
   shadowRadius,
   onSectionAt,
+  onLook,
   formatLength,
   mate = null,
   stations = NO_STATIONS,
@@ -251,9 +267,13 @@ export function AssemblyViewport({
   const [undrawn, setUndrawn] = useState<UndrawnPart[]>([]);
   const [reload, setReload] = useState(0);
   const pool = lightPool ?? buildModel === undefined;
-  const live = useRef({ state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool, mate, stations });
-  live.current = { state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool, mate, stations };
-  const insets = (): Insets => ({ right: live.current.insetRight, height: live.current.measureInsetHeight?.() });
+  const lit = useMemo(() => isLit(model), [model]);
+  const night = lit && state.look === "night";
+  // The Placement panel takes the room, and is about where a part is.
+  const looks = lit && onLook !== undefined && mate == null;
+  const live = useRef({ state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool, mate, stations, looks });
+  live.current = { state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool, mate, stations, looks };
+  const insets = (): Insets => ({ right: live.current.insetRight, height: live.current.measureInsetHeight?.(), look: live.current.looks });
 
   const componentNames = useMemo(() => new Map((evaluated?.components ?? []).map((c) => [c.id, c.name])), [evaluated]);
   const names = labelNames ?? componentNames;
@@ -368,7 +388,7 @@ export function AssemblyViewport({
     const { w, h } = e.viewSize();
     e.setOccluders(occludersFor(w, h, insets(), barInTheWay(live.current)));
     e.setState(state);
-  }, [state, model]);
+  }, [state, model, looks]);
 
   useEffect(() => {
     const e = engineRef.current;
@@ -432,6 +452,8 @@ export function AssemblyViewport({
       data-section-at={state.section ? (state.sectionAt ?? 0).toFixed(3) : undefined}
       data-internals={String(state.showInternals)}
       data-shadows={String(state.shadows)}
+      data-look={night ? "night" : "studio"}
+      style={night ? { ["--rw-bg-viewport-top" as string]: NIGHT_BACKDROP[0], ["--rw-bg-viewport-bottom" as string]: NIGHT_BACKDROP[1] } : undefined}
       data-selected={state.selected.join(",")}
       data-hidden={[...state.hidden].sort().join(",")}
       data-glb-source={source ?? ""}
@@ -564,7 +586,10 @@ export function AssemblyViewport({
           onCentre={() => onSectionAt(0)}
         />
       )}
-      {backend === "webgpu" && model !== null && (
+      {looks && <LookSwitch look={night ? "night" : "studio"} right={lookRight(insetRight)} onLook={(look) => onLook({ look })} />}
+      {looks && night && <BrightnessBar value={state.brightness ?? NIGHT_BRIGHTNESS} insetRight={insetRight} raised={state.section && onSectionAt !== undefined} onChange={(brightness) => onLook({ brightness })} />}
+      {/* A still is traced in the studio's light. */}
+      {backend === "webgpu" && model !== null && !night && (
         <button
           type="button"
           className="rw-asm-still"
@@ -581,7 +606,7 @@ export function AssemblyViewport({
           </svg>
         </button>
       )}
-      {stillOpen && engineRef.current !== null && (
+      {stillOpen && !night && engineRef.current !== null && (
         <StillPanel
           width={Math.round(size.w)}
           height={Math.round(size.h)}
@@ -639,7 +664,7 @@ function computeOverlay(engine: ViewportEngine, state: EngineState, names: Reado
   if (normal[0] < 0 || (normal[0] === 0 && normal[1] > 0)) normal = [-normal[0], -normal[1]];
   const { w, h } = engine.viewSize();
   // The meshed assembly spreads its labels evenly along the diagonal on one side (concept 01).
-  const under = engine.model === null ? [] : stationsOnScreen(engine, stations, h - (state.section ? 62 : 0) - 34);
+  const under = engine.model === null ? [] : stationsOnScreen(engine, stations, h - (state.section ? SECTION_BAR_HEIGHT : 0) - 34);
   const avoid = [...occludersFor(w, h, inset, state.section), ...under.map((s) => ({ x: s.x - 20, y: s.y - 14, w: 40, h: 46 }))];
   const placedLabels = layoutLabels(anchors, { width: w, height: h, charWidth: LABEL_CHAR_WIDTH, normal, avoid, obstacles: engine.partFootprints(16), spread: assembly ? "even" : "alternate" });
   // Under a panel there is little room beside the rocket: a name that fits nowhere is left out, except the chosen part's.
@@ -714,11 +739,13 @@ function probeApi(engine: ViewportEngine, canvas: HTMLCanvasElement, mateAt: (x:
     },
     outlined: () => engine.outlinedParts(),
     shadowsOn: () => engine.shadowsOn(),
+    look: () => ({ look: engine.look(), lamps: engine.lamps() }),
     sectionOn: () => engine.model?.root.enabled ?? false,
     backend: () => engine.backend,
     detail: () => [...(engine.model?.detailReport ?? [])],
     probeOutput: () => engine.probeOutput(),
     capture: (w, h) => engine.capturePng(w, h),
+    captureFresh: (w, h) => engine.captureFresh(w, h),
     explodeAnim: () => engine.explodeAnimState(),
     seekExplode: (t) => engine.seekExplode(t),
     axisOnScreen: () => engine.axisOnScreen(),

@@ -1,5 +1,6 @@
 /** `ui`: page, local tab, and viewport presentation state (not model data). */
 import type { DesktopPrefs, PageId, ViewId } from "@rw/contracts";
+import { NIGHT_BRIGHTNESS } from "../../viewport/look.ts";
 import { VIEW_IDS } from "../../viewport/views.ts";
 import { displayLengthOps, MANIFEST } from "../displayUnits.ts";
 import { discardDirtyFields, flushProject, hasUnsavedWork } from "../dirtyFields.ts";
@@ -87,6 +88,8 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     sectionAt: 0,
     showInternals: false,
     shadows: true,
+    look: "studio",
+    brightness: NIGHT_BRIGHTNESS,
     units: "mm",
     partsWorkspace: false,
     setPartsWorkspace(on): void {
@@ -117,6 +120,8 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
       if (v.sectionAt !== undefined) out.sectionAt = Number.isFinite(v.sectionAt) ? Math.min(1, Math.max(-1, v.sectionAt)) : 0;
       if (v.showInternals !== undefined) out.showInternals = v.showInternals;
       if (v.shadows !== undefined) out.shadows = v.shadows;
+      if (v.look !== undefined) out.look = v.look;
+      if (v.brightness !== undefined && Number.isFinite(v.brightness)) out.brightness = clamp01(v.brightness);
       ctx.patch("ui", out);
     },
     setUnits(units): void {

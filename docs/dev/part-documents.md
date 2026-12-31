@@ -455,6 +455,15 @@ one step of the history.
   box is never capped, and no thumbnail is kept of it. A face's look is a
   material group of the body's one mesh, which stays the closed solid a cut
   needs; a still's cut keeps the groups and adds the cap's.
+- **Night** (Assembly, `viewport/night.ts`) is a render pipeline of its own over
+  the same scene; the studio's is not touched, and what the two share (the
+  lights, the environment, the strength of `emission`) is set when the look
+  changes and put back as it was. An emitting face lights what is round it with
+  one area light a copy of its part, hung from the part's mesh. The glow is
+  drawn in a pass of its own, with opaque parts only: a clear part is drawn
+  over what is inside it, so in the scene's own pass there is no emission left
+  where the lights in a clear tube are. Look and brightness are the window's
+  (`ui.look`, `ui.brightness`), never the project's.
 - **A clear part drawn small** (a thumbnail) must not disturb the view: three
   keeps what is behind a clear part once for each target, but all at one size.
   `render/glassTargets.ts` gives each its own. Without it the view stops at the

@@ -15,6 +15,7 @@ import type {
   SimulateOut,
   ViewId,
 } from "@rw/contracts";
+import type { Look } from "../viewport/look.ts";
 import type { DryState, PanelOptions, PartFormat } from "../pages/fabricate/model.ts";
 import type { SeenSteps } from "../pages/parts/coedit.ts";
 import type { FeatureForm, Ref, Values } from "../pages/parts/featureForm.ts";
@@ -104,6 +105,10 @@ export interface UiSlice {
   sectionAt: number;
   showInternals: boolean;
   shadows: boolean;
+  /** Night lights the rocket by its own parts. Like `brightness`, kept neither in the model nor between launches. */
+  look: Look;
+  /** How bright those parts are drawn at Night, 0 to 1. */
+  brightness: number;
   units: Units;
   /** The Parts tab is shown (the window's setting of that name, off as shipped). */
   partsWorkspace: boolean;
@@ -133,7 +138,7 @@ export interface UiSlice {
   /** `navigate`, for a caller that goes on to act on the new page. */
   goToPage(page: PageId, tab?: string): Promise<void>;
   /** `animate` eases the explode change (M3.2) instead of jumping. */
-  setView(v: { view?: ViewId; explode?: number; animate?: boolean; section?: boolean; sectionAt?: number; showInternals?: boolean; shadows?: boolean }): void;
+  setView(v: { view?: ViewId; explode?: number; animate?: boolean; section?: boolean; sectionAt?: number; showInternals?: boolean; shadows?: boolean; look?: Look; brightness?: number }): void;
   /** Sets the toolbar's unit locally; what the project's own `[display_units]` drives. */
   setUnits(units: Units): void;
   /** The Units control (R3.4): writes the project's `[display_units]`, which does not change the model hash. Never rejects: a failure reverts and shows the error dialog. */
