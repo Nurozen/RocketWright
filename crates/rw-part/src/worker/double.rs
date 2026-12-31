@@ -25,7 +25,7 @@ use super::{
     Call, Candidate, CheckPlate, ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline,
     FeatureReport, FeatureStatus, LostReference, MeasurePart, Measurement, Named, OutlineCurve,
     OutlineFace, OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary,
-    PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target,
+    PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target, ThreadReport,
 };
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
@@ -93,6 +93,7 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
             lost: lost(f, &named),
             ms: 1,
             sketch: None,
+            thread: None,
         };
         let mut fail = |code: &str, message: String| {
             report.status = FeatureStatus::Failed;
@@ -117,6 +118,7 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
                 bodies.push(f.id.clone());
             }
             named.extend(made(f, i, &bodies[bodies.len() - 1]));
+            report.thread = thread(f, i, &request.part.values).map(Box::new);
         } else if f.kind == FeatureKind::Sketch {
             report.sketch = sketch::built(f, i, &request.part.values).map(Box::new);
         }
@@ -223,6 +225,22 @@ fn made(f: &Feature, i: usize, body: &str) -> Vec<Named> {
         one(4, Edge, "seam", Some("line"), Some(2.0)),
         one(5, Vertex, "corner", None, None),
     ]
+}
+
+/// A thread as its fields say it. The stand-in has no table of sizes, and takes
+/// each for a metric one of pitch 1.
+fn thread(f: &Feature, i: usize, values: &BTreeMap<String, f64>) -> Option<ThreadReport> {
+    let size = f.text("size").filter(|_| f.kind == FeatureKind::Thread)?;
+    let length = values.get(&format!("/features/{i}/length"));
+    Some(ThreadReport {
+        size: size.to_owned(),
+        diameter: size.trim_start_matches('M').parse().unwrap_or(6.0),
+        pitch: 1.0,
+        length: length.copied().unwrap_or(10.0),
+        internal: false,
+        left_handed: f.flag("left_handed"),
+        modelled: f.choice("style") != Some("cosmetic"),
+    })
 }
 
 /// The references of `f` written as a feature's that nothing in `named` is.

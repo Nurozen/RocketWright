@@ -12,7 +12,8 @@ to 14 s, 30 turns 23 to 29 s, 40 turns 41 s. Upstream's own tests give a quarter
 of an hour for M8 x 60. A rebuild has 30 s.
 
 *Here:* a thread of more than 30 turns is refused before the kernel is asked, and
-says to thread a shorter length.
+says to thread a shorter length, or to make it cosmetic, which cuts nothing and
+keeps the size, pitch and length with the part.
 
 *Upstream:* cut the groove of one turn and repeat it along the thread.
 

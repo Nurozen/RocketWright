@@ -14,7 +14,7 @@ use rw_part::document::{
     Feature, FeatureKind as Kind, FieldType, FieldValue, PartDoc, QuantityKind, RefKind, Reference,
 };
 use rw_part::mesh::MeshFile;
-use rw_part::worker::{Candidate, ComponentShape};
+use rw_part::worker::{Candidate, ComponentShape, ThreadReport};
 use serde_json::{Map, Value};
 use solidcraft_doc as kdoc;
 use solidcraft_doc::persistent_name::{Base, FaceName, Role};
@@ -63,6 +63,8 @@ pub struct Built {
     pub outcomes: Vec<Outcome>,
     /// One for every sketch the solver ran on.
     pub sketches: Vec<SketchReport>,
+    /// Every thread, cut or only told of, by its feature.
+    pub threads: BTreeMap<String, ThreadReport>,
     /// The new `[record]` of every feature that needs one, by id.
     pub records: BTreeMap<String, Map<String, Value>>,
     pub warnings: Vec<Warning>,
@@ -91,6 +93,7 @@ struct Builder<'a> {
     measured: Vec<Measured>,
     status: BTreeMap<String, Status>,
     sketches: Vec<SketchReport>,
+    threads: BTreeMap<String, ThreadReport>,
     records: BTreeMap<String, Map<String, Value>>,
     warnings: Vec<Warning>,
 }
@@ -133,6 +136,7 @@ pub fn build_with(
         measured: Vec::new(),
         status: BTreeMap::new(),
         sketches: Vec::new(),
+        threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
     };
@@ -230,6 +234,7 @@ impl Builder<'_> {
             outcomes,
             titles: self.titles(),
             sketches: self.sketches,
+            threads: self.threads,
             records: self.records,
             warnings: self.warnings,
             state: self.state,
@@ -284,6 +289,14 @@ impl Builder<'_> {
                 let m = mate_frame(&fields, &self.scene())?;
                 self.made.frames.insert(f.id.clone(), m);
                 self.mate_frames.insert(f.id.clone(), m);
+                Ok(())
+            }
+            Kind::Thread => {
+                let (plan, report) = finishing::thread(&fields, &self.scene())?;
+                if let Some(plan) = plan {
+                    self.solid(&fields, plan)?;
+                }
+                self.threads.insert(f.id.clone(), report);
                 Ok(())
             }
             _ => match solids::plan(&fields, &self.scene())? {
@@ -866,6 +879,7 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
         measured: Vec::new(),
         status: BTreeMap::new(),
         sketches: Vec::new(),
+        threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
     };

@@ -158,7 +158,7 @@ pub static OFFSET_FACE: FeatureDef = FeatureDef {
 pub static THREAD: FeatureDef = FeatureDef {
     kind: FeatureKind::Thread,
     title: "Thread",
-    summary: "Cuts a real screw thread into a rod or a hole, for printing. A tapped hole that is drilled needs none of this, and it is slow: 30 turns at most.",
+    summary: "Cuts a real screw thread into a rod or a hole, for printing: slow, 30 turns at most. With `style` cosmetic the shape stays as it is and the thread's size, pitch and length travel with the part, for a tap, a die or a long rod.",
     fields: &[
         one(
             "face",
@@ -171,6 +171,18 @@ pub static THREAD: FeatureDef = FeatureDef {
             "Size",
             FieldType::Text,
             "`M6`, `M8x1`, or an inch size as `1/4-20 UNC`.",
+        ),
+        choice(
+            "style",
+            "Style",
+            &[
+                opt("modelled", "Cuts every turn, so that it can be printed."),
+                opt(
+                    "cosmetic",
+                    "Cuts nothing: the part's outline and the report of an export say what thread goes there.",
+                ),
+            ],
+            "Whether the turns are in the shape.",
         ),
         switch("left_handed", "Left-handed", "Turns the other way."),
         choice(
@@ -198,12 +210,14 @@ pub static THREAD: FeatureDef = FeatureDef {
             "How far the thread's surface is moved into the material, so that two printed parts turn: 0.1 to 0.2 mm on each.",
         )
         .or(Preset::Quantity("0 mm"))
-        .at_least(0.0),
+        .at_least(0.0)
+        .when(&[is("style", &["modelled"])]),
         switch(
             "chamfer",
             "Chamfer ends",
             "Cuts the free ends of the thread off at an angle, so that it starts easily.",
-        ),
+        )
+        .when(&[is("style", &["modelled"])]),
     ],
 };
 

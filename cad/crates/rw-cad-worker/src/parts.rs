@@ -389,6 +389,7 @@ fn report(o: &rw_cad::Outcome, built: &Built) -> FeatureReport {
         sketch: (built.sketches.iter())
             .find(|s| s.id == o.id)
             .map(|s| Box::new(s.wire())),
+        thread: built.threads.get(&o.id).cloned().map(Box::new),
     }
 }
 

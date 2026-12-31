@@ -3,6 +3,7 @@
 //! others holds here too: every option of the kernel's is written out.
 
 use rw_part::document::{MAX_THREAD_TURNS, RefKind, Reference};
+use rw_part::worker::ThreadReport;
 use solidcraft_doc::{
     AxisRef, BodyName, CoilEndCut, CoilSection, EmbossFace, FacePick, FeatureKind, FilletCorner,
     FilletFit, FilletStyle, FilletTurn, ModelState, Position, ProfileSel, SketchId, SolvedSketch,
@@ -261,7 +262,9 @@ pub fn offset_face(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fa
     Ok(Some(plan))
 }
 
-pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
+/// The thread, cut: `None` for one that is only to be told of. And what there
+/// is to tell.
+pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<(Option<Plan>, ThreadReport), Fault> {
     let r = f.reference("face")?;
     let (body, face) = scene.face(r)?;
     let Some(round) = kernel::cylinder_face(&scene.at(body).body, face) else {
@@ -310,10 +313,27 @@ pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         return Err(Fault::new(Code::Value, what));
     }
     let turns = length / thread.pitch;
-    if turns > MAX_THREAD_TURNS {
-        return Err(Fault::unsupported(format!(
-            "it would have {turns:.1} turns, and more than {MAX_THREAD_TURNS} take too long to make; thread a shorter length"
-        )));
+    let modelled = f.choice("style") != "cosmetic";
+    let left_handed = f.flag("left_handed") || thread.left_hand;
+    let report = ThreadReport {
+        size: thread.designation.clone(),
+        diameter: thread.major_diameter,
+        pitch: thread.pitch,
+        length,
+        internal: round.internal,
+        left_handed,
+        modelled,
+    };
+    if modelled && turns > MAX_THREAD_TURNS {
+        return Err(Fault {
+            hint: Some(format!(
+                "thread a shorter length, or set `style` to `cosmetic`: the shape stays as it is, and {} with its pitch of {} mm and its length of {length:.1} mm is told with the part",
+                report.size, report.pitch
+            )),
+            ..Fault::unsupported(format!(
+                "it would have {turns:.1} turns, and more than {MAX_THREAD_TURNS} take too long to make"
+            ))
+        });
     }
     // Which end it starts from decides how the groove lies, so it is always
     // said: the kernel's own choice goes with a point on the face.
@@ -329,6 +349,9 @@ pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
     } else {
         end(round.start)
     };
+    if !modelled {
+        return Ok((None, report));
+    }
     let (picks, names) = picks(body, &[face], scene)?;
     let clearance = f.number("clearance");
     let mut plan = Plan::new(FeatureKind::Thread {
@@ -345,7 +368,7 @@ pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         up_to: None,
         series: thread.series,
         class: None,
-        hand: if f.flag("left_handed") || thread.left_hand {
+        hand: if left_handed {
             thread_forms::ThreadHand::Left
         } else {
             thread_forms::ThreadHand::Right
@@ -371,7 +394,7 @@ pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         single_face_selection: false,
     });
     plan.faces = names;
-    Ok(plan)
+    Ok((Some(plan), report))
 }
 
 pub fn emboss(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {

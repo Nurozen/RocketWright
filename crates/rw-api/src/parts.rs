@@ -256,6 +256,30 @@ pub struct PartFeature {
     /// default is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<PartFeatureValue>,
+    /// The screw thread it is, also when its turns are not in the shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<PartThread>,
+}
+
+/// A screw thread, for whoever cuts, taps or measures it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartThread {
+    /// The name of the feature it is, where that is not said around it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    /// `M6`, `1/4-20 UNC`.
+    pub size: String,
+    /// The largest diameter.
+    pub diameter_mm: f64,
+    pub pitch_mm: f64,
+    pub length_mm: f64,
+    /// In a hole; otherwise around a rod.
+    pub internal: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left_handed: bool,
+    /// False for a cosmetic thread: the shape, and every file written of it, is
+    /// smooth there, and the thread is still to be cut.
+    pub modelled: bool,
 }
 
 /// One size of a feature.

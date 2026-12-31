@@ -415,7 +415,73 @@ fn a_thread_that_does_not_fit_is_refused() {
             Code::Unsupported,
             "31.0 turns",
         );
+        let long = of(rod(3.0, 31.0), "size = \"M6\"");
+        let hint = failure(&long, "f9").hint.clone().unwrap();
+        assert!(
+            hint.contains("`cosmetic`") && hint.contains("31.0 mm"),
+            "{hint}"
+        );
+        assert!(long.threads.is_empty());
+        // What fits nowhere fits no less for being only told of.
+        says(
+            of(rod(4.0, 6.0), "size = \"M6\"\nstyle = \"cosmetic\""),
+            Code::Input,
+            "6.000 mm",
+        );
         says(of(block(), "size = \"M6\""), Code::ReferenceLost, "");
+    });
+}
+
+/// A cosmetic thread changes no shape and no name, at any length, and is told
+/// of with the size, pitch and length it would have been cut with.
+#[test]
+fn a_cosmetic_thread_is_told_and_cuts_nothing() {
+    deep(|| {
+        let on = |face: &str, more: &str| {
+            let fields = format!("face = {{ face = \"{face}\" }}\nstyle = \"cosmetic\"\n{more}");
+            feature("f9", "thread", &fields)
+        };
+        let told = |b: &Built| b.threads["f9"].clone();
+        let plain = sound(&with(rod(3.0, 60.0), []));
+        let rod_of = |more: &str| sound(&with(rod(3.0, 60.0), [on("f2:side:c1", more)]));
+        let long = rod_of("size = \"M6\"");
+        close(volume(&long), PI * 9.0 * 60.0);
+        assert_eq!(long.names().faces, plain.names().faces);
+        let want = ThreadReport {
+            size: "M6".into(),
+            diameter: 6.0,
+            pitch: 1.0,
+            length: 60.0,
+            internal: false,
+            left_handed: false,
+            modelled: false,
+        };
+        assert_eq!(told(&long), want);
+        let e = edge(&plain, "f2:side:c1", "f2:top");
+        let part = rod_of(&format!(
+            "size = \"M6x0.75\"\nleft_handed = true\nextent = \"length\"\nlength = \"12 mm\"\nfrom = {{ edge = \"{e}\" }}"
+        ));
+        close(volume(&part), PI * 9.0 * 60.0);
+        let t = told(&part);
+        assert_eq!((t.pitch, t.length, t.left_handed), (0.75, 12.0, true));
+        let nut = sound(&with(bored(2.5, 6.0), [on("f4:side:c1", "size = \"M6\"")]));
+        close(volume(&nut), 2400.0 - PI * 2.5 * 2.5 * 6.0);
+        assert!(told(&nut).internal);
+        // A cut one says the same of itself.
+        let cut = sound(&with(
+            rod(3.0, 6.0),
+            [feature(
+                "f9",
+                "thread",
+                "face = { face = \"f2:side:c1\" }\nsize = \"M6\"",
+            )],
+        ));
+        let want = ThreadReport {
+            length: 6.0,
+            modelled: true,
+            ..want
+        };
+        assert_eq!(told(&cut), want);
     });
 }
 

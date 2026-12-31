@@ -913,6 +913,46 @@ fn an_export_takes_what_applies_and_what_was_approved() {
     export(&mut s, write).unwrap();
 }
 
+/// A cosmetic thread is in no file, so whoever reads the part or gets the file
+/// has to be told of it.
+#[test]
+fn a_thread_is_told_with_the_part_and_with_its_files() {
+    let (_d, _, mut s) = with_shroud("tool-thread");
+    let before = get(&mut s, "shroud").numbers.unwrap();
+    let ops = json!([{ "op": "add_feature", "name": "Tapped", "feature": {
+        "kind": "thread", "face": { "face": "shell \u{b7} side" }, "size": "M20",
+        "style": "cosmetic", "left_handed": true } }]);
+    done(&mut s, "shroud", ops);
+    let p = get(&mut s, "shroud");
+    assert_eq!(p.numbers.as_ref().map(|n| n.bodies), Some(before.bodies));
+    let i = PartGetIn {
+        part: "shroud".into(),
+        outline: true,
+        ..PartGetIn::default()
+    };
+    let short = s.part_get(&i).unwrap();
+    let told = short.features[3].thread.clone().unwrap();
+    assert_eq!(p.features[3].thread.as_ref(), Some(&told));
+    assert_eq!(
+        (told.size.as_str(), told.pitch_mm, told.length_mm),
+        ("M20", 1.0, 10.0)
+    );
+    assert!(told.left_handed && !told.modelled && told.feature.is_none());
+    assert!(short.features[1].thread.is_none());
+
+    let to = ExportFileIn {
+        part: Some("shroud".into()),
+        dry_run: true,
+        ..to(ExportFormat::Stl, "out/")
+    };
+    let out = export(&mut s, to).unwrap();
+    let with_name = rw_api::PartThread {
+        feature: Some("Tapped".into()),
+        ..told
+    };
+    assert_eq!(out.threads, [with_name]);
+}
+
 #[test]
 fn another_kernels_part_is_accepted_by_an_op() {
     let (d, _, s) = with_shroud("tool-accept");

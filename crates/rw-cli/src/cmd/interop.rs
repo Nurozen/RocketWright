@@ -368,6 +368,10 @@ fn export_human(v: &Value) -> String {
         }
         None => lines.push(line(v, None)),
     }
+    for t in v["threads"].as_array().into_iter().flatten() {
+        let name = t["feature"].as_str().unwrap_or("?");
+        lines.push(format!("{name}: {}", super::part::thread_words(t)));
+    }
     let reasons = v["skipped_reasons"].as_array().filter(|r| !r.is_empty());
     if let Some(reasons) = reasons {
         for r in reasons {

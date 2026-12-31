@@ -223,8 +223,36 @@ fn feature_lines(f: &Value) -> Vec<String> {
     if let Some(m) = f["message"].as_str() {
         head.push_str(&format!(": {m}"));
     }
+    let thread = f.get("thread").filter(|t| t.is_object());
+    let thread = thread.map(|t| format!("      {}", thread_words(t)));
     let hint = f["hint"].as_str().map(|h| format!("      hint: {h}"));
-    std::iter::once(head).chain(hint).collect()
+    std::iter::once(head).chain(thread).chain(hint).collect()
+}
+
+/// `M6 thread in a hole, pitch 1 mm, 12 mm long; not in the shape, to be cut`.
+pub(super) fn thread_words(t: &Value) -> String {
+    let yes = |k: &str| t[k].as_bool() == Some(true);
+    format!(
+        "{}{} thread {}, pitch {} mm, {} mm long{}",
+        text(t, "size"),
+        if yes("left_handed") {
+            " left-handed"
+        } else {
+            ""
+        },
+        if yes("internal") {
+            "in a hole"
+        } else {
+            "on a rod"
+        },
+        told(&t["pitch_mm"], 4),
+        told(&t["length_mm"], 4),
+        if yes("modelled") {
+            ""
+        } else {
+            "; not in the shape, to be cut"
+        }
+    )
 }
 
 /// `rw part names <part> [filters]`.

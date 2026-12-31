@@ -8,7 +8,7 @@ use rw_api::{
     ApiError, ApiErrorCode, PartBody, PartBuildState, PartCandidate, PartEntry, PartFeature,
     PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn, PartGetOut, PartListOut,
     PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName, PartNameKind,
-    PartNamesIn, PartNamesOut, PartNumbers, PartParam,
+    PartNamesIn, PartNamesOut, PartNumbers, PartParam, PartThread,
 };
 use rw_model::parts::{PartUse, rounded};
 use rw_model::{PartFrame, PartRow};
@@ -19,7 +19,7 @@ use rw_part::document::{
 use rw_part::looks;
 use rw_part::worker::{
     BodyReport, Call, FeatureReport, FeatureStatus, LostReference, MeasurePart, Named, Output,
-    PartBuilt, PartSummary, Target,
+    PartBuilt, PartSummary, Target, ThreadReport,
 };
 use serde_json::{Map, Value};
 
@@ -93,6 +93,20 @@ pub(super) fn lost(l: &LostReference) -> PartLostReference {
                 label: c.label.clone(),
             })
             .collect(),
+    }
+}
+
+/// `feature`: whose it is, where the answer does not say.
+pub(super) fn thread(t: &ThreadReport, feature: Option<String>) -> PartThread {
+    PartThread {
+        feature,
+        size: t.size.clone(),
+        diameter_mm: t.diameter,
+        pitch_mm: t.pitch,
+        length_mm: t.length,
+        internal: t.internal,
+        left_handed: t.left_handed,
+        modelled: t.modelled,
     }
 }
 
@@ -301,6 +315,7 @@ impl Session {
                         true => sizes(f, &at, &values),
                         false => Vec::new(),
                     },
+                    thread: (report.and_then(|r| r.thread.as_deref())).map(|t| thread(t, None)),
                 }
             })
             .collect();

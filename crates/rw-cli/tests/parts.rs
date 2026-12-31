@@ -342,6 +342,22 @@ fn numbers_of_a_part_are_in_mm_everywhere() {
     assert!(o.contains("distance = params.height (20)"), "{o}");
 }
 
+/// A cosmetic thread is in no file, so both commands that give the part away
+/// say what is still to be cut.
+#[test]
+fn a_thread_that_is_not_in_the_shape_is_told() {
+    let p = project_with_tube();
+    let ops = r#"[{"op":"add_feature","name":"Screwed","feature":{"kind":"thread",
+        "face":{"face":"wall · side"},"size":"M20","style":"cosmetic"}}]"#;
+    rw_ok(&p.0, &["part", "edit", "tube", ops]);
+    let words = "M20 thread on a rod, pitch 1 mm, 10 mm long; not in the shape, to be cut";
+    let o = said(&rw_ok(&p.0, &["part", "get", "tube", "--outline"]));
+    assert!(o.contains(words), "{o}");
+    let args = ["export", "stl", "exports/t.stl", "--part", "tube"];
+    let o = said(&rw_ok(&p.0, &args));
+    assert!(o.contains(&format!("Screwed: {words}")), "{o}");
+}
+
 /// `rw export --help` is true of a custom part too.
 #[test]
 fn the_help_of_export_has_the_defaults_of_a_part() {

@@ -207,6 +207,29 @@ pub struct FeatureReport {
     /// Of a sketch the solver ran on, also when it found no solution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch: Option<Box<BuiltSketch>>,
+    /// Of a thread that was built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<Box<ThreadReport>>,
+}
+
+/// A screw thread as somebody who taps, cuts or measures it needs to know it.
+/// The only trace of one that is not in the shape.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadReport {
+    /// Its name in the tables: `M6`, `1/4-20 UNC`.
+    pub size: String,
+    /// The largest diameter, in mm.
+    pub diameter: f64,
+    /// From one turn to the next, in mm.
+    pub pitch: f64,
+    /// Of the face it is on, in mm.
+    pub length: f64,
+    /// In a hole; otherwise around a rod.
+    pub internal: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left_handed: bool,
+    /// Whether its turns are in the shape.
+    pub modelled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

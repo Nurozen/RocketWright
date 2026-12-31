@@ -35,10 +35,13 @@ help, a mapping that writes out every option of the kernel's, limits in
 | `thicken`: curves of a sketch, faces of a body | `SurfaceExtrude` or `SurfaceOffset`, `Thicken`, and `Remove` for the surface | `finishing::curves_become_walls`, `finishing::faces_get_a_layer` |
 | `offset_face` | `OffsetFace` | `finishing::faces_move_out_and_in` |
 | `thread` | `Thread` with `modeled` | `finishing::a_rod_and_a_hole_are_threaded` |
+| `thread` with `style` cosmetic | nothing: the adapter works out size, pitch and length (`finishing.rs`) | `finishing::a_cosmetic_thread_is_told_and_cuts_nothing` |
 | `emboss`: text and other outlines, raised or engraved | `Emboss` with a face | `finishing::text_stands_out_of_a_face_or_is_cut_into_it`, `finishing::text_is_wrapped_around_a_rod` |
 | `helix` | `Coil` with a sketch | `finishing::a_helix_winds_a_region_around_an_axis` |
 
-A thread that is only noted on a drawing, not cut, is not in the document yet.
+A cosmetic thread is in no body and in no file of the part, so it travels as words:
+`FeatureReport.thread` of the build, `thread` of the feature in `part_get`, and
+`threads` of an export's reply. A modelled thread is told in the same places.
 
 What the kernel does not do, or not well enough, and what is done about it is in
 [cad-upstream-gaps.md](cad-upstream-gaps.md).
