@@ -287,6 +287,16 @@ caller has to know beyond the types.
   place in the design. The answer lists the bodies as they are in the file, to
   compare with what was asked for. A solid that cannot be built fails the whole
   file.
+- **Triangles.** `chord` is how far a facet may be from the surface. The adapter
+  cuts them itself (`cad/crates/rw-cad/src/facet/`), because no setting of the
+  kernel's mesher keeps a grid off a round face: planes, cylinders, cones, balls
+  and rings from their own numbers whatever feature made them (a loft between two
+  circles is a spline to the kernel and a cone here), splines in coordinates that
+  count facets. Nothing is divided along a straight direction. The volume is right
+  to 0.09 % at 0.02 mm, for which a round wall is cut finer than `chord` alone
+  asks; on a face that curves both ways the corners inside are moved off the
+  surface instead, by less than `chord`, so that the facets are as much outside as
+  inside. Corners on an edge are always on it. The same part gives the same bytes.
 - **The stand-in** (`worker::double`) answers all of them with made-up shapes.
   `double::answer_to` takes any question about finished parts, so a program that
   plays the worker needs an arm of its own only for builds, which can hang or

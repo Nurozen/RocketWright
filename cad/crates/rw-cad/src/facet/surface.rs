@@ -2,16 +2,27 @@
 //! its own: across and along, on which a face is an outline in a plane.
 
 use std::f64::consts::{FRAC_PI_4, PI, TAU};
+use std::sync::Arc;
 
 use libm::{acos, atan2, cos, sin, tan};
 
 use super::fill::P2;
+use super::net::Net;
 use crate::place::Frame;
-use crate::vector::{V3, add, cross, dot, len, scale, sub, unit};
+use crate::vector::{V3, add, cross, dist, dot, len, scale, sub, unit};
+
+/// How much of the tolerance the two directions of a surface curved both ways
+/// may take together. It is more than all of it because corners inside such a
+/// face are then moved off the surface, to where the facets have as much of it
+/// on one side as on the other (`Filler::centred`).
+pub const BOTH: f64 = 1.2;
+
+/// What one of the two directions may take.
+const SHARE: f64 = BOTH / 2.0;
 
 /// What a face lies on. Seen from the side `normal` points to, the first
 /// coordinate runs counter-clockwise to the second, unless it is `mirrored`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Surface {
     Plane(Frame),
     /// The angle about z, and the height along it.
@@ -26,14 +37,18 @@ pub enum Surface {
     /// other way round when `tube_first`, for a face that goes all the way round
     /// the tube, such as a pipe's bend. The second one is not less than `cut`.
     /// The ring's radius is negative on the inner part of a ring thinner than
-    /// its tube, such as the side of a pointed nose.
+    /// its tube, such as the side of a pointed nose. With a `seam` the face goes
+    /// all the way round both, and is opened along the circle at `cut`.
     Torus {
         frame: Frame,
         major: f64,
         minor: f64,
         cut: f64,
         tube_first: bool,
+        seam: bool,
     },
+    /// A spline, in steps of its own ([`Net`]).
+    Net(Arc<Net>),
 }
 
 /// The angle a flat facet may span on a circle of radius `r` and stay within
@@ -53,12 +68,9 @@ impl Surface {
     pub fn around(&self) -> Option<f64> {
         match self {
             Surface::Plane(_) | Surface::Sphere(..) => None,
+            Surface::Net(n) => n.around(),
             _ => Some(TAU),
         }
-    }
-
-    pub fn curved_twice(&self) -> bool {
-        matches!(self, Surface::Sphere(..) | Surface::Torus { .. })
     }
 
     pub fn mirrored(&self) -> bool {
@@ -87,6 +99,7 @@ impl Surface {
         };
         match self {
             Surface::Plane(f) => f.drop(p),
+            Surface::Net(n) => n.nearest(p),
             Surface::Cylinder(f, _) | Surface::Cone(f, _) => [angle(f), f.height(p)],
             Surface::Sphere(f, r) => {
                 let d = sub(p, f.origin);
@@ -119,6 +132,7 @@ impl Surface {
         let ring = |f: &Frame, r: f64, h: f64| ring_at(f, u, r, h);
         match self {
             Surface::Plane(f) => f.at([u, v]),
+            Surface::Net(n) => n.local([u, v]).at,
             Surface::Cylinder(f, r) => ring(f, *r, v),
             Surface::Cone(f, t) => ring(f, v * t, v),
             Surface::Sphere(f, r) => {
@@ -147,6 +161,7 @@ impl Surface {
     pub fn normal(&self, p: V3) -> V3 {
         match self {
             Surface::Plane(f) => f.z,
+            Surface::Net(n) => n.normal_at(n.nearest(p)),
             Surface::Cylinder(f, _) => Surface::about(f, p).2,
             Surface::Cone(f, t) => {
                 let out = Surface::about(f, p).2;
@@ -165,6 +180,10 @@ impl Surface {
     pub fn off(&self, p: V3) -> f64 {
         match self {
             Surface::Plane(f) => f.height(p),
+            Surface::Net(n) => {
+                let at = n.nearest(p);
+                dot(sub(p, n.local(at).at), n.normal_at(at))
+            }
             Surface::Cylinder(f, r) => Surface::about(f, p).1 - r,
             Surface::Cone(f, t) => {
                 let (h, out, _) = Surface::about(f, p);
@@ -183,8 +202,27 @@ impl Surface {
         }
     }
 
+    /// The normal at the place `p`.
+    pub fn normal_at(&self, p: P2) -> V3 {
+        match self {
+            Surface::Net(n) => n.normal_at(p),
+            _ => self.normal(self.at(p)),
+        }
+    }
+
+    /// [`Self::off`] of a point that is about over the place `at`.
+    pub fn off_at(&self, p: V3, at: P2) -> f64 {
+        match self {
+            Surface::Net(n) => dot(sub(p, n.local(at).at), n.normal_at(at)),
+            _ => self.off(p),
+        }
+    }
+
     pub fn onto(&self, p: V3) -> V3 {
-        sub(p, scale(self.normal(p), self.off(p)))
+        match self {
+            Surface::Net(n) => n.local(n.nearest(p)).at,
+            _ => sub(p, scale(self.normal(p), self.off(p))),
+        }
     }
 
     /// The heights at which all of the first coordinate is one point: the tip of
@@ -192,6 +230,7 @@ impl Surface {
     pub fn tips(&self) -> Vec<f64> {
         match self {
             Surface::Cone(..) => vec![0.0],
+            Surface::Net(n) => n.tips(),
             Surface::Torus {
                 major,
                 minor,
@@ -215,48 +254,50 @@ pub struct Steps {
     pub most: P2,
     /// Turns the coordinates into about millimetres.
     pub weigh: P2,
+    /// The face needs corners inside its outline.
+    pub inside: bool,
 }
 
 impl Steps {
     /// Of a face no part of which is farther than `far` from the axis.
     ///
     /// On a surface curved both ways a facet's longest side goes across both, so
-    /// each may take half of the tolerance.
+    /// each may take only its share.
     pub fn new(s: &Surface, chord: f64, far: f64) -> Steps {
         let free = f64::INFINITY;
-        match s {
-            Surface::Plane(_) => Steps {
-                most: [free; 2],
-                weigh: [1.0; 2],
-            },
-            Surface::Cylinder(_, r) => Steps {
-                most: [span(*r, chord), free],
-                weigh: [*r, 1.0],
-            },
-            Surface::Cone(_, t) => Steps {
-                most: [span(far, chord), free],
-                weigh: [far, (1.0 + t * t).sqrt()],
-            },
-            Surface::Sphere(_, r) => Steps {
-                most: [span(*r, chord / 2.0), free],
-                weigh: [*r; 2],
-            },
+        let (most, weigh, inside) = match s {
+            Surface::Plane(_) => ([free; 2], [1.0; 2], false),
+            Surface::Cylinder(_, r) => ([span(*r, chord), free], [*r, 1.0], false),
+            Surface::Cone(_, t) => ([span(far, chord), free], [far, (1.0 + t * t).sqrt()], false),
+            Surface::Sphere(_, r) => ([span(*r, SHARE * chord), free], [*r; 2], true),
             Surface::Torus {
                 major,
                 minor,
                 tube_first,
                 ..
             } => {
-                let mut most = [span(major + minor, chord / 2.0), span(*minor, chord / 2.0)];
+                let each = SHARE * chord;
+                let mut most = [span(major + minor, each), span(*minor, each)];
                 if *tube_first {
                     most.swap(0, 1);
                 }
                 // Cells of the grid count as squares, whatever their shape.
-                Steps {
-                    most,
-                    weigh: most.map(|m| 1.0 / m),
-                }
+                (most, most.map(|m| 1.0 / m), true)
             }
+            Surface::Net(n) => {
+                let (most, inside) = n.steps(chord);
+                let weigh = if inside {
+                    most.map(|m| 1.0 / m)
+                } else {
+                    n.size()
+                };
+                (most, weigh, inside)
+            }
+        };
+        Steps {
+            most,
+            weigh,
+            inside,
         }
     }
 
@@ -272,10 +313,17 @@ impl Steps {
         // At its tip a surface has every angle about the axis.
         let at_tip = |p: V3| match s {
             Surface::Cone(f, _) | Surface::Torus { frame: f, .. } => Surface::about(f, p).1 < 1e-6,
+            Surface::Net(_) => (s.tips().iter()).any(|v| dist(s.at([0.0, *v]), p) < 1e-6),
             _ => false,
         };
         let any = at_tip(a) || at_tip(b);
         let (a, b) = (s.flat(a), s.flat(b));
+        if matches!(s, Surface::Net(_)) {
+            let across = (a[0] - b[0]).abs();
+            let across = s.around().map_or(across, |t| across.min(t - across));
+            let across = if any { 0.0 } else { across / self.most[0] };
+            return across.max((a[1] - b[1]).abs() / self.most[1]);
+        }
         let round = |d: f64| {
             let d = d.abs() % TAU;
             d.min(TAU - d)
@@ -318,57 +366,115 @@ pub fn grid(s: &Surface, steps: &Steps, chord: f64, outline: &[P2], rows: &[f64]
             }
             out
         }
-        Surface::Torus {
-            major,
-            minor,
-            tube_first,
-            ..
-        } => {
-            let v = outline.iter().map(|p| p[1]);
-            let (low, high) = v.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| {
-                (l.min(v), h.max(v))
-            });
-            let n = ((high - low) / steps.most[1] - 1e-9).ceil().max(1.0);
-            let columns = columns(rows, steps.most[0]);
-            let mut out = Vec::new();
-            for j in 1..n as usize {
-                let v = low + (high - low) * j as f64 / n;
-                // Nearer the axis there is room for fewer.
-                let here = (major + minor * cos(v)).max(0.0);
-                let few = [4, 2, 1].into_iter().find(|k| {
-                    !tube_first
-                        && columns.len().is_multiple_of(*k)
-                        && *k as f64 * TAU / columns.len() as f64 <= span(here, chord / 2.0)
-                });
-                let few = few.unwrap_or(1);
-                out.extend(columns.iter().step_by(few).map(|u| [*u, v]));
+        Surface::Torus { .. } | Surface::Net(_) => {
+            let ends = |of: usize| {
+                let all = outline.iter().map(|p| p[of]);
+                all.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), v| {
+                    (l.min(v), h.max(v))
+                })
+            };
+            let (low, high) = ends(1);
+            let round = s.around().map_or_else(|| Err(ends(0)), Ok);
+            let columns = columns(rows, steps.most[0], round);
+            // How far apart the columns are.
+            let wide = match round {
+                Ok(turn) => turn / columns.len() as f64,
+                Err((low, high)) => (high - low) / (columns.len() + 1) as f64,
+            };
+            let all = BOTH * chord;
+            let flat = |r: f64, step: f64| r.max(0.0) * (1.0 - cos((step / 2.0).min(PI)));
+            // What a step across takes of the tolerance in the row at `v`, and
+            // how far it is then to the next.
+            let taken = |v: f64, across: f64| match s {
+                Surface::Torus {
+                    major,
+                    minor,
+                    tube_first,
+                    ..
+                } if !tube_first => flat(major + minor * cos(v), across),
+                Surface::Torus { minor, .. } => flat(*minor, across),
+                Surface::Net(n) => all - n.left(across, 0.0, all),
+                _ => 0.0,
+            };
+            let next = |across: f64, taken: f64| match s {
+                Surface::Torus {
+                    major,
+                    minor,
+                    tube_first,
+                    ..
+                } => {
+                    let along = if *tube_first { major + minor } else { *minor };
+                    span(along, all - taken)
+                }
+                Surface::Net(n) => n.along(across, all),
+                _ => steps.most[1],
+            };
+            let heights = |most: f64| {
+                let n = ((high - low) / most - 1e-9).ceil().max(1.0);
+                (1..n as usize).map(move |j| low + (high - low) * j as f64 / n)
+            };
+            // Every second corner of the rim, or fewer, can be enough for a row.
+            let thinned = |k: &usize| round.is_ok() && columns.len().is_multiple_of(*k);
+            let mut best: Option<(usize, Vec<(f64, usize)>)> = None;
+            for k in (1..=4).filter(|k| *k == 1 || thinned(k)) {
+                let across = wide * k as f64;
+                let most =
+                    (0..=32).map(|i| taken(low + (high - low) * f64::from(i) / 32.0, across));
+                let most = most.fold(0.0, f64::max);
+                if k > 1 && most > 0.8 * all {
+                    break;
+                }
+                let most = next(across, most.min(0.5 * all));
+                let fits = |v: f64, k: &usize| {
+                    thinned(k) && next(wide * *k as f64, taken(v, wide * *k as f64)) >= most
+                };
+                let rows = heights(most)
+                    .map(|v| (v, (k..=4).rev().find(|k| fits(v, k)).unwrap_or(k)))
+                    .collect::<Vec<_>>();
+                let corners = rows.iter().map(|(_, k)| columns.len() / k).sum();
+                if best.as_ref().is_none_or(|(n, _)| corners < *n) {
+                    best = Some((corners, rows));
+                }
             }
-            out
+            let rows = best.map(|(_, rows)| rows).unwrap_or_default();
+            let row = |(v, k): (f64, usize)| columns.iter().step_by(k).map(move |u| [*u, v]);
+            rows.into_iter().flat_map(row).collect()
         }
         _ => Vec::new(),
     }
 }
 
-/// Places round a circle no farther apart than `most`: those in `given`, and
-/// even ones between where they leave a gap.
-fn columns(given: &[f64], most: f64) -> Vec<f64> {
+/// Places no farther apart than `most`, round a circle of length `Ok` or between
+/// two `Err`: those in `given`, and even ones between where they leave a gap.
+fn columns(given: &[f64], most: f64, on: Result<f64, (f64, f64)>) -> Vec<f64> {
     let mut given = given.to_vec();
     given.sort_by(f64::total_cmp);
     given.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    if let Err((low, high)) = on
+        && given.is_empty()
+    {
+        given = vec![low, high];
+    }
     let first = given.first().copied().unwrap_or(0.0);
     let mut out = Vec::new();
     for (i, a) in given.iter().enumerate() {
-        let b = given.get(i + 1).copied().unwrap_or(first + TAU);
+        let next = given.get(i + 1).copied();
+        let Some(b) = next.or(on.ok().map(|turn| first + turn)) else {
+            out.push(*a);
+            break;
+        };
         let n = ((b - a) / most - 1e-6).ceil().max(1.0);
         out.extend((0..n as usize).map(|k| a + (b - a) * k as f64 / n));
     }
-    if out.is_empty() {
-        let n = (TAU / most / 4.0).ceil() * 4.0;
-        out.extend((0..n as usize).map(|k| TAU * k as f64 / n));
-    }
-    for u in &mut out {
-        if *u >= TAU {
-            *u -= TAU;
+    if let Ok(turn) = on {
+        if out.is_empty() {
+            let n = (turn / most / 4.0).ceil() * 4.0;
+            out.extend((0..n as usize).map(|k| turn * k as f64 / n));
+        }
+        for u in &mut out {
+            if *u >= turn {
+                *u -= turn;
+            }
         }
     }
     out

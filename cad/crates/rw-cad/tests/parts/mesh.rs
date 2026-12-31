@@ -122,7 +122,7 @@ fn a_cylinder_is_divided_round_and_never_along() {
         // Four holes across the wall: the facets beside them stay whole.
         parts.extend(circles_across());
         let holed = checked("a tube with holes", &sound(&doc(&parts)), 0.02);
-        assert!(holed.triangles.len() < 2_000, "{}", holed.triangles.len());
+        assert!(holed.triangles.len() < 1_100, "{}", holed.triangles.len());
         for e in &holed.edges {
             even(&e.points);
         }
@@ -212,8 +212,8 @@ fn round_shapes_close_and_hold_their_volume() {
             ]
         };
         for (what, parts, limit) in [
-            ("a cone", turned(&cone, &[], ""), Some(400)),
-            ("a third of a cone", turned(&cone, &[], quarter), Some(150)),
+            ("a cone", turned(&cone, &[], ""), 200),
+            ("a third of a cone", turned(&cone, &[], quarter), 60),
             (
                 "a cone's foot",
                 turned(
@@ -221,9 +221,9 @@ fn round_shapes_close_and_hold_their_volume() {
                     &[],
                     "",
                 ),
-                Some(600),
+                400,
             ),
-            ("a ball", ball(), Some(22_000)),
+            ("a ball", ball(), 3500),
             (
                 "a ball with a flat",
                 turned(
@@ -231,54 +231,43 @@ fn round_shapes_close_and_hold_their_volume() {
                     &[([0.0; 2], 1, 2)],
                     "",
                 ),
-                Some(22_000),
+                3000,
             ),
             (
                 "a slice of a ball",
                 turned(&[[10.0, 0.0], [-10.0, 0.0]], &[([0.0; 2], 0, 1)], quarter),
-                Some(12_000),
+                1200,
             ),
             (
                 "a ball with a hole",
                 two(ball(), bar(3, "remove", [2.0, 1.0, 3.0])),
-                Some(25_000),
+                3300,
             ),
-            ("a nose", turned(&nose, &bulge, ""), Some(12_000)),
-            (
-                "a slice of a nose",
-                turned(&nose, &bulge, quarter),
-                Some(6_000),
-            ),
+            ("a nose", turned(&nose, &bulge, ""), 3000),
+            ("a slice of a nose", turned(&nose, &bulge, quarter), 1000),
             (
                 "a nose with a hole",
                 two(
                     turned(&nose, &bulge, ""),
                     bar(3, "remove", [20.0, 0.0, 2.0]),
                 ),
-                Some(15_000),
+                3200,
             ),
-            ("a ring", ring(""), Some(60_000)),
-            ("a pipe's bend", ring(quarter), Some(16_000)),
-            ("a long bend", ring(most), None),
+            ("a ring", ring(""), 12_000),
+            ("a pipe's bend", ring(quarter), 3300),
+            ("a long bend", ring(most), 10_000),
             (
                 "a ring with a hole",
                 two(ring(""), bar(3, "remove", [0.0, 20.0, 2.0])),
-                None,
+                12_000,
             ),
-            (
-                "equal bars across",
-                two(bar_10(), across(10.0)),
-                Some(2_500),
-            ),
-            ("bars across", two(bar_10(), across(6.0)), Some(2_500)),
+            ("equal bars across", two(bar_10(), across(10.0)), 1200),
+            ("bars across", two(bar_10(), across(6.0)), 1200),
         ] {
             let built = sound(&doc(&parts));
-            checked(what, &built, 0.1);
-            // The largest take long on the unoptimised kernel of these tests.
-            if let Some(limit) = limit {
-                let m = checked(what, &built, 0.02);
-                assert!(m.triangles.len() < limit, "{what}: {}", m.triangles.len());
-            }
+            let coarse = checked(what, &built, 0.1).triangles.len();
+            let n = checked(what, &built, 0.02).triangles.len();
+            assert!(n < limit && coarse < n / 2, "{what}: {coarse} and {n}");
         }
         close(volume(&sound(&doc(&ring("")))), TAU * PI * 20.0 * 25.0);
     });
@@ -310,7 +299,7 @@ fn rounded_edges_close_and_hold_their_volume() {
             &sound(&with(block(), [round(&corner, 3.0)])),
             0.02,
         );
-        assert!(m.triangles.len() < 1_000, "{}", m.triangles.len());
+        assert!(m.triangles.len() < 300, "{}", m.triangles.len());
 
         let bar = vec![
             circles("f1", XY, &[[0.0, 0.0, 20.0]]),
@@ -322,7 +311,7 @@ fn rounded_edges_close_and_hold_their_volume() {
             &sound(&with(bar, [round(&[rim], 4.0)])),
             0.02,
         );
-        assert!(m.triangles.len() < 5_000, "{}", m.triangles.len());
+        assert!(m.triangles.len() < 2_400, "{}", m.triangles.len());
 
         // Where a bar stands on a round bar the fillet has no numbers of its own.
         let cross = vec![
@@ -333,6 +322,141 @@ fn rounded_edges_close_and_hold_their_volume() {
         ];
         let foot = edge(&sound(&doc(&cross)), "f2:side:c1", "f4:side:c1");
         let built = sound(&with(cross, [round(&[foot], 2.0)]));
-        checked("a round foot", &built, 0.02);
+        let m = checked("a round foot", &built, 0.02);
+        assert!(m.triangles.len() < 1_800, "{}", m.triangles.len());
+    });
+}
+
+/// A sketch `f3` on a plane `f2`, `up` mm over the first.
+fn above(up: f64, drawn: impl Fn(&str, &str) -> String) -> [String; 2] {
+    let plane = format!("base = {{ plane = \"xy\" }}\noffset = \"{up} mm\"");
+    [
+        feature("f2", "plane", &plane),
+        drawn("f3", "{ plane = \"f2\" }"),
+    ]
+}
+
+fn loft(id: &str, sections: &[&str]) -> String {
+    let all = sections.iter().map(|s| format!("{{ sketch = \"{s}\" }}"));
+    let all = all.collect::<Vec<_>>().join(", ");
+    feature(id, "loft", &format!("sections = [{all}]"))
+}
+
+/// How far the middles of the triangles and of their sides are from a surface.
+fn farthest(m: &MeshFile, off: impl Fn([f64; 3]) -> Option<f64>) -> f64 {
+    let mut far = 0.0_f64;
+    for t in &m.triangles {
+        let at = t.map(|i| m.positions[i as usize].map(f64::from));
+        for w in [[3, 3, 0], [0, 3, 3], [3, 0, 3], [2, 2, 2]] {
+            let all: i32 = w.iter().sum();
+            let p = [0, 1, 2].map(|k| {
+                let sum: f64 = (0..3).map(|i| f64::from(w[i]) * at[i][k]).sum();
+                sum / f64::from(all)
+            });
+            far = off(p).map_or(far, |d| far.max(d.abs()));
+        }
+    }
+    far
+}
+
+/// A loft between two circles is a cone, though the kernel says a spline: it
+/// is cut like one, with facets from rim to rim.
+#[test]
+fn a_cone_is_cut_as_one_whatever_made_it() {
+    deep(|| {
+        let mut parts = vec![circles("f1", XY, &[[0.0, 0.0, 15.0]])];
+        parts.extend(above(40.0, |id, on| circles(id, on, &[[0.0, 0.0, 8.0]])));
+        parts.push(loft("f4", &["f1", "f3"]));
+        let lofted = checked("a lofted cone", &sound(&doc(&parts)), 0.02);
+        let around: Vec<usize> = lofted.edges.iter().map(|e| e.points.len() - 1).collect();
+        assert_eq!(around.len(), 2);
+        assert_eq!(around[0], around[1]);
+        assert_eq!(lofted.triangles.len(), 4 * around[0] - 4);
+        assert!(around[0] < 100, "{around:?}");
+        for e in &lofted.edges {
+            even(&e.points);
+        }
+        let foot = [[0.0, 0.0], [40.0, 0.0], [40.0, 8.0], [0.0, 15.0]];
+        let turned = checked("a turned cone", &sound(&doc(&turned(&foot, &[], ""))), 0.02);
+        assert_eq!(turned.triangles.len(), lofted.triangles.len());
+    });
+}
+
+/// A pipe's bend is a ring wherever it comes from: as many triangles as the
+/// tolerance asks for and none farther off than it says.
+#[test]
+fn a_swept_bend_follows_the_tolerance() {
+    deep(|| {
+        let path = "\n[[features]]\nid = \"f2\"\nname = \"Path\"\nkind = \"sketch\"\non = { plane = \"xy\" }\nentities = [\n  { id = \"p1\", type = \"point\", at = [0, 0] },\n  { id = \"p2\", type = \"point\", at = [30, 0] },\n  { id = \"p3\", type = \"point\", at = [30, 12] },\n  { id = \"p4\", type = \"point\", at = [42, 12] },\n  { id = \"p5\", type = \"point\", at = [42, 40] },\n  { id = \"l1\", type = \"line\", start = \"p1\", end = \"p2\" },\n  { id = \"a1\", type = \"arc\", center = \"p3\", start = \"p2\", end = \"p4\" },\n  { id = \"l2\", type = \"line\", start = \"p4\", end = \"p5\" },\n]\n";
+        let sweep = "profiles = { sketch = \"f1\", pick = \"material\" }\npath = [{ sketch_curve = \"f2/l1\" }, { sketch_curve = \"f2/a1\" }, { sketch_curve = \"f2/l2\" }]";
+        let rod = sound(&doc(&[
+            circles("f1", "{ plane = \"yz\" }", &[[0.0, 0.0, 5.0]]),
+            path.to_owned(),
+            feature("f3", "sweep", sweep),
+        ]));
+        let ring = |[x, y, z]: [f64; 3]| {
+            let (x, y) = (x - 30.0, 12.0 - y);
+            let bend = x > 0.0 && y > 0.0;
+            bend.then(|| (x.hypot(y) - 12.0).hypot(z) - 5.0)
+        };
+        let mut before = 0;
+        for (chord, most) in [(0.1, 800), (0.02, 3_000), (0.005, 9_500)] {
+            let m = checked("a bent rod", &rod, chord);
+            let n = m.triangles.len();
+            assert!(n < most && n > 2 * before, "{n} at {chord}");
+            let far = farthest(&m, ring);
+            assert!(far < 1.02 * chord, "{far} at {chord}");
+            before = n;
+        }
+    });
+}
+
+/// Surfaces that are nothing but splines take the triangles they need too: few
+/// along what is straight, more where it is round, more for a finer mesh.
+#[test]
+fn spline_surfaces_follow_the_tolerance() {
+    deep(|| {
+        let mut round = vec![rect("f1", XY, [-10.0, -10.0, 10.0, 10.0])];
+        round.extend(above(25.0, |id, on| circles(id, on, &[[0.0, 0.0, 8.0]])));
+        round.push(loft("f4", &["f1", "f3"]));
+
+        let mut barrel = vec![circles("f1", XY, &[[0.0, 0.0, 10.0]])];
+        barrel.extend(above(20.0, |id, on| circles(id, on, &[[0.0, 0.0, 14.0]])));
+        let top = "base = { plane = \"xy\" }\noffset = \"40 mm\"";
+        barrel.push(feature("f4", "plane", top));
+        barrel.push(circles("f5", "{ plane = \"f4\" }", &[[0.0, 0.0, 9.0]]));
+        barrel.push(loft("f6", &["f1", "f3", "f5"]));
+
+        let wing = [
+            [0.0, 0.0],
+            [5.0, 2.4],
+            [20.0, 3.0],
+            [40.0, 1.6],
+            [60.0, 0.0],
+            [40.0, -1.0],
+            [20.0, -1.6],
+            [5.0, -1.5],
+        ];
+        let mut outline = circles("f1", XY, &wing.map(|[x, y]| [x, y, 0.0]));
+        outline.truncate(outline.len() - 2);
+        outline += "  { id = \"b1\", type = \"spline\", through = [\"p1\", \"p2\", \"p3\", \"p4\", \"p5\", \"p6\", \"p7\", \"p8\"], closed = true },\n]\n";
+        let wing = vec![outline, extrude("f2", "f1", "new_body", 80.0)];
+
+        for (what, parts, most) in [
+            ("a square to a circle", round, [2_000, 7_500]),
+            ("a barrel", barrel, [3_600, 14_000]),
+            ("a wing", wing, [350, 450]),
+        ] {
+            let built = sound(&doc(&parts));
+            let [m, fine] = [0.02, 0.005].map(|c| checked(what, &built, c));
+            let n = [m.triangles.len(), fine.triangles.len()];
+            assert!(n[0] < most[0] && n[1] < most[1], "{what}: {n:?}");
+            assert!(n[1] > n[0], "{what}: {n:?}");
+            if what == "a wing" {
+                // Two rims and nothing between them.
+                let rims: usize = m.edges.iter().map(|e| e.points.len() - 1).sum();
+                assert_eq!(m.triangles.len(), 2 * rims - 4, "{what}");
+            }
+        }
     });
 }

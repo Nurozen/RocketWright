@@ -7,10 +7,12 @@
 //! numbers are cut from that surface and the face's outline: the edges are
 //! divided first, once for the two faces that share each, so the result closes;
 //! then each face is filled from the corners of its outline, with more inside
-//! only where the surface is curved both ways. Every other face keeps the
-//! kernel's triangles and so do the edges round it.
+//! only where the surface is curved both ways. A spline is cut the same way, in
+//! coordinates that count its facets; one that cannot be keeps the kernel's
+//! triangles and so do the edges round it.
 
 pub mod fill;
+pub mod net;
 pub mod surface;
 
 use std::collections::BTreeMap;
@@ -19,7 +21,7 @@ use std::f64::consts::TAU;
 use fill::P2;
 use surface::{Steps, Surface};
 
-use crate::vector::{V3, add, cross, dist, dot, foot, scale, sub, unit};
+use crate::vector::{V3, add, cross, dist, dot, foot, len, scale, sub, unit};
 
 /// What an edge runs along.
 #[derive(Clone, Copy, Debug)]
@@ -82,6 +84,9 @@ pub struct Facets {
     pub normals: Vec<BTreeMap<usize, V3>>,
     /// For each edge its corners from the start to the end.
     pub edges: Vec<Vec<usize>>,
+    /// About how much more than the body they hold: on faces with corners
+    /// inside, and on the rest.
+    pub over: [f64; 2],
 }
 
 /// What is under all the triangles, more than 0 when they face out.
@@ -117,22 +122,76 @@ impl Facets {
     }
 }
 
+/// The tolerances a body is cut with, one try after another, until its volume
+/// is right.
+#[derive(Clone, Debug)]
+pub struct Pace {
+    most: f64,
+    /// For [`facets`]: its `chord` and its `fine`.
+    next: [f64; 2],
+    left: usize,
+}
+
+impl Pace {
+    /// `most` is the part of the volume that may be wrong.
+    pub fn new(chord: f64, most: f64) -> Pace {
+        Pace {
+            most,
+            next: [chord; 2],
+            left: 10,
+        }
+    }
+
+    /// What to try now; `None` when the last was right or nothing helps.
+    pub fn next(&mut self) -> Option<[f64; 2]> {
+        self.left = self.left.checked_sub(1)?;
+        Some(self.next)
+    }
+
+    /// How the last try went, and the volume it should have held.
+    pub fn found(&mut self, facets: Option<&Facets>, exact: f64) {
+        let Some(facets) = facets else {
+            self.next = self.next.map(|c| c / 2.0);
+            return;
+        };
+        if (facets.volume() / exact - 1.0).abs() <= self.most {
+            self.left = 0;
+            return;
+        }
+        // What is wrong shrinks with the tolerance; the faces that make most of
+        // it take a finer one.
+        let wrong = facets.over.map(|v| (v / exact).abs());
+        let worst = usize::from(wrong[1] >= wrong[0]);
+        let room = 0.95 * self.most - wrong[1 - worst];
+        self.next[worst] *= (room / wrong[worst]).clamp(0.1, 0.9);
+        self.next[1] = self.next[1].min(self.next[0]);
+    }
+}
+
 /// How finely a face divides its outline, worked out once.
 struct Known<'a> {
     surface: &'a Surface,
     steps: Steps,
 }
 
-/// Cuts `solid` into triangles no farther than `chord` from it.
+/// Cuts `solid` into triangles no farther than `chord` from it. Its walls that
+/// are straight one way are cut as finely as `fine` asks: the corners of a
+/// round pin all lie on it, so its triangles hold less than it does, and to hold
+/// enough they have to be closer than the tolerance alone asks for. A face with
+/// corners inside does without, because those can be moved.
 ///
 /// `None` when a face cannot be filled: two edges nearer to each other than the
 /// tolerance can cross once they are straight pieces, and then a finer one may
 /// do.
-pub fn facets(solid: &Solid, chord: f64) -> Option<Facets> {
+pub fn facets(solid: &Solid, chord: f64, fine: f64) -> Option<Facets> {
     let known: Vec<Option<Known<'_>>> = (solid.faces.iter().enumerate())
         .map(|(f, face)| match face {
             Face::Known { surface, .. } => {
-                let steps = Steps::new(surface, chord, farthest(solid, f, surface));
+                let far = farthest(solid, f, surface);
+                let mut steps = Steps::new(surface, chord, far);
+                if !steps.inside {
+                    steps = Steps::new(surface, fine, far);
+                }
                 Some(Known { surface, steps })
             }
             Face::Given { .. } => None,
@@ -142,12 +201,48 @@ pub fn facets(solid: &Solid, chord: f64) -> Option<Facets> {
         points: solid.vertices.clone(),
         ..Facets::default()
     };
-    for e in &solid.edges {
+    let cut = |e: &Edge, least: usize| {
         let beside = e.faces.map(|f| known.get(f)?.as_ref());
-        let inner = match beside {
-            [Some(a), Some(b)] => divide(e, &[a, b], chord)?,
-            _ => e.points.get(1..e.points.len().checked_sub(1)?)?.to_vec(),
-        };
+        match beside {
+            [Some(a), Some(b)] => {
+                let inside = a.steps.inside || b.steps.inside;
+                divide(e, &[a, b], if inside { chord } else { fine }, least)
+            }
+            _ => Some(e.points.get(1..e.points.len().checked_sub(1)?)?.to_vec()),
+        }
+    };
+    let mut inner = Vec::with_capacity(solid.edges.len());
+    for e in &solid.edges {
+        inner.push(cut(e, 1)?);
+    }
+    // Two rims of one round wall get as many corners each, or its facets would
+    // be of two widths. A rim can be that of two walls.
+    for _ in 0..8 {
+        let mut same = true;
+        for f in 0..solid.faces.len() {
+            let wall = known.get(f)?.as_ref().map(|k| k.surface);
+            if !matches!(wall, Some(Surface::Cylinder(..) | Surface::Cone(..))) {
+                continue;
+            }
+            let rim = |e: &&Edge| {
+                let round = matches!(e.curve, Curve::Circle { .. }) && e.ends[0] == e.ends[1];
+                round && e.faces.contains(&f)
+            };
+            let rims = || solid.edges.iter().enumerate().filter(|(_, e)| rim(e));
+            let most = rims().map(|(i, _)| inner[i].len()).max().unwrap_or(0);
+            let fewer: Vec<usize> = (rims().map(|(i, _)| i))
+                .filter(|i| inner[*i].len() < most)
+                .collect();
+            for i in fewer {
+                inner[i] = cut(&solid.edges[i], most + 1)?;
+                same = false;
+            }
+        }
+        if same {
+            break;
+        }
+    }
+    for (e, inner) in solid.edges.iter().zip(inner) {
         let first = out.points.len();
         out.points.extend(inner);
         let mut all = vec![e.ends[0]];
@@ -170,8 +265,11 @@ pub fn facets(solid: &Solid, chord: f64) -> Option<Facets> {
                     steps,
                     chord,
                     points: &mut out.points,
+                    over: 0.0,
                 };
                 let mut triangles = own.face(&outline, *tip)?;
+                let over = if *outward { own.over } else { -own.over };
+                out.over[usize::from(!steps.inside)] += over;
                 if *outward == surface.mirrored() {
                     triangles.iter_mut().for_each(|t| t.swap(1, 2));
                 }
@@ -209,8 +307,8 @@ fn farthest(solid: &Solid, f: usize, surface: &Surface) -> f64 {
 }
 
 /// The corners an edge gets between its ends, evenly spaced: as few as both
-/// faces and the tolerance allow.
-fn divide(e: &Edge, beside: &[&Known<'_>; 2], chord: f64) -> Option<Vec<V3>> {
+/// faces and the tolerance allow. A circle is cut in `least` pieces or more.
+fn divide(e: &Edge, beside: &[&Known<'_>; 2], chord: f64, least: usize) -> Option<Vec<V3>> {
     let (start, end) = (*e.points.first()?, *e.points.last()?);
     let whole = e.ends[0] == e.ends[1];
     let steps = |a: V3, b: V3| {
@@ -230,18 +328,23 @@ fn divide(e: &Edge, beside: &[&Known<'_>; 2], chord: f64) -> Option<Vec<V3>> {
         None
     };
     match e.curve {
-        Curve::Line => Some(Vec::new()),
+        Curve::Line => settle(1, 1, &|n| {
+            let on = |k: usize| add(start, scale(sub(end, start), k as f64 / n as f64));
+            let all: Vec<V3> = (0..=n).map(on).collect();
+            let most = (all.windows(2)).fold(0.0_f64, |m, w| m.max(steps(w[0], w[1])));
+            (all[1..n].to_vec(), most)
+        }),
         Curve::Circle { center, axis, span } => {
             let r = dist(start, center);
             let round = if whole { 4 } else { 1 };
-            let least = (span / surface::span(r, chord) - 1e-9).ceil().max(1.0);
+            let own = (span / surface::span(r, chord) - 1e-9).ceil() as usize;
             let arm = sub(start, center);
             let side = cross(axis, arm);
             let turned = |k: f64| {
                 let (sin, cos) = libm::sincos(span * k);
                 add(center, add(scale(arm, cos), scale(side, sin)))
             };
-            settle((least as usize).next_multiple_of(round), round, &|n| {
+            settle(own.max(least).next_multiple_of(round), round, &|n| {
                 let inner: Vec<V3> = (1..n).map(|k| turned(k as f64 / n as f64)).collect();
                 // Every piece is a copy of the first, but not to its faces.
                 let mut most = 0.0_f64;
@@ -254,9 +357,15 @@ fn divide(e: &Edge, beside: &[&Known<'_>; 2], chord: f64) -> Option<Vec<V3>> {
             })
         }
         Curve::Other => {
+            // Short where a face is round and long where it is flat.
+            let long = |w: &[V3]| dist(w[0], w[1]);
+            let length: f64 = e.points.windows(2).map(long).sum();
+            let each = e.points.windows(2).map(|w| steps(w[0], w[1]));
+            let each: Vec<f64> = each.collect();
+            let even = 0.05 * each.iter().sum::<f64>().max(1.0) / length;
             let mut along = vec![0.0];
-            for w in e.points.windows(2) {
-                along.push(along.last()? + dist(w[0], w[1]));
+            for (w, n) in e.points.windows(2).zip(each) {
+                along.push(along.last()? + n + even * long(w));
             }
             let total = *along.last()?;
             let on_both = |mut p: V3| {
@@ -300,6 +409,10 @@ fn divide(e: &Edge, beside: &[&Known<'_>; 2], chord: f64) -> Option<Vec<V3>> {
     }
 }
 
+fn wider(most: f64, off: &f64) -> f64 {
+    most.max(off.abs())
+}
+
 fn off_segment(p: V3, a: V3, b: V3) -> f64 {
     let d = sub(b, a);
     let l = dot(d, d);
@@ -319,6 +432,9 @@ struct Filler<'a> {
     steps: &'a Steps,
     chord: f64,
     points: &'a mut Vec<V3>,
+    /// About what the face's triangles hold more than it does, on the side its
+    /// normal points to.
+    over: f64,
 }
 
 impl Filler<'_> {
@@ -366,11 +482,30 @@ impl Filler<'_> {
             }
             sides.extend(own.windows(2).map(|w| [w[0], w[1]]));
         }
+        if let Surface::Torus {
+            cut, seam: true, ..
+        } = self.surface
+        {
+            // The circle it is opened along, once at each end: one row of
+            // corners in two places.
+            let n = (TAU / self.steps.most[0] / 4.0 - 1e-9).ceil() as usize * 4;
+            let first = self.points.len();
+            let places: Vec<P2> = (0..n).map(|i| [TAU * i as f64 / n as f64, *cut]).collect();
+            self.points
+                .extend(places.iter().map(|p| self.surface.at(*p)));
+            for v in [*cut, cut + TAU] {
+                let start = spots.len();
+                spots.extend((places.iter().zip(first..)).map(|(p, i)| ([p[0], v], i)));
+                sides.extend((0..n).map(|i| [start + i, start + (i + 1) % n]));
+            }
+            row = places.iter().map(|p| p[0]).collect();
+        }
         level(&mut spots, around);
         if let Some(v) = tip {
             self.close_tip(&mut spots, &mut sides, &at_tip, v, tip_point?)?;
         }
-        if self.surface.curved_twice() {
+        let on_outline = spots.len();
+        if self.steps.inside {
             let flat: Vec<P2> = spots.iter().map(|s| s.0).collect();
             for p in surface::grid(self.surface, self.steps, self.chord, &flat, &row) {
                 if fill::inside(&flat, &sides, around, p) && self.clear(&flat, &sides, p) {
@@ -385,15 +520,24 @@ impl Filler<'_> {
             let mut found = fill::fill(&flat, &sides, around, self.steps.weigh)?;
             // Flips could make a facet of a round wall wider than it may be, and
             // there is nothing to gain: length costs nothing there.
-            if self.surface.curved_twice() || matches!(self.surface, Surface::Plane(_)) {
+            if self.steps.inside || matches!(self.surface, Surface::Plane(_)) {
                 fill::improve(&flat, &sides, around, self.steps.weigh, &mut found);
             }
-            let more = if self.surface.curved_twice() {
-                self.too_far(&spots, &found)
-            } else {
-                Vec::new()
-            };
+            let mut more = Vec::new();
+            if self.steps.inside {
+                let moved = self.centred(&spots, &found, &spots[on_outline..]);
+                more = self.too_far(&spots, &found, &moved);
+                if more.is_empty() {
+                    for (i, p) in moved {
+                        self.points[i] = p;
+                    }
+                }
+            }
             if more.is_empty() {
+                if let (Surface::Net(_), false) = (self.surface, self.steps.inside) {
+                    self.balance(&spots, &sides, &mut found);
+                }
+                self.over += self.held(&spots, &found);
                 let of = found.into_iter().map(|t| t.map(|i| spots[i].1));
                 // The corners at a tip are one point.
                 let of = of.filter(|[a, b, c]| a != b && b != c && c != a);
@@ -405,6 +549,119 @@ impl Filler<'_> {
             }
         }
         None
+    }
+
+    /// Where the corners `free` go so that the facets have as much of the
+    /// surface above them as below: they hold what the face holds, with facets
+    /// as large as the tolerance allows and not a few times smaller. Every one
+    /// goes the same way off the surface, less than the tolerance.
+    fn centred(&self, spots: &[Spot], found: &[[usize; 3]], free: &[Spot]) -> BTreeMap<usize, V3> {
+        let free: BTreeMap<usize, P2> = free.iter().map(|(p, i)| (*i, *p)).collect();
+        let mut reach = 0.0;
+        for t in found {
+            let area = self.area(spots, t);
+            let n = t.iter().filter(|i| free.contains_key(&spots[**i].1));
+            reach += area * n.count() as f64 / 3.0;
+        }
+        if reach <= 0.0 {
+            return BTreeMap::new();
+        }
+        let by = (-self.held(spots, found) / reach).clamp(-0.9 * self.chord, 0.9 * self.chord);
+        let to = |(i, p): (usize, P2)| {
+            let n = self.surface.normal_at(p);
+            (i, add(self.points[i], scale(n, by)))
+        };
+        free.into_iter().map(to).collect()
+    }
+
+    fn area(&self, spots: &[Spot], t: &[usize; 3]) -> f64 {
+        let [a, b, c] = t.map(|i| self.points[spots[i].1]);
+        len(cross(sub(b, a), sub(c, a))) / 2.0
+    }
+
+    /// What is between the triangles and the surface, more than 0 where it is
+    /// under them.
+    fn held(&self, spots: &[Spot], found: &[[usize; 3]]) -> f64 {
+        if matches!(self.surface, Surface::Plane(_)) {
+            return 0.0;
+        }
+        let none = BTreeMap::new();
+        let each = found.iter().map(|t| {
+            // Exact for what is off by a square of the distance.
+            let off = self.middles(spots, t, &none);
+            self.area(spots, t) * off[..3].iter().sum::<f64>() / 3.0
+        });
+        each.sum()
+    }
+
+    /// Of a strip that is twisted, every facet cut one way is above it and every
+    /// one cut the other way below: turns sides until the two make up for each
+    /// other, one here and one there.
+    fn balance(&self, spots: &[Spot], sides: &[[usize; 2]], found: &mut [[usize; 3]]) {
+        let flat: Vec<P2> = spots.iter().map(|s| s.0).collect();
+        let around = self.surface.around();
+        let none = BTreeMap::new();
+        let far = |t: &[usize; 3]| self.middles(spots, t, &none)[..3].iter().fold(0.0, wider);
+        let most = found.iter().map(far).fold(0.0_f64, f64::max) * (1.0 + 1e-6);
+        // First as if every side had half of what turning it changes, then for
+        // what is over in all.
+        for mut over in [None, Some(self.held(spots, found))] {
+            let mut sum = 0.0;
+            fill::flip(&flat, sides, around, [1.0; 2], found, |four, _| {
+                let [a, b, c, d] = four.map(|i| self.points[spots[i].1]);
+                let more = dot(sub(b, a), cross(sub(c, a), sub(d, a))) / 6.0;
+                let [_, _, c, d] = four;
+                if far(&[c, d, four[0]]) > most || far(&[d, c, four[1]]) > most {
+                    return false;
+                }
+                let (now, then) = match over {
+                    Some(over) => (over, over + more),
+                    None => (sum - more / 2.0, sum + more / 2.0),
+                };
+                let turned = then.abs() < now.abs() * (1.0 - 1e-6);
+                let left = if turned { then } else { now };
+                match &mut over {
+                    Some(over) => *over = left,
+                    None => sum = left,
+                }
+                turned
+            });
+        }
+    }
+
+    /// How far a facet is from the surface at the middle of each side and in its
+    /// own, with some of the corners `moved`.
+    fn middles(&self, spots: &[Spot], t: &[usize; 3], moved: &BTreeMap<usize, V3>) -> [f64; 4] {
+        let around = self.surface.around();
+        let from = spots[t[0]].0;
+        let near = t.map(|i| {
+            let p = spots[i].0;
+            let d = p[0] - from[0];
+            let d = match around {
+                Some(t) if d > t / 2.0 => d - t,
+                Some(t) if d < -t / 2.0 => d + t,
+                _ => d,
+            };
+            [from[0] + d, p[1]]
+        });
+        let at = t.map(|i| {
+            let i = spots[i].1;
+            moved.get(&i).copied().unwrap_or(self.points[i])
+        });
+        let mean = |of: &[usize]| {
+            let k = 1.0 / of.len() as f64;
+            let p = of.iter().fold([0.0; 3], |p, i| add(p, at[*i]));
+            let q = of
+                .iter()
+                .fold([0.0; 2], |q, i| [q[0] + near[*i][0], q[1] + near[*i][1]]);
+            self.surface.off_at(scale(p, k), q.map(|c| c * k))
+        };
+        [
+            mean(&[0, 1]),
+            mean(&[1, 2]),
+            mean(&[2, 0]),
+            mean(&[0, 1, 2]),
+        ]
     }
 
     /// Where the region is open towards the tip, its outline is closed along
@@ -421,6 +678,7 @@ impl Filler<'_> {
         let mut u: Vec<f64> = flat.iter().map(|p| p[0]).collect();
         u.sort_by(f64::total_cmp);
         u.dedup();
+        let turn = self.surface.around()?;
         let known = at_tip.first().map(|(i, _)| spots[*i].1);
         let number = known.unwrap_or_else(|| {
             (self.points.iter())
@@ -442,12 +700,16 @@ impl Filler<'_> {
             })
         };
         for (k, a) in u.iter().enumerate() {
-            let b = u.get(k + 1).copied().unwrap_or(*u.first()? + TAU);
+            let b = u.get(k + 1).copied().unwrap_or(*u.first()? + turn);
             let middle = (a + b) / 2.0;
-            let middle = if middle >= TAU { middle - TAU } else { middle };
+            let middle = if middle >= turn {
+                middle - turn
+            } else {
+                middle
+            };
             // Open where a line from far above meets an odd number of sides.
-            if b - a > 1e-9 && fill::inside(&flat, &open_to, Some(TAU), [middle, f64::MAX]) {
-                let back = if b >= TAU { *u.first()? } else { b };
+            if b - a > 1e-9 && fill::inside(&flat, &open_to, Some(turn), [middle, f64::MAX]) {
+                let back = if b >= turn { *u.first()? } else { b };
                 let ends = [under(*a, spots), under(back, spots)];
                 sides.push(ends);
             }
@@ -482,21 +744,21 @@ impl Filler<'_> {
     }
 
     /// Places for more corners, in the facets that are farther from the surface
-    /// than they may be.
-    fn too_far(&self, spots: &[Spot], found: &[[usize; 3]]) -> Vec<P2> {
+    /// than they may be once the corners are `moved`.
+    fn too_far(
+        &self,
+        spots: &[Spot],
+        found: &[[usize; 3]],
+        moved: &BTreeMap<usize, V3>,
+    ) -> Vec<P2> {
         let around = self.surface.around();
         let mut out = Vec::new();
         for t in found {
-            let [a, b, c] = t.map(|i| self.points[spots[i].1]);
-            let mid = |p: V3, q: V3| scale(add(p, q), 0.5);
-            let center = scale(add(add(a, b), c), 1.0 / 3.0);
-            let far = [mid(a, b), mid(b, c), mid(c, a), center]
-                .map(|p| self.surface.off(p).abs())
-                .into_iter()
-                .fold(0.0, f64::max);
+            let off = self.middles(spots, t, moved);
+            let far = off.iter().fold(0.0_f64, |m, d| m.max(d.abs()));
             // A little over: next to the outline a grid is never quite even,
             // and each new corner there costs several facets.
-            if far <= 1.25 * self.chord {
+            if far <= 1.0 * self.chord {
                 continue;
             }
             let from = spots[t[0]].0;
@@ -540,26 +802,35 @@ impl Filler<'_> {
                     steps: self.steps,
                     chord: self.chord,
                     points: self.points,
+                    over: 0.0,
                 };
                 out.extend(other.face(&[&rim], None)?);
+                self.over += other.over;
                 Some(out)
             }
             Surface::Torus { .. } => {
                 let [n, m] = (self.steps.most).map(|s| (TAU / s / 4.0 - 1e-9).ceil() as usize * 4);
-                let first = self.points.len();
+                let mut spots: Vec<Spot> = Vec::with_capacity(n * m);
                 for j in 0..m {
                     for i in 0..n {
                         let part = |k: usize, of: usize| TAU * k as f64 / of as f64;
-                        self.points.push(self.surface.at([part(i, n), part(j, m)]));
+                        let p = [part(i, n), part(j, m)];
+                        self.points.push(self.surface.at(p));
+                        spots.push((p, self.points.len() - 1));
                     }
                 }
-                let at = |i: usize, j: usize| first + j % m * n + i % n;
+                let at = |i: usize, j: usize| j % m * n + i % n;
                 let cells = (0..m).flat_map(|j| (0..n).map(move |i| (i, j)));
                 let cut = cells.flat_map(|(i, j)| {
                     let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
                     [[a, b, c], [a, c, d]]
                 });
-                Some(cut.collect())
+                let cut: Vec<[usize; 3]> = cut.collect();
+                for (i, p) in self.centred(&spots, &cut, &spots) {
+                    self.points[i] = p;
+                }
+                self.over += self.held(&spots, &cut);
+                Some(cut.into_iter().map(|t| t.map(|i| spots[i].1)).collect())
             }
             _ => None,
         }

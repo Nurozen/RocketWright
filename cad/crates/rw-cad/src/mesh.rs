@@ -1,18 +1,21 @@
 //! A body of the kernel as triangles.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use solidcraft_kernel::api::record::brep;
 use solidcraft_kernel::{self as kernel, Body, EdgeCurveKind, FaceSurface, MeshTolerance};
 
+use crate::facet::net::{self, Net, Plain};
 use crate::facet::surface::Surface;
-use crate::facet::{self, Curve, Edge, Face, Facets, Solid};
+use crate::facet::{self, Curve, Edge, Face, Facets, Pace, Solid};
 use crate::fault::{Code, Fault};
 use crate::place::Frame;
 use crate::vector::{V3, add, cross, dist, dot, from_vec3, scale, sub};
 
 /// The part of a body's volume its triangles may be wrong by, at the tolerance
 /// files are written with. A coarser one may be wrong by as much more.
-const VOLUME: f64 = 7e-4;
+const VOLUME: f64 = 9e-4;
 const VOLUME_AT: f64 = 0.02;
 
 /// The triangles of a body: for each face its corners and for each edge its
@@ -38,41 +41,124 @@ fn failed(e: impl std::fmt::Display) -> Fault {
 pub fn cut(body: &Body, chord: f64) -> Result<Cut, Fault> {
     let exact = kernel::measure_mass(body).map_err(failed)?.volume;
     let most = VOLUME * (chord / VOLUME_AT).max(1.0);
-    let mut fine = chord;
-    let mut best: Option<(f64, Cut)> = None;
-    for _ in 0..6 {
-        let Some(seen) = Seen::new(body, fine)? else {
-            break;
-        };
-        let found = facet::facets(&seen.solid, fine).filter(Facets::closed);
-        let Some(found) = found else {
-            fine /= 2.0;
-            continue;
-        };
-        let wrong = (found.volume() / exact - 1.0).abs();
-        if best.as_ref().is_none_or(|(least, _)| wrong < *least) {
-            best = Some((wrong, seen.cut(found)));
-        }
-        if wrong <= most {
-            break;
-        }
-        // What is missing shrinks with the tolerance.
-        fine *= (0.9 * most / wrong).clamp(0.1, 0.8);
-    }
-    match best {
-        Some((wrong, cut)) if wrong <= 10.0 * most => Ok(cut),
-        // A shape the outlines alone do not tell enough about.
-        _ => {
-            let mut fine = chord;
-            loop {
-                let cut = as_meshed(body, fine)?;
-                let wrong = (cut.volume() / exact - 1.0).abs();
-                if wrong <= most || fine < chord / 10.0 {
-                    return Ok(cut);
-                }
-                fine *= (0.9 * most / wrong).clamp(0.1, 0.8);
+    // With every spline cut here if that goes well, else with the kernel's
+    // triangles of them.
+    for nets in [true, false] {
+        let mut pace = Pace::new(chord, most);
+        let mut best: Option<(f64, Cut)> = None;
+        while let Some([least, fine]) = pace.next() {
+            let Some(seen) = Seen::new(body, least, fine, nets)? else {
+                break;
+            };
+            let found = facet::facets(&seen.solid, least, fine).filter(Facets::closed);
+            pace.found(found.as_ref(), exact);
+            let Some(found) = found else {
+                continue;
+            };
+            let wrong = (found.volume() / exact - 1.0).abs();
+            if best.as_ref().is_none_or(|(least, _)| wrong < *least) {
+                best = Some((wrong, seen.cut(found)));
             }
         }
+        let enough = if nets { most } else { 10.0 * most };
+        if let Some((_, cut)) = best.filter(|(wrong, _)| *wrong <= enough) {
+            return Ok(cut);
+        }
+    }
+    // A shape the outlines alone do not tell enough about.
+    let mut fine = chord;
+    loop {
+        let cut = as_meshed(body, fine)?;
+        let wrong = (cut.volume() / exact - 1.0).abs();
+        if wrong <= most || fine < chord / 10.0 {
+            return Ok(cut);
+        }
+        fine *= (0.9 * most / wrong).clamp(0.1, 0.8);
+    }
+}
+
+/// What a face of the kernel's lies on, as the numbers say it.
+enum Shape {
+    Plane(Frame),
+    Cylinder(Frame, f64),
+    /// From its tip along z, with the tangent of the half angle.
+    Cone(Frame, f64),
+    Sphere(V3, f64),
+    Torus(Frame, f64, f64),
+    Net(Arc<Net>),
+}
+
+/// `None` for a surface that is known only to the kernel. Of a loft between two
+/// circles it says a spline and the numbers of a cone are found here.
+fn shape(body: &Body, f: usize, nets: bool) -> Option<Shape> {
+    if let Some(s) = kernel::face_surface(body, f) {
+        return Some(match s {
+            FaceSurface::Plane { normal, point } => {
+                Shape::Plane(Frame::facing(from_vec3(point), from_vec3(normal.into())))
+            }
+            FaceSurface::Cylinder {
+                origin,
+                axis,
+                radius,
+            } => Shape::Cylinder(
+                Frame::facing(from_vec3(origin), from_vec3(axis.into())),
+                radius,
+            ),
+            FaceSurface::Cone {
+                apex,
+                axis,
+                half_angle,
+            } => Shape::Cone(
+                Frame::facing(from_vec3(apex), from_vec3(axis.into())),
+                libm::tan(half_angle),
+            ),
+            FaceSurface::Sphere { center, radius } => Shape::Sphere(from_vec3(center), radius),
+            FaceSurface::Torus {
+                center,
+                axis,
+                major,
+                minor,
+            } => Shape::Torus(
+                Frame::facing(from_vec3(center), from_vec3(axis.into())),
+                major,
+                minor,
+            ),
+        });
+    }
+    let face = body.record().faces.get(f)?;
+    // A blend or a sweep carries the net it is drawn by.
+    let net = match (&face.surface, face.nurbs.as_deref()) {
+        (_, Some(net)) | (net, None) => net,
+    };
+    let net = match net {
+        brep::Surface::Spline {
+            u_knots,
+            v_knots,
+            points,
+        } => {
+            let one = |[x, y, z]: &[f64; 3]| [*x, *y, *z, 1.0];
+            let points = points.iter().map(|r| r.iter().map(one).collect());
+            Net::new(u_knots, v_knots, points.collect())?
+        }
+        brep::Surface::RationalSpline {
+            u_knots,
+            v_knots,
+            homogeneous,
+        } => Net::new(u_knots, v_knots, homogeneous.clone())?,
+        _ => return None,
+    };
+    match net::plain(&net.sample()) {
+        Some(Plain::Plane { point, normal }) => Some(Shape::Plane(Frame::facing(point, normal))),
+        Some(Plain::Cylinder {
+            point,
+            axis,
+            radius,
+        }) => Some(Shape::Cylinder(Frame::facing(point, axis), radius)),
+        Some(Plain::Cone { tip, axis, slope }) => {
+            Some(Shape::Cone(Frame::facing(tip, axis), slope))
+        }
+        Some(Plain::Sphere { center, radius }) => Some(Shape::Sphere(center, radius)),
+        None => nets.then(|| Shape::Net(Arc::new(net))),
     }
 }
 
@@ -119,14 +205,13 @@ struct Seen {
 
 impl Seen {
     /// `None` when the body has an edge that more than two faces share.
-    fn new(body: &Body, chord: f64) -> Result<Option<Seen>, Fault> {
+    fn new(body: &Body, chord: f64, fine: f64, nets: bool) -> Result<Option<Seen>, Fault> {
         let count = body.face_count();
-        let surfaces: Vec<Option<FaceSurface>> =
-            (0..count).map(|f| kernel::face_surface(body, f)).collect();
+        let surfaces: Vec<Option<Shape>> = (0..count).map(|f| shape(body, f, nets)).collect();
         // Which way a face looks and where it lies on its surface is read off
         // the kernel's triangles; those of other surfaces are used as they are.
         let all_known = surfaces.iter().all(Option::is_some);
-        let tolerance = if all_known { chord.max(0.05) } else { chord };
+        let tolerance = if all_known { chord.max(0.05) } else { fine };
         let mut rough = as_meshed(body, tolerance)?;
         let lines = lines(body, chord / 20.0)?;
         let topology = body.topology();
@@ -158,6 +243,11 @@ impl Seen {
             });
             let given = faces.iter().any(|f| surfaces[*f].is_none());
             edges.push(e);
+            // The rim of a loft is a circle that is kept as a spline.
+            let round = || match net::circle(line) {
+                Some((center, axis, span)) => Curve::Circle { center, axis, span },
+                None => Curve::Other,
+            };
             solid.edges.push(Edge {
                 curve: match body.edge_curve_kind(e) {
                     EdgeCurveKind::Line => Curve::Line,
@@ -168,7 +258,7 @@ impl Seen {
                         axis: from_vec3(axis.into()),
                         span,
                     },
-                    _ => Curve::Other,
+                    _ => round(),
                 },
                 points: if given {
                     rough.edges[e].clone()
@@ -182,13 +272,15 @@ impl Seen {
         for (f, surface) in surfaces.into_iter().enumerate() {
             let own = |e: &&Edge| e.faces.contains(&f);
             let outline: Vec<&Edge> = solid.edges.iter().filter(own).collect();
-            let known = surface.and_then(|s| rough.known(f, s, &outline, &reached[f]));
-            solid.faces.push(match known {
-                Some(known) => known,
+            let Some(surface) = surface else {
+                solid.faces.push(rough.given(f));
+                continue;
+            };
+            match rough.known(f, surface, &outline, &reached[f]) {
+                Some(known) => solid.faces.push(known),
                 // Known, but not where on it the face lies.
-                None if surface.is_some() => return Ok(None),
-                None => rough.given(f),
-            });
+                None => return Ok(None),
+            }
         }
         Ok(Some(Seen {
             solid,
@@ -217,60 +309,56 @@ impl Cut {
     }
 
     /// Face `f` with the numbers of its surface and how it lies on it.
-    fn known(&self, f: usize, s: FaceSurface, edges: &[&Edge], reached: &[V3]) -> Option<Face> {
+    fn known(&self, f: usize, s: Shape, edges: &[&Edge], reached: &[V3]) -> Option<Face> {
         // Points all over the face, not quite on it.
-        let mut points = Vec::new();
-        for t in &self.faces[f] {
-            let [a, b, c] = t.map(|i| self.points[i]);
-            for (i, j) in (0..=8).flat_map(|i| (0..=8 - i).map(move |j| (i, j))) {
-                let [i, j] = [i, j].map(|k| f64::from(k) / 8.0);
-                let p = add(scale(a, i), scale(b, j));
-                points.push(add(p, scale(c, 1.0 - i - j)));
+        let all_over = || {
+            let mut points = Vec::new();
+            for t in &self.faces[f] {
+                let [a, b, c] = t.map(|i| self.points[i]);
+                for (i, j) in (0..=8).flat_map(|i| (0..=8 - i).map(move |j| (i, j))) {
+                    let [i, j] = [i, j].map(|k| f64::from(k) / 8.0);
+                    let p = add(scale(a, i), scale(b, j));
+                    points.push(add(p, scale(c, 1.0 - i - j)));
+                }
             }
-        }
+            points
+        };
         let surface = match s {
-            FaceSurface::Plane { normal, point } => {
-                Surface::Plane(Frame::facing(from_vec3(point), from_vec3(normal.into())))
+            Shape::Plane(frame) => Surface::Plane(frame),
+            Shape::Cylinder(frame, radius) => Surface::Cylinder(frame, radius),
+            Shape::Cone(frame, slope) => Surface::Cone(frame, slope),
+            Shape::Net(net) => {
+                let ends = net.tips();
+                // At a point of it there has to be a whole turn to close.
+                let whole = net.closed || {
+                    let tip = |v: &f64| net.local([0.0, *v]).at;
+                    !ends
+                        .iter()
+                        .any(|v| reached.iter().any(|p| near(*p, tip(v))))
+                };
+                if !whole || edges.is_empty() {
+                    return None;
+                }
+                Surface::Net(net)
             }
-            FaceSurface::Cylinder {
-                origin,
-                axis,
-                radius,
-            } => Surface::Cylinder(
-                Frame::facing(from_vec3(origin), from_vec3(axis.into())),
-                radius,
-            ),
-            FaceSurface::Cone {
-                apex,
-                axis,
-                half_angle,
-            } => Surface::Cone(
-                Frame::facing(from_vec3(apex), from_vec3(axis.into())),
-                libm::tan(half_angle),
-            ),
-            FaceSurface::Sphere { center, radius } => {
-                let center = from_vec3(center);
+            Shape::Sphere(center, radius) => {
                 let up = if edges.is_empty() {
                     [0.0, 0.0, 1.0]
                 } else {
                     let outline: Vec<V3> = edges.iter().flat_map(|e| e.points.clone()).collect();
-                    facet::towards(center, &outline, &points)?
+                    facet::towards(center, &outline, &all_over())?
                 };
                 Surface::Sphere(Frame::facing(center, up), radius)
             }
-            FaceSurface::Torus {
-                center,
-                axis,
-                major,
-                minor,
-            } => {
-                let frame = Frame::facing(from_vec3(center), from_vec3(axis.into()));
+            Shape::Torus(frame, major, minor) => {
+                let points = all_over();
                 let ring = |cut: f64, tube_first: bool| Surface::Torus {
                     frame,
                     major,
                     minor,
                     cut,
                     tube_first,
+                    seam: false,
                 };
                 let whole = ring(0.0, false);
                 // Where it closes on the axis a face may end without an edge.
@@ -286,14 +374,27 @@ impl Cut {
                     if of == 1 {
                         covered.extend(tips.iter().map(|t| [along(t); 2]));
                     }
-                    facet::opening(&covered, &points.iter().map(along).collect::<Vec<_>>())
+                    (covered, points.iter().map(along).collect::<Vec<_>>())
                 };
+                let (covered, inside) = open(1);
                 if edges.is_empty() && tips.is_empty() {
                     whole
-                } else if let Some(cut) = open(1) {
+                } else if let Some(cut) = facet::opening(&covered, &inside) {
                     ring(cut, false)
+                } else if let (covered, inside) = open(0)
+                    && let Some(cut) = facet::opening(&covered, &inside)
+                {
+                    ring(cut, true)
                 } else {
-                    ring(open(0)?, true)
+                    // It has a hole and no end.
+                    Surface::Torus {
+                        frame,
+                        major,
+                        minor,
+                        cut: facet::opening(&covered, &[]).filter(|_| tips.is_empty())?,
+                        tube_first: false,
+                        seam: true,
+                    }
                 }
             }
         };
@@ -307,7 +408,8 @@ impl Cut {
             return None;
         }
         // The side most of the face looks to.
-        let looks = self.faces[f].iter().map(|t| {
+        let few = self.faces[f].len().div_ceil(500);
+        let looks = self.faces[f].iter().step_by(few).map(|t| {
             let [a, b, c] = t.map(|i| self.points[i]);
             let middle = scale(add(add(a, b), c), 1.0 / 3.0);
             dot(cross(sub(b, a), sub(c, a)), surface.normal(middle))
