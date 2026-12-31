@@ -5,12 +5,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rw_model::expr::{ExprError, ExprErrorKind};
-use rw_model::parts::{self, PartLock, PartUse, Rocket, rounded};
+use rw_model::parts::{
+    self, FaceUse, LockedFace, PartLock, PartUse, Rocket, USES_COMPONENT, rounded,
+};
 use rw_model::{PartFrame, PartRow, PartStatus};
 use rw_part::document::{PartDoc, QuantityKind, format, path_of};
 use rw_part::looks::land;
-use rw_part::worker::{BuildPart, Call, DeadlineClass, Output, PartBuilt, PartSource};
+use rw_part::worker::{
+    BuildPart, BuildShape, Call, ComponentShape, DeadlineClass, MadeWith, Output, PartBuilt,
+    PartSource, STAY, ShapeBuilt,
+};
+use rw_solid::tree::compose;
 
+use super::shapes::{self, Taken};
 use super::{refreshed, unavailable, used_parts};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService};
@@ -72,13 +79,53 @@ impl Kernel<'_> {
             }
         }
     }
+
+    /// `call`, whose answer is kept for the next time ([`PartCache::told`]).
+    /// `None` when there is nobody to ask. What the worker refuses is noted as a
+    /// fault of `key`, and is not asked again.
+    pub(super) fn tell(
+        &self,
+        key: &str,
+        call: impl FnOnce() -> Call,
+    ) -> Result<Option<Arc<Output>>, CadError> {
+        if let Some(o) = self.cache.told(key) {
+            return Ok(Some(o));
+        }
+        if let Some(how) = self.cache.fault(key) {
+            return Err(CadError::new(CadErrorCode::BadRequest, how));
+        }
+        let Some((cad, role)) = self.worker else {
+            return Ok(None);
+        };
+        match cad.call(CadRequest::new(role, call())) {
+            Ok(a) => {
+                let output = Arc::new(a.output);
+                self.cache.tell(key, output.clone());
+                Ok(Some(output))
+            }
+            Err(e) => {
+                if !unavailable(&e) {
+                    self.cache.note_fault(key, e.message.clone());
+                }
+                Err(e)
+            }
+        }
+    }
+}
+
+/// Names an answer of this kernel to `what`.
+pub(super) fn asked(what: &impl serde::Serialize, pin: &str) -> String {
+    // The types of the wire hold nothing JSON cannot.
+    let text = serde_json::to_string(what).unwrap_or_default();
+    parts::build_key(&blake3::hash(text.as_bytes()).to_hex(), pin)
 }
 
 fn bad_reply(message: impl Into<String>) -> CadError {
     CadError::new(CadErrorCode::BadReply, message)
 }
 
-/// What a settle brings rows for, by [`PartUse::id`].
+/// What a settle brings rows for, by [`PartUse::id`] and, for the faces parts are
+/// mounted on, [`FaceUse::id`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Wanted {
     /// These, as far as they are pending, and what they need.
@@ -93,7 +140,7 @@ pub(super) enum Wanted {
 }
 
 impl Wanted {
-    fn names(&self, id: &String) -> bool {
+    pub(super) fn names(&self, id: &String) -> bool {
         match self {
             Wanted::Only(ids) => ids.contains(id),
             Wanted::AllBut(ids) => !ids.contains(id),
@@ -108,7 +155,8 @@ const ROUNDS: u32 = 2;
 
 /// Gives everything `wanted` its row, each after what it needs. `rocket`
 /// follows: a placed part has its length from its row, and may hold what
-/// another part is made with. Returns the uses nobody could be asked for.
+/// another part is made with. Returns the uses and faces nobody could be asked
+/// for.
 pub(super) fn settle(
     store: &mut TomlStore,
     rocket: &mut Rocket,
@@ -117,7 +165,14 @@ pub(super) fn settle(
 ) -> Result<Vec<String>, Fault> {
     let mut left: Vec<String> = Vec::new();
     let mut rounds: BTreeMap<String, u32> = BTreeMap::new();
-    while let Some(Next { id, used, key }) = next(store.lock(), rocket, wanted, &rounds, &left) {
+    loop {
+        // First: where a tool is mounted is part of what is made with it. A row
+        // that is filed below may change what cuts a component.
+        measure_faces(store, rocket, wanted, kernel, &mut left)?;
+        let Some(Next { id, used, key }) = next(store.lock(), rocket, wanted, &rounds, &left)
+        else {
+            break;
+        };
         *rounds.entry(id.clone()).or_default() += 1;
         let needs = rocket.needs(store.lock(), &used);
         let request = (!left.iter().any(|l| needs.contains(l)))
@@ -146,6 +201,131 @@ pub(super) fn settle(
         rocket.refresh(store.lock());
     }
     Ok(left)
+}
+
+/// Has the faces that parts are mounted on measured, on the components as they
+/// are now. One that is not there keeps its mount waiting ([`no_such_face`]).
+fn measure_faces(
+    store: &mut TomlStore,
+    rocket: &mut Rocket,
+    wanted: &Wanted,
+    kernel: &Kernel<'_>,
+    left: &mut Vec<String>,
+) -> Result<(), Fault> {
+    let mut seen: BTreeSet<FaceUse> = BTreeSet::new();
+    // A mount that is worked out moves what is attached to its part.
+    while let Some(u) = rocket.faces().into_iter().find(|u| {
+        !seen.contains(u)
+            && wanted.names(&u.id())
+            && !left.contains(&u.id())
+            && store.lock().face(&u.component, &u.face, &u.key).is_none()
+    }) {
+        seen.insert(u.clone());
+        let Some(shape) = face_shape(store.lock(), rocket, &u) else {
+            continue;
+        };
+        let frame = match measured(shape, kernel) {
+            Ok(None) => {
+                left.push(u.id());
+                continue;
+            }
+            Ok(Some(built)) => (built.frames.iter())
+                .find(|f| f.face == u.face)
+                .map(|f| f.frame.clone()),
+            Err(e) if kernel.worker.is_some() && e.code != CadErrorCode::BadRequest => {
+                return Err(Fault {
+                    part: None,
+                    error: e,
+                });
+            }
+            // It cannot be made: said by [`no_such_face`].
+            Err(_) => None,
+        };
+        let Some(f) = frame else { continue };
+        let mut lock = store.lock().clone();
+        lock.put_face(LockedFace {
+            component: u.component,
+            face: u.face,
+            key: u.key,
+            pin: kernel.pin.to_owned(),
+            frame: in_si(&f),
+        });
+        store.set_lock(lock);
+        rocket.refresh(store.lock());
+    }
+    Ok(())
+}
+
+/// The component a face is on, in the axes a row of `[[faces]]` is told in.
+/// `None` when it has no solid.
+fn face_shape(lock: &PartLock, rocket: &Rocket, u: &FaceUse) -> Option<ComponentShape> {
+    let axes = shapes::motion(&rocket.axes_of(&u.component)?);
+    let model = rocket.model(lock);
+    let x = (model.components.iter().find(|c| c.id == u.component))?.x_fore;
+    let along = [[1.0, 0.0, 0.0, x * 1000.0], STAY[1], STAY[2]];
+    let to = shapes::settled(&compose(&shapes::back(&axes), &along));
+    let model = shapes::from_station(model, x);
+    shapes::shape(&model, &u.component, &to, Taken::Cuts).ok()
+}
+
+fn measured(
+    shape: ComponentShape,
+    kernel: &Kernel<'_>,
+) -> Result<Option<Arc<ShapeBuilt>>, CadError> {
+    let ask = BuildShape { shape };
+    let key = asked(&ask, kernel.pin);
+    let answer = kernel.tell(&key, || Call::BuildShape(Box::new(ask)))?;
+    answer.map_or(Ok(None), |o| match &*o {
+        Output::ShapeBuilt(b) => Ok(Some(Arc::new((**b).clone()))),
+        _ => Err(bad_reply(
+            "the worker answered a component with something else",
+        )),
+    })
+}
+
+/// Why the face `u` is not one a part can be mounted on, when that is known: a
+/// mount that waits for ever has to say so. Only what is in the cache is looked
+/// at.
+pub(super) fn no_such_face(
+    lock: &PartLock,
+    rocket: &Rocket,
+    u: &FaceUse,
+    kernel: &Kernel<'_>,
+) -> Option<String> {
+    if lock.face(&u.component, &u.face, &u.key).is_some() {
+        return None;
+    }
+    let Some(shape) = face_shape(lock, rocket, u) else {
+        let c = &u.component;
+        return Some(format!("`{c}` has no solid, so it has no face to mount on"));
+    };
+    match measured(shape, kernel) {
+        Ok(None) => None,
+        Ok(Some(built)) => {
+            let names: Vec<String> = (built.frames.iter())
+                .map(|f| format!("`{}`", f.face))
+                .collect();
+            Some(format!(
+                "`{}` has no face `{}` that a part can be mounted on; it has {}",
+                u.component,
+                u.face,
+                names.join(", ")
+            ))
+        }
+        Err(e) => Some(format!(
+            "the faces of `{}` are not known: {}",
+            u.component, e.message
+        )),
+    }
+}
+
+/// A frame of the worker as the lock has it.
+fn in_si(f: &PartFrame) -> PartFrame {
+    PartFrame {
+        origin: f.origin.map(|x| decimals(x / 1000.0, DECIMALS)),
+        x: f.x.map(|x| decimals(x, DECIMALS)),
+        z: f.z.map(|x| decimals(x, DECIMALS)),
+    }
 }
 
 struct Next {
@@ -208,23 +388,35 @@ pub(super) fn request(
     pin: &str,
 ) -> Option<BuildPart> {
     let mut made_with = BTreeSet::new();
+    let mut components = BTreeSet::new();
     let mut open = vec![used.document.clone()];
     while let Some(p) = open.pop() {
+        let of = store.lock().parts.get(&p).into_iter().flat_map(|p| &p.uses);
+        components.extend(of.filter_map(|u| u.strip_prefix(USES_COMPONENT)));
         for u in used_parts(store.lock(), &p) {
             if made_with.insert(u.to_owned()) {
                 open.push(u.to_owned());
             }
         }
     }
-    Some(BuildPart {
-        key: parts::build_key(key, pin),
-        part: source(store, rocket, used)?.source,
-        // One that is not in the project fails the feature that names it.
-        uses: (parts::order(store.lock()).ids.iter())
+    // One that is not in the project fails the feature that names it, and so does
+    // a component that has no solid. What the solids of the others are made from is
+    // in `key` already ([`rw_model::parts`], the digest of a shape).
+    let uses = MadeWith {
+        parts: (parts::order(store.lock()).ids.iter())
             .filter(|u| made_with.contains(*u))
             .filter_map(|u| source(store, rocket, &PartUse::plain(u)))
             .map(|s| s.source)
             .collect(),
+        components: match components.is_empty() {
+            true => Vec::new(),
+            false => shapes::in_rocket(&rocket.model(store.lock()), components),
+        },
+    };
+    Some(BuildPart {
+        key: parts::build_key(key, pin),
+        part: source(store, rocket, used)?.source,
+        uses,
     })
 }
 
@@ -367,7 +559,6 @@ pub(super) fn row(
 ) -> Option<PartRow> {
     let s = &built.summary;
     let length = |v: [f64; 3]| v.map(|x| decimals(x / 1000.0, DECIMALS));
-    let axis = |v: [f64; 3]| v.map(|x| decimals(x, DECIMALS));
     // The small terms of a tensor are only as good as its large ones.
     let largest = s.inertia.iter().fold(0.0_f64, |a, x| a.max(x.abs())) * 1e-15;
     let places = if largest > 0.0 {
@@ -387,14 +578,7 @@ pub(super) fn row(
         min: length(s.min),
         max: length(s.max),
         frames: (s.frames.iter())
-            .map(|(id, f)| {
-                let frame = PartFrame {
-                    origin: length(f.origin),
-                    x: axis(f.x),
-                    z: axis(f.z),
-                };
-                (id.clone(), frame)
-            })
+            .map(|(id, f)| (id.clone(), in_si(f)))
             .collect(),
         looks: doc.map_or_else(Vec::new, |d| land(d, &built.bodies, &built.named).looks),
         names: s.names.clone(),

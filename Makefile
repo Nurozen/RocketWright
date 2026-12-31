@@ -225,6 +225,7 @@ cad-test: cad-fetch
 
 cad-e2e: bin-plain cad-worker
 	RW_BIN="$(RW_PLAIN_BIN)" scripts/cad/real-worker.py
+	RW_CAD_WORKER="$(RW_CAD_WORKER_BIN)" $(CARGO) test -p rw-project --lib -- session::parts::tests::real
 
 # Shell tests of the scripts that act on folders outside target/: build-occt.sh
 # never replaces a folder it did not make, and an install path with spaces works;

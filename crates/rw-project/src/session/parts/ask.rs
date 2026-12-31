@@ -15,7 +15,7 @@ use rw_model::parts::{PartUse, Rocket};
 use rw_part::document::PartDoc;
 use rw_part::worker::{BuildPart, Call, PartBuilt};
 
-use super::settle::{Kernel, Wanted, request, settle, source};
+use super::settle::{Wanted, request, settle, source};
 use super::{BuildTicket, Missing, Session, Task, err, with_hint};
 use crate::cad::CadAnswer;
 
@@ -77,12 +77,7 @@ impl Session {
         let mut rocket = Rocket::new(self.library.eval_sources(next.sources()), &model);
         // What it is made with first: that may give it another key.
         let first = Wanted::Only(rocket.needs(next.lock(), used));
-        let kernel = Kernel {
-            cache: &self.parts.cache,
-            pin: self.cad.kernel_pin(),
-            worker: None,
-        };
-        settle(&mut next, &mut rocket, &first, &kernel)?;
+        settle(&mut next, &mut rocket, &first, &self.at_hand())?;
         let (part, _) = rocket.part(next.lock(), used);
         let Some(key) = part.key else {
             return Err(cyclic(id));

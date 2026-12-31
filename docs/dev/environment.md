@@ -551,7 +551,9 @@ current folder. How the source is pinned and patched, and how to move the pin:
 - `make cad-e2e` runs `scripts/cad/real-worker.py`: the plain CLI imports the
   lit rocket's sled into a project under `/tmp`, builds, measures, edits and
   exports it on the real worker. `--judge` has the print judge compare the
-  files with the gold ones.
+  files with the gold ones. It then runs the session's own tests that need the
+  kernel (`rw-project`, `session/parts/tests/real.rs`); without a worker named
+  in `RW_CAD_WORKER` these are skipped.
 - `rocketwright cad doctor` says whether custom parts work: the pin this build
   expects, the worker it found, their handshake, the kernel's versions, and
   the volume of a cube the kernel builds. It exits 1 with a hint when they do

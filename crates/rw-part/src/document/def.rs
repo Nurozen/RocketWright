@@ -1020,7 +1020,7 @@ static BOOLEAN: FeatureDef = FeatureDef {
             &[RefKind::Body, RefKind::Component, RefKind::Part],
             1,
             None,
-            "The bodies to combine with it. A component of the rocket stands for its shape where it sits; another part, for its shape at its own default values, laid over this part's coordinates.",
+            "The bodies to combine with it. A component of the rocket stands for its shape where it sits in the rocket: x runs aft from the nose tip along the axis, so draw what it is to meet there. Another part stands for its shape at its own default values, laid over this part's coordinates.",
         ),
         switch(
             "keep_tools",

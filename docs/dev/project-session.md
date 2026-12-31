@@ -150,6 +150,9 @@ in a ticket, a fill's title and a fault. `settle` takes them one at a time:
   component it is made with its shape or its place (`Rocket::needs`). After each
   row the rocket is evaluated again (`Rocket::refresh`), since a part's length
   moves what is attached to it.
+- A face of a typed component that a part is mounted on (`FaceUse`) is wanted like
+  a use, and is measured before the next part is built: where a part is mounted
+  can be part of what is made with it.
 - A build that adds records to a document changes the key of every use of it. So
   a commit does not list what it needs beforehand: it brings everything that is
   pending by then and was not before (`Wanted::AllBut`). The document's own use
@@ -178,7 +181,8 @@ A build that ends in a fault has written nothing. What the command then does:
 They write the headers of the lock again (`refreshed`, called by `take_in` and
 `settle_parts`), in the step that records the change; a row that no longer fits
 is then pending in every evaluator. `PartFiller`, a thread beside the watcher,
-wakes on every session event, builds pending parts one by one without the lock,
+wakes on every session event, builds pending parts and then measures pending
+faces one by one without the lock,
 and commits each as a step of kind `fill`, if the part still has the key it was
 built for. It writes nothing while a source file does not parse. A build that
 ended in a fault is not tried again until the part's key changes
@@ -199,7 +203,9 @@ the next event. `Session::fill_parts` does one round in place.
 - An edit that makes a part use itself is refused (`RW-E078`). A hand edit is
   not: those parts read `cyclic` and have no row until it is undone.
 - `.rw/parts/<build key>.json` keeps every answer of the kernel (`cad/cache.rs`):
-  the newest 1000, never needed, only faster. `.rw/cache/parts/<hash>.rwmesh`
+  the newest 1000, never needed, only faster. What it said of a component or of
+  solids together is kept there too (`PartCache::tell`), under a hash of the
+  question. `.rw/cache/parts/<hash>.rwmesh`
   keeps the meshes that came with them (`cad/meshes.rs`), named by the hash of
   their bytes, up to a size, least recently used out first. A caller that draws
   the part asks for lost ones (`want_meshes`); that ticket is `spare`: when it

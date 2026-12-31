@@ -9,7 +9,9 @@ mod mounts;
 mod pictures;
 mod place;
 mod placed;
+mod real;
 mod rocket;
+mod shapes;
 mod told;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -42,6 +44,8 @@ struct Fake {
     pin: String,
     scale: f64,
     asked: Mutex<Vec<BuildPart>>,
+    /// Everything else it was asked.
+    questions: Mutex<Vec<Call>>,
     /// Runs while the "kernel works"; a code it returns ends the build.
     hook: Mutex<Option<Hook>>,
     rework: Mutex<Option<Rework>>,
@@ -58,6 +62,7 @@ impl Fake {
             pin: pin.into(),
             scale,
             asked: Mutex::default(),
+            questions: Mutex::default(),
             hook: Mutex::default(),
             rework: Mutex::default(),
             gone: AtomicBool::new(false),
@@ -68,6 +73,11 @@ impl Fake {
     fn asked(&self) -> Vec<String> {
         let mut asked = self.asked.lock().unwrap();
         asked.drain(..).map(|b| b.part.id).collect()
+    }
+
+    /// What was asked since the last call but builds.
+    fn questions(&self) -> Vec<Call> {
+        self.questions.lock().unwrap().drain(..).collect()
     }
 
     fn during(&self, f: impl FnMut(&BuildPart) -> Option<CadErrorCode> + Send + 'static) {
@@ -97,26 +107,12 @@ impl CadService for Fake {
         }
         let b = match request.call {
             Call::BuildPart(b) => b,
-            Call::MeasurePart(m) => {
-                return double::measure(&m).map(|m| CadAnswer {
-                    output: Output::Measured(m),
-                    payload: Vec::new(),
-                });
+            other => {
+                self.questions.lock().unwrap().push(other.clone());
+                let answer = double::answer_to(&other);
+                let answer = answer.unwrap_or_else(|| panic!("asked for {other:?}"));
+                return answer.map(|(output, payload)| CadAnswer { output, payload });
             }
-            Call::PickPart(p) => {
-                return Ok(CadAnswer {
-                    output: Output::Picked(double::pick(&p)),
-                    payload: Vec::new(),
-                });
-            }
-            Call::ExportPart(e) => {
-                let (said, payload) = double::export(&e);
-                return Ok(CadAnswer {
-                    output: Output::PartExported(said),
-                    payload,
-                });
-            }
-            other => panic!("asked for {other:?}"),
         };
         self.asked.lock().unwrap().push((*b).clone());
         // Out of its place while it runs: it may cause a build itself.

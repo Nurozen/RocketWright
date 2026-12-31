@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use rw_part::worker::PartBuilt;
+use rw_part::worker::{Output, PartBuilt};
 
 use super::CadAnswer;
 use super::meshes::MeshStore;
@@ -46,6 +46,9 @@ struct Inner {
     faults: BTreeMap<String, String>,
     /// Rows of another kernel found to be what this one makes too.
     confirmed: BTreeSet<String>,
+    /// Answers that are kept as builds are, by a hash of what was asked and the
+    /// pin: where a component's faces are, and how solids meet.
+    told: BTreeMap<String, Arc<Output>>,
     /// Measurements and files, by a hash of what was asked, oldest first.
     answers: VecDeque<(String, Arc<CadAnswer>)>,
 }
@@ -83,13 +86,7 @@ impl PartCache {
 
     /// Keeps a result. A disk that refuses it costs a build later, no more.
     pub(crate) fn put(&self, key: &str, built: Arc<PartBuilt>) {
-        if let Ok(bytes) = serde_json::to_vec(&*built) {
-            let kept = std::fs::create_dir_all(&self.dir)
-                .and_then(|()| fsutil::write_atomic(&self.file(key), &bytes));
-            if kept.is_ok() {
-                self.sweep();
-            }
-        }
+        self.write(key, &*built);
         let mut inner = self.inner();
         inner.faults.remove(key);
         inner.keep(key, built, self.in_memory);
@@ -110,6 +107,35 @@ impl PartCache {
         files.sort();
         for (_, p) in &files[..files.len() - self.on_disk] {
             let _ = std::fs::remove_file(p);
+        }
+    }
+
+    /// An answer kept by [`PartCache::tell`]. It outlives the session, so that a
+    /// command by itself does not check a whole rocket again.
+    pub(crate) fn told(&self, key: &str) -> Option<Arc<Output>> {
+        if let Some(o) = self.inner().told.get(key) {
+            return Some(o.clone());
+        }
+        let bytes = std::fs::read(self.file(key)).ok()?;
+        let output: Arc<Output> = Arc::new(serde_json::from_slice(&bytes).ok()?);
+        self.inner().keep_told(key, output.clone(), self.in_memory);
+        Some(output)
+    }
+
+    pub(crate) fn tell(&self, key: &str, output: Arc<Output>) {
+        self.write(key, &*output);
+        let mut inner = self.inner();
+        inner.faults.remove(key);
+        inner.keep_told(key, output, self.in_memory);
+    }
+
+    fn write(&self, key: &str, what: &impl serde::Serialize) {
+        if let Ok(bytes) = serde_json::to_vec(what) {
+            let kept = std::fs::create_dir_all(&self.dir)
+                .and_then(|()| fsutil::write_atomic(&self.file(key), &bytes));
+            if kept.is_ok() {
+                self.sweep();
+            }
         }
     }
 
@@ -146,6 +172,14 @@ impl PartCache {
 }
 
 impl Inner {
+    /// Past the limit all of them go: they are on disk.
+    fn keep_told(&mut self, key: &str, output: Arc<Output>, limit: usize) {
+        if self.told.len() >= limit {
+            self.told.clear();
+        }
+        self.told.insert(key.to_owned(), output);
+    }
+
     fn keep(&mut self, key: &str, built: Arc<PartBuilt>, limit: usize) {
         if self.built.insert(key.to_owned(), built).is_none() {
             self.order.push_back(key.to_owned());

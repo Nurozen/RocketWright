@@ -19,7 +19,7 @@ use rw_model::{EvalPart, PartRow, PartStatus};
 use rw_part::document::path_of;
 use rw_part::worker::BuildPart;
 
-use super::settle::{Kernel, Wanted, agree, request, row};
+use super::settle::{Kernel, Wanted, agree, no_such_face, request, row};
 use super::{BuildTicket, Missing, PartRules, Session, SharedSession, Task, err, unavailable};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadRole, CadService};
@@ -207,27 +207,23 @@ impl Session {
             {
                 continue;
             }
-            let ticket = BuildTicket {
-                revision: self.project_revision(),
-                what: String::new(),
-                task: Task::Parts {
-                    next: Box::new(self.store.clone()),
-                    rocket: Box::new(rocket.clone()),
-                    wanted: Wanted::Only(BTreeSet::from([(*id).clone()])),
-                    forgiving: false,
-                },
-                cad: self.cad.clone(),
-                cache: self.parts.cache.clone(),
-                role: CadRole::Batch,
-                spare: false,
-            };
+            let ticket = self.fill_ticket(&rocket, id);
             let (id, key) = ((*id).clone(), key.to_owned());
             self.parts.building = Some(key.clone());
-            return Some(Job::Fill {
-                id,
-                key,
-                ticket: Box::new(ticket),
-            });
+            return Some(Job::Fill { id, key, ticket });
+        }
+        for u in rocket.faces() {
+            let (id, key) = (u.id(), u.key.clone());
+            // One just measured that is still not there could not be written.
+            if lock.face(&u.component, &u.face, &u.key).is_some()
+                || last == Some((id.as_str(), key.as_str()))
+                || no_such_face(lock, &rocket, &u, &self.at_hand()).is_some()
+            {
+                continue;
+            }
+            let ticket = self.fill_ticket(&rocket, &id);
+            self.parts.building = Some(key.clone());
+            return Some(Job::Fill { id, key, ticket });
         }
         for id in &ids {
             let Some(held) = now.get(id).and_then(|p| p.row.as_ref()) else {
@@ -246,6 +242,24 @@ impl Session {
             })));
         }
         None
+    }
+
+    /// To build the use or measure the face `id` by itself.
+    fn fill_ticket(&self, rocket: &Rocket, id: &str) -> Box<BuildTicket> {
+        Box::new(BuildTicket {
+            revision: self.project_revision(),
+            what: String::new(),
+            task: Task::Parts {
+                next: Box::new(self.store.clone()),
+                rocket: Box::new(rocket.clone()),
+                wanted: Wanted::Only(BTreeSet::from([id.to_owned()])),
+                forgiving: false,
+            },
+            cad: self.cad.clone(),
+            cache: self.parts.cache.clone(),
+            role: CadRole::Batch,
+            spare: false,
+        })
     }
 
     pub(super) fn rocket(&self) -> Rocket {

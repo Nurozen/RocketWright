@@ -198,10 +198,11 @@ A component of `type = "part"` places a document: values for its parameters
 - **A named face of a typed component** has its frame in the lock, `[[faces]]`,
   under a digest of that component's solid with everything that cuts it, told
   from its fore end. So the row holds while the component moves and not when it
-  changes. `Rocket::faces` lists the rows the mounts ask for; whoever makes
-  solids of components puts them in with `PartLock::put_face`. The session
-  never makes one up, and drops those nothing asks for when it next writes the
-  lock.
+  changes. `Rocket::faces` lists the rows the mounts ask for, and the session has
+  them measured where it brings rows (`settle.rs`, `measure_faces`). It drops
+  those nothing asks for when it next writes the lock. A face the component does
+  not have leaves the mount waiting, and the edit that made it says which names
+  there are (`no_such_face`).
 - **`parent`** in a value of the component is the component `attach.to` names.
   `parent.length` and `parent.bore` are read from the fields as written, not
   from the finished parent, so that a part's values are known before anything is
@@ -256,8 +257,12 @@ caller has to know beyond the types.
   program's axes to those of the part that uses it. A build that names
   `{ component = "..." }` as a tool or as what a sketch edge is projected from
   needs that shape in `BuildPart.uses.components`; without it the feature fails
-  with "not available for ...". The shape is part of what the result depends on,
-  so its digest goes in the build's key.
+  with "not available for ...". The session sends each in the rocket's own axes
+  (x aft from the nose tip), because the row of a part is for its values and not
+  for one of its places: what a part is to meet of a component is drawn where
+  that is in the rocket. The digest of the shape and its place is in the key of
+  the row (`rw_model::parts`), so a changed tube builds the part again. The slots
+  of fin tabs are in neither (`session/parts/shapes.rs`, `Taken`).
 - **`build_shape`** builds a component by itself: its bodies, the names of its
   faces and edges, and a frame for each face a mount can use. Send the shape in
   the component's own axes, from its fore end, and the frames are the rows
