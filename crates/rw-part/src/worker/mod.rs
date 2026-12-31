@@ -29,10 +29,10 @@ pub use flat::{
     CheckPlate, FaceOutline, OutlineCurve, OutlineFace, OutlineLoop, Plate, PlateCheck,
 };
 pub use part::{
-    BodyMesh, BodyReport, BuildPart, Candidate, ExportPart, ExportedPart, FeatureReport,
+    Axes, BodyMesh, BodyReport, BuildPart, Candidate, ExportPart, ExportedPart, FeatureReport,
     FeatureStatus, LostReference, MESH_CHORD_MM, MadeWith, MeasurePart, Measurement, Named,
     PICK_MM, PartBuilt, PartExported, PartFormat, PartSource, PartSummary, PartWarning, PickPart,
-    Picked, Target,
+    Picked, Round, Target,
 };
 pub use serve::{Answer, Identity, serve};
 pub use solids::{
@@ -49,7 +49,7 @@ use serde::{Deserialize, Serialize};
 
 /// Version of everything in this module except [`Hello`] and [`HelloReply`],
 /// whose shape must not change: they are how two versions find out they differ.
-pub const PROTOCOL: u32 = 5;
+pub const PROTOCOL: u32 = 6;
 
 /// The only environment variables a worker keeps. The kernel's libraries read
 /// theirs (thread counts, tuning switches), and a part must not depend on whose

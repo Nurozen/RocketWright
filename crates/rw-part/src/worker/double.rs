@@ -19,11 +19,11 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use super::{
-    Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Call, Candidate, CheckPlate,
-    ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline, FeatureReport, FeatureStatus,
-    LostReference, MeasurePart, Measurement, Named, OutlineCurve, OutlineFace, OutlineLoop, Output,
-    PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary, PartWarning, PickPart, Picked,
-    Plate, PlateCheck, ShapeBuilt, Target,
+    Answer, Axes, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Call, Candidate,
+    CheckPlate, ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline, FeatureReport,
+    FeatureStatus, LostReference, MeasurePart, Measurement, Named, OutlineCurve, OutlineFace,
+    OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary, PartWarning,
+    PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target,
 };
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
@@ -342,20 +342,40 @@ pub fn measure(request: &MeasurePart) -> Result<Measurement, CadError> {
         body.or_else(|| named.and_then(|n| n.at.map(|at| (at, Some(n)))))
             .ok_or_else(|| no_such(&t.name))
     };
+    // Every round thing here has its axis along z, through its own point.
+    let round = |at, n: Option<&Named>| {
+        let shape = n.and_then(|n| n.shape.as_deref());
+        matches!(shape, Some("cylinder" | "circle")).then_some(Round {
+            at,
+            along: [0.0, 0.0, 1.0],
+            diameter: Some(2.0),
+        })
+    };
     let (at, first) = find(&request.a)?;
-    let mut out = Measurement::default();
+    let mut out = Measurement {
+        round: round(at, first),
+        ..Measurement::default()
+    };
     if let Some(n) = first {
         match n.kind {
             RefKind::Face => out.area = n.size,
             _ => out.length = n.size,
         }
-        out.radius = matches!(n.shape.as_deref(), Some("cylinder" | "circle")).then_some(1.0);
+        out.radius = out.round.map(|_| 1.0);
     }
     if let Some(b) = &request.b {
         let (to, second) = find(b)?;
         let d: f64 = at.iter().zip(to).map(|(a, b)| (a - b) * (a - b)).sum();
         out.distance = Some(d.sqrt());
         out.angle = second.map(|_| 90.0);
+        out.other_round = round(to, second);
+        if out.round.and(out.other_round).is_some() {
+            out.angle = Some(0.0);
+            out.axes = Some(Axes {
+                distance: (at[0] - to[0]).hypot(at[1] - to[1]),
+                parallel: true,
+            });
+        }
     }
     Ok(out)
 }

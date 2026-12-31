@@ -270,7 +270,7 @@ pub struct Measurement {
     /// Between flat faces, straight edges, and the axes of round ones: 0 to 90.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle: Option<f64>,
-    /// The first one's radius, when it is round.
+    /// The first one's radius, when it is round: of a ring, its tube's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radius: Option<f64>,
     /// The first one's length, when it is an edge.
@@ -279,6 +279,37 @@ pub struct Measurement {
     /// The first one's area, when it is a face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area: Option<f64>,
+    /// What the first one is round about, when it is a round face or edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<Round>,
+    /// The same of the second one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_round: Option<Round>,
+    /// Between the axes of two round things, or of one and a straight line:
+    /// what a drawing gives for two holes, where `distance` is wall to wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axes: Option<Axes>,
+}
+
+/// The axis of a hole, a peg or a rim.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Round {
+    /// Its point halfway along the face, or the middle of the rim.
+    pub at: [f64; 3],
+    /// Along it, of length one. Of the two ways, always the same one.
+    pub along: [f64; 3],
+    /// Absent where it is not one number, as on a cone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameter: Option<f64>,
+}
+
+/// How two axes lie to each other, both taken without ends.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Axes {
+    /// The shortest distance between them: the spacing when they are parallel,
+    /// 0 when they are one line or cross.
+    pub distance: f64,
+    pub parallel: bool,
 }
 
 /// Finds the face, edge, corner or body of a finished part that passes within

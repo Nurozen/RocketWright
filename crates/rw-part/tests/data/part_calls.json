@@ -21,7 +21,76 @@
         "distance": 2.0,
         "angle": 90.0,
         "radius": 1.0,
-        "area": 12.5
+        "area": 12.5,
+        "round": {
+          "at": [
+            1.0,
+            2.0,
+            0.0
+          ],
+          "along": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "diameter": 2.0
+        }
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 16,
+      "deadline": "call",
+      "kind": "measure_part",
+      "part": null,
+      "a": {
+        "kind": "face",
+        "name": "f6/side"
+      },
+      "b": {
+        "kind": "edge",
+        "name": "f6/end+side"
+      }
+    },
+    "reply": {
+      "id": 16,
+      "result": {
+        "kind": "measured",
+        "distance": 1.0,
+        "angle": 0.0,
+        "radius": 1.0,
+        "area": 12.5,
+        "round": {
+          "at": [
+            1.0,
+            2.0,
+            0.0
+          ],
+          "along": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "diameter": 2.0
+        },
+        "other_round": {
+          "at": [
+            1.0,
+            3.0,
+            0.0
+          ],
+          "along": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "diameter": 2.0
+        },
+        "axes": {
+          "distance": 1.0,
+          "parallel": true
+        }
       }
     }
   },

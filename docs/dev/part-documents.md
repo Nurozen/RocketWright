@@ -239,6 +239,12 @@ caller has to know beyond the types.
 - **A request carries the whole part** (`BuildPart`), not a handle. The worker
   keeps the last few it built and finds them by the request, so asking about a
   part that was just built costs only the question.
+- **`measure_part`** gives two kinds of distance between two round things.
+  `distance` is wall to wall, and `axes.distance` is what a drawing gives for two
+  holes: from axis to axis, with whether they are parallel. `round` and
+  `other_round` are each one's axis and diameter; a cone's has no diameter, and
+  of a ring `radius` is its tube's. Show the axis distance whenever it is there:
+  a caller who has only the other adds the radii to it by hand.
 - **`check_plate`** says whether a body is a plate and how thick. Ask it before
   a DXF or an SVG: only of a plate does one outline say everything. `why` is
   written for people and can be passed on.
