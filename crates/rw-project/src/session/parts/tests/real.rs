@@ -567,3 +567,35 @@ fn an_axis_is_measured_against_a_face_and_another_axis() {
     near(m.angle_deg.unwrap(), 30.0);
     assert!(!m.axes.unwrap().parallel);
 }
+
+/// The kernel's box is the part's, so what is laid on the bed by it lies on
+/// the bed. A curve is drawn a little inside of itself.
+#[test]
+fn every_part_of_the_lit_rocket_lies_on_the_bed() {
+    let Some((_d, mut s)) = with_kernel("rk-bed", "night-launch-lit", &[]) else {
+        return;
+    };
+    let parts: Vec<String> = s.model.parts.keys().cloned().collect();
+    assert!(!parts.is_empty());
+    for part in parts {
+        let i = rw_api::ExportFileIn {
+            part: Some(part.clone()),
+            format: rw_api::ExportFormat::ThreeMf,
+            placement: Some(rw_api::ExportPlacement::Print),
+            ..Default::default()
+        };
+        let most = crate::export_preview::EXPORT_PREVIEW_MAX_BYTES;
+        let shown = s.part_preview_within(&i, most).unwrap();
+        assert!(!shown.solids.is_empty());
+        for solid in &shown.solids {
+            let (min, max) = super::commands::drawn(solid);
+            for a in 0..3 {
+                for (got, want) in [(min[a], solid.min_mm[a]), (max[a], solid.max_mm[a])] {
+                    let off = (got - want).abs();
+                    assert!(off < 0.03, "{}: {min:?} {max:?} {solid:?}", solid.name);
+                }
+            }
+            assert!(min[2] > -1e-3, "{} is at {}", solid.name, min[2]);
+        }
+    }
+}

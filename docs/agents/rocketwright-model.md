@@ -448,7 +448,7 @@ A custom part can also have looks for single faces and bodies
 | `rw import ork <file.ork> [<dir>] [--display-units key=unit,...]` | import an OpenRocket design: a new project in `<dir>` (with those display units, in the same step), or (inside a project) replace its model as one step |
 | `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` or `3mf` (every part a closed solid in mm, where the model puts it), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app (`ork`, `rasp`, `glb`, `stl` or `csv`) or File > Export parts… (parts, in any part format) |
 | `rw export <format> [<path>] --component <id> [--dry-run]` | write parts for printing, cutting, or CAD: `stl`, `3mf`, `step`, `dxf`, or `svg`, each part a closed solid in mm (see [Exporting parts](#6-export-parts-for-printing-cutting-or-cad)); in the app, File > Export parts… |
-| `rw export <format> <path> --part <id> [--dry-run]` | write a custom part by itself, where it was drawn, whether it is in the rocket or not: `stl`, `3mf`, `step`, and `dxf` or `svg` when it is flat |
+| `rw export <format> <path> --part <id> [--dry-run]` | write a custom part by itself, where it was drawn or with `--placement print` on the bed, whether it is in the rocket or not: `stl`, `3mf`, `step`, and `dxf` or `svg` when it is flat |
 | `rw export step <path> --assembly [--component <id>]` | one STEP file of the rocket or some of it, custom parts too, each part a named solid where the rocket has it |
 | `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies (`--outline`: the short form, with every size that can be changed and its name; `--meshes`: make its mesh files again if they are gone) |
 | `rw part build` | build every part that is `pending` and keep its numbers; exit `1` when one is left without. An edit, a measurement and an open project build by themselves |
@@ -1125,8 +1125,8 @@ Quote them; never work out a part's size or volume yourself.
   solid: `rocket.stl` holds them all in one file, `rocket.3mf` one object
   each. Parts with no solid are listed as `skipped`. `--tolerance`,
   `--no-tab-slots`, `--slot-clearance`, and `--min-wall` apply; `--merge`,
-  `--children`, `--instances one`, `--placement print`, and `--bed` need
-  `--component`. A part that cannot be built fails the whole export by
+  `--children`, `--instances one`, `--placement print`, and `--bed` are for
+  parts. A part that cannot be built fails the whole export by
   name, and nothing is written. `step`, `dxf`, and `svg` always need
   `--component`, but for `step --assembly`.
 - **One STEP file of several parts.** `rw export step rocket.step --assembly`
@@ -1139,7 +1139,11 @@ Quote them; never work out a part's size or volume yourself.
 - **Custom parts.** `--part <id>` writes one by itself as `stl`, `3mf` or
   `step`, and as `dxf` or `svg` when it is flat: two flat sides, and every edge
   square to them. One that is not is refused with what makes it not flat; a dry
-  run says so in `formats`.
+  run says so in `formats`. It is written where it was drawn. `--placement
+  print` lays it on the bed for `stl` and `3mf`: each body rests on z = 0 with
+  the side down that is down (-Z) in the drawing, so draw it the way it is to be
+  printed or turn it in the slicer. `RW-W301` then says when it is larger than
+  the bed, which is `--bed`, or else `bed` of `[cad]` in `rocketwright.toml`.
 - **Selection.** Repeat `--component` for several parts. `--children` adds
   the parts mounted on and inside each one. `--merge` unions the selection
   into one solid, named after the first component (`body-merged`). Fins,

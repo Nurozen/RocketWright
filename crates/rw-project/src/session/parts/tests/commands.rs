@@ -1,13 +1,14 @@
 //! The part tools: what they answer, and what they leave on disk.
 
 use rw_api::{
-    ExportFileIn, ExportFormat, ExportOut, PartEditIn, PartEditOut, PartFeatureChangeKind as Kind,
-    PartFeatureStatus as Status, PartGetIn, PartGetOut, PartHelpIn, PartMeasureIn, PartNameKind,
-    PartNamesIn, PartNamesOut, PartRefusalReason as Reason, PartRound,
+    ExportFileIn, ExportFormat, ExportOut, ExportPlacement, PartEditIn, PartEditOut,
+    PartFeatureChangeKind as Kind, PartFeatureStatus as Status, PartGetIn, PartGetOut, PartHelpIn,
+    PartMeasureIn, PartNameKind, PartNamesIn, PartNamesOut, PartRefusalReason as Reason, PartRound,
 };
 use serde_json::Value;
 
 use super::*;
+use crate::export_preview::{EXPORT_PREVIEW_MAX_BYTES, ExportPreviewSolid};
 use crate::session::part_help;
 
 fn call(s: &mut Session, name: &str, input: Value) -> Result<Response, ApiError> {
@@ -830,6 +831,210 @@ fn a_part_is_exported_by_itself() {
     assert_eq!(step.solids[0].parts, 2);
 }
 
+/// The solids of an export, by name with their boxes.
+fn boxes(out: &ExportOut) -> Vec<(String, [f64; 3], [f64; 3])> {
+    let all = out.solids.iter();
+    all.map(|s| (s.name.clone(), s.min_mm, s.max_mm)).collect()
+}
+
+/// The lowest and the highest corner of what a preview draws of a solid.
+pub(super) fn drawn(s: &ExportPreviewSolid) -> ([f64; 3], [f64; 3]) {
+    const DIGITS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let digits: Vec<u32> = (s.positions_f32_b64.bytes())
+        .filter_map(|c| DIGITS.bytes().position(|d| d == c))
+        .map(|n| n as u32)
+        .collect();
+    let mut bytes = Vec::new();
+    for four in digits.chunks(4) {
+        let n = four.iter().fold(0, |n, d| n << 6 | d) << (6 * (4 - four.len()));
+        bytes.extend_from_slice(&n.to_be_bytes()[1..four.len()]);
+    }
+    let f = |n: usize| f64::from(f32::from_le_bytes(bytes[n..n + 4].try_into().unwrap()));
+    let of = |a: usize, pick: fn(f64, f64) -> f64| {
+        let all = (0..bytes.len() / 12).map(|v| f(v * 12 + a * 4));
+        all.reduce(pick).unwrap()
+    };
+    let (min, max) = ([0, 1, 2], [0, 1, 2]);
+    (min.map(|a| of(a, f64::min)), max.map(|a| of(a, f64::max)))
+}
+
+const TWO_BODIES: &str = r#"[{ "op": "add_feature", "feature": {
+    "kind": "extrude", "profiles": { "sketch": "Outline" }, "distance": "3 mm" } }]"#;
+
+#[test]
+fn a_part_is_laid_on_the_bed() {
+    let (d, _, mut s) = with_shroud("tool-bed");
+    done(&mut s, "shroud", serde_json::from_str(TWO_BODIES).unwrap());
+    let print = |format, path: &str| ExportFileIn {
+        placement: Some(ExportPlacement::Print),
+        ..to(format, path)
+    };
+    let drawn = export(&mut s, to(ExportFormat::Stl, "as/")).unwrap();
+    assert_eq!(drawn.options.unwrap().placement, ExportPlacement::Design);
+    let stl = export(&mut s, print(ExportFormat::Stl, "bed/")).unwrap();
+    let used = stl.options.as_ref().unwrap();
+    assert_eq!(used.placement, ExportPlacement::Print);
+    assert_eq!(used.bed_mm, [256.0; 3]);
+    assert!(stl.diagnostics.is_empty(), "{:?}", stl.diagnostics);
+    for ((_, min, max), was) in boxes(&stl).iter().zip(&drawn.solids) {
+        assert!(min[2].abs() < 1e-9, "{min:?}");
+        for a in 0..2 {
+            assert!((min[a] + max[a]).abs() < 1e-5, "{min:?} {max:?}");
+        }
+        for a in 0..3 {
+            assert!((max[a] - min[a] - was.size_mm[a]).abs() < 1e-5);
+        }
+    }
+    let bytes = std::fs::read(d.path().join("bed/shroud-part2.stl")).unwrap();
+    let z =
+        bytes[84..].as_chunks::<50>().0.iter().flat_map(|t| {
+            [20, 32, 44].map(|at| f32::from_le_bytes(t[at..at + 4].try_into().unwrap()))
+        });
+    assert_eq!(z.reduce(f32::min), Some(0.0));
+
+    // In one file they are beside each other, a gap apart.
+    let small = ExportFileIn {
+        bed: Some(["5 mm", "3 mm", "9 mm"].map(rw_units::QLength::text)),
+        ..print(ExportFormat::ThreeMf, "bed/")
+    };
+    let mf = export(&mut s, small).unwrap();
+    let [(_, _, first), (_, second, _)] = &boxes(&mf)[..] else {
+        panic!("{mf:?}");
+    };
+    assert!((second[0] - first[0] - rw_solid::plan::BED_GAP_MM).abs() < 1e-5);
+    assert!(second[2].abs() < 1e-9);
+    let codes: Vec<&str> = mf.diagnostics.iter().map(|d| d.code.as_str()).collect();
+    assert_eq!(codes, ["RW-W301", "RW-W301", "RW-W306"]);
+    assert!(mf.diagnostics[0].message.ends_with("along y"));
+
+    // Without one in the call, the bed is the project's.
+    write(&d, "rocketwright.toml", &{
+        let text = std::fs::read_to_string(d.path().join("rocketwright.toml")).unwrap();
+        format!("{text}\n[cad]\nbed = [\"200 mm\", \"3 mm\", \"200 mm\"]\n")
+    });
+    let stl = export(&mut s, print(ExportFormat::Stl, "bed/")).unwrap();
+    assert_eq!(stl.options.unwrap().bed_mm, [200.0, 3.0, 200.0]);
+    assert_eq!(stl.diagnostics.len(), 2);
+    // Where it was drawn it is not on a bed.
+    let out = export(&mut s, to(ExportFormat::Stl, "as/")).unwrap();
+    assert!(out.diagnostics.is_empty());
+
+    let e = export(&mut s, print(ExportFormat::Step, "bed/")).unwrap_err();
+    assert!(e.hint.unwrap().contains("stl or 3mf"));
+    let none = ExportFileIn {
+        bed: Some(["0 mm", "3 mm", "9 mm"].map(rw_units::QLength::text)),
+        ..print(ExportFormat::Stl, "bed/")
+    };
+    assert_eq!(
+        export(&mut s, none).unwrap_err().code,
+        ApiErrorCode::InvalidInput
+    );
+    // What was agreed to for one place is not agreed to for another.
+    let dry = ExportFileIn {
+        dry_run: true,
+        ..print(ExportFormat::Stl, "bed/")
+    };
+    let agreed = ExportFileIn {
+        approved: export(&mut s, dry).unwrap().approval,
+        ..to(ExportFormat::Stl, "bed/")
+    };
+    assert_eq!(
+        export(&mut s, agreed).unwrap_err().code,
+        ApiErrorCode::Conflict
+    );
+}
+
+/// The preview draws the solids that a dry run of the same request lists,
+/// where it has them, and leaves nothing behind.
+#[test]
+fn a_part_is_previewed_as_it_would_be_written() {
+    let (d, _, mut s) = with_shroud("tool-preview");
+    done(&mut s, "shroud", serde_json::from_str(TWO_BODIES).unwrap());
+    let place = [ExportPlacement::Design, ExportPlacement::Print];
+    for (format, placement) in [
+        (ExportFormat::Stl, Some(place[0])),
+        (ExportFormat::Stl, Some(place[1])),
+        (ExportFormat::ThreeMf, Some(place[1])),
+        (ExportFormat::Step, None),
+    ] {
+        let i = ExportFileIn {
+            part: Some("shroud".into()),
+            format,
+            placement,
+            dry_run: true,
+            ..ExportFileIn::default()
+        };
+        let p = s.part_preview_within(&i, EXPORT_PREVIEW_MAX_BYTES).unwrap();
+        assert!(p.svg.is_none() && !p.coarsened);
+        let dry = export(&mut s, i.clone()).unwrap();
+        let listed: Vec<_> = (p.solids.iter())
+            .map(|s| (s.name.clone(), s.min_mm, s.max_mm))
+            .collect();
+        assert_eq!(listed, boxes(&dry), "{format:?} {placement:?}");
+        for s in &p.solids {
+            let (min, max) = drawn(s);
+            for a in 0..3 {
+                assert!((min[a] - s.min_mm[a]).abs() < 1e-4, "{format:?} {min:?}");
+                assert!((max[a] - s.max_mm[a]).abs() < 1e-4, "{format:?} {max:?}");
+            }
+        }
+        // One that nothing fits is an error, not half an answer.
+        let e = s.part_preview_within(&i, 16 * 1024 + 100).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::InvalidInput, "{e:?}");
+    }
+
+    let flat = |format| ExportFileIn {
+        part: Some("shroud".into()),
+        format,
+        ..ExportFileIn::default()
+    };
+    let e = s.part_preview_within(&flat(ExportFormat::Svg), EXPORT_PREVIEW_MAX_BYTES);
+    assert!(e.unwrap_err().message.contains("not square"));
+    let gone = ExportFileIn {
+        part: Some("shrowd".into()),
+        ..flat(ExportFormat::Stl)
+    };
+    let e = s.part_preview_within(&gone, EXPORT_PREVIEW_MAX_BYTES);
+    assert_eq!(e.unwrap_err().code, ApiErrorCode::NotFound);
+    let sharp = json!([{ "op": "suppress_feature", "feature": "Round" }]);
+    done(&mut s, "shroud", sharp);
+    let p = s.part_preview_within(&flat(ExportFormat::Dxf), EXPORT_PREVIEW_MAX_BYTES);
+    let p = p.unwrap();
+    assert!(p.solids.is_empty() && p.svg.unwrap().matches("<path").count() == 2);
+
+    // A part that waits is built to be drawn, and the project is as it was.
+    let text = s_text(&disk(&d), "shroud").replace("20 mm", "26 mm");
+    hand_edit(&d, &mut s, "shroud", &text);
+    let (before, n) = (disk(&d), steps(&s).len());
+    let p = s.part_preview_within(&flat(ExportFormat::Stl), EXPORT_PREVIEW_MAX_BYTES);
+    assert_eq!(p.unwrap().solids.len(), 2);
+    assert_eq!((disk(&d), steps(&s).len()), (before, n));
+}
+
+/// The list says of each part what `part_get` says it is.
+#[test]
+fn the_list_has_the_revision_of_each_part() {
+    let (d, _, mut s) = with_shroud("tool-revision");
+    let listed = |s: &mut Session| match call(s, "part_list", json!({})).unwrap() {
+        Response::PartList(l) => l.parts[0].revision.clone(),
+        other => panic!("{other:?}"),
+    };
+    let was = listed(&mut s);
+    assert_eq!(was, Some(get(&mut s, "shroud").revision));
+    done(
+        &mut s,
+        "shroud",
+        json!([{ "op": "describe_part", "description": "x" }]),
+    );
+    let now = listed(&mut s);
+    assert_ne!(now, was);
+    assert_eq!(now, Some(get(&mut s, "shroud").revision));
+    let broken = s_text(&disk(&d), "shroud").replace("format = 1", "format = ");
+    write(&d, &file("shroud"), &broken);
+    let _ = s.sync_from_disk(Origin::Watcher);
+    assert_eq!(listed(&mut s), None);
+}
+
 /// The stand-in calls a part without a round edge a plate, with a round hole.
 #[test]
 fn a_flat_part_is_exported_as_a_drawing() {
@@ -893,7 +1098,8 @@ fn an_export_takes_what_applies_and_what_was_approved() {
         json!({ "format": "glb" }),
         json!({ "format": "stl", "components": ["fins"] }),
         json!({ "format": "stl", "merge": true }),
-        json!({ "format": "stl", "placement": "print" }),
+        json!({ "format": "step", "placement": "print" }),
+        json!({ "format": "stl", "min_wall": "1 mm" }),
         json!({ "format": "step", "tolerance": "0.1 mm" }),
         json!({ "format": "stl", "tolerance": "3 mm" }),
     ];

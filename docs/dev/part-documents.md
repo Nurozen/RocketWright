@@ -468,9 +468,13 @@ one step of the history.
   places one stands for it, with the document's own values. The rocket's hash
   says nothing of a part that no component places, so a dry run of a part is
   asked again after each step of the history; the approval is what guards the
-  write. `export.preview` refuses a part, so `partPreviews.ts` answers it from
-  the worker's meshes. The panel has no placement, bed or wall for a part: the
-  engine writes it where it was drawn and checks neither.
+  write. The engine lays a part on the bed when asked (`placement: print`, for
+  meshes; the worker writes the STEP, and it moves nothing) and compares it with
+  `bed`, or with the one of `[cad]`. It chooses no side to print on: down is
+  down in the drawing. `export_preview` answers for a part as for components
+  (`session/parts/preview.rs`) and files no row for it. The panel does not offer
+  the placement and the bed yet, and `partPreviews.ts` still draws the preview
+  from the worker's meshes, which are where the part was drawn.
 
 The Playwright specs `app/e2e/parts-*.spec.ts` and
 `fabricate-parts-electron.spec.ts` run with the stand-in worker that

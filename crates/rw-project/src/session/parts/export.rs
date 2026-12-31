@@ -1,12 +1,13 @@
-//! `export_file` of a custom part: the part by itself, where it was drawn,
-//! whether or not the rocket has it.
+//! `export_file` of a custom part: the part by itself, whether or not the
+//! rocket has it; where it was drawn, or laid on the printer's bed.
 //!
 //! STEP comes from the CAD worker, so it can be written by a build without the
 //! STEP backend that components need. STL and 3MF go through the same writers
 //! as a component's, from the worker's meshes. All of it is asked for before
 //! anything is written ([`super::ask`]), and a file is written the way every
 //! export is ([`export_parts::deliver`]). DXF and SVG are for a part that is a
-//! plate ([`super::flat`]).
+//! plate ([`super::flat`]). The app's preview is the same work without the
+//! files ([`super::preview`]).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -24,6 +25,8 @@ use rw_part::worker::{
     PartFormat, Plate,
 };
 use rw_solid::outline::Outline;
+use rw_solid::place::{Rest, bed_offsets, print_place};
+use rw_solid::tree::Bbox;
 use rw_solid::write::threemf::ThreeMfObject;
 use rw_solid::{ExportOptions, MeshSolid};
 
@@ -45,7 +48,7 @@ const FORMATS: [ExportFormat; 5] = [
     ExportFormat::Svg,
 ];
 
-fn is_drawing(f: ExportFormat) -> bool {
+pub(super) fn is_drawing(f: ExportFormat) -> bool {
     matches!(f, ExportFormat::Dxf | ExportFormat::Svg)
 }
 
@@ -58,7 +61,73 @@ enum Shape {
 }
 
 /// One for each triangle; none for a part whose document gives no looks.
-type Colors = Vec<[u8; 3]>;
+pub(super) type Colors = Vec<[u8; 3]>;
+
+/// How far each body is from where it was drawn, in the order of the bodies:
+/// first onto the bed, then in the file beside the others.
+pub(super) struct Laid {
+    rest: Vec<[f64; 3]>,
+    row: Vec<[f64; 3]>,
+}
+
+impl Laid {
+    /// `print`: each body rests on z = 0 with the side down that is down in the
+    /// drawing, in the middle of the bed, and those of one 3MF file in a row, as
+    /// typed components are.
+    pub(super) fn of(i: &ExportFileIn, bodies: &[BodyReport]) -> Result<Self, ApiError> {
+        let still = vec![[0.0; 3]; bodies.len()];
+        if i.placement != Some(ExportPlacement::Print) || is_drawing(i.format) {
+            return Ok(Self {
+                rest: still.clone(),
+                row: still,
+            });
+        }
+        let failed = |e: rw_solid::SolidError| export_parts::api_error(&e);
+        let mut rest = Vec::with_capacity(bodies.len());
+        for b in bodies {
+            let drawn = Bbox {
+                min: b.min,
+                max: b.max,
+            };
+            let place = print_place(Rest::AsBuilt, &drawn).map_err(failed)?;
+            rest.push(place.map(|row| row[3]));
+        }
+        let row = if i.format == ExportFormat::ThreeMf {
+            let boxes: Vec<Bbox> = (bodies.iter().zip(&rest))
+                .map(|(b, by)| Bbox {
+                    min: moved(b.min, *by),
+                    max: moved(b.max, *by),
+                })
+                .collect();
+            bed_offsets(&boxes).map_err(failed)?
+        } else {
+            still
+        };
+        Ok(Self { rest, row })
+    }
+
+    /// The box of the body `n` in the file.
+    pub(super) fn span(&self, n: usize, b: &BodyReport) -> [[f64; 3]; 2] {
+        [b.min, b.max].map(|p| moved(moved(p, self.rest[n]), self.row[n]))
+    }
+
+    /// Where the body `n` goes on the bed, in the end.
+    pub(super) fn by(&self, n: usize) -> [f64; 3] {
+        moved(self.rest[n], self.row[n])
+    }
+}
+
+fn moved(p: [f64; 3], by: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|a| p[a] + by[a] + 0.0)
+}
+
+/// The names of the solids of a part with `bodies` bodies.
+pub(super) fn solid_name(id: &str, bodies: usize, n: usize) -> String {
+    match bodies {
+        1 => id.to_owned(),
+        _ => format!("{id}-part{}", n + 1),
+    }
+}
 
 impl Session {
     pub(crate) fn export_part(&mut self, i: &ExportFileIn) -> Result<ExportOut, ApiError> {
@@ -68,6 +137,7 @@ impl Session {
         }
         let id = i.part.as_deref().unwrap_or_default();
         let chord = gate(i)?;
+        let options = options(i, chord, self.bed_mm())?;
         let target = export_path(i)?;
         let looked = self.look_now(id)?;
         let built =
@@ -75,7 +145,6 @@ impl Session {
         let name = self.document(id)?.name.clone();
 
         let flat = self.flat(i, &looked.request, &built)?;
-        let kept = || self.kept_meshes(&built).filter(|_| chord == MESH_CHORD_MM);
         let shape = if i.format == ExportFormat::Step {
             let format = PartFormat::Step {
                 product: name.clone(),
@@ -83,40 +152,17 @@ impl Session {
             let (said, bytes) = self.exported(looked.request, format)?;
             Shape::Step(said, bytes)
         } else if is_drawing(i.format) {
-            let plates = match flat.clone() {
-                Ok(plates) => plates,
-                Err(why) => {
-                    return Err(with_hint(
-                        err(
-                            ApiErrorCode::InvalidInput,
-                            format!("`{id}` has no flat outline to cut along: {why}"),
-                        ),
-                        "a plate has two flat sides and every edge square to them; export \
-                         another shape as stl, 3mf or step",
-                    ));
-                }
-            };
+            let plates = flat.clone().map_err(|why| not_flat(id, &why))?;
             let drawn = plates
                 .iter()
                 .map(|p| self.drawing(&looked.request, p, chord));
             Shape::Drawings(drawn.collect::<Result<_, _>>()?)
         } else {
-            let files = match kept() {
-                Some(files) => files,
-                None => {
-                    let format = PartFormat::Mesh { chord_mm: chord };
-                    let (said, bytes) = self.exported(looked.request, format)?;
-                    split(&built, &said, &bytes)?
-                }
-            };
-            let looks = land(self.document(id)?, &built.bodies, &built.named).looks;
-            let solids = built.bodies.iter().zip(&files);
-            let solids = solids.map(|(b, f)| solid(b, f, &looks));
-            Shape::Meshes(solids.collect::<Result<_, _>>()?)
+            Shape::Meshes(self.meshed(id, looked.request, &built, chord)?)
         };
-        let computed = files(i, id, (&self.model.name, &name), &built, chord, shape)?;
+        let names = (&*self.model.name, &*name);
+        let computed = files(i, id, names, &built, chord, options.bed_mm, shape)?;
 
-        let options = options(i, chord);
         // The rocket's hash says nothing of a part, so the digest does.
         let digest = {
             let plain = export_parts::options_digest(i, None, None, Some(&options));
@@ -134,6 +180,28 @@ impl Session {
         out.writable_formats = can.map(|f| f.format).collect();
         out.approval = Some(export_parts::approval(&hash, names, digest));
         Ok(out)
+    }
+
+    /// The bodies of the part `id` as the writers take them.
+    pub(super) fn meshed(
+        &mut self,
+        id: &str,
+        part: BuildPart,
+        built: &PartBuilt,
+        chord: f64,
+    ) -> Result<Vec<(MeshSolid, Colors)>, ApiError> {
+        let kept = (self.kept_meshes(built)).filter(|_| chord == MESH_CHORD_MM);
+        let files = match kept {
+            Some(files) => files,
+            None => {
+                let format = PartFormat::Mesh { chord_mm: chord };
+                let (said, bytes) = self.exported(part, format)?;
+                split(built, &said, &bytes)?
+            }
+        };
+        let looks = land(self.document(id)?, &built.bodies, &built.named).looks;
+        let solids = built.bodies.iter().zip(&files);
+        solids.map(|(b, f)| solid(b, f, &looks)).collect()
     }
 
     /// The plates a drawing of the part is made from, or why it has none. A dry
@@ -185,8 +253,19 @@ impl Session {
     }
 }
 
+pub(super) fn not_flat(id: &str, why: &str) -> ApiError {
+    with_hint(
+        err(
+            ApiErrorCode::InvalidInput,
+            format!("`{id}` has no flat outline to cut along: {why}"),
+        ),
+        "a plate has two flat sides and every edge square to them; export another shape as \
+         stl, 3mf or step",
+    )
+}
+
 /// Refuses what does not go with a custom part; the chord of its meshes.
-fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
+pub(super) fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
     let wrong = |message: String, hint: &str| {
         Err(with_hint(err(ApiErrorCode::InvalidInput, message), hint))
     };
@@ -198,9 +277,10 @@ fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
     }
     let step = i.format == ExportFormat::Step;
     let refused = (i.part_options().into_iter()).find(|o| match *o {
-        "part" => false,
+        "part" | "bed" => false,
         "tolerance" => step,
-        "placement" => i.placement != Some(ExportPlacement::Design),
+        // The worker writes it, and it turns and moves nothing.
+        "placement" => step && i.placement == Some(ExportPlacement::Print),
         "instances" => i.instances != Some(ExportInstances::One),
         _ => true,
     });
@@ -221,14 +301,14 @@ fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
         }
         Some("placement") => {
             return wrong(
-                "a custom part is written where it was drawn".to_owned(),
-                "leave `placement` out, and turn the part in the slicer",
+                "a STEP file has a custom part where it was drawn".to_owned(),
+                "leave `placement` out, or export stl or 3mf to print it",
             );
         }
         Some(o) => {
             return wrong(
                 format!("`{o}` does not apply to a custom part"),
-                "leave it out; `tolerance` is the one option, for every format but step",
+                "leave it out; `placement`, `bed` and `tolerance` are the options of one",
             );
         }
     }
@@ -245,10 +325,31 @@ fn gate(i: &ExportFileIn) -> Result<f64, ApiError> {
     Ok(chord)
 }
 
-fn options(i: &ExportFileIn, chord: f64) -> ExportOptionsUsed {
+/// `bed`: the project's, for a call that names none.
+fn options(i: &ExportFileIn, chord: f64, bed: [f64; 3]) -> Result<ExportOptionsUsed, ApiError> {
     let d = ExportOptions::default();
-    ExportOptionsUsed {
-        placement: ExportPlacement::Design,
+    let bed_mm = match &i.bed {
+        None => bed,
+        Some(sides) => {
+            let mut bed = [0.0; 3];
+            for (to, side) in bed.iter_mut().zip(sides) {
+                let metres = export_parts::optional_length(Some(side), "bed")?;
+                *to = six(metres.unwrap_or_default() * 1000.0);
+            }
+            if !bed.iter().all(|v| v.is_finite() && *v > 0.0) {
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::InvalidInput,
+                        "every side of the bed must be more than 0 mm",
+                    ),
+                    "give the printer's size, such as [\"256 mm\", \"256 mm\", \"256 mm\"]",
+                ));
+            }
+            bed
+        }
+    };
+    Ok(ExportOptionsUsed {
+        placement: i.placement.unwrap_or(ExportPlacement::Design),
         tolerance_mm: match i.format {
             ExportFormat::Step => 0.0,
             _ => chord,
@@ -259,9 +360,9 @@ fn options(i: &ExportFileIn, chord: f64) -> ExportOptionsUsed {
         merge: false,
         include_children: false,
         min_wall_mm: d.min_wall_mm,
-        bed_mm: d.bed_mm,
+        bed_mm,
         assembly: false,
-    }
+    })
 }
 
 /// `round`: why there is no drawing of the part.
@@ -337,7 +438,7 @@ fn solid(b: &BodyReport, file: &[u8], looks: &[PartLook]) -> Result<(MeshSolid, 
         triangles,
         volume: b.volume,
         area: b.area,
-        bbox: rw_solid::tree::Bbox {
+        bbox: Bbox {
             min: b.min,
             max: b.max,
         },
@@ -354,6 +455,7 @@ fn files(
     names: (&str, &str),
     built: &PartBuilt,
     tolerance: f64,
+    bed_mm: [f64; 3],
     shape: Shape,
 ) -> Result<Computed, ApiError> {
     let (project, part) = names;
@@ -371,10 +473,7 @@ fn files(
         files.push(FileBytes { name, bytes });
     };
     let several = built.bodies.len() > 1;
-    let named = |n: usize| match several {
-        true => format!("{id}-part{}", n + 1),
-        false => id.to_owned(),
-    };
+    let named = |n: usize| solid_name(id, built.bodies.len(), n);
     match shape {
         Shape::Step(said, bytes) => {
             let s = &built.summary;
@@ -415,12 +514,33 @@ fn files(
                 }
             }
         }
-        Shape::Meshes(solids) => {
-            for (n, (b, (m, _))) in built.bodies.iter().zip(&solids).enumerate() {
+        Shape::Meshes(mut solids) => {
+            let laid = Laid::of(i, &built.bodies)?;
+            for (n, (b, (m, _))) in built.bodies.iter().zip(&mut solids).enumerate() {
+                let [min, max] = laid.span(n, b);
                 out.solids.push(ExportedSolid {
                     triangles: Some(m.triangles.len() as u64),
-                    ..told(named(n), b.volume, b.min, b.max)
+                    ..told(named(n), b.volume, min, max)
                 });
+                let by = laid.rest[n];
+                for p in &mut m.positions {
+                    *p = moved(*p, by);
+                }
+                m.bbox = Bbox {
+                    min: moved(b.min, by),
+                    max: moved(b.max, by),
+                };
+            }
+            if i.placement == Some(ExportPlacement::Print) {
+                out.diagnostics = (out.solids.iter())
+                    .filter_map(|s| rw_solid::diag::too_big(&s.name, None, s.size_mm, bed_mm))
+                    .collect();
+                if let ([first, .., last], ExportFormat::ThreeMf) = (&*out.solids, i.format) {
+                    let long = last.max_mm[0] - first.min_mm[0];
+                    let file = format!("{id}.3mf");
+                    let row = rw_solid::diag::bed_row(&file, None, solids.len(), long, bed_mm);
+                    out.diagnostics.extend(row);
+                }
             }
             let failed = |e: rw_solid::SolidError| {
                 let mut e = export_parts::api_error(&e);
@@ -445,10 +565,11 @@ fn files(
                     })
                     .collect();
                 let listed: Vec<ThreeMfObject<'_>> = (objects.iter().zip(&solids))
-                    .map(|(name, (solid, colors))| ThreeMfObject {
+                    .zip(&laid.row)
+                    .map(|((name, (solid, colors)), row)| ThreeMfObject {
                         name,
                         solid,
-                        offset_mm: [0.0; 3],
+                        offset_mm: *row,
                         colors,
                     })
                     .collect();

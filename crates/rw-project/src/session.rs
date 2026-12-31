@@ -2076,7 +2076,7 @@ pub use parts::{
     EditInfo, PartFiller, PartPicture, PartState, Preflight, RocketLook, RocketPicture, Scene,
     asked_for_something_else, builds_parts, edit_part_shared, execute_answered,
     execute_json_shared, execute_shared, fill_parts_shared, part_help, part_picture_shared,
-    rocket_look_shared,
+    part_preview_shared, rocket_look_shared,
 };
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 

@@ -822,7 +822,8 @@ pub struct ExportFileIn {
     pub components: Vec<String>,
     /// A custom part of the project (`part_list`) to export by itself, whether
     /// or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
-    /// it is flat, where it was drawn, with no component selected. A STEP file has the part's exact surfaces,
+    /// it is flat, with no component selected. It is written where it was drawn
+    /// unless `placement` is `print`. A STEP file has the part's exact surfaces,
     /// also where this build cannot write STEP for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
@@ -842,8 +843,10 @@ pub struct ExportFileIn {
     /// Default `one`. A custom part (`part`) is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instances: Option<ExportInstances>,
-    /// Default `print` for components; a custom part (`part`) is always
-    /// written where it was drawn, `design`.
+    /// Default `print` for components, `design` for a custom part (`part`):
+    /// where it was drawn. `print` lays each body of a custom part on the bed
+    /// with the side down that is down (-Z) in the drawing, in an `stl` or a
+    /// `3mf`; its `step` file is always `design`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placement: Option<ExportPlacement>,
     /// Largest distance between a curved surface and its facets, e.g.
@@ -863,7 +866,8 @@ pub struct ExportFileIn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_wall: Option<QLength>,
     /// Printer bed `[x, y, z]`; a solid larger than it in `print` placement
-    /// is reported as a warning. Default `"256 mm"` each way.
+    /// is reported as a warning. Default `"256 mm"` each way; for a custom part
+    /// (`part`) `bed` of `[cad]` in `rocketwright.toml`, when it is there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bed: Option<[QLength; 3]>,
     /// Compute the export and return the full result, but write nothing.

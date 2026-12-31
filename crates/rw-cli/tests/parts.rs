@@ -357,7 +357,7 @@ fn the_help_of_export_has_the_defaults_of_a_part() {
     let used = stdout_json(&rw_ok(&p.0, &args))["options"].clone();
     assert_eq!(used["placement"], "design");
     assert!(
-        help.contains("always where it was drawn (`design`)"),
+        help.contains("is where it was drawn (`design`) unless `print` is given"),
         "{help}"
     );
     let tolerance = format!("{}mm for a custom part", used["tolerance_mm"]);
@@ -923,4 +923,26 @@ fn an_edit_beside_older_errors_says_why_it_exits_1() {
         text.contains(r#"{ "edge": "...", "label": "..." }"#),
         "{text}"
     );
+}
+
+/// The app's preview of a part: the sidecar has it built without holding up
+/// the project, and nothing is written.
+#[test]
+fn a_part_is_previewed_for_the_app() {
+    let p = project_with_tube();
+    let before = files(&p.0);
+    let mut s = sidecar(&p.0, &worker());
+    let ask = json!({ "format": "stl", "part": "tube", "placement": "print" });
+    let shown = s.rpc.ok("export_preview", ask.clone());
+    let mut dry = ask;
+    dry["dry_run"] = json!(true);
+    let dry = s.rpc.ok("export_file", dry);
+    let solid = &shown["solids"][0];
+    for key in ["name", "min_mm", "max_mm"] {
+        assert_eq!(solid[key], dry["solids"][0][key], "{key}");
+    }
+    assert_eq!(solid["min_mm"][2], 0.0);
+    assert_eq!(dry["options"]["placement"], "print");
+    assert!(s.stop().success());
+    assert_eq!(files(&p.0), before);
 }

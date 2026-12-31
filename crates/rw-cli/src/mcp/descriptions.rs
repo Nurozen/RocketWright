@@ -169,7 +169,9 @@ fn when(name: &str) -> &'static str {
              no components, stl and 3mf hold the whole rocket: every part a closed solid in mm where \
              the model puts it, cuts and fin-tab slots applied, parts with no solid listed in \
              skipped. A custom part (the part_list tool) is exported by itself with part (its id) and no \
-             components, as stl, 3mf or step, or dxf or svg when it is flat, where it was drawn; in the rocket or not. assembly: true writes one step \
+             components, as stl, 3mf or step, or dxf or svg when it is flat, in the rocket or not. It is \
+             written where it was drawn; placement: print lays it on the printer's bed for stl and 3mf \
+             and warns when it is larger than bed. assembly: true writes one step \
              file of the components (or of the whole rocket), custom parts among them, each solid named \
              after its component and where the rocket has it: use it to look at how things go together \
              in another CAD program. dry_run computes the export and returns its files, sizes and warnings without \
@@ -178,8 +180,8 @@ fn when(name: &str) -> &'static str {
         }
         "part_list" => {
             "List the custom parts of the project (parts/<id>.part.toml, solids made of features such as \
-             extrude, hole and fillet) with the state, size and volume of each, and which parts are made \
-             with which. Reads only; nothing is built."
+             extrude, hole and fillet) with the state, revision, size and volume of each, and which parts \
+             are made with which. Reads only; nothing is built."
         }
         "part_get" => {
             "Read one custom part: its parameters with the values they come to, its features in order \

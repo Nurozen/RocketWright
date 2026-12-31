@@ -6,6 +6,7 @@
       {
         "id": "shroud",
         "name": "Camera shroud",
+        "revision": "a83a196c2f6bdbec0f4f3095b457bc36068643bb903c8fcb02effbb34bd80e8c",
         "state": "current",
         "features": 3,
         "numbers": {

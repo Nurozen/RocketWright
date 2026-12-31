@@ -234,7 +234,7 @@ enum Cmd {
     /// Export: `rw export ork|rasp|glb|stl|3mf|csv <path>` (the whole rocket: STL and 3MF
     /// as closed solids in mm; csv needs --run), or parts for fabrication:
     /// `rw export stl|3mf|step|dxf|svg <path> --component <id>`; a custom part:
-    /// `rw export stl|3mf|step <path> --part <id>`.
+    /// `rw export stl|3mf|step|dxf|svg <path> --part <id>`.
     Export {
         format: String,
         /// Output file; a folder (existing, or ending in `/`) when a part
@@ -251,8 +251,8 @@ enum Cmd {
         /// Export this component as a part, a closed solid in mm (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
-        /// Export this custom part by itself, where it was drawn (stl, 3mf, step;
-        /// dxf and svg when it is flat).
+        /// Export this custom part by itself (stl, 3mf, step; dxf and svg when it
+        /// is flat).
         #[arg(long, value_name = "ID", conflicts_with = "components")]
         part: Option<String>,
         /// One STEP file of the components, or of the whole rocket: every solid by
@@ -270,7 +270,9 @@ enum Cmd {
         #[arg(long, value_name = "one|all", value_parser = ["one", "all"])]
         instances: Option<String>,
         /// Of components: on the printer bed (default), or in the rocket's own
-        /// frame. A custom part (--part) is always where it was drawn (`design`).
+        /// frame. A custom part (--part) is where it was drawn (`design`) unless
+        /// `print` is given, for stl and 3mf: it then lies on the bed the way it
+        /// was drawn.
         #[arg(long, value_name = "print|design", value_parser = ["print", "design"])]
         placement: Option<String>,
         /// Largest gap between a curve and its facets, for all but step (default
@@ -278,7 +280,7 @@ enum Cmd {
         #[arg(long, value_name = "LENGTH")]
         tolerance: Option<String>,
         /// Do not cut fin-tab slots into the parent. Not for a custom part
-        /// (--part), nor are --slot-clearance, --min-wall and --bed.
+        /// (--part), nor are --slot-clearance and --min-wall.
         #[arg(long)]
         no_tab_slots: bool,
         /// Clearance on each side of a tab slot (default 0).
@@ -287,7 +289,8 @@ enum Cmd {
         /// Warn about walls thinner than this (default 0.8mm).
         #[arg(long, value_name = "LENGTH")]
         min_wall: Option<String>,
-        /// Printer bed; warn about solids larger than it (default 256mm,256mm,256mm).
+        /// Printer bed; warn about solids larger than it in print placement
+        /// (default 256mm,256mm,256mm; for a custom part, the project's [cad] bed).
         #[arg(long, value_name = "X,Y,Z")]
         bed: Option<String>,
         /// Compute the export and report it without writing.

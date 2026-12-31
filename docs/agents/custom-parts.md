@@ -408,6 +408,9 @@ bed = ["256 mm", "256 mm", "256 mm"]
 Say which of the three you looked at. If one could not be checked, say that
 too.
 
+To print a part, export_file with `"placement": "print"` lays an `stl` or `3mf`
+of it on the bed, the side down that is down in the drawing.
+
 To give all of it to somebody who works in another CAD program, export it as one
 STEP file: export_file with `{"format": "step", "assembly": true, "path":
 "exports/rocket.step"}`, and `components` for a section. Every part is a solid

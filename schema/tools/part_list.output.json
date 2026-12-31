@@ -25,6 +25,13 @@
         "name": {
           "type": "string"
         },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The one `part_get` gives: another when the part's document or what it is\nbuilt as is another. Absent for `unreadable`."
+        },
         "state": {
           "$ref": "#/$defs/PartBuildState",
           "description": "`current`: built as it is now. `pending`, `building`: changed since; a\nworker builds it in the background. `failed`: the worker gave up on it.\n`cyclic`: it is made from itself. `differs`: another CAD version built\nit and this one makes something else of it. `unreadable`: its file has\nerrors."

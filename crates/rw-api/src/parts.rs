@@ -117,6 +117,10 @@ pub struct PartEntry {
     /// The part's id: its file is `parts/<id>.part.toml`.
     pub id: String,
     pub name: String,
+    /// The one `part_get` gives: another when the part's document or what it is
+    /// built as is another. Absent for `unreadable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     /// `current`: built as it is now. `pending`, `building`: changed since; a
     /// worker builds it in the background. `failed`: the worker gave up on it.
     /// `cyclic`: it is made from itself. `differs`: another CAD version built

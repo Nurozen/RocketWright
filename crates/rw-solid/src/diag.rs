@@ -381,30 +381,9 @@ pub fn export_warnings(
     // RW-W301.
     if o.placement == Placement::Print && !outline {
         for (solid, f) in plan.solids.iter().zip(facts) {
-            let over: Vec<&str> = ["x", "y", "z"]
-                .into_iter()
-                .zip(f.size_mm.iter().zip(&o.bed_mm))
-                .filter(|(_, (size, bed))| **size > **bed + 1.0e-6)
-                .map(|(axis, _)| axis)
-                .collect();
-            if !over.is_empty() {
-                out.diagnostics.push(
-                    warning(
-                        W_TOO_BIG,
-                        solid.component_ids.first().map(String::as_str),
-                        format!(
-                            "`{}` is {} mm, larger than the {} mm bed along {}",
-                            solid.name,
-                            size_text(f.size_mm),
-                            size_text(o.bed_mm),
-                            over.join(" and ")
-                        ),
-                    )
-                    .with_hint(
-                        "pass bed with your printer's size, or split the part in the model; the file is written anyway",
-                    ),
-                );
-            }
+            let id = solid.component_ids.first().map(String::as_str);
+            out.diagnostics
+                .extend(too_big(&solid.name, id, f.size_mm, o.bed_mm));
         }
     }
 
@@ -541,34 +520,70 @@ pub fn export_warnings(
                     }))
                 });
             let Some((lo, hi)) = row else { continue };
-            let length = hi - lo;
-            if length > o.bed_mm[0] + 1.0e-6 {
-                let first = file
-                    .solids
-                    .first()
-                    .and_then(|&k| plan.solids.get(k))
-                    .and_then(|s| s.component_ids.first())
-                    .map(String::as_str);
-                out.diagnostics.push(
-                    warning(
-                        W_BED_ROW,
-                        first,
-                        format!(
-                            "the {} solids of {} lie in one row {} mm long along X, longer than the {} mm bed",
-                            file.solids.len(),
-                            file.name,
-                            mm_text(length),
-                            size_text(o.bed_mm)
-                        ),
-                    )
-                    .with_hint(
-                        "pass bed with your printer's size, move some parts to the next plate in your slicer, or export fewer parts per file; the file is written anyway",
-                    ),
-                );
-            }
+            let first = file
+                .solids
+                .first()
+                .and_then(|&k| plan.solids.get(k))
+                .and_then(|s| s.component_ids.first())
+                .map(String::as_str);
+            let row = bed_row(&file.name, first, file.solids.len(), hi - lo, o.bed_mm);
+            out.diagnostics.extend(row);
         }
     }
     out
+}
+
+/// `RW-W301` for a solid as large as `size_mm`, when `bed_mm` is smaller.
+/// cite: n/a export warnings, rule table of R6.2
+#[must_use]
+pub fn too_big(
+    name: &str,
+    component: Option<&str>,
+    size_mm: [f64; 3],
+    bed_mm: [f64; 3],
+) -> Option<Diagnostic> {
+    let over: Vec<&str> = ["x", "y", "z"]
+        .into_iter()
+        .zip(size_mm.iter().zip(&bed_mm))
+        .filter(|(_, (size, bed))| **size > **bed + 1.0e-6)
+        .map(|(axis, _)| axis)
+        .collect();
+    if over.is_empty() {
+        return None;
+    }
+    let message = format!(
+        "`{name}` is {} mm, larger than the {} mm bed along {}",
+        size_text(size_mm),
+        size_text(bed_mm),
+        over.join(" and ")
+    );
+    Some(warning(W_TOO_BIG, component, message).with_hint(
+        "pass bed with your printer's size, or split the part in the model; the file is written anyway",
+    ))
+}
+
+/// `RW-W306` for the `solids` of `file` in a row `length_mm` long, when that is
+/// longer than the bed.
+/// cite: n/a export warnings, rule table of R6.2
+#[must_use]
+pub fn bed_row(
+    file: &str,
+    component: Option<&str>,
+    solids: usize,
+    length_mm: f64,
+    bed_mm: [f64; 3],
+) -> Option<Diagnostic> {
+    if length_mm <= bed_mm[0] + 1.0e-6 {
+        return None;
+    }
+    let message = format!(
+        "the {solids} solids of {file} lie in one row {} mm long along X, longer than the {} mm bed",
+        mm_text(length_mm),
+        size_text(bed_mm)
+    );
+    Some(warning(W_BED_ROW, component, message).with_hint(
+        "pass bed with your printer's size, move some parts to the next plate in your slicer, or export fewer parts per file; the file is written anyway",
+    ))
 }
 
 /// The share of a solid's mesh volume by which a STEP solid's volume may

@@ -130,6 +130,7 @@ impl Session {
                 PartEntry {
                     id: id.to_owned(),
                     name: doc.name.clone(),
+                    revision: self.part_revision(id),
                     state,
                     state_message,
                     features: doc.features.len() as u32,
@@ -151,6 +152,7 @@ impl Session {
                     .store
                     .part(id)
                     .map_or_else(|| id.to_owned(), |d| d.name.clone()),
+                revision: None,
                 state,
                 state_message,
                 features: 0,

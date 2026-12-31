@@ -2277,7 +2277,8 @@ export interface ExportFileIn {
   /**
    * A custom part of the project (`part_list`) to export by itself, whether
    * or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
-   * it is flat, where it was drawn, with no component selected. A STEP file has the part's exact surfaces,
+   * it is flat, with no component selected. It is written where it was drawn
+   * unless `placement` is `print`. A STEP file has the part's exact surfaces,
    * also where this build cannot write STEP for components.
    */
   part?: string | null;
@@ -2302,8 +2303,10 @@ export interface ExportFileIn {
    */
   instances?: ExportInstances | null;
   /**
-   * Default `print` for components; a custom part (`part`) is always
-   * written where it was drawn, `design`.
+   * Default `print` for components, `design` for a custom part (`part`):
+   * where it was drawn. `print` lays each body of a custom part on the bed
+   * with the side down that is down (-Z) in the drawing, in an `stl` or a
+   * `3mf`; its `step` file is always `design`.
    */
   placement?: ExportPlacement | null;
   /**
@@ -2328,7 +2331,8 @@ export interface ExportFileIn {
   min_wall?: (string | 0) | null;
   /**
    * Printer bed `[x, y, z]`; a solid larger than it in `print` placement
-   * is reported as a warning. Default `"256 mm"` each way.
+   * is reported as a warning. Default `"256 mm"` each way; for a custom part
+   * (`part`) `bed` of `[cad]` in `rocketwright.toml`, when it is there.
    *
    * @minItems 3
    * @maxItems 3
@@ -4353,6 +4357,11 @@ export interface PartEntry {
    */
   id: string;
   name: string;
+  /**
+   * The one `part_get` gives: another when the part's document or what it is
+   * built as is another. Absent for `unreadable`.
+   */
+  revision?: string | null;
   /**
    * `current`: built as it is now. `pending`, `building`: changed since; a
    * worker builds it in the background. `failed`: the worker gave up on it.

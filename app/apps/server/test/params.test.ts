@@ -16,6 +16,7 @@ const projectId = "p1";
 const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] = [
   ["export.file", exportFileArgs, { projectId, format: "stl", path: "exports/", components: ["fins"], dry_run: true }],
   ["export.preview", exportPreviewArgs, { projectId, format: "stl", components: ["fins"], path: "exports/", dry_run: true }],
+  ["export.preview", exportPreviewArgs, { projectId, format: "3mf", part: "sled", placement: "print", bed: ["256 mm", "256 mm", "256 mm"], dry_run: true }],
   ["project.create", projectCreateArgs, { name: "Rocket", location: "/tmp", template: "sample" }],
   ["library.search", libraryQuery, { projectId, kind: "preset", limit: 10 }],
   ["motor.thrustcurveSearch", thrustcurveSearchQuery, { projectId, query: "C6" }],
