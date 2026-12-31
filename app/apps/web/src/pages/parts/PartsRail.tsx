@@ -67,8 +67,15 @@ function Parameters({ store, doc }: { store: AppStore; doc: PartDoc | null }) {
   );
 }
 
+/** "20 mm" as a field and its unit; anything else (an expression, a count) as it is written. */
+export function splitValue(value: string): { number: string; unit: string } {
+  const m = /^(-?[\d.]+)\s*([a-z°%²³/]+)$/i.exec(value);
+  return m === null ? { number: value, unit: "" } : { number: m[1]!, unit: m[2]! };
+}
+
 function ParamRow({ store, part, param }: { store: AppStore; part: string; param: PartDoc["params"][number] }) {
   const value = String(param.value);
+  const { number, unit } = splitValue(value);
   const [text, setText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
@@ -81,13 +88,14 @@ function ParamRow({ store, part, param }: { store: AppStore; part: string; param
       alive.current = false;
     };
   }, []);
-  const changed = text !== null && text.trim() !== value;
+  /** What was typed; a bare number is in the unit beside it. */
+  const typed = text === null ? value : unit !== "" && /^-?[\d.]+$/.test(text.trim()) ? `${text.trim()} ${unit}` : text.trim();
+  const changed = text !== null && typed !== value;
   const commit = (): string | null => {
     if (!changed) {
       setText(null);
       return null;
     }
-    const typed = text.trim();
     if (typed === "") {
       setError("Give a value, such as 20 mm.");
       return `${param.name} needs a value.`;
@@ -115,33 +123,36 @@ function ParamRow({ store, part, param }: { store: AppStore; part: string; param
         {param.name}
       </th>
       <td className="rw-params__value">
-        <input
-          ref={input}
-          className="rw-params__input"
-          data-testid="parts.param.value"
-          aria-label={param.name}
-          aria-invalid={error !== null ? true : undefined}
-          aria-describedby={error !== null ? errorId : undefined}
-          title={paramHint(param)}
-          value={text ?? value}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(e) => setText(e.currentTarget.value)}
-          onFocus={(e) => e.currentTarget.select()}
-          onBlur={() => {
-            if (windowLostFocus()) return;
-            if (!escaped.current) commit();
-            escaped.current = false;
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") e.currentTarget.blur();
-            else if (e.key === "Escape") {
-              escaped.current = true;
-              discard();
-              e.currentTarget.blur();
-            }
-          }}
-        />
+        <span className="rw-params__box">
+          <input
+            ref={input}
+            className="rw-params__input"
+            data-testid="parts.param.value"
+            aria-label={param.name}
+            aria-invalid={error !== null ? true : undefined}
+            aria-describedby={error !== null ? errorId : undefined}
+            title={paramHint(param)}
+            value={text ?? number}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(e) => setText(e.currentTarget.value)}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={() => {
+              if (windowLostFocus()) return;
+              if (!escaped.current) commit();
+              escaped.current = false;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+              else if (e.key === "Escape") {
+                escaped.current = true;
+                discard();
+                e.currentTarget.blur();
+              }
+            }}
+          />
+          {unit !== "" && (text === null || typed !== text.trim()) && <span className="rw-params__unit">{unit}</span>}
+        </span>
         {error !== null && (
           <span id={errorId} className="rw-params__error" role="alert" data-testid="parts.param.error">
             <DiagnosticText text={error} />

@@ -67,7 +67,7 @@ export function sliderStep(span: number): number {
 }
 
 export function PartView({ store, httpBase, projectId, entry, doc, docError, ui, meshDeps }: PartViewProps) {
-  const { section, pose, measure } = usePartsUi(ui);
+  const { section, pose, measure, why } = usePartsUi(ui);
   const dialog = useAppState(store, (s) => s.parts.dialog);
   const bar = useAppState(store, (s) => s.parts.bar);
   const rolled = useAppState(store, (s) => s.parts.rolled);
@@ -235,6 +235,13 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     return featureHandle({ dialog, doc, base: model.bodies as readonly PartBodyMesh[], made, units });
   }, [dialog, doc, model, shape, units]);
 
+  const [making, setMaking] = useState(false);
+  const build = async (): Promise<void> => {
+    setMaking(true);
+    await store.getState().parts.buildHere(entry.id);
+    setMaking(false);
+  };
+
   const fit = useCallback(() => {
     viewRef.current?.fitView();
   }, []);
@@ -327,6 +334,12 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
       </div>
       <ViewCube basis={basis} onView={ui.look} />
       <div className="rw-part-view__foot">
+        {why !== null && (
+          <p className="rw-part-view__note rw-part-view__why" data-testid="parts.view.why" role="status">
+            <Icon name="info" size={18} />
+            {why}
+          </p>
+        )}
         {(state === "building" || (state === "loading" && dialog === null)) && (
           <p className="rw-part-view__note" role="status">
             <Icon name="spinner" size={18} className="rw-spin" />
@@ -348,7 +361,11 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
         {elsewhere && error === null && (
           <p className="rw-part-view__note" data-testid="parts.view.elsewhere" role="status">
             <Icon name="info" size={18} />
-            This part was built on another computer, so its numbers are known here and its shape is not.
+            <span>This part was built on another computer, so its numbers are known here and its shape is not.</span>
+            <button type="button" className="rw-button rw-button--small rw-part-view__build" data-testid="parts.view.build" disabled={making} onClick={() => void build()}>
+              {making && <Icon name="spinner" size={14} className="rw-spin" />}
+              {making ? "Building" : "Build it here"}
+            </button>
           </p>
         )}
         {state === "disabled" && (

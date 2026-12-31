@@ -381,6 +381,8 @@ export interface PartsSlice extends PartFeatures {
   setPicks(what: readonly Topo[]): void;
   /** Lets go of every pick and of the chosen feature. */
   clearSelection(): void;
+  /** Makes the shape of a part that was built on another computer here; false when it could not be, and `problem` says why. */
+  buildHere(id: string): Promise<boolean>;
   /** The session's measurement, or why there is none. Nothing is written. */
   measure(id: string, what: Omit<schema.PartMeasureIn, "part">): Promise<schema.PartMeasureOut | { error: string }>;
   dismissProblem(): void;

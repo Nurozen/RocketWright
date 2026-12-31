@@ -5,6 +5,7 @@ import type { AppState, DeepReadonly, ProjectSlice, SliceCtx } from "../types.ts
 import { DEFAULT_LENGTH_UNIT, isLengthUnit, manifestDisplayUnits, MANIFEST } from "../displayUnits.ts";
 import { handshake, loadWasm } from "../wasm.ts";
 import { onEmbedThreads, onLecturnSwitch } from "./chat.ts";
+import { withPartNames } from "../partNames.ts";
 import { followRerun, rowKey } from "./runs.ts";
 
 /** Freezes `v` and everything reachable from it (the mirror is never edited in place). */
@@ -127,7 +128,8 @@ function share(prev: unknown, v: unknown): unknown {
  * `project.subscribe` with the same snapshot, so without sharing every key
  * would churn on connect (FLK2), and a resync would re-render every selector.
  */
-export function applySnapshot(ctx: SliceCtx, snap: ProjectSnapshot): void {
+export function applySnapshot(ctx: SliceCtx, sent: ProjectSnapshot): void {
+  const snap = withPartNames(sent);
   const prev = ctx.get().project.snapshot;
   let snapshot: DeepReadonly<ProjectSnapshot>;
   if (prev === null) {
@@ -158,7 +160,8 @@ export function applyPatch(ctx: SliceCtx, patch: ProjectPatch): void {
   const prev = ctx.get().project.snapshot;
   if (prev === null) return;
   const next = { ...prev } as Record<string, unknown>;
-  for (const [k, v] of Object.entries(patch)) {
+  const named = patch.evaluated === undefined ? patch : { ...patch, evaluated: withPartNames({ evaluated: patch.evaluated, files: patch.files ?? (prev.files as ProjectSnapshot["files"]) }).evaluated };
+  for (const [k, v] of Object.entries(named)) {
     if (k === "projectId" || v === undefined) continue;
     next[k as SnapshotKey] = share(next[k], v);
   }

@@ -7,12 +7,13 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { Icon } from "../../shell/Icon.tsx";
 import { NO_RAIL_MATCHES } from "../../shell/railSearch.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
-import { Menu } from "../../ui/Menu.tsx";
+import { Menu, MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
 import { restingEnd, restingScroll, useScrollCue } from "../../ui/scrollCue.ts";
 import { useAgentWork } from "./AgentSteps.tsx";
 import { explain } from "./featureText.ts";
 import { barMenu, featureMenu } from "./featureMenu.tsx";
 import { kindIcon, kindLabel, matchingFeatures, type PartDoc, type PartFeature } from "./model.ts";
+import { startable } from "./PartsToolbar.tsx";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
 import { useRowDrag } from "./useRowDrag.ts";
 
@@ -50,6 +51,8 @@ export const failure = (f: PartFeature, doc: PartDoc): string => explain(f, { fi
 export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStore; ui: PartsUi; doc: PartDoc | null; folded: boolean; onFold: (folded: boolean) => void }) {
   const selected = useAppState(store, (s) => s.parts.feature);
   const dialog = useAppState(store, (s) => s.parts.dialog);
+  const kinds = useAppState(store, (s) => s.parts.kinds);
+  const busy = useAppState(store, (s) => s.parts.busy);
   const bar = useAppState(store, (s) => s.parts.bar);
   const rolling = useAppState(store, (s) => s.parts.rolling);
   const { madeBy, overBy, renaming } = usePartsUi(ui);
@@ -243,6 +246,9 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
             <button type="button" className="rw-icon-button" data-testid="parts.features.filter" aria-label="Filter features" title="Filter features" aria-pressed={query !== null} onClick={() => setQuery((q) => (q === null ? "" : null))}>
               <Icon name="filter" size={18} />
             </button>
+            <MenuButton label="New feature" testId="parts.features.new" className="rw-icon-button" items={startable((kinds ?? []).map((k) => k.name)).map((k): MenuEntry => ({ id: k, label: kindLabel(k), icon: <Icon name={kindIcon(k)} size={18} />, disabled: doc === null || busy || dialog !== null, onSelect: () => void store.getState().parts.newFeature(k) }))}>
+              <Icon name="plus" size={18} />
+            </MenuButton>
           </>
         )}
         <button type="button" className="rw-icon-button" data-testid="parts.fold" aria-label={folded ? "Unfold the panels" : "Fold the panels"} title={folded ? "Unfold the panels" : "Fold the panels"} aria-expanded={!folded} onClick={() => onFold(!folded)}>

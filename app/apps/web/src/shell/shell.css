@@ -205,8 +205,9 @@ h2 {
   white-space: nowrap;
 }
 
+/* Pointed at, and still not as bright as the page that is open. */
 .rw-tab:hover {
-  color: var(--rw-text-primary);
+  color: color-mix(in srgb, var(--rw-text-primary) 45%, var(--rw-text-secondary));
 }
 
 .rw-tab[aria-selected="true"] {

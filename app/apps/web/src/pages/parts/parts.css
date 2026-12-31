@@ -266,6 +266,20 @@
   line-height: 18px;
 }
 
+.rw-part-view__why {
+  padding: 6px 12px 6px 10px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+.rw-part-view__build {
+  flex: none;
+  margin: -4px 0;
+  pointer-events: auto;
+}
+
 .rw-part-view__note[data-tone="danger"] {
   color: var(--rw-danger);
 }
@@ -342,6 +356,13 @@
   font: var(--rw-font-weight-strong) 12px var(--rw-font-sans);
 }
 
+/* In the corner, where a part in view leaves room. */
+.rw-part-view > .rw-menu-button {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+}
+
 .rw-view-cube__menu {
   display: inline-flex;
   align-items: center;
@@ -354,6 +375,10 @@
   color: var(--rw-text-secondary);
   font: inherit;
   cursor: pointer;
+}
+
+.rw-part-view:has(> .rw-section-bar) > .rw-menu-button {
+  bottom: 64px;
 }
 
 .rw-view-cube__menu:hover,
@@ -521,18 +546,10 @@
   table-layout: fixed;
 }
 
-.rw-params__row {
-  border-bottom: var(--rw-hairline) solid var(--rw-line);
-}
-
-.rw-params__row:first-child {
-  border-top: var(--rw-hairline) solid var(--rw-line);
-}
-
 .rw-params__name {
-  width: 56%;
+  width: 50%;
   overflow: hidden;
-  padding: 0;
+  padding: 0 8px 0 0;
   color: var(--rw-text-primary);
   font-weight: var(--rw-font-weight-regular);
   text-align: left;
@@ -547,34 +564,44 @@
   text-align: right;
 }
 
-.rw-params__input {
+.rw-params__box {
   box-sizing: border-box;
-  width: 100%;
-  height: 26px;
-  margin: 3px 0;
-  padding: 0 6px;
-  border: var(--rw-hairline) solid transparent;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin: 2px 0;
+  border: var(--rw-hairline) solid var(--rw-line);
   border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+}
+
+.rw-params__box:focus-within {
+  border-color: var(--rw-accent);
+}
+
+.rw-params__row[data-invalid="true"] .rw-params__box {
+  border-color: var(--rw-danger);
+}
+
+.rw-params__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  outline: none;
   background: none;
   color: var(--rw-text-primary);
   font: inherit;
   font-variant-numeric: tabular-nums;
-  text-align: right;
   text-overflow: ellipsis;
 }
 
-.rw-params__input:hover {
-  border-color: var(--rw-line);
-}
-
-.rw-params__input:focus {
-  border-color: var(--rw-accent);
-  outline: none;
-  background: var(--rw-panel);
-}
-
-.rw-params__row[data-invalid="true"] .rw-params__input {
-  border-color: var(--rw-danger);
+.rw-params__unit {
+  flex: none;
+  padding-right: 8px;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
 }
 
 .rw-params__error {
@@ -867,6 +894,7 @@
 }
 
 .rw-part-tool {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -897,8 +925,21 @@
 
 .rw-part-tool:is([aria-disabled="true"], :disabled) {
   color: var(--rw-text-secondary);
-  opacity: 0.6;
   cursor: default;
+}
+
+/* Held back, and still to be read. */
+.rw-part-tool:is([aria-disabled="true"], :disabled) > .rw-icon {
+  opacity: 0.6;
+}
+
+/* The agent is who does this one. */
+.rw-part-tool > .rw-part-tool__by.rw-icon {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  color: var(--rw-accent);
+  opacity: 1;
 }
 
 /* The features that made what is picked. */

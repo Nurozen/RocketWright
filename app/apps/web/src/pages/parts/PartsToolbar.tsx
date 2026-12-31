@@ -33,6 +33,11 @@ const LATER: readonly { under: number; kinds: readonly string[] }[] = [
 ];
 const PLACED = new Set(GROUPS.flat().flatMap((t) => (typeof t === "string" ? [t] : t.kinds)));
 
+/** The kinds the document takes that a person starts, in the order of the tools. */
+export function startable(kinds: readonly string[]): string[] {
+  return [...[...PLACED].filter((k) => kinds.includes(k)), ...kinds.filter((k) => !PLACED.has(k))].filter((k) => k !== "sketch");
+}
+
 /** Why a sketch is not started here. */
 export const NO_SKETCH = "Drawing by hand is not here yet. Ask the agent to draw the sketch.";
 
@@ -96,10 +101,16 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
         data-testid={`parts.tool.${kind}`}
         aria-pressed={on ? true : undefined}
         aria-disabled={why !== null && !on ? true : undefined}
-        title={why ?? `${known.get(kind) ?? kindLabel(kind)}${key === undefined ? "" : ` (${key})`}`}
-        onClick={() => why === null && make(kind)}
+        aria-description={why ?? undefined}
+        onPointerEnter={() => ui.setWhy(on ? null : why)}
+        onPointerLeave={() => ui.setWhy(null)}
+        onFocus={() => ui.setWhy(on ? null : why)}
+        onBlur={() => ui.setWhy(null)}
+        title={why !== null ? undefined : `${known.get(kind) ?? kindLabel(kind)}${key === undefined ? "" : ` (${key})`}`}
+        onClick={() => (why === null ? make(kind) : ui.setWhy(why))}
       >
         <Icon name={kindIcon(kind)} size={20} />
+        {kind === "sketch" && <Icon name="agent" size={12} className="rw-part-tool__by" />}
         {kindLabel(kind)}
       </button>
     );

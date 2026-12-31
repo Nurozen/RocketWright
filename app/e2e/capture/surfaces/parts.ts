@@ -23,7 +23,7 @@ export function readParts(): PartsState | null {
     open: root.dataset["open"] ?? "",
     tabs: all("parts.tab").map((t) => ({ part: t.dataset["part"] ?? "", name: t.textContent?.trim() ?? "", state: t.dataset["state"] ?? "", open: t.getAttribute("aria-selected") === "true" })),
     features: all("parts.feature").map((f) => ({ name: f.textContent?.trim() ?? "", kind: f.dataset["kind"] ?? "", status: f.dataset["status"] ?? "" })),
-    params: all("parts.param").map((p) => ({ name: p.dataset["param"] ?? "", value: p.querySelector("input")?.value ?? "" })),
+    params: all("parts.param").map((p) => ({ name: p.dataset["param"] ?? "", value: [p.querySelector("input")?.value ?? "", p.querySelector(".rw-params__unit")?.textContent ?? ""].join(" ").trim() })),
     view:
       view === null
         ? null

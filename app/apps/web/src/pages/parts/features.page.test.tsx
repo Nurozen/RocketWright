@@ -420,12 +420,19 @@ describe("the tools", () => {
     const { parts } = await open();
     const sketch = q("parts.tool.sketch")!;
     expect(sketch.getAttribute("aria-disabled")).toBe("true");
-    expect(sketch.title).toMatch(/\w+ \w+/);
+    expect(q("parts.view.why")).toBeNull();
     await click(sketch);
+    // On the screen, not in a tooltip.
+    expect(q("parts.view.why")!.textContent).toMatch(/Ask the agent to draw the sketch/);
     expect(parts().dialog).toBeNull();
     // Of the kinds the session does not name there is no tool.
     expect(q("parts.tool.fillet")).not.toBeNull();
     expect(q("parts.tool.revolve")).toBeNull();
+    // The list's "+" has the same, but for the sketch.
+    await click(q("parts.features.new"));
+    expect(menuLabels()).toContain("Fillet");
+    expect(menuLabels()).not.toContain("Sketch");
+    await click(q("parts.features.new"));
     await click(q("parts.tool.extrude"));
     await settle();
     // It joins the body there is, with the only sketch as its outline.
