@@ -254,6 +254,40 @@ function stat(doc: Document, key: string): number {
   return Number(v!.getAttribute("data-value"));
 }
 
+describe("the height of a card", () => {
+  const flight = fixture<FlightFixture>("flight");
+  const render = fixture<EditFixture>("render");
+  const cards = [
+    { card: "run-card", toolName: "job_status", input: { job_id: flight.result.structuredContent!.job_id }, result: flight.calls.job_status.at(-1)!, answer: () => flight.calls.run_series.result, shown: "polyline" },
+    { card: "render-card", toolName: "render", input: render.input, result: render.result, shown: '[data-testid="rw.render-card.thumb"]' },
+  ];
+  const sizes = (m: Mounted) => m.sent.filter((x) => x.method === "ui/notifications/size-changed").map((x) => x.height);
+
+  for (const { card, shown, ...call } of cards) {
+    it(`${card} says it when there is one, again after initialized, and whenever it changes`, async () => {
+      let height = 0;
+      const m = mount(card, { width: 380, ...call, height: () => height });
+      open.push(m);
+      await until("the result", () => m.doc.querySelector(shown) !== null);
+      // Not laid out yet: a height of 0 would have the host cut the card at its minimum.
+      expect(sizes(m)).toEqual([]);
+      height = 210.4;
+      m.resized();
+      m.resized();
+      height = 330;
+      m.resized();
+      expect(sizes(m)).toEqual([211, 330]);
+
+      const early = mount(card, { width: 380, ...call, height: () => 210 });
+      open.push(early);
+      await until("the result", () => early.doc.querySelector(shown) !== null);
+      const at = early.sent.findIndex((x) => x.method === "ui/notifications/initialized");
+      expect(early.sent.slice(0, at)).toContainEqual({ method: "ui/notifications/size-changed", height: 210 });
+      expect(early.sent[at + 1]).toEqual({ method: "ui/notifications/size-changed", height: 210 });
+    });
+  }
+});
+
 describe("ui://rw/run-card (B3)", () => {
   const flight = fixture<FlightFixture>("flight");
   const engine = fixture<EngineFixture>("engine");
