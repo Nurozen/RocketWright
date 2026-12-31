@@ -11,9 +11,11 @@ use rw_part::document::RefKind;
 use rw_part::mesh::MeshFile;
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
 use rw_part::worker::{
-    BuildPart, CadError, CadErrorCode, Call, DeadlineClass, ExportPart, FeatureStatus, Hello,
-    HelloReply, MeasurePart, Output, PROBE_CUBE_MM, PartBuilt, PartFormat, PartSource, PickPart,
-    Reply, ReplyBody, Request, Target,
+    BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate, CheckSolids, ComponentShape,
+    ComponentSolid, DeadlineClass, ExportPart, ExportSolids, FeatureStatus, Hello, HelloReply,
+    MadeWith, MeasurePart, Meets, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt, PartFormat,
+    PartSource, PickPart, PlacedSolid, Reply, ReplyBody, Request, STAY, SolidAnswer, SolidAsk,
+    SolidScene, SolidSource, Target,
 };
 
 struct Worker {
@@ -223,7 +225,7 @@ fn part(document: &str) -> BuildPart {
             document: document.into(),
             values,
         },
-        uses: Vec::new(),
+        uses: MadeWith::default(),
     }
 }
 
@@ -388,6 +390,32 @@ fn a_part_is_measured_picked_and_exported() {
         rest = after;
     }
     assert!(rest.is_empty() && said.files.len() == 2);
+    // The cut left two blocks, each of which is a plate, and the outline of one.
+    let check = |body: &str| {
+        Call::CheckPlate(Box::new(CheckPlate {
+            part: part(PARTED),
+            body: body.into(),
+        }))
+    };
+    let Output::Plate(said) = worker.ask(8, check(&made.bodies[0].name)) else {
+        panic!("not checked")
+    };
+    let plate = said.plate.unwrap();
+    assert!((plate.thickness - 10.0).abs() < 1e-9, "{plate:?}");
+    let outline = |face: &str| {
+        Call::OutlineFace(Box::new(OutlineFace {
+            part: part(PARTED),
+            face: face.into(),
+        }))
+    };
+    let Output::Outline(o) = worker.ask(9, outline(&plate.face)) else {
+        panic!("no outline")
+    };
+    assert_eq!((o.loops.len(), o.loops[0].curves.len()), (1, 4));
+    for call in [check("f99"), outline("f99:top")] {
+        let e = worker.try_ask(10, call).unwrap_err();
+        assert_eq!(e.code, CadErrorCode::BadRequest);
+    }
     // A part with no body has no file.
     let nothing = "format = 1\nname = \"Nothing\"\n";
     let empty = export(nothing, PartFormat::Mesh { chord_mm: 0.5 });
@@ -399,4 +427,171 @@ fn a_part_is_measured_picked_and_exported() {
     let mut second = Worker::start();
     second.greet(pin());
     assert!(second.try_ask(1, step()).unwrap().1 == file);
+}
+
+/// A tube 300 long, 46 inside and 50 outside, from x = 0, as the exporter
+/// writes it.
+fn tube() -> ComponentShape {
+    let program = serde_json::json!({ "version": 2, "ops": [
+        { "wire": {
+            "frame": STAY, "start": [0, 23],
+            "segs": [
+                { "line": { "to": [300, 23] } }, { "line": { "to": [300, 25] } },
+                { "line": { "to": [0, 25] } }, { "line": { "to": [0, 23] } },
+            ],
+        } },
+        { "face": { "holes": 0 } },
+        { "revolve": { "origin": [0, 0, 0], "dir": [1, 0, 0] } },
+    ] });
+    ComponentShape {
+        id: "bt".into(),
+        solids: vec![ComponentSolid {
+            name: String::new(),
+            program: serde_json::from_value(program).unwrap(),
+            copies: vec![STAY],
+        }],
+    }
+}
+
+/// The block of `PARTED` less what the tube takes of it.
+const FITTED: &str = r#"
+[[features]]
+id = "f7"
+name = "Fit the tube"
+kind = "boolean"
+operation = "subtract"
+target = { body = "f2" }
+tools = [{ component = "bt" }]
+"#;
+
+#[test]
+fn a_component_is_built_and_cuts_a_part() {
+    let mut worker = Worker::start();
+    worker.greet(pin());
+    let ask = |shape| Call::BuildShape(Box::new(BuildShape { shape }));
+    let Output::ShapeBuilt(s) = worker.ask(1, ask(tube())) else {
+        panic!("not a shape")
+    };
+    let want = std::f64::consts::PI * (625.0 - 529.0) * 300.0;
+    assert!((s.bodies[0].volume - want).abs() < 1e-6 * want, "{s:?}");
+    let faces: Vec<&str> = s.frames.iter().map(|f| f.face.as_str()).collect();
+    assert_eq!(faces, ["aft", "bore", "fore", "outer"]);
+    let mut other = tube();
+    other.solids[0].program.version = 1;
+    let e = worker.try_ask(2, ask(other)).unwrap_err();
+    assert_eq!(e.code, CadErrorCode::BadRequest);
+    assert!(e.message.starts_with("not available for `bt`: "), "{e}");
+
+    let whole = PARTED.split("[[features]]\nid = \"f3\"").next().unwrap();
+    let mut with = part(&format!("{whole}{FITTED}"));
+    with.uses.components = vec![tube()];
+    let build = Call::BuildPart(Box::new(with));
+    let (cut, _) = built(worker.try_ask(3, build).unwrap());
+    assert!(
+        (cut.features.iter()).all(|f| f.status == FeatureStatus::Ok),
+        "{:?}",
+        cut.features
+    );
+    // The wall crosses the block between y = sqrt(23^2 - z^2) and the same of
+    // 25, for z from 0 to 10, along all 60 mm of it.
+    let under = |r: f64| 5.0 * (r * r - 100.0).sqrt() + r * r / 2.0 * (10.0 / r).asin();
+    let want = 24_000.0 - 60.0 * (under(25.0) - under(23.0));
+    assert!(
+        (cut.summary.volume - want).abs() < 1e-4,
+        "{}",
+        cut.summary.volume
+    );
+    let face = |n: &str| cut.named.iter().any(|f| f.exact && f.name == n);
+    assert!(face("f7:bt/bore") && face("f7:bt/outer"), "{:?}", cut.named);
+}
+
+/// A part and a component of one scene, asked about together and placed twice.
+#[test]
+fn placed_solids_are_checked() {
+    let mut worker = Worker::start();
+    worker.greet(pin());
+    let block = PARTED.split("[[features]]\nid = \"f3\"").next().unwrap();
+    let at = |x: f64, y: f64| {
+        let mut m = STAY;
+        (m[0][3], m[1][3]) = (x, y);
+        m
+    };
+    let placed = |id: &str, of: SolidSource, pose| PlacedSolid {
+        id: id.into(),
+        of,
+        pose,
+    };
+    let part_0 = |body: Option<&str>| SolidSource::Part {
+        part: 0,
+        body: body.map(str::to_owned),
+    };
+    let scene = SolidScene {
+        parts: vec![part(block)],
+        shapes: vec![tube()],
+        solids: vec![
+            placed("block", part_0(None), at(0.0, 25.0)),
+            placed("beside", part_0(Some("f2")), at(60.0, 25.5)),
+            placed("bt", SolidSource::Shape { shape: 0 }, STAY),
+        ],
+    };
+    let ask = |scene: &SolidScene, asks: &[SolidAsk]| {
+        Call::CheckSolids(Box::new(CheckSolids {
+            scene: scene.clone(),
+            asks: asks.to_vec(),
+        }))
+    };
+    let all = [
+        SolidAsk::Meetings { pairs: None },
+        SolidAsk::ThinnestWall { solid: "bt".into() },
+        SolidAsk::Openings {
+            solid: "bt".into(),
+            face: Some("bore".into()),
+            reach: 5.0,
+        },
+        SolidAsk::Openings {
+            solid: "block".into(),
+            face: None,
+            reach: 5.0,
+        },
+    ];
+    let Output::SolidsChecked(said) = worker.ask(1, ask(&scene, &all)) else {
+        panic!("not checked")
+    };
+    let [
+        SolidAnswer::Meetings(m),
+        SolidAnswer::Wall(w),
+        SolidAnswer::Openings(o),
+        SolidAnswer::NotChecked(why),
+    ] = said.answers.as_slice()
+    else {
+        panic!("{said:?}")
+    };
+    // The block stands on the tube; the other is half a millimetre off it.
+    let how: Vec<&Meets> = m.iter().map(|m| &m.how).collect();
+    assert_eq!(how, [&Meets::Contact, &Meets::Contact, &Meets::Apart]);
+    assert!((w.thickness - 2.0).abs() < 1e-9, "{w:?}");
+    assert_eq!((w.min[0], w.max[0]), (0.0, 300.0));
+    assert!(
+        o[0].ends.iter().all(|e| e.covered() == Some(false)),
+        "{o:?}"
+    );
+    assert!(why.contains("`block`"), "{why}");
+
+    let export = Call::ExportSolids(Box::new(ExportSolids {
+        scene: scene.clone(),
+        product: "Section".into(),
+    }));
+    let (Output::SolidsExported(said), file) = worker.try_ask(3, export).unwrap() else {
+        panic!("not exported")
+    };
+    assert_eq!(said.bytes, file.len() as u64);
+    let names: Vec<&str> = said.bodies.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["block", "beside", "bt"]);
+    assert_eq!(said.bodies[1].min, [60.0, 25.5, 0.0]);
+    assert!(file.starts_with(b"ISO-10303-21;"));
+
+    let mut gone = scene.clone();
+    gone.solids[2].of = SolidSource::Shape { shape: 3 };
+    let e = worker.try_ask(2, ask(&gone, &all)).unwrap_err();
+    assert_eq!(e.code, CadErrorCode::BadRequest);
 }

@@ -6,11 +6,12 @@ use std::time::Duration;
 
 use super::*;
 
-const SLED: &str =
+pub const SLED: &str =
     include_str!("../../../../../crates/rw-part/tests/data/electronics_sled.part.toml");
-const LED: &str = include_str!("../../../../../crates/rw-part/tests/data/led.part.toml");
-const STRIP: &str = include_str!("../../../../../crates/rw-part/tests/data/light_strip.part.toml");
-const CARRIER: &str =
+pub const LED: &str = include_str!("../../../../../crates/rw-part/tests/data/led.part.toml");
+pub const STRIP: &str =
+    include_str!("../../../../../crates/rw-part/tests/data/light_strip.part.toml");
+pub const CARRIER: &str =
     include_str!("../../../../../crates/rw-part/tests/data/carrier_tube.part.toml");
 
 const THIRD: &str =

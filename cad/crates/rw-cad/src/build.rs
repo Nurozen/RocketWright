@@ -14,19 +14,21 @@ use rw_part::document::{
     Feature, FeatureKind as Kind, FieldType, FieldValue, PartDoc, QuantityKind, RefKind, Reference,
 };
 use rw_part::mesh::MeshFile;
-use rw_part::worker::Candidate;
+use rw_part::worker::{Candidate, ComponentShape};
 use serde_json::{Map, Value};
 use solidcraft_doc as kdoc;
+use solidcraft_doc::persistent_name::{Base, FaceName, Role};
 use solidcraft_doc::{Document, FeatureKind, Model, ModelState, Touching};
 
 use crate::fault::{Code, Fault, each};
-use crate::label;
+use crate::label::{self, Says};
 use crate::names::{History, Index};
 use crate::place::{Frame, Line, Made, Scene, through};
 use crate::record::{self, Bodies};
 use crate::sketch::{self, Freedom, Outside, SketchReport};
 use crate::solids::{self, Fields, Plan};
 use crate::trust::{self, Asked, Measured};
+use crate::typed::{Components, Linked};
 use crate::vector::{V3, Z, cross, dot, from_vec3, neg, squared, sub, unit};
 
 /// How a feature came out.
@@ -67,12 +69,14 @@ pub struct Built {
     pub(crate) made: Made,
     pub(crate) measured: Vec<Measured>,
     pub(crate) titles: BTreeMap<u64, String>,
+    pub(crate) history: History,
     pub(crate) mate_frames: BTreeMap<String, Frame>,
 }
 
 struct Builder<'a> {
     doc: &'a PartDoc,
     values: &'a BTreeMap<String, f64>,
+    components: Components<'a>,
     kernel: Document,
     model: Model,
     state: Arc<ModelState>,
@@ -100,10 +104,22 @@ const HARMLESS: &[&str] = &["the cut leaves a closed cavity"];
 ///
 /// Every kernel call needs a deep stack: run it on a thread with 64 MiB.
 pub fn build(doc: &PartDoc, values: &BTreeMap<String, f64>, clock: &dyn Fn() -> f64) -> Built {
+    build_with(doc, values, &[], clock)
+}
+
+/// [`build`] of a part that names components of the rocket, given as they sit
+/// in the part's axes.
+pub fn build_with(
+    doc: &PartDoc,
+    values: &BTreeMap<String, f64>,
+    components: &[ComponentShape],
+    clock: &dyn Fn() -> f64,
+) -> Built {
     let model = Model::new();
     let mut b = Builder {
         doc,
         values,
+        components: Components::new(components),
         kernel: Document::new(&doc.name),
         state: model.state(),
         model,
@@ -138,21 +154,7 @@ pub fn build(doc: &PartDoc, values: &BTreeMap<String, f64>, clock: &dyn Fn() -> 
     }
     let said = b.harmless();
     b.warnings.extend(said);
-    let titles = (b.history.ids.iter())
-        .filter_map(|(n, id)| Some((*n, doc.feature(id)?.name.clone())))
-        .collect();
-    Built {
-        outcomes,
-        sketches: b.sketches,
-        records: b.records,
-        warnings: b.warnings,
-        state: b.state,
-        index: b.index,
-        made: b.made,
-        measured: b.measured,
-        titles,
-        mate_frames: b.mate_frames,
-    }
+    b.finish(outcomes)
 }
 
 /// The meshes of the bodies a boolean is given, before it runs: what another
@@ -180,6 +182,7 @@ pub fn operands(
         state: &built.state,
         index: &built.index,
         made: &built.made,
+        components: None,
     };
     each(given, |r| {
         let b = scene.body(r)?;
@@ -216,7 +219,31 @@ impl Builder<'_> {
             state: &self.state,
             index: &self.index,
             made: &self.made,
+            components: Some(&self.components),
         }
+    }
+
+    fn finish(self, outcomes: Vec<Outcome>) -> Built {
+        Built {
+            outcomes,
+            titles: self.titles(),
+            sketches: self.sketches,
+            records: self.records,
+            warnings: self.warnings,
+            state: self.state,
+            index: self.index,
+            made: self.made,
+            measured: self.measured,
+            history: self.history,
+            mate_frames: self.mate_frames,
+        }
+    }
+
+    /// The names of the features by the kernel's numbers.
+    fn titles(&self) -> BTreeMap<u64, String> {
+        let all = self.history.ids.iter();
+        all.filter_map(|(n, id)| Some((*n, self.doc.feature(id)?.name.clone())))
+            .collect()
     }
 
     fn feature(&mut self, i: usize, f: &Feature) -> Result<(), Fault> {
@@ -267,13 +294,17 @@ impl Builder<'_> {
     /// Adds to each lost reference what it may have become, on the model the
     /// feature was refused on.
     fn with_candidates(&self, mut fault: Fault) -> Fault {
-        let title = |n: u64| Some(self.doc.feature(self.history.ids.get(&n)?)?.name.clone());
+        let titles = self.titles();
+        let says = Says {
+            titles: &titles,
+            history: &self.history,
+        };
         for l in &mut fault.lost {
             let like = self.index.alike(l.kind, &l.name);
             l.candidates = (like.into_iter().take(OFFERED))
                 .map(|(spot, name)| Candidate {
                     name: name.to_owned(),
-                    label: label::spot(&self.state, &self.index, l.kind, spot, &title),
+                    label: label::spot(&self.state, &self.index, l.kind, spot, says),
                 })
                 .collect();
         }
@@ -402,7 +433,9 @@ impl Builder<'_> {
 
     fn solid(&mut self, f: &Fields<'_>, plan: Plan) -> Result<(), Fault> {
         let before = (self.state.clone(), self.index.clone(), self.bodies.clone());
+        let imports: Vec<u64> = plan.imports.iter().map(|(n, _)| *n).collect();
         let added: Vec<u64> = (plan.helpers.iter().map(|(n, _)| *n))
+            .chain(imports.iter().copied())
             .chain([f.number])
             .collect();
         let made = self.try_solid(f, plan);
@@ -414,6 +447,8 @@ impl Builder<'_> {
             self.history.copies.remove(&f.number);
             self.history.rounded.remove(&f.number);
             self.history.sections.remove(&f.number);
+            self.history.ids.retain(|n, _| !imports.contains(n));
+            self.history.linked.retain(|(n, _), _| !imports.contains(n));
             (self.state, self.index, self.bodies) = before;
             self.model.evaluate(&self.kernel);
         }
@@ -426,6 +461,16 @@ impl Builder<'_> {
             self.insert(feature(n, title, kind))?;
         }
         let mut kind = plan.kind;
+        let before = if plan.imports.is_empty() {
+            None
+        } else {
+            let tools = self.take_in(&f.feature.id, title, plan.imports)?;
+            if let FeatureKind::Combine { tools: all, .. } = &mut kind {
+                all.extend(tools);
+            }
+            // The tools are weighed too: a union may be as large as all of them.
+            Some(trust::measure(&self.state, &self.measured)?)
+        };
         if let (
             FeatureKind::Hole {
                 points: Some(points),
@@ -477,7 +522,11 @@ impl Builder<'_> {
             }
         }
         let after = trust::measure(&self.state, &self.measured)?;
-        trust::check(&asked(f), &self.measured, &after)?;
+        trust::check(
+            &asked(f),
+            before.as_deref().unwrap_or(&self.measured),
+            &after,
+        )?;
         let front = match &plan.divide {
             Some(d) => self.front(d, &after)?,
             None => None,
@@ -493,6 +542,47 @@ impl Builder<'_> {
         }
         self.measured = after;
         Ok(())
+    }
+
+    /// Puts solids of the rocket's components into the model for the feature
+    /// `id`, and gives the kernel's names of their bodies.
+    fn take_in(
+        &mut self,
+        id: &str,
+        title: &str,
+        all: Vec<(u64, Linked)>,
+    ) -> Result<Vec<kdoc::BodyName>, Fault> {
+        let numbers: Vec<u64> = all.iter().map(|(n, _)| *n).collect();
+        for (n, l) in all {
+            self.history.ids.insert(n, id.to_owned());
+            for (link, name) in l.names {
+                self.history.linked.insert((n, role_of(&link)), name);
+            }
+            let mut own = feature(n, title, l.kind);
+            own.link_faces = l.links;
+            self.insert(own)?;
+        }
+        self.evaluate()?;
+        let new = |b: &&kdoc::ModelBody| numbers.contains(&b.feature);
+        let bodies: Vec<&kdoc::ModelBody> = self.state.bodies.iter().filter(new).collect();
+        for b in &bodies {
+            for name in kdoc::naming::face_names(b).iter() {
+                let known = FaceName::parse(name).ok().and_then(|f| match f.base {
+                    Base::Made {
+                        feature,
+                        role: Role::Other(role),
+                    } => self.history.link(feature.0, &role).map(|_| ()),
+                    _ => None,
+                });
+                if known.is_none() {
+                    return Err(Fault::kernel("the faces of a component lost their names"));
+                }
+            }
+        }
+        if bodies.len() != numbers.len() {
+            return Err(Fault::kernel("a component did not come in as one solid"));
+        }
+        Ok(bodies.iter().map(|b| b.name.clone().into()).collect())
     }
 
     fn insert(&mut self, f: kdoc::Feature) -> Result<(), Fault> {
@@ -653,6 +743,56 @@ impl Builder<'_> {
     }
 }
 
+/// What the kernel calls an imported face that was given the name `link`: its
+/// digest of the name, FNV-1a.
+fn role_of(link: &str) -> String {
+    let digest = (link.bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    format!("link:{digest:016x}")
+}
+
+/// The solids of the component `id` as a part that has nothing else. Its bodies
+/// are named after it.
+///
+/// # Errors
+/// What the kernel would not take in.
+pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, Fault> {
+    let doc = PartDoc::default();
+    let model = Model::new();
+    let mut b = Builder {
+        doc: &doc,
+        values: &BTreeMap::new(),
+        components: Components::new(&[]),
+        kernel: Document::new(id),
+        state: model.state(),
+        model,
+        index: Index::default(),
+        history: History::default(),
+        bodies: BTreeMap::new(),
+        made: Made::default(),
+        mate_frames: BTreeMap::new(),
+        measured: Vec::new(),
+        status: BTreeMap::new(),
+        sketches: Vec::new(),
+        records: BTreeMap::new(),
+        warnings: Vec::new(),
+    };
+    b.take_in("", id, (first..).zip(all).collect())?;
+    b.measured = trust::measure(&b.state, &[])?;
+    b.bodies = (b.state.bodies.iter().enumerate())
+        .map(|(i, body)| {
+            let name = match i {
+                0 => id.to_owned(),
+                i => format!("{id}.{}", i + 1),
+            };
+            (body.name.clone(), name)
+        })
+        .collect();
+    b.index = Index::new(&b.state, &b.history, &b.bodies);
+    Ok(b.finish(Vec::new()))
+}
+
 fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
     Asked {
         kind: f.feature.kind,
@@ -663,7 +803,9 @@ fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
             .fold(0.0, f64::max),
         of_features: f.choice("of") == "features",
         keep_tools: f.flag("keep_tools"),
-        tools: f.feature.references("tools").len(),
+        tools: (f.feature.references("tools").iter())
+            .filter(|r| r.kind == RefKind::Body)
+            .count(),
         join: f.flag("join"),
         copy: f.flag("copy"),
         bodies: f.feature.references("bodies").len(),

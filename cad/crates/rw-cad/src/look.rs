@@ -387,12 +387,11 @@ impl Built {
                 let d = kernel::point_closest(vec3(at), body, to).map_err(failed)?;
                 Ok::<f64, Fault>(d.ok_or_else(no_distance)?.distance)
             };
-            let title = |n: u64| self.titles.get(&n).cloned();
             let mut keep = |d: f64, spot: usize, name: &str| {
                 if d <= PICK_MM {
                     let label = match what {
                         RefKind::Body => self.body_label(name),
-                        _ => label::spot(&self.state, &index, what, (b, spot), &title),
+                        _ => label::spot(&self.state, &index, what, (b, spot), self.says()),
                     };
                     let name = name.to_owned();
                     found.push((d, Candidate { name, label }));

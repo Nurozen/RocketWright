@@ -30,6 +30,7 @@ use rw_model::{PartFrame, PartNames};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::ComponentShape;
 use crate::document::RefKind;
 
 /// How far a triangle of [`PartBuilt::meshes`] may be from the surface it
@@ -46,10 +47,40 @@ pub struct BuildPart {
     /// keep.
     pub key: String,
     pub part: PartSource,
+    #[serde(flatten)]
+    pub uses: MadeWith,
+}
+
+/// What else a part is made with. A part that needs nothing but other parts is
+/// `parts.into_iter().collect()`, and the parts read as a slice.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MadeWith {
     /// The parts it is made with (`{ part = "<id>" }`), and theirs. Each comes
     /// after the parts it uses itself.
+    #[serde(default, rename = "uses", skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<PartSource>,
+    /// The rocket's components it names, as tools or for their edges, where they
+    /// sit in this part's axes. One that is missing fails the feature that names
+    /// it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub uses: Vec<PartSource>,
+    pub components: Vec<ComponentShape>,
+}
+
+impl FromIterator<PartSource> for MadeWith {
+    fn from_iter<T: IntoIterator<Item = PartSource>>(parts: T) -> Self {
+        MadeWith {
+            parts: parts.into_iter().collect(),
+            components: Vec::new(),
+        }
+    }
+}
+
+impl std::ops::Deref for MadeWith {
+    type Target = [PartSource];
+
+    fn deref(&self) -> &[PartSource] {
+        &self.parts
+    }
 }
 
 /// A part document and what its expressions come to.

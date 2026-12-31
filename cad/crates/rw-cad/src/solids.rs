@@ -25,6 +25,7 @@ use crate::names::Copies;
 use crate::place::{Frame, Line, Scene};
 use crate::shaping;
 use crate::sketch::{Curve, P2};
+use crate::typed::{self, Linked};
 use crate::vector::{V3, add, cross, dot, from_vec3, len, neg, scale, sub, turned, vec3};
 
 /// Helper features, such as the sketch under an extrusion, get numbers from
@@ -65,6 +66,9 @@ pub struct Plan {
     pub sections: Option<Vec<String>>,
     /// For a split: the stored name of its body, and the plane.
     pub divide: Option<(String, Frame)>,
+    /// Components of the rocket that come in just before, as tools, each with
+    /// its number.
+    pub imports: Vec<(u64, Linked)>,
 }
 
 /// An edge as the kernel stores one.
@@ -96,6 +100,7 @@ impl Plan {
             faces: Vec::new(),
             sections: None,
             divide: None,
+            imports: Vec::new(),
         }
     }
 }
@@ -951,32 +956,51 @@ fn mirror(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
 }
 
 fn boolean(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
-    let tools = f.feature.references("tools");
+    let given = f.feature.references("tools");
     let target = scene.body(f.reference("target")?)?;
-    if let Some(r) = tools.iter().find(|r| r.kind != RefKind::Body) {
-        let what = match r.kind {
-            RefKind::Component => "a component's shape is not sent to the CAD worker yet",
-            _ => "another part cannot be a tool yet",
-        };
-        return Err(Fault::unsupported(what));
+    let of = |kind: RefKind| given.iter().filter(move |r| r.kind == kind).cloned();
+    let (tools, components): (Vec<_>, Vec<_>) = (
+        of(RefKind::Body).collect(),
+        of(RefKind::Component).collect(),
+    );
+    if tools.len() + components.len() != given.len() {
+        return Err(Fault::unsupported("another part cannot be a tool yet"));
     }
-    let named = body_names(tools, scene)?;
+    if f.flag("keep_tools") && !tools.is_empty() && !components.is_empty() {
+        let what = "a component is never kept as a body; combine the bodies to keep by themselves";
+        return Err(Fault::input(what));
+    }
+    let mut imports = Vec::new();
+    for r in &components {
+        let sent = scene.components.map(|c| c.solids(&r.name));
+        let solids = sent.unwrap_or_else(|| Err(Fault::lost(r, "its shape was not sent")))?;
+        for l in solids.iter() {
+            let n = f.helper(imports.len() as u64);
+            imports.push((n, typed::linked(l, &r.name, &format!("{}/", r.name))?));
+        }
+    }
+    if imports.len() > 255 {
+        return Err(Fault::input("more than 255 solids of components at once"));
+    }
+    let named = body_names(&tools, scene)?;
     let target = BodyName::from(scene.at(target).name.clone());
     if named.contains(&target) {
         return Err(Fault::input("the target cannot be a tool of its own"));
     }
-    Ok(Plan::new(FeatureKind::Combine {
+    let mut plan = Plan::new(FeatureKind::Combine {
         target,
         tools: named,
         tool_features: Vec::new(),
         operation: operation(f.choice("operation")),
-        keep_tools: f.flag("keep_tools"),
+        keep_tools: f.flag("keep_tools") && imports.is_empty(),
         offset: None,
         offset_edges: OffsetEdges::Sharp,
         offset_faces: Vec::new(),
         offset_radius: None,
         placement: Vec::new(),
-    }))
+    });
+    plan.imports = imports;
+    Ok(plan)
 }
 
 /// For a chamfer with two sizes: whether it lies the wrong way round, by how

@@ -3,13 +3,16 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod examples;
+mod flat;
 mod kinds;
 mod look;
 mod mesh;
 mod names;
+mod placed;
 mod refusals;
 mod rules;
 mod shaping;
+mod typed;
 
 use rw_cad::result::Listed;
 use rw_cad::{Built, Status, build, values};

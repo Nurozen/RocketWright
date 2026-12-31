@@ -230,6 +230,68 @@ caller is told is made from the definitions here and never written twice:
 When a part is built, and what happens when that fails:
 [project-session.md](project-session.md#custom-parts-sessionparts).
 
+## What the CAD worker can be asked
+
+`rw_part::worker` has every request and what its answer means; how the program
+is started and limited is in [environment.md](environment.md). This is what a
+caller has to know beyond the types.
+
+- **A request carries the whole part** (`BuildPart`), not a handle. The worker
+  keeps the last few it built and finds them by the request, so asking about a
+  part that was just built costs only the question.
+- **`check_plate`** says whether a body is a plate and how thick. Ask it before
+  a DXF or an SVG: only of a plate does one outline say everything. `why` is
+  written for people and can be passed on.
+- **`outline_face`** gives a flat face as lines, arcs, circles and B-splines, in
+  the axes of a sketch on that face, the outer loop first. For a plate ask for
+  `Plate.face`. Nothing is sampled: a writer that has no splines (DXF R12)
+  samples them itself, to its own tolerance. The order of the loops and where
+  each starts are the kernel's, the same for the same part.
+- **A component of the rocket travels as a program** (`ComponentShape`): the
+  `rw_solid::brep::BrepProgram` that STEP export follows, turned into
+  `SolidProgram` through `serde_json`, and for each copy the motion from the
+  program's axes to those of the part that uses it. A build that names
+  `{ component = "..." }` as a tool or as what a sketch edge is projected from
+  needs that shape in `BuildPart.uses.components`; without it the feature fails
+  with "not available for ...". The shape is part of what the result depends on,
+  so its digest goes in the build's key.
+- **`build_shape`** builds a component by itself: its bodies, the names of its
+  faces and edges, and a frame for each face a mount can use. Send the shape in
+  the component's own axes, from its fore end, and the frames are the rows
+  `PartLock::put_face` keeps. `ComponentShape` lists the names a face can have.
+  A fin's edge has none that lasts (`outline`), so nothing can refer to one
+  piece of it.
+- **`check_solids`** asks about parts and components where they sit
+  (`SolidScene`: the parts, the shapes, and for each solid which of them it is
+  and its pose). One request can hold many asks and gets one answer for each;
+  what is built is kept, so asks may also be spread over requests to put a
+  limit on each. It reports and does not judge: the checker has the limits.
+  - `meetings`: apart, in contact, or the volume two solids share. Contact is
+    not a finding.
+  - `bore_fit`: what is left between a solid and a bore's wall, below zero by how
+    much it is too wide, and how far it reaches beyond the bore's ends. The bore
+    is given in numbers, so the tube need not be built.
+  - `openings`: each round hole with what is in the way at either end, over the
+    distance asked for. It is told by a pin a little thinner than the hole, so a
+    part that only touches the rim covers nothing, and a hole that is only half
+    covered counts as covered. A blind hole is covered by its own solid. A hole
+    that is not round is not found.
+  - `thinnest_wall`: measured on the solid, with the solid's box. A sharp edge is
+    no wall.
+  - "Not checked" comes with a reason in each of these and is never a pass: a
+    feature of the part fails, the component is not available, the kernel gives
+    no answer or two that differ, or there is no round hole to look at.
+- **`export_solids`** writes the solids of such a scene as one STEP file, each at
+  its pose in the numbers of its surfaces and named after its id; with ids that
+  are the rocket's own and poses in the rocket's axes that is a section at its
+  place in the design. The answer lists the bodies as they are in the file, to
+  compare with what was asked for. A solid that cannot be built fails the whole
+  file.
+- **The stand-in** (`worker::double`) answers all of them with made-up shapes.
+  `double::answer_to` takes any question about finished parts, so a program that
+  plays the worker needs an arm of its own only for builds, which can hang or
+  crash on request.
+
 ## In the app
 
 The Parts page (`app/apps/web/src/pages/parts/`, state in

@@ -101,6 +101,11 @@ impl Fault {
         }])
     }
 
+    /// Why the first lost reference is lost.
+    pub fn why(&self) -> String {
+        self.lost.first().map(|l| l.why.clone()).unwrap_or_default()
+    }
+
     pub fn all_lost(lost: Vec<LostReference>) -> Fault {
         let each: Vec<String> = lost
             .iter()

@@ -12,18 +12,24 @@
 //! Every body is a cube, in a row along x. Every feature that makes a shape
 //! gives its body two flat faces, a round one, two edges and a corner.
 
+mod solids;
+
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
 use super::{
-    BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Candidate, ExportPart, ExportedPart,
-    FeatureReport, FeatureStatus, LostReference, MeasurePart, Measurement, Named, PICK_MM,
-    PartBuilt, PartExported, PartFormat, PartSummary, PartWarning, PickPart, Picked, Target,
+    Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Call, Candidate, CheckPlate,
+    ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline, FeatureReport, FeatureStatus,
+    LostReference, MeasurePart, Measurement, Named, OutlineCurve, OutlineFace, OutlineLoop, Output,
+    PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary, PartWarning, PickPart, Picked,
+    Plate, PlateCheck, ShapeBuilt, Target,
 };
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_model::{PartFrame, PartNames};
+
+pub use solids::{check, export_solids};
 
 /// The largest radius a fillet can have here.
 pub const MOST_MM: f64 = 10.0;
@@ -63,7 +69,7 @@ pub fn build(request: &BuildPart) -> Act {
 }
 
 fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
-    let all = std::iter::once(&request.part).chain(&request.uses);
+    let all = std::iter::once(&request.part).chain(&request.uses.parts);
     let size = 1.0
         + all
             .flat_map(|p| p.values.values())
@@ -285,6 +291,35 @@ fn mesh(b: &BodyReport) -> Vec<u8> {
     out.encode().unwrap_or_default()
 }
 
+/// What the stand-in answers to a question about finished parts: every call but
+/// [`Call::BuildPart`], which can misbehave ([`Act`]), and those that are about
+/// the worker itself. `None` for these.
+#[must_use]
+pub fn answer_to(call: &Call) -> Option<Answer> {
+    let plain = |output| Ok((output, Vec::new()));
+    Some(match call {
+        Call::MeasurePart(r) => measure(r).map(|m| (Output::Measured(m), Vec::new())),
+        Call::PickPart(r) => plain(Output::Picked(pick(r))),
+        Call::ExportPart(r) => {
+            let (said, files) = export(r);
+            Ok((Output::PartExported(said), files))
+        }
+        Call::CheckPlate(r) => plate(r).map(|p| (Output::Plate(p), Vec::new())),
+        Call::OutlineFace(r) => outline(r).map(|o| (Output::Outline(o), Vec::new())),
+        Call::BuildShape(r) => plain(Output::ShapeBuilt(Box::new(shape(&r.shape)))),
+        Call::CheckSolids(r) => check(r).map(|c| (Output::SolidsChecked(c), Vec::new())),
+        Call::ExportSolids(r) => {
+            export_solids(r).map(|(said, file)| (Output::SolidsExported(said), file))
+        }
+        _ => return None,
+    })
+}
+
+fn no_such(name: &str) -> CadError {
+    let what = format!("the part has no `{name}`");
+    CadError::new(CadErrorCode::BadRequest, what)
+}
+
 fn whole(request: &BuildPart) -> PartBuilt {
     match build(request) {
         Act::Answer(b) | Act::Slow(_, b) => *b,
@@ -305,12 +340,7 @@ pub fn measure(request: &MeasurePart) -> Result<Measurement, CadError> {
             .map(|b| (b.min, None));
         let named = built.named.iter().find(|n| n.name == t.name);
         body.or_else(|| named.and_then(|n| n.at.map(|at| (at, Some(n)))))
-            .ok_or_else(|| {
-                CadError::new(
-                    CadErrorCode::BadRequest,
-                    format!("the part has no `{}`", t.name),
-                )
-            })
+            .ok_or_else(|| no_such(&t.name))
     };
     let (at, first) = find(&request.a)?;
     let mut out = Measurement::default();
@@ -387,4 +417,174 @@ pub fn export(request: &ExportPart) -> (PartExported, Vec<u8>) {
             (PartExported { files: vec![file] }, text.into_bytes())
         }
     }
+}
+
+/// Whether a body is a plate: one with a fillet on it is none, any other is as
+/// thick as its cube, between the two flat faces of its first feature.
+///
+/// # Errors
+/// When the part has no such body.
+pub fn plate(request: &CheckPlate) -> Result<PlateCheck, CadError> {
+    let built = whole(&request.part);
+    let body = built.bodies.iter().find(|b| b.name == request.body);
+    let body = body.ok_or_else(|| no_such(&request.body))?;
+    let part = &request.part.part;
+    let rounded = parse(&path_of(&part.id), &part.document).is_ok_and(|doc| {
+        (doc.features.iter()).any(|f| f.kind == FeatureKind::Fillet && !f.suppressed)
+    });
+    if rounded {
+        return Ok(PlateCheck {
+            plate: None,
+            why: Some("a round face is not square to its flat faces".to_owned()),
+        });
+    }
+    Ok(PlateCheck {
+        plate: Some(Plate {
+            thickness: body.max[2] - body.min[2],
+            face: format!("{}/end", body.name),
+            opposite: format!("{}/start", body.name),
+        }),
+        why: None,
+    })
+}
+
+/// The outline of a flat face: the square of its body's cube, with a round hole
+/// in the middle.
+///
+/// # Errors
+/// When the part has no such face, or it is round.
+pub fn outline(request: &OutlineFace) -> Result<FaceOutline, CadError> {
+    let built = whole(&request.part);
+    let face = (built.named.iter()).find(|n| n.kind == RefKind::Face && n.name == request.face);
+    let face = face.ok_or_else(|| no_such(&request.face))?;
+    if face.shape.as_deref() != Some("plane") {
+        let what = format!("`{}` is not flat", request.face);
+        return Err(CadError::new(CadErrorCode::BadRequest, what));
+    }
+    let body = built.bodies.iter().find(|b| b.name == face.body);
+    let body = body.ok_or_else(|| no_such(&face.body))?;
+    let ([x0, y0, _], [x1, y1, z]) = (body.min, body.max);
+    let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    let around = (0..4).map(|i| OutlineCurve::Line {
+        from: corners[i],
+        to: corners[(i + 1) % 4],
+    });
+    let hole = OutlineCurve::Circle {
+        center: [(x0 + x1) / 2.0, (y0 + y1) / 2.0],
+        radius: (x1 - x0) / 4.0,
+        ccw: false,
+    };
+    Ok(FaceOutline {
+        frame: PartFrame {
+            origin: [0.0, 0.0, z],
+            x: [1.0, 0.0, 0.0],
+            z: [0.0, 0.0, 1.0],
+        },
+        loops: vec![
+            OutlineLoop {
+                curves: around.collect(),
+            },
+            OutlineLoop { curves: vec![hole] },
+        ],
+    })
+}
+
+/// A component as the stand-in builds it: every copy of every solid is a tube
+/// about the x axis of its own place, however it was made, and has a tube's four
+/// faces. Its size is made up from the numbers of the program.
+#[must_use]
+pub fn shape(component: &ComponentShape) -> ShapeBuilt {
+    fn sum(v: &Value) -> f64 {
+        match v {
+            Value::Number(n) => n.as_f64().unwrap_or(0.0).abs(),
+            Value::Array(all) => all.iter().map(sum).sum(),
+            Value::Object(all) => all.values().map(sum).sum(),
+            _ => 0.0,
+        }
+    }
+    let mut out = ShapeBuilt {
+        bodies: Vec::new(),
+        named: Vec::new(),
+        frames: Vec::new(),
+    };
+    for solid in &component.solids {
+        let made = serde_json::to_value(&solid.program).map_or(0.0, |v| sum(&v));
+        let edge = ((1.0 + made).cbrt() * 1e6).round() / 1e6;
+        let front = match solid.name.as_str() {
+            "" => String::new(),
+            name => format!("{name}/"),
+        };
+        for (i, copy) in solid.copies.iter().enumerate() {
+            let tail = match i {
+                0 => String::new(),
+                n => format!(".{}", n + 1),
+            };
+            let at = [copy[0][3], copy[1][3], copy[2][3]];
+            let half = edge / 2.0;
+            let body = match out.bodies.len() {
+                0 => component.id.clone(),
+                n => format!("{}.{}", component.id, n + 1),
+            };
+            out.bodies.push(BodyReport {
+                label: body.clone(),
+                name: body.clone(),
+                volume: edge * edge * edge,
+                area: 6.0 * edge * edge,
+                center: [at[0] + half, at[1], at[2]],
+                min: [at[0], at[1] - half, at[2] - half],
+                max: [at[0] + edge, at[1] + half, at[2] + half],
+            });
+            let faces = [
+                (
+                    "fore",
+                    "plane",
+                    [0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [-1.0, 0.0, 0.0],
+                ),
+                (
+                    "aft",
+                    "plane",
+                    [edge, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                ),
+                (
+                    "outer",
+                    "cylinder",
+                    [0.0, half],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                ),
+                (
+                    "bore",
+                    "cylinder",
+                    [0.0, half / 2.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0],
+                ),
+            ];
+            for (name, shape, [along, up], x, z) in faces {
+                let name = format!("{front}{name}{tail}");
+                let origin = [at[0] + along, at[1] + up, at[2]];
+                out.named.push(Named {
+                    kind: RefKind::Face,
+                    body: body.clone(),
+                    label: name.clone(),
+                    name: name.clone(),
+                    exact: true,
+                    shape: Some(shape.to_owned()),
+                    size: Some(edge * edge),
+                    at: Some(origin),
+                    feature: None,
+                });
+                out.frames.push(FaceFrame {
+                    face: name,
+                    frame: PartFrame { origin, x, z },
+                });
+            }
+        }
+    }
+    out.frames.sort_by(|a, b| a.face.cmp(&b.face));
+    out
 }

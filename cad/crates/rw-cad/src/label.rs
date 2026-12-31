@@ -3,27 +3,44 @@
 //! The words come from the shape as it is, not from the kernel's name: which
 //! feature made a face, whether it is flat or round, and where it looks.
 
+use std::collections::BTreeMap;
+
 use rw_part::document::RefKind;
 use solidcraft_doc::persistent_name::{Base, FaceName, Role, Suffix};
 use solidcraft_doc::{ModelBody, ModelState, naming};
 use solidcraft_kernel::{self as kernel, FaceSurface};
 
-use crate::names::{Index, Spot};
+use crate::names::{History, Index, Spot};
 use crate::vector::{V3, from_vec3};
 
-/// The words of every face of `body`, in face order. `title` gives a feature's
-/// name by the kernel's number.
-pub fn faces(body: &ModelBody, title: &dyn Fn(u64) -> Option<String>) -> Vec<String> {
+/// What the words of a face are made of besides its shape.
+#[derive(Clone, Copy)]
+pub struct Says<'a> {
+    /// The name of a feature by the kernel's number.
+    pub titles: &'a BTreeMap<u64, String>,
+    pub history: &'a History,
+}
+
+/// The words of every face of `body`, in face order.
+pub fn faces(body: &ModelBody, says: Says<'_>) -> Vec<String> {
     (naming::face_names(body).iter().enumerate())
-        .map(|(i, name)| face(body, i, name, title))
+        .map(|(i, name)| face(body, i, name, says))
         .collect()
 }
 
-fn face(body: &ModelBody, i: usize, name: &str, title: &dyn Fn(u64) -> Option<String>) -> String {
+/// The words for a face of a component, `tube/bore`: its own, and whose it is.
+fn linked(name: &str) -> String {
+    match name.split_once('/') {
+        Some((of, own)) => format!(", the {own} of `{of}`"),
+        None => format!(", the {name}"),
+    }
+}
+
+fn face(body: &ModelBody, i: usize, name: &str, says: Says<'_>) -> String {
     let parsed = FaceName::parse(name).ok();
     let made = parsed.as_ref().and_then(FaceName::made_by);
     let of = made
-        .and_then(|id| title(id.0))
+        .and_then(|id| says.titles.get(&id.0))
         .map(|t| format!(" of \"{t}\""));
     let of = of.unwrap_or_default();
     let round = matches!(&parsed, Some(f) if matches!(f.base, Base::Blend { .. }));
@@ -32,6 +49,12 @@ fn face(body: &ModelBody, i: usize, name: &str, title: &dyn Fn(u64) -> Option<St
             role: Role::Side { curve, .. },
             ..
         }) => format!(" from `{curve}`"),
+        Some(Base::Made {
+            feature,
+            role: Role::Other(text),
+        }) => (says.history.link(feature.0, text))
+            .map(|n| linked(&n.text))
+            .unwrap_or_default(),
         _ => String::new(),
     };
     // A shell's inner wall looks like the outer one it follows.
@@ -94,9 +117,9 @@ pub fn spot(
     index: &Index,
     kind: RefKind,
     (b, i): Spot,
-    title: &dyn Fn(u64) -> Option<String>,
+    says: Says<'_>,
 ) -> String {
-    let (words, named) = (faces(&state.bodies[b], title), &index.bodies[b]);
+    let (words, named) = (faces(&state.bodies[b], says), &index.bodies[b]);
     let of = |f: usize| words[f].as_str();
     match kind {
         RefKind::Face => words[i].clone(),
