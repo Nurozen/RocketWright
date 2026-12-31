@@ -230,10 +230,14 @@ impl Work<'_> {
                 Item::Other(self.sk.add_curve(kind, id).map_err(wrong)?)
             }
             Geometry::Spline { through, closed } => {
-                let pts = through
+                let mut pts = through
                     .iter()
                     .map(|p| self.p(p))
-                    .collect::<Result<_, _>>()?;
+                    .collect::<Result<Vec<_>, _>>()?;
+                // The kernel wants a closed one to end on the point it starts at.
+                if *closed && pts.first() != pts.last() {
+                    pts.extend(pts.first().copied());
+                }
                 let kind = CurveKind::Spline {
                     pts,
                     control: false,

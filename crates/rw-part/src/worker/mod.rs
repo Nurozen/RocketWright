@@ -17,24 +17,39 @@
 #[cfg(feature = "doubles")]
 pub mod double;
 mod error;
+mod flat;
 pub mod frame;
 mod part;
 mod serve;
+mod solids;
+mod typed;
 
 pub use error::{CadError, CadErrorCode};
+pub use flat::{
+    CheckPlate, FaceOutline, OutlineCurve, OutlineFace, OutlineLoop, Plate, PlateCheck,
+};
 pub use part::{
     BodyMesh, BodyReport, BuildPart, Candidate, ExportPart, ExportedPart, FeatureReport,
-    FeatureStatus, LostReference, MESH_CHORD_MM, MeasurePart, Measurement, Named, PICK_MM,
-    PartBuilt, PartExported, PartFormat, PartSource, PartSummary, PartWarning, PickPart, Picked,
-    Target,
+    FeatureStatus, LostReference, MESH_CHORD_MM, MadeWith, MeasurePart, Measurement, Named,
+    PICK_MM, PartBuilt, PartExported, PartFormat, PartSource, PartSummary, PartWarning, PickPart,
+    Picked, Target,
 };
 pub use serve::{Answer, Identity, serve};
+pub use solids::{
+    Bore, BoreFit, COVER_MM3, CheckSolids, Cover, ExportSolids, Meeting, Meets, Opening,
+    OpeningEnd, PIN_GAP_MM, PlacedSolid, SolidAnswer, SolidAsk, SolidScene, SolidSource,
+    SolidsChecked, SolidsExported, ThinWall,
+};
+pub use typed::{
+    BuildShape, ComponentShape, ComponentSolid, FaceFrame, Motion, PROGRAM_VERSION, ProgramPoint,
+    ProgramSeg, STAY, ShapeBuilt, SolidOp, SolidProgram,
+};
 
 use serde::{Deserialize, Serialize};
 
 /// Version of everything in this module except [`Hello`] and [`HelloReply`],
 /// whose shape must not change: they are how two versions find out they differ.
-pub const PROTOCOL: u32 = 4;
+pub const PROTOCOL: u32 = 5;
 
 /// The only environment variables a worker keeps. The kernel's libraries read
 /// theirs (thread counts, tuning switches), and a part must not depend on whose
@@ -140,6 +155,24 @@ pub enum Call {
     /// still written, as the others make it: the session decides whether to
     /// ask.
     ExportPart(Box<ExportPart>),
+    /// Answers [`Output::Plate`]. A body that is no plate is an answer; a name
+    /// that is not in the part is a [`CadErrorCode::BadRequest`].
+    CheckPlate(Box<CheckPlate>),
+    /// Answers [`Output::Outline`]. A face that is not there or not flat is a
+    /// [`CadErrorCode::BadRequest`].
+    OutlineFace(Box<OutlineFace>),
+    /// Answers [`Output::ShapeBuilt`]: a component of the rocket, built by
+    /// itself. A shape the kernel cannot build is a [`CadErrorCode::BadRequest`]
+    /// that names the component.
+    BuildShape(Box<BuildShape>),
+    /// Answers [`Output::SolidsChecked`]: solids where they sit. A name that is
+    /// not in the scene is a [`CadErrorCode::BadRequest`]; what the kernel cannot
+    /// tell is part of the answer.
+    CheckSolids(Box<CheckSolids>),
+    /// Answers [`Output::SolidsExported`]: solids where they sit as one STEP
+    /// file. One that is not there to be written, and two that would have one
+    /// name, are a [`CadErrorCode::BadRequest`]: a file never leaves one out.
+    ExportSolids(Box<ExportSolids>),
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -157,6 +190,11 @@ impl Call {
             Call::MeasurePart(_) => "measure_part",
             Call::PickPart(_) => "pick_part",
             Call::ExportPart(_) => "export_part",
+            Call::CheckPlate(_) => "check_plate",
+            Call::OutlineFace(_) => "outline_face",
+            Call::BuildShape(_) => "build_shape",
+            Call::CheckSolids(_) => "check_solids",
+            Call::ExportSolids(_) => "export_solids",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -231,6 +269,12 @@ pub enum Output {
     Picked(Picked),
     /// Its payload is the files of [`PartExported::files`].
     PartExported(PartExported),
+    Plate(PlateCheck),
+    Outline(FaceOutline),
+    ShapeBuilt(Box<ShapeBuilt>),
+    SolidsChecked(SolidsChecked),
+    /// Its payload is the file.
+    SolidsExported(SolidsExported),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,

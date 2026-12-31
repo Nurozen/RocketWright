@@ -7,23 +7,26 @@
 pub mod build;
 mod facet;
 pub mod fault;
+mod flat;
 mod label;
 mod look;
 mod mesh;
 pub mod names;
 pub mod place;
+pub mod placed;
 pub mod record;
 pub mod result;
 mod shaping;
 pub mod sketch;
 mod solids;
 mod trust;
+pub mod typed;
 pub mod values;
 pub mod vector;
 
 use solidcraft_kernel::{self as kernel, api::Vec3};
 
-pub use build::{Built, Outcome, Status, Warning, build, operands};
+pub use build::{Built, Outcome, Status, Warning, build, build_with, operands};
 pub use fault::{Code, Fault, LostReference};
 
 /// What the kernel in this build was made from.

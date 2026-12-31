@@ -53,6 +53,9 @@ pub struct History {
     /// and what is left of each face it went through, and only the body tells
     /// one from the other.
     pub pieces: BTreeSet<String>,
+    /// The faces of the rocket's components, by the kernel's number of the
+    /// import they came in with and what it calls them there.
+    pub linked: BTreeMap<(u64, String), Name>,
 }
 
 /// The name of one thing.
@@ -112,7 +115,7 @@ impl History {
             _ => None,
         });
         let by = copied.or_else(|| f.made_by())?;
-        self.feature(by.0).map(str::to_owned)
+        (self.feature(by.0).filter(|id| !id.is_empty())).map(str::to_owned)
     }
 
     pub fn face(&self, f: &FaceName) -> Option<String> {
@@ -131,6 +134,14 @@ impl History {
                     // The region's number is its place in a list; the curve's
                     // id already says which wall it is.
                     Role::Side { curve, .. } => format!("{id}:side:{curve}"),
+                    Role::Other(text) if self.link(feature.0, text).is_some() => {
+                        let own = &self.link(feature.0, text)?.text;
+                        // A component by itself is no feature of a part.
+                        match id {
+                            "" => own.clone(),
+                            _ => format!("{id}:{own}"),
+                        }
+                    }
                     Role::Other(text) if text.contains('(') || text.starts_with("edge:") => {
                         return None;
                     }
@@ -186,6 +197,33 @@ impl History {
             }
         }
         Some(out)
+    }
+
+    pub fn link(&self, feature: u64, role: &str) -> Option<&Name> {
+        // What is left of a face is still that face.
+        let role = role.split_once('#').map_or(role, |(stem, _)| stem);
+        self.linked.get(&(feature, role.to_owned()))
+    }
+
+    /// Whether a name is made of a component's face that nothing may refer to.
+    fn vague(&self, f: &FaceName) -> bool {
+        let base = match &f.base {
+            Base::Made {
+                feature,
+                role: Role::Other(text),
+            } => self.link(feature.0, text).is_some_and(|n| !n.exact),
+            Base::Blend {
+                rounds: Rounds::Edge(e),
+                ..
+            } => e.faces.iter().any(|f| self.vague(f)),
+            Base::Inner { offsets, .. } => self.vague(offsets),
+            _ => false,
+        };
+        let beside = |s: &Suffix| match s {
+            Suffix::Piece(q) => q.around().iter().any(|a| self.vague(a)),
+            _ => false,
+        };
+        base || f.suffixes.iter().any(beside)
     }
 
     fn edge(&self, e: &EdgeName) -> Option<String> {
@@ -532,7 +570,7 @@ fn faces_of(b: &ModelBody, name: String, history: &History) -> BodyNames {
         .map(|(i, (kernel, f))| {
             let known = f.as_ref().and_then(|f| {
                 let alone = !numbered.contains(&f.stem().to_string());
-                let exact = alone && naming::face_name_exact(b, i);
+                let exact = alone && naming::face_name_exact(b, i) && !history.vague(f);
                 history.face(f).map(|text| Name { text, exact })
             });
             known.unwrap_or_else(|| Name {

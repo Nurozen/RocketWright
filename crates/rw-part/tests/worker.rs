@@ -6,8 +6,9 @@ use std::io::Cursor;
 use rw_part::document::RefKind;
 use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame, write_frame};
 use rw_part::worker::{
-    CadError, CadErrorCode, Call, DeadlineClass, Hello, HelloReply, Identity, KernelInfo, Output,
-    PROTOCOL, Reply, ReplyBody, Request, TestCall, double, serve,
+    CadError, CadErrorCode, Call, CheckPlate, DeadlineClass, Hello, HelloReply, Identity,
+    KernelInfo, OutlineCurve, Output, PROGRAM_VERSION, PROTOCOL, Reply, ReplyBody, Request,
+    SolidProgram, TestCall, double, serve,
 };
 use serde_json::{Value, json};
 
@@ -340,6 +341,23 @@ fn a_reply_lists_bodies_and_names_and_carries_meshes() {
     assert_eq!(built.meshes[0].key, blake3::hash(&files).to_hex().as_str());
 }
 
+/// Writes `part` wherever a recording left a part out.
+fn put_part(asked: &mut Value, part: &Value) {
+    match asked {
+        Value::Object(fields) => {
+            for (name, v) in fields {
+                match v {
+                    Value::Null if name == "part" => *v = part.clone(),
+                    Value::Null if name == "parts" => *v = json!([part]),
+                    _ => put_part(v, part),
+                }
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(|v| put_part(v, part)),
+        _ => {}
+    }
+}
+
 #[test]
 fn measuring_and_exporting_on_the_wire() {
     let wire: Value = serde_json::from_str(include_str!("data/part_calls.json")).unwrap();
@@ -351,23 +369,23 @@ fn measuring_and_exporting_on_the_wire() {
     for exchange in wire.as_array().unwrap() {
         // The part is the one of the other recording, not written out again.
         let mut asked = exchange["request"].clone();
-        asked["part"] = part.clone();
+        put_part(&mut asked, &part);
         let request: Request = serde_json::from_value(asked.clone()).unwrap();
         assert_eq!(serde_json::to_value(&request).unwrap(), asked);
-        let output = match request.call {
-            Call::MeasurePart(m) => Output::Measured(double::measure(&m).unwrap()),
-            Call::PickPart(p) => Output::Picked(double::pick(&p)),
-            Call::ExportPart(e) => {
-                let (said, files) = double::export(&e);
-                let bytes: u64 = said.files.iter().map(|f| f.bytes).sum();
-                assert_eq!(files.len() as u64, bytes);
-                Output::PartExported(said)
+        let answer = double::answer_to(&request.call).unwrap();
+        let body = match answer {
+            Ok((output, files)) => {
+                if let Output::PartExported(said) = &output {
+                    let bytes: u64 = said.files.iter().map(|f| f.bytes).sum();
+                    assert_eq!(files.len() as u64, bytes);
+                }
+                ReplyBody::Result(output)
             }
-            other => panic!("{other:?}"),
+            Err(e) => ReplyBody::Error(e),
         };
         let reply = Reply {
             id: request.id,
-            body: ReplyBody::Result(output),
+            body,
         };
         assert_eq!(serde_json::to_value(&reply).unwrap(), exchange["reply"]);
         assert_eq!(
@@ -375,4 +393,93 @@ fn measuring_and_exporting_on_the_wire() {
             reply
         );
     }
+}
+
+/// A spline's knots, points and weights all turn round with it, and no other
+/// curve loses its shape.
+#[test]
+fn a_curve_run_the_other_way_is_the_same_curve() {
+    let all = [
+        OutlineCurve::Line {
+            from: [0.0, 0.0],
+            to: [2.0, 1.0],
+        },
+        OutlineCurve::Arc {
+            from: [1.0, 0.0],
+            to: [0.0, 1.0],
+            center: [0.0, 0.0],
+            radius: 1.0,
+            ccw: true,
+        },
+        OutlineCurve::Circle {
+            center: [3.0, 0.0],
+            radius: 1.0,
+            ccw: false,
+        },
+        OutlineCurve::Spline {
+            degree: 2,
+            knots: vec![1.0, 1.0, 1.0, 2.0, 4.0, 4.0, 4.0],
+            points: vec![[0.0, 0.0], [1.0, 1.0], [2.0, 0.0], [3.0, 5.0]],
+            weights: vec![1.0, 0.5, 2.0, 1.0],
+        },
+    ];
+    for c in all {
+        let [from, to] = c.ends();
+        let back = c.clone().reversed();
+        assert_eq!(back.ends(), [to, from]);
+        assert_ne!(back, c);
+        if let OutlineCurve::Spline { knots, .. } = &back {
+            assert_eq!(knots, &[1.0, 1.0, 1.0, 3.0, 4.0, 4.0, 4.0]);
+        }
+        assert_eq!(back.reversed(), c);
+    }
+}
+
+/// The recorded part is round at an edge; without that it is a plate.
+#[test]
+fn the_stand_in_has_plates_too() {
+    let wire: Value = serde_json::from_str(include_str!("data/build_part.json")).unwrap();
+    let mut request: Request = serde_json::from_value(wire["request"].clone()).unwrap();
+    let Call::BuildPart(part) = &mut request.call else {
+        panic!("not a build")
+    };
+    let (before, fillet) = part
+        .part
+        .document
+        .rsplit_once("suppressed = false")
+        .unwrap();
+    part.part.document = format!("{before}suppressed = true{fillet}");
+    let ask = |body: &str| {
+        let part = (**part).clone();
+        let body = body.to_owned();
+        double::answer_to(&Call::CheckPlate(Box::new(CheckPlate { part, body }))).unwrap()
+    };
+    let Ok((Output::Plate(said), _)) = ask("f6") else {
+        panic!("not checked")
+    };
+    let plate = said.plate.unwrap();
+    assert!(plate.thickness > 0.0 && plate.face != plate.opposite);
+    assert_eq!(ask("f7").unwrap_err().code, CadErrorCode::BadRequest);
+}
+
+/// Every program `rw-solid` keeps as a fixture is one the worker's messages can
+/// carry, with nothing left out.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn the_exporter_s_programs_fit_the_message() {
+    let all = concat!(env!("CARGO_MANIFEST_DIR"), "/../rw-solid/tests/brep");
+    let mut read = 0;
+    for entry in std::fs::read_dir(all).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "json") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let theirs: Value = serde_json::from_str(&text).unwrap();
+            let ours: SolidProgram = serde_json::from_value(theirs.clone()).unwrap();
+            assert_eq!(ours.version, PROGRAM_VERSION, "{}", path.display());
+            let back = serde_json::to_value(&ours).unwrap();
+            assert_eq!(back, theirs, "{}", path.display());
+            read += 1;
+        }
+    }
+    assert!(read > 15);
 }

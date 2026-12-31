@@ -3,14 +3,16 @@
 
 use std::collections::BTreeMap;
 
+use rw_model::PartFrame;
 use rw_part::document::{RefKind, Reference};
 use solidcraft_doc::{ModelBody, ModelState};
 
 use solidcraft_kernel::{self as kernel, EdgeCurveKind, FaceSurface};
 
-use crate::fault::Fault;
+use crate::fault::{Code, Fault};
 use crate::names::{Index, Spot};
 use crate::sketch::{Curve, Drawing, P2, Projection};
+use crate::typed::Components;
 use crate::vector::{
     ORIGIN, SAME_DIRECTION, V3, X, Y, Z, add, cross, dist, dot, foot, from_vec3, len, neg, scale,
     squared, sub, turned, unit,
@@ -51,6 +53,8 @@ pub struct Scene<'a> {
     pub state: &'a ModelState,
     pub index: &'a Index,
     pub made: &'a Made,
+    /// The components of the rocket the part was sent with.
+    pub components: Option<&'a Components<'a>>,
 }
 
 impl Frame {
@@ -115,6 +119,14 @@ impl Frame {
 
     pub fn height(&self, p: V3) -> f64 {
         dot(sub(p, self.origin), self.z)
+    }
+
+    pub fn wire(&self) -> PartFrame {
+        PartFrame {
+            origin: self.origin,
+            x: self.x,
+            z: self.z,
+        }
     }
 }
 
@@ -378,9 +390,16 @@ impl<'a> Scene<'a> {
 
     /// `r` seen square to `on`.
     pub fn project(&self, r: &Reference, on: &Frame) -> Result<Projection, Fault> {
-        if r.component.is_some() {
-            let what = "an edge of another component cannot be projected yet";
-            return Err(Fault::unsupported(what));
+        if let Some(id) = &r.component {
+            let there = self.components.ok_or_else(|| missing(r))?.part(id)?;
+            let own = Reference {
+                component: None,
+                ..r.clone()
+            };
+            return match there.scene(&there.index).project(&own, on) {
+                Err(e) if e.code == Code::ReferenceLost => Err(Fault::lost(r, e.why())),
+                other => other,
+            };
         }
         let cannot = || Fault::unsupported("only straight and round edges can be projected");
         match r.kind {
@@ -475,7 +494,7 @@ fn line_or_point(a: P2, b: P2) -> Result<Projection, Fault> {
 }
 
 /// The middle of a face's area.
-fn middle(b: &ModelBody, f: usize) -> Option<V3> {
+pub fn middle(b: &ModelBody, f: usize) -> Option<V3> {
     let faces = b.body.faces(MEASURE).ok()?;
     let at = faces.iter().find(|i| i.index == f)?.centroid;
     let at = from_vec3(at);

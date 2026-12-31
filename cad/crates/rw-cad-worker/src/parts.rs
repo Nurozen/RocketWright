@@ -3,25 +3,29 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use rw_cad::{Built, Fault, Status, build, result};
-use rw_part::document::{PartDoc, Reference, parse, path_of};
+use rw_cad::placed::{Placed, Scene, Source};
+use rw_cad::{Built, Fault, Status, build_with, result, typed};
+use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
 use rw_part::worker::{
-    Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, ExportPart, ExportedPart,
-    FeatureReport, FeatureStatus, MESH_CHORD_MM, MeasurePart, Output, PartBuilt, PartExported,
-    PartFormat, PartWarning, PickPart, Picked, Target,
+    Answer, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, CheckPlate, CheckSolids,
+    ComponentShape, ExportPart, ExportSolids, ExportedPart, FeatureReport, FeatureStatus,
+    MESH_CHORD_MM, MeasurePart, OutlineFace, Output, PartBuilt, PartExported, PartFormat,
+    PartWarning, PickPart, Picked, SolidScene, SolidSource, SolidsChecked, SolidsExported, Target,
 };
 
 use crate::clock;
 
-/// How many finished parts are held: an edit asks about the part before and
-/// after it, and about it cut short at the feature a reference is for.
-const HELD: usize = 4;
+/// How many finished parts, and how many components, are held: an edit asks
+/// about the part before and after it, and about it cut short at the feature a
+/// reference is for; a check of the rocket about every part in it.
+const HELD: usize = 12;
 
-/// The parts built last, so that a question about one does not build it again.
+/// What was built last, so that a question about it does not build it again.
 #[derive(Default)]
 pub struct Parts {
     /// The newest last.
     held: VecDeque<Held>,
+    components: VecDeque<(ComponentShape, Source)>,
 }
 
 struct Held {
@@ -71,7 +75,8 @@ impl Parts {
                     );
                     CadError::new(CadErrorCode::BadRequest, what)
                 })?;
-                let built = build(&doc, &source.values, &clock::cpu_ms);
+                let made_with = &request.uses.components;
+                let built = build_with(&doc, &source.values, made_with, &clock::cpu_ms);
                 Held {
                     request: request.clone(),
                     doc,
@@ -103,7 +108,6 @@ impl Parts {
             files.extend(file);
         }
         let unusable = |e| part.unusable(e);
-        let bodies = built.body_reports().map_err(unusable)?;
         let answer = PartBuilt {
             summary: built.summary().map_err(unusable)?,
             features: built.outcomes.iter().map(report).collect(),
@@ -115,17 +119,7 @@ impl Parts {
                     message: w.message.clone(),
                 })
                 .collect(),
-            bodies: (bodies.into_iter())
-                .map(|b| BodyReport {
-                    name: b.name,
-                    label: b.label,
-                    volume: b.volume,
-                    area: b.area,
-                    center: b.center,
-                    min: b.min,
-                    max: b.max,
-                })
-                .collect(),
+            bodies: built.bodies_sent().map_err(unusable)?,
             named: built.named().map_err(unusable)?,
         };
         Ok((Output::PartBuilt(Box::new(answer)), files))
@@ -143,6 +137,75 @@ impl Parts {
         let part = self.part(&request.part)?;
         let found = part.built.pick(request.what, request.at).map_err(refused)?;
         Ok((Output::Picked(Picked { found }), Vec::new()))
+    }
+
+    pub fn plate(&mut self, request: &CheckPlate) -> Answer {
+        let part = self.part(&request.part)?;
+        let found = part.built.plate(&request.body).map_err(refused)?;
+        Ok((Output::Plate(found), Vec::new()))
+    }
+
+    pub fn outline(&mut self, request: &OutlineFace) -> Answer {
+        let part = self.part(&request.part)?;
+        let face = Reference::new(RefKind::Face, &request.face);
+        let found = part.built.outline(&face).map_err(refused)?;
+        Ok((Output::Outline(found), Vec::new()))
+    }
+
+    fn component(&mut self, shape: &ComponentShape) -> Source {
+        let known = self.components.iter().position(|(s, _)| s == shape);
+        let found = match known.and_then(|i| self.components.remove(i)) {
+            Some(found) => found,
+            None => (shape.clone(), Source::component(typed::lower(shape))),
+        };
+        if self.components.len() == HELD {
+            self.components.pop_front();
+        }
+        let source = found.1.clone();
+        self.components.push_back(found);
+        source
+    }
+
+    fn scene(&mut self, asked: &SolidScene) -> Result<Scene, CadError> {
+        let gone = |what: &str, i: u32| {
+            let what = format!("a solid is of {what} {i}, which was not sent");
+            CadError::new(CadErrorCode::BadRequest, what)
+        };
+        let mut placed = Vec::new();
+        for s in &asked.solids {
+            let source = match &s.of {
+                SolidSource::Part { part, body } => {
+                    let request = asked.parts.get(*part as usize);
+                    let request = request.ok_or_else(|| gone("part", *part))?;
+                    let built = &self.part(request)?.built;
+                    Source::part(&request.part.id, built, body.as_deref()).map_err(refused)?
+                }
+                SolidSource::Shape { shape } => {
+                    let found = asked.shapes.get(*shape as usize);
+                    self.component(found.ok_or_else(|| gone("shape", *shape))?)
+                }
+            };
+            placed.push(Placed::new(&s.id, &source, &s.pose).map_err(refused)?);
+        }
+        Scene::new(placed).map_err(refused)
+    }
+
+    pub fn check(&mut self, request: &CheckSolids) -> Answer {
+        let scene = self.scene(&request.scene)?;
+        let answers = request.asks.iter().map(|a| scene.answer(a));
+        let answers = answers.collect::<Result<_, _>>().map_err(refused)?;
+        Ok((Output::SolidsChecked(SolidsChecked { answers }), Vec::new()))
+    }
+
+    pub fn export_solids(&mut self, request: &ExportSolids) -> Answer {
+        let scene = self.scene(&request.scene)?;
+        let (text, bodies) = scene.step(&request.product).map_err(refused)?;
+        let said = SolidsExported {
+            bytes: text.len() as u64,
+            bodies,
+            faces_by_surface: result::step_faces(&text),
+        };
+        Ok((Output::SolidsExported(said), text.into_bytes()))
     }
 
     pub fn export(&mut self, request: &ExportPart) -> Answer {
@@ -176,6 +239,11 @@ impl Parts {
         }
         Ok((Output::PartExported(PartExported { files }), bytes))
     }
+}
+
+pub fn shape(request: &BuildShape) -> Answer {
+    let built = typed::shape(&request.shape).map_err(refused)?;
+    Ok((Output::ShapeBuilt(Box::new(built)), Vec::new()))
 }
 
 /// A question the part has no answer to.
