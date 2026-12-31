@@ -673,7 +673,9 @@ the CLI, `rw sim` blocks until the run finishes.
 A custom part is a solid that no component type describes: a bracket, a
 camera shroud, a sled. It is a list of **features** (sketch, extrude, revolve,
 hole, fillet, pattern and others) in `parts/<id>.part.toml`, with its own
-parameters. The CAD worker builds it. `rw cad doctor` says whether this
+parameters. Threads, raised or engraved text, draft, helices and walls from
+curves are features too ([which kind for
+what](custom-parts.md#kinds-for-finishing)). The CAD worker builds it. `rw cad doctor` says whether this
 machine has one. Without it parts are still read, with the numbers of their
 last build, and an edit answers `cad_unavailable` and writes nothing.
 

@@ -94,6 +94,22 @@ the topic `sketch_tool` has what each takes.
 - What a sketch takes from the part or the rocket is an entity of type
   `projected`. From a face it is the face's whole outline, holes too.
 
+## Kinds for finishing
+
+Beside extrude, revolve, sweep, loft, hole, shell, fillet, chamfer, patterns and
+mirror there are these. Read part_help for the one you use.
+
+- `draft`: leans faces by an angle about a neutral plane, so that a part leaves
+  its mould or prints without support.
+- `variable_fillet`: rounds an edge with a radius that changes along it.
+- `thicken`: a wall from the curves of a sketch, or a layer on faces of a body.
+- `offset_face`: moves faces out or in, for a clearance on a part that is drawn.
+- `thread`: cuts a metric or an inch thread on a rod or in a hole. It is in the solid,
+  so it prints and exports.
+- `emboss`: raises text or another outline of a sketch from a face, or engraves
+  it, flat or around a cylinder.
+- `helix`: winds a region of a sketch around an axis, for a spring or a groove.
+
 ## Worked example: a rail
 
 A T-shaped rail, 50 mm long: a flange 20 mm wide and 3 mm thick with a web 4 mm

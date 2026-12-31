@@ -586,7 +586,7 @@ fn entity(k: &KindDef, defs: &mut Defs) -> Json {
                 .map(|k| format!("\"{}\"", k.key()))
                 .collect();
             let what = format!(
-                "{{{}: \"<name>\"}}, with \"component\": \"<id>\" when it is on a component of the rocket.",
+                "{{{}: \"<name>\"}}, with \"component\": \"<id>\" when it is on a component of the rocket. A face gives its whole outline.",
                 kinds.join("|")
             );
             vec![("from", told(json!({ "anyOf": refs }), &what), true)]
