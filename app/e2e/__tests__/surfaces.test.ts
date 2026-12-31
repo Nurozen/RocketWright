@@ -241,13 +241,13 @@ describe("surface scripts", () => {
 describe("custom-part surfaces", () => {
   const ids = ["s-parts-studio", "s-parts-sketch", "s-parts-fillet", "s-assembly-custom", "s-parts-agent", "s-assembly-night"] as const;
 
-  it("stand on night-launch with its custom parts, and carry their own prompt, two existing pages and what the mockup is not held to", () => {
+  it("stand on the lit night-launch rocket with its custom parts, and carry their own prompt, two existing pages and what the mockup is not held to", () => {
     expect(SURFACES.filter((id) => specs[id].bar === "cad")).toEqual([...ids]);
     ids.forEach((id, i) => {
       const s = specs[id];
       expect(s.mockup.slice(0, 2), id).toBe(`0${i + 1}`);
       expect([s.existing, s.existing2], id).toEqual(["design-assembly.png", "design-fins.png"]);
-      expect(s.seed, id).toMatchObject({ fixture: "night-launch", parts: true });
+      expect(s.seed, id).toMatchObject({ fixture: "night-launch-lit", parts: true });
       expect(surfacePromptPath(s), id).toBe(PARTS_CRITIC_PROMPT_PATH);
       expect(s.mockup_differences?.length, id).toBeGreaterThan(0);
       expect(s.settings?.partsWorkspace === true, id).toBe(id.startsWith("s-parts-"));
@@ -257,13 +257,14 @@ describe("custom-part surfaces", () => {
   it("tells the story of the shared part with a person's step and then the agent's", () => {
     const steps = specs["s-parts-agent"].seed?.steps ?? [];
     expect(steps.map((s) => [s.author, s.label])).toEqual([
+      ["person", "Take the light strips off"],
       ["person", "Tube without its flats"],
       ["person", "Move the wire hole"],
       ["agent", "Cut the first flat"],
       ["agent", "Cut four flats"],
     ]);
-    expect(stepMeta(steps[1]!)).toEqual({ "rw/origin": "ui", "rw/thread": "ui", "rw/label": "Move the wire hole" });
-    expect(stepMeta(steps[3]!)).toEqual({ "rw/origin": "mcp", "rw/thread": "seeded", "rw/label": "Cut four flats" });
+    expect(stepMeta(steps[2]!)).toEqual({ "rw/origin": "ui", "rw/thread": "ui", "rw/label": "Move the wire hole" });
+    expect(stepMeta(steps[4]!)).toEqual({ "rw/origin": "mcp", "rw/thread": "seeded", "rw/label": "Cut four flats" });
   });
 
   it("refuses an unknown author, a reference that is a path, and a thread that is not a fixture", () => {
@@ -275,7 +276,7 @@ describe("custom-part surfaces", () => {
     };
     const seed = specs["s-parts-agent"].seed!;
     expect(load({ seed: { ...seed, steps: [{ ...seed.steps![0]!, author: "robot" as never }] } })).toThrow(/author is person or agent, not robot/);
-    expect(load({ seed: { ...seed, fixture: "simple" } })).toThrow(/only night-launch has custom parts/);
+    expect(load({ seed: { ...seed, fixture: "simple" } })).toThrow(/fixtures\/simple has no custom parts/);
     expect(load({ references: ["../README.md"] })).toThrow(/not a file name/);
     expect(load({ thread: "s-nope" })).toThrow(/thread s-nope is not a fixture/);
   });

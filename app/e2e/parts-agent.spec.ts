@@ -11,15 +11,15 @@ import { stepArguments, stepMeta } from "./bar/seed-steps.ts";
 import { loadSurfaces, type SeedStep } from "./bar/surfaces.ts";
 import { readAgentWork } from "./capture/surfaces/parts.ts";
 import { AGENT_FEATURES, LAST_STEPS } from "./capture/surfaces/s-parts-agent.ts";
-import { nightLaunch, openPart, real, shaped, type NightLaunch } from "./parts-helpers.ts";
+import { openPart, real, seededProject, shaped, type NightLaunch } from "./parts-helpers.ts";
 
 const SLOW = { timeout: 90_000 };
 let night: NightLaunch;
 let other: SidecarClient;
 test.beforeAll(async () => {
-  night = await nightLaunch();
+  night = await seededProject("s-parts-agent");
   other = new SidecarClient();
-  await other.start({ projectDir: night.aux.dir, bin: process.env["RW_SIDECAR_BIN"], stderr: "ignore" });
+  await other.start({ projectDir: night.aux.dir, bin: process.env["RW_SIDECAR_BIN"]!, stderr: "ignore" });
 });
 test.afterAll(async () => {
   await other?.stop();
@@ -29,7 +29,7 @@ test.afterAll(async () => {
 /** One step by somebody other than the page, once the page has it. */
 async function play(page: Page, step: SeedStep): Promise<void> {
   const r = await other.callTool(step.tool, stepArguments(step, !real), stepMeta(step));
-  expect(r.structuredContent, JSON.stringify(r.content)).toMatchObject({ applied: true });
+  expect(r.structuredContent, JSON.stringify(r.content)).toMatchObject({ step: expect.stringMatching(/^step:/) });
   await expect(page.getByTestId("history.step").last()).toContainText(step.label, SLOW);
   await shaped(page, "carrier");
 }

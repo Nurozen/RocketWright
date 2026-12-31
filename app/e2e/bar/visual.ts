@@ -61,7 +61,6 @@ import { MILESTONES, type Milestone } from "./spec.ts";
 import { chooseSidecar, NO_STEP_NOTE, surfaceFailures, surfaceSpec, type SidecarChoice, type SidecarKind, type SurfaceBoot, type SurfaceMeasure, type SurfacePane, type SurfaceSeed, type SurfaceSpec } from "./surfaces.ts";
 import { lecturnEnv } from "../lecturn-env.ts";
 import { PROJECT_NAME, SCRATCH, seedTemp } from "../live.ts";
-import { makeProject } from "../../../scripts/fixtures/night-launch-parts.ts";
 
 const DESKTOP = join(REPO_ROOT, "app/apps/desktop");
 const MEASURE = join(REPO_ROOT, "app/e2e/bar/measure-dom.ts");
@@ -243,8 +242,7 @@ export function seedSurfaceFixture(
  * session and come after (`recordSeedSteps`).
  */
 export function writeSurfaceSeed(seed: SurfaceSeed, dir: string, rw: string, fixtures = join(REPO_ROOT, "fixtures")): void {
-  if (seed.parts === true) makeProject(dir);
-  else cpSync(join(fixtures, seed.fixture), dir, { recursive: true, filter: (src) => !/\/seed(\.sh|\.expected\.json)$/.test(src) });
+  cpSync(join(fixtures, seed.fixture), dir, { recursive: true, filter: (src) => !/\/seed(\.sh|\.expected\.json)$/.test(src) });
   if (seed.ops.length === 0) return;
   execFileSync(rw, ["-C", dir, "call", "--label", seed.label, "model_patch", JSON.stringify({ ops: seed.ops })], { stdio: ["ignore", "ignore", "pipe"] });
 }
