@@ -419,6 +419,26 @@ describe("the tools", () => {
     expect(parts().dialog).toMatchObject({ kind: "extrude", feature: null, name: "Extrude 1", values: { profiles: { sketch: "f1", pick: "material" } } });
   });
 
+  it("keep their names in a narrow window: those used least are in a menu, and none is lost", async () => {
+    const kinds = ["sketch", "extrude", "revolve", "sweep", "loft", "fillet", "chamfer", "shell", "hole", "linear_pattern", "circular_pattern", "mirror", "boolean", "plane", "axis", "split", "transform", "delete_body", "emboss"];
+    const session = { doc: () => fakePart().doc(), help: (topic?: string) => (topic === undefined ? { summary: "", kinds: kinds.map((name) => ({ name, summary: name })) } : helpOf(topic)) };
+    const names = () => [...q("parts.tools")!.querySelectorAll("button")].map((b) => b.textContent);
+    await openPage(session);
+    expect(names()).toEqual(["Sketch", "Extrude", "Revolve", "Sweep", "Loft", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Mirror", "Boolean", "Plane", "Bodies", "Emboss", "Measure", "Keys"]);
+    await unmountAll();
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(898);
+    await openPage(session);
+    expect(names()).toEqual(["Sketch", "Extrude", "Revolve", "Sweep", "Loft", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Mirror", "More", "Measure", "Keys"]);
+    await click(q("parts.tool.more"));
+    expect(menuLabels()).toEqual(["Boolean", "Plane", "Axis", "Split", "Transform", "Delete body", "Emboss"]);
+    await unmountAll();
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(642);
+    await openPage(session);
+    expect(names()).toEqual(["Sketch", "Extrude", "Revolve", "Fillet", "Chamfer", "Hole", "Pattern", "More", "Measure", "Keys"]);
+    await click(q("parts.tool.more"));
+    expect(menuLabels()).toEqual(["Sweep", "Loft", "Shell", "Mirror", "Boolean", "Plane", "Axis", "Split", "Transform", "Delete body", "Emboss"]);
+  });
+
   it("K23, in part: each shortcut works, the sheet lists them all, and none fires while a field has the focus", async () => {
     const { parts, ui } = await open();
     const text = document.querySelector<HTMLInputElement>("[data-testid='parts.param.value']")!;
