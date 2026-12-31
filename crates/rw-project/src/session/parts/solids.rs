@@ -179,12 +179,12 @@ fn si<D: UnitDim>(q: &Option<Qty<D>>) -> Result<Option<f64>, (&'static str, Stri
 
 /// The custom parts and components of a rocket, and where they reach; mm in the
 /// rocket's axes.
-struct Body<'m> {
+pub(super) struct Body<'m> {
     c: &'m EvalComponent,
     /// `None`: the component with all of its copies.
     copy: Option<u32>,
-    min: [f64; 3],
-    max: [f64; 3],
+    pub min: [f64; 3],
+    pub max: [f64; 3],
     /// Nothing of it is closer to the rocket's axis than this.
     hollow: f64,
     /// For a custom part: where this copy is, and its place in [`Table::uses`].
@@ -364,7 +364,7 @@ fn settled(m: &Motion) -> Motion {
     })
 }
 
-fn apply(m: &Motion, p: [f64; 3]) -> [f64; 3] {
+pub(super) fn apply(m: &Motion, p: [f64; 3]) -> [f64; 3] {
     m.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3])
 }
 
@@ -378,7 +378,7 @@ fn in_rocket(at: &Motion, p: [f64; 3]) -> [f64; 3] {
     apply(at, p).map(metres)
 }
 
-fn boxed(points: impl Iterator<Item = [f64; 3]>) -> ([f64; 3], [f64; 3]) {
+pub(super) fn boxed(points: impl Iterator<Item = [f64; 3]>) -> ([f64; 3], [f64; 3]) {
     points.fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |(a, b), p| {
         (
             [0, 1, 2].map(|i| a[i].min(p[i])),
@@ -388,7 +388,7 @@ fn boxed(points: impl Iterator<Item = [f64; 3]>) -> ([f64; 3], [f64; 3]) {
 }
 
 /// A component that is no custom part, if an export has a solid of it.
-fn typed<'m>(c: &'m EvalComponent, g: &ComponentGeometry) -> Option<Body<'m>> {
+pub(super) fn typed<'m>(c: &'m EvalComponent, g: &ComponentGeometry) -> Option<Body<'m>> {
     if c.cut || !rw_solid::produce::exportable(c.component_type()) {
         return None;
     }

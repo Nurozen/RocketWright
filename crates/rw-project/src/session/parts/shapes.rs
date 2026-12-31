@@ -34,16 +34,7 @@ pub(super) fn shape(
     to: &Mat34,
     taken: Taken,
 ) -> Result<ComponentShape, SolidError> {
-    let c = (model.components.iter().find(|c| c.id == id)).ok_or_else(|| {
-        SolidError::new(
-            SolidErrorKind::InvalidRequest,
-            format!("the rocket has no component `{id}`"),
-        )
-    })?;
-    let ctx = ProduceCtx {
-        model,
-        tolerance_mm: FIT_MM,
-    };
+    let (ctx, c) = the(model, id)?;
     let part = produce(&ctx, c)?;
     let mut solids = Vec::new();
     for k in 0..part.bodies.len() {
@@ -94,6 +85,84 @@ pub(super) fn shape(
         id: id.to_owned(),
         solids,
     })
+}
+
+fn the<'m>(
+    model: &'m EvaluatedModel,
+    id: &str,
+) -> Result<(ProduceCtx<'m>, &'m EvalComponent), SolidError> {
+    let c = (model.components.iter().find(|c| c.id == id)).ok_or_else(|| {
+        SolidError::new(
+            SolidErrorKind::InvalidRequest,
+            format!("the rocket has no component `{id}`"),
+        )
+    })?;
+    let ctx = ProduceCtx {
+        model,
+        tolerance_mm: FIT_MM,
+    };
+    Ok((ctx, c))
+}
+
+/// The solids of one component, copy by copy, in the rocket's axes.
+pub(super) struct Each {
+    pub instances: usize,
+    pub bodies: usize,
+    pub solids: Vec<One>,
+}
+
+/// One body of one copy, both counted from 0.
+pub(super) struct One {
+    pub instance: usize,
+    pub body: usize,
+    pub solid: ComponentSolid,
+    pub cuts: u32,
+    pub slots: u32,
+}
+
+/// Every copy of the component `id` as a solid of its own, as an export with
+/// `instances: all` has them. `slots`: how much wider than a fin tab its slot is
+/// on each side; `None` cuts none.
+pub(super) fn each(
+    model: &EvaluatedModel,
+    id: &str,
+    slots: Option<f64>,
+) -> Result<Each, SolidError> {
+    let (ctx, c) = the(model, id)?;
+    let part = produce(&ctx, c)?;
+    let mut out = Each {
+        instances: part.instances.len(),
+        bodies: part.bodies.len(),
+        solids: Vec::new(),
+    };
+    for (i, m) in part.instances.iter().enumerate() {
+        for (k, body) in part.bodies.iter().enumerate() {
+            let Some(whole) = part.body_at(k, i) else {
+                continue;
+            };
+            let (tree, cuts) = apply_cuts(&ctx, c, whole)?;
+            let (tree, slots) = match slots {
+                Some(clearance) => apply_tab_slots(&ctx, c, tree, clearance, &[])?,
+                None => (tree, 0),
+            };
+            let (tree, at) = match cuts + slots {
+                0 => (body, *m),
+                _ => (&tree, STAY),
+            };
+            out.solids.push(One {
+                instance: i,
+                body: k,
+                solid: ComponentSolid {
+                    name: String::new(),
+                    program: program(c, tree)?,
+                    copies: vec![at],
+                },
+                cuts,
+                slots,
+            });
+        }
+    }
+    Ok(out)
 }
 
 /// `tree` as the worker follows it. Its faces are named after the nodes, and a

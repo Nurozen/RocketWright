@@ -114,7 +114,7 @@ tasks and the eval suite are in `tests/bar/cad/` (its README has the judge's mod
 |---|---|
 | `cad-loop.ts` | One turn for each case: a fresh copy of `fixtures/night-launch`, the calls, the score, a report. |
 | `cad-gateway.ts` | The agent's only way to the project, in front of `rocketwright mcp`. |
-| `cad-score.ts` | What a task did to the project, and the follow-up change. |
+| `cad-score.ts` | What a task did to the project, and the follow-up change. Also reads a STEP file of the rocket (`assemblyProblems`): every solid by its name and in its place, against the evaluated project. |
 | `cad-pins.ts` | What the pinned kernel makes of every part document under `fixtures/`: numbers, all names, rebuild times. |
 | `cad-docs.ts` | Runs the worked examples of `docs/agents/custom-parts.md`. |
 | `../fixtures/night-launch-parts.ts` | Writes the sled and the carrier the edit tasks start from. |

@@ -422,6 +422,10 @@
           "minItems": 3,
           "maxItems": 3,
           "description": "Printer bed `[x, y, z]`."
+        },
+        "assembly": {
+          "type": "boolean",
+          "description": "The solids are in one file, where the rocket has them."
         }
       },
       "required": [

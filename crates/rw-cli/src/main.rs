@@ -254,6 +254,10 @@ enum Cmd {
         /// Export this custom part by itself, where it was drawn (stl, 3mf, step).
         #[arg(long, value_name = "ID", conflicts_with = "components")]
         part: Option<String>,
+        /// One STEP file of the components, or of the whole rocket: every solid by
+        /// name where the rocket has it, custom parts among them (step only).
+        #[arg(long, conflicts_with = "part")]
+        assembly: bool,
         /// Also export the parts mounted on and inside each component.
         #[arg(long)]
         children: bool,
@@ -940,6 +944,7 @@ fn main() -> ExitCode {
             allow_outside,
             components,
             part,
+            assembly,
             children,
             merge,
             instances,
@@ -960,6 +965,7 @@ fn main() -> ExitCode {
                 allow_outside,
                 components,
                 part,
+                assembly,
                 children,
                 merge,
                 instances,

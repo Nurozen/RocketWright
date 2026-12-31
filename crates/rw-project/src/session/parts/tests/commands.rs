@@ -817,11 +817,67 @@ fn a_part_is_exported_by_itself() {
     assert_eq!(step.solids[0].parts, 2);
 }
 
+/// The stand-in calls a part without a round edge a plate, with a round hole.
+#[test]
+fn a_flat_part_is_exported_as_a_drawing() {
+    let (d, _, mut s) = with_shroud("tool-flat");
+    let read = |rel: &str| std::fs::read(d.path().join(rel)).unwrap();
+    let e = export(&mut s, to(ExportFormat::Dxf, "out/")).unwrap_err();
+    assert!(e.message.contains("not square"), "{e:?}");
+    // A dry run says so for the formats that were not asked for.
+    let dry = ExportFileIn {
+        dry_run: true,
+        ..to(ExportFormat::Stl, "out/")
+    };
+    let out = export(&mut s, dry.clone()).unwrap();
+    let can = [ExportFormat::Stl, ExportFormat::ThreeMf, ExportFormat::Step];
+    assert_eq!(out.writable_formats, can);
+    assert!(
+        out.formats[3]
+            .reason
+            .as_ref()
+            .unwrap()
+            .contains("not square")
+    );
+
+    let sharp = json!([{ "op": "suppress_feature", "feature": "Round" }]);
+    done(&mut s, "shroud", sharp);
+    let out = export(&mut s, dry.clone()).unwrap();
+    assert_eq!(out.writable_formats.len(), 5);
+    let dxf = export(&mut s, to(ExportFormat::Dxf, "out/")).unwrap();
+    assert_eq!(dxf.files[0].path, "out/shroud.dxf");
+    let of = dxf.files[0].entities.iter();
+    let of: Vec<_> = of.map(|e| (&*e.layer, &*e.kind, e.count)).collect();
+    assert_eq!(of, [("HOLES", "CIRCLE", 1), ("OUTLINE", "LWPOLYLINE", 1)]);
+    let [w, h, _] = out.solids[0].size_mm;
+    assert_eq!(dxf.solids[0].size_mm, [w, h, 0.0]);
+    let svg = export(&mut s, to(ExportFormat::Svg, "out/")).unwrap();
+    assert_eq!(svg.solids, dxf.solids);
+    assert!(read("out/shroud.svg").starts_with(b"<?xml"));
+
+    // One file for each of two bodies.
+    let more = json!([{ "op": "add_feature", "feature": {
+        "kind": "extrude", "profiles": { "sketch": "Outline" }, "distance": "3 mm" } }]);
+    done(&mut s, "shroud", more);
+    let two = export(&mut s, to(ExportFormat::Dxf, "two/")).unwrap();
+    assert_eq!(two.files.len(), 2);
+
+    // With nobody to say whether it is flat, a mesh that is at hand is written
+    // as ever, and a dry run of it goes on.
+    drop(s);
+    let cad = Fake::new();
+    cad.gone.store(true, Ordering::SeqCst);
+    let mut s = open_with(&d, &cad);
+    let out = export(&mut s, dry).unwrap();
+    assert_eq!(out.writable_formats, can);
+    export(&mut s, to(ExportFormat::Dxf, "two/")).unwrap_err();
+}
+
 #[test]
 fn an_export_takes_what_applies_and_what_was_approved() {
     let (d, _, mut s) = with_shroud("tool-approve");
     let wrong = [
-        json!({ "format": "dxf" }),
+        json!({ "format": "glb" }),
         json!({ "format": "stl", "components": ["fins"] }),
         json!({ "format": "stl", "merge": true }),
         json!({ "format": "stl", "placement": "print" }),

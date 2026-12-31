@@ -4,17 +4,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  assemblyProblems,
   claimOf,
   collectState,
   finish,
   followUp,
   placements,
   scoreProject,
+  shifted,
   stateResults,
+  stepSolids,
+  swapped,
   type CheckId,
   type FeatureState,
   type Judge,
   type PartState,
+  type Placed,
   type ProjectState,
   type Ran,
   type Result,
@@ -279,5 +284,57 @@ describe("a whole turn", () => {
   it("reads a placement from the model's text", () => {
     writeFileSync(join(dir, "after", "rocket.rw.toml"), '[c.nose]\ntype = "nose_cone"\n[c.tray_1]\ntype = "part"\ndocument = "tray"\n');
     expect(collectState(product(), join(dir, "after")).placements).toMatchObject({ tray_1: { part: "tray" } });
+  });
+});
+
+// ---- the rocket as one STEP file -------------------------------------------------------------
+
+/** A solid with the given corners, the way they hang together in a file. */
+function stepFile(solids: Record<string, number[][]>): string {
+  const lines: string[] = [];
+  const add = (text: string): string => `#${lines.push(`#${lines.length + 1}=${text};`)}`;
+  for (const [name, corners] of Object.entries(solids)) {
+    const vertices = corners.map((p) => add(`VERTEX_POINT('',${add(`CARTESIAN_POINT('',(${p.map((v) => v.toFixed(4)).join(",")}))`)})`));
+    // A point no corner is at, such as the middle of an arc.
+    add("CARTESIAN_POINT('',(999.0,0.0,0.0))");
+    add(`MANIFOLD_SOLID_BREP('${name}',${add(`CLOSED_SHELL('',(${vertices.join(",")}))`)})`);
+  }
+  return `ISO-10303-21;\nDATA;\n${lines.join("\n")}\nENDSEC;\n`;
+}
+
+describe("the rocket as one STEP file", () => {
+  const box = (min: number[], max: number[]) => [0, 1].flatMap((i) => [0, 1].flatMap((j) => [0, 1].map((k) => [[min[0]!, max[0]!][i]!, [min[1]!, max[1]!][j]!, [min[2]!, max[2]!][k]!])));
+  const rocket: Placed[] = [
+    { id: "tube", x_fore: 0.2, x_aft: 0.5, shape: { type: "body_tube" } },
+    // 100 by 10 by 2 mm, its back 18 mm from the axis; the second copy a quarter turn on.
+    {
+      id: "strip",
+      x_fore: 0.3,
+      x_aft: 0.4,
+      instances: [{ roll: 0, offset: [0, 0, 0] }, { roll: Math.PI / 2, offset: [0, 0, 0] }],
+      shape: { type: "part", solid: { min: [0, -0.005, 0], max: [0.1, 0.005, 0.002] }, mount: { pose: { turn: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], at: [0.3, 0, 0.018] } } },
+    },
+  ];
+  const good = { tube: [[200, 33, 0], [500, 33, 0]], "strip-1": box([300, -5, 18], [400, 5, 20]), "strip-2": box([300, -20, -5], [400, -18, 5]) };
+  const ids = ["tube", "strip"];
+  it("finds each solid under its name and in its place", () => {
+    expect(stepSolids(stepFile(good)).map((s) => [s.name, s.corners.length])).toEqual([["tube", 2], ["strip-1", 8], ["strip-2", 8]]);
+    expect(assemblyProblems(stepFile(good), rocket, ids)).toEqual([]);
+  });
+  it("rejects two solids under each other's names", () => {
+    for (const [a, b] of [["strip-1", "strip-2"], ["tube", "strip-1"]] as const) {
+      const wrong = assemblyProblems(swapped(stepFile(good), a, b), rocket, ids);
+      expect(wrong).toHaveLength(2);
+      expect(wrong.join()).toContain(`${b} is not where the project has it`);
+    }
+  });
+  it("rejects a section moved to the origin", () => {
+    expect(assemblyProblems(shifted(stepFile(good), -200), rocket, ids)).toHaveLength(3);
+  });
+  it("rejects a solid too many, one too few and one of another size", () => {
+    const { tube, ...rest } = good;
+    expect(assemblyProblems(stepFile(rest), rocket, ids)).toEqual(["tube is in the file 0 times"]);
+    expect(assemblyProblems(stepFile({ tube, ...rest, cap: tube }), rocket, ids)).toEqual(["the file has a solid called cap that was not asked for"]);
+    expect(assemblyProblems(stepFile({ ...good, "strip-1": box([300, -5, 18], [350, 5, 20]) }), rocket, ids)).toHaveLength(1);
   });
 });

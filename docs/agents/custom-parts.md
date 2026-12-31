@@ -404,3 +404,9 @@ bed = ["256 mm", "256 mm", "256 mm"]
 
 Say which of the three you looked at. If one could not be checked, say that
 too.
+
+To give all of it to somebody who works in another CAD program, export it as one
+STEP file: export_file with `{"format": "step", "assembly": true, "path":
+"exports/rocket.step"}`, and `components` for a section. Every part is a solid
+under its own name where the rocket has it. A flat part by itself can also be
+exported as `dxf` or `svg`, to cut along.

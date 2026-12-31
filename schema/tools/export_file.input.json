@@ -43,6 +43,10 @@
       ],
       "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, where it was drawn,\nwith no component selected. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
     },
+    "assembly": {
+      "type": "boolean",
+      "description": "One `step` file of all the selected components, or of the whole rocket\nwithout `components`: every copy of each a solid of its own, where the\nrocket has it, named as in `solids` of the result. The one way to export\ncustom parts together with what is around them; it needs the CAD worker.\n`include_children`, `tab_slots` and `slot_clearance` apply."
+    },
     "include_children": {
       "type": "boolean",
       "description": "Also export the parts mounted on and inside each selected component."

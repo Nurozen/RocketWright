@@ -448,7 +448,8 @@ A custom part can also have looks for single faces and bodies
 | `rw import ork <file.ork> [<dir>] [--display-units key=unit,...]` | import an OpenRocket design: a new project in `<dir>` (with those display units, in the same step), or (inside a project) replace its model as one step |
 | `rw export <format> <path> [--config <id>] [--run <ref>] [--allow-outside]` | write the whole rocket or a run: `ork`, `rasp` (the configuration's motors), `glb`, `stl` or `3mf` (every part a closed solid in mm, where the model puts it), or `csv` (a run's series, needs `--run`); the path must be inside the project unless you pass `--allow-outside` from your own terminal. The `export_file` tool always stays inside the project; to save anywhere else, use File > Export in the app (`ork`, `rasp`, `glb`, `stl` or `csv`) or File > Export parts… (parts, in any part format) |
 | `rw export <format> [<path>] --component <id> [--dry-run]` | write parts for printing, cutting, or CAD: `stl`, `3mf`, `step`, `dxf`, or `svg`, each part a closed solid in mm (see [Exporting parts](#6-export-parts-for-printing-cutting-or-cad)); in the app, File > Export parts… |
-| `rw export stl\|3mf\|step <path> --part <id> [--dry-run]` | write a custom part by itself, where it was drawn, whether it is in the rocket or not |
+| `rw export <format> <path> --part <id> [--dry-run]` | write a custom part by itself, where it was drawn, whether it is in the rocket or not: `stl`, `3mf`, `step`, and `dxf` or `svg` when it is flat |
+| `rw export step <path> --assembly [--component <id>]` | one STEP file of the rocket or some of it, custom parts too, each part a named solid where the rocket has it |
 | `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies (`--outline`: the short form, with every size that can be changed and its name; `--meshes`: make its mesh files again if they are gone) |
 | `rw part build` | build every part that is `pending` and keep its numbers; exit `1` when one is left without. An edit, a measurement and an open project build by themselves |
 | `rw part help [<topic>]` | the kinds of feature and the ops; the fields and an example of one |
@@ -746,8 +747,8 @@ examples to start from. The loop, over MCP or with `rw part ...`:
   build took too long) or `cad_worker_died`. Nothing was written, and `hint` says
   what to try.
 - `rw export step part.step --part <id>` needs the CAD worker and no STEP
-  backend. A custom part exports as `stl`, `3mf` or `step`. The `3mf` has the
-  colors that set_appearance gave its faces and bodies.
+  backend. A custom part exports as `stl`, `3mf` or `step`, and a flat one as
+  `dxf` or `svg`. The `3mf` has the colors that set_appearance gave its faces and bodies.
 
 ### Pictures of a part
 
@@ -1124,7 +1125,18 @@ Quote them; never work out a part's size or volume yourself.
   `--children`, `--instances one`, `--placement print`, and `--bed` need
   `--component`. A part that cannot be built fails the whole export by
   name, and nothing is written. `step`, `dxf`, and `svg` always need
-  `--component`.
+  `--component`, but for `step --assembly`.
+- **One STEP file of several parts.** `rw export step rocket.step --assembly`
+  writes the rocket, and with `--component` (and `--children`) a section of it,
+  as one file: every copy of every part is a solid under its own name (`body`,
+  `fins-2`) where the rocket has it. This is the way to take custom parts
+  together with what is around them to another CAD program. It always has every
+  copy, in design placement, with cuts and tab slots. It needs the CAD worker,
+  not the STEP backend, so any build with a worker writes it.
+- **Custom parts.** `--part <id>` writes one by itself as `stl`, `3mf` or
+  `step`, and as `dxf` or `svg` when it is flat: two flat sides, and every edge
+  square to them. One that is not is refused with what makes it not flat; a dry
+  run says so in `formats`.
 - **Selection.** Repeat `--component` for several parts. `--children` adds
   the parts mounted on and inside each one. `--merge` unions the selection
   into one solid, named after the first component (`body-merged`). Fins,
@@ -1145,7 +1157,7 @@ Quote them; never work out a part's size or volume yourself.
   `--placement design` keeps the rocket's frame, so parts exported one by
   one line up again in CAD.
 - **Tolerance.** `--tolerance` is the largest gap between a curved surface
-  and its facets (default `0.01 mm`).
+  and its facets (default `0.01 mm`; `0.02 mm` for a custom part).
 - **Warnings** never block the export: `RW-W300` a wall thinner than
   `--min-wall` (default `0.8 mm`), `RW-W301` larger than `--bed` (default
   256 mm each way), `RW-W302` loose parts (a cut right through a part
@@ -1184,6 +1196,8 @@ Any other build answers "this build cannot write STEP", and
 
 ```rw norun
 rw export step parts/nose.step --component nose
+rw export step rocket.step --assembly
+rw export step bay.step --assembly --component electronics_bay --children
 ```
 
 A STEP merge of shaped or canted fins on a curved part (a nose cone, an
@@ -1193,7 +1207,7 @@ same merge write. Export the fins and their parent
 without `--merge`, or use `stl` or `3mf` for the merged part.
 
 Over MCP, `export_file` takes the same options as fields: `components`,
-`include_children`, `merge`, `instances`, `placement`, `tolerance`,
+`part`, `assembly`, `include_children`, `merge`, `instances`, `placement`, `tolerance`,
 `tab_slots`, `slot_clearance`, `min_wall`, `bed`, and `dry_run`. A field
 it does not have (`dryRun`) is an error, never ignored. It always asks the
 user first, a dry run too (the approval card says it writes nothing). Each

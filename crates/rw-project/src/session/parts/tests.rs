@@ -3,6 +3,7 @@
 //! is a stand-in in this process ([`Fake`]) that can be told to fail, and can
 //! let the project change while it works.
 
+mod assembly;
 mod commands;
 mod looks;
 mod mounts;
@@ -45,6 +46,9 @@ type Hook = Box<dyn FnMut(&BuildPart) -> Option<CadErrorCode> + Send>;
 /// Changes an answer and the mesh files that go with it.
 type Rework = Box<dyn Fn(&BuildPart, &mut PartBuilt, &mut Vec<u8>) + Send>;
 
+/// Changes the answer to any other question.
+type Change = Box<dyn Fn(&Call, &mut Output) + Send>;
+
 /// A kernel with no process: `double`'s numbers, times `scale`.
 struct Fake {
     pin: String,
@@ -54,6 +58,7 @@ struct Fake {
     questions: Mutex<Vec<Call>>,
     /// Runs before any of these is answered.
     asking: Mutex<Option<Box<dyn FnMut() + Send>>>,
+    changing: Mutex<Option<Change>>,
     /// Runs while the "kernel works"; a code it returns ends the build.
     hook: Mutex<Option<Hook>>,
     rework: Mutex<Option<Rework>>,
@@ -72,6 +77,7 @@ impl Fake {
             asked: Mutex::default(),
             questions: Mutex::default(),
             asking: Mutex::default(),
+            changing: Mutex::default(),
             hook: Mutex::default(),
             rework: Mutex::default(),
             gone: AtomicBool::new(false),
@@ -123,8 +129,12 @@ impl CadService for Fake {
                 }
                 let answer = double::answer_to(&other);
                 let answer = answer.unwrap_or_else(|| panic!("asked for {other:?}"));
-                return quiet(&other, answer)
-                    .map(|(output, payload)| CadAnswer { output, payload });
+                return quiet(&other, answer).map(|(mut output, payload)| {
+                    if let Some(f) = &*self.changing.lock().unwrap() {
+                        f(&other, &mut output);
+                    }
+                    CadAnswer { output, payload }
+                });
             }
         };
         self.asked.lock().unwrap().push((*b).clone());

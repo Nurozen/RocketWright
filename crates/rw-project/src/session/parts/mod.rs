@@ -24,11 +24,13 @@
 //! nothing: nothing is written before every result is there.
 
 mod ask;
+mod assembly;
 mod check;
 mod edit;
 mod export;
 mod fill;
 mod find;
+mod flat;
 mod guard;
 mod help;
 mod ops;
@@ -252,7 +254,7 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         Command::PartEdit(_) | Command::PartNames(_) | Command::PartMeasure(_) => {
             Some(OnFault::Refuse)
         }
-        Command::ExportFile(i) if i.part.is_some() => Some(OnFault::Refuse),
+        Command::ExportFile(i) if i.part.is_some() || i.assembly => Some(OnFault::Refuse),
         _ => None,
     }
 }

@@ -349,3 +349,137 @@ fn a_tube_edit_that_rebuilds_parts_lets_others_read() {
         "{reads} reads, {longest:?} of {took:?}"
     );
 }
+
+fn exported(s: &mut Session, i: serde_json::Value) -> Result<rw_api::ExportOut, ApiError> {
+    let cmd = Command::ExportFile(serde_json::from_value(i).unwrap());
+    s.execute(&cmd, &ctx()).map(|r| match r {
+        Response::ExportFile(o) => o,
+        other => panic!("{other:?}"),
+    })
+}
+
+/// The drawing of a flat face is the sketch it was made from.
+#[test]
+fn a_flat_part_is_drawn_as_its_sketch_is() {
+    let plate = rw_part::document::format_text("parts/x.part.toml", PLATE).unwrap();
+    let parts = [("parts/plate.part.toml", &*plate)];
+    let Some((d, mut s)) = with_kernel("rk-flat", "night-launch-lit", &parts) else {
+        return;
+    };
+    let o = exported(
+        &mut s,
+        json!({ "format": "dxf", "part": "plate", "path": "out/" }),
+    )
+    .unwrap();
+    assert_eq!(o.solids[0].size_mm, [40.0, 24.0, 0.0]);
+    let of = o.files[0].entities.iter();
+    let of: Vec<_> = of.map(|e| (&*e.layer, &*e.kind, e.count)).collect();
+    assert_eq!(of, [("HOLES", "CIRCLE", 1), ("OUTLINE", "LWPOLYLINE", 1)]);
+    let dxf = std::fs::read_to_string(d.path().join("out/plate.dxf")).unwrap();
+    let circle: Vec<&str> = dxf.split("AcDbCircle").nth(1).unwrap().lines().collect();
+    let number = |code: &str| {
+        let at = circle.iter().position(|l| l.trim() == code).unwrap();
+        circle[at + 1].trim().parse::<f64>().unwrap()
+    };
+    // From the corner of the drawing; the sketch has it 5 mm right of its middle.
+    assert_eq!(
+        (number("10"), number("20"), number("40")),
+        (25.0, 12.0, 4.0)
+    );
+
+    // LEDs stand on the strip, so no outline says all of it. Its back does have
+    // the outline of the sketch.
+    let e = exported(
+        &mut s,
+        json!({ "format": "svg", "part": "light_strip", "dry_run": true }),
+    );
+    let e = e.unwrap_err();
+    println!("{}", e.message);
+    assert!(
+        e.message.starts_with("`light_strip` has no flat outline"),
+        "{e:?}"
+    );
+    let back = rw_part::worker::Plate {
+        thickness: 0.3,
+        face: "f18:start".into(),
+        opposite: "f18:end".into(),
+    };
+    let drawn = drive(OnFault::Refuse, CadRole::Batch, |m| {
+        s.attempt(m, |s| {
+            let looked = s.look_now("light_strip")?;
+            s.drawing(&looked.request, &back, 0.02)
+        })
+    });
+    let (lo, hi) = drawn.unwrap().bbox();
+    assert_eq!(lo, [0.0, 0.0]);
+    assert!(
+        (hi[0] - 265.6).abs() < 1e-9 && (hi[1] - 10.0).abs() < 1e-9,
+        "{hi:?}"
+    );
+}
+
+/// 40 by 24 mm with a hole of 8 mm, 5 mm right of the middle.
+const PLATE: &str = r#"format = 1
+name = "Plate"
+next_id = 3
+
+[[features]]
+id = "f1"
+name = "Outline"
+kind = "sketch"
+on = { plane = "xy" }
+entities = [
+  { id = "p1", type = "point", at = [-20, -12] },
+  { id = "p2", type = "point", at = [20, -12] },
+  { id = "p3", type = "point", at = [20, 12] },
+  { id = "p4", type = "point", at = [-20, 12] },
+  { id = "p5", type = "point", at = [5, 0] },
+  { id = "l1", type = "line", start = "p1", end = "p2" },
+  { id = "l2", type = "line", start = "p2", end = "p3" },
+  { id = "l3", type = "line", start = "p3", end = "p4" },
+  { id = "l4", type = "line", start = "p4", end = "p1" },
+  { id = "c1", type = "circle", center = "p5", radius = 4 },
+]
+
+[[features]]
+id = "f2"
+name = "Plate"
+kind = "extrude"
+profiles = { sketch = "f1" }
+distance = "3 mm"
+operation = "new_body"
+"#;
+
+/// The whole rocket, and the payload section with six bodies.
+#[test]
+fn the_lit_rocket_is_one_step_file() {
+    let Some((d, mut s)) = with_kernel("rk-step", "night-launch-lit", &[]) else {
+        return;
+    };
+    let start = std::time::Instant::now();
+    let whole = json!({ "format": "step", "assembly": true, "path": "out/whole.step" });
+    let o = exported(&mut s, whole).unwrap();
+    println!(
+        "the whole rocket in {:?}, {} bytes",
+        start.elapsed(),
+        o.bytes
+    );
+    let names: Vec<&str> = o.solids.iter().map(|s| s.name.as_str()).collect();
+    println!("{names:?}, without {:?}", o.skipped);
+    assert!(names.contains(&"nose") && names.contains(&"fins-3") && names.contains(&"sled"));
+    let section = json!({ "format": "step", "assembly": true, "path": "out/section.step",
+        "components": ["payload_tube", "carrier", "light_strip"] });
+    let o = exported(&mut s, section).unwrap();
+    let names: Vec<&str> = o.solids.iter().map(|s| s.name.as_str()).collect();
+    let strips = [
+        "light_strip-1",
+        "light_strip-2",
+        "light_strip-3",
+        "light_strip-4",
+    ];
+    assert_eq!(names[..2], ["payload_tube", "carrier"]);
+    assert_eq!(names[2..], strips);
+    assert!(o.solids.iter().all(|s| s.parts == 1), "{:?}", o.solids);
+    let text = std::fs::read_to_string(d.path().join("out/section.step")).unwrap();
+    assert_eq!(text.matches("MANIFOLD_SOLID_BREP").count(), 6);
+}

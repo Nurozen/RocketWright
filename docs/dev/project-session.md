@@ -249,8 +249,17 @@ the next event. `Session::fill_parts` does one round in place.
   `part_list` and `part_get`; neither has a tool of its own.
 - A custom part's STEP is written by the worker, whatever backend this build
   has (`export.rs`). STL and 3MF are written by the mesh writers of
-  `export_parts.rs` from the worker's mesh. So `writable_formats` of such an
-  export is `stl`, `3mf`, `step` in every build.
+  `export_parts.rs` from the worker's mesh. DXF and SVG are written by theirs
+  from the outline of a plate (`flat.rs`), where a B-spline becomes points at the
+  tolerance. So `writable_formats` of such an export is `stl`, `3mf`, `step` in
+  every build, and `dxf` and `svg` for a part that is flat. A dry run asks that
+  for every format; when nobody can answer it goes on, and says so.
+- **`export_file` with `assembly`** (`assembly.rs`) has the worker write the
+  rocket, or some components, as one STEP file at design placement, typed
+  components alone too: the STEP backend writes one solid a file. Each copy is a
+  solid under the name its own export would give it. The bodies the worker says
+  it wrote are compared with the evaluated project (names, boxes, and the volume
+  of custom parts) before anything is written.
 - **Another kernel.** A row built with another pin stays current. When nothing
   is pending the filler builds such a part again and compares (`agree`): within
   the tolerance nothing is written; otherwise the part `Differs`, and
@@ -475,7 +484,8 @@ what. None of this is written into the project.
 
 ## Exports and the lock (`session/interop_cmd.rs`, `export_parts.rs`)
 
-A part export, or the whole rocket as STL or 3MF, takes the session lock
+What the CAD worker writes (`part`, `assembly`) runs as a `replayable` command,
+above. Any other part export, or the whole rocket as STL or 3MF, takes the session lock
 twice and builds between the two, so a STEP build of up to a minute never
 holds `model_get` or a patch:
 

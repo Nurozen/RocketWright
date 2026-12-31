@@ -46,6 +46,7 @@ import {
   type Expected,
   type PartGet,
 } from "./night-launch-parts.ts";
+import { assemblyProblems, shifted, swapped, type Placed } from "../bar/cad-score.ts";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
@@ -316,6 +317,38 @@ export function differences(a: unknown, b: unknown, where = ""): string[] {
   return a === b ? [] : [`${where}: ${JSON.stringify(a)}, now ${JSON.stringify(b)}`];
 }
 
+/** The rocket and its payload section as one STEP file each: every solid by its name and in its place, and a file in which two have changed names, or all are moved to the nose tip, is told from it. */
+function assembled(rw: string, project: string, judge: boolean): string[] {
+  const { components } = (JSON.parse(rwIn(rw, project, ["eval", "--json"])) as { model: { components: Placed[] } }).model;
+  const written = (name: string, more: readonly string[]) => {
+    const file = join(project, "out", name);
+    const o = JSON.parse(rwIn(rw, project, ["export", "step", file, "--assembly", ...more, "--json"])) as { files: { component_ids: string[] }[] };
+    return { file, text: readFileSync(file, "utf8"), ids: o.files[0]!.component_ids };
+  };
+  mkdirSync(join(project, "out"), { recursive: true });
+  const whole = written("rocket.step", []);
+  const bad = assemblyProblems(whole.text, components, whole.ids);
+  const parts = components.filter((c) => c.shape.type === "part").map((c) => c.id);
+  bad.push(...parts.filter((id) => !whole.ids.includes(id)).map((id) => `${id} is not in the STEP file of the rocket`));
+  if (["carrier", "light_strip"].every((id) => parts.includes(id))) {
+    const section = ["payload_tube", "carrier", "light_strip"];
+    const { file, text } = written("payload.step", section.flatMap((id) => ["--component", id]));
+    bad.push(...assemblyProblems(text, components, section));
+    const fore = components.find((c) => c.id === "payload_tube")!.x_fore * 1000;
+    const planted: [string, string][] = [
+      ["the names of the tube and the carrier swapped", swapped(text, "payload_tube", "carrier")],
+      ["the names of two strips swapped", swapped(text, "light_strip-1", "light_strip-2")],
+      ["the section moved to the nose tip", shifted(text, -fore)],
+    ];
+    for (const [what, wrong] of planted) if (wrong === text || !assemblyProblems(wrong, components, section).length) bad.push(`nothing is found in a file with ${what}`);
+    if (judge) {
+      const r = spawnSync(join(REPO_ROOT, "tests/bar/cad/judge.sh"), ["--gold", "light-assembly", "--step", file], { encoding: "utf8" });
+      if (r.status !== 0) bad.push(`the payload section: the judge: ${`${r.stdout}${r.stderr}`.trim() || String(r.error)}`);
+    }
+  }
+  return bad;
+}
+
 /** The bar's judge on what the product exports of one part, in the forms the brief asks for. */
 function judged(rw: string, project: string, id: string): string[] {
   const files = ["step", "stl", "3mf"].map((format) => {
@@ -355,6 +388,8 @@ export function check(rw: string | undefined, judge = false): { problems: string
       bad(placeProblems((JSON.parse(rwIn(rw, project, ["eval", "--json"])) as { model: Evaluated }).model, name));
       bad(checkProblems(rw, project, kernel));
       said.push(`${name}: ${f.placed.map((p) => p.part).join(", ")} placed as in the brief`);
+
+      if (kernel) bad(assembled(rw, project, judge));
 
       // The same made again.
       const again = join(tmp, `${name}-again`);

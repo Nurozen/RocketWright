@@ -2282,6 +2282,14 @@ export interface ExportFileIn {
    */
   part?: string | null;
   /**
+   * One `step` file of all the selected components, or of the whole rocket
+   * without `components`: every copy of each a solid of its own, where the
+   * rocket has it, named as in `solids` of the result. The one way to export
+   * custom parts together with what is around them; it needs the CAD worker.
+   * `include_children`, `tab_slots` and `slot_clearance` apply.
+   */
+  assembly?: boolean;
+  /**
    * Also export the parts mounted on and inside each selected component.
    */
   include_children?: boolean;
@@ -2391,6 +2399,10 @@ export interface ExportOptionsUsed {
    * @maxItems 3
    */
   bed_mm: [number, number, number];
+  /**
+   * The solids are in one file, where the rocket has them.
+   */
+  assembly?: boolean;
 }
 
 export interface ExportOut {

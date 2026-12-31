@@ -727,6 +727,7 @@ fn options_used(o: &rw_solid::ExportOptions) -> ExportOptionsUsed {
         include_children: o.include_children,
         min_wall_mm: o.min_wall_mm,
         bed_mm: o.bed_mm,
+        assembly: false,
     }
 }
 

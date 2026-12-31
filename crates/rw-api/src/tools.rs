@@ -826,6 +826,13 @@ pub struct ExportFileIn {
     /// also where this build cannot write STEP for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// One `step` file of all the selected components, or of the whole rocket
+    /// without `components`: every copy of each a solid of its own, where the
+    /// rocket has it, named as in `solids` of the result. The one way to export
+    /// custom parts together with what is around them; it needs the CAD worker.
+    /// `include_children`, `tab_slots` and `slot_clearance` apply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assembly: bool,
     /// Also export the parts mounted on and inside each selected component.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub include_children: bool,
@@ -902,6 +909,7 @@ impl ExportFileIn {
         let set = [
             ("components", !self.components.is_empty()),
             ("part", self.part.is_some()),
+            ("assembly", self.assembly),
             ("include_children", self.include_children),
             ("merge", self.merge),
             ("instances", self.instances.is_some()),
@@ -1021,6 +1029,9 @@ pub struct ExportOptionsUsed {
     pub min_wall_mm: f64,
     /// Printer bed `[x, y, z]`.
     pub bed_mm: [f64; 3],
+    /// The solids are in one file, where the rocket has them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub assembly: bool,
 }
 
 /// Whether one format can be written for this selection by this build.
