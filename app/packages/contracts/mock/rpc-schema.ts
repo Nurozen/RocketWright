@@ -43,11 +43,14 @@ const snapshotProps: { [k: string]: S } = {
   history: reg("tools/history_list.output"),
   runs: reg("tools/run_list.output"),
   jobs: { type: "array", items: reg("job-info") },
+  writing: reg("parts-writing"),
 };
+/** All but `writing`: a session of an older sidecar does not say. */
+const always = Object.keys(snapshotProps).filter((k) => k !== "writing");
 
 const $defs: { [k: string]: S } = {
   ProjectInfo: obj({ projectId: str, dir: str, name: str }),
-  ProjectSnapshot: obj({ project: def("ProjectInfo"), ...snapshotProps }),
+  ProjectSnapshot: obj({ project: def("ProjectInfo"), ...snapshotProps }, ["project", ...always]),
   ProjectPatch: obj({ projectId: str, ...snapshotProps }, ["projectId"]),
   JobInfo: reg("job-info"),
   EmbedTarget: obj({ url: str, token: str, expiresAt: str }),
