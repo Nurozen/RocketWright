@@ -102,9 +102,10 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
       hidden: ui.hidden,
       selected,
       focus,
+      whole: placing !== null,
       uncut,
     }),
-    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.look, ui.brightness, ui.hidden, selected, focus, uncut],
+    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.look, ui.brightness, ui.hidden, selected, focus, placing, uncut],
   );
   const first = selected[0] ?? null;
   const view = useMemo(() => (first === null ? null : inspectorView(first, evaluated, check, ui.units, files)), [first, evaluated, check, ui.units, files]);
