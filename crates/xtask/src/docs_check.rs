@@ -1,6 +1,7 @@
 //! `cargo xtask docs-check`: the agent briefing tells the truth (plan M1.56).
 //!
-//! For each of `docs/agents/rocketwright-model.md` and `docs/agents/SKILL.md`:
+//! For each document in [`DOCS`]: the briefing and the skill, and the page for
+//! people about custom parts, whose commands have to exist too:
 //!
 //! 1. **Generated blocks are current**: `cargo xtask diag-docs --check`.
 //! 2. **Every command and flag mentioned exists.** Each `rw ...` /
@@ -35,7 +36,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 /// The documents checked, relative to the repo root.
-pub const DOCS: &[&str] = &[crate::diag_docs::MODEL_MD, "docs/agents/SKILL.md"];
+pub const DOCS: &[&str] = &[
+    crate::diag_docs::MODEL_MD,
+    "docs/agents/SKILL.md",
+    "docs/custom-parts.md",
+];
 
 pub fn main(args: &[String]) -> ExitCode {
     let mut root: Option<PathBuf> = None;
