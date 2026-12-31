@@ -211,8 +211,6 @@ impl RocketLook {
         if ask.scheme == Some(RenderScheme::Check) {
             stage.plain();
         }
-        let long = geometry.components.iter().map(|c| c.x_aft);
-        let middle = [500.0 * long.fold(0.0, f64::max), 0.0, 0.0];
         let cut = SectionCut {
             normal: [0.0, -1.0, 0.0],
             through_mm: None,
@@ -223,7 +221,7 @@ impl RocketLook {
             ask.camera.as_ref(),
             section.as_ref(),
             size,
-            Some(middle),
+            true,
         )?;
         let reach = (parts.keys())
             .filter_map(|id| Some((id.clone(), reach(&scene, id)?)))

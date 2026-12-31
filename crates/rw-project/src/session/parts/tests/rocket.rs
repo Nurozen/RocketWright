@@ -108,6 +108,21 @@ fn a_section_an_exploded_view_and_plain_colors() {
     let across =
         json!({ "view": "iso", "section": { "normal": [1, 0, 0], "through_mm": [200, 0, 0] } });
     assert_eq!(cut(&mut s, across).unwrap().at, 200.0);
+    // The middle is that of what is drawn. The rocket's is behind the clear
+    // tube, and with all of the tube gone the picture had nothing in it.
+    let tube =
+        json!({ "view": "iso", "isolate": ["payload_tube"], "section": { "normal": [-1, 0, 0] } });
+    let drawn = picture(
+        &mut s,
+        json!({ "view": "iso", "isolate": ["payload_tube"] }),
+    )
+    .unwrap();
+    let [lo, hi] = bounds(&drawn, of(&drawn, "payload_tube")[0]);
+    let at = cut(&mut s, tube).unwrap().at;
+    assert!(
+        (at + 0.5 * (lo[0] + hi[0])).abs() < 1e-3,
+        "{at} {lo:?} {hi:?}"
+    );
 
     let whole = picture(&mut s, json!({ "view": "iso" })).unwrap();
     let apart = picture(&mut s, json!({ "view": "exploded" })).unwrap();
