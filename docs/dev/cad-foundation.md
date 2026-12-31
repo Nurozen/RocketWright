@@ -38,7 +38,7 @@ Without symbols, in bytes.
 | The worker beside it | 167,275,560 | not measured |
 
 The kernel is not in the CLI. What it grew by is ours: the documents, the
-session, the tools and the help. The worker's file is 209,753,104 bytes on
+session, the tools and the help. The worker's file is 209,775,872 bytes on
 macOS and 257,155,320 on Linux with its symbols.
 
 ## Memory
@@ -49,9 +49,10 @@ It keeps the last 12 parts it built, 8 to 12 MB each, and of one part no more
 than four versions; before that rule it was 197 and 290 MB. What still grows is
 what the kernel remembers of its own checks. All of that has a limit upstream,
 the largest being a million digests, about 50 MB. It levels off after some 500
-rebuilds, near 250 MB. A worker over
-its limit is replaced by a fresh one between two requests. The CLI with the
-project open has 28 MB. Linux: not measured.
+rebuilds, near 250 MB.
+
+A worker over its limit is replaced by a fresh one between two requests. The CLI
+with the project open has 28 MB, 67 MB after the 160 edits. Linux: not measured.
 
 ## The same bytes
 

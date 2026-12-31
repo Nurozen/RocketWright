@@ -1301,59 +1301,59 @@
  },
  "worker": {
   "platform": "darwin-arm64",
-  "bytes": 209762192
+  "bytes": 209775872
  },
  "timings": {
   "machine": {
    "platform": "darwin-arm64",
    "processor": "Apple M4",
    "cores": 10,
-   "load": 11.7,
+   "load": 11,
    "loaded": true
   },
   "rebuilds": 6,
   "rebuild_ms": {
    "carrier (night-launch-lit)": {
-    "fastest": 757,
-    "median": 825
+    "fastest": 1236,
+    "median": 1799
    },
    "carrier (night-launch-parts)": {
-    "fastest": 622,
-    "median": 777
+    "fastest": 606,
+    "median": 684
    },
    "led": {
-    "fastest": 360,
-    "median": 442
+    "fastest": 407,
+    "median": 422
    },
    "light_strip": {
-    "fastest": 690,
-    "median": 698
+    "fastest": 475,
+    "median": 628
    },
    "sled": {
-    "fastest": 878,
-    "median": 984
+    "fastest": 1388,
+    "median": 1814
    }
   },
   "rebuild_cpu": {
    "carrier (night-launch-lit)": {
-    "cpu_ms": 553,
-    "instructions": 4607571733
+    "cpu_ms": 455,
+    "instructions": 4616280625
    },
    "carrier (night-launch-parts)": {
-    "cpu_ms": 394,
-    "instructions": 4568350180
+    "cpu_ms": 355,
+    "instructions": 4559017799
    },
    "led": {
-    "cpu_ms": 53,
-    "instructions": 328280957
+    "cpu_ms": 37,
+    "instructions": 321802844
    },
    "light_strip": {
-    "cpu_ms": 441,
-    "instructions": 3592906218
+    "cpu_ms": 297,
+    "instructions": 3623641838
    },
    "sled": {
-    "cpu_ms": 921,
-    "instructions": 8531623574
+    "cpu_ms": 803,
+    "instructions": 8480877490
    }
   }
  }
