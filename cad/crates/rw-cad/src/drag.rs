@@ -16,6 +16,7 @@
 use std::f64::consts::{PI, TAU};
 
 use solidcraft_kernel::api::Vec2;
+use solidcraft_sketch::cancel::{self, CancelToken};
 use solidcraft_sketch::{
     Analysis, Budget, ConstraintKind, CurveKind, Hold, Sketch, fillets_kept, move_line_towards,
     move_point_towards, solve_with,
@@ -38,8 +39,25 @@ const SWEEP_EPS: f64 = 1e-6;
 /// was shrunk to a point: it then holds any constraint and has no direction.
 const SHRINK_FROM: f64 = 1e-3;
 const SHRINK_TO: f64 = 1e-4;
+/// A line that is tangent to an arc stays longer than this part of its radius.
+const LEAST_TANGENT: f64 = 0.02;
 /// A point thrown this many times the sketch's size is on another solution.
 const FLUNG: f64 = 1000.0;
+/// The work of one frame's solves, in products of numbers: about 5 ms on a
+/// laptop core. A frame that has done it hands over what is left of the way.
+/// The solver's own frame budget only counts a solve and lets it end, and one
+/// that cannot succeed goes on for 500 rounds: half a second for a hundred
+/// curves. So a solve is stopped here, by the number of its steps and never by
+/// a clock.
+const SOLVE_WORK: usize = 200_000_000;
+/// However large the sketch is, a frame has this many rounds: a solve that
+/// starts next to its solution takes about ten.
+const LEAST_ROUNDS: usize = 16;
+/// The same for placing by construction, in the solver's units of about 16 ns.
+const PLACING_WORK: usize = 1_000_000;
+/// The same for looking for the nearest place that can be reached. With less it
+/// does not get along what is in the way.
+const NEAREST_WORK: usize = 200_000_000;
 /// The pointer is reached within this, in mm.
 const THERE: f64 = 1e-6;
 
@@ -214,6 +232,31 @@ impl Before {
             .any(|(p, was)| !matches!(p.pos.dist(*was), d if d <= reach))
     }
 
+    /// A line that is tangent to something round was pressed to next to nothing,
+    /// or through it. It has no direction left to be tangent with, or is tangent
+    /// on its far side, and no later step gets it out of there again.
+    fn pressed(&self, sk: &Sketch) -> bool {
+        let gone = |line: usize, round: usize| {
+            let (Some((CurveKind::Line { a, b }, _)), Some(now)) =
+                (self.curves.get(line), sk.curves.get(line))
+            else {
+                return false;
+            };
+            let CurveKind::Line { a: c, b: d } = now.kind else {
+                return false;
+            };
+            let was = self.points[*b] - self.points[*a];
+            let now = sk.point(c).zip(sk.point(d)).map(|(c, d)| d - c);
+            let least = sk.radius(round).unwrap_or(0.0) * LEAST_TANGENT;
+            now.is_some_and(|now| {
+                was.dot(now) < 0.0 || (now.len() < least && now.len() < was.len())
+            })
+        };
+        sk.constraints
+            .iter()
+            .any(|k| matches!(k.kind, ConstraintKind::Tangent { a, b } if gone(a, b) || gone(b, a)))
+    }
+
     /// An arc's end passed through its start, or the arc is on the other side of
     /// its chord: that changes its sweep by half a turn exactly.
     fn wrapped(&self, sk: &Sketch) -> bool {
@@ -282,7 +325,10 @@ struct Walker {
     keep: Option<Hold>,
     found: Before,
     reach: f64,
+    /// What the solver may spend on placing things by construction.
     budget: Budget,
+    /// Stops a solve once the frame's work is done.
+    stop: CancelToken,
 }
 
 impl Walker {
@@ -290,7 +336,10 @@ impl Walker {
         let mut solve = |sk: &mut Sketch, hold: &Hold| {
             self.path.apply(sk, t);
             let from = Some(last.points.as_slice());
-            solve_with(sk, hold, from, Analysis::StatusOnly, Some(&mut self.budget)).ok()
+            let budget = Some(&mut self.budget);
+            cancel::within(&self.stop, || {
+                solve_with(sk, hold, from, Analysis::StatusOnly, budget).ok()
+            })
         };
         let mut ok = false;
         if let Some(keep) = &self.keep {
@@ -303,7 +352,7 @@ impl Walker {
             Step::Failed
         } else if last.wrapped(sk) || last.turned(sk) {
             Step::Wrapped
-        } else if last.flung(sk, self.reach) || self.found.squashed(sk) {
+        } else if last.flung(sk, self.reach) || self.found.squashed(sk) || last.pressed(sk) {
             Step::Failed
         } else {
             return Step::Solved;
@@ -349,7 +398,8 @@ fn walk(sk: &mut Sketch, thing: Thing, along: &[usize], from: Vec2, to: Vec2) ->
     let mut walker = Walker {
         reach: FLUNG * (extent(sk) + path.length()).max(1.0),
         found: Before::new(sk),
-        budget: Budget::frame(),
+        budget: Budget::new(PLACING_WORK),
+        stop: stop(sk),
         path,
         hold,
         keep,
@@ -359,7 +409,7 @@ fn walk(sk: &mut Sketch, thing: Thing, along: &[usize], from: Vec2, to: Vec2) ->
     let (mut t, mut good) = (0.0, 0.0);
     let (mut blocked, mut wrapped, mut more, mut short) = (false, false, false, false);
     'walk: while t < 1.0 {
-        if walker.budget.numeric_exhausted() {
+        if walker.stop.is_cancelled() {
             // The rest of the way is for the next frame.
             more = good > 0.0;
             break;
@@ -392,7 +442,7 @@ fn walk(sk: &mut Sketch, thing: Thing, along: &[usize], from: Vec2, to: Vec2) ->
             blocked = true;
             let fine = size / HALVINGS;
             let (mut miss, mut mid) = (t, good + fine);
-            while miss - good > fine && !walker.budget.numeric_exhausted() {
+            while miss - good > fine && !walker.stop.is_cancelled() {
                 match walker.step(sk, &last, mid) {
                     Step::Solved => {
                         good = mid;
@@ -427,15 +477,17 @@ fn walk(sk: &mut Sketch, thing: Thing, along: &[usize], from: Vec2, to: Vec2) ->
                 && !was.shrank(after)
                 && !was.flung(after, reach)
                 && !found.squashed(after)
+                && !was.pressed(after)
                 && fillets_kept(before, after)
         };
-        let budget = Some(&mut walker.budget);
+        let mut nearest = for_nearest(sk);
+        let budget = Some(&mut nearest);
         match (thing, on_line) {
             (Thing::Point(p), _) => move_point_towards(sk, p, to, most, budget, sound),
             (_, Some(l)) => move_line_towards(sk, l.curve, l.local, to, most, budget, sound),
             _ => false,
         };
-        more = walker.budget.exhausted()
+        more = nearest.exhausted()
             && place(sk).is_some_and(|at| at.dist(from) > 1e-9 && at.dist(to) > THERE);
     }
     let at = place(sk).unwrap_or_else(|| match &walker.path {
@@ -606,6 +658,32 @@ fn plan(sk: &Sketch, thing: Thing, from: Vec2, to: Vec2) -> Option<(Path, Hold)>
         }
     };
     Some((path, hold))
+}
+
+/// The unknowns and the rules, had everything one common system: a round of a
+/// solve costs the unknowns by the unknowns by the rules.
+fn size(sk: &Sketch) -> (usize, usize) {
+    let radius = |k: &&CurveKind| matches!(k, CurveKind::Circle { .. } | CurveKind::Ellipse { .. });
+    let kinds = || sk.curves.iter().map(|c| &c.kind);
+    let arcs = kinds().filter(|k| matches!(k, CurveKind::Arc { .. }));
+    let unknowns = 2 * sk.points.len() + kinds().filter(radius).count();
+    (
+        unknowns.max(1),
+        (sk.constraints.len() + arcs.count()).max(1),
+    )
+}
+
+/// Stops the solves of a frame. The solver asks once a round and once for each
+/// unknown it eliminates, which costs about the unknowns by the rules.
+fn stop(sk: &Sketch) -> CancelToken {
+    let (unknowns, rules) = size(sk);
+    let steps = (SOLVE_WORK / (unknowns * rules)).max(LEAST_ROUNDS * unknowns);
+    CancelToken::after_polls(steps as u64)
+}
+
+fn for_nearest(sk: &Sketch) -> Budget {
+    let (unknowns, rules) = size(sk);
+    Budget::new(NEAREST_WORK.max(LEAST_ROUNDS * unknowns * unknowns * rules))
 }
 
 /// The diagonal of the points' box and the widest circle.

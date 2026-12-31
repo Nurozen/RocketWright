@@ -655,6 +655,17 @@ dimensions = [{ id = \"d1\", type = \"radius\", of = [\"a1\"], value = \"6 mm\" 
         // Past where the round has no more room.
         let end = drag(&mut s, "p4", [24.0, 20.0], [-15.0, -12.0], 40, round);
         assert!(!end.drag.unwrap().reached, "{:?}", end.drag);
+        let p = &end.state.points;
+        assert!(p["p3"][1] > 0.1 && p["p4"][0] > 0.1, "{p:?}");
+        // The same drag finds its way out of there again.
+        let mut back = end;
+        for i in 1..=40 {
+            let t = f64::from(i) / 40.0;
+            let at = [-15.0 + 59.0 * t, -12.0 + 45.0 * t];
+            back = s.drag(&to("p4", [24.0, 20.0], at)).unwrap();
+            round(&back.state);
+        }
+        assert!(back.drag.unwrap().reached, "{:?}", back.drag);
     });
 }
 

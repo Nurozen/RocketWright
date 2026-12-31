@@ -262,6 +262,8 @@ caller has to know beyond the types.
     not jump to another solution. Frames are answered without `regions`; ask once
     without `drag` when it ends. The worker keeps one sketch, so two people who
     drag two sketches through one worker each start from nothing on every frame.
+    A frame does a counted amount of work and never looks at a clock; one that
+    ran out on the way says `more`, and the same frame sent again goes on.
   - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
     Exchange them in the document as well when the positions are written down.
 - **A build says how each sketch stands** in the report of its feature:
