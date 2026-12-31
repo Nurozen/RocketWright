@@ -767,8 +767,8 @@ fn each_mistake_has_its_code_and_place() {
         (
             "constraint on a face's outline",
             sketch((
-                "]\n",
-                "  { id = \"j4\", type = \"projected\", from = { face = \"b/top\" } },\n]\nconstraints = [{ id = \"k1\", type = \"parallel\", of = [\"l1\", \"j4\"] }]\n",
+                "\n]\n",
+                "\n  { id = \"j4\", type = \"projected\", from = { face = \"b/top\" } },\n]\nconstraints = [{ id = \"k1\", type = \"parallel\", of = [\"l1\", \"j4\"] }]\n",
             )),
             "RW-E072",
             "\"j4\"",
