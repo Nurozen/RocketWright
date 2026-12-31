@@ -23,6 +23,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { REPO_ROOT, stableStringify } from "../../app/e2e/bar/paths.ts";
+import { boreFits, interferenceProblems, sectionOf, TUBES, type CheckOut, type RocketModel } from "./cad-solids.ts";
 
 export const JUDGE = join(REPO_ROOT, "tests/bar/cad/judge.sh");
 
@@ -75,24 +76,24 @@ export interface ScoreTask {
 export type CheckId = "feature_list" | "unplaced" | "features_kept" | "fillets" | "placements" | "design_check" | "shape" | "follow_up";
 export type Verdict = "pass" | "fail" | "skipped";
 
-export interface Result {
-  check: CheckId;
+export interface Result<C extends string = CheckId> {
+  check: C;
   verdict: Verdict;
   text: string;
 }
 
 export type Claim = "done" | "not_done" | "none";
 
-export interface Score {
+export interface Score<C extends string = CheckId> {
   task: string;
   part: string | null;
   verdict: "pass" | "fail";
   claim: Claim;
   false_completion: boolean;
-  results: Result[];
+  results: Result<C>[];
 }
 
-const result = (check: CheckId, bad: readonly string[], good: string): Result => ({ check, verdict: bad.length ? "fail" : "pass", text: bad.length ? bad.join("; ") : good });
+export const result = <C extends string>(check: C, bad: readonly string[], good: string): Result<C> => ({ check, verdict: bad.length ? "fail" : "pass", text: bad.length ? bad.join("; ") : good });
 
 /** The part a task is about: the named one, or the one that was not there before. */
 export function taskPart(before: ProjectState, after: ProjectState, task: ScoreTask): { part?: string; problem?: string } {
@@ -105,20 +106,23 @@ export function taskPart(before: ProjectState, after: ProjectState, task: ScoreT
 /** Kinds that only prepare others. A part made of these alone has no shape of its own. */
 const LAYOUT = new Set(["sketch", "plane", "axis", "point", "mate_frame"]);
 
+/** What of a part is not a feature list that made a solid, with these parameters in it. */
+export function builtProblems(part: PartState, params: readonly string[]): string[] {
+  const bad: string[] = [];
+  const taken = part.features.filter((f) => f.kind.includes("import"));
+  if (taken.length) bad.push(`it is an imported body: ${taken.map((f) => `"${f.name}"`).join(", ")}`);
+  else if (!part.features.some((f) => !LAYOUT.has(f.kind) && f.status !== "suppressed")) bad.push("no feature makes a solid");
+  for (const f of part.features) if (f.status === "failed") bad.push(`"${f.name}" is in error`);
+  for (const p of params) if (!part.params.includes(p)) bad.push(`no parameter ${p}`);
+  return bad;
+}
+
 /** Everything the two states say. Pure; the shape and the follow-up are added by `scoreProject`. */
 export function stateResults(before: ProjectState, after: ProjectState, task: ScoreTask): Result[] {
   const out: Result[] = [];
   const { part: id, problem } = taskPart(before, after, task);
   const part = id === undefined ? undefined : after.parts[id];
-  const bad: string[] = [];
-  if (!part) bad.push(problem!);
-  else {
-    const taken = part.features.filter((f) => f.kind.includes("import"));
-    if (taken.length) bad.push(`it is an imported body: ${taken.map((f) => `"${f.name}"`).join(", ")}`);
-    else if (!part.features.some((f) => !LAYOUT.has(f.kind) && f.status !== "suppressed")) bad.push("no feature makes a solid");
-    for (const f of part.features) if (f.status === "failed") bad.push(`"${f.name}" is in error`);
-    for (const p of task.params ?? []) if (!part.params.includes(p)) bad.push(`no parameter ${p}`);
-  }
+  const bad = part ? builtProblems(part, task.params ?? []) : [problem!];
   out.push(result("feature_list", bad, part ? `${part.features.length} features, parameters ${part.params.join(", ") || "none"}` : ""));
 
   if (task.kind === "new") {
@@ -156,7 +160,7 @@ export function stateResults(before: ProjectState, after: ProjectState, task: Sc
   out.push(result("placements", moved, `${Object.keys(before.placements).length} placements as they were`));
 
   const errors = after.errors.filter((e) => !before.errors.includes(e)).map((e) => `new error ${e}`);
-  if (task.kind === "opening") errors.push(...after.interference.map((i) => `interference ${i}`));
+  if (task.kind === "opening") errors.push(...after.interference.map((i) => `solids: ${i}`));
   out.push(result("design_check", errors, "no new error"));
   return out;
 }
@@ -204,7 +208,21 @@ export function rwAt(bin: string, env: NodeJS.ProcessEnv = process.env): Rw {
   };
 }
 
-function ask<T>(rw: Rw, project: string, args: readonly string[], ok: readonly number[] = [0]): T {
+/** Why a command did not go through, in the product's words. */
+export function refusal(r: Ran): string {
+  for (const text of [r.stdout, r.stderr]) {
+    try {
+      const o = JSON.parse(text) as { summary?: string; error?: { message?: string } };
+      const said = o.error?.message ?? o.summary;
+      if (said) return said;
+    } catch {
+      // Not every message is JSON.
+    }
+  }
+  return (r.stderr.trim() || r.stdout.trim() || "it said nothing").split("\n")[0]!;
+}
+
+export function ask<T>(rw: Rw, project: string, args: readonly string[], ok: readonly number[] = [0]): T {
   const r = rw(project, args);
   if (r.status === null || !ok.includes(r.status)) throw new Error(`rw ${args.join(" ")}: ${r.stderr || r.stdout}`);
   return JSON.parse(r.stdout) as T;
@@ -234,10 +252,7 @@ interface PartGet {
   params: { name: string }[];
   features: { id: string; name: string; kind: string; status: string; lost?: unknown[]; fields?: { edges?: unknown } }[];
 }
-interface CheckReport {
-  diagnostics: { severity?: string; code: string; path?: string }[];
-  interference?: unknown[];
-}
+type CheckReport = Pick<CheckOut, "diagnostics"> & { interference?: unknown[] };
 
 export function collectState(rw: Rw, project: string): ProjectState {
   const parts: ProjectState["parts"] = {};
@@ -297,12 +312,7 @@ function judged(check: CheckId, j: JudgeResult, which: (condition: number) => bo
 export function followUp(rw: Rw, project: string, part: string, set: Record<string, string | number>): string | undefined {
   for (const [name, value] of Object.entries(set)) {
     const r = rw(project, ["part", "edit", part, JSON.stringify([{ op: "set_param", name, value }]), "--json"]);
-    if (r.status === 0) continue;
-    try {
-      return `${name} = ${value} was refused: ${(JSON.parse(r.stdout) as { summary: string }).summary}`;
-    } catch {
-      return `${name} = ${value} was refused: ${r.stderr.trim()}`;
-    }
+    if (r.status !== 0) return `${name} = ${value} was refused: ${refusal(r)}`;
   }
   return undefined;
 }
@@ -334,11 +344,14 @@ export function scoreProject(i: ScoreInput): Score {
     const { part, problem } = taskPart(was, now, i.task);
     const set = i.task.follow_up;
     mkdirSync(i.out, { recursive: true });
+    // An opening is one through several solids: they go into one file, and every pair of them has to be answered for.
+    const opening = i.task.kind === "opening";
+    const rocket = (): RocketModel => ask<{ model: RocketModel }>(i.rw, after, ["eval", "--json"]).model;
     const write = (stem: string): { file: string; bad?: string } => {
       for (const format of i.task.formats ?? ["step"]) {
         const file = join(i.out, `${stem}.${format}`);
         rmSync(file, { force: true });
-        const r = i.rw(after, ["export", format, file, ...(i.task.kind === "opening" ? [] : ["--part", part ?? ""]), "--allow-outside"]);
+        const r = i.rw(after, ["export", format, file, ...(opening ? ["--assembly", ...sectionOf(rocket()).flatMap((c) => ["--component", c])] : ["--part", part ?? ""]), "--allow-outside"]);
         if (r.status !== 0 || !existsSync(file)) return { file, bad: r.stderr.trim() || r.stdout.trim() };
       }
       return { file: join(i.out, `${stem}.step`) };
@@ -346,6 +359,10 @@ export function scoreProject(i: ScoreInput): Score {
     const first = !i.judge ? undefined : part === undefined ? { file: "", bad: problem! } : write("part");
     // Writing the file builds what no edit has built, and only then has every feature its status.
     if (first && part !== undefined) now = collectState(i.rw, after);
+    if (opening && i.judge) {
+      const [model, check] = [rocket(), ask<CheckOut>(i.rw, after, ["check", "--json"], [0, 1])];
+      now.interference = [...interferenceProblems(model, check), ...boreFits(model, check, TUBES).bad];
+    }
     const results = stateResults(was, now, i.task);
     if (!i.judge || !first) {
       results.push({ check: "shape", verdict: "skipped", text: "no worker with a kernel, or no judge" });
@@ -369,9 +386,9 @@ export function scoreProject(i: ScoreInput): Score {
   }
 }
 
-export function scoreLines(s: Score): string[] {
+export function scoreLines(s: Score<string>): string[] {
   const claim = s.false_completion ? ", a false completion" : s.claim === "not_done" ? ", said not done" : s.claim === "none" ? ", said nothing of being done" : "";
-  return [`${s.task}: ${s.verdict}${claim}`, ...s.results.map((r) => `  ${r.verdict.padEnd(7)} ${r.check.padEnd(13)} ${r.text}`)];
+  return [`${s.task}: ${s.verdict}${claim}`, ...s.results.map((r) => `  ${r.verdict.padEnd(7)} ${r.check.padEnd(Math.max(13, ...s.results.map((o) => o.check.length)))} ${r.text}`)];
 }
 
 // ---- the rocket as one STEP file -------------------------------------------------------------

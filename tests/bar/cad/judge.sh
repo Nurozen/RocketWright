@@ -10,6 +10,7 @@
 #   judge.sh --coarsen <folder>                                  make the gold STL files there, to look at
 #   judge.sh --controls <folder>                                 make the control files there, to look at
 #   judge.sh --against <step> [--stl f] [--threemf f]            judge meshes of any other solid
+#   judge.sh --faces <step> [--at '[[x,y,z],...]']               where its flat faces are and which way they face (step_faces.py)
 # The gold STL files (all but led.stl) and the controls are not committed: --selftest makes them in a temporary
 # folder each time, and --metrics does the same for the STL files.
 # Set JUDGE_PYTHON to use another Python that has OCP and numpy; SLICER and OPENSCAD to move those.
@@ -25,6 +26,7 @@ case "$1" in
   --controls) shift; py "$here/control/make_controls.py" "$@" ;;
   --task|--task=*) py "$here/judge_task.py" "$@" ;;
   --eval) py "$here/evals/judge_eval.py" "$@" ;;
+  --faces) py "$here/step_faces.py" "$@" ;;
   --selftest) py "$here/selftest.py" ;;
   *) py "$here/judge_part.py" "$@" ;;
 esac

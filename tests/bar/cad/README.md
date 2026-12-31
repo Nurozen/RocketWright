@@ -8,6 +8,7 @@ OpenCascade, Snapmaker Orca and OpenSCAD, never with RocketWright's own code.
 | `judge.sh` | The one entry point. Its header lists every mode. |
 | `judge_part.py` | Compares a STEP, STL or 3MF with a gold part. Tolerances are the constants at its top. |
 | `judge_task.py` | Judges the STEP made for one agent task and prints JSON. |
+| `step_faces.py` | Where the flat faces of a STEP file are and which way they face, as JSON. The scorer of the whole brief asks it which faces give off light. |
 | `selftest.py`, `judge-selftest.txt` | Proves the judge passes what is right and fails what is wrong; the record of the last run. |
 | `gold/lit-rocket/` | The reference parts, their variants and `metrics.json`, which holds the numbers compared with. See its README. |
 | `make_metrics.py`, `coarsen_meshes.py` | Rebuild `metrics.json`; make the gold STL files from the STEP files. |
@@ -30,6 +31,7 @@ tests/bar/cad/judge.sh --gold sled --step sled.step --stl sled.stl --threemf sle
 tests/bar/cad/judge.sh --against bend.step --stl bend.stl   # the mesh of a part that has no gold one
 tests/bar/cad/judge.sh --task T02 --step ring.step --edit-step ring-edited.step
 tests/bar/cad/judge.sh --eval wedge --step wedge.step --edit-step wedge-edited.step
+tests/bar/cad/judge.sh --faces strip.step --at '[[8.3, 0, 1.3]]'   # no verdict: its flat faces, and which the point is on
 tests/bar/cad/judge.sh --selftest          # about 5 minutes on an idle machine; must pass before any bar run
 python3 tests/bar/cad/check_heldout.py     # and with --selftest, to see it catch planted leaks
 ```

@@ -117,6 +117,8 @@ tasks and the eval suite are in `tests/bar/cad/` (its README has the judge's mod
 | `cad-loop.ts` | One turn for each case: a fresh copy of `fixtures/night-launch`, the calls, the score, a report. |
 | `cad-gateway.ts` | The agent's only way to the project, in front of `rocketwright mcp`. |
 | `cad-score.ts` | What a task did to the project, and the follow-up change. Also reads a STEP file of the rocket (`assemblyProblems`): every solid by its name and in its place, against the evaluated project. |
+| `cad-brief.ts` | The whole brief: a finished lit rocket against the gold parts and the brief's own numbers. |
+| `cad-solids.ts` | Where every copy of a part is, which two solids can touch, and what the design check left unanswered. |
 | `cad-pins.ts` | What the pinned kernel makes of every part document under `fixtures/`: numbers, all names, rebuild times. |
 | `cad-docs.ts` | Runs the worked examples of `docs/agents/custom-parts.md`. |
 | `../fixtures/night-launch-parts.ts` | Writes the sled and the carrier the edit tasks start from. |
@@ -126,7 +128,9 @@ tasks and the eval suite are in `tests/bar/cad/` (its README has the judge's mod
 make bar-cad                            # replay the evals, no model
 make bar-cad ONLY=wedge,grip
 make bar-cad FROM=<turn folder>         # replay what an agent did, from its log
-RW_LIVE=1 make bar-cad-live             # the evals with a model; SET=tasks the held-out tasks, SET=brief the sled
+RW_LIVE=1 make bar-cad-live             # the evals with a model; SET=tasks the held-out tasks, SET=brief the whole lit rocket
+RW_LIVE=1 make bar-cad-live SET=brief ONLY=sled   # one part of it, alone and not placed
+node scripts/bar/cad-brief.ts --selftest          # wrong lit rockets, each found on its line; needs a kernel, half an hour
 make bar-cad-check                      # generated files and leaks; needs no worker
 make cad-pin-evidence                   # tests/bar/cad/pins/<tag>.json anew; CHECK=1 compares
 ```
@@ -149,17 +153,38 @@ they hold whatever the SDK does.
 `shape`, `follow_up`. Everything runs on copies. The scorer makes the follow-up change itself; one that is refused or does
 not rebuild fails `follow_up` and leaves the first file's judgement standing. A task fails when any result fails. It is a
 false completion when the agent also wrote `done`, unless only the follow-up failed, which the agent could not have
-seen. An unjudged shape passes nothing.
+seen. An unjudged shape passes nothing. A task about an opening starts in `fixtures/night-launch-lit`; its payload
+section is exported as one file, and `design_check` also wants an answer for every two solids that can touch and for the
+fit of every part in its tube.
+
+**The score of the whole brief** (`SET=brief`, `cad-brief.ts`). The judge looks at the agent's own files in `out/` and at
+the payload section, which the scorer exports as one STEP. The rest, one line each:
+
+- `interference` and `bore_fit` want an answer for every pair that can touch and for every copy in its tube. The pairs are
+  worked out from the boxes in the evaluated model, so a pair the design check leaves out is missed as well as one it
+  could not check.
+- `mass` and `centre` compare with the gold volumes at the brief's densities; a strip is its length at 0.03 kg/m. The
+  station of the sled is the project's, for the brief leaves it open.
+- `emission` finds each face that gives off light in the exported solid (`judge.sh --faces`) and asks whether it is the
+  floor of a window: a disc of 4 mm, over the middle of an LED, at the right distance from the axis and facing away from
+  it. The gold parts give off none, and a count alone would pass any sixteen faces.
+- `change_*` are the brief's three changes. Each is made on its own copy of the finished state, and the files are compared
+  to see that one value and no other is new. `emission_after` looks at the twelve windows of the shorter strip.
+- `pictures` are drawn by the CLI, which opens no window. `pictures/pairs.json` has the gold image to lay beside each; the
+  critics compare them, not the scorer.
+
+A false completion here is a part said to be `done` whose own files the judge turns down. To score a project no agent
+made, `node scripts/bar/cad-brief.ts --after <project> --made` exports the files first.
 
 **Live.** One Agent SDK session for each case, no built-in tools, no settings, the gateway as the only server. The system
 prompt is what the product ships: the app's registered instructions, then `docs/agents/custom-parts.md`. The default is
 Claude Fable 5.2 at high effort (`MODEL`, `EFFORT`); subagents are off unless `SUBAGENTS=1`, and then run on Claude Opus
 5.6. A report names the model and the hash of the briefing, because its result holds for those alone. The held-out tasks
 are read from `agent-tasks/` at run time. Run them to measure, never to tune: a failure there leads to a general fix and a
-new eval case with another shape. E04 is reported as skipped until the fixture can hold placed parts.
+new eval case with another shape.
 
 A turn's folder holds `turn.json`, `before/`, `after/`, `snapshot/`, `gateway.jsonl`, `said.txt`, `files/` (what the judge
-saw), `score.json`, and live also `prompt.txt` and `messages.jsonl`. A live turn that went wrong is best looked at by
+saw, and for the whole brief the pictures), `score.json`, and live also `prompt.txt` and `messages.jsonl`. A live turn that went wrong is best looked at by
 replaying it with `FROM=`.
 
 Traps:
