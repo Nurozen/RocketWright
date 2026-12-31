@@ -645,16 +645,30 @@ export function workerHere(rw: string, project: string): Worker {
   return v !== undefined && Math.abs(v - 1000) < 1e-3 ? "kernel" : "stand-in";
 }
 
-/** Things of a built part that have no name of their own, so that nothing can refer to them. */
-export function namelessProblems(rw: string, project: string, id: string): string[] {
-  const bad: string[] = [];
+export interface Named {
+  kind: string;
+  name: string;
+  label: string;
+  /** False for one of several that share a name, which nothing can refer to by itself. */
+  exact: boolean;
+}
+
+/** Everything of a built part that can be named, in the order the product lists it. */
+export function namesOf(rw: string, project: string, id: string): Named[] {
+  const all: Named[] = [];
   for (let from: number | undefined = 0; from !== undefined; ) {
-    const page = JSON.parse(run(rw, ["-C", project, "part", "names", id, "--limit", "200", "--offset", String(from), "--json"])) as { names: { label: string; exact: boolean }[]; next_offset?: number | null };
-    bad.push(...page.names.filter((n) => !n.exact).map((n) => `no name of its own: ${n.label}`));
+    const page = JSON.parse(run(rw, ["-C", project, "part", "names", id, "--limit", "200", "--offset", String(from), "--json"])) as { names: Named[]; next_offset?: number | null };
+    all.push(...page.names);
     from = page.next_offset ?? undefined;
   }
-  return bad;
+  return all;
 }
+
+/** Things of a built part that have no name of their own. */
+export const namelessProblems = (rw: string, project: string, id: string): string[] =>
+  namesOf(rw, project, id)
+    .filter((n) => !n.exact)
+    .map((n) => `no name of its own: ${n.label}`);
 
 /** Every problem, and a line for each part on what was looked at. */
 export function check(rw: string | undefined): { problems: string[]; said: string[] } {

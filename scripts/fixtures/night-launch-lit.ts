@@ -295,14 +295,14 @@ export function placeProblems(model: Evaluated, name: string): string[] {
   return bad;
 }
 
-/** Two part locks, equal but for the last digits of their numbers: `where` they differ. */
-export function lockProblems(a: unknown, b: unknown, where = "the lock"): string[] {
-  if (typeof a === "number" && typeof b === "number") return near(a, b, 1e-6 * Math.max(Math.abs(a), Math.abs(b)) + 1e-12) ? [] : [`${where}: ${a}, built ${b}`];
+/** Where two records differ by more than the last digits of a number. */
+export function differences(a: unknown, b: unknown, where = ""): string[] {
+  if (typeof a === "number" && typeof b === "number") return near(a, b, 1e-6 * Math.max(Math.abs(a), Math.abs(b)) + 1e-12) ? [] : [`${where}: ${a}, now ${b}`];
   if (typeof a === "object" && typeof b === "object" && a && b) {
     const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>];
-    return [...new Set([...Object.keys(x), ...Object.keys(y)])].flatMap((k) => lockProblems(x[k], y[k], `${where}.${k}`));
+    return [...new Set([...Object.keys(x), ...Object.keys(y)])].flatMap((k) => differences(x[k], y[k], `${where}${where && "."}${k}`));
   }
-  return a === b ? [] : [`${where}: ${JSON.stringify(a)}, built ${JSON.stringify(b)}`];
+  return a === b ? [] : [`${where}: ${JSON.stringify(a)}, now ${JSON.stringify(b)}`];
 }
 
 /** The bar's judge on what the product exports of one part, in the forms the brief asks for. */
@@ -351,7 +351,7 @@ export function check(rw: string | undefined, judge = false): { problems: string
       if (kernel) {
         const [had, has] = [filesOf(project), filesOf(again)];
         bad([...new Set([...had, ...has])].filter((p) => p !== LOCK && (!had.includes(p) || !has.includes(p) || readFileSync(join(project, p), "utf8") !== readFileSync(join(again, p), "utf8"))).map((p) => `${p} is not what the script writes`));
-        bad(lockProblems(toml(join(project, LOCK)), toml(join(again, LOCK))));
+        bad(differences(toml(join(project, LOCK)), toml(join(again, LOCK))).map((d) => `the lock: ${d}`));
       }
       for (const id of Object.keys(f.parts)) {
         const want = LIT_EXPECTED[id]!;

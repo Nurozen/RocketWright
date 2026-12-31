@@ -115,6 +115,7 @@ tasks and the eval suite are in `tests/bar/cad/` (its README has the judge's mod
 | `cad-loop.ts` | One turn for each case: a fresh copy of `fixtures/night-launch`, the calls, the score, a report. |
 | `cad-gateway.ts` | The agent's only way to the project, in front of `rocketwright mcp`. |
 | `cad-score.ts` | What a task did to the project, and the follow-up change. |
+| `cad-pins.ts` | What the pinned kernel makes of every part document under `fixtures/`: numbers, all names, rebuild times. |
 | `cad-docs.ts` | Runs the worked examples of `docs/agents/custom-parts.md`. |
 | `../fixtures/night-launch-parts.ts` | Writes the sled and the carrier the edit tasks start from. |
 | `../fixtures/night-launch-lit.ts` | Writes the two rockets with parts placed in them. `--check --judge` also has the judge look at what the product exports of each part. |
@@ -125,6 +126,7 @@ make bar-cad ONLY=wedge,grip
 make bar-cad FROM=<turn folder>         # replay what an agent did, from its log
 RW_LIVE=1 make bar-cad-live             # the evals with a model; SET=tasks the held-out tasks, SET=brief the sled
 make bar-cad-check                      # generated files and leaks; needs no worker
+make cad-pin-evidence                   # tests/bar/cad/pins/<tag>.json anew; CHECK=1 compares
 ```
 
 **The worker decides what a run can say.** With a CAD worker that has the kernel (`RW_CAD_WORKER`, or beside the CLI)

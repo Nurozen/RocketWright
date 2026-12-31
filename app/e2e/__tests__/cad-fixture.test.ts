@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { check, EXPECTED, shapeProblems, structureProblems, type PartGet } from "../../../scripts/fixtures/night-launch-parts.ts";
-import { check as checkPlaced, FIXTURES, lockProblems, placeProblems, textProblems } from "../../../scripts/fixtures/night-launch-lit.ts";
+import { check as checkPlaced, FIXTURES, differences, placeProblems, textProblems } from "../../../scripts/fixtures/night-launch-lit.ts";
+import { documents, evidenceProblems, pinned, sortedNames, staleProblems, type Evidence } from "../../../scripts/bar/cad-pins.ts";
 import { REPO_ROOT } from "../bar/paths.ts";
 
 it("has the committed parts as the generator writes them", () => {
@@ -112,9 +113,55 @@ describe("the rockets with parts in them", () => {
 
   it("have a lock that may differ in the last digits and nothing else", () => {
     const row = (volume: number, key = "k") => ({ parts: { sled: { rows: [{ key, volume }] } } });
-    expect(lockProblems(row(4.873111908e-5), row(4.873111909e-5))).toEqual([]);
-    expect(lockProblems(row(4.873111908e-5), row(4.8732e-5))).toHaveLength(1);
-    expect(lockProblems(row(1), row(1, "other"))).toHaveLength(1);
-    expect(lockProblems(row(1), {})).toHaveLength(1);
+    expect(differences(row(4.873111908e-5), row(4.873111909e-5))).toEqual([]);
+    expect(differences(row(4.873111908e-5), row(4.8732e-5))).toHaveLength(1);
+    expect(differences(row(1), row(1, "other"))).toHaveLength(1);
+    expect(differences(row(1), {})).toHaveLength(1);
+  });
+});
+
+describe("the pin evidence", () => {
+  const had = (): Evidence => JSON.parse(readFileSync(pinned().file, "utf8")) as Evidence;
+  it("is of the pinned kernel and has every part document as it is, with all its names", () => {
+    expect(had().kernel_pin).toBe(pinned().pin);
+    expect(staleProblems(had(), documents())).toEqual([]);
+    expect(Object.values(had().documents).flatMap((d) => d.files)).toContain("fixtures/night-launch-lit/parts/light_strip.part.toml");
+    for (const d of Object.values(had().documents)) {
+      expect(d.shared_names).toEqual([]);
+      expect(d.names["face"]).toHaveLength(d.numbers.faces);
+      expect(d.names["body"]).toHaveLength(d.numbers.bodies);
+    }
+  });
+  it("is the same with other timings or another worker, and not the same with anything else changed", () => {
+    const now = had();
+    now.timings = { rebuilds: 1, rebuild_ms: { led: { fastest: 1, median: 9e9 } } };
+    expect(evidenceProblems(had(), now)).toEqual([]);
+    const changed = (change: (e: Evidence) => void) => {
+      const e = had();
+      change(e);
+      return evidenceProblems(had(), e);
+    };
+    expect(changed((e) => (e.documents["led"]!.numbers.volume_mm3 *= 1.0001)).join()).toContain("documents.led.numbers.volume_mm3");
+    expect(changed((e) => e.documents["led"]!.names["face"]!.pop())).toHaveLength(1);
+    expect(changed((e) => (e.documents["led"]!.names["edge"]![3] = "f1:other"))).toHaveLength(1);
+    expect(changed((e) => delete e.documents["led"])).toHaveLength(1);
+    expect(changed((e) => (e.kernel_pin = "v9.9.9@0"))).toHaveLength(1);
+    // The worker's size is for a person to read: our own code changes it too.
+    expect(changed((e) => (e.worker = { platform: "linux-x64", bytes: 1 }))).toEqual([]);
+  });
+  it("is out of date when a document changed, came or went", () => {
+    const now = documents();
+    now["led"]!.sha256 = "0";
+    now["other"] = { id: "other", files: ["fixtures/x/parts/other.part.toml"], sha256: "1" };
+    delete now["sled"];
+    expect(
+      staleProblems(had(), now)
+        .map((p) => p.split(":")[0])
+        .sort(),
+    ).toEqual(["led.sha256", "other", "sled"]);
+  });
+  it("lists names in one order, and apart what shares its name", () => {
+    const n = (kind: string, name: string, exact = true) => ({ kind, name, label: `the ${name}`, exact });
+    expect(sortedNames([n("face", "b"), n("edge", "z", false), n("face", "a")])).toEqual({ names: { edge: [], face: ["a", "b"] }, shared_names: ["edge the z"] });
   });
 });
