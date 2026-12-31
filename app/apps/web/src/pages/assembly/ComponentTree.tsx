@@ -43,6 +43,7 @@ const KIND_ICON: Partial<Record<schema.ComponentType, IconName>> = {
   rail_button: "rail-button",
   tank: "tank",
   engine_block: "motor",
+  part: "part",
 };
 
 /** The line icon of a part kind (a palette tile; a tree row refines it with `iconFor`). */
