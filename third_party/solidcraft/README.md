@@ -28,8 +28,9 @@ Three rules hold the layout together:
   upstream tests with.
 - **Every file in `src/` has the same fixed date.** Cargo then trusts a
   `cad/target` restored from a cache, and cannot see a changed patch by itself:
-  `fetch.sh` clears the upstream crates' fingerprints when `PIN` or a patch
-  changed. A CI cache of `cad/target` needs both in its key.
+  `fetch.sh` clears the fingerprints of the upstream crates whose files a new
+  `PIN` or patch changed, or of all of them when it cannot tell. A patch to one
+  crate took 18 to 23 minutes to compile on an Apple M4 that way. A CI cache of `cad/target` needs both in its key.
 
 ## Changing a patch
 

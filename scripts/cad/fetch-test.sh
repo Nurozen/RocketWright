@@ -30,6 +30,7 @@ UP="$TMP/up"
 mkdir -p "$UP/crates/a/src" "$UP/crates/a/tests" "$UP/apps"
 printf 'one\ntwo\nthree\n' >"$UP/crates/a/src/lib.rs"
 printf 'mark\n' >"$UP/crates/a/src/mark.rs"
+printf '[package]\nname = "solidcore-a"\n' >"$UP/crates/a/Cargo.toml"
 printf 'test\n' >"$UP/crates/a/tests/t.rs"
 printf 'app\n' >"$UP/apps/app.rs"
 printf 'notice\n' >"$UP/NOTICE"
@@ -71,7 +72,7 @@ run
 check "a first run succeeds" ok
 check "the patch is applied" line_is TWO
 kept="$(cd "$SRC" && find . -type f | sort | tr '\n' ' ')"
-check "only the kept files are there" test "$kept" = "./.stamp ./NOTICE ./crates/a/src/lib.rs "
+check "only the kept files are there" test "$kept" = "./.stamp ./NOTICE ./crates/a/Cargo.toml ./crates/a/src/lib.rs "
 new="$(find "$SRC" -newermt '2020-01-02' | head -1)"
 check "every file and folder has the fixed date" test -z "$new"
 check "no staging folder is left" clean
@@ -84,19 +85,27 @@ run
 check "a comment in the PIN changes nothing" idle
 
 prints="$ROOT/cad/target/release/.fingerprint"
-mkdir -p "$prints/solidcraft-doc-1" "$prints/solidcore-2" "$prints/cad-geom-3" "$prints/serde-4" "$prints/rw-cad-5"
+mkdir -p "$prints/solidcraft-doc-1" "$prints/solidcore-2" "$prints/cad-geom-3" "$prints/serde-4" "$prints/rw-cad-5" \
+  "$prints/solidcore-a-0123456789abcdef" "$prints/solidcore-a-more-0123456789abcdef"
 # The same, as the cargo cad/ uses lays it out.
 units="$ROOT/cad/target/release/build"
-mkdir -p "$units/solidcraft-kernel/1/fingerprint" "$units/solidcore/5/fingerprint" "$units/cad-geom/2/fingerprint" "$units/serde/3/fingerprint" "$units/rw-cad/4/fingerprint"
+mkdir -p "$units/solidcore-a/6/fingerprint" "$units/solidcraft-kernel/1/fingerprint" "$units/solidcore/5/fingerprint" "$units/cad-geom/2/fingerprint" "$units/serde/3/fingerprint" "$units/rw-cad/4/fingerprint"
 run
 check "an unchanged source keeps cargo's fingerprints" test -d "$prints/solidcraft-doc-1"
 write_patch 0001-two.patch two Zwei
 run
 check "a changed patch fetches again" line_is Zwei
-check "and clears the upstream crates' fingerprints only" test "$(ls "$prints" | tr '\n' ' ')" = "rw-cad-5 serde-4 "
-check "and those of cargo's newer layout" test "$(ls "$units" | tr '\n' ' ')" = "rw-cad serde "
+check "and clears the fingerprints of the crate it changed" test ! -d "$prints/solidcore-a-0123456789abcdef" -a ! -d "$units/solidcore-a"
+check "and of no other" test -d "$prints/solidcore-a-more-0123456789abcdef" -a -d "$prints/solidcore-2" -a -d "$units/solidcraft-kernel"
 run FORCE=1
 check "FORCE=1 fetches again" test "$STATUS" -eq 0 -a "${OUT#*fetching}" != "$OUT"
+echo another >"$ROOT/cad/target/.solidcraft-key"
+write_patch 0001-two.patch two Deux
+run
+check "a target folder of another source loses the upstream crates' fingerprints only" test "$(ls "$prints" | tr '\n' ' ')" = "rw-cad-5 serde-4 "
+check "and those of cargo's newer layout" test "$(ls "$units" | tr '\n' ' ')" = "rw-cad serde "
+write_patch 0001-two.patch two Zwei
+run
 
 # ---- refusals ----------------------------------------------------------------
 write_patch 0002-gone.patch missing here

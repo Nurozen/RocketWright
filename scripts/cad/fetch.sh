@@ -22,7 +22,9 @@
 # One fixed time lets it trust a target folder restored from a cache, over a
 # fresh fetch. It also means cargo cannot see a changed patch, so when the key
 # differs from the one the target folder was last used with, this script
-# deletes the upstream crates' fingerprints there and cargo rebuilds them.
+# deletes upstream crates' fingerprints there and cargo rebuilds them: of the
+# crates whose files changed when the target folder was last used with the src/
+# being replaced (cargo then rebuilds what depends on them), else of all.
 #
 # --range: for whoever moves the pin (docs/dev/cad-kernel-sync.md). Upstream
 # writes why a result or the file format changed into a file of its own, in a
@@ -213,10 +215,22 @@ KEY="$({
 # ---- the target folder -------------------------------------------------------
 # Records the key the target folder is used with; when it held another one, or
 # none, cargo is made to rebuild the upstream crates (see the header).
+# With arguments: the key of the src/ that was replaced, then the names of the
+# crates that differ from it.
 sync_target() {
-  local mark="$TARGET/.solidcraft-key" prints
+  local mark="$TARGET/.solidcraft-key" prints name what="every upstream crate"
+  local clear=(-name 'solidcraft-*' -o -name solidcore -o -name 'solidcore-*' -o -name 'cad-*')
   if [[ -f "$mark" && "$(cat "$mark")" == "$KEY" ]]; then
     return
+  fi
+  if [[ $# -gt 1 && -f "$mark" && "$(cat "$mark")" == "$1" ]]; then
+    shift
+    what="$*"
+    clear=()
+    for name in "$@"; do
+      # The older layout adds a hash to the folder's name.
+      clear+=(${clear[@]+-o} -name "$name" -o -name "$name-????????????????")
+    done
   fi
   if [[ -d "$TARGET" ]]; then
     # Cargo has two layouts: <profile>/.fingerprint/<crate>-<hash>/, and, in the
@@ -225,9 +239,8 @@ sync_target() {
     for prints in "$TARGET"/*/.fingerprint "$TARGET"/*/*/.fingerprint \
       "$TARGET"/*/build "$TARGET"/*/*/build; do
       [[ -d "$prints" ]] || continue
-      say "the source changed: clearing the upstream crates' fingerprints in $prints"
-      find "$prints" -mindepth 1 -maxdepth 1 \
-        \( -name 'solidcraft-*' -o -name solidcore -o -name 'solidcore-*' -o -name 'cad-*' \) -exec rm -rf {} +
+      say "the source changed: clearing fingerprints in $prints ($what)"
+      find "$prints" -mindepth 1 -maxdepth 1 \( "${clear[@]}" \) -exec rm -rf {} +
     done
   fi
   mkdir -p "$TARGET"
@@ -288,9 +301,28 @@ done
 # ---- install -----------------------------------------------------------------
 printf 'key=%s\ntag=%s\ncommit=%s\n' "$KEY" "$TAG" "$COMMIT" >"$STAGE/.stamp"
 find "$STAGE" -exec env TZ=UTC0 touch -h -t "$MTIME" {} +
+OLD=()
 if [[ -e "$SRC" ]]; then
   mv "$SRC" "$WORK/old"
+  # The old key and the crates that differ, or nothing when a file outside a
+  # crate's folder does: any crate may read that one.
+  while IFS= read -r path; do
+    case "$path" in
+      .stamp) ;;
+      crates/*/* | solidcore/crates/*/*)
+        dir="${path%"${path#*crates/*/}"}"
+        [[ -f "$STAGE/${dir}Cargo.toml" ]] || { OLD=(); break; }
+        name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$STAGE/${dir}Cargo.toml" | head -1)"
+        [[ " ${OLD[*]-} " == *" $name "* ]] || OLD+=("$name")
+        ;;
+      *) OLD=(); break ;;
+    esac
+  done < <(git diff --no-index --name-only --no-renames "$WORK/old" "$STAGE" |
+    sed -e "s|^$STAGE/||" -e "s|^/*${STAGE#/}/||" -e "s|^$WORK/old/||" -e "s|^/*${WORK#/}/old/||" | LC_ALL=C sort -u)
+  if [[ ${#OLD[@]} -gt 0 ]]; then
+    OLD=("$(sed -n 's/^key=//p' "$WORK/old/.stamp" 2>/dev/null)" "${OLD[@]}")
+  fi
 fi
 mv "$STAGE" "$SRC"
-sync_target
+sync_target ${OLD[@]+"${OLD[@]}"}
 say "$TAG is in third_party/solidcraft/src ($(find "$SRC" -type f | wc -l | tr -d ' ') files, $(du -sk "$SRC" | cut -f1) KiB)"
