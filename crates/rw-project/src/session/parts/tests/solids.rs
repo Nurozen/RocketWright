@@ -20,6 +20,7 @@ fn patch_as(s: &mut Session, ops: Value, ctx: &CallCtx) -> Result<MutationOut, A
     let cmd = Command::ModelPatch(ModelPatchIn {
         ops,
         dry_run: false,
+        solids: false,
         label: None,
     });
     patched(s.execute(&cmd, ctx))
@@ -388,6 +389,7 @@ fn reads_are_answered_while_solids_are_checked() {
         Command::ModelPatch(ModelPatchIn {
             ops: serde_json::from_value(ops).unwrap(),
             dry_run: false,
+            solids: false,
             label: None,
         })
     };
@@ -396,4 +398,70 @@ fn reads_are_answered_while_solids_are_checked() {
     super::super::execute_shared(&s, &cmd(ops), &ctx()).unwrap();
     assert!(rx.try_recv().unwrap());
     *cad.asking.lock().unwrap() = None;
+}
+
+/// Before the tick: the page asks a dry run how the part would fit where it is
+/// held, and nothing is written.
+#[test]
+fn a_dry_run_tells_how_a_part_would_fit_when_it_is_asked() {
+    let (d, cad, mut s) = project("so-dry", &[("a", cube("10 mm", ""))]);
+    let ui = CallCtx {
+        origin: Origin::Ui,
+        ..ctx()
+    };
+    let ops = json!([
+        material(),
+        add("one", "a", "60 mm"),
+        add("two", "a", "90 mm")
+    ]);
+    patch(&mut s, ops).unwrap();
+    assert_eq!(found(&s.report), []);
+    let was = disk(&d);
+    cad.questions();
+
+    let dry = |s: &mut Session, solids: bool| {
+        let cmd = json!({ "dry_run": true, "solids": solids, "ops": [
+            { "op": "replace", "path": "/c/two/attach/offset", "value": "61 mm" }
+        ]});
+        let cmd = Command::ModelPatch(serde_json::from_value(cmd).unwrap());
+        patched(s.execute(&cmd, &ui)).unwrap()
+    };
+    // Unasked it does not wait, and says nothing of solids.
+    let out = dry(&mut s, false);
+    assert_eq!((out.solids, cad.questions()), (None, vec![]));
+    assert_eq!(out.delta.new_diagnostics, []);
+    let out = dry(&mut s, true);
+    let solids = out.solids.unwrap();
+    assert_eq!((solids.state, solids.fits.len()), (SolidsState::Done, 2));
+    let met = solids
+        .meetings
+        .iter()
+        .find(|m| m.how == SolidMeets::Overlap);
+    assert!(met.unwrap().volume.unwrap() > 0.0);
+    assert_eq!(out.delta.new_diagnostics[0].code, "RW-E158");
+
+    // part_place says what is of the part and no more.
+    let place = json!({ "part": "a", "id": "three", "material": "test_pla", "dry_run": true,
+        "solids": true, "attach": { "to": "body.fore", "at": "fore", "offset": "61 mm" } });
+    let cmd = Command::PartPlace(serde_json::from_value(place).unwrap());
+    let Response::PartPlace(out) = s.execute(&cmd, &ui).unwrap() else {
+        panic!("part_place");
+    };
+    let solids = out.mutation.solids.unwrap();
+    assert_eq!(
+        (solids.fits.len(), solids.fits[0].a.component.as_str()),
+        (1, "three")
+    );
+    assert!((solids.meetings.iter()).all(|m| m.a.component == "three" || m.b.component == "three"));
+    assert!(solids.meetings.iter().any(|m| m.how == SolidMeets::Overlap));
+    assert_eq!(disk(&d), was);
+
+    // Without a worker the answer is that there is none.
+    cad.gone.store(true, Ordering::SeqCst);
+    let cmd = json!({ "dry_run": true, "solids": true, "ops": [
+        { "op": "replace", "path": "/c/two/attach/offset", "value": "62 mm" }
+    ]});
+    let cmd = Command::ModelPatch(serde_json::from_value(cmd).unwrap());
+    let out = patched(s.execute(&cmd, &ui)).unwrap();
+    assert_eq!(out.solids.unwrap().state, SolidsState::Unavailable);
 }

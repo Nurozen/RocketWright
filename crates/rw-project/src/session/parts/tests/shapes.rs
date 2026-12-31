@@ -13,6 +13,7 @@ fn patch(s: &mut Session, ops: Value) -> Result<MutationOut, ApiError> {
     let cmd = Command::ModelPatch(ModelPatchIn {
         ops,
         dry_run: false,
+        solids: false,
         label: None,
     });
     patched(s.execute(&cmd, &ctx()))

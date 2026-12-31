@@ -186,8 +186,9 @@ export class ProjectHost {
 
   // ---- RPC operations ----
 
-  async patchModel(ops: PatchOp[], dryRun: boolean, label: string | undefined): Promise<MutationOut> {
-    const args: Record<string, unknown> = { ops, dry_run: dryRun };
+  async patchModel(ops: PatchOp[], how: { dry_run: boolean; solids?: boolean | undefined }, label: string | undefined): Promise<MutationOut> {
+    const args: Record<string, unknown> = { ops, dry_run: how.dry_run };
+    if (how.solids !== undefined) args.solids = how.solids;
     if (label !== undefined) args.label = label;
     return this.tool<MutationOut>("model_patch", args, label);
   }

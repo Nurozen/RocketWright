@@ -36,6 +36,11 @@ pub struct MutationOut {
     /// not rebuilt yet, so that their numbers read as pending.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// For a dry run that asked with `solids`: how custom parts would fit their
+    /// tubes and meet what is near them. `state` is `unavailable` when there is
+    /// no CAD worker to say so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solids: Option<Box<rw_check::SolidsReport>>,
 }
 
 /// One metric compared between two runs, versions, or a run and a golden.
@@ -192,6 +197,11 @@ pub struct ModelPatchIn {
     pub ops: Vec<PatchOp>,
     #[serde(default)]
     pub dry_run: bool,
+    /// With `dry_run`: wait until the solids are checked as they would be, and
+    /// return what is found in `solids`. Every new place takes seconds, so ask
+    /// where a part comes to rest and not while it moves.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solids: bool,
     /// Step title override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,

@@ -99,6 +99,7 @@ fn sixteen_floors_glow_and_twelve_after_the_count_changes() {
     let add = Command::ModelPatch(ModelPatchIn {
         ops,
         dry_run: false,
+        solids: false,
         label: None,
     });
     s.execute(&add, &ctx()).unwrap();

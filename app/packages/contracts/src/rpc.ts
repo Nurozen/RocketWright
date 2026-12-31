@@ -260,8 +260,8 @@ export interface RpcMethods {
   /** Pushes `project.snapshot` once, then `project.patch` on every change. */
   "project.subscribe": { params: P; result: { subscriptionId: string; snapshot: ProjectSnapshot } };
   "project.unsubscribe": { params: { subscriptionId: string }; result: Record<string, never> };
-  /** UI edits: origin `ui`, thread `ui`. `dry_run` previews the delta. */
-  "model.patch": { params: P & { ops: PatchOp[]; dry_run?: boolean; label?: string }; result: MutationOut };
+  /** UI edits: origin `ui`, thread `ui`. `dry_run` previews the delta; with `solids` it waits, for seconds, and says how custom parts would fit. */
+  "model.patch": { params: P & { ops: PatchOp[]; dry_run?: boolean; solids?: boolean; label?: string }; result: MutationOut };
   /** The evaluated model at a version (`live`, `step:N`, `rev:NN`, `run:<id>`; Compare, M2.7). */
   "model.get": { params: P & { version?: string; config?: string }; result: ModelGetOut };
   "check.run": { params: P & { config?: string; strict?: boolean }; result: CheckReport };

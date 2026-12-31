@@ -321,6 +321,7 @@ impl Session {
             files: Vec::new(),
             delta: self.checker.delta(&self.report, &self.report, None),
             warnings: Vec::new(),
+            solids: None,
         }
     }
 }

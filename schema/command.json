@@ -979,6 +979,10 @@
           "type": "boolean",
           "default": false
         },
+        "solids": {
+          "type": "boolean",
+          "description": "With `dry_run`: wait until the solids are checked as they would be, and\nreturn what is found in `solids`. Every new place takes seconds, so ask\nwhere a part comes to rest and not while it moves."
+        },
         "label": {
           "type": [
             "string",
@@ -6180,6 +6184,10 @@
         "dry_run": {
           "type": "boolean",
           "default": false
+        },
+        "solids": {
+          "type": "boolean",
+          "description": "With `dry_run`: wait until the solids are checked with the part there,\nand return in `solids` how it would fit its tube and meet what is near\nit."
         }
       },
       "required": [

@@ -32,6 +32,7 @@ fn with_two(tag: &str) -> (TempDir, Arc<Fake>, Session) {
     let cmd = Command::ModelPatch(ModelPatchIn {
         ops: serde_json::from_value(ops).unwrap(),
         dry_run: false,
+        solids: false,
         label: None,
     });
     patched(s.execute(&cmd, &ctx())).unwrap();

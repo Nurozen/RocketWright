@@ -704,7 +704,7 @@ export class AppServer {
       return {};
     },
 
-    "model.patch": (_c, params) => this.hostOf(params).patchModel(patchOps(params), optBool(params, "dry_run") ?? false, optStr(params, "label")),
+    "model.patch": (_c, params) => this.hostOf(params).patchModel(patchOps(params), { dry_run: optBool(params, "dry_run") ?? false, solids: optBool(params, "solids") }, optStr(params, "label")),
 
     "model.get": (_c, params) => this.hostOf(params).modelAt(optStr(params, "version"), optStr(params, "config")),
 

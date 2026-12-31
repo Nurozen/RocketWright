@@ -50,6 +50,11 @@ pub struct PartPlaceIn {
     pub appearance: Option<Appearance>,
     #[serde(default)]
     pub dry_run: bool,
+    /// With `dry_run`: wait until the solids are checked with the part there,
+    /// and return in `solids` how it would fit its tube and meet what is near
+    /// it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solids: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

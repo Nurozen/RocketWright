@@ -442,6 +442,7 @@ fn draft_preview_equals_the_committed_patch() {
         &Command::ModelPatch(ModelPatchIn {
             ops,
             dry_run: false,
+            solids: false,
             label: None,
         }),
         &ctx,

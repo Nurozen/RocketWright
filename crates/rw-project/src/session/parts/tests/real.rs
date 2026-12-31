@@ -152,6 +152,7 @@ fn a_part_on_the_bore_of_a_tube_follows_its_diameter() {
     let cmd = Command::ModelPatch(ModelPatchIn {
         ops: serde_json::from_value(ops).unwrap(),
         dry_run: false,
+        solids: false,
         label: None,
     });
     let out = patched(s.execute(&cmd, &ctx())).unwrap();
@@ -193,6 +194,7 @@ fn patch(s: &mut Session, ops: serde_json::Value) -> MutationOut {
     let cmd = Command::ModelPatch(ModelPatchIn {
         ops: serde_json::from_value(ops).unwrap(),
         dry_run: false,
+        solids: false,
         label: None,
     });
     patched(s.execute(&cmd, &ctx())).unwrap()

@@ -8,6 +8,7 @@ use rw_model::{ComponentType, EvalOptions, EvalShape, EvaluatedModel, PartStatus
 use serde_json::{Map, Value, json};
 
 use super::{PartRules, Session, err, with_hint};
+use crate::session::CommitOptions;
 
 impl Session {
     pub(crate) fn part_place(
@@ -29,7 +30,15 @@ impl Session {
             let what = if held.is_some() { "Change" } else { "Place" };
             format!("{what} {id}")
         });
-        let mutation = self.patch(&ops, i.dry_run, ctx, "part_place", title)?;
+        let options = CommitOptions {
+            dry_run: i.dry_run,
+            solids: i.solids,
+            ..CommitOptions::default()
+        };
+        let mut mutation = self.patch_with(&ops, options, ctx, "part_place", title)?;
+        if let Some(solids) = &mut mutation.solids {
+            solids.keep_only(id);
+        }
         let sits = match i.dry_run {
             false => sits(&self.model, id),
             true => sits(&self.previewed(&ops)?, id),

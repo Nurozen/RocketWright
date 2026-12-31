@@ -252,6 +252,8 @@ pub struct Session {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CommitOptions {
     pub dry_run: bool,
+    /// Wait for what a dry run would do to the solids, and say it.
+    pub solids: bool,
     /// Go through the journal even for one file (several always do).
     pub journal: bool,
     /// The step's kind ([`rw_api::HistoryStep::kind`]).
@@ -678,7 +680,12 @@ impl Session {
                     .clone()
                     .or_else(|| ctx.label.clone())
                     .unwrap_or_else(|| ops_title(&i.ops));
-                Response::ModelPatch(self.patch(&i.ops, i.dry_run, ctx, "model_patch", title)?)
+                let options = CommitOptions {
+                    dry_run: i.dry_run,
+                    solids: i.solids,
+                    ..CommitOptions::default()
+                };
+                Response::ModelPatch(self.patch_with(&i.ops, options, ctx, "model_patch", title)?)
             }
             Command::ProjectRename(i) => Response::ProjectRename(self.project_rename(i, ctx)?),
             Command::ComponentAdd(i) => Response::ComponentAdd(self.component_add(i, ctx)?),
@@ -982,13 +989,28 @@ impl Session {
         tool: &str,
         title: String,
     ) -> Result<MutationOut, ApiError> {
+        let options = CommitOptions {
+            dry_run,
+            ..CommitOptions::default()
+        };
+        self.patch_with(ops, options, ctx, tool, title)
+    }
+
+    pub(crate) fn patch_with(
+        &mut self,
+        ops: &[PatchOp],
+        options: CommitOptions,
+        ctx: &CallCtx,
+        tool: &str,
+        title: String,
+    ) -> Result<MutationOut, ApiError> {
         if ops.is_empty() {
             return Err(err(ApiErrorCode::InvalidInput, "no ops"));
         }
         let (next, changes) = self.store.preview(ops).map_err(patch_error)?;
         let writes: Vec<(String, Option<String>)> =
             changes.into_iter().map(|c| (c.path, c.text)).collect();
-        self.commit(next, writes, dry_run, ctx, Some(tool), title)
+        self.commit_with(next, writes, ctx, Some(tool), title, options)
     }
 
     /// One step writes the name to the manifest and the model; the folder
@@ -1264,6 +1286,7 @@ impl Session {
     ) -> Result<MutationOut, ApiError> {
         let CommitOptions {
             dry_run,
+            solids,
             journal,
             kind,
             parts: rules,
@@ -1291,11 +1314,14 @@ impl Session {
                 None => next_known.remove(p),
             };
         }
-        if rules == parts::PartRules::Edit && Self::waits_for_solids(ctx.origin, tool) {
+        let solids = solids && dry_run;
+        let waits = solids || Self::waits_for_solids(ctx.origin, tool);
+        if rules == parts::PartRules::Edit && waits {
             self.wait_for_solids(&model, &next_known, &AskedOpenings::default())?;
         }
         if dry_run || writes.is_empty() {
             let report = self.check(&model, &next_known);
+            let solids = report.solids.clone().filter(|_| solids);
             return Ok(MutationOut {
                 step: None,
                 model_hash: model.model_hash.clone(),
@@ -1303,6 +1329,7 @@ impl Session {
                 files: if dry_run { files } else { Vec::new() },
                 delta: self.delta(&self.report, &report, None),
                 warnings,
+                solids: solids.map(Box::new),
             });
         }
         self.require_writable()?;
@@ -1384,6 +1411,7 @@ impl Session {
             files,
             delta,
             warnings,
+            solids: None,
         })
     }
 

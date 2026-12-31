@@ -519,6 +519,12 @@ export interface CfdImportOut {
    * not rebuilt yet, so that their numbers read as pending.
    */
   warnings?: string[];
+  /**
+   * For a dry run that asked with `solids`: how custom parts would fit their
+   * tubes and meet what is near them. `state` is `unavailable` when there is
+   * no CAD worker to say so.
+   */
+  solids?: SolidsReport | null;
   dataset: CfdDataset;
 }
 
@@ -3076,6 +3082,12 @@ export interface ImportOut {
    */
   warnings?: string[];
   /**
+   * For a dry run that asked with `solids`: how custom parts would fit their
+   * tubes and meet what is near them. `state` is `unavailable` when there is
+   * no CAD worker to say so.
+   */
+  solids?: SolidsReport | null;
+  /**
    * Imported component ids (`.ork`) or motor refs (motor file).
    */
   imported: string[];
@@ -3611,6 +3623,12 @@ export interface ModelPatchIn {
   ops: [PatchOp, ...PatchOp[]];
   dry_run?: boolean;
   /**
+   * With `dry_run`: wait until the solids are checked as they would be, and
+   * return what is found in `solids`. Every new place takes seconds, so ask
+   * where a part comes to rest and not while it moves.
+   */
+  solids?: boolean;
+  /**
    * Step title override.
    */
   label?: string | null;
@@ -3851,6 +3869,12 @@ export interface MutationOut {
    * not rebuilt yet, so that their numbers read as pending.
    */
   warnings?: string[];
+  /**
+   * For a dry run that asked with `solids`: how custom parts would fit their
+   * tubes and meet what is near them. `state` is `unavailable` when there is
+   * no CAD worker to say so.
+   */
+  solids?: SolidsReport | null;
 }
 
 export interface NoseCone {
@@ -4387,6 +4411,12 @@ export interface PartEditOut {
    * not rebuilt yet, so that their numbers read as pending.
    */
   warnings?: string[];
+  /**
+   * For a dry run that asked with `solids`: how custom parts would fit their
+   * tubes and meet what is near them. `state` is `unavailable` when there is
+   * no CAD worker to say so.
+   */
+  solids?: SolidsReport | null;
 }
 
 export interface PartEntry {
@@ -4892,6 +4922,12 @@ export interface PartImportBodyOut {
    * not rebuilt yet, so that their numbers read as pending.
    */
   warnings?: string[];
+  /**
+   * For a dry run that asked with `solids`: how custom parts would fit their
+   * tubes and meet what is near them. `state` is `unavailable` when there is
+   * no CAD worker to say so.
+   */
+  solids?: SolidsReport | null;
 }
 
 export interface PartListIn {}
@@ -5353,6 +5389,12 @@ export interface PartPlaceIn {
    */
   appearance?: Appearance | null;
   dry_run?: boolean;
+  /**
+   * With `dry_run`: wait until the solids are checked with the part there,
+   * and return in `solids` how it would fit its tube and meet what is near
+   * it.
+   */
+  solids?: boolean;
 }
 
 /**
@@ -5385,6 +5427,12 @@ export interface PartPlaceOut {
    * not rebuilt yet, so that their numbers read as pending.
    */
   warnings?: string[];
+  /**
+   * For a dry run that asked with `solids`: how custom parts would fit their
+   * tubes and meet what is near them. `state` is `unavailable` when there is
+   * no CAD worker to say so.
+   */
+  solids?: SolidsReport | null;
 }
 
 /**
@@ -7587,6 +7635,12 @@ export interface ThrustcurveFetchOut {
    * not rebuilt yet, so that their numbers read as pending.
    */
   warnings?: string[];
+  /**
+   * For a dry run that asked with `solids`: how custom parts would fit their
+   * tubes and meet what is near them. `state` is `unavailable` when there is
+   * no CAD worker to say so.
+   */
+  solids?: SolidsReport | null;
   /**
    * Motor refs of the saved file (`lib:motors/Estes_C6.eng#C6`).
    */

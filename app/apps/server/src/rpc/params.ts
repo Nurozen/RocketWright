@@ -80,7 +80,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "project.restartSidecar": { projectId: true },
   "project.subscribe": { projectId: true },
   "project.unsubscribe": { subscriptionId: true },
-  "model.patch": { projectId: true, ops: true, dry_run: true, label: true },
+  "model.patch": { projectId: true, ops: true, dry_run: true, solids: true, label: true },
   "model.get": { projectId: true, version: true, config: true },
   "check.run": { projectId: true, config: true, strict: true },
   "sim.run": { projectId: true, sim: true, force: true },

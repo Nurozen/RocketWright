@@ -459,6 +459,7 @@ pub fn create_project(
             files: changes,
             delta,
             warnings: Vec::new(),
+            solids: None,
         }
     });
     if i.dry_run {
@@ -554,6 +555,7 @@ pub fn import_project(
                 files: changes_of(&planned),
                 delta,
                 warnings: Vec::new(),
+                solids: None,
             },
             imported: plan.imported.clone(),
             diagnostics: plan.diagnostics.clone(),

@@ -322,7 +322,10 @@ The findings are ordinary diagnostics, and the numbers behind them are
   has `Task::Solids`, and the command runs again when they are kept. An edit from
   the window does not wait, nor does `part_edit`; there the filler asks, some at
   a time, and announces the new check (`URI_CHECK`). `rw part build` does not
-  ask.
+  ask. A dry run with `solids` waits whoever sends it, so that the page can say
+  how a part fits before it is placed. That is not for each move of a drag: a new
+  place of a part in the lit rocket took 4 to 7 s, and 14 to 20 s for one that
+  carries four others (real worker, session in a debug build, loaded machine).
 - **A delta compares like with like.** While either of two reports still waits,
   `comparable` leaves the findings about solids out of the difference, so an
   edit does not seem to have solved what was only not looked at yet.

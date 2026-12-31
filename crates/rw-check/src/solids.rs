@@ -45,6 +45,18 @@ pub struct SolidsReport {
     pub walls: Vec<SolidWall>,
 }
 
+impl SolidsReport {
+    /// Leaves what is said of the component `id`.
+    pub fn keep_only(&mut self, id: &str) {
+        let is = |r: &SolidRef| r.component == id;
+        self.meetings.retain(|m| is(&m.a) || is(&m.b));
+        self.fits.retain(|f| is(&f.a));
+        self.openings
+            .retain(|o| is(&o.a) || o.ends.iter().any(|e| e.by.iter().any(|c| is(&c.b))));
+        self.walls.retain(|w| w.component == id);
+    }
+}
+
 /// A component, or one of its copies.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 pub struct SolidRef {

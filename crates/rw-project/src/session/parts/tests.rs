@@ -331,6 +331,7 @@ fn set(path: &str, value: &str) -> Command {
             value: json!(value),
         }],
         dry_run: false,
+        solids: false,
         label: None,
     })
 }

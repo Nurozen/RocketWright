@@ -838,6 +838,17 @@
             "type": "string"
           },
           "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+        },
+        "solids": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
         }
       },
       "required": [
@@ -1001,6 +1012,377 @@
         "error",
         "warning",
         "info"
+      ]
+    },
+    "SolidsReport": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/SolidsState"
+        },
+        "meetings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidMeeting"
+          },
+          "description": "Every two solids that are near enough to touch."
+        },
+        "fits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidFit"
+          },
+          "description": "Each copy of a part in the bore of the tube it is in."
+        },
+        "openings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidOpening"
+          },
+          "description": "The holes marked `keep_clear`, and those a call asked about."
+        },
+        "walls": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidWall"
+          },
+          "description": "The thinnest wall and the size of each part that is printed: one with a\nmaterial and no stated mass."
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "description": "The solids of the placed custom parts: how they meet each other and the\ncomponents near them, how they fit their tubes, and their walls. Made by the\nCAD worker after the rest of the check."
+    },
+    "SolidsState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "done",
+          "description": "Everything is answered."
+        },
+        {
+          "type": "string",
+          "const": "pending",
+          "description": "The CAD worker is not through: what is missing is in no diagnostic yet."
+        },
+        {
+          "type": "string",
+          "const": "unavailable",
+          "description": "There is no CAD worker to ask, so nothing that is missing is checked."
+        }
+      ],
+      "description": "Where the numbers of [`SolidsReport`] stand."
+    },
+    "SolidMeeting": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/SolidRef"
+        },
+        "b": {
+          "$ref": "#/$defs/SolidRef"
+        },
+        "how": {
+          "$ref": "#/$defs/SolidMeets"
+        },
+        "volume": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "What they share.",
+          "x-unit-dimension": "volume"
+        },
+        "at": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The middle of what they share: from the nose tip, and off the axis.",
+          "x-unit-dimension": "length"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why it was not checked."
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "how"
+      ]
+    },
+    "SolidRef": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "copy": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Counted from 1, for a component with several."
+        }
+      },
+      "required": [
+        "component"
+      ],
+      "description": "A component, or one of its copies."
+    },
+    "SolidMeets": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "apart",
+            "overlap",
+            "not_checked"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "contact",
+          "description": "They touch and share nothing, or less than the project's threshold."
+        }
+      ],
+      "description": "How two solids are to one another."
+    },
+    "SolidFit": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/SolidRef"
+        },
+        "tube": {
+          "type": "string",
+          "description": "The component whose bore it is in."
+        },
+        "clearance": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "What is left between the part and the wall; below zero, by how much too\nfar out the part reaches. Absent when it was not checked.",
+          "x-unit-dimension": "length"
+        },
+        "beyond": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "How far it reaches out of the front and the rear end of the tube.",
+          "default": [
+            0.0,
+            0.0
+          ],
+          "x-unit-dimension": "length"
+        },
+        "open": {
+          "type": "array",
+          "items": {
+            "type": "boolean"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Which of these ends has nothing after it: a part that reaches out there\nis outside the rocket.",
+          "default": [
+            false,
+            false
+          ]
+        },
+        "at": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Where it is closest to the wall, or farthest out.",
+          "x-unit-dimension": "length"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "a",
+        "tube"
+      ]
+    },
+    "SolidOpening": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/SolidRef"
+        },
+        "face": {
+          "type": "string",
+          "description": "The part's name for the hole's wall."
+        },
+        "keep_clear": {
+          "type": "boolean",
+          "description": "The hole is marked `keep_clear` in the part."
+        },
+        "diameter": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "x-unit-dimension": "length"
+        },
+        "ends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidOpeningEnd"
+          },
+          "description": "Both ends of the hole. Empty when it was not checked."
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "a",
+        "face",
+        "keep_clear"
+      ]
+    },
+    "SolidOpeningEnd": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The middle of the hole's mouth.",
+          "x-unit-dimension": "length"
+        },
+        "covered": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether something is in the way within 5 mm of it. Absent when that could\nnot be told."
+        },
+        "by": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SolidCover"
+          }
+        },
+        "not_checked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "at"
+      ]
+    },
+    "SolidCover": {
+      "type": "object",
+      "properties": {
+        "b": {
+          "$ref": "#/$defs/SolidRef",
+          "description": "The part itself, when the hole does not go through it."
+        },
+        "gap": {
+          "type": "number",
+          "format": "double",
+          "description": "From the mouth to where it begins.",
+          "x-unit-dimension": "length"
+        }
+      },
+      "required": [
+        "b",
+        "gap"
+      ]
+    },
+    "SolidWall": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "description": "The first component that places the part at these sizes."
+        },
+        "thickness": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Absent when it was not measured.",
+          "x-unit-dimension": "length"
+        },
+        "faces": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "The faces it is between, by the part's names."
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The part's box, in its own axes.",
+          "x-unit-dimension": "length"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "component",
+        "size"
       ]
     },
     "ValidateOut": {
@@ -5215,377 +5597,6 @@
       ],
       "description": "One motor's ejection charge against its optimum delay."
     },
-    "SolidsReport": {
-      "type": "object",
-      "properties": {
-        "state": {
-          "$ref": "#/$defs/SolidsState"
-        },
-        "meetings": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SolidMeeting"
-          },
-          "description": "Every two solids that are near enough to touch."
-        },
-        "fits": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SolidFit"
-          },
-          "description": "Each copy of a part in the bore of the tube it is in."
-        },
-        "openings": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SolidOpening"
-          },
-          "description": "The holes marked `keep_clear`, and those a call asked about."
-        },
-        "walls": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SolidWall"
-          },
-          "description": "The thinnest wall and the size of each part that is printed: one with a\nmaterial and no stated mass."
-        }
-      },
-      "required": [
-        "state"
-      ],
-      "description": "The solids of the placed custom parts: how they meet each other and the\ncomponents near them, how they fit their tubes, and their walls. Made by the\nCAD worker after the rest of the check."
-    },
-    "SolidsState": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "done",
-          "description": "Everything is answered."
-        },
-        {
-          "type": "string",
-          "const": "pending",
-          "description": "The CAD worker is not through: what is missing is in no diagnostic yet."
-        },
-        {
-          "type": "string",
-          "const": "unavailable",
-          "description": "There is no CAD worker to ask, so nothing that is missing is checked."
-        }
-      ],
-      "description": "Where the numbers of [`SolidsReport`] stand."
-    },
-    "SolidMeeting": {
-      "type": "object",
-      "properties": {
-        "a": {
-          "$ref": "#/$defs/SolidRef"
-        },
-        "b": {
-          "$ref": "#/$defs/SolidRef"
-        },
-        "how": {
-          "$ref": "#/$defs/SolidMeets"
-        },
-        "volume": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "description": "What they share.",
-          "x-unit-dimension": "volume"
-        },
-        "at": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "The middle of what they share: from the nose tip, and off the axis.",
-          "x-unit-dimension": "length"
-        },
-        "why": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "Why it was not checked."
-        }
-      },
-      "required": [
-        "a",
-        "b",
-        "how"
-      ]
-    },
-    "SolidRef": {
-      "type": "object",
-      "properties": {
-        "component": {
-          "type": "string"
-        },
-        "copy": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint32",
-          "minimum": 0,
-          "description": "Counted from 1, for a component with several."
-        }
-      },
-      "required": [
-        "component"
-      ],
-      "description": "A component, or one of its copies."
-    },
-    "SolidMeets": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "apart",
-            "overlap",
-            "not_checked"
-          ]
-        },
-        {
-          "type": "string",
-          "const": "contact",
-          "description": "They touch and share nothing, or less than the project's threshold."
-        }
-      ],
-      "description": "How two solids are to one another."
-    },
-    "SolidFit": {
-      "type": "object",
-      "properties": {
-        "a": {
-          "$ref": "#/$defs/SolidRef"
-        },
-        "tube": {
-          "type": "string",
-          "description": "The component whose bore it is in."
-        },
-        "clearance": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "description": "What is left between the part and the wall; below zero, by how much too\nfar out the part reaches. Absent when it was not checked.",
-          "x-unit-dimension": "length"
-        },
-        "beyond": {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 2,
-          "maxItems": 2,
-          "description": "How far it reaches out of the front and the rear end of the tube.",
-          "default": [
-            0.0,
-            0.0
-          ],
-          "x-unit-dimension": "length"
-        },
-        "open": {
-          "type": "array",
-          "items": {
-            "type": "boolean"
-          },
-          "minItems": 2,
-          "maxItems": 2,
-          "description": "Which of these ends has nothing after it: a part that reaches out there\nis outside the rocket.",
-          "default": [
-            false,
-            false
-          ]
-        },
-        "at": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "Where it is closest to the wall, or farthest out.",
-          "x-unit-dimension": "length"
-        },
-        "why": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "a",
-        "tube"
-      ]
-    },
-    "SolidOpening": {
-      "type": "object",
-      "properties": {
-        "a": {
-          "$ref": "#/$defs/SolidRef"
-        },
-        "face": {
-          "type": "string",
-          "description": "The part's name for the hole's wall."
-        },
-        "keep_clear": {
-          "type": "boolean",
-          "description": "The hole is marked `keep_clear` in the part."
-        },
-        "diameter": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "x-unit-dimension": "length"
-        },
-        "ends": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SolidOpeningEnd"
-          },
-          "description": "Both ends of the hole. Empty when it was not checked."
-        },
-        "why": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "a",
-        "face",
-        "keep_clear"
-      ]
-    },
-    "SolidOpeningEnd": {
-      "type": "object",
-      "properties": {
-        "at": {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "The middle of the hole's mouth.",
-          "x-unit-dimension": "length"
-        },
-        "covered": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "description": "Whether something is in the way within 5 mm of it. Absent when that could\nnot be told."
-        },
-        "by": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/SolidCover"
-          }
-        },
-        "not_checked": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "at"
-      ]
-    },
-    "SolidCover": {
-      "type": "object",
-      "properties": {
-        "b": {
-          "$ref": "#/$defs/SolidRef",
-          "description": "The part itself, when the hole does not go through it."
-        },
-        "gap": {
-          "type": "number",
-          "format": "double",
-          "description": "From the mouth to where it begins.",
-          "x-unit-dimension": "length"
-        }
-      },
-      "required": [
-        "b",
-        "gap"
-      ]
-    },
-    "SolidWall": {
-      "type": "object",
-      "properties": {
-        "component": {
-          "type": "string",
-          "description": "The first component that places the part at these sizes."
-        },
-        "thickness": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "format": "double",
-          "description": "Absent when it was not measured.",
-          "x-unit-dimension": "length"
-        },
-        "faces": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": "string"
-          },
-          "minItems": 2,
-          "maxItems": 2,
-          "description": "The faces it is between, by the part's names."
-        },
-        "size": {
-          "type": "array",
-          "items": {
-            "type": "number",
-            "format": "double"
-          },
-          "minItems": 3,
-          "maxItems": 3,
-          "description": "The part's box, in its own axes.",
-          "x-unit-dimension": "length"
-        },
-        "why": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "component",
-        "size"
-      ]
-    },
     "CheckedPart": {
       "type": "object",
       "properties": {
@@ -7511,6 +7522,17 @@
           },
           "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
         },
+        "solids": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+        },
         "imported": {
           "type": "array",
           "items": {
@@ -8906,6 +8928,17 @@
             "type": "string"
           },
           "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+        },
+        "solids": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
         }
       },
       "required": [
@@ -9989,6 +10022,17 @@
             "type": "string"
           },
           "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+        },
+        "solids": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
         }
       },
       "required": [
@@ -10157,6 +10201,17 @@
             "type": "string"
           },
           "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+        },
+        "solids": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
         }
       },
       "required": [
@@ -11435,6 +11490,17 @@
           },
           "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
         },
+        "solids": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
+        },
         "dataset": {
           "$ref": "#/$defs/CfdDataset"
         }
@@ -11702,6 +11768,17 @@
             "type": "string"
           },
           "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+        },
+        "solids": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidsReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For a dry run that asked with `solids`: how custom parts would fit their\ntubes and meet what is near them. `state` is `unavailable` when there is\nno CAD worker to say so."
         },
         "imported": {
           "type": "array",

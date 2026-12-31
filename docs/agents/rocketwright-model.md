@@ -836,6 +836,9 @@ the document. It then has a mass, a place and a look like any other, and
 - `sits` in the reply: `parent`, `x_fore_mm` and `x_aft_mm` from the nose tip,
   `copies`, `built`, and `mount`: `current`, `pending` (something it depends on
   is not built) or `invalid` (it names something that is not there).
+- `"dry_run": true, "solids": true` tries a place without writing it. `solids` in
+  the reply has the room left to the tube's wall (`fits`, `clearance` in m) and
+  what the part would touch or run into (`meetings`).
 
 ```sh
 rw part place sled --to electronics_bay.mid --at mid --material petg

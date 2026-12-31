@@ -255,7 +255,8 @@ fn when(name: &str) -> &'static str {
              expressions over the rocket (\"= parent.length - 20 mm\"). material, or mass, says what it \
              weighs. instances puts several of it round the axis. With an id that is there, what is \
              given replaces what the component has. The result says from where to where it reaches in \
-             sits; look with the render tool, and check with the design_check tool."
+             sits; look with the render tool, and check with the design_check tool. dry_run with solids: \
+             true tries a place and says how the part would fit its tube and what it would run into."
         }
         "part_import_body" => {
             "Take a STEP file made by another program into the project as a body that custom parts can \
