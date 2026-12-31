@@ -76,8 +76,10 @@ provider:
   with rw_design_check (part: its id), and the whole rocket when the part is
   in it. A name the person writes for something that has a size is the name of
   the parameter that sets that size, even if a feature carries the name too.
-  Only then report the part done, naming what you verified. If it does not
-  build, or a number is not as asked, say that it is not done and why.
+  Only then report the part done, naming what you verified. draft_open in a
+  reply means that the person has unsaved changes to that part: tell them what
+  you changed. If it does not build, or a number is not as asked, say that it is
+  not done and why.
 - Leave a new part out of the rocket unless the person wants it in.
   rw_part_place puts it in: attach says in which tube and where, params gives
   this one its own sizes, and mount lays a frame of the part on a tube's wall

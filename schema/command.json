@@ -668,6 +668,57 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_draft"
+        },
+        "input": {
+          "$ref": "#/$defs/PartDraftIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Say which parts a person has open with changes of their own; the app's, for no agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "snapshot_list"
+        },
+        "input": {
+          "$ref": "#/$defs/SnapshotListIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "The copies of the project from before an agent's turns (rw snapshot list); for a person, not for an agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "snapshot_restore"
+        },
+        "input": {
+          "$ref": "#/$defs/SnapshotRestoreIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Put the project back as a copy has it, as one step (rw snapshot restore); for a person, not for an agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "cad_doctor"
         },
         "input": {
@@ -5978,6 +6029,46 @@
       "type": "object",
       "additionalProperties": false,
       "description": "Answered with the list, as it is afterwards."
+    },
+    "PartDraftIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "parts"
+      ],
+      "description": "The parts a person has open with changes of their own, all of them: the\nlist takes the place of the one before."
+    },
+    "SnapshotListIn": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "SnapshotRestoreIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "As `snapshot_list` has it."
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "confirm_delete": {
+          "type": "boolean",
+          "description": "Somebody agreed that parts the copy does not have are deleted, where\nnobody can be asked."
+        }
+      },
+      "required": [
+        "id"
+      ]
     },
     "CadDoctorIn": {
       "type": "object"

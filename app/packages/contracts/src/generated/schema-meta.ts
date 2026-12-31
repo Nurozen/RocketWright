@@ -2197,6 +2197,12 @@ export const SCHEMA_REGISTRY = [
     "tsName": "HistoryStep"
   },
   {
+    "name": "parts-writing",
+    "file": "parts-writing.json",
+    "iface": "IF8",
+    "tsName": "PartsWriting"
+  },
+  {
     "name": "run-manifest",
     "file": "run-manifest.json",
     "iface": "IF8",
@@ -3270,6 +3276,11 @@ export const MCP_RESOURCE_CATALOG = [
   {
     "uri": "rw://project/history",
     "type": "tools/history_list.output",
+    "subscribable": true
+  },
+  {
+    "uri": "rw://project/writing",
+    "type": "parts-writing",
     "subscribable": true
   },
   {

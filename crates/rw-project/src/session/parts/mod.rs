@@ -53,7 +53,8 @@ use rw_part::document::path_of;
 use rw_part::worker::{Call, FeatureStatus, PartBuilt};
 use serde_json::Value;
 
-use super::{Session, SharedSession, err, with_hint};
+use super::coedit::Writing;
+use super::{Session, SharedSession, URI_WRITING, err, with_hint};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService, api_error};
 use crate::store::{self, TomlStore};
@@ -227,7 +228,7 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         | Command::PartPlace(_)
         | Command::ComponentRemove(_)
         | Command::ComponentMove(_) => Some(OnFault::LeaveIfUnavailable),
-        Command::HistoryRestore(_) => Some(OnFault::Leave),
+        Command::HistoryRestore(_) | Command::SnapshotRestore(_) => Some(OnFault::Leave),
         Command::PartEdit(_) | Command::PartNames(_) | Command::PartMeasure(_) => {
             Some(OnFault::Refuse)
         }
@@ -337,6 +338,7 @@ pub fn execute_answered(
     ctx: &CallCtx,
     answer: Option<&Preflight>,
 ) -> Result<Response, ApiError> {
+    let _writing = Writing::begin(session, cmd, ctx);
     match replayable(cmd) {
         Some(f) => drive(f, role_of(ctx), |m| {
             lock(session).attempt(m, |s| {

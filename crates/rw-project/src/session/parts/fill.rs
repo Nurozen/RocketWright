@@ -42,8 +42,11 @@ impl PartFiller {
     pub fn start(session: &SharedSession) -> std::io::Result<PartFiller> {
         let (tx, rx) = mpsc::channel::<()>();
         let _ = tx.send(());
-        super::lock(session).on_event(move |_| {
-            let _ = tx.send(());
+        super::lock(session).on_event(move |e| {
+            // That a call began or ended changes no part.
+            if e.uris != [super::URI_WRITING] {
+                let _ = tx.send(());
+            }
         });
         let session: Weak<_> = Arc::downgrade(session);
         let thread = std::thread::Builder::new()
@@ -299,6 +302,7 @@ impl Session {
         let ctx = CallCtx {
             origin: Origin::Watcher,
             thread: None,
+            turn: None,
             tool_call: None,
             label: None,
         };

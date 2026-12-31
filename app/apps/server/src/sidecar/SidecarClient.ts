@@ -74,6 +74,7 @@ const LONG_TOOLS: ReadonlySet<string> = new Set([
   "component_remove",
   "component_move",
   "history_restore",
+  "snapshot_restore",
 ]);
 
 /** The SDK request options for one tool call, chosen by tool name (`undefined`: the SDK default). */

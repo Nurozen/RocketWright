@@ -629,6 +629,54 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_draft"
+        },
+        "output": {
+          "$ref": "#/$defs/PartDraftOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "snapshot_list"
+        },
+        "output": {
+          "$ref": "#/$defs/SnapshotListOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
+          "const": "snapshot_restore"
+        },
+        "output": {
+          "$ref": "#/$defs/MutationOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "cad_doctor"
         },
         "output": {
@@ -8706,6 +8754,68 @@
         "name",
         "summary"
       ]
+    },
+    "PartDraftOut": {
+      "type": "object",
+      "properties": {
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "parts"
+      ],
+      "description": "The same list, as the session has it now."
+    },
+    "SnapshotListOut": {
+      "type": "object",
+      "properties": {
+        "snapshots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectCopy"
+          }
+        }
+      },
+      "required": [
+        "snapshots"
+      ],
+      "description": "The newest first."
+    },
+    "ProjectCopy": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "string",
+          "description": "RFC 3339."
+        },
+        "thread": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "step": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The last step of the history when it was taken; absent before the\nfirst."
+        }
+      },
+      "required": [
+        "id",
+        "ts"
+      ],
+      "description": "A copy of the project's source and library files from before an agent's\nturn wrote its first."
     },
     "CadDoctorOut": {
       "type": "object",

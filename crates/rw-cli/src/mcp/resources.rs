@@ -101,6 +101,10 @@ fn when(uri: &str) -> &'static str {
         }
         "rw://project/files" => "Every source file's text, keyed by project-relative path.",
         "rw://project/history" => "History steps and named revisions (as history_list).",
+        "rw://project/writing" => {
+            "The part_edit calls that are on their way: the part, who asked and the thread. An update \
+             arrives when one begins and when it ends."
+        }
         "rw://runs/index" => {
             "Each simulation's latest run with computed status (as run_list); updates as jobs progress."
         }

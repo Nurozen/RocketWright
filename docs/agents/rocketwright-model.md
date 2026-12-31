@@ -460,6 +460,7 @@ A custom part can also have looks for single faces and bodies
 | `rw history log`, `rw history show <version>` | list steps, show one |
 | `rw history compare <a> <b> [--visual] [--breakdown]` | metric deltas with units, components removed/changed/added, and the edits between versions; `--breakdown` adds each component's mass and CG and each aero term's CNa and CP (before -> after, absolute change, percent) |
 | `rw history tag <name> [<version>]` | name a revision (`rev:01`) |
+| `rw snapshot list`, `rw snapshot restore <id> [--dry-run] [--confirm-delete]` | the copies the app keeps from before each turn of an agent; put the project back as it is in one, as a new step |
 | `rw diff model <a> <b>` | the field-level change between versions |
 | `rw diff run <a> [<b>] [--golden <json>]` | compare runs, or a run with a reference: `a`, `b`, `a - b` in display units, `delta %`, each row's tolerance and result, and the keys compared without a tolerance; against a golden also the static rows (CG, CP, CNa, stability); then the `phases` rows (time, altitude, speed at rail exit, burnout, apogee, deployment, landing) |
 | `rw fmt [--check]`, `rw validate` | canonical formatting; schema-only validation |

@@ -17,6 +17,7 @@ use rw_part::document::{Feature, PartDoc};
 use super::find::feature;
 use super::{Session, err, used_parts, with_hint};
 use crate::layout::sha256_hex;
+use crate::store::TomlStore;
 
 /// What a call would take away, from the project as it was then.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,11 @@ impl Session {
         let asks = match cmd {
             Command::PartEdit(i) if !i.dry_run => self.batch_deletes(i),
             Command::HistoryRestore(i) if !i.dry_run => self.restore_deletes(i),
+            Command::SnapshotRestore(i) if !i.dry_run => (self.snapshot_files(&i.id).ok())
+                .and_then(|files| {
+                    let then = Self::snapshot_sources(&files).0;
+                    self.restored_deletes(&then, "a copy")
+                }),
             _ => return None,
         };
         let digest = serde_json::to_vec(cmd).unwrap_or_default();
@@ -126,6 +132,11 @@ impl Session {
 
     fn restore_deletes(&self, i: &HistoryRestoreIn) -> Option<String> {
         let (then, _) = self.store_at(&i.version).ok()?;
+        self.restored_deletes(&then, &short(&i.version))
+    }
+
+    /// What going back to `then`, which is called `version`, takes away.
+    fn restored_deletes(&self, then: &TomlStore, version: &str) -> Option<String> {
         let then_has = |id: &str| then.parts().find(|(t, _)| *t == id).map(|(_, d)| d);
         let mut gone = Vec::new();
         let mut thinned = Vec::new();
@@ -143,7 +154,7 @@ impl Session {
             (many, []) => format!("{} parts", many.len()),
             (gone, thinned) => format!("much of {} parts", gone.len() + thinned.len()),
         };
-        Some(format!("Restoring {} deletes {what}", short(&i.version)))
+        Some(format!("Restoring {version} deletes {what}"))
     }
 
     /// Lets a call go on that takes nothing away, or that somebody agreed to:
@@ -160,6 +171,7 @@ impl Session {
         let confirmed = match cmd {
             Command::PartEdit(i) => i.confirm_delete,
             Command::HistoryRestore(i) => i.confirm_delete,
+            Command::SnapshotRestore(i) => i.confirm_delete,
             _ => false,
         };
         match (&self.parts.answer, now.asks.as_deref()) {

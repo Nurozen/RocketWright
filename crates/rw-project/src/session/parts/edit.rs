@@ -39,6 +39,12 @@ impl Session {
         i: &PartEditIn,
         ctx: &CallCtx,
     ) -> Result<PartEditOut, ApiError> {
+        let mut out = self.edited(i, ctx)?;
+        self.tell_draft(&mut out, ctx);
+        Ok(out)
+    }
+
+    fn edited(&mut self, i: &PartEditIn, ctx: &CallCtx) -> Result<PartEditOut, ApiError> {
         let id = i.part.as_str();
         let creates = matches!(i.ops.first(), Some(PartOp::CreatePart { .. }));
         let doc = if creates {
@@ -271,7 +277,6 @@ impl Session {
             numbers: None,
             meshes: Vec::new(),
             problems: Vec::new(),
-            // Drafts are the workspace's, which does not say yet.
             draft_open: false,
             mutation,
         }

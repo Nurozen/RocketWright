@@ -35,6 +35,7 @@ fn ctx(origin: Origin) -> CallCtx {
     CallCtx {
         origin,
         thread: None,
+        turn: None,
         tool_call: None,
         label: None,
     }

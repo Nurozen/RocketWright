@@ -2,7 +2,8 @@
 //! `rw/label` on every forwarded call; CLI forwarding over the socket sets
 //! `rw/origin: "cli"` (D4). Lecturn sets `lecturn/context` and
 //! `lecturn/approval` on every proxied call; `lecturn/context.threadId`
-//! attributes the call to its thread when `rw/thread` is absent (D21).
+//! attributes the call to its thread when `rw/thread` is absent (D21), and
+//! `turnId` to the agent's turn.
 
 use rw_api::{CallCtx, Origin};
 use serde_json::{Map, Value};
@@ -39,16 +40,17 @@ pub fn call_ctx(meta: &Map<String, Value>, default_origin: Origin) -> CallCtx {
         .get(ORIGIN)
         .and_then(|v| serde_json::from_value::<Origin>(v.clone()).ok())
         .unwrap_or(default_origin);
-    // D21: a Lecturn thread id stands in for `rw/thread`.
-    let lecturn_thread = || {
+    let lecturn = |k: &str| {
         meta.get(LECTURN_CONTEXT)
-            .and_then(|c| c.get("threadId"))
+            .and_then(|c| c.get(k))
             .and_then(Value::as_str)
             .map(str::to_owned)
     };
     CallCtx {
         origin,
-        thread: text(THREAD).or_else(lecturn_thread),
+        // D21: a Lecturn thread id stands in for `rw/thread`.
+        thread: text(THREAD).or_else(|| lecturn("threadId")),
+        turn: lecturn("turnId"),
         tool_call: text(TOOL_CALL),
         label: text(LABEL),
     }
@@ -87,6 +89,7 @@ mod tests {
         let m = json!({"lecturn/context": {"projectId": "p", "threadId": "lt1", "workspaceRoot": "/w", "turnId": "u"}});
         let ctx = call_ctx(m.as_object().unwrap(), Origin::Mcp);
         assert_eq!(ctx.thread.as_deref(), Some("lt1"));
+        assert_eq!(ctx.turn.as_deref(), Some("u"));
         assert_eq!(ctx.origin, Origin::Mcp);
         let m = json!({"rw/thread": "t1", "lecturn/context": {"threadId": "lt1"}});
         let ctx = call_ctx(m.as_object().unwrap(), Origin::Mcp);

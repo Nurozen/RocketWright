@@ -26,6 +26,7 @@ pub mod picture;
 pub mod place;
 pub mod project;
 pub mod sim;
+pub mod snapshot;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

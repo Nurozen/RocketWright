@@ -40,6 +40,7 @@ use serde_json::Value;
 
 use crate::cad::{CadConfig, CadService, CadSupervisor};
 use crate::check::{Checker, StaticChecker, sort_diagnostics};
+use crate::copies::Copies;
 pub use crate::history::compare::model_diff;
 use crate::history::compare::{breakdown_rows, component_marks, escape, report_rows, summary_rows};
 use crate::history::{History, HistoryError, Snapshot, StepMeta};
@@ -57,6 +58,8 @@ pub const URI_MODEL: &str = "rw://project/model";
 pub const URI_CHECK: &str = "rw://project/check";
 pub const URI_FILES: &str = "rw://project/files";
 pub const URI_HISTORY: &str = "rw://project/history";
+/// The parts that are being written to.
+pub const URI_WRITING: &str = "rw://project/writing";
 pub const MUTATION_URIS: [&str; 4] = [URI_MODEL, URI_CHECK, URI_FILES, URI_HISTORY];
 /// `run_list` as a resource.
 pub const URI_RUNS: &str = "rw://runs/index";
@@ -107,6 +110,9 @@ pub struct SessionOptions {
     /// Origin of that snapshot step (default: `watcher`, an edit made while
     /// no owner ran; `rw init` / `project_create` pass their caller's).
     pub snapshot_origin: Origin,
+    /// The folder of the copies made before an agent's turns, for all
+    /// projects. Default: none, and none are made.
+    pub copies: Option<PathBuf>,
 }
 
 impl SessionOptions {
@@ -120,6 +126,7 @@ impl SessionOptions {
             jobs: JobQueue::default(),
             snapshot_title: None,
             snapshot_origin: Origin::Watcher,
+            copies: None,
         }
     }
 
@@ -133,6 +140,7 @@ impl SessionOptions {
             jobs: JobQueue::default(),
             snapshot_title: None,
             snapshot_origin: Origin::Watcher,
+            copies: None,
         }
     }
 
@@ -157,6 +165,13 @@ impl SessionOptions {
             worker: Some(path.into()),
             ..CadConfig::default()
         })))
+    }
+
+    /// Keeps copies from before an agent's turns under `folder`
+    /// ([`crate::copies`]).
+    pub fn with_copies(mut self, folder: Option<PathBuf>) -> Self {
+        self.copies = folder;
+        self
     }
 
     pub fn with_jobs(mut self, jobs: JobQueue) -> Self {
@@ -225,6 +240,7 @@ pub struct Session {
     /// anything else is written or read from disk.
     unfinished: bool,
     parts: parts::Parts,
+    coedit: coedit::Coedit,
     /// The part lock on disk (`None` inside: there is none) while the session
     /// holds another, whose headers it brought in line and could not write.
     lock_on_disk: Option<Option<String>>,
@@ -423,6 +439,7 @@ impl Session {
         let snapshot_origin = opts.snapshot_origin;
         let runs = RunStore::new(&root);
         let parts = parts::Parts::new(&root);
+        let coedit = coedit::Coedit::new(opts.copies.map(|c| Copies::new(&c, &root)));
         let placeholder = rw_model::eval(&SourceSet::default(), &EvalOptions::default());
         let report = checker.check(&placeholder, &[], &BTreeMap::new(), &|_| None);
         let mut s = Session {
@@ -449,6 +466,7 @@ impl Session {
             conflicts: Vec::new(),
             unfinished: false,
             parts,
+            coedit,
             lock_on_disk: None,
         };
         s.note_conflicts(conflicts);
@@ -467,6 +485,7 @@ impl Session {
             let ctx = CallCtx {
                 origin: snapshot_origin,
                 thread: None,
+                turn: None,
                 tool_call: None,
                 label: None,
             };
@@ -703,6 +722,12 @@ impl Session {
                 self.fill_parts()?;
                 Response::PartBuild(self.part_list())
             }
+            Command::PartDraft(i) => Response::PartDraft(self.part_draft(i)),
+            Command::SnapshotList(_) => Response::SnapshotList(self.snapshot_list()),
+            Command::SnapshotRestore(i) => {
+                self.permit(cmd, ctx)?;
+                Response::SnapshotRestore(self.snapshot_restore(i, ctx)?)
+            }
             Command::CadDoctor(_) => Response::CadDoctor(crate::cad::doctor(self.cad.as_ref())),
             Command::Fmt(i) => Response::Fmt(self.fmt(i, ctx)?),
             Command::EngineDesign(i) => Response::EngineDesign(self.engine_design(&i.engine)?),
@@ -741,6 +766,7 @@ impl Session {
             URI_HISTORY => to(serde_json::to_value(
                 self.history_list(&HistoryListIn::default())?,
             )),
+            URI_WRITING => to(serde_json::to_value(self.writing())),
             URI_RUNS => to(serde_json::to_value(self.run_list(None)?)),
             _ => {
                 if let Some(id) = uri
@@ -1112,6 +1138,25 @@ impl Session {
         self.patch(&ops, i.dry_run, ctx, "component_move", title)
     }
 
+    /// What has to be written for the sources to be `snap`. It is compared with
+    /// the disk, not the last good text: a corrupted file the session still
+    /// knows as good is repaired by a restore.
+    fn writes_to(&self, snap: &BTreeMap<String, String>) -> Vec<(String, Option<String>)> {
+        let mut writes = Vec::new();
+        for (p, t) in snap {
+            let on_disk = std::fs::read_to_string(self.root.join(p)).ok();
+            if on_disk.as_ref() != Some(t) {
+                writes.push((p.clone(), Some(t.clone())));
+            }
+        }
+        for p in self.known.keys() {
+            if !snap.contains_key(p) {
+                writes.push((p.clone(), None));
+            }
+        }
+        writes
+    }
+
     fn history_restore(
         &mut self,
         version: &str,
@@ -1127,20 +1172,7 @@ impl Session {
                 ),
             ));
         }
-        // Compare with the disk, not the last good text: a corrupted file the
-        // session still knows as good is repaired by the restore.
-        let mut writes = Vec::new();
-        for (p, t) in &snap {
-            let on_disk = std::fs::read_to_string(self.root.join(p)).ok();
-            if on_disk.as_ref() != Some(t) {
-                writes.push((p.clone(), Some(t.clone())));
-            }
-        }
-        for p in self.known.keys() {
-            if !snap.contains_key(p) {
-                writes.push((p.clone(), None));
-            }
-        }
+        let writes = self.writes_to(&snap);
         let title = ctx
             .label
             .clone()
@@ -1192,7 +1224,8 @@ impl Session {
             edited,
         } = options;
         let mut model = self.evaluate(&next, &EvalOptions::default());
-        let warnings = self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
+        let mut warnings =
+            self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
         let journal = journal || writes.iter().any(|(p, _)| parts::is_part_file(p));
         let files: Vec<FileChange> = writes
             .iter()
@@ -1242,6 +1275,7 @@ impl Session {
                 "look at history_list and the model, then try again",
             ));
         }
+        warnings.extend(self.copy_before_turn(ctx));
         let done = StepWords {
             tool,
             title,
@@ -1670,6 +1704,7 @@ impl Session {
         let ctx = CallCtx {
             origin,
             thread: None,
+            turn: None,
             tool_call: None,
             label: None,
         };
@@ -1985,6 +2020,7 @@ fn value_of(snap: &Snapshot) -> Value {
 
 mod catch_up;
 mod cfd_cmd;
+mod coedit;
 mod engine_cmd;
 mod import;
 pub(crate) mod interop_cmd;

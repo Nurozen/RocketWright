@@ -185,6 +185,11 @@ enum Cmd {
         #[command(subcommand)]
         what: HistoryCmd,
     },
+    /// Copies of the project from before an agent's turns.
+    Snapshot {
+        #[command(subcommand)]
+        what: SnapshotCmd,
+    },
     /// Motors (generic curves and lib/motors).
     Motor {
         #[command(subcommand)]
@@ -375,6 +380,21 @@ enum HistoryCmd {
         /// term's CNa and CP change (which component a change came from).
         #[arg(long)]
         breakdown: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SnapshotCmd {
+    /// List the copies, the newest first.
+    List,
+    /// Put the project back as it is in a copy, as one step of the history.
+    Restore {
+        id: String,
+        #[arg(long)]
+        dry_run: bool,
+        /// Custom parts the copy does not have may be deleted.
+        #[arg(long)]
+        confirm_delete: bool,
     },
 }
 
@@ -761,6 +781,14 @@ fn main() -> ExitCode {
                 visual,
                 breakdown,
             } => cmd::history::compare(&opts, &a, &b, visual, breakdown),
+        },
+        Cmd::Snapshot { what } => match what {
+            SnapshotCmd::List => cmd::snapshot::list(&opts),
+            SnapshotCmd::Restore {
+                id,
+                dry_run,
+                confirm_delete,
+            } => cmd::snapshot::restore(&opts, &id, dry_run, confirm_delete),
         },
         Cmd::Motor { what } => match what {
             MotorCmd::Search {

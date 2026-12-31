@@ -202,7 +202,8 @@ fn when(name: &str) -> &'static str {
              is true. The result lists the features and bodies that changed, before and after; read \
              summary first, it says when the number of bodies changed. A part does not have to be in \
              the rocket. Deleting the part, or more than half of its features in one call, needs the \
-             user's approval. draft_open is always false for now."
+             user's approval. draft_open true: a person has this part open with changes that are not \
+             saved; summary says so. Tell the user what you changed."
         }
         "part_measure" => {
             "Measure a custom part: with a and b, the shortest distance and the angle between two \

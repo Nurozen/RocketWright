@@ -368,11 +368,16 @@ export interface CadKernel {
 
 /**
  * Call context; the app sets it from MCP `_meta`
- * (`rw/thread`, `rw/tool_call`, `rw/label`).
+ * (`rw/thread`, `rw/tool_call`, `rw/label`), Lecturn the thread and the turn
+ * of an agent's call (`lecturn/context`).
  */
 export interface CallCtx {
   origin: Origin;
   thread?: string | null;
+  /**
+   * The agent's turn the call is part of.
+   */
+  turn?: string | null;
   tool_call?: string | null;
   label?: string | null;
 }
@@ -769,6 +774,18 @@ export type Command =
   | {
       command: "part_build";
       input: PartBuildIn;
+    }
+  | {
+      command: "part_draft";
+      input: PartDraftIn;
+    }
+  | {
+      command: "snapshot_list";
+      input: SnapshotListIn;
+    }
+  | {
+      command: "snapshot_restore";
+      input: SnapshotRestoreIn;
     }
   | {
       command: "cad_doctor";
@@ -4123,6 +4140,21 @@ export interface PartCandidate {
   label: string;
 }
 
+/**
+ * The parts a person has open with changes of their own, all of them: the
+ * list takes the place of the one before.
+ */
+export interface PartDraftIn {
+  parts: string[];
+}
+
+/**
+ * The same list, as the session has it now.
+ */
+export interface PartDraftOut {
+  parts: string[];
+}
+
 export interface PartEditIn {
   /**
    * The part to edit, or with a first op `create_part` the id of a new one:
@@ -5325,6 +5357,21 @@ export interface PartStepRecord {
 export type PartView = "iso" | "top" | "bottom" | "side" | "front" | "rear";
 
 /**
+ * A `part_edit` that is on its way: from when its call begins until it is
+ * written or refused. One that only tries is not in the list.
+ */
+export interface PartWriting {
+  part: string;
+  origin: Origin;
+  thread?: string | null;
+}
+
+/**
+ * `rw://project/writing`, in the order the calls began.
+ */
+export type PartsWriting = PartWriting[];
+
+/**
  * One RFC 6902 operation. `path` and `from` are JSON pointers into the source
  * model keyed by id (`/c/<id>/<field>`, `/params/<name>/value`).
  */
@@ -5437,6 +5484,24 @@ export interface PlacedPart {
 export interface ProfilePoint {
   x: number;
   r: number;
+}
+
+/**
+ * A copy of the project's source and library files from before an agent's
+ * turn wrote its first.
+ */
+export interface ProjectCopy {
+  id: string;
+  /**
+   * RFC 3339.
+   */
+  ts: string;
+  thread?: string | null;
+  /**
+   * The last step of the history when it was taken; absent before the
+   * first.
+   */
+  step?: number | null;
 }
 
 export interface ProjectCreateIn {
@@ -5864,6 +5929,18 @@ export type Response =
   | {
       command: "part_build";
       output: PartListOut;
+    }
+  | {
+      command: "part_draft";
+      output: PartDraftOut;
+    }
+  | {
+      command: "snapshot_list";
+      output: SnapshotListOut;
+    }
+  | {
+      command: "snapshot_restore";
+      output: MutationOut;
     }
   | {
       command: "cad_doctor";
@@ -6332,6 +6409,28 @@ export interface SimulateOut {
    */
   job_id?: string | null;
   summary?: RunSummary | null;
+}
+
+export interface SnapshotListIn {}
+
+/**
+ * The newest first.
+ */
+export interface SnapshotListOut {
+  snapshots: ProjectCopy[];
+}
+
+export interface SnapshotRestoreIn {
+  /**
+   * As `snapshot_list` has it.
+   */
+  id: string;
+  dry_run?: boolean;
+  /**
+   * Somebody agreed that parts the copy does not have are deleted, where
+   * nobody can be asked.
+   */
+  confirm_delete?: boolean;
 }
 
 export interface StabilityReport {
@@ -6895,6 +6994,7 @@ export type RwContract =
   | CallCtx
   | ApiError
   | HistoryStep
+  | PartsWriting
   | RunManifest
   | VisualRun
   | JobInfo

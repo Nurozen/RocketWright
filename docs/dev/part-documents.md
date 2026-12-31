@@ -292,14 +292,16 @@ one step of the history.
   (`FeatureDialog.stale`): nothing is tried or written until the person
   re-applies or discards it. An undo outdates it like anybody's change; only
   what the page itself writes does not. Dialogs of parts that are not on screen
-  wait in `parts.drafts`. `part.draft` tells the session which parts have one;
-  a session that refuses it is not asked again.
+  wait in `parts.drafts`. `part.draft` tells the session which parts have one,
+  so that an agent's edit of such a part says so (`draft_open`).
 - **"Agent is working"** shows while `ProjectSnapshot.writing` names the open
   part with origin `mcp`. The app server mirrors that from
-  `rw://project/writing`, which no session serves yet: the page cannot find it
-  out, because an agent's calls do not pass through the app server.
-- **Snapshots** (`shell/Snapshots.tsx`) come from `snapshot.list` and are there
-  only where the session has any. A restore is a step of the history.
+  `rw://project/writing`: the page cannot find it out, because an agent's calls
+  do not pass through the app server.
+- **Snapshots** (`shell/Snapshots.tsx`) come from `snapshot.list`: the copies
+  the session keeps from before an agent's turns
+  ([project-session.md](project-session.md#people-and-agents-on-one-project-sessioncoeditrs-copiesrs)).
+  A restore is a step of the history.
 - **In the rocket's views** (Assembly, Components, Compare, thumbnails) a placed
   part is a node beside the typed components' (`viewport/assembly-model.ts`), so
   caps, picks and the exploded view need nothing of their own. The model has the

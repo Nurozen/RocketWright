@@ -206,6 +206,12 @@ pub fn export_goldens(owner: &str, actual: &std::collections::BTreeMap<String, S
 }
 
 /// A short temp project dir (Unix socket paths are limited to ~104 bytes).
+/// `RW_USER_DATA_DIR` of a test's processes: never the developer's own, and
+/// gone with the project.
+pub fn user_data(project: &Path) -> PathBuf {
+    project.join(".rw/user-data")
+}
+
 pub struct TempProject(pub PathBuf);
 impl TempProject {
     pub fn new() -> Self {
@@ -396,6 +402,7 @@ impl Sidecar {
         let mut child = Command::new(assert_cmd::cargo::cargo_bin("rocketwright"))
             .args(["mcp", "--project"])
             .arg(project)
+            .env("RW_USER_DATA_DIR", user_data(project))
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -373,7 +373,8 @@ impl Conn {
                         SessionOptions::writer().with_snapshot_title(snapshot.map(String::from))
                     } else {
                         SessionOptions::read_only()
-                    };
+                    }
+                    .with_copies(crate::userdata::copies());
                     match Session::open(project, opts) {
                         Ok(s) => return Ok(Conn::InProcess(Box::new(s))),
                         // An owner started between the probe and the open: route again.
@@ -403,7 +404,8 @@ impl Conn {
                 // A read had a part built. No filler runs in this process, so
                 // the row would be lost to the project: the same read by a
                 // writer keeps it, and gives the revision the part then has.
-                match Session::open(s.root(), SessionOptions::writer()) {
+                let opts = SessionOptions::writer().with_copies(crate::userdata::copies());
+                match Session::open(s.root(), opts) {
                     Ok(w) => **s = w,
                     // An owner that started meanwhile fills it by itself.
                     Err(e) if e.code == ApiErrorCode::Locked => return Ok(out),
@@ -459,6 +461,7 @@ pub fn cli_ctx(label: Option<String>) -> CallCtx {
     CallCtx {
         origin: Origin::Cli,
         thread: None,
+        turn: None,
         tool_call: None,
         label,
     }

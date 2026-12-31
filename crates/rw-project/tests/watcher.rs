@@ -184,6 +184,7 @@ fn session_write_and_its_echo_are_one_step() {
     let ctx = CallCtx {
         origin: Origin::Cli,
         thread: None,
+        turn: None,
         tool_call: None,
         label: Some("rw set".into()),
     };

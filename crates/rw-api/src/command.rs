@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use rw_check::CheckReport;
 
+use crate::coedit::*;
 use crate::history::Revision;
 use crate::parts::*;
 use crate::place::*;
@@ -28,12 +29,16 @@ pub enum Origin {
 }
 
 /// Call context; the app sets it from MCP `_meta`
-/// (`rw/thread`, `rw/tool_call`, `rw/label`).
+/// (`rw/thread`, `rw/tool_call`, `rw/label`), Lecturn the thread and the turn
+/// of an agent's call (`lecturn/context`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct CallCtx {
     pub origin: Origin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// The agent's turn the call is part of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -282,6 +287,12 @@ commands! {
         "What a feature or a part_edit op takes, with an example (rw part help).";
     PartBuild = "part_build" (PartBuildIn) -> PartListOut, mcp: false, ToolHints::FORMAT, Approval::Never,
         "Build every custom part that is pending and keep what came out (rw part build); CLI only, an open project does it by itself.";
+    PartDraft = "part_draft" (PartDraftIn) -> PartDraftOut, mcp: false, ToolHints::ACT, Approval::Never,
+        "Say which parts a person has open with changes of their own; the app's, for no agent.";
+    SnapshotList = "snapshot_list" (SnapshotListIn) -> SnapshotListOut, mcp: false, ToolHints::READ, Approval::Never,
+        "The copies of the project from before an agent's turns (rw snapshot list); for a person, not for an agent.";
+    SnapshotRestore = "snapshot_restore" (SnapshotRestoreIn) -> MutationOut, mcp: false, ToolHints::MUTATE, Approval::Never,
+        "Put the project back as a copy has it, as one step (rw snapshot restore); for a person, not for an agent.";
     CadDoctor = "cad_doctor" (CadDoctorIn) -> CadDoctorOut, mcp: false, ToolHints::READ, Approval::Never,
         "Check the CAD worker that custom parts need (rw cad doctor).";
     EngineDesign = "engine_design" (EngineDesignIn) -> EngineDesignOut, mcp: true, ToolHints::READ, Approval::Never,
@@ -332,6 +343,11 @@ pub const RESOURCES: &[ResourceDef] = &[
     ResourceDef {
         uri: "rw://project/history",
         type_name: "tools/history_list.output",
+        subscribable: true,
+    },
+    ResourceDef {
+        uri: "rw://project/writing",
+        type_name: "parts-writing",
         subscribable: true,
     },
     ResourceDef {

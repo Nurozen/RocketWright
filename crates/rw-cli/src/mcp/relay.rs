@@ -148,8 +148,9 @@ impl Owner {
             });
         }
         if rw_project::layout::is_project(project) {
-            let sopts =
-                rw_project::SessionOptions::writer().with_lock(rw_project::LockMode::Held(lock));
+            let sopts = rw_project::SessionOptions::writer()
+                .with_lock(rw_project::LockMode::Held(lock))
+                .with_copies(crate::userdata::copies());
             match rw_project::Session::open_shared(project, sopts) {
                 Ok(s) => hub.attach_session(s, true),
                 Err(e) => {

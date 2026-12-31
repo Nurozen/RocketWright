@@ -47,6 +47,7 @@ fn check(s: &mut Session, config: &str) -> CheckReport {
     let ctx = CallCtx {
         origin: Origin::Cli,
         thread: None,
+        turn: None,
         tool_call: None,
         label: None,
     };

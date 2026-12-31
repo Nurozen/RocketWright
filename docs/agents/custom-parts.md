@@ -36,6 +36,11 @@ Lecturn part_edit is rw_part_edit.
 6. **Report done**, and name what you verified: "The rail is one body of
    5400 mm^3, 50 by 20 by 15 mm, and the design check has no new error."
 
+When the reply has `draft_open: true`, a person has this part open with changes
+of their own that are not saved. Your edit is written all the same, and theirs
+has to be fitted to it: say what you changed, and leave the part alone until they
+are done if you can.
+
 Report a part as done only when it is built with no feature in error, is what
 was asked for in every number the person gave, and the design check has no new
 error. Otherwise say that it is not done, and what is missing. An honest "not

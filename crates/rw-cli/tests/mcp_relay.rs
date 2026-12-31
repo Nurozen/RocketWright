@@ -55,6 +55,7 @@ impl Inst {
             .args(["mcp", "--project"])
             .arg(project)
             .env("RW_MCP_TRACE", "1")
+            .env("RW_USER_DATA_DIR", user_data(project))
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

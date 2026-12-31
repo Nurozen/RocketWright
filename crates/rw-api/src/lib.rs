@@ -9,6 +9,7 @@
 //! clock, randomness, or threads. Enforced by the root `clippy.toml`.
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
+pub mod coedit;
 pub mod command;
 pub mod error;
 pub mod fixture;
@@ -22,6 +23,7 @@ pub mod run;
 pub mod scene;
 pub mod tools;
 
+pub use coedit::*;
 pub use command::*;
 pub use error::*;
 pub use fixture::*;

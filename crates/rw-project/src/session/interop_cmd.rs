@@ -74,6 +74,8 @@ impl Session {
         let new_library = Library::load(&lib, manifest_lib(next.sources()));
         if !dry_run {
             self.require_writable()?;
+            // The commit comes after the files, and says so if there is none.
+            let _ = self.copy_before_turn(ctx);
             for (p, b) in &lib_files {
                 fsutil::write_atomic(&self.root.join(p), b).map_err(|e| io_err(p, e))?;
             }

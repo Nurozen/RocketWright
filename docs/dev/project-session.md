@@ -123,7 +123,8 @@ What a part comes out as is a row of `parts/parts.lock.toml`
 it is slow and may be missing, so there are two ways for a row to get there.
 
 **With its edit.** The commands of `replayable` (`model_patch`,
-`project_rename`, `component_*`, `history_restore`, `part_edit`) and
+`project_rename`, `component_*`, `history_restore`, `snapshot_restore`,
+`part_edit`) and
 `Session::edit_part` bring the rows they change, in the same step:
 
 1. Under the lock, `commit_with` works out the next state and which parts it
@@ -171,7 +172,7 @@ A build that ends in a fault has written nothing. What the command then does:
 |---|---|---|
 | part edit | refused | refused |
 | rocket edit | committed, parts pending, named in `warnings` | refused |
-| `history_restore` | committed, parts pending | committed, parts pending |
+| `history_restore`, `snapshot_restore` | committed, parts pending | committed, parts pending |
 
 **Later, in a fill.** Opening, a disk sync, `fmt`, and an import never build.
 They write the headers of the lock again (`refreshed`, called by `take_in` and
@@ -253,6 +254,35 @@ the next event. `Session::fill_parts` does one round in place.
   `tests/cad_worker.rs` (a real process),
   `crates/rw-cli/tests/parts.rs` (the whole program with a stand-in worker),
   and `crates/rw-wasm/tests/native_equiv.rs` (both evaluators).
+
+## People and agents on one project (`session/coedit.rs`, `copies.rs`)
+
+The session is where a person's edits and an agent's meet, so it says who is at
+what. None of this is written into the project.
+
+- `rw://project/writing` lists the `part_edit` calls that are on their way, with
+  an update when one begins and when it ends. A dry run is not in it. The filler
+  does not wake on those updates.
+- `part_draft` is the app's word for the parts a person has open with unsaved
+  changes, always the whole list. An edit of such a part by anybody but the
+  window has `draft_open: true` and says so in its `summary`; it is not refused.
+  The list goes with the connection that sent it (`Hub::drop_conn`).
+- **Copies.** Before the first write of an agent's turn the sources and library
+  files are copied to `<user data>/copies/<project>-<hash of its path>/<id>/`,
+  outside the project, since an agent with a shell can delete `.rw/` with the
+  rest. A turn is the `threadId` and `turnId` of `lecturn/context`; a client
+  that sends no turn has no copies. The turn's own edits of files by hand come
+  before its first tool call and are in the copy. 50 stay for each project. A
+  copy that cannot be made is a warning on the edit, which goes on. The folder
+  is `RW_USER_DATA_DIR` or the app's own (`rw-cli/src/userdata.rs`); tests set it.
+- `snapshot_restore` puts the sources back as one step, and the library files.
+  A library file that came later stays, for the history does not hold those and
+  could not bring it back. A source that did not parse when it was copied stays
+  as it is now. Parts that the copy does not have are deleted, which asks as
+  `history_restore` does (`guard.rs`).
+- `part_draft`, `snapshot_list` and `snapshot_restore` are the app's, and
+  `rw snapshot` has the last two. They are in no `tools/list`, and a call that
+  Lecturn proxied is told they are unknown.
 
 ## Lock and forwarding (D4; `lock.rs`, `forward.rs`)
 
