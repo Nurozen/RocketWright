@@ -153,6 +153,7 @@ export class ViewportEngine {
   private readonly aoCamera = new THREE.PerspectiveCamera();
   private readonly outlineCamera = new THREE.PerspectiveCamera();
   private controls: OrbitControls | null = null;
+  private readonly points = new WeakMap<THREE.Object3D, { at: THREE.Matrix4; points: Float64Array }>();
   private readonly key = new THREE.DirectionalLight(0xfff8f0, STUDIO_RIG.key);
   private readonly ground: THREE.Mesh;
   /** The baked floor (`stage.ts`): the contact shadow (the light pool is a backdrop layer, `poolOnScreen`). */
@@ -538,7 +539,7 @@ export class ViewportEngine {
     }
     for (const part of sources) {
       if (!part.node.visible) continue;
-      box.setFromObject(part.node, true);
+      if (m.partBounds(part.id, box) === null) box.setFromObject(part.node, true);
       if (box.isEmpty()) continue;
       const a = this.project(new THREE.Vector3(box.min.x, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2));
       const b = this.project(new THREE.Vector3(box.max.x, (box.min.y + box.max.y) / 2, (box.min.z + box.max.z) / 2));
@@ -546,25 +547,20 @@ export class ViewportEngine {
       const bins = Array.from({ length: n }, () => [Infinity, Infinity, -Infinity, -Infinity]);
       const span = box.max.x - box.min.x;
       let sampled = 0;
-      part.node.updateWorldMatrix(true, true);
-      for (const mesh of part.meshes) {
-        const pos = mesh.geometry.getAttribute("position");
-        if (!pos || pos.count === 0) continue;
-        const stride = Math.max(1, Math.ceil(pos.count / FOOTPRINT_SAMPLES));
-        for (let i = 0; i < pos.count; i += stride) {
-          p.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
-          const k = span > 1e-9 ? Math.min(n - 1, Math.max(0, Math.floor(((p.x - box.min.x) / span) * n))) : 0;
-          p.project(this.camera);
-          if (p.z > 1) continue;
-          const sx = ((p.x + 1) / 2) * W;
-          const sy = ((1 - p.y) / 2) * H;
-          const bin = bins[k]!;
-          bin[0] = Math.min(bin[0]!, sx);
-          bin[1] = Math.min(bin[1]!, sy);
-          bin[2] = Math.max(bin[2]!, sx);
-          bin[3] = Math.max(bin[3]!, sy);
-          sampled++;
-        }
+      const points = this.pointsOf(part.node, part.meshes);
+      for (let i = 0; i < points.length; i += 3) {
+        p.fromArray(points, i);
+        const k = span > 1e-9 ? Math.min(n - 1, Math.max(0, Math.floor(((p.x - box.min.x) / span) * n))) : 0;
+        p.project(this.camera);
+        if (p.z > 1) continue;
+        const sx = ((p.x + 1) / 2) * W;
+        const sy = ((1 - p.y) / 2) * H;
+        const bin = bins[k]!;
+        bin[0] = Math.min(bin[0]!, sx);
+        bin[1] = Math.min(bin[1]!, sy);
+        bin[2] = Math.max(bin[2]!, sx);
+        bin[3] = Math.max(bin[3]!, sy);
+        sampled++;
       }
       if (sampled > 0) {
         for (const [x0, y0, x1, y1] of bins)
@@ -587,6 +583,27 @@ export class ViewportEngine {
       }
     }
     return out;
+  }
+
+  /** Some of the vertices of `meshes` in the world, kept while `node` stays where it is: an orbit asks with every frame and moves nothing. */
+  private pointsOf(node: THREE.Object3D, meshes: readonly THREE.Mesh[]): Float64Array {
+    node.updateWorldMatrix(true, true);
+    const known = this.points.get(node);
+    if (known?.at.equals(node.matrixWorld)) return known.points;
+    const out: number[] = [];
+    const p = new THREE.Vector3();
+    for (const mesh of meshes) {
+      const pos = mesh.geometry.getAttribute("position");
+      if (!pos || pos.count === 0) continue;
+      const stride = Math.max(1, Math.ceil(pos.count / FOOTPRINT_SAMPLES));
+      for (let i = 0; i < pos.count; i += stride) {
+        p.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        out.push(p.x, p.y, p.z);
+      }
+    }
+    const points = new Float64Array(out);
+    this.points.set(node, { at: node.matrixWorld.clone(), points });
+    return points;
   }
 
   /**

@@ -206,6 +206,9 @@ export function layoutLabels(anchors: readonly LabelAnchor[], opts: LabelLayoutO
     const preferred: 1 | -1 = even || index % 2 === 0 ? 1 : -1;
     const want = wanted[index]!;
     let best: { label: PlacedLabel; cost: number } | null = null;
+    // This runs with every frame of an orbit: a candidate is dropped once it costs more than the best so far.
+    // The margin is for the rounding of a sum taken in another order.
+    const tooDear = (cost: number): boolean => best !== null && cost > best.cost + 1e-6;
     for (const side of [preferred, -preferred as 1 | -1]) {
       const n: [number, number] = [normal[0] * side, normal[1] * side];
       const dirX = n[0] > 1e-6 ? 1 : n[0] < -1e-6 ? -1 : side;
@@ -229,8 +232,11 @@ export function layoutLabels(anchors: readonly LabelAnchor[], opts: LabelLayoutO
               for (const t of ps) if (segmentsCross(s, t)) hard++;
             }
           }
+          const own = hard * HARD + reach * 0.6 + Math.abs(slide - want) * 0.9 + (side === preferred ? 0 : 40);
+          if (tooDear(own)) continue;
           let soft = 0;
           for (const o of obstacles) {
+            if (tooDear(own + soft)) break;
             soft += overlapArea(box, o, 2) * 3;
             if (o.id !== a.id) for (const s of segs) soft += lengthInside(s, o) * 6;
           }

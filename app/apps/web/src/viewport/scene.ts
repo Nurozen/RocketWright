@@ -117,6 +117,8 @@ export class AssemblyModel {
   private sectionOn = false;
   /** Compare marks (M2.7); null when not comparing. */
   private markState: MarkMap | null = null;
+  /** Where each part's bounds were last found, and what they were. */
+  private readonly boxes = new Map<string, { detail: Part["detail"]; at: THREE.Matrix4; box: THREE.Box3 }>();
   private readonly disposers: (() => void)[] = [];
   /** What `applyDetail` built (M3.0), for the probe. */
   detailReport: readonly { id: string; builder: string; meshes: number; triangles: number }[] = [];
@@ -342,8 +344,7 @@ export class AssemblyModel {
     const b = new THREE.Box3();
     for (const p of this.parts.values()) {
       if (!p.node.visible) continue;
-      b.setFromObject(p.node, true);
-      target.union(b);
+      target.union(this.partBounds(p.id, b)!);
     }
     return target;
   }
@@ -352,7 +353,13 @@ export class AssemblyModel {
   partBounds(id: string, target = new THREE.Box3()): THREE.Box3 | null {
     const p = this.parts.get(id);
     if (!p) return null;
-    return target.setFromObject(p.node, true);
+    p.node.updateWorldMatrix(true, false);
+    const known = this.boxes.get(id);
+    if (known?.detail === p.detail && known?.at.equals(p.node.matrixWorld)) return target.copy(known.box);
+    // Every corner of every triangle: asked for with each frame of an orbit, which moves no part.
+    target.setFromObject(p.node, true);
+    this.boxes.set(id, { detail: p.detail, at: p.node.matrixWorld.clone(), box: target.clone() });
+    return target;
   }
 
   /** Visible base meshes (pick candidates; BVH). Visual-only detail never picks: its base mesh is the proxy. */
