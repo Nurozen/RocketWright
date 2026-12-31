@@ -131,7 +131,9 @@ Three identities, one job each:
 | part revision (`part_revision`) | the document, its records, its current row | whether this one part has changed |
 
 The row does not depend on the pin, so an updated kernel leaves a project's
-numbers alone until somebody accepts new ones.
+numbers alone until somebody accepts new ones. Each row another pin made is built
+again and compared ([project-session.md](project-session.md)); what differs is told
+and nothing is written.
 
 When a build adds records, the row is filed under the key of the document that
 holds them.

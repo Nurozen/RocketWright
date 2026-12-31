@@ -613,18 +613,6 @@ fn decimals(x: f64, places: usize) -> f64 {
     format!("{x:.places$}").parse::<f64>().unwrap_or(x) + 0.0
 }
 
-/// True when two kernels agree on a part (R12.4): the same bodies and names,
-/// the volume to 1e-7 of itself, and the centre and the box to 1e-4 mm.
-pub(super) fn agree(a: &PartRow, b: &PartRow) -> bool {
-    let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1e-7);
-    a.bodies == b.bodies
-        && a.names == b.names
-        && (a.volume - b.volume).abs() <= 1e-7 * a.volume.abs().max(b.volume.abs())
-        && near(a.center, b.center)
-        && near(a.min, b.min)
-        && near(a.max, b.max)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -676,22 +664,6 @@ mod tests {
             ..summary()
         };
         assert_eq!(made(bad), None);
-    }
-
-    #[test]
-    fn kernels_agree_within_the_tolerance() {
-        let of = |edit: &dyn Fn(&mut PartSummary)| {
-            let mut s = summary();
-            edit(&mut s);
-            made(s).unwrap()
-        };
-        let base = of(&|_| {});
-        assert!(agree(&base, &of(&|s| s.volume *= 1.0 + 5e-8)));
-        assert!(!agree(&base, &of(&|s| s.volume *= 1.0 + 1e-6)));
-        assert!(agree(&base, &of(&|s| s.max[0] += 5e-5)));
-        assert!(!agree(&base, &of(&|s| s.max[0] += 5e-4)));
-        assert!(!agree(&base, &of(&|s| s.names.count += 1)));
-        assert!(!agree(&base, &of(&|s| s.bodies += 1)));
     }
 
     #[test]

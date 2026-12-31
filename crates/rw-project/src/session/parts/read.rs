@@ -8,10 +8,10 @@ use rw_api::{
     ApiError, ApiErrorCode, PartBody, PartBuildState, PartCandidate, PartEntry, PartFeature,
     PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn, PartGetOut, PartListOut,
     PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName, PartNameKind,
-    PartNamesIn, PartNamesOut, PartNumbers, PartParam, PartThread,
+    PartNamesIn, PartNamesOut, PartNumbers, PartParam, PartThread, PartUpgrade, PartUpgradeResult,
 };
-use rw_model::parts::{PartUse, rounded};
-use rw_model::{PartFrame, PartRow};
+use rw_model::parts::{PartUse, build_key, rounded};
+use rw_model::{PartFrame, PartRow, PlacedPart};
 use rw_part::document::{
     self, Feature, FeatureKind, FieldType, FieldValue, PartDoc, Preset, QuantityKind, RefKind,
     Value as Number, appearance_to_json, feature_to_json, id_of,
@@ -26,6 +26,7 @@ use serde_json::{Map, Value};
 use super::ask::Looked;
 use super::find::{Stop, Use, Wrong, feature, of_the_shape};
 use super::settle::source;
+use super::upgrade::{self, Look};
 use super::{PartState, Session, bad_answer, err, placed, used_parts, with_hint};
 
 /// Names on a page when the caller does not say.
@@ -153,12 +154,13 @@ impl Session {
                         .map(|(other, _)| other.to_owned())
                         .collect(),
                     placed_by: self.placed_by(id),
+                    upgrade: self.upgrade(id),
                 }
             })
             .collect();
         for id in self.external.keys().filter_map(|p| id_of(p)) {
             parts.retain(|p| p.id != id);
-            let (state, state_message) = self.standing(id, None);
+            let (state, state_message) = self.standing(id, None, None);
             parts.push(PartEntry {
                 id: id.to_owned(),
                 name: self
@@ -171,6 +173,7 @@ impl Session {
                 numbers: None,
                 used_by: Vec::new(),
                 placed_by: self.placed_by(id),
+                upgrade: None,
             });
         }
         parts.sort_by(|a, b| a.id.cmp(&b.id));
@@ -186,6 +189,33 @@ impl Session {
         self.model.parts.get(id)?.row.as_ref()
     }
 
+    /// How its rows that another kernel made compare, at its own values and at
+    /// those it is placed with.
+    fn upgrade(&self, id: &str) -> Option<PartUpgrade> {
+        let pin = self.cad.kernel_pin();
+        let look = |r: &PartRow| match self.parts.differs.get(&r.key) {
+            Some(d) => Look::Rebuilt(d),
+            None if self.parts.cache.is_confirmed(&build_key(&r.key, pin)) => Look::Agrees,
+            None => Look::NotYet,
+        };
+        let own = self.row(id).map(|r| (None, r));
+        let placed = placed(&self.model).filter(|(_, p)| p.document == id);
+        let placed = placed.filter_map(|(c, p)| Some((Some(c), self.placed_row(p)?)));
+        let rows = own.into_iter().chain(placed);
+        upgrade::report(pin, rows.map(|(at, r)| (at, r, look(r))))
+    }
+
+    /// The row of a part as a component places it.
+    fn placed_row(&self, p: &PlacedPart) -> Option<&PartRow> {
+        let part = self.store.lock().parts.get(&p.document)?;
+        part.row(p.key.as_deref()?)
+    }
+
+    /// Whether this kernel gave up on a part whose numbers another one made.
+    pub(super) fn cannot_build(&self, id: &str) -> bool {
+        (self.upgrade(id)).is_some_and(|u| u.result == PartUpgradeResult::CannotBuild)
+    }
+
     /// The components that place the part `id`.
     pub(super) fn placed_by(&self, id: &str) -> Vec<String> {
         placed(&self.model)
@@ -197,7 +227,8 @@ impl Session {
     /// [`Session::standing`] of a part and of every component that places it:
     /// the first of those that is not as it should be, when the part itself is.
     fn stands(&self, id: &str, state: Option<&PartState>) -> (PartBuildState, Option<String>) {
-        let own = self.standing(id, state);
+        let held = self.row(id).map(|r| r.pin.as_str());
+        let own = self.standing(id, state, held);
         if own.0 != PartBuildState::Current {
             return own;
         }
@@ -208,16 +239,8 @@ impl Session {
             if p.key.is_none() || *state == PartState::Current {
                 continue;
             }
-            let (state, why) = match state {
-                PartState::Differs(_) => (
-                    PartBuildState::Differs,
-                    Some(
-                        "the numbers kept with it are another CAD version's, and this one makes something else of it"
-                            .to_owned(),
-                    ),
-                ),
-                s => self.standing(id, Some(s)),
-            };
+            let held = self.placed_row(p).map(|r| r.pin.as_str());
+            let (state, why) = self.standing(id, Some(state), held);
             let at = format!("as `{component}` places it");
             return (
                 state,
@@ -228,7 +251,13 @@ impl Session {
     }
 
     /// Where a part stands, and why when that needs saying.
-    fn standing(&self, id: &str, state: Option<&PartState>) -> (PartBuildState, Option<String>) {
+    /// `held`: the kernel its numbers are from.
+    fn standing(
+        &self,
+        id: &str,
+        state: Option<&PartState>,
+        held: Option<&str>,
+    ) -> (PartBuildState, Option<String>) {
         if let Some(ds) = self.external.get(&document::path_of(id)) {
             let first = ds.first().map(|d| match d.line {
                 Some(l) => format!("line {l}: {}", d.message),
@@ -245,12 +274,9 @@ impl Session {
                 PartBuildState::Cyclic,
                 Some("it is made from itself".to_owned()),
             ),
-            Some(PartState::Differs(_)) => (
+            Some(PartState::Differs(r)) => (
                 PartBuildState::Differs,
-                Some(
-                    "the numbers kept with it are another CAD version's, and this one makes something else of it; `rebuilt` has what"
-                        .to_owned(),
-                ),
+                Some(upgrade::message(held, self.cad.kernel_pin(), r)),
             ),
         }
     }
@@ -355,9 +381,10 @@ impl Session {
             frames,
             meshes: built.as_deref().map_or_else(Vec::new, |b| self.meshes(b)),
             rebuilt: match states.get(id) {
-                Some(PartState::Differs(r)) => Some(numbers_of_row(r)),
+                Some(PartState::Differs(r)) => r.row.as_ref().map(numbers_of_row),
                 _ => None,
             },
+            upgrade: self.upgrade(id),
             warnings: (built.iter().flat_map(|b| &b.warnings))
                 .map(|w| w.message.clone())
                 .collect(),

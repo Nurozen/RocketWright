@@ -71,7 +71,7 @@ fn shroud() -> Value {
 }
 
 /// The fixture rocket with the part `shroud`.
-fn with_shroud(tag: &str) -> (TempDir, Arc<Fake>, Session) {
+pub(super) fn with_shroud(tag: &str) -> (TempDir, Arc<Fake>, Session) {
     let (d, cad, mut s) = project(tag, &[]);
     done(&mut s, "shroud", shroud());
     cad.asked();

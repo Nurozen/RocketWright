@@ -1,0 +1,117 @@
+//! Parts made with another CAD version (R12.2): each is built again and told
+//! about, and nothing is written over until somebody says so.
+
+use rw_api::{PartBuildState as State, PartUpgradeResult as Result_};
+
+use super::commands::{done, edit, get, with_shroud};
+use super::*;
+
+fn of(s: &Session, id: &str) -> rw_api::PartEntry {
+    let all = s.part_list().parts;
+    all.into_iter().find(|p| p.id == id).unwrap()
+}
+
+/// `a`, `b` and `c` built by `pin-1`, and what is on disk then.
+fn made(tag: &str) -> (TempDir, BTreeMap<String, String>) {
+    let parts = [
+        ("a", plain("10 mm")),
+        ("b", plain("20 mm")),
+        ("c", plain("30 mm")),
+    ];
+    let (d, _, s) = project(tag, &parts);
+    assert_eq!(of(&s, "a").upgrade, None, "its own numbers");
+    let was = disk(&d);
+    (d, was)
+}
+
+#[test]
+fn a_planted_difference_is_reported_and_nothing_is_written_over() {
+    let (d, was) = made("pu-planted");
+    let cad = Fake::of("pin-2", 1.0);
+    // One part comes out a little larger, and another one not at all.
+    *cad.rework.lock().unwrap() = Some(Box::new(|b, built, _| {
+        if b.part.id == "a" {
+            built.summary.volume *= 1.001;
+            built.summary.max[0] += 0.5;
+        }
+    }));
+    cad.during(|b| (b.part.id == "b").then_some(CadErrorCode::Deadline));
+    let mut s = open_with(&d, &cad);
+    let steps_before = steps(&s);
+    let up = of(&s, "a").upgrade.unwrap();
+    assert_eq!(up.result, Result_::Waiting);
+    assert_eq!(
+        (up.built_with.as_str(), up.now.as_str()),
+        ("pin-1", "pin-2")
+    );
+    assert_eq!(of(&s, "a").state, State::Current);
+
+    s.fill_parts().unwrap();
+    let a = of(&s, "a");
+    let up = a.upgrade.unwrap();
+    assert_eq!((a.state, up.result), (State::Differs, Result_::Differs));
+    assert_eq!(up.changes.len(), 2, "{up:?}");
+    assert_eq!(up.changes[0], "volume 21.021 mm^3, was 21 mm^3 (+0.1%)");
+    assert!(up.changes[1].starts_with("box "), "{up:?}");
+    let said = a.state_message.unwrap();
+    for part in ["pin-1", "pin-2", &up.changes[0]] {
+        assert!(said.contains(part), "{said}");
+    }
+    let b = of(&s, "b");
+    let up = b.upgrade.unwrap();
+    assert_eq!((b.state, up.result), (State::Differs, Result_::CannotBuild));
+    assert!(up.changes[0].contains("cad_deadline"), "{up:?}");
+    let c = of(&s, "c");
+    assert_eq!(c.state, State::Current);
+    assert_eq!(c.upgrade.unwrap().result, Result_::Agrees);
+
+    assert_eq!(disk(&d), was, "told, not written");
+    assert_eq!(steps(&s), steps_before);
+    assert_eq!(volume(&s, "a"), 21e-9);
+    assert!(get(&mut s, "b").rebuilt.is_none());
+
+    // There is nothing to take of a part that cannot be built.
+    let accept = json!([{ "op": "accept_rebuilt" }]);
+    let no = edit(&mut s, "b", accept.clone()).refused.unwrap();
+    assert!(no.messages[0].contains("cannot build"), "{no:?}");
+    assert_eq!(disk(&d), was);
+    done(&mut s, "a", accept);
+    assert_eq!(volume(&s, "a"), 21.021e-9);
+    assert_eq!(of(&s, "a").upgrade, None);
+    assert_eq!(volume(&s, "b"), 41e-9, "only the one that was asked for");
+    assert_true(&d, &s);
+}
+
+#[test]
+fn the_same_numbers_with_one_other_name_are_reported() {
+    let (d, _, s) = with_shroud("pu-name");
+    drop(s);
+    let was = disk(&d);
+
+    let cad = Fake::of("pin-2", 1.0);
+    *cad.rework.lock().unwrap() = Some(Box::new(|_, built, _| {
+        built.named[0].name = "f2:end/2".to_owned();
+        built.summary.names.hash = "another".to_owned();
+    }));
+    let mut s = open_with(&d, &cad);
+    s.fill_parts().unwrap();
+    let p = of(&s, "shroud");
+    let up = p.upgrade.unwrap();
+    assert_eq!((p.state, up.result), (State::Differs, Result_::Differs));
+    assert_eq!(up.changes.len(), 3, "{up:?}");
+    assert!(up.changes[0].contains("not all are the same"), "{up:?}");
+    assert!(
+        up.changes[1].starts_with("names that are gone: `"),
+        "{up:?}"
+    );
+    assert_eq!(up.changes[2], "names that are new: `f2:end/2`");
+    assert_eq!(disk(&d), was);
+    drop(s);
+
+    // On a machine that never built it, all that is known is that one differs.
+    std::fs::remove_dir_all(d.path().join(".rw/parts")).unwrap();
+    let mut s = open_with(&d, &cad);
+    s.fill_parts().unwrap();
+    assert_eq!(of(&s, "shroud").upgrade.unwrap().changes.len(), 1);
+    assert_eq!(disk(&d), was);
+}

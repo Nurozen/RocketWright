@@ -45,6 +45,7 @@ mod solids;
 mod step;
 #[cfg(test)]
 mod tests;
+mod upgrade;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -53,7 +54,7 @@ use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, MutationOut, Origin, Resp
 use rw_model::diag::Diagnostic;
 use rw_model::parts::{self, FaceUse, PartLock, Rocket};
 use rw_model::source::{PART_LOCK, SourceKind, source_kind};
-use rw_model::{EvalOptions, EvalShape, EvaluatedModel, PartRow, PartStatus, PlacedPart};
+use rw_model::{EvalOptions, EvalShape, EvaluatedModel, PartStatus, PlacedPart};
 use rw_part::document::path_of;
 use rw_part::worker::{Call, FeatureStatus, PartBuilt};
 use serde_json::Value;
@@ -73,6 +74,7 @@ use settle::{Fault, Kernel, Wanted, no_such_face, settle};
 pub use sketch::part_sketch_shared;
 pub(super) use solids::{AskedOpenings, comparable};
 pub(super) use step::steps;
+pub use upgrade::Rebuilt;
 
 /// How often a command is worked out again because the project changed while
 /// its parts were built.
@@ -89,7 +91,7 @@ pub(super) struct Parts {
     building: Option<String>,
     /// What this kernel makes of a part another one built, where the two do
     /// not agree, by the row key both have.
-    differs: BTreeMap<String, PartRow>,
+    differs: BTreeMap<String, Rebuilt>,
     /// What was answered about the call that runs now.
     answer: Option<Preflight>,
     sketch: Option<sketch::AskedSketch>,
@@ -145,9 +147,9 @@ pub enum PartState {
     Failed(String),
     /// It uses itself.
     Cyclic,
-    /// Another kernel built it, and this one makes something else of it:
-    /// this. [`Session::accept_rebuilt`] takes it.
-    Differs(Box<PartRow>),
+    /// Another kernel built it, and this one makes something else of it, or
+    /// nothing: this. [`Session::accept_rebuilt`] takes it.
+    Differs(Box<Rebuilt>),
 }
 
 /// Everything a command needs built, to be built without the session.

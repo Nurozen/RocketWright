@@ -17,6 +17,7 @@ mod shapes;
 mod sketch;
 mod solids;
 mod told;
+mod upgrade;
 
 #[path = "../../bin/double/quiet.rs"]
 mod quiet;
@@ -844,7 +845,7 @@ fn opening_after_a_pin_change_keeps_what_the_new_kernel_agrees_with() {
     assert_eq!(e.code, ApiErrorCode::NotFound);
     s.fill_parts().unwrap();
     match &s.part_states()["a"] {
-        PartState::Differs(row) => assert_eq!(row.volume, 21.21e-9),
+        PartState::Differs(r) => assert_eq!(r.row.as_ref().unwrap().volume, 21.21e-9),
         other => panic!("{other:?}"),
     }
     assert_eq!((disk(&d), steps(&s)), was, "reported, not written");

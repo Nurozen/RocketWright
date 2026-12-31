@@ -270,7 +270,7 @@ impl Session {
                 }
                 Err(e) if e.code == ApiErrorCode::NotFound => Wrong::new(
                     e.message,
-                    "only a part whose state is `differs` (part_list) has anything to accept",
+                    "only a part whose state is `differs` and that has `rebuilt` (part_get) has anything to accept",
                 ),
                 Err(e) => return Err(e),
             }

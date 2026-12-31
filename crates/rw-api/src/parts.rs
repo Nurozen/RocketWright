@@ -37,6 +37,37 @@ pub enum PartBuildState {
     Unreadable,
 }
 
+/// What this CAD version makes of a part whose numbers are another one's.
+// Sorted by what a reader has to know first: the last one of several counts.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PartUpgradeResult {
+    Agrees,
+    Waiting,
+    Differs,
+    CannotBuild,
+}
+
+/// A part whose numbers another CAD version worked out, looked at again by this
+/// one. Nothing of the part is written over by that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartUpgrade {
+    /// The CAD kernel the numbers are from.
+    pub built_with: String,
+    /// The CAD kernel of this version.
+    pub now: String,
+    /// `agrees`: the same within the tolerance. `waiting`: not looked at yet;
+    /// the app does so in the background, and `rw part build`. `differs`: `changes` says how, and the op
+    /// `accept_rebuilt` of `part_edit` takes the new numbers. `cannot_build`:
+    /// `changes` says why; the old numbers stay.
+    pub result: PartUpgradeResult,
+    /// Each thing that is not as it was, in words, new before old.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
+}
+
 /// How one feature came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -121,8 +152,8 @@ pub struct PartEntry {
     /// `current`: built as it is now. `pending`, `building`: changed since; a
     /// worker builds it in the background. `failed`: the worker gave up on it.
     /// `cyclic`: it is made from itself. `differs`: another CAD version built
-    /// it and this one makes something else of it. `unreadable`: its file has
-    /// errors.
+    /// it and this one makes something else of it, or cannot build it; see
+    /// `upgrade`. `unreadable`: its file has errors.
     pub state: PartBuildState,
     /// Why, for `failed`, `cyclic`, `differs` and `unreadable`, and for which
     /// component when it is one that places the part.
@@ -139,6 +170,9 @@ pub struct PartEntry {
     /// each may give it values of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placed_by: Vec<String>,
+    /// Absent for a part whose numbers are this CAD version's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<PartUpgrade>,
 }
 
 // ---- part_build ------------------------------------------------------------
@@ -204,6 +238,9 @@ pub struct PartGetOut {
     /// `accept_rebuilt` of `part_edit` takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rebuilt: Option<PartNumbers>,
+    /// As in `part_list`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<PartUpgrade>,
     /// What the CAD worker said of the build.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,

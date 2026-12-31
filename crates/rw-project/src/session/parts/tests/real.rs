@@ -707,3 +707,59 @@ operation = "new_body"
     assert!(a > 20e-9 && b > 20e-9 && (a - b).abs() > 1e-9, "{a} {b}");
     assert_true(&d, &s);
 }
+
+/// A project an older kernel built is opened with this one: the parts come out
+/// the same, and the two that were tampered with are told. Nothing is written.
+#[test]
+fn parts_of_an_older_kernel_are_compared_and_kept() {
+    if with_kernel("rk-up-is", "simple", &[]).is_none() {
+        return;
+    }
+    let d = TempDir::new("rk-up");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    copy_dir(&fixtures.join("night-launch-lit"), d.path());
+    let lock = disk(&d)[PART_LOCK].clone();
+    let pin = rw_model::source::parse_lock(PART_LOCK, &lock).unwrap();
+    let pin = pin.parts["carrier"].rows[0].pin.clone();
+    let old = "v0.76.0@0123456789abcdef";
+    let of = |id: &str, from: &str, to: &str, text: &str| {
+        let at = text.find(&format!("[[parts.{id}.rows]]")).unwrap();
+        let after = text[at..].replacen(from, to, 1);
+        format!("{}{after}", &text[..at])
+    };
+    let text = lock.replace(&pin, old);
+    let text = of(
+        "carrier",
+        "volume = 4.24106637e-5",
+        "volume = 4.24206637e-5",
+        &text,
+    );
+    let text = of("led", "hash = \"", "hash = \"0", &text);
+    assert_eq!(text.matches(old).count(), lock.matches(&pin).count());
+    write(&d, PART_LOCK, &text);
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let was = (disk(&d), steps(&s).len());
+    s.fill_parts().unwrap();
+    for p in s.part_list().parts {
+        let up = p.upgrade.unwrap();
+        assert_eq!(
+            (up.built_with.as_str(), up.now.as_str()),
+            (old, pin.as_str())
+        );
+        println!("{}: {:?} {:?}", p.id, up.result, up.changes);
+        let want = match p.id.as_str() {
+            "carrier" => "volume 42410.6637 mm^3, was 42420.6637 mm^3 (-0.0236%)",
+            "led" => "not all are the same",
+            _ => {
+                assert_eq!(up.result, rw_api::PartUpgradeResult::Agrees);
+                continue;
+            }
+        };
+        assert_eq!(up.result, rw_api::PartUpgradeResult::Differs);
+        assert!(
+            up.changes.len() == 1 && up.changes[0].contains(want),
+            "{up:?}"
+        );
+    }
+    assert_eq!((disk(&d), steps(&s).len()), was);
+}

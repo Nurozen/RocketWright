@@ -115,6 +115,15 @@ mirror there are these. Read part_help for the one you use.
   (library_search with kind `font` lists them). No font of the computer is used.
 - `helix`: winds a region of a sketch around an axis, for a spring or a groove.
 
+## Parts from another version
+
+When the CAD kernel in the app is another one than the one a part was built with,
+the part is built again and compared, and its old numbers stay. `upgrade` of a part
+in part_list and part_get has the result: `agrees`, `waiting`, `differs` or
+`cannot_build`, and in `changes` what is not as it was. Tell the person what differs
+before you take the new numbers with the op `accept_rebuilt`. A part that cannot be
+built any more keeps its numbers until its features are changed.
+
 ## Worked example: a rail
 
 A T-shaped rail, 50 mm long: a flange 20 mm wide and 3 mm thick with a web 4 mm

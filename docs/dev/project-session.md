@@ -278,10 +278,14 @@ the next event. `Session::fill_parts` does one round in place.
   it wrote are compared with the evaluated project (names, boxes, and the volume
   of custom parts) before anything is written.
 - **Another kernel.** A row built with another pin stays current. When nothing
-  is pending the filler builds such a part again and compares (`agree`): within
-  the tolerance nothing is written; otherwise the part `Differs`, and
+  is pending the filler builds such a part again and compares (`upgrade.rs`,
+  `differences`): body count, volume, centre, box, names, and the mate frames, by
+  which a mounted part sits. Within the tolerance nothing is said but `agrees`.
+  Otherwise the part `Differs`, each difference is told in words, and with the old
+  build still in `.rw/parts` also which names went and which features fail now.
   `Session::accept_rebuilt` takes the new numbers of all its uses as an ordinary
-  step.
+  step. A part this kernel cannot build at all is told too (`cannot_build`) and has
+  nothing to accept. Nothing is written over by any of it.
 - **Checking solids** has a section of its own, below.
 - Tests: `session/parts/tests.rs`, and `tests/commands.rs` and
   `tests/placed.rs` beside it (a kernel in
