@@ -62,6 +62,7 @@ import {
   type ExportPreview,
   type JsonObject,
   type MutationOut,
+  type ProjectCopy,
   type ProjectInfo,
   type RpcMethod,
   type RpcResult,
@@ -87,7 +88,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partEditArgs, partGetArgs, partHelpArgs, partMeasureArgs, partNamesArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partMeasureArgs, partNamesArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -582,6 +583,7 @@ export class AppServer {
     for (const id of [...conn.subs]) this.dropSub(id);
     this.broker.dropOwner(conn);
     this.hostChannel.dropOwner(conn);
+    for (const host of this.projects.values()) void host.setDrafts(conn, []).catch(() => undefined);
   }
 
   private async receive(conn: Conn, raw: string): Promise<void> {
@@ -761,6 +763,17 @@ export class AppServer {
     "part.names": (_c, params) => this.hostOf(params).tool<schema.PartNamesOut>("part_names", { ...partNamesArgs(params) }),
 
     "part.help": (_c, params) => this.hostOf(params).tool<schema.PartHelpOut>("part_help", { ...partHelpArgs(params) }),
+
+    "part.draft": async (conn, params) => {
+      const { parts } = partDraftArgs(params);
+      await this.hostOf(params).setDrafts(conn, parts);
+      return {};
+    },
+
+    // Neither is a tool an agent is told of: a person's way back from an agent's turn (R12.1).
+    "snapshot.list": (_c, params) => this.hostOf(params).tool<{ snapshots: ProjectCopy[] }>("snapshot_list", {}),
+
+    "snapshot.restore": (_c, params) => this.hostOf(params).tool<MutationOut>("snapshot_restore", { id: str(params, "id")! }),
 
     // Browser mode types the path (D18), and the sidecar reads a leading `~` as a folder in the project.
     "import.file": (_c, params) => {

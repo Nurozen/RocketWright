@@ -11,6 +11,7 @@ import * as THREE from "three/webgpu";
 import { DEFAULT_SPACING, explodeOffsets, planExplode, type ExplodeItem, type ExplodePlan, type ExplodeSpacing } from "./explode.ts";
 import { BODY_TO_YUP_RX } from "./probe.ts";
 import { GHOST_OPACITY, lookFor, type PbrLook } from "./materials.ts";
+import { RW_LOOKS, RW_STAND_IN } from "./placed-parts.ts";
 import { applyLook, ensureTangents, needsTangents, physicalMaterial } from "./presets.ts";
 import { DIM_COLOR, DIM_OPACITY, MARK_COLORS, type MarkMap, type MarkStatus } from "./marks.ts";
 import type { schema } from "@rw/contracts";
@@ -42,8 +43,11 @@ export interface Part {
   meshes: THREE.Mesh[];
   /** rw-geom `rw_explode`: its flat displacement at explode = 1 (body frame, metres). The viewport uses `AssemblyModel.plan`. */
   explode: THREE.Vector3;
+  /** Its look; of a custom part with several, the one that covers most of it. */
   look: PbrLook;
   materials: THREE.MeshPhysicalNodeMaterial[];
+  /** The look of each of `materials`. */
+  looks: PbrLook[];
   /**
    * Visual-only detail group (M3.0, `detail/registry.ts`), parented under
    * `node`. While it shows, the base materials are hidden (the base meshes
@@ -138,15 +142,20 @@ export class AssemblyModel {
       const id = node.name;
       const explode = Array.isArray(ex) && ex.length === 3 ? new THREE.Vector3(Number(ex[0]), Number(ex[1]), Number(ex[2])) : new THREE.Vector3();
       const look = lookFor(meta[id]?.appearance, kind);
-      const part: Part = { id, kind, internal: isInternalKind(kind), node, meshes: [], explode, look, materials: [] };
+      const external = node.userData["rw_external"] === true;
+      const part: Part = { id, kind, internal: isInternalKind(kind) && !external, node, meshes: [], explode, look, materials: [], looks: [] };
       // The GLB writer bakes `explode · rw_explode` into the translation; start from zero.
       node.position.set(0, 0, 0);
       node.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
-        const mat = physicalMaterial(look);
-        o.material = mat;
-        if (needsTangents(mat)) ensureTangents(o.geometry as THREE.BufferGeometry);
-        o.castShadow = true;
+        // A custom part's faces can have looks of their own: a material a group (`placed-parts.ts`).
+        const own = o.userData[RW_LOOKS] as PbrLook[] | undefined;
+        const looks = own ?? [look];
+        if (own !== undefined && part.meshes.length === 0) part.look = own[0] ?? look;
+        const mats = looks.map((l) => physicalMaterial(l));
+        o.material = mats.length === 1 ? mats[0]! : mats;
+        if (needsTangents(mats)) ensureTangents(o.geometry as THREE.BufferGeometry);
+        o.castShadow = o.userData[RW_STAND_IN] !== true;
         o.receiveShadow = true;
         o.userData["rwPart"] = id;
         const geom = o.geometry as THREE.BufferGeometry & { computeBoundsTree?: typeof computeBoundsTree; boundsTree?: unknown };
@@ -157,7 +166,8 @@ export class AssemblyModel {
         }
         o.raycast = acceleratedRaycast;
         part.meshes.push(o);
-        part.materials.push(mat);
+        part.materials.push(...mats);
+        part.looks.push(...looks);
       });
       this.body.add(node);
       this.parts.set(id, part);
@@ -165,8 +175,9 @@ export class AssemblyModel {
     this.overlay = new THREE.Group();
     this.overlay.name = "rw-assembly-overlay";
     // Proxy volumes (stowed chute, streamer, avionics mass) get no cap: their detail shows through the cut.
+    // Nor does the box a custom part has while its shape is not at hand: it is no solid.
     this.caps = new StencilCaps(
-      [...this.parts.values()].filter((p) => !CAP_PROXY_KINDS.has(p.kind)).flatMap((p) => p.meshes),
+      [...this.parts.values()].filter((p) => !CAP_PROXY_KINDS.has(p.kind)).flatMap((p) => p.meshes.filter((m) => m.userData[RW_STAND_IN] !== true)),
       this.sectionPlane,
     );
     this.overlay.add(this.caps.cap);
@@ -188,6 +199,7 @@ export class AssemblyModel {
         centreYZ: [-c.z, c.y],
         diameter: Math.max(box.max.y - box.min.y, box.max.z - box.min.z),
         clear: p.look.clear,
+        ...(p.node.userData["rw_external"] === true ? { external: true } : {}),
       });
     }
     this.plan = planExplode(items, spacing);
@@ -227,9 +239,9 @@ export class AssemblyModel {
     this.markState = marks === null ? null : { ...marks };
     for (const p of this.parts.values()) {
       const m = this.markOf(p.id);
-      const color = marks === null ? p.look.color : m !== null ? MARK_COLORS[m] : DIM_COLOR;
-      for (const mat of p.materials) {
-        if (marks === null) applyLook(mat, p.look);
+      const color = m !== null ? MARK_COLORS[m] : DIM_COLOR;
+      for (const [i, mat] of p.materials.entries()) {
+        if (marks === null) applyLook(mat, p.looks[i]!);
         else {
           mat.color.set(color);
           mat.metalness = 0;
@@ -241,9 +253,9 @@ export class AssemblyModel {
           mat.transmission = 0;
           mat.depthWrite = true;
           mat.needsUpdate = true;
+          mat.emissive.set(m !== null ? color : "#000000");
+          mat.emissiveIntensity = m !== null ? 0.25 : 0;
         }
-        mat.emissive.set(m !== null ? color : "#000000");
-        mat.emissiveIntensity = m !== null ? 0.25 : 0;
       }
     }
     return true;
@@ -272,24 +284,25 @@ export class AssemblyModel {
       }
       const ghost = s.showInternals && !p.internal && !p.look.clear;
       const marks = this.markState;
-      const opacity = marks !== null ? (marks[p.id] !== undefined ? 1 : DIM_OPACITY) : ghost ? GHOST_OPACITY : p.look.opacity;
+      const opacity = marks !== null ? (marks[p.id] !== undefined ? 1 : DIM_OPACITY) : ghost ? GHOST_OPACITY : null;
       // Detail shows only in the normal look; ghosting and marks recolour the base (one material per part).
       const detailOn = p.detail != null && !ghost && marks === null;
       if (p.detail != null && p.detail.visible !== detailOn) {
         p.detail.visible = detailOn;
         changed = true;
       }
-      for (const m of p.materials) {
+      for (const [i, m] of p.materials.entries()) {
+        const own = opacity ?? p.looks[i]!.opacity;
         const baseVisible = !detailOn || p.detailReplacesBase === false;
         if (m.visible !== baseVisible) {
           m.visible = baseVisible;
           changed = true;
         }
-        if (m.opacity !== opacity) {
-          m.opacity = opacity;
-          m.transparent = opacity < 1;
+        if (m.opacity !== own) {
+          m.opacity = own;
+          m.transparent = own < 1;
           // Clear (transmissive) layers keep their RL1 depth rule at full opacity.
-          m.depthWrite = opacity < 1 ? false : m.userData["rwClear"] === true && m.transmission > 0 ? m.userData["rwDepthWrite"] === true : true;
+          m.depthWrite = own < 1 ? false : m.userData["rwClear"] === true && m.transmission > 0 ? m.userData["rwDepthWrite"] === true : true;
           m.needsUpdate = true;
           changed = true;
         }

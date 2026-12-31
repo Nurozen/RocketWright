@@ -9,6 +9,7 @@ import type { schema } from "@rw/contracts";
 type Appearance = schema.Appearance;
 type AppearancePreset = schema.AppearancePreset;
 type ComponentType = schema.ComponentType;
+type PartLook = schema.PartLook;
 
 export interface PbrLook {
   /** sRGB hex. */
@@ -32,6 +33,10 @@ export interface PbrLook {
   sheen: number;
   /** Dielectric specular scale (1 = F0 0.04). */
   specularIntensity: number;
+  /** sRGB hex of the light it gives off; absent for a part that is not lit. */
+  emission?: string;
+  /** How strongly, 1 being as bright as white paper in daylight. */
+  emissionStrength?: number;
 }
 
 const LOOK = (color: string, metalness: number, roughness: number, extra: Partial<PbrLook> = {}): PbrLook => ({
@@ -95,19 +100,55 @@ export function defaultPreset(kind: ComponentType | string): AppearancePreset {
   }
 }
 
-/** The look for one component: preset (or kind default) with explicit overrides applied. */
-export function lookFor(appearance: Appearance | null | undefined, kind: ComponentType | string): PbrLook {
-  const base = PRESET_LOOKS[appearance?.preset ?? defaultPreset(kind)];
+const HEX = /^#[0-9a-f]{6}$/i;
+const hex = (v: string | null | undefined): string | null => (v != null && HEX.test(v) ? v.toLowerCase() : null);
+
+/** `a` seen through `b`: the product of the two, a channel at a time. */
+function through(a: string, b: string): string {
+  const at = (s: string, i: number): number => parseInt(s.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return `#${[0, 1, 2].map((i) => Math.round((at(a, i) * at(b, i)) / 255).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** What `appearance` says of its own, over `base`. A preset is not that: it is a base. */
+function over(base: PbrLook, appearance: Appearance | null | undefined): PbrLook {
   const out = { ...base };
-  if (appearance?.color != null && /^#[0-9a-f]{6}$/i.test(appearance.color)) out.color = appearance.color;
+  if (appearance?.color != null && HEX.test(appearance.color)) out.color = appearance.color;
   if (appearance?.roughness != null) out.roughness = appearance.roughness;
   if (appearance?.metalness != null) out.metalness = appearance.metalness;
   if (appearance?.transmission != null) {
     out.transmission = Math.min(1, Math.max(0, appearance.transmission));
     out.clear = out.transmission > 0;
   }
+  // The walls drawn are too thin to colour the light on its way through, so the tint is in the surface.
+  const tint = hex(appearance?.tint);
+  if (tint !== null && out.clear) out.color = through(out.color, tint);
+  const emission = hex(appearance?.emission);
+  if (emission !== null) {
+    delete out.emission;
+    delete out.emissionStrength;
+    // Black gives off nothing.
+    if (emission !== "#000000") Object.assign(out, { emission, emissionStrength: 1 });
+  }
+  if (appearance?.emission_strength != null && out.emission !== undefined) out.emissionStrength = Math.max(0, appearance.emission_strength);
   return out;
 }
+
+/** The look for one component: preset (or kind default) with explicit overrides applied. */
+export function lookFor(appearance: Appearance | null | undefined, kind: ComponentType | string): PbrLook {
+  return over(PRESET_LOOKS[appearance?.preset ?? defaultPreset(kind)], appearance);
+}
+
+/**
+ * The look of one face of a custom part: the entry that names the face, else
+ * its body's, over the look of the component (`own`).
+ */
+export function faceLook(own: PbrLook, looks: readonly PartLook[], body: string, face: string): PbrLook {
+  const entry = (face !== "" ? looks.find((l) => l.faces?.includes(face)) : undefined) ?? looks.find((l) => l.bodies?.includes(body));
+  return entry === undefined ? own : over(own, entry.look);
+}
+
+/** A custom part that is only a size so far: a clear amber box, no material of the rocket's. */
+export const STAND_IN_LOOK: PbrLook = LOOK("#e0a03a", 0, 0.9, { opacity: 0.3, specularIntensity: 0 });
 
 /** Opacity of opaque outer parts while "Show internals" is on (x-ray). */
 export const GHOST_OPACITY = 0.18;

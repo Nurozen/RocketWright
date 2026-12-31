@@ -16,6 +16,7 @@ import type {
   ViewId,
 } from "@rw/contracts";
 import type { DryState, PanelOptions, PartFormat } from "../pages/fabricate/model.ts";
+import type { SeenSteps } from "../pages/parts/coedit.ts";
 import type { FeatureForm, Ref, Values } from "../pages/parts/featureForm.ts";
 import type { Topo } from "../viewport/topo.ts";
 import type { RpcLike } from "./rpc.ts";
@@ -261,6 +262,10 @@ export interface FeatureDialog {
   part: string;
   kind: string;
   form: FeatureForm;
+  /** The revision of the part it was opened on, or last brought up to. */
+  on: string;
+  /** The part was changed since by somebody else, or by an undo: nothing is tried or written until the person says what to do with it. */
+  stale: boolean;
   /** The feature it changes; null for a new one. */
   feature: string | null;
   name: string;
@@ -288,6 +293,13 @@ export interface FeatureDialog {
   pressed?: boolean;
 }
 
+/** A dialog that was left open on a part when another came on screen. */
+export interface PartDraft {
+  dialog: FeatureDialog;
+  /** Where the rollback bar stood: a new feature goes in there. */
+  bar: string | null;
+}
+
 /** The features of the open part (`slices/partFeatures.ts`). */
 export interface PartFeatures {
   /** The feature the rollback bar stands after: `""` before the first, null at the end. */
@@ -296,6 +308,8 @@ export interface PartFeatures {
   rolled: PartShape | null;
   rolling: boolean;
   dialog: FeatureDialog | null;
+  /** Unsaved features of the parts that are not on screen, by the part's id. They are back when it is. */
+  drafts: Readonly<Record<string, PartDraft>>;
   /** The kinds of feature the document takes; null until asked. */
   kinds: DeepReadonly<schema.PartHelpTopic[]> | null;
   readKinds(): Promise<void>;
@@ -315,6 +329,10 @@ export interface PartFeatures {
   /** Writes it as one step. False, with the reason in the dialog, when it was refused. */
   acceptDialog(force?: boolean): Promise<boolean>;
   closeDialog(): void;
+  /** Brings a stale dialog up to the part as it is now, and tries it on that. */
+  reapplyDialog(): void;
+  /** Tells the session which parts there are unsaved features on, so that an agent that edits one is told. */
+  tellDrafts(): Promise<void>;
   /** One edit of the open part as one step of the history; `force` writes it even if it breaks features. */
   change(title: string, ops: readonly Record<string, unknown>[], label: string, force?: boolean): Promise<boolean>;
   /** `after` is a feature's id, or `""` for the start. */
@@ -353,6 +371,8 @@ export interface PartsSlice extends PartFeatures {
   /** A change is on its way to the session. */
   busy: boolean;
   problem: PartProblem | null;
+  /** What steps of the history did to parts, as the page saw it, by step (`step:4`): `pages/parts/coedit.ts`. */
+  seen: SeenSteps;
   /** Reads the list and the open document again. */
   refresh(): Promise<void>;
   show(id: string): void;

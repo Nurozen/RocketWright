@@ -13,6 +13,13 @@ export const MIRROR_RESOURCES = {
   runs: "rw://runs/index",
 } as const satisfies Partial<Record<SnapshotKey, string>>;
 
+/**
+ * The parts being written to (`PartWriting[]`). A sidecar need not have it:
+ * the snapshot then has no `writing`, and what was being written when a
+ * sidecar went away is not said to be still.
+ */
+export const WRITING_RESOURCE = "rw://project/writing";
+
 export type MirrorKey = keyof typeof MIRROR_RESOURCES;
 export const MIRROR_KEYS = Object.keys(MIRROR_RESOURCES) as MirrorKey[];
 

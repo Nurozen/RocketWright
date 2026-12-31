@@ -82,7 +82,7 @@ describe("a dialog", () => {
     expect(parts().dialog).toMatchObject({ made: "f10", values: { edges: [{ edge: "Slab/ex01" }] } });
   });
 
-  it("follows the part when it is changed elsewhere, and closes when its feature is gone", async () => {
+  it("follows the part when it is changed elsewhere and nothing was typed, and closes when its feature is gone", async () => {
     const { parts, part } = await open();
     await parts().editFeature("f5");
     await wait(20);
@@ -90,18 +90,56 @@ describe("a dialog", () => {
     await parts().refresh();
     await wait(50);
     expect(parts().dialog!.base!.meshes[0]!.key).toBe("slab8");
-    // Its own fields too, but for those the person has changed.
-    parts().setField("radius", "2 mm");
-    part.edit({ ops: [{ op: "change_feature", feature: "f5", set: { radius: "3 mm", overflow: "roll_past" } }], label: "agent" });
-    await parts().refresh();
-    expect(parts().dialog!.values).toMatchObject({ radius: "2 mm", overflow: "roll_past" });
-    parts().setField("radius", "3 mm");
+    // Its own fields too.
     part.edit({ ops: [{ op: "change_feature", feature: "f5", set: { radius: "1 mm" } }], label: "agent" });
     await parts().refresh();
     expect(parts().dialog!.values).toMatchObject({ radius: "1 mm" });
     part.edit({ ops: [{ op: "delete_feature", feature: "f5" }], label: "agent" });
     await parts().refresh();
     expect(parts().dialog).toBeNull();
+  });
+
+  it("goes out of date when the part is changed under something typed, and tries and writes nothing until it is re-applied", async () => {
+    const { parts, part, edits } = await open();
+    await parts().editFeature("f5");
+    parts().setField("radius", "2 mm");
+    await wait(200);
+    part.edit({ ops: [{ op: "change_feature", feature: "f5", set: { radius: "3 mm", overflow: "roll_past" } }], label: "agent" });
+    await parts().refresh();
+    const asked = edits().length;
+    expect(parts().dialog).toMatchObject({ stale: true, base: null, result: null, values: { radius: "2 mm" } });
+    parts().setField("radius", "2.5 mm");
+    expect(await parts().acceptDialog()).toBe(false);
+    await wait(200);
+    expect(edits()).toHaveLength(asked);
+
+    // Re-applied it takes what the other changed, but for what the person typed over.
+    parts().reapplyDialog();
+    await wait(50);
+    expect(parts().dialog).toMatchObject({ stale: false, asking: false, values: { radius: "2.5 mm", overflow: "roll_past" }, result: { bodies: 1 } });
+    expect(await parts().acceptDialog()).toBe(true);
+    expect(part.features.find((f) => f.id === "f5")!.fields).toMatchObject({ radius: "2.5 mm", overflow: "roll_past" });
+  });
+
+  it("is up to date again when the other's change is taken back, and is a new feature when its own was deleted", async () => {
+    const { parts, part } = await open();
+    await parts().editFeature("f5");
+    parts().setField("radius", "2 mm");
+    const doc = part.doc;
+    const before = doc();
+    part.edit({ ops: [{ op: "delete_feature", feature: "f5" }], label: "agent" });
+    await parts().refresh();
+    expect(parts().dialog).toMatchObject({ stale: true, feature: "f5" });
+    part.doc = () => before;
+    await parts().refresh();
+    expect(parts().dialog).toMatchObject({ stale: false, feature: "f5", values: { radius: "2 mm" } });
+    part.doc = doc;
+    await parts().refresh();
+    parts().reapplyDialog();
+    await wait(50);
+    expect(parts().dialog).toMatchObject({ stale: false, feature: null, name: "Rounded edge", values: { radius: "2 mm" } });
+    expect(await parts().acceptDialog()).toBe(true);
+    expect(part.features.at(-1)).toMatchObject({ kind: "fillet", name: "Rounded edge", fields: { radius: "2 mm" } });
   });
 
   it("is not opened for a kind that needs what it cannot ask for", async () => {

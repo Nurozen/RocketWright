@@ -10,6 +10,8 @@ import type { FeatureDialog as Dialog } from "../../state/types.ts";
 import { displayUnit, toSource } from "../../ui/fields/units.ts";
 import { overlayOpen } from "../assembly/partOps.ts";
 import { formProblems, isRequired, refKey, refsOf, refTarget, shownFields, shownNumber, type Choice, type FormField, type Ref } from "./featureForm.ts";
+import { beyondReach } from "../../state/slices/partFeatures.ts";
+import { byAgent, stepsOn } from "./coedit.ts";
 import { explain } from "./featureText.ts";
 import { kindIcon, type PartDoc } from "./model.ts";
 import { inUnits } from "./partUnits.ts";
@@ -98,6 +100,7 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
   const why = said === null ? null : <Why text={text} fix={atField ? said.fix : null} use={(field, value) => actions().setField(field, value)} />;
   const lost = new Set((said?.lost ?? []).map((l) => `${l.kind} ${l.name}`));
   const missing = Object.keys(problems).length > 0;
+  const { stale } = dialog;
   const ready = !missing && said === null && Object.keys(wrong).length === 0;
   return (
     <section
@@ -109,7 +112,7 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
       data-testid="parts.dialog"
       data-kind={dialog.kind}
       data-feature={dialog.feature ?? undefined}
-      data-state={dialog.asking ? "trying" : missing ? "incomplete" : ready ? "ready" : "failed"}
+      data-state={stale ? "stale" : dialog.asking ? "trying" : missing ? "incomplete" : ready ? "ready" : "failed"}
     >
       <header className="rw-feature-dialog__head">
         <Icon name={kindIcon(dialog.kind)} size={20} />
@@ -119,10 +122,11 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
         <button type="button" className="rw-icon-button rw-feature-dialog__cancel" data-testid="parts.dialog.cancel" aria-label="Cancel" title="Cancel (Escape)" onClick={() => actions().closeDialog()}>
           <Icon name="close" size={16} />
         </button>
-        <button type="button" className="rw-feature-dialog__accept" data-testid="parts.dialog.accept" aria-label="Accept" title="Accept (Enter)" aria-disabled={busy ? true : undefined} onClick={() => void actions().acceptDialog()}>
+        <button type="button" className="rw-feature-dialog__accept" data-testid="parts.dialog.accept" aria-label="Accept" title="Accept (Enter)" aria-disabled={busy || stale ? true : undefined} onClick={() => void actions().acceptDialog()}>
           <Icon name={busy ? "spinner" : "check"} size={18} className={busy ? "rw-spin" : undefined} />
         </button>
       </header>
+      {stale && <Stale store={store} dialog={dialog} doc={doc} />}
       <div className="rw-feature-dialog__body">
         {shownFields(form, values).map((f) => (
           <Field key={f.key} store={store} field={f} value={values[f.key]} context={context} active={dialog.active === f.key} required={isRequired(form, values, f.key)} complaint={complaint(f)} lost={lost} missing={said?.lost ?? []}>
@@ -151,7 +155,7 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
         )}
       </div>
       <footer className="rw-feature-dialog__foot">
-        <button type="button" role="switch" className="rw-switch" data-testid="parts.dialog.preview" aria-checked={dialog.preview} onClick={() => actions().setPreview(!dialog.preview)}>
+        <button type="button" role="switch" className="rw-switch" data-testid="parts.dialog.preview" aria-checked={dialog.preview} disabled={stale} onClick={() => actions().setPreview(!dialog.preview)}>
           Preview
           {dialog.asking && !missing && <Icon name="spinner" size={14} className="rw-spin" label="Trying it" />}
           <span className="rw-switch__track" aria-hidden>
@@ -160,6 +164,36 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
         </button>
       </footer>
     </section>
+  );
+}
+
+/** The part became another while the dialog was open. What is in the dialog stays until the person says. */
+function Stale({ store, dialog, doc }: { store: AppStore; dialog: Dialog; doc: PartDoc }) {
+  const last = useAppState(store, (s) => stepsOn(s.project.snapshot?.history, dialog.part).at(-1));
+  const lost = dialog.feature !== null && !doc.features.some((f) => f.id === dialog.feature);
+  const parts = () => store.getState().parts;
+  const by = last !== undefined && byAgent(last) ? "The agent changed this part" : "This part changed";
+  const again = !beyondReach(dialog, doc);
+  return (
+    <div className="rw-feature-dialog__stale" role="alert" data-testid="parts.dialog.stale">
+      <Icon name="alert" size={18} />
+      <div>
+        <p>
+          <strong>Out of date.</strong> {by} while this was open
+          {!lost ? ". What you entered is kept." : again ? `, and ${dialog.name} is gone. What you entered can be made as a new feature.` : `, and ${dialog.name} is gone. It cannot be made again from here.`}
+        </p>
+        <span className="rw-feature-dialog__choices">
+          {again && (
+            <button type="button" className="rw-button" data-testid="parts.dialog.reapply" onClick={() => parts().reapplyDialog()}>
+              Re-apply
+            </button>
+          )}
+          <button type="button" className="rw-button rw-button--quiet" data-testid="parts.dialog.discard" onClick={() => parts().closeDialog()}>
+            Discard
+          </button>
+        </span>
+      </div>
+    </div>
   );
 }
 

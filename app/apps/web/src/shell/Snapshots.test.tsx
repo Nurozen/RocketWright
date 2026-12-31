@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+/** The project's copies beside the design history (R12.1): listed, and restored in one action. */
+import { MockRpc } from "@rw/contracts/mock";
+import { act } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RpcLike } from "../state/rpc.ts";
+import { createAppStore } from "../state/store.ts";
+import { byTestId as q, allByTestId as qa, renderInto, unmountAll } from "../testing/render.tsx";
+import { ConnectedShell } from "./ConnectedShell.tsx";
+
+afterEach(unmountAll);
+
+const COPIES = [
+  { id: "c2", ts: "2026-12-30T11:00:00Z", thread: "t1", step: 2 },
+  { id: "c1", ts: "2026-12-30T10:00:00Z", thread: "t1", step: null },
+];
+
+async function setup(list: () => Promise<unknown>) {
+  const store = createAppStore();
+  const snapshot = new MockRpc().snapshot();
+  const step = (seq: number, title: string) => ({ seq, id: `s${seq}`, title, tool: "model_patch", origin: "ui", ts: "2026-12-30T09:00:00Z", files: [] });
+  const show = (...titles: string[]) =>
+    store.setState((x) => ({ ...x, project: { ...x.project, projectId: "p", connection: "open", snapshot: { ...snapshot, history: { ...snapshot.history, steps: titles.map((t, i) => step(i + 1, t)) } } as never } }));
+  show("Body tube", "Fins");
+  const sent: { method: string; params: unknown }[] = [];
+  const client = {
+    call: (method: string, params: unknown) => {
+      sent.push({ method, params });
+      return method === "snapshot.list" ? list() : Promise.resolve({});
+    },
+    on: () => () => undefined,
+  } as unknown as RpcLike;
+  const onError = vi.fn<(message: string) => void>();
+  await renderInto(<ConnectedShell store={store} client={client} onError={onError} />);
+  return { show, onError, of: (method: string) => sent.filter((s) => s.method === method).map((s) => s.params) };
+}
+const click = (el: Element | null) => act(async () => (el as HTMLElement).click());
+
+describe("snapshots", () => {
+  it("are listed with the design history, newest first, and one press restores the project", async () => {
+    const { of } = await setup(() => Promise.resolve({ snapshots: COPIES }));
+    await click(q("history.snapshots"));
+    expect(qa("history.snapshot").map((s) => s.querySelector(".rw-snapshots__name")!.textContent)).toEqual(["After step 02 · Fins", "Before the first step"]);
+    const [restore] = qa("history.snapshot.restore");
+    expect(restore!.getAttribute("aria-label")).toBe("Restore the project as it was after step 02 · Fins");
+    await click(restore!);
+    await vi.waitFor(() => expect(of("snapshot.restore")).toEqual([{ projectId: "p", id: "c2" }]));
+    expect(q("history.snapshots-list")).toBeNull();
+    expect(of("history.restore")).toEqual([]);
+  });
+
+  it("are asked for again with each step, and closed by Escape", async () => {
+    let list = COPIES.slice(1);
+    const { show, of } = await setup(() => Promise.resolve({ snapshots: list }));
+    const asked = of("snapshot.list").length;
+    list = COPIES;
+    await act(async () => show("Body tube", "Fins", "Nose"));
+    expect(of("snapshot.list")).toHaveLength(asked + 1);
+    await click(q("history.snapshots"));
+    expect(qa("history.snapshot")).toHaveLength(2);
+    await act(async () => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
+    expect(q("history.snapshots-list")).toBeNull();
+  });
+
+  it("have no button where the session keeps none, and it is asked once", async () => {
+    const { show, of, onError } = await setup(() => Promise.reject(new Error("unknown tool snapshot_list")));
+    expect(q("history.snapshots")).toBeNull();
+    const asked = of("snapshot.list").length;
+    await act(async () => show("Body tube", "Fins", "Nose"));
+    expect(of("snapshot.list")).toHaveLength(asked);
+    expect(onError).not.toHaveBeenCalled();
+  });
+});

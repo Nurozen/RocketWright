@@ -13,6 +13,10 @@ export const GLYPH_BODIES = {
   redo: '<path d="M13 5l3.5 3.5L13 12"/><path d="M16.5 8.5H8a4.5 4.5 0 0 0 0 9h4"/>',
   /** Duplicate. */
   copy: '<rect x="7" y="7" width="9.5" height="9.5" rx="1.2"/><path d="M13 7V4.5A1 1 0 0 0 12 3.5H4.5a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1H7"/>',
+  /** The agent's: on what it made, and on its steps of the history. */
+  agent: '<path d="M10 2.8l6.2 3.6v7.2L10 17.2l-6.2-3.6V6.4z"/><circle cx="10" cy="10" r="1.2" fill="currentColor" stroke="none"/>',
+  /** The project as it was. */
+  history: '<path d="M3.6 8.2A6.8 6.8 0 1 1 3.4 12"/><path d="M3.2 4.6v3.8H7"/><path d="M10 6.6V10l2.4 1.6"/>',
   /** Rename. */
   pencil: '<path d="M4 16l1-4 8.5-8.5a2 2 0 0 1 3 3L8 15z"/><path d="M12 5l3 3"/>',
   trash: '<path d="M4 5.5h12M8 5.5V3.5h4v2M5.5 5.5l1 11h7l1-11"/>',

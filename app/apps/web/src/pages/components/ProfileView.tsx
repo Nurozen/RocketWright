@@ -8,17 +8,17 @@
  * `rw-draw` SVG stays the CLI and golden path.
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import * as THREE from "three/webgpu";
 import type { CheckReport, EvaluatedModel } from "@rw/contracts";
 import { formatLength } from "../assembly/inspector-model.ts";
 import { ADD_FIRST_PART, FIRST_PART_HINT, type DeepReadonly, type Units } from "../../state/index.ts";
-import { applyDetail, defaultDetailRegistry } from "../../detail/registry.ts";
-import { applyCuts, cutAttrs, type CutReport } from "../../viewport/cuts.ts";
-import { glbModelHash, loadAssemblyGlb, type GlbDeps } from "../../viewport/glb-source.ts";
+import { loadAssembly, PART_PATIENCE_MS, type UndrawnPart } from "../../viewport/assembly-model.ts";
+import { cutAttrs, type CutReport } from "../../viewport/cuts.ts";
+import { type GlbDeps } from "../../viewport/glb-source.ts";
 import { loadStudioEnvironment, STUDIO } from "../../viewport/lighting.ts";
-import { AssemblyModel, pickPart, type PartMeta } from "../../viewport/scene.ts";
+import { UndrawnParts, undrawnAttrs } from "../../viewport/UndrawnParts.tsx";
+import { pickPart, type AssemblyModel } from "../../viewport/scene.ts";
 import { cameraBasis, viewPose } from "../../viewport/views.ts";
 import {
   fitFrame,
@@ -220,6 +220,8 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
   const [glbHash, setGlbHash] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [cutReport, setCutReport] = useState<CutReport | null>(null);
+  const [undrawn, setUndrawn] = useState<UndrawnPart[]>([]);
+  const [reload, setReload] = useState(0);
   const live = useRef({ evaluated, onPick });
   live.current = { evaluated, onPick };
 
@@ -256,23 +258,16 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
     if (ev === null) return;
     void (async () => {
       try {
-        const glb = await loadAssemblyGlb(ev as EvaluatedModel, glbDeps);
-        const ab = glb.bytes.buffer.slice(glb.bytes.byteOffset, glb.bytes.byteOffset + glb.bytes.byteLength) as ArrayBuffer;
-        const gltf = await new GLTFLoader().parseAsync(ab, "");
-        const cuts = await applyCuts(gltf.scene);
-        if (!alive) return;
-        const meta: Record<string, PartMeta> = {};
-        for (const c of ev.components) meta[c.id] = { name: c.name, appearance: (c.appearance ?? null) as Exclude<PartMeta["appearance"], undefined>, parent: c.parent ?? null };
-        const m = new AssemblyModel(gltf.scene, meta, glbModelHash(glb.bytes));
-        m.cutReport = cuts;
-        setCutReport(cuts);
         // The same visual-only detail as the 3D viewport (M3.0, I13): bevelled tube ends (joint
         // lines), the clear bay with its folded chute, machined motor casing; facing this view.
-        if (ev.components.length > 0) {
-          const applied = applyDetail(m, ev.components as EvaluatedModel["components"], defaultDetailRegistry(), { showcase: showcaseFor(view) });
-          m.detailReport = applied.report;
-          m.onDispose(applied.dispose);
+        const { model: m, undrawn: rest, late } = await loadAssembly(ev as EvaluatedModel, glbDeps, { detail: { showcase: showcaseFor(view) }, patience: PART_PATIENCE_MS });
+        if (!alive) {
+          m.dispose();
+          return;
         }
+        void late?.then(() => alive && setReload((n) => n + 1));
+        setCutReport(m.cutReport);
+        setUndrawn(rest);
         engineRef.current?.setModel(m);
         setGlbHash(m.modelHash ?? ev.model_hash);
         setLoadError(null);
@@ -284,7 +279,7 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
       alive = false;
     };
     // The detail faces the view it is built for (a new view re-meshes once).
-  }, [modelHash, glbDeps, view]);
+  }, [modelHash, glbDeps, view, reload]);
 
   // The frame covers the model and the ghost so neither clips.
   const frame = useMemo(() => {
@@ -336,6 +331,7 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
       data-selected={selected ?? ""}
       data-ghost={overlay !== null && overlay.ghost.length > 0 ? "true" : "false"}
       {...cutAttrs(cutReport)}
+      {...undrawnAttrs(undrawn)}
       {...(loadError ? { "data-error": loadError } : {})}
     >
       <div className="rw-profile__grid" data-testid="vp.grid" aria-hidden />
@@ -375,6 +371,7 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
           {scaleLabel(frame)}
         </span>
       )}
+      <UndrawnParts parts={undrawn} />
       <OrientationCube view={view} />
     </div>
   );

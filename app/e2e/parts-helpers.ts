@@ -9,6 +9,7 @@
  * its measurements do not know: `real` tells a spec which it has.
  */
 import { expect, type Page } from "@playwright/test";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { makeProject } from "../../scripts/fixtures/night-launch-parts.ts";
@@ -23,11 +24,17 @@ export interface NightLaunch {
   stop(): Promise<void>;
 }
 
-export async function nightLaunch(): Promise<NightLaunch> {
+/** `place`: arguments of `rw part place`, one component each, put in before the app opens the project. */
+export async function nightLaunch(place: readonly (readonly string[])[] = []): Promise<NightLaunch> {
   const worker = process.env["RW_CAD_WORKER"] || join(dirname(process.env["RW_SIDECAR_BIN"] ?? join(REPO, "target/rw-doubles/rocketwright")), "rw-cad-worker-stand-in");
   if (!existsSync(worker)) throw new Error(`no CAD worker at ${worker}: run \`make bin-doubles\`, or set RW_CAD_WORKER`);
   const src = join(mkdtempSync(join(SCRATCH, "rw-e2e-parts-")), "Night launch");
   makeProject(src);
+  for (const args of place) {
+    const put = spawnSync(process.env["RW_SIDECAR_BIN"] ?? join(REPO, "target/rw-doubles/rocketwright"), ["-C", src, "part", "place", ...args], { env: { ...process.env, RW_CAD_WORKER: worker }, encoding: "utf8" });
+    // 1: it is in the rocket, and the check has something to say about it: that it is not built yet.
+    if (put.status !== 0 && put.status !== 1) throw new Error(`part place ${args.join(" ")}: ${put.stdout}${put.stderr}`);
+  }
   const aux = await auxProject(src, "Night launch", { RW_CAD_WORKER: worker });
   return {
     aux,

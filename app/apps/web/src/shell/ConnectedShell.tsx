@@ -24,6 +24,7 @@ import { wirePane } from "../embed/wiring.ts";
 import type { PaneBridge } from "../embed/bridge.ts";
 import { EmbedPane } from "../embed/EmbedPane.tsx";
 import { StartChatPrompt } from "../embed/StartChatPrompt.tsx";
+import { Snapshots, useProjectCopies } from "./Snapshots.tsx";
 import { defaultCompare, versionLabel } from "../pages/compare/model.ts";
 import { deleteAlso, deleteKeyTarget, isPartDeleteKey, overlayOpen } from "../pages/assembly/partOps.ts";
 import { PartDialogs } from "../pages/assembly/PartActions.tsx";
@@ -230,6 +231,20 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
         .finally(() => setReverting(false)),
     );
   };
+  const { copies, read: readCopies } = useProjectCopies(client, projectId, s.project.snapshot?.history.steps.at(-1)?.seq ?? null);
+  const restoreCopy = (id: string): void => {
+    if (client === null || projectId === null || reverting) return;
+    setReverting(true);
+    run(
+      settleForHistory(store, "revert")
+        .then(async (go) => {
+          if (!go) return;
+          await client.call("snapshot.restore", { projectId, id });
+          store.getState().ui.setCompare(null);
+        })
+        .finally(() => setReverting(false)),
+    );
+  };
   /** The target undo or redo move to now: the model rendered with the click can be a step behind what just settled. */
   const liveMove = (kind: "undo" | "redo") => (): string | null => shellModelFrom(store.getState(), now(), { checking: false }).undo?.[kind]?.id ?? null;
 
@@ -428,6 +443,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       revertLabel={model.currentStepId !== null && model.currentStepId !== model.shownStepId ? `Revert to ${versionLabel(model.currentStepId, snap)}` : null}
       headStepId={model.headStepId}
       historyExtra={slots?.historyExtra}
+      snapshots={<Snapshots copies={copies} steps={model.history} busy={reverting} onOpen={readCopies} onRestore={restoreCopy} />}
       {...(toolbar ? { toolbar } : {})}
       {...(slots?.nav !== undefined ? { navBody: slots.nav } : {})}
       {...(slots?.navAdd !== undefined ? { navAdd: slots.navAdd } : {})}

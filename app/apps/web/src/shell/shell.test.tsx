@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { buildIconModule, ICON_MODULE, readIconFiles } from "../../scripts/gen-icons.ts";
 import { parseCustomProperties } from "../../../../packages/ui/src/tokens.ts";
 import { Icon, ICON_NAMES } from "./Icon.tsx";
+import { HistoryStrip } from "./HistoryStrip.tsx";
 import { Header } from "./Header.tsx";
 import { BAR_PAGES, PLACEHOLDER_HEAD, PLACEHOLDER_SHELL, TOP_TABS, type BarPage, type CheckStatus } from "./model.ts";
 import { ShellApp } from "./ShellApp.tsx";
@@ -119,7 +120,13 @@ describe("BC0 polish (concept 01)", () => {
     expect(css).toMatch(/\.rw-step__name,\s*\.rw-step__date \{[^}]*overflow-wrap: anywhere;/);
     const narrow = /@container rw-steps \(max-width: 479\.98px\) \{[\s\S]*?\n\}\n/.exec(css)?.[0] ?? "";
     expect(narrow).toMatch(/\.rw-step__name,\s*\.rw-step__date \{[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
-    expect(css.replace(narrow, "")).not.toMatch(/\.rw-step__(name|date)[^{]*\{[^}]*text-overflow: ellipsis;/);
+    // Nor is there room for more than five steps: those keep one line each, and the strip scrolls.
+    const crowded = /\.rw-history__steps\[data-crowded="true"\] :is\(\.rw-step__name, \.rw-step__date\) \{[^}]*\}/.exec(css)?.[0] ?? "";
+    expect(crowded).toMatch(/white-space: nowrap;[^}]*text-overflow: ellipsis;/);
+    expect(css.replace(narrow, "").replace(crowded, "")).not.toMatch(/\.rw-step__(name|date)[^{]*\{[^}]*text-overflow: ellipsis;/);
+    const strip = (n: number) => renderToStaticMarkup(<HistoryStrip steps={Array.from({ length: n }, (_, i) => ({ id: `s${i}`, number: i + 1, name: "Step", date: "" }))} currentStepId={null} />);
+    expect(strip(5)).not.toContain("data-crowded");
+    expect(strip(6)).toContain('data-crowded="true"');
   });
 
   it("Check model: check-in-circle icon, live status text, and the issue count", () => {

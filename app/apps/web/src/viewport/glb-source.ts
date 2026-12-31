@@ -11,6 +11,7 @@
  * an empty project (R0.3a).
  */
 import type { EvaluatedModel } from "@rw/contracts";
+import type { PartShapes } from "./part-shapes.ts";
 
 export type GlbSource = "rw-wasm" | "contract-fixture" | "empty";
 
@@ -41,6 +42,8 @@ export const FIXTURE_GLB_PATH = "fixtures/contract-vehicle.glb";
 export interface GlbDeps {
   loadWasm: () => Promise<unknown>;
   fetchFixture: () => Promise<Uint8Array>;
+  /** The shapes of the project's custom parts (`assembly-model.ts`); without them each is a box of its size. */
+  parts?: PartShapes;
 }
 
 function isMesher(v: unknown): v is ModelMesher {
@@ -78,8 +81,9 @@ export async function loadAssemblyGlb(evaluated: EvaluatedModel | null, deps: Gl
 }
 
 /** Browser defaults: `@rw/rw-wasm`, and the fixture beside the bundle (http, never file://). */
-export function browserGlbDeps(base: string): GlbDeps {
+export function browserGlbDeps(base: string, parts?: PartShapes): GlbDeps {
   return {
+    ...(parts !== undefined ? { parts } : {}),
     loadWasm: async () => {
       const { loadRwWasm } = await import("@rw/rw-wasm");
       return loadRwWasm();

@@ -23,6 +23,7 @@ import type {
   RwRef,
   SimulateOut,
 } from "./types.ts";
+import type { PartWriting, ProjectCopy } from "./coedit.ts";
 import type {
   CfdDataset,
   CfdImportOut,
@@ -147,6 +148,8 @@ export interface ProjectSnapshot {
   history: HistoryListOut;
   runs: RunListOut;
   jobs: JobInfo[];
+  /** Custom parts that are being written to (the sidecar's `rw://project/writing`). Absent: the Session does not say. */
+  writing?: PartWriting[];
 }
 
 /** Keys of the snapshot replaced wholesale by a patch push. */
@@ -308,6 +311,16 @@ export interface RpcMethods {
   /** The sidecar's `part_help`: the kinds of feature, and the schema of one, which the Parts page draws its dialog from. */
   "part.help": { params: P & PartHelpIn; result: PartHelpOut };
   /**
+   * The parts this window holds unsaved changes to; the whole list each time,
+   * and none when the window goes. The sidecar's `part_draft` gets the parts
+   * of every window, so an agent's edit can be told a person is editing.
+   */
+  "part.draft": { params: P & { parts: string[] }; result: Record<string, never> };
+  /** The sidecar's `snapshot_list`: the copies taken before an agent's turn wrote, newest first. */
+  "snapshot.list": { params: P; result: { snapshots: ProjectCopy[] } };
+  /** The sidecar's `snapshot_restore`: every file as it is in the copy, as one step of the history. */
+  "snapshot.restore": { params: P & { id: string }; result: MutationOut };
+  /**
    * The sidecar's `import_file` into the open project. Reads any path in both
    * modes: an import only writes inside the project (D18).
    */
@@ -418,6 +431,9 @@ export const RPC_METHODS = [
   "part.measure",
   "part.names",
   "part.help",
+  "part.draft",
+  "snapshot.list",
+  "snapshot.restore",
   "import.file",
   "export.file",
   "export.preview",

@@ -1,8 +1,8 @@
 /**
  * Where the mesh of a custom part comes from: the CAD worker's, which the
  * sidecar keeps by the hash of the file and the app server hands out. rw-wasm
- * has no kernel and draws no part. Only the fetch is here; the assembly model
- * takes these in once a part can be placed in a rocket.
+ * has no kernel and draws no part. Only the fetch is here; `part-shapes.ts`
+ * finds the keys for the assembly model, the Parts page has them in its part.
  */
 import { decodePartMesh, PART_MESH_PATH, type PartMeshFile } from "@rw/contracts";
 

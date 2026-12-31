@@ -70,6 +70,8 @@ export interface AppShellProps {
   checkPanel?: CheckPanelModel | undefined;
   /** Rows below the history steps (compare result, run snapshots). */
   historyExtra?: ReactNode;
+  /** The project's copies, beside the history's Compare. */
+  snapshots?: ReactNode;
   comparing?: boolean;
   /** The Compare view is open (the strip's Compare shows pressed). */
   compareOpen?: boolean;
@@ -110,6 +112,7 @@ export function AppShell({
   agentCover,
   undoLocked = false,
   historyExtra,
+  snapshots,
   comparing = false,
   compareOpen = false,
   revertLabel = null,
@@ -180,6 +183,7 @@ export function AppShell({
         revertLabel={revertLabel}
         reverting={reverting}
         tagLabel={tagLabel}
+        snapshots={snapshots}
         {...(h.onTag ? { onTag: h.onTag } : {})}
         {...(h.onSelectStep ? { onSelectStep: h.onSelectStep } : {})}
         {...(h.onCompare ? { onCompare: h.onCompare } : {})}

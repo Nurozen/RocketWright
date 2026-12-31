@@ -25,6 +25,14 @@ export function stepMeta(step: Pick<SeedStep, "author" | "label">): Record<strin
   return { ...who[step.author], [META_LABEL]: step.label };
 }
 
+/** The stand-in's volumes are made up, so a step is not held to the one it expects of a kernel. */
+export function stepArguments(step: SeedStep, standIn: boolean): Record<string, unknown> {
+  const { expect } = step.arguments as { expect?: Record<string, unknown> };
+  if (!standIn || expect === undefined) return step.arguments;
+  const { volume_mm3: _, volume_within_pct: __, ...rest } = expect;
+  return { ...step.arguments, expect: rest };
+}
+
 export interface SeededParts {
   /** The parts were made up by the tests' stand-in worker, not built. */
   standIn: boolean;
@@ -58,9 +66,9 @@ export async function recordSeedSteps(seed: SurfaceSeed, dir: string, rw: string
   const sidecar = new SidecarClient();
   await sidecar.start({ projectDir: dir, bin: rw, stderr: "ignore" });
   try {
-    if (seed.parts === true) await partsBuilt(sidecar);
+    const { standIn } = seed.parts === true ? await partsBuilt(sidecar) : { standIn: false };
     for (const step of seed.steps ?? []) {
-      const out = await call<{ applied?: boolean; refused?: unknown }>(sidecar, step.tool, step.arguments, stepMeta(step));
+      const out = await call<{ applied?: boolean; refused?: unknown }>(sidecar, step.tool, stepArguments(step, standIn), stepMeta(step));
       // A refused edit is an ordinary answer, and a seed that lost a step would show another history.
       if (out.applied === false) throw new Error(`seed: "${step.label}" was refused: ${JSON.stringify(out.refused)}`);
     }

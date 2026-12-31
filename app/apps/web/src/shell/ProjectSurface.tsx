@@ -41,6 +41,7 @@ import { createAppStore, useAppState } from "../state/store.ts";
 import { restoredViewOptions, viewOptionsOf } from "../state/slices/ui.ts";
 import { browserGlbDeps } from "../viewport/glb-source.ts";
 import { browserKernelMeshDeps } from "../viewport/kernel-source.ts";
+import { projectPartShapes } from "../viewport/part-shapes.ts";
 import { ConnectedShell, type PageSlots } from "./ConnectedShell.tsx";
 import type { CommandHandlers } from "./commands.ts";
 import type { ProjectMenuModel } from "./model.ts";
@@ -177,13 +178,13 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   }, [sidecar, onSidecarState]);
   useEffect(() => () => onSidecarState?.(null), [onSidecarState]);
 
-  const glbDeps = useMemo(() => browserGlbDeps(import.meta.env.BASE_URL), []);
+  const meshDeps = useMemo(browserKernelMeshDeps, []);
+  const glbDeps = useMemo(() => browserGlbDeps(import.meta.env.BASE_URL, projectPartShapes(client, projectId, httpBase, meshDeps)), [client, projectId, httpBase, meshDeps]);
   const assembly = useMemo(() => assemblySlots(store, glbDeps, client, httpBase), [store, glbDeps, client, httpBase]);
   const [componentsUi] = useState(createComponentsUi);
   const [previewUi] = useState(() => createPreviewUi());
   const components = useMemo(() => componentsSlots(store, client, glbDeps, componentsUi), [store, client, glbDeps, componentsUi]);
   const [partsUi] = useState(createPartsUi);
-  const meshDeps = useMemo(browserKernelMeshDeps, []);
   const parts = useMemo(() => partsSlots(store, partsUi, httpBase, meshDeps), [store, partsUi, httpBase, meshDeps]);
   const [configurationsUi] = useState(createConfigurationsUi);
   const configurations = useMemo(() => configurationsSlots(store, client, configurationsUi), [store, client, configurationsUi]);
@@ -252,7 +253,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
               : p === "propulsion-sim"
                 ? { nav: propsim.nav, navAdd: propsim.navAdd }
                 : p === "parts"
-                  ? { railNav: parts.railNav, toolbar: parts.toolbar }
+                  ? { railNav: parts.railNav, toolbar: parts.toolbar, agentExtra: parts.agentExtra }
                   : null;
   const renderPage = (p: PageId) =>
     p === "assembly"

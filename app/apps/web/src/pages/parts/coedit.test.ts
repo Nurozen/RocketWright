@@ -1,0 +1,79 @@
+import type { PartStepRecord } from "@rw/contracts";
+import { describe, expect, it } from "vitest";
+import { agentMarks, agentWriting, changesBetween, expectedText, measuredText, newProblems, noticed, type Step } from "./coedit.ts";
+import { plate } from "./fixtures.ts";
+
+const step = (seq: number, origin: Step["origin"], over: Partial<Step> = {}): Step => ({ seq, id: `s${seq}`, ts: "", origin, title: `Step ${seq}`, files: [{ path: "parts/plate.part.toml", status: seq === 1 ? "A" : "M" }], model_hash: "", metrics: {} as never, ...over });
+const did = (...features: PartStepRecord["features"]): { parts: PartStepRecord[] } => ({ parts: [{ part: "plate", features }] });
+const history = (...steps: Step[]) => ({ steps, revisions: [] });
+const doc = plate();
+const marks = (...steps: Step[]) => Object.fromEntries(agentMarks(history(...steps), "plate", {}, doc.features));
+
+describe("whose a feature is", () => {
+  it("is the agent's for every feature of a part only the agent has touched, whether or not its steps say what they did", () => {
+    expect(marks(step(1, "mcp"), step(2, "mcp"))).toEqual({ f1: "made", f4: "made", f5: "made" });
+    expect(marks(step(1, "ui"))).toEqual({});
+  });
+
+  it("is nobody's to tell once two have written and one did not say what", () => {
+    expect(marks(step(1, "mcp"), step(2, "ui"))).toEqual({});
+    expect(marks(step(1, "ui"), step(2, "mcp"))).toEqual({});
+    // What was said before still holds for those the unsaid step's own author had.
+    expect(marks(step(1, "ui"), step(2, "mcp", did({ id: "f5", name: "", change: "added" })), step(3, "mcp"))).toEqual({ f5: "made" });
+  });
+
+  it("is the last one's to change it; a feature that only moved or came out otherwise keeps its owner", () => {
+    const made = step(2, "mcp", did({ id: "f5", name: "", change: "added" }, { id: "f4", name: "", change: "changed" }, { id: "f1", name: "", change: "rebuilt" }));
+    expect(marks(step(1, "ui"), made)).toEqual({ f4: "changed", f5: "made" });
+    expect(marks(step(1, "ui"), made, step(3, "ui", did({ id: "f5", name: "", change: "changed" }, { id: "f4", name: "", change: "moved" })))).toEqual({ f4: "changed" });
+  });
+
+  it("does not count another part's steps, nor a fill", () => {
+    expect(marks(step(1, "ui"), step(2, "mcp", { files: [{ path: "parts/ring.part.toml", status: "A" }] }), step(3, "watcher", { kind: "fill" }))).toEqual({});
+    expect(marks(step(1, "mcp"), step(2, "ui", { kind: "fill" }))).toEqual({ f1: "made", f4: "made", f5: "made" });
+  });
+});
+
+describe("what the page sees an agent do", () => {
+  const now = plate({ revision: "r2", features: [{ ...doc.features[0]!, status: "failed", message: "broke" }, { ...doc.features[1]!, status: "suppressed" }, { id: "f9", name: "Hole", kind: "hole", status: "ok", fields: {} }] as never });
+
+  it("is what was added, changed, switched off and deleted, not what broke by it", () => {
+    expect(changesBetween(doc, now)).toEqual([
+      { id: "f4", name: "Slab", change: "changed" },
+      { id: "f9", name: "Hole", change: "added" },
+      { id: "f5", name: "Rounded edge", change: "deleted" },
+    ]);
+  });
+
+  it("goes under its last step, without what the page changed after it, and is nothing when somebody else wrote too", () => {
+    const was = { doc, seq: 1 };
+    const seen = { "step:4": { part: "plate", features: [{ id: "f4", name: "Slab", change: "changed" as const }] } };
+    expect(noticed(was, now, history(step(1, "ui"), step(2, "mcp"), step(3, "mcp"), step(4, "ui")), seen)).toMatchObject({ step: 3, record: { features: [{ id: "f9" }, { id: "f5" }] } });
+    expect(noticed(was, now, history(step(1, "ui"), step(2, "mcp"), step(3, "cli")), {})).toBeNull();
+    expect(noticed(was, now, history(step(1, "ui"), step(2, "ui")), {})).toBeNull();
+    // The session says it itself.
+    expect(noticed(was, now, history(step(1, "ui"), step(2, "mcp", did())), {})).toBeNull();
+  });
+
+  it("has the problems that were not there before", () => {
+    const problem = (message: string) => ({ code: "RW-W153", severity: "warning", message, path: "/features/f4" }) as never;
+    expect(newProblems(plate({ diagnostics: [problem("old")] }), plate({ diagnostics: [problem("old"), problem("new")] }))).toEqual([problem("new")]);
+  });
+});
+
+describe("in words", () => {
+  const numbers = { bodies: 2, volume_mm3: 6400, area_mm2: 1, center_mm: [0, 0, 0], min_mm: [-10, 0, 0], max_mm: [30, 40, 4] } as never;
+  it("measures what was expected, in the project's units", () => {
+    const expect_ = { bodies: 2, size_mm: [40, 40, 4], min_mm: [-10, 0, 0] } as never;
+    expect(expectedText(expect_, "mm")).toBe("2 bodies · 40 × 40 × 4 mm · from (-10, 0, 0) mm");
+    expect(measuredText(numbers, expect_, "mm")).toBe("2 bodies · 6400 mm³ · 40 × 40 × 4 mm · from (-10, 0, 0) mm");
+    expect(expectedText({ volume_mm3: 6400 }, "cm")).toBe("about 6.4 cm³");
+    expect(measuredText({ ...(numbers as object), bodies: 0 } as never, null, "mm")).toBe("0 bodies");
+  });
+
+  it("names nobody but an agent on this very part as writing", () => {
+    expect(agentWriting(undefined, "plate")).toBe(false);
+    expect(agentWriting([{ part: "plate", origin: "mcp" }], "plate")).toBe(true);
+    expect(agentWriting([{ part: "plate", origin: "ui" }, { part: "ring", origin: "mcp" }], "plate")).toBe(false);
+  });
+});

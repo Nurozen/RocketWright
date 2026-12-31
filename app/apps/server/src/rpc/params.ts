@@ -103,6 +103,9 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
   "part.help": { projectId: true, topic: true },
+  "part.draft": { projectId: true, parts: true },
+  "snapshot.list": { projectId: true },
+  "snapshot.restore": { projectId: true, id: true },
   "import.file": { projectId: true, path: true, kind: true, dry_run: true },
   "export.file": EXPORT_FILE_FIELDS,
   // `path`, `allow_outside`, `dry_run` and `approved` are taken and dropped, so the page can send its dry-run request as it is.
@@ -499,4 +502,11 @@ export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
 export function partHelpArgs(p: JsonObject): schema.PartHelpIn {
   const topic = optStr(p, "topic");
   return topic === undefined ? {} : { topic };
+}
+
+/** `part.draft` params: the ids of parts, or none. */
+export function partDraftArgs(p: JsonObject): { parts: string[] } {
+  const parts = p.parts;
+  if (!Array.isArray(parts) || !parts.every((x) => typeof x === "string" && x !== "")) throw new RpcFail("invalid_params", "parts: expected an array of part ids");
+  return { parts: parts as string[] };
 }

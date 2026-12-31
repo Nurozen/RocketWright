@@ -19,17 +19,15 @@
  * Visual tier (I13): pictures only.
  */
 import type { EvaluatedModel } from "@rw/contracts";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as THREE from "three/webgpu";
-import { applyDetail, defaultDetailRegistry } from "../detail/registry.ts";
 import { fitCamera, FRAMING_PRESETS, presetPose, type FramingPreset } from "../detail/framing.ts";
 import type { Vec3 } from "../detail/types.ts";
-import { applyCuts } from "../viewport/cuts.ts";
-import { glbModelHash, loadAssemblyGlb, type GlbDeps } from "../viewport/glb-source.ts";
+import { loadAssembly } from "../viewport/assembly-model.ts";
+import { type GlbDeps } from "../viewport/glb-source.ts";
 import { loadStudioEnvironment, STUDIO } from "../viewport/lighting.ts";
 import { BODY_TO_YUP_RX } from "../viewport/probe.ts";
 import { StudioFloor } from "../viewport/productStage.ts";
-import { AssemblyModel, type PartMeta } from "../viewport/scene.ts";
+import type { AssemblyModel } from "../viewport/scene.ts";
 
 export type ThumbVariant = "tree" | "card" | "snap";
 
@@ -69,6 +67,16 @@ export function thumbSubject(model: AssemblyModel, id: string): string[] {
   if (!part.look.clear) return [id];
   const riders = [...model.plan.follows].filter(([, host]) => host === id).map(([rider]) => rider);
   return [id, ...riders.filter((r) => r !== id)];
+}
+
+/**
+ * Whether the picture for a key would be of the real thing. A custom part
+ * whose shape is not at hand has a box, or nothing, in the model; pictures are
+ * kept under the model's hash, so one with that in it would stay.
+ */
+export function isWhole(model: AssemblyModel, id: string, variant: ThumbVariant, undrawn: ReadonlySet<string>): boolean {
+  if (undrawn.size === 0) return true;
+  return variant !== "snap" && !undrawn.has(id) && model.parts.get(id)?.look.clear !== true;
 }
 
 /**
@@ -360,21 +368,15 @@ export async function bakeThumbnails(
   let model: AssemblyModel | null = null;
   const done: string[] = [];
   try {
-    const glb = await loadAssemblyGlb(evaluated, glbDeps);
-    if (glb.source !== "rw-wasm") return [];
-    const ab = glb.bytes.buffer.slice(glb.bytes.byteOffset, glb.bytes.byteOffset + glb.bytes.byteLength) as ArrayBuffer;
-    const gltf = await new GLTFLoader().parseAsync(ab, "");
-    const cuts = await applyCuts(gltf.scene);
-    const meta: Record<string, PartMeta> = {};
-    for (const c of evaluated.components) meta[c.id] = { name: c.name, appearance: c.appearance ?? null, parent: c.parent ?? null };
-    model = new AssemblyModel(gltf.scene, meta, glbModelHash(glb.bytes));
-    model.cutReport = cuts;
-    const applied = applyDetail(model, evaluated.components, defaultDetailRegistry());
-    model.onDispose(applied.dispose);
+    const loaded = await loadAssembly(evaluated, glbDeps);
+    model = loaded.model;
+    if (loaded.source !== "rw-wasm") return [];
+    const undrawn = new Set(loaded.undrawn.map((p) => p.id));
     model.apply({ explode: 0, hidden: [], showInternals: false, section: false });
     for (const key of keys) {
       if (isCancelled()) break;
       const { id, variant } = parseThumbKey(key);
+      if (!isWhole(model, id, variant, undrawn)) continue;
       const png = await r.render(model, id, variant);
       if (png === null) continue;
       done.push(key);

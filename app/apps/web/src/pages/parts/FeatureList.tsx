@@ -8,6 +8,7 @@ import { Icon } from "../../shell/Icon.tsx";
 import { NO_RAIL_MATCHES } from "../../shell/railSearch.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { Menu } from "../../ui/Menu.tsx";
+import { useAgentWork } from "./AgentSteps.tsx";
 import { explain } from "./featureText.ts";
 import { barMenu, featureMenu } from "./featureMenu.tsx";
 import { kindIcon, kindLabel, matchingFeatures, type PartDoc, type PartFeature } from "./model.ts";
@@ -26,6 +27,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
   const bar = useAppState(store, (s) => s.parts.bar);
   const rolling = useAppState(store, (s) => s.parts.rolling);
   const { madeBy, overBy, renaming } = usePartsUi(ui);
+  const { marks } = useAgentWork(store, doc);
   const [query, setQuery] = useState<string | null>(null);
   const [failing, setFailing] = useState(false);
   const [barChosen, setBarChosen] = useState(false);
@@ -54,8 +56,8 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
     if (about !== null) list.current?.querySelector('[data-editing="true"], [data-draft="true"]')?.scrollIntoView?.({ block: "nearest" });
   }, [about]);
 
-  /** How many features stand above the bar. While a dialog is open the part is shown up to its feature. */
-  const above = dialog !== null && dialog.feature !== null ? features.findIndex((f) => f.id === dialog.feature) + 1 : bar === null ? features.length : features.findIndex((f) => f.id === bar) + 1;
+  /** How many features stand above the bar. While a dialog is open the part is shown up to its feature, and while that is out of date, whole. */
+  const above = dialog?.stale === true ? features.length : dialog !== null && dialog.feature !== null ? features.findIndex((f) => f.id === dialog.feature) + 1 : bar === null ? features.length : features.findIndex((f) => f.id === bar) + 1;
   const rollToRow = (n: number): void => parts().rollTo(n >= features.length ? null : n <= 0 ? "" : features[n - 1]!.id);
 
   const { drag, start, dragged } = useRowDrag<string>({
@@ -221,7 +223,8 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
           const at = features.indexOf(f);
           const rolled = at >= above;
           const said = f.status === "failed" && doc !== null ? failure(f, doc) : null;
-          const title = `${f.name} · ${kindLabel(f.kind)}${said !== null ? ` · ${said}` : f.status === "suppressed" ? " · switched off" : rolled ? " · switched off by the rollback bar" : ""}`;
+          const mark = marks.get(f.id);
+          const title = `${f.name} · ${kindLabel(f.kind)}${mark === undefined ? "" : mark === "made" ? " · made by the agent" : " · changed by the agent"}${said !== null ? ` · ${said}` : f.status === "suppressed" ? " · switched off" : rolled ? " · switched off by the rollback bar" : ""}`;
           const row = (
             <li
               key={f.id}
@@ -237,6 +240,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
               data-kind={f.kind}
               data-status={f.status}
               data-rolled={rolled ? "true" : undefined}
+              data-agent={mark}
               data-editing={dialog?.feature === f.id ? "true" : undefined}
               data-over={overBy === f.id ? "true" : undefined}
               data-made={madeBy.includes(f.id) ? "true" : undefined}
@@ -263,12 +267,19 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
                 </span>
               )}
               {f.status === "failed" && <Icon name="alert" size={14} className="rw-feature-row__alert" />}
+              {!folded && mark !== undefined && <Icon name="agent" size={16} className="rw-feature-row__agent" />}
             </li>
           );
           return at === above - 1 ? [row, barRow, draftRow] : [row];
         })}
       </ul>
       {!folded && doc !== null && features.length === 0 && dialog === null && <p className="rw-rail__empty">No features yet.</p>}
+      {!folded && marks.size > 0 && (
+        <p className="rw-parts-rail__legend" data-testid="parts.features.legend">
+          <Icon name="agent" size={16} className="rw-feature-row__agent" />
+          {[...marks.values()].includes("changed") ? "Made or changed by agent" : "Made by agent"}
+        </p>
+      )}
       {!folded && features.length > 0 && shown.length === 0 && <p className="rw-rail__empty">{NO_RAIL_MATCHES}</p>}
       <Menu
         open={menu !== null && (menu.of === BAR || menuOf !== null)}

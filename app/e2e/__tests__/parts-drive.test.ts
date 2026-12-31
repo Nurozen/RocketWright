@@ -1,7 +1,7 @@
 /** The `s-parts-*` drives refuse to capture a page that is not in the state their surface describes. */
 import { describe, expect, it } from "vitest";
 import type { DriveContext } from "../capture/hooks.ts";
-import { openPart, requireParts, requireTooLarge, type DialogState, type PartsState } from "../capture/surfaces/parts.ts";
+import { openPart, requireAgentWork, requireParts, requireTooLarge, type AgentWork, type DialogState, type PartsState } from "../capture/surfaces/parts.ts";
 import { surfaceScript } from "../bar/visual.ts";
 
 const right: PartsState = {
@@ -58,7 +58,26 @@ describe("a Parts drive", () => {
     for (const [change, says] of wrong) expect(() => requireTooLarge({ ...dialog, ...change }, "radius", "1.5 mm"), says).toThrow(says);
   });
 
-  it("exists for the part studio and the fillet dialog", () => {
+  it("holds the agent's surface to whose each step and feature is, and to the card's two rows", () => {
+    const steps = [
+      { title: "Move the wire hole", agent: false },
+      { title: "Cut four flats", agent: true },
+    ];
+    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body" } }] };
+    const need = { marked: ["Flats"], steps };
+    expect(() => requireAgentWork(work, need)).not.toThrow();
+    const wrong: [Partial<AgentWork>, string][] = [
+      [{ history: steps.map((s) => ({ ...s, agent: false })) }, "the history ends with Move the wire hole, Cut four flats, not"],
+      [{ marked: [] }, "marked as the agent's are none"],
+      [{ marked: ["Flats", "Tube"] }, "marked as the agent's are Flats, Tube"],
+      [{ cards: [] }, "the newest step card is missing"],
+      [{ cards: [{ title: "Cut four flats", rows: { measured: "1 body" } }] }, "does not say what was expected"],
+    ];
+    for (const [change, says] of wrong) expect(() => requireAgentWork({ ...work, ...change }, need), says).toThrow(says);
+  });
+
+  it("exists for the part studio, the fillet dialog and the agent's work", () => {
+    expect(surfaceScript("s-parts-agent")).not.toBeNull();
     expect(surfaceScript("s-parts-studio")).not.toBeNull();
     expect(surfaceScript("s-parts-fillet")).not.toBeNull();
   });

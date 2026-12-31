@@ -65,10 +65,12 @@ export interface PartPickingProps {
   host: RefObject<HTMLDivElement | null>;
   /** A new object with each frame drawn, so the overlay follows the camera. */
   frame: unknown;
+  /** What the agent has made or changed since a person last changed the part. */
+  agent: readonly string[];
   actions: MenuActions;
 }
 
-export function PartPicking({ store, ui, entry, doc, model, view, host, frame, actions }: PartPickingProps) {
+export function PartPicking({ store, ui, entry, doc, model, view, host, frame, agent, actions }: PartPickingProps) {
   const hover = useHover(ui);
   const { section, filter, box } = usePartsUi(ui);
   const chosen = useAppState(store, (s) => s.parts.picks);
@@ -80,9 +82,10 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   /** What the dialog's field takes; null when anything can be picked. */
   const takes = useMemo((): readonly TopoKind[] | null => {
     if (dialog === null) return null;
+    if (dialog.stale) return [];
     const field = dialog.form.fields.find((f) => f.key === dialog.active);
     return field?.type === "refs" ? KINDS.filter((k) => field.takes.includes(k)) : [];
-  }, [dialog?.form, dialog?.active]);
+  }, [dialog?.form, dialog?.active, dialog?.stale]);
   const units = useAppState(store, (s) => s.ui.units);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; hover: Hover | null } | null>(null);
@@ -272,6 +275,15 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     const { index, words } = model.drawn ?? model;
     return topoOf(index, "face").filter((t) => words.of(t).maker === feature);
   }, [model, feature]);
+
+  // A feature that is chosen says more than whose it is.
+  const lit = agent.length === 0 || dialog !== null || (feature !== null && !agent.includes(feature)) ? "" : agent.join();
+  useEffect(() => {
+    if (model === null) return;
+    const mine = new Set(lit === "" ? [] : lit.split(","));
+    model.scene.made.set("agent", mine.size === 0 ? [] : topoOf(model.index, "face").filter((t) => mine.has(model.words.of(t).maker ?? "")));
+    view.current?.invalidate();
+  }, [model, lit, view]);
 
   // The colours on the part itself.
   useEffect(() => {
