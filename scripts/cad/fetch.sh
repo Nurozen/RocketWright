@@ -3,6 +3,8 @@
 # third_party/solidcraft/src/. Nothing of it is committed.
 #
 #   scripts/cad/fetch.sh
+#   scripts/cad/fetch.sh --range v0.77.0 v0.78.0   what upstream did between two
+#                                                  releases (below); src/ stays
 #
 # Steps: fetch the commit in third_party/solidcraft/PIN and check its commit
 # and tree ids (git checks every object against them); write out only the
@@ -21,6 +23,22 @@
 # fresh fetch. It also means cargo cannot see a changed patch, so when the key
 # differs from the one the target folder was last used with, this script
 # deletes the upstream crates' fingerprints there and cargo rebuilds them.
+#
+# --range: for whoever moves the pin (docs/dev/cad-kernel-sync.md). Upstream
+# writes why a result or the file format changed into a file of its own, in a
+# folder named pending/, and deletes those files when it cuts a release, so they
+# are only in the commits between two tags. This fetches the whole history
+# without file contents (minutes and about 200 MB the first time) into
+# third_party/solidcraft/upstream/git, a bare repository, then the contents that
+# are needed, and writes in third_party/solidcraft/upstream/<from>..<to>/:
+#   commits.txt    each commit that touched a kept path, newest first
+#   pending/       the files deleted from a pending/ folder on the way, under
+#                  their own paths, as they last were
+#   still-pending/ those still there at <to>: in that release, and not folded
+#   files.txt      kept and ported (PORTED.toml) files that differ, with counts
+#   diff.patch     the same as one patch, all but the lock files
+#   rust-toolchain.toml   upstream's at <to>
+# upstream/ is ignored by git, like src/, and none of it may be committed.
 #
 # Settings:
 #   RW_SOLIDCRAFT_GIT   fetch from this URL in place of the PIN's (a mirror, or
@@ -41,6 +59,16 @@ TARGET="${CARGO_TARGET_DIR:-$REPO/cad/target}"
 MTIME=202001010000.00
 # Raise when this script changes what it writes for the same PIN and patches.
 LAYOUT=1
+
+RANGE=()
+case "${1:-}" in
+  '') [[ $# -eq 0 ]] || { echo "usage: $0 [--range <from tag> <to tag>]" >&2; exit 2; } ;;
+  --range)
+    [[ $# -eq 3 ]] || { echo "usage: $0 [--range <from tag> <to tag>]" >&2; exit 2; }
+    RANGE=("$2" "$3")
+    ;;
+  *) echo "usage: $0 [--range <from tag> <to tag>]" >&2; exit 2 ;;
+esac
 
 say() { printf 'solidcraft: %s\n' "$*"; }
 die() { printf 'solidcraft: %s\n' "$*" >&2; exit 1; }
@@ -83,6 +111,86 @@ while IFS= read -r line; do
   esac
 done <"$PIN_FILE"
 [[ ${#PATHSPECS[@]} -gt 0 ]] || die "PIN: no keep= lines"
+
+# ---- a commit range ------------------------------------------------------------
+fetch_range() {
+  local from="$1" to="$2" up="$DIR/upstream" tag out work got
+  for tag in "$from" "$to"; do
+    [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "tag '$tag' is not like v0.77.0"
+  done
+  r() { git --git-dir="$up/git" -c core.hooksPath=/dev/null "$@"; }
+  [[ -d "$up/git" ]] || { mkdir -p "$up" && git init -q --bare "$up/git"; }
+  # The remote's address is not kept: it may be another one next time.
+  r config remote.origin.url "$URL"
+  say "fetching the history of $from and $to from $URL"
+  r fetch -q --no-tags --filter=blob:none origin "refs/tags/$from:refs/tags/$from" "refs/tags/$to:refs/tags/$to" ||
+    die "git could not fetch $from and $to from $URL"
+  if [[ "$from" == "$TAG" ]]; then
+    got="$(r rev-parse --verify "$from^{commit}")"
+    [[ "$got" == "$COMMIT" ]] || die "tag $from is commit $got, the PIN says $COMMIT"
+  fi
+  r merge-base --is-ancestor "$from" "$to" || die "$to does not come after $from"
+
+  work="$(mktemp -d "$DIR/.staging.XXXXXX")"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$work'" EXIT
+  # What we took files from, beside what we build.
+  local specs=("${PATHSPECS[@]}") path
+  while IFS= read -r path; do
+    specs+=(":(top,literal)$path")
+  done < <({ sed -n '/^\[ported\]/,$p' "$DIR/PORTED.toml" 2>/dev/null || true; } |
+    sed -e 's/^"[^"]*" *=//' -e '/^#/d' | grep -o '"[^"]*"' | tr -d '"' | LC_ALL=C sort -u)
+
+  # Blob, then path, of each file a commit took out of a pending/ folder. The
+  # newest deletion of a path comes first and is the one kept.
+  r log --no-renames --diff-filter=D --raw --no-abbrev --format= "$from..$to" -- "${PATHSPECS[@]}" |
+    awk -F'\t' '$2 ~ /(^|\/)pending\// && $2 !~ /README/ { split($1, f, " "); if (!seen[$2]++) print f[3] "\t" $2 }' >"$work/folded"
+  r ls-tree -r --full-tree "$to" -- |
+    awk -F'\t' '$2 ~ /(^|\/)pending\// && $2 !~ /README/ { split($1, f, " "); print f[3] "\t" $2 }' >"$work/all-pending"
+  # ls-tree knows no pathspecs of this kind, so ask the kept paths of a diff
+  # against nothing. (The README of such a folder is no change.)
+  r diff-tree -r --root --no-commit-id --name-only "$(r hash-object -t tree /dev/null)" "$to" -- "${PATHSPECS[@]}" >"$work/kept"
+  awk -F'\t' 'NR == FNR { keep[$0] = 1; next } keep[$2]' "$work/kept" "$work/all-pending" >"$work/open"
+  r diff --no-renames --raw --no-abbrev "$from" "$to" -- "${specs[@]}" >"$work/raw"
+
+  # Every file content needed below, in one request (see the fetch of src/).
+  {
+    cut -f1 "$work/folded" "$work/open"
+    awk '{ print $3; print $4 }' "$work/raw" | grep -v '^0*$' || true
+    r rev-parse --verify -q "$to:rust-toolchain.toml" || true
+  } | LC_ALL=C sort -u >"$work/need"
+  # Asking for a file fetches it, one at a time, unless git is told not to.
+  GIT_NO_LAZY_FETCH=1 r cat-file --batch-check <"$work/need" | sed -n 's/ missing$//p' >"$work/wanted"
+  if [[ -s "$work/wanted" ]]; then
+    say "fetching the contents of $(wc -l <"$work/wanted" | tr -d ' ') files"
+    # Without telling the server which commits are here: it would take their
+    # files to be here too, and leave those out.
+    r -c fetch.negotiationAlgorithm=noop fetch -q --no-tags --no-write-fetch-head --filter=blob:none --stdin origin <"$work/wanted" ||
+      die "git could not fetch the files that changed from $URL"
+  fi
+
+  out="$work/out"
+  mkdir -p "$out/pending" "$out/still-pending"
+  local list to_dir blob
+  for list in folded:pending open:still-pending; do
+    to_dir="$out/${list#*:}"
+    while IFS=$'\t' read -r blob path; do
+      mkdir -p "$to_dir/$(dirname "$path")"
+      r cat-file blob "$blob" >"$to_dir/$path"
+    done <"$work/${list%%:*}"
+  done
+  r log --no-merges --date=short --format='%h %ad %s' "$from..$to" -- "${specs[@]}" >"$out/commits.txt"
+  r diff --no-renames --numstat "$from" "$to" -- "${specs[@]}" >"$out/files.txt"
+  r diff --no-renames "$from" "$to" -- "${specs[@]}" ':(top,exclude,glob)**/Cargo.lock' >"$out/diff.patch"
+  r show "$to:rust-toolchain.toml" >"$out/rust-toolchain.toml" 2>/dev/null || rm -f "$out/rust-toolchain.toml"
+  rm -rf "$up/$from..$to"
+  mv "$out" "$up/$from..$to"
+  say "third_party/solidcraft/upstream/$from..$to: $(r rev-list --count "$from..$to") commits, $(wc -l <"$up/$from..$to/commits.txt" | tr -d ' ') of them to files we keep; $(wc -l <"$work/folded" | tr -d ' ') pending files folded, $(wc -l <"$work/open" | tr -d ' ') still pending"
+}
+if [[ ${#RANGE[@]} -gt 0 ]]; then
+  fetch_range "${RANGE[@]}"
+  exit 0
+fi
 
 PATCHES=()
 for patch in "$PATCH_DIR"/*; do
