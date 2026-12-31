@@ -13,7 +13,8 @@ machine does. The load is in the heading.
                    starting the program to the evaluated rocket and every mesh. Three ways: `warm`, as it
                    was closed; `clone`, with its part locks and nothing the program keeps for itself;
                    `never built`
-  memory    R1.6   the most memory the worker has had after rebuilding the sled twenty times
+  memory    R1.6   the most memory the worker has had after rebuilding the sled once, 20 and 160 times:
+                   it levels off, or something is kept without a bound
   bytes     R1.6   the digest of each gold part's STEP and STL file, written by two processes: the
                    same on one machine (D11), and to be compared by eye with another machine's
   size      R1.6   the CLI and the worker, and what each is without its symbols
@@ -280,16 +281,18 @@ def opening(tmp, runs):
 
 
 def memory(tmp, _):
-    p = Open(simple(tmp, "memory"))
-    for n in range(20):
-        p.call("part_edit", part=PART, ops=[{"op": "set_param", "name": "sled_length", "value": f"{151 + n} mm"}])
-        if n == 0:
-            first = work(p.pids()[1][0])["peak_bytes"]
-    own, workers = p.pids()
-    peak, session = work(workers[0])["peak_bytes"], work(own)["peak_bytes"]
+    p, peaks = Open(simple(tmp, "memory")), {}
+    for n in range(1, 161):
+        out = p.call("part_edit", part=PART, ops=[{"op": "set_param", "name": "sled_length",
+                                                   "value": f"{150 + n / 4:.2f} mm"}])
+        if not out["applied"]:
+            sys.exit(f"the edit was refused: {out}")
+        if n in (1, 20, 160):
+            peaks[n] = work(p.pids()[1][0])["peak_bytes"] / 1e6
+    session = work(p.pids()[0])["peak_bytes"] / 1e6
     p.close()
-    print(f"- R1.6 most memory of the worker: {first / 1e6:.0f} MB after one rebuild of the sled, "
-          f"{peak / 1e6:.0f} MB after twenty; of the program with the project open: {session / 1e6:.0f} MB")
+    print(f"- R1.6 most memory of the worker: {peaks[1]:.0f} MB after one rebuild of the sled, {peaks[20]:.0f} MB "
+          f"after 20, {peaks[160]:.0f} MB after 160; of the program with the project open: {session:.0f} MB")
     return []
 
 

@@ -43,9 +43,13 @@ macOS and 257,155,320 on Linux with its symbols.
 
 ## Memory
 
-On the M4 the worker has 50 MB after one rebuild of the gold sled, 197 MB after
-twenty and 290 MB after 160, each with a new length. The step from 40 rebuilds
-to 160 is 0.7 MB each: slow growth that nobody has looked into. A worker over
+On the M4 the worker has 51 MB after one rebuild of the gold sled, 122 MB after
+20 and 181 MB after 160, each with a new length (`make cad-bench ONLY=memory`).
+It keeps the last 12 parts it built, 8 to 12 MB each, and of one part no more
+than four versions; before that rule it was 197 and 290 MB. What still grows is
+what the kernel remembers of its own checks. All of that has a limit upstream,
+the largest being a million digests, about 50 MB. It levels off after some 500
+rebuilds, near 250 MB. A worker over
 its limit is replaced by a fresh one between two requests. The CLI with the
 project open has 28 MB. Linux: not measured.
 

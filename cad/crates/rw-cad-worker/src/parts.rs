@@ -26,6 +26,10 @@ use crate::sketch::{self, Sketches};
 /// reference is for; a check of the rocket about every part in it.
 const HELD: usize = 12;
 
+/// How many documents of one part are among them. Every rebuild of an edit is
+/// another, and one build of a part holds ten megabytes and more.
+const VERSIONS: usize = 4;
+
 /// What was built last, so that a question about it does not build it again.
 #[derive(Default)]
 pub struct Parts {
@@ -87,10 +91,8 @@ impl Parts {
                 }
             }
         };
-        if self.held.len() == HELD {
-            self.held.pop_front();
-        }
         self.held.push_back(part);
+        keep_newest(&mut self.held, HELD, |h| &h.request.part);
         let last = self.held.len() - 1;
         Ok(&self.held[last])
     }
@@ -180,8 +182,7 @@ impl Parts {
             given.others.insert(source.id.clone(), found.1.clone());
             self.used.push_back(found);
         }
-        let old = self.used.len().saturating_sub(most);
-        self.used.drain(..old);
+        keep_newest(&mut self.used, most, |(r, _)| &r.part);
         given
     }
 
@@ -361,6 +362,25 @@ impl Parts {
         }
         Ok((Output::PartExported(PartExported { files }), bytes))
     }
+}
+
+/// Drops the oldest of `all` until there are no more than `most`, and those
+/// whose document is not one of the newest [`VERSIONS`] of its part. One document
+/// at several values is one version: a rocket may have all of them in it.
+fn keep_newest<T>(all: &mut VecDeque<T>, most: usize, of: impl Fn(&T) -> &PartSource) {
+    all.drain(..all.len().saturating_sub(most));
+    let mut seen: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut keep = vec![true; all.len()];
+    for (part, keep) in all.iter().map(of).zip(&mut keep).rev() {
+        let versions = seen.entry(&part.id).or_default();
+        if !versions.contains(&part.document.as_str()) {
+            versions.push(&part.document);
+        }
+        let nth = versions.iter().position(|d| *d == part.document);
+        *keep = nth.is_some_and(|n| n < VERSIONS);
+    }
+    let mut keep = keep.into_iter();
+    all.retain(|_| keep.next().unwrap_or(true));
 }
 
 /// The digests of files by what a document calls them.
