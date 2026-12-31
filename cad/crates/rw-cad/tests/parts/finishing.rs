@@ -418,3 +418,121 @@ fn a_thread_that_does_not_fit_is_refused() {
         says(of(block(), "size = \"M6\""), Code::ReferenceLost, "");
     });
 }
+
+// ---- emboss -----------------------------------------------------------------------
+
+fn text(on: &str, at: &str) -> String {
+    TEXT.replace("ON", on).replace("AT", at)
+}
+
+/// The area of the letters.
+fn letters() -> f64 {
+    volume(&sound(&doc(&[
+        text("xy", "0, 0"),
+        extrude("f4", "f3", "new_body", 1.0),
+    ])))
+}
+
+fn put_on(face: &str, more: &str) -> String {
+    feature(
+        "f5",
+        "emboss",
+        &format!(
+            "profiles = {{ sketch = \"f3\", pick = \"material\" }}\non = {{ face = \"{face}\" }}\n{more}"
+        ),
+    )
+}
+
+#[test]
+fn text_stands_out_of_a_face_or_is_cut_into_it() {
+    deep(|| {
+        let area = letters();
+        assert!((40.0..200.0).contains(&area), "{area}");
+        let on = |at: &str, more: &str| {
+            with(
+                block(),
+                [
+                    at_height("f4", 10.0),
+                    text("f4", at),
+                    put_on("f2:top", more),
+                ],
+            )
+        };
+        let raised = sound(&on("20, 10", "depth = \"0.6 mm\""));
+        close(volume(&raised), BLOCK + 0.6 * area);
+        close(span(&raised)[2][1], 10.6);
+        let cut = sound(&on("20, 10", "effect = \"engrave\"\ndepth = \"0.6 mm\""));
+        close(volume(&cut), BLOCK - 0.6 * area);
+        close(span(&cut)[2][1], 10.0);
+        // The last letter over the edge.
+        for more in [
+            "depth = \"0.6 mm\"",
+            "effect = \"engrave\"\ndepth = \"0.6 mm\"",
+        ] {
+            let over = make(&on("37, 10", more));
+            refused(&over, "f5", Code::Kernel, "lies off it");
+            // A hole under a letter.
+            let holed = with(
+                block(),
+                [
+                    circles("f6", XY, &[[30.0, 14.0, 2.0]]),
+                    extrude("f7", "f6", "remove", 10.0),
+                    at_height("f4", 10.0),
+                    text("f4", "20, 10"),
+                    put_on("f2:top", more),
+                ],
+            );
+            refused(&make(&holed), "f5", Code::Kernel, "lies off it");
+        }
+        // The sketch is elsewhere.
+        let off = with(
+            block(),
+            [
+                at_height("f4", 12.0),
+                text("f4", "20, 10"),
+                put_on("f2:top", "depth = \"0.6 mm\""),
+            ],
+        );
+        refused(&make(&off), "f5", Code::Input, "does not lie on the face");
+    });
+}
+
+#[test]
+fn text_is_wrapped_around_a_rod() {
+    deep(|| {
+        let area = letters();
+        // A plane that touches the rod at y = -25.
+        let plane = feature(
+            "f4",
+            "plane",
+            "base = { plane = \"xz\" }\noffset = \"25 mm\"",
+        );
+        let of = |more: &str| {
+            sound(&with(
+                rod(25.0, 40.0),
+                [
+                    plane.clone(),
+                    text("f4", "-9, 15"),
+                    put_on("f2:side:c1", more),
+                ],
+            ))
+        };
+        let whole = PI * 625.0 * 40.0;
+        let shell = |d: f64| area * ((25.0 + d).powi(2) - 625.0).abs() / 50.0;
+        near(volume(&of("depth = \"0.5 mm\"")) - whole, shell(0.5), 1e-4);
+        near(
+            whole - volume(&of("effect = \"engrave\"\ndepth = \"0.5 mm\"")),
+            shell(-0.5),
+            1e-4,
+        );
+        let high = with(
+            rod(25.0, 40.0),
+            [
+                plane.clone(),
+                text("f4", "-9, 36"),
+                put_on("f2:side:c1", "depth = \"0.5 mm\""),
+            ],
+        );
+        assert!(matches!(make(&high).status("f5"), Some(Status::Failed(_))));
+    });
+}

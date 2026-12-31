@@ -4,8 +4,9 @@
 
 use rw_part::document::{MAX_THREAD_TURNS, RefKind, Reference};
 use solidcraft_doc::{
-    BodyName, FacePick, FeatureKind, FilletCorner, FilletFit, FilletStyle, FilletTurn, ModelState,
-    Position, ProfileSel, SketchId, SolvedSketch, naming, select_profiles, thread_forms,
+    BodyName, EmbossFace, FacePick, FeatureKind, FilletCorner, FilletFit, FilletStyle, FilletTurn,
+    ModelState, Position, ProfileSel, SketchId, SolvedSketch, naming, select_profiles,
+    thread_forms,
 };
 use solidcraft_kernel::api::Loop2;
 use solidcraft_kernel::{self as kernel, FaceSurface, OffsetCorners};
@@ -368,6 +369,65 @@ pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         single_face_selection: false,
     });
     plan.faces = names;
+    Ok(plan)
+}
+
+pub fn emboss(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
+    let (frame, sketch, pick) = profiles(f, scene)?;
+    let on = f.reference("on")?;
+    let (body, face) = scene.face(on)?;
+    let surface = match kernel::face_surface(&scene.at(body).body, face) {
+        Some(s @ (FaceSurface::Plane { .. } | FaceSurface::Cylinder { .. })) => s,
+        _ => {
+            let what = "outlines can only be put on a flat face or on the side of a cylinder";
+            return Err(Fault::unsupported(what));
+        }
+    };
+    let touches = match surface {
+        FaceSurface::Plane { normal, point } => {
+            len(cross(from_vec3(normal.vec()), frame.z)) < 1e-7
+                && frame.height(from_vec3(point)).abs() < 1e-6
+        }
+        FaceSurface::Cylinder {
+            origin,
+            axis,
+            radius,
+        } => {
+            dot(from_vec3(axis.vec()), frame.z).abs() < 1e-7
+                && (frame.height(from_vec3(origin)).abs() - radius).abs() < 1e-6
+        }
+        _ => false,
+    };
+    if !touches {
+        let what = "the sketch's plane does not lie on the face; draw it on a flat face, or on a plane that touches a round one";
+        return Err(Fault::input(what));
+    }
+    let (picks, names) = picks(body, &[face], scene)?;
+    let under = SketchId(f.helper(0));
+    let mut plan = Plan::new(FeatureKind::Emboss {
+        sketch: under,
+        profiles: pick.clone(),
+        depth: mm(f.number("depth")),
+        deboss: f.choice("effect") == "engrave",
+        face: Some(EmbossFace {
+            body: named(body, scene),
+            at: picks[0],
+            path: Vec::new(),
+            author_path: Vec::new(),
+        }),
+        targets: Vec::new(),
+        target_features: Vec::new(),
+        offset_x: None,
+        offset_y: None,
+        angle: None,
+    });
+    plan.helpers.push((f.helper(0), sketch_at(&frame, sketch)));
+    plan.faces = names;
+    plan.proof = Some(Proof::Covers {
+        surface,
+        sketch: under,
+        profiles: pick,
+    });
     Ok(plan)
 }
 

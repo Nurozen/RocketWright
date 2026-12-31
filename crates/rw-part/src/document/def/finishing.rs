@@ -3,8 +3,8 @@
 
 use super::shaping::OTHER_BODIES;
 use super::{
-    FeatureDef, FeatureKind, FieldDef, FieldType, OPERATION, OVERFLOW, PLANES, Preset, RefKind,
-    TANGENT_CHAIN, angle, choice, is, length, one, opt, some, switch,
+    FeatureDef, FeatureKind, FieldDef, FieldType, OPERATION, OVERFLOW, PLANES, PROFILES, Preset,
+    RefKind, TANGENT_CHAIN, angle, choice, is, length, one, opt, some, switch,
 };
 
 /// The most turns a modelled thread has. A rebuild has 30 s, and this many took
@@ -200,5 +200,30 @@ pub static THREAD: FeatureDef = FeatureDef {
             "Chamfer ends",
             "Cuts the free ends of the thread off at an angle, so that it starts easily.",
         ),
+    ],
+};
+
+pub static EMBOSS: FeatureDef = FeatureDef {
+    kind: FeatureKind::Emboss,
+    title: "Emboss",
+    summary: "Raises text and other closed outlines of a sketch on a face, or engraves them. On a round face they are wrapped around it.",
+    fields: &[
+        PROFILES,
+        one(
+            "on",
+            "Face",
+            &[RefKind::Face],
+            "The face they go on. The sketch lies on it, or for a round face on a plane that touches it; the outlines stay inside the face.",
+        ),
+        choice(
+            "effect",
+            "Effect",
+            &[
+                opt("raise", "Adds the outlines to the face."),
+                opt("engrave", "Cuts them into it."),
+            ],
+            "Whether they stand out.",
+        ),
+        length("depth", "Depth", "How high they stand, or how deep.").above(0.0),
     ],
 };

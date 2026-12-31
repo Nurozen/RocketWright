@@ -188,6 +188,7 @@ pub fn plan(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
         Kind::Thicken => finishing::thicken(f, scene).map(Some),
         Kind::OffsetFace => finishing::offset_face(f, scene),
         Kind::Thread => finishing::thread(f, scene).map(Some),
+        Kind::Emboss => finishing::emboss(f, scene).map(Some),
         Kind::Sketch | Kind::Plane | Kind::Axis | Kind::Point | Kind::MateFrame => Ok(None),
     }
 }

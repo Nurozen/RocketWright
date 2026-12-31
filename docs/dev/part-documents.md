@@ -66,6 +66,8 @@ Some rules a row cannot say; the adapter checks them and refuses the feature:
   named by the first curve as it was drawn, or by the material.
 - A **thread**'s face is within half a pitch of the thread's own size, and it has
   30 turns at most. The kernel would move a face of any size to it.
+- An **emboss**'s sketch lies on its face, or touches it when it is round, and
+  every outline is wholly on it.
 
 [cad-features.md](cad-features.md) says what of the kernel's makes each kind, and
 which test holds it to a closed form.

@@ -26,7 +26,7 @@ mod finishing;
 mod shaping;
 
 pub use finishing::MAX_THREAD_TURNS;
-use finishing::{DRAFT, OFFSET_FACE, THICKEN, THREAD, VARIABLE_FILLET};
+use finishing::{DRAFT, EMBOSS, OFFSET_FACE, THICKEN, THREAD, VARIABLE_FILLET};
 pub use shaping::MAX_SECTIONS;
 use shaping::{DELETE_BODY, LOFT, SHELL, SPLIT, SWEEP, TRANSFORM};
 
@@ -349,6 +349,7 @@ kinds! {
     Thicken => "thicken", THICKEN;
     OffsetFace => "offset_face", OFFSET_FACE;
     Thread => "thread", THREAD;
+    Emboss => "emboss", EMBOSS;
     Split => "split", SPLIT;
     Transform => "transform", TRANSFORM;
     DeleteBody => "delete_body", DELETE_BODY;

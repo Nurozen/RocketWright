@@ -1249,6 +1249,10 @@ fn the_schema_refuses_what_the_parser_refuses() {
             FeatureKind::Thread,
             json!({ "kind": "thread", "face": { "face": "a" }, "size": "M6", "length": "8 mm" }),
         ),
+        (
+            FeatureKind::Emboss,
+            json!({ "kind": "emboss", "profiles": { "sketch": "f1" }, "on": { "body": "f2" }, "depth": "1 mm" }),
+        ),
     ] {
         let schema = feature_schema(kind);
         assert!(!jsonschema::is_valid(&schema, &bad), "{bad}");
