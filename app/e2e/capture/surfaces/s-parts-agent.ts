@@ -24,8 +24,8 @@ export default async function drive(ctx: DriveContext): Promise<unknown> {
   const state = await openPart(ctx, "carrier");
   requireParts(state, { open: "carrier", features: state.features.length, params: state.params.map((p) => p.name) });
   // The conversation has a card for each of its steps; the page repeats none of them.
-  const { chat, cards, standIn } = await openTold(ctx, "s-parts-agent");
+  const { chat, cards, cut, standIn } = await openTold(ctx, "s-parts-agent");
   const work = { ...(await ctx.page.evaluate(readAgentWork, null)), cards: cards.toReversed() };
   requireAgentWork(work, { marked: AGENT_FEATURES, steps: LAST_STEPS, changed: CHANGED }, standIn);
-  return { state, chat, work };
+  return { state, chat, cut, work };
 }

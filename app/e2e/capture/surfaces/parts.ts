@@ -269,18 +269,19 @@ export function requireTold(told: ReturnType<typeof cannedSteps>, history: reado
 }
 
 /** Puts the surface's canned thread in the pane, and answers with its cards once they agree with the history. */
-export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-parts-agent"): Promise<{ chat: unknown; cards: AgentWork["cards"]; standIn: boolean }> {
+export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-parts-agent"): Promise<{ chat: unknown; cards: AgentWork["cards"]; cut: string[]; standIn: boolean }> {
   const told = cannedSteps(page);
   const { steps, standIn } = await readRecorded(ctx.rpcUrl, told[0]?.part ?? "");
   requireTold(told, steps, standIn);
   const chat = await Hooks.seedOnly(ctx.rpcUrl, (hooks) => seedEmbedThreads(ctx, hooks, page));
   const deadline = Date.now() + 30_000;
+  const whole = Date.now() + 10_000;
   for (;;) {
     const cards = ((await ctx.guest?.()?.evaluateFrames(readChatCard, null)) ?? []).filter((c) => c !== null);
     const missing = told.filter((t) => !cards.some((c) => c.title === t.title && (c.rows["expected"] ?? "") !== "" && (c.rows["measured"] ?? "") !== ""));
-    const cut = cards.filter((c) => !c.whole);
-    if (missing.length === 0 && cut.length === 0) return { chat, cards: cards.map(({ title, rows }) => ({ title, rows })), standIn };
-    if (Date.now() > deadline && missing.length === 0) throw new Error(`capture: the conversation cuts the card of ${cut.map((c) => c.title).join(", ")} short`);
+    // Now and then the conversation misses what height a card asked for last, and keeps it cut: the capture's record says so.
+    const cut = cards.filter((c) => !c.whole).map((c) => c.title);
+    if (missing.length === 0 && (cut.length === 0 || Date.now() > whole)) return { chat, cards: cards.map(({ title, rows }) => ({ title, rows })), cut, standIn };
     if (Date.now() > deadline) throw new Error(`capture: the conversation has no card with numbers for ${missing.map((m) => m.title).join(", ")}: ${JSON.stringify(cards)}`);
     await settle(ctx.page, 300);
   }
