@@ -4874,12 +4874,7 @@ export type PartOp =
   | {
       op: "set_param";
       name: string;
-      /**
-       * `"20 mm"`, a plain number for a count, or an expression.
-       */
-      value?: {
-        [k: string]: unknown | undefined;
-      };
+      value?: unknown;
       /**
        * What it measures: `length`, `angle`, `count` or `ratio`. Needed for
        * a new one whose value does not tell.

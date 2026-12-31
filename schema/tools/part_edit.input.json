@@ -295,9 +295,7 @@
             "name": {
               "type": "string"
             },
-            "value": {
-              "description": "`\"20 mm\"`, a plain number for a count, or an expression."
-            },
+            "value": true,
             "kind": {
               "type": [
                 "string",
@@ -320,7 +318,7 @@
             "op",
             "name"
           ],
-          "description": "Sets a parameter of the part. A name the part does not have adds one,\nwhen something in the same call uses it (`\"= params.<name>\"`) or `add`\nis true; otherwise the call is refused with the names there are."
+          "description": "Sets a parameter of the part. `value` is `\"20 mm\"`, a plain number for a\ncount, or an expression. A name the part does not have adds one, when\nsomething in the same call uses it (`\"= params.<name>\"`) or `add` is\ntrue; otherwise the call is refused with the names there are."
         },
         {
           "type": "object",

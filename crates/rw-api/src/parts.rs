@@ -449,12 +449,14 @@ pub enum PartOp {
     DeleteFeature { feature: String },
     /// Gives a feature another name. What refers to it stays.
     RenameFeature { feature: String, name: String },
-    /// Sets a parameter of the part. A name the part does not have adds one,
-    /// when something in the same call uses it (`"= params.<name>"`) or `add`
-    /// is true; otherwise the call is refused with the names there are.
+    /// Sets a parameter of the part. `value` is `"20 mm"`, a plain number for a
+    /// count, or an expression. A name the part does not have adds one, when
+    /// something in the same call uses it (`"= params.<name>"`) or `add` is
+    /// true; otherwise the call is refused with the names there are.
     SetParam {
         name: String,
-        /// `"20 mm"`, a plain number for a count, or an expression.
+        // Any value: a doc comment here would make an object of it in the
+        // generated TypeScript, so what it is stands above.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<Value>,
         /// What it measures: `length`, `angle`, `count` or `ratio`. Needed for
