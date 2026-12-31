@@ -10,7 +10,6 @@ import { describe, expect, it } from "vitest";
 import { buildIconModule, ICON_MODULE, readIconFiles } from "../../scripts/gen-icons.ts";
 import { parseCustomProperties } from "../../../../packages/ui/src/tokens.ts";
 import { Icon, ICON_NAMES } from "./Icon.tsx";
-import { HistoryStrip } from "./HistoryStrip.tsx";
 import { Header } from "./Header.tsx";
 import { BAR_PAGES, PLACEHOLDER_HEAD, PLACEHOLDER_SHELL, TOP_TABS, type BarPage, type CheckStatus } from "./model.ts";
 import { ShellApp } from "./ShellApp.tsx";
