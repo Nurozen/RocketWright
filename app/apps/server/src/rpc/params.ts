@@ -433,7 +433,9 @@ export function renderArgs(p: JsonObject): schema.RenderIn {
     if (typeof p.scheme !== "string" || !(RENDER_SCHEMES as readonly string[]).includes(p.scheme)) throw new RpcFail("invalid_params", `scheme: expected ${RENDER_SCHEMES.join("|")}`);
     out.scheme = p.scheme as schema.RenderScheme;
   }
-  return out;
+  // The sidecar says what is wrong with these, in the words an agent gets.
+  const rest = Object.fromEntries((["camera", "section", "isolate", "hide", "clear", "look"] as const).filter((k) => p[k] !== undefined && p[k] !== null).map((k) => [k, p[k]]));
+  return { ...out, ...rest };
 }
 
 /** `motor.search` params: blanks are ignored; quantities are unit strings (or `0`), as in `rw motor search`. */

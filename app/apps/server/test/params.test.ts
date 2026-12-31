@@ -47,6 +47,11 @@ function refusal(fn: () => unknown): RpcFail {
   throw new Error("expected the builder to refuse the request");
 }
 
+it("a picture is asked for with everything the caller said of it", () => {
+  const said = { view: "side", camera: { height_mm: 40 }, section: { normal: [0, -1, 0] }, isolate: ["sled"], hide: ["lid"], clear: ["bay"], look: "night" };
+  expect(renderArgs({ projectId, ...said, compare: null })).toEqual(said);
+});
+
 describe("RPC params refuse unknown fields", () => {
   for (const [method, build, ok] of BUILDERS) {
     it(`${method} takes its own fields and refuses any other`, () => {
