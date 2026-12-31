@@ -342,7 +342,7 @@ describe("a feature's dialog", () => {
   });
 
   it("K21: says what is wrong in a person's terms, with the size that builds, and offers it", async () => {
-    const { part, parts } = await open(fakePart({ judge: upTo(0.9), features: fakePart().features.map((f) => (f.id === "f5" ? { ...f, fields: { ...f.fields, radius: "0.5 mm" } } : f)) }));
+    const { part, parts, edits } = await open(fakePart({ judge: upTo(0.9), features: fakePart().features.map((f) => (f.id === "f5" ? { ...f, fields: { ...f.fields, radius: "0.5 mm" } } : f)) }));
     await twice(row("f5"));
     await settle();
     await type(size("radius"), "1 mm");
@@ -353,6 +353,15 @@ describe("a feature's dialog", () => {
     expect(field("radius").contains(q("parts.dialog.said"))).toBe(true);
     expect(said()).not.toMatch(/f\d|kernel|part_|Slab\//);
     expect(dialog()!.dataset["state"]).toBe("failed");
+    // The view shows the size that builds, and says that it is another.
+    expect(q("parts.view")!.dataset["showing"]).toBe("would");
+    expect(q("parts.view.preview")!.textContent).toBe("Preview at 0.9 mm · not applied");
+    const tried = edits().length;
+    await type(size("radius"), "1.2 mm");
+    await settle(250);
+    expect([q("parts.view")!.dataset["showing"], edits().length]).toEqual(["would", tried + 1]);
+    await type(size("radius"), "1 mm");
+    await settle(250);
     // Accepting writes nothing until the person says to leave it broken.
     await click(q("parts.dialog.accept"));
     await settle();

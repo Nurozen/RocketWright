@@ -165,7 +165,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
         if (d === null || doc === null || d.part !== doc.part || d.stale) return;
         const missing = formProblems(d.form, d.values, units());
         if (Object.keys(missing).length > 0) {
-          patchDialog({ result: null, asking: false, said: null, wrong: {} });
+          patchDialog({ result: null, would: null, asking: false, said: null, wrong: {} });
           return;
         }
         const at = d.feature === null ? barIndex(doc.features, slice().bar) : doc.features.findIndex((f) => f.id === d.feature);
@@ -177,11 +177,19 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
         const says = said(d, doc, out);
         const made = out.features?.find((f) => (d.feature === null ? f.change === "added" : f.id === d.feature))?.id ?? d.feature;
         const failed = says.said !== null || Object.keys(says.wrong).length > 0;
-        // A failed feature leaves the part as it was before it: that is what the view goes on showing.
-        patchDialog({ asking: false, ...says, made, result: failed ? null : { after: d.base?.after ?? null, revision: doc.revision, meshes: out.meshes ?? [], bodies: out.numbers?.bodies ?? 0 } });
+        const shape = (o: schema.PartEditOut): PartShape => ({ after: d.base?.after ?? null, revision: doc.revision, meshes: o.meshes ?? [], bodies: o.numbers?.bodies ?? 0 });
+        const fix = says.said?.fix ?? null;
+        // What would build at one size stays on show while another that does not is typed.
+        const kept = d.would !== null && d.would.field === fix?.field && d.would.value === fix.value && d.would.revision === doc.revision ? d.would : null;
+        patchDialog({ asking: false, ...says, made, result: failed ? null : shape(out), would: kept });
+        // A failed feature leaves the part as it was before it. Where a size is known that builds, the view shows that.
+        if (fix === null || kept !== null || !d.form.fields.some((f) => f.key === fix.field)) continue;
+        const nearest = await dry(doc.part, [opOf({ ...d, values: { ...d.values, [fix.field]: fix.value } }, doc), ...off, ...later]);
+        if (n !== opened) return;
+        if (!again && Object.keys(said(d, doc, nearest).wrong).length === 0 && said(d, doc, nearest).said === null) patchDialog({ would: { ...shape(nearest), ...fix }, made: nearest.features?.find((f) => (d.feature === null ? f.change === "added" : f.id === d.feature))?.id ?? made });
       } while (again);
     } catch (e) {
-      if (n === opened) patchDialog({ asking: false, result: null, said: { text: message(e), fix: null, lost: [] } });
+      if (n === opened) patchDialog({ asking: false, result: null, would: null, said: { text: message(e), fix: null, lost: [] } });
     } finally {
       trying = false;
       // Another dialog opened, or was changed, while this one was being answered.
@@ -225,7 +233,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
         problem: null,
         picks: [],
         feature: d.feature,
-        dialog: { part: doc.part, kind, form, on: doc.revision, stale: false, ...d, active: firstActive(form, d.values), preview: true, base: null, result: null, made: d.feature, asking: true, said: null, wrong: {}, refused: null },
+        dialog: { part: doc.part, kind, form, on: doc.revision, stale: false, ...d, active: firstActive(form, d.values), preview: true, base: null, result: null, would: null, made: d.feature, asking: true, said: null, wrong: {}, refused: null },
       });
       await readBase();
       if (n === opened) tryIt(0);
@@ -241,7 +249,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
   };
 
   /** What a dialog shows of a part that is no longer the one it was tried on. */
-  const UNTRIED = { base: null, result: null, asking: false, said: null, wrong: {}, refused: null } as const;
+  const UNTRIED = { base: null, result: null, would: null, asking: false, said: null, wrong: {}, refused: null } as const;
 
   /** Keeps the dialog for when its part is on screen again. */
   const park = (): void => {

@@ -384,6 +384,14 @@
   flex: none;
 }
 
+.rw-feature-dialog + .rw-parts-rail__features {
+  min-height: 168px;
+}
+
+.rw-feature-dialog + .rw-parts-rail__features .rw-rail__nav-head {
+  min-height: 38px;
+}
+
 .rw-parts-rail__list {
   position: relative;
   flex: 0 1 auto;
@@ -1033,8 +1041,8 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  /* The feature list keeps room for its head and two rows. */
-  max-height: calc(100% - 150px);
+  /* The feature list keeps room for its head, two rows and the rollback bar. */
+  max-height: calc(100% - 182px);
   min-height: 0;
   margin: 10px 8px 4px;
   border: 1px solid var(--rw-accent);
@@ -1110,6 +1118,11 @@
   flex: none;
   padding: 6px 12px 8px;
   border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+/* There are more fields below. */
+.rw-feature-dialog__body[data-more~="after"] + .rw-feature-dialog__foot {
+  box-shadow: 0 -8px 10px -4px color-mix(in srgb, black 55%, transparent);
 }
 
 .rw-feature-dialog__foot .rw-switch {

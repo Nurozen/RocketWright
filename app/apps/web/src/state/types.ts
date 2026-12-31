@@ -277,7 +277,9 @@ export interface FeatureDialog {
   base: PartShape | null;
   /** The part with it; null while it does not build. */
   result: PartShape | null;
-  /** The feature's id in `result`. */
+  /** While it does not build: the part with the one size changed that the session says would build. */
+  would: (PartShape & { field: string; value: string }) | null;
+  /** The feature's id in `result`, or in `would`. */
   made: string | null;
   asking: boolean;
   /** Why it does not build. */

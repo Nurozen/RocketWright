@@ -43,9 +43,9 @@ describe("a Parts drive", () => {
       state: "failed",
       refs: ["Outer top edge of the right wall"],
       fields: [{ name: "radius", value: "1.5 mm" }],
-      said: "Radius 1.5 mm is too large for the faces beside its edges. It builds at 0.999 mm.",
+      said: "Too large for Battery walls, 2 mm thick. It builds at 0.999 mm.",
       preview: true,
-      notApplied: "Preview: not applied",
+      notApplied: "Preview at 0.999 mm · not applied",
     };
     expect(() => requireTooLarge(dialog, "radius", "1.5 mm")).not.toThrow();
     const wrong: [Partial<DialogState>, string][] = [
@@ -55,6 +55,7 @@ describe("a Parts drive", () => {
       [{ refs: ["An edge"] }, "not in words"],
       [{ said: "It could not be built." }, "the dialog says It could not be built."],
       [{ preview: false }, "not applied"],
+      [{ notApplied: "Preview · not applied" }, "not which size it shows"],
     ];
     for (const [change, says] of wrong) expect(() => requireTooLarge({ ...dialog, ...change }, "radius", "1.5 mm"), says).toThrow(says);
   });

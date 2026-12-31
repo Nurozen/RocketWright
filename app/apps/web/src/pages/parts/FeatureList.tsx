@@ -308,7 +308,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
         })}
       </ul>
       {!folded && doc !== null && features.length === 0 && dialog === null && <p className="rw-rail__empty">No features yet.</p>}
-      {!folded && marks.size > 0 && (
+      {!folded && marks.size > 0 && dialog === null && (
         <p className="rw-parts-rail__legend" data-testid="parts.features.legend">
           <Icon name="agent" size={16} className="rw-feature-row__agent" />
           {[...marks.values()].includes("changed") ? "Made or changed by agent" : "Made by agent"}

@@ -80,6 +80,8 @@ export interface Naming {
   of(kind: string, name: string): string | null;
   /** The edge at a point of the part (mm), by its lasting name. */
   edgeAt(at: readonly [number, number, number]): string | null;
+  /** The wall that edge is on: its feature's name and how thick it is (mm). */
+  wallAt(at: readonly [number, number, number]): { feature: string; thick: number } | null;
 }
 
 export interface PartsUiState {

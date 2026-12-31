@@ -78,9 +78,9 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const part = doc?.part ?? null;
   const showing = useMemo((): Meshed | null => {
     if (part === null) return null;
-    const { meshes: made } = (dialog === null ? rolled : ((dialog.preview ? dialog.result : null) ?? dialog.base)) ?? doc!;
+    const { meshes: made } = (dialog === null ? rolled : ((dialog.preview ? (dialog.result ?? dialog.would) : null) ?? dialog.base)) ?? doc!;
     return { part, meshes: made };
-  }, [part, doc, dialog?.preview, dialog?.result, dialog?.base, rolled]);
+  }, [part, doc, dialog?.preview, dialog?.result, dialog?.would, dialog?.base, rolled]);
   /** What is picked on, when that is another shape. A dialog's fields refer to the part before its feature. */
   const before = useMemo((): Meshed | null => (part === null || dialog?.base == null ? null : { part, meshes: dialog.base.meshes }), [part, dialog?.base]);
   const cache = useRef<MeshCache>(new Map());
@@ -186,9 +186,10 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
         : {
             of(kind, name) {
               const t = KINDS.includes(kind as TopoKind) ? topoOf(model.index, kind as TopoKind).find((x) => x.name === name) : undefined;
-              return t === undefined ? null : model.words.of(t).text;
+              return t === undefined ? null : model.words.full(t);
             },
             edgeAt: (at) => edgeAt(model.bodies, at),
+            wallAt: (at) => model.words.wallAt(at),
           },
     );
     return () => ui.setNaming(null);
@@ -266,7 +267,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const step = range === null ? 1 : sliderStep(range.max - range.min);
 
   return (
-    <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null && !dialog.stale ? (dialog.preview && dialog.result !== null ? "preview" : "before") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? at.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
+    <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null && !dialog.stale ? (!dialog.preview || (dialog.result ?? dialog.would) === null ? "before" : dialog.result !== null ? "preview" : "would") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? at.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
       <div className="rw-part-view__stage" ref={hostRef} data-stale={dialog === null && onScreen && (state === "building" || state === "loading") ? "true" : undefined}>
         <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. Arrow keys step through its faces and edges, Enter picks.`} />
         <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} agent={agent} actions={{ fit }} />
@@ -275,7 +276,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
       {dialog !== null && dialog.preview && !dialog.stale ? (
         <p className="rw-part-view__name" data-tone="warning" data-testid="parts.view.preview" role="status">
           <Icon name="alert" size={18} />
-          Preview · not applied
+          {dialog.result === null && dialog.would !== null ? `Preview at ${dialog.would.value} · not applied` : "Preview · not applied"}
         </p>
       ) : (
         <p className="rw-part-view__name" data-testid="parts.view.name">

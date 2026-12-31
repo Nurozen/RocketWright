@@ -115,7 +115,7 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   const say = useCallback((h: Hover | null) => {
     const m = live.current.model;
     const hit = h?.stack[h.at];
-    if (m !== null && hit !== undefined) setSpoken(m.words.of(hit.topo).text);
+    if (m !== null && hit !== undefined) setSpoken(m.words.full(hit.topo));
   }, []);
 
   // The pointer. The host hears it before the camera's own controls do, so a box is never also a turn.
@@ -270,6 +270,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   }, [ui, store, say]);
 
   const over = hover?.stack[hover.at] ?? null;
+  /** The faces on show are what would build, not what was asked for. */
+  const instead = dialog !== null && dialog.preview && dialog.result === null && dialog.would !== null;
   const made = useMemo((): readonly Topo[] => {
     if (model === null || feature === null) return [];
     const { index, words } = model.drawn ?? model;
@@ -288,14 +290,18 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   // The colours on the part itself.
   useEffect(() => {
     if (model === null) return;
-    model.scene.made.set("made", made);
+    model.scene.made.set("made", instead ? [] : made);
+    // With their outline: they are narrow, and only they tell where it is.
+    const { index, words } = model.drawn ?? model;
+    model.scene.made.set("would", instead ? [...made, ...topoOf(index, "edge").filter((t) => words.of(t).maker === feature)] : []);
     view.current?.invalidate();
-  }, [model, made, view]);
+  }, [model, made, instead, feature, view]);
   useEffect(() => {
     if (model === null) return;
-    model.scene.marks.set("pick", picks);
+    // The edges it is made on are gone from the shape on show, and would lie over what took their place.
+    model.scene.marks.set("pick", instead ? [] : picks);
     view.current?.invalidate();
-  }, [model, picks, view]);
+  }, [model, picks, instead, view]);
   useEffect(() => {
     if (model === null) return;
     model.scene.marks.set("hover", over === null ? [] : [over.topo]);

@@ -10,11 +10,13 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import * as THREE from "three/webgpu";
 import type { Topo } from "../../viewport/topo.ts";
 
-export type MarkRole = "agent" | "made" | "pick" | "hover";
+export type MarkRole = "agent" | "made" | "would" | "pick" | "hover";
 
 const LOOK: Record<MarkRole, { color: number; opacity: number; ghost: number; width: number; order: number }> = {
   agent: { color: 0x5fb8ae, opacity: 0.38, ghost: 0, width: 2.5, order: 0 },
   made: { color: 0x3f9f96, opacity: 0.66, ghost: 0, width: 2.5, order: 1 },
+  // Amber, as the message that goes with it: not what was asked for, but what builds.
+  would: { color: 0xe0a23c, opacity: 0.85, ghost: 0, width: 2.5, order: 1 },
   pick: { color: 0x2fa69b, opacity: 0.82, ghost: 0.16, width: 4, order: 2 },
   hover: { color: 0x7fe0d6, opacity: 0.62, ghost: 0.22, width: 4, order: 3 },
 };

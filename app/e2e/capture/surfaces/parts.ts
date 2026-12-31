@@ -186,13 +186,32 @@ export async function tryFeature(ctx: DriveContext, feature: string, field: stri
   return state;
 }
 
+/** The dialog once the view shows the part as `what` (`data-showing`). */
+export async function showing({ page }: DriveContext, what: string): Promise<DialogState> {
+  await waitFor(
+    page,
+    `the view showing ${what}`,
+    (want: string) => {
+      const v = document.querySelector<HTMLElement>('[data-testid="parts.view"]');
+      return v?.dataset["showing"] === want && v.dataset["state"] === "ready";
+    },
+    what,
+  );
+  await settle(page, 500);
+  const state = await page.evaluate(readDialog, null);
+  if (state === null) throw new Error("capture: the dialog closed");
+  return state;
+}
+
 /** Throws unless the dialog says that `value` is too large, for what, and what builds, over a preview that is not applied. */
 export function requireTooLarge(d: DialogState, field: string, value: string): void {
   const typed = d.fields.find((f) => f.name === field)?.value;
   if (typed !== value) throw new Error(`capture: ${field} reads ${typed ?? "nothing"}, not ${value}`);
   if (d.refs.length === 0 || d.refs.some((r) => /^(A|An) (edge|face)$|[`|:]/.test(r))) throw new Error(`capture: what is picked is not in words: ${d.refs.join("; ") || "nothing"}`);
-  if (!(d.said.includes(`${value} is too large for `) && /It builds at [\d.]+ mm/.test(d.said))) throw new Error(`capture: the dialog says ${d.said || "nothing"}`);
-  if (!d.preview || d.notApplied === "") throw new Error("capture: the view does not say that its preview is not applied");
+  const builds = /too large for .+ It builds at ([\d.]+ mm)/i.exec(d.said)?.[1];
+  if (builds === undefined) throw new Error(`capture: the dialog says ${d.said || "nothing"}`);
+  if (!d.preview || !/not applied/.test(d.notApplied)) throw new Error("capture: the view does not say that its preview is not applied");
+  if (!d.notApplied.includes(builds)) throw new Error(`capture: the view says "${d.notApplied}", not which size it shows: ${builds} builds`);
 }
 
 /** Who did what to the open part, as the page says it; plain data. */

@@ -17,7 +17,7 @@ export default async function drive(ctx: DriveContext): Promise<unknown> {
   if (state.view!.looking !== "iso") throw new Error(`capture: the part is seen from ${state.view!.looking}, not iso`);
   const chat = await openTold(ctx, "s-parts-studio");
   await rollTo(ctx, "Wall tops, inside");
-  const hovered = await pointAt(ctx, "Battery walls · front face", "Battery walls");
+  const hovered = await pointAt(ctx, "Battery walls · outer face", "Battery walls");
   await settle(ctx.page, 500);
   return { state, chat, hovered };
 }
