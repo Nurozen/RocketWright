@@ -276,6 +276,17 @@ one step of the history.
   the kind. The way an extrusion goes is read off the shape that was built.
 - **Overlays** (hover, picks) have their own copies of the vertices: disposing
   of a geometry in `three/webgpu` deletes attributes it shares with another.
+- **In the rocket's views** (Assembly, Components, Compare, thumbnails) a placed
+  part is a node beside the typed components' (`viewport/assembly-model.ts`), so
+  caps, picks and the exploded view need nothing of their own. The model has the
+  pose, the size and the looks; the triangles come from `part_get`, or for a
+  component with values of its own from a dry run with those values, and are
+  taken only if the answer's numbers are the model's. A part without its shape
+  is an amber box: at its size when it is built and the mesh is not on this
+  computer, at the size last seen in the window while it waits for a build. A
+  box is never capped, and no thumbnail is kept of it. A face's look is a
+  material group of the body's one mesh, which stays the closed solid a cut
+  needs; a still's cut has only the look that covers most of it.
 - **The rocket's section** (Assembly) has the same position bar. The store keeps
   a share, -1 to 1, of how far the visible parts reach from the centre line, so
   it holds when the rocket changes. Each `AssemblyModel` owns its plane.
