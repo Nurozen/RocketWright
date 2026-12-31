@@ -1,4 +1,5 @@
-//! Solids where they sit in the rocket: what `rw_part::worker::CheckSolids` asks.
+//! Solids where they sit in the rocket: what `rw_part::worker::CheckSolids`
+//! asks, and one STEP file of them all.
 //!
 //! What cannot be told is said so and why. A part that did not come out whole is
 //! such a thing: a check of what is left of it says nothing of the part.
@@ -10,11 +11,12 @@ mod wall;
 
 use std::collections::BTreeSet;
 
-use rw_part::worker::{Meeting, Meets, Motion, STAY, SolidAnswer, SolidAsk};
+use rw_part::worker::{BodyReport, Meeting, Meets, Motion, STAY, SolidAnswer, SolidAsk};
 use solidcraft_kernel::{self as kernel, Body};
 
 use crate::build::{Built, Status};
 use crate::fault::Fault;
+use crate::result::step_text;
 use crate::typed::{Lowered, check, matrix};
 use crate::vector::{V3, from_vec3};
 
@@ -189,5 +191,45 @@ impl Scene {
             },
         });
         Ok(SolidAnswer::Meetings(told.collect()))
+    }
+
+    /// Every body where it sits as one STEP file, each named after its solid,
+    /// and what each is there. The others of a solid with several have a number:
+    /// `fins`, `fins.2`.
+    ///
+    /// # Errors
+    /// Why a solid is not there to be written, that two bodies would have one
+    /// name, or the kernel's words.
+    pub fn step(&self, product: &str) -> Result<(String, Vec<BodyReport>), Fault> {
+        let mut bodies: Vec<(String, &Body)> = Vec::new();
+        let mut told = Vec::new();
+        for s in &self.0 {
+            for (i, p) in s.pieces().map_err(Fault::input)?.iter().enumerate() {
+                let name = match i {
+                    0 => s.id.clone(),
+                    n => format!("{}.{}", s.id, n + 1),
+                };
+                if bodies.iter().any(|(n, _)| *n == name) {
+                    return Err(Fault::input(format!("two solids are called `{name}`")));
+                }
+                let mass = kernel::measure_mass(&p.body).map_err(Fault::kernel)?;
+                let (min, max) =
+                    (p.reach).ok_or_else(|| Fault::kernel(format!("`{name}` has no box")))?;
+                told.push(BodyReport {
+                    name: name.clone(),
+                    label: name.clone(),
+                    volume: mass.volume,
+                    area: mass.area,
+                    center: from_vec3(mass.centroid),
+                    min,
+                    max,
+                });
+                bodies.push((name, &p.body));
+            }
+        }
+        if bodies.is_empty() {
+            return Err(Fault::input("there is no solid to write"));
+        }
+        Ok((step_text(product, &bodies)?, told))
     }
 }

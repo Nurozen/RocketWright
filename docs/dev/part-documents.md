@@ -281,6 +281,12 @@ caller has to know beyond the types.
   - "Not checked" comes with a reason in each of these and is never a pass: a
     feature of the part fails, the component is not available, the kernel gives
     no answer or two that differ, or there is no round hole to look at.
+- **`export_solids`** writes the solids of such a scene as one STEP file, each at
+  its pose in the numbers of its surfaces and named after its id; with ids that
+  are the rocket's own and poses in the rocket's axes that is a section at its
+  place in the design. The answer lists the bodies as they are in the file, to
+  compare with what was asked for. A solid that cannot be built fails the whole
+  file.
 - **The stand-in** (`worker::double`) answers all of them with made-up shapes.
   `double::answer_to` takes any question about finished parts, so a program that
   plays the worker needs an arm of its own only for builds, which can hang or

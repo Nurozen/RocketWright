@@ -12,10 +12,10 @@ use rw_part::mesh::MeshFile;
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
 use rw_part::worker::{
     BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate, CheckSolids, ComponentShape,
-    ComponentSolid, DeadlineClass, ExportPart, FeatureStatus, Hello, HelloReply, MadeWith,
-    MeasurePart, Meets, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt, PartFormat, PartSource,
-    PickPart, PlacedSolid, Reply, ReplyBody, Request, STAY, SolidAnswer, SolidAsk, SolidScene,
-    SolidSource, Target,
+    ComponentSolid, DeadlineClass, ExportPart, ExportSolids, FeatureStatus, Hello, HelloReply,
+    MadeWith, MeasurePart, Meets, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt, PartFormat,
+    PartSource, PickPart, PlacedSolid, Reply, ReplyBody, Request, STAY, SolidAnswer, SolidAsk,
+    SolidScene, SolidSource, Target,
 };
 
 struct Worker {
@@ -576,6 +576,19 @@ fn placed_solids_are_checked() {
         "{o:?}"
     );
     assert!(why.contains("`block`"), "{why}");
+
+    let export = Call::ExportSolids(Box::new(ExportSolids {
+        scene: scene.clone(),
+        product: "Section".into(),
+    }));
+    let (Output::SolidsExported(said), file) = worker.try_ask(3, export).unwrap() else {
+        panic!("not exported")
+    };
+    assert_eq!(said.bytes, file.len() as u64);
+    let names: Vec<&str> = said.bodies.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["block", "beside", "bt"]);
+    assert_eq!(said.bodies[1].min, [60.0, 25.5, 0.0]);
+    assert!(file.starts_with(b"ISO-10303-21;"));
 
     let mut gone = scene.clone();
     gone.solids[2].of = SolidSource::Shape { shape: 3 };

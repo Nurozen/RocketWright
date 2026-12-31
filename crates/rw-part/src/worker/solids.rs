@@ -1,14 +1,17 @@
 //! Solids where they sit in the rocket: how they meet, whether one fits in a
-//! bore, whether a hole is covered, and how thin a wall is.
+//! bore, whether a hole is covered, how thin a wall is, and one STEP file of
+//! them all.
 //!
 //! The kernel answers what is asked here or says that it could not and why
 //! ([`SolidAnswer::NotChecked`] and the like). Which answer is an error, a
 //! warning or nothing to speak of is the checker's to say: no limit of its own
 //! is in these numbers.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
-use super::{BuildPart, ComponentShape, Motion};
+use super::{BodyReport, BuildPart, ComponentShape, Motion};
 
 /// The least volume two solids share, in mm³, that is told as a cover of an
 /// opening: less is the kernel's rounding, or a rim that is only touched.
@@ -217,4 +220,25 @@ pub struct ThinWall {
     /// place it with [`super::STAY`].
     pub min: [f64; 3],
     pub max: [f64; 3],
+}
+
+/// Asks for every solid of a scene in one STEP file, where it sits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportSolids {
+    #[serde(flatten)]
+    pub scene: SolidScene,
+    /// The name of the file's product.
+    pub product: String,
+}
+
+/// The file is the reply's payload.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SolidsExported {
+    pub bytes: u64,
+    /// The bodies in the file, in its order, under the names they have there and
+    /// where they are: a solid's id, and for its other bodies `<id>.2` and on.
+    pub bodies: Vec<BodyReport>,
+    /// Faces by surface type over the whole file, as in
+    /// [`super::ExportedPart::faces_by_surface`].
+    pub faces_by_surface: BTreeMap<String, u32>,
 }

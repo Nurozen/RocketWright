@@ -8,9 +8,9 @@ use rw_cad::{Built, Fault, Status, build_with, result, typed};
 use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
 use rw_part::worker::{
     Answer, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, CheckPlate, CheckSolids,
-    ComponentShape, ExportPart, ExportedPart, FeatureReport, FeatureStatus, MESH_CHORD_MM,
-    MeasurePart, OutlineFace, Output, PartBuilt, PartExported, PartFormat, PartWarning, PickPart,
-    Picked, SolidScene, SolidSource, SolidsChecked, Target,
+    ComponentShape, ExportPart, ExportSolids, ExportedPart, FeatureReport, FeatureStatus,
+    MESH_CHORD_MM, MeasurePart, OutlineFace, Output, PartBuilt, PartExported, PartFormat,
+    PartWarning, PickPart, Picked, SolidScene, SolidSource, SolidsChecked, SolidsExported, Target,
 };
 
 use crate::clock;
@@ -195,6 +195,17 @@ impl Parts {
         let answers = request.asks.iter().map(|a| scene.answer(a));
         let answers = answers.collect::<Result<_, _>>().map_err(refused)?;
         Ok((Output::SolidsChecked(SolidsChecked { answers }), Vec::new()))
+    }
+
+    pub fn export_solids(&mut self, request: &ExportSolids) -> Answer {
+        let scene = self.scene(&request.scene)?;
+        let (text, bodies) = scene.step(&request.product).map_err(refused)?;
+        let said = SolidsExported {
+            bytes: text.len() as u64,
+            bodies,
+            faces_by_surface: result::step_faces(&text),
+        };
+        Ok((Output::SolidsExported(said), text.into_bytes()))
     }
 
     pub fn export(&mut self, request: &ExportPart) -> Answer {

@@ -36,8 +36,9 @@ pub use part::{
 };
 pub use serve::{Answer, Identity, serve};
 pub use solids::{
-    Bore, BoreFit, COVER_MM3, CheckSolids, Cover, Meeting, Meets, Opening, OpeningEnd, PIN_GAP_MM,
-    PlacedSolid, SolidAnswer, SolidAsk, SolidScene, SolidSource, SolidsChecked, ThinWall,
+    Bore, BoreFit, COVER_MM3, CheckSolids, Cover, ExportSolids, Meeting, Meets, Opening,
+    OpeningEnd, PIN_GAP_MM, PlacedSolid, SolidAnswer, SolidAsk, SolidScene, SolidSource,
+    SolidsChecked, SolidsExported, ThinWall,
 };
 pub use typed::{
     BuildShape, ComponentShape, ComponentSolid, FaceFrame, Motion, PROGRAM_VERSION, ProgramPoint,
@@ -168,6 +169,10 @@ pub enum Call {
     /// not in the scene is a [`CadErrorCode::BadRequest`]; what the kernel cannot
     /// tell is part of the answer.
     CheckSolids(Box<CheckSolids>),
+    /// Answers [`Output::SolidsExported`]: solids where they sit as one STEP
+    /// file. One that is not there to be written, and two that would have one
+    /// name, are a [`CadErrorCode::BadRequest`]: a file never leaves one out.
+    ExportSolids(Box<ExportSolids>),
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -189,6 +194,7 @@ impl Call {
             Call::OutlineFace(_) => "outline_face",
             Call::BuildShape(_) => "build_shape",
             Call::CheckSolids(_) => "check_solids",
+            Call::ExportSolids(_) => "export_solids",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -267,6 +273,8 @@ pub enum Output {
     Outline(FaceOutline),
     ShapeBuilt(Box<ShapeBuilt>),
     SolidsChecked(SolidsChecked),
+    /// Its payload is the file.
+    SolidsExported(SolidsExported),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,

@@ -1,9 +1,11 @@
 //! Placed solids without a kernel: each is the box round its bodies.
 
+use std::collections::BTreeMap;
+
 use super::super::{
-    BodyReport, Bore, BoreFit, CadError, CadErrorCode, CheckSolids, Cover, FeatureStatus, Meeting,
-    Meets, Motion, Opening, OpeningEnd, PlacedSolid, SolidAnswer, SolidAsk, SolidScene,
-    SolidSource, SolidsChecked, ThinWall,
+    BodyReport, Bore, BoreFit, CadError, CadErrorCode, CheckSolids, Cover, ExportSolids,
+    FeatureStatus, Meeting, Meets, Motion, Opening, OpeningEnd, PlacedSolid, SolidAnswer, SolidAsk,
+    SolidScene, SolidSource, SolidsChecked, SolidsExported, ThinWall,
 };
 use super::{no_such, shape, whole};
 
@@ -105,6 +107,60 @@ fn boxed(s: &PlacedSolid, own: Result<Box3, String>) -> Placed<'_> {
         pose: &s.pose,
         own,
     }
+}
+
+/// The solids of a scene as one file: a line for each body, with its name and
+/// its box where it sits.
+///
+/// # Errors
+/// When one is not there, does not build, or has the name of another.
+pub fn export_solids(request: &ExportSolids) -> Result<(SolidsExported, Vec<u8>), CadError> {
+    let mut all: Vec<BodyReport> = Vec::new();
+    for s in &request.scene.solids {
+        let (own, failed) = bodies(&request.scene, &s.of)?;
+        if let Some(why) = failed {
+            return Err(bad(why));
+        }
+        for (i, mut b) in own.into_iter().enumerate() {
+            let one = boxed(s, Ok((b.min, b.max)));
+            (b.min, b.max) = one.placed().map_err(bad)?;
+            b.center = one.put(b.center);
+            b.name = match i {
+                0 => s.id.clone(),
+                n => format!("{}.{}", s.id, n + 1),
+            };
+            b.label.clone_from(&b.name);
+            if all.iter().any(|o| o.name == b.name) {
+                return Err(bad(format!("two solids are called `{}`", b.name)));
+            }
+            all.push(b);
+        }
+    }
+    if all.is_empty() {
+        return Err(bad("there is no solid to write".to_owned()));
+    }
+    let lines: Vec<String> = (all.iter().enumerate())
+        .map(|(i, b)| {
+            format!(
+                "#{}=STAND_IN('{}',{:?},{:?});\n",
+                i + 1,
+                b.name,
+                b.min,
+                b.max
+            )
+        })
+        .collect();
+    let text = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_NAME('{}','',(''),(''),'','','');\nENDSEC;\nDATA;\n{}ENDSEC;\nEND-ISO-10303-21;\n",
+        request.product,
+        lines.concat()
+    );
+    let said = SolidsExported {
+        bytes: text.len() as u64,
+        faces_by_surface: BTreeMap::from([("plane".to_owned(), 6 * all.len() as u32)]),
+        bodies: all,
+    };
+    Ok((said, text.into_bytes()))
 }
 
 /// Checks the solids of a scene as if each were the box round its bodies. A

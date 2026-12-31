@@ -286,6 +286,88 @@ fn a_strip_over_a_wire_hole_covers_it() {
     });
 }
 
+const GOLD: &str = include_str!("../../../../../tests/bar/cad/gold/lit-rocket/light-assembly.step");
+
+/// The bodies of a file: name, volume and centre of mass.
+fn read(step: &str) -> Vec<(String, f64, [f64; 3])> {
+    let read = solidcraft_kernel::step_import(step).unwrap();
+    let one = |b: &solidcraft_kernel::ImportedBody| {
+        assert!(b.closed && b.refused.is_none(), "{}", b.name);
+        let mass = solidcraft_kernel::measure_mass(&b.body).unwrap();
+        let c = mass.centroid;
+        (b.name.clone(), mass.volume, [c.x, c.y, c.z])
+    };
+    read.bodies.iter().map(one).collect()
+}
+
+#[test]
+fn the_lit_section_is_one_file() {
+    deep(|| {
+        let lit = Lit::new();
+        let (text, told) = lit.scene(0.0, 0.0, &STAY).step("Lit section").unwrap();
+        assert!(!text.to_lowercase().contains("solidcraft"));
+        let names = [
+            "clear", "carrier", "strip.1", "strip.2", "strip.3", "strip.4",
+        ];
+        let ours = read(&text);
+        assert_eq!(ours.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), names);
+        let near = |a: &(f64, [f64; 3]), b: &(f64, [f64; 3])| {
+            (a.0 - b.0).abs() < 1e-3 && (0..3).all(|i| (a.1[i] - b.1[i]).abs() < 1e-5)
+        };
+        // Name, size and place are what was said of each.
+        for ((name, v, c), b) in ours.iter().zip(&told) {
+            assert_eq!(
+                (name, near(&(*v, *c), &(b.volume, b.center))),
+                (&b.name, true)
+            );
+        }
+        // Body by body the gold assembly, which is where the brief puts it.
+        let mut gold = read(GOLD);
+        for (name, v, c) in &ours {
+            let hit = gold.iter().position(|(_, w, d)| near(&(*v, *c), &(*w, *d)));
+            let hit = hit.unwrap_or_else(|| panic!("no gold body is `{name}`: {v} {c:?}"));
+            gold.remove(hit);
+        }
+        assert!(gold.is_empty());
+        let up = |i: usize| (told[i].min, told[i].max);
+        assert!((up(2).1[2] - seat() - 1.9).abs() < 1e-9, "{:?}", up(2));
+        assert!((up(3).0[1] + seat() + 1.9).abs() < 1e-9, "{:?}", up(3));
+
+        // A pose is in the shape itself, so nothing has to be followed to read it.
+        let (_, moved) = lit.scene(0.0, 0.0, &askew()).step("Lit section").unwrap();
+        for (a, b) in told.iter().zip(&moved) {
+            let to = typed::moved(&askew(), a.center);
+            assert!((0..3).all(|i| (to[i] - b.center[i]).abs() < 1e-9), "{b:?}");
+        }
+        assert_eq!(
+            lit.scene(0.0, 0.0, &STAY).step("Lit section").unwrap().0,
+            text
+        );
+    });
+}
+
+#[test]
+fn a_file_has_every_solid_under_its_own_name() {
+    deep(|| {
+        // Two fins of one component are two bodies of one solid.
+        let pin = tube("fins", 0.0, 10.0, 0.0, 1.0);
+        let fins = component("fins", pin, &[at(0.0, 9.0, 0.0), at(0.0, -9.0, 0.0)]);
+        let fins = Source::component(typed::lower(&fins));
+        let put = |id: &str| Placed::new(id, &fins, &STAY).unwrap();
+        let (text, _) = Scene::new(vec![put("fins")]).unwrap().step("Fins").unwrap();
+        let names: Vec<String> = read(&text).into_iter().map(|b| b.0).collect();
+        assert_eq!(names, ["fins", "fins.2"]);
+        let two = Scene::new(vec![put("fins"), put("fins.2")]).unwrap();
+        assert!(two.step("Fins").is_err());
+
+        let gone = Source::component(Err(rw_cad::Fault::input("not available for `x`")));
+        let s = Scene::new(vec![put("fins"), Placed::new("x", &gone, &STAY).unwrap()]);
+        let e = s.unwrap().step("Fins").unwrap_err();
+        assert!(e.message.contains("not available for `x`"), "{e}");
+        assert!(Scene::new(Vec::new()).unwrap().step("Nothing").is_err());
+    });
+}
+
 const BLOCK: &str = r#"format = 1
 name = "Block"
 

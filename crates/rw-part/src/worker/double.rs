@@ -29,7 +29,7 @@ use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse,
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_model::{PartFrame, PartNames};
 
-pub use solids::check;
+pub use solids::{check, export_solids};
 
 /// The largest radius a fillet can have here.
 pub const MOST_MM: f64 = 10.0;
@@ -308,6 +308,9 @@ pub fn answer_to(call: &Call) -> Option<Answer> {
         Call::OutlineFace(r) => outline(r).map(|o| (Output::Outline(o), Vec::new())),
         Call::BuildShape(r) => plain(Output::ShapeBuilt(Box::new(shape(&r.shape)))),
         Call::CheckSolids(r) => check(r).map(|c| (Output::SolidsChecked(c), Vec::new())),
+        Call::ExportSolids(r) => {
+            export_solids(r).map(|(said, file)| (Output::SolidsExported(said), file))
+        }
         _ => return None,
     })
 }
