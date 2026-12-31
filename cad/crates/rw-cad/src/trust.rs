@@ -186,7 +186,7 @@ pub fn check(asked: &Asked<'_>, before: &[Measured], after: &[Measured]) -> Resu
         Ok(())
     };
     match (asked.kind, asked.operation) {
-        (Kind::Sweep | Kind::Loft | Kind::Thicken | Kind::Emboss, operation) => {
+        (Kind::Sweep | Kind::Loft | Kind::Thicken | Kind::Emboss | Kind::Helix, operation) => {
             match operation {
                 "add" => puts_on()?,
                 "remove" => takes_away()?,

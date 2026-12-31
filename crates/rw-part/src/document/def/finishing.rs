@@ -3,13 +3,17 @@
 
 use super::shaping::OTHER_BODIES;
 use super::{
-    FeatureDef, FeatureKind, FieldDef, FieldType, OPERATION, OVERFLOW, PLANES, PROFILES, Preset,
-    RefKind, TANGENT_CHAIN, angle, choice, is, length, one, opt, some, switch,
+    AXES, FeatureDef, FeatureKind, FieldDef, FieldType, OPERATION, OVERFLOW, PLANES, PROFILES,
+    Preset, QuantityKind, RefKind, TANGENT_CHAIN, angle, choice, is, length, one, opt, quantity,
+    some, switch,
 };
 
 /// The most turns a modelled thread has. A rebuild has 30 s, and this many took
 /// 29 s on a machine with five times the work it has cores for.
 pub const MAX_THREAD_TURNS: f64 = 30.0;
+/// The most turns of a helix.
+pub const MAX_HELIX_TURNS: f64 = 100.0;
+
 pub static DRAFT: FeatureDef = FeatureDef {
     kind: FeatureKind::Draft,
     title: "Draft",
@@ -225,5 +229,49 @@ pub static EMBOSS: FeatureDef = FeatureDef {
             "Whether they stand out.",
         ),
         length("depth", "Depth", "How high they stand, or how deep.").above(0.0),
+    ],
+};
+
+pub static HELIX: FeatureDef = FeatureDef {
+    kind: FeatureKind::Helix,
+    title: "Helix",
+    summary: "Winds a region of a sketch around an axis into a solid: a spring, a groove or a coarse thread.",
+    fields: &[
+        FieldDef {
+            summary: "One closed region without holes, in a plane the axis lies in: the section of the wire as a cut along the axis shows it.",
+            ..PROFILES
+        },
+        one(
+            "axis",
+            "Axis",
+            AXES,
+            "The line to wind around; it lies in the sketch's plane and does not cross the region.",
+        ),
+        length(
+            "pitch",
+            "Pitch",
+            "How far it climbs along the axis in one turn.",
+        )
+        .above(0.0),
+        quantity(
+            "turns",
+            "Turns",
+            QuantityKind::Ratio,
+            "How often it goes around; parts of a turn count.",
+        )
+        .above(0.0)
+        .at_most(MAX_HELIX_TURNS),
+        switch(
+            "left_handed",
+            "Left-handed",
+            "Winds the other way, against a usual screw.",
+        ),
+        switch(
+            "flip",
+            "Flip direction",
+            "Climbs against the axis instead of along it.",
+        ),
+        OPERATION,
+        OTHER_BODIES,
     ],
 };

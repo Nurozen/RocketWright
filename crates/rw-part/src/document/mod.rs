@@ -38,7 +38,8 @@ use rw_model::parts::{LockedParam, LockedPart, USES_COMPONENT, USES_PART};
 use serde_json::{Map, Value as Json};
 
 pub use def::{
-    Choice, FeatureDef, FeatureKind, FieldDef, FieldType, KINDS, MAX_THREAD_TURNS, Preset, RefKind,
+    Choice, FeatureDef, FeatureKind, FieldDef, FieldType, KINDS, MAX_HELIX_TURNS, MAX_THREAD_TURNS,
+    Preset, RefKind,
 };
 pub use example::example;
 pub use polygon::{Across, RegularPolygon};

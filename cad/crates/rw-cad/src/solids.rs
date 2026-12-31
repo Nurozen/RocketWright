@@ -183,6 +183,7 @@ pub fn plan(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
         Kind::Split => shaping::split(f, scene).map(Some),
         Kind::Transform => shaping::transform(f, scene),
         Kind::DeleteBody => shaping::delete_body(f, scene).map(Some),
+        Kind::Helix => finishing::helix(f, scene).map(Some),
         Kind::Draft => finishing::draft(f, scene).map(Some),
         Kind::VariableFillet => finishing::variable_fillet(f, scene).map(Some),
         Kind::Thicken => finishing::thicken(f, scene).map(Some),

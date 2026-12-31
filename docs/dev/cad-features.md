@@ -36,6 +36,7 @@ help, a mapping that writes out every option of the kernel's, limits in
 | `offset_face` | `OffsetFace` | `finishing::faces_move_out_and_in` |
 | `thread` | `Thread` with `modeled` | `finishing::a_rod_and_a_hole_are_threaded` |
 | `emboss`: text and other outlines, raised or engraved | `Emboss` with a face | `finishing::text_stands_out_of_a_face_or_is_cut_into_it`, `finishing::text_is_wrapped_around_a_rod` |
+| `helix` | `Coil` with a sketch | `finishing::a_helix_winds_a_region_around_an_axis` |
 
 A thread that is only noted on a drawing, not cut, is not in the document yet.
 

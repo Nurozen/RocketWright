@@ -4,19 +4,21 @@
 
 use rw_part::document::{MAX_THREAD_TURNS, RefKind, Reference};
 use solidcraft_doc::{
-    BodyName, EmbossFace, FacePick, FeatureKind, FilletCorner, FilletFit, FilletStyle, FilletTurn,
-    ModelState, Position, ProfileSel, SketchId, SolvedSketch, naming, select_profiles,
-    thread_forms,
+    AxisRef, BodyName, CoilEndCut, CoilSection, EmbossFace, FacePick, FeatureKind, FilletCorner,
+    FilletFit, FilletStyle, FilletTurn, ModelState, Position, ProfileSel, SketchId, SolvedSketch,
+    dir_expr, naming, point_expr, select_profiles, thread_forms,
 };
 use solidcraft_kernel::api::Loop2;
 use solidcraft_kernel::{self as kernel, FaceSurface, OffsetCorners};
+use solidcraft_sketch::Sketch;
 
 use crate::fault::{Code, Fault, each};
 use crate::flat;
 use crate::place::Scene;
 use crate::shaping::sketch_at;
+use crate::sketch::P2;
 use crate::solids::{
-    self, Fields, Plan, body_names, deg, direction, mm, operation, plane_ref, profiles,
+    self, Fields, Plan, body_names, deg, direction, mm, operation, plain, plane_ref, profiles,
 };
 use crate::vector::{V3, add, cross, dist, dot, from_vec3, len, neg, scale, sub, unit, vec3};
 
@@ -429,6 +431,92 @@ pub fn emboss(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         profiles: pick,
     });
     Ok(plan)
+}
+
+pub fn helix(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
+    let (frame, sketch, pick) = profiles(f, scene)?;
+    let targets = body_names(f.feature.references("bodies"), scene)?;
+    let line = scene.axis(f.reference("axis")?)?;
+    if dot(line.along, frame.z).abs() > 1e-7 || frame.height(line.point).abs() > 1e-6 {
+        let what = "the axis does not lie in the sketch's plane";
+        return Err(Fault::input(what));
+    }
+    let section = section(&sketch, &pick, |p| {
+        let from = sub(frame.at(p), line.point);
+        [dot(from, cross(frame.z, line.along)), dot(from, line.along)]
+    });
+    // The kernel winds what the axis goes through, and what runs into its own
+    // next turn, into a solid that covers itself; its volume is the one asked
+    // for, so nothing later would tell.
+    let ends = section.iter().flatten().map(|p| p[0]);
+    let (least, most) = ends.fold((f64::MAX, f64::MIN), |(a, b), r| (a.min(r), b.max(r)));
+    if least < -1e-6 && most > 1e-6 {
+        return Err(Fault::input("the axis crosses what is drawn"));
+    }
+    if f.number("turns") > 1.0 && meets_itself(&section, f.number("pitch") - 1e-6) {
+        return Err(Fault::input(
+            "each turn runs into the next one; make the pitch larger",
+        ));
+    }
+    let mut plan = Plan::new(FeatureKind::Coil {
+        base: point_expr(vec3(line.point)),
+        axis: dir_expr(vec3(line.along)),
+        axis_ref: Some(AxisRef::Line {
+            origin: point_expr(vec3(line.point)),
+            dir: direction(line.along),
+        }),
+        reversed: f.flag("flip"),
+        sketch: Some(SketchId(f.helper(0))),
+        profiles: pick,
+        diameter: None,
+        pitch: mm(f.number("pitch")),
+        turns: plain(f.number("turns")),
+        section_size: None,
+        section: CoilSection::Circular,
+        position: 0,
+        start_angle: None,
+        clockwise: f.flag("left_handed"),
+        end_cut: CoilEndCut::Axial,
+        sizing: None,
+        operation: operation(f.choice("operation")),
+        targets,
+        target_features: Vec::new(),
+    });
+    plan.helpers.push((f.helper(0), sketch_at(&frame, sketch)));
+    Ok(plan)
+}
+
+/// The lines and short chords the picked region is drawn with, seen through `to`.
+fn section(sketch: &Sketch, pick: &ProfileSel, to: impl Fn(P2) -> P2) -> Vec<Vec<P2>> {
+    let picked = |id: &String| match pick {
+        ProfileSel::Curves { loops, .. } => loops.iter().flatten().any(|c| c == id),
+        _ => true,
+    };
+    (sketch.curves.iter().enumerate())
+        .filter(|(_, c)| !c.construction && picked(&c.id))
+        .map(|(i, _)| {
+            sketch
+                .polyline(i)
+                .into_iter()
+                .map(|p| to(p.into()))
+                .collect()
+        })
+        .collect()
+}
+
+/// Whether an outline crosses itself moved by `up`.
+fn meets_itself(outline: &[Vec<P2>], up: f64) -> bool {
+    let turn = |a: P2, b: P2, c: P2| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    let all: Vec<(P2, P2)> = (outline.iter())
+        .flat_map(|c| c.windows(2).map(|w| (w[0], w[1])))
+        .collect();
+    let moved = |p: P2| [p[0], p[1] + up];
+    all.iter().any(|(a, b)| {
+        all.iter().any(|(c, d)| {
+            let (c, d) = (moved(*c), moved(*d));
+            turn(*a, *b, c) * turn(*a, *b, d) < 0.0 && turn(c, d, *a) * turn(c, d, *b) < 0.0
+        })
+    })
 }
 
 /// Holds the model after a feature against what the feature was to do.

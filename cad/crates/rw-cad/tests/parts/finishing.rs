@@ -536,3 +536,111 @@ fn text_is_wrapped_around_a_rod() {
         assert!(matches!(make(&high).status("f5"), Some(Status::Failed(_))));
     });
 }
+
+// ---- helix ------------------------------------------------------------------------
+
+#[test]
+fn a_helix_winds_a_region_around_an_axis() {
+    deep(|| {
+        let of = |more: &str| {
+            sound(&doc(&[
+                circles("f1", "{ plane = \"xz\" }", &[[10.0, 0.0, 1.0]]),
+                feature(
+                    "f2",
+                    "helix",
+                    &format!(
+                        "profiles = {{ sketch = \"f1\", pick = \"material\" }}\naxis = {{ axis = \"z\" }}\npitch = \"4 mm\"\n{more}"
+                    ),
+                ),
+            ]))
+        };
+        // Every point of the section goes round once a turn: Pappus.
+        let turn = PI * 2.0 * PI * 10.0;
+        let spring = of("turns = 5");
+        close(volume(&spring), 5.0 * turn);
+        close(span(&spring)[2][1], 21.0);
+        close(span(&spring)[2][0], -1.0);
+        // A quarter turn from +X goes to +Y while it climbs, as a screw does.
+        let quarter = of("turns = 0.25");
+        close(volume(&quarter), turn / 4.0);
+        let c = centre(&quarter);
+        assert!(c[1] > 1.0 && c[2] > 0.1, "{c:?}");
+        let c = centre(&of("turns = 0.25\nleft_handed = true"));
+        assert!(c[1] < -1.0 && c[2] > 0.1, "{c:?}");
+        // Against the axis it is still a right-handed one.
+        let c = centre(&of("turns = 0.25\nflip = true"));
+        assert!(c[1] < -1.0 && c[2] < -0.1, "{c:?}");
+    });
+}
+
+#[test]
+fn a_helix_that_runs_into_itself_is_refused() {
+    deep(|| {
+        let of = |x: f64, axis: &str, pitch: f64| {
+            make(&doc(&[
+                circles("f1", "{ plane = \"xz\" }", &[[x, 0.0, 1.0]]),
+                feature(
+                    "f2",
+                    "helix",
+                    &format!(
+                        "profiles = {{ sketch = \"f1\", pick = \"material\" }}\naxis = {{ axis = \"{axis}\" }}\npitch = \"{pitch} mm\"\nturns = 3"
+                    ),
+                ),
+            ]))
+        };
+        refused(&of(10.0, "y", 4.0), "f2", Code::Input, "does not lie in");
+        let tight = of(10.0, "z", 1.9);
+        refused(&tight, "f2", Code::Input, "runs into the next one");
+        let across = of(0.5, "z", 4.0);
+        refused(&across, "f2", Code::Input, "the axis crosses");
+        assert_eq!(of(10.0, "z", 2.1).status("f2"), Some(&Status::Ok));
+    });
+}
+
+#[test]
+fn a_helix_cuts_a_groove() {
+    deep(|| {
+        let b = sound(&with(
+            rod(10.0, 30.0),
+            [
+                circles("f3", "{ plane = \"xz\" }", &[[10.0, 8.0, 1.0]]),
+                feature(
+                    "f4",
+                    "helix",
+                    "profiles = { sketch = \"f3\", pick = \"material\" }\naxis = { axis = \"z\" }\npitch = \"5 mm\"\nturns = 2\noperation = \"remove\"",
+                ),
+            ],
+        ));
+        // The half of the section inside the rod: the circle about its middle.
+        let inside = |x: f64| 2.0 * (1.0 - (x - 10.0).powi(2)).max(0.0).sqrt() * x;
+        let steps = 200_000;
+        let half: f64 = (0..steps)
+            .map(|i| inside(9.0 + (f64::from(i) + 0.5) / f64::from(steps)) / f64::from(steps))
+            .sum();
+        near(PI * 100.0 * 30.0 - volume(&b), 2.0 * 2.0 * PI * half, 1e-5);
+    });
+}
+
+/// How long threads of more and more turns take.
+#[test]
+#[ignore = "a measurement"]
+fn the_time_a_thread_takes() {
+    deep(|| {
+        for turns in [10, 20, 30] {
+            for (name, base, face) in [
+                ("rod", rod(3.0, f64::from(turns)), "f2:side:c1"),
+                ("hole", bored(2.5, f64::from(turns)), "f4:side:c1"),
+            ] {
+                let fields =
+                    format!("face = {{ face = \"{face}\" }}\nsize = \"M6\"\nchamfer = true");
+                let from = std::time::Instant::now();
+                let b = make(&with(base, [feature("f9", "thread", &fields)]));
+                println!(
+                    "{name} {turns} turns: {:.1?} {:?}",
+                    from.elapsed(),
+                    b.status("f9")
+                );
+            }
+        }
+    });
+}

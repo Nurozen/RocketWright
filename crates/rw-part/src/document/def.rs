@@ -25,8 +25,8 @@ use super::value::QuantityKind;
 mod finishing;
 mod shaping;
 
-pub use finishing::MAX_THREAD_TURNS;
-use finishing::{DRAFT, EMBOSS, OFFSET_FACE, THICKEN, THREAD, VARIABLE_FILLET};
+use finishing::{DRAFT, EMBOSS, HELIX, OFFSET_FACE, THICKEN, THREAD, VARIABLE_FILLET};
+pub use finishing::{MAX_HELIX_TURNS, MAX_THREAD_TURNS};
 pub use shaping::MAX_SECTIONS;
 use shaping::{DELETE_BODY, LOFT, SHELL, SPLIT, SWEEP, TRANSFORM};
 
@@ -344,6 +344,7 @@ kinds! {
     Shell => "shell", SHELL;
     Sweep => "sweep", SWEEP;
     Loft => "loft", LOFT;
+    Helix => "helix", HELIX;
     Draft => "draft", DRAFT;
     VariableFillet => "variable_fillet", VARIABLE_FILLET;
     Thicken => "thicken", THICKEN;

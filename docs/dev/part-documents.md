@@ -68,6 +68,8 @@ Some rules a row cannot say; the adapter checks them and refuses the feature:
   30 turns at most. The kernel would move a face of any size to it.
 - An **emboss**'s sketch lies on its face, or touches it when it is round, and
   every outline is wholly on it.
+- A **helix** winds one outline that stays on one side of the axis and lower than
+  the pitch. The kernel would wind one turn into the next.
 
 [cad-features.md](cad-features.md) says what of the kernel's makes each kind, and
 which test holds it to a closed form.

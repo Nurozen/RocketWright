@@ -16,6 +16,17 @@ says to thread a shorter length.
 
 *Upstream:* cut the groove of one turn and repeat it along the thread.
 
+## A coil that runs into itself is made
+
+`Coil` winds a section that is taller than its pitch, or that its axis goes
+through, into a solid whose turns cover each other. It passes the kernel's own
+check, and its volume is the one asked for.
+
+*Here:* the adapter looks at the outline first: it must stay on one side of the
+axis, and must not cross itself moved by one pitch.
+
+*Upstream:* refuse a section that meets itself moved by the pitch.
+
 ## Thickening leaves the surface behind
 
 `Thicken` needs a surface body, which stays in the part beside the wall made from

@@ -1253,6 +1253,10 @@ fn the_schema_refuses_what_the_parser_refuses() {
             FeatureKind::Emboss,
             json!({ "kind": "emboss", "profiles": { "sketch": "f1" }, "on": { "body": "f2" }, "depth": "1 mm" }),
         ),
+        (
+            FeatureKind::Helix,
+            json!({ "kind": "helix", "profiles": { "sketch": "f1" }, "axis": { "axis": "z" }, "turns": 5 }),
+        ),
     ] {
         let schema = feature_schema(kind);
         assert!(!jsonschema::is_valid(&schema, &bad), "{bad}");
