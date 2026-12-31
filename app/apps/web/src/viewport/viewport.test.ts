@@ -14,7 +14,7 @@ import { labelsDisjoint, layoutLabels, layoutUntangled, leadersClean, rectsOverl
 import { lookFor, PRESET_LOOKS } from "./materials.ts";
 import { AssemblyModel, isInternalKind, pickPart, SECTION_AT_MAX } from "./scene.ts";
 import { sectionText } from "./AssemblyViewport.tsx";
-import { cameraBasis, fitDistance, framePosition, ISO_AXIS_TILT_DEG, isoTiltFor, screenDir, VIEW_IDS, viewPose } from "./views.ts";
+import { cameraBasis, fitDistance, framePosition, ISO_AXIS_TILT_DEG, isoTiltFor, reachToward, scaledDistance, screenDir, VIEW_IDS, viewPose } from "./views.ts";
 
 const repo = new URL("../../../../../", import.meta.url);
 const glbBytes = readFileSync(new URL("app/apps/web/public/fixtures/contract-vehicle.glb", repo));
@@ -78,6 +78,38 @@ describe("view presets", () => {
     const d2 = fitDistance(1, 30, 0.5);
     expect(d2).toBeGreaterThan(d1);
     expect(1 / d1).toBeLessThan(Math.sin((15 * Math.PI) / 180));
+  });
+});
+
+describe("framing a rocket from its ends", () => {
+  /** 1.5 m long and 180 mm across its fins, which are at the far end. */
+  const size = [1.5, 0.18, 0.18] as const;
+  const settled = (width: (depth: number) => number, start: number, reach: number): number => {
+    let dist = start;
+    for (let i = 0; i < 5; i++) dist = scaledDistance(dist, 1 / width(dist), reach);
+    return width(dist);
+  };
+
+  it("sees the far end next to the near one", () => {
+    for (const view of ["front", "rear"] as const) {
+      const pose = viewPose(view);
+      const t = Math.tan(((pose.fovDeg ?? 90) * Math.PI) / 360);
+      const reach = reachToward(pose.dir, size);
+      expect(reach).toBeCloseTo(0.75, 9);
+      // The fins fill the view: the tube at the near end is drawn at most half as large again.
+      const dist = size[1] / 2 / t;
+      expect((dist + reach) / (dist - reach)).toBeLessThan(1.6);
+    }
+  });
+
+  it("settles on a size and stays outside, where dividing the distance swings", () => {
+    const reach = 0.75;
+    // The share of the view a disc at the near end takes, with a lens that has the camera 0.4 m from it.
+    const share = (dist: number) => (dist > reach ? 0.4 / (dist - reach) : Infinity);
+    expect(settled(share, 3, reach)).toBeCloseTo(1, 6);
+    expect(share(3 * share(3))).toBe(Infinity);
+    // And one in the middle, as from the side.
+    expect(settled((d) => 2 / d, 3, 0.05)).toBeCloseTo(1, 4);
   });
 });
 

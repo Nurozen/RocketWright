@@ -58,6 +58,7 @@ declare global {
       pointFor(id: string): { x: number; y: number } | null;
       partOffset(id: string): [number, number, number] | null;
       cameraDir(): [number, number, number];
+      room(): number;
       visibleParts(): string[];
       opacity(id: string): number | null;
       outlined(): string[];
@@ -144,6 +145,8 @@ test("view chips switch the camera preset", async ({ page }) => {
     await expect(viewport(page)).toHaveAttribute("data-view", name.toLowerCase());
     await expect(page.getByTestId("vp.axis-gizmo")).toHaveAttribute("data-view", name.toLowerCase());
     await expect.poll(async () => ok(await probe(page, "cameraDir")), { message: name }).toBe(true);
+    // All of the rocket is in the view, from its ends too, where most of its length is toward the camera.
+    await expect.poll(async () => probe(page, "room"), { message: `${name}: px to the edge` }).toBeGreaterThan(8);
   }
 });
 

@@ -25,7 +25,7 @@ import { bakeStage, POOL_GRADIENT, STAGE_LOOK, type StageBake } from "./stage.ts
 import { type AssemblyModel, hitPart, pickPart } from "./scene.ts";
 import { alignOffset, FOCUS_SHARE, fitPlacement, focusPlacement, footprintClear, unionRect } from "./fit.ts";
 import { lightEdges, placingLight } from "./presets.ts";
-import { cameraBasis, fitDistance, isoTiltFor, viewPose, type Vec3, type ViewPose } from "./views.ts";
+import { cameraBasis, fitDistance, isoTiltFor, reachToward, scaledDistance, viewPose, type Vec3, type ViewPose } from "./views.ts";
 import { explodeAt, ExplodeAnimator } from "./explodeAnim.ts";
 import { CAP_LAYER, HATCH_PITCH_PX } from "../render/section.ts";
 import type { StillOutput, StillRequest } from "../render/still.ts";
@@ -860,7 +860,17 @@ export class ViewportEngine {
     const rect = { x: mg.left, y: mg.top, w: Math.max(40, W - mg.left - right), h: Math.max(40, H - mg.top - mg.bottom) };
     const camRight = new THREE.Vector3();
     const camUp = new THREE.Vector3();
+    /** How much nearer than the target the parts named come (all of them: null). */
+    const reachOf = (ids: ReadonlySet<string> | null): number => {
+      const b = new THREE.Box3();
+      if (ids === null) b.copy(box);
+      else for (const id of ids) b.union(m.partBounds(id) ?? new THREE.Box3());
+      if (b.isEmpty()) return 0;
+      const size = b.getSize(new THREE.Vector3());
+      return b.getCenter(new THREE.Vector3()).sub(target).dot(dir) + reachToward([dir.x, dir.y, dir.z], [size.x, size.y, size.z]);
+    };
     // Scale and centre on the projected footprint (a few rounds converge under perspective).
+    const reach = reachOf(null);
     for (let i = 0; i < 5; i++) {
       const b = unionRect(this.partFootprints(16));
       if (!b) break;
@@ -868,13 +878,14 @@ export class ViewportEngine {
       camRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
       camUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
       target.addScaledVector(camRight, (b.x + b.w / 2 - W / 2) * worldPerPx).addScaledVector(camUp, -(b.y + b.h / 2 - H / 2) * worldPerPx);
-      dist /= Math.min(rect.w / b.w, rect.h / b.h);
+      dist = scaledDistance(dist, Math.min(rect.w / b.w, rect.h / b.h), reach);
       place();
     }
     const focus = this.focusIds();
     const near = (n: number) => this.partFootprints(n).filter((r) => focus.has(r.id));
     if (focus.size > 0) {
       // On what is in focus instead, as large as its share of the view.
+      const nearest = reachOf(focus);
       for (let i = 0; i < 6; i++) {
         const b = unionRect(near(16));
         if (!b) break;
@@ -882,7 +893,7 @@ export class ViewportEngine {
         camRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
         camUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
         target.addScaledVector(camRight, (b.x + b.w / 2 - W / 2) * worldPerPx).addScaledVector(camUp, -(b.y + b.h / 2 - H / 2) * worldPerPx);
-        dist /= Math.min((FOCUS_SHARE.w * rect.w) / b.w, (FOCUS_SHARE.h * rect.h) / b.h);
+        dist = scaledDistance(dist, Math.min((FOCUS_SHARE.w * rect.w) / b.w, (FOCUS_SHARE.h * rect.h) / b.h), nearest);
         place();
       }
       const plan = focusPlacement(near(24), this.partFootprints(24), rect, { w: W, h: H }, this.occluders, FIT_CLEARANCE);
