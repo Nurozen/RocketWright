@@ -53,6 +53,7 @@ const EXPORT_FILE_FIELDS: FieldSet<RpcParams<"export.file">> = {
   run: true,
   allow_outside: true,
   part: true,
+  assembly: true,
   components: true,
   include_children: true,
   merge: true,
