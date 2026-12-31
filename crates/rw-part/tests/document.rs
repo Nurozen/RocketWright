@@ -433,10 +433,30 @@ kind = "boolean"
 operation = "subtract"
 target = { body = "b" }
 tools = [{ component = "nose" }, { part = "cutter" }, { body = "a" }]
+[[features]]
+id = "f3"
+name = "Placed"
+kind = "transform"
+bodies = [{ part = "peg" }]
+[[features]]
+id = "f4"
+name = "Outline"
+kind = "sketch"
+on = { plane = "xy" }
+entities = [{ id = "j1", type = "projected", from = { face = "flat_a", component = "fins" } }]
 "#,
     ));
     let h = d.lock_header();
-    assert_eq!(h.uses, ["c.body.od", "component:nose", "part:cutter"]);
+    assert_eq!(
+        h.uses,
+        [
+            "c.body.od",
+            "component:fins",
+            "component:nose",
+            "part:cutter",
+            "part:peg"
+        ]
+    );
     assert_eq!(h.document, d.content_hash());
     assert_eq!(h.record, d.record_hash());
     let params: Vec<(&str, &str, &str)> = (h.params.iter())
@@ -743,6 +763,16 @@ fn each_mistake_has_its_code_and_place() {
             "RW-E072",
             "start = \"l1\"",
             "point",
+        ),
+        (
+            "constraint on a face's outline",
+            sketch((
+                "]\n",
+                "  { id = \"j4\", type = \"projected\", from = { face = \"b/top\" } },\n]\nconstraints = [{ id = \"k1\", type = \"parallel\", of = [\"l1\", \"j4\"] }]\n",
+            )),
+            "RW-E072",
+            "\"j4\"",
+            "parallel",
         ),
         (
             "place in words",

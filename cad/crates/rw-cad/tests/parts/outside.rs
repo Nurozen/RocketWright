@@ -5,8 +5,6 @@ use std::rc::Rc;
 
 use rw_cad::outside::{FromFile, Given, Solids, of_file, of_part};
 use rw_cad::{Code, build_with, values};
-use rw_part::document::sketch::Geometry;
-use rw_part::document::{FeatureKind, FieldValue};
 use rw_part::worker::{
     ComponentShape, PROGRAM_VERSION, ProgramPoint, ProgramSeg, STAY, SketchStatus, SolidOp,
     SolidProgram,
@@ -221,24 +219,13 @@ fn another_part_is_a_tool_with_its_own_names() {
     });
 }
 
-/// `doc` with the bodies of its transform `id` replaced by the part `of`. The
-/// document's reader does not take one there yet.
-fn placing(mut doc: PartDoc, id: &str, of: &str) -> PartDoc {
-    let f = doc.features.iter_mut().find(|f| f.id == id).unwrap();
-    assert_eq!(f.kind, FeatureKind::Transform);
-    let list = vec![Reference::new(RefKind::Part, of)];
-    f.fields.insert("bodies", FieldValue::References(list));
-    doc
-}
-
 #[test]
 fn a_part_is_placed_in_another_as_a_body_of_its_own() {
     deep(|| {
         let given = || others([("peg", used("peg", &peg(30.0)))]);
         let place = |fields: &str| {
-            let text = format!("bodies = [{{ body = \"f2\" }}]\n{fields}");
-            let doc = with(block(), [feature("f3", "transform", &text)]);
-            placing(doc, "f3", "peg")
+            let text = format!("bodies = [{{ part = \"peg\" }}]\n{fields}");
+            with(block(), [feature("f3", "transform", &text)])
         };
         let up = place("z = \"50 mm\"");
         let b = from(&up, given());
@@ -262,13 +249,13 @@ fn a_part_is_placed_in_another_as_a_body_of_its_own() {
         close(volume(&b), BLOCK + PEG);
 
         // It is a body like any other from then on.
-        let mut cut = with(
+        let cut = with(
             block(),
             [
                 feature(
                     "f3",
                     "transform",
-                    "bodies = [{ body = \"f2\" }]\nz = \"-10 mm\"",
+                    "bodies = [{ part = \"peg\" }]\nz = \"-10 mm\"",
                 ),
                 feature(
                     "f4",
@@ -277,7 +264,6 @@ fn a_part_is_placed_in_another_as_a_body_of_its_own() {
                 ),
             ],
         );
-        cut = placing(cut, "f3", "peg");
         let b = from(&cut, given());
         all_ok(&b);
         close(volume(&b), BLOCK - PI * 160.0);
@@ -345,21 +331,45 @@ fn fin() -> ComponentShape {
     )
 }
 
+/// A sketch drawn on `on` with nothing in it but the outline of the face `of`.
+fn outline(id: &str, on: &str, of: &str) -> String {
+    format!(
+        "\n[[features]]\nid = \"{id}\"\nname = \"Outline\"\nkind = \"sketch\"\non = {on}\nentities = [\n  {{ id = \"j1\", type = \"projected\", from = {{ {of} }} }},\n]\n"
+    )
+}
+
 /// A plate as thick as `depth` with the outline of the fin's side `face` drawn on
-/// `on`. The document's reader takes no face there yet.
+/// `on`.
 fn traced(on: &str, face: &str, depth: f64) -> PartDoc {
-    let sketch = format!(
-        "\n[[features]]\nid = \"f1\"\nname = \"Fin\"\nkind = \"sketch\"\non = {on}\nentities = [\n  {{ id = \"j1\", type = \"projected\", from = {{ component = \"fins\", edge = \"x\" }} }},\n]\n"
-    );
-    let mut out = doc(&[sketch, extrude("f2", "f1", "new_body", depth)]);
-    let drawn = out.features[0].sketch.as_mut().unwrap();
-    drawn.entities[0].geometry = Geometry::Projected {
-        from: Reference {
-            component: Some("fins".to_owned()),
-            ..face_ref(face)
-        },
-    };
-    out
+    let of = format!("component = \"fins\", face = \"{face}\"");
+    doc(&[
+        outline("f1", on, &of),
+        extrude("f2", "f1", "new_body", depth),
+    ])
+}
+
+#[test]
+fn a_face_of_the_part_is_drawn_into_a_sketch() {
+    deep(|| {
+        // A lid on the block's top, hole and all, and as wide as the block is.
+        let lid = |width: f64| {
+            let b = make(&doc(&[
+                rect("f1", XY, [0.0, 0.0, width, 40.0]),
+                extrude("f2", "f1", "new_body", 10.0),
+                circles("f3", XY, &[[20.0, 20.0, 6.0]]),
+                extrude("f4", "f3", "remove", 10.0),
+                outline("f5", "{ face = \"f2:top\" }", "face = \"f2:top\""),
+                extrude("f6", "f5", "new_body", 2.0),
+            ]));
+            all_ok(&b);
+            assert_eq!(b.bodies(), ["f2", "f6"]);
+            let lid = &b.body_reports().unwrap()[1];
+            close(lid.volume, 2.0 * (width * 40.0 - PI * 36.0));
+            assert!((lid.min[2] - 10.0).abs() < 1e-6, "{lid:?}");
+        };
+        lid(60.0);
+        lid(55.0);
+    });
 }
 
 #[test]

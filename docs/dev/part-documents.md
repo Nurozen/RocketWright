@@ -312,8 +312,9 @@ caller has to know beyond the types.
     own, moved and turned as the transform says. A `projected` entity whose `from`
     is a flat face, of the part or of a component, takes the whole outline of it,
     `j1.1`, `j1.2` and on; its plane must be parallel to the face. Nothing may
-    refer to one piece of an outline or to a wall made from it. The worker does
-    both; the document's reader refuses both, because no field takes them yet.
+    refer to one piece of an outline or to a wall made from it, so a profile of
+    such a sketch is picked with `pick = "material"`, not region by region, and
+    the reader refuses a constraint or a dimension on the outline.
 - **`read_body`** says what is in a STEP file before a part is made with it: each
   solid with its volume and box, in mm whatever the file's unit, and how many
   faces lie on each kind of surface. A file with an open or an unsound solid is

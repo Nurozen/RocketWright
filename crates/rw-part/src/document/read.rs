@@ -9,7 +9,7 @@ use serde_json::{Map, Value as Json};
 use super::def::{FeatureKind, FieldDef, FieldType, Limit, RefKind};
 use super::sketch::{
     ALIGN, ALONG, CONSTRAINTS, Constraint, DIMENSIONS, Dimension, ENTITIES, Entity, Geometry,
-    KindDef, RuleDef, SHAPES, Shape,
+    KindDef, PROJECTED, RuleDef, SHAPES, Shape,
 };
 use super::tree::{Entry, Node, Note, Val, from_toml};
 use super::value::{QuantityKind, Value};
@@ -899,9 +899,6 @@ fn well_named(kind: RefKind, name: &str) -> bool {
     }
 }
 
-/// What a sketch can project onto its plane.
-const PROJECTED: &[RefKind] = &[RefKind::Edge, RefKind::Vertex, RefKind::SketchCurve];
-
 fn profiles(cx: &mut Cx, n: &Node, ptr: &str, place: &str) -> Option<Profiles> {
     let mut t = Fields::of(cx, n, ptr, place)?;
     let had = cx.found.len();
@@ -1312,7 +1309,7 @@ fn entity(cx: &mut Cx, t: &mut Fields<'_>) -> Option<Entity> {
             }
         }
         _ => {
-            let from = t.need(cx, "from", "name the edge or corner to project")?;
+            let from = t.need(cx, "from", "name the edge, corner or flat face to project")?;
             Geometry::Projected {
                 from: reference(cx, from, &t.at("from"), "", PROJECTED)?,
             }

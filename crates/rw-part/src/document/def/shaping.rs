@@ -111,10 +111,10 @@ pub static TRANSFORM: FeatureDef = FeatureDef {
         some(
             "bodies",
             "Bodies",
-            &[RefKind::Body],
+            &[RefKind::Body, RefKind::Part],
             1,
             None,
-            "The bodies to move.",
+            "The bodies to move. Another part of the project is placed here as a body of its own: a copy of it as it is at its default values, turned and moved from where it lies in its own coordinates.",
         ),
         switch(
             "rotate",

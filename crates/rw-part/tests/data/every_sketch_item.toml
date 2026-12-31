@@ -22,6 +22,7 @@ entities = [
   { id = "t8", type = "text", at = "p1", text = "UP \"1\"", font = "fonts/label.ttf", height = "5 mm", turn = "90 deg", align = "center", bold = true, italic = false },
   { id = "j9", type = "projected", from = { edge = "tube/bore", label = "The bore", component = "body" }, construction = true },
   { id = "j10", type = "projected", from = { vertex = "corner" } },
+  { id = "j11", type = "projected", from = { face = "flat_a", component = "fins" } },
 ]
 constraints = [
   { id = "k1", type = "coincident", of = ["p1", "origin"] },
