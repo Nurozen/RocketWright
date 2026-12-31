@@ -200,12 +200,12 @@
     return grouped(String(Number(v.toPrecision(4))));
   }
 
-  // "42,400": a comma where a row of digits gets hard to count, so not in "6380".
-  const grouped = (s) => s.replace(/^(-?)(\d{5,})/, (_, sign, whole) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ","));
+  // "6,380": thousands are apart in every number, as on the Parts page (partUnits.ts).
+  const grouped = (s) => s.replace(/^(-?)(\d{4,})/, (_, sign, whole) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ","));
 
   // A part's numbers, in mm, as the Parts page writes them (partUnits.ts).
   // Lengths keep a hundredth, volumes at least three figures.
-  const mm = (x) => String(Number(x.toFixed(2)) + 0);
+  const mm = (x) => grouped(String(Number(x.toFixed(2)) + 0));
   function volume(x) {
     const lead = x === 0 ? 0 : 2 - Math.floor(Math.log10(Math.abs(x)));
     return `${grouped(String(Number(x.toFixed(Math.min(9, Math.max(1, lead))))))} mm³`;

@@ -579,11 +579,12 @@ describe("ui://rw/step-card for part_edit", () => {
   });
 
   it("writes numbers as the Parts page does", async () => {
-    // The texts of the web app's partUnits.ts: a comma from five digits, no fewer than three figures.
+    // The texts of the web app's partUnits.ts: a comma from four digits, no fewer than three figures.
     const said: [number, string][] = [
       [42400, "42,400 mm³"],
       [1234567.89, "1,234,567.9 mm³"],
-      [6380, "6380 mm³"],
+      [6380, "6,380 mm³"],
+      [638, "638 mm³"],
       [0.012345, "0.0123 mm³"],
     ];
     for (const [volume, want] of said) {
@@ -593,6 +594,12 @@ describe("ui://rw/step-card for part_edit", () => {
       await until("the rows", () => rows(m).length > 0);
       expect(rows(m)).toEqual(["Measured", `2 bodies · ${want}`]);
     }
+    const long = { ...input, expect: { size_mm: [1200, 999.996, 63.5] } };
+    const structuredContent = { part: "sled", applied: true, summary: "", numbers, draft_open: false, step: "step:7", delta };
+    const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: long, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the rows", () => rows(m).length > 0);
+    expect(rows(m)[1]).toBe("1,200 × 1,000 × 63.5 mm");
   });
 
   it("names the issues the edit brought, once each", async () => {
