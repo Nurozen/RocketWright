@@ -389,8 +389,6 @@ export function check(rw: string | undefined, judge = false): { problems: string
       bad(checkProblems(rw, project, kernel));
       said.push(`${name}: ${f.placed.map((p) => p.part).join(", ")} placed as in the brief`);
 
-      if (kernel) bad(assembled(rw, project, judge));
-
       // The same made again.
       const again = join(tmp, `${name}-again`);
       if (kernel) makeFixture(rw, name, again, true);
@@ -398,6 +396,8 @@ export function check(rw: string | undefined, judge = false): { problems: string
         const [had, has] = [filesOf(project), filesOf(again)];
         bad([...new Set([...had, ...has])].filter((p) => p !== LOCK && (!had.includes(p) || !has.includes(p) || readFileSync(join(project, p), "utf8") !== readFileSync(join(again, p), "utf8"))).map((p) => `${p} is not what the script writes`));
         bad(differences(toml(join(project, LOCK)), toml(join(again, LOCK))).map((d) => `the lock: ${d}`));
+        // After the comparisons: this writes its exports into the project.
+        bad(assembled(rw, project, judge));
       }
       for (const id of Object.keys(f.parts)) {
         const want = LIT_EXPECTED[id]!;
