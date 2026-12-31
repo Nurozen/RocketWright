@@ -412,6 +412,8 @@ pub(super) fn request(
             true => Vec::new(),
             false => shapes::in_rocket(&rocket.model(store.lock()), components),
         },
+        // A project keeps no body files yet; what names one is told it was not sent.
+        bodies: Vec::new(),
     };
     Some(BuildPart {
         key: parts::build_key(key, pin),
