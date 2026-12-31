@@ -237,7 +237,8 @@ describe("a part that is not at hand", () => {
     const parts = shapesOf();
     await load(withPart(), parts);
     for (const p of [shapesOf(), parts]) {
-      const { model } = await load(withPart({ shape: { ...pending, last_box: last as never } }), p);
+      const { model, undrawn } = await load(withPart({ shape: { ...pending, last_box: last as never } }), p);
+      expect(undrawn).toMatchObject([{ why: "pending", box: true }]);
       near(bodyBox(model).lo, [X, -20, -5]);
       near(bodyBox(model).hi, [X + 60, 20, 5]);
     }

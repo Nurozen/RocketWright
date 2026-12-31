@@ -215,7 +215,11 @@ describe("a feature in the list", () => {
     await clickAt(thing("face", TOP).at, { button: 2 });
     await click(menuItem("Plane from this face…"));
     await settle();
-    expect(list()).toEqual(["f1", "f4", "new", "f5"]);
+    // The bar stays in the list while the dialog is open, and stays put.
+    expect(list()).toEqual(["f1", "f4", "new", "bar", "f5"]);
+    expect(bar().getAttribute("aria-disabled")).toBe("true");
+    await key("ArrowUp", {}, bar());
+    expect(list()).toEqual(["f1", "f4", "new", "bar", "f5"]);
     await key("Enter");
     await settle();
     expect(dialog()).toBeNull();

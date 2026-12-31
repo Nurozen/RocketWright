@@ -7,6 +7,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useDirtyField, windowLostFocus } from "../../state/dirtyFields.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
+import { useScrollCue } from "../../ui/scrollCue.ts";
 import { FeatureDialog } from "./FeatureDialog.tsx";
 import { FeatureList } from "./FeatureList.tsx";
 import { paramHint, type PartDoc } from "./model.ts";
@@ -38,8 +39,10 @@ export function PartsRail({ store, ui }: { store: AppStore; ui: PartsUi }) {
  */
 function Parameters({ store, doc }: { store: AppStore; doc: PartDoc | null }) {
   const params = doc?.params ?? [];
+  const box = useRef<HTMLElement>(null);
+  useScrollCue(box);
   return (
-    <section className="rw-rail__nav rw-parts-rail__params" aria-label="Parameters" data-testid="parts.params">
+    <section ref={box} className="rw-rail__nav rw-parts-rail__params" aria-label="Parameters" data-testid="parts.params">
       <div className="rw-rail__nav-head">
         <h2 className="rw-section-title">Parameters</h2>
       </div>

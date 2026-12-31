@@ -374,15 +374,74 @@
   min-height: 130px;
 }
 
+/* Beside the parameters the list gives up height down to six rows; then they do. */
+.rw-parts-rail__features:has(+ .rw-parts-rail__params) {
+  flex-shrink: 1000;
+  min-height: min(280px, 62%);
+}
+
 .rw-parts-rail__features .rw-rail__nav-head {
   flex: none;
 }
 
 .rw-parts-rail__list {
+  position: relative;
   flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-snap-type: y proximity;
+}
+
+/* Dragging scrolls it by a few px at a time. */
+.rw-parts-rail__list[data-dragging="true"] {
+  scroll-snap-type: none;
+}
+
+.rw-parts-rail__list > .rw-feature-row {
+  scroll-snap-align: start;
+}
+
+/* A list with more in it than it shows: a bar beside the rows, and a shade at the end that hides some. */
+.rw-parts-rail__list::-webkit-scrollbar,
+.rw-parts-rail__params::-webkit-scrollbar {
+  width: 6px;
+}
+
+.rw-parts-rail__list::-webkit-scrollbar-thumb,
+.rw-parts-rail__params::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--rw-text-secondary) 45%, transparent);
+}
+
+.rw-parts-rail__list::before,
+.rw-parts-rail__list::after {
+  position: sticky;
+  z-index: 1;
+  display: block;
+  height: 12px;
+  opacity: 0;
+  content: "";
+  pointer-events: none;
+}
+
+.rw-parts-rail__list::before {
+  top: 0;
+  margin-bottom: -12px;
+  background: linear-gradient(color-mix(in srgb, black 45%, transparent), transparent);
+}
+
+.rw-parts-rail__list::after {
+  bottom: 0;
+  height: 26px;
+  /* With the room the list's end needs to rest on a whole row. */
+  margin-top: calc(var(--rw-rest, 0px) - 26px);
+  background: linear-gradient(transparent, var(--rw-bg-canvas));
+}
+
+.rw-parts-rail__list[data-more~="before"]::before,
+.rw-parts-rail__list[data-more~="after"]::after {
+  opacity: 1;
 }
 
 .rw-feature-row {
@@ -437,7 +496,8 @@
 }
 
 .rw-parts-rail__params {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 118px;
   max-height: 45%;
   overflow-y: auto;
 }
@@ -905,7 +965,12 @@
   font: inherit;
 }
 
+/* Always in sight: scrolled past, it waits at the list's edge, over the rows. */
 .rw-rollback {
+  position: sticky;
+  z-index: 2;
+  top: 4px;
+  bottom: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -915,6 +980,7 @@
   padding: 0 10px;
   border-radius: 13px;
   background: var(--rw-line);
+  box-shadow: 0 0 0 5px var(--rw-bg-canvas);
   color: var(--rw-text-primary);
   font-size: var(--rw-font-size-secondary);
   cursor: grab;
@@ -927,10 +993,26 @@
 }
 
 .rw-rollback > span:not(.rw-icon) {
+  overflow: hidden;
   margin-right: auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.rw-rollback:hover {
+.rw-rollback__where {
+  color: var(--rw-text-secondary);
+}
+
+.rw-rollback:not([data-away]) .rw-rollback__where {
+  display: none;
+}
+
+.rw-rollback[aria-disabled="true"] {
+  color: var(--rw-text-secondary);
+  cursor: default;
+}
+
+.rw-rollback:hover:not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--rw-line) 70%, var(--rw-text-secondary));
 }
 
