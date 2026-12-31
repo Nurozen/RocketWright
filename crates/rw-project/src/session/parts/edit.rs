@@ -98,6 +98,12 @@ impl Session {
 
         let mut out = self.answer(i, self.unchanged(i));
         out.ids = draft.ids;
+        out.sketches = draft.sketches;
+        if ctx.origin != Origin::Ui {
+            for s in &mut out.sketches {
+                (s.sketch, s.solved) = (None, None);
+            }
+        }
         out.features = feature_changes(was.as_ref(), &now, &draft.moved);
         out.bodies = body_changes(was.as_ref(), &now);
         out.numbers = after.built.as_deref().map(|b| numbers(&b.summary));
@@ -282,6 +288,7 @@ impl Session {
             revision: self.part_revision(&i.part),
             ids: BTreeMap::new(),
             features: Vec::new(),
+            sketches: Vec::new(),
             bodies: Vec::new(),
             numbers: None,
             meshes: Vec::new(),
@@ -663,6 +670,7 @@ fn title_of(ops: &[PartOp], part: &str) -> String {
             | PartOp::EditSketch { feature, .. }
             | PartOp::SuppressFeature { feature, .. },
         ] => format!("change {feature}"),
+        [PartOp::SketchTool { feature, tool }] => super::sketch::in_words(tool, feature),
         [PartOp::MoveFeature { feature, .. }] => format!("move {feature}"),
         [PartOp::DeleteFeature { feature }] => format!("delete {feature}"),
         [PartOp::RenameFeature { feature, name }] => format!("rename {feature} to {name}"),

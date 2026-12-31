@@ -13,6 +13,7 @@ mod placed;
 mod real;
 mod rocket;
 mod shapes;
+mod sketch;
 mod solids;
 mod told;
 

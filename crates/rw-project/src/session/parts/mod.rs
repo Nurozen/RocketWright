@@ -40,6 +40,7 @@ mod read;
 mod rocket;
 mod settle;
 mod shapes;
+mod sketch;
 mod solids;
 mod step;
 #[cfg(test)]
@@ -69,6 +70,7 @@ pub use help::part_help;
 pub use picture::{PartPicture, Scene, part_picture_shared};
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, no_such_face, settle};
+pub use sketch::part_sketch_shared;
 pub(super) use solids::{AskedOpenings, comparable};
 pub(super) use step::steps;
 
@@ -90,6 +92,7 @@ pub(super) struct Parts {
     differs: BTreeMap<String, PartRow>,
     /// What was answered about the call that runs now.
     answer: Option<Preflight>,
+    sketch: Option<sketch::AskedSketch>,
 }
 
 impl Parts {
@@ -101,6 +104,7 @@ impl Parts {
             building: None,
             differs: BTreeMap::new(),
             answer: None,
+            sketch: None,
         }
     }
 }
@@ -172,6 +176,9 @@ enum Task {
     },
     /// Anything else, answered into the cache under `asked`.
     Ask { asked: String, call: Box<Call> },
+    /// Something the worker may refuse: that it did, and why, is then what the
+    /// command finds under `key`.
+    Tell { key: String, call: Box<Call> },
     /// How solids meet and fit. One that ends in a fault is an answer too: it
     /// was not checked.
     Solids(Vec<solids::Question>),
@@ -212,6 +219,19 @@ impl BuildTicket {
                     .map_err(|error| Fault { part: None, error })?;
                 self.cache.keep_answer(&asked, Arc::new(answer));
                 Ok(())
+            }
+            Task::Tell { key, call } => {
+                let kernel = Kernel {
+                    cache: &self.cache,
+                    pin: self.cad.kernel_pin(),
+                    worker: Some((self.cad.as_ref(), self.role)),
+                };
+                match kernel.tell(&key, || *call) {
+                    Err(error) if error.code != CadErrorCode::BadRequest => {
+                        Err(Fault { part: None, error })
+                    }
+                    _ => Ok(()),
+                }
             }
             Task::Solids(questions) => {
                 let kernel = Kernel {

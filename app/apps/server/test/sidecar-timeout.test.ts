@@ -11,7 +11,7 @@ describe("sidecar tool timeout", () => {
     expect(LONG_TOOL_TIMEOUT_MS).toBe(300_000);
     expect(toolRequestOptions("export_file")).toEqual({ timeout: 300_000 });
     expect(toolRequestOptions("export_preview")).toEqual({ timeout: 300_000 });
-    for (const name of ["part_edit", "part_get", "part_names", "part_measure", "part_render", "part_place", "render", "model_patch", "history_restore", "snapshot_restore"]) expect(toolRequestOptions(name), name).toEqual({ timeout: 300_000 });
+    for (const name of ["part_edit", "part_get", "part_names", "part_measure", "part_sketch", "part_render", "part_place", "render", "model_patch", "history_restore", "snapshot_restore"]) expect(toolRequestOptions(name), name).toEqual({ timeout: 300_000 });
     for (const name of ["model_get", "part_list", "render_store", "import_file", "simulate", "export"]) expect(toolRequestOptions(name), name).toBeUndefined();
   });
 

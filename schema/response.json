@@ -565,6 +565,22 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_sketch"
+        },
+        "output": {
+          "$ref": "#/$defs/PartSketchOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_render"
         },
         "output": {
@@ -8617,6 +8633,13 @@
             "$ref": "#/$defs/PartFeatureChange"
           }
         },
+        "sketches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchChange"
+          },
+          "description": "What each `sketch_tool` did, in the order of the ops."
+        },
         "bodies": {
           "type": "array",
           "items": {
@@ -8812,6 +8835,538 @@
         "change"
       ]
     },
+    "PartSketchChange": {
+      "type": "object",
+      "properties": {
+        "feature": {
+          "type": "string",
+          "description": "The sketch's id."
+        },
+        "added": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Ids of what is new, of what is not as it was (other than moved), and of\nwhat is gone: entities, constraints, dimensions and shapes."
+        },
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "removed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the tool could not keep."
+        },
+        "status": {
+          "$ref": "#/$defs/PartSketchStatus",
+          "description": "`full`, `under` (something can still move), `over` (something is said\ntwice), `conflict` or `failed`."
+        },
+        "freedom": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many numbers can still change: the degrees of freedom."
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The constraints and dimensions that cannot all hold."
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Why it cannot be solved, or what keeps its curves from enclosing a\nregion."
+        },
+        "sketch": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "description": "The whole sketch as it is now, for the app's window. An agent reads it\nwith `part_get`."
+        },
+        "solved": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchSolved"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same solved, for the app's window."
+        }
+      },
+      "required": [
+        "feature",
+        "status",
+        "freedom"
+      ],
+      "description": "What one `sketch_tool` of a `part_edit` did."
+    },
+    "PartSketchStatus": {
+      "type": "string",
+      "enum": [
+        "full",
+        "under",
+        "over",
+        "conflict",
+        "failed"
+      ],
+      "description": "The worst that can be said of a sketch."
+    },
+    "PartSketchSolved": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/PartSketchStatus",
+          "description": "`full`: everything has one place. `under`: something can still move.\n`over`: something is said twice, and it still solves. `conflict`: some\nconstraints and dimensions cannot all hold (`rules` has which), and the\npositions are no solution. `failed`: there is none, for the reason in\n`message`."
+        },
+        "freedom": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many numbers can still change: the degrees of freedom."
+        },
+        "free": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The entities that can still move, points included."
+        },
+        "points": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "radii": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "The radius of every circle, and half the short axis of an ellipse."
+        },
+        "drawn": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PartSketchCurve"
+            }
+          },
+          "description": "The curves of what its points do not say: splines, texts, and what is\nprojected."
+        },
+        "driven": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "format": "double"
+          },
+          "description": "What each driven dimension measures."
+        },
+        "rules": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PartSketchRule"
+          },
+          "description": "Every constraint, and every dimension that sets something, by its id.\nA conflicting one does not hold together with the others that are; a\nredundant one says what the others already do."
+        },
+        "turned": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The arcs that now run counter-clockwise from their `end` to their\n`start`. Exchange the two when the positions are written down."
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For people: why it cannot be solved."
+        },
+        "regions": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchRegions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent while something is dragged and when the sketch does not solve."
+        },
+        "drag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchDragged"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In answer to a `drag`. `freedom`, `free` and `rules` are then those from\nbefore it: a drag changes none of them."
+        }
+      },
+      "required": [
+        "status",
+        "freedom",
+        "points"
+      ],
+      "description": "How a sketch stands, and all there is to draw of it."
+    },
+    "PartSketchCurve": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "line"
+            },
+            "from": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "to"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "arc"
+            },
+            "from": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "center": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "radius": {
+              "type": "number",
+              "format": "double"
+            },
+            "ccw": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "from",
+            "to",
+            "center",
+            "radius",
+            "ccw"
+          ],
+          "description": "`ccw`: it turns left on the way."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "circle"
+            },
+            "center": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "radius": {
+              "type": "number",
+              "format": "double"
+            },
+            "ccw": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "type",
+            "center",
+            "radius",
+            "ccw"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "spline"
+            },
+            "degree": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "knots": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "points": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "format": "double"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "weights": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "format": "double"
+              }
+            }
+          },
+          "required": [
+            "type",
+            "degree",
+            "knots",
+            "points"
+          ],
+          "description": "A B-spline clamped at its ends. `weights` is absent when all are one."
+        }
+      ],
+      "description": "A piece of an outline."
+    },
+    "PartSketchRule": {
+      "type": "string",
+      "enum": [
+        "satisfied",
+        "conflicting",
+        "redundant"
+      ],
+      "description": "What a constraint or a dimension does in its sketch."
+    },
+    "PartSketchRegions": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchRegion"
+          },
+          "description": "Every region, each one apart: a ring and the disc in it are two."
+        },
+        "faults": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchFault"
+          },
+          "description": "What keeps curves from enclosing one."
+        }
+      },
+      "required": [
+        "closed"
+      ],
+      "description": "What the curves of a sketch enclose."
+    },
+    "PartSketchRegion": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The name of the shape it was drawn as, else its curves (`l1, l2, a1`)."
+        },
+        "outer": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "These three are a region of `profiles`, as they are."
+        },
+        "holes": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "sides": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "area": {
+          "type": "number",
+          "format": "double",
+          "description": "mm^2."
+        },
+        "loops": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchLoop"
+          },
+          "description": "Its outline to draw and to pick in, the outer loop first."
+        }
+      },
+      "required": [
+        "name",
+        "outer",
+        "area",
+        "loops"
+      ]
+    },
+    "PartSketchLoop": {
+      "type": "object",
+      "properties": {
+        "curves": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartSketchCurve"
+          }
+        }
+      },
+      "required": [
+        "curves"
+      ]
+    },
+    "PartSketchFault": {
+      "type": "object",
+      "properties": {
+        "what": {
+          "type": "string",
+          "description": "`open`: it does not come back to where it starts. `crossing`: it passes\nthrough itself. `empty`: it encloses nothing."
+        },
+        "curves": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "format": "double"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "description": "Where: the loose ends, or the crossings."
+        },
+        "message": {
+          "type": "string",
+          "description": "The same in words."
+        }
+      },
+      "required": [
+        "what",
+        "curves",
+        "message"
+      ],
+      "description": "Curves that look like the outline of something and are not."
+    },
+    "PartSketchDragged": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Where the place that was taken hold of is now."
+        },
+        "reached": {
+          "type": "boolean",
+          "description": "It is where the pointer is. Otherwise it is as near as the sketch lets\nit."
+        },
+        "more": {
+          "type": "boolean",
+          "description": "The time for one frame ran out on the way: the same request again goes\nfurther."
+        }
+      },
+      "required": [
+        "at",
+        "reached"
+      ],
+      "description": "How far a drag got."
+    },
     "PartBodyChange": {
       "type": "object",
       "properties": {
@@ -8936,6 +9491,26 @@
       "required": [
         "part",
         "revision"
+      ]
+    },
+    "PartSketchOut": {
+      "type": "object",
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string",
+          "description": "The sketch's id."
+        },
+        "solved": {
+          "$ref": "#/$defs/PartSketchSolved"
+        }
+      },
+      "required": [
+        "part",
+        "feature",
+        "solved"
       ]
     },
     "PartRenderOut": {

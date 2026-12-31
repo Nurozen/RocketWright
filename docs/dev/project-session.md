@@ -220,6 +220,20 @@ the next event. `Session::fill_parts` does one round in place.
   `applied: false`, and the plan is dropped. Because `drive` runs the command
   again after a build, all of this is worked out again on the project as it is
   then; nothing may be carried over from the first run.
+- **Sketch tools** (`sketch.rs`): the op `sketch_tool` has the worker draw in a
+  sketch of the draft, or change it, and takes the whole sketch it answers and
+  its `next_id`. So a tool is a step like any other, and sees what earlier ops
+  of the call did. Sizes come as text and the Session works them out as it does a
+  parameter; ids and the shape's name are its own. The reply's `sketches` says
+  what each tool did, and for the window has the sketch and how it solves. The
+  worker's answer is kept as a build is, so a dry run and the write that follows
+  ask once.
+- **`part_sketch`** solves one sketch, saved or as the window has it, at rest or
+  with something dragged, and writes nothing. It is the app's: no agent is told
+  of it. `part_sketch_shared` frees the session while the worker solves, and
+  keeps the last question, so a frame of a drag costs no evaluation of the
+  document. A frame waits for nobody: one that a newer one overtakes is a
+  `conflict`. `more` in the answer means that the same request goes further.
 - **What a person has to agree to** (`guard.rs`): a call that deletes a part, or
   more than half of its features, or restores a version without them. A command
   cannot raise a prompt, so the MCP server asks `Session::preflight` first,

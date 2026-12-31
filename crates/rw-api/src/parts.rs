@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use rw_model::Diagnostic;
 
+use crate::sketch::PartSketchChange;
 use crate::tools::MutationOut;
 
 // ---- shared ----------------------------------------------------------------
@@ -496,6 +497,14 @@ pub enum PartOp {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         set: BTreeMap<String, Value>,
     },
+    /// Draws a shape in a sketch, or changes its curves: trim, split, extend,
+    /// fillet, chamfer, offset, mirror, linear_pattern, circular_pattern.
+    SketchTool {
+        feature: String,
+        /// `{"do": "trim", "of": "l3", "at": [10, 0]}`. `part_help` topic
+        /// `sketch_tool` has what each takes.
+        tool: Map<String, Value>,
+    },
     /// Sets how bodies or faces look, and with them the copies a pattern makes
     /// of them. With `on` alone it takes their look away.
     SetAppearance {
@@ -664,6 +673,9 @@ pub struct PartEditOut {
     pub ids: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<PartFeatureChange>,
+    /// What each `sketch_tool` did, in the order of the ops.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sketches: Vec<PartSketchChange>,
     /// The bodies that changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<PartBodyChange>,
@@ -853,6 +865,10 @@ fn op_example(name: &str) -> Value {
             ],
             "set": { "Width": "44 mm" }
         }),
+        "sketch_tool" => json!({
+            "feature": "Sketch",
+            "tool": { "do": "draw", "shape": "rectangle", "from": [0, 0], "to": [30, 20], "width": "30 mm" }
+        }),
         "set_appearance" => json!({
             "on": [{ "body": "<a body>" }],
             "look": { "color": "#e8e4d8", "roughness": 0.6 }
@@ -873,7 +889,7 @@ mod tests {
     #[test]
     fn every_op_has_help_and_an_example_that_reads() {
         let ops = part_op_schemas();
-        assert_eq!(ops.len(), 14);
+        assert_eq!(ops.len(), 15);
         for o in &ops {
             assert!(!o.summary.is_empty(), "{}", o.name);
             let read: PartOp = serde_json::from_value(o.example.clone())

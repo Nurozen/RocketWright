@@ -483,3 +483,168 @@ fn the_lit_rocket_is_one_step_file() {
     let text = std::fs::read_to_string(d.path().join("out/section.step")).unwrap();
     assert_eq!(text.matches("MANIFOLD_SOLID_BREP").count(), 6);
 }
+
+/// What the page and an agent do to a sketch, with the solver: drawn, trimmed,
+/// rounded, and pulled at where it cannot go.
+#[test]
+fn a_sketch_is_drawn_and_changed_with_tools() {
+    use super::commands::{done, get};
+    let Some((d, mut s)) = with_kernel("rk-sketch", "simple", &[]) else {
+        return;
+    };
+    let mut own = |ops: serde_json::Value| {
+        let before = steps(&s).len();
+        let out = done(&mut s, "plate", ops);
+        assert_eq!(steps(&s).len(), before + 1);
+        let p = get(&mut s, "plate");
+        let sketch = serde_json::to_value(&p.features[0].fields).unwrap();
+        (out, sketch)
+    };
+    let tool =
+        |t: serde_json::Value| json!([{ "op": "sketch_tool", "feature": "Outline", "tool": t }]);
+    let (out, _) = own(json!([
+        { "op": "create_part", "name": "Plate" },
+        { "op": "add_feature", "name": "Outline", "feature": {
+            "kind": "sketch", "on": { "plane": "xy" } } },
+        { "op": "sketch_tool", "feature": "Outline", "tool": {
+            "do": "draw", "shape": "rectangle", "from": "origin", "to": [31, 19],
+            "width": "30 mm", "height": "20 mm" } }
+    ]));
+    let c = &out.sketches[0];
+    assert_eq!(
+        (c.freedom, c.status),
+        (0, rw_api::PartSketchStatus::Full),
+        "{c:?}"
+    );
+    assert!(c.conflicts.is_empty() && c.problems.is_empty(), "{c:?}");
+
+    // A line across it, trimmed where it leaves on the right.
+    let (out, _) = own(
+        json!([{ "op": "edit_sketch", "feature": "Outline", "entities": [
+        { "id": "a", "type": "point", "at": [-10, 8] },
+        { "id": "b", "type": "point", "at": [45, 8] },
+        { "id": "across", "type": "line", "start": "a", "end": "b" } ] }]),
+    );
+    let across = (out
+        .ids
+        .iter()
+        .find(|(k, _)| k.ends_with("/across"))
+        .unwrap()
+        .1)
+        .clone();
+    let (out, sketch) = own(tool(json!({ "do": "trim", "of": across, "at": [40, 8] })));
+    assert_eq!(out.sketches.len(), 1);
+    let ends = line_ends(&sketch, &across);
+    assert!((ends[1][0] - 30.0).abs() < 1e-6, "{ends:?}");
+    assert!((ends[0][0] + 10.0).abs() < 1e-6, "{ends:?}");
+    // Then the piece inside, and the last one: there is no line any more.
+    own(tool(json!({ "do": "trim", "of": across, "at": [15, 8] })));
+    own(tool(json!({ "do": "trim", "of": across, "at": [-5, 8] })));
+
+    // One corner rounded: 30 x 20 less what a quarter turn of 4 mm leaves.
+    let sides = |sketch: &serde_json::Value| -> Vec<String> {
+        let all = sketch["entities"].as_array().unwrap().iter();
+        all.filter(|e| e["type"] == "line")
+            .map(|e| e["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let lines = sides(&sketch);
+    let (out, _) = own(tool(
+        json!({ "do": "fillet", "of": [lines[0], lines[1]], "radius": "4 mm" }),
+    ));
+    assert_eq!(out.sketches[0].status, rw_api::PartSketchStatus::Full);
+    own(json!([{ "op": "add_feature", "name": "Slab", "feature": {
+        "kind": "extrude", "profiles": { "sketch": "Outline", "pick": "material" }, "distance": "5 mm" } }]));
+    let want = (600.0 - 16.0 * (1.0 - std::f64::consts::FRAC_PI_4)) * 5.0 * 1e-9;
+    let got = volume(&s, "plate");
+    assert!((got - want).abs() < 1e-6 * want, "{got}, not {want}");
+    assert_true(&d, &s);
+}
+
+/// Where a line of a sketch starts and ends.
+fn line_ends(sketch: &serde_json::Value, line: &str) -> [[f64; 2]; 2] {
+    let all = sketch["entities"].as_array().unwrap();
+    let of = |id: &str| all.iter().find(|e| e["id"] == id).unwrap();
+    ["start", "end"].map(|end| {
+        let p = of(of(line)[end].as_str().unwrap());
+        serde_json::from_value(p["at"].clone()).unwrap()
+    })
+}
+
+/// Forty circles of one size, the first with its middle on the x axis and
+/// pulled off it: a frame of a drag looks only at what is near by, and says that
+/// there is more to do until the pointer rests.
+#[test]
+fn a_blocked_drag_settles_when_the_same_frame_is_sent_again() {
+    use super::commands::done;
+    let Some((d, mut s)) = with_kernel("rk-drag", "simple", &[]) else {
+        return;
+    };
+    let (mut entities, mut rules) = (Vec::new(), Vec::new());
+    rules.push(json!({ "id": "k1", "type": "coincident", "of": ["p1", "x_axis"] }));
+    for i in 1..=40 {
+        entities.push(json!({ "id": format!("p{i}"), "type": "point", "at": [20 * (i - 1), 0] }));
+        entities.push(json!({
+            "id": format!("c{i}"), "type": "circle", "center": format!("p{i}"), "radius": 5 }));
+        if i > 1 {
+            let of = ["c1".to_owned(), format!("c{i}")];
+            rules.push(json!({ "id": format!("k{i}"), "type": "equal", "of": of }));
+        }
+    }
+    let row = json!({ "on": { "plane": "xy" }, "entities": entities, "constraints": rules });
+    done(
+        &mut s,
+        "row",
+        json!([
+            { "op": "create_part", "name": "Row" },
+            { "op": "add_feature", "name": "Circles", "feature": { "kind": "sketch", "on": { "plane": "xy" } } }
+        ]),
+    );
+    let (n, was) = (steps(&s).len(), disk(&d));
+    let s = shared(s);
+    let frame = |to: [f64; 2]| {
+        let i = rw_api::PartSketchIn {
+            part: "row".into(),
+            feature: "Circles".into(),
+            sketch: row.as_object().cloned(),
+            drag: Some(rw_api::PartSketchDrag {
+                of: "p1".into(),
+                from: None,
+                to,
+            }),
+        };
+        let start = std::time::Instant::now();
+        let o = crate::session::part_sketch_shared(&s, &i).unwrap().solved;
+        assert!(o.points["p1"][1].abs() < 1e-6, "it left its line");
+        (o.drag.unwrap(), start.elapsed().as_secs_f64() * 1e3)
+    };
+    let mut took = Vec::new();
+    let mut last = None;
+    for i in 1..=20 {
+        let t = f64::from(i) / 20.0;
+        let (drag, ms) = frame([30.0 * t, 40.0 * t]);
+        took.push(ms);
+        last = Some(drag);
+    }
+    let last = last.unwrap();
+    assert!(last.more && !last.reached, "{last:?}");
+    let mut rest = last;
+    for _ in 0..5 {
+        if !rest.more {
+            break;
+        }
+        rest = frame([30.0, 40.0]).0;
+    }
+    assert!(!rest.more && !rest.reached, "{rest:?}");
+    assert!(
+        (rest.at[0] - 30.0).abs() < 1e-6 && rest.at[1].abs() < 1e-6,
+        "{rest:?}"
+    );
+    took.sort_by(f64::total_cmp);
+    println!(
+        "a frame through the session: {:.1} ms, {:.1} ms at most",
+        took[10], took[19]
+    );
+    let s = lock(&s);
+    assert_eq!((steps(&s).len(), disk(&d)), (n, was));
+}

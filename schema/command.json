@@ -600,6 +600,23 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_sketch"
+        },
+        "input": {
+          "$ref": "#/$defs/PartSketchIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "How a sketch of a custom part solves, also while something in it is dragged; the app's, for no agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_render"
         },
         "input": {
@@ -5644,6 +5661,30 @@
           "properties": {
             "op": {
               "type": "string",
+              "const": "sketch_tool"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "`{\"do\": \"trim\", \"of\": \"l3\", \"at\": [10, 0]}`. `part_help` topic\n`sketch_tool` has what each takes."
+            }
+          },
+          "required": [
+            "op",
+            "feature",
+            "tool"
+          ],
+          "description": "Draws a shape in a sketch, or changes its curves: trim, split, extend,\nfillet, chamfer, offset, mirror, linear_pattern, circular_pattern."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
               "const": "set_appearance"
             },
             "on": {
@@ -5798,6 +5839,80 @@
       "required": [
         "part"
       ]
+    },
+    "PartSketchIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "part": {
+          "type": "string"
+        },
+        "feature": {
+          "type": "string",
+          "description": "The sketch, by its id or name."
+        },
+        "sketch": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "description": "All of the sketch's fields as the window has them, in the form\n`change_feature` takes. Left out: as the part has them."
+        },
+        "drag": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchDrag"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "part",
+        "feature"
+      ],
+      "description": "Asks how a sketch solves. Nothing is written.\n\nEvery request is whole. For a drag, send the same one over and over with\nanother `drag.to`: only the first is solved from nothing."
+    },
+    "PartSketchDrag": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "of": {
+          "type": "string",
+          "description": "The id of a point or a curve."
+        },
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Where a curve was taken hold of. A point is held at itself."
+        },
+        "to": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Where the pointer is."
+        }
+      },
+      "required": [
+        "of",
+        "to"
+      ],
+      "description": "Something held by the pointer. A drag goes on from the last answer as long\nas `of` and `from` stay the same."
     },
     "PartRenderIn": {
       "type": "object",

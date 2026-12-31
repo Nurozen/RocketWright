@@ -67,8 +67,10 @@ provider:
   a shroud): a list of features in parts/<id>.part.toml. rw_part_list names
   them. Read one with rw_part_get and change it only with rw_part_edit;
   rw_part_help has the fields of every op and kind of feature, and
-  rw_part_names the faces, edges and frames to refer to. rw_part_render draws
-  it for you, whole or cut open.
+  rw_part_names the faces, edges and frames to refer to. In a sketch the op
+  sketch_tool draws whole shapes and trims, rounds, offsets, mirrors and
+  repeats curves, constraints included. rw_part_render draws it for you, whole
+  or cut open.
 - Work on a custom part in this order. Read what is there. Work out the
   bodies, volume and size the result must have. Send the whole change as one
   rw_part_edit with those numbers in expect. Look at what the reply says

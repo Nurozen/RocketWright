@@ -420,10 +420,15 @@ pub fn part_help(i: &PartHelpIn) -> Result<PartHelpOut, ApiError> {
         return Ok(out);
     }
     if let Some(op) = all_ops.iter().find(|o| o.name == name) {
+        let (tools, notes) = match name.as_str() {
+            "sketch_tool" => super::sketch::tool_help(),
+            _ => Default::default(),
+        };
         return Ok(PartHelpOut {
             topic: Some(name),
             summary: op.summary.clone(),
-            fields: op_rows(&op.schema),
+            fields: op_rows(&op.schema).into_iter().chain(tools).collect(),
+            notes,
             schema: i.schema.then(|| op.schema.clone()),
             example: Some(op.example.clone()),
             ..PartHelpOut::default()

@@ -18,6 +18,7 @@ use rw_part::worker::{BuildPart, Call, PartBuilt};
 use super::settle::{Wanted, request, settle, source};
 use super::{BuildTicket, Missing, Session, Task, err, with_hint};
 use crate::cad::CadAnswer;
+use crate::store::TomlStore;
 
 /// A part as it is, or as an edit would leave it.
 pub(super) struct Looked {
@@ -28,6 +29,14 @@ pub(super) struct Looked {
     pub values: BTreeMap<String, f64>,
     pub unresolved: Vec<(String, rw_model::expr::ExprError)>,
     pub request: BuildPart,
+}
+
+/// A part as a document would have it, and what a worker would be asked for.
+pub(super) struct Planned {
+    next: TomlStore,
+    rocket: Rocket,
+    pub request: BuildPart,
+    pub unresolved: Vec<(String, rw_model::expr::ExprError)>,
 }
 
 /// Whether a part the kernel gave up on ends the command.
@@ -51,15 +60,8 @@ impl Session {
         self.look_at(&PartUse::plain(id), doc, gave_up, false)
     }
 
-    /// [`Session::look`] at a part with the values of `used`. `meshes`: what it
-    /// is drawn from has to be at hand too.
-    pub(super) fn look_at(
-        &mut self,
-        used: &PartUse,
-        doc: &PartDoc,
-        gave_up: GaveUp,
-        meshes: bool,
-    ) -> Result<Looked, ApiError> {
+    /// What building `doc` as the part of `used` would ask for. Nothing is built.
+    pub(super) fn planned(&self, used: &PartUse, doc: &PartDoc) -> Result<Planned, ApiError> {
         let id = used.document.as_str();
         let (mut next, _) = (self.store.preview_part(id, Some(doc))).map_err(|ds| {
             let mut e = err(
@@ -86,7 +88,29 @@ impl Session {
         let Some(request) = request(&next, &rocket, used, &key, &pin) else {
             return Err(err(ApiErrorCode::Internal, format!("`{id}` is gone")));
         };
-        let unresolved = source(&next, &rocket, used).map_or_else(Vec::new, |s| s.unresolved);
+        Ok(Planned {
+            unresolved: source(&next, &rocket, used).map_or_else(Vec::new, |s| s.unresolved),
+            next,
+            rocket,
+            request,
+        })
+    }
+
+    /// [`Session::look`] at a part with the values of `used`. `meshes`: what it
+    /// is drawn from has to be at hand too.
+    pub(super) fn look_at(
+        &mut self,
+        used: &PartUse,
+        doc: &PartDoc,
+        gave_up: GaveUp,
+        meshes: bool,
+    ) -> Result<Looked, ApiError> {
+        let Planned {
+            next,
+            rocket,
+            request,
+            unresolved,
+        } = self.planned(used, doc)?;
         let looked = |built| Looked {
             built,
             values: request.part.values.clone(),
@@ -202,7 +226,7 @@ impl Session {
 
     /// Leaves a ticket for `task`. The error is nobody's: [`super::drive`]
     /// takes the ticket and runs the command again.
-    fn leave(&mut self, what: String, task: Task) -> ApiError {
+    pub(super) fn leave(&mut self, what: String, task: Task) -> ApiError {
         if let Missing::Ask { role, .. } = self.parts.missing {
             self.parts.ticket = Some(Box::new(BuildTicket {
                 revision: self.project_revision(),

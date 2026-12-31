@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import type { JsonObject, RpcMethod } from "@rw/contracts";
 import { RpcFail } from "../src/rpc/errors.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partMeasureArgs, partNamesArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partMeasureArgs, partNamesArgs, partSketchArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
 
 const projectId = "p1";
 
@@ -25,6 +25,7 @@ const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] =
   ["part.edit", partEditArgs, { projectId, part: "sled", ops: [{ op: "set_param", name: "length", value: "150 mm" }], label: "Longer sled" }],
   ["part.measure", partMeasureArgs, { projectId, part: "sled", a: { edge: [0, 0, 3] }, b: { face: "f2:end" } }],
   ["part.names", partNamesArgs, { projectId, part: "sled", kind: "face", limit: 1000 }],
+  ["part.sketch", partSketchArgs, { projectId, part: "sled", feature: "f1", sketch: { on: { plane: "xy" } }, drag: { of: "p1", to: [1, 2] } }],
   ["part.help", partHelpArgs, { projectId, topic: "fillet" }],
   ["part.draft", partDraftArgs, { projectId, parts: ["sled"] }],
   ["import.file", importFileArgs, { projectId, path: "a.eng", kind: "motor" }],
@@ -69,6 +70,13 @@ describe("RPC params refuse unknown fields", () => {
     expect(partMeasureArgs({ projectId, part: "sled", a: { body: "f2" }, b: null, density_kg_m3: 1240 })).toEqual({ part: "sled", a: { body: "f2" }, density_kg_m3: 1240 });
     expect(refusal(() => partMeasureArgs({ projectId, part: "sled", a: "f2" })).code).toBe("invalid_params");
     expect(refusal(() => partMeasureArgs({ projectId, part: "sled", density_kg_m3: 0 })).code).toBe("invalid_params");
+  });
+
+  it("part.sketch passes the sketch and the drag on as they are, and refuses either as anything but an object", () => {
+    expect(partSketchArgs({ projectId, part: "sled", feature: "f1", sketch: null, drag: null })).toEqual({ part: "sled", feature: "f1" });
+    expect(refusal(() => partSketchArgs({ projectId, part: "sled" })).code).toBe("invalid_params");
+    expect(refusal(() => partSketchArgs({ projectId, part: "sled", feature: "f1", sketch: [] })).code).toBe("invalid_params");
+    expect(refusal(() => partSketchArgs({ projectId, part: "sled", feature: "f1", drag: "p1" })).code).toBe("invalid_params");
   });
 
   it("part.help asks for the schema the dialogs are made from, of a topic only", () => {

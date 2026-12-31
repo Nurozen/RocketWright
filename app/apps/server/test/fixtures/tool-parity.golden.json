@@ -130,8 +130,8 @@
     {
       "name": "part_edit",
       "title": "Edit custom part",
-      "input": "sha256:ef181563cff023a368d11a07ca2c13478c4f34be6ecdaa5e2d464ff982783be2",
-      "output": "sha256:0e8561dad1ddcb35de0826cbaa4bc038ff346af79fd14e468f188ec647acf238"
+      "input": "sha256:dbeddaf8981146dd37cfdcaf7ca7e5e3ec0595968d96b40a1045618a95662c55",
+      "output": "sha256:abbbcd4c59c34300702a1113d6c554dc5267a84f77408e4fd5f02dd463366813"
     },
     {
       "name": "part_get",

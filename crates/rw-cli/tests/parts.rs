@@ -820,7 +820,12 @@ fn the_app_follows_an_agents_turn_and_can_go_back_before_it() {
     );
 
     let listed = s.rpc.result("tools/list", json!({})).to_string();
-    for name in ["part_draft", "snapshot_list", "snapshot_restore"] {
+    for name in [
+        "part_draft",
+        "part_sketch",
+        "snapshot_list",
+        "snapshot_restore",
+    ] {
         assert!(!listed.contains(name), "{name} is listed");
         let call = json!({"name": name, "arguments": {}, "_meta": agent});
         let e = s.rpc.call("tools/call", call);

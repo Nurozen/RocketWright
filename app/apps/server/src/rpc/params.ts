@@ -103,6 +103,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
+  "part.sketch": { projectId: true, part: true, feature: true, sketch: true, drag: true },
   "part.help": { projectId: true, topic: true, schema: true },
   "part.draft": { projectId: true, parts: true },
   "snapshot.list": { projectId: true },
@@ -496,6 +497,21 @@ export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
     if (value === undefined || value === null) continue;
     if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new RpcFail("invalid_params", `${key}: expected a whole number`);
     out[key] = value;
+  }
+  return out;
+}
+
+/** `part.sketch` params. `sketch` and `drag` go on as they are: the sidecar refuses a field of either that it does not know. */
+export function partSketchArgs(p: JsonObject): schema.PartSketchIn {
+  const out: schema.PartSketchIn = { part: str(p, "part"), feature: str(p, "feature") };
+  const { sketch, drag } = p;
+  if (sketch !== undefined && sketch !== null) {
+    if (!isObject(sketch)) throw new RpcFail("invalid_params", "sketch: expected the sketch's fields");
+    out.sketch = sketch;
+  }
+  if (drag !== undefined && drag !== null) {
+    if (!isObject(drag)) throw new RpcFail("invalid_params", 'drag: expected {"of": "<id>", "to": [x, y]}');
+    out.drag = drag as unknown as schema.PartSketchDrag;
   }
   return out;
 }

@@ -10,13 +10,13 @@ use serde_json::Value;
 use super::*;
 use crate::session::part_help;
 
-fn call(s: &mut Session, name: &str, input: Value) -> Result<Response, ApiError> {
+pub(super) fn call(s: &mut Session, name: &str, input: Value) -> Result<Response, ApiError> {
     let cmd = serde_json::from_value(json!({ "command": name, "input": input }))
         .unwrap_or_else(|e| panic!("{name} {input}: {e}"));
     s.execute(&cmd, &ctx())
 }
 
-fn try_edit(s: &mut Session, input: Value) -> Result<PartEditOut, ApiError> {
+pub(super) fn try_edit(s: &mut Session, input: Value) -> Result<PartEditOut, ApiError> {
     call(s, "part_edit", input).map(|r| match r {
         Response::PartEdit(o) => o,
         other => panic!("{other:?}"),

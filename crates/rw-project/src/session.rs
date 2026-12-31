@@ -734,6 +734,7 @@ impl Session {
             Command::PartEdit(i) => Response::PartEdit(self.part_edit(i, ctx)?),
             Command::PartPlace(i) => Response::PartPlace(self.part_place(i, ctx)?),
             Command::PartMeasure(i) => Response::PartMeasure(self.part_measure(i)?),
+            Command::PartSketch(i) => Response::PartSketch(self.part_sketch(i)?),
             Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
             Command::PartBuild(_) => {
                 self.require_writable()?;
@@ -2076,7 +2077,7 @@ pub use parts::{
     EditInfo, PartFiller, PartPicture, PartState, Preflight, RocketLook, RocketPicture, Scene,
     asked_for_something_else, builds_parts, edit_part_shared, execute_answered,
     execute_json_shared, execute_shared, fill_parts_shared, part_help, part_picture_shared,
-    rocket_look_shared,
+    part_sketch_shared, rocket_look_shared,
 };
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 

@@ -69,6 +69,31 @@ done" can be acted on. A wrong "done" gets printed.
   copies. Rounded edges last, so that nothing after them needs an edge they
   took away.
 
+## Draw with the sketch tools
+
+The op `sketch_tool` of part_edit draws a whole shape with the constraints that
+keep it one, or changes curves that are there: `trim`, `split`, `extend`,
+`fillet`, `chamfer`, `offset`, `mirror`, `linear_pattern`, `circular_pattern`.
+The sizes you give become dimensions, so they can be expressions. part_help with
+the topic `sketch_tool` has what each takes.
+
+```json
+{"op": "sketch_tool", "feature": "Outline", "tool": {"do": "draw", "shape": "slot",
+  "from": "origin", "to": [20, 0], "across": 5, "length": "20 mm", "width": "= params.strap"}}
+```
+
+- It works on ids. part_get lists those of a sketch, and `sketches` of the reply
+  those that are new, changed and gone. An item that an earlier op of the same
+  call added goes by the name you gave it.
+- `sketches` also has `freedom`, how many numbers can still change. 0 is a sketch
+  that is held all over. `notes` says what a tool could not keep, such as a
+  dimension of a piece it took away.
+- To round or cut off a corner of the solid use the features fillet and chamfer.
+  Those of the sketch are for a corner of the outline that later features are
+  measured from.
+- What a sketch takes from the part or the rocket is an entity of type
+  `projected`. From a face it is the face's whole outline, holes too.
+
 ## Worked example: a rail
 
 A T-shaped rail, 50 mm long: a flange 20 mm wide and 3 mm thick with a web 4 mm
