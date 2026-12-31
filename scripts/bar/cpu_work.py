@@ -4,7 +4,8 @@
 `cpu_ms` is the time all its threads have run, user and system, which does not count the time it
 waits for its turn on a busy machine. It still depends on the load: a busy machine is clocked lower and
 hands out its slow cores. `instructions` hardly does, and is null where the system does not count them
-for others to read (it does on macOS). For cad-pins.ts and cad-sync-gate.ts; `ps` rounds to a second on Linux.
+for others to read (it does on macOS). `peak_bytes` is the most memory it has had. For cad-pins.ts,
+cad-sync-gate.ts and scripts/cad/bench.py; `ps` rounds to a second on Linux.
 """
 import ctypes
 import json
@@ -21,16 +22,22 @@ def on_macos(pid):
     numbers = struct.unpack_from("<35Q", info, 16)
     base = (ctypes.c_uint32 * 2)()
     ctypes.CDLL("/usr/lib/libSystem.dylib").mach_timebase_info(base)
-    return (numbers[0] + numbers[1]) * base[0] / base[1] / 1e6, numbers[29]
+    return (numbers[0] + numbers[1]) * base[0] / base[1] / 1e6, numbers[29], numbers[28]
 
 
 def on_linux(pid):
     # After the name, which may have spaces and brackets of its own: utime and stime.
     with open("/proc/%d/stat" % pid, encoding="utf8") as f:
         fields = f.read().rpartition(")")[2].split()
-    return (int(fields[11]) + int(fields[12])) * 1000 / os.sysconf("SC_CLK_TCK"), None
+    with open("/proc/%d/status" % pid, encoding="utf8") as f:
+        peak = next(int(l.split()[1]) * 1024 for l in f if l.startswith("VmHWM:"))
+    return (int(fields[11]) + int(fields[12])) * 1000 / os.sysconf("SC_CLK_TCK"), None, peak
+
+
+def work(pid):
+    cpu_ms, instructions, peak = (on_macos if sys.platform == "darwin" else on_linux)(pid)
+    return {"cpu_ms": round(cpu_ms, 1), "instructions": instructions, "peak_bytes": peak}
 
 
 if __name__ == "__main__":
-    cpu_ms, instructions = (on_macos if sys.platform == "darwin" else on_linux)(int(sys.argv[1]))
-    print(json.dumps({"cpu_ms": round(cpu_ms, 1), "instructions": instructions}))
+    print(json.dumps(work(int(sys.argv[1]))))

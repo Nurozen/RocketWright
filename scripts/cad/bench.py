@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+"""The time budgets of custom parts (R11), measured on this machine (`make cad-bench`).
+
+  scripts/cad/bench.py [--only NAME[,NAME]] [--runs N] [--json FILE]
+
+A report and not a gate: it ends with 0 when a budget is missed and says so in its table. Each line
+has the time by the clock beside the time the processor worked, for the clock counts whatever else the
+machine does. The load is in the heading.
+
+  rebuild   R11.2  one parameter of the gold sled changed: from the call to its mesh on disk and read
+  batch     R11.5  ten operations on the sled in one call
+  open      R11.6  the lit rocket with ten custom parts, against the same rocket without them: from
+                   starting the program to the evaluated rocket and every mesh. Three ways: `warm`, as it
+                   was closed; `clone`, with its part locks and nothing the program keeps for itself;
+                   `never built`
+  memory    R1.6   the most memory the worker has had after rebuilding the sled twenty times
+  bytes     R1.6   the digest of each gold part's STEP and STL file, written by two processes: the
+                   same on one machine (D11), and to be compared by eye with another machine's
+  size      R1.6   the CLI and the worker, and what each is without its symbols
+
+The dragged sketch (R11.1) is measured by the worker's own test, `frame_rate`
+(cad/crates/rw-cad-worker/tests/worker.rs); hovering and orbiting (R11.3, R11.4) by the page's.
+
+RW_BIN names the CLI (default: target/release/rocketwright, else target/rw-plain/rocketwright, which is
+built for testing and slower). It starts the worker beside it or the one RW_CAD_WORKER names.
+"""
+import argparse
+import hashlib
+import json
+import os
+import pathlib
+import platform
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/bar"))
+from cpu_work import work  # noqa: E402
+
+SLED = ROOT / "crates/rw-part/tests/data/electronics_sled.part.toml"
+LIT = ROOT / "fixtures/night-launch-lit"
+
+
+def default_bin():
+    built = [ROOT / "target" / d / "rocketwright" for d in ["release", "rw-plain"]]
+    return next((b for b in built if b.exists()), built[-1])
+
+
+BIN = os.path.abspath(os.environ.get("RW_BIN") or default_bin())
+
+
+def worker_bin():
+    return pathlib.Path(os.environ.get("RW_CAD_WORKER") or pathlib.Path(BIN).with_name("rw-cad-worker"))
+
+
+class Open:
+    """An open project: `rocketwright mcp`, spoken to as an agent's program does."""
+
+    def __init__(self, root):
+        self.root = root
+        env = {**os.environ, "RW_CAD_WORKER": str(worker_bin()), "RW_USER_DATA_DIR": str(root / ".user")}
+        self.child = subprocess.Popen([BIN, "mcp", "--project", str(root)], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
+        self.next = 0
+        self.ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                "clientInfo": {"name": "bench", "version": "0"}})
+        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def send(self, message):
+        self.child.stdin.write(json.dumps(message).encode() + b"\n")
+        self.child.stdin.flush()
+
+    def ask(self, method, params):
+        self.next += 1
+        self.send({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params})
+        for line in self.child.stdout:
+            reply = json.loads(line)
+            if reply.get("id") == self.next and "method" not in reply:
+                if "error" in reply:
+                    sys.exit(f"{method} {params}: {reply['error']}")
+                return reply["result"]
+        sys.exit("the program ended")
+
+    def call(self, tool, **arguments):
+        reply = self.ask("tools/call", {"name": tool, "arguments": arguments})
+        said = reply.get("structuredContent")
+        if reply.get("isError") or said is None:
+            sys.exit(f"{tool} {str(arguments)[:300]}: {str(reply)[:2000]}")
+        return said
+
+    def pids(self):
+        """This program and the worker it started."""
+        ps = subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True).stdout
+        rows = [line.split(None, 2) for line in ps.splitlines()]
+        return self.child.pid, [int(r[0]) for r in rows if int(r[1]) == self.child.pid and "rw-cad-worker" in r[2]]
+
+    def spent(self):
+        """ms of processor time so far, of the program and of its workers."""
+        own, workers = self.pids()
+        return work(own)["cpu_ms"], sum(work(w)["cpu_ms"] for w in workers)
+
+    def meshes(self, part):
+        """The part as it is, its meshes read from where the page's server reads them."""
+        while (got := self.call("part_get", part=part, meshes=True))["state"] == "building":
+            time.sleep(0.02)
+        if got["state"] not in ("current", "differs") or not got["meshes"]:
+            sys.exit(f"{part} is {got['state']}: {got.get('state_message')}")
+        for m in got["meshes"]:
+            (self.root / ".rw/cache/parts" / f"{m['key']}.rwmesh").read_bytes()
+        return got
+
+    def close(self):
+        self.child.stdin.close()
+        self.child.wait(60)
+
+
+def simple(tmp, name):
+    """The plain rocket with the gold sled."""
+    root = tmp / name
+    shutil.copytree(ROOT / "fixtures/simple", root, ignore=shutil.ignore_patterns(".rw"))
+    (root / "parts").mkdir(exist_ok=True)
+    shutil.copy(SLED, root / "parts")
+    return root
+
+
+def timed(project, what):
+    """Runs `what`, and gives ms by the clock, of the program and of the worker."""
+    before, start = project.spent(), time.monotonic()
+    what()
+    ms = (time.monotonic() - start) * 1000
+    after = project.spent()
+    return ms, after[0] - before[0], after[1] - before[1]
+
+
+def middle(runs):
+    """The run in the middle by the clock, and the worst."""
+    runs = sorted(runs)
+    return runs[len(runs) // 2], runs[-1]
+
+
+PART = "electronics_sled"
+
+
+def rebuild(tmp, runs):
+    p = Open(simple(tmp, "rebuild"))
+    p.meshes(PART)
+    took = []
+    for n in range(runs):
+        def edit():
+            out = p.call("part_edit", part=PART, ops=[{"op": "set_param", "name": "sled_length",
+                                                       "value": f"{150.1 + n / 10:.1f} mm"}])
+            if not out["applied"]:
+                sys.exit(f"the edit was refused: {out}")
+            p.meshes(PART)
+        took.append(timed(p, edit))
+    p.close()
+    return [("R11.2 the sled, one parameter changed", took, 1500)]
+
+
+def ten(n):
+    """Ten operations of the kind an agent sends together."""
+    return [
+        {"op": "describe_part", "description": f"Sled, version {n}"},
+        {"op": "set_param", "name": "sled_length", "value": f"{152 + n} mm"},
+        {"op": "set_param", "name": "wall_height", "value": f"{21 + n / 10:.1f} mm"},
+        {"op": "set_param", "name": f"vent_step_{n}", "value": "7 mm"},
+        {"op": "add_feature", "name": f"Vent layout {n}", "feature": {
+            "kind": "sketch", "on": {"plane": "xy"}, "entities": [
+                {"id": "m", "type": "point", "at": [92, 0]},
+                {"id": "c", "type": "circle", "center": "m", "radius": 2 + n / 10}]}},
+        {"op": "add_feature", "name": f"Vent {n}", "feature": {
+            "kind": "extrude", "profiles": {"sketch": f"Vent layout {n}"}, "operation": "remove",
+            "extent": "through_all", "both_sides": True}},
+        {"op": "add_feature", "name": f"Vents {n}", "feature": {
+            "kind": "linear_pattern", "features": [{"feature": f"Vent {n}"}], "direction": {"axis": "x"},
+            "count": 3, "spacing": f"= params.vent_step_{n}"}},
+        {"op": "rename_feature", "feature": f"Vents {n}", "name": f"Row of vents {n}"},
+        {"op": "suppress_feature", "feature": f"Row of vents {n}", "suppressed": True},
+        {"op": "suppress_feature", "feature": f"Row of vents {n}", "suppressed": False},
+    ]
+
+
+def batch(tmp, runs):
+    p = Open(simple(tmp, "batch"))
+    p.meshes(PART)
+    took = []
+    for n in range(runs):
+        def edit():
+            out = p.call("part_edit", part=PART, ops=ten(n))
+            if not out["applied"]:
+                sys.exit(f"the batch was refused: {json.dumps(out)[:3000]}")
+        took.append(timed(p, edit))
+        undo = [{"op": "delete_feature", "feature": f} for f in (f"Row of vents {n}", f"Vent {n}", f"Vent layout {n}")]
+        undo.append({"op": "delete_param", "name": f"vent_step_{n}"})
+        if not p.call("part_edit", part=PART, ops=undo)["applied"]:
+            sys.exit("the batch could not be taken back")
+    p.close()
+    return [("R11.5 ten operations on the sled", took, 5000)]
+
+
+def cli(root, *args):
+    env = {**os.environ, "RW_CAD_WORKER": str(worker_bin()), "RW_USER_DATA_DIR": str(root / ".user")}
+    run = subprocess.run([BIN, "--project", str(root), *args, "--json"], cwd=root, capture_output=True, text=True, env=env)
+    if run.returncode:
+        sys.exit(f"rw {' '.join(args)[:300]}: {run.stdout[-2000:]}{run.stderr[-2000:]}")
+    return json.loads(run.stdout)
+
+
+# Where six more parts go: in the free front half of the airframe, none in another's way. Each is one of
+# the lit rocket's with a length of its own, so that no two are one build.
+MORE = [("carrier", "280 mm", "80 mm", "10 mm"), ("carrier", "280 mm", "82 mm", "95 mm"),
+        ("carrier", "280 mm", "84 mm", "182 mm"), ("led", "16.6 mm", "17 mm", "40 mm"),
+        ("led", "16.6 mm", "18 mm", "130 mm"), ("led", "16.6 mm", "19 mm", "220 mm")]
+
+
+def ten_parts(tmp):
+    """The lit rocket with ten custom parts in it, all built."""
+    root = tmp / "ten"
+    shutil.copytree(LIT, root, ignore=shutil.ignore_patterns(".rw"))
+    rocket = (root / "rocket.rw.toml").read_text()
+    blocks = ""
+    for n, (of, was, now, at) in enumerate(MORE):
+        text = (root / f"parts/{of}.part.toml").read_text()
+        if text.count(f'value = "{was}"') < 1:
+            sys.exit(f"{of} has no {was} to change")
+        (root / f"parts/{of}_{n}.part.toml").write_text(text.replace(f'value = "{was}"', f'value = "{now}"', 1))
+        blocks += (f'[c.{of}_{n}]\ntype = "part"\nattach = {{ to = "airframe.fore", at = "fore", offset = "{at}" }}\n'
+                   f'material = "petg"\ndocument = "{of}_{n}"\n\n')
+    before = "[materials.acetal]"
+    (root / "rocket.rw.toml").write_text(rocket.replace(before, blocks + before, 1))
+    cli(root, "part", "build")
+    return root
+
+
+def shown(root, parts):
+    """From starting the program to the rocket and every mesh of `parts`."""
+    start = time.monotonic()
+    p = Open(root)
+    model = p.call("model_get")
+    seen = {}
+    for part in parts:
+        seen[part] = round((time.monotonic() - start) * 1000)
+        p.meshes(part)
+    ms = (time.monotonic() - start) * 1000
+    own, workers = p.spent()
+    p.close()
+    assert model
+    return ms, own, workers
+
+
+def opening(tmp, runs):
+    root = ten_parts(tmp)
+    parts = sorted(p.name.removesuffix(".part.toml") for p in (root / "parts").glob("*.part.toml"))
+    placed = sum(1 for c in cli(root, "part", "list")["parts"])
+    if placed != 10:
+        sys.exit(f"the project has {placed} parts, not 10")
+    bare = tmp / "bare"
+    shutil.copytree(ROOT / "fixtures/night-launch", bare, ignore=shutil.ignore_patterns(".rw"))
+    shown(bare, [])
+    lines = [("R11.6 the rocket without parts", [shown(bare, []) for _ in range(runs)], None)]
+    least = statistics.median(t[0] for t in lines[0][1])
+    shown(root, parts)
+    lines.append(("R11.6 ten parts, warm", [shown(root, parts) for _ in range(runs)], least + 3000))
+    took = []
+    for _ in range(max(1, runs // 2)):
+        shutil.rmtree(root / ".rw")
+        took.append(shown(root, parts))
+    lines.append(("R11.6 ten parts, a clone", took, least + 3000))
+    took = []
+    for _ in range(max(1, runs // 4)):
+        shutil.rmtree(root / ".rw")
+        (root / "parts/parts.lock.toml").unlink()
+        took.append(shown(root, parts))
+    lines.append(("R11.6 ten parts, never built", took, None))
+    return lines
+
+
+def memory(tmp, _):
+    p = Open(simple(tmp, "memory"))
+    for n in range(20):
+        p.call("part_edit", part=PART, ops=[{"op": "set_param", "name": "sled_length", "value": f"{151 + n} mm"}])
+        if n == 0:
+            first = work(p.pids()[1][0])["peak_bytes"]
+    own, workers = p.pids()
+    peak, session = work(workers[0])["peak_bytes"], work(own)["peak_bytes"]
+    p.close()
+    print(f"- R1.6 most memory of the worker: {first / 1e6:.0f} MB after one rebuild of the sled, "
+          f"{peak / 1e6:.0f} MB after twenty; of the program with the project open: {session / 1e6:.0f} MB")
+    return []
+
+
+def written(tmp, _):
+    root = tmp / "bytes"
+    shutil.copytree(LIT, root, ignore=shutil.ignore_patterns(".rw"))
+    print("\n| gold part | file | sha256 | a second process |\n| --- | --- | --- | --- |")
+    asks = [(part, form, ["--part", part]) for part in ["led", "light_strip", "carrier", "sled"] for form in ["step", "stl"]]
+    asks.append(("light assembly", "step", ["--assembly", "--component", "carrier", "--component", "light_strip"]))
+    # What is kept from the first time is taken away, so that the second process makes it itself.
+    runs = []
+    for n in range(2):
+        shutil.rmtree(root / ".rw", ignore_errors=True)
+        runs.append([cli(root, "export", form, f"exports/{n}/" + ("" if form == "stl" else f"{part}.step"), *more)
+                     for part, form, more in asks])
+    for (part, form, _), *outs in zip(asks, *runs):
+        digests = [hashlib.sha256(b"".join((root / f["path"]).read_bytes() for f in out["files"])).hexdigest()
+                   for out in outs]
+        same = "same" if digests[0] == digests[1] else "DIFFERENT"
+        print(f"| {part} | {form} | `{digests[0][:16]}` | {same} |")
+    print()
+    return []
+
+
+def size(tmp, _):
+    for what, path in [("CLI", pathlib.Path(BIN)), ("CAD worker", worker_bin())]:
+        out = tmp / "stripped"
+        run = subprocess.run(["strip", "-x" if sys.platform == "darwin" else "-s", "-o", out, path], capture_output=True)
+        bare = f"{out.stat().st_size:,}" if run.returncode == 0 else "not known"
+        print(f"- R1.6 size of the {what}: {path.stat().st_size:,} bytes, {bare} without symbols")
+    return []
+
+
+WHAT = {"size": size, "memory": memory, "bytes": written, "rebuild": rebuild, "batch": batch, "open": opening}
+
+
+def machine():
+    if sys.platform == "darwin":
+        get = lambda *a: subprocess.run(a, capture_output=True, text=True).stdout.strip()  # noqa: E731
+        chip = get("sysctl", "-n", "machdep.cpu.brand_string")
+        system = f"macOS {get('sw_vers', '-productVersion')}"
+    else:
+        with open("/proc/cpuinfo", encoding="utf8") as f:
+            chip = next((l.split(":")[1].strip() for l in f if l.startswith("model name")), platform.machine())
+        system = platform.platform()
+    return f"{chip}, {os.cpu_count()} cores, {system}"
+
+
+def main():
+    args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    args.add_argument("--only", default=",".join(WHAT))
+    args.add_argument("--runs", type=int, default=10)
+    args.add_argument("--json", metavar="FILE")
+    args = args.parse_args()
+    names = args.only.split(",")
+    if unknown := set(names) - set(WHAT):
+        sys.exit(f"nothing here is called {', '.join(sorted(unknown))}")
+    print(f"{machine()}; load {os.getloadavg()[0]:.0f} at the start\nCLI: {os.path.relpath(BIN, ROOT)}\n")
+    lines = []
+    with tempfile.TemporaryDirectory(prefix="rw-cad-bench.", dir="/tmp") as tmp:
+        for name in names:
+            tmp_ = pathlib.Path(tmp).resolve() / name
+            tmp_.mkdir()
+            lines += WHAT[name](tmp_, args.runs)
+    if lines:
+        print("| what | runs | clock, ms: middle | worst | processor, ms: program | worker | budget, ms |\n"
+              "| --- | --- | --- | --- | --- | --- | --- |")
+        for what, runs, budget in lines:
+            mid, worst = middle(runs)
+            kept = "" if budget is None else f"{budget:.0f}, {'met' if mid[0] <= budget else 'MISSED'}"
+            print(f"| {what} | {len(runs)} | {mid[0]:.0f} | {worst[0]:.0f} | {mid[1]:.0f} | {mid[2]:.0f} | {kept} |")
+    print(f"\nload {os.getloadavg()[0]:.0f} at the end")
+    if args.json:
+        pathlib.Path(args.json).write_text(json.dumps(
+            {"machine": machine(), "load": os.getloadavg(), "lines": [[w, r, b] for w, r, b in lines]}, indent=1))
+
+
+main()

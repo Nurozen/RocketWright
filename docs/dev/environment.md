@@ -560,8 +560,12 @@ current folder. How the source is pinned and patched, and how to move the pin:
   lit rocket's sled into a project under `/tmp`, builds, measures, edits and
   exports it on the real worker. `--judge` has the print judge compare the
   files with the gold ones. It then runs the session's own tests that need the
-  kernel (`rw-project`, `session/parts/tests/real.rs`); without a worker named
-  in `RW_CAD_WORKER` these are skipped.
+  kernel (`rw-project`, `real.rs` and `reference.rs` in
+  `session/parts/tests/`), as the `cad` job does; without a worker named in
+  `RW_CAD_WORKER` these are skipped.
+- `make cad-bench` measures the time budgets of custom parts on this machine and
+  prints a table; it is never a gate. What it said last is in
+  [cad-foundation.md](cad-foundation.md).
 - `make cad-sync-gate` says whether everything still holds at the pinned kernel,
   for whoever moves the pin: [cad-kernel-sync.md](cad-kernel-sync.md).
 - `rocketwright cad doctor` says whether custom parts work: the pin this build
