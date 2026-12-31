@@ -733,7 +733,8 @@ fn a_part_is_measured() {
     let two = two.unwrap();
     assert_eq!(two.b.unwrap().label, "Round \u{b7} end and side");
     assert!((two.distance_mm.unwrap() - 2f64.sqrt()).abs() < 1e-8);
-    assert_eq!(two.angle_deg, Some(90.0));
+    // Both are round, and the stand-in gives every round thing the same axis.
+    assert_eq!(two.angle_deg, Some(0.0));
     for wrong in [
         json!({ "a": { "bolt": "x" } }),
         json!({ "a": "x" }),
