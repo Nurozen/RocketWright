@@ -21,10 +21,12 @@ import { newPartName, unbuilt } from "./model.ts";
 import { PartsRail } from "./PartsRail.tsx";
 import { PartsToolbar } from "./PartsToolbar.tsx";
 import { PartView } from "./PartView.tsx";
+import { SketchBar } from "./sketch/SketchBar.tsx";
 import { PICK_FILTERS, usePartsUi, type PartsUi } from "./partsUi.ts";
 import { usePartsSync } from "./usePartsSync.ts";
 import type { PickFilter } from "../../viewport/topoPick.ts";
 import "./parts.css";
+import "./sketch/sketch.css";
 
 export function partsSlots(store: AppStore, ui: PartsUi, httpBase: string, meshDeps: KernelMeshDeps): PageSlots & { content: ReactNode } {
   return {
@@ -46,6 +48,9 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
   const list = parts.list;
   const entry = list?.find((p) => p.id === parts.open) ?? null;
   const target = dialog !== null && dialog.kind !== "new" ? (list?.find((p) => p.id === dialog.id) ?? null) : null;
+
+  /** What was begun on a part and left. */
+  const draftOf = (id: string): string | undefined => parts.drafts[id]?.dialog.name ?? parts.sketches[id]?.name;
 
   const menu = (id: string): MenuEntry[] => [
     { id: "rename", label: "Rename…", icon: <Icon name="pencil" size={16} />, disabled: parts.busy, onSelect: () => setDialog({ kind: "rename", id }) },
@@ -81,7 +86,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
                     >
                       {unbuilt(p.state) ? <Icon name="spinner" size={14} className="rw-spin" label="Building" /> : p.state !== "current" ? <Icon name="alert" size={14} className="rw-part-docs__tab-alert" label="Needs attention" /> : null}
                       <span className="rw-part-docs__tab-text">{p.name}</span>
-                      {parts.drafts[p.id] !== undefined && <span className="rw-part-docs__tab-draft" data-testid="parts.tab.draft" role="img" aria-label="Unsaved feature" title={`${parts.drafts[p.id]!.dialog.name} is not saved yet`} />}
+                      {draftOf(p.id) !== undefined && <span className="rw-part-docs__tab-draft" data-testid="parts.tab.draft" role="img" aria-label="Unsaved feature" title={`${draftOf(p.id)} is not saved yet`} />}
                     </button>
                     {p.id === parts.open && (
                       <MenuButton testId="parts.menu" label={`${p.name}: actions`} className="rw-icon-button rw-part-docs__tab-menu" items={menu(p.id)}>
@@ -98,7 +103,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
           </button>
           <span className="rw-part-docs__pick">
             <span className="rw-select rw-select--native">
-              <select data-testid="parts.filter" aria-label="What can be picked" title="What can be picked" value={filter} onChange={(e) => ui.setFilter(e.currentTarget.value as PickFilter)}>
+              <select data-testid="parts.filter" aria-label="What can be picked" title="What can be picked" disabled={parts.sketch !== null} value={filter} onChange={(e) => ui.setFilter(e.currentTarget.value as PickFilter)}>
                 {PICK_FILTERS.map((f) => (
                   <option key={f.id} value={f.id}>
                     {f.label}
@@ -107,11 +112,11 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
               </select>
               <Icon name="chevron-down" size={14} />
             </span>
-            <button type="button" className="rw-icon-button" data-testid="parts.box-select" aria-label="Box select" title="Box select: drag right for what is inside, left for what is touched (B, or hold Shift)" aria-pressed={box} onClick={() => ui.setBox(!box)}>
+            <button type="button" className="rw-icon-button" data-testid="parts.box-select" aria-label="Box select" title="Box select: drag right for what is inside, left for what is touched (B, or hold Shift)" aria-pressed={box} disabled={parts.sketch !== null} onClick={() => ui.setBox(!box)}>
               <Icon name="box-select" size={18} />
             </button>
           </span>
-          <button type="button" role="switch" className="rw-switch rw-part-docs__section" data-testid="parts.section" aria-checked={section.on} onClick={() => ui.setSection({ on: !section.on })}>
+          <button type="button" role="switch" className="rw-switch rw-part-docs__section" data-testid="parts.section" aria-checked={section.on} disabled={parts.sketch !== null} onClick={() => ui.setSection({ on: !section.on })}>
             <span className="rw-switch__track" aria-hidden>
               <span className="rw-switch__thumb" />
             </span>
@@ -130,6 +135,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
           {parts.problem.hint !== null && <span className="rw-part-docs__hint"> <DiagnosticText text={parts.problem.hint} /></span>}
         </Banner>
       )}
+      <SketchBar store={store} ui={ui} doc={parts.doc?.part === parts.open ? parts.doc : null} />
       <div className="rw-part-docs__body">
         {parts.listError !== null && list === null ? (
           <div className="rw-parts-empty" data-testid="parts.error" role="alert">

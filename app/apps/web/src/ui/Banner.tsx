@@ -18,6 +18,8 @@ const TONE_ICON: Record<BannerTone, IconName> = {
 
 export interface BannerProps {
   tone?: BannerTone | undefined;
+  /** Read out at once, as a danger is. */
+  urgent?: boolean | undefined;
   /** Replaces the tone's icon. */
   icon?: IconName | undefined;
   action?: ReactNode;
@@ -29,11 +31,11 @@ export interface BannerProps {
   children: ReactNode;
 }
 
-export function Banner({ tone = "info", icon, action, onDismiss, floating = false, className, testId, children }: BannerProps) {
+export function Banner({ tone = "info", urgent = tone === "danger", icon, action, onDismiss, floating = false, className, testId, children }: BannerProps) {
   return (
     <div
       className={className ? `rw-ui-banner ${className}` : "rw-ui-banner"}
-      role={tone === "danger" ? "alert" : "status"}
+      role={urgent ? "alert" : "status"}
       data-tone={tone}
       data-floating={floating ? "true" : undefined}
       data-rw-overlay={floating ? "" : undefined}

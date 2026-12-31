@@ -108,6 +108,37 @@ export const GLYPH_BODIES = {
   /** Fold a side panel away, and bring it back. */
   "panel-close": '<rect x="3" y="3.5" width="14" height="13" rx="1.6"/><path d="M8 3.5v13M13.6 7.7L11.3 10l2.3 2.3"/>',
   "panel-open": '<rect x="3" y="3.5" width="14" height="13" rx="1.6"/><path d="M8 3.5v13M11.4 7.7l2.3 2.3-2.3 2.3"/>',
+  /** Sketch tools. */
+  "sk-select": '<path d="M5.5 3.2l9.4 7.4-4.4.7-2.4 4.3z"/>',
+  "sk-line": '<path d="M4.8 15.2L15.2 4.8"/><circle cx="4" cy="16" r="1.3"/><circle cx="16" cy="4" r="1.3"/>',
+  "sk-rectangle": '<rect x="3" y="5" width="14" height="10"/>',
+  "sk-center-rectangle": '<rect x="3" y="5" width="14" height="10"/><path d="M10 8.4v3.2M8.4 10h3.2"/>',
+  "sk-circle": '<circle cx="10" cy="10" r="6.8"/><path d="M10 10h.01"/>',
+  "sk-arc": '<path d="M3.6 15.4C3.6 8.9 8.9 3.6 15.4 3.6"/><circle cx="3.6" cy="16" r="1.2"/><circle cx="16" cy="3.6" r="1.2"/>',
+  "sk-center-arc": '<path d="M3.6 15.4C3.6 8.9 8.9 3.6 15.4 3.6"/><path d="M15.4 13.8v3.2M13.8 15.4H17"/>',
+  "sk-slot": '<rect x="2.6" y="6.4" width="14.8" height="7.2" rx="3.6"/>',
+  "sk-point": '<circle cx="10" cy="10" r="2"/><path d="M10 4v2.2M10 13.8V16M4 10h2.2M13.8 10H16"/>',
+  "sk-trim": '<path d="M5.4 4l7.2 10.6M14.6 4L7.4 14.6"/><circle cx="5.8" cy="16" r="1.7"/><circle cx="14.2" cy="16" r="1.7"/>',
+  "sk-extend": '<path d="M3 10h6"/><path d="M9.6 10h4" stroke-dasharray="1.6 1.6"/><path d="M12.4 7.4L15 10l-2.6 2.6M17.2 4.5v11"/>',
+  "sk-split": '<path d="M3 13.5L8 11M12 9l5-2.5"/><path d="M8.4 6l3.2 8"/>',
+  "sk-offset": '<rect x="3" y="6.4" width="10.4" height="10.4"/><path d="M6.6 3.2h10.2v10.2"/>',
+  "sk-dimension": '<path d="M3 4.5v11M17 4.5v11M5.4 10h9.2"/><path d="M7.4 8L5.2 10l2.2 2M12.6 8l2.2 2-2.2 2"/>',
+  "sk-construction": '<path d="M4 16L16 4" stroke-dasharray="2.6 2.4"/>',
+  "sk-marks": '<rect x="3.4" y="3.4" width="13.2" height="13.2" rx="2.4"/><path d="M6.8 8.4h6.4M6.8 11.6h6.4"/>',
+  /** Constraints: on the tools and beside the geometry. */
+  "sk-coincident": '<circle cx="10" cy="10" r="4.6"/><circle cx="10" cy="10" r="1.4" fill="currentColor" stroke="none"/>',
+  "sk-horizontal": '<path d="M3.4 10h13.2"/><path d="M3.4 7.6v4.8M16.6 7.6v4.8"/>',
+  "sk-vertical": '<path d="M10 3.4v13.2"/><path d="M7.6 3.4h4.8M7.6 16.6h4.8"/>',
+  "sk-parallel": '<path d="M5.4 16L10 4M10 16l4.6-12"/>',
+  "sk-perpendicular": '<path d="M10 4v12M4 16h12"/>',
+  "sk-tangent": '<circle cx="10" cy="8.6" r="4.9"/><path d="M3.6 13.8h12.8" />',
+  "sk-equal": '<path d="M4.6 7.8h10.8M4.6 12.2h10.8"/>',
+  "sk-midpoint": '<path d="M3 13.4h14"/><path d="M10 6l2.8 4.6H7.2z"/><path d="M3 11.6v3.6M17 11.6v3.6"/>',
+  "sk-concentric": '<circle cx="10" cy="10" r="6.6"/><circle cx="10" cy="10" r="3"/>',
+  "sk-symmetric": '<path d="M10 3.4v13.2" stroke-dasharray="2.4 2"/><path d="M7 5.6H4v8.8h3M13 5.6h3v8.8h-3"/>',
+  "sk-collinear": '<path d="M3 15.4l5.4-4.6M11.6 8L17 3.4"/><path d="M9.4 10h.01"/>',
+  "sk-fix": '<rect x="5" y="9" width="10" height="7.4" rx="1.2"/><path d="M7 9V6.6a3 3 0 0 1 6 0V9"/>',
+  "sk-pierce": '<ellipse cx="10" cy="11.4" rx="6.6" ry="3.4"/><path d="M10 3v8.4M10 14.8v2.4"/>',
 } as const;
 
 export type GlyphName = keyof typeof GLYPH_BODIES;

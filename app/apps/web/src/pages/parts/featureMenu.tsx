@@ -13,6 +13,7 @@ export function featureMenu({ store, ui, doc, feature: f }: { store: AppStore; u
   const out: MenuEntry[] = [
     { kind: "heading", id: "h", label: f.name },
     { id: "edit", label: "Edit…", hint: "Enter", disabled: parts.busy, onSelect: () => void parts.editFeature(f.id) },
+    ...(f.kind === "sketch" ? [{ id: "plane", label: "Edit plane…", disabled: parts.busy, onSelect: () => void parts.editPlane(f.id) }] : []),
     { id: "rename", label: "Rename", hint: "F2", disabled: parts.busy, onSelect: () => ui.setRenaming(f.id) },
     { kind: "divider", id: "d1" },
   ];

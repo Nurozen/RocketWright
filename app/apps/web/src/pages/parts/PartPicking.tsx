@@ -92,16 +92,18 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   const chosen = useAppState(store, (s) => s.parts.picks);
   const dialog = useAppState(store, (s) => s.parts.dialog);
   const selected = useAppState(store, (s) => s.parts.feature);
+  /** A new sketch wants a face to lie on. */
+  const placing = useAppState(store, (s) => s.parts.sketch !== null);
   const feature = dialog === null ? selected : dialog.made;
   // A dialog's references are its picks.
   const picks = useMemo(() => (dialog === null || model === null ? chosen : referred(dialog, model.index)), [dialog, model, chosen]);
   /** What the dialog's field takes; null when anything can be picked. */
   const takes = useMemo((): readonly TopoKind[] | null => {
-    if (dialog === null) return null;
+    if (dialog === null) return placing ? ["face"] : null;
     if (dialog.stale) return [];
     const field = dialog.form.fields.find((f) => f.key === dialog.active);
     return field?.type === "refs" ? KINDS.filter((k) => field.takes.includes(k)) : [];
-  }, [dialog?.form, dialog?.active, dialog?.stale]);
+  }, [dialog?.form, dialog?.active, dialog?.stale, placing]);
   const units = useAppState(store, (s) => s.ui.units);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; hover: Hover | null } | null>(null);

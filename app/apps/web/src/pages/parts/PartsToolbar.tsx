@@ -14,6 +14,7 @@ import { kindIcon, kindLabel } from "./model.ts";
 import { pageKey } from "./PartPicking.tsx";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
 import { SHORTCUTS, TOOL_KEYS } from "./shortcuts.ts";
+import { SketchToolbar } from "./sketch/SketchToolbar.tsx";
 
 type Tool = string | { id: string; label: string; icon: string; kinds: readonly string[] };
 
@@ -35,11 +36,8 @@ const PLACED = new Set(GROUPS.flat().flatMap((t) => (typeof t === "string" ? [t]
 
 /** The kinds the document takes that a person starts, in the order of the tools. */
 export function startable(kinds: readonly string[]): string[] {
-  return [...[...PLACED].filter((k) => kinds.includes(k)), ...kinds.filter((k) => !PLACED.has(k))].filter((k) => k !== "sketch");
+  return [...[...PLACED].filter((k) => kinds.includes(k)), ...kinds.filter((k) => !PLACED.has(k))];
 }
-
-/** Why a sketch is not started here. */
-export const NO_SKETCH = "Drawing by hand is not here yet. Ask the agent to draw the sketch.";
 
 export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
   const open = useAppState(store, (s) => s.parts.open);
@@ -47,6 +45,7 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
   const kinds = useAppState(store, (s) => s.parts.kinds);
   const busy = useAppState(store, (s) => s.parts.busy);
   const dialog = useAppState(store, (s) => s.parts.dialog);
+  const drawing = useAppState(store, (s) => s.parts.sketch !== null);
   const { measure, sheet } = usePartsUi(ui);
   const row = useRef<HTMLDivElement>(null);
   /** How many of `LATER` apply. */
@@ -59,15 +58,15 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [open === null]);
+  }, [open === null, drawing]);
   useEffect(() => {
     if (open !== null) void store.getState().parts.readKinds();
   }, [store, open]);
 
   const known = new Map((kinds ?? []).map((k) => [k.name, k.summary]));
   /** Why no tool can be used now. */
-  const held = !ready ? "The part is still being read" : dialog !== null ? `Accept or cancel ${dialog.name} first` : busy ? "A change is on its way" : null;
-  const make = (kind: string): void => void store.getState().parts.newFeature(kind);
+  const held = drawing ? "A sketch is open" : !ready ? "The part is still being read" : dialog !== null ? `Accept or cancel ${dialog.name} first` : busy ? "A change is on its way" : null;
+  const make = (kind: string): void => (kind === "sketch" ? store.getState().parts.newSketch() : void store.getState().parts.newFeature(kind));
   const latest = { known, held, make };
 
   useEffect(() => {
@@ -90,7 +89,7 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
   if (open === null) return null;
 
   const button = (kind: string) => {
-    const why = kind === "sketch" ? NO_SKETCH : held;
+    const why = held;
     const key = TOOL_KEYS[kind];
     const on = dialog?.kind === kind;
     return (
@@ -110,7 +109,6 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
         onClick={() => (why === null ? make(kind) : ui.setWhy(why))}
       >
         <Icon name={kindIcon(kind)} size={20} />
-        {kind === "sketch" && <Icon name="agent" size={12} className="rw-part-tool__by" />}
         {kindLabel(kind)}
       </button>
     );
@@ -146,6 +144,14 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
     });
     return tools.length === 0 ? [] : [tools];
   });
+  const keys = <ShortcutSheet open={sheet} onClose={() => ui.setSheet(false)} />;
+  if (drawing)
+    return (
+      <>
+        <SketchToolbar store={store} ui={ui.sketch} />
+        {keys}
+      </>
+    );
   return (
     <div ref={row} className="rw-toolbar rw-part-tools" data-tight={tight === 0 ? undefined : tight} role="toolbar" aria-label="Part tools" data-rw-region="viewport-toolbar" data-testid="parts.tools">
       {groups.map((tools, i) => (
@@ -164,25 +170,31 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
           Keys
         </button>
       </div>
-      <Modal open={sheet} onClose={() => ui.setSheet(false)} title="Keyboard shortcuts" testId="parts.shortcuts" className="rw-shortcuts">
-        <div className="rw-shortcuts__groups">
-          {SHORTCUTS.map((g) => (
-            <section key={g.group}>
-              <h3>{g.group}</h3>
-              <dl>
-                {g.keys.map((k) => (
-                  <div key={k.keys + k.what} data-testid="parts.shortcut">
-                    <dt>
-                      <kbd>{k.keys}</kbd>
-                    </dt>
-                    <dd>{k.what}</dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          ))}
-        </div>
-      </Modal>
+      {keys}
     </div>
+  );
+}
+
+function ShortcutSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <Modal open={open} onClose={onClose} title="Keyboard shortcuts" testId="parts.shortcuts" className="rw-shortcuts">
+      <div className="rw-shortcuts__groups">
+        {SHORTCUTS.map((g) => (
+          <section key={g.group}>
+            <h3>{g.group}</h3>
+            <dl>
+              {g.keys.map((k) => (
+                <div key={k.keys + k.what} data-testid="parts.shortcut">
+                  <dt>
+                    <kbd>{k.keys}</kbd>
+                  </dt>
+                  <dd>{k.what}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
+    </Modal>
   );
 }

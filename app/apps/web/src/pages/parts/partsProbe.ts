@@ -8,6 +8,7 @@ import * as THREE from "three/webgpu";
 import { topoKey, type Topo, type TopoKind } from "../../viewport/topo.ts";
 import { anchorOf, pickAt, project, topoOf, type PickCamera } from "../../viewport/topoPick.ts";
 import type { PickModel } from "./PartPicking.tsx";
+import type { Sheet } from "./sketch/frame.ts";
 
 export interface ProbedTopo {
   kind: TopoKind;
@@ -20,6 +21,8 @@ export interface ProbedTopo {
 
 export interface PartsProbe {
   topo(kind: TopoKind): ProbedTopo[];
+  /** Page coordinates of a place on the open sketch's plane (mm). */
+  sheet(at: readonly [number, number]): { x: number; y: number } | null;
 }
 
 /** Places to try: a face's own middle may be too near an edge to be the face's. */
@@ -51,7 +54,7 @@ declare global {
   }
 }
 
-export function registerPartsProbe(read: () => { model: PickModel; camera: PickCamera } | null): () => void {
+export function registerPartsProbe(read: () => { model: PickModel; camera: PickCamera } | null, sheet: () => Sheet | null): () => void {
   const probe: PartsProbe = {
     topo(kind) {
       const now = read();
@@ -69,6 +72,11 @@ export function registerPartsProbe(read: () => { model: PickModel; camera: PickC
         }
         return { kind, key: topoKey(t), name: t.name, words: model.words.of(t).text, at };
       });
+    },
+    sheet(at) {
+      const box = document.querySelector('[data-testid="parts.view"] canvas')?.getBoundingClientRect();
+      const p = sheet()?.to(at) ?? null;
+      return p === null || box === undefined ? null : { x: box.left + p.x, y: box.top + p.y };
     },
   };
   window.__rwParts = probe;

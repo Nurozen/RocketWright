@@ -3,7 +3,7 @@
  * among them. Rows are chosen, opened, renamed in place, dragged to another
  * place and switched off here; the bar shows the part as it stood where it is.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Icon } from "../../shell/Icon.tsx";
 import { NO_RAIL_MATCHES } from "../../shell/railSearch.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
@@ -61,7 +61,10 @@ export const failure = (f: PartFeature, doc: PartDoc): string => explain(f, { fi
 
 export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStore; ui: PartsUi; doc: PartDoc | null; folded: boolean; onFold: (folded: boolean) => void }) {
   const selected = useAppState(store, (s) => s.parts.feature);
-  const dialog = useAppState(store, (s) => s.parts.dialog);
+  const held = useAppState(store, (s) => s.parts.dialog);
+  const sketch = useAppState(store, (s) => s.parts.sketch);
+  /** What is open on a feature: its dialog, or the sketch itself. The list does the same for both. */
+  const dialog = useMemo(() => held ?? (sketch === null ? null : { feature: sketch.feature, name: sketch.name, kind: "sketch", stale: sketch.stale }), [held, sketch?.feature, sketch?.name, sketch?.stale]);
   const kinds = useAppState(store, (s) => s.parts.kinds);
   const busy = useAppState(store, (s) => s.parts.busy);
   const bar = useAppState(store, (s) => s.parts.bar);
@@ -242,6 +245,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
     <li key="draft" className="rw-nav-row rw-feature-row" role="presentation" data-testid="parts.feature.draft" data-draft="true">
       <Icon name={kindIcon(dialog.kind)} size={20} />
       {!folded && <span className="rw-feature-row__name">{dialog.name}</span>}
+      {!folded && sketch !== null && <span className="rw-feature-row__tag">Drawing</span>}
     </li>
   );
   const byAgentText = [...marks.values()].includes("changed") ? "Made or changed by agent" : "Made by agent";
@@ -270,7 +274,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
             <button type="button" className="rw-icon-button" data-testid="parts.features.filter" aria-label="Filter features" title="Filter features" aria-pressed={query !== null} onClick={() => setQuery((q) => (q === null ? "" : null))}>
               <Icon name="filter" size={18} />
             </button>
-            <MenuButton label="New feature" testId="parts.features.new" className="rw-icon-button" items={startable((kinds ?? []).map((k) => k.name)).map((k): MenuEntry => ({ id: k, label: kindLabel(k), icon: <Icon name={kindIcon(k)} size={18} />, disabled: doc === null || busy || dialog !== null, onSelect: () => void store.getState().parts.newFeature(k) }))}>
+            <MenuButton label="New feature" testId="parts.features.new" className="rw-icon-button" items={startable((kinds ?? []).map((k) => k.name)).map((k): MenuEntry => ({ id: k, label: kindLabel(k), icon: <Icon name={kindIcon(k)} size={18} />, disabled: doc === null || busy || dialog !== null, onSelect: () => (k === "sketch" ? parts().newSketch() : void parts().newFeature(k)) }))}>
               <Icon name="plus" size={18} />
             </MenuButton>
           </>
@@ -330,6 +334,7 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
                   {said !== null && <span className="rw-feature-row__message">{said}</span>}
                 </span>
               )}
+              {!folded && sketch !== null && sketch.feature === f.id && <span className="rw-feature-row__tag">Editing</span>}
               {f.status === "failed" && <Icon name="alert" size={14} className="rw-feature-row__alert" />}
               {!folded && mark !== undefined && <Icon name="agent" size={16} className="rw-feature-row__agent" />}
             </li>

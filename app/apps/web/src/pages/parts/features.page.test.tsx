@@ -73,7 +73,7 @@ describe("the context menu", () => {
     // A face: what is made on a flat one, and its look.
     await clickAt(thing("face", TOP).at, { button: 2 });
     const face = menuLabels();
-    expect(face).toEqual(["Select face", "Select other", "Select body", "Show Slab in the list", "Edit Slab…", "Fillet its edges…", "Plane from this face…", "Appearance", "View normal to", "Fit view", "Measure"]);
+    expect(face).toEqual(["Select face", "Select other", "Select body", "Show Slab in the list", "Edit Slab…", "New sketch on this face", "Fillet its edges…", "Plane from this face…", "Appearance", "View normal to", "Fit view", "Measure"]);
     await click(menuItem("Appearance"));
     expect(menuItem("Blue")).toBeDefined();
     expect(menuItem("No color of its own")).toBeDefined();
@@ -419,23 +419,19 @@ describe("a feature's dialog", () => {
 });
 
 describe("the tools", () => {
-  it("make what the document can hold today; Sketch says why it cannot yet", async () => {
+  it("make what the document can hold, and stand aside while a sketch is drawn", async () => {
     const { parts } = await open();
-    const sketch = q("parts.tool.sketch")!;
-    expect(sketch.getAttribute("aria-disabled")).toBe("true");
-    expect(q("parts.view.why")).toBeNull();
-    await click(sketch);
-    // On the screen, not in a tooltip.
-    expect(q("parts.view.why")!.textContent).toMatch(/Ask the agent to draw the sketch/);
-    expect(parts().dialog).toBeNull();
     // Of the kinds the session does not name there is no tool.
     expect(q("parts.tool.fillet")).not.toBeNull();
     expect(q("parts.tool.revolve")).toBeNull();
-    // The list's "+" has the same, but for the sketch.
+    // The list's "+" has the same.
     await click(q("parts.features.new"));
-    expect(menuLabels()).toContain("Fillet");
-    expect(menuLabels()).not.toContain("Sketch");
-    await click(q("parts.features.new"));
+    expect(menuLabels()).toEqual(expect.arrayContaining(["Sketch", "Fillet"]));
+    await click(menuItem("Sketch"));
+    expect(q("sketch.planes")).not.toBeNull();
+    expect(q("parts.tools")).toBeNull();
+    await key("Escape");
+    expect(parts().sketch).toBeNull();
     await click(q("parts.tool.extrude"));
     await settle();
     // It joins the body there is, with the only sketch as its outline.

@@ -10,6 +10,7 @@ import { cannotSay, changedFields, featureForm, formProblems, isRequired, newVal
 import { explain, refusalText, sentence, type Failure } from "../../pages/parts/featureText.ts";
 import type { PartDoc, PartFeature } from "../../pages/parts/model.ts";
 import type { Topo } from "../../viewport/topo.ts";
+import { isTouched } from "./partSketch.ts";
 import type { FeatureDialog, PartFeatures, PartShape, PartsSlice, SliceCtx, Units } from "../types.ts";
 
 export const EMPTY_FEATURES = { bar: null, rolled: null, rolling: false, dialog: null, drafts: {}, kinds: null } as const;
@@ -20,9 +21,23 @@ export const isDraft = (d: FeatureDialog, units: Units): boolean => d.feature ==
 /** The feature a draft changes was deleted, and it had what a dialog cannot say (a sketch its drawing), so it cannot be made again from here. */
 export const beyondReach = (d: FeatureDialog, doc: PartDoc): boolean => d.feature !== null && !doc.features.some((f) => f.id === d.feature) && d.form.beyond.some((key) => d.was[key] !== undefined);
 
-/** The parts with unsaved features, on screen or not. */
-export function draftedParts({ dialog, drafts }: Pick<PartsSlice, "dialog" | "drafts">, units: Units): string[] {
-  return [...new Set([...Object.keys(drafts), ...(dialog !== null && isDraft(dialog, units) ? [dialog.part] : [])])].sort();
+/** The parts with unsaved features or drawings, on screen or not. */
+export function draftedParts({ dialog, drafts, sketch, sketches }: Pick<PartsSlice, "dialog" | "drafts" | "sketch" | "sketches">, units: Units): string[] {
+  return [...new Set([...Object.keys(drafts), ...Object.keys(sketches), ...(dialog !== null && isDraft(dialog, units) ? [dialog.part] : []), ...(sketch !== null && isTouched(sketch) ? [sketch.part] : [])])].sort();
+}
+
+/** Where a new feature goes: at the rollback bar. */
+export function placeAtBar(features: readonly PartFeature[], bar: string | null): Record<string, string> {
+  const first = features[0]?.id;
+  return bar === null ? {} : bar !== "" ? { after: bar } : first === undefined ? {} : { before: first };
+}
+
+/** The first of "Sketch 1", "Sketch 2", ... that no feature has. */
+export function freeName(features: readonly PartFeature[], title: string): string {
+  const names = new Set(features.map((f) => f.name));
+  let n = 1;
+  while (names.has(`${title} ${n}`)) n++;
+  return `${title} ${n}`;
 }
 
 /** A typed value is tried once the person has stopped for this long (ms). */
@@ -50,7 +65,10 @@ function firstActive(form: FeatureForm, values: Values): string | null {
   return (refs.find(short) ?? refs.find((f) => f.takes.some((k) => PICKABLE.has(k))))?.key ?? null;
 }
 
-export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wrote: (part: string, out: schema.PartEditOut) => void): PartFeatures & { rebuilt(): void; park(): void } {
+export type ShapeAfter = (doc: PartDoc, after: string | null) => Promise<PartShape>;
+export type Broken = (out: schema.PartEditOut, doc: PartDoc | null, but?: string | null) => string[];
+
+export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wrote: (part: string, out: schema.PartEditOut) => void, isOwn: (doc: PartDoc) => boolean): PartFeatures & { rebuilt(): void; park(): void; shapeAfter: ShapeAfter; broken: Broken } {
   const slice = (): PartsSlice => ctx.get().parts;
   const units = () => ctx.get().ui.units;
   const forms = new Map<string, Promise<FeatureForm>>();
@@ -120,10 +138,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
   const opOf = (d: FeatureDialog, doc: PartDoc): Record<string, unknown> => {
     const fields = writtenFields(d.form, d.values, units());
     if (d.feature !== null) return { op: "change_feature", feature: d.feature, set: fields };
-    const { bar } = slice();
-    const first = doc.features[0]?.id;
-    const place = bar === null ? {} : bar === "" ? (first === undefined ? {} : { before: first }) : { after: bar };
-    return { op: "add_feature", name: d.name, ...place, feature: { kind: d.kind, ...fields } };
+    return { op: "add_feature", name: d.name, ...placeAtBar(doc.features, slice().bar), feature: { kind: d.kind, ...fields } };
   };
 
   /** What the session says of the dialog's feature: by field where it names one, and of the whole. */
@@ -310,7 +325,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
   // ---- changes --------------------------------------------------------------------
 
   /** Which features the edit would leave broken, each with its reason. */
-  const broken = (out: schema.PartEditOut, doc: PartDoc | null, but: string | null = null): string[] =>
+  const broken: Broken = (out, doc, but = null) =>
     (out.features ?? []).filter((f) => f.status === "failed" && f.was !== "failed" && f.id !== but).map((f) => `${f.name}: ${explain(f as Failure, { fields: doc?.features.find((x) => x.id === f.id)?.fields ?? {} }, doc).text}`);
 
   const change: PartFeatures["change"] = async (title, list, label, force = false) => {
@@ -351,7 +366,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
     if (d === null || accepting) return;
     const there = d.feature === null || doc.features.some((f) => f.id === d.feature);
     // A change the person makes beside the dialog is no news to them.
-    if (d.on === doc.revision || slice().busy || !isDraft(d, units())) {
+    if (d.on === doc.revision || slice().busy || isOwn(doc) || !isDraft(d, units())) {
       if (there) follow(d, doc);
       else close();
     } else if (!d.stale) {
@@ -365,6 +380,8 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
 
   return {
     ...EMPTY_FEATURES,
+    shapeAfter,
+    broken,
     async readKinds(): Promise<void> {
       if (slice().kinds !== null) return;
       try {
@@ -376,8 +393,8 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
       }
     },
     rollTo(after): void {
-      const { doc, dialog } = slice();
-      if (doc === null || dialog !== null) return;
+      const { doc, dialog, sketch } = slice();
+      if (doc === null || dialog !== null || sketch !== null) return;
       const bar = after !== null && barIndex(doc.features, after) === doc.features.length - 1 && after !== "" ? null : after;
       if (bar === slice().bar) return;
       ctx.patch("parts", { bar, picks: [] });
@@ -458,9 +475,6 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
             if (sketch !== undefined) given[f.key] = { sketch: sketch.id, pick: f.choices[0]?.value ?? "material" };
           } else if (f.type === "choice" && f.initial === "new_body" && f.choices.some((c) => c.value === "add") && above.some((x) => x.status === "ok" && x.fields?.["operation"] !== undefined)) given[f.key] = "add";
         }
-        const names = new Set(doc.features.map((f) => f.name));
-        let n = 1;
-        while (names.has(`${form.title} ${n}`)) n++;
         let values = newValues(form, (last?.fields ?? null) as Values | null, given);
         // What was picked says how the feature is made: a plane on a face, not beside one.
         for (const r of form.rules) {
@@ -469,7 +483,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
           if (shownFields(form, values).some((f) => f.type === "refs" && given[f.key] !== undefined)) continue;
           values = { ...values, [w.key]: w.is[0] };
         }
-        return { feature: null, name: `${form.title} ${n}`, was: {}, values };
+        return { feature: null, name: freeName(doc.features, form.title), was: {}, values };
       });
     },
     setField(key, value): void {

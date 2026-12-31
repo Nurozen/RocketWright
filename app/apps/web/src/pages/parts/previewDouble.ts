@@ -49,7 +49,9 @@ export class PreviewView {
   basis = () => cameraBasis(canvas.look!.pose!);
   pickCamera = (): PickCamera => {
     const { dir, up } = canvas.look!.pose!;
-    const ball = (canvas.scene?.box ?? new THREE.Box3()).clone().applyMatrix4(FILE_TO_WORLD).getBoundingSphere(new THREE.Sphere());
+    const { around } = canvas.look!;
+    const box = around === undefined ? (canvas.scene?.box ?? new THREE.Box3()).clone().applyMatrix4(FILE_TO_WORLD) : new THREE.Box3().setFromArray(around.flat());
+    const ball = box.getBoundingSphere(new THREE.Sphere());
     const camera = new THREE.PerspectiveCamera(24, SIZE.w / SIZE.h, 0.1, 1e4);
     camera.up.set(...up);
     camera.position.copy(ball.center).addScaledVector(new THREE.Vector3(...dir), ball.radius * 6);

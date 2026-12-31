@@ -139,7 +139,7 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
             {said?.fix?.field === f.key ? why : null}
           </Field>
         ))}
-        {form.beyond.length > 0 && dialog.kind === "sketch" && <p className="rw-feature-dialog__note">What is drawn in it stays as it is. Ask the agent to change the drawing.</p>}
+        {form.beyond.length > 0 && dialog.kind === "sketch" && <p className="rw-feature-dialog__note">What is drawn in it stays as it is. Double-click the sketch in the list to draw.</p>}
         {!atField && why}
         {refused !== null && refused.force && (
           <div className="rw-feature-dialog__said" role="alert" data-testid="parts.dialog.refused">

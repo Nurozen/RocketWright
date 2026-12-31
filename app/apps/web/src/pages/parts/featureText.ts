@@ -9,6 +9,8 @@ import type { DeepReadonly, Units } from "../../state/types.ts";
 import { words } from "./featureForm.ts";
 import type { PartDoc } from "./model.ts";
 import { lengthText } from "./partUnits.ts";
+import { curvesWords, outlineWords } from "./sketch/constrain.ts";
+import { sketchFields } from "./sketch/model.ts";
 import type { Tight } from "./topoWords.ts";
 
 type Lost = DeepReadonly<schema.PartLostReference>;
@@ -63,10 +65,27 @@ const plain = (label: string): string => label.replace(/ from `[^`]*`/g, "").rep
 /** Clauses that tell a program which tool to call. */
 const FOR_PROGRAMS = /\bpart_\w+|\ballow_errors\b|\bin the same call\b|\{"|\bset_\w+/;
 
+/** The worker names an outline by the ids of its curves, and says where in the sketch's numbers. */
+const LOOP = /\bthe loop of ([\w.]+(?:, [\w.]+)*) (is not closed|encloses no area|crosses itself)(?: where ((?:`\w+` and `\w+`(?:, )?)+) meet)?(?:, at \[[^\]]*\](?: and \[[^\]]*\])*)?/g;
+const WHAT: Readonly<Record<string, string>> = { "is not closed": "open", "crosses itself": "crossing", "encloses no area": "empty" };
+
+function loops(message: string, about: About, doc: PartDoc | null): string {
+  const of = (about.fields["profiles"] as { sketch?: string } | null | undefined)?.sketch;
+  const drawn = doc?.features.find((f) => f.id === of);
+  if (drawn === undefined) return message;
+  const fields = sketchFields(drawn.fields ?? {});
+  return message
+    .replace(/\bthe sketch has no closed region: (?:nothing in it goes round)?/, (all) => (all.endsWith("round") ? `“${drawn.name}” has no closed outline` : `“${drawn.name}” has no closed outline: `))
+    .replace(LOOP, (_, ids: string, what: string, where: string | undefined) => {
+      const met = [...(where ?? "").matchAll(/`(\w+)`/g)].map((m) => m[1]!);
+      return `${outlineWords(fields, WHAT[what]!, ids.split(", "))}${met.length === 0 ? "" : ` where ${curvesWords(fields, met)} meet`}`;
+    });
+}
+
 /** A sentence of the session's, without lasting names, field pointers or tools. */
 function tidy(message: string, about: About, doc: PartDoc | null): string {
   const title = about.title ?? words;
-  return message
+  return loops(message, about, doc)
     .split("; ")
     .filter((c) => !FOR_PROGRAMS.test(c))
     .join("; ")

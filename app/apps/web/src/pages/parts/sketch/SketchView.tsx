@@ -1,0 +1,668 @@
+/**
+ * The open sketch over the part, square on: what is drawn in the colours of how
+ * it stands, its dimensions and constraints, and the pointer and the keys that
+ * draw. Everything is worked out on the sketch's plane (`Sheet`); only the
+ * reach of the pointer is in pixels.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Icon } from "../../../shell/Icon.tsx";
+import { useAppState, type AppStore } from "../../../state/store.ts";
+import type { SketchMode, Units } from "../../../state/types.ts";
+import { overlayOpen } from "../../assembly/partOps.ts";
+import type { PreviewView } from "../../fabricate/previewView.ts";
+import { pageKey } from "../PartPicking.tsx";
+import { applyForm, constrain, construction, drawing as fieldsNow, geometryNow, remove, takeTool, type Deck } from "./commands.ts";
+import { constraintWords, fitting, kindOfConstraint, marksOf, spread, thingWords } from "./constrain.ts";
+import { dimensionOf, kindOf, linesOf, measure, middleOf, placed, takesMore, type DimensionLines } from "./dims.ts";
+import { aimed, begin, clicked, sketched, stepOf, type Drawing } from "./draw.ts";
+import { DimensionField, PlacedSizes } from "./fields.tsx";
+import { sheetOf, SHEET, type Sheet, type SketchFrame } from "./frame.ts";
+import { add, boxed, extent, hits, mid, nearestOn, runsOf, sub, type Geo, type Geometry } from "./geom.ts";
+import { plain, type Snap } from "./infer.ts";
+import { standing, type Dimension, type P2, type SketchFields } from "./model.ts";
+import { SketchStatus } from "./SketchStatus.tsx";
+import { useSketchUi, type SketchUi } from "./sketchUi.ts";
+import { ToolPanel } from "./ToolPanel.tsx";
+import { FORMS, sideOf, TOOLS, twoCurves, type SketchTool } from "./tools.ts";
+import { measured, sizeLabel, sizeWords } from "./values.ts";
+
+/** How near the pointer has to be (CSS pixels). */
+const REACH_PX = 7;
+/** A press that moves less than this is a click. */
+const CLICK_PX = 4;
+/** The marks of what the pointer was on stay while it is on its way to them. */
+const MARKS_PX = 52;
+/** A step of the arrow keys; Alt takes the small one. */
+const KEY_PX = 8;
+
+export interface SketchViewProps {
+  store: AppStore;
+  ui: SketchUi;
+  sketch: SketchMode & { fields: SketchFields };
+  view: RefObject<PreviewView | null>;
+  host: RefObject<HTMLDivElement | null>;
+  /** Null while its place on the part is not known. */
+  at: SketchFrame | null;
+  /** A new object with each frame drawn, so the drawing follows the camera. */
+  frame: unknown;
+}
+
+interface Pointer {
+  x: number;
+  y: number;
+  /** Shift: what is under it is taken for nothing but the place. */
+  free: boolean;
+}
+
+export function SketchView({ store, ui, sketch, view, host, at, frame }: SketchViewProps) {
+  void frame;
+  const state = useSketchUi(ui);
+  const units = useAppState(store, (s) => s.ui.units);
+  const deck = useMemo((): Deck => ({ store, ui }), [store, ui]);
+  const [pointer, setPointer] = useState<Pointer | null>(null);
+  const [box, setBox] = useState<{ from: Pointer; to: Pointer } | null>(null);
+  const [near, setNear] = useState<string | null>(null);
+  const camera = view.current?.pickCamera() ?? null;
+  const sheet = camera === null ? null : sheetOf(at ?? SHEET, camera);
+  const all = useMemo(() => geometryNow(deck), [deck, sketch.fields, sketch.dragged, sketch.solved, sketch.drawn]);
+  const stand = useMemo(() => standing(sketch.fields, sketch.solved), [sketch.fields, sketch.solved]);
+
+  const place = useCallback((p: Pointer): P2 | null => {
+    const c = view.current?.pickCamera();
+    return c === undefined ? null : sheetOf(at ?? SHEET, c).from(p.x, p.y);
+  }, [view, at]);
+
+  // A line that goes on starts where the solver has put the end of the last one.
+  const d = state.drawing === null ? null : followed(state.drawing, all);
+  const p = pointer === null || sheet === null ? null : sheet.from(pointer.x, pointer.y);
+  const reach = sheet === null ? 1 : REACH_PX / sheet.scale;
+  const snap = d === null || p === null ? null : aimed(d, p, { all, reach, ...skipOf(d) }, pointer!.free);
+  const over = d !== null || p === null || box !== null ? null : overOf(all, p, reach, state.tool, ui);
+
+  const latest = useRef({ all, d, place, state, over, sketch, reach });
+  latest.current = { all, d, place, state, over, sketch, reach };
+
+  useEffect(() => {
+    ui.reset();
+  }, [ui, sketch.part, sketch.feature === null]);
+
+  /** The pointer is here, by hand or by the arrow keys. */
+  const goTo = useCallback(
+    (to: Pointer | null): void => {
+      setPointer(to);
+      const { all: g, place: on, reach: r } = latest.current;
+      const q = to === null ? null : on(to);
+      if (q === null) return setNear(null);
+      const [first] = hits(g, q, r);
+      setNear((was) => {
+        if (first !== undefined && first.builtIn !== true) return first.id;
+        const old = was === null ? undefined : g.get(was);
+        const away = old === undefined ? null : sub(nearestOn(old, q), q);
+        return away !== null && Math.hypot(...away) * (REACH_PX / r) < MARKS_PX ? was : null;
+      });
+    },
+    [],
+  );
+
+  const click = useCallback(
+    (to: Pointer, more: boolean): void => {
+      const { all: g, d: drawn, state: s, place: on, reach: r } = latest.current;
+      const fields = fieldsNow(deck);
+      const q = on(to);
+      if (q === null || fields === null) return;
+      store.getState().parts.clearSketchError();
+      if (drawn !== null) {
+        const where = aimed(drawn, q, { all: g, reach: r, ...skipOf(drawn) }, to.free);
+        const got = clicked(fields, drawn, where, s.construction);
+        // Twice on one spot ends a run of lines.
+        if (got === null) return ui.set({ drawing: begin(drawn.tool) });
+        if ("drawing" in got) return ui.set({ drawing: got.drawing, sizes: null });
+        const { finished: f } = got;
+        ui.set({ drawing: f.next, sizes: f.sizes.length === 0 ? null : { made: f.made, list: f.sizes }, picks: [] });
+        void store.getState().parts.draw(f.fields, f.inferred);
+        return;
+      }
+      const hit = overOf(g, q, r, s.tool, ui);
+      const { tool } = s;
+      if (tool === "trim" || tool === "extend" || tool === "split") {
+        if (hit !== null) void store.getState().parts.applyTool({ do: tool, of: hit.id, at: tool === "split" ? [nearestOn(hit, q)] : nearestOn(hit, q) });
+        return;
+      }
+      if (tool === "dimension") return dimensionClick(deck, g, hit, q, units);
+      if (tool.startsWith("constrain:")) {
+        if (hit === null) return;
+        const picks = s.picks.includes(hit.id) ? s.picks.filter((x) => x !== hit.id) : [...s.picks, hit.id];
+        const kind = kindOfConstraint(tool.slice("constrain:".length));
+        const fit = fitting(kind, picks.flatMap((id) => g.get(id) ?? []));
+        if (fit !== null && "of" in fit) {
+          ui.set({ picks: [] });
+          void constrain(deck, kind.type, fit.of);
+        } else ui.set({ picks: fit === null ? [hit.id] : picks });
+        return;
+      }
+      if (s.form !== null) return formClick(deck, g, hit, q);
+      if (hit === null) {
+        if (!more) ui.set({ picks: [], field: null, sizes: null });
+        return;
+      }
+      ui.set({ picks: s.picks.includes(hit.id) ? s.picks.filter((x) => x !== hit.id) : [...s.picks, hit.id], field: null, sizes: null });
+    },
+    [deck, store, ui, units],
+  );
+
+  // The host hears the pointer before the camera does: the left button draws, and never turns the view.
+  useEffect(() => {
+    const el = host.current;
+    if (el === null) return;
+    let press: { from: Pointer; at: P2; of: string | null; moved: boolean } | null = null;
+    const here = (e: PointerEvent): Pointer => {
+      const r = el.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top, free: e.shiftKey };
+    };
+    const own = (e: Event): boolean => e.target instanceof Element && e.target.closest("[data-sketch-ui]") !== null;
+    const down = (e: PointerEvent): void => {
+      if (own(e) || e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+      // What was being typed is taken before the click is.
+      el.querySelector<HTMLElement>("canvas")?.focus({ preventScroll: true });
+      const from = here(e);
+      const { place: on, all: g, reach: r, state: s, sketch: m } = latest.current;
+      const q = on(from);
+      if (q === null || m.stale || m.working) return;
+      el.setPointerCapture?.(e.pointerId);
+      const hit = s.tool === "select" ? overOf(g, q, r, "select", ui) : null;
+      press = { from, at: q, of: hit === null || hit.builtIn === true ? null : hit.id, moved: false };
+    };
+    const move = (e: PointerEvent): void => {
+      if (press === null && own(e)) return;
+      const to = here(e);
+      if (press === null) return goTo(to);
+      if (Math.hypot(to.x - press.from.x, to.y - press.from.y) >= CLICK_PX) press.moved = true;
+      if (!press.moved || latest.current.state.tool !== "select") return goTo(to);
+      const q = latest.current.place(to);
+      if (q === null) return;
+      if (press.of === null) setBox({ from: press.from, to });
+      else void store.getState().parts.drag({ of: press.of, from: press.at, to: q });
+    };
+    const up = (e: PointerEvent): void => {
+      const was = press;
+      press = null;
+      if (was === null) return;
+      const to = here(e);
+      setBox(null);
+      goTo(to);
+      if (!was.moved || latest.current.state.tool !== "select") return click(to, e.shiftKey);
+      if (was.of !== null) return void store.getState().parts.drag(null);
+      const q = latest.current.place(to);
+      if (q === null) return;
+      const found = boxed(latest.current.all, was.at, q, to.x >= was.from.x ? "inside" : "touch");
+      ui.set({ picks: [...new Set([...(e.shiftKey ? ui.get().picks : []), ...found])], field: null });
+    };
+    const cancel = (): void => {
+      if (press?.of != null && press.moved) void store.getState().parts.drag(null);
+      press = null;
+      setBox(null);
+    };
+    const leave = (): void => {
+      if (press === null) goTo(null);
+    };
+    const quiet = (e: Event): void => e.preventDefault();
+    el.addEventListener("pointerdown", down, true);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", cancel);
+    el.addEventListener("pointerleave", leave);
+    el.addEventListener("contextmenu", quiet);
+    return () => {
+      cancel();
+      el.removeEventListener("pointerdown", down, true);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", cancel);
+      el.removeEventListener("pointerleave", leave);
+      el.removeEventListener("contextmenu", quiet);
+    };
+  }, [host, store, ui, goTo, click]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      // Shift is watched while it is held, wherever the pointer rests.
+      if (e.key === "Shift" && pointer !== null && pointer.free !== (e.type === "keydown")) setPointer({ ...pointer, free: e.type === "keydown" });
+      if (e.type !== "keydown" || e.defaultPrevented || !pageKey(e) || overlayOpen(document)) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        void store.getState().parts.confirmSketch();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey) return;
+      const s = ui.get();
+      const canvas = host.current?.querySelector("canvas") ?? null;
+      const atView = e.target === canvas || e.target === document.body;
+      const take = (): void => e.preventDefault();
+      if (e.key === "Escape") {
+        take();
+        back(deck);
+        return;
+      }
+      if (e.key.startsWith("Arrow") && atView && canvas !== null) {
+        take();
+        const step = e.altKey ? 1 : KEY_PX;
+        const from = pointer ?? { x: canvas.clientWidth / 2 || (sheet?.w ?? 0) / 2, y: canvas.clientHeight / 2 || (sheet?.h ?? 0) / 2, free: false };
+        goTo({ x: from.x + (e.key === "ArrowRight" ? step : e.key === "ArrowLeft" ? -step : 0), y: from.y + (e.key === "ArrowDown" ? step : e.key === "ArrowUp" ? -step : 0), free: e.shiftKey });
+        return;
+      }
+      if (e.altKey) return;
+      if (e.key === "Enter" && atView) {
+        take();
+        if (s.form !== null && pointer === null) void applyForm(deck);
+        else if (pointer !== null) click(pointer, false);
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        take();
+        remove(deck, s.picks);
+        return;
+      }
+      if (e.key === " " && atView) {
+        take();
+        ui.set({ picks: [] });
+        return;
+      }
+      const first = host.current?.querySelector<HTMLInputElement>("[data-sketch-size]") ?? null;
+      if (first !== null && atView && ((e.key === "Tab" && !e.shiftKey) || /^[\d.=]$/.test(e.key))) {
+        // What is typed goes into the first size of what was just drawn.
+        if (e.key === "Tab") take();
+        first.focus();
+        return;
+      }
+      if (e.shiftKey) return;
+      if (e.code === "KeyQ") {
+        take();
+        construction(deck);
+        return;
+      }
+      const tool = Object.entries(TOOLS).find(([, t]) => t.key !== undefined && e.code === `Key${t.key}`)?.[0];
+      if (tool !== undefined) {
+        take();
+        takeTool(deck, tool as SketchTool);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+    };
+  });
+
+  const bounds = useMemo(() => extent(all), [all]);
+  const middle = bounds === null ? ([0, 0] as P2) : mid(bounds.min, bounds.max);
+  if (sheet === null) return null;
+  const gap = 1 / sheet.scale;
+  const free = placed(sketch.fields.dimensions, all, bounds, gap);
+  const offsetOf = (id: string): P2 => state.labels[id] ?? free.get(id) ?? [0, 0];
+  const picked = new Set(state.form === null ? state.picks : [...state.form.picks.of, ...state.form.picks.by]);
+  const lit = new Set(sketch.fields.constraints.filter((c) => picked.has(c.id)).flatMap((c) => c.of).concat(sketch.fields.dimensions.filter((x) => picked.has(x.id)).flatMap((x) => x.of)));
+  const target = snap === null ? null : [snap.on?.of, snap.way?.of].filter((x) => x !== undefined);
+  const shownMarks = sketch.fields.constraints.filter((c) => state.marks || picked.has(c.id) || c.of.some((id) => id === near || picked.has(id)));
+  const marks = marksOf(shownMarks, all, middle).flatMap((m) => {
+    const [from, to] = [sheet.to(m.at), sheet.to(add(m.at, m.off, gap))];
+    if (from === null || to === null) return [];
+    return [{ ...m, words: constraintWords(sketch.fields, shownMarks.find((c) => c.id === m.id)!), from, out: { x: to.x - from.x, y: to.y - from.y } }];
+  });
+  const numbers = sketch.fields.dimensions.flatMap((x) => {
+    const at = x.id === state.field?.id ? null : labelAt(sheet, linesOf(x, all, offsetOf(x.id), gap));
+    return at === null ? [] : [{ ...at, w: 46 }];
+  });
+  const typed = state.field === null ? null : labelAt(sheet, linesOf(state.field.dimension, all, state.field.offset, gap));
+  const spots = spread(marks.map((m) => ({ at: m.from, out: m.out })), typed === null ? numbers : [...numbers, { ...typed, w: 86 }]);
+  const live = d === null || snap === null ? null : sketched(d, snap);
+  // Where a new dimension goes: with the pointer until it is put down.
+  const pending = state.tool === "dimension" && state.field === null && p !== null ? pendingOf(all, state.picks, p) : null;
+  const curves = [...all.values()].filter((g) => g.builtIn !== true && g.kind !== "point");
+  const points = [...all.values()].filter((g): g is Geo & { kind: "point" } => g.builtIn !== true && g.kind === "point");
+  const faults = state.faults ? (sketch.solved?.regions?.faults ?? []) : [];
+  const cls = (g: Geo): Record<string, string | undefined> => ({
+    "data-state": stand.of(g.id),
+    "data-over": over?.id === g.id || target?.includes(g.id) === true ? "true" : undefined,
+    "data-picked": picked.has(g.id) ? "true" : lit.has(g.id) ? "lit" : undefined,
+    "data-construction": g.construction ? "true" : undefined,
+  });
+  const words = snap?.way?.type ?? snap?.on?.type ?? null;
+
+  return (
+    <div className="rw-sketch" data-testid="sketch" data-tool={state.tool} data-status={sketch.solved?.status ?? "none"} data-asking={sketch.asking || sketch.working ? "true" : undefined} data-stale={sketch.stale ? "true" : undefined}>
+      <svg className="rw-sketch__sheet" width="100%" height="100%" aria-hidden>
+        <Grid sheet={sheet} units={units} />
+        <Axes sheet={sheet} over={over?.id ?? null} target={target} picked={picked} />
+        {curves.map((g) => (
+          <g key={g.id} className="rw-sketch__curve" data-testid="sketch.curve" data-id={g.id} data-kind={g.kind} {...cls(g)}>
+            {runsOf(g).map((r, i) => (
+              <path key={i} d={pathOf(sheet, r)} />
+            ))}
+          </g>
+        ))}
+        {points.map((g) => {
+          const s = sheet.to(g.at);
+          return s === null ? null : <circle key={g.id} className="rw-sketch__point" data-testid="sketch.point" data-id={g.id} {...cls(g)} cx={s.x} cy={s.y} r={over?.id === g.id || picked.has(g.id) || target?.includes(g.id) === true ? 4.5 : 2.6} />;
+        })}
+        {faults.flatMap((f) => (f.at ?? []).map((q, i) => ({ q, key: `${f.message}${i}` }))).map(({ q, key }) => {
+          const s = sheet.to(q);
+          return s === null ? null : <circle key={key} className="rw-sketch__fault" data-testid="sketch.fault" cx={s.x} cy={s.y} r={8} />;
+        })}
+        {sketch.fields.dimensions.map((x) => (state.field?.id === x.id ? null : <DimensionShape key={x.id} sheet={sheet} lines={linesOf(x, all, offsetOf(x.id), gap)} driven={x.driven === true} conflict={stand.conflicts.includes(x.id)} picked={picked.has(x.id)} />))}
+        {state.field !== null && <DimensionShape sheet={sheet} lines={linesOf(state.field.dimension, all, state.field.offset, gap)} driven={false} conflict={false} picked />}
+        {pending !== null && <DimensionShape sheet={sheet} lines={linesOf(pending.dimension, all, pending.offset, gap)} driven={false} conflict={false} picked />}
+        {live?.runs.map((r, i) => (
+          <path key={i} className="rw-sketch__live" data-testid="sketch.live" data-construction={state.construction ? "true" : undefined} d={pathOf(sheet, r)} />
+        ))}
+        {d?.places.map((s, i) => {
+          const c = sheet.to(s.at);
+          return c === null ? null : <circle key={i} className="rw-sketch__placed" cx={c.x} cy={c.y} r={3} />;
+        })}
+        {snap !== null && <SnapMark sheet={sheet} snap={snap} />}
+        {pointer !== null && (d !== null || state.tool !== "select") && <Cross at={snap === null ? pointer : (sheet.to(snap.at) ?? pointer)} />}
+        {box !== null && <rect className="rw-sketch__box" data-testid="sketch.box" data-mode={box.to.x >= box.from.x ? "inside" : "touch"} x={Math.min(box.from.x, box.to.x)} y={Math.min(box.from.y, box.to.y)} width={Math.abs(box.to.x - box.from.x)} height={Math.abs(box.to.y - box.from.y)} />}
+      </svg>
+      <div className="rw-sketch__labels">
+        {marks.map((m, i) => (
+          <button
+            key={`${m.id}${m.of}`}
+            type="button"
+            data-sketch-ui
+            className="rw-sketch__mark"
+            data-testid="sketch.mark"
+            data-id={m.id}
+            data-type={m.type}
+            data-of={m.of}
+            data-conflict={stand.conflicts.includes(m.id) ? "true" : undefined}
+            aria-pressed={state.picks.includes(m.id)}
+            aria-label={m.words}
+            title={`${m.words}. Delete removes it.`}
+            style={{ left: spots[i]!.x, top: spots[i]!.y }}
+            onClick={() => ui.set({ picks: state.picks.includes(m.id) ? [] : [m.id] })}
+          >
+            <Icon name={kindOfConstraint(m.type).icon} size={15} />
+          </button>
+        ))}
+        {sketch.fields.dimensions.map((x) => (state.field?.id === x.id ? null : <DimensionLabel key={x.id} deck={deck} sheet={sheet} dimension={x} all={all} offset={offsetOf(x.id)} gap={gap} sketch={sketch} units={units} conflict={stand.conflicts.includes(x.id)} picked={picked.has(x.id)} />))}
+        {pending !== null && <PendingLabel sheet={sheet} lines={linesOf(pending.dimension, all, pending.offset, gap)} text={sizeLabel(measure(pending.dimension, all) ?? 0, kindOf(pending.dimension), units)} />}
+        {live !== null && live.sizes.length > 0 && pointer !== null && (
+          <span className="rw-sketch__live-size" data-testid="sketch.live-size" style={{ left: pointer.x + 20, top: pointer.y + 18 }}>
+            {live.sizes.map((s) => (
+              <span key={s.title}>
+                {live.sizes.length > 1 && <i>{s.title}</i>}
+                {sizeWords(s.size, s.kind, units)}
+              </span>
+            ))}
+          </span>
+        )}
+        {words !== null && pointer !== null && snap !== null && !(state.sizes !== null && d?.places.length === 0) && (
+          <span className="rw-sketch__inferred" data-testid="sketch.inferred" data-type={words} data-with={snap.way !== null && snap.on !== null ? snap.on.type : undefined} style={{ left: pointer.x + 20, top: pointer.y - 30 }}>
+            {[snap.way?.type, snap.on?.type].filter((x) => x !== undefined).map((t) => (
+              <Icon key={t} name={kindOfConstraint(t).icon} size={15} />
+            ))}
+            {kindOfConstraint(words).title}
+          </span>
+        )}
+        {state.sizes !== null && <PlacedSizes deck={deck} sizes={state.sizes} all={all} at={placeOfSizes(sheet, all, state.sizes.made)} />}
+        {state.field !== null && <DimensionField deck={deck} field={state.field} is={sizeWords(measure(state.field.dimension, all) ?? 0, kindOf(state.field.dimension), units)} at={labelAt(sheet, linesOf(state.field.dimension, all, state.field.offset, gap))} />}
+      </div>
+      <ToolPanel deck={deck} sketch={sketch} all={all} />
+      <SketchStatus deck={deck} sketch={sketch} known={at !== null} hint={state.field !== null ? (state.field.twice ? "" : "Type a size or an expression; Enter accepts, Escape leaves it") : hintOf(d, state.tool, state.picks.length, over === null ? null : thingWords(sketch.fields, over.id))} />
+    </div>
+  );
+}
+
+/** Its own last point is nothing to end on. */
+const skipOf = (d: Drawing): { skip?: ReadonlySet<string> } => (d.chain === null ? {} : { skip: new Set([d.chain.last, d.chain.line]) });
+
+function followed(d: Drawing, all: Geometry): Drawing {
+  const last = d.chain === null ? undefined : all.get(d.chain.last);
+  return last?.kind === "point" ? { ...d, places: [plain(last.at)] } : d;
+}
+
+/** What a click with this tool would take. */
+function overOf(all: Geometry, p: P2, reach: number, tool: SketchTool, ui: SketchUi): Geo | null {
+  const found = hits(all, p, reach);
+  const { form, picks } = ui.get();
+  if (tool === "trim" || tool === "extend" || tool === "split") return found.find((g) => g.kind !== "point" && g.builtIn !== true) ?? null;
+  if (form !== null) {
+    const role = FORMS[tool]?.roles.find((r) => r.key === form.active);
+    return found.find((g) => role?.takes(g) === true) ?? null;
+  }
+  if (tool.startsWith("constrain:")) {
+    const kind = kindOfConstraint(tool.slice("constrain:".length));
+    const held = picks.flatMap((id) => all.get(id) ?? []);
+    return found.find((g) => fitting(kind, [...held, g]) !== null) ?? found.find((g) => fitting(kind, [g]) !== null) ?? null;
+  }
+  if (tool === "dimension") {
+    const held = picks.flatMap((id) => all.get(id) ?? []);
+    return found.find((g) => !picks.includes(g.id) && (held.length === 0 ? g.builtIn !== true || takesMore([g]) : takesMore(held) && dimensionOf([...held, g], null) !== null)) ?? null;
+  }
+  return found.find((g) => g.builtIn !== true) ?? found[0] ?? null;
+}
+
+function pendingOf(all: Geometry, picks: readonly string[], p: P2): { dimension: NonNullable<ReturnType<typeof dimensionOf>>; offset: P2 } | null {
+  const dimension = dimensionOf(picks.flatMap((id) => all.get(id) ?? []), p);
+  const from = dimension === null ? null : middleOf(dimension, all);
+  return dimension === null || from === null ? null : { dimension, offset: sub(p, from) };
+}
+
+/** Another thing to measure, or where the size goes. */
+function dimensionClick(deck: Deck, all: Geometry, hit: Geo | null, p: P2, units: Units): void {
+  const { ui, store } = deck;
+  const { picks } = ui.get();
+  if (hit !== null) return ui.set({ picks: [...picks, hit.id].slice(0, 2), field: null });
+  const put = pendingOf(all, picks, p);
+  const size = put === null ? null : measure(put.dimension, all);
+  if (put === null || size === null) return ui.set({ picks: [], field: null });
+  const { dimension, offset } = put;
+  const text = measured(size, kindOf(dimension), units);
+  ui.set({ picks: [], field: { id: null, dimension, offset, text, why: null, twice: false } });
+  // Whether the rest already sets it is known before anything is typed.
+  const fields = fieldsNow(deck);
+  if (fields === null) return;
+  const probe = { ...fields, dimensions: [...fields.dimensions, { id: "d999999", ...dimension, value: text }] };
+  void store
+    .getState()
+    .parts.tryDraw(probe)
+    .then((s) => {
+      const f = ui.get().field;
+      if (f !== null && f.id === null && f.dimension === dimension && f.text === text && !("why" in s) && s.rules?.["d999999"] !== undefined && s.rules["d999999"] !== "satisfied") ui.set({ field: { ...f, twice: true } });
+    });
+}
+
+function formClick(deck: Deck, all: Geometry, hit: Geo | null, p: P2): void {
+  const { ui } = deck;
+  const { form, tool } = ui.get();
+  const spec = FORMS[tool];
+  if (form === null || spec === undefined) return;
+  const role = spec.roles.find((r) => r.key === form.active)!;
+  if (hit === null) {
+    // Beside the curve: the copy goes there.
+    const of = form.picks.of[0] === undefined ? undefined : all.get(form.picks.of[0]);
+    if (tool !== "offset" || of === undefined) return;
+    ui.set({ form: { ...form, values: { ...form.values, other: sideOf(of, p) } } });
+    void applyForm(deck);
+    return;
+  }
+  const held = form.picks[role.key];
+  const next = held.includes(hit.id) ? held.filter((x) => x !== hit.id) : [...held, hit.id].slice(-role.max);
+  const picks = { ...form.picks, [role.key]: next };
+  const other = spec.roles.find((r) => r.key !== role.key);
+  // One thing is all it takes: on to what is still missing.
+  const active = role.max === 1 && other !== undefined && form.picks[other.key].length < other.min ? other.key : role.key;
+  ui.set({ form: { ...form, why: null, picks, active } });
+  const fields = fieldsNow(deck);
+  if ((tool === "fillet" || tool === "chamfer") && fields !== null && twoCurves(fields, all, next) !== null) document.querySelector<HTMLInputElement>("[data-sketch-form] input")?.focus();
+}
+
+/** One step back: what is being typed, drawn or picked, then the tool, then the sketch itself. */
+function back({ store, ui }: Deck): void {
+  const s = ui.get();
+  if (s.field !== null) return ui.set({ field: null });
+  if (s.sizes !== null && s.drawing?.chain == null) return ui.set({ sizes: null });
+  if (s.drawing !== null && s.drawing.places.length > 0) return ui.set({ drawing: begin(s.drawing.tool), sizes: null });
+  if (s.tool !== "select") return ui.set({ tool: "select", drawing: null, form: null, sizes: null, picks: [] });
+  if (s.picks.length > 0) return ui.set({ picks: [] });
+  store.getState().parts.cancelSketch();
+}
+
+function hintOf(d: Drawing | null, tool: SketchTool, picks: number, over: string | null): string {
+  if (d !== null) return stepOf(d);
+  if (tool === "dimension" && picks > 0) return picks === 1 ? "Click where the size goes, or pick another thing to measure to" : "Click where the size goes";
+  if (tool === "select" && over !== null) return over;
+  return TOOLS[tool]?.hint ?? "";
+}
+
+// ---- what is drawn --------------------------------------------------------------------
+
+const pathOf = (sheet: Sheet, run: readonly P2[]): string => run.flatMap((q, i) => {
+  const s = sheet.to(q);
+  return s === null ? [] : [`${i === 0 ? "M" : "L"}${s.x.toFixed(2)} ${s.y.toFixed(2)}`];
+}).join("");
+
+function edges(sheet: Sheet): { min: P2; max: P2 } | null {
+  const c = [sheet.from(0, 0), sheet.from(sheet.w, 0), sheet.from(sheet.w, sheet.h), sheet.from(0, sheet.h)];
+  if (c.some((x) => x === null)) return null;
+  const by = (k: 0 | 1) => (c as P2[]).map((x) => x[k]);
+  return { min: [Math.min(...by(0)), Math.min(...by(1))], max: [Math.max(...by(0)), Math.max(...by(1))] };
+}
+
+/** Lines at a round distance, about 40 pixels apart at the least. */
+function Grid({ sheet, units }: { sheet: Sheet; units: Units }) {
+  const e = edges(sheet);
+  if (e === null) return null;
+  const unit = units === "in" ? 25.4 : 1;
+  const least = 40 / sheet.scale / unit;
+  const ten = 10 ** Math.floor(Math.log10(least));
+  const step = [1, 2, 5, 10].map((k) => k * ten).find((k) => k >= least)! * unit;
+  const lines: string[] = [];
+  for (const k of [0, 1] as const)
+    for (let v = Math.ceil(e.min[k] / step) * step; v <= e.max[k] && lines.length < 400; v += step) lines.push(pathOf(sheet, k === 0 ? [[v, e.min[1]], [v, e.max[1]]] : [[e.min[0], v], [e.max[0], v]]));
+  return <path className="rw-sketch__grid" d={lines.join("")} />;
+}
+
+function Axes({ sheet, over, target, picked }: { sheet: Sheet; over: string | null; target: readonly (string | undefined)[] | null; picked: ReadonlySet<string> }) {
+  const e = edges(sheet);
+  if (e === null) return null;
+  const on = (id: string) => ({ "data-over": over === id || target?.includes(id) === true ? "true" : undefined, "data-picked": picked.has(id) ? "true" : undefined });
+  const o = sheet.to([0, 0]);
+  return (
+    <>
+      <path className="rw-sketch__axis" {...on("x_axis")} d={pathOf(sheet, [[e.min[0], 0], [e.max[0], 0]])} />
+      <path className="rw-sketch__axis" {...on("y_axis")} d={pathOf(sheet, [[0, e.min[1]], [0, e.max[1]]])} />
+      {o !== null && <circle className="rw-sketch__origin" data-testid="sketch.origin" {...on("origin")} cx={o.x} cy={o.y} r={4.5} />}
+    </>
+  );
+}
+
+const Cross = ({ at }: { at: { x: number; y: number } }) => <path className="rw-sketch__cross" d={`M${at.x - 9} ${at.y}h6M${at.x + 3} ${at.y}h6M${at.x} ${at.y - 9}v6M${at.x} ${at.y + 3}v6`} />;
+
+function SnapMark({ sheet, snap }: { sheet: Sheet; snap: Snap }) {
+  const s = snap.on === null ? null : sheet.to(snap.at);
+  return s === null ? null : <rect className="rw-sketch__snap" x={s.x - 6} y={s.y - 6} width={12} height={12} rx={2} transform={snap.on!.type === "midpoint" ? `rotate(45 ${s.x} ${s.y})` : undefined} />;
+}
+
+function DimensionShape({ sheet, lines, driven, conflict, picked }: { sheet: Sheet; lines: DimensionLines | null; driven: boolean; conflict: boolean; picked: boolean }) {
+  if (lines === null) return null;
+  /** Its tip is at one place, and it points to the other. */
+  const arrow = ({ at, to }: { at: P2; to: P2 }): string => {
+    const [a, b] = [sheet.to(at), sheet.to(to)];
+    if (a === null || b === null) return "";
+    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const [ux, uy] = [(a.x - b.x) / l, (a.y - b.y) / l];
+    return `M${a.x} ${a.y}L${a.x + ux * 9 - uy * 3} ${a.y + uy * 9 + ux * 3}L${a.x + ux * 9 + uy * 3} ${a.y + uy * 9 - ux * 3}Z`;
+  };
+  return (
+    <g className="rw-sketch__dimension" data-driven={driven ? "true" : undefined} data-conflict={conflict ? "true" : undefined} data-picked={picked ? "true" : undefined}>
+      <path className="rw-sketch__witness" d={lines.witness.map((w) => pathOf(sheet, w)).join("")} />
+      <path d={pathOf(sheet, lines.line)} />
+      <path className="rw-sketch__arrow" d={lines.arrows.map(({ at, to }) => arrow({ at, to })).join("")} />
+    </g>
+  );
+}
+
+const labelAt = (sheet: Sheet, lines: DimensionLines | null): { x: number; y: number } | null => (lines === null ? null : sheet.to(lines.label));
+
+/** Under what was drawn, or over it where there is no room. */
+function placeOfSizes(sheet: Sheet, all: Geometry, made: readonly string[]): { x: number; y: number } | null {
+  const box = extent(new Map(made.flatMap((id) => (all.has(id) ? [[id, all.get(id)!] as const] : []))));
+  const [a, b] = box === null ? [null, null] : [sheet.to(box.min), sheet.to(box.max)];
+  if (a === null || b === null) return null;
+  const [top, bottom] = [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+  return { x: Math.max(150, Math.min(sheet.w - 150, (a.x + b.x) / 2)), y: Math.max(60, bottom + 34 < sheet.h - 110 ? bottom + 34 : top - 34) };
+}
+
+/** What stands before the number. */
+const PREFIX: Readonly<Record<string, string>> = { diameter: "⌀ ", radius: "R " };
+
+export const labelText = (x: Pick<Dimension, "type" | "driven">, size: number, units: Units): string => {
+  const t = `${PREFIX[x.type] ?? ""}${sizeLabel(size, kindOf(x), units)}`;
+  return x.driven === true ? `(${t})` : t;
+};
+
+function PendingLabel({ sheet, lines, text }: { sheet: Sheet; lines: DimensionLines | null; text: string }) {
+  const at = labelAt(sheet, lines);
+  return at === null ? null : (
+    <span className="rw-sketch__size" data-testid="sketch.pending" data-pending="true" style={{ left: at.x, top: at.y }}>
+      {text}
+    </span>
+  );
+}
+
+function DimensionLabel({ deck, sheet, dimension: x, all, offset, gap, sketch, units, conflict, picked }: { deck: Deck; sheet: Sheet; dimension: Dimension; all: Geometry; offset: P2; gap: number; sketch: SketchMode; units: Units; conflict: boolean; picked: boolean }) {
+  const { ui } = deck;
+  const pull = useRef<{ x: number; y: number; from: P2; moved: boolean } | null>(null);
+  const at = labelAt(sheet, linesOf(x, all, offset, gap));
+  const size = sketch.solved?.driven?.[x.id] ?? measure(x, all);
+  if (at === null || size === null) return null;
+  const by = x.value?.trimStart().startsWith("=") === true ? x.value.replace(/^\s*=\s*/, "") : null;
+  const open = (): void => ui.set({ field: { id: x.id, dimension: x, offset, text: x.value ?? measured(size, kindOf(x), units), why: null, twice: false }, picks: [], sizes: null });
+  const what = x.name ?? `${x.type.charAt(0).toUpperCase()}${x.type.slice(1)} · ${x.of.map((id) => thingWords(sketch.fields!, id)).join(" to ")}`;
+  const style: CSSProperties = { left: at.x, top: at.y };
+  return (
+    <button
+      type="button"
+      data-sketch-ui
+      className="rw-sketch__size"
+      data-testid="sketch.dimension"
+      data-id={x.id}
+      data-driven={x.driven === true ? "true" : undefined}
+      data-conflict={conflict ? "true" : undefined}
+      aria-pressed={picked}
+      aria-label={`${what}, ${sizeWords(size, kindOf(x), units)}${x.driven === true ? ", driven" : by === null ? "" : `, set by ${by}`}`}
+      title={`${what}${by === null ? "" : ` = ${by}`}${x.driven === true ? " · shows only what it measures" : ". Double-click to change it."}`}
+      style={style}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        pull.current = { x: e.clientX, y: e.clientY, from: offset, moved: false };
+      }}
+      onPointerMove={(e) => {
+        const from = pull.current;
+        if (from === null) return;
+        const [dx, dy] = [e.clientX - from.x, e.clientY - from.y];
+        if (Math.hypot(dx, dy) >= CLICK_PX) from.moved = true;
+        const [a, b] = [sheet.from(0, 0), sheet.from(dx, dy)];
+        if (from.moved && a !== null && b !== null) ui.set({ labels: { ...ui.get().labels, [x.id]: add(from.from, sub(b, a)) } });
+      }}
+      onPointerUp={() => void setTimeout(() => (pull.current = null))}
+      onClick={() => {
+        if (pull.current?.moved !== true) ui.set({ picks: picked ? [] : [x.id], field: null });
+      }}
+      onDoubleClick={open}
+      onKeyDown={(e) => {
+        if (e.key !== "Enter" && e.key !== "F2") return;
+        e.preventDefault();
+        e.stopPropagation();
+        open();
+      }}
+    >
+      {labelText(x, size, units)}
+      {by !== null && <i className="rw-sketch__by" aria-hidden>ƒ</i>}
+    </button>
+  );
+}

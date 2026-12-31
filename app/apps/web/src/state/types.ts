@@ -23,6 +23,7 @@ import type { Topo } from "../viewport/topo.ts";
 import type { RpcLike } from "./rpc.ts";
 import type { PreviewCore, WasmStatus } from "./wasm.ts";
 import type { DeepReadonly } from "./deepReadonly.ts";
+import type { P2, SketchFields, Solved } from "../pages/parts/sketch/model.ts";
 
 export type { DeepReadonly };
 
@@ -325,6 +326,80 @@ export interface PartDraft {
   bar: string | null;
 }
 
+/** A sketch that is open for drawing (`slices/partSketch.ts`). Nothing of it is saved. */
+export interface SketchMode {
+  part: string;
+  /** The sketch it changes; null for a new one. */
+  feature: string | null;
+  name: string;
+  /** The revision of the part it was opened on, or last brought up to. */
+  on: string;
+  /** The part was changed since by somebody else. The drawing waits until the person says what to do with it. */
+  stale: boolean;
+  /** The drawing; null while a new sketch still wants its plane. */
+  fields: SketchFields | null;
+  /** The sketch as it is saved. */
+  was: SketchFields | null;
+  /** What the solver says of `fields`; null until it has. */
+  solved: Solved | null;
+  /** The outlines of texts, splines and projected edges in the last drawing that solved. */
+  drawn: Solved["drawn"];
+  /** Where a drag has things now. */
+  dragged: Solved | null;
+  asking: boolean;
+  /** A tool of the worker's is at it. */
+  working: boolean;
+  /** Why the last thing asked for could not be done. */
+  error: { text: string; hint: string | null } | null;
+  /** What a tool could not keep. */
+  notes: readonly string[];
+  /** The drawings before this one, and those that were undone. */
+  past: readonly SketchFields[];
+  future: readonly SketchFields[];
+  /** The part before the sketch. */
+  base: PartShape | null;
+  /** It was confirmed and not written: the later features it breaks, each with its reason. */
+  refused: { would: readonly string[]; force: boolean } | null;
+}
+
+/** Sketch mode (`slices/partSketch.ts`). */
+export interface PartSketching {
+  sketch: SketchMode | null;
+  /** Sketches left open on parts that are not on screen, by the part's id. */
+  sketches: Readonly<Record<string, SketchMode>>;
+  /** The sketch that was just cancelled, to be brought back. */
+  cancelled: SketchMode | null;
+  /** Starts a sketch on a plane, or on what is picked, or asks for one. */
+  newSketch(on?: Ref): void;
+  editSketch(id: string): void;
+  /** Opens a sketch's dialog, for the plane it lies on. */
+  editPlane(id: string): Promise<void>;
+  /** The plane or mate frame that was chosen in the list, for a sketch that wants one. */
+  pickPlane(id: string | null): void;
+  /** Gives the sketch its plane, or another. */
+  sketchOn(on: Ref): void;
+  /** Takes a change of the drawing. Of `inferred` constraints, one that says what is so without it goes again. */
+  draw(fields: SketchFields, inferred?: readonly string[]): Promise<void>;
+  /** How the drawing would stand with a change, without making it. */
+  tryDraw(fields: SketchFields): Promise<Solved | { why: string }>;
+  /** A tool of the worker's (`part.help sketch_tool`): false, with the reason in `error`, when it cannot be done. */
+  applyTool(tool: Readonly<Record<string, unknown>>): Promise<boolean>;
+  /** Moves what the pointer holds. Null lets go of it where it is. */
+  drag(held: { of: string; from: P2; to: P2 } | null): Promise<void>;
+  /** One change of the drawing back, or forward; false when there is none. */
+  undoDraw(): boolean;
+  redoDraw(): boolean;
+  /** Writes the drawing as one step. */
+  confirmSketch(force?: boolean): Promise<boolean>;
+  cancelSketch(): void;
+  /** Brings back the one that was cancelled. */
+  restoreSketch(): void;
+  dismissCancelled(): void;
+  /** Does what the person drew on the sketch as it is now. */
+  reapplySketch(): void;
+  clearSketchError(): void;
+}
+
 /** The features of the open part (`slices/partFeatures.ts`). */
 export interface PartFeatures {
   /** The feature the rollback bar stands after: `""` before the first, null at the end. */
@@ -340,7 +415,7 @@ export interface PartFeatures {
   readKinds(): Promise<void>;
   /** Moves the bar. A view: nothing is written. */
   rollTo(after: string | null): void;
-  /** Opens a feature's dialog with its values. */
+  /** Opens a feature's dialog with its values; a sketch for drawing. */
   editFeature(id: string): Promise<void>;
   /** Opens the dialog of a new feature at the bar, with what is picked in its fields. */
   newFeature(kind: string, picks?: readonly Topo[], chosen?: string | null): Promise<void>;
@@ -378,7 +453,7 @@ export interface PartMakers {
 }
 
 /** The Parts page's documents (`slices/parts.ts`). */
-export interface PartsSlice extends PartFeatures {
+export interface PartsSlice extends PartFeatures, PartSketching {
   /** The project's custom parts; null until they are read. */
   list: DeepReadonly<schema.PartEntry[]> | null;
   listError: string | null;

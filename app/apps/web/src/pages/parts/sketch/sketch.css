@@ -1,0 +1,849 @@
+/* Sketch mode of the Parts page: the drawing over the dimmed part, its fields, and the bar and tools around it. */
+
+.rw-part-docs {
+  /* What can still move. As bright as the text beside it, so neither state is the quieter one. */
+  --rw-sketch-free: oklch(from var(--rw-series-c) 0.74 0.13 h);
+}
+
+/* ---- the bar -------------------------------------------------------------- */
+
+.rw-sketch-bar {
+  container: rw-sketch-bar / inline-size;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 14px 0 18px;
+  border-bottom: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-sketch-bar__title {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 60px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-sketch-bar__title > span:last-child,
+.rw-sketch-bar__on {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The sketch's name stays whole for longer than its plane's. */
+.rw-sketch-bar__on {
+  flex: 0 100 auto;
+  min-width: 0;
+  color: var(--rw-text-secondary);
+}
+
+.rw-sketch-bar__steps {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.rw-sketch-bar__end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.rw-sketch-bar__end .rw-button {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rw-sketch-bar__mode {
+  margin-right: 4px;
+  color: var(--rw-text-secondary);
+  white-space: nowrap;
+}
+
+/* The feature list says it too. */
+@container rw-sketch-bar (max-width: 699.98px) {
+  .rw-sketch-bar__mode {
+    display: none;
+  }
+}
+
+.rw-feature-row__tag {
+  flex: none;
+  padding: 1px 7px;
+  border: var(--rw-hairline) solid color-mix(in srgb, var(--rw-accent) 55%, transparent);
+  border-radius: var(--rw-radius-sm);
+  color: var(--rw-accent);
+  font-size: var(--rw-font-size-secondary);
+}
+
+/* ---- the part behind it --------------------------------------------------- */
+
+.rw-part-view[data-sketch="drawing"] .rw-part-view__canvas {
+  opacity: 0.17;
+  cursor: default;
+  transition: opacity 120ms linear;
+}
+
+.rw-part-view__stage:has(> .rw-sketch:not([data-tool="select"])) .rw-part-view__canvas {
+  cursor: crosshair;
+}
+
+.rw-part-view__stage:has(> .rw-sketch[data-tool="select"] [data-over="true"]) .rw-part-view__canvas {
+  cursor: pointer;
+}
+
+.rw-part-view[data-sketch="drawing"] .rw-part-view__canvas:active {
+  cursor: default;
+}
+
+.rw-part-view[data-sketch="drawing"] .rw-part-view__foot {
+  bottom: 108px;
+}
+
+/* ---- the drawing ---------------------------------------------------------- */
+
+.rw-sketch,
+.rw-sketch__sheet,
+.rw-sketch__labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rw-sketch [data-sketch-ui] {
+  pointer-events: auto;
+}
+
+.rw-sketch path {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rw-sketch__grid {
+  stroke: color-mix(in srgb, var(--rw-text-secondary) 11%, transparent);
+  stroke-width: 1;
+}
+
+.rw-sketch__axis {
+  stroke: color-mix(in srgb, var(--rw-text-secondary) 62%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 9 4 2 4;
+}
+
+.rw-sketch__axis:is([data-over="true"], [data-picked="true"]) {
+  stroke: var(--rw-accent);
+  stroke-width: 2;
+}
+
+.rw-sketch__origin {
+  fill: var(--rw-bg-canvas);
+  stroke: var(--rw-text-primary);
+  stroke-width: 1.5;
+}
+
+.rw-sketch__origin:is([data-over="true"], [data-picked="true"]) {
+  stroke: var(--rw-accent);
+  stroke-width: 2.5;
+}
+
+.rw-sketch__curve path {
+  stroke: var(--rw-text-primary);
+  stroke-width: 2;
+}
+
+.rw-sketch__point {
+  fill: var(--rw-text-primary);
+}
+
+.rw-sketch__curve[data-state="under"] path {
+  stroke: var(--rw-sketch-free);
+}
+
+.rw-sketch__point[data-state="under"] {
+  fill: var(--rw-sketch-free);
+}
+
+.rw-sketch__curve[data-state="conflict"] path {
+  stroke: var(--rw-danger);
+}
+
+.rw-sketch__point[data-state="conflict"] {
+  fill: var(--rw-danger);
+}
+
+.rw-sketch__curve[data-construction="true"] path {
+  stroke-width: 1.25;
+  stroke-dasharray: 6 5;
+}
+
+/* Over what it means, not in its place: the state's colour stays to be read. */
+.rw-sketch__curve:is([data-over="true"], [data-picked]) path {
+  stroke-width: 3.5;
+  filter: drop-shadow(0 0 3px var(--rw-accent));
+}
+
+.rw-sketch__point:is([data-over="true"], [data-picked]) {
+  stroke: var(--rw-accent);
+  stroke-width: 2;
+}
+
+.rw-sketch__curve[data-picked="true"] path {
+  stroke: var(--rw-accent);
+}
+
+.rw-sketch__live {
+  stroke: var(--rw-accent);
+  stroke-width: 2;
+}
+
+.rw-sketch__live[data-construction="true"] {
+  stroke-width: 1.25;
+  stroke-dasharray: 6 5;
+}
+
+.rw-sketch__placed {
+  fill: var(--rw-accent);
+}
+
+.rw-sketch__cross {
+  stroke: var(--rw-text-primary);
+  stroke-width: 1;
+}
+
+.rw-sketch__snap {
+  fill: none;
+  stroke: var(--rw-accent);
+  stroke-width: 1.5;
+}
+
+.rw-sketch__fault {
+  fill: none;
+  stroke: var(--rw-warning);
+  stroke-width: 1.75;
+}
+
+.rw-sketch__box {
+  fill: color-mix(in srgb, var(--rw-accent) 16%, transparent);
+  stroke: var(--rw-accent);
+  stroke-width: 1.5;
+}
+
+.rw-sketch__box[data-mode="touch"] {
+  fill: color-mix(in srgb, var(--rw-warning) 12%, transparent);
+  stroke: var(--rw-warning);
+  stroke-dasharray: 5 4;
+}
+
+/* ---- dimensions and marks ------------------------------------------------- */
+
+.rw-sketch__dimension {
+  color: color-mix(in srgb, var(--rw-text-primary) 78%, transparent);
+}
+
+.rw-sketch__dimension path {
+  stroke: currentcolor;
+  stroke-width: 1;
+}
+
+.rw-sketch__dimension .rw-sketch__arrow {
+  fill: currentcolor;
+  stroke: none;
+}
+
+.rw-sketch__dimension .rw-sketch__witness {
+  opacity: 0.65;
+}
+
+.rw-sketch__dimension[data-driven="true"] {
+  color: var(--rw-text-secondary);
+}
+
+.rw-sketch__dimension[data-picked="true"] {
+  color: var(--rw-accent);
+}
+
+.rw-sketch__dimension[data-conflict="true"] {
+  color: var(--rw-danger);
+}
+
+.rw-sketch__size,
+.rw-sketch__mark {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: var(--rw-hairline) solid transparent;
+  border-radius: var(--rw-radius-sm);
+  color: var(--rw-text-primary);
+  font: inherit;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+}
+
+.rw-sketch__size {
+  gap: 4px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  background: color-mix(in srgb, var(--rw-bg-canvas) 82%, transparent);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rw-sketch__by {
+  color: var(--rw-accent);
+  font-size: 12px;
+}
+
+.rw-sketch__size[data-driven="true"] {
+  color: var(--rw-text-secondary);
+}
+
+.rw-sketch__mark {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-color: var(--rw-line);
+  background: var(--rw-panel);
+}
+
+:is(.rw-sketch__size, .rw-sketch__mark):is(:hover, :focus-visible, [aria-pressed="true"]) {
+  border-color: var(--rw-accent);
+}
+
+:is(.rw-sketch__size, .rw-sketch__mark)[aria-pressed="true"] {
+  background: var(--rw-accent-fill);
+}
+
+:is(.rw-sketch__size, .rw-sketch__mark)[data-conflict="true"] {
+  border-color: var(--rw-danger);
+  color: var(--rw-danger);
+}
+
+.rw-sketch__size[data-pending="true"] {
+  color: var(--rw-accent);
+}
+
+/* ---- beside the pointer --------------------------------------------------- */
+
+.rw-sketch__live-size,
+.rw-sketch__inferred {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-canvas) 92%, transparent);
+  color: var(--rw-text-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rw-sketch__live-size {
+  gap: 12px;
+}
+
+.rw-sketch__live-size i {
+  margin-right: 5px;
+  color: var(--rw-text-secondary);
+  font-style: normal;
+}
+
+.rw-sketch__inferred {
+  border-color: var(--rw-accent);
+  color: var(--rw-accent);
+}
+
+/* ---- fields --------------------------------------------------------------- */
+
+.rw-sketch__field {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transform: translate(-50%, -50%);
+}
+
+.rw-sketch__field--placed {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+}
+
+.rw-sketch__input {
+  box-sizing: border-box;
+  min-width: 78px;
+  height: 30px;
+  padding: 0 9px;
+  border: 1.5px solid var(--rw-accent);
+  border-radius: var(--rw-radius-sm);
+  outline: none;
+  background: var(--rw-bg-canvas);
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rw-sketch__field--placed .rw-sketch__input:not(:focus) {
+  border-color: var(--rw-line);
+}
+
+.rw-sketch__input:focus {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--rw-accent) 28%, transparent);
+}
+
+.rw-sketch__input:read-only {
+  color: var(--rw-text-secondary);
+}
+
+.rw-sketch__input[aria-invalid="true"] {
+  border-color: var(--rw-danger);
+}
+
+.rw-sketch__input::-webkit-calendar-picker-indicator {
+  display: none !important;
+}
+
+.rw-sketch__placed-size {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rw-sketch__placed-size > span {
+  color: var(--rw-text-secondary);
+}
+
+.rw-sketch__why {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 280px;
+  margin: 0;
+  padding: 5px 9px;
+  border: var(--rw-hairline) solid var(--rw-danger);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-danger);
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.4;
+}
+
+.rw-sketch__drive {
+  height: 30px;
+  padding: 0 9px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.rw-sketch__drive[aria-pressed="true"] {
+  border-color: var(--rw-accent);
+  color: var(--rw-text-primary);
+}
+
+.rw-sketch__offer {
+  width: 270px;
+  padding: 10px 12px;
+  border: var(--rw-hairline) solid var(--rw-warning);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  line-height: 1.4;
+}
+
+.rw-sketch__offer p {
+  margin: 0 0 8px;
+}
+
+.rw-sketch__offer span {
+  display: flex;
+  gap: 6px;
+}
+
+/* ---- what is said of it --------------------------------------------------- */
+
+.rw-sketch__said {
+  position: absolute;
+  top: 14px;
+  left: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: min(460px, 100% - 170px);
+}
+
+.rw-sketch__hint,
+.rw-sketch__note {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  color: var(--rw-text-secondary);
+  line-height: 18px;
+}
+
+.rw-sketch__note {
+  padding: 7px 12px 7px 10px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+.rw-sketch__note[data-tone="danger"] {
+  border-color: var(--rw-danger);
+  color: var(--rw-danger);
+}
+
+.rw-sketch__legend {
+  position: absolute;
+  bottom: 14px;
+  left: 18px;
+}
+
+.rw-sketch__legend ul {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.rw-sketch__legend li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  line-height: 21px;
+}
+
+.rw-sketch__legend li::before {
+  width: 26px;
+  height: 2px;
+  background: var(--rw-text-primary);
+  content: "";
+}
+
+.rw-sketch__legend li[data-state="under"]::before {
+  background: var(--rw-sketch-free);
+}
+
+.rw-sketch__legend li[data-state="conflict"]::before {
+  background: var(--rw-danger);
+}
+
+.rw-sketch__pills {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  gap: 8px;
+  transform: translateX(-50%);
+}
+
+.rw-sketch__pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 34px;
+  margin: 0;
+  padding: 0 14px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+button.rw-sketch__pill {
+  cursor: pointer;
+}
+
+button.rw-sketch__pill > .rw-icon {
+  color: var(--rw-warning);
+}
+
+button.rw-sketch__pill[aria-pressed="true"] {
+  border-color: var(--rw-warning);
+}
+
+/* On a narrow stage they go over the legend's switch. */
+@container rw-part-view (max-width: 639.98px) {
+  /* Over the button that says which way the view looks. */
+  .rw-sketch__pills {
+    right: 14px;
+    bottom: 54px;
+    left: auto;
+    flex-direction: column;
+    align-items: flex-end;
+    transform: none;
+  }
+}
+
+.rw-sketch__conflicts {
+  position: absolute;
+  right: 18px;
+  bottom: 60px;
+  box-sizing: border-box;
+  width: 300px;
+  max-width: calc(100% - 36px);
+  max-height: 50%;
+  padding: 10px 12px;
+  overflow: auto;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+}
+
+.rw-sketch__conflicts[data-tone="danger"] {
+  border-color: var(--rw-danger);
+}
+
+.rw-sketch__conflicts[data-tone="danger"] .rw-sketch__conflicts-head > .rw-icon:first-child {
+  color: var(--rw-danger);
+}
+
+.rw-sketch__conflicts-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-weight: var(--rw-font-weight-strong);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rw-sketch__conflicts-head > .rw-icon:last-child {
+  margin-left: auto;
+}
+
+.rw-sketch__conflicts ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rw-sketch__conflicts li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-sketch__conflicts li > button:first-child {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rw-sketch__conflicts li[data-picked="true"] > button:first-child {
+  color: var(--rw-accent);
+}
+
+.rw-sketch__conflicts > .rw-part-link {
+  margin-top: 8px;
+}
+
+/* ---- cards over the view -------------------------------------------------- */
+
+.rw-sketch__form,
+.rw-sketch__planes {
+  position: absolute;
+  top: 44px;
+  left: 18px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 232px;
+  max-height: calc(100% - 170px);
+  padding: 12px;
+  overflow: auto;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+}
+
+.rw-sketch__planes {
+  top: 16px;
+  max-height: calc(100% - 32px);
+}
+
+:is(.rw-sketch__form, .rw-sketch__planes) :is(h3, p, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:is(.rw-sketch__form, .rw-sketch__planes) h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: inherit;
+  font-weight: var(--rw-font-weight-strong);
+}
+
+.rw-sketch__planes p {
+  color: var(--rw-text-secondary);
+  line-height: 1.4;
+}
+
+.rw-sketch__planes ul {
+  display: grid;
+  gap: 6px;
+}
+
+.rw-sketch__planes .rw-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-sketch__role > ul {
+  overflow: auto;
+  max-height: 120px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+}
+
+.rw-sketch__role[data-active="true"] > ul {
+  border-color: var(--rw-accent);
+}
+
+.rw-sketch__form .rw-sketch__why {
+  position: static;
+  width: auto;
+  max-width: none;
+}
+
+.rw-sketch__form .rw-button {
+  align-self: flex-end;
+}
+
+/* ---- the tools ------------------------------------------------------------ */
+
+.rw-sketch-tools .rw-part-tool {
+  min-width: 48px;
+  padding: 0 5px;
+}
+
+.rw-sketch-tools .rw-part-tools__sep {
+  margin: 0 5px;
+}
+
+.rw-part-tool-pair {
+  position: relative;
+  display: flex;
+}
+
+.rw-part-tool-pair .rw-part-tool {
+  padding-right: 12px;
+}
+
+.rw-part-tool-pair .rw-menu-button {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+}
+
+.rw-part-tool-pair__more {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-secondary);
+  cursor: pointer;
+}
+
+.rw-part-tool-pair__more:is(:hover, [aria-expanded="true"]) {
+  color: var(--rw-text-primary);
+}
+
+.rw-sketch-tools__constraints {
+  align-items: center;
+}
+
+.rw-sketch-tools__label {
+  margin-right: 8px;
+  font-size: 12px;
+}
+
+.rw-sketch-tools__grid {
+  display: grid;
+  grid-template-columns: repeat(6, 26px);
+  gap: 2px;
+}
+
+.rw-sketch-tools__constraint {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  padding: 0;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-primary);
+  cursor: pointer;
+}
+
+.rw-sketch-tools__constraint:hover:not([aria-disabled="true"]) {
+  background: var(--rw-panel);
+}
+
+.rw-sketch-tools__constraint[aria-pressed="true"] {
+  border-color: var(--rw-accent);
+  background: var(--rw-accent-fill);
+}
+
+.rw-sketch-tools__constraint[aria-disabled="true"] {
+  color: var(--rw-text-secondary);
+  cursor: default;
+}

@@ -32,6 +32,8 @@ export interface PreviewLook {
   dimensions: boolean;
   /** A direction of the page's own, in place of `view`'s (the Parts page's view cube). Compared by identity: a new object frames again. */
   pose?: ViewPose | undefined;
+  /** World points to frame in place of the subject, with or without one: where a sketch is drawn. Read when the view is framed. */
+  around?: readonly ViewVec3[] | undefined;
 }
 
 /** Where the subject may reach on screen (fractions, y down): room for the caption below and the gizmo at the right. */
@@ -172,7 +174,7 @@ export class PreviewView {
     this.renderer?.setSize(nw, nh, false);
     this.camera.aspect = nw / nh;
     this.camera.updateProjectionMatrix();
-    if (this.content !== null) this.frame();
+    this.frame();
     this.invalidate();
   }
 
@@ -258,9 +260,11 @@ export class PreviewView {
   /** Frames the subject from the current view's pose and aims the key light and its shadow at it. */
   frame(from?: ViewPose): void {
     const c = this.content;
-    if (c === null || c.solids.length === 0) return;
-    const points = this.subjectPoints();
-    const box = new THREE.Box3().setFromArray(points.flat());
+    const around = this.look.around;
+    const subject = c === null || c.solids.length === 0 ? [] : this.subjectPoints();
+    const points = around === undefined ? subject : [...around];
+    // The light and the clipping planes are for all there is, however little of it is framed.
+    const box = new THREE.Box3().setFromArray([...subject, ...points].flat());
     if (box.isEmpty()) return;
     const pose = from ?? this.look.pose ?? previewPose(this.look.view, this.placement);
     const basis = cameraBasis(pose);

@@ -114,6 +114,26 @@ describe("editing", () => {
     expect(slice(store)).toMatchObject({ open: "tail_block_2", busy: false, problem: null });
   });
 
+  it("opens the new part though news of it had the list read again meanwhile", async () => {
+    const waiting: (() => void)[] = [];
+    const world = { parts: [entry("plate")] };
+    const { client } = fakeSession({
+      "part.list": () => new Promise((r) => waiting.push(() => r({ parts: world.parts }))),
+      "part.get": ({ part }) => plate({ part: part as string }),
+      "part.edit": () => ((world.parts = [entry("plate"), entry("clip")]), took()),
+    });
+    const store = await partsStore(client);
+    void slice(store).refresh();
+    waiting[0]!();
+    await settled();
+    void slice(store).create("Clip");
+    await settled();
+    void slice(store).refresh();
+    for (const answer of waiting.slice(1).toReversed()) answer();
+    await settled();
+    expect(slice(store)).toMatchObject({ open: "clip", doc: { part: "clip" } });
+  });
+
   it("renames, and sends nothing when the name is the same", async () => {
     const { client, edits } = project();
     const store = await partsStore(client);

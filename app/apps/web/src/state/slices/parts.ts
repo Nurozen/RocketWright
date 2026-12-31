@@ -16,12 +16,13 @@ import { trackWrite } from "../dirtyFields.ts";
 import { noteLanded } from "../mutate.ts";
 import type { PartsSlice, SliceCtx } from "../types.ts";
 import { createPartFeatures, EMPTY_FEATURES } from "./partFeatures.ts";
+import { createPartSketch, EMPTY_SKETCHING } from "./partSketch.ts";
 
 /** What disconnecting goes back to. */
-export const EMPTY_PARTS = { list: null, listError: null, open: null, doc: null, docError: null, feature: null, picks: [], makers: null, busy: false, problem: null, seen: {}, ...EMPTY_FEATURES } as const;
+export const EMPTY_PARTS = { list: null, listError: null, open: null, doc: null, docError: null, feature: null, picks: [], makers: null, busy: false, problem: null, seen: {}, ...EMPTY_FEATURES, ...EMPTY_SKETCHING } as const;
 
 /** What goes with the part that was open. */
-const OTHER_PART = { feature: null, picks: [], bar: null, rolled: null, rolling: false } as const;
+const OTHER_PART = { cancelled: null, feature: null, picks: [], bar: null, rolled: null, rolling: false } as const;
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -47,8 +48,11 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     }
   };
 
+  /** The part to open once the list has it. A read for this can be overtaken by one for news, which then does it. */
+  let next: string | null = null;
   const read = async (open?: string): Promise<void> => {
     if (ctx.client === null || ctx.projectId === null) return;
+    if (open !== undefined) next = open;
     const { client, projectId } = ctx.conn();
     const n = ++reads;
     // Nor does an answer from a project that was closed meanwhile.
@@ -61,7 +65,8 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
       return;
     }
     if (!mine()) return;
-    const id = openIn(list, open ?? slice().open);
+    const id = openIn(list, next ?? slice().open);
+    next = null;
     if (id !== slice().open) park();
     // The name and the tabs show at once; the document follows.
     ctx.patch("parts", (p) => ({ list, listError: null, open: id, ...(id === p.open ? {} : OTHER_PART), ...(id === p.doc?.part ? {} : { doc: null, docError: null }) }));
@@ -122,10 +127,15 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
   /** A change of the page's own was written. */
   const wrote = (part: string, out: schema.PartEditOut): void => {
     noteLanded(ctx, out.model_hash);
+    if (out.revision != null) written.set(part, out.revision);
     if (out.step == null) return;
     const features = (out.features ?? []).map(({ id, name, change }) => ({ id, name, change }));
     ctx.patch("parts", (p) => ({ seen: { ...p.seen, [out.step!]: { part, features, numbers: out.numbers ?? null } } }));
   };
+
+  /** What this window last made of each part. It is read only later, when something else may be open on the part, and is no news to that. */
+  const written = new Map<string, string>();
+  const isOwn = (doc: PartDoc): boolean => written.get(doc.part) === doc.revision;
 
   /**
    * Which feature made each face. The mesh names the feature a face was drawn
@@ -172,7 +182,16 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     }
   };
 
-  const { rebuilt, park, ...features } = createPartFeatures(ctx, () => read(), wrote);
+  const { rebuilt: featuresRebuilt, park: parkDialog, shapeAfter, broken, ...features } = createPartFeatures(ctx, () => read(), wrote, isOwn);
+  const { sketchRebuilt, parkSketch, ...sketching } = createPartSketch(ctx, { read: () => read(), wrote, isOwn, shapeAfter, broken });
+  const rebuilt = (): void => {
+    featuresRebuilt();
+    sketchRebuilt();
+  };
+  const park = (): void => {
+    parkDialog();
+    parkSketch();
+  };
   const names = (): string[] => (slice().list ?? []).map((p) => p.name);
   const ids = (): string[] => (slice().list ?? []).map((p) => p.id);
   const nameOf = (id: string): string => slice().list?.find((p) => p.id === id)?.name ?? id;
@@ -180,6 +199,13 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
   return {
     ...EMPTY_PARTS,
     ...features,
+    ...sketching,
+    editFeature(id): Promise<void> {
+      if (slice().doc?.features.find((f) => f.id === id)?.kind !== "sketch") return features.editFeature(id);
+      sketching.editSketch(id);
+      return Promise.resolve();
+    },
+    editPlane: (id) => features.editFeature(id),
     refresh: () => read(),
     readList,
     show(id): void {
@@ -193,11 +219,20 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
         if (id !== null) features.giveFeature(id);
         return;
       }
+      if (slice().sketch !== null) {
+        if (slice().sketch!.fields === null) sketching.pickPlane(id);
+        return;
+      }
       ctx.patch("parts", { feature: id, picks: [] });
     },
     pick(what): void {
       if (slice().dialog !== null) {
         features.giveTopo([what], true);
+        return;
+      }
+      if (slice().sketch !== null) {
+        // The view says whether it is flat, and gives it to the sketch.
+        if (slice().sketch!.fields === null) ctx.patch("parts", { picks: [what] });
         return;
       }
       const key = topoKey(what);
@@ -210,11 +245,12 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
         features.giveTopo(what, false);
         return;
       }
+      if (slice().sketch !== null) return;
       ctx.patch("parts", (p) => ({ picks: what, feature: what.length > 0 ? null : p.feature }));
     },
     clearSelection(): void {
       // What a dialog holds goes one by one, from its own list.
-      if (slice().dialog !== null) return;
+      if (slice().dialog !== null || slice().sketch !== null) return;
       ctx.patch("parts", { picks: [], feature: null });
     },
     async measure(id, what) {
@@ -243,7 +279,7 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
       const next = slice().open === id ? (all[at + 1] ?? all[at - 1]) : undefined;
       // What was begun on it goes with it.
       const drop = (gone: boolean): boolean => {
-        if (gone) ctx.patch("parts", ({ drafts: { [id]: _, ...drafts } }) => ({ drafts }));
+        if (gone) ctx.patch("parts", ({ drafts: { [id]: _, ...drafts }, sketches: { [id]: __, ...sketches } }) => ({ drafts, sketches }));
         return gone;
       };
       return edit("The part was not deleted", { part: id, ops: [{ op: "delete_part" }], label: `Delete part ${nameOf(id)}` }, next).then(drop);

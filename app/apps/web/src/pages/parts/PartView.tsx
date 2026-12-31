@@ -17,7 +17,7 @@ import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { PreviewView, type PreviewBackend, type PreviewLook } from "../fabricate/previewView.ts";
 import { useAgentWork, usePickedUp } from "./AgentSteps.tsx";
 import { agentWriting, type PickedUp } from "./coedit.ts";
-import { bodiesOf, bodyCount, stateNote, unbuilt, type PartDoc, type PartEntry } from "./model.ts";
+import { bodiesOf, bodyCount, kindIcon, stateNote, unbuilt, type PartDoc, type PartEntry } from "./model.ts";
 import { buildPartScene, looksOf, sectionAt, sectionRange, type PartBodyMesh, type PartScene } from "./partScene.ts";
 import { DragHandle } from "./DragHandle.tsx";
 import { featureHandle, type FeatureHandle } from "./featureHandle.ts";
@@ -28,13 +28,49 @@ import { facePose, usePartsUi, type PartsUi, type SectionAxis } from "./partsUi.
 import { topoWords } from "./topoWords.ts";
 import { meshKeys, usePartMeshes, type MeshCache, type Meshed } from "./usePartMeshes.ts";
 import { ViewCube, type CubeBasis } from "./ViewCube.tsx";
+import { flatFace, frameOf, framePose, SHEET, sheetOf, toPart, type SketchFrame } from "./sketch/frame.ts";
+import { extent, geometryOf } from "./sketch/geom.ts";
+import type { P2, SketchFields } from "./sketch/model.ts";
+import { PlanePicker } from "./sketch/PlanePicker.tsx";
+import { SketchView } from "./sketch/SketchView.tsx";
 
 const FIT = { x0: 0.07, y0: 0.12, x1: 0.9, y1: 0.86 };
 const KINDS: readonly TopoKind[] = ["face", "edge", "vertex", "body"];
 const NOTHING: readonly PartBodyMesh[] = [];
 const AXES: readonly SectionAxis[] = ["x", "y", "z"];
 
-const lookOf = (ui: PartsUi): PreviewLook => ({ view: "iso", bed: false, shadows: true, section: ui.get().section.on, dimensions: false, pose: ui.get().pose });
+/** `sketch`: what a sketch that is open has framed. The part behind it throws no shadows on it. */
+const lookOf = (ui: PartsUi, sketch?: PreviewLook["around"] | "whole"): PreviewLook => ({ view: "iso", bed: false, shadows: sketch === undefined, section: ui.get().section.on, dimensions: false, pose: ui.get().pose, around: sketch === "whole" ? undefined : sketch });
+
+/** A sketch narrower than this part of the part is looked at by itself. */
+const SMALL = 0.25;
+/** Half of the sheet an empty part's first sketch begins with (mm). */
+const SHEET_MM = 60;
+
+/** World points to frame for a sketch: the part and what is drawn on it; the drawing alone where it is small on it. */
+export function aroundSketch(at: SketchFrame, fields: SketchFields, box: THREE.Box3 | null): PreviewLook["around"] {
+  const world = (v: THREE.Vector3): [number, number, number] => [v.x, v.z, -v.y];
+  const corners = (min: P2, max: P2): [number, number, number][] => [min, [max[0], min[1]] as P2, max, [min[0], max[1]] as P2].map((p) => world(toPart(at, p)));
+  const drawn = extent(geometryOf(fields, null));
+  if (box === null || box.isEmpty()) return drawn === null ? corners([-SHEET_MM, -SHEET_MM], [SHEET_MM, SHEET_MM]) : corners(...grown(drawn, 0.35));
+  if (drawn === null) return undefined;
+  const size = box.getSize(new THREE.Vector3()).length();
+  const wide = Math.hypot(drawn.max[0] - drawn.min[0], drawn.max[1] - drawn.min[1]);
+  if (wide < SMALL * size) return corners(...grown(drawn, 0.6, 0.06 * size));
+  const part = [box.min.x, box.max.x].flatMap((x) => [box.min.y, box.max.y].flatMap((y) => [box.min.z, box.max.z].map((z) => world(new THREE.Vector3(x, y, z)))));
+  return [...part, ...corners(drawn.min, drawn.max)];
+}
+
+const grown = ({ min, max }: { min: P2; max: P2 }, by: number, least = 5): [P2, P2] => {
+  const m = Math.max(least, by * Math.max(max[0] - min[0], max[1] - min[1]));
+  return [
+    [min[0] - m, min[1] - m],
+    [max[0] + m, max[1] + m],
+  ];
+};
+
+/** A part that is drawn on is whole. */
+const cutOf = (ui: PartsUi, store: AppStore) => ({ ...ui.get().section, ...(store.getState().parts.sketch?.fields == null ? {} : { on: false }) });
 
 export type PartViewState = "loading" | "building" | "ready" | "empty" | "error" | "disabled";
 
@@ -69,6 +105,9 @@ export function sliderStep(span: number): number {
 export function PartView({ store, httpBase, projectId, entry, doc, docError, ui, meshDeps }: PartViewProps) {
   const { section, pose, measure, why } = usePartsUi(ui);
   const dialog = useAppState(store, (s) => s.parts.dialog);
+  const sketch = useAppState(store, (s) => s.parts.sketch);
+  /** The sketch is on its plane, and drawn in. Until then a plane is picked for it. */
+  const drawing = sketch !== null && sketch.fields !== null && sketch.part === entry.id;
   const bar = useAppState(store, (s) => s.parts.bar);
   const rolled = useAppState(store, (s) => s.parts.rolled);
   const units = useAppState(store, (s) => s.ui.units);
@@ -80,6 +119,8 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const agent = useMemo(() => [...new Set(bar !== null ? [] : steps.flatMap((s) => (s.unanswered ? (s.record?.features ?? []) : [])).flatMap((f) => (f.change === "added" || f.change === "changed" ? [f.id] : [])))], [steps, bar]);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  /** What a sketch has framed in place of the whole part. */
+  const around = useRef<PreviewLook["around"] | "whole">(undefined);
   const viewRef = useRef<PreviewView | null>(null);
   const sceneRef = useRef<{ part: string; scene: PartScene } | null>(null);
   const [shape, setShape] = useState<{ part: string; keys: string; scene: PartScene; bodies: readonly PartBodyMesh[]; over: readonly PartBodyMesh[] } | null>(null);
@@ -91,9 +132,9 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const part = doc?.part ?? null;
   const showing = useMemo((): Meshed | null => {
     if (part === null) return null;
-    const { meshes: made } = (dialog === null ? rolled : ((dialog.preview ? (dialog.result ?? dialog.would) : null) ?? dialog.base)) ?? doc!;
+    const { meshes: made } = (sketch !== null ? sketch.base : dialog === null ? rolled : ((dialog.preview ? (dialog.result ?? dialog.would) : null) ?? dialog.base)) ?? doc!;
     return { part, meshes: made };
-  }, [part, doc, dialog?.preview, dialog?.result, dialog?.would, dialog?.base, rolled]);
+  }, [part, doc, dialog?.preview, dialog?.result, dialog?.would, dialog?.base, rolled, sketch === null, sketch?.base]);
   /** What is picked on, when that is another shape. A dialog's fields refer to the part before its feature. */
   const before = useMemo((): Meshed | null => (part === null || dialog?.base == null ? null : { part, meshes: dialog.base.meshes }), [part, dialog?.base]);
   const cache = useRef<MeshCache>(new Map());
@@ -143,8 +184,8 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     const same = sceneRef.current?.part === bodies.part;
     sceneRef.current = { part: bodies.part, scene };
     setShape({ part: bodies.part, keys: bodies.keys, scene, bodies: bodies.bodies, over: over ?? bodies.bodies });
-    scene.cut(ui.get().section);
-    view.setLook(lookOf(ui));
+    scene.cut(cutOf(ui, store));
+    view.setLook(lookOf(ui, around.current));
     view.setScene(scene, "print", same);
     let live = true;
     const off = view.onFrame(() => {
@@ -159,15 +200,15 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   }, [bodies, over, looks, backend, meshes.phase, entry.id, entry.state]);
 
   useEffect(() => {
-    viewRef.current?.setLook(lookOf(ui));
+    viewRef.current?.setLook(lookOf(ui, around.current));
     // With no renderer the cube still turns to the view asked for.
     if (backend === "none") setBasis(cameraBasis(pose));
   }, [ui, pose, section.on, backend]);
 
   useEffect(() => {
-    sceneRef.current?.scene.cut(section);
+    sceneRef.current?.scene.cut(cutOf(ui, store));
     viewRef.current?.invalidate();
-  }, [section]);
+  }, [section, ui, store, drawing]);
 
   const index = useMemo(() => (shape === null ? null : buildTopoIndex(shape.over)), [shape?.over]);
   const drawnIndex = useMemo(() => (shape === null || shape.over === shape.bodies ? null : buildTopoIndex(shape.bodies)), [shape]);
@@ -238,6 +279,57 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     return featureHandle({ dialog: shown, typed: dialog, doc, base: model.bodies as readonly PartBodyMesh[], made, units });
   }, [dialog, doc, model, shape, units]);
 
+  // ---- a sketch that is open ----
+  const at = useMemo((): SketchFrame | null => {
+    if (!drawing || doc === null) return null;
+    return frameOf(sketch.fields!, { doc, bodies: shape?.part === entry.id ? shape.over : [] }, doc.features.find((f) => f.id === sketch.feature)?.resolved ?? {});
+  }, [drawing, doc, shape, entry.id, sketch?.feature, sketch?.fields?.on, sketch?.fields?.["flip"], sketch?.fields?.["turn"], sketch?.fields?.["origin"]]);
+  /** Its plane may still be told by the part that is on its way. */
+  const waiting = drawing && at === null && meshes.phase === "loading";
+  const cameFrom = useRef<PreviewLook["pose"]>(undefined);
+  const atRef = useRef(at);
+  atRef.current = at;
+  const square = useCallback(() => {
+    const s = store.getState().parts.sketch;
+    if (s?.fields == null) return;
+    const to = atRef.current ?? SHEET;
+    around.current = aroundSketch(to, s.fields, atRef.current === null ? null : (sceneRef.current?.scene.box ?? null)) ?? "whole";
+    ui.aim(framePose(to));
+  }, [store, ui]);
+  const lies = at === null ? "" : [at.origin, at.x, at.z].map((v) => v.toArray().map((n) => n.toFixed(4)).join()).join(" ");
+  useEffect(() => {
+    if (!drawing || waiting) return;
+    cameFrom.current ??= ui.get().pose;
+    ui.setMadeBy([]);
+    ui.setMeasure(false);
+    ui.setBox(false);
+    ui.hover.set(null);
+    // What was lit on the part is not part of the drawing.
+    const lit = sceneRef.current?.scene;
+    for (const key of ["pick", "hover"] as const) lit?.marks.set(key, []);
+    for (const key of ["made", "would", "agent", "yours"] as const) lit?.made.set(key, []);
+    square();
+  }, [ui, square, drawing, waiting, lies, sketch?.part, backend === "pending"]);
+  useEffect(() => {
+    if (drawing || cameFrom.current === undefined) return;
+    // Back to where it was looked at from.
+    around.current = undefined;
+    const pose = cameFrom.current;
+    cameFrom.current = undefined;
+    ui.aim({ ...pose });
+  }, [ui, drawing]);
+  // On a face, once it is seen to be flat.
+  const wants = sketch !== null && sketch.fields === null;
+  const candidate = useAppState(store, (s) => (wants ? s.parts.picks.at(-1) : undefined));
+  useEffect(() => {
+    if (candidate === undefined || shape === null || shape.part !== entry.id) return;
+    if (flatFace(shape.over, candidate.name) !== null) store.getState().parts.sketchOn({ face: candidate.name });
+    else ui.setWhy("That face is not flat. A sketch needs a flat face or a plane.");
+  }, [candidate, shape, entry.id, store, ui]);
+  useEffect(() => {
+    if (wants) return () => ui.setWhy(null);
+  }, [ui, wants]);
+
   const [making, setMaking] = useState(false);
   const build = async (): Promise<void> => {
     setMaking(true);
@@ -254,7 +346,10 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     const onKey = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || !pageKey(e) || overlayOpen(document)) return;
       if (e.code === "KeyF") fit();
-      else if (e.code === "KeyM") ui.setMeasure(!ui.get().measure);
+      else if (store.getState().parts.sketch !== null) {
+        if (e.code !== "KeyN") return;
+        square();
+      } else if (e.code === "KeyM") ui.setMeasure(!ui.get().measure);
       else if (e.code === "KeyB") ui.setBox(!ui.get().box);
       else if (e.code === "KeyN") {
         const face = store.getState().parts.picks.findLast((p) => p.kind === "face") ?? ui.hover.get()?.stack.find((h) => h.topo.kind === "face")?.topo;
@@ -267,16 +362,16 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [store, ui, fit]);
+  }, [store, ui, fit, square]);
 
-  useEffect(() => registerPartsProbe(() => (viewRef.current === null || latest.current === null ? null : { model: latest.current, camera: viewRef.current.pickCamera() })), []);
+  useEffect(() => registerPartsProbe(() => (viewRef.current === null || latest.current === null ? null : { model: latest.current, camera: viewRef.current.pickCamera() }), () => (viewRef.current === null || store.getState().parts.sketch === null ? null : sheetOf(atRef.current ?? SHEET, viewRef.current.pickCamera()))), [store]);
 
   const onScreen = drawn !== null && drawn.part === entry.id;
   const note = stateNote(entry);
   const building = unbuilt(entry.state);
   const target = meshKeys(showing);
   // Rolled back to before the first solid, or with a dialog on a part that has none, there is nothing to draw and nothing is wrong.
-  const other = dialog?.base ?? (dialog === null ? rolled : null);
+  const other = sketch !== null ? sketch.base : (dialog?.base ?? (dialog === null ? rolled : null));
   const shapeless = doc !== null && !building && entry.state === "current" && (other === null ? (bodiesOf(doc) ?? 0) === 0 : target === "");
   const error = docError ?? (meshes.phase === "error" ? meshes.message : null);
   const elsewhere = doc !== null && entry.state === "current" && !shapeless && target === "";
@@ -287,7 +382,9 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
         ? "building"
         : error !== null || note?.tone === "danger"
           ? "error"
-          : shapeless
+          : shapeless && sketch !== null
+            ? "ready"
+            : shapeless
             ? "empty"
             : elsewhere
               ? "error"
@@ -297,17 +394,19 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const count = doc === null ? null : other === null ? bodiesOf(doc) : other.bodies;
   const at0 = bar === null ? null : bar === "" ? "the start" : (features?.find((f) => f.id === bar)?.name ?? "");
   const range = drawn === null ? null : sectionRange(drawn.box, section.axis);
-  const at = drawn === null ? 0 : sectionAt(drawn.box, section);
+  const cutAt = drawn === null ? 0 : sectionAt(drawn.box, section);
   const step = range === null ? 1 : sliderStep(range.max - range.min);
 
   return (
-    <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null && !dialog.stale ? (!dialog.preview || (dialog.result ?? dialog.would) === null ? "before" : dialog.result !== null ? "preview" : "would") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? at.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
-      <div className="rw-part-view__stage" ref={hostRef} data-stale={dialog === null && onScreen && (state === "building" || state === "loading") ? "true" : undefined}>
-        <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. Arrow keys step through its faces and edges, Enter picks.`} />
-        <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} agent={agent} yours={yours} actions={{ fit }} />
+    <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null && !dialog.stale ? (!dialog.preview || (dialog.result ?? dialog.would) === null ? "before" : dialog.result !== null ? "preview" : "would") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-sketch={sketch === null ? undefined : drawing ? "drawing" : "placing"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? cutAt.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
+      <div className="rw-part-view__stage" ref={hostRef} data-stale={dialog === null && sketch === null && onScreen && (state === "building" || state === "loading") ? "true" : undefined}>
+        <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. ${drawing ? "Arrow keys move the drawing point, Enter clicks there." : "Arrow keys step through its faces and edges, Enter picks."}`} />
+        {drawing && !waiting && <SketchView store={store} ui={ui.sketch} sketch={sketch as typeof sketch & { fields: SketchFields }} view={viewRef} host={hostRef} at={at} frame={basis} />}
+        {!drawing && <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} agent={agent} yours={yours} actions={{ fit }} />}
         {handle !== null && <DragHandle store={store} view={viewRef} handle={handle} title={dialog?.form.fields.find((f) => f.key === handle.field)?.title ?? "Size"} frame={basis} />}
       </div>
-      {dialog !== null && dialog.preview && !dialog.stale ? (
+      {wants && doc !== null && <PlanePicker store={store} doc={doc} />}
+      {sketch !== null ? null : dialog !== null && dialog.preview && !dialog.stale ? (
         <p className="rw-part-view__name" data-tone="warning" data-testid="parts.view.preview" role="status">
           <Icon name="alert" size={18} />
           {dialog.result === null && dialog.would !== null ? `Preview at ${dialog.would.value} · not applied` : "Preview · not applied"}
@@ -386,17 +485,27 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
       {state === "empty" && (
         <div className="rw-parts-empty" data-testid="parts.view.empty">
           <p className="rw-parts-empty__title">{other === null ? "This part has no shape yet" : "Nothing solid is made up to here"}</p>
-          {other === null && <p className="rw-parts-empty__hint">Ask the agent to draw it: say what it holds, its sizes, and where it sits in the rocket.</p>}
+          {other === null && (
+            <>
+              <p className="rw-parts-empty__hint">Draw its outline, or ask the agent: say what it holds, its sizes, and where it sits in the rocket.</p>
+              {dialog === null && (
+                <button type="button" className="rw-button rw-button--primary" data-testid="parts.view.start-sketch" onClick={() => store.getState().parts.newSketch()}>
+                  <Icon name={kindIcon("sketch")} size={18} />
+                  Start a sketch
+                </button>
+              )}
+            </>
+          )}
         </div>
       )}
-      {measure && <MeasurePanel store={store} ui={ui} entry={entry} model={model} />}
-      {section.on && range !== null && (
+      {measure && sketch === null && <MeasurePanel store={store} ui={ui} entry={entry} model={model} />}
+      {section.on && !drawing && range !== null && (
         <SectionBar
-          value={at}
+          value={cutAt}
           min={range.min}
           max={range.max}
           step={step}
-          text={`${at.toFixed(step < 0.1 ? 2 : 1)} mm`}
+          text={`${cutAt.toFixed(step < 0.1 ? 2 : 1)} mm`}
           onChange={(v) => ui.setSection({ at: v })}
           onCentre={() => ui.setSection({ at: null })}
         >

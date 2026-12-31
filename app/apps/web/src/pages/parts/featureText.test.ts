@@ -48,4 +48,20 @@ describe("why a feature failed", () => {
     expect(explain({ message: null }, { fields: {} }).text).toBe("It could not be built.");
     expect(refusalText({ messages: ["`f5` is made on `f4`, which goes"], hint: "delete it too with delete_feature in the same call" }, doc)).toEqual({ messages: ["“Rounded edge” is made on “Slab”, which goes."], hint: null });
   });
+
+  it("names an outline that no feature can fill by what its curves are called, with no ids and no coordinates", () => {
+    const doc = plate();
+    const p = (id: string, at: number[]) => ({ id, type: "point", at });
+    const line = (id: string, start: string, end: string) => ({ id, type: "line", start, end });
+    const entities = [p("p1", [0, 0]), p("p2", [9, 0]), p("p3", [9, 9]), line("l4", "p1", "p2"), line("l6", "p2", "p3"), { id: "c7", type: "circle", center: "p1", radius: 2 }];
+    const drawn = { ...doc, features: doc.features.map((f) => (f.id === "f1" ? { ...f, fields: { ...f.fields, entities } } : f)) };
+    const about = { fields: { profiles: { sketch: "f1", pick: "material" } } };
+    const said = (why: string) => explain({ message: `the sketch has no closed region: ${why}` }, about, drawn).text;
+    expect(said("the loop of l4, l6 is not closed, at [-20.963, 0.000] and [27.762, 26.801]")).toBe("“Outline” has no closed outline: the outline of line 1 and line 2 is open.");
+    expect(said("the loop of l4, l6, c7 crosses itself where `l4` and `c7` meet, at [2.000, 0.000]; the loop of c7 encloses no area, at [0.000, 0.000]")).toBe(
+      "“Outline” has no closed outline: the outline of line 1, line 2 and circle 1 crosses itself where line 1 and circle 1 meet; the outline of circle 1 encloses no area.",
+    );
+    expect(said("the loop of a1, a2, a3, a4, a5 crosses itself")).toBe("“Outline” has no closed outline: the outline of 5 curves crosses itself.");
+    expect(said("nothing in it goes round")).toBe("“Outline” has no closed outline.");
+  });
 });

@@ -131,6 +131,7 @@ const HINTS: Record<PageId, string | null> = {
 
 const chipOf = (v: ViewId): ViewChip => (v[0]!.toUpperCase() + v.slice(1)) as ViewChip;
 
+const sketching = (s: { ui: { page: PageId }; parts: { sketch: unknown } }): boolean => s.ui.page === "parts" && s.parts.sketch !== null;
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 export function ConnectedShell({ store, client = null, renderPage, renderCompare, toolbarControls, pageSlots, now = Date.now, onPaneBridge, onSwitchProject, onError, projectMenu, commandsRef, onOpenHelp, onOpenSettings }: ConnectedShellProps) {
@@ -313,11 +314,14 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
     },
     ...(client !== null && projectId !== null ? { onTag: () => setTagging(model.currentStepId) } : {}),
     // Off while a panel covers the chat (deviation 19): the model must not change behind the panel's preview.
+    // In an open sketch both are the drawing's own; one with nothing left to undo leaves the project alone.
     onUndo: () => {
+      if (sketching(store.getState())) return void store.getState().parts.undoDraw();
       if (chatCovered(store.getState())) return;
       if (model.undo?.undo || store.getState().draft.ops.length > 0) restore("undo", liveMove("undo"));
     },
     onRedo: () => {
+      if (sketching(store.getState())) return void store.getState().parts.redoDraw();
       if (chatCovered(store.getState())) return;
       if (model.undo?.redo) restore("redo", liveMove("redo"));
     },
