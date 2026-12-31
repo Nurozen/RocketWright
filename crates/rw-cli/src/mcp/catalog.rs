@@ -209,6 +209,7 @@ mod tests {
             ("component_add", "ui://rw/step-card"),
             ("part_place", "ui://rw/step-card"),
             ("part_edit", "ui://rw/step-card"),
+            ("part_import_body", "ui://rw/step-card"),
             ("component_remove", "ui://rw/step-card"),
             ("model_patch", "ui://rw/step-card"),
             ("import_file", "ui://rw/step-card"),

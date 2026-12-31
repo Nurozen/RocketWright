@@ -3,7 +3,9 @@
 //! under a topic of its own. The JSON Schema of the same definitions comes only
 //! when it is asked for, as the dialogs of the app do.
 
-use rw_api::{ApiError, ApiErrorCode, PartHelpIn, PartHelpOut, PartHelpTopic};
+use rw_api::{
+    ApiError, ApiErrorCode, PartHelpAnswer, PartHelpIn, PartHelpOut, PartHelpTopic, PartOpHelp,
+};
 use rw_part::document::sketch::{
     ALONG, CONSTRAINTS, DIMENSIONS, ENTITIES, KindDef, On, RuleDef, SHAPES,
 };
@@ -37,7 +39,8 @@ const MORE: [(&str, &str); 5] = [
     ),
 ];
 
-const EXPRESSION: &str = "or an expression such as \"= params.width / 2\", which can also use the rocket's rocket.params.<name> and c.<id>.<field>";
+/// A note of its own, so that several topics in one answer have it once.
+const EXPRESSION: &str = "A value can also be an expression such as \"= params.width / 2\", which can use the rocket's rocket.params.<name> and c.<id>.<field> too.";
 
 fn topic(name: &str, summary: &str) -> PartHelpTopic {
     PartHelpTopic {
@@ -136,7 +139,8 @@ fn notes(def: &FeatureDef) -> Vec<String> {
     if !units.is_empty() {
         units.sort_unstable();
         units.dedup();
-        out.push(format!("Values: {}; {EXPRESSION}.", units.join(", ")));
+        out.push(format!("Values: {}.", units.join(", ")));
+        out.push(EXPRESSION.to_owned());
     }
     refs.sort_unstable();
     refs.dedup();
@@ -161,7 +165,7 @@ fn notes(def: &FeatureDef) -> Vec<String> {
                 RefKind::SketchCurve => "<sketch>/<curve>",
                 RefKind::Feature => "a feature",
                 RefKind::Component => "a component of the rocket",
-                _ => "another part of the project",
+                _ => "another part of the project, or a body of part_import_body",
             };
             format!("{{\"{}\": \"<{is}>\"}}", k.key())
         });
@@ -173,11 +177,19 @@ fn notes(def: &FeatureDef) -> Vec<String> {
                 .replace(">>", ">")
         ));
     }
+    if def.kind == FeatureKind::Hole {
+        out.push(ONE_WAY.to_owned());
+    }
     if (def.fields.iter()).any(|f| f.name == "on" || (f.name == "plane" || f.name == "base")) {
         out.push(PLANES.to_owned());
     }
     out
 }
+
+/// The kernel moves the mouth of a hole to the surface of the wall its sketch is
+/// in, so that wall goes whole; what is past a gap behind it does not, unless
+/// the hole goes both ways.
+const ONE_WAY: &str = "A through hole starts at the surface of the wall its sketch lies in, so that wall is drilled whole. From a sketch in a gap between two walls, as between the ears of a fork, it goes one way, through one of them: backward, or forward with \"flip\": true. For both set \"both_sides\": true, which needs the mouth simple.";
 
 const PLANES: &str = "Plane xy: x is the part's +X, y its +Y, forward (the normal) +Z. Plane yz: +Y, +Z, +X. Plane xz: +X, +Z, forward -Y.";
 
@@ -289,7 +301,8 @@ fn more(name: &str) -> (Vec<String>, Vec<String>, Value) {
                 rows.collect(),
                 vec![
                     "Each has an \"id\" of your own and its \"type\". A field with ? may be left out. \"construction\": true makes it a help line that bounds nothing.".to_owned(),
-                    format!("Values: {}, {}; {EXPRESSION}. Radii are plain numbers in mm as drawn; dimensions set them.", unit(QuantityKind::Length).1, unit(QuantityKind::Angle).1),
+                    format!("Values: {}, {}. Radii are plain numbers in mm as drawn; dimensions set them.", unit(QuantityKind::Length).1, unit(QuantityKind::Angle).1),
+                    EXPRESSION.to_owned(),
                     "Of a projected one the points are <id>.start, <id>.end and <id>.center.".to_owned(),
                 ],
                 json!({"op": "edit_sketch", "feature": "Sketch", "entities": [
@@ -318,7 +331,8 @@ fn more(name: &str) -> (Vec<String>, Vec<String>, Value) {
                 .collect(),
             vec![
                 "Each is {\"name\", \"type\", \"of\", \"value\"}. The name is how edit_sketch's `set` and the person refer to it.".to_owned(),
-                format!("Values: {}, {}, not below 0; {EXPRESSION}.", unit(QuantityKind::Length).1, unit(QuantityKind::Angle).1),
+                format!("Values: {}, {}, not below 0.", unit(QuantityKind::Length).1, unit(QuantityKind::Angle).1),
+                EXPRESSION.to_owned(),
                 format!("A distance takes \"along\" (default shortest). {}", choices(ALONG)),
                 "An angle takes \"supplement\": true for the other angle the two lines make. \"driven\": true with no value only shows what it measures.".to_owned(),
                 "Which side a thing lies on comes from where it is drawn.".to_owned(),
@@ -388,12 +402,17 @@ fn example_op(def: &FeatureDef) -> Value {
 
 /// `part_help`. It needs no project.
 pub fn part_help(i: &PartHelpIn) -> Result<PartHelpOut, ApiError> {
-    let asked = i.topic.as_deref().unwrap_or_default().trim();
-    let name = asked.to_lowercase().replace([' ', '-', '.', '/'], "_");
+    let mut asked: Vec<&str> = Vec::new();
+    for t in i.topic.iter().chain(i.topics.iter().flatten()) {
+        let t = t.trim();
+        if !t.is_empty() && !asked.contains(&t) {
+            asked.push(t);
+        }
+    }
     let all_ops = rw_api::part_op_schemas();
-    if name.is_empty() {
+    if asked.is_empty() {
         return Ok(PartHelpOut {
-            summary: "A part is an ordered list of features. part_edit takes a list of ops; add_feature takes a feature of one of these kinds. Ask for a kind, an op or one of the other topics by name for its fields and an example."
+            summary: "A part is an ordered list of features. part_edit takes a list of ops; add_feature takes a feature of one of these kinds. Ask for kinds, ops and the other topics by name, all you need in one call as `topics`, for their fields and an example of each."
                 .to_owned(),
             kinds: (KINDS.iter()).map(|d| topic(d.kind.name(), d.summary)).collect(),
             ops: (all_ops.iter()).map(|o| topic(&o.name, &o.summary)).collect(),
@@ -401,61 +420,107 @@ pub fn part_help(i: &PartHelpIn) -> Result<PartHelpOut, ApiError> {
             ..PartHelpOut::default()
         });
     }
+    let found = asked.iter().map(|t| (*t, about(t, i.schema, &all_ops)));
+    let (known, unknown): (Vec<_>, Vec<_>) = found.partition(|(_, a)| a.is_some());
+    if !unknown.is_empty() {
+        let list = |names: Vec<&str>| names.join(", ");
+        let unknown = unknown.iter().map(|(t, _)| format!("`{t}`"));
+        return Err(with_hint(
+            err(
+                ApiErrorCode::NotFound,
+                format!(
+                    "there is no help on {}",
+                    unknown.collect::<Vec<_>>().join(", ")
+                ),
+            ),
+            format!(
+                "the kinds of feature are {}; the ops are {}; the other topics are {}",
+                list(KINDS.iter().map(|d| d.kind.name()).collect()),
+                list(all_ops.iter().map(|o| o.name.as_str()).collect()),
+                list(MORE.iter().map(|(n, _)| *n).collect())
+            ),
+        ));
+    }
+    let mut answers: Vec<PartHelpAnswer> = known.into_iter().filter_map(|(_, a)| a).collect();
+    if answers.len() == 1 {
+        let a = answers.remove(0);
+        return Ok(PartHelpOut {
+            topic: Some(a.topic),
+            summary: a.summary,
+            topics: a.topics,
+            fields: a.fields,
+            schema: a.schema,
+            notes: a.notes,
+            example: a.example,
+            ..PartHelpOut::default()
+        });
+    }
+    // What holds for more than one of them is said once.
+    let mut shared: Vec<String> = Vec::new();
+    for (n, a) in answers.iter().enumerate() {
+        for note in &a.notes {
+            let again = answers[n + 1..].iter().any(|b| b.notes.contains(note));
+            if again && !shared.contains(note) {
+                shared.push(note.clone());
+            }
+        }
+    }
+    for a in &mut answers {
+        a.notes.retain(|n| !shared.contains(n));
+    }
+    let names: Vec<&str> = answers.iter().map(|a| a.topic.as_str()).collect();
+    Ok(PartHelpOut {
+        summary: format!("Help on {}.", names.join(", ")),
+        notes: shared,
+        answers,
+        ..PartHelpOut::default()
+    })
+}
+
+/// The help on one topic, however its words are joined.
+fn about(asked: &str, schema: bool, all_ops: &[PartOpHelp]) -> Option<PartHelpAnswer> {
+    let name = asked.to_lowercase().replace([' ', '-', '.', '/'], "_");
     if let Some(kind) = FeatureKind::from_name(&name) {
         let def = kind.def();
-        let mut out = PartHelpOut {
-            topic: Some(name),
+        let mut out = PartHelpAnswer {
+            topic: name,
             summary: def.summary.to_owned(),
             fields: def.fields.iter().map(row).collect(),
             notes: notes(def),
-            schema: i.schema.then(|| feature_schema(kind)),
+            schema: schema.then(|| feature_schema(kind)),
             example: Some(example_op(def)),
-            ..PartHelpOut::default()
+            topics: Vec::new(),
         };
         if kind == FeatureKind::Sketch {
             out.fields.extend(sketch_rows());
             out.notes.extend(sketch_notes());
             out.topics = (MORE.iter()).map(|(n, s)| topic(n, s)).collect();
         }
-        return Ok(out);
+        return Some(out);
     }
     if let Some(op) = all_ops.iter().find(|o| o.name == name) {
         let (tools, notes) = match name.as_str() {
             "sketch_tool" => super::sketch::tool_help(),
             _ => Default::default(),
         };
-        return Ok(PartHelpOut {
-            topic: Some(name),
+        return Some(PartHelpAnswer {
+            topic: name,
             summary: op.summary.clone(),
             fields: op_rows(&op.schema).into_iter().chain(tools).collect(),
             notes,
-            schema: i.schema.then(|| op.schema.clone()),
+            schema: schema.then(|| op.schema.clone()),
             example: Some(op.example.clone()),
-            ..PartHelpOut::default()
+            ..PartHelpAnswer::default()
         });
     }
-    if let Some((_, summary)) = MORE.iter().find(|(n, _)| *n == name) {
-        let (fields, notes, example) = more(&name);
-        return Ok(PartHelpOut {
-            topic: Some(name),
-            summary: (*summary).to_owned(),
-            fields,
-            notes,
-            example: Some(example),
-            ..PartHelpOut::default()
-        });
-    }
-    let list = |names: Vec<&str>| names.join(", ");
-    Err(with_hint(
-        err(
-            ApiErrorCode::NotFound,
-            format!("there is no help on `{asked}`"),
-        ),
-        format!(
-            "the kinds of feature are {}; the ops are {}; the other topics are {}",
-            list(KINDS.iter().map(|d| d.kind.name()).collect()),
-            list(all_ops.iter().map(|o| o.name.as_str()).collect()),
-            list(MORE.iter().map(|(n, _)| *n).collect())
-        ),
-    ))
+    let (_, summary) = MORE.iter().find(|(n, _)| *n == name)?;
+    let (fields, notes, example) = more(&name);
+    Some(PartHelpAnswer {
+        topic: name,
+        summary: (*summary).to_owned(),
+        fields,
+        notes,
+        example: Some(example),
+        ..PartHelpAnswer::default()
+    })
 }

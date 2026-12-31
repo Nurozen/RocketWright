@@ -15,6 +15,7 @@ import type {
   SimulateOut,
   ViewId,
 } from "@rw/contracts";
+import type { Look } from "../viewport/look.ts";
 import type { DryState, PanelOptions, PartFormat } from "../pages/fabricate/model.ts";
 import type { SeenSteps } from "../pages/parts/coedit.ts";
 import type { FeatureForm, Ref, Values } from "../pages/parts/featureForm.ts";
@@ -104,6 +105,10 @@ export interface UiSlice {
   sectionAt: number;
   showInternals: boolean;
   shadows: boolean;
+  /** Night lights the rocket by its own parts. Like `brightness`, kept neither in the model nor between launches. */
+  look: Look;
+  /** How bright those parts are drawn at Night, 0 to 1. */
+  brightness: number;
   units: Units;
   /** The Parts tab is shown (the window's setting of that name, off as shipped). */
   partsWorkspace: boolean;
@@ -133,7 +138,7 @@ export interface UiSlice {
   /** `navigate`, for a caller that goes on to act on the new page. */
   goToPage(page: PageId, tab?: string): Promise<void>;
   /** `animate` eases the explode change (M3.2) instead of jumping. */
-  setView(v: { view?: ViewId; explode?: number; animate?: boolean; section?: boolean; sectionAt?: number; showInternals?: boolean; shadows?: boolean }): void;
+  setView(v: { view?: ViewId; explode?: number; animate?: boolean; section?: boolean; sectionAt?: number; showInternals?: boolean; shadows?: boolean; look?: Look; brightness?: number }): void;
   /** Sets the toolbar's unit locally; what the project's own `[display_units]` drives. */
   setUnits(units: Units): void;
   /** The Units control (R3.4): writes the project's `[display_units]`, which does not change the model hash. Never rejects: a failure reverts and shows the error dialog. */
@@ -143,6 +148,27 @@ export interface UiSlice {
   setCompare(sel: CompareSelection | null): void;
   setFocusStep(seq: number | null): void;
   setPartDialog(dialog: PartDialog | null): void;
+  /** What the Assembly tab's Placement panel is on, or null while it is closed: the tree, the inspector and the part menus all open it. */
+  placing: Placing | null;
+  setPlacing(placing: Placing | null): void;
+  /** The last placement that was written, and the flight numbers from before it, for the status line. */
+  placed: Placed | null;
+  setPlaced(placed: Placed | null): void;
+}
+
+/** A custom part of the rocket to be moved, or one of the project's documents to be put in. */
+export type Placing = { id: string } | { document: string };
+
+export interface FlightNumbers {
+  mass: number;
+  cg: number;
+  stability: number;
+}
+
+export interface Placed {
+  /** The model it made: the change is that model's, and no later one's. */
+  modelHash: string;
+  before: FlightNumbers;
 }
 
 /** Held in the store because the tree, the inspector and the Delete key all open the same dialogs. */
@@ -374,6 +400,8 @@ export interface PartsSlice extends PartFeatures {
   seen: SeenSteps;
   /** Reads the list and the open document again. */
   refresh(): Promise<void>;
+  /** Reads the list alone, for a page that has no part open. */
+  readList(): Promise<void>;
   show(id: string): void;
   selectFeature(id: string | null): void;
   /** Picks it, or lets it go when it is picked. While a dialog is open this and the next go to its active field. */

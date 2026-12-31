@@ -11,11 +11,13 @@ Lecturn part_edit is rw_part_edit.
 1. **Read.** part_list says which parts there are. For a part that exists,
    part_get with `outline: true` gives its parameters, its features and their
    status, every size that can be changed, and its `revision`; without it, all
-   that each feature holds. For a kind of feature you have not used in this session,
-   part_help with its name gives the fields and an example; once is enough.
-   What it lists under `topics` says more of one matter, such as
-   sketch_constraints. Read what the part
-   has to fit with model_get, and take sizes from there, not from memory.
+   that each feature holds. For the kinds of feature
+   you have not used in this session, part_help gives the fields and an example.
+   Work out which the part needs and name them all in one call,
+   `{"topics": ["sketch", "extrude", "hole"]}`; once is enough. The sketch
+   lists more topics, such as sketch_constraints, for when its own help does not
+   do. Read what the part has to fit with model_get, and take sizes from there,
+   not from memory.
 2. **State expectations.** Work out what the result must be before you send
    it: the number of bodies, the volume, the size of its box. A plain solid's
    volume is a line of arithmetic, and a wrong one is the cheapest way to find
@@ -28,7 +30,8 @@ Lecturn part_edit is rw_part_edit.
    part_render draws the part and gives you the picture: once whole, and once
    cut open with `section` when there is something inside.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
-   bore, the distance between two holes, a clearance, the mass with
+   bore, the distance between two holes (`axes.distance_mm`, from axis to axis;
+   `distance_mm` is from wall to wall), a clearance, the mass with
    `density_kg_m3`. Then design_check with `part`: the problems of this part
    and, when it is placed, the checks that involve it. What is wrong elsewhere
    is only counted. Without `part` it is about the rocket as a whole, which you
@@ -269,6 +272,43 @@ Its volume is pi x 12^2 x 30 / 3 = 4523.8934 mm^3.
     "profiles": {"sketch": "Half section"}, "axis": {"axis": "z"}}}]}
 ```
 
+## A shape from another program
+
+A bought or finished thing, such as a battery, a camera or a motor retainer, is
+seldom worth drawing again. When there is a STEP file of it, part_import_body
+takes it into the project as a **body**:
+
+```json
+{"path": "/Users/me/Downloads/Battery 2S.step", "id": "battery"}
+```
+
+- The file is copied to `lib/bodies/battery.step` and is part of the project
+  from then on: of its history, its snapshots, and what an undo puts back. The
+  person agrees to the import first, because it reads a file from anywhere.
+- **Read what is in it.** `body_count`, `volume_mm3`, and the box from `min_mm`
+  to `max_mm` in the axes of the file. A size that is off by 25.4 or by 1000 is
+  a file with the wrong unit. `dry_run: true` reads it and writes nothing.
+- **Use it in a boolean feature**, where the id stands for all of its solids:
+  `{"kind": "boolean", "operation": "subtract", "target": {"body": "Tray"},
+  "tools": [{"part": "battery"}]}` leaves room for it, and `union` makes it one
+  with the part. It lies where its own file has it, over the part's axes, so
+  draw the part around it.
+- **To have it as a part of its own**, or somewhere else in one, place it with a
+  transform feature: `{"kind": "transform", "bodies": [{"part": "battery"}],
+  "z": "40 mm"}`. In a new part that is the only feature it needs. Such a part gets
+  a material and a place in the rocket like any other.
+- Its surfaces stay what they are. A cylinder is a cylinder when the part is
+  measured, and when it goes out again as STEP.
+- `replace: true` puts a new version in its place. The parts in `used_by` are
+  then `pending` until they are built again, and so are they when somebody saves
+  over the file. A reference to a face that moved is lost, and said to be.
+- A body has no parameters and cannot be edited, and its id cannot be that of a
+  part as well. `bodies` of part_list names those there are.
+- `RW-E079` means that the file cannot be used, with the reason: it holds
+  surfaces and no closed solid, or a surface of a kind that cannot be read yet.
+  Nothing was written. Ask for another export, or draw what matters of the
+  shape as a part. Do not go on as if it were there.
+
 ## How it looks
 
 A component's `appearance` is for the whole part. For one face or one body, use
@@ -287,6 +327,10 @@ set_appearance in part_edit:
 - **Name one, not every copy.** A look for a face is also for the copies a
   pattern makes of it, however many there are. Give it to the first recess of a
   row, and it stays right when the count changes.
+- **The user sees the light with Night**, in the Look switch on Design's Assembly
+  tab, which is there when a part of the rocket gives off light. Its brightness
+  is a setting of the picture: it says nothing about how bright the lights are,
+  and it is not kept in the project.
 - The same op without `look` takes the look away.
 - RW-W079 says that a look is for a face the part no longer has. Give it to the
   face that took its place, or take it away.
@@ -380,8 +424,10 @@ written, and the reply says what the volume is instead:
   out, an extrude and a revolve make a new body, and `bodies` in the reply goes
   up by one.
 - `through_all` goes one way from the sketch. For a sketch in the middle of the
-  part add `"both_sides": true`. A hole has the same field: without it a hole
-  that starts in the open between two walls goes through one of them.
+  part, give an extrude `"both_sides": true`. A through hole starts at the
+  surface of the wall its sketch lies in and goes through that wall whole. From
+  a sketch in a gap between two walls, as between the ears of a fork, it goes
+  one way, through one of them, unless `"both_sides": true` is set.
 - To join two bodies, take their names from `bodies` in the reply and use the
   feature boolean. Pieces that only touch along an edge do not join.
 - When something moves with a parameter, give its dimension the parameter too.
@@ -461,6 +507,9 @@ bed = ["256 mm", "256 mm", "256 mm"]
 
 Say which of the three you looked at. If one could not be checked, say that
 too.
+
+To print a part, export_file with `"placement": "print"` lays an `stl` or `3mf`
+of it on the bed, the side down that is down in the drawing.
 
 To give all of it to somebody who works in another CAD program, export it as one
 STEP file: export_file with `{"format": "step", "assembly": true, "path":

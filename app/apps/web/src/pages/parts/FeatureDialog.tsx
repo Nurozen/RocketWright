@@ -7,15 +7,15 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { FeatureDialog as Dialog } from "../../state/types.ts";
-import { displayUnit, toSource } from "../../ui/fields/units.ts";
+import { displayUnit, parseLiteral, toSource } from "../../ui/fields/units.ts";
 import { useScrollCue } from "../../ui/scrollCue.ts";
 import { overlayOpen } from "../assembly/partOps.ts";
 import { formProblems, isRequired, refKey, refsOf, refTarget, shownFields, shownNumber, type Choice, type FormField, type Ref } from "./featureForm.ts";
 import { beyondReach } from "../../state/slices/partFeatures.ts";
 import { byAgent, stepsOn } from "./coedit.ts";
-import { explain } from "./featureText.ts";
+import { explain, tightText } from "./featureText.ts";
 import { kindIcon, type PartDoc } from "./model.ts";
-import { inUnits, lengthText } from "./partUnits.ts";
+import { inUnits } from "./partUnits.ts";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
 import { refOptions, refWords, type RefContext } from "./refWords.ts";
 
@@ -99,11 +99,9 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
     const held = form.fields.flatMap((f) => (f.type === "refs" ? refsOf(values[f.key]) : [])).find((r) => refKey(r) === `edge ${edge}`);
     return inUnits(refWords(held ?? { edge }, context), units);
   };
-  const wall = (point: readonly [number, number, number]) => {
-    const w = naming?.wallAt(point) ?? null;
-    return w === null ? null : { name: w.feature, thick: lengthText(Number(w.thick.toFixed(2)), units) };
-  };
-  const told = said === null || said.message == null ? null : explain({ ...said, lost: said.lost }, { fields: values, title: (key) => form.fields.find((f) => f.key === key)?.title ?? key, near, wall }, doc);
+  const held = new Set(form.fields.flatMap((f) => (f.type === "refs" ? refsOf(values[f.key]).map(refKey) : [])));
+  const tight = (point: readonly [number, number, number], builds: string) => tightText(naming?.tightAt(point) ?? null, (parseLiteral(builds) ?? 0) * 1000, (edge) => held.has(`edge ${edge}`), units);
+  const told = said === null || said.message == null ? null : explain({ ...said, lost: said.lost }, { fields: values, title: (key) => form.fields.find((f) => f.key === key)?.title ?? key, near, tight }, doc);
   const text = (atField ? told?.short : undefined) ?? told?.text ?? said?.text ?? "";
   const why = said === null ? null : <Why text={text} fix={atField ? said.fix : null} use={(field, value) => actions().setField(field, value)} />;
   const lost = new Set((said?.lost ?? []).map((l) => `${l.kind} ${l.name}`));
@@ -163,6 +161,11 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
         )}
       </div>
       <footer className="rw-feature-dialog__foot">
+        {/* Shown while the fields above it go on out of sight (parts.css). */}
+        <button type="button" className="rw-feature-dialog__more" data-testid="parts.dialog.more" onClick={() => body.current !== null && (body.current.scrollTop = body.current.scrollHeight)}>
+          <Icon name="chevron-down" size={14} />
+          More below
+        </button>
         <button type="button" role="switch" className="rw-switch" data-testid="parts.dialog.preview" aria-checked={dialog.preview} disabled={stale} onClick={() => actions().setPreview(!dialog.preview)}>
           Preview
           {dialog.asking && !missing && <Icon name="spinner" size={14} className="rw-spin" label="Trying it" />}
@@ -216,12 +219,18 @@ function Why({ text, fix, use }: { text: string; fix: { field: string; value: st
     <div ref={box} className="rw-feature-dialog__said" role="alert" data-testid="parts.dialog.said">
       <Icon name="alert" size={18} />
       <div>
-        <p>{text}</p>
-        {fix !== null && (
-          <button type="button" className="rw-part-link" data-testid="parts.dialog.fix" onClick={() => use(fix.field, fix.value)}>
-            Use {fix.value}
-          </button>
-        )}
+        <p>
+          {text}
+          {fix !== null && (
+            <>
+              {" "}
+              <button type="button" className="rw-part-link" data-testid="parts.dialog.fix" onClick={() => use(fix.field, fix.value)}>
+                Use {fix.value}
+                {text.includes(fix.value) ? "" : ", which builds"}
+              </button>
+            </>
+          )}
+        </p>
       </div>
     </div>
   );

@@ -41,7 +41,7 @@
         "string",
         "null"
       ],
-      "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when\nit is flat, where it was drawn, with no component selected. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
+      "description": "A custom part of the project (`part_list`) to export by itself, whether\nor not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when\nit is flat, with no component selected. It is written where it was drawn\nunless `placement` is `print`. A STEP file has the part's exact surfaces,\nalso where this build cannot write STEP for components."
     },
     "assembly": {
       "type": "boolean",
@@ -75,7 +75,7 @@
           "type": "null"
         }
       ],
-      "description": "Default `print` for components; a custom part (`part`) is always\nwritten where it was drawn, `design`."
+      "description": "Default `print` for components, `design` for a custom part (`part`):\nwhere it was drawn. `print` lays each body of a custom part on the bed\nwith the side down that is down (-Z) in the drawing, in an `stl` or a\n`3mf`; its `step` file is always `design`."
     },
     "tolerance": {
       "anyOf": [
@@ -167,7 +167,7 @@
       },
       "minItems": 3,
       "maxItems": 3,
-      "description": "Printer bed `[x, y, z]`; a solid larger than it in `print` placement\nis reported as a warning. Default `\"256 mm\"` each way."
+      "description": "Printer bed `[x, y, z]`; a solid larger than it in `print` placement\nis reported as a warning. Default `\"256 mm\"` each way; for a custom part\n(`part`) `bed` of `[cad]` in `rocketwright.toml`, when it is there."
     },
     "dry_run": {
       "type": "boolean",

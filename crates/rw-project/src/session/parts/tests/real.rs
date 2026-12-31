@@ -484,6 +484,347 @@ fn the_lit_rocket_is_one_step_file() {
     assert_eq!(text.matches("MANIFOLD_SOLID_BREP").count(), 6);
 }
 
+/// A plate 10 mm thick with two holes, one square to it and one that leans by
+/// 30 degrees, 40 mm apart where the sketch has them.
+#[test]
+fn an_axis_is_measured_against_a_face_and_another_axis() {
+    let Some((_d, mut s)) = with_kernel("rk-axes", "simple", &[]) else {
+        return;
+    };
+    let circle = |id: &str, at: [f64; 2], radius: f64| {
+        let mid = format!("{id}m");
+        json!([{ "id": mid, "type": "point", "at": at },
+               { "id": id, "type": "circle", "center": mid, "radius": radius }])
+    };
+    let sketch = |on: serde_json::Value, entities: &[serde_json::Value]| {
+        let all = entities.iter().flat_map(|e| e.as_array().unwrap().clone());
+        json!({ "kind": "sketch", "on": on, "entities": all.collect::<Vec<_>>() })
+    };
+    let cut = |sketch: &str| {
+        json!({ "kind": "extrude", "profiles": { "sketch": sketch }, "operation": "remove",
+            "extent": "through_all", "both_sides": true })
+    };
+    let feature = |name: &str, f: serde_json::Value| json!({ "op": "add_feature", "name": name, "feature": f });
+    let lean = 30f64.to_radians();
+    let ops = json!([
+        { "op": "create_part", "name": "Plate" },
+        feature("Outline", sketch(json!({ "plane": "xy" }), &[circle("rim", [0.0, 0.0], 60.0)])),
+        feature("Plate", json!({ "kind": "extrude", "profiles": { "sketch": "Outline" }, "distance": "10 mm" })),
+        feature("Places", sketch(json!({ "plane": "xy" }), &[circle("one", [-20.0, 0.0], 2.5), circle("two", [20.0, 0.0], 4.0)])),
+        feature("Holes", cut("Places")),
+        feature("Ahead", sketch(json!({ "plane": "xy" }), &[json!([{ "id": "x", "type": "point", "at": [10, 0] }])])),
+        feature("Beside", sketch(json!({ "plane": "yz" }), &[json!([{ "id": "y", "type": "point", "at": [10.0 * lean.cos(), 10.0 * lean.sin()] }])])),
+        feature("Lean", json!({ "kind": "plane", "by": "points",
+            "points": [{ "point": "origin" }, { "sketch_point": "Ahead/x" }, { "sketch_point": "Beside/y" }] })),
+        feature("Leaning place", sketch(json!({ "plane": "Lean" }), &[circle("three", [0.0, 0.0], 3.0)])),
+        feature("Leaning hole", cut("Leaning place")),
+    ]);
+    let edit = json!({ "command": "part_edit", "input": { "part": "plate", "ops": ops } });
+    let edit: Command = serde_json::from_value(edit).unwrap();
+    let Response::PartEdit(out) = s.execute(&edit, &ctx()).unwrap() else {
+        panic!("not an edit");
+    };
+    assert!(out.applied, "{:?}", out.refused);
+    let mut faces = |feature: &str| {
+        let i = json!({ "part": "plate", "kind": "face", "feature": feature });
+        let i = json!({ "command": "part_names", "input": i });
+        let i: Command = serde_json::from_value(i).unwrap();
+        let Response::PartNames(all) = s.execute(&i, &ctx()).unwrap() else {
+            panic!("not names");
+        };
+        all.names.into_iter().map(|n| n.name).collect::<Vec<_>>()
+    };
+    let (holes, leaning, plate) = (faces("Holes"), faces("Leaning hole"), faces("Plate"));
+    let mut measure = |a: &str, b: &str| {
+        let i = json!({ "part": "plate", "a": { "face": a }, "b": { "face": b } });
+        let i = json!({ "command": "part_measure", "input": i });
+        let i: Command = serde_json::from_value(i).unwrap();
+        match s.execute(&i, &ctx()).unwrap() {
+            Response::PartMeasure(m) => m,
+            other => panic!("{other:?}"),
+        }
+    };
+    let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-6, "{got}, not {want}");
+
+    let m = measure(&holes[0], &holes[1]);
+    let axes = m.axes.unwrap();
+    near(axes.distance_mm, 40.0);
+    assert!(axes.parallel);
+    near(m.distance_mm.unwrap(), 40.0 - 2.5 - 4.0);
+    let wide = [m.round, m.other_round].map(|r| r.unwrap().diameter_mm.unwrap());
+    near(wide[0] + wide[1], 13.0);
+    assert_eq!(m.round.unwrap().along, [0.0, 0.0, 1.0]);
+
+    // Against the top: 90 when square to it, and there is no second axis.
+    let top = plate.iter().find(|n| n.ends_with(":top")).unwrap();
+    let m = measure(&holes[0], top);
+    near(m.angle_deg.unwrap(), 90.0);
+    assert!(m.round.is_some() && m.other_round.is_none() && m.axes.is_none());
+    let m = measure(&leaning[0], top);
+    near(m.angle_deg.unwrap(), 60.0);
+    near(m.round.unwrap().along[2].abs(), lean.cos());
+    let m = measure(&holes[0], &leaning[0]);
+    near(m.angle_deg.unwrap(), 30.0);
+    assert!(!m.axes.unwrap().parallel);
+}
+
+/// The kernel's box is the part's, so what is laid on the bed by it lies on
+/// the bed. A curve is drawn a little inside of itself.
+#[test]
+fn every_part_of_the_lit_rocket_lies_on_the_bed() {
+    let Some((_d, mut s)) = with_kernel("rk-bed", "night-launch-lit", &[]) else {
+        return;
+    };
+    let parts: Vec<String> = s.model.parts.keys().cloned().collect();
+    assert!(!parts.is_empty());
+    for part in parts {
+        let i = rw_api::ExportFileIn {
+            part: Some(part.clone()),
+            format: rw_api::ExportFormat::ThreeMf,
+            placement: Some(rw_api::ExportPlacement::Print),
+            ..Default::default()
+        };
+        let most = crate::export_preview::EXPORT_PREVIEW_MAX_BYTES;
+        let shown = s.part_preview_within(&i, most).unwrap();
+        assert!(!shown.solids.is_empty());
+        for solid in &shown.solids {
+            let (min, max) = super::commands::drawn(solid);
+            for a in 0..3 {
+                for (got, want) in [(min[a], solid.min_mm[a]), (max[a], solid.max_mm[a])] {
+                    let off = (got - want).abs();
+                    assert!(off < 0.03, "{}: {min:?} {max:?} {solid:?}", solid.name);
+                }
+            }
+            assert!(min[2] > -1e-3, "{} is at {}", solid.name, min[2]);
+        }
+    }
+}
+
+/// What the help on holes says of one drilled from the gap of a fork, and of
+/// how to have it go through both ears.
+#[test]
+fn a_hole_from_the_gap_of_a_fork_goes_one_way() {
+    let Some((_d, mut s)) = with_kernel("rk-one-way", "simple", &[]) else {
+        return;
+    };
+    let mut volume = |ops: serde_json::Value| {
+        let i = json!({ "command": "part_edit", "input": { "part": "fork", "ops": ops } });
+        let i: Command = serde_json::from_value(i).unwrap();
+        let Response::PartEdit(out) = s.execute(&i, &ctx()).unwrap() else {
+            panic!("not an edit");
+        };
+        assert!(out.applied, "{:?}", out.refused);
+        let read = json!({ "command": "part_measure", "input": { "part": "fork" } });
+        let read: Command = serde_json::from_value(read).unwrap();
+        match s.execute(&read, &ctx()).unwrap() {
+            Response::PartMeasure(m) => m.numbers.unwrap().volume_mm3,
+            other => panic!("{other:?}"),
+        }
+    };
+    let circle = |on: &str, radius: f64| {
+        json!({ "kind": "sketch", "on": { "plane": on }, "entities": [
+            { "id": "m", "type": "point", "at": [0, 0] },
+            { "id": "c", "type": "circle", "center": "m", "radius": radius }] })
+    };
+    let hole = |name: &str, how: &str| {
+        let mut f = json!({ "kind": "hole", "points": [{ "sketch_point": "Place/p10" }], "diameter": "4 mm" });
+        f[how] = true.into();
+        json!([{ "op": "add_feature", "name": name, "feature": f }])
+    };
+    let fork = volume(json!([
+        { "op": "create_part", "name": "Fork" },
+        { "op": "add_feature", "name": "Outline", "feature": circle("xy", 20.0) },
+        { "op": "add_feature", "name": "Fork", "feature": { "kind": "extrude",
+            "profiles": { "sketch": "Outline" }, "extent": "symmetric", "distance": "10 mm" } },
+        { "op": "add_feature", "name": "Gap", "feature": circle("xy", 15.0) },
+        { "op": "add_feature", "name": "Slot", "feature": { "kind": "extrude",
+            "profiles": { "sketch": "Gap" }, "extent": "symmetric", "distance": "4 mm",
+            "operation": "remove" } },
+        { "op": "add_feature", "name": "Place", "feature": circle("xy", 2.0) },
+    ]));
+    let ear = std::f64::consts::PI * 4.0 * 3.0;
+    let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-4, "{got}, not {want}");
+    let without = |name: &str| json!([{ "op": "delete_feature", "feature": name }]);
+    near(volume(hole("Back", "keep_clear")), fork - ear);
+    near(volume(hole("Forward", "flip")), fork - 2.0 * ear);
+    volume(without("Back"));
+    near(volume(without("Forward")), fork);
+    near(volume(hole("Both", "both_sides")), fork - 2.0 * ear);
+}
+
+/// A bar of 12 mm across, 30 mm long, for another program to have made.
+const BAR: &str = r#"format = 1
+name = "Bar"
+next_id = 3
+
+[[features]]
+id = "f1"
+name = "Outline"
+kind = "sketch"
+on = { plane = "yz" }
+entities = [
+  { id = "p1", type = "point", at = [0, 0] },
+  { id = "c1", type = "circle", center = "p1", radius = 6 },
+]
+
+[[features]]
+id = "f2"
+name = "Bar"
+kind = "extrude"
+profiles = { sketch = "f1" }
+distance = "30 mm"
+operation = "new_body"
+"#;
+
+/// A block with the bar taken out of it, or in one with it.
+fn holder(operation: &str) -> String {
+    format!(
+        r#"format = 1
+name = "Holder"
+next_id = 4
+
+[[features]]
+id = "f1"
+name = "Outline"
+kind = "sketch"
+on = {{ plane = "yz" }}
+entities = [
+  {{ id = "p1", type = "point", at = [-10, -10] }},
+  {{ id = "p2", type = "point", at = [10, -10] }},
+  {{ id = "p3", type = "point", at = [10, 10] }},
+  {{ id = "p4", type = "point", at = [-10, 10] }},
+  {{ id = "l1", type = "line", start = "p1", end = "p2" }},
+  {{ id = "l2", type = "line", start = "p2", end = "p3" }},
+  {{ id = "l3", type = "line", start = "p3", end = "p4" }},
+  {{ id = "l4", type = "line", start = "p4", end = "p1" }},
+]
+
+[[features]]
+id = "f2"
+name = "Block"
+kind = "extrude"
+profiles = {{ sketch = "f1" }}
+distance = "20 mm"
+operation = "new_body"
+
+[[features]]
+id = "f3"
+name = "With the bar"
+kind = "boolean"
+operation = "{operation}"
+target = {{ body = "f2" }}
+tools = [{{ part = "bar_from_outside" }}]
+"#
+    )
+}
+
+/// The STEP file of a part, as text.
+fn step_of(s: &mut Session, d: &TempDir, part: &str) -> String {
+    let path = format!("exports/{part}.step");
+    let cmd = json!({ "command": "export_file", "input": {
+        "part": part, "format": "step", "path": path
+    }});
+    s.execute(&serde_json::from_value(cmd).unwrap(), &ctx())
+        .unwrap();
+    std::fs::read_to_string(d.path().join(path)).unwrap()
+}
+
+/// A cylinder that went out as STEP, came in as a body and goes out in another
+/// part is a cylinder the whole way: 6 mm in radius, not a net of flat faces.
+#[test]
+fn an_imported_cylinder_stays_a_cylinder() {
+    let bar = rw_part::document::format_text("parts/x.part.toml", BAR).unwrap();
+    let more = [("parts/bar.part.toml", bar.as_str())];
+    let Some((d, mut s)) = with_kernel("rk-body", "simple", &more) else {
+        return;
+    };
+    let out = step_of(&mut s, &d, "bar");
+    assert!(out.contains("CYLINDRICAL_SURFACE"));
+    let import = |s: &mut Session, path: &str, id: &str| {
+        let input = json!({ "path": path, "id": id });
+        let cmd = json!({ "command": "part_import_body", "input": input });
+        s.execute(&serde_json::from_value(cmd).unwrap(), &ctx())
+    };
+    let Response::PartImportBody(r) =
+        import(&mut s, "exports/bar.step", "bar_from_outside").unwrap()
+    else {
+        unreachable!()
+    };
+    let bar_mm3 = std::f64::consts::PI * 36.0 * 30.0;
+    assert_eq!(r.body_count, 1);
+    assert!((r.volume_mm3 - bar_mm3).abs() < 1e-3, "{r:?}");
+    assert_eq!((r.min_mm, r.max_mm), ([0.0, -6.0, -6.0], [30.0, 6.0, 6.0]));
+    assert_eq!(r.surfaces["cylinder"], 1);
+
+    let inside = bar_mm3 / 30.0 * 20.0;
+    for (operation, want) in [
+        ("subtract", 8000.0 - inside),
+        ("union", 8000.0 + bar_mm3 - inside),
+    ] {
+        let text = rw_part::document::format_text("parts/x.part.toml", &holder(operation));
+        write(&d, "parts/holder.part.toml", &text.unwrap());
+        s.sync_from_disk(Origin::Watcher).unwrap();
+        s.fill_parts().unwrap();
+        built(&s, "holder");
+        let got = volume(&s, "holder") * 1e9;
+        assert!((got - want).abs() < 1e-3, "{operation}: {got}, not {want}");
+        let out = step_of(&mut s, &d, "holder");
+        let round = out.lines().filter(|l| l.contains("CYLINDRICAL_SURFACE"));
+        assert!(round.clone().count() > 0, "{operation}");
+        assert!(
+            round
+                .clone()
+                .all(|l| l.contains(",6.") || l.contains(", 6.")),
+            "{:?}",
+            round.collect::<Vec<_>>()
+        );
+    }
+
+    // A part that is the body and nothing else, moved and turned: its
+    // cylinder lies along z now, 40 mm up.
+    let ops = json!([
+        { "op": "create_part", "name": "Battery" },
+        { "op": "add_feature", "name": "Battery", "feature": { "kind": "transform",
+            "bodies": [{ "part": "bar_from_outside" }], "z": "40 mm",
+            "rotate": true, "axis": { "axis": "y" }, "angle": "-90 deg" } }
+    ]);
+    super::commands::done(&mut s, "battery", ops);
+    built(&s, "battery");
+    assert!((volume(&s, "battery") * 1e9 - bar_mm3).abs() < 1e-3);
+    let whole = s.part_built("battery").unwrap().summary.clone();
+    assert_eq!(whole.bodies, 1);
+    for (got, want) in [
+        (whole.min, [-6.0, -6.0, 40.0]),
+        (whole.max, [6.0, 6.0, 70.0]),
+    ] {
+        assert!((0..3).all(|a| (got[a] - want[a]).abs() < 1e-6), "{got:?}");
+    }
+    assert!(step_of(&mut s, &d, "battery").contains("CYLINDRICAL_SURFACE"));
+
+    // What the reader cannot use is a finding, not a crash.
+    std::fs::write(d.path().join("junk.step"), "ISO-10303-21;\nHEADER;\n").unwrap();
+    let no = import(&mut s, "junk.step", "junk").unwrap_err();
+    println!("{}", no.message);
+    assert_eq!(no.diagnostics[0].code, "RW-E079", "{no:?}");
+    // One that OpenCascade wrote, the nose of a rocket. A reader that has no way
+    // with its surface says so; one that has gives its solid.
+    let nose = include_str!("data/occ-nose.step");
+    std::fs::write(d.path().join("nose.step"), nose).unwrap();
+    let kept = match import(&mut s, "nose.step", "nose") {
+        Ok(Response::PartImportBody(r)) => {
+            assert!((r.max_mm[0] - r.min_mm[0]).max(r.max_mm[2] - r.min_mm[2]) > 149.0);
+            true
+        }
+        Ok(other) => panic!("{other:?}"),
+        Err(no) => {
+            println!("{}", no.message);
+            assert_eq!(no.diagnostics[0].code, "RW-E079", "{no:?}");
+            false
+        }
+    };
+    assert_eq!(d.path().join("lib/bodies/nose.step").exists(), kept);
+}
+
 /// What the page and an agent do to a sketch, with the solver: drawn, trimmed,
 /// rounded, and pulled at where it cannot go.
 #[test]

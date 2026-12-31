@@ -13,8 +13,22 @@
       "label": "Round · end and side"
     },
     "distance_mm": 1.41421356,
-    "angle_deg": 90.0,
+    "angle_deg": 0.0,
     "radius_mm": 1.0,
-    "area_mm2": 12.5
+    "area_mm2": 12.5,
+    "round": {
+      "at_mm": [1.0, 2.0, 0.0],
+      "along": [0.0, 0.0, 1.0],
+      "diameter_mm": 2.0
+    },
+    "other_round": {
+      "at_mm": [2.0, 3.0, 0.0],
+      "along": [0.0, 0.0, 1.0],
+      "diameter_mm": 2.0
+    },
+    "axes": {
+      "distance_mm": 1.41421356,
+      "parallel": true
+    }
   }
 }

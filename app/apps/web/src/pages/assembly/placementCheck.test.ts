@@ -1,0 +1,102 @@
+/** The words for what the design check found, each made from the report it comes from. */
+import type { CheckReport, EvaluatedModel, schema } from "@rw/contracts";
+import { beforeAll, describe, expect, it } from "vitest";
+import { withPartNames } from "../../state/partNames.ts";
+import type { Component } from "./placement.ts";
+import { flightNow, flightRows, partResults, rocketVerdict } from "./placementCheck.ts";
+import { DONE, litCore, litFiles } from "./placementFixture.ts";
+
+let model: EvaluatedModel;
+let base: CheckReport;
+let all: Component[];
+
+beforeAll(async () => {
+  const core = await litCore();
+  const files = litFiles();
+  const got = core.applyAndCheck({ files, ops: [] });
+  model = withPartNames({ evaluated: got.evaluated, files: { files, model_hash: got.evaluated.model_hash } }).evaluated;
+  base = got.check;
+  all = model.components as Component[];
+});
+
+const with_ = (solids: schema.SolidsReport | null, diagnostics: schema.Diagnostic[] = []): CheckReport => ({ ...base, solids, diagnostics });
+const say = (code: string, path: string, message = "why", severity: "error" | "warning" = "error"): schema.Diagnostic => ({ code, severity, path, message }) as schema.Diagnostic;
+const of = (check: CheckReport | null, edited = false) => partResults("carrier", all, check, "mm", edited);
+const met = (how: schema.SolidMeets, over: Partial<schema.SolidMeeting> = {}): schema.SolidMeeting => ({ a: { component: "carrier" }, b: { component: "payload_coupler" }, how, ...over });
+
+describe("a part's results", () => {
+  it("say it fits with what is to spare, and what it touches", () => {
+    expect(of(with_(DONE))).toMatchObject({ fit: { tone: "good", text: "Fits, 12.5 mm to spare" }, interference: { tone: "good", text: "None", detail: "Touches Light strip (4)." }, findings: [] });
+  });
+
+  it("say what it cuts into and by how much, and that it is too wide", () => {
+    const check = with_({ state: "done", meetings: [met("overlap", { volume: 2.5e-7 })], fits: [{ a: { component: "carrier" }, tube: "payload_coupler", clearance: -0.001 }] }, [say("RW-E159", "/c/carrier"), say("RW-E158", "/c/carrier")]);
+    const { fit, interference, findings } = of(check);
+    expect(fit).toMatchObject({ tone: "bad", text: "Too wide by 1 mm" });
+    expect(interference).toMatchObject({ tone: "bad", text: "Overlaps Payload coupler", detail: expect.stringContaining("250") });
+    // Said above already.
+    expect(findings).toEqual([]);
+    expect(rocketVerdict(all, check, "mm")).toMatchObject({ tone: "bad", text: "Light carrier overlaps Payload coupler" });
+    const more = (b: string, a = "carrier") => ({ a: { component: a }, b: { component: b }, how: "overlap" as const });
+    expect(rocketVerdict(all, with_({ state: "done", meetings: [more("payload_coupler"), more("nose")] }), "mm").text).toBe("Light carrier overlaps 2 parts");
+    expect(rocketVerdict(all, with_({ state: "done", meetings: [more("payload_coupler"), more("bay_coupler", "sled")] }), "mm").text).toBe("2 overlaps");
+  });
+
+  it("are never a pass while they are not in, or could not be had", () => {
+    for (const [check, tone, whole] of [
+      [null, "wait", "Checking interference"],
+      [with_({ state: "pending" }), "wait", "Checking interference"],
+      [with_({ state: "unavailable" }, [say("RW-W158", "", "The CAD worker is not installed.", "warning")]), "unknown", "Interference not checked"],
+      [with_(null), "unknown", "Interference not checked"],
+    ] as const) {
+      expect(of(check).fit.tone).toBe(tone);
+      expect(of(check).interference.tone).toBe(tone);
+      expect(rocketVerdict(all, check, "mm")).toMatchObject({ tone, text: whole });
+    }
+    expect(of(with_({ state: "unavailable" }, [say("RW-W158", "", "The CAD worker is not installed.", "warning")])).fit.detail).toBe("The CAD worker is not installed.");
+  });
+
+  it("are not those of where it was while it is being moved", () => {
+    expect(of(with_(DONE), true)).toMatchObject({ fit: { tone: "wait", text: "Checked once placed" }, interference: { tone: "wait" } });
+    expect(rocketVerdict(all, with_(DONE), "mm", true)).toMatchObject({ tone: "wait" });
+  });
+
+  it("say which comparison was not made, in the whole rocket's line too", () => {
+    const check = with_({ state: "done", meetings: [met("not_checked", { why: "the shape is open" })], fits: [{ a: { component: "carrier" }, tube: "payload_tube", why: "no section" }] });
+    expect(of(check)).toMatchObject({ fit: { tone: "unknown", detail: "In Clear payload tube: no section." }, interference: { tone: "unknown", text: "Not checked with Payload coupler", detail: "the shape is open" } });
+    expect(rocketVerdict(all, check, "mm")).toMatchObject({ tone: "unknown", text: "No interference found, 2 checks not made" });
+  });
+
+  it("carry the part's other findings: tight, covered, thin and too large for the bed", () => {
+    const codes = ["RW-W154", "RW-W155", "RW-W156", "RW-W157"];
+    const check = with_(DONE, [...codes.map((c) => say(c, "/c/carrier", c, "warning")), say("RW-W155", "/c/sled", "another part's", "warning")]);
+    expect(of(check).findings.map((f) => f.code)).toEqual(codes);
+    expect(of(check).fit.tone).toBe("warn");
+  });
+});
+
+describe("the flight numbers", () => {
+  const now = () => ({ mass: base.mass.liftoff, cg: base.mass.cg, stability: base.stability.liftoff });
+  const none = { ops: [], previewCheck: null, delta: null };
+
+  it("stand alone until something is placed", () => {
+    expect(flightNow(base, none, null)).toEqual({ now: now(), before: null });
+    expect(flightRows({ now: now(), before: null }, "mm").every((r) => r.change === undefined)).toBe(true);
+    expect(flightNow(null, none, null)).toBeNull();
+  });
+
+  it("are the draft's beside the saved ones, from the preview or else from the session's own answer", () => {
+    const ops = [{ op: "remove", path: "/c/x" } as const];
+    const moved = { ...base, mass: { ...base.mass, cg: base.mass.cg + 0.0012 } };
+    expect(flightNow(base, { ...none, ops, previewCheck: moved }, null)).toEqual({ now: { ...now(), cg: moved.mass.cg }, before: now() });
+    const delta = { changed: { "mass.liftoff": [base.mass.liftoff, base.mass.liftoff + 0.004] }, new_diagnostics: [], resolved_diagnostics: [] };
+    expect(flightNow(base, { ...none, ops, delta: delta as never }, null)!.now.mass).toBeCloseTo(base.mass.liftoff + 0.004, 9);
+  });
+
+  it("say what the last placement did, only while the rocket is as it left it", () => {
+    const before = { mass: base.mass.liftoff - 0.0045, cg: base.mass.cg - 0.002, stability: base.stability.liftoff + 0.05 };
+    expect(flightNow(base, none, { modelHash: "another", before })!.before).toBeNull();
+    const rows = flightRows(flightNow(base, none, { modelHash: base.model_hash, before })!, "mm");
+    expect(rows.map((r) => r.change)).toEqual(["+4.5 g", "2 mm aft", "−0.05"]);
+  });
+});

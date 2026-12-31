@@ -93,9 +93,20 @@ export async function openPart(page: Page, aux: AuxProject, part: string): Promi
   await page.keyboard.press("Escape");
   if ((await vp<string>(page, "backend")) === "none") return false;
   await page.getByRole("tab", { name: "Parts", exact: true }).click();
-  await page.locator(`[data-testid="parts.tab"][data-part="${part}"]`).click();
+  await clickPart(page, part);
   await shaped(page, part);
   return true;
+}
+
+/** Clicks a part's tab, going along the strip for one it has no room for, as a user does. */
+export async function clickPart(page: Page, part: string): Promise<void> {
+  const tab = page.locator(`[data-testid="parts.tab"][data-part="${part}"]`);
+  await expect(tab).toBeAttached();
+  for (const way of ["before", "after"]) {
+    const arrow = page.locator(`.rw-part-docs__strip .rw-strip__arrow[data-way="${way}"]:enabled`);
+    while (!(await tab.isVisible()) && (await arrow.count()) > 0) await arrow.click();
+  }
+  await tab.click();
 }
 
 export async function shaped(page: Page, part: string): Promise<void> {

@@ -814,6 +814,10 @@ export type Command =
       input: PartPlaceIn;
     }
   | {
+      command: "part_import_body";
+      input: PartImportBodyIn;
+    }
+  | {
       command: "part_help";
       input: PartHelpIn;
     }
@@ -2281,7 +2285,8 @@ export interface ExportFileIn {
   /**
    * A custom part of the project (`part_list`) to export by itself, whether
    * or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
-   * it is flat, where it was drawn, with no component selected. A STEP file has the part's exact surfaces,
+   * it is flat, with no component selected. It is written where it was drawn
+   * unless `placement` is `print`. A STEP file has the part's exact surfaces,
    * also where this build cannot write STEP for components.
    */
   part?: string | null;
@@ -2306,8 +2311,10 @@ export interface ExportFileIn {
    */
   instances?: ExportInstances | null;
   /**
-   * Default `print` for components; a custom part (`part`) is always
-   * written where it was drawn, `design`.
+   * Default `print` for components, `design` for a custom part (`part`):
+   * where it was drawn. `print` lays each body of a custom part on the bed
+   * with the side down that is down (-Z) in the drawing, in an `stl` or a
+   * `3mf`; its `step` file is always `design`.
    */
   placement?: ExportPlacement | null;
   /**
@@ -2332,7 +2339,8 @@ export interface ExportFileIn {
   min_wall?: (string | 0) | null;
   /**
    * Printer bed `[x, y, z]`; a solid larger than it in `print` placement
-   * is reported as a warning. Default `"256 mm"` each way.
+   * is reported as a warning. Default `"256 mm"` each way; for a custom part
+   * (`part`) `bed` of `[cad]` in `rocketwright.toml`, when it is there.
    *
    * @minItems 3
    * @maxItems 3
@@ -4158,6 +4166,18 @@ export interface Param {
 export type ParamValue = boolean | number | string;
 
 /**
+ * How two axes lie to each other, both taken without ends.
+ */
+export interface PartAxes {
+  /**
+   * The shortest distance between them: the spacing when they are parallel,
+   * 0 when they are one line or cross.
+   */
+  distance_mm: number;
+  parallel: boolean;
+}
+
+/**
  * One body in numbers.
  */
 export interface PartBody {
@@ -4189,6 +4209,22 @@ export interface PartBodyChange {
   name: string;
   before?: PartBody | null;
   after?: PartBody | null;
+}
+
+/**
+ * A body that came from a STEP file.
+ */
+export interface PartBodyFile {
+  /**
+   * What a feature names it by: `{"part": "<id>"}`.
+   */
+  id: string;
+  path: string;
+  bytes: number;
+  /**
+   * The parts that are made with it.
+   */
+  used_by?: string[];
 }
 
 /**
@@ -4354,6 +4390,11 @@ export interface PartEntry {
    */
   id: string;
   name: string;
+  /**
+   * The one `part_get` gives: another when the part's document or what it is
+   * built as is another. Absent for `unreadable`.
+   */
+  revision?: string | null;
   /**
    * `current`: built as it is now. `pending`, `building`: changed since; a
    * worker builds it in the background. `failed`: the worker gave up on it.
@@ -4648,12 +4689,46 @@ export interface PartGetOut {
   diagnostics?: Diagnostic[];
 }
 
+/**
+ * The help on one of several topics, as [`PartHelpOut`] has it of one.
+ */
+export interface PartHelpAnswer {
+  topic: string;
+  /**
+   * What it does.
+   */
+  summary: string;
+  /**
+   * More to ask for by name.
+   */
+  topics?: PartHelpTopic[];
+  /**
+   * One line for each field.
+   */
+  fields?: string[];
+  schema?: unknown;
+  /**
+   * What to know of this one beside the `notes` of them all.
+   */
+  notes?: string[];
+  /**
+   * An op to put into `part_edit`.
+   */
+  example?: {
+    [k: string]: unknown | undefined;
+  };
+}
+
 export interface PartHelpIn {
   /**
    * A kind of feature (`extrude`), an op of `part_edit` (`add_feature`), or
    * another topic of the list. Left out: the list.
    */
   topic?: string | null;
+  /**
+   * Several of them in one call: `["sketch", "extrude", "hole"]`.
+   */
+  topics?: string[] | null;
   /**
    * Adds the JSON Schema of the kind or op. It is long and says nothing
    * that `fields` does not; it is for programs that make forms of it.
@@ -4663,7 +4738,8 @@ export interface PartHelpIn {
 
 export interface PartHelpOut {
   /**
-   * What the answer is about; absent for the list.
+   * What the answer is about; absent for the list, and when several topics
+   * were asked for.
    */
   topic?: string | null;
   /**
@@ -4695,7 +4771,8 @@ export interface PartHelpOut {
     [k: string]: unknown | undefined;
   };
   /**
-   * How values and references are written, and what else to know.
+   * How values and references are written, and what else to know; of
+   * several topics, what holds for more than one.
    */
   notes?: string[];
   /**
@@ -4705,6 +4782,10 @@ export interface PartHelpOut {
   example?: {
     [k: string]: unknown | undefined;
   };
+  /**
+   * One for each topic when several were asked for, in that order.
+   */
+  answers?: PartHelpAnswer[];
 }
 
 export interface PartHelpTopic {
@@ -4712,10 +4793,107 @@ export interface PartHelpTopic {
   summary: string;
 }
 
+export interface PartImportBodyIn {
+  /**
+   * The STEP file: absolute, or relative to the project. It is only read.
+   */
+  path: string;
+  /**
+   * What parts call it. Without it, the file's name in lower case with `_`
+   * for whatever an id cannot have.
+   */
+  id?: string | null;
+  /**
+   * Puts the file in the place of another one the project has under this id.
+   * The parts made with that one are then built again.
+   */
+  replace?: boolean;
+  /**
+   * Read the file and say what is in it, and write nothing.
+   */
+  dry_run?: boolean;
+}
+
+/**
+ * Output of every mutating tool (S:86).
+ */
+export interface PartImportBodyOut {
+  /**
+   * What a feature names it by: `{"part": "<id>"}`.
+   */
+  id: string;
+  /**
+   * Where the project keeps the file.
+   */
+  path: string;
+  /**
+   * True when another file had this id before.
+   */
+  replaced: boolean;
+  /**
+   * How many separate solids the file holds.
+   */
+  body_count: number;
+  /**
+   * Each solid, in the order of the file; `label` is what the file calls it.
+   */
+  bodies: PartBody[];
+  /**
+   * Of all of them together.
+   */
+  volume_mm3: number;
+  area_mm2: number;
+  /**
+   * Corners of the box around all of them, in the file's own axes.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  min_mm: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  max_mm: [number, number, number];
+  /**
+   * How many faces lie on each kind of surface: `plane`, `cylinder`, `cone`,
+   * `sphere`, `torus`, `bspline`, `other`. They stay as exact as in the file.
+   */
+  surfaces: {
+    [k: string]: number | undefined;
+  };
+  /**
+   * What the file holds that is not in the solids.
+   */
+  notes?: string[];
+  /**
+   * The parts that are made with it.
+   */
+  used_by?: string[];
+  /**
+   * Recorded step (`None` for dry runs and edits that change nothing, D3).
+   */
+  step?: string | null;
+  model_hash: string;
+  dry_run: boolean;
+  files: FileChange[];
+  delta: CheckDelta;
+  /**
+   * What the change left undone, in words: custom parts it affects that are
+   * not rebuilt yet, so that their numbers read as pending.
+   */
+  warnings?: string[];
+}
+
 export interface PartListIn {}
 
 export interface PartListOut {
   parts: PartEntry[];
+  /**
+   * The STEP files of other programs that parts can be made with
+   * (`part_import_body`), in no list of features.
+   */
+  bodies?: PartBodyFile[];
 }
 
 /**
@@ -4784,7 +4962,8 @@ export interface PartMeasureOut {
    */
   distance_mm?: number | null;
   /**
-   * Between flat faces, straight edges and the axes of round ones, 0 to 90.
+   * Between flat faces, straight edges and the axes of round ones, 0 to 90;
+   * a hole square to a flat face is at 90 to it.
    */
   angle_deg?: number | null;
   /**
@@ -4799,6 +4978,20 @@ export interface PartMeasureOut {
    * Of `a`, when it is a face.
    */
   area_mm2?: number | null;
+  /**
+   * The axis of `a`, when it is a round face or edge.
+   */
+  round?: PartRound | null;
+  /**
+   * The axis of `b`, when that is one.
+   */
+  other_round?: PartRound | null;
+  /**
+   * From axis to axis, as a drawing gives the spacing of two holes, or from
+   * the axis of a round thing to a straight line; `distance_mm` is from wall
+   * to wall.
+   */
+  axes?: PartAxes | null;
   /**
    * The whole part, or the body `a`.
    */
@@ -5289,6 +5482,30 @@ export interface PartRenderOut {
    * What in the picture is not as the part is, and why.
    */
   notes?: string[];
+}
+
+/**
+ * The axis of a hole, a peg or a rim.
+ */
+export interface PartRound {
+  /**
+   * The point of it halfway along the face, or the middle of the rim.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at_mm: [number, number, number];
+  /**
+   * Its direction, of length one. Of the two ways, always the same one.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  along: [number, number, number];
+  /**
+   * Absent where it is not one number, as on a cone.
+   */
+  diameter_mm?: number | null;
 }
 
 /**
@@ -6437,6 +6654,10 @@ export type Response =
   | {
       command: "part_place";
       output: PartPlaceOut;
+    }
+  | {
+      command: "part_import_body";
+      output: PartImportBodyOut;
     }
   | {
       command: "part_help";
@@ -7752,6 +7973,8 @@ export type RwContract =
   | PartRenderOut
   | PartPlaceIn
   | PartPlaceOut
+  | PartImportBodyIn
+  | PartImportBodyOut
   | PartHelpIn
   | PartHelpOut
   | EngineDesignIn

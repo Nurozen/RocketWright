@@ -157,6 +157,7 @@ export const RESULT_SCHEMAS: { [M in RpcMethod]: S } = {
   "part.edit": reg("tools/part_edit.output"),
   "part.measure": reg("tools/part_measure.output"),
   "part.names": reg("tools/part_names.output"),
+  "part.importBody": reg("tools/part_import_body.output"),
   "part.sketch": obj({ part: str, feature: str, solved: jsonObject }),
   "part.help": reg("tools/part_help.output"),
   "part.draft": empty,

@@ -387,6 +387,15 @@ function modelFiles(files: SourceFilesLike): ModelFiles {
   return out;
 }
 
+/** What the sources write for the component `id`, nested tables and all; null when no file has it. Read by what rewrites a whole table and must keep the rest of it. */
+export function componentDoc(files: SourceFilesLike, id: string): Readonly<Record<string, unknown>> | null {
+  for (const { doc } of modelFiles(files).rockets) {
+    const c = doc["c"];
+    if (isDoc(c) && isDoc(c[id])) return c[id];
+  }
+  return null;
+}
+
 /**
  * Everywhere the model names this material: a part's `material` and
  * `line_material`, and a feed-graph tank's wall `material` in an engine's own

@@ -71,6 +71,7 @@ an export, and `rw check` never reports them.
 | `RW-E076` | `part-bad-id` | error | An id in a part document, or the name of its file, is not spelt as ids are. |
 | `RW-E077` | `part-value-range` | error | A number in a part document lies outside the range its field allows. |
 | `RW-E078` | `part-cycle` | error | Parts use one another in a circle, so none of them can be built first. |
+| `RW-E079` | `part-body-unusable` | error | A STEP file cannot be a body that parts are made with: it cannot be read, or a solid in it is missing, open or not sound. |
 | `RW-E080` | `part-unknown` | error | A `part` component names a part document that is not in the project. |
 | `RW-E081` | `part-param-unknown` | error | A `part` component gives a value to a parameter its document does not have. |
 | `RW-E082` | `part-place-cycle` | error | A `part` component is made with a component whose place depends on the part itself. |

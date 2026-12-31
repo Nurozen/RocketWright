@@ -560,8 +560,8 @@ h2 {
   white-space: nowrap;
 }
 
-/* A row of labels with an arrow at each end while it has more than fits, and
-   none of its labels cut: one that does not fit whole is not drawn. */
+/* A row of labels with an arrow at each end while it has more than fits. One
+   that does not fit whole is taken out, and the rest close up (Strip.tsx). */
 .rw-strip {
   display: flex;
   align-items: center;
@@ -597,8 +597,7 @@ h2 {
 }
 
 .rw-strip [data-cut="true"] {
-  opacity: 0;
-  pointer-events: none;
+  display: none;
 }
 
 .rw-history__strip {
@@ -611,7 +610,16 @@ h2 {
 
 .rw-history__strip[data-scrolls="true"] {
   gap: 6px;
-  padding-left: 8px;
+}
+
+/* The arrow is drawn in the row's own padding: whether it is there changes nothing of what the row has room for. */
+.rw-history__strip > .rw-strip__arrow[data-way="before"] {
+  margin-left: -16px;
+}
+
+/* The run of steps reaches from one arrow to the other. */
+.rw-history__strip[data-scrolls="true"] .rw-step__link {
+  max-width: none;
 }
 
 .rw-history__steps::-webkit-scrollbar {
@@ -1167,6 +1175,14 @@ button:disabled {
 /* Components has no toolbar row: the editor runs down to a taller history strip (regions.json 02). */
 .rw-shell[data-page="components"] {
   --rw-history-h: 123px;
+}
+
+/* A short window has no height for the empty band under the steps: the work area and the rail take it.
+   Results keeps its own, where its runs are. */
+@media (max-height: 919.98px) {
+  .rw-shell:not([data-page="results"]) {
+    --rw-history-h: var(--rw-history-row-h);
+  }
 }
 
 /* The static shell's agent pane picture (no server; `chat/placeholder.ts`, D19). */

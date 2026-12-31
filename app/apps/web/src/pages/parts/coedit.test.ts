@@ -89,7 +89,7 @@ describe("in words", () => {
   it("measures what was expected, in the project's units", () => {
     const expect_ = { bodies: 2, size_mm: [40, 40, 4], min_mm: [-10, 0, 0] } as never;
     expect(expectedText(expect_, "mm")).toBe("2 bodies · 40 × 40 × 4 mm · from (-10, 0, 0) mm");
-    expect(measuredText(numbers, expect_, "mm")).toBe("2 bodies · 6400 mm³ · 40 × 40 × 4 mm · from (-10, 0, 0) mm");
+    expect(measuredText(numbers, expect_, "mm")).toBe("2 bodies · 6,400 mm³ · 40 × 40 × 4 mm · from (-10, 0, 0) mm");
     expect(expectedText({ volume_mm3: 6400 }, "cm")).toBe("about 6.4 cm³");
     expect(measuredText({ ...(numbers as object), bodies: 0 } as never, null, "mm")).toBe("0 bodies");
   });

@@ -105,9 +105,9 @@ never a part document.
 - **A header for each document**: its name, which a component that places the part
   goes by when it has none of its own (`EvalComponent.name`), its two hashes, the default of each
   parameter as an expression, and `uses`, everything else its shape depends on:
-  rocket expressions its features read, `component:<id>`, `part:<id>` and
-  `font:<path>#<digest>`. `PartDoc::lock_header` makes it, but for the fonts, whose
-  digests the session adds (`refreshed`). What only a parameter's default reads is not
+  rocket expressions its features read, `component:<id>`, `part:<id>`,
+  `body:<id>@<digest>` and `font:<path>#<digest>`. `PartDoc::lock_header` makes it, but
+  for the last two, whose digests the session adds (`refreshed`). What only a parameter's default reads is not
   in `uses`; the value of the parameter tells.
 - **A row for each set of values** in use, the document's own and those each
   component gives it: bodies, volume, area, centre,
@@ -145,7 +145,7 @@ the project, `lib/fonts/<name>.ttf` or `.otf`, named by its path. The file is a
 library file like a motor: listed by `library_search` (`kind` font), pinned in
 `[lib.sha256]`, and not used when its hash is another one. Its bytes go to the worker
 in the payload of every request about a part that names it (`MadeWith.fonts`,
-`SolveSketch.fonts`; `PartCache::request` puts them there), and its digest is in the
+`SolveSketch.fonts`), the way those of a STEP file do, and its digest is in the
 key. The adapter (`cad/crates/rw-cad/src/fonts.rs`) refuses every other name, and a
 letter the font does not have: the kernel would take one from the computer, and the
 part would come out differently on the next.
@@ -259,7 +259,10 @@ caller is told is made from the definitions here and never written twice:
   from its row of the feature table, the fields of an op from its Rust type, and
   an example (`document/example.rs`) that a test applies. A model reads it at
   every use, so a test keeps each topic under 6,000 characters: what few uses
-  need goes under a topic of its own (`MORE`). `schema: true` adds the JSON
+  need goes under a topic of its own (`MORE`). `topics` takes several in one
+  call; a note that holds for more than one of them is then in the top `notes`,
+  once, so keep a note that several kinds share word for word the same.
+  `schema: true` adds the JSON
   Schema, which the app server asks for because the dialogs are made from it.
 - Names and labels come from the worker. A command compares them and returns
   them; it never takes one apart.
@@ -363,13 +366,21 @@ caller has to know beyond the types.
   its features fails, so does the feature that uses it, because what is left of a
   part is not the part that was meant.
   - A file, and a font of a text likewise, goes in the payload of every request
-    about a part made with it, not in the message: `Call::files` gives the order, `BodyFile::new` the digest that
-    belongs in the build's key. The worker keeps what it read by that digest.
+    about a part made with it, not in the message: `Call::files` gives the order,
+    `BodyFile::new` the digest that belongs in the build's key. The worker keeps
+    what it read by that digest. Every request is made with `PartCache::request`,
+    which puts the files there: the worker refuses one that comes without a file
+    it names.
   - A face of a used part keeps the name it has there, `f7:clip/f2:side:c1`. A
     file has no history, so a face of it is named after its kind, its place and
     its size, `f7:battery/plane 1a2b3c4d`: in a new version of the file the faces
     that stayed keep their names, and a reference to one that moved is lost rather
     than given to its neighbour.
+  - In a project the file is `lib/bodies/<id>.step`, a source like the documents
+    ([project-session.md](project-session.md)). `PartDoc::lock_header` cannot tell
+    a body from a part, so the session's `refreshed` writes `body:<id>@<digest>`
+    in `uses` where a part is not there and a file is. That puts the contents in
+    the key without giving the file to an evaluator, in the browser or here.
   - A `transform` whose `bodies` name a part leaves a copy of it as a body of its
     own, moved and turned as the transform says. A `projected` entity whose `from`
     is a flat face, of the part or of a component, takes the whole outline of it,
@@ -518,6 +529,19 @@ one step of the history.
   box is never capped, and no thumbnail is kept of it. A face's look is a
   material group of the body's one mesh, which stays the closed solid a cut
   needs; a still's cut keeps the groups and adds the cap's.
+- **Night** (Assembly, `viewport/night.ts`) is a render pipeline of its own over
+  the same scene; the studio's is not touched, and what the two share (the
+  lights, the environment, the strength of `emission`) is set when the look
+  changes and put back as it was. An emitting face lights what is round it with
+  one area light a copy of its part, hung from the part's mesh. The glow is
+  drawn in a pass of its own, with opaque parts only: a clear part is drawn
+  over what is inside it, so in the scene's own pass there is no emission left
+  where the lights in a clear tube are. Look and brightness are the window's
+  (`ui.look`, `ui.brightness`), never the project's.
+- **A clear part drawn small** (a thumbnail) must not disturb the view: three
+  keeps what is behind a clear part once for each target, but all at one size.
+  `render/glassTargets.ts` gives each its own. Without it the view stops at the
+  last frame it drew, with "Destroyed texture used in a submit" in the console.
 - **The rocket's section** (Assembly) has the same position bar. The store keeps
   a share, -1 to 1, of how far the visible parts reach from the centre line, so
   it holds when the rocket changes. Each `AssemblyModel` owns its plane.
@@ -527,9 +551,13 @@ one step of the history.
   places one stands for it, with the document's own values. The rocket's hash
   says nothing of a part that no component places, so a dry run of a part is
   asked again after each step of the history; the approval is what guards the
-  write. `export.preview` refuses a part, so `partPreviews.ts` answers it from
-  the worker's meshes. The panel has no placement, bed or wall for a part: the
-  engine writes it where it was drawn and checks neither.
+  write. The engine lays a part on the bed when asked (`placement: print`, for
+  meshes; the worker writes the STEP, and it moves nothing) and compares it with
+  `bed`, or with the one of `[cad]`. It chooses no side to print on: down is
+  down in the drawing. `export_preview` answers for a part as for components
+  (`session/parts/preview.rs`) and files no row for it. The panel does not offer
+  the placement and the bed yet, and `partPreviews.ts` still draws the preview
+  from the worker's meshes, which are where the part was drawn.
 
 The Playwright specs `app/e2e/parts-*.spec.ts` and
 `fabricate-parts-electron.spec.ts` run with the stand-in worker that
@@ -541,3 +569,27 @@ real worker. `featureDefs.json`, which the unit tests build their forms from, is
 `part_help`'s answer for the kinds whose forms they try. The test
 `the_page_tests_have_the_forms_as_they_are` compares the two, and with
 `RW_BLESS=1` writes the file again.
+
+On the Assembly page (`app/apps/web/src/pages/assembly/`):
+
+- **Placement** (`placement.ts`) is read from the sources, not from the
+  evaluated model, so an expression survives being looked at. It writes
+  `attach` alone where that says the same, and a `mount` beside it otherwise.
+  What a mounted part is attached to decides what it is inside of, so it
+  follows from what it is mounted on (`hostAnchor`).
+- **What can be picked** (`viewport/mates.ts`): the computed frames of every
+  component (ends, middle, axis, bore, outside) and the mate frames of placed
+  parts. Each frame has to lie where the model puts a part mounted on it; the
+  tests compare the two. The session gives the app no faces of the other
+  components, so a click on a surface means the frame it belongs to. A mount on
+  a named face is shown and kept.
+- **Nothing is written** until the tick: the edits are one draft, and one step.
+  Undo with the panel open takes the draft away and nothing else. A placement
+  the model cannot be worked out with is refused.
+- **Interference and fit** are the check's `solids`, which a dry run does not
+  have. While a part is being moved the page says that they are to come, and
+  never repeats those of where the part was. `pending` and `unavailable` are
+  said too: neither is a pass.
+- **Mass, centre of gravity and stability** come from the preview of the draft,
+  or from the dry run where the preview has none. The change a placement made
+  stays in the status line until the rocket changes again (`ui.placed`).

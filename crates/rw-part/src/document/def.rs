@@ -138,7 +138,7 @@ impl RefKind {
             RefKind::SketchCurve => "a sketch's id and a curve in it, as `f1/l3`",
             RefKind::Feature => "id of a feature",
             RefKind::Component => "id of a component of the rocket",
-            RefKind::Part => "id of another part of the project",
+            RefKind::Part => "id of another part or imported body",
         }
     }
 }
@@ -783,7 +783,10 @@ static HOLE: FeatureDef = FeatureDef {
             "extent",
             "Extent",
             &[
-                opt("through_all", "Past everything it meets."),
+                opt(
+                    "through_all",
+                    "Past everything it meets, one way unless both_sides is set.",
+                ),
                 opt("blind", "A depth from the mouth."),
                 opt("up_to_face", "As far as a face or plane."),
             ],
@@ -1050,7 +1053,7 @@ static BOOLEAN: FeatureDef = FeatureDef {
             &[RefKind::Body, RefKind::Component, RefKind::Part],
             1,
             None,
-            "The bodies to combine with it. A component of the rocket stands for its shape where it sits in the rocket: x runs aft from the nose tip along the axis, so draw what it is to meet there. Another part stands for its shape at its own default values, laid over this part's coordinates.",
+            "The bodies to combine with it. A component of the rocket stands for its shape where it sits in the rocket: x runs aft from the nose tip along the axis, so draw what it is to meet there. Another part, or an imported body by its id, stands for its shape laid over this part's coordinates: a part at its own default values, a body where its file has it.",
         ),
         switch(
             "keep_tools",

@@ -25,7 +25,12 @@ import { UndrawnParts, undrawnAttrs } from "./UndrawnParts.tsx";
 import { SECTION_AT_MAX, type AssemblyModel } from "./scene.ts";
 import { ASSEMBLY_SPACING } from "./explode.ts";
 import { StillPanel } from "./StillPanel.tsx";
-import { SectionBar } from "./SectionBar.tsx";
+import { SECTION_BAR_HEIGHT, SectionBar } from "./SectionBar.tsx";
+import { BrightnessBar, LOOK_SWITCH, LookSwitch } from "./LookControls.tsx";
+import { NIGHT_BACKDROP, NIGHT_BRIGHTNESS, type Look } from "./look.ts";
+import { isLit } from "./night.ts";
+import { mateUnder, type MateFrame, type MateTarget } from "./mates.ts";
+import { MATE_AXIS, mateFrame, MateMark, mateOnScreen, StationMark, stationsOnScreen, type MateOnScreen, type MatePick, type Station, type StationOnScreen } from "./PlacementMarks.tsx";
 import type { StencilCapStats } from "../render/section.ts";
 import type { ViewPose } from "./views.ts";
 
@@ -72,12 +77,18 @@ export interface AssemblyViewportProps {
   shadowRadius?: (model: AssemblyModel) => number;
   /** Moves the section plane; with it the plane's controls show while the section is on. */
   onSectionAt?: ((at: number) => void) | undefined;
+  /** Changes the look, or how bright the rocket's lights are drawn; with it a rocket with lights has the controls for both. */
+  onLook?: ((v: { look?: Look; brightness?: number }) => void) | undefined;
   /** How far the plane is from the centre line, in the page's units (default mm). */
   formatLength?: ((metres: number) => string) | undefined;
   /** The page's fit margins (default the assembly's, with label room on the right). */
   fitMargin?: FitMargin;
   /** Draw the studio light pool under the model (default: the meshed assembly only). */
   lightPool?: boolean;
+  /** Where a custom part is being placed: its mark, and while `armed` the next click names what it goes on. */
+  mate?: MatePick | null | undefined;
+  /** Points along the rocket marked under it (centre of gravity, centre of pressure). */
+  stations?: readonly Station[] | undefined;
 }
 
 export interface ViewportProbeApi {
@@ -85,6 +96,8 @@ export interface ViewportProbeApi {
   pickAt(clientX: number, clientY: number): string | null;
   /** A client point whose pick returns `id`, or null when the part is not pickable. */
   pointFor(id: string): { x: number; y: number } | null;
+  /** What a click here would place a part on, while the Placement panel waits for one. */
+  mateAt(clientX: number, clientY: number): MateTarget | null;
   /** World offset of a part's node (explode), or null. */
   partOffset(id: string): [number, number, number] | null;
   /** Assembled bounds of a part in the body frame (m, x aft), or null when it is not drawn. */
@@ -101,6 +114,8 @@ export interface ViewportProbeApi {
   /** Parts drawn with the teal selection outline. */
   outlined(): string[];
   shadowsOn(): boolean;
+  /** The look on screen, and how many lights the rocket has in it. */
+  look(): { look: Look; lamps: number };
   /** Whether the section clipping group is active. */
   sectionOn(): boolean;
   backend(): RenderBackend;
@@ -110,6 +125,8 @@ export interface ViewportProbeApi {
   probeOutput(): Promise<OutputProbe | null>;
   /** The broker's `viewport_render` capture (PNG base64 of the tone-mapped canvas over the vignette). */
   capture(width?: number, height?: number): { png_base64: string; width: number; height: number };
+  /** `capture` in a frame of its own, so what changed since the last frame is in the picture. */
+  captureFresh(width?: number, height?: number): Promise<{ png_base64: string; width: number; height: number }>;
   /** The exploded-view tween (M3.2): shown factor, target, running, pinned, normalised time. */
   explodeAnim(): ExplodeAnimState;
   /**
@@ -169,11 +186,21 @@ interface Overlay {
   anim: ExplodeAnimState | null;
   /** The studio light pool under the model (backdrop layer), or null. */
   pool: PoolScreen | null;
+  mate: MateOnScreen | null;
+  stations: StationOnScreen[];
 }
+
+/** The label of the frame a part is being placed on; no component can have this id. */
+const MATE_LABEL = ":mate";
+
+
+const NO_STATIONS: readonly Station[] = [];
 
 interface Insets {
   right: number;
   height: number | undefined;
+  /** The switch between Studio and Night is shown. */
+  look: boolean;
 }
 
 /** Where the plane is, in words: on the rocket's centre line, or how far in front of it or behind it. */
@@ -182,14 +209,21 @@ export function sectionText(at: number, depth: number, format: (m: number) => st
   return `${format(Math.abs(at) * depth)} ${at > 0 ? "in front" : "behind"}`;
 }
 
+/** Where the switch of looks ends, from the view's right edge: beside the gizmo. */
+const lookRight = (insetRight: number): number => insetRight + GIZMO_GAP + GIZMO_SIZE + 14;
+
 /** Screen keep-outs (viewport px): the inspector strip and the gizmo beside it. */
 function occludersFor(w: number, h: number, inset: Insets, sectionBar = false): Rect[] {
   // The gizmo and the Render still button under it (M3.4).
   const out: Rect[] = [{ x: w - inset.right - GIZMO_GAP - GIZMO_SIZE - 8, y: 0, w: GIZMO_GAP + GIZMO_SIZE + 8, h: GIZMO_SIZE + 56 }];
-  if (sectionBar) out.push({ x: 0, y: h - 62, w: w - inset.right, h: 62 });
+  if (inset.look) out.push({ x: w - lookRight(inset.right) - LOOK_SWITCH.w, y: 0, w: LOOK_SWITCH.w, h: LOOK_SWITCH.h + 12 });
+  if (sectionBar) out.push({ x: 0, y: h - SECTION_BAR_HEIGHT, w: w - inset.right, h: SECTION_BAR_HEIGHT });
   if (inset.right > 0) out.push({ x: w - inset.right - 8, y: 0, w: inset.right + 8, h: Math.min(h, inset.height ?? h) });
   return out;
 }
+
+/** While a part is placed the rocket lies low, under the panel, and must stay clear of the section's controls below it. */
+const barInTheWay = ({ mate, state }: { mate: MatePick | null | undefined; state: EngineState }): boolean => mate != null && state.section;
 
 export function AssemblyViewport({
   state,
@@ -212,7 +246,10 @@ export function AssemblyViewport({
   lightPool,
   shadowRadius,
   onSectionAt,
+  onLook,
   formatLength,
+  mate = null,
+  stations = NO_STATIONS,
 }: AssemblyViewportProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -223,15 +260,20 @@ export function AssemblyViewport({
   /** `modelKey` of the GLB on screen (Compare: Old>New hashes). */
   const [loadedKey, setLoadedKey] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [overlay, setOverlay] = useState<Overlay>({ labels: [], gizmo: [], axis: [], anim: null, pool: null });
+  const [overlay, setOverlay] = useState<Overlay>({ labels: [], gizmo: [], axis: [], anim: null, pool: null, mate: null, stations: [] });
+  const [over, setOver] = useState<{ target: MateTarget; x: number; y: number } | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [stillOpen, setStillOpen] = useState(false);
   const [undrawn, setUndrawn] = useState<UndrawnPart[]>([]);
   const [reload, setReload] = useState(0);
   const pool = lightPool ?? buildModel === undefined;
-  const live = useRef({ state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool });
-  live.current = { state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool };
-  const insets = (): Insets => ({ right: live.current.insetRight, height: live.current.measureInsetHeight?.() });
+  const lit = useMemo(() => isLit(model), [model]);
+  const night = lit && state.look === "night";
+  // The Placement panel takes the room, and is about where a part is.
+  const looks = lit && onLook !== undefined && mate == null;
+  const live = useRef({ state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool, mate, stations, looks });
+  live.current = { state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool, mate, stations, looks };
+  const insets = (): Insets => ({ right: live.current.insetRight, height: live.current.measureInsetHeight?.(), look: live.current.looks });
 
   const componentNames = useMemo(() => new Map((evaluated?.components ?? []).map((c) => [c.id, c.name])), [evaluated]);
   const names = labelNames ?? componentNames;
@@ -253,10 +295,10 @@ export function AssemblyViewport({
     let alive = true;
     const relayout = () => {
       if (!alive) return;
-      setOverlay(computeOverlay(engine, live.current.state, namesRef.current, insets(), live.current.labelOnly, live.current.pool, live.current.buildModel === undefined));
+      setOverlay(computeOverlay(engine, live.current.state, namesRef.current, insets(), live.current.labelOnly, live.current.pool, live.current.buildModel === undefined, mateFrame(live.current.mate, live.current.evaluated), live.current.stations));
     };
     const fit = (w: number, h: number) => {
-      engine.setOccluders(occludersFor(w, h, insets()));
+      engine.setOccluders(occludersFor(w, h, insets(), barInTheWay(live.current)));
       engine.resize(w, h, live.current.insetRight);
       setSize({ w, h });
     };
@@ -269,7 +311,7 @@ export function AssemblyViewport({
     const r0 = wrap.getBoundingClientRect();
     fit(r0.width, r0.height);
     void engine.init().then((b) => alive && setBackend(b));
-    window.__rwViewport = probeApi(engine, canvas);
+    window.__rwViewport = probeApi(engine, canvas, (x, y) => mateUnder(engine, x, y, live.current.evaluated?.components ?? [], live.current.mate?.skip ?? new Set()));
     // The broker host (agent viewport_render / set_camera) drives this engine.
     const ctrl: ViewportController = {
       ready: () => engine.model !== null && engine.backend !== "pending",
@@ -344,18 +386,34 @@ export function AssemblyViewport({
     const e = engineRef.current;
     if (!e) return;
     const { w, h } = e.viewSize();
-    e.setOccluders(occludersFor(w, h, insets()));
+    e.setOccluders(occludersFor(w, h, insets(), barInTheWay(live.current)));
     e.setState(state);
-  }, [state, model]);
+  }, [state, model, looks]);
 
   useEffect(() => {
     const e = engineRef.current;
     const wrap = wrapRef.current;
     if (!e || !wrap) return;
     const r = wrap.getBoundingClientRect();
-    e.setOccluders(occludersFor(r.width, r.height, insets()));
+    e.setOccluders(occludersFor(r.width, r.height, insets(), barInTheWay(live.current)));
     e.resize(r.width, r.height, insetRight);
   }, [insetRight]);
+
+  // The marks are drawn with a frame of the scene, and a change of theirs moves nothing in it.
+  const markKey = `${mate?.on?.component ?? ""}.${mate?.on?.frame ?? ""}|${stations.map((s) => `${s.id}:${s.x}:${s.was ?? ""}`).join()}`;
+  useEffect(() => engineRef.current?.invalidate(), [markKey]);
+  const armed = mate?.armed === true;
+  useEffect(() => setOver(null), [armed]);
+
+  const under = (ev: ReactPointerEvent<HTMLCanvasElement>): { target: MateTarget; x: number; y: number } | null => {
+    const { mate: m, evaluated: e } = live.current;
+    const engine = engineRef.current;
+    if (engine === null || m == null || e === null) return null;
+    const r = ev.currentTarget.getBoundingClientRect();
+    const [x, y] = [ev.clientX - r.left, ev.clientY - r.top];
+    const target = mateUnder(engine, x, y, e.components, m.skip);
+    return target === null ? null : { target, x, y };
+  };
 
   const down = useRef<{ x: number; y: number } | null>(null);
   const onPointerDown = (ev: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -368,6 +426,12 @@ export function AssemblyViewport({
     const engine = engineRef.current;
     const canvas = canvasRef.current;
     if (!engine || !canvas) return;
+    if (live.current.mate?.armed === true) {
+      // The click is for the panel that asked: the selection stays as it is.
+      const found = under(ev);
+      if (found !== null) live.current.mate.onPick(found.target);
+      return;
+    }
     const r = canvas.getBoundingClientRect();
     live.current.onPick?.(engine.pickAt(ev.clientX - r.left, ev.clientY - r.top));
   };
@@ -388,6 +452,8 @@ export function AssemblyViewport({
       data-section-at={state.section ? (state.sectionAt ?? 0).toFixed(3) : undefined}
       data-internals={String(state.showInternals)}
       data-shadows={String(state.shadows)}
+      data-look={night ? "night" : "studio"}
+      style={night ? { ["--rw-bg-viewport-top" as string]: NIGHT_BACKDROP[0], ["--rw-bg-viewport-bottom" as string]: NIGHT_BACKDROP[1] } : undefined}
       data-selected={state.selected.join(",")}
       data-hidden={[...state.hidden].sort().join(",")}
       data-glb-source={source ?? ""}
@@ -423,6 +489,9 @@ export function AssemblyViewport({
         aria-label={ariaLabel}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
+        data-armed={armed ? "true" : undefined}
+        onPointerMove={armed ? (ev) => ev.buttons === 0 && setOver(under(ev)) : undefined}
+        onPointerLeave={armed ? () => setOver(null) : undefined}
       />
       <svg className="rw-asm-leaders" width={size.w} height={size.h} aria-hidden>
         {overlay.axis.map(([x1, y1, x2, y2], i) => (
@@ -432,18 +501,38 @@ export function AssemblyViewport({
           <polyline
             key={l.id}
             className="rw-asm-leader"
-            data-selected={selected.has(l.id) ? "true" : undefined}
+            data-selected={selected.has(l.id) || l.id === MATE_LABEL ? "true" : undefined}
             points={`${l.start[0]},${l.start[1]} ${l.elbow[0]},${l.elbow[1]} ${l.end[0]},${l.end[1]}`}
           />
         ))}
         {overlay.labels.map((l) => (
           <circle key={`${l.id}-dot`} className="rw-asm-leader__dot" cx={l.start[0]} cy={l.start[1]} r={1.6} />
         ))}
+        {overlay.mate !== null && <MateMark mate={overlay.mate} />}
+        {overlay.stations.map((s) => (
+          <StationMark key={s.id} station={s} />
+        ))}
       </svg>
+      {overlay.stations.map((s) => (
+        <span key={s.id} className="rw-asm-station" data-testid="vp.station" data-station={s.id} data-moved={s.was !== null ? "true" : undefined} style={{ left: s.x, top: s.y + 13 }}>
+          {s.label}
+        </span>
+      ))}
+      {armed && over !== null && (
+        <span className="rw-asm-mate-tip" data-testid="vp.mate-tip" role="status" style={over.x > size.w - insetRight - 220 ? { right: size.w - over.x + 12, top: over.y + 14 } : { left: over.x + 12, top: over.y + 14 }}>
+          {live.current.mate?.words(over.target)}
+        </span>
+      )}
       {overlay.labels.map((l) => {
         // The leader enters the box at its near end; the `@` slot is at the far end.
         const near = l.end[0] <= l.box.x + 1;
         const textX = near ? l.box.x : l.box.x + l.accessory;
+        if (l.id === MATE_LABEL)
+          return (
+            <span key={l.id} className="rw-asm-label rw-asm-label--mate" data-testid="vp.mate-label" style={{ left: textX, top: l.box.y, width: l.box.w, height: l.box.h, textAlign: near ? "left" : "right" }}>
+              {l.text}
+            </span>
+          );
         return (
           <button
             key={l.id}
@@ -497,7 +586,10 @@ export function AssemblyViewport({
           onCentre={() => onSectionAt(0)}
         />
       )}
-      {backend === "webgpu" && model !== null && (
+      {looks && <LookSwitch look={night ? "night" : "studio"} right={lookRight(insetRight)} onLook={(look) => onLook({ look })} />}
+      {looks && night && <BrightnessBar value={state.brightness ?? NIGHT_BRIGHTNESS} insetRight={insetRight} raised={state.section && onSectionAt !== undefined} onChange={(brightness) => onLook({ brightness })} />}
+      {/* A still is traced in the studio's light. */}
+      {backend === "webgpu" && model !== null && !night && (
         <button
           type="button"
           className="rw-asm-still"
@@ -514,7 +606,7 @@ export function AssemblyViewport({
           </svg>
         </button>
       )}
-      {stillOpen && engineRef.current !== null && (
+      {stillOpen && !night && engineRef.current !== null && (
         <StillPanel
           width={Math.round(size.w)}
           height={Math.round(size.h)}
@@ -555,7 +647,7 @@ function AxisGizmo({ axes, right, view }: { axes: GizmoAxis[]; right: number; vi
 }
 
 /** `pool`: draw the studio light pool; `assembly`: the meshed assembly (labels spread evenly), else a page's own scene. */
-function computeOverlay(engine: ViewportEngine, state: EngineState, names: ReadonlyMap<string, string>, inset: Insets, only: ReadonlySet<string> | null, pool: boolean, assembly: boolean): Overlay {
+function computeOverlay(engine: ViewportEngine, state: EngineState, names: ReadonlyMap<string, string>, inset: Insets, only: ReadonlySet<string> | null, pool: boolean, assembly: boolean, mate: MateFrame | null, stations: readonly Station[]): Overlay {
   const parts = engine.model ? engine.screenParts() : [];
   // Internal parts are labelled once they are visible: pulled out, x-rayed, or cut open.
   const showInternal = state.explode >= INTERNAL_LABEL_EXPLODE || state.showInternals || state.section;
@@ -563,17 +655,24 @@ function computeOverlay(engine: ViewportEngine, state: EngineState, names: Reado
   const anchors = parts
     .filter((p) => (only === null ? showInternal || !engine.model?.parts.get(p.id)?.internal : only.has(p.id)))
     .map((p) => ({ id: p.id, text: names.get(p.id) ?? p.id, x: p.x, y: p.y, r: p.r, order: p.order, accessory: selected.has(p.id) ? MENTION_SLOT : 0 }));
+  const mark = mate === null || engine.model === null ? null : mateOnScreen(engine, mate);
+  // First, so that it is the one with room: the rest are named in the tree as well.
+  if (mark !== null) anchors.push({ id: MATE_LABEL, text: "Mate", x: mark.x, y: mark.y, r: MATE_AXIS / 2, order: -1, accessory: 0 });
   const axis = engine.axisOnScreen();
   // Labels alternate sides of the axis, starting up-right (concept 01).
   let normal: [number, number] = axis[0] === 0 && axis[1] === 0 ? [0.6, -0.8] : [axis[1], -axis[0]];
   if (normal[0] < 0 || (normal[0] === 0 && normal[1] > 0)) normal = [-normal[0], -normal[1]];
   const { w, h } = engine.viewSize();
   // The meshed assembly spreads its labels evenly along the diagonal on one side (concept 01).
-  const labels = layoutLabels(anchors, { width: w, height: h, charWidth: LABEL_CHAR_WIDTH, normal, avoid: occludersFor(w, h, inset, state.section), obstacles: engine.partFootprints(16), spread: assembly ? "even" : "alternate" });
-  return { labels, gizmo: gizmoAxes(engine.basis(), GIZMO_SIZE), axis: engine.axisGaps(), anim: engine.explodeAnimState(), pool: pool ? engine.poolOnScreen() : null };
+  const under = engine.model === null ? [] : stationsOnScreen(engine, stations, h - (state.section ? SECTION_BAR_HEIGHT : 0) - 34);
+  const avoid = [...occludersFor(w, h, inset, state.section), ...under.map((s) => ({ x: s.x - 20, y: s.y - 14, w: 40, h: 46 }))];
+  const placedLabels = layoutLabels(anchors, { width: w, height: h, charWidth: LABEL_CHAR_WIDTH, normal, avoid, obstacles: engine.partFootprints(16), spread: assembly ? "even" : "alternate" });
+  // Under a panel there is little room beside the rocket: a name that fits nowhere is left out, except the chosen part's.
+  const labels = mate === null ? placedLabels : placedLabels.filter((l) => !l.collided || selected.has(l.id));
+  return { labels, gizmo: gizmoAxes(engine.basis(), GIZMO_SIZE), axis: engine.axisGaps(), anim: engine.explodeAnimState(), pool: pool ? engine.poolOnScreen() : null, mate: mark, stations: under };
 }
 
-function probeApi(engine: ViewportEngine, canvas: HTMLCanvasElement): ViewportProbeApi {
+function probeApi(engine: ViewportEngine, canvas: HTMLCanvasElement, mateAt: (x: number, y: number) => MateTarget | null): ViewportProbeApi {
   const local = (x: number, y: number) => {
     const r = canvas.getBoundingClientRect();
     return { x: x - r.left, y: y - r.top, r };
@@ -582,6 +681,10 @@ function probeApi(engine: ViewportEngine, canvas: HTMLCanvasElement): ViewportPr
     pickAt(clientX, clientY) {
       const p = local(clientX, clientY);
       return engine.pickAt(p.x, p.y);
+    },
+    mateAt(clientX, clientY) {
+      const p = local(clientX, clientY);
+      return mateAt(p.x, p.y);
     },
     pointFor(id) {
       const m = engine.model;
@@ -636,11 +739,13 @@ function probeApi(engine: ViewportEngine, canvas: HTMLCanvasElement): ViewportPr
     },
     outlined: () => engine.outlinedParts(),
     shadowsOn: () => engine.shadowsOn(),
+    look: () => ({ look: engine.look(), lamps: engine.lamps() }),
     sectionOn: () => engine.model?.root.enabled ?? false,
     backend: () => engine.backend,
     detail: () => [...(engine.model?.detailReport ?? [])],
     probeOutput: () => engine.probeOutput(),
     capture: (w, h) => engine.capturePng(w, h),
+    captureFresh: (w, h) => engine.captureFresh(w, h),
     explodeAnim: () => engine.explodeAnimState(),
     seekExplode: (t) => engine.seekExplode(t),
     axisOnScreen: () => engine.axisOnScreen(),

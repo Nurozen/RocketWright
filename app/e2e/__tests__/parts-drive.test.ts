@@ -43,7 +43,8 @@ describe("a Parts drive", () => {
       state: "failed",
       refs: ["Outer top edge of the right wall"],
       fields: [{ name: "radius", value: "1.5 mm" }],
-      said: "Too large for Battery walls, 2 mm thick. It builds at 0.999 mm.",
+      said: "Too large: “Wall tops, inside” leaves 1 mm of the top face. Use 0.999 mm, which builds",
+      tag: "R 0.999 mm",
       preview: true,
       notApplied: "Preview at 0.999 mm · not applied",
     };
@@ -54,6 +55,7 @@ describe("a Parts drive", () => {
       [{ refs: ["f135:side:l80|f135:end"] }, "not in words"],
       [{ refs: ["An edge"] }, "not in words"],
       [{ said: "It could not be built." }, "the dialog says It could not be built."],
+      [{ tag: "R 1.5 mm" }, 'the tag on the model says "R 1.5 mm"'],
       [{ preview: false }, "not applied"],
       [{ notApplied: "Preview · not applied" }, "not which size it shows"],
     ];
@@ -65,7 +67,7 @@ describe("a Parts drive", () => {
       { title: "Move the wire hole", agent: false },
       { title: "Cut four flats", agent: true },
     ];
-    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body" } }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you", section: "Section of Light carrier, across X" };
+    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body" } }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you" };
     const need = { marked: ["Flats"], steps, changed: "Wire hole position" };
     expect(() => requireAgentWork(work, need)).not.toThrow();
     const wrong: [Partial<AgentWork>, string][] = [
@@ -76,7 +78,6 @@ describe("a Parts drive", () => {
       [{ cards: [{ title: "Cut four flats", rows: { measured: "1 body" } }] }, "does not say what was expected"],
       [{ picked: "" }, "not that Wire hole position was picked up"],
       [{ yours: "" }, "marked on the model as the person's change is nothing"],
-      [{ section: "" }, "no picture of the section"],
     ];
     for (const [change, says] of wrong) expect(() => requireAgentWork({ ...work, ...change }, need), says).toThrow(says);
   });

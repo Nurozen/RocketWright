@@ -9,9 +9,10 @@
 - Sources: `rocketwright.toml`, `*.rw.toml`/`*.rw.json` outside `lib/`, `runs/`,
   `renders/`, `artifacts/`, and hidden directories (depth <= 4). `parts/*.rw.toml`
   merge by `include`. `parts/<id>.part.toml` (a custom part, [part-documents.md](part-documents.md))
-  and `parts/parts.lock.toml` are sources too. `artifacts/` is where agents keep planning and scratch files.
+  and `parts/parts.lock.toml` are sources too, and so is `lib/bodies/<id>.step`, the STEP
+  file of a solid that parts are made with. `artifacts/` is where agents keep planning and scratch files.
 - `rw_model::source::source_kind` is the one rule for what a path holds: a
-  document of the rocket, a part document, or the part lock. Discovery, export
+  document of the rocket, a part document, the part lock, or a body. Discovery, export
   protection, `project_validate`, `rw fmt`, the store and the WASM source filter
   all ask it. A new kind of source file is a new variant there.
 - Library: `lib/components/*.rw.toml`, `lib/materials/*.rw.toml`, `lib/motors/*.eng|*.rse`,
@@ -19,6 +20,12 @@
   `rocketwright.toml [lib.sha256]` pins each file:
   - mismatch, or a recorded file missing: `RW-E006 lib-hash` (error; the file is not used);
   - file with no recorded hash: `RW-W003 lib-unrecorded` (warning; used).
+- `lib/bodies/` is under `lib/` and is no library: a part refers to a body by its
+  contents, so as a source it is watched, undone, copied before an agent's turn and
+  counted in `project_revision`, and `[lib.sha256]` does not pin it. The lock has the
+  digest instead (`uses` of a part). A file whose name is no id is reported like a
+  badly named part. `Session::files` and the `inputs` of a report leave bodies out:
+  what reads those takes documents of a few kilobytes.
 - Library materials merge into evaluation as defaults (project definitions win).
   Component presets and motors are search-only (`library_search`, `library_show`).
   A font is what a text of a custom part may name ([part-documents.md](part-documents.md)).
@@ -589,6 +596,16 @@ the STEP kernel's statics under the worker thread.
   kept. `rocketwright-render` still draws every other 3D view, and `compare`.
 - No render tool goes to the window. `viewport_show` is the one agent op whose
   purpose is to change what the person sees; it is refused over an unsaved edit.
+- `part_import_body` (`session/parts/body.rs`) has the worker read the file
+  before the project has it, outside the lock like any other question. That the
+  file cannot be used is an answer too, told once and then forgotten, so a retry
+  asks again. The commit builds nothing (`Missing::Leave`): the parts made with
+  the file are left `pending` for `rw part build` or the open project. The text
+  of a STEP file is held once, in the store, as the bytes of a font are in the
+  library. `Session::give_files` gives the part cache weak references to both, by
+  digest, from which `PartCache::request` fills the payload of a request. A file
+  that was replaced after the request was planned is a `conflict`, never a
+  request without it.
 - `part_place` is a patch of the rocket (`session/parts/place.rs`) and commits
   as one. A dry run works its `sits` out a second time, because a preview's
   model is not kept.

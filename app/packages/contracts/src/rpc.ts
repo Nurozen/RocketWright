@@ -44,6 +44,8 @@ import type {
   PartGetOut,
   PartHelpIn,
   PartHelpOut,
+  PartImportBodyIn,
+  PartImportBodyOut,
   PartListOut,
   PartMeasureIn,
   PartMeasureOut,
@@ -311,6 +313,12 @@ export interface RpcMethods {
   /** The sidecar's `part_names`: what can be referred to on a part, each with the feature that made it. */
   "part.names": { params: P & PartNamesIn; result: PartNamesOut };
   /**
+   * The sidecar's `part_import_body`: a STEP file of another program into
+   * `lib/bodies/`, for a boolean feature to name. Reads any path, as
+   * `import.file` does; a file it cannot use is refused with `RW-E079`.
+   */
+  "part.importBody": { params: P & PartImportBodyIn; result: PartImportBodyOut };
+  /**
    * How a sketch solves, the saved one or as the window has it, at rest or with
    * something of it dragged. Nothing is written. For a drag, send the whole
    * request for every frame with another `drag.to`; when the answer's
@@ -441,6 +449,7 @@ export const RPC_METHODS = [
   "part.edit",
   "part.measure",
   "part.names",
+  "part.importBody",
   "part.sketch",
   "part.help",
   "part.draft",

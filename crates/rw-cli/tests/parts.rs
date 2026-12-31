@@ -103,7 +103,7 @@ fn told(o: &Output) -> Value {
 #[test]
 fn both_doors_give_the_same_answers() {
     let p = project_with_tube();
-    let reads: [(&str, Value, &[&str]); 5] = [
+    let reads: [(&str, Value, &[&str]); 6] = [
         ("part_list", json!({}), &["part", "list"]),
         (
             "part_get",
@@ -124,6 +124,11 @@ fn both_doors_give_the_same_answers() {
             "part_help",
             json!({ "topic": "fillet" }),
             &["part", "help", "fillet"],
+        ),
+        (
+            "part_help",
+            json!({ "topics": ["sketch", "extrude"] }),
+            &["part", "help", "sketch", "extrude"],
         ),
     ];
     let mut said = Vec::new();
@@ -152,6 +157,46 @@ fn both_doors_give_the_same_answers() {
     let o = rw_ok(&p.0, &["part", "edit", "tube", &ops, "--dry-run", "--json"]);
     assert_eq!(told(&o), by_mcp);
     assert_eq!(by_mcp["dry_run"], true);
+}
+
+/// A STEP file comes in by either door, with a path relative to where the
+/// command runs, and is told of alike.
+#[test]
+fn a_step_file_comes_in_as_a_body() {
+    let p = project_with_tube();
+    let from = p.0.join("Battery Pack.STEP");
+    std::fs::write(&from, "the stand-in reads anything").unwrap();
+    let from = from.to_str().unwrap();
+    let args = ["part", "import-body", from, "--json"];
+    let dry = told(&rw_ok(&p.0, &[&args as &[&str], &["--dry-run"]].concat()));
+    assert_eq!(dry["body_count"], 1, "{dry}");
+    assert!(!p.0.join("lib/bodies").exists());
+
+    let mut s = sidecar(&p.0, &worker());
+    let by_mcp = s
+        .rpc
+        .ok("part_import_body", json!({ "path": from, "dry_run": true }));
+    assert!(s.stop().success());
+    assert_eq!(dry, by_mcp);
+    assert_eq!(
+        validate("tools/part_import_body.output", &by_mcp),
+        [] as [String; 0]
+    );
+
+    let done = told(&rw_ok(&p.0, &args));
+    assert_eq!(done["path"], "lib/bodies/battery_pack.step");
+    assert!(p.0.join("lib/bodies/battery_pack.step").is_file());
+    let list = said(&rw_ok(&p.0, &["part", "list"]));
+    assert!(list.contains("battery_pack"), "{list}");
+    // Another file does not take its place unasked.
+    std::fs::write(from, "a longer file than the one before it").unwrap();
+    let o = part_with(&worker(), &p.0, &args, 1);
+    assert!(stderr(&o).contains("replace"), "{}", stderr(&o));
+    let o = said(&rw_ok(&p.0, &["part", "import-body", from, "--replace"]));
+    assert!(
+        o.contains("battery_pack (lib/bodies/battery_pack.step): 1 body"),
+        "{o}"
+    );
 }
 
 /// A refused batch is a normal reply that wrote nothing; the command line
@@ -405,7 +450,7 @@ fn the_help_of_export_has_the_defaults_of_a_part() {
     let used = stdout_json(&rw_ok(&p.0, &args))["options"].clone();
     assert_eq!(used["placement"], "design");
     assert!(
-        help.contains("always where it was drawn (`design`)"),
+        help.contains("is where it was drawn (`design`) unless `print` is given"),
         "{help}"
     );
     let tolerance = format!("{}mm for a custom part", used["tolerance_mm"]);
@@ -976,4 +1021,26 @@ fn an_edit_beside_older_errors_says_why_it_exits_1() {
         text.contains(r#"{ "edge": "...", "label": "..." }"#),
         "{text}"
     );
+}
+
+/// The app's preview of a part: the sidecar has it built without holding up
+/// the project, and nothing is written.
+#[test]
+fn a_part_is_previewed_for_the_app() {
+    let p = project_with_tube();
+    let before = files(&p.0);
+    let mut s = sidecar(&p.0, &worker());
+    let ask = json!({ "format": "stl", "part": "tube", "placement": "print" });
+    let shown = s.rpc.ok("export_preview", ask.clone());
+    let mut dry = ask;
+    dry["dry_run"] = json!(true);
+    let dry = s.rpc.ok("export_file", dry);
+    let solid = &shown["solids"][0];
+    for key in ["name", "min_mm", "max_mm"] {
+        assert_eq!(solid[key], dry["solids"][0][key], "{key}");
+    }
+    assert_eq!(solid["min_mm"][2], 0.0);
+    assert_eq!(dry["options"]["placement"], "print");
+    assert!(s.stop().success());
+    assert_eq!(files(&p.0), before);
 }

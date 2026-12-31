@@ -169,7 +169,9 @@ fn when(name: &str) -> &'static str {
              no components, stl and 3mf hold the whole rocket: every part a closed solid in mm where \
              the model puts it, cuts and fin-tab slots applied, parts with no solid listed in \
              skipped. A custom part (the part_list tool) is exported by itself with part (its id) and no \
-             components, as stl, 3mf or step, or dxf or svg when it is flat, where it was drawn; in the rocket or not. assembly: true writes one step \
+             components, as stl, 3mf or step, or dxf or svg when it is flat, in the rocket or not. It is \
+             written where it was drawn; placement: print lays it on the printer's bed for stl and 3mf \
+             and warns when it is larger than bed. assembly: true writes one step \
              file of the components (or of the whole rocket), custom parts among them, each solid named \
              after its component and where the rocket has it: use it to look at how things go together \
              in another CAD program. dry_run computes the export and returns its files, sizes and warnings without \
@@ -178,8 +180,9 @@ fn when(name: &str) -> &'static str {
         }
         "part_list" => {
             "List the custom parts of the project (parts/<id>.part.toml, solids made of features such as \
-             extrude, hole and fillet) with the state, size and volume of each, and which parts are made \
-             with which. Reads only; nothing is built."
+             extrude, hole and fillet) with the state, revision, size and volume of each, and which parts \
+             are made with which. bodies lists the STEP files that parts can be made with (the \
+             part_import_body tool brings one in). Reads only; nothing is built."
         }
         "part_get" => {
             "Read one custom part: its parameters with the values they come to, its features in order \
@@ -219,8 +222,11 @@ fn when(name: &str) -> &'static str {
         "part_measure" => {
             "Measure a custom part: with a and b, the shortest distance and the angle between two \
              things (two bodies: their clearance); with a alone, its radius, length or area; with \
-             neither, the volume, surface, centre and box of the whole part. a and b are references as \
-             in the part_edit tool. density_kg_m3 adds the mass. It measures one part by itself, not \
+             neither, the volume, surface, centre and box of the whole part. Of a round face or edge \
+             (a hole, a peg, a rim) round has where its axis is, the way it runs and the diameter, \
+             other_round the same of b, and axes the distance from axis to axis: that is how far two \
+             holes are apart, while distance_mm is from wall to wall. A hole square to a flat face has \
+             an angle of 90 to it. a and b are references as in the part_edit tool. density_kg_m3 adds the mass. It measures one part by itself, not \
              the rocket: for that use the design_check tool."
         }
         "part_render" => {
@@ -247,12 +253,31 @@ fn when(name: &str) -> &'static str {
              given replaces what the component has. The result says from where to where it reaches in \
              sits; look with the render tool, and check with the design_check tool."
         }
+        "part_import_body" => {
+            "Take a STEP file made by another program into the project as a body that custom parts can \
+             be made with, such as a battery to cut a pocket for. path is the file; id is what features \
+             call it (the file's name without it). The file is copied to lib/bodies/<id>.step, so the \
+             original can go. The result says how many solids it holds, their volume in volume_mm3, the \
+             box around them in min_mm and max_mm in the file's own axes, and what surfaces they have; \
+             those stay exact. Check the size against what the user said, in case the file has the wrong \
+             unit. Then name it in a boolean feature of the part_edit tool, \
+             {\"tools\": [{\"part\": \"<id>\"}]}, or have a transform feature place it as a solid of \
+             its own, {\"bodies\": [{\"part\": \"<id>\"}]}. dry_run: true only reads it. replace: true puts a new \
+             file in the place of one with that id, and the parts in used_by wait until they are built again. A file \
+             the CAD worker cannot use is refused with RW-E079 and the reason; tell the user, or draw \
+             the shape as a part. Needs the user's approval."
+        }
         "part_help" => {
-            "How to write a custom part. With no topic, what there is to ask for: the kinds of feature, \
-             the ops of the part_edit tool, and a few topics more. With a kind (extrude, hole, sketch, \
-             ...) or an op as the topic, one line for each field and an example to put into the \
-             part_edit tool. Read the topic of a kind before using it for the first time, once. Leave \
-             schema out: it adds the same as a long JSON Schema, for programs."
+            "How to write a custom part. topics takes the names of kinds of feature and of ops of the \
+             part_edit tool, and gives for each one line for every field and an example to put into \
+             the part_edit tool. Before the first edit work out which kinds the part needs and ask for \
+             all of them in one call, {\"topics\": [\"sketch\", \"extrude\", \"hole\"]}; read each once. \
+             The kinds are sketch, extrude, revolve, hole, fillet, chamfer, linear_pattern, \
+             circular_pattern, mirror, boolean, shell, sweep, loft, helix, draft, variable_fillet, \
+             thicken, offset_face, thread, emboss, split, transform, delete_body, \
+             plane, axis, point and mate_frame. topic is for a single one. With neither, a line on \
+             each kind, op and other topic. Leave schema out: it adds the same as a long JSON Schema, \
+             for programs."
         }
         "schema_get" => {
             "Read a published JSON Schema by name (check-report, tools/model_patch.input, ...), or list \
@@ -319,6 +344,15 @@ mod tests {
                 d.name
             );
             assert!(!text.contains("  "), "{}", d.name);
+        }
+    }
+
+    /// The kinds are named so that nobody has to ask for the list of them first.
+    #[test]
+    fn part_help_names_every_kind_of_feature() {
+        let list = rw_project::session::part_help(&rw_api::PartHelpIn::default()).unwrap();
+        for k in &list.kinds {
+            assert!(when("part_help").contains(&k.name), "{}", k.name);
         }
     }
 

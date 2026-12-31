@@ -117,6 +117,10 @@ export class AssemblyModel {
   private sectionOn = false;
   /** Compare marks (M2.7); null when not comparing. */
   private markState: MarkMap | null = null;
+  /** Share of the light its parts give off that is drawn (`setEmission`). */
+  private emission = 1;
+  /** Where each part's bounds were last found, and what they were. */
+  private readonly boxes = new Map<string, { detail: Part["detail"]; at: THREE.Matrix4; box: THREE.Box3 }>();
   private readonly disposers: (() => void)[] = [];
   /** What `applyDetail` built (M3.0), for the probe. */
   detailReport: readonly { id: string; builder: string; meshes: number; triangles: number }[] = [];
@@ -258,7 +262,20 @@ export class AssemblyModel {
         }
       }
     }
+    this.emit();
     return true;
+  }
+
+  /** Draws the light the parts give off at `share` of what their looks say; 1 is the look itself. */
+  setEmission(share: number): void {
+    this.emission = share;
+    this.emit();
+  }
+
+  private emit(): void {
+    // A mark's colour is its own light.
+    if (this.markState !== null) return;
+    for (const p of this.parts.values()) for (const [i, m] of p.materials.entries()) if (p.looks[i]!.emission !== undefined) m.emissiveIntensity = (p.looks[i]!.emissionStrength ?? 1) * this.emission;
   }
 
   /** Applies explode, visibility, x-ray, and section. Returns true when anything changed. */
@@ -342,8 +359,7 @@ export class AssemblyModel {
     const b = new THREE.Box3();
     for (const p of this.parts.values()) {
       if (!p.node.visible) continue;
-      b.setFromObject(p.node, true);
-      target.union(b);
+      target.union(this.partBounds(p.id, b)!);
     }
     return target;
   }
@@ -352,7 +368,13 @@ export class AssemblyModel {
   partBounds(id: string, target = new THREE.Box3()): THREE.Box3 | null {
     const p = this.parts.get(id);
     if (!p) return null;
-    return target.setFromObject(p.node, true);
+    p.node.updateWorldMatrix(true, false);
+    const known = this.boxes.get(id);
+    if (known?.detail === p.detail && known?.at.equals(p.node.matrixWorld)) return target.copy(known.box);
+    // Every corner of every triangle: asked for with each frame of an orbit, which moves no part.
+    target.setFromObject(p.node, true);
+    this.boxes.set(id, { detail: p.detail, at: p.node.matrixWorld.clone(), box: target.clone() });
+    return target;
   }
 
   /** Visible base meshes (pick candidates; BVH). Visual-only detail never picks: its base mesh is the proxy. */
@@ -395,17 +417,18 @@ export class AssemblyModel {
   }
 }
 
-/**
- * Picks the nearest visible part under a normalised device coordinate,
- * skipping hits on the clipped-away side while the section is on.
- */
-export function pickPart(model: AssemblyModel, camera: THREE.Camera, ndc: { x: number; y: number }, raycaster = new THREE.Raycaster()): string | null {
+/** The nearest visible surface under a normalised device coordinate, skipping the clipped-away side while the section is on, and the parts in `skip`. */
+export function hitPart(model: AssemblyModel, camera: THREE.Camera, ndc: { x: number; y: number }, raycaster = new THREE.Raycaster(), skip?: ReadonlySet<string>): { id: string; hit: THREE.Intersection } | null {
   raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
-  const hits = raycaster.intersectObjects(model.pickables(), false);
-  for (const h of hits) {
-    if (model.section && model.sectionPlane.distanceToPoint(h.point) < 0) continue;
-    const id = model.partOf(h.object);
-    if (id !== null) return id;
+  for (const hit of raycaster.intersectObjects(model.pickables(), false)) {
+    if (model.section && model.sectionPlane.distanceToPoint(hit.point) < 0) continue;
+    const id = model.partOf(hit.object);
+    if (id !== null && skip?.has(id) !== true) return { id, hit };
   }
   return null;
+}
+
+/** The part `hitPart` finds. */
+export function pickPart(model: AssemblyModel, camera: THREE.Camera, ndc: { x: number; y: number }, raycaster = new THREE.Raycaster()): string | null {
+  return hitPart(model, camera, ndc, raycaster)?.id ?? null;
 }

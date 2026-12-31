@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { REPO_ROOT } from "../bar/paths.ts";
 import { TOOLS, type LogLine } from "../../../scripts/bar/cad-gateway.ts";
-import { briefTurns, evalTurns, goldCondition, heldOutTurns, liveOptions, main, replayCalls, replayProblems, reportOf, skipReason, SUBAGENT_MODEL, systemPrompt, type Turn } from "../../../scripts/bar/cad-loop.ts";
+import { briefTurns, evalTurns, heldOutTurns, liveOptions, main, replayCalls, replayProblems, reportOf, skipReason, SUBAGENT_MODEL, systemPrompt, type Turn } from "../../../scripts/bar/cad-loop.ts";
+import { goldCondition } from "../../../scripts/bar/cad-brief.ts";
 import { claimOf } from "../../../scripts/bar/cad-score.ts";
 import { examples, verdict } from "../../../scripts/bar/cad-docs.ts";
 
@@ -37,13 +38,21 @@ describe("the other sets", () => {
     expect(tasks).toHaveLength(16);
     expect(tasks.filter((t) => t.kind === "new" && t.follow_up && !t.part)).toHaveLength(12);
     expect(tasks.filter((t) => t.kind === "edit").map((t) => t.part)).toEqual(["sled", "sled", "sled"]);
-    expect(tasks.filter((t) => t.blocked).map((t) => t.kind)).toEqual(["opening"]);
+    // The one about an opening starts in the lit rocket, where the parts are placed.
+    expect(tasks.filter((t) => t.rocket).map((t) => [t.kind, t.rocket, t.parts])).toEqual([["opening", "night-launch-lit", []]]);
     for (const t of tasks) expect(t.limits).toEqual({ calls: 80, minutes: 15 });
   });
   it("gives the brief whole, and judges each part as files a person would send", () => {
     const sled = briefTurns().find((t) => t.id === "sled")!;
     expect(sled.prompt).toContain("### 4. Electronics sled");
     expect(sled).toMatchObject({ follow_up: { sled_length: "170 mm" }, formats: ["step", "stl", "3mf"], limits: { calls: 300, minutes: 45 } });
+  });
+  it("asks for the whole rocket first, in the brief's own words and with no part named to make alone", () => {
+    const [whole, ...alone] = briefTurns();
+    expect(whole).toMatchObject({ id: "rocket", judge: "brief", parts: [], limits: { calls: 300, minutes: 45 } });
+    expect(whole!.prompt).toContain("place them, check your work, and export every part");
+    expect(whole!.part ?? whole!.asked).toBeUndefined();
+    expect(alone.map((t) => [t.id, t.judge])).toEqual([["sled", "gold"], ["led", "gold"], ["light_strip", "gold"], ["carrier", "gold"]]);
   });
   it("takes a judge's skipped check for a failed one", () => {
     expect(goldCondition(2, 0, "PASS    step volume  1\nPASS    stl  size  2\nINFO    step x  y\n")).toMatchObject({ verdict: "pass", checks: [{}, {}] });
@@ -73,7 +82,7 @@ describe("a replay", () => {
     expect(skipReason({ ...turn, picks: false }, "stand-in", false)).toBeUndefined();
     expect(skipReason({ ...turn, picks: false }, "stand-in", true)).toContain("no worker with a kernel");
     expect(skipReason(turn, "kernel", true)).toBeUndefined();
-    expect(skipReason({ ...turn, blocked: "later" }, "kernel", true)).toBe("later");
+    expect(skipReason(briefTurns()[0]!, "stand-in", false)).toContain("no worker with a kernel");
   });
 });
 

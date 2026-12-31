@@ -75,7 +75,9 @@ fn solve(
         to: d.to,
     });
     let frame = ask.drag.is_some();
-    let mut request = cache.request(CadRole::Sketch, Call::SolveSketch(Box::new(ask)));
+    let mut request = cache
+        .request(CadRole::Sketch, Call::SolveSketch(Box::new(ask)))
+        .map_err(api_error)?;
     // A frame nobody has begun on is of no use once there is a newer one.
     request.preview = frame;
     let answer = cad.call(request).map_err(|e| match e.code {

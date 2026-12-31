@@ -25,6 +25,7 @@
 
 mod ask;
 mod assembly;
+mod body;
 mod check;
 mod edit;
 mod export;
@@ -36,6 +37,7 @@ mod help;
 mod ops;
 mod picture;
 mod place;
+mod preview;
 mod read;
 mod rocket;
 mod settle;
@@ -69,6 +71,7 @@ pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
 pub use help::part_help;
 pub use picture::{PartPicture, Scene, part_picture_shared};
+pub use preview::part_preview_shared;
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, no_such_face, settle};
 pub use sketch::part_sketch_shared;
@@ -178,6 +181,8 @@ enum Task {
     },
     /// Anything else, answered into the cache under `asked`.
     Ask { asked: String, call: Box<Call> },
+    /// What is in a STEP file. That it cannot be used is an answer too.
+    Read(body::Reading),
     /// Something the worker may refuse: that it did, and why, is then what the
     /// command finds under `key`.
     Tell { key: String, call: Box<Call> },
@@ -217,11 +222,14 @@ impl BuildTicket {
                 }
             }
             Task::Ask { asked, call } => {
-                let answer = (self.cad.call(self.cache.request(self.role, *call)))
+                let answer = (self.cache.request(self.role, *call))
+                    .and_then(|r| self.cad.call(r))
                     .map_err(|error| Fault { part: None, error })?;
                 self.cache.keep_answer(&asked, Arc::new(answer));
                 Ok(())
             }
+            Task::Read(r) => (r.run(self.cad.as_ref(), self.role, &self.cache))
+                .map_err(|error| Fault { part: None, error }),
             Task::Tell { key, call } => {
                 let kernel = Kernel {
                     cache: &self.cache,
@@ -276,6 +284,8 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         Command::PartEdit(_) | Command::PartNames(_) | Command::PartMeasure(_) => {
             Some(OnFault::Refuse)
         }
+        // The file is read, and nothing is built: the parts made with it wait.
+        Command::PartImportBody(_) => Some(OnFault::Refuse),
         Command::ExportFile(i) if i.part.is_some() || i.assembly => Some(OnFault::Refuse),
         _ => None,
     }
@@ -562,15 +572,20 @@ impl Session {
     /// Identifies the project's files as they are now
     /// ([`parts::project_revision`]).
     pub fn project_revision(&self) -> String {
+        // The STEP files in `lib/bodies/` are among the sources; a font is not.
         let fonts = self.library.fonts.values();
         let fonts = fonts.map(|f| (f.file.id.as_str(), f.file.digest.as_str()));
         parts::project_revision(&self.known, fonts)
     }
 
-    /// Lets the parts of `store` be set in the fonts of the library as it is now.
-    pub(super) fn give_fonts(&self, store: &mut TomlStore) {
-        self.parts.cache.keep_fonts(&self.library.fonts);
+    /// Lets the parts of `store` be set in the fonts of the library as it is
+    /// now, and has every file they are made with at hand for what is asked of
+    /// the kernel.
+    pub(super) fn give_files(&self, store: &mut TomlStore) {
         store.set_fonts(self.library.fonts.clone());
+        let bodies = store.bodies().map(|(f, text)| (f, text.clone().into()));
+        let fonts = store.fonts().values().map(|f| (&f.file, f.bytes.clone()));
+        self.parts.cache.hold(bodies.chain(fonts));
     }
 
     /// The part lock of `store` with its headers brought in line with the
@@ -605,12 +620,13 @@ impl Session {
         if next.lock().parts.is_empty() && next.parts().next().is_none() {
             return Ok(Vec::new());
         }
-        self.give_fonts(next);
+        self.give_files(next);
         if let Some(lock) = self.refreshed(next) {
             next.set_lock(lock);
         }
         if *rules == PartRules::Edit {
             self.refuse_cycle(next)?;
+            self.refuse_twin(next)?;
         }
         let mut rocket = Rocket::new(self.library.eval_sources(next.sources()), model);
         self.keep_held(next, &mut rocket, rules);
@@ -902,12 +918,12 @@ impl Session {
     }
 }
 
-/// True when `path` holds a part document or the part lock: a commit that
-/// writes one goes through the journal, alone or not.
+/// True when `path` holds a part document, the part lock or a body: a commit
+/// that writes one goes through the journal, alone or not.
 pub(super) fn is_part_file(path: &str) -> bool {
     matches!(
         source_kind(path),
-        Some(SourceKind::Part | SourceKind::PartLock)
+        Some(SourceKind::Part | SourceKind::PartLock | SourceKind::Body)
     )
 }
 
@@ -926,6 +942,13 @@ fn used_parts<'l>(lock: &'l PartLock, id: &str) -> impl Iterator<Item = &'l str>
         .filter_map(|u| u.strip_prefix(parts::USES_PART))
 }
 
+/// The files `id` is made with.
+fn used_bodies<'l>(lock: &'l PartLock, id: &str) -> impl Iterator<Item = &'l str> {
+    (lock.parts.get(id).into_iter())
+        .flat_map(|p| &p.uses)
+        .filter_map(|u| Some(parts::body_used(u)?.0))
+}
+
 fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLock> {
     let old = store.lock();
     let mut lock = PartLock {
@@ -934,6 +957,18 @@ fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLoc
     };
     for (id, doc) in store.parts() {
         let mut header = doc.lock_header();
+        // A document does not know whether a name is a part's or a file's, nor
+        // what is in the file. Where both are there the part is meant, also
+        // when it cannot be read just now.
+        for u in &mut header.uses {
+            if let Some(other) = u.strip_prefix(parts::USES_PART)
+                && store.part(other).is_none()
+                && !(unread(other) && old.parts.contains_key(other))
+                && let Some(b) = store.body(other)
+            {
+                *u = parts::uses_body(other, &b.digest);
+            }
+        }
         header.uses.extend(doc.fonts().into_iter().map(|f| {
             let digest = store.fonts().get(f).map(|x| format!("#{}", x.file.digest));
             format!("{}{f}{}", parts::USES_FONT, digest.unwrap_or_default())

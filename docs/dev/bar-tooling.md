@@ -80,8 +80,8 @@ Six surfaces cover custom parts: `s-parts-studio`, `s-parts-sketch`, `s-parts-fi
 - **References.** A surface with `bar: "cad"` takes its images from `$RW_CAD_BAR` (default `artifacts/features/cad-suite/bar`; maintainer-only, never committed). Its packet adds `existing-2.png`, one `reference-<n>.png` for each named reference, and `references.md` with each reference's description. A file the entry names that is missing fails the packet.
 - **Threads.** A surface with a `thread` opens on seeded chats. Its launch sets `RW_TEST_SEED_THREADS=1`, which turns on the one hook that imports a thread bundle (`Hooks.seedOnly`); the other test hooks stay off.
 - **Earlier parts.** `seed.earlier` (`{part, upTo}`) opens the fixture's part as it was up to one of its features, and a step's `restore` names the features and parameters it makes again; the ops are read from the fixture, not written twice (`e2e/bar/earlier.ts`). `s-parts-studio` uses it, so its history has the steps its canned thread tells of.
-- **Canned threads.** The `part_edit` cards of `s-parts-studio` and `s-parts-agent` carry the seeded steps' numbers and names. Their drives compare each card with the recorded step (`openTold`) and throw when they differ, except the volumes the stand-in makes up.
-- **Drives.** `s-parts-studio` rolls the sled back to before its last fillet and puts the pointer on the near battery wall; `s-parts-fillet` opens that fillet and types a radius the walls cannot take. Both read back what they reached and throw on anything else. The second needs the real worker: the stand-in rounds up to 10 mm.
+- **Canned threads.** The `part_edit` cards of `s-parts-studio` and `s-parts-agent` carry the seeded steps' numbers and names. Their drives compare each card with the recorded step (`openTold`) and throw when they differ, except the volumes the stand-in makes up. They throw, too, when a tool row of the conversation is cut.
+- **Drives.** `s-parts-studio` rolls the sled back to before its last fillet and puts the pointer on the near battery wall; `s-parts-fillet` opens that fillet and types a radius the walls cannot take. Both read back what they reached and throw on anything else. The second needs the real worker: the stand-in rounds up to 10 mm. `s-assembly-custom` cuts the rocket, turns it side on and opens the carrier's Placement panel by its button; it waits for the interference result and throws on a page without one. `s-assembly-night` switches the view to Night by its switch and throws unless each of the four strips has its light on; the stand-in's strips are blocks, so it needs the real worker for the picture.
 - **Tab.** The Parts tab is a setting that starts off; a surface's `settings` turn it on in the seeded profile.
 
 `tests/bar/cad/checklist-map.json` gives each item of the Parts checklist to one step of the work; `app/e2e/__tests__/checklist-map.test.ts` fails when an item has no owner or two.
@@ -117,6 +117,8 @@ tasks and the eval suite are in `tests/bar/cad/` (its README has the judge's mod
 | `cad-loop.ts` | One turn for each case: a fresh copy of `fixtures/night-launch`, the calls, the score, a report. |
 | `cad-gateway.ts` | The agent's only way to the project, in front of `rocketwright mcp`. |
 | `cad-score.ts` | What a task did to the project, and the follow-up change. Also reads a STEP file of the rocket (`assemblyProblems`): every solid by its name and in its place, against the evaluated project. |
+| `cad-brief.ts` | The whole brief: a finished lit rocket against the gold parts and the brief's own numbers. |
+| `cad-solids.ts` | Where every copy of a part is, which two solids can touch, and what the design check left unanswered. |
 | `cad-pins.ts` | What the pinned kernel makes of every part document under `fixtures/`: numbers, all names, rebuild times. |
 | `cad-docs.ts` | Runs the worked examples of `docs/agents/custom-parts.md`. |
 | `../fixtures/night-launch-parts.ts` | Writes the sled and the carrier the edit tasks start from. |
@@ -126,7 +128,9 @@ tasks and the eval suite are in `tests/bar/cad/` (its README has the judge's mod
 make bar-cad                            # replay the evals, no model
 make bar-cad ONLY=wedge,grip
 make bar-cad FROM=<turn folder>         # replay what an agent did, from its log
-RW_LIVE=1 make bar-cad-live             # the evals with a model; SET=tasks the held-out tasks, SET=brief the sled
+RW_LIVE=1 make bar-cad-live             # the evals with a model; SET=tasks the held-out tasks, SET=brief the whole lit rocket
+RW_LIVE=1 make bar-cad-live SET=brief ONLY=sled   # one part of it, alone and not placed
+node scripts/bar/cad-brief.ts --selftest          # wrong lit rockets, each found on its line; needs a kernel, half an hour
 make bar-cad-check                      # generated files and leaks; needs no worker
 make cad-pin-evidence                   # tests/bar/cad/pins/<tag>.json anew; CHECK=1 compares
 make cad-sync-gate                      # every check there is at this kernel pin: cad-kernel-sync.md
@@ -150,17 +154,38 @@ they hold whatever the SDK does.
 `shape`, `follow_up`. Everything runs on copies. The scorer makes the follow-up change itself; one that is refused or does
 not rebuild fails `follow_up` and leaves the first file's judgement standing. A task fails when any result fails. It is a
 false completion when the agent also wrote `done`, unless only the follow-up failed, which the agent could not have
-seen. An unjudged shape passes nothing.
+seen. An unjudged shape passes nothing. A task about an opening starts in `fixtures/night-launch-lit`; its payload
+section is exported as one file, and `design_check` also wants an answer for every two solids that can touch and for the
+fit of every part in its tube.
+
+**The score of the whole brief** (`SET=brief`, `cad-brief.ts`). The judge looks at the agent's own files in `out/` and at
+the payload section, which the scorer exports as one STEP. The rest, one line each:
+
+- `interference` and `bore_fit` want an answer for every pair that can touch and for every copy in its tube. The pairs are
+  worked out from the boxes in the evaluated model, so a pair the design check leaves out is missed as well as one it
+  could not check.
+- `mass` and `centre` compare with the gold volumes at the brief's densities; a strip is its length at 0.03 kg/m. The
+  station of the sled is the project's, for the brief leaves it open.
+- `emission` finds each face that gives off light in the exported solid (`judge.sh --faces`) and asks whether it is the
+  floor of a window: a disc of 4 mm, over the middle of an LED, at the right distance from the axis and facing away from
+  it. The gold parts give off none, and a count alone would pass any sixteen faces.
+- `change_*` are the brief's three changes. Each is made on its own copy of the finished state, and the files are compared
+  to see that one value and no other is new. `emission_after` looks at the twelve windows of the shorter strip.
+- `pictures` are drawn by the CLI, which opens no window. `pictures/pairs.json` has the gold image to lay beside each; the
+  critics compare them, not the scorer.
+
+A false completion here is a part said to be `done` whose own files the judge turns down. To score a project no agent
+made, `node scripts/bar/cad-brief.ts --after <project> --made` exports the files first.
 
 **Live.** One Agent SDK session for each case, no built-in tools, no settings, the gateway as the only server. The system
 prompt is what the product ships: the app's registered instructions, then `docs/agents/custom-parts.md`. The default is
 Claude Fable 5.2 at high effort (`MODEL`, `EFFORT`); subagents are off unless `SUBAGENTS=1`, and then run on Claude Opus
 5.6. A report names the model and the hash of the briefing, because its result holds for those alone. The held-out tasks
 are read from `agent-tasks/` at run time. Run them to measure, never to tune: a failure there leads to a general fix and a
-new eval case with another shape. E04 is reported as skipped until the fixture can hold placed parts.
+new eval case with another shape.
 
 A turn's folder holds `turn.json`, `before/`, `after/`, `snapshot/`, `gateway.jsonl`, `said.txt`, `files/` (what the judge
-saw), `score.json`, and live also `prompt.txt` and `messages.jsonl`. A live turn that went wrong is best looked at by
+saw, and for the whole brief the pictures), `score.json`, and live also `prompt.txt` and `messages.jsonl`. A live turn that went wrong is best looked at by
 replaying it with `FROM=`.
 
 Traps:

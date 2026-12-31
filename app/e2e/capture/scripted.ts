@@ -78,6 +78,7 @@ export const TOOL_CARDS: Readonly<Record<string, CardFamily>> = {
   history_restore: "step",
   part_edit: "step",
   part_place: "step",
+  part_import_body: "step",
   history_show: "step",
   render: "render",
   history_compare: "render",

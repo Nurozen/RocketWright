@@ -2743,6 +2743,18 @@ export const SCHEMA_REGISTRY = [
     "tsName": "PartPlaceOut"
   },
   {
+    "name": "tools/part_import_body.input",
+    "file": "tools/part_import_body.input.json",
+    "iface": "IF8",
+    "tsName": "PartImportBodyIn"
+  },
+  {
+    "name": "tools/part_import_body.output",
+    "file": "tools/part_import_body.output.json",
+    "iface": "IF8",
+    "tsName": "PartImportBodyOut"
+  },
+  {
     "name": "tools/part_help.input",
     "file": "tools/part_help.input.json",
     "iface": "IF8",
@@ -3252,6 +3264,19 @@ export const MCP_TOOL_CATALOG = [
     "input": "tools/part_place.input",
     "output": "tools/part_place.output",
     "approval": "never",
+    "hints": {
+      "read_only": false,
+      "destructive": false,
+      "idempotent": false,
+      "open_world": false,
+      "mutating": true
+    }
+  },
+  {
+    "name": "part_import_body",
+    "input": "tools/part_import_body.input",
+    "output": "tools/part_import_body.output",
+    "approval": "always",
     "hints": {
       "read_only": false,
       "destructive": false,

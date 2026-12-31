@@ -8,6 +8,7 @@ import type { PartMeshFile } from "@rw/contracts";
 import { useMemo, useSyncExternalStore } from "react";
 import type { Hit, PickFilter } from "../../viewport/topoPick.ts";
 import type { ViewPose } from "../../viewport/views.ts";
+import type { Tight } from "./topoWords.ts";
 
 export type SectionAxis = "x" | "y" | "z";
 
@@ -81,8 +82,8 @@ export interface Naming {
   of(kind: string, name: string): string | null;
   /** The edge at a point of the part (mm), by its lasting name. */
   edgeAt(at: readonly [number, number, number]): string | null;
-  /** The wall that edge is on: its feature's name and how thick it is (mm). */
-  wallAt(at: readonly [number, number, number]): { feature: string; thick: number } | null;
+  /** The narrowest face beside that edge, which is what a size there runs out of. */
+  tightAt(at: readonly [number, number, number]): Tight | null;
 }
 
 export interface Whole {

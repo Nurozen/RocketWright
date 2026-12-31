@@ -40,7 +40,7 @@
     {
       "name": "export_file",
       "title": "Export file",
-      "input": "sha256:3d17b50b804956a21b2abf1872b53c42e49c69623d3acc8d7631e64ad8e8370b",
+      "input": "sha256:230971ad432549e073b4e9a34808ea4f2eee484a8d5a0ed3317da34c5835a48a",
       "output": "sha256:6dedef948391c58399fd624eb4a9505bf825eafc4b9a53d2c9afc5f79aa20e47"
     },
     {
@@ -142,20 +142,26 @@
     {
       "name": "part_help",
       "title": "Read part help",
-      "input": "sha256:801eafabdc39585178a68c35e8686146ce77b66d5bda537e367571a7b63cc660",
-      "output": "sha256:63c2988329f296b84ece73533682f940504529a3ca52f1932165e045403a2bdb"
+      "input": "sha256:1b1a91b3e98fdb70aa3c83a46c934612564e9ad3be534f783c9ccd14d0712e64",
+      "output": "sha256:65e34cd993b02f42cfc1cba4b5eddf8ead78809b8c0ae469e49e07825c3fb36e"
+    },
+    {
+      "name": "part_import_body",
+      "title": "Import STEP body",
+      "input": "sha256:c8ff74662490658e95412d2bf14ec6195c8a40b6b18104f3db6b3b69b017345c",
+      "output": "sha256:42b32b9a14e0475b2c70727dca196e7cd97be785b7dcdb2a0fd9c63af80ca6cf"
     },
     {
       "name": "part_list",
       "title": "List custom parts",
       "input": "sha256:cac1adab0c3847ef0a5398c75a5b4d02ecc0ba180941e7180731999e5386207b",
-      "output": "sha256:cff1ed6017065a1a2ce7499faee1a03c7fbc50f48b431005d2fcf4da1513637a"
+      "output": "sha256:5eecb84fc799cf72d02a844a5d09b8d4c2549819bc70b259682ddda60c533f79"
     },
     {
       "name": "part_measure",
       "title": "Measure custom part",
       "input": "sha256:52aef59623c557b2c8b8b93daffa966d12eb813fde48732d8526b303130c0201",
-      "output": "sha256:296f823f2e67e33d218bd8134564b58af83c363a514338fa1b0859584645f66b"
+      "output": "sha256:2b07b2dd40bffd06e7f269ee244ade6f58a5ad748a950fdf6b9cd104acb3b9b5"
     },
     {
       "name": "part_names",

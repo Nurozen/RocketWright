@@ -5,10 +5,11 @@
 use std::collections::BTreeMap;
 
 use rw_api::{
-    ApiError, ApiErrorCode, PartBody, PartBuildState, PartCandidate, PartEntry, PartFeature,
-    PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn, PartGetOut, PartListOut,
-    PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName, PartNameKind,
-    PartNamesIn, PartNamesOut, PartNumbers, PartParam, PartThread, PartUpgrade, PartUpgradeResult,
+    ApiError, ApiErrorCode, PartAxes, PartBody, PartBodyFile, PartBuildState, PartCandidate,
+    PartEntry, PartFeature, PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn,
+    PartGetOut, PartListOut, PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName,
+    PartNameKind, PartNamesIn, PartNamesOut, PartNumbers, PartParam, PartRound, PartThread,
+    PartUpgrade, PartUpgradeResult,
 };
 use rw_model::parts::{PartUse, build_key, rounded};
 use rw_model::{PartFrame, PartRow, PlacedPart};
@@ -19,7 +20,7 @@ use rw_part::document::{
 use rw_part::looks;
 use rw_part::worker::{
     BodyReport, Call, FeatureReport, FeatureStatus, LostReference, MeasurePart, Named, Output,
-    PartBuilt, PartSummary, Target, ThreadReport,
+    PartBuilt, PartSummary, Round, Target, ThreadReport,
 };
 use serde_json::{Map, Value};
 
@@ -32,10 +33,10 @@ use super::{PartState, Session, bad_answer, err, placed, used_parts, with_hint};
 /// Names on a page when the caller does not say.
 const PAGE: u32 = 100;
 /// Significant digits of a volume or an area in an answer.
-const DIGITS: usize = 9;
+pub(super) const DIGITS: usize = 9;
 
 /// A place in mm, to a thousandth of a micrometre.
-fn mm(v: [f64; 3]) -> [f64; 3] {
+pub(super) fn mm(v: [f64; 3]) -> [f64; 3] {
     v.map(|x| (x * 1e6).round() / 1e6 + 0.0)
 }
 
@@ -145,6 +146,7 @@ impl Session {
                 PartEntry {
                     id: id.to_owned(),
                     name: doc.name.clone(),
+                    revision: self.part_revision(id),
                     state,
                     state_message,
                     features: doc.features.len() as u32,
@@ -167,6 +169,7 @@ impl Session {
                     .store
                     .part(id)
                     .map_or_else(|| id.to_owned(), |d| d.name.clone()),
+                revision: None,
                 state,
                 state_message,
                 features: 0,
@@ -177,7 +180,15 @@ impl Session {
             });
         }
         parts.sort_by(|a, b| a.id.cmp(&b.id));
-        PartListOut { parts }
+        let bodies = (self.store.bodies())
+            .map(|(b, _)| PartBodyFile {
+                id: b.id.clone(),
+                path: rw_part::bodies::path_of(&b.id),
+                bytes: b.bytes,
+                used_by: self.body_used_by(&b.id),
+            })
+            .collect();
+        PartListOut { parts, bodies }
     }
 
     /// The part's numbers as the lock has them.
@@ -502,6 +513,9 @@ impl Session {
             radius_mm: None,
             length_mm: None,
             area_mm2: None,
+            round: None,
+            other_round: None,
+            axes: None,
             numbers: None,
             mass_kg: None,
         };
@@ -543,6 +557,18 @@ impl Session {
         out.radius_mm = round(m.radius);
         out.length_mm = round(m.length);
         out.area_mm2 = round(m.area);
+        let axis = |r: Option<Round>| {
+            r.map(|r| PartRound {
+                at_mm: mm(r.at),
+                along: r.along.map(|x| (x * 1e9).round() / 1e9 + 0.0),
+                diameter_mm: round(r.diameter),
+            })
+        };
+        (out.round, out.other_round) = (axis(m.round), axis(m.other_round));
+        out.axes = m.axes.map(|x| PartAxes {
+            distance_mm: rounded(x.distance, DIGITS),
+            parallel: x.parallel,
+        });
         Ok(out)
     }
 

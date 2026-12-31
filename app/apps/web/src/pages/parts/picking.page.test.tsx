@@ -278,7 +278,7 @@ describe("measuring", () => {
     await key("m");
     await settle();
     // Nothing picked: the whole part.
-    expect(readout()).toMatchObject({ volume: "6400 mm³", center: "20, 20, 2 mm" });
+    expect(readout()).toMatchObject({ volume: "6,400 mm³", center: "20, 20, 2 mm" });
     expect(readout()).not.toHaveProperty("mass");
 
     await clickAt(thing("edge", EDGE).at);
@@ -307,7 +307,7 @@ describe("measuring", () => {
     await settle();
     await type(q("parts.measure.material") as HTMLSelectElement, "petg");
     await settle();
-    expect(readout()).toEqual({ mass: "8.13 g", center: "20, 20, 2 mm", volume: "6400 mm³", area: "3840 mm²" });
+    expect(readout()).toEqual({ mass: "8.13 g", center: "20, 20, 2 mm", volume: "6,400 mm³", area: "3,840 mm²" });
     expect(sent.at(-1)).toMatchObject({ method: "part.measure", params: { part: "plate", a: { body: "f4" }, density_kg_m3: 1270 } });
 
     await act(async () => store.getState().ui.setUnits("in"));

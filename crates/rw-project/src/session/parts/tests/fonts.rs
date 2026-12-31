@@ -131,3 +131,58 @@ fn a_sketch_and_its_tools_are_asked_about_with_the_font() {
     };
     assert!(s.part_get(&i).unwrap().features[1].thread.is_none());
 }
+
+/// A STEP file and a font go the same way: a part made with both is asked for
+/// with both, and the digest of each is in its key.
+#[test]
+fn a_part_made_with_a_body_and_a_font_is_sent_both() {
+    const BODY: &str = "a file of a cube";
+    let d = TempDir::new("pf-body");
+    fixture_project(d.path());
+    put(&d, b"one");
+    let body = rw_part::bodies::path_of("battery");
+    std::fs::create_dir_all(d.path().join("lib/bodies")).unwrap();
+    write(&d, &body, BODY);
+    let cut = r#"[[features]]
+id = "f3"
+name = "Cut"
+kind = "boolean"
+operation = "subtract"
+target = { body = "a" }
+tools = [{ part = "battery" }]
+"#;
+    write(&d, &file("a"), &format!("{}{cut}", sign(FONT)));
+    let cad = Fake::new();
+    let mut s = open_with(&d, &cad);
+    s.fill_parts().unwrap();
+    assert_eq!(status(&s, "a"), PartStatus::Current);
+    let i: PartSketchIn = serde_json::from_value(json!({ "part": "a", "feature": "f2" })).unwrap();
+    s.part_sketch(&i).unwrap();
+
+    let both = [
+        BodyFile::new("battery", BODY.as_bytes()),
+        BodyFile::new(FONT, b"one"),
+    ];
+    let built = cad.asked.lock().unwrap().remove(0);
+    let sent: Vec<BodyFile> = built.uses.files().cloned().collect();
+    assert_eq!(sent, both);
+    let uses = s.store.lock().parts["a"].uses.clone();
+    let [b, f] = &both;
+    assert!(uses.contains(&rw_model::parts::uses_body("battery", &b.digest)));
+    assert!(uses.contains(&format!("font:{FONT}#{}", f.digest)));
+
+    // Another file of either kind is another part.
+    let key = |s: &Session| s.model.parts["a"].key.clone();
+    let was = key(&s);
+    for (path, now, before) in [(&*body, "another file", BODY), (FONT, "two", "one")] {
+        write(&d, path, now);
+        s.sync_from_disk(Origin::Watcher).unwrap();
+        assert_eq!(status(&s, "a"), PartStatus::Pending);
+        assert_ne!(key(&s), was);
+        s.fill_parts().unwrap();
+        assert_eq!(status(&s, "a"), PartStatus::Current);
+        write(&d, path, before);
+        s.sync_from_disk(Origin::Watcher).unwrap();
+        assert_eq!(key(&s), was);
+    }
+}

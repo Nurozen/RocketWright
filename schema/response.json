@@ -613,6 +613,22 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_import_body"
+        },
+        "output": {
+          "$ref": "#/$defs/PartImportBodyOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_help"
         },
         "output": {
@@ -8054,6 +8070,13 @@
           "items": {
             "$ref": "#/$defs/PartEntry"
           }
+        },
+        "bodies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartBodyFile"
+          },
+          "description": "The STEP files of other programs that parts can be made with\n(`part_import_body`), in no list of features."
         }
       },
       "required": [
@@ -8069,6 +8092,13 @@
         },
         "name": {
           "type": "string"
+        },
+        "revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The one `part_get` gives: another when the part's document or what it is\nbuilt as is another. Absent for `unreadable`."
         },
         "state": {
           "$ref": "#/$defs/PartBuildState",
@@ -8182,6 +8212,36 @@
         "cannot_build"
       ],
       "description": "What this CAD version makes of a part whose numbers are another one's."
+    },
+    "PartBodyFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "What a feature names it by: `{\"part\": \"<id>\"}`."
+        },
+        "path": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "used_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts that are made with it."
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "bytes"
+      ],
+      "description": "A body that came from a STEP file."
     },
     "PartGetOut": {
       "type": "object",
@@ -9572,7 +9632,7 @@
             "null"
           ],
           "format": "double",
-          "description": "Between flat faces, straight edges and the axes of round ones, 0 to 90."
+          "description": "Between flat faces, straight edges and the axes of round ones, 0 to 90;\na hole square to a flat face is at 90 to it."
         },
         "radius_mm": {
           "type": [
@@ -9598,6 +9658,39 @@
           "format": "double",
           "description": "Of `a`, when it is a face."
         },
+        "round": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartRound"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The axis of `a`, when it is a round face or edge."
+        },
+        "other_round": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartRound"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The axis of `b`, when that is one."
+        },
+        "axes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartAxes"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "From axis to axis, as a drawing gives the spacing of two holes, or from\nthe axis of a round thing to a straight line; `distance_mm` is from wall\nto wall."
+        },
         "numbers": {
           "anyOf": [
             {
@@ -9622,6 +9715,62 @@
         "part",
         "revision"
       ]
+    },
+    "PartRound": {
+      "type": "object",
+      "properties": {
+        "at_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point of it halfway along the face, or the middle of the rim."
+        },
+        "along": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Its direction, of length one. Of the two ways, always the same one."
+        },
+        "diameter_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Absent where it is not one number, as on a cone."
+        }
+      },
+      "required": [
+        "at_mm",
+        "along"
+      ],
+      "description": "The axis of a hole, a peg or a rim."
+    },
+    "PartAxes": {
+      "type": "object",
+      "properties": {
+        "distance_mm": {
+          "type": "number",
+          "format": "double",
+          "description": "The shortest distance between them: the spacing when they are parallel,\n0 when they are one line or cross."
+        },
+        "parallel": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "distance_mm",
+        "parallel"
+      ],
+      "description": "How two axes lie to each other, both taken without ends."
     },
     "PartSketchOut": {
       "type": "object",
@@ -9812,6 +9961,134 @@
       ],
       "description": "Where a placed part is, in the rocket's axes: x aft from the nose tip."
     },
+    "PartImportBodyOut": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "What a feature names it by: `{\"part\": \"<id>\"}`."
+        },
+        "path": {
+          "type": "string",
+          "description": "Where the project keeps the file."
+        },
+        "replaced": {
+          "type": "boolean",
+          "description": "True when another file had this id before."
+        },
+        "body_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many separate solids the file holds."
+        },
+        "bodies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartBody"
+          },
+          "description": "Each solid, in the order of the file; `label` is what the file calls it."
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double",
+          "description": "Of all of them together."
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Corners of the box around all of them, in the file's own axes."
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "surfaces": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "description": "How many faces lie on each kind of surface: `plane`, `cylinder`, `cone`,\n`sphere`, `torus`, `bspline`, `other`. They stay as exact as in the file."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the file holds that is not in the solids."
+        },
+        "used_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts that are made with it."
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Recorded step (`None` for dry runs and edits that change nothing, D3)."
+        },
+        "model_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileChange"
+          }
+        },
+        "delta": {
+          "$ref": "#/$defs/CheckDelta"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "replaced",
+        "body_count",
+        "bodies",
+        "volume_mm3",
+        "area_mm2",
+        "min_mm",
+        "max_mm",
+        "surfaces",
+        "model_hash",
+        "dry_run",
+        "files",
+        "delta"
+      ],
+      "description": "Output of every mutating tool (S:86)."
+    },
     "PartHelpOut": {
       "type": "object",
       "properties": {
@@ -9820,7 +10097,7 @@
             "string",
             "null"
           ],
-          "description": "What the answer is about; absent for the list."
+          "description": "What the answer is about; absent for the list, and when several topics\nwere asked for."
         },
         "summary": {
           "type": "string",
@@ -9862,10 +10139,17 @@
           "items": {
             "type": "string"
           },
-          "description": "How values and references are written, and what else to know."
+          "description": "How values and references are written, and what else to know; of\nseveral topics, what holds for more than one."
         },
         "example": {
           "description": "An op to put into `part_edit`. Names in `<...>` stand for ones\n`part_names` lists."
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartHelpAnswer"
+          },
+          "description": "One for each topic when several were asked for, in that order."
         }
       },
       "required": [
@@ -9886,6 +10170,48 @@
         "name",
         "summary"
       ]
+    },
+    "PartHelpAnswer": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string",
+          "description": "What it does."
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartHelpTopic"
+          },
+          "description": "More to ask for by name."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "One line for each field."
+        },
+        "schema": true,
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What to know of this one beside the `notes` of them all."
+        },
+        "example": {
+          "description": "An op to put into `part_edit`."
+        }
+      },
+      "required": [
+        "topic",
+        "summary"
+      ],
+      "description": "The help on one of several topics, as [`PartHelpOut`] has it of one."
     },
     "PartDraftOut": {
       "type": "object",

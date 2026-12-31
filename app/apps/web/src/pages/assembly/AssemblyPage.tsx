@@ -9,7 +9,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ViewId } from "@rw/contracts";
 import { MENTION_EVENT } from "../../embed/mention.ts";
 import { ADD_FIRST_PART, FIRST_PART_HINT, componentRef, useAppState, type AppStore, type Units } from "../../state/index.ts";
-import { NO_RAIL_MATCHES, useRailSearch } from "../../shell/railSearch.ts";
+import { matchesRailSearch, NO_RAIL_MATCHES, useRailSearch } from "../../shell/railSearch.ts";
 import { selectedComponentIds } from "../../state/slices/selection.ts";
 import { Menu, MenuButton } from "../../ui/Menu.tsx";
 import { AssemblyViewport } from "../../viewport/AssemblyViewport.tsx";
@@ -20,10 +20,17 @@ import { AddPartButton } from "./AddPartPopover.tsx";
 import { AssemblyToolbar } from "./AssemblyToolbar.tsx";
 import { DrawingDialog } from "./DrawingDialog.tsx";
 import { thumbKey } from "../../render/thumbnails.ts";
-import { ComponentTree, iconFor, matchingTreeRows, treeRows } from "./ComponentTree.tsx";
+import { ComponentTree, iconFor, LooseParts, matchingTreeRows, treeRows } from "./ComponentTree.tsx";
 import { INSPECTOR_WIDTH, Inspector } from "./Inspector.tsx";
 import { formatLength, inspectorView } from "./inspector-model.ts";
 import { partMenuItems, treeMenuItems } from "./PartActions.tsx";
+import { AssemblyStatus } from "./AssemblyStatus.tsx";
+import { openPlacement } from "./openPlacement.ts";
+import { looseParts, partMarks, usePartList } from "./partMarks.ts";
+import { mateWords } from "./placement.ts";
+import { PLACEMENT_WIDTH, PlacementPanel } from "./PlacementPanel.tsx";
+import { usePlacement } from "./usePlacement.ts";
+import type { MatePick, Station } from "../../viewport/PlacementMarks.tsx";
 import { openExportPart } from "./quickExport.ts";
 import "./assembly.css";
 
@@ -67,6 +74,7 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
   const check = useAppState(store, (s) => s.project.snapshot?.check ?? null);
   const ui = useAppState(store, (s) => s.ui);
   const refs = useAppState(store, (s) => s.selection.refs);
+  const files = useAppState(store, (s) => s.project.snapshot?.files.files);
   const selected = useMemo(() => selectedComponentIds(refs), [refs]);
   const state: EngineState = useMemo(
     () => ({
@@ -77,59 +85,115 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
       sectionAt: ui.sectionAt,
       showInternals: ui.showInternals,
       shadows: ui.shadows,
+      look: ui.look,
+      brightness: ui.brightness,
       hidden: ui.hidden,
       selected,
     }),
-    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.hidden, selected],
+    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.look, ui.brightness, ui.hidden, selected],
   );
   const first = selected[0] ?? null;
-  const view = useMemo(() => (first === null ? null : inspectorView(first, evaluated, check, ui.units)), [first, evaluated, check, ui.units]);
+  const view = useMemo(() => (first === null ? null : inspectorView(first, evaluated, check, ui.units, files)), [first, evaluated, check, ui.units, files]);
   const cardUrl = useAppState(store, (s) => (first === null ? undefined : s.thumbs.urls[thumbKey(first, "card")]));
   const firstComponent = first === null ? undefined : evaluated?.components.find((c) => c.id === first);
   const thumb = firstComponent ? { url: cardUrl, icon: iconFor(firstComponent as Parameters<typeof iconFor>[0]) } : null;
   const noParts = evaluated?.components.length === 0;
   // The committed model: a part that exists only in an unsaved preview cannot be renamed or deleted yet.
   const actionItems = first === null || committed === null || !committed.components.some((c) => c.id === first) ? null : partMenuItems(store, committed.components, first);
+  const placement = usePlacement(store);
+  const placing = placement?.id ?? null;
+  const mateOn = placement?.value.on.component;
+  const drafted = useAppState(store, (s) => s.draft.previewCheck);
+  const mate: MatePick | null =
+    placement === null
+      ? null
+      : {
+          armed: placement.armed,
+          skip: placement.skip,
+          on: placement.value.face === undefined ? placement.value.on : null,
+          words: (t) => {
+            const w = mateWords(placement.files, placement.components, t);
+            return `${w.part} · ${w.frame}`;
+          },
+          onPick: placement.placeOn,
+        };
+  // Where the balance goes is what a placement is judged by, so it is drawn while one is open.
+  const stations: Station[] =
+    placement === null || check === null
+      ? []
+      : [
+          { id: "cg", label: "CG", x: (drafted ?? check).mass.cg, was: drafted !== null ? check.mass.cg : undefined },
+          { id: "cp", label: "CP", x: (drafted ?? check).aero.cp },
+        ];
+  // What is being placed, what it is on and the other custom parts: every ring and button by name would hide them.
+  const labelled = useMemo(() => {
+    if (placing === null) return null;
+    return new Set((evaluated?.components ?? []).filter((c) => c.shape.type === "part" || c.id === mateOn).map((c) => c.id));
+  }, [evaluated, placing, mateOn]);
+  const custom = committed?.components.some((c) => c.shape.type === "part") === true;
   const ref = useRef<HTMLDivElement>(null);
   // Read at framing time (layout is current then), not tracked: the camera does not chase the inspector.
   const measureInsetHeight = useCallback(() => {
-    const el = ref.current?.querySelector<HTMLElement>('[data-testid="inspector"]');
+    const el = ref.current?.querySelector<HTMLElement>('[data-testid="inspector"], [data-testid="placement"]');
     return el ? el.offsetTop + el.offsetHeight : undefined;
   }, []);
   return (
-    <div className="rw-asm" data-testid="assembly" ref={ref}>
-      <AssemblyViewport
-        state={state}
-        evaluated={evaluated as Parameters<typeof AssemblyViewport>[0]["evaluated"]}
-        glbDeps={glbDeps}
-        insetRight={INSPECTOR_INSET}
-        measureInsetHeight={measureInsetHeight}
-        fitMargin={ASSEMBLY_FIT_MARGIN}
-        onMention={mentionInChat}
-        onSectionAt={(sectionAt) => store.getState().ui.setView({ sectionAt })}
-        formatLength={(m) => formatLength(m, ui.units)}
-        onPick={(id) => store.getState().selection.select(id === null ? [] : [componentRef(id)], "viewport")}
-      />
-      {noParts && (
-        <div className="rw-first-part" data-testid="viewport.empty">
-          <p className="rw-first-part__title">{ADD_FIRST_PART}</p>
-          <p className="rw-first-part__hint">{FIRST_PART_HINT}</p>
-        </div>
-      )}
-      <Inspector
-        view={view}
-        thumb={thumb}
-        noParts={noParts}
-        onOpenCard={() => store.getState().ui.navigate("components")}
-        onExportPart={actionItems === null || first === null ? undefined : () => openExportPart(store, first)}
-        actions={
-          actionItems === null ? undefined : (
-            <MenuButton testId="insp.actions" label="Part actions" items={actionItems}>
-              Part actions
-            </MenuButton>
-          )
-        }
-      />
+    <div className="rw-asm" data-testid="assembly">
+      <div className="rw-asm__stage" ref={ref}>
+        <AssemblyViewport
+          state={state}
+          evaluated={evaluated as Parameters<typeof AssemblyViewport>[0]["evaluated"]}
+          glbDeps={glbDeps}
+          insetRight={placement === null ? INSPECTOR_INSET : PLACEMENT_WIDTH + 8}
+          measureInsetHeight={measureInsetHeight}
+          fitMargin={ASSEMBLY_FIT_MARGIN}
+          labelOnly={labelled}
+          mate={mate}
+          stations={stations}
+          onMention={mentionInChat}
+          onSectionAt={(sectionAt) => store.getState().ui.setView({ sectionAt })}
+          onLook={(v) => store.getState().ui.setView(v)}
+          formatLength={(m) => formatLength(m, ui.units)}
+          onPick={(id) => store.getState().selection.select(id === null ? [] : [componentRef(id)], "viewport")}
+        />
+        {noParts && (
+          <div className="rw-first-part" data-testid="viewport.empty">
+            <p className="rw-first-part__title">{ADD_FIRST_PART}</p>
+            <p className="rw-first-part__hint">{FIRST_PART_HINT}</p>
+          </div>
+        )}
+        {placement?.armed === true && (
+          <p className="rw-asm-picking" data-testid="placement.picking" role="status">
+            Click what {placement.name} goes on: a face, an axis or a mate frame. Escape stops.
+          </p>
+        )}
+        {placement !== null ? (
+          <PlacementPanel store={store} open={placement} />
+        ) : (
+          <Inspector
+            view={view}
+            thumb={thumb}
+            noParts={noParts}
+            onOpenCard={() => store.getState().ui.navigate("components")}
+            onExportPart={actionItems === null || first === null ? undefined : () => openExportPart(store, first)}
+            actions={
+              actionItems === null ? undefined : (
+                <>
+                  {firstComponent?.shape.type === "part" && (
+                    <button type="button" className="rw-button rw-inspector__placement" data-testid="insp.placement" onClick={() => openPlacement(store, { id: first! })}>
+                      Placement…
+                    </button>
+                  )}
+                  <MenuButton testId="insp.actions" label="Part actions" items={actionItems}>
+                    Part actions
+                  </MenuButton>
+                </>
+              )
+            }
+          />
+        )}
+      </div>
+      {custom && <AssemblyStatus store={store} components={committed!.components} />}
     </div>
   );
 }
@@ -169,14 +233,22 @@ export function ComponentTreeSlot({ store }: { store: AppStore }) {
   const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number; band: { top: number; bottom: number } } } | null>(null);
   const thumbs = useAppState(store, (s) => s.thumbs.urls);
   const query = useRailSearch();
+  usePartList(store);
+  const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated ?? null);
+  const history = useAppState(store, (s) => s.project.snapshot?.history ?? null);
+  const list = useAppState(store, (s) => s.parts.list);
+  const placing = useAppState(store, (s) => (s.ui.placing !== null && "document" in s.ui.placing ? s.ui.placing.document : null));
+  const marks = useMemo(() => partMarks(evaluated, list, history), [evaluated, list, history]);
+  const loose = useMemo(() => looseParts(evaluated?.components ?? [], list, history).filter((p) => matchesRailSearch(p.name, query)), [evaluated, list, history, query]);
   const rows = useMemo(() => {
     // A search looks inside collapsed parts too.
     const all = treeRows(components ?? [], hidden, selectedComponentIds(refs), query === "" ? collapsed : []).map((r) => {
       const url = thumbs[thumbKey(r.id)];
-      return url === undefined ? r : { ...r, thumb: url };
+      const custom = marks.get(r.id);
+      return { ...r, ...(url === undefined ? {} : { thumb: url }), ...(custom === undefined ? {} : { custom }) };
     });
     return matchingTreeRows(all, query);
-  }, [components, hidden, refs, collapsed, thumbs, query]);
+  }, [components, hidden, refs, collapsed, thumbs, query, marks]);
   // The rail hides its own empty text for a page-owned tree (LeftRail `navBody`).
   if (components?.length === 0) {
     return (
@@ -185,7 +257,7 @@ export function ComponentTreeSlot({ store }: { store: AppStore }) {
       </p>
     );
   }
-  if (rows.length === 0 && query !== "") return <p className="rw-rail__empty" data-testid="tree.no-match">{NO_RAIL_MATCHES}</p>;
+  if (rows.length === 0 && loose.length === 0 && query !== "") return <p className="rw-rail__empty" data-testid="tree.no-match">{NO_RAIL_MATCHES}</p>;
   return (
     <>
       <ComponentTree
@@ -205,6 +277,7 @@ export function ComponentTreeSlot({ store }: { store: AppStore }) {
           setMenu({ id, at });
         }}
       />
+      <LooseParts parts={loose} placing={placing} onPlace={(document) => openPlacement(store, { document })} />
       <Menu open={menu !== null} anchor={menu?.at ?? null} onClose={() => setMenu(null)} items={menu === null ? [] : treeMenuItems(store, components ?? [], menu.id)} label="Part actions" testId="tree.context-menu" />
     </>
   );

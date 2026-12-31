@@ -4,6 +4,7 @@
 //! let the project change while it works.
 
 mod assembly;
+mod bodies;
 mod commands;
 mod fonts;
 mod looks;
@@ -63,6 +64,8 @@ struct Fake {
     /// Runs before any of these is answered.
     asking: Mutex<Option<Box<dyn FnMut() + Send>>>,
     changing: Mutex<Option<Change>>,
+    /// What every one of them ends with.
+    failing: Mutex<Option<CadErrorCode>>,
     /// Runs while the "kernel works"; a code it returns ends the build.
     hook: Mutex<Option<Hook>>,
     rework: Mutex<Option<Rework>>,
@@ -82,6 +85,7 @@ impl Fake {
             questions: Mutex::default(),
             asking: Mutex::default(),
             changing: Mutex::default(),
+            failing: Mutex::default(),
             hook: Mutex::default(),
             rework: Mutex::default(),
             gone: AtomicBool::new(false),
@@ -132,6 +136,9 @@ impl CadService for Fake {
                 self.questions.lock().unwrap().push(other.clone());
                 if let Some(f) = &mut *self.asking.lock().unwrap() {
                     f();
+                }
+                if let Some(code) = *self.failing.lock().unwrap() {
+                    return Err(CadError::new(code, "as told"));
                 }
                 let answer = double::answer_to(&other);
                 let answer = answer.unwrap_or_else(|| panic!("asked for {other:?}"));

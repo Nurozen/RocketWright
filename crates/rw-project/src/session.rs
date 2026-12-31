@@ -575,11 +575,13 @@ impl Session {
         }
     }
 
-    /// `rw://project/files`: last good source texts.
+    /// `rw://project/files`: last good source texts. Not the STEP files of
+    /// other programs: they can be large, and nobody reads one as text.
     pub fn files(&self) -> ProjectFiles {
+        let files = (self.known.iter()).filter(|(p, _)| source_kind(p) != Some(SourceKind::Body));
         ProjectFiles {
             model_hash: self.model.model_hash.clone(),
-            files: self.known.clone(),
+            files: files.map(|(p, t)| (p.clone(), t.clone())).collect(),
         }
     }
 
@@ -620,12 +622,13 @@ impl Session {
         &self.liquid
     }
 
-    /// The hash of every file a report is made from. Part documents are not:
-    /// a report reads what was built from them, which the part lock names.
+    /// The hash of every file a report is made from. Part documents are not, nor
+    /// what else a part is made from: a report reads what was built from them,
+    /// which the part lock names.
     fn inputs(&self, known: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         let mut out: BTreeMap<String, String> = known
             .iter()
-            .filter(|(p, _)| source_kind(p) != Some(SourceKind::Part))
+            .filter(|(p, _)| !matches!(source_kind(p), Some(SourceKind::Part | SourceKind::Body)))
             .map(|(p, t)| (p.clone(), blake3_hex(t)))
             .collect();
         for f in &self.library.files {
@@ -734,6 +737,7 @@ impl Session {
             Command::PartEdit(i) => Response::PartEdit(self.part_edit(i, ctx)?),
             Command::PartPlace(i) => Response::PartPlace(self.part_place(i, ctx)?),
             Command::PartMeasure(i) => Response::PartMeasure(self.part_measure(i)?),
+            Command::PartImportBody(i) => Response::PartImportBody(self.part_import_body(i, ctx)?),
             Command::PartSketch(i) => Response::PartSketch(self.part_sketch(i)?),
             Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
             Command::PartBuild(_) => {
@@ -922,6 +926,7 @@ impl Session {
                 Some(SourceKind::PartLock) => rw_model::source::parse_lock(path, text)
                     .err()
                     .unwrap_or_default(),
+                Some(SourceKind::Body) => rw_part::bodies::named(path).err().unwrap_or_default(),
                 Some(SourceKind::Rocket(..)) | None => {
                     match parse_source_with_warnings(path, text) {
                         Ok((_, warnings)) => warnings,
@@ -1516,7 +1521,7 @@ impl Session {
         was: Option<&TomlStore>,
     ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
         let mut store = std::mem::take(&mut self.store);
-        self.give_fonts(&mut store);
+        self.give_files(&mut store);
         self.store = store;
         let lock = self.refreshed(&self.store);
         let Some(lock) = lock else {
@@ -2080,7 +2085,7 @@ pub use parts::{
     EditInfo, PartFiller, PartPicture, PartState, Preflight, RocketLook, RocketPicture, Scene,
     asked_for_something_else, builds_parts, edit_part_shared, execute_answered,
     execute_json_shared, execute_shared, fill_parts_shared, part_help, part_picture_shared,
-    part_sketch_shared, rocket_look_shared,
+    part_preview_shared, part_sketch_shared, rocket_look_shared,
 };
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 

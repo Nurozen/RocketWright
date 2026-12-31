@@ -119,7 +119,7 @@ describe("BC0 polish (concept 01)", () => {
     expect(css).toMatch(/\.rw-step \{[^}]*flex: none;/);
     expect(css).toMatch(/\.rw-history__steps \{[^}]*overflow: auto hidden;/);
     expect(css).not.toMatch(/\.rw-step__(name|date|text)[^{]*\{[^}]*(text-overflow|overflow: hidden)/);
-    expect(css).toMatch(/\.rw-strip \[data-cut="true"\] \{[^}]*opacity: 0;/);
+    expect(css).toMatch(/\.rw-strip \[data-cut="true"\] \{\s*display: none;/);
   });
 
   it("Check model: check-in-circle icon, live status text, and the issue count", () => {

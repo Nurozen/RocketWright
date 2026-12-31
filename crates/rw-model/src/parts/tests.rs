@@ -289,6 +289,27 @@ fn a_part_follows_the_parts_it_uses() {
     assert_ne!(key(ROCKET, &gone, "plate"), before);
 }
 
+/// The lock says which file it is, so a key needs no file: the browser has none.
+#[test]
+fn a_part_follows_the_contents_of_a_body() {
+    let with = |uses: String| {
+        let plate = LockedPart {
+            uses: vec![uses],
+            ..LockedPart::default()
+        };
+        lock([("plate", plate)])
+    };
+    let of = |uses: String| key(ROCKET, &with(uses), "plate");
+    let before = of(uses_body("battery", "aa"));
+    assert_eq!(of(uses_body("battery", "aa")), before);
+    assert_ne!(of(uses_body("battery", "bb")), before);
+    assert_ne!(of(uses_body("pack", "aa")), before);
+    assert_ne!(of("part:battery".into()), before);
+    let entry = uses_body("battery", "aa");
+    assert_eq!(body_used(&entry), Some(("battery", "aa")));
+    assert_eq!(body_used("part:battery"), None);
+}
+
 #[test]
 fn parts_that_use_each_other_have_no_key() {
     let using = |id: &str| LockedPart {

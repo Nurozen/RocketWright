@@ -14,7 +14,8 @@
  *
  * Three sets: `evals` (tests/bar/cad/evals, ours to look at and to add to),
  * `tasks` (the sixteen held-out ones, read only here and only live) and `brief`
- * (one part of the lit-rocket brief, against the gold part).
+ * (the lit rocket: `rocket` is the whole of it, scored by `cad-brief.ts`; each
+ * part of it can also be asked for alone, against the gold part).
  *
  * What a run can say depends on the CAD worker it finds. With a kernel all of it
  * is judged. With the tests' stand-in, which makes numbers up, a replay looks at
@@ -22,7 +23,7 @@
  * counted as skipped, and only the gateway's own refusals run.
  *
  *   --set evals|tasks|brief   (default evals)
- *   --only <id>,<id>          part of the set; for `brief` the part (default sled)
+ *   --only <id>,<id>          part of the set; for `brief` rocket (the default) or a part
  *   --live                    as above
  *   --from <turn folder>      replay that turn; its task comes with it
  *   --rw <bin>                rocketwright (default RW_SIDECAR_BIN)
@@ -44,6 +45,7 @@ import { makeProject, workerHere, type Worker } from "../fixtures/night-launch-p
 import { transcriptFromSdk } from "./agent-loop-score.ts";
 import { auditTurn, Gateway, readLog, type Counts, type LogLine } from "./cad-gateway.ts";
 import { RwMcp, type Json } from "./cad-mcp.ts";
+import { BRIEF_PARTS as BRIEF, facesOf, judgeGold, scoreBrief, type BriefPart } from "./cad-brief.ts";
 import { JUDGE, judgeWith, rwAt, scoreLines, scoreProject, type Judge, type JudgeResult, type Score, type ScoreTask } from "./cad-score.ts";
 
 export const CAD_BAR = join(REPO_ROOT, "tests/bar/cad");
@@ -69,18 +71,19 @@ export interface Call {
 
 export interface Turn extends ScoreTask {
   prompt: string;
-  /** Parts of the night-launch fixture that are there from the start. */
+  /** The rocket it starts in, of `fixtures/`; night-launch when left out. */
+  rocket?: "night-launch-lit";
+  /** Parts that are there from the start and not placed. */
   parts: ("sled" | "carrier")[];
   /** part_edit calls that make what the turn starts from. */
   seed: Json[];
   limits: { calls: number; minutes: number };
-  judge: "eval" | "task" | "gold";
+  /** `brief`: the finished rocket as a whole. */
+  judge: "eval" | "task" | "gold" | "brief";
   replay?: Call[];
   said?: string;
   /** The replay picks edges by a point on them, which only a kernel can find. */
   picks?: boolean;
-  /** Why it cannot run in this version. */
-  blocked?: string;
 }
 
 const SHORT = { calls: 80, minutes: 15 };
@@ -128,53 +131,50 @@ export function heldOutTurns(dir: string = join(CAD_BAR, "agent-tasks")): Turn[]
       prompt: made ? `${lead} ${prompt!}` : prompt!,
       ...(made ? {} : { part: opening ? "carrier" : "sled" }),
       ...(edit ? { params: Object.keys(edit), follow_up: edit } : {}),
-      parts: made ? [] : opening ? ["carrier"] : ["sled"],
+      ...(opening ? { rocket: "night-launch-lit" } : {}),
+      parts: made || opening ? [] : ["sled"],
       seed: [],
       limits: SHORT,
       judge: "task",
-      ...(opening ? { blocked: "its rocket needs placed parts, which this version does not have" } : {}),
     };
   });
 }
 
-/** One part of the brief; `gold` is judged against the part and, after the brief's change, against its variant. */
-const BRIEF_PARTS: Record<string, { gold: string; follow_up?: Record<string, string | number>; variant?: string }> = {
-  sled: { gold: "sled", follow_up: { sled_length: "170 mm" }, variant: "sled-L170" },
-  carrier: { gold: "carrier" },
-  led: { gold: "led" },
-  light_strip: { gold: "light-strip", follow_up: { led_count: 12 }, variant: "light-strip-n12" },
+/** The brief's change to a part that is made alone, and the gold variant it is then judged against. */
+const BRIEF_CHANGES: Partial<Record<BriefPart, { follow_up: Record<string, string | number>; variant: string }>> = {
+  sled: { follow_up: { sled_length: "170 mm" }, variant: "sled-L170" },
+  light_strip: { follow_up: { led_count: 12 }, variant: "light-strip-n12" },
 };
+
+/** What the brief leaves to the one who hands it over. */
+const WHOLE_BRIEF = "Build these as custom parts in this rocket, place them, check your work, and export every part as STEP, STL and 3MF to `out/`.";
 
 export function briefTurns(): Turn[] {
   const brief = readFileSync(join(CAD_BAR, "lit-rocket/brief.md"), "utf8");
-  return Object.entries(BRIEF_PARTS).map(([id, b]) => ({
-    id,
-    kind: "new",
-    asked: id,
-    prompt: `${brief}\nThat is the whole job. For now make one part of it only, \`${id}\`, and leave it out of the rocket. The rocket in this project is the one the brief is about.`,
-    ...(b.follow_up ? { params: Object.keys(b.follow_up), follow_up: b.follow_up } : {}),
-    formats: ["step", "stl", "3mf"],
-    parts: [],
-    seed: [],
-    limits: LONG,
-    judge: "gold",
-  }));
-}
-
-/** `judge.sh --gold` prints lines and has no JSON: each FAIL or SKIPPED line is a check that did not pass. */
-export function goldCondition(condition: number, status: number | null, text: string): JudgeResult["conditions"][number] {
-  const checks = [...text.matchAll(/^(PASS|FAIL|SKIPPED)\s+(\S+)\s+(.+)$/gm)].map(([, v, file, rest]) => ({ verdict: v!.toLowerCase(), check: file!, text: rest!.trim() }));
-  const pass = status === 0 && checks.length > 0 && checks.every((c) => c.verdict === "pass");
-  return { condition, verdict: pass ? "pass" : "fail", checks };
+  const alike = { kind: "new" as const, formats: ["step", "stl", "3mf"] as const, limits: LONG };
+  const whole: Turn = { ...alike, parts: [], seed: [], id: "rocket", prompt: `${brief}\n${WHOLE_BRIEF}`, judge: "brief" };
+  const alone = Object.keys(BRIEF).map((id): Turn => {
+    const follow_up = BRIEF_CHANGES[id as BriefPart]?.follow_up;
+    return {
+      ...alike,
+      parts: [],
+      seed: [],
+      id,
+      asked: id,
+      prompt: `${brief}\nThat is the whole job. For now make one part of it only, \`${id}\`, and leave it out of the rocket. The rocket in this project is the one the brief is about.`,
+      ...(follow_up ? { params: Object.keys(follow_up), follow_up } : {}),
+      judge: "gold",
+    };
+  });
+  return [whole, ...alone];
 }
 
 function goldJudge(turn: string): Judge {
-  const { gold, variant } = BRIEF_PARTS[turn]!;
+  const { gold } = BRIEF[turn as BriefPart];
+  const variant = BRIEF_CHANGES[turn as BriefPart]?.variant;
   const look = (condition: number, name: string, step: string): JudgeResult["conditions"][number] => {
     const of = (ext: string): string => step.replace(/\.step$/, `.${ext}`);
-    const r = spawnSync(JUDGE, ["--gold", name, "--step", step, "--stl", of("stl"), "--threemf", of("3mf")], { encoding: "utf8", maxBuffer: 1 << 28 });
-    if (r.status !== 0 && r.status !== 1) throw new Error(`the judge could not run: ${r.stderr}`);
-    return goldCondition(condition, r.status, r.stdout);
+    return judgeGold(name, { step, stl: of("stl"), threemf: of("3mf") }, condition);
   };
   return (_task, step, edited) => {
     const conditions = [look(2, gold, step)];
@@ -198,7 +198,8 @@ function keep(project: string, to: string): void {
 /** The project a turn works in: under /tmp, away from this checkout and from what the turn leaves behind. */
 function startProject(rw: string, turn: Turn, dir: string): string {
   const project = join(dir, "night-launch");
-  makeProject(project, turn.parts);
+  if (turn.rocket) cpSync(join(REPO_ROOT, "fixtures", turn.rocket), project, { recursive: true, filter: (p) => !/\/(\.rw|renders|runs|out)$/.test(p) });
+  else makeProject(project, turn.parts);
   for (const args of turn.seed) {
     const r = spawnSync(rw, ["-C", project, "call", "part_edit", JSON.stringify(args)], { encoding: "utf8", maxBuffer: 1 << 28 });
     if (r.status !== 0) throw new Error(`${turn.id}: its starting part could not be made: ${r.stderr || r.stdout}`);
@@ -350,7 +351,7 @@ export interface TurnReport {
   verdict: "pass" | "fail" | "skipped";
   why?: string;
   calls?: Counts;
-  score?: Score;
+  score?: Score<string>;
   problems: string[];
 }
 
@@ -390,9 +391,9 @@ export function reportOf(head: Pick<Report, "set" | "mode" | "worker" | "gateway
 
 /** Why a turn cannot run with this worker, or nothing. */
 export function skipReason(turn: Turn, worker: Worker, live: boolean): string | undefined {
-  if (turn.blocked) return turn.blocked;
   if (worker === "none") return "no worker";
   if (live && worker !== "kernel") return "no worker with a kernel";
+  if (worker === "stand-in" && turn.judge === "brief") return "no worker with a kernel: the whole brief is judged by its solids";
   if (worker === "stand-in" && turn.picks) return "no worker with a kernel: it picks an edge by a point on it";
   return undefined;
 }
@@ -416,7 +417,8 @@ async function runTurn(rw: string, turn: Turn, worker: Worker, out: string, live
     writeFileSync(join(out, "said.txt"), `${said}\n`);
     keep(project, join(out, "after"));
     if (existsSync(join(out, "gateway.json"))) problems.push(...auditTurn(out));
-    const score = scoreProject({ rw: rwAt(rw), before: join(out, "before"), after: join(out, "after"), task: turn, said, ...(worker === "kernel" ? { judge: judgeOf(turn) } : {}), out: join(out, "files") });
+    const run = { rw: rwAt(rw), before: join(out, "before"), after: join(out, "after"), said, out: join(out, "files") };
+    const score: Score<string> = turn.judge === "brief" ? scoreBrief({ ...run, gold: judgeGold, faces: facesOf }) : scoreProject({ ...run, task: turn, ...(worker === "kernel" ? { judge: judgeOf(turn) } : {}) });
     writeFileSync(join(out, "score.json"), stableStringify(score));
     // Without a kernel nobody has looked at the shape: a replay passes on all that was looked at.
     const pass = live || worker === "kernel" ? score.verdict === "pass" : score.results.every((r) => r.verdict !== "fail");
@@ -462,7 +464,7 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Pro
     turns[0]!.said = readFileSync(join(from, "said.txt"), "utf8");
     earlier = readLog(join(from, "gateway.jsonl"));
   }
-  const only = value("--only") ?? (set === "brief" && !from ? "sled" : undefined);
+  const only = value("--only") ?? (set === "brief" && !from ? "rocket" : undefined);
   if (only) {
     const ids = only.split(",");
     const known = (id: string) => (t: Turn): boolean => t.id === id || t.id.startsWith(`${id}-`);
@@ -505,7 +507,8 @@ export async function main(argv: readonly string[], env: NodeJS.ProcessEnv): Pro
     reports.push(report);
     console.log(`bar-cad ${turn.id}: ${report.verdict}${report.calls ? `, ${report.calls.calls} calls` : ""}`);
     for (const p of report.problems) console.log(`  ${p}`);
-    if (report.verdict === "fail" && report.score) for (const l of scoreLines(report.score)) console.log(`  ${l}`);
+    // The whole brief has a line for each thing the bar asks for, and they are read when it passes too.
+    if ((report.verdict === "fail" || turn.judge === "brief") && report.score) for (const l of scoreLines(report.score)) console.log(`  ${l}`);
   }
   const report = reportOf({ set, mode, worker, gateway, ...(settings ? { live: settings } : {}) }, reports);
   writeFileSync(join(out, "report.json"), stableStringify(report));

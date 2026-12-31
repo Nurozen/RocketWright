@@ -20,12 +20,15 @@
 //! export itself is never coarsened, and every number the page shows comes
 //! from the dry run at the export's tolerance.
 //!
+//! A custom part (`part`) is previewed from the CAD worker's meshes, in
+//! `session/parts/preview.rs`, with the same answer.
+//!
 //! The wire shape is hand-mirrored in `app/packages/contracts/src/exportPreview.ts`
 //! (not in `schema/`: no agent sees this call). Keep the two in step.
 
 use rw_api::{ApiError, ApiErrorCode, ExportFileIn, ExportFormat};
 use rw_model::EvaluatedModel;
-use rw_solid::{MeshOptions, outline::Outline};
+use rw_solid::{MeshOptions, MeshSolid, outline::Outline};
 use rw_units::QLength;
 use serde::{Deserialize, Serialize};
 
@@ -81,7 +84,7 @@ fn err(code: ApiErrorCode, message: impl Into<String>) -> ApiError {
     }
 }
 
-fn internal(message: &str) -> ApiError {
+pub(crate) fn internal(message: &str) -> ApiError {
     err(ApiErrorCode::Internal, message.to_string())
 }
 
@@ -113,6 +116,9 @@ impl Session {
                 ),
             ));
         }
+        if i.part.is_some() {
+            return Err(internal("a custom part is not previewed this way"));
+        }
         if i.components.is_empty() {
             return Err(err(
                 ApiErrorCode::InvalidInput,
@@ -131,30 +137,73 @@ impl Session {
         loop {
             let (mut preview, tolerance_mm) = preview_once(&model, &request)?;
             preview.coarsened = coarsened;
-            let size = serde_json::to_vec(&preview)
-                .map_err(|e| internal(&format!("could not serialise the preview: {e}")))?
-                .len();
-            if size <= budget {
+            let Some(next) = coarser(&preview, tolerance_mm, budget)? else {
                 return Ok(preview);
-            }
-            if tolerance_mm >= rw_solid::plan::MAX_TOLERANCE_MM || preview.svg.is_some() {
-                return Err(ApiError {
-                    hint: Some("preview fewer parts at a time".into()),
-                    ..err(
-                        ApiErrorCode::InvalidInput,
-                        format!(
-                            "the preview of this selection is {size} bytes even at a {tolerance_mm} mm tolerance, over the {budget}-byte limit"
-                        ),
-                    )
-                });
-            }
-            // Triangle count goes about as 1 / tolerance (segments round a
-            // circle and samples along a profile both as 1 / sqrt(tol)).
-            let factor = (size as f64 / budget as f64 * 1.1).max(2.0);
-            let next = (tolerance_mm * factor).min(rw_solid::plan::MAX_TOLERANCE_MM);
+            };
             request.tolerance = Some(QLength::text(format!("{next:.6} mm")));
             coarsened = true;
         }
+    }
+}
+
+/// `None` when `preview`, meshed at `tolerance_mm`, fits in `budget` bytes; else
+/// the tolerance to try next. An error when there is none.
+pub(crate) fn coarser(
+    preview: &ExportPreview,
+    tolerance_mm: f64,
+    budget: usize,
+) -> Result<Option<f64>, ApiError> {
+    let size = serde_json::to_vec(preview)
+        .map_err(|e| internal(&format!("could not serialise the preview: {e}")))?
+        .len();
+    if size <= budget {
+        return Ok(None);
+    }
+    if tolerance_mm >= rw_solid::plan::MAX_TOLERANCE_MM || preview.svg.is_some() {
+        return Err(ApiError {
+            hint: Some("preview fewer parts at a time".into()),
+            ..err(
+                ApiErrorCode::InvalidInput,
+                format!(
+                    "the preview of this selection is {size} bytes even at a {tolerance_mm} mm tolerance, over the {budget}-byte limit"
+                ),
+            )
+        });
+    }
+    // Triangle count goes about as 1 / tolerance (segments round a
+    // circle and samples along a profile both as 1 / sqrt(tol)).
+    let factor = (size as f64 / budget as f64 * 1.1).max(2.0);
+    Ok(Some(
+        (tolerance_mm * factor).min(rw_solid::plan::MAX_TOLERANCE_MM),
+    ))
+}
+
+/// The solid `name` of `meshes`, each moved by its offset. `min` and `max` are
+/// its box after that.
+pub(crate) fn preview_solid(
+    name: &str,
+    meshes: &[(&MeshSolid, [f64; 3])],
+    [min, max]: [[f64; 3]; 2],
+) -> ExportPreviewSolid {
+    let (mut positions, mut indices) = (Vec::new(), Vec::new());
+    let mut first = 0_u32;
+    for (mesh, offset) in meshes {
+        for p in &mesh.positions {
+            for a in 0..3 {
+                positions.extend_from_slice(&((p[a] + offset[a]) as f32).to_le_bytes());
+            }
+        }
+        for v in mesh.triangles.iter().flatten() {
+            indices.extend_from_slice(&(v + first).to_le_bytes());
+        }
+        first += mesh.positions.len() as u32;
+    }
+    ExportPreviewSolid {
+        name: name.to_owned(),
+        positions_f32_b64: base64(&positions),
+        indices_u32_b64: base64(&indices),
+        min_mm: min.map(six),
+        max_mm: max.map(six),
     }
 }
 
@@ -186,16 +235,7 @@ fn preview_once(
                 drawings.push((region, text));
             }
         }
-        let svg = match drawings.as_slice() {
-            [(_, one)] => one.clone(),
-            several => side_by_side(several)?,
-        };
-        let preview = ExportPreview {
-            solids: Vec::new(),
-            svg: Some(svg),
-            coarsened: false,
-        };
-        return Ok((preview, tolerance_mm));
+        return Ok((preview_drawing(&drawings)?, tolerance_mm));
     }
 
     // The export's own evaluation; its merge check (parts that only touch)
@@ -223,26 +263,9 @@ fn preview_once(
     }
     let mut solids = Vec::with_capacity(plan.solids.len());
     for ((solid, offset), mesh) in plan.solids.iter().zip(&offsets).zip(&meshes) {
-        let mut positions = Vec::with_capacity(mesh.positions.len() * 12);
-        for p in &mesh.positions {
-            for a in 0..3 {
-                positions.extend_from_slice(&((p[a] + offset[a]) as f32).to_le_bytes());
-            }
-        }
-        let mut indices = Vec::with_capacity(mesh.triangles.len() * 12);
-        for t in &mesh.triangles {
-            for v in t {
-                indices.extend_from_slice(&v.to_le_bytes());
-            }
-        }
-        let at = |p: [f64; 3]| [0, 1, 2].map(|a| six(p[a] + offset[a]));
-        solids.push(ExportPreviewSolid {
-            name: solid.name.clone(),
-            positions_f32_b64: base64(&positions),
-            indices_u32_b64: base64(&indices),
-            min_mm: at(mesh.bbox.min),
-            max_mm: at(mesh.bbox.max),
-        });
+        let at = |p: [f64; 3]| [0, 1, 2].map(|a| p[a] + offset[a]);
+        let span = [at(mesh.bbox.min), at(mesh.bbox.max)];
+        solids.push(preview_solid(&solid.name, &[(mesh, *offset)], span));
     }
     let preview = ExportPreview {
         solids,
@@ -250,6 +273,19 @@ fn preview_once(
         coarsened: false,
     };
     Ok((preview, tolerance_mm))
+}
+
+/// The preview of the outlines of a flat format, each with its drawing.
+pub(crate) fn preview_drawing(drawings: &[(&Outline, String)]) -> Result<ExportPreview, ApiError> {
+    let svg = match drawings {
+        [(_, one)] => one.clone(),
+        several => side_by_side(several)?,
+    };
+    Ok(ExportPreview {
+        solids: Vec::new(),
+        svg: Some(svg),
+        coarsened: false,
+    })
 }
 
 /// Several outlines in one SVG, each file's drawing in a row from the left,

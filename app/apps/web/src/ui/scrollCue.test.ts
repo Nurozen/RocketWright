@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { moreIn, restingEnd, restingScroll } from "./scrollCue.ts";
 
 const starts = Array.from({ length: 16 }, (_, i) => i * 36);
-const show = (row: number, at: number, edge = { top: 0, bottom: 0 }) => restingScroll({ at, room: 222, starts, top: row * 36, bottom: row * 36 + 36, edge });
+const show = (row: number, at: number) => restingScroll({ at, room: 222, starts, top: row * 36, bottom: row * 36 + 36 });
 
 describe("a list that scrolls to a row", () => {
   it("stays where it is while the row is in sight", () => {
@@ -16,12 +16,6 @@ describe("a list that scrolls to a row", () => {
       expect(row * 36).toBeGreaterThanOrEqual(to - 1);
       expect(row * 36 + 36).toBeLessThanOrEqual(to + 222 + 1);
     }
-  });
-  it("keeps the row clear of what lies over the list's end", () => {
-    const to = show(9, 0, { top: 0, bottom: 34 });
-    expect(to % 36).toBe(0);
-    expect(9 * 36 + 36).toBeLessThanOrEqual(to + 222 - 34);
-    expect(show(2, 216, { top: 34, bottom: 0 })).toBeLessThanOrEqual(2 * 36 - 34);
   });
 });
 

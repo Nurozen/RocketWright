@@ -101,6 +101,8 @@ tools/part_render.input
 tools/part_render.output
 tools/part_place.input
 tools/part_place.output
+tools/part_import_body.input
+tools/part_import_body.output
 tools/part_help.input
 tools/part_help.output
 tools/engine_design.input

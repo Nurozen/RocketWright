@@ -49,7 +49,13 @@ pub enum SourceKind {
     Part,
     /// [`PART_LOCK`].
     PartLock,
+    /// A STEP file in [`BODIES`]: a solid from another program that custom parts
+    /// are made with. As with a part, one with a name that is no id is still one.
+    Body,
 }
+
+/// The folder of the solids from other programs, each `<id>.step`.
+pub const BODIES: &str = "lib/bodies/";
 
 /// What was built from each part, kept beside them.
 pub const PART_LOCK: &str = "parts/parts.lock.toml";
@@ -67,6 +73,13 @@ pub fn source_kind(path: &str) -> Option<SourceKind> {
         && !name.contains('/')
     {
         return Some(SourceKind::Part);
+    }
+    if let Some(name) = p.strip_prefix(BODIES)
+        && let Some((_, end)) = name.rsplit_once('.')
+        && ["step", "stp"].iter().any(|e| end.eq_ignore_ascii_case(e))
+        && !name.contains('/')
+    {
+        return Some(SourceKind::Body);
     }
     classify(&p).map(|(kind, format)| SourceKind::Rocket(kind, format))
 }
@@ -100,7 +113,7 @@ fn classify(p: &str) -> Option<(DocKind, Format)> {
 pub fn doc_kind(path: &str) -> Option<DocKind> {
     match source_kind(path)? {
         SourceKind::Rocket(kind, _) => Some(kind),
-        SourceKind::Part | SourceKind::PartLock => None,
+        SourceKind::Part | SourceKind::PartLock | SourceKind::Body => None,
     }
 }
 
@@ -346,7 +359,7 @@ mod tests {
     /// The table every place that asks what a file is goes by.
     #[test]
     fn every_source_file_has_one_kind() {
-        use SourceKind::{Part, PartLock, Rocket};
+        use SourceKind::{Body, Part, PartLock, Rocket};
         let toml = |k| Some(Rocket(k, Format::Toml));
         for (path, kind) in [
             ("rocketwright.toml", toml(DocKind::Project)),
@@ -380,6 +393,10 @@ mod tests {
             ("parts/sub/parts.lock.toml", None),
             ("parts/other.lock.toml", None),
             ("parts/sled.toml", None),
+            ("lib/bodies/battery.step", Some(Body)),
+            ("lib/bodies/Battery.STP", Some(Body)),
+            ("lib/bodies/x/battery.step", None),
+            ("lib/bodies/battery.stl", None),
             ("notes.md", None),
         ] {
             assert_eq!(source_kind(path), kind, "{path}");

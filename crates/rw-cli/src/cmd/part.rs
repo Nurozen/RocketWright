@@ -1,9 +1,9 @@
 //! `rw part`: custom parts, through the same tools an agent calls.
 
-use rw_api::{ApiError, PartHelpIn};
+use rw_api::{ApiError, PartHelpIn, PartHelpTopic};
 use serde_json::{Map, Value, json};
 
-use super::{CmdResult, Opts, Outcome, diag_lines, mutation_outcome, usage};
+use super::{CmdResult, Opts, Outcome, cli_path, diag_lines, mutation_outcome, usage};
 
 /// `args` without the options that were not given.
 fn given(args: Value) -> Value {
@@ -93,6 +93,45 @@ pub fn list(opts: &Opts) -> CmdResult {
     Ok(Outcome::ok(in_mm(v), human))
 }
 
+/// `rw part import-body <file> [--id <id>] [--replace] [--dry-run]`.
+pub fn import_body(
+    opts: &Opts,
+    file: &str,
+    id: Option<String>,
+    replace: bool,
+    dry_run: bool,
+) -> CmdResult {
+    let args = json!({
+        "path": cli_path(file), "id": id, "replace": replace, "dry_run": dry_run,
+    });
+    let v = opts.call("part_import_body", given(args), None)?;
+    let sizes = json!({
+        "bodies": v["body_count"], "volume_mm3": v["volume_mm3"],
+        "min_mm": v["min_mm"], "max_mm": v["max_mm"],
+    });
+    let mut head = format!(
+        "{} ({}): {}\n",
+        text(&v, "id"),
+        text(&v, "path"),
+        numbers(&sizes)
+    );
+    for note in items(&v, "notes").iter().filter_map(Value::as_str) {
+        head.push_str(&format!("note: {note}\n"));
+    }
+    let used: Vec<&str> = (items(&v, "used_by").iter())
+        .filter_map(Value::as_str)
+        .collect();
+    let wait = v["replaced"] == true && !used.is_empty() && !dry_run;
+    let tail = match wait {
+        true => format!(
+            "\n{} made with it: `rw part build` builds what is pending",
+            used.join(", ")
+        ),
+        false => String::new(),
+    };
+    Ok(mutation_outcome(opts, in_mm(v), &head, &tail))
+}
+
 /// `rw part build`. Exit 1 when a part has no numbers after it.
 pub fn build(opts: &Opts) -> CmdResult {
     let v = opts.call("part_build", json!({}), None)?;
@@ -128,8 +167,27 @@ fn listed(v: &Value) -> String {
             ]
         })
         .collect();
+    let bodies: Vec<Vec<String>> = (items(v, "bodies").iter())
+        .map(|b| {
+            let used: Vec<&str> = (items(b, "used_by").iter())
+                .filter_map(Value::as_str)
+                .collect();
+            vec![
+                text(b, "id").to_owned(),
+                text(b, "path").to_owned(),
+                match used.is_empty() {
+                    true => "no part uses it".to_owned(),
+                    false => format!("used by {}", used.join(", ")),
+                },
+            ]
+        })
+        .collect();
+    let bodies = match bodies.is_empty() {
+        true => String::new(),
+        false => format!("\nimported bodies:\n{}", table(&bodies)),
+    };
     if rows.is_empty() {
-        return "no custom parts".to_owned();
+        return format!("no custom parts{bodies}");
     }
     let waits = (items(v, "parts").iter()).any(|p| text(p, "state") == "pending");
     let hint = match waits {
@@ -140,7 +198,7 @@ fn listed(v: &Value) -> String {
         .filter_map(|p| Some((text(p, "id"), p.get("upgrade").filter(|u| u.is_object())?)))
         .map(|(id, u)| format!("\n{}", upgrade_lines(id, u)))
         .collect();
-    format!("{}{hint}{upgrades}", table(&rows))
+    format!("{}{hint}{upgrades}{bodies}", table(&rows))
 }
 
 /// A part whose numbers another CAD version made, and how this one compares.
@@ -439,6 +497,29 @@ pub fn measure(
             lines.push(format!("{what}: {} {unit}", told(&v[key], 4)));
         }
     }
+    let xyz = |p: &Value| {
+        let of = p.as_array().into_iter().flatten();
+        of.map(|x| told(x, 4)).collect::<Vec<_>>().join(", ")
+    };
+    for (key, what) in [("round", "axis"), ("other_round", "axis of the other")] {
+        let r = &v[key];
+        if r.is_object() {
+            let wide = match r["diameter_mm"].is_number() {
+                true => format!(", {} mm across", told(&r["diameter_mm"], 4)),
+                false => String::new(),
+            };
+            let (at, along) = (xyz(&r["at_mm"]), xyz(&r["along"]));
+            lines.push(format!("{what}: through {at} mm, along {along}{wide}"));
+        }
+    }
+    if v["axes"].is_object() {
+        let far = told(&v["axes"]["distance_mm"], 4);
+        let how = match v["axes"]["parallel"].as_bool() {
+            Some(true) => "parallel",
+            _ => "not parallel",
+        };
+        lines.push(format!("from axis to axis: {far} mm, {how}"));
+    }
     let n = numbers(&v["numbers"]);
     if !n.is_empty() {
         lines.push(n);
@@ -449,16 +530,17 @@ pub fn measure(
     Ok(Outcome::ok(in_mm(v), lines.join("\n")))
 }
 
-/// `rw part help [<topic>]`. It needs no project.
-pub fn help(topic: Option<String>, schema: bool) -> CmdResult {
-    let out = rw_project::session::part_help(&PartHelpIn { topic, schema })?;
+/// `rw part help [<topic>...]`. It needs no project.
+pub fn help(topics: Vec<String>, schema: bool) -> CmdResult {
+    let asked = PartHelpIn {
+        topics: Some(topics).filter(|t| !t.is_empty()),
+        schema,
+        ..PartHelpIn::default()
+    };
+    let out = rw_project::session::part_help(&asked)?;
     let v = serde_json::to_value(&out).map_err(|e| usage(e.to_string()))?;
     let mut lines = vec![out.summary];
-    for (title, topics) in [
-        ("kinds of feature", &out.kinds),
-        ("ops", &out.ops),
-        ("other topics", &out.topics),
-    ] {
+    let list = |lines: &mut Vec<String>, title: &str, topics: &[PartHelpTopic]| {
         if !topics.is_empty() {
             lines.push(format!("{title}:"));
             let rows: Vec<Vec<String>> = (topics.iter())
@@ -466,14 +548,35 @@ pub fn help(topic: Option<String>, schema: bool) -> CmdResult {
                 .collect();
             lines.push(table(&rows));
         }
-    }
-    lines.extend(out.fields.iter().map(|f| format!("  {f}")));
-    lines.extend(out.notes.iter().cloned());
-    for (title, x) in [("schema", &out.schema), ("example op", &out.example)] {
-        if let Some(x) = x {
-            let text = serde_json::to_string_pretty(x).unwrap_or_default();
-            lines.push(format!("{title}:\n{text}"));
+    };
+    list(&mut lines, "kinds of feature", &out.kinds);
+    list(&mut lines, "ops", &out.ops);
+    list(&mut lines, "other topics", &out.topics);
+    let written = |lines: &mut Vec<String>,
+                   fields: &[String],
+                   notes: &[String],
+                   schema: &Option<Value>,
+                   example: &Option<Value>| {
+        lines.extend(fields.iter().map(|f| format!("  {f}")));
+        lines.extend(notes.iter().cloned());
+        for (title, x) in [("schema", schema), ("example op", example)] {
+            if let Some(x) = x {
+                let text = serde_json::to_string_pretty(x).unwrap_or_default();
+                lines.push(format!("{title}:\n{text}"));
+            }
         }
+    };
+    written(
+        &mut lines,
+        &out.fields,
+        &out.notes,
+        &out.schema,
+        &out.example,
+    );
+    for a in &out.answers {
+        lines.push(format!("\n{}: {}", a.topic, a.summary));
+        list(&mut lines, "other topics", &a.topics);
+        written(&mut lines, &a.fields, &a.notes, &a.schema, &a.example);
     }
     Ok(Outcome::ok(in_mm(v), lines.join("\n")))
 }

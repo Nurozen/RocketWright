@@ -71,8 +71,9 @@ pub struct LockedPart {
     pub record: String,
     /// What else the shape depends on, sorted: the expressions features read
     /// from the rocket (`rocket.params.gap`, `c.body.od`), and the shapes they
-    /// use ([`super::USES_COMPONENT`], [`super::USES_PART`]), and the fonts of
-    /// their texts ([`super::USES_FONT`]). What only a
+    /// use ([`super::USES_COMPONENT`], [`super::USES_PART`]), and the files of
+    /// the project it is made with ([`super::USES_BODY`], [`super::USES_FONT`]),
+    /// each with its digest. What only a
     /// parameter reads is not here: its value tells.
     #[serde(default)]
     pub uses: Vec<String>,

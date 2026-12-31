@@ -38,6 +38,7 @@ use super::settle::{Kernel, asked, request};
 use super::shapes::{self, Taken};
 use super::{BuildTicket, Missing, Session, Task, err, with_hint};
 use crate::cad::{CadError, CadRole};
+use crate::export_parts::six;
 use crate::store::TomlStore;
 
 /// How far from the mouth of an opening something covers it, in mm (R9.1).
@@ -863,6 +864,11 @@ impl Session {
         let mut looked = look(store, &rocket, model, &self.at_hand(), &s.limits, openings);
         looked.diagnostics.extend(s.wrong);
         Some(looked)
+    }
+
+    /// The printer's bed as the manifest has it, in mm.
+    pub(super) fn bed_mm(&self) -> [f64; 3] {
+        (settings(self.store.sources()).limits.bed).map(|side| six(side * 1000.0))
     }
 
     /// Gives the CAD worker what the manifest says it may take.

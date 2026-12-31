@@ -56,6 +56,7 @@ pub const UI_CARDS: &[UiCard] = &[
             "component_add",
             "part_place",
             "part_edit",
+            "part_import_body",
             "component_remove",
             "model_patch",
             "import_file",

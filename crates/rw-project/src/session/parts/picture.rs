@@ -144,7 +144,7 @@ impl Session {
             i.camera.as_ref(),
             i.section.as_ref(),
             size,
-            None,
+            false,
         )?;
         Ok(PartPicture {
             scene,
@@ -357,15 +357,16 @@ impl Stage {
         );
     }
 
-    /// The request for a picture of all that. `middle` is a point a section
-    /// goes through when the caller does not say.
+    /// The request for a picture of all that. A section the caller gives no
+    /// point for goes through its middle; `on_axis` keeps that point on the
+    /// axis of the rocket.
     pub(super) fn taken(
         self,
         view: PartView,
         camera: Option<&PictureFrom>,
         section: Option<&SectionCut>,
         (width, height): (u32, u32),
-        middle: Option<[f64; 3]>,
+        on_axis: bool,
     ) -> Result<Scene, ApiError> {
         let given = camera.cloned().unwrap_or_default();
         let (from, up) = axes(view, &given)?;
@@ -413,7 +414,13 @@ impl Stage {
                         "`normal` points to the side that is taken away, such as [0, -1, 0]",
                     )
                 })?;
-                let middle = middle.unwrap_or_else(|| own.map(|(lo, hi)| 0.5 * (lo + hi)));
+                // Of what is drawn: the middle of the whole rocket can be far
+                // from the few things a picture was asked for, and all of them
+                // on the side that goes.
+                let mut middle = own.map(|(lo, hi)| 0.5 * (lo + hi));
+                if on_axis {
+                    (middle[1], middle[2]) = (0.0, 0.0);
+                }
                 let at = dot(normal, s.through_mm.unwrap_or(middle));
                 Ok(ScenePlane {
                     normal,

@@ -250,14 +250,14 @@ fn an_agents_edit_says_that_a_person_has_the_part_open() {
 
 // ---- copies --------------------------------------------------------------------------
 
-fn open_keeping(d: &TempDir, cad: &Arc<Fake>, copies: &TempDir) -> Session {
+pub(super) fn open_keeping(d: &TempDir, cad: &Arc<Fake>, copies: &TempDir) -> Session {
     let opts = SessionOptions::writer()
         .with_cad(cad.clone())
         .with_copies(Some(copies.path().to_owned()));
     Session::open(d.path(), opts).unwrap()
 }
 
-fn turn(n: &str) -> CallCtx {
+pub(super) fn turn(n: &str) -> CallCtx {
     CallCtx {
         thread: Some("t1".into()),
         turn: Some(n.into()),
@@ -265,7 +265,7 @@ fn turn(n: &str) -> CallCtx {
     }
 }
 
-fn copies(s: &mut Session) -> Vec<ProjectCopy> {
+pub(super) fn copies(s: &mut Session) -> Vec<ProjectCopy> {
     let r = s.execute(&Command::SnapshotList(SnapshotListIn {}), &ctx());
     match r.unwrap() {
         Response::SnapshotList(o) => o.snapshots,

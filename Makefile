@@ -476,6 +476,7 @@ bar-agent:
 #   bar-cad          replays the eval suite, no model; FROM=<turn folder> replays that turn
 #   bar-cad-live     RW_LIVE=1 (network + your Claude login), else a no-op: SET=evals|tasks|brief
 #                    MODEL=<id>  EFFORT=<level>  SUBAGENTS=1
+#                    SET=brief is the whole lit rocket, scored by cad-brief.ts; ONLY=sled one part of it
 #   bar-cad-check    what needs no worker: generated cases and fixtures, leaks of held-out tasks
 #   cad-pin-evidence what the pinned kernel makes of each fixture part, into tests/bar/cad/pins/<tag>.json;
 #                    needs a CAD worker with a kernel; CHECK=1 compares and writes nothing

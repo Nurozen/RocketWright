@@ -142,6 +142,22 @@ pub struct PartListIn {}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PartListOut {
     pub parts: Vec<PartEntry>,
+    /// The STEP files of other programs that parts can be made with
+    /// (`part_import_body`), in no list of features.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<PartBodyFile>,
+}
+
+/// A body that came from a STEP file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartBodyFile {
+    /// What a feature names it by: `{"part": "<id>"}`.
+    pub id: String,
+    pub path: String,
+    pub bytes: u64,
+    /// The parts that are made with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -149,6 +165,10 @@ pub struct PartEntry {
     /// The part's id: its file is `parts/<id>.part.toml`.
     pub id: String,
     pub name: String,
+    /// The one `part_get` gives: another when the part's document or what it is
+    /// built as is another. Absent for `unreadable`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     /// `current`: built as it is now. `pending`, `building`: changed since; a
     /// worker builds it in the background. `failed`: the worker gave up on it.
     /// `cyclic`: it is made from itself. `differs`: another CAD version built
@@ -786,7 +806,8 @@ pub struct PartMeasureOut {
     /// The shortest distance from `a` to `b`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distance_mm: Option<f64>,
-    /// Between flat faces, straight edges and the axes of round ones, 0 to 90.
+    /// Between flat faces, straight edges and the axes of round ones, 0 to 90;
+    /// a hole square to a flat face is at 90 to it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub angle_deg: Option<f64>,
     /// Of `a`, when it is round.
@@ -798,12 +819,44 @@ pub struct PartMeasureOut {
     /// Of `a`, when it is a face.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area_mm2: Option<f64>,
+    /// The axis of `a`, when it is a round face or edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub round: Option<PartRound>,
+    /// The axis of `b`, when that is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_round: Option<PartRound>,
+    /// From axis to axis, as a drawing gives the spacing of two holes, or from
+    /// the axis of a round thing to a straight line; `distance_mm` is from wall
+    /// to wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axes: Option<PartAxes>,
     /// The whole part, or the body `a`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub numbers: Option<PartNumbers>,
     /// Of `numbers`, at the density given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mass_kg: Option<f64>,
+}
+
+/// The axis of a hole, a peg or a rim.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartRound {
+    /// The point of it halfway along the face, or the middle of the rim.
+    pub at_mm: [f64; 3],
+    /// Its direction, of length one. Of the two ways, always the same one.
+    pub along: [f64; 3],
+    /// Absent where it is not one number, as on a cone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameter_mm: Option<f64>,
+}
+
+/// How two axes lie to each other, both taken without ends.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartAxes {
+    /// The shortest distance between them: the spacing when they are parallel,
+    /// 0 when they are one line or cross.
+    pub distance_mm: f64,
+    pub parallel: bool,
 }
 
 // ---- part_help -------------------------------------------------------------
@@ -815,6 +868,9 @@ pub struct PartHelpIn {
     /// another topic of the list. Left out: the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Several of them in one call: `["sketch", "extrude", "hole"]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topics: Option<Vec<String>>,
     /// Adds the JSON Schema of the kind or op. It is long and says nothing
     /// that `fields` does not; it is for programs that make forms of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -823,7 +879,8 @@ pub struct PartHelpIn {
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PartHelpOut {
-    /// What the answer is about; absent for the list.
+    /// What the answer is about; absent for the list, and when several topics
+    /// were asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     /// What it does.
@@ -845,11 +902,37 @@ pub struct PartHelpOut {
     /// for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<Value>,
-    /// How values and references are written, and what else to know.
+    /// How values and references are written, and what else to know; of
+    /// several topics, what holds for more than one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// An op to put into `part_edit`. Names in `<...>` stand for ones
     /// `part_names` lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<Value>,
+    /// One for each topic when several were asked for, in that order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<PartHelpAnswer>,
+}
+
+/// The help on one of several topics, as [`PartHelpOut`] has it of one.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PartHelpAnswer {
+    pub topic: String,
+    /// What it does.
+    pub summary: String,
+    /// More to ask for by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<PartHelpTopic>,
+    /// One line for each field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<Value>,
+    /// What to know of this one beside the `notes` of them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// An op to put into `part_edit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub example: Option<Value>,
 }

@@ -191,7 +191,7 @@ fn conditional_reason(tool: &str, args: &Value) -> Option<String> {
 /// What an `always` tool does, as the subject of its reason.
 fn action(tool: &str) -> &'static str {
     match tool {
-        "import_file" => "Import reads",
+        "import_file" | "part_import_body" => "Import reads",
         "export_file" => "Export writes",
         "cfd_import" => "CFD import reads",
         _ => "Reads or writes",
