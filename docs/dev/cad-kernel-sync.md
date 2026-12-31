@@ -46,7 +46,9 @@ At the old pin, with nothing else changed:
 The gate builds the CLI and the worker, then tries every line, also after one
 has failed, and prints each with pass or fail and the number behind it. It
 changes nothing in the checkout. Logs, exported files and `report.json` are in
-the folder it names. Allow an hour and more; most of that is `workspace`.
+the folder it names. With the worker built it took 33 minutes on an Apple M4
+that other builds shared, 26 of them for `workspace`; a new pin's worker takes
+over an hour more.
 `ONLY=<line>,<line>` runs some of them, which is quick to repeat and is not the
 gate; `AGAINST=<tag>` names another evidence file than the version before.
 

@@ -481,7 +481,7 @@ bar-agent:
 #   cad-pin-evidence what the pinned kernel makes of each fixture part, into tests/bar/cad/pins/<tag>.json;
 #                    needs a CAD worker with a kernel; CHECK=1 compares and writes nothing
 #   cad-sync-gate    is the product whole at the kernel PIN names (docs/dev/cad-kernel-sync.md): builds it and
-#                    runs every check there is, an hour or more. ONLY=<line>,<line>  AGAINST=<tag>  OUT=<dir>
+#                    runs every check there is, half an hour or more. ONLY=<line>,<line>  AGAINST=<tag>  OUT=<dir>
 #   both runs: ONLY=<id>,<id>  OUT=<dir>  RW_SIDECAR_BIN=<rocketwright> instead of building one
 cad_loop = RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-loop.ts $(if $(ONLY),--only "$(ONLY)",) $(if $(OUT),--out "$(OUT)",)
 bar-cad:
