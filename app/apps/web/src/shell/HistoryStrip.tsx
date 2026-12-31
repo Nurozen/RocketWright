@@ -27,6 +27,8 @@ export interface HistoryStripProps {
   /** `Tag Step 02…` (the selected step, else the shown one) in the `⋯` menu; null disables it. */
   tagLabel?: string | null;
   onTag?: () => void;
+  /** The project's copies (`Snapshots`), beside Compare. */
+  snapshots?: ReactNode;
   /** Extra rows below the steps (compare result, Results run snapshot row). */
   children?: ReactNode;
 }
@@ -49,6 +51,7 @@ export function HistoryStrip({
   reverting = false,
   tagLabel = null,
   onTag,
+  snapshots,
   children,
 }: HistoryStripProps) {
   const [menu, setMenu] = useState(false);
@@ -77,12 +80,15 @@ export function HistoryStrip({
               data-head={s.id === headStepId ? "true" : undefined}
               data-origin={s.origin}
               aria-current={s.id === currentStepId ? "step" : undefined}
-              title={s.revision ? `${s.name} (${s.revision})` : s.name}
+              title={`${s.revision ? `${s.name} (${s.revision})` : s.name}${s.origin === "mcp" ? " · by the agent" : ""}`}
               onClick={() => onSelectStep?.(s)}
             >
               <span className="rw-step__ring">{stepLabel(s.number)}</span>
               <span className="rw-step__text">
-                <span className="rw-step__name">{s.name}</span>
+                <span className="rw-step__name">
+                  {s.origin === "mcp" && <Icon name="agent" size={14} className="rw-step__agent" label="By the agent:" />}
+                  {s.name}
+                </span>
                 <span className="rw-step__date">
                   {s.date}
                   {s.revision && (
@@ -108,6 +114,7 @@ export function HistoryStrip({
           <Icon name="compare" size={18} />
           Compare
         </button>
+        {snapshots}
         <div className="rw-history__menu" ref={menuRef}>
           <button type="button" className="rw-icon-button" data-testid="history.menu" aria-label="History menu" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
             <Icon name="more" size={20} />

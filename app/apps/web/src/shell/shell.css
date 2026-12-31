@@ -1037,6 +1037,57 @@ button:disabled {
   background: var(--rw-panel);
 }
 
+.rw-step__agent {
+  margin-right: 5px;
+  color: var(--rw-accent);
+  vertical-align: -2px;
+}
+
+.rw-snapshots {
+  width: 360px;
+  max-width: calc(100vw - 48px);
+  padding: 12px;
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-snapshots__about {
+  margin: 0 0 8px;
+  color: var(--rw-text-secondary);
+}
+
+.rw-snapshots__list {
+  max-height: min(320px, 50vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.rw-snapshots__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+.rw-snapshots__text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rw-snapshots__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rw-snapshots__date {
+  color: var(--rw-text-secondary);
+}
+
 .rw-history__item {
   display: block;
   width: 100%;
