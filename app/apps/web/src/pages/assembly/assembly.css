@@ -3,6 +3,15 @@
 .rw-asm {
   position: absolute;
   inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The view and what lies over it; the status line of a rocket with custom parts is under it. */
+.rw-asm__stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
 }
 
 /* ---- viewport ------------------------------------------------------------- */
@@ -874,7 +883,14 @@
    the camera fit (measureInsetHeight) and shrink the model. */
 .rw-inspector__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  /* In a small window the cards scroll and what can be done with the part stays in reach. */
+  position: sticky;
+  bottom: -8px;
+  margin-bottom: -8px;
+  padding-bottom: 8px;
+  background: var(--rw-panel);
 }
 
 .rw-inspector__actions > * {
@@ -885,6 +901,11 @@
 .rw-inspector__actions .rw-button {
   justify-content: center;
   padding: 0 8px;
+}
+
+/* A custom part has a third action, and three do not fit in one row. */
+.rw-inspector__actions > .rw-inspector__placement {
+  flex-basis: 100%;
 }
 
 .rw-part-dialog__list {

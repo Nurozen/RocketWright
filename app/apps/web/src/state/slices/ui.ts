@@ -75,7 +75,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     return pending.done;
   };
 
-  const goTo = (page: PageId, tab?: string): Promise<void> => leaving(() => ctx.patch("ui", { page, tab: tab ?? null }));
+  const goTo = (page: PageId, tab?: string): Promise<void> => leaving(() => ctx.patch("ui", (u) => ({ page, tab: tab ?? null, ...(page !== u.page ? { placing: null } : {}) })));
 
   return {
     page: "assembly",
@@ -96,6 +96,8 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     compare: null,
     focusStep: null,
     partDialog: null,
+    placing: null,
+    placed: null,
     leaving: null,
     answerLeave(leave: boolean): void {
       answer?.(leave);
@@ -144,6 +146,12 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     },
     setPartDialog(partDialog): void {
       ctx.patch("ui", { partDialog });
+    },
+    setPlacing(placing): void {
+      ctx.patch("ui", { placing });
+    },
+    setPlaced(placed): void {
+      ctx.patch("ui", { placed });
     },
     toggleHidden(id: string): void {
       ctx.patch("ui", (u) => ({ hidden: u.hidden.includes(id) ? u.hidden.filter((x) => x !== id) : [...u.hidden, id] }));

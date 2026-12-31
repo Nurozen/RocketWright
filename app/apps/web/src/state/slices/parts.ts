@@ -34,6 +34,19 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
   /** The part to show: the one that is open, else the first. */
   const openIn = (list: readonly schema.PartEntry[], wanted: string | null): string | null => (list.some((p) => p.id === wanted) ? wanted : (list[0]?.id ?? null));
 
+  const readList = async (): Promise<void> => {
+    if (ctx.client === null || ctx.projectId === null) return;
+    const { client, projectId } = ctx.conn();
+    const n = ++reads;
+    const mine = (): boolean => n === reads && ctx.client === client;
+    try {
+      const { parts: list } = await client.call("part.list", { projectId });
+      if (mine()) ctx.patch("parts", { list, listError: null });
+    } catch (e) {
+      if (mine()) ctx.patch("parts", { listError: message(e) });
+    }
+  };
+
   const read = async (open?: string): Promise<void> => {
     if (ctx.client === null || ctx.projectId === null) return;
     const { client, projectId } = ctx.conn();
@@ -168,6 +181,7 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     ...EMPTY_PARTS,
     ...features,
     refresh: () => read(),
+    readList,
     show(id): void {
       if (slice().open === id) return;
       park();

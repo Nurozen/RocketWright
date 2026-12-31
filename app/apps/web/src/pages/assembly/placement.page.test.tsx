@@ -1,0 +1,257 @@
+// @vitest-environment jsdom
+/**
+ * Placing a custom part on the Assembly page, over the night-launch rocket and
+ * the real preview core. The view itself is a double here: what is clicked in
+ * it is told by the test (`mates.test.ts` finds it, the Playwright spec clicks).
+ */
+import { act } from "react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { componentRef } from "../../state/index.ts";
+import { settleForHistory } from "../../shell/undo.ts";
+import { allByTestId, byTestId as q, renderInto, unmountAll } from "../../testing/render.tsx";
+import type { AssemblyViewport } from "../../viewport/AssemblyViewport.tsx";
+import { browserDoubles, click, settle, type } from "../parts/pageHarness.tsx";
+import { componentDoc } from "../components/source.ts";
+import { movePart } from "./partOps.ts";
+import { DONE, litCore, litSession, type LitSession } from "./placementFixture.ts";
+
+type View = Parameters<typeof AssemblyViewport>[0];
+const view = vi.hoisted(() => ({ props: null as unknown }));
+vi.mock("../../viewport/AssemblyViewport.tsx", () => ({
+  AssemblyViewport: (props: unknown) => {
+    view.props = props;
+    return null;
+  },
+}));
+const { AssemblyWorkspace, ComponentTreeSlot } = await import("./AssemblyPage.tsx");
+
+let core: Awaited<ReturnType<typeof litCore>>;
+let s: LitSession;
+const seen = () => view.props as View;
+const text = (id: string) => q(id)?.textContent?.replace(/\s+/g, " ").trim() ?? null;
+const state = () => q("placement")?.dataset["state"];
+const doc = (id: string) => componentDoc(s.files(), id)!;
+const field = (id: string) => q(`placement.${id}`) as HTMLInputElement;
+const key = (k: string, el: Element | Window = window) => act(async () => void el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
+const enter = async (id: string, value: string) => {
+  await type(field(id), value);
+  await key("Enter", field(id));
+  await settle(20);
+};
+const submit = async () => {
+  await click(q("placement.accept"));
+  await settle(40);
+};
+const row = (id: string) => document.querySelector<HTMLElement>(`[data-testid="rail.nav-row"][data-part="${id}"]`);
+
+async function openOn(id: string): Promise<void> {
+  await act(async () => s.store.getState().selection.select([componentRef(id)], "tree"));
+  await click(q("insp.placement"));
+  await settle(20);
+}
+
+beforeAll(async () => {
+  browserDoubles();
+  core = await litCore();
+});
+beforeEach(async () => {
+  s = await litSession(core);
+  await renderInto(
+    <>
+      <ComponentTreeSlot store={s.store} />
+      <AssemblyWorkspace store={s.store} glbDeps={{} as never} />
+    </>,
+  );
+  await settle(20);
+});
+afterEach(unmountAll);
+
+describe("a custom part in the tree", () => {
+  it("K27: has a Custom mark that says how it is built, and one that is in no rocket can be placed", async () => {
+    expect(allByTestId("tree.custom").filter((m) => m.closest('[data-testid="tree.loose"]') === null)).toHaveLength(3);
+    expect(allByTestId("tree.custom")[0]!.textContent).toContain("Custom");
+    expect(allByTestId("tree.loose-part").map((r) => r.dataset["part"])).toEqual(["led"]);
+
+    s.list[0]!.state = "failed";
+    s.list[0]!.state_message = "The cut leaves nothing.";
+    await act(async () => s.store.getState().parts.readList());
+    const failed = allByTestId("tree.custom").filter((m) => m.dataset["build"] === "failed");
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.title).toContain("The cut leaves nothing.");
+  });
+});
+
+describe("the placement of a part", () => {
+  it("K27: says what it is on, how it fits and what it meets, with the balance beside the rocket", async () => {
+    await openOn("carrier");
+    expect(q("placement")!.dataset).toMatchObject({ part: "carrier", on: "payload_tube.mid", state: "saved" });
+    expect(text("placement.on")).toBe("Clear payload tube · middle");
+    expect(field("x").value).toBe("0 mm");
+    expect(text("placement.fit")).toContain("Fits, 12.5 mm to spare");
+    expect(text("placement.interference")).toContain("None");
+    expect(text("assembly.interference")).toBe("No interference");
+    expect(text("assembly.mass")).toMatch(/^Mass [\d,.]+ g$/);
+    expect(seen().stations!.map((o) => o.label)).toEqual(["CG", "CP"]);
+    expect([...seen().labelOnly!].sort()).toEqual(["carrier", "light_strip", "payload_tube", "sled"]);
+  });
+
+  it("K27: is picked in the view, shows what it does to the mass, the balance and the stability, and is one step", async () => {
+    await openOn("sled");
+    await click(q("placement.on"));
+    expect(seen().mate!.armed).toBe(true);
+    expect(text("placement.picking")).toContain("Electronics sled");
+    expect(seen().mate!.skip.has("sled")).toBe(true);
+    await act(async () => seen().mate!.onPick({ component: "airframe", frame: "mid" }));
+    await settle(20);
+    expect(seen().mate!.armed).toBe(false);
+    expect(q("placement")!.dataset).toMatchObject({ on: "airframe.mid", state: "edited" });
+    // Before it is written: the balance has moved, the shapes are not compared yet, and nothing is in the project.
+    expect(text("assembly.cg")).toMatch(/ aft$/);
+    expect(text("assembly.stability")).toMatch(/ −0\.\d\d$/);
+    expect(q("assembly.interference")!.dataset["tone"]).toBe("wait");
+    expect(text("placement.fit")).toContain("Checked once placed");
+    await enter("x", "-20");
+    expect(s.steps).toEqual([]);
+
+    await submit();
+    expect(s.steps.map((o) => o.label)).toEqual(["Place Electronics sled"]);
+    expect(doc("sled")["attach"]).toEqual({ to: "airframe.mid", at: "mid", offset: "-20 mm" });
+    expect(q("placement")).toBeNull();
+    // What it did stays in the line until something else changes the rocket.
+    expect(text("assembly.cg")).toMatch(/ aft$/);
+    expect(text("assembly.interference")).toBe("Checking interference");
+    await act(async () => void s.solids({ ...DONE, meetings: [{ a: { component: "sled" }, b: { component: "chute" }, how: "overlap", volume: 4e-6 }] }));
+    expect(q("assembly.interference")!.dataset["tone"]).toBe("bad");
+    expect(text("assembly.interference")).toBe("Electronics sled overlaps Parachute");
+  });
+
+  it("K27: says that it does not fit its tube, and that it could not be checked", async () => {
+    await openOn("carrier");
+    await act(async () => void s.solids({ state: "done", meetings: [], fits: [{ a: { component: "carrier" }, tube: "payload_tube", clearance: -0.0015 }] }, [{ code: "RW-E159", severity: "error", path: "/c/carrier", message: "It is 1.5 mm too wide for the bore." } as never]));
+    expect(q("placement.fit")!.dataset["tone"]).toBe("bad");
+    expect(text("placement.fit")).toContain("Too wide by 1.5 mm");
+    expect(text("assembly.interference")).toBe("1 part does not fit its tube");
+    await act(async () => void s.solids({ state: "unavailable" }, [{ code: "RW-W158", severity: "warning", path: "", message: "The CAD worker is not installed." } as never]));
+    expect(q("placement.fit")!.dataset["tone"]).toBe("unknown");
+    expect(text("placement.interference")).toContain("The CAD worker is not installed.");
+    expect(text("assembly.interference")).toBe("Interference not checked");
+  });
+
+  it("K26: a placement that is tried and undone leaves the design history alone, and one that is made is one step back", async () => {
+    await openOn("carrier");
+    await enter("x", "6");
+    expect(state()).toBe("edited");
+    // Undo with the draft open takes the draft away, and that is all it does.
+    await act(async () => void expect(await settleForHistory(s.store, "undo")).toBe(false));
+    await settle(20);
+    expect(field("x").value).toBe("0 mm");
+    expect(state()).toBe("saved");
+    expect(s.steps).toEqual([]);
+
+    await enter("x", "6");
+    await enter("rotation", "15");
+    await enter("x", "8");
+    await submit();
+    expect(s.steps).toHaveLength(1);
+    expect(doc("carrier")["attach"]).toEqual({ to: "payload_tube.mid", at: "mid", offset: "8 mm", spin: "15 deg" });
+    await act(async () => void s.restore(1));
+    await openOn("carrier");
+    expect(field("x").value).toBe("0 mm");
+    expect(field("rotation").value).toBe("0°");
+  });
+
+  it("goes off the axis, turns end for end and onto a wall by its fields", async () => {
+    await openOn("carrier");
+    await click(q("placement.more"));
+    await enter("z", "2 mm");
+    await click(q("placement.flip"));
+    await settle(20);
+    expect(q("placement.flip")!.getAttribute("aria-pressed")).toBe("true");
+    await submit();
+    expect(doc("carrier")["mount"]).toEqual({ frame: "mid", on: "payload_tube.mid", offset: { z: "2 mm" }, turn: "180 deg" });
+
+    await openOn("carrier");
+    await type(q("placement.on-list") as HTMLSelectElement, "payload_tube.bore");
+    await settle(20);
+    expect(q("placement.around")).not.toBeNull();
+    await type(q("placement.frame") as HTMLSelectElement, "f45");
+    await settle(20);
+    await submit();
+    expect(doc("carrier")["mount"]).toEqual({ frame: "f45", on: "payload_tube.bore" });
+  });
+
+  it("is given up with Escape, after the picking is", async () => {
+    await openOn("carrier");
+    await enter("x", "6");
+    await click(q("placement.on"));
+    await key("Escape");
+    expect(seen().mate!.armed).toBe(false);
+    expect(state()).toBe("edited");
+    await key("Escape");
+    expect(q("placement")).toBeNull();
+    expect(s.store.getState().draft.ops).toEqual([]);
+    expect(s.steps).toEqual([]);
+  });
+
+  it("says why a size does not work, and keeps what is typed", async () => {
+    await openOn("carrier");
+    await enter("x", "no_such.length");
+    expect(state()).toBe("refused");
+    expect(text("placement.problem")).toMatch(/no_such/);
+    expect(q("placement.findings")).toBeNull();
+    // It would leave the rocket without a model: it cannot be placed like that, by the tick or by Enter.
+    expect((q("placement.accept") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => void q("placement")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(s.steps).toEqual([]);
+    await enter("x", "3");
+    expect(state()).toBe("edited");
+  });
+});
+
+describe("the rest of the page", () => {
+  it("gives a custom part's place and results in the inspector, with the way into Placement", async () => {
+    await act(async () => s.store.getState().selection.select([componentRef("carrier")], "tree"));
+    const said = text("inspector")!;
+    expect(said).toContain("OnClear payload tube · middle");
+    expect(said).toContain("Fit in bore12.5 mm to spare");
+    expect(q("insp.placement")).not.toBeNull();
+    await act(async () => s.store.getState().selection.select([componentRef("nose")], "tree"));
+    expect(q("insp.placement")).toBeNull();
+  });
+
+  it("moves a part that is mounted to another tube, and the mount goes: the model takes one of the two", async () => {
+    await act(async () => movePart(s.store, "light_strip", { id: "airframe", label: "Airframe", attach: { to: "airframe.mid", at: "mid" } } as never));
+    await settle(20);
+    expect(doc("light_strip")["attach"]).toEqual({ to: "airframe.mid", at: "mid" });
+    expect(doc("light_strip")["mount"]).toBeUndefined();
+  });
+});
+
+describe("a part that is not in the rocket", () => {
+  it("K27: is shown where it would go, waits for a click, and comes in as one step with a material", async () => {
+    await act(async () => s.store.getState().selection.select([componentRef("payload_tube")], "tree"));
+    await click(q("tree.loose-part")!.querySelector("button"));
+    await settle(20);
+    expect(q("placement")!.dataset).toMatchObject({ part: "led", on: "payload_tube.mid", state: "edited" });
+    expect(q("placement")!.querySelector("h2")!.textContent).toBe("Place LED light");
+    expect(seen().mate!.armed).toBe(true);
+    expect((q("placement.material") as HTMLSelectElement).value).toBe("petg");
+    expect(seen().evaluated!.components.some((c) => c.id === "led")).toBe(true);
+    await act(async () => seen().mate!.onPick({ component: "sled", frame: "fore" }));
+    await settle(20);
+    await submit();
+    expect(s.steps.map((o) => o.label)).toEqual(["Place LED light"]);
+    expect(doc("led")).toMatchObject({ type: "part", document: "led", material: "petg", attach: { to: "electronics_bay.mid" }, mount: { on: "sled.fore" } });
+    expect(q("tree.loose")).toBeNull();
+    expect(row("led")!.querySelector('[data-testid="tree.custom"]')).not.toBeNull();
+  });
+
+  it("leaves nothing behind when it is given up", async () => {
+    await click(q("tree.loose-part")!.querySelector("button"));
+    await settle(20);
+    await click(q("placement.cancel"));
+    expect(q("placement")).toBeNull();
+    expect(s.store.getState().draft.ops).toEqual([]);
+    expect(q("tree.loose-part")).not.toBeNull();
+  });
+});

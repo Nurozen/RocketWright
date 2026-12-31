@@ -1,0 +1,142 @@
+/** What the Placement panel reads and writes, each edit put through the real model. */
+import type { EvaluatedModel, PatchOp, schema } from "@rw/contracts";
+import { beforeAll, describe, expect, it } from "vitest";
+import { componentDoc } from "../components/source.ts";
+import { componentIdFor, documentWords, firstPlacement, followers, mateChoices, mateWords, newPartOps, ownFrames, placementOps, readPlacement, sourceOf, type Component, type Placement } from "./placement.ts";
+import { litCore, litFiles, written, type Files } from "./placementFixture.ts";
+
+let core: Awaited<ReturnType<typeof litCore>>;
+const lit = litFiles();
+const read = (files: Files, ops: PatchOp[] = []): EvaluatedModel => core.applyAndEval({ files, ops });
+const find = (m: EvaluatedModel, id: string) => m.components.find((c) => c.id === id)! as Component;
+const placed = (m: EvaluatedModel, id: string) => find(m, id).shape as schema.PlacedPart;
+
+beforeAll(async () => {
+  core = await litCore();
+});
+
+/** Writes `change` on `id`, checks that it is read back as it was asked for, and gives the files and the model. */
+function place(files: Files, id: string, change: Partial<Placement>) {
+  const before = read(files);
+  const c = find(before, id);
+  const want: Placement = { ...readPlacement(files, c)!, ...change };
+  const ops = placementOps(files, before.components, c, want);
+  const after = written(files, ops);
+  const model = read(after);
+  expect(readPlacement(after, find(model, id))).toEqual(want);
+  expect(placementOps(after, model.components, find(model, id), want)).toEqual([]);
+  return { ops, files: after, model, doc: componentDoc(after, id)! };
+}
+
+describe("a placement that is read", () => {
+  it("is the attachment where there is no mount, and the mount where there is one", () => {
+    const m = read(lit);
+    expect(readPlacement(lit, find(m, "carrier"))).toEqual({ frame: "mid", on: { component: "payload_tube", frame: "mid" }, x: "", y: "", z: "", spin: "", turn: "", flip: false });
+    expect(readPlacement(lit, find(m, "light_strip"))).toMatchObject({ frame: "mid", on: { component: "carrier", frame: "f45" } });
+    expect(readPlacement(lit, find(m, "nose"))).toBeNull();
+  });
+
+  it("keeps an expression as it was written, and adds up what a mount without a target starts from", () => {
+    const files = written(lit, [
+      { op: "add", path: "/c/carrier/attach", value: { to: "payload_tube.mid", at: "mid", offset: "= payload_tube.length / 10", spin: "15 deg" } as never },
+      { op: "add", path: "/c/carrier/mount", value: { offset: { x: "2 mm", z: "1 mm" } } as never },
+    ]);
+    expect(readPlacement(files, find(read(files), "carrier"))).toMatchObject({ frame: "mid", on: { component: "payload_tube", frame: "mid" }, x: "= payload_tube.length / 10 + (2 mm)", z: "1 mm", spin: "15 deg" });
+  });
+});
+
+describe("a placement that is written", () => {
+  it("is the short form while it can be, and moves the part by as much", () => {
+    const { ops, doc, model } = place(lit, "carrier", { x: "6 mm" });
+    expect(doc["attach"]).toEqual({ to: "payload_tube.mid", at: "mid", offset: "6 mm" });
+    expect(ops).toHaveLength(1);
+    expect(find(model, "carrier").x_fore - find(read(lit), "carrier").x_fore).toBeCloseTo(0.006, 9);
+  });
+
+  it("is a mount off the axis, on a wall or on another part, and the model takes each", () => {
+    for (const change of [{ y: "2 mm" }, { on: { component: "payload_tube", frame: "bore" }, frame: "f45" }, { on: { component: "sled", frame: "fore" } }, { flip: true }, { turn: "90 deg" }] satisfies Partial<Placement>[]) {
+      const { doc, model } = place(lit, "carrier", change);
+      expect(doc["mount"], JSON.stringify(change)).toBeDefined();
+      expect(placed(model, "carrier").mount!.status, JSON.stringify(change)).toBe("current");
+    }
+  });
+
+  it("belongs to the surface when it is on the outside of a body, and to what holds the other part when it is on one", () => {
+    expect(place(lit, "sled", { on: { component: "airframe", frame: "outer" } }).doc["attach"]).toEqual({ to: "airframe.outer" });
+    expect(place(lit, "sled", { on: { component: "carrier", frame: "fore" } }).doc["attach"]).toEqual({ to: "payload_tube.mid" });
+    // Neither a bulkhead nor the coupler it is in holds a part: the bay around them does.
+    expect(place(lit, "carrier", { on: { component: "bay_bulkhead", frame: "axis" } }).doc["attach"]).toMatchObject({ to: expect.stringMatching(/^electronics_bay\./) });
+  });
+
+  it("drops the mount again when the part goes back onto the axis", () => {
+    const off = place(lit, "carrier", { y: "2 mm" });
+    const back = place(off.files, "carrier", { y: "" });
+    expect(back.ops).toContainEqual({ op: "remove", path: "/c/carrier/mount" });
+    expect(back.doc["mount"]).toBeUndefined();
+    expect(back.doc["attach"]).toEqual({ to: "payload_tube.mid", at: "mid" });
+  });
+
+  it("is nothing where nothing changed, whatever a zero is written as", () => {
+    const m = read(lit);
+    const c = find(m, "carrier");
+    expect(placementOps(lit, m.components, c, { ...readPlacement(lit, c)!, x: "0 mm", spin: "0 deg" })).toEqual([]);
+  });
+
+  it("keeps a face it was put on, which cannot be written again from here", () => {
+    const target = { component: "carrier", face: "f1:face.x", label: "a rail" };
+    const files = written(lit, [{ op: "add", path: "/c/light_strip/mount", value: { frame: "mid", on: target } as never }]);
+    const m = read(files);
+    const c = find(m, "light_strip");
+    const now = readPlacement(files, c)!;
+    expect(now.face).toBe("a rail");
+    const ops = placementOps(files, m.components, c, { ...now, x: "3 mm" });
+    expect(ops.at(-1)).toEqual({ op: "add", path: "/c/light_strip/mount", value: { frame: "mid", on: target, offset: { x: "3 mm" } } });
+  });
+});
+
+describe("a part that is not in the rocket", () => {
+  it("starts in the middle of the tube that is selected, or of the last one", () => {
+    const { components } = read(lit);
+    expect(firstPlacement(components as Component[], ["payload_tube"])).toMatchObject({ frame: "mid", on: { component: "payload_tube", frame: "mid" } });
+    expect(firstPlacement(components as Component[], [])!.on.component).not.toBe("payload_tube");
+    expect(firstPlacement([], [])).toBeNull();
+  });
+
+  it("gets an id of its own and its place in one edit", () => {
+    const m = read(lit);
+    const all = m.components as Component[];
+    expect(componentIdFor(all, "led")).toBe("led");
+    expect(componentIdFor(all, "carrier")).not.toBe("carrier");
+    const ops = newPartOps(all, "led", "led", "petg", { ...firstPlacement(all, ["payload_tube"])!, on: { component: "carrier", frame: "f45" }, frame: "aft" });
+    const now = read(lit, ops);
+    expect(ops).toHaveLength(1);
+    expect(placed(now, "led").mount!.status).toBe("current");
+    expect(find(now, "led").material).toBe("petg");
+  });
+});
+
+describe("what there is to choose", () => {
+  it("leaves out the part and what is placed on it, and says each in words", () => {
+    const all = read(lit).components as Component[];
+    const skip = followers(all, "carrier");
+    expect([...skip].sort()).toEqual(["carrier", "light_strip"]);
+    const choices = mateChoices(all, skip);
+    expect(choices.map((c) => c.component.id)).toEqual(expect.arrayContaining(["payload_tube", "sled", "nose"]));
+    expect(choices.map((c) => c.component.id)).not.toContain("light_strip");
+    expect(mateWords(lit, all, { component: "payload_tube", frame: "aft" })).toEqual({ part: "Clear payload tube", frame: "aft end" });
+    expect(mateWords(lit, all, { component: "nose", frame: "aft" })).toEqual({ part: "Nosecone", frame: "base" });
+    expect(mateWords(lit, all, { component: "carrier", frame: "f45" }).frame).toBe(documentWords(lit, "carrier").frames.get("f45"));
+    expect(ownFrames(lit, "carrier").map((f) => f.id)).toEqual(["fore", "mid", "aft", "f45"]);
+  });
+});
+
+describe("what is typed into a field", () => {
+  it("is in the unit shown, in its own, or an expression", () => {
+    expect(sourceOf("6", "mm")).toBe("6 mm");
+    expect(sourceOf(" 0.25 in ", "mm")).toBe("0.25 in");
+    expect(sourceOf("45°", "deg")).toBe("45 deg");
+    expect(sourceOf("payload_tube.length / 2", "mm")).toBe("= payload_tube.length / 2");
+    expect(sourceOf("= 2 mm", "mm")).toBe("= 2 mm");
+    expect(sourceOf("", "mm")).toBe("");
+  });
+});

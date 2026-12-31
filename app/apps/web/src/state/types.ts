@@ -143,6 +143,27 @@ export interface UiSlice {
   setCompare(sel: CompareSelection | null): void;
   setFocusStep(seq: number | null): void;
   setPartDialog(dialog: PartDialog | null): void;
+  /** What the Assembly tab's Placement panel is on, or null while it is closed: the tree, the inspector and the part menus all open it. */
+  placing: Placing | null;
+  setPlacing(placing: Placing | null): void;
+  /** The last placement that was written, and the flight numbers from before it, for the status line. */
+  placed: Placed | null;
+  setPlaced(placed: Placed | null): void;
+}
+
+/** A custom part of the rocket to be moved, or one of the project's documents to be put in. */
+export type Placing = { id: string } | { document: string };
+
+export interface FlightNumbers {
+  mass: number;
+  cg: number;
+  stability: number;
+}
+
+export interface Placed {
+  /** The model it made: the change is that model's, and no later one's. */
+  modelHash: string;
+  before: FlightNumbers;
 }
 
 /** Held in the store because the tree, the inspector and the Delete key all open the same dialogs. */
@@ -374,6 +395,8 @@ export interface PartsSlice extends PartFeatures {
   seen: SeenSteps;
   /** Reads the list and the open document again. */
   refresh(): Promise<void>;
+  /** Reads the list alone, for a page that has no part open. */
+  readList(): Promise<void>;
   show(id: string): void;
   selectFeature(id: string | null): void;
   /** Picks it, or lets it go when it is picked. While a dialog is open this and the next go to its active field. */

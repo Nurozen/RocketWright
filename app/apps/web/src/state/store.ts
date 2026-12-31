@@ -62,6 +62,7 @@ export function createAppStore(opts: AppStoreOptions = {}): AppStore {
       ctx.patch("runs", { overlay: [], started: {}, error: null });
       ctx.patch("thumbs", { ...EMPTY_THUMBS, urls: {}, rendered: [] });
       ctx.patch("parts", EMPTY_PARTS);
+      ctx.patch("ui", { placing: null, placed: null });
       if (get().selection.refs.length > 0) ctx.patch("selection", (s) => ({ refs: [], source: null, seq: s.seq + 1 }));
     };
     return {
