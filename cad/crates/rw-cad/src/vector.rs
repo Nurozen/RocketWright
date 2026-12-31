@@ -103,6 +103,45 @@ pub fn from_vec3(a: Vec3) -> V3 {
     <[f64; 3]>::from(a)
 }
 
+/// What upstream does with its own flat vectors, in a crate this one does not
+/// name.
+pub(crate) trait Flat: Sized {
+    fn dot(self, o: Self) -> f64;
+    /// More than nothing when `o` is to the left.
+    fn cross(self, o: Self) -> f64;
+    fn len(self) -> f64;
+    fn dist(self, o: Self) -> f64;
+    fn normalized(self) -> Option<Self>;
+    /// A quarter turn to the left.
+    fn perp(self) -> Self;
+    fn angle(self) -> f64;
+}
+
+impl Flat for Vec2 {
+    fn dot(self, o: Vec2) -> f64 {
+        self.x * o.x + self.y * o.y
+    }
+    fn cross(self, o: Vec2) -> f64 {
+        self.x * o.y - self.y * o.x
+    }
+    fn len(self) -> f64 {
+        self.x.hypot(self.y)
+    }
+    fn dist(self, o: Vec2) -> f64 {
+        (self - o).len()
+    }
+    fn normalized(self) -> Option<Vec2> {
+        let l = self.len();
+        (l.is_finite() && l > 1e-12).then(|| self / l)
+    }
+    fn perp(self) -> Vec2 {
+        Vec2::new(-self.y, self.x)
+    }
+    fn angle(self) -> f64 {
+        self.y.atan2(self.x)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

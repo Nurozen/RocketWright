@@ -13,7 +13,9 @@ use solidcraft_sketch::{CurveKind, Sketch};
 use crate::fault::{Fault, each};
 use crate::names::Copies;
 use crate::place::{Frame, Scene};
-use crate::solids::{Fields, Plan, body_names, deg, direction, mm, operation, plane_ref, profiles};
+use crate::solids::{
+    self, Fields, Plan, body_names, deg, direction, mm, operation, plane_ref, profiles,
+};
 use crate::vector::{V3, dist, vec3};
 
 /// Ends of curves this near each other are one point, in mm; the sketch solver
@@ -240,7 +242,19 @@ pub fn split(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
 }
 
 pub fn transform(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
-    let bodies = body_names(f.feature.references("bodies"), scene)?;
+    let given = f.feature.references("bodies");
+    let own: Vec<_> = given
+        .iter()
+        .filter(|r| r.kind == RefKind::Body)
+        .cloned()
+        .collect();
+    let placed = own.len() != given.len();
+    let copy = f.flag("copy");
+    if placed && copy && !own.is_empty() {
+        let what = "a body and another part are placed by a transform each when the body is copied";
+        return Err(Fault::input(what));
+    }
+    let bodies = body_names(&own, scene)?;
     let by = ["x", "y", "z"].map(|n| f.number(n));
     let turn = if f.flag("rotate") {
         Some(scene.axis(f.reference("axis")?)?)
@@ -248,8 +262,7 @@ pub fn transform(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Faul
         None
     };
     let angle = f.number("angle");
-    let copy = f.flag("copy");
-    if by == [0.0; 3] && (turn.is_none() || angle == 0.0) {
+    if !placed && by == [0.0; 3] && (turn.is_none() || angle == 0.0) {
         // A copy in the same place is one body too many, never what is meant.
         if copy {
             return Err(Fault::input(
@@ -266,13 +279,15 @@ pub fn transform(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Faul
         rotate_about: None,
         origin: turn.map(|l| point_expr(vec3(l.point))),
         angle: turn.map(|_| deg(angle)),
-        copy,
+        // Another part is not in this one until it is placed here.
+        copy: copy && !placed,
         carry: Vec::new(),
         leave: Vec::new(),
         copy_frames: Vec::new(),
         follows_bodies: None,
     });
-    plan.copies = copy.then_some(Copies::Row);
+    plan.copies = (copy && !placed).then_some(Copies::Row);
+    plan.imports = solids::brought_in(f, given, scene)?;
     Ok(Some(plan))
 }
 

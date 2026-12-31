@@ -6,7 +6,7 @@
 //! handed over, and checked. One that fails is taken out again and the rest
 //! goes on without it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rw_part::document::sketch::Geometry;
@@ -23,6 +23,7 @@ use solidcraft_doc::{Document, FeatureKind, Model, ModelState, Touching};
 use crate::fault::{Code, Fault, each};
 use crate::label::{self, Says};
 use crate::names::{History, Index};
+use crate::outside::Given;
 use crate::place::{Frame, Line, Made, Scene, through};
 use crate::record::{self, Bodies};
 use crate::sketch::{self, Freedom, Outside, SketchReport};
@@ -104,22 +105,22 @@ const HARMLESS: &[&str] = &["the cut leaves a closed cavity"];
 ///
 /// Every kernel call needs a deep stack: run it on a thread with 64 MiB.
 pub fn build(doc: &PartDoc, values: &BTreeMap<String, f64>, clock: &dyn Fn() -> f64) -> Built {
-    build_with(doc, values, &[], clock)
+    build_with(doc, values, Given::default(), clock)
 }
 
-/// [`build`] of a part that names components of the rocket, given as they sit
-/// in the part's axes.
+/// [`build`] of a part that is made with something else: components of the
+/// rocket, other parts, bodies from files.
 pub fn build_with(
     doc: &PartDoc,
     values: &BTreeMap<String, f64>,
-    components: &[ComponentShape],
+    given: Given<'_>,
     clock: &dyn Fn() -> f64,
 ) -> Built {
     let model = Model::new();
     let mut b = Builder {
         doc,
         values,
-        components: Components::new(components),
+        components: Components::new(given),
         kernel: Document::new(&doc.name),
         state: model.state(),
         model,
@@ -388,35 +389,9 @@ impl Builder<'_> {
         let Some(content) = &f.feature.sketch else {
             return Err(Fault::input("the sketch is empty"));
         };
-        let scene = self.scene();
-        let on = f.reference("on")?;
-        let mut frame = scene.plane(on)?;
-        if on.kind == RefKind::Face && f.choice("origin") == "center" {
-            let spot = scene.face(on)?;
-            let middle = scene.flat(spot).map(|f| f.origin);
-            frame.origin = middle.ok_or_else(|| Fault::lost(on, "it is not flat"))?;
-        }
-        if f.flag("flip") {
-            frame = frame.flipped();
-        }
-        frame = frame.spun(f.number("turn"));
-        let mut outside = Outside::default();
-        each(&content.entities, |e| {
-            if let Geometry::Projected { from } = &e.geometry {
-                let seen = scene.project(from, &frame)?;
-                outside.projections.insert(e.id.clone(), seen);
-            }
-            Ok(())
-        })?;
-        each(&content.constraints, |c| {
-            if let Some(curve) = &c.curve {
-                let at = scene.pierce(curve, &frame)?;
-                outside.pierced.insert(c.id.clone(), at);
-            }
-            Ok(())
-        })?;
+        let (frame, outside) = surroundings(&self.scene(), f, content)?;
         let value = |at: &str| self.value(&format!("/features/{i}/{at}"));
-        let (report, drawing) = sketch::solve(id, content, &outside, &value);
+        let (report, drawing) = sketch::solve(id, &frame, content, &outside, &value);
         if let Some(r) = report {
             if let Freedom::Over(what) = &r.freedom {
                 let names: Vec<String> = what.iter().map(ToString::to_string).collect();
@@ -447,6 +422,7 @@ impl Builder<'_> {
             self.history.copies.remove(&f.number);
             self.history.rounded.remove(&f.number);
             self.history.sections.remove(&f.number);
+            self.history.traced.remove(&f.number);
             self.history.ids.retain(|n, _| !imports.contains(n));
             self.history.linked.retain(|(n, _), _| !imports.contains(n));
             (self.state, self.index, self.bodies) = before;
@@ -465,7 +441,9 @@ impl Builder<'_> {
             None
         } else {
             let tools = self.take_in(&f.feature.id, title, plan.imports)?;
-            if let FeatureKind::Combine { tools: all, .. } = &mut kind {
+            if let FeatureKind::Combine { tools: all, .. } | FeatureKind::Move { bodies: all, .. } =
+                &mut kind
+            {
                 all.extend(tools);
             }
             // The tools are weighed too: a union may be as large as all of them.
@@ -493,6 +471,10 @@ impl Builder<'_> {
         }
         if let Some(c) = plan.copies {
             self.history.copies.insert(f.number, c);
+        }
+        let traced = self.traced(f.feature);
+        if !traced.is_empty() {
+            self.history.traced.insert(f.number, traced);
         }
         if let Some(s) = plan.sections {
             self.history.sections.insert(f.number, s);
@@ -522,11 +504,10 @@ impl Builder<'_> {
             }
         }
         let after = trust::measure(&self.state, &self.measured)?;
-        trust::check(
-            &asked(f),
-            before.as_deref().unwrap_or(&self.measured),
-            &after,
-        )?;
+        let mut told = asked(f);
+        // What is brought in and moved is counted before: it is not one more.
+        told.copy &= before.is_none();
+        trust::check(&told, before.as_deref().unwrap_or(&self.measured), &after)?;
         let front = match &plan.divide {
             Some(d) => self.front(d, &after)?,
             None => None,
@@ -544,8 +525,21 @@ impl Builder<'_> {
         Ok(())
     }
 
-    /// Puts solids of the rocket's components into the model for the feature
-    /// `id`, and gives the kernel's names of their bodies.
+    /// The curves of the sketches `f` is made from that are pieces of a
+    /// projected outline.
+    fn traced(&self, f: &Feature) -> BTreeSet<String> {
+        let all = references(f).into_iter();
+        all.filter(|r| matches!(r.kind, RefKind::Sketch | RefKind::SketchCurve))
+            .filter_map(|r| {
+                let sketch = r.name.split('/').next()?;
+                Some(&self.made.drawings.get(sketch)?.1.traced)
+            })
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    /// Puts solids from outside the part into the model for the feature `id`, and gives the kernel's names of their bodies.
     fn take_in(
         &mut self,
         id: &str,
@@ -575,12 +569,16 @@ impl Builder<'_> {
                     _ => None,
                 });
                 if known.is_none() {
-                    return Err(Fault::kernel("the faces of a component lost their names"));
+                    return Err(Fault::kernel(
+                        "the faces of a body from outside lost their names",
+                    ));
                 }
             }
         }
         if bodies.len() != numbers.len() {
-            return Err(Fault::kernel("a component did not come in as one solid"));
+            return Err(Fault::kernel(
+                "a body from outside did not come in as one solid",
+            ));
         }
         Ok(bodies.iter().map(|b| b.name.clone().into()).collect())
     }
@@ -752,6 +750,70 @@ fn role_of(link: &str) -> String {
     format!("link:{digest:016x}")
 }
 
+/// The axes of a sketch, and what it takes from the shape around it.
+fn surroundings(
+    scene: &Scene<'_>,
+    f: &Fields<'_>,
+    content: &rw_part::document::sketch::Sketch,
+) -> Result<(Frame, Outside), Fault> {
+    let on = f.reference("on")?;
+    let mut frame = scene.plane(on)?;
+    if on.kind == RefKind::Face && f.choice("origin") == "center" {
+        let spot = scene.face(on)?;
+        let middle = scene.flat(spot).map(|f| f.origin);
+        frame.origin = middle.ok_or_else(|| Fault::lost(on, "it is not flat"))?;
+    }
+    if f.flag("flip") {
+        frame = frame.flipped();
+    }
+    frame = frame.spun(f.number("turn"));
+    let mut outside = Outside::default();
+    each(&content.entities, |e| {
+        if let Geometry::Projected { from } = &e.geometry {
+            let seen = scene.project(from, &frame)?;
+            outside.projections.insert(e.id.clone(), seen);
+        }
+        Ok(())
+    })?;
+    each(&content.constraints, |c| {
+        if let Some(curve) = &c.curve {
+            let at = scene.pierce(curve, &frame)?;
+            outside.pierced.insert(c.id.clone(), at);
+        }
+        Ok(())
+    })?;
+    Ok((frame, outside))
+}
+
+impl Built {
+    /// What the sketch `f` would take from this part, as its next feature.
+    /// `turn` is the number of its field of that name.
+    ///
+    /// # Errors
+    /// What it names and is not there, or cannot be projected.
+    pub fn around(
+        &self,
+        f: &Feature,
+        turn: f64,
+        components: &[ComponentShape],
+    ) -> Result<Outside, Fault> {
+        let content = (f.sketch.as_ref()).ok_or_else(|| Fault::input("the sketch is empty"))?;
+        let components = Components::new(components.into());
+        let scene = Scene {
+            state: &self.state,
+            index: &self.index,
+            made: &self.made,
+            components: Some(&components),
+        };
+        let fields = Fields {
+            feature: f,
+            number: 0,
+            numbers: BTreeMap::from([("turn", turn)]),
+        };
+        Ok(surroundings(&scene, &fields, content)?.1)
+    }
+}
+
 /// The solids of the component `id` as a part that has nothing else. Its bodies
 /// are named after it.
 ///
@@ -763,7 +825,7 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
     let mut b = Builder {
         doc: &doc,
         values: &BTreeMap::new(),
-        components: Components::new(&[]),
+        components: Components::new(Given::default()),
         kernel: Document::new(id),
         state: model.state(),
         model,

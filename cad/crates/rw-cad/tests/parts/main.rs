@@ -8,10 +8,12 @@ mod kinds;
 mod look;
 mod mesh;
 mod names;
+mod outside;
 mod placed;
 mod refusals;
 mod rules;
 mod shaping;
+mod sketch;
 mod typed;
 
 use rw_cad::result::Listed;

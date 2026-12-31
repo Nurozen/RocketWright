@@ -187,3 +187,55 @@ fn a_step_file_says_what_its_faces_are() {
         assert_eq!(step_faces("ISO-10303-21;\n"), BTreeMap::new());
     });
 }
+
+/// What a drawing gives for holes: between their axes, not wall to wall.
+#[test]
+fn holes_are_measured_between_their_axes() {
+    deep(|| {
+        let mut all = block();
+        let holes = [[10.0, 10.0, 2.5], [40.0, 10.0, 4.0]];
+        all.push(circles("f3", XY, &holes));
+        let through = "profiles = { sketch = \"f3\", pick = \"material\" }\noperation = \"remove\"\nextent = \"through_all\"";
+        all.push(feature("f4", "extrude", through));
+        // One across both, 5 mm up.
+        all.push(circles("f5", "{ plane = \"yz\" }", &[[25.0, 5.0, 1.0]]));
+        all.push(feature("f6", "extrude", &through.replace("f3", "f5")));
+        let b = sound(&doc(&all));
+        let [one, two] = ["f4:side:c1", "f4:side:c2"].map(face_ref);
+        let across = face_ref("f6:side:c1");
+
+        let m = b.measure(&one, None).unwrap();
+        let round = m.round.unwrap();
+        close(round.diameter.unwrap(), 5.0);
+        assert_eq!(round.along, [0.0, 0.0, 1.0]);
+        for (got, want) in round.at.into_iter().zip([10.0, 10.0, 5.0]) {
+            assert!((got - want).abs() < 1e-3, "{round:?}");
+        }
+        assert_eq!((m.other_round, m.axes), (None, None));
+
+        let m = far(&b, &one, &two);
+        close(m.distance.unwrap(), 30.0 - 2.5 - 4.0);
+        let axes = m.axes.unwrap();
+        close(axes.distance, 30.0);
+        assert!(axes.parallel);
+        close(m.other_round.unwrap().diameter.unwrap(), 8.0);
+
+        // A rim is as good as the hole, and a line of the part as the other.
+        let rim = at(RefKind::Edge, &edge(&b, "f4:side:c2", "f2:top"));
+        let m = far(&b, &one, &rim);
+        close(m.axes.unwrap().distance, 30.0);
+        let m = far(&b, &two, &at(RefKind::Axis, "z"));
+        close(m.axes.unwrap().distance, 40f64.hypot(10.0));
+
+        let m = far(&b, &one, &across);
+        let axes = m.axes.unwrap();
+        close(axes.distance, 15.0);
+        assert!(!axes.parallel);
+        close(m.angle.unwrap(), 90.0);
+
+        // Between a hole and a flat face there is no second axis.
+        let m = far(&b, &one, &face_ref("f2:side:l1"));
+        assert_eq!((m.axes, m.other_round), (None, None));
+        close(m.distance.unwrap(), 7.5);
+    });
+}

@@ -58,7 +58,42 @@
         {
           "id": "f1",
           "status": "ok",
-          "ms": 2
+          "ms": 2,
+          "sketch": {
+            "frame": {
+              "origin": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "x": [
+                0.0,
+                1.0,
+                0.0
+              ],
+              "z": [
+                1.0,
+                0.0,
+                0.0
+              ]
+            },
+            "status": "full",
+            "freedom": 0,
+            "points": {
+              "origin": [
+                0.0,
+                0.0
+              ]
+            },
+            "radii": {
+              "c2": 3.0,
+              "c3": 1.5
+            },
+            "rules": {
+              "d4": "satisfied",
+              "d5": "satisfied"
+            }
+          }
         },
         {
           "id": "f6",
@@ -68,6 +103,7 @@
         {
           "id": "f7",
           "status": "failed",
+          "code": "reference_lost",
           "message": "reference lost, 1 missing",
           "ms": 1
         }

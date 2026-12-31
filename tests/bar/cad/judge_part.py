@@ -2,10 +2,12 @@
 """Compare a produced CAD part with a gold part of the lit rocket.
 
   judge.sh --gold carrier --step part.step --stl part.stl [--threemf part.3mf]
+  judge.sh --against part.step --stl part.stl [--threemf part.3mf]
 
 Prints one line per check: PASS, FAIL, SKIPPED (a tool is missing) or INFO (nothing judged).
 Exit status: 0 no check failed, 1 at least one failed, 2 the judge could not run.
-Gold numbers come from gold/lit-rocket/metrics.json. Run it through judge.sh, which supplies a
+Gold numbers come from gold/lit-rocket/metrics.json, or with --against from that STEP file: whether a
+mesh is the solid it was made with, whatever the part. Run it through judge.sh, which supplies a
 Python that has OpenCascade (OCP) and numpy.
 """
 import argparse
@@ -14,6 +16,7 @@ import contextlib
 import ctypes
 import itertools
 import json
+import math
 import os
 import re
 import shutil
@@ -47,11 +50,15 @@ MESH_PLACE_MM = 0.05
 # Mesh density. A corner is idle when the mesh without it is the same shape to IDLE_MM: it lies inside a
 # flat face, or on a straight line with flat facets on both sides. OpenCascade's meshes of the gold parts
 # have none; a round bore laid out as a grid has nine in ten. The second limit is for corners that are
-# not idle but far closer together than any tolerance asks for: OpenCascade's most is 85 triangles for
-# each face of the solid.
+# not idle but far closer together than any tolerance asks for, as on a bend or a round edge laid out as a
+# grid: `needed_triangles` works out from the exact faces about how many a mesh within NEEDED_MM needs.
+# OpenCascade's meshes of the gold parts have 1.1 times that, RocketWright's of a cone, a bend and a round
+# rim 1.1, 1.9 and 1.5, where grids it once laid on them had 7, 9 and 3 times. A twisted spline face, whose
+# curvature is mostly in one place, can need more than this allows for.
 MAX_IDLE_SHARE = 0.1
 IDLE_MM = 2e-4
-MAX_TRIANGLES_PER_FACE = 500
+NEEDED_MM = 0.02
+MAX_OVER_NEEDED = 2.5
 # Share of faces that may be B-spline surfaces. Every gold face is a plane or a cylinder, so the
 # right number is 0; 5 % leaves room for an odd blend face without letting a converted model by.
 MAX_BSPLINE_SHARE = 0.05
@@ -110,6 +117,15 @@ def unique(shape, kind):
     m = shape_map()
     TopExp.MapShapes_s(shape, kind, m)
     return [m.FindKey(i) for i in range(1, m.Extent() + 1)]
+
+
+def height_of(shape):
+    """The Z of the middle of its box."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    return (box.CornerMin().Z() + box.CornerMax().Z()) / 2
 
 
 def measure_step(path):
@@ -191,7 +207,72 @@ def measure_shape(shape):
         "conical_surfaces": cones,
         "toroidal_surfaces": tori,
         "round_faces": round_faces,
+        "needed_triangles": needed_triangles(shape),
     }
+
+
+def needed_triangles(shape):
+    """About how many triangles a mesh of the shape needs to be within NEEDED_MM of it and to hold its
+    volume to MESH_VOLUME_REL.
+
+    A face has a triangle for each side of its outline and two for each corner inside. A side is as long
+    as the edge's curvature allows, sqrt(8 h / k); round an axis there are at least 81 of them, which is
+    where a polygon has 0.1 % less than its circle. Corners inside are needed only where a face curves
+    both ways: one for each of the cells those lengths make.
+    """
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+    from OCP.BRepLProp import BRepLProp_CLProps, BRepLProp_SLProps
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepTools import BRepTools
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+    to_edge = getattr(TopoDS, "Edge_s", None) or TopoDS.Edge
+    to_face = getattr(TopoDS, "Face_s", None) or TopoDS.Face
+    round_turn = math.ceil(math.pi * math.sqrt(2 / 3 / MESH_VOLUME_REL))
+    needed, known = 0, {}
+
+    def sides(edge):
+        c = BRepAdaptor_Curve(edge)
+        a, b = c.FirstParameter(), c.LastParameter()
+        turn = steps = 0
+        for i in range(64):
+            at = BRepLProp_CLProps(c, a + (b - a) * (i + 0.5) / 64, 2, 1e-9)
+            length = at.D1().Magnitude() * (b - a) / 64
+            k = at.Curvature() if at.IsTangentDefined() else 0
+            turn += k * length
+            steps += math.sqrt(k / 8 / NEEDED_MM) * length
+        return max(1, math.ceil(max(steps, turn / 2 / math.pi * round_turn) - 1e-6))
+
+    BRepTools.Clean_s(shape)
+    BRepMesh_IncrementalMesh(shape, 0.1, False, 0.3, False)
+    for face in map(to_face, unique(shape, TopAbs_FACE)):
+        ex = TopExp_Explorer(face, TopAbs_EDGE)
+        while ex.More():
+            edge = to_edge(ex.Current())
+            # A seam is one side of the face twice, and is not there in the mesh.
+            if not BRep_Tool.Degenerated_s(edge) and not BRep_Tool.IsClosed_s(edge, face):
+                if hash(edge) not in known:
+                    known[hash(edge)] = sides(edge)
+                needed += known[hash(edge)]
+            ex.Next()
+        surface = BRepAdaptor_Surface(face)
+        mesh = BRep_Tool.Triangulation_s(face, TopLoc_Location())
+        if mesh is None or any(k in str(surface.GetType()) for k in ("Plane", "Cylinder", "Cone")):
+            continue
+        for t in range(1, mesh.NbTriangles() + 1):
+            n = mesh.Triangle(t).Get()
+            n = [int(i) for i in n[-3:]]
+            uv = [mesh.UVNode(i) for i in n]
+            p = [_xyz(mesh.Node(i)) for i in n]
+            at = BRepLProp_SLProps(surface, sum(q.X() for q in uv) / 3, sum(q.Y() for q in uv) / 3, 2, 1e-9)
+            if at.IsCurvatureDefined():
+                area = np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) / 2
+                needed += 2 * area * math.sqrt(abs(at.GaussianCurvature())) / 8 / NEEDED_MM
+    BRepTools.Clean_s(shape)
+    return round(needed)
 
 
 def _xyz(p):
@@ -634,12 +715,12 @@ def idle_corners(parts):
     return idle, total
 
 
-def density_check(rep, kind, parts, triangles, faces):
+def density_check(rep, kind, parts, triangles, needed):
     idle, corners = idle_corners(parts)
-    most = MAX_TRIANGLES_PER_FACE * faces
+    most = round(MAX_OVER_NEEDED * needed)
     rep.check(idle <= MAX_IDLE_SHARE * corners and triangles <= most, kind, "density",
-              "%d of %d corners add nothing to the shape, %.1f %% (limit %.0f %%); %d triangles (limit %d)"
-              % (idle, corners, 100 * idle / max(corners, 1), MAX_IDLE_SHARE * 100, triangles, most))
+              "%d of %d corners add nothing to the shape, %.1f %% (limit %.0f %%); %d triangles, about %d needed (limit %d)"
+              % (idle, corners, 100 * idle / max(corners, 1), MAX_IDLE_SHARE * 100, triangles, needed, most))
 
 
 def judge_mesh(rep, kind, path, gold):
@@ -654,9 +735,11 @@ def judge_mesh(rep, kind, path, gold):
               "%d triangles, %d open edges, %d edges used over twice, %d degenerate triangles"
               % (got["triangles"], got["open_edges"], got["edges_used_over_twice"], got["degenerate_triangles"]))
     common_checks(rep, kind, got, gold["step"], MESH_VOLUME_REL, MESH_SIZE_MM, MESH_PLACE_MM)
-    density_check(rep, kind, parts, got["triangles"], gold["step"]["face_count"])
-    want = gold["stl"]["through_holes"]
-    if got["open_edges"] or got["edges_used_over_twice"]:
+    density_check(rep, kind, parts, got["triangles"], gold["step"]["needed_triangles"])
+    want = gold.get("stl", {}).get("through_holes")
+    if want is None:
+        rep.line("INFO", kind, "holes", "%g holes right through" % got["through_holes"])
+    elif got["open_edges"] or got["edges_used_over_twice"]:
         rep.line("INFO", kind, "holes", "not counted, the mesh is not closed")
     else:
         rep.check(got["through_holes"] == want, kind, "holes", "%g holes right through, gold %g" % (got["through_holes"], want))
@@ -667,22 +750,32 @@ def judge_mesh(rep, kind, path, gold):
 
 def main():
     ap = argparse.ArgumentParser(description="Compare a produced CAD part with a gold part.")
-    ap.add_argument("--gold", required=True, help="part name in gold/lit-rocket/metrics.json")
+    ap.add_argument("--gold", help="part name in gold/lit-rocket/metrics.json")
+    ap.add_argument("--against", metavar="STEP", help="the solid itself, for a part that is not a gold one")
     ap.add_argument("--step")
     ap.add_argument("--stl")
     ap.add_argument("--threemf")
     a = ap.parse_args()
     if not (a.step or a.stl or a.threemf):
         ap.error("give at least one of --step, --stl, --threemf")
+    if bool(a.gold) == bool(a.against):
+        ap.error("give one of --gold and --against")
     metrics = json.load(open(METRICS))
     parts = {**metrics["parts"], **metrics["variants"]}
-    if a.gold not in parts:
+    if a.gold and a.gold not in parts:
         ap.error("unknown gold part %r; known: %s" % (a.gold, ", ".join(parts)))
-    if a.step:
+    if a.step or a.against:
         try:
             import OCP  # noqa: F401
         except ImportError:
             print("judge: this Python has no OCP (OpenCascade); run judge.sh", file=sys.stderr)
+            return 2
+    if a.against:
+        a.gold = os.path.splitext(os.path.basename(a.against))[0]
+        try:
+            parts = {a.gold: {"step": measure_step(a.against)}}
+        except ValueError as e:
+            print("judge: %s: %s" % (a.against, e), file=sys.stderr)
             return 2
     rep, gold = Report(), parts[a.gold]
     if a.step:

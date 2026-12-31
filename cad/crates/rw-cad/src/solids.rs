@@ -66,8 +66,8 @@ pub struct Plan {
     pub sections: Option<Vec<String>>,
     /// For a split: the stored name of its body, and the plane.
     pub divide: Option<(String, Frame)>,
-    /// Components of the rocket that come in just before, as tools, each with
-    /// its number.
+    /// Solids from outside the part that come in just before, as tools or to be
+    /// placed, each with its number.
     pub imports: Vec<(u64, Linked)>,
 }
 
@@ -208,6 +208,15 @@ pub fn profiles(f: &Fields<'_>, scene: &Scene<'_>) -> Result<(Frame, Sketch, Pro
     let Some((frame, drawing)) = scene.made.drawings.get(&p.sketch) else {
         return Err(Fault::input(format!("there is no sketch `{}`", p.sketch)));
     };
+    if !drawing.closed {
+        let why: Vec<&str> = drawing.faults.iter().map(|f| f.message.as_str()).collect();
+        let why = match why.len() {
+            0 => "nothing in it goes round".to_owned(),
+            _ => why.join("; "),
+        };
+        let what = format!("the sketch has no closed region: {why}");
+        return Err(Fault::input(what));
+    }
     let pick = match &p.pick {
         Pick::Material => ProfileSel::DrawnMaterialFilled,
         Pick::EveryRegion => ProfileSel::All,
@@ -955,33 +964,41 @@ fn mirror(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
     Ok(plan)
 }
 
+/// The solids of everything in `list` that is no body of this part, as what comes
+/// in just before the feature.
+pub fn brought_in(
+    f: &Fields<'_>,
+    list: &[Reference],
+    scene: &Scene<'_>,
+) -> Result<Vec<(u64, Linked)>, Fault> {
+    let mut out = Vec::new();
+    for r in list.iter().filter(|r| r.kind != RefKind::Body) {
+        let sent = scene.components.map(|c| c.of(r));
+        let solids = sent.unwrap_or_else(|| Err(Fault::lost(r, "its shape was not sent")))?;
+        if out.len() + solids.len() > 255 {
+            return Err(Fault::input("more than 255 solids from outside at once"));
+        }
+        for l in solids.iter() {
+            let n = f.helper(out.len() as u64);
+            out.push((n, typed::linked(l, &r.name, &format!("{}/", r.name))?));
+        }
+    }
+    Ok(out)
+}
+
 fn boolean(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
     let given = f.feature.references("tools");
     let target = scene.body(f.reference("target")?)?;
-    let of = |kind: RefKind| given.iter().filter(move |r| r.kind == kind).cloned();
-    let (tools, components): (Vec<_>, Vec<_>) = (
-        of(RefKind::Body).collect(),
-        of(RefKind::Component).collect(),
-    );
-    if tools.len() + components.len() != given.len() {
-        return Err(Fault::unsupported("another part cannot be a tool yet"));
-    }
-    if f.flag("keep_tools") && !tools.is_empty() && !components.is_empty() {
-        let what = "a component is never kept as a body; combine the bodies to keep by themselves";
+    let tools: Vec<_> = given
+        .iter()
+        .filter(|r| r.kind == RefKind::Body)
+        .cloned()
+        .collect();
+    if f.flag("keep_tools") && !tools.is_empty() && tools.len() != given.len() {
+        let what = "a component or another part is never kept as a body; combine the bodies to keep by themselves";
         return Err(Fault::input(what));
     }
-    let mut imports = Vec::new();
-    for r in &components {
-        let sent = scene.components.map(|c| c.solids(&r.name));
-        let solids = sent.unwrap_or_else(|| Err(Fault::lost(r, "its shape was not sent")))?;
-        for l in solids.iter() {
-            let n = f.helper(imports.len() as u64);
-            imports.push((n, typed::linked(l, &r.name, &format!("{}/", r.name))?));
-        }
-    }
-    if imports.len() > 255 {
-        return Err(Fault::input("more than 255 solids of components at once"));
-    }
+    let imports = brought_in(f, given, scene)?;
     let named = body_names(&tools, scene)?;
     let target = BodyName::from(scene.at(target).name.clone());
     if named.contains(&target) {

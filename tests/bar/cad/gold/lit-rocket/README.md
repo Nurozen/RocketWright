@@ -8,8 +8,9 @@
    `sled-third-slot` (a third 12 x 3 strap slot at X 113, Y 0), `sled-switch-10` (switch hole at X 10). And
    `carrier-wirehole-20` (the four wire holes 20 from the end).
 4. Made by the SolidCraft 0.77.0 command-line tool, commit `9f5429a56d39794717010ffa9141cbd9dfb0bf26`, in a trial whose scripts, saved designs and `log.md` are not in this repository.
-5. The STEP and 3MF files and `led.stl` of the five parts are unedited copies of the trial's `exports/`; the PNG files are too,
-   recompressed without loss. The other STL files that `metrics.json` names are made from the STEP files, with fewer triangles
+5. The STEP files of the five parts are unedited copies of the trial's `exports/`; the PNG files are too, recompressed without
+   loss. The 3MF files and `led.stl` are RocketWright's own, made from its part documents of the same parts by
+   `../../judge.sh --gold-meshes` (`../../gold_meshes.py`). The other STL files that `metrics.json` names are made from the STEP files, with fewer triangles
    than the trial's, whenever `--selftest` or `--metrics` runs. To look at them: `../../judge.sh --coarsen <folder>`.
    The variants' STEP files were re-exported with the same tool from its saved designs:
    `solidcraft-cli run <design.sc> --param 'wall_h=24 mm'` (or `sw_x=10 mm`, `wire_x=20 mm`) `--out <file>`. The third slot has no
@@ -17,9 +18,8 @@
 6. `metrics.json` holds the numbers, measured again from these files, with the file behind each one and any difference from the trial's own.
    `round_faces` lists each part's distinct cylinders: diameter, and the axis by its direction and its point nearest the
    middle of the bounding box. The judge needs the same set, within 0.02 mm, in any orientation that fits the box.
-7. Millimetres. X runs along the rocket. Variants have no images. Mesh volumes differ from the STEP by up to 0.24 %; the STEP is the reference.
-   The committed meshes (the 3MF files and `led.stl`) fail the judge's limit on density, and the strips in two of them the one on volume
-   too; `--selftest` expects that. They are right parts with needless triangles, not something to copy.
+7. Millimetres. X runs along the rocket. Variants have no images. The STEP is the reference, and the
+   meshes are within 0.1 % of its volume. The trial's own meshes are not kept: they were right parts laid out as grids, up to 0.24 % off.
 8. Judge a part: `../../judge.sh --gold carrier --step my.step --stl my.stl --threemf my.3mf`.
 9. Judge an agent task: `../../judge.sh --task T02 --step my.step --edit-step my-edited.step`.
 10. Rerun the self-test: `../../judge.sh --selftest` (about 5 minutes on an idle machine). The last run is in `../../judge-selftest.txt`.

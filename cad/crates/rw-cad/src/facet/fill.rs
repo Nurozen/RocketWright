@@ -260,6 +260,37 @@ pub fn improve(
     weigh: P2,
     triangles: &mut [[usize; 3]],
 ) {
+    flip(
+        points,
+        sides,
+        around,
+        weigh,
+        triangles,
+        |_, [pa, pb, pc, pd]| {
+            // Of the two corners across the side, `c` and `d`: together more than
+            // half a turn.
+            let corner = |p: P2| {
+                let (u, v) = ([pa[0] - p[0], pa[1] - p[1]], [pb[0] - p[0], pb[1] - p[1]]);
+                (u[0] * v[0] + u[1] * v[1], (u[0] * v[1] - u[1] * v[0]).abs())
+            };
+            let ((cos_c, sin_c), (cos_d, sin_d)) = (corner(pc), corner(pd));
+            let size = cos_c.hypot(sin_c) * cos_d.hypot(sin_d);
+            cos_c * sin_d + cos_d * sin_c <= -1e-9 * size
+        },
+    );
+}
+
+/// Turns the shared side `a b` of the triangles `a b c` and `b a d` to `c d`
+/// wherever `wanted` says so of the four, by their numbers and their places,
+/// and the two can be turned.
+pub fn flip(
+    points: &[P2],
+    sides: &[[usize; 2]],
+    around: Option<f64>,
+    weigh: P2,
+    triangles: &mut [[usize; 3]],
+    mut wanted: impl FnMut([usize; 4], [P2; 4]) -> bool,
+) {
     let mut fixed: Vec<[usize; 2]> = sides.iter().map(|[a, b]| [*a.min(b), *a.max(b)]).collect();
     fixed.sort_unstable();
     // The triangle to the left of each way along a side.
@@ -298,19 +329,12 @@ pub fn improve(
             [across * weigh[0], (points[i][1] - points[a][1]) * weigh[1]]
         };
         let [pa, pb, pc, pd] = [a, b, c, d].map(near);
-        // Of the two corners across the side, `c` and `d`: together more than
-        // half a turn.
-        let corner = |p: P2| {
-            let (u, v) = ([pa[0] - p[0], pa[1] - p[1]], [pb[0] - p[0], pb[1] - p[1]]);
-            (u[0] * v[0] + u[1] * v[1], (u[0] * v[1] - u[1] * v[0]).abs())
-        };
-        let ((cos_c, sin_c), (cos_d, sin_d)) = (corner(pc), corner(pd));
-        let size = cos_c.hypot(sin_c) * cos_d.hypot(sin_d);
-        if cos_c * sin_d + cos_d * sin_c > -1e-9 * size {
+        let long = |p: P2, q: P2| (p[0] - q[0]).hypot(p[1] - q[1]);
+        let least = 1e-9 * long(pa, pb) * long(pc, pd);
+        if turn(pa, pd, pc) <= least || turn(pd, pb, pc) <= least {
             continue;
         }
-        let least = 1e-9 * size.sqrt();
-        if turn(pa, pd, pc) <= least || turn(pd, pb, pc) <= least {
+        if !wanted([a, b, c, d], [pa, pb, pc, pd]) {
             continue;
         }
         triangles[t] = [a, d, c];

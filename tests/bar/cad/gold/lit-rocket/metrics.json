@@ -1,7 +1,7 @@
 {
  "about": "Gold numbers for the lit rocket. Millimetres and mm3 in each file's own axes. Made by make_metrics.py.",
  "made_by": "SolidCraft 0.77.0 CLI, commit 9f5429a56d39794717010ffa9141cbd9dfb0bf26",
- "stl_made_by": "coarsen_meshes.py from the STEP files, except led.stl, which is SolidCraft's own",
+ "stl_made_by": "coarsen_meshes.py from the STEP files; led.stl and the 3MF files by RocketWright's CAD worker (gold_meshes.py)",
  "parts": {
   "sled": {
    "step": {
@@ -299,7 +299,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 4960
    },
    "stl": {
     "file": "sled.stl",
@@ -348,33 +349,33 @@
     "size_mm": [
      150.0,
      58.0,
-     32.999943
+     32.968664
     ],
-    "triangles": 75318,
-    "volume_mm3": 48734.669016,
+    "triangles": 1744,
+    "volume_mm3": 48701.53389,
     "bbox_min_mm": [
      0.0,
      -29.0,
-     -12.999943
+     -12.983856
     ],
     "bbox_max_mm": [
      150.0,
      29.0,
-     20.0
+     19.984808
     ],
     "centre_of_mass_mm": [
-     79.002744,
-     -0.000522,
-     -2.383255
+     79.005687,
+     0.0,
+     -2.379476
     ],
     "body_count": 1,
     "bodies": [
      {
-      "volume_mm3": 48734.669016,
+      "volume_mm3": 48701.53389,
       "centre_of_mass_mm": [
-       79.002744,
-       -0.000522,
-       -2.383255
+       79.005687,
+       0.0,
+       -2.379476
       ]
      }
     ],
@@ -479,7 +480,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 376
    },
    "stl": {
     "file": "led.stl",
@@ -489,8 +491,8 @@
      10.0,
      1.9
     ],
-    "triangles": 2048,
-    "volume_mm3": 82.270086,
+    "triangles": 140,
+    "volume_mm3": 82.323299,
     "bbox_min_mm": [
      0.0,
      -5.0,
@@ -502,18 +504,18 @@
      1.9
     ],
     "centre_of_mass_mm": [
-     8.300011,
-     1e-06,
-     0.47918
+     8.3,
+     0.0,
+     0.479904
     ],
     "body_count": 1,
     "bodies": [
      {
-      "volume_mm3": 82.270086,
+      "volume_mm3": 82.323299,
       "centre_of_mass_mm": [
-       8.300011,
-       1e-06,
-       0.47918
+       8.3,
+       0.0,
+       0.479904
       ]
      }
     ],
@@ -811,7 +813,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 5656
    },
    "stl": {
     "file": "light-strip.stl",
@@ -858,35 +861,35 @@
     "file": "light-strip.3mf",
     "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
     "size_mm": [
-     265.6,
+     265.600006,
      10.0,
      1.9
     ],
-    "triangles": 13642,
-    "volume_mm3": 1319.254191,
+    "triangles": 2060,
+    "volume_mm3": 1317.172648,
     "bbox_min_mm": [
      0.0,
      -5.0,
      0.0
     ],
     "bbox_max_mm": [
-     265.6,
+     265.600006,
      5.0,
      1.9
     ],
     "centre_of_mass_mm": [
-     132.8,
+     132.79999,
      0.0,
-     0.481671
+     0.479904
     ],
     "body_count": 1,
     "bodies": [
      {
-      "volume_mm3": 1319.254191,
+      "volume_mm3": 1317.172648,
       "centre_of_mass_mm": [
-       132.8,
+       132.79999,
        0.0,
-       0.481671
+       0.479904
       ]
      }
     ],
@@ -1028,7 +1031,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 1906
    },
    "stl": {
     "file": "carrier.stl",
@@ -1076,11 +1080,11 @@
     "measured_with": "judge_part.py measure_mesh (signed tetrahedra, double precision)",
     "size_mm": [
      280.0,
-     36.549144,
-     36.549144
+     36.549145,
+     36.549145
     ],
-    "triangles": 26668,
-    "volume_mm3": 42436.408538,
+    "triangles": 1392,
+    "volume_mm3": 42442.175347,
     "bbox_min_mm": [
      0.0,
      -18.274572,
@@ -1092,18 +1096,18 @@
      18.274572
     ],
     "centre_of_mass_mm": [
-     140.272669,
-     0.008017,
-     -0.005869
+     140.298395,
+     0.0,
+     0.0
     ],
     "body_count": 1,
     "bodies": [
      {
-      "volume_mm3": 42436.408538,
+      "volume_mm3": 42442.175347,
       "centre_of_mass_mm": [
-       140.272669,
-       0.008017,
-       -0.005869
+       140.298395,
+       0.0,
+       0.0
       ]
      }
     ],
@@ -1734,7 +1738,8 @@
        0.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 25250
    },
    "stl": {
     "file": "light-assembly.stl",
@@ -1825,8 +1830,8 @@
      66.0,
      66.0
     ],
-    "triangles": 113804,
-    "volume_mm3": 138924.340182,
+    "triangles": 10368,
+    "volume_mm3": 138824.719389,
     "bbox_min_mm": [
      0.0,
      -33.0,
@@ -1838,57 +1843,57 @@
      33.0
     ],
     "centre_of_mass_mm": [
-     150.085244,
-     -0.012642,
-     0.0071
+     150.091227,
+     0.0,
+     0.0
     ],
     "body_count": 6,
     "bodies": [
      {
-      "volume_mm3": 91210.914889,
+      "volume_mm3": 91113.853451,
       "centre_of_mass_mm": [
-       150.002976,
-       -0.022985,
-       0.013544
-      ]
-     },
-     {
-      "volume_mm3": 42436.408534,
-      "centre_of_mass_mm": [
-       150.272669,
-       0.008017,
-       -0.005869
-      ]
-     },
-     {
-      "volume_mm3": 1319.25419,
-      "centre_of_mass_mm": [
-       149.999999,
+       150.0,
        0.0,
-       18.756243
-      ]
-     },
-     {
-      "volume_mm3": 1319.25419,
-      "centre_of_mass_mm": [
-       149.999999,
-       -18.756243,
        0.0
       ]
      },
      {
-      "volume_mm3": 1319.25419,
+      "volume_mm3": 42442.175347,
       "centre_of_mass_mm": [
-       149.999999,
+       150.298395,
        0.0,
-       -18.756243
+       0.0
       ]
      },
      {
-      "volume_mm3": 1319.25419,
+      "volume_mm3": 1317.172648,
       "centre_of_mass_mm": [
-       149.999999,
-       18.756243,
+       149.99999,
+       0.0,
+       18.754476
+      ]
+     },
+     {
+      "volume_mm3": 1317.172648,
+      "centre_of_mass_mm": [
+       149.99999,
+       -18.754476,
+       0.0
+      ]
+     },
+     {
+      "volume_mm3": 1317.172648,
+      "centre_of_mass_mm": [
+       149.99999,
+       0.0,
+       -18.754476
+      ]
+     },
+     {
+      "volume_mm3": 1317.172648,
+      "centre_of_mass_mm": [
+       149.99999,
+       18.754476,
        0.0
       ]
      }
@@ -2229,7 +2234,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 4960
    },
    "stl": {
     "file": "variants/sled-L170.stl",
@@ -2513,7 +2519,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 4248
    },
    "stl": {
     "file": "variants/light-strip-n12.stl",
@@ -3168,7 +3175,8 @@
        0.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 25250
    },
    "images": [],
    "expected_mass_kg": {
@@ -3488,7 +3496,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 4960
    },
    "stl": {
     "file": "variants/sled-walls-24.stl",
@@ -3863,7 +3872,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 4984
    },
    "stl": {
     "file": "variants/sled-third-slot.stl",
@@ -4238,7 +4248,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 4960
    },
    "stl": {
     "file": "variants/sled-switch-10.stl",
@@ -4418,7 +4429,8 @@
        1.0
       ]
      }
-    ]
+    ],
+    "needed_triangles": 1906
    },
    "stl": {
     "file": "variants/carrier-wirehole-20.stl",

@@ -5,16 +5,27 @@
 //! Once solved, the drawing goes to the kernel's document with every point
 //! fixed and no constraints: what was solved and reported is then exactly what
 //! the features are built on.
+//!
+//! [`Sketcher`] keeps a solved one, for the frames of a drag.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use rw_part::document::sketch::{self as doc, Geometry, ORIGIN, X_AXIS, Y_AXIS};
+use rw_part::worker::{
+    BuiltSketch, Dragged, LoopFault, OutlineCurve, RuleState, SketchDrag, SketchRegions,
+    SketchSolved, SketchState, SketchStatus,
+};
 use solidcraft_sketch::{
-    ConstraintKind, CurveKind, LinkGeom, Sketch, TextAlign, TextStyle, solve_after_value_edit,
-    text_geometry_styled,
+    ConstraintKind, CurveKind, LinkGeom, Nurbs, Sketch, SketchError, TextAlign, TextStyle,
+    solve_after_value_edit, text_geometry_styled,
 };
 
+use crate::drag::{self, Thing};
 use crate::fault::{Code, Fault};
+use crate::flat::{joined, segment};
+use crate::place::Frame;
+use crate::regions;
 use crate::vector::vec2;
 
 pub type P2 = [f64; 2];
@@ -54,13 +65,23 @@ pub enum Freedom {
 pub struct SketchReport {
     /// The sketch feature.
     pub id: String,
+    /// Its axes in the part.
+    pub frame: Frame,
     pub freedom: Freedom,
-    /// Where every point is now, in the sketch's axes.
-    pub points: BTreeMap<String, P2>,
-    /// Every circle's radius, and an ellipse's short one.
-    pub radii: BTreeMap<String, f64>,
-    /// What each driven dimension measures, in mm or degrees.
-    pub driven: BTreeMap<String, f64>,
+    /// The same with where everything is, as it is sent.
+    pub state: SketchState,
+    /// What is wrong with its loops.
+    pub faults: Vec<LoopFault>,
+}
+
+impl SketchReport {
+    pub fn wire(&self) -> BuiltSketch {
+        BuiltSketch {
+            frame: self.frame.wire(),
+            state: self.state.clone(),
+            faults: self.faults.clone(),
+        }
+    }
 }
 
 /// Something from outside the sketch, seen square to its plane.
@@ -73,6 +94,8 @@ pub enum Projection {
     Arc(P2, P2, P2),
     /// Centre, one end of the long axis, half the short axis.
     Ellipse(P2, P2, f64),
+    /// Everything around a flat face, loop by loop.
+    Outline(Vec<OutlineCurve>),
 }
 
 /// What a sketch takes from the model around it.
@@ -100,6 +123,12 @@ pub struct Drawing {
     pub sketch: Sketch,
     pub points: BTreeMap<String, P2>,
     pub curves: BTreeMap<String, Curve>,
+    /// Those of them that are a piece of a projected outline, `j1.3`.
+    pub traced: BTreeSet<String>,
+    /// Whether it encloses anything.
+    pub closed: bool,
+    /// What is wrong with its loops.
+    pub faults: Vec<LoopFault>,
 }
 
 impl Drawing {
@@ -116,15 +145,19 @@ enum Item {
     Line(usize),
     Round(usize),
     Other(usize),
+    /// Curves that nothing can be said about one by one: `j1.1`, `j1.2`.
+    Several,
 }
 
-struct Work<'a> {
-    from: &'a doc::Sketch,
-    outside: &'a Outside,
+struct Work {
+    from: Rc<doc::Sketch>,
+    outside: Rc<Outside>,
     sk: Sketch,
     items: BTreeMap<String, Item>,
     /// The document's id and name for each of the solver's constraint ids.
     said: BTreeMap<String, Clash>,
+    /// The curves that are a piece of a projected outline.
+    traced: BTreeSet<String>,
 }
 
 /// Solves `from`. The report is there whenever the solver ran, also when the
@@ -137,19 +170,13 @@ struct Work<'a> {
 /// What is wrong with the sketch.
 pub fn solve(
     id: &str,
+    frame: &Frame,
     from: &doc::Sketch,
     outside: &Outside,
     value: &dyn Fn(&str) -> Result<f64, Fault>,
 ) -> (Option<SketchReport>, Result<Drawing, Fault>) {
-    let mut work = Work {
-        from,
-        outside,
-        sk: Sketch::new(),
-        items: BTreeMap::from([(ORIGIN.to_owned(), Item::Point(0))]),
-        said: BTreeMap::new(),
-    };
-    match work.lay_out(value) {
-        Ok(()) => work.finish(id, value),
+    match Work::new(from, outside, value) {
+        Ok(work) => work.finish(id, frame, value),
         Err(e) => (None, Err(e)),
     }
 }
@@ -158,22 +185,48 @@ fn wrong(what: impl std::fmt::Display) -> Fault {
     Fault::kernel(what)
 }
 
-impl Work<'_> {
+/// What the solver made of a sketch.
+struct Settled {
+    freedom: Freedom,
+    state: SketchState,
+    /// Why it cannot be used.
+    fault: Option<Fault>,
+}
+
+impl Work {
+    fn new(
+        from: &doc::Sketch,
+        outside: &Outside,
+        value: &dyn Fn(&str) -> Result<f64, Fault>,
+    ) -> Result<Work, Fault> {
+        let mut work = Work {
+            from: Rc::new(from.clone()),
+            outside: Rc::new(outside.clone()),
+            sk: Sketch::new(),
+            items: BTreeMap::from([(ORIGIN.to_owned(), Item::Point(0))]),
+            said: BTreeMap::new(),
+            traced: BTreeSet::new(),
+        };
+        work.lay_out(value)?;
+        Ok(work)
+    }
+
     fn lay_out(&mut self, value: &dyn Fn(&str) -> Result<f64, Fault>) -> Result<(), Fault> {
+        let from = Rc::clone(&self.from);
         // Points first: curves name points that may come after them.
-        for e in &self.from.entities {
+        for e in &from.entities {
             if let Geometry::Point { at } = &e.geometry {
                 self.point(&e.id, *at, false)?;
             }
         }
-        for e in &self.from.entities {
+        for e in &from.entities {
             self.curve(e)?;
         }
-        for c in &self.from.constraints {
+        for c in &from.constraints {
             self.constrain(c)
                 .map_err(|e| at_item(&e, "constraint", &c.id, ""))?;
         }
-        for (n, d) in self.from.dimensions.iter().enumerate() {
+        for (n, d) in from.dimensions.iter().enumerate() {
             if d.is_driven() {
                 continue;
             }
@@ -248,7 +301,7 @@ impl Work<'_> {
                 };
                 Item::Other(self.sk.add_curve(kind, id).map_err(wrong)?)
             }
-            Geometry::Projected { .. } => self.projected(&e.id)?,
+            Geometry::Projected { .. } => self.projected(e)?,
         };
         if let Item::Line(c) | Item::Round(c) | Item::Other(c) = item {
             self.sk.curves[c].construction = e.construction;
@@ -257,12 +310,22 @@ impl Work<'_> {
         Ok(())
     }
 
-    fn projected(&mut self, id: &str) -> Result<Item, Fault> {
-        let Some(p) = self.outside.projections.get(id) else {
+    fn projected(&mut self, e: &doc::Entity) -> Result<Item, Fault> {
+        let id = e.id.as_str();
+        let outside = Rc::clone(&self.outside);
+        let Some(p) = outside.projections.get(id) else {
             return Err(Fault::input(format!("`{id}` has nothing to project")));
         };
         let end = |what: &str| format!("{id}.{what}");
         Ok(match *p {
+            Projection::Outline(ref curves) => {
+                for (k, c) in curves.iter().enumerate() {
+                    let id = format!("{id}.{}", k + 1);
+                    self.outline(&id, &geometry(c), e.construction, true)?;
+                    self.traced.insert(id);
+                }
+                Item::Several
+            }
             Projection::Point(at) => Item::Point(self.point(id, at, true)?),
             Projection::Line(a, b) => {
                 let a = self.point(&end("start"), a, true)?;
@@ -499,11 +562,7 @@ impl Work<'_> {
         }
     }
 
-    fn finish(
-        mut self,
-        id: &str,
-        value: &dyn Fn(&str) -> Result<f64, Fault>,
-    ) -> (Option<SketchReport>, Result<Drawing, Fault>) {
+    fn settle(&mut self) -> Settled {
         let report = solve_after_value_edit(&mut self.sk, &BTreeMap::new());
         let clashes = |ids: &[String]| {
             let mut out: Vec<Clash> = Vec::new();
@@ -524,16 +583,10 @@ impl Work<'_> {
         } else {
             Freedom::Full
         };
-        let points = self.points();
-        let said = SketchReport {
-            id: id.to_owned(),
-            freedom,
-            radii: self.radii(),
-            driven: self.driven(),
-            points,
-        };
-        if !report.keeps_orientation() {
-            let what = report.failure(|_| match &said.freedom {
+        let fault = if report.keeps_orientation() {
+            parallel.err().map(|(_, e)| e)
+        } else {
+            let what = report.failure(|_| match &freedom {
                 Freedom::Conflict(c) if !c.is_empty() => {
                     let names: Vec<String> = c.iter().map(Clash::to_string).collect();
                     format!(
@@ -543,16 +596,88 @@ impl Work<'_> {
                 }
                 _ => "the sketch cannot be solved".to_owned(),
             });
-            return (Some(said), Err(Fault::new(Code::SketchConflict, what)));
+            Some(Fault::new(Code::SketchConflict, what))
+        };
+
+        let mut rules: BTreeMap<String, RuleState> = (self.from.constraints.iter())
+            .map(|c| &c.id)
+            .chain((self.from.dimensions.iter()).filter_map(|d| (!d.is_driven()).then_some(&d.id)))
+            .map(|id| (id.clone(), RuleState::Satisfied))
+            .collect();
+        for (which, how) in [
+            (clashes(&report.redundant), RuleState::Redundant),
+            (clashes(&report.failing), RuleState::Conflicting),
+        ] {
+            rules.extend(which.into_iter().map(|c| (c.id, how)));
         }
-        if let Err(e) = parallel {
+        if let Err((id, _)) = self.check_line_distances() {
+            rules.insert(id, RuleState::Conflicting);
+        }
+        let clash = rules.values().any(|r| *r == RuleState::Conflicting);
+        let status = match (&fault, &freedom) {
+            (Some(_), _) | (_, Freedom::Conflict(_)) if clash => SketchStatus::Conflict,
+            (Some(_), _) | (_, Freedom::Conflict(_)) => SketchStatus::Failed,
+            (None, Freedom::Over(_)) => SketchStatus::Over,
+            (None, Freedom::Under(_)) => SketchStatus::Under,
+            (None, Freedom::Full) => SketchStatus::Full,
+        };
+        let open = |known: &[bool], i: usize| known.get(i).is_some_and(|d| !d);
+        let free = self.items.iter().filter(|(_, item)| match item {
+            Item::Point(p) => open(&report.point_determined, *p),
+            Item::Line(c) | Item::Round(c) | Item::Other(c) => open(&report.curve_determined, *c),
+            Item::Several => false,
+        });
+        let state = SketchState {
+            status,
+            freedom: report.shown_dof() as u32,
+            free: free.map(|(id, _)| id.clone()).collect(),
+            rules,
+            message: fault.as_ref().map(|e| e.message.clone()),
+            ..self.places()
+        };
+        Settled {
+            freedom,
+            state,
+            fault,
+        }
+    }
+
+    /// Where everything is now.
+    fn places(&self) -> SketchState {
+        SketchState {
+            points: self.points(),
+            radii: self.radii(),
+            drawn: self.drawn(),
+            driven: self.driven(),
+            turned: self.turned(),
+            ..SketchState::default()
+        }
+    }
+
+    fn finish(
+        mut self,
+        id: &str,
+        frame: &Frame,
+        value: &dyn Fn(&str) -> Result<f64, Fault>,
+    ) -> (Option<SketchReport>, Result<Drawing, Fault>) {
+        let settled = self.settle();
+        let mut said = SketchReport {
+            id: id.to_owned(),
+            frame: *frame,
+            freedom: settled.freedom,
+            state: settled.state,
+            faults: Vec::new(),
+        };
+        if let Some(e) = settled.fault {
             return (Some(said), Err(e));
         }
         if let Err(e) = self.texts(value) {
             return (Some(said), Err(e));
         }
+        let closed = !regions::regions(&self.sk, &[]).is_empty();
+        said.faults = regions::faults(&self.sk);
+        said.state.drawn = self.drawn();
         let curves = self.curves();
-        let points = said.points.clone();
         self.sk.constraints.clear();
         for p in self.sk.points.iter_mut() {
             p.fixed = true;
@@ -562,15 +687,18 @@ impl Work<'_> {
         }
         let drawing = Drawing {
             sketch: self.sk,
-            points,
+            points: said.state.points.clone(),
             curves,
+            traced: self.traced,
+            closed,
+            faults: said.faults.clone(),
         };
         (Some(said), Ok(drawing))
     }
 
     /// A distance between lines holds the first line's start; that it is the
     /// distance all along needs the lines parallel.
-    fn check_line_distances(&self) -> Result<(), Fault> {
+    fn check_line_distances(&self) -> Result<(), (String, Fault)> {
         for d in self.from.dimensions.iter().filter(|d| !d.is_driven()) {
             let of: Vec<Item> = (d.of.iter())
                 .filter_map(|id| self.items.get(id).copied())
@@ -582,7 +710,7 @@ impl Work<'_> {
             if turn.sin().abs() > 1e-7 {
                 let what = "a distance between lines needs them parallel";
                 let e = Fault::new(Code::SketchConflict, what);
-                return Err(at_item(&e, "dimension", &d.id, &d.name));
+                return Err((d.id.clone(), at_item(&e, "dimension", &d.id, &d.name)));
             }
         }
         Ok(())
@@ -605,6 +733,60 @@ impl Work<'_> {
             }
         }
         out
+    }
+
+    /// The arcs whose ends the solver exchanged.
+    fn turned(&self) -> Vec<String> {
+        let arcs = self.from.entities.iter().filter(|e| {
+            let Geometry::Arc { start, .. } = &e.geometry else {
+                return false;
+            };
+            let (Some(Item::Round(c)), Some(Item::Point(p))) =
+                (self.items.get(&e.id), self.items.get(start))
+            else {
+                return false;
+            };
+            matches!(self.sk.curves[*c].kind, CurveKind::Arc { a, .. } if a != *p)
+        });
+        arcs.map(|e| e.id.clone()).collect()
+    }
+
+    /// The splines, what is projected, and the texts once they are drawn.
+    fn drawn(&self) -> BTreeMap<String, Vec<OutlineCurve>> {
+        let mut out = BTreeMap::new();
+        for e in &self.from.entities {
+            let shape = match &e.geometry {
+                Geometry::Spline { .. } => (self.items.get(&e.id)).map(|i| match i {
+                    Item::Other(c) => smooth(joined(self.pieces(*c))),
+                    _ => Vec::new(),
+                }),
+                Geometry::Projected { .. } => (self.items.get(&e.id)).map(|i| match i {
+                    Item::Line(c) | Item::Round(c) | Item::Other(c) => joined(self.pieces(*c)),
+                    Item::Point(_) => Vec::new(),
+                    Item::Several => self.pieces_of(&e.id),
+                }),
+                Geometry::Text { .. } => Some(self.pieces_of(&e.id)),
+                _ => None,
+            };
+            if let Some(shape) = shape.filter(|s: &Vec<OutlineCurve>| !s.is_empty()) {
+                out.insert(e.id.clone(), shape);
+            }
+        }
+        out
+    }
+
+    /// Of the entity `id`, which became several curves.
+    fn pieces_of(&self, id: &str) -> Vec<OutlineCurve> {
+        let of = format!("{id}.");
+        let own = (0..self.sk.curves.len()).filter(|&c| {
+            let id = &self.sk.curves[c].id;
+            id.starts_with(&of) && !self.items.contains_key(id)
+        });
+        own.flat_map(|c| self.pieces(c)).collect()
+    }
+
+    fn pieces(&self, c: usize) -> Vec<OutlineCurve> {
+        self.sk.exact_pieces(c).into_iter().map(segment).collect()
     }
 
     fn curves(&self) -> BTreeMap<String, Curve> {
@@ -677,7 +859,8 @@ impl Work<'_> {
     /// Draws every text as plain curves at its solved anchor. The curves are
     /// numbered in the order the font gives them: `t5.1`, `t5.2`.
     fn texts(&mut self, value: &dyn Fn(&str) -> Result<f64, Fault>) -> Result<(), Fault> {
-        for (n, e) in self.from.entities.iter().enumerate() {
+        let from = Rc::clone(&self.from);
+        for (n, e) in from.entities.iter().enumerate() {
             let Geometry::Text {
                 at,
                 text,
@@ -711,21 +894,35 @@ impl Work<'_> {
             let turn = turn.to_radians();
             let geom = text_geometry_styled(None, text, at, height, turn, &style, None);
             for (k, g) in geom.map_err(wrong)?.iter().enumerate() {
-                self.outline(&format!("{}.{}", e.id, k + 1), g, e.construction)?;
+                self.outline(&format!("{}.{}", e.id, k + 1), g, e.construction, false)?;
             }
         }
         Ok(())
     }
 
-    fn outline(&mut self, id: &str, g: &LinkGeom, construction: bool) -> Result<(), Fault> {
+    /// Draws `g`. What is `fixed` ends on points of its own kind only: one that a
+    /// constraint can move would take it along.
+    fn outline(
+        &mut self,
+        id: &str,
+        g: &LinkGeom,
+        construction: bool,
+        fixed: bool,
+    ) -> Result<(), Fault> {
         let sk = &mut self.sk;
+        let had = sk.points.len();
         // Ends that meet must be one point for the outline to close.
         let point = |sk: &mut Sketch, at: solidcraft_kernel::api::Vec2| {
             let near = sk
                 .points
                 .iter()
-                .position(|p| distance(p.pos.into(), at.into()) < NEAR);
-            near.map_or_else(|| sk.add_point(at, None), Ok)
+                .position(|p| (p.fixed || !fixed) && distance(p.pos.into(), at.into()) < NEAR);
+            if let Some(near) = near {
+                return Ok::<usize, SketchError>(near);
+            }
+            let new = sk.add_point(at, None)?;
+            sk.points[new].fixed = fixed;
+            Ok(new)
         };
         let made = match g {
             LinkGeom::Point(_) => return Ok(()),
@@ -792,7 +989,217 @@ impl Work<'_> {
         };
         let made = made.map_err(wrong)?;
         sk.curves[made].construction = construction;
+        sk.curves[made].fixed = fixed;
+        for p in had..sk.points.len() {
+            sk.points[p].fixed |= fixed;
+        }
         Ok(())
+    }
+}
+
+/// A curve of an outline as the sketch draws it: an arc always turns left.
+fn geometry(c: &OutlineCurve) -> LinkGeom {
+    match c {
+        OutlineCurve::Line { from, to } => LinkGeom::Line(vec2(*from), vec2(*to)),
+        OutlineCurve::Circle { center, radius, .. } => LinkGeom::Circle(vec2(*center), *radius),
+        OutlineCurve::Arc {
+            from,
+            to,
+            center,
+            ccw,
+            ..
+        } => {
+            let (a, b) = if *ccw { (from, to) } else { (to, from) };
+            LinkGeom::Arc {
+                c: vec2(*center),
+                a: vec2(*a),
+                b: vec2(*b),
+            }
+        }
+        OutlineCurve::Spline {
+            degree,
+            knots,
+            points,
+            weights,
+        } => LinkGeom::Spline {
+            pts: points.iter().map(|p| vec2(*p)).collect(),
+            control: true,
+            degree: *degree as u8,
+            periodic: false,
+            nurbs: Some(Nurbs {
+                knots: knots.clone(),
+                weights: weights.clone(),
+            }),
+        },
+    }
+}
+
+/// Cubic pieces that go on from each other as one spline.
+fn smooth(pieces: Vec<OutlineCurve>) -> Vec<OutlineCurve> {
+    let mut all: Vec<P2> = Vec::new();
+    let mut ks = vec![0.0; 4];
+    for (i, p) in pieces.iter().enumerate() {
+        match p {
+            OutlineCurve::Spline {
+                degree: 3,
+                points,
+                weights,
+                ..
+            } if points.len() == 4 && weights.is_empty() => {
+                all.extend(&points[usize::from(i > 0)..]);
+                ks.extend([(i + 1) as f64; 3]);
+            }
+            _ => return pieces,
+        }
+    }
+    ks.push(pieces.len() as f64);
+    vec![OutlineCurve::Spline {
+        degree: 3,
+        knots: ks,
+        points: all,
+        weights: Vec::new(),
+    }]
+}
+
+/// What is dragged, and where the place it was taken hold of is by now.
+struct Grab {
+    of: String,
+    from: Option<P2>,
+    thing: Option<Thing>,
+    at: P2,
+}
+
+/// A solved sketch that stays, so that each frame of a drag goes on from the
+/// one before.
+pub struct Sketcher {
+    work: Work,
+    /// As it solved, before anything was dragged.
+    rest: Sketch,
+    solved: SketchSolved,
+    grab: Option<Grab>,
+}
+
+impl Sketcher {
+    /// Solves `from`; `value` as for [`solve`].
+    ///
+    /// # Errors
+    /// What is wrong with the sketch. One that cannot be solved is no error.
+    pub fn new(
+        from: &doc::Sketch,
+        outside: &Outside,
+        value: &dyn Fn(&str) -> Result<f64, Fault>,
+    ) -> Result<Sketcher, Fault> {
+        let mut work = Work::new(from, outside, value)?;
+        let mut settled = work.settle();
+        let rest = work.sk.clone();
+        let mut found = None;
+        if settled.fault.is_none() {
+            work.texts(value)?;
+            found = Some(SketchRegions {
+                closed: regions::regions(&work.sk, &from.shapes),
+                faults: regions::faults(&work.sk),
+            });
+            settled.state.drawn = work.drawn();
+            work.sk.clone_from(&rest);
+        }
+        Ok(Sketcher {
+            work,
+            rest,
+            solved: SketchSolved {
+                state: settled.state,
+                regions: found,
+                drag: None,
+            },
+            grab: None,
+        })
+    }
+
+    /// The sketch at rest. It ends a drag.
+    pub fn at_rest(&mut self) -> SketchSolved {
+        self.grab = None;
+        self.solved.clone()
+    }
+
+    /// The next frame of a drag, or the first of another one.
+    ///
+    /// # Errors
+    /// When the sketch has nothing of that name.
+    pub fn drag(&mut self, to: &SketchDrag) -> Result<SketchSolved, Fault> {
+        let same = |g: &Grab| g.of == to.of && g.from == to.from;
+        let mut grab = match self.grab.take().filter(same) {
+            Some(g) => g,
+            None => self.take_hold(to)?,
+        };
+        let mut more = false;
+        if let Some(thing) = grab.thing {
+            let got = drag::drag(&mut self.work.sk, thing, vec2(grab.at), vec2(to.to));
+            grab.at = got.at.into();
+            more = got.more;
+        }
+        let drag = Dragged {
+            at: grab.at,
+            reached: distance(grab.at, to.to) <= NEAR,
+            more,
+        };
+        self.grab = Some(grab);
+        let rest = &self.solved.state;
+        let mut now = self.work.places();
+        for (id, shape) in &rest.drawn {
+            // A text goes with its point, and is drawn again when it is dropped.
+            if !now.drawn.contains_key(id) {
+                now.drawn.insert(id.clone(), shape.clone());
+            }
+        }
+        Ok(SketchSolved {
+            state: SketchState {
+                status: rest.status,
+                freedom: rest.freedom,
+                free: rest.free.clone(),
+                rules: rest.rules.clone(),
+                message: rest.message.clone(),
+                ..now
+            },
+            regions: None,
+            drag: Some(drag),
+        })
+    }
+
+    fn take_hold(&mut self, to: &SketchDrag) -> Result<Grab, Fault> {
+        self.work.sk.clone_from(&self.rest);
+        let anchor = self.work.from.entity(&to.of).map(|e| &e.geometry);
+        let of = match anchor {
+            Some(Geometry::Text { at, .. }) => at,
+            _ => &to.of,
+        };
+        let known =
+            match of.as_str() {
+                X_AXIS | Y_AXIS => None,
+                _ => Some((self.work.items.get(of)).ok_or_else(|| {
+                    Fault::input(format!("there is no `{}` in the sketch", to.of))
+                })?),
+            };
+        let thing = match known {
+            Some(Item::Point(p)) => Some(Thing::Point(*p)),
+            Some(Item::Line(c) | Item::Round(c) | Item::Other(c)) => Some(Thing::Curve(*c)),
+            None | Some(Item::Several) => None,
+        };
+        let own = match thing {
+            Some(Thing::Point(p)) => self.work.sk.point(p).map(P2::from),
+            _ => None,
+        };
+        let solved = !matches!(
+            self.solved.state.status,
+            SketchStatus::Conflict | SketchStatus::Failed
+        );
+        // What the constraints determine cannot follow, and holding it
+        // somewhere else would only cost a failing solve.
+        let moves = solved && self.solved.state.free.contains(of);
+        Ok(Grab {
+            of: to.of.clone(),
+            from: to.from,
+            thing: thing.filter(|_| moves),
+            at: own.or(to.from).unwrap_or(to.to),
+        })
     }
 }
 

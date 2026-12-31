@@ -2,18 +2,22 @@
 //! what is at a point of it, and its files.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::rc::Rc;
 
+use rw_cad::outside::{FromFile, Solids, of_file, of_part};
 use rw_cad::placed::{Placed, Scene, Source};
-use rw_cad::{Built, Fault, Status, build_with, result, typed};
+use rw_cad::{Built, Fault, Given, Status, build_with, result, typed};
 use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
 use rw_part::worker::{
-    Answer, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, CheckPlate, CheckSolids,
+    Answer, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate, CheckSolids,
     ComponentShape, ExportPart, ExportSolids, ExportedPart, FeatureReport, FeatureStatus,
-    MESH_CHORD_MM, MeasurePart, OutlineFace, Output, PartBuilt, PartExported, PartFormat,
-    PartWarning, PickPart, Picked, SolidScene, SolidSource, SolidsChecked, SolidsExported, Target,
+    MESH_CHORD_MM, MadeWith, MeasurePart, OutlineFace, Output, PartBuilt, PartExported, PartFormat,
+    PartSource, PartWarning, PickPart, Picked, ReadBody, SolidScene, SolidSource, SolidsChecked,
+    SolidsExported, SolveSketch, Target,
 };
 
 use crate::clock;
+use crate::sketch::{self, Sketches};
 
 /// How many finished parts, and how many components, are held: an edit asks
 /// about the part before and after it, and about it cut short at the feature a
@@ -26,6 +30,11 @@ pub struct Parts {
     /// The newest last.
     held: VecDeque<Held>,
     components: VecDeque<(ComponentShape, Source)>,
+    /// Parts that other parts are made with, by what each was built from.
+    used: VecDeque<(BuildPart, Solids)>,
+    /// What was read in files, by their digests.
+    files: VecDeque<(String, Result<Rc<FromFile>, Fault>)>,
+    sketches: Sketches,
 }
 
 struct Held {
@@ -66,17 +75,9 @@ impl Parts {
             Some(h) => h,
             None => {
                 let source = &request.part;
-                let doc = parse(&path_of(&source.id), &source.document).map_err(|found| {
-                    let first = found.first().map(|d| d.message.clone());
-                    let what = format!(
-                        "the document of `{}` does not read: {}",
-                        source.id,
-                        first.unwrap_or_default()
-                    );
-                    CadError::new(CadErrorCode::BadRequest, what)
-                })?;
-                let made_with = &request.uses.components;
-                let built = build_with(&doc, &source.values, made_with, &clock::cpu_ms);
+                let doc = read(source)?;
+                let given = self.given(&request.uses);
+                let built = build_with(&doc, &source.values, given, &clock::cpu_ms);
                 Held {
                     request: request.clone(),
                     doc,
@@ -90,6 +91,89 @@ impl Parts {
         self.held.push_back(part);
         let last = self.held.len() - 1;
         Ok(&self.held[last])
+    }
+
+    /// Reads the files that came with a request. One that cannot be read fails
+    /// what names it.
+    pub fn receive(&mut self, call: &Call, payload: &[u8]) -> Result<(), CadError> {
+        let sent = call.split(payload)?;
+        let most = HELD.max(sent.len());
+        for (file, bytes) in sent {
+            let known = self.files.iter().position(|(d, _)| *d == file.digest);
+            let found = match known.and_then(|i| self.files.remove(i)) {
+                Some(found) => found,
+                None => (file.digest.clone(), of_file(bytes).map(Rc::new)),
+            };
+            self.files.push_back(found);
+        }
+        let old = self.files.len().saturating_sub(most);
+        self.files.drain(..old);
+        Ok(())
+    }
+
+    fn file(&self, digest: &str) -> Result<Rc<FromFile>, Fault> {
+        let known = self.files.iter().find(|(d, _)| d == digest);
+        let missing = || Err(Fault::input("its file was not sent"));
+        known.map_or_else(missing, |(_, found)| found.clone())
+    }
+
+    pub fn body(&self, request: &ReadBody) -> Answer {
+        let found = self.file(&request.file.digest).map_err(refused)?;
+        Ok((Output::BodyRead(Box::new(found.read.clone())), Vec::new()))
+    }
+
+    /// The solids of everything a part is made with. The parts are built in the
+    /// order they are sent, each with those before it, so none is built inside
+    /// another and a ring of them cannot be.
+    fn given<'r>(&mut self, uses: &'r MadeWith) -> Given<'r> {
+        let mut given = Given::from(uses.components.as_slice());
+        for b in &uses.bodies {
+            let solids = self.file(&b.digest).map(|f| Rc::clone(&f.solids));
+            let solids = solids.map_err(|e| {
+                let what = format!("the body `{}` cannot be used: {}", b.id, e.message);
+                Fault::input(what)
+            });
+            given.others.insert(b.id.clone(), solids);
+        }
+        let most = HELD.max(uses.parts.len());
+        for (i, source) in uses.parts.iter().enumerate() {
+            if given.others.contains_key(&source.id) {
+                let what = format!("two things are called `{}`", source.id);
+                given
+                    .others
+                    .insert(source.id.clone(), Err(Fault::input(what)));
+                continue;
+            }
+            let request = BuildPart {
+                key: String::new(),
+                part: source.clone(),
+                uses: MadeWith {
+                    parts: uses.parts[..i].to_vec(),
+                    components: uses.components.clone(),
+                    bodies: uses.bodies.clone(),
+                },
+            };
+            let known = self.used.iter().position(|(r, _)| *r == request);
+            let found = match known.and_then(|i| self.used.remove(i)) {
+                Some(found) => found,
+                None => {
+                    let solids =
+                        read(source)
+                            .map_err(|e| Fault::input(e.message))
+                            .and_then(|doc| {
+                                let with = given.clone();
+                                let built = build_with(&doc, &source.values, with, &clock::cpu_ms);
+                                of_part(&source.id, &built).map(Rc::new)
+                            });
+                    (request, solids)
+                }
+            };
+            given.others.insert(source.id.clone(), found.1.clone());
+            self.used.push_back(found);
+        }
+        let old = self.used.len().saturating_sub(most);
+        self.used.drain(..old);
+        given
     }
 
     /// Builds a part. An error is a request that cannot be read, or a result
@@ -110,7 +194,7 @@ impl Parts {
         let unusable = |e| part.unusable(e);
         let answer = PartBuilt {
             summary: built.summary().map_err(unusable)?,
-            features: built.outcomes.iter().map(report).collect(),
+            features: built.outcomes.iter().map(|o| report(o, built)).collect(),
             records: new_records(doc, built),
             meshes,
             warnings: (built.warnings.iter())
@@ -150,6 +234,22 @@ impl Parts {
         let face = Reference::new(RefKind::Face, &request.face);
         let found = part.built.outline(&face).map_err(refused)?;
         Ok((Output::Outline(found), Vec::new()))
+    }
+
+    pub fn sketch(&mut self, request: SolveSketch) -> Answer {
+        let mut sketches = std::mem::take(&mut self.sketches);
+        let answer = sketches.solve(request, |r| {
+            if !sketch::looks_out(r)? {
+                return Ok(None);
+            }
+            let Some(part) = &r.part else {
+                let what = "the part the sketch takes edges from was not sent";
+                return Err(CadError::new(CadErrorCode::BadRequest, what));
+            };
+            Ok(Some(sketch::around(r, &self.part(part)?.built)?))
+        });
+        self.sketches = sketches;
+        answer
     }
 
     fn component(&mut self, shape: &ComponentShape) -> Source {
@@ -241,6 +341,18 @@ impl Parts {
     }
 }
 
+fn read(source: &PartSource) -> Result<PartDoc, CadError> {
+    parse(&path_of(&source.id), &source.document).map_err(|found| {
+        let first = found.first().map(|d| d.message.clone());
+        let what = format!(
+            "the document of `{}` does not read: {}",
+            source.id,
+            first.unwrap_or_default()
+        );
+        CadError::new(CadErrorCode::BadRequest, what)
+    })
+}
+
 pub fn shape(request: &BuildShape) -> Answer {
     let built = typed::shape(&request.shape).map_err(refused)?;
     Ok((Output::ShapeBuilt(Box::new(built)), Vec::new()))
@@ -251,7 +363,7 @@ fn refused(e: Fault) -> CadError {
     CadError::new(CadErrorCode::BadRequest, e.message)
 }
 
-fn report(o: &rw_cad::Outcome) -> FeatureReport {
+fn report(o: &rw_cad::Outcome, built: &Built) -> FeatureReport {
     let (status, fault) = match &o.status {
         Status::Ok => (FeatureStatus::Ok, None),
         Status::Suppressed => (FeatureStatus::Suppressed, None),
@@ -260,10 +372,14 @@ fn report(o: &rw_cad::Outcome) -> FeatureReport {
     FeatureReport {
         id: o.id.clone(),
         status,
+        code: fault.map(|e| e.code.name().to_owned()),
         message: fault.map(|e| e.message.clone()),
         hint: fault.and_then(|e| e.hint.clone()),
         lost: fault.map_or_else(Vec::new, |e| e.lost.clone()),
         ms: o.ms.max(0.0).round() as u32,
+        sketch: (built.sketches.iter())
+            .find(|s| s.id == o.id)
+            .map(|s| Box::new(s.wire())),
     }
 }
 

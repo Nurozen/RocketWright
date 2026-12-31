@@ -2,7 +2,7 @@
 //! and corner is and where, what they measure, and which of them is at a point.
 
 use rw_part::document::{RefKind, Reference};
-use rw_part::worker::{Candidate, MESH_CHORD_MM, Measurement, Named, PICK_MM};
+use rw_part::worker::{Axes, Candidate, MESH_CHORD_MM, Measurement, Named, PICK_MM, Round};
 use solidcraft_kernel::{
     self as kernel, EdgeCurveKind, FaceSurface, FaceSurfaceKind, Members, MeshTolerance, PointClass,
 };
@@ -19,6 +19,9 @@ use crate::vector::{
 
 /// The kernel gives an area and a length to this, in mm.
 const MEASURE: f64 = 0.01;
+
+/// Two axes whose directions differ by less, in radians, are parallel.
+const PARALLEL: f64 = 1e-7;
 
 /// What a distance is measured to.
 enum Thing {
@@ -194,15 +197,55 @@ impl Built {
             // Only that it is there.
             _ => drop(thing(a, &scene)?),
         }
+        out.round = self.round(a, &scene)?;
         let Some(b) = b else { return Ok(out) };
+        out.other_round = self.round(b, &scene)?;
         out.distance = Some(self.distance(&thing(a, &scene)?, &thing(b, &scene)?)?);
         if let (Some(u), Some(w)) = (direction(a, &scene)?, direction(b, &scene)?) {
             // Of a flat face the normal is known, of a line its direction: one
             // of each is square when they are parallel.
             let turn = len(cross(u.1, w.1)).atan2(dot(u.1, w.1).abs()).to_degrees();
             out.angle = Some(if u.0 == w.0 { turn } else { 90.0 - turn });
+            if !u.0 && !w.0 && (out.round.is_some() || out.other_round.is_some()) {
+                out.axes = Some(between(&scene.axis(a)?, &scene.axis(b)?));
+            }
         }
         Ok(out)
+    }
+
+    /// The axis of a round face or edge and how wide it is.
+    fn round(&self, r: &Reference, scene: &Scene<'_>) -> Result<Option<Round>, Fault> {
+        let (middle, diameter) = match r.kind {
+            RefKind::Edge => {
+                let (b, e) = scene.edge(r)?;
+                match self.body(b).edge_curve_kind(e) {
+                    EdgeCurveKind::Circle { center, radius, .. } => {
+                        (from_vec3(center), Some(2.0 * radius))
+                    }
+                    _ => return Ok(None),
+                }
+            }
+            RefKind::Face => {
+                let (b, f) = scene.face(r)?;
+                let diameter = match kernel::face_surface(self.body(b), f) {
+                    Some(FaceSurface::Cylinder { radius, .. }) => Some(2.0 * radius),
+                    Some(FaceSurface::Cone { .. } | FaceSurface::Torus { .. }) => None,
+                    _ => return Ok(None),
+                };
+                let all = self.body(b).faces(MEASURE).map_err(failed)?;
+                let Some(face) = all.iter().find(|i| i.index == f) else {
+                    return Ok(None);
+                };
+                (from_vec3(face.centroid), diameter)
+            }
+            _ => return Ok(None),
+        };
+        let axis = scene.axis(r)?;
+        Ok(Some(Round {
+            at: foot(middle, axis.point, axis.along),
+            along: axis.along,
+            diameter,
+        }))
     }
 
     fn body(&self, b: usize) -> &kernel::Body {
@@ -517,7 +560,24 @@ fn direction(r: &Reference, scene: &Scene<'_>) -> Result<Option<(bool, V3)>, Fau
     Ok(scene.axis(r).ok().map(|l| (flat, l.along)))
 }
 
-fn face_shape(body: &kernel::Body, f: usize) -> Option<&'static str> {
+/// How two lines without ends lie to each other.
+fn between(a: &Line, b: &Line) -> Axes {
+    let across = cross(a.along, b.along);
+    let apart = sub(b.point, a.point);
+    // Less than what a STEP file rounds a direction to is no angle.
+    match unit(across).filter(|_| len(across) > PARALLEL) {
+        Some(n) => Axes {
+            distance: dot(apart, n).abs(),
+            parallel: false,
+        },
+        None => Axes {
+            distance: dist(b.point, foot(b.point, a.point, a.along)),
+            parallel: true,
+        },
+    }
+}
+
+pub(crate) fn face_shape(body: &kernel::Body, f: usize) -> Option<&'static str> {
     Some(match kernel::face_surface_kind(body, f) {
         FaceSurfaceKind::Analytic(s) => match s {
             FaceSurface::Plane { .. } => "plane",

@@ -14,7 +14,7 @@ use solidcraft_kernel::{
 
 use crate::build::Built;
 use crate::fault::{Code, Fault};
-use crate::place::Frame;
+use crate::place::{Frame, Scene};
 use crate::result::failed;
 use crate::sketch::P2;
 use crate::vector::{V3, cross, dot, from_vec3, len, neg, unit, vec3};
@@ -203,38 +203,7 @@ impl Built {
     /// be read exactly.
     pub fn outline(&self, r: &Reference) -> Result<FaceOutline, Fault> {
         let index = self.index.looking();
-        let scene = self.scene(&index);
-        let (b, f) = scene.face(r)?;
-        let on = scene.plane(r)?;
-        let body = &scene.at(b).body;
-        let loops = body.topology().face_loops(f).unwrap_or_default();
-        let mut found: Vec<(f64, OutlineLoop)> = Vec::new();
-        for l in loops {
-            let TopoLoop::Edges(edges) = l else { continue };
-            let mut curves: Vec<OutlineCurve> = Vec::new();
-            for (e, forward) in edges {
-                curves.extend(edge(body, e as usize, forward, &on)?);
-            }
-            let curves = joined(curves);
-            closed(&curves)?;
-            found.push((area(&curves), OutlineLoop { curves }));
-        }
-        found.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
-        let mut whole = 0.0;
-        let loops: Vec<OutlineLoop> = (found.into_iter().enumerate())
-            .map(|(i, (a, l))| {
-                whole += if i == 0 { a.abs() } else { -a.abs() };
-                if (a > 0.0) == (i == 0) { l } else { turned(l) }
-            })
-            .collect();
-        let given = body.faces(MEASURE).map_err(failed)?;
-        let given = given.iter().find(|i| i.index == f).map_or(0.0, |i| i.area);
-        if loops.is_empty() || (whole - given).abs() > 1e-3 + 1e-5 * given {
-            let what = format!(
-                "result not trusted: the outline holds {whole:.3} mm^2 and the face has {given:.3}"
-            );
-            return Err(Fault::new(Code::NotTrusted, what));
-        }
+        let (on, loops) = around(&self.scene(&index), r)?;
         Ok(FaceOutline {
             frame: PartFrame {
                 origin: on.origin,
@@ -244,6 +213,45 @@ impl Built {
             loops,
         })
     }
+}
+
+/// The loops of the flat face `r`, the outer one first, in its own axes.
+///
+/// # Errors
+/// As [`Built::outline`].
+pub(crate) fn around(scene: &Scene<'_>, r: &Reference) -> Result<(Frame, Vec<OutlineLoop>), Fault> {
+    let (b, f) = scene.face(r)?;
+    let on = scene.plane(r)?;
+    let body = &scene.at(b).body;
+    let loops = body.topology().face_loops(f).unwrap_or_default();
+    let mut found: Vec<(f64, OutlineLoop)> = Vec::new();
+    for l in loops {
+        let TopoLoop::Edges(edges) = l else { continue };
+        let mut curves: Vec<OutlineCurve> = Vec::new();
+        for (e, forward) in edges {
+            curves.extend(edge(body, e as usize, forward, &on)?);
+        }
+        let curves = joined(curves);
+        closed(&curves)?;
+        found.push((area(&curves), OutlineLoop { curves }));
+    }
+    found.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+    let mut whole = 0.0;
+    let loops: Vec<OutlineLoop> = (found.into_iter().enumerate())
+        .map(|(i, (a, l))| {
+            whole += if i == 0 { a.abs() } else { -a.abs() };
+            if (a > 0.0) == (i == 0) { l } else { turned(l) }
+        })
+        .collect();
+    let given = body.faces(MEASURE).map_err(failed)?;
+    let given = given.iter().find(|i| i.index == f).map_or(0.0, |i| i.area);
+    if loops.is_empty() || (whole - given).abs() > 1e-3 + 1e-5 * given {
+        let what = format!(
+            "result not trusted: the outline holds {whole:.3} mm^2 and the face has {given:.3}"
+        );
+        return Err(Fault::new(Code::NotTrusted, what));
+    }
+    Ok((on, loops))
 }
 
 /// `n` or its opposite: the one whose largest number is positive.
@@ -324,6 +332,50 @@ fn back(curves: Vec<OutlineCurve>) -> Vec<OutlineCurve> {
     turned.collect()
 }
 
+/// `c` where the rigid motion `to` of the plane puts it, `mirrored` when it turns
+/// left into right.
+pub(crate) fn moved(c: OutlineCurve, to: &dyn Fn(P2) -> P2, mirrored: bool) -> OutlineCurve {
+    match c {
+        OutlineCurve::Line { from, to: end } => OutlineCurve::Line {
+            from: to(from),
+            to: to(end),
+        },
+        OutlineCurve::Arc {
+            from,
+            to: end,
+            center,
+            radius,
+            ccw,
+        } => OutlineCurve::Arc {
+            from: to(from),
+            to: to(end),
+            center: to(center),
+            radius,
+            ccw: ccw != mirrored,
+        },
+        OutlineCurve::Circle {
+            center,
+            radius,
+            ccw,
+        } => OutlineCurve::Circle {
+            center: to(center),
+            radius,
+            ccw: ccw != mirrored,
+        },
+        OutlineCurve::Spline {
+            degree,
+            knots,
+            points,
+            weights,
+        } => OutlineCurve::Spline {
+            degree,
+            knots,
+            points: points.into_iter().map(to).collect(),
+            weights,
+        },
+    }
+}
+
 fn turned(l: OutlineLoop) -> OutlineLoop {
     OutlineLoop {
         curves: back(l.curves),
@@ -331,6 +383,19 @@ fn turned(l: OutlineLoop) -> OutlineLoop {
 }
 
 fn piece(p: PlanarPiece) -> OutlineCurve {
+    match p {
+        PlanarPiece::Spline(s) => OutlineCurve::Spline {
+            degree: s.degree as u32,
+            knots: s.knots,
+            points: s.points.into_iter().map(P2::from).collect(),
+            weights: s.weights,
+        },
+        PlanarPiece::Seg(s) => segment(s),
+    }
+}
+
+/// A piece of a sketch or a section as the wire writes it.
+pub(crate) fn segment(s: Seg2) -> OutlineCurve {
     let one = |points: Vec<Vec2>, weights: Vec<f64>| {
         let degree = points.len() - 1;
         let mut knots = vec![0.0; degree + 1];
@@ -342,46 +407,38 @@ fn piece(p: PlanarPiece) -> OutlineCurve {
             weights,
         }
     };
-    match p {
-        PlanarPiece::Spline(s) => OutlineCurve::Spline {
-            degree: s.degree as u32,
-            knots: s.knots,
-            points: s.points.into_iter().map(P2::from).collect(),
-            weights: s.weights,
+    match s {
+        Seg2::Line { a, b } => OutlineCurve::Line {
+            from: a.into(),
+            to: b.into(),
         },
-        PlanarPiece::Seg(s) => match s {
-            Seg2::Line { a, b } => OutlineCurve::Line {
-                from: a.into(),
-                to: b.into(),
-            },
-            Seg2::Arc {
-                center,
-                radius,
-                start,
-                sweep,
-            } => {
-                let at = |t: f64| [center.x + radius * t.cos(), center.y + radius * t.sin()];
-                let (center, ccw) = (center.into(), sweep > 0.0);
-                if sweep.abs() > TAU - 1e-9 {
-                    OutlineCurve::Circle {
-                        center,
-                        radius,
-                        ccw,
-                    }
-                } else {
-                    OutlineCurve::Arc {
-                        from: at(start),
-                        to: at(start + sweep),
-                        center,
-                        radius,
-                        ccw,
-                    }
+        Seg2::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        } => {
+            let at = |t: f64| [center.x + radius * t.cos(), center.y + radius * t.sin()];
+            let (center, ccw) = (center.into(), sweep > 0.0);
+            if sweep.abs() > TAU - 1e-9 {
+                OutlineCurve::Circle {
+                    center,
+                    radius,
+                    ccw,
+                }
+            } else {
+                OutlineCurve::Arc {
+                    from: at(start),
+                    to: at(start + sweep),
+                    center,
+                    radius,
+                    ccw,
                 }
             }
-            Seg2::Cubic { p0, p1, p2, p3 } => one(vec![p0, p1, p2, p3], Vec::new()),
-            Seg2::Conic { a, apex, b, w } => one(vec![a, apex, b], vec![1.0, w, 1.0]),
-            Seg2::Bezier { n, p } => one(p[..=n as usize].to_vec(), Vec::new()),
-        },
+        }
+        Seg2::Cubic { p0, p1, p2, p3 } => one(vec![p0, p1, p2, p3], Vec::new()),
+        Seg2::Conic { a, apex, b, w } => one(vec![a, apex, b], vec![1.0, w, 1.0]),
+        Seg2::Bezier { n, p } => one(p[..=n as usize].to_vec(), Vec::new()),
     }
 }
 
@@ -402,7 +459,7 @@ fn sweep(from: P2, to: P2, center: P2, ccw: bool) -> f64 {
 
 /// Puts pieces of one line and of one circle together: where a wall beside the
 /// face is in two, so is the edge, and that is nothing to see in a drawing.
-fn joined(curves: Vec<OutlineCurve>) -> Vec<OutlineCurve> {
+pub(crate) fn joined(curves: Vec<OutlineCurve>) -> Vec<OutlineCurve> {
     let mut out: Vec<OutlineCurve> = Vec::new();
     for c in curves {
         match out.last().and_then(|last| one(last, &c)) {
@@ -490,7 +547,7 @@ fn closed(curves: &[OutlineCurve]) -> Result<(), Fault> {
 }
 
 /// What the curves go round, in mm^2: more than nothing when they turn left.
-fn area(curves: &[OutlineCurve]) -> f64 {
+pub(crate) fn area(curves: &[OutlineCurve]) -> f64 {
     let chord = |a: P2, b: P2| (a[0] * b[1] - a[1] * b[0]) / 2.0;
     let bow = |radius: f64, turn: f64| radius * radius * (turn - turn.sin()) / 2.0;
     let of = |c: &OutlineCurve| match c {

@@ -12,6 +12,7 @@
 //! Every body is a cube, in a row along x. Every feature that makes a shape
 //! gives its body two flat faces, a round one, two edges and a corner.
 
+mod sketch;
 mod solids;
 
 use std::collections::BTreeMap;
@@ -19,16 +20,17 @@ use std::collections::BTreeMap;
 use serde_json::{Map, Value};
 
 use super::{
-    Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Call, Candidate, CheckPlate,
-    ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline, FeatureReport, FeatureStatus,
-    LostReference, MeasurePart, Measurement, Named, OutlineCurve, OutlineFace, OutlineLoop, Output,
-    PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary, PartWarning, PickPart, Picked,
-    Plate, PlateCheck, ShapeBuilt, Target,
+    Answer, Axes, BodyFile, BodyMesh, BodyRead, BodyReport, BuildPart, CadError, CadErrorCode,
+    Call, Candidate, CheckPlate, ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline,
+    FeatureReport, FeatureStatus, LostReference, MeasurePart, Measurement, Named, OutlineCurve,
+    OutlineFace, OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary,
+    PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target,
 };
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_model::{PartFrame, PartNames};
 
+pub use sketch::solve;
 pub use solids::{check, export_solids};
 
 /// The largest radius a fillet can have here.
@@ -83,30 +85,38 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
         let mut report = FeatureReport {
             id: f.id.clone(),
             status: FeatureStatus::Ok,
+            code: None,
             message: None,
             hint: None,
             lost: lost(f, &named),
             ms: 1,
+            sketch: None,
+        };
+        let mut fail = |code: &str, message: String| {
+            report.status = FeatureStatus::Failed;
+            report.code = Some(code.to_owned());
+            report.message = Some(message);
         };
         let radius = request.part.values.get(&format!("/features/{i}/radius"));
         if f.suppressed {
             report.status = FeatureStatus::Suppressed;
             report.lost.clear();
         } else if told(&f.id) {
-            report.status = FeatureStatus::Failed;
-            report.message = Some("it was asked to fail".to_owned());
+            fail("kernel", "it was asked to fail".to_owned());
         } else if !report.lost.is_empty() {
-            report.status = FeatureStatus::Failed;
-            report.message = Some(format!("reference lost, {} missing", report.lost.len()));
+            let what = format!("reference lost, {} missing", report.lost.len());
+            fail("reference_lost", what);
         } else if f.kind == FeatureKind::Fillet && radius.is_some_and(|r| *r > MOST_MM) {
-            report.status = FeatureStatus::Failed;
-            report.message = Some("the radius does not fit beside these edges".to_owned());
+            let what = "the radius does not fit beside these edges";
+            fail("kernel", what.to_owned());
             report.hint = Some(format!("the largest radius that builds is {MOST_MM} mm"));
         } else if makes_a_shape(f) {
             if bodies.is_empty() || f.choice("operation") == Some("new_body") {
                 bodies.push(f.id.clone());
             }
             named.extend(made(f, i, &bodies[bodies.len() - 1]));
+        } else if f.kind == FeatureKind::Sketch {
+            report.sketch = sketch::built(f, i, &request.part.values).map(Box::new);
         }
         features.push(report);
     }
@@ -308,6 +318,8 @@ pub fn answer_to(call: &Call) -> Option<Answer> {
         Call::OutlineFace(r) => outline(r).map(|o| (Output::Outline(o), Vec::new())),
         Call::BuildShape(r) => plain(Output::ShapeBuilt(Box::new(shape(&r.shape)))),
         Call::CheckSolids(r) => check(r).map(|c| (Output::SolidsChecked(c), Vec::new())),
+        Call::SolveSketch(r) => solve(r).map(|s| (Output::SketchSolved(Box::new(s)), Vec::new())),
+        Call::ReadBody(r) => plain(Output::BodyRead(Box::new(read_body(&r.file)))),
         Call::ExportSolids(r) => {
             export_solids(r).map(|(said, file)| (Output::SolidsExported(said), file))
         }
@@ -342,20 +354,40 @@ pub fn measure(request: &MeasurePart) -> Result<Measurement, CadError> {
         body.or_else(|| named.and_then(|n| n.at.map(|at| (at, Some(n)))))
             .ok_or_else(|| no_such(&t.name))
     };
+    // Every round thing here has its axis along z, through its own point.
+    let round = |at, n: Option<&Named>| {
+        let shape = n.and_then(|n| n.shape.as_deref());
+        matches!(shape, Some("cylinder" | "circle")).then_some(Round {
+            at,
+            along: [0.0, 0.0, 1.0],
+            diameter: Some(2.0),
+        })
+    };
     let (at, first) = find(&request.a)?;
-    let mut out = Measurement::default();
+    let mut out = Measurement {
+        round: round(at, first),
+        ..Measurement::default()
+    };
     if let Some(n) = first {
         match n.kind {
             RefKind::Face => out.area = n.size,
             _ => out.length = n.size,
         }
-        out.radius = matches!(n.shape.as_deref(), Some("cylinder" | "circle")).then_some(1.0);
+        out.radius = out.round.map(|_| 1.0);
     }
     if let Some(b) = &request.b {
         let (to, second) = find(b)?;
         let d: f64 = at.iter().zip(to).map(|(a, b)| (a - b) * (a - b)).sum();
         out.distance = Some(d.sqrt());
         out.angle = second.map(|_| 90.0);
+        out.other_round = round(to, second);
+        if out.round.and(out.other_round).is_some() {
+            out.angle = Some(0.0);
+            out.axes = Some(Axes {
+                distance: (at[0] - to[0]).hypot(at[1] - to[1]),
+                parallel: true,
+            });
+        }
     }
     Ok(out)
 }
@@ -487,6 +519,31 @@ pub fn outline(request: &OutlineFace) -> Result<FaceOutline, CadError> {
             OutlineLoop { curves: vec![hole] },
         ],
     })
+}
+
+/// What the stand-in reads in a file: one cube, whose size is made up from how
+/// long the file is.
+#[must_use]
+pub fn read_body(file: &BodyFile) -> BodyRead {
+    let edge = ((1.0 + file.bytes as f64).cbrt() * 1e6).round() / 1e6;
+    let (volume, area) = (edge * edge * edge, 6.0 * edge * edge);
+    BodyRead {
+        bodies: vec![BodyReport {
+            name: "1".to_owned(),
+            label: file.id.clone(),
+            volume,
+            area,
+            center: [edge / 2.0; 3],
+            min: [0.0; 3],
+            max: [edge; 3],
+        }],
+        volume,
+        area,
+        min: [0.0; 3],
+        max: [edge; 3],
+        surfaces: BTreeMap::from([("plane".to_owned(), 6)]),
+        notes: Vec::new(),
+    }
 }
 
 /// A component as the stand-in builds it: every copy of every solid is a tube

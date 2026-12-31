@@ -3,8 +3,8 @@
 
 They are not committed: selftest.py and make_metrics.py make them in a temporary folder. SolidCraft's own
 STL files came to 28 MB, and most of it was grids that the judge now refuses. The judge takes every number it compares with from the STEP, bar the count of
-through holes, so the density of these meshes decides nothing. The 3MF files are SolidCraft's, untouched,
-and so is led.stl, the one STL file that is committed.
+through holes, so the density of these meshes decides nothing. The 3MF files
+and led.stl, the one STL file that is committed, are RocketWright's (gold_meshes.py).
 """
 import glob
 import os

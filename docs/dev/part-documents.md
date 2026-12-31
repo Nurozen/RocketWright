@@ -243,6 +243,37 @@ caller has to know beyond the types.
 - **A request carries the whole part** (`BuildPart`), not a handle. The worker
   keeps the last few it built and finds them by the request, so asking about a
   part that was just built costs only the question.
+- **`measure_part`** gives two kinds of distance between two round things.
+  `distance` is wall to wall, and `axes.distance` is what a drawing gives for two
+  holes: from axis to axis, with whether they are parallel. `round` and
+  `other_round` are each one's axis and diameter; a cone's has no diameter, and
+  of a ring `radius` is its tube's. Show the axis distance whenever it is there:
+  a caller who has only the other adds the radii to it by hand.
+- **`solve_sketch`** solves one sketch without building the part. It takes the
+  feature as an edit gives it, and the number of every value by its place in the
+  feature (`dimensions/0/value`): the Session evaluates expressions, the worker
+  never does. `part`, cut short before the sketch, is needed only for a
+  `projected` entity or a `pierce`.
+  - `rules` says of each constraint and dimension whether it holds, contradicts
+    others or repeats them, `free` what can still move, `status` the worst of it.
+    A conflict names every rule that takes part in it, not the one written last.
+  - `regions.closed` are the regions, with the lists of ids a document's
+    `profiles` takes, and `regions.faults` the loops that are open, cross
+    themselves or enclose nothing.
+  - A drag is the same request over and over with `drag` in it; the first starts
+    from nothing and the others from the last positions, so `of` and `from` must
+    stay as they were. It holds what is dragged and walks there, so the rest does
+    not jump to another solution. Frames are answered without `regions`; ask once
+    without `drag` when it ends. The worker keeps one sketch, so two people who
+    drag two sketches through one worker each start from nothing on every frame.
+    A frame does a counted amount of work and never looks at a clock; one that
+    ran out on the way says `more`, and the same frame sent again goes on.
+  - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
+    Exchange them in the document as well when the positions are written down.
+- **A build says how each sketch stands** in the report of its feature:
+  `sketch` has the solved positions, the freedom, the state of every rule and
+  the sketch's axes. `code` says what kind of failure a feature has
+  (`FeatureReport.code`). A program decides by it; `message` is for people.
 - **`check_plate`** says whether a body is a plate and how thick. Ask it before
   a DXF or an SVG: only of a plate does one outline say everything. `why` is
   written for people and can be passed on.
@@ -263,6 +294,30 @@ caller has to know beyond the types.
   that is in the rocket. The digest of the shape and its place is in the key of
   the row (`rw_model::parts`), so a changed tube builds the part again. The slots
   of fin tabs are in neither (`session/parts/shapes.rs`, `Taken`).
+- **Another part, or a STEP file, is a tool too**: `{ part = "<id>" }` means a
+  part of `BuildPart.uses.parts` or a file of `BuildPart.uses.bodies`, laid over
+  the part's own axes. One id may not mean both. A used part is built whole, with
+  the parts sent before it, the same components and the same files; when one of
+  its features fails, so does the feature that uses it, because what is left of a
+  part is not the part that was meant.
+  - A file goes in the payload of every request about a part made with it, not in
+    the message: `Call::files` gives the order, `BodyFile::new` the digest that
+    belongs in the build's key. The worker keeps what it read by that digest.
+  - A face of a used part keeps the name it has there, `f7:clip/f2:side:c1`. A
+    file has no history, so a face of it is named after its kind, its place and
+    its size, `f7:battery/plane 1a2b3c4d`: in a new version of the file the faces
+    that stayed keep their names, and a reference to one that moved is lost rather
+    than given to its neighbour.
+  - A `transform` whose `bodies` name a part leaves a copy of it as a body of its
+    own, moved and turned as the transform says. A `projected` entity whose `from`
+    is a flat face, of the part or of a component, takes the whole outline of it,
+    `j1.1`, `j1.2` and on; its plane must be parallel to the face. Nothing may
+    refer to one piece of an outline or to a wall made from it. The worker does
+    both; the document's reader refuses both, because no field takes them yet.
+- **`read_body`** says what is in a STEP file before a part is made with it: each
+  solid with its volume and box, in mm whatever the file's unit, and how many
+  faces lie on each kind of surface. A file with an open or an unsound solid is
+  refused whole. The surfaces are the file's own, not a mesh of them.
 - **`build_shape`** builds a component by itself: its bodies, the names of its
   faces and edges, and a frame for each face a mount can use. Send the shape in
   the component's own axes, from its fore end, and the frames are the rows
@@ -298,6 +353,16 @@ caller has to know beyond the types.
   place in the design. The answer lists the bodies as they are in the file, to
   compare with what was asked for. A solid that cannot be built fails the whole
   file.
+- **Triangles.** `chord` is how far a facet may be from the surface. The adapter
+  cuts them itself (`cad/crates/rw-cad/src/facet/`), because no setting of the
+  kernel's mesher keeps a grid off a round face: planes, cylinders, cones, balls
+  and rings from their own numbers whatever feature made them (a loft between two
+  circles is a spline to the kernel and a cone here), splines in coordinates that
+  count facets. Nothing is divided along a straight direction. The volume is right
+  to 0.09 % at 0.02 mm, for which a round wall is cut finer than `chord` alone
+  asks; on a face that curves both ways the corners inside are moved off the
+  surface instead, by less than `chord`, so that the facets are as much outside as
+  inside. Corners on an edge are always on it. The same part gives the same bytes.
 - **The stand-in** (`worker::double`) answers all of them with made-up shapes.
   `double::answer_to` takes any question about finished parts, so a program that
   plays the worker needs an arm of its own only for builds, which can hang or

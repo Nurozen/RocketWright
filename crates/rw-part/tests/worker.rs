@@ -1,14 +1,16 @@
 //! The worker wire (`rw_part::worker`): frames, the handshake, and the
 //! worker's request loop, over in-memory pipes.
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use rw_part::document::RefKind;
 use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame, write_frame};
 use rw_part::worker::{
-    CadError, CadErrorCode, Call, CheckPlate, DeadlineClass, Hello, HelloReply, Identity,
-    KernelInfo, OutlineCurve, Output, PROGRAM_VERSION, PROTOCOL, Reply, ReplyBody, Request,
-    SolidProgram, TestCall, double, serve,
+    BodyFile, BuildPart, CadError, CadErrorCode, Call, CheckPlate, CheckSolids, DeadlineClass,
+    Hello, HelloReply, Identity, KernelInfo, LoopFaultKind, MadeWith, OutlineCurve, Output,
+    PROGRAM_VERSION, PROTOCOL, PartSource, Reply, ReplyBody, Request, RuleState, SketchDrag,
+    SketchStatus, SolidProgram, SolidScene, SolveSketch, TestCall, double, serve,
 };
 use serde_json::{Value, json};
 
@@ -395,6 +397,65 @@ fn measuring_and_exporting_on_the_wire() {
     }
 }
 
+/// The stand-in has no solver, but it says no to what the worker says no to, and
+/// a test can bring about every state a sketch has.
+#[test]
+fn a_stand_in_sketch_has_every_state() {
+    let ask = |first: &str, second: &str, entities: Value| SolveSketch {
+        feature: "f1".into(),
+        sketch: json!({
+            "kind": "sketch",
+            "on": { "plane": "xy" },
+            "entities": entities,
+            "dimensions": [
+                { "id": "d1", "type": "length", "of": ["l1"], "value": first },
+                { "id": "d2", "type": "length", "of": ["l1"], "value": second },
+            ],
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        values: [
+            ("dimensions/0/value", first),
+            ("dimensions/1/value", second),
+        ]
+        .map(|(at, v)| (at.to_owned(), v.trim_end_matches(" mm").parse().unwrap()))
+        .into(),
+        part: None,
+        drag: None,
+    };
+    let line = json!([
+        { "id": "p1", "type": "point", "at": [0, 0] },
+        { "id": "p2", "type": "point", "at": [9, 0] },
+        { "id": "l1", "type": "line", "start": "p1", "end": "p2" },
+    ]);
+    let twice = double::solve(&ask("9 mm", "9 mm", line.clone())).unwrap();
+    assert_eq!(twice.state.status, SketchStatus::Over);
+    assert_eq!(twice.state.rules["d2"], RuleState::Redundant);
+    let faults = twice.regions.unwrap().faults;
+    assert_eq!(
+        (faults[0].what, faults[0].at.len()),
+        (LoopFaultKind::Open, 2)
+    );
+
+    let mut clash = ask("9 mm", "8 mm", line);
+    let said = double::solve(&clash).unwrap();
+    assert_eq!(said.state.status, SketchStatus::Conflict);
+    assert_eq!(said.state.rules["d1"], RuleState::Conflicting);
+    assert!(said.regions.is_none() && said.state.message.is_some());
+    clash.drag = Some(SketchDrag {
+        of: "p2".into(),
+        from: None,
+        to: [3.0, 3.0],
+    });
+    assert!(!double::solve(&clash).unwrap().drag.unwrap().reached);
+    clash.drag.as_mut().unwrap().of = "p9".into();
+    let refused = double::solve(&clash).unwrap_err();
+    assert_eq!(refused.code, CadErrorCode::BadRequest);
+    clash.values.clear();
+    assert!(double::solve(&clash).is_err());
+}
+
 /// A spline's knots, points and weights all turn round with it, and no other
 /// curve loses its shape.
 #[test]
@@ -433,6 +494,53 @@ fn a_curve_run_the_other_way_is_the_same_curve() {
         }
         assert_eq!(back.reversed(), c);
     }
+}
+
+/// A file goes in the payload, once, however many parts are made with it.
+#[test]
+fn files_travel_in_the_payload() {
+    let (one, two) = (b"ISO-10303-21; one".as_slice(), b"ISO-10303-21; the other");
+    let part = |id: &str, bodies: Vec<BodyFile>| BuildPart {
+        key: id.to_owned(),
+        part: PartSource {
+            id: id.to_owned(),
+            document: "format = 1\nname = \"Tray\"\n".to_owned(),
+            values: BTreeMap::new(),
+        },
+        uses: MadeWith {
+            bodies,
+            ..MadeWith::default()
+        },
+    };
+    let (a, b) = (BodyFile::new("battery", one), BodyFile::new("switch", two));
+    let call = Call::CheckSolids(Box::new(CheckSolids {
+        scene: SolidScene {
+            parts: vec![
+                part("tray", vec![a.clone(), b.clone()]),
+                part("lid", vec![b.clone(), a.clone()]),
+            ],
+            shapes: Vec::new(),
+            solids: Vec::new(),
+        },
+        asks: Vec::new(),
+    }));
+    assert_eq!(call.files(), [&a, &b]);
+    let sent = [one, two].concat();
+    assert_eq!(
+        call.split(&sent).unwrap(),
+        [(&a, one), (&b, two.as_slice())]
+    );
+    let refused = |payload: &[u8]| {
+        let e = call.split(payload).unwrap_err();
+        assert_eq!(e.code, CadErrorCode::BadRequest);
+        e.message
+    };
+    assert!(refused(&sent[1..]).contains("another one"));
+    assert!(refused(&sent[..20]).contains("not sent whole"));
+    assert!(refused(&[sent.as_slice(), b"x"].concat()).contains("1 bytes"));
+    // A part that is made with none says nothing of it, as before.
+    let plain = serde_json::to_value(part("lid", Vec::new())).unwrap();
+    assert!(plain.get("bodies").is_none());
 }
 
 /// The recorded part is round at an edge; without that it is a plate.

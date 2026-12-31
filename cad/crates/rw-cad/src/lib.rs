@@ -5,6 +5,7 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
 pub mod build;
+mod drag;
 mod facet;
 pub mod fault;
 mod flat;
@@ -12,9 +13,11 @@ mod label;
 mod look;
 mod mesh;
 pub mod names;
+pub mod outside;
 pub mod place;
 pub mod placed;
 pub mod record;
+mod regions;
 pub mod result;
 mod shaping;
 pub mod sketch;
@@ -28,6 +31,7 @@ use solidcraft_kernel::{self as kernel, api::Vec3};
 
 pub use build::{Built, Outcome, Status, Warning, build, build_with, operands};
 pub use fault::{Code, Fault, LostReference};
+pub use outside::Given;
 
 /// What the kernel in this build was made from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

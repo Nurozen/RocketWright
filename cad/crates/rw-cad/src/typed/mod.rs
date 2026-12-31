@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use rw_part::document::{RefKind, Reference};
 use rw_part::worker::{ComponentShape, FaceFrame, ShapeBuilt};
 use solidcraft_doc::FeatureKind;
 use solidcraft_kernel::{self as kernel, Body, FaceSurface};
@@ -25,6 +26,7 @@ use solidcraft_kernel::{self as kernel, Body, FaceSurface};
 use crate::build::{Built, imported};
 use crate::fault::Fault;
 use crate::names::Name;
+use crate::outside::Given;
 use crate::place::{Frame, Scene, middle};
 use crate::result::step_text;
 use crate::vector::{V3, X, Y, add, cross, dist, dot, from_vec3, neg, scale, squared};
@@ -118,18 +120,23 @@ pub fn lower(shape: &ComponentShape) -> Result<Vec<Lowered>, Fault> {
     if out.is_empty() {
         return Err(cannot(id, "it has no solid"));
     }
+    only_once(&mut out);
+    Ok(out)
+}
+
+/// Names that more than one face has are nobody's.
+pub fn only_once(all: &mut [Lowered]) {
     let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
-    for n in out.iter().flat_map(|l| &l.faces) {
+    for n in all.iter().flat_map(|l| &l.faces) {
         *seen.entry(&n.text).or_default() += 1;
     }
     let twice: BTreeSet<String> = (seen.into_iter())
         .filter(|(_, n)| *n > 1)
         .map(|(text, _)| text.to_owned())
         .collect();
-    for n in out.iter_mut().flat_map(|l| &mut l.faces) {
+    for n in all.iter_mut().flat_map(|l| &mut l.faces) {
         n.exact &= !twice.contains(&n.text);
     }
-    Ok(out)
 }
 
 /// An imported solid: the kernel's feature, what it calls each face, and the
@@ -239,26 +246,40 @@ fn same_faces(copy: &Body, of: &Body) -> Result<Vec<usize>, String> {
 /// What came of each component, by its id.
 type Kept<T> = RefCell<BTreeMap<String, Result<Rc<T>, Fault>>>;
 
-/// The components a part is made with, built when something asks for them.
+/// What a part is made with: the components, built when something asks for them,
+/// and the solids that are there already.
 pub struct Components<'a> {
-    shapes: &'a [ComponentShape],
+    given: Given<'a>,
     lowered: Kept<Vec<Lowered>>,
     built: Kept<Built>,
 }
 
 impl<'a> Components<'a> {
-    pub fn new(shapes: &'a [ComponentShape]) -> Components<'a> {
+    pub fn new(given: Given<'a>) -> Components<'a> {
         Components {
-            shapes,
+            given,
             lowered: RefCell::default(),
             built: RefCell::default(),
         }
     }
 
+    /// What the tool `r` stands for: a component, another part or a file.
+    ///
+    /// # Errors
+    /// That it was not sent, or cannot be built.
+    pub fn of(&self, r: &Reference) -> Result<Rc<Vec<Lowered>>, Fault> {
+        if r.kind == RefKind::Component {
+            return self.solids(&r.name);
+        }
+        let known = self.given.others.get(&r.name).cloned();
+        let what = "there is no part and no imported body of that name";
+        known.unwrap_or_else(|| Err(Fault::lost(r, what)))
+    }
+
     /// # Errors
     /// That it was not sent, or cannot be built.
     pub fn solids(&self, id: &str) -> Result<Rc<Vec<Lowered>>, Fault> {
-        let shape = self.shapes.iter().find(|s| s.id == id);
+        let shape = self.given.components.iter().find(|s| s.id == id);
         let shape = shape.ok_or_else(|| cannot(id, "its shape was not sent"))?;
         let mut all = self.lowered.borrow_mut();
         let known = all.entry(id.to_owned());
@@ -296,7 +317,7 @@ pub fn shape(shape: &ComponentShape) -> Result<ShapeBuilt, Fault> {
     Ok(ShapeBuilt {
         bodies: built.bodies_sent()?,
         named: (built.named()?.into_iter())
-            .filter(|n| n.kind != rw_part::document::RefKind::Vertex)
+            .filter(|n| n.kind != RefKind::Vertex)
             .collect(),
         frames: built.face_frames(),
     })
