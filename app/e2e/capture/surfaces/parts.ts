@@ -241,12 +241,14 @@ export function readAgentWork(): AgentWork {
 }
 
 /** A step's card in the conversation (runs in each frame of the pane); null in a frame that is none. */
-export function readChatCard(): { title: string; rows: Record<string, string> } | null {
+export function readChatCard(): { title: string; rows: Record<string, string>; whole: boolean } | null {
   const root = document.querySelector('[data-tool="part_edit"]');
   if (root === null) return null;
   const text = (sel: string) => root.querySelector(sel)?.textContent?.trim() ?? "";
   const list = [...(root.querySelector('[data-testid="rw.step-card.numbers"]')?.children ?? [])].map((c) => c.textContent?.trim() ?? "");
-  return { title: text('[data-testid="rw.step-card.title"]'), rows: Object.fromEntries(list.flatMap((name, i) => (i % 2 === 0 ? [[name.toLowerCase(), list[i + 1] ?? ""]] : []))) };
+  // The conversation gives a card its height once the card has said what it needs.
+  const whole = root.getBoundingClientRect().bottom <= innerHeight + 1;
+  return { whole, title: text('[data-testid="rw.step-card.title"]'), rows: Object.fromEntries(list.flatMap((name, i) => (i % 2 === 0 ? [[name.toLowerCase(), list[i + 1] ?? ""]] : []))) };
 }
 
 /** A canned thread's `part_edit` calls: what its cards say of each step. */
@@ -276,7 +278,9 @@ export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-pa
   for (;;) {
     const cards = ((await ctx.guest?.()?.evaluateFrames(readChatCard, null)) ?? []).filter((c) => c !== null);
     const missing = told.filter((t) => !cards.some((c) => c.title === t.title && (c.rows["expected"] ?? "") !== "" && (c.rows["measured"] ?? "") !== ""));
-    if (missing.length === 0) return { chat, cards, standIn };
+    const cut = cards.filter((c) => !c.whole);
+    if (missing.length === 0 && cut.length === 0) return { chat, cards: cards.map(({ title, rows }) => ({ title, rows })), standIn };
+    if (Date.now() > deadline && missing.length === 0) throw new Error(`capture: the conversation cuts the card of ${cut.map((c) => c.title).join(", ")} short`);
     if (Date.now() > deadline) throw new Error(`capture: the conversation has no card with numbers for ${missing.map((m) => m.title).join(", ")}: ${JSON.stringify(cards)}`);
     await settle(ctx.page, 300);
   }

@@ -72,6 +72,20 @@ export interface PartPickingProps {
   actions: MenuActions;
 }
 
+/** The room the view's name takes in its corner, from the view's own corner. */
+function chipOf(host: HTMLElement | null): { right: number; bottom: number } {
+  const chip = host?.closest(".rw-part-view")?.querySelector<HTMLElement>(".rw-part-view__name") ?? null;
+  return chip === null ? { right: 0, bottom: 0 } : { right: chip.offsetLeft + chip.offsetWidth, bottom: chip.offsetTop + chip.offsetHeight };
+}
+
+/** Where a mark's words hang from: up and to the right of it, to the left near the edge, and past the view's name rather than over it. */
+export function tagAt(mark: { x: number; y: number }, width: number, chip: { right: number; bottom: number }): { x: number; y: number } {
+  const HEIGHT = 28;
+  const y = Math.max(HEIGHT + 4, mark.y - 38);
+  if (mark.x > width - 260) return { x: mark.x - 30, y };
+  return { x: y - HEIGHT < chip.bottom + 6 ? Math.max(mark.x + 30, chip.right + 20) : mark.x + 30, y };
+}
+
 export function PartPicking({ store, ui, entry, doc, model, view, host, frame, agent, yours, actions }: PartPickingProps) {
   const hover = useHover(ui);
   const { section, filter, box } = usePartsUi(ui);
@@ -365,6 +379,7 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     return best === null ? null : project(c, best.at);
   })();
   const width = host.current?.clientWidth ?? 0;
+  const tag = mark === null ? { x: 0, y: 0 } : tagAt(mark, width, chipOf(host.current));
   const height = host.current?.clientHeight ?? 0;
 
   return (
@@ -380,9 +395,9 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
         {mark !== null && yours !== null && (
           <>
             <svg className="rw-part-picking__dots" width="100%" height="100%">
-              <line className="rw-part-picking__lead" x1={mark.x + (mark.x > width - 260 ? -5 : 5)} y1={mark.y - 6} x2={mark.x + (mark.x > width - 260 ? -30 : 30)} y2={mark.y - 38} />
+              <line className="rw-part-picking__lead" x1={mark.x + Math.sign(tag.x - mark.x) * 5} y1={mark.y - 6} x2={tag.x} y2={tag.y} />
             </svg>
-            <span className="rw-part-picking__yours" data-testid="parts.yours" data-flip-x={mark.x > width - 260 ? "true" : undefined} style={{ left: mark.x + (mark.x > width - 260 ? -30 : 30), top: mark.y - 38 }}>
+            <span className="rw-part-picking__yours" data-testid="parts.yours" data-flip-x={tag.x < mark.x ? "true" : undefined} style={{ left: tag.x, top: tag.y }}>
               {yours.name} · changed by you
             </span>
           </>

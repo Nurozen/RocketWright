@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cameraBasis } from "../../viewport/views.ts";
 import { createPartsUi, DEFAULT_SECTION, STANDARD_VIEWS, standardPose } from "./partsUi.ts";
 import { FACING, onScreen, outlineAt, viewOf } from "./ViewCube.tsx";
+import { tagAt } from "./PartPicking.tsx";
 
 describe("the view cube", () => {
   it("turns the named side to the viewer in each standard view, the right way up", () => {
@@ -53,5 +54,16 @@ describe("the page's view state", () => {
     ui.fold(true);
     expect(told).toBe(5);
     expect(DEFAULT_SECTION.on).toBe(false);
+  });
+});
+
+describe("the words of a mark on the part", () => {
+  it("hang up and to the right of it, to the left near the edge, and past the view's name", () => {
+    const chip = { right: 200, bottom: 50 };
+    expect(tagAt({ x: 300, y: 300 }, 900, chip)).toEqual({ x: 330, y: 262 });
+    expect(tagAt({ x: 700, y: 300 }, 900, chip)).toEqual({ x: 670, y: 262 });
+    expect(tagAt({ x: 100, y: 75 }, 640, chip)).toEqual({ x: 220, y: 37 });
+    // It stays in the view.
+    expect(tagAt({ x: 300, y: 10 }, 900, chip)).toEqual({ x: 330, y: 32 });
   });
 });
