@@ -21,6 +21,7 @@
 //! people and can change; positions mean nothing.
 
 pub mod def;
+pub mod draw;
 mod example;
 mod polygon;
 mod read;
