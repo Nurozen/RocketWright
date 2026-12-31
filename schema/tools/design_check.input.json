@@ -34,6 +34,13 @@
           "type": "null"
         }
       ]
+    },
+    "part": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The id of a custom part: only its own problems and, when it is placed,\nthe checks that involve it."
     }
   },
   "title": "DesignCheckIn",

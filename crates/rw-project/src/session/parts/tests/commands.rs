@@ -863,12 +863,36 @@ fn reads_are_answered_while_a_batch_is_built() {
 fn help_is_made_from_the_definitions() {
     let list = part_help(&PartHelpIn::default()).unwrap();
     assert_eq!(list.kinds.len(), rw_part::document::KINDS.len());
-    for t in list.kinds.iter().chain(&list.ops) {
+    for t in list.kinds.iter().chain(&list.ops).chain(&list.topics) {
         let topic = PartHelpIn {
             topic: Some(t.name.clone()),
+            schema: false,
         };
         let h = part_help(&topic).unwrap();
         assert_eq!(h.summary, t.summary);
+        assert!(h.schema.is_none(), "{}", t.name);
+        // It is read again and again, so it has a size.
+        let size = serde_json::to_string(&h).unwrap().len();
+        assert!(size < 6000, "{}: {size} characters", t.name);
+        if list.topics.contains(t) {
+            let op: rw_api::PartOp = serde_json::from_value(h.example.unwrap()).unwrap();
+            assert!(matches!(
+                op,
+                rw_api::PartOp::AddFeature { .. } | rw_api::PartOp::EditSketch { .. }
+            ));
+            continue;
+        }
+        // Every field of the definition is there, under its name.
+        let schema = part_help(&PartHelpIn {
+            schema: true,
+            ..topic
+        });
+        let schema = schema.unwrap().schema.unwrap();
+        for field in schema["properties"].as_object().unwrap().keys() {
+            let row = |f: &String| f.starts_with(&format!("{field} ("));
+            let said = matches!(field.as_str(), "kind" | "op") || h.fields.iter().any(row);
+            assert!(said, "{} does not tell of {field}", t.name);
+        }
         let op: rw_api::PartOp = serde_json::from_value(h.example.unwrap()).unwrap();
         if let rw_api::PartOp::AddFeature { feature, .. } = op {
             // The op's own example names a sketch; a kind's stands by itself.
@@ -876,12 +900,53 @@ fn help_is_made_from_the_definitions() {
                 continue;
             }
             assert_eq!(feature["kind"], t.name.as_str());
+            // A sketch is written with ids of the caller's own, which only a
+            // call takes; below it is sent.
+            if t.name == "sketch" {
+                continue;
+            }
             rw_part::document::feature_from_json("f1", "x", &feature.clone().into()).unwrap();
         }
     }
-    let e = part_help(&PartHelpIn {
-        topic: Some("knit".into()),
-    });
+    // The sketch, and then what the topics about sketches draw in it.
+    let (_d, _, mut s) = project("tool-help", &[]);
+    let example = |t: &str| {
+        let i = PartHelpIn {
+            topic: Some(t.into()),
+            schema: false,
+        };
+        part_help(&i).unwrap().example.unwrap()
+    };
+    let made = done(
+        &mut s,
+        "plate",
+        json!([
+            { "op": "create_part", "name": "Plate" },
+            { "op": "set_param", "name": "edge", "value": "5 mm", "add": true },
+            example("sketch"),
+        ]),
+    );
+    let two_holes = json!({ "op": "edit_sketch", "feature": "Sketch", "entities": [
+        { "id": "p9", "type": "point", "at": [5, 5] }, { "id": "p11", "type": "point", "at": [25, 5] }] });
+    let topics = ["entities", "constraints", "dimensions", "shapes"];
+    let mut ops = vec![two_holes];
+    ops.extend(topics.map(|t| example(&format!("sketch_{t}"))));
+    // Their ids are those of the example; here the sketch has its own.
+    let mut text = Value::from(ops).to_string();
+    for (name, id) in &made.ids {
+        if let Some((_, own)) = name.split_once('/') {
+            text = text.replace(&format!("\"{own}\""), &format!("\"{id}\""));
+        }
+    }
+    done(&mut s, "plate", serde_json::from_str(&text).unwrap());
+
+    // A topic is found however its words are joined.
+    let topic = |t: &str| PartHelpIn {
+        topic: Some(t.into()),
+        schema: false,
+    };
+    assert!(part_help(&topic("Sketch constraints")).is_ok());
+    let e = part_help(&topic("knit"));
     assert!(e.unwrap_err().hint.unwrap().contains("extrude"));
 }
 

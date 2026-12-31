@@ -4332,6 +4332,17 @@
             }
           ],
           "description": "Present with `--sim quick`."
+        },
+        "part": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedPart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when one custom part was asked about. The lists of the report\nthen hold only what involves it, and `status` is that of its\ndiagnostics."
         }
       },
       "required": [
@@ -5071,6 +5082,50 @@
         "delay_minus_optimum_s"
       ],
       "description": "One motor's ejection charge against its optimum delay."
+    },
+    "CheckedPart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "description": "Whether its numbers are of the part as it is: `current` when they are,\nelse as `part_list` says it."
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its features that do not build, each with why."
+        },
+        "placed_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The components that place it. Empty: it is not in the rocket, so the\nreport has its own problems only."
+        },
+        "errors_elsewhere": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Problems that are not of this part and are left out."
+        },
+        "warnings_elsewhere": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "placed_by",
+        "errors_elsewhere",
+        "warnings_elsewhere"
+      ]
     },
     "RenderResult": {
       "type": "object",
@@ -8445,15 +8500,29 @@
           },
           "description": "The ops of `part_edit`."
         },
+        "topics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartHelpTopic"
+          },
+          "description": "More to ask for by name."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "One line for each field: its name, its type, limits and default, when\nit applies, and what it does."
+        },
         "schema": {
-          "description": "The JSON Schema of a feature of this kind, or of the op."
+          "description": "The JSON Schema of a feature of this kind, or of the op, when asked\nfor."
         },
         "notes": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "What the schema does not say."
+          "description": "How values and references are written, and what else to know."
         },
         "example": {
           "description": "An op to put into `part_edit`. Names in `<...>` stand for ones\n`part_names` lists."

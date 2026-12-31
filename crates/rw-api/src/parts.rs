@@ -454,6 +454,7 @@ pub enum PartOp {
     /// is true; otherwise the call is refused with the names there are.
     SetParam {
         name: String,
+        /// `"20 mm"`, a plain number for a count, or an expression.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         value: Option<Value>,
         /// What it measures: `length`, `angle`, `count` or `ratio`. Needed for
@@ -702,13 +703,17 @@ pub struct PartMeasureOut {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartHelpIn {
-    /// A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).
-    /// Left out: the list of both.
+    /// A kind of feature (`extrude`), an op of `part_edit` (`add_feature`), or
+    /// another topic of the list. Left out: the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Adds the JSON Schema of the kind or op. It is long and says nothing
+    /// that `fields` does not; it is for programs that make forms of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub schema: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PartHelpOut {
     /// What the answer is about; absent for the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -721,10 +726,18 @@ pub struct PartHelpOut {
     /// The ops of `part_edit`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ops: Vec<PartHelpTopic>,
-    /// The JSON Schema of a feature of this kind, or of the op.
+    /// More to ask for by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<PartHelpTopic>,
+    /// One line for each field: its name, its type, limits and default, when
+    /// it applies, and what it does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+    /// The JSON Schema of a feature of this kind, or of the op, when asked
+    /// for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<Value>,
-    /// What the schema does not say.
+    /// How values and references are written, and what else to know.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// An op to put into `part_edit`. Names in `<...>` stand for ones

@@ -12,7 +12,9 @@ Lecturn part_edit is rw_part_edit.
    part_get with `outline: true` gives its parameters, its features and their
    status, every size that can be changed, and its `revision`; without it, all
    that each feature holds. For a kind of feature you have not used in this session,
-   part_help with its name gives the fields and an example. Read what the part
+   part_help with its name gives the fields and an example; once is enough.
+   What it lists under `topics` says more of one matter, such as
+   sketch_constraints. Read what the part
    has to fit with model_get, and take sizes from there, not from memory.
 2. **State expectations.** Work out what the result must be before you send
    it: the number of bodies, the volume, the size of its box. A plain solid's
@@ -27,7 +29,10 @@ Lecturn part_edit is rw_part_edit.
    cut open with `section` when there is something inside.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
    bore, the distance between two holes, a clearance, the mass with
-   `density_kg_m3`. Then design_check, for the rocket as a whole.
+   `density_kg_m3`. Then design_check with `part`: the problems of this part
+   and, when it is placed, the checks that involve it. What is wrong elsewhere
+   is only counted. Without `part` it is about the rocket as a whole, which you
+   need once the part is in it.
 6. **Report done**, and name what you verified: "The rail is one body of
    5400 mm^3, 50 by 20 by 15 mm, and the design check has no new error."
 
@@ -44,6 +49,10 @@ done" can be acted on. A wrong "done" gets printed.
   not kept, so change it once and see that the part follows. A bare number says
   nothing of what it measures: for how many of something, give set_param
   `"value": 4, "kind": "count"`.
+- **A name the person writes for something that has a size is the name of the
+  parameter that sets that size**, even if a feature carries the name too. "A
+  groove called `groove`" asks for a parameter `groove`, its width or whichever
+  size was given with it: the name is what they will ask you to change.
 - **Fix every sketch to the origin and size it with dimensions.** The numbers
   in `at` are only where a point is drawn. Constraints and dimensions are what
   holds when something changes. `origin`, `x_axis` and `y_axis` can be named in

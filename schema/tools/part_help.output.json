@@ -26,15 +26,29 @@
       },
       "description": "The ops of `part_edit`."
     },
+    "topics": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartHelpTopic"
+      },
+      "description": "More to ask for by name."
+    },
+    "fields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "One line for each field: its name, its type, limits and default, when\nit applies, and what it does."
+    },
     "schema": {
-      "description": "The JSON Schema of a feature of this kind, or of the op."
+      "description": "The JSON Schema of a feature of this kind, or of the op, when asked\nfor."
     },
     "notes": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "description": "What the schema does not say."
+      "description": "How values and references are written, and what else to know."
     },
     "example": {
       "description": "An op to put into `part_edit`. Names in `<...>` stand for ones\n`part_names` lists."

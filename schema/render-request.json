@@ -3525,6 +3525,17 @@
             }
           ],
           "description": "Present with `--sim quick`."
+        },
+        "part": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckedPart"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Present when one custom part was asked about. The lists of the report\nthen hold only what involves it, and `status` is that of its\ndiagnostics."
         }
       },
       "required": [
@@ -4273,6 +4284,50 @@
         "delay_minus_optimum_s"
       ],
       "description": "One motor's ejection charge against its optimum delay."
+    },
+    "CheckedPart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string",
+          "description": "Whether its numbers are of the part as it is: `current` when they are,\nelse as `part_list` says it."
+        },
+        "failed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its features that do not build, each with why."
+        },
+        "placed_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The components that place it. Empty: it is not in the rocket, so the\nreport has its own problems only."
+        },
+        "errors_elsewhere": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Problems that are not of this part and are left out."
+        },
+        "warnings_elsewhere": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "placed_by",
+        "errors_elsewhere",
+        "warnings_elsewhere"
+      ]
     },
     "ComponentMark": {
       "type": "object",

@@ -72,10 +72,12 @@ provider:
 - Work on a custom part in this order. Read what is there. Work out the
   bodies, volume and size the result must have. Send the whole change as one
   rw_part_edit with those numbers in expect. Look at what the reply says
-  changed. Check the sizes that matter with rw_part_measure, then the rocket
-  with rw_design_check. Only then report the part done, naming what you
-  verified. If it does not build, or a number is not as asked, say that it is
-  not done and why.
+  changed. Check the sizes that matter with rw_part_measure, then the part
+  with rw_design_check (part: its id), and the whole rocket when the part is
+  in it. A name the person writes for something that has a size is the name of
+  the parameter that sets that size, even if a feature carries the name too.
+  Only then report the part done, naming what you verified. If it does not
+  build, or a number is not as asked, say that it is not done and why.
 - Leave a new part out of the rocket unless the person wants it in.
   rw_part_place puts it in: attach says in which tube and where, params gives
   this one its own sizes, and mount lays a frame of the part on a tube's wall

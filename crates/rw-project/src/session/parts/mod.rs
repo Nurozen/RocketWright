@@ -24,11 +24,13 @@
 //! nothing: nothing is written before every result is there.
 
 mod ask;
+mod check;
 mod edit;
 mod export;
 mod fill;
 mod find;
 mod guard;
+mod help;
 mod ops;
 mod picture;
 mod place;
@@ -57,8 +59,8 @@ use crate::store::{self, TomlStore};
 
 pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
+pub use help::part_help;
 pub use picture::{PartPicture, Scene, part_picture_shared};
-pub use read::part_help;
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, settle};
 
@@ -641,7 +643,8 @@ impl Session {
     }
 
     /// What a commit has to bring rows for: everything it leaves pending that
-    /// was not so before.
+    /// was not so before, and the parts an edit puts into the rocket, which
+    /// may have waited since the project was opened with nobody to build them.
     fn wanted(&self, next: &TomlStore, rocket: &Rocket, rules: &PartRules) -> Wanted {
         match rules {
             PartRules::Fill(id) => Wanted::Only(BTreeSet::from([id.clone()])),

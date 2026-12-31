@@ -250,6 +250,10 @@ pub struct DesignCheckIn {
     pub strict: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim: Option<CheckSimMode>,
+    /// The id of a custom part: only its own problems and, when it is placed,
+    /// the checks that involve it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
 }
 
 // ---- render ----------------------------------------------------------------

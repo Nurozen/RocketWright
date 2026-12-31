@@ -150,6 +150,7 @@ pub fn check_static(input: &CheckInput<'_>) -> CheckReport {
         report: BTreeMap::new(),
         inputs,
         sim: None,
+        part: None,
     };
     report = canon::rounded(report);
     let scope = metrics::assert_scope(&report);

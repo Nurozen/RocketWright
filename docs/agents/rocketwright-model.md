@@ -678,7 +678,7 @@ last build, and an edit answers `cad_unavailable` and writes nothing.
 examples to start from. The loop, over MCP or with `rw part ...`:
 
 1. `part_help`, then `part_help` with the topic of each kind of feature you
-   mean to use. It gives the fields as a JSON Schema and an example.
+   mean to use. It gives a line for each field and an example.
 2. For a part that exists, `part_get`. Keep its `revision`. With
    `outline: true` it is short: the parameters, and the sizes of each feature
    under `values`, by the names an op takes.

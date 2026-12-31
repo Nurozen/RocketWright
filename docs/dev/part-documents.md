@@ -219,9 +219,12 @@ The commands that read and edit parts (`part_*`, `rw part`, and `export_file`
 with `part`) are in `session/parts/`; their types are `rw_api::parts`. What a
 caller is told is made from the definitions here and never written twice:
 
-- `part_help` prints the fields of a kind from its row of the feature table,
-  the fields of an op from its Rust type, and an example (`document/example.rs`)
-  that a test applies.
+- `part_help` (`session/parts/help.rs`) prints a line for each field of a kind
+  from its row of the feature table, the fields of an op from its Rust type, and
+  an example (`document/example.rs`) that a test applies. A model reads it at
+  every use, so a test keeps each topic under 6,000 characters: what few uses
+  need goes under a topic of its own (`MORE`). `schema: true` adds the JSON
+  Schema, which the app server asks for because the dialogs are made from it.
 - Names and labels come from the worker. A command compares them and returns
   them; it never takes one apart.
 - An id is assigned by the session (`id_prefix` and a number), so an op names
@@ -254,7 +257,7 @@ one step of the history.
   nothing out. A document names no material, so a part is weighed as the
   component that places it, or as a material the person chooses.
 - **Dialogs** are not written by kind. `featureForm.ts` reads the schema
-  `part_help` gives of a kind: the fields, their words, their choices and when
+  `part_help` gives of a kind when asked for it: the fields, their words, their choices and when
   each applies. A kind the document gains has a dialog without a change here,
   if its fields are of the types the form knows; one that requires another type
   is refused with the advice to ask the agent. What the schema's descriptions

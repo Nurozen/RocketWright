@@ -498,10 +498,10 @@ export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
   return out;
 }
 
-/** `part.help` params: a topic, or none for the list of them. */
+/** `part.help` params: a topic, or none for the list of them. The page makes its dialogs from the schema, which an agent is not given unasked. */
 export function partHelpArgs(p: JsonObject): schema.PartHelpIn {
   const topic = optStr(p, "topic");
-  return topic === undefined ? {} : { topic };
+  return topic === undefined ? {} : { topic, schema: true };
 }
 
 /** `part.draft` params: the ids of parts, or none. */

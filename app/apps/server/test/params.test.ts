@@ -71,6 +71,11 @@ describe("RPC params refuse unknown fields", () => {
     expect(refusal(() => partMeasureArgs({ projectId, part: "sled", density_kg_m3: 0 })).code).toBe("invalid_params");
   });
 
+  it("part.help asks for the schema the dialogs are made from, of a topic only", () => {
+    expect(partHelpArgs({ projectId, topic: "fillet" })).toEqual({ topic: "fillet", schema: true });
+    expect(partHelpArgs({ projectId })).toEqual({});
+  });
+
   it("export.file: a misspelled dryRun is refused, never dropped into a write", () => {
     const e = refusal(() => checkFields("export.file", { projectId, format: "stl", components: ["fins"], path: "exports/fins.stl", dryRun: true }));
     expect(e.message).toBe("dryRun: unknown field");

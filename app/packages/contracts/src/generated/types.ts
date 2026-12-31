@@ -547,6 +547,12 @@ export interface CheckReport {
    * Present with `--sim quick`.
    */
   sim?: RunSummary | null;
+  /**
+   * Present when one custom part was asked about. The lists of the report
+   * then hold only what involves it, and `status` is that of its
+   * diagnostics.
+   */
+  part?: CheckedPart | null;
 }
 
 export type CheckSimMode = "quick";
@@ -558,6 +564,29 @@ export type CheckSimMode = "quick";
 export type CheckStatus = "errors" | "warnings" | "clean";
 
 export type CheckTier = "static" | "quick_sim";
+
+export interface CheckedPart {
+  id: string;
+  /**
+   * Whether its numbers are of the part as it is: `current` when they are,
+   * else as `part_list` says it.
+   */
+  state: string;
+  /**
+   * Its features that do not build, each with why.
+   */
+  failed?: string[];
+  /**
+   * The components that place it. Empty: it is not in the rocket, so the
+   * report has its own problems only.
+   */
+  placed_by: string[];
+  /**
+   * Problems that are not of this part and are left out.
+   */
+  errors_elsewhere: number;
+  warnings_elsewhere: number;
+}
 
 export interface Clearance {
   rule: ClearanceRule;
@@ -1189,6 +1218,11 @@ export interface DesignCheckIn {
    */
   strict?: boolean;
   sim?: CheckSimMode | null;
+  /**
+   * The id of a custom part: only its own problems and, when it is placed,
+   * the checks that involve it.
+   */
+  part?: string | null;
 }
 
 /**
@@ -4473,10 +4507,15 @@ export interface PartGetOut {
 
 export interface PartHelpIn {
   /**
-   * A kind of feature (`extrude`) or an op of `part_edit` (`add_feature`).
-   * Left out: the list of both.
+   * A kind of feature (`extrude`), an op of `part_edit` (`add_feature`), or
+   * another topic of the list. Left out: the list.
    */
   topic?: string | null;
+  /**
+   * Adds the JSON Schema of the kind or op. It is long and says nothing
+   * that `fields` does not; it is for programs that make forms of it.
+   */
+  schema?: boolean;
 }
 
 export interface PartHelpOut {
@@ -4497,13 +4536,23 @@ export interface PartHelpOut {
    */
   ops?: PartHelpTopic[];
   /**
-   * The JSON Schema of a feature of this kind, or of the op.
+   * More to ask for by name.
+   */
+  topics?: PartHelpTopic[];
+  /**
+   * One line for each field: its name, its type, limits and default, when
+   * it applies, and what it does.
+   */
+  fields?: string[];
+  /**
+   * The JSON Schema of a feature of this kind, or of the op, when asked
+   * for.
    */
   schema?: {
     [k: string]: unknown | undefined;
   };
   /**
-   * What the schema does not say.
+   * How values and references are written, and what else to know.
    */
   notes?: string[];
   /**
@@ -4825,7 +4874,12 @@ export type PartOp =
   | {
       op: "set_param";
       name: string;
-      value?: unknown;
+      /**
+       * `"20 mm"`, a plain number for a count, or an expression.
+       */
+      value?: {
+        [k: string]: unknown | undefined;
+      };
       /**
        * What it measures: `length`, `angle`, `count` or `ratio`. Needed for
        * a new one whose value does not tell.

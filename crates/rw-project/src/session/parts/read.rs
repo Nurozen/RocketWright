@@ -6,16 +6,15 @@ use std::collections::BTreeMap;
 
 use rw_api::{
     ApiError, ApiErrorCode, PartBody, PartBuildState, PartCandidate, PartEntry, PartFeature,
-    PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn, PartGetOut, PartHelpIn,
-    PartHelpOut, PartHelpTopic, PartListOut, PartLostReference, PartMeasureIn, PartMeasureOut,
-    PartMesh, PartName, PartNameKind, PartNamesIn, PartNamesOut, PartNumbers, PartParam,
+    PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn, PartGetOut, PartListOut,
+    PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName, PartNameKind,
+    PartNamesIn, PartNamesOut, PartNumbers, PartParam,
 };
 use rw_model::parts::{PartUse, rounded};
 use rw_model::{PartFrame, PartRow};
 use rw_part::document::{
-    self, Feature, FeatureDef, FeatureKind, FieldType, FieldValue, KINDS, PartDoc, Preset,
-    QuantityKind, RefKind, Value as Number, appearance_to_json, example, feature_schema,
-    feature_to_json, id_of,
+    self, Feature, FeatureKind, FieldType, FieldValue, PartDoc, Preset, QuantityKind, RefKind,
+    Value as Number, appearance_to_json, feature_to_json, id_of,
 };
 use rw_part::looks;
 use rw_part::worker::{
@@ -652,107 +651,4 @@ fn everything(doc: &PartDoc, built: &PartBuilt) -> Vec<PartName> {
         })
     });
     bodies.chain(shape).chain(drawn).collect()
-}
-
-/// What an edit takes that a document, whose schema this is, does not hold.
-fn notes(def: &FeatureDef) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut refers = def.kind == FeatureKind::Sketch;
-    let mut to_shape = refers;
-    for f in def.fields {
-        match f.ty {
-            FieldType::Reference { of, .. } => {
-                refers = true;
-                to_shape |= of.iter().any(|k| of_the_shape(*k));
-            }
-            FieldType::Profiles => refers = true,
-            _ => {}
-        }
-    }
-    if to_shape {
-        out.push(
-            "In part_edit a face, edge, corner or body may also be given by its label or by a point on it in mm, {\"face\": [x, y, z]}, on the part as the features before this one leave it."
-                .to_owned(),
-        );
-    }
-    if refers {
-        out.push("In part_edit a feature may be given by its name as well as its id.".to_owned());
-    }
-    if def.kind == FeatureKind::Sketch {
-        out.push(
-            "The ids of items are your own words in part_edit: each gets a lasting id, and the reply's `ids` says which."
-                .to_owned(),
-        );
-    }
-    out
-}
-
-/// `part_help`. It needs no project.
-pub fn part_help(i: &PartHelpIn) -> Result<PartHelpOut, ApiError> {
-    let kinds: Vec<PartHelpTopic> = (KINDS.iter())
-        .map(|d| PartHelpTopic {
-            name: d.kind.name().to_owned(),
-            summary: d.summary.to_owned(),
-        })
-        .collect();
-    let ops: Vec<PartHelpTopic> = (rw_api::part_op_schemas().into_iter())
-        .map(|o| PartHelpTopic {
-            name: o.name,
-            summary: o.summary,
-        })
-        .collect();
-    let Some(topic) = i.topic.as_deref().map(str::trim).filter(|t| !t.is_empty()) else {
-        return Ok(PartHelpOut {
-            topic: None,
-            summary: "A part is an ordered list of features. part_edit takes a list of ops; add_feature takes a feature of one of these kinds. Ask for one of either by name for its fields and an example."
-                .to_owned(),
-            kinds,
-            ops,
-            schema: None,
-            notes: Vec::new(),
-            example: None,
-        });
-    };
-    if let Some(kind) = FeatureKind::from_name(topic) {
-        let def = kind.def();
-        return Ok(PartHelpOut {
-            topic: Some(topic.to_owned()),
-            summary: def.summary.to_owned(),
-            kinds: Vec::new(),
-            ops: Vec::new(),
-            schema: Some(feature_schema(kind)),
-            notes: notes(def),
-            example: Some(serde_json::json!({
-                "op": "add_feature",
-                "name": def.title,
-                "feature": example(kind),
-            })),
-        });
-    }
-    if let Some(op) = (rw_api::part_op_schemas().into_iter()).find(|o| o.name == topic) {
-        return Ok(PartHelpOut {
-            topic: Some(op.name),
-            summary: op.summary,
-            kinds: Vec::new(),
-            ops: Vec::new(),
-            schema: Some(op.schema),
-            notes: Vec::new(),
-            example: Some(op.example),
-        });
-    }
-    let all = |t: &[PartHelpTopic]| {
-        let names: Vec<&str> = t.iter().map(|t| t.name.as_str()).collect();
-        names.join(", ")
-    };
-    Err(with_hint(
-        err(
-            ApiErrorCode::NotFound,
-            format!("there is no help on `{topic}`"),
-        ),
-        format!(
-            "the kinds of feature are {}; the ops are {}",
-            all(&kinds),
-            all(&ops)
-        ),
-    ))
 }

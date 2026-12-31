@@ -196,8 +196,9 @@ fn check_summary(out: &Value) -> String {
         .filter(|d| d["code"].as_str().is_some_and(is_missing_input))
         .count();
     let warnings = diags.iter().filter(warning).count();
-    if errors > 0 {
-        count(errors, "error", "errors")
+    let failed = len(&out["part"], "failed");
+    if errors + failed > 0 {
+        count(errors + failed, "error", "errors")
     } else if missing > 0 {
         count(missing, "missing input", "missing inputs")
     } else if warnings > 0 {

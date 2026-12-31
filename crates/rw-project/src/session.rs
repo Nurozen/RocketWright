@@ -809,7 +809,11 @@ impl Session {
     }
 
     fn design_check(&self, i: &DesignCheckIn) -> Result<CheckReport, ApiError> {
-        self.design_check_sim(i)
+        let report = self.design_check_sim(i)?;
+        match &i.part {
+            Some(part) => self.check_of_part(report, part),
+            None => Ok(report),
+        }
     }
 
     fn validate(&self, i: &ProjectValidateIn) -> Result<ValidateOut, ApiError> {

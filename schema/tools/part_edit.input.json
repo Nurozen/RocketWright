@@ -295,7 +295,9 @@
             "name": {
               "type": "string"
             },
-            "value": true,
+            "value": {
+              "description": "`\"20 mm\"`, a plain number for a count, or an expression."
+            },
             "kind": {
               "type": [
                 "string",

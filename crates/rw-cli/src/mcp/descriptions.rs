@@ -60,7 +60,9 @@ fn when(name: &str) -> &'static str {
              assertions. Run it after every edit and before claiming a design works. set: what-if \
              overrides (rw set paths), nothing written. sim: \"quick\" adds a flight summary of the \
              checked model (overrides included) and sim-based assertions; strict: true treats warnings \
-             as failures."
+             as failures. part: the id of a custom part, for a short report on that part alone while \
+             you work on it: its own problems and, when it is placed, its mass and place and the \
+             checks that involve it. What is wrong elsewhere is counted, not listed."
         }
         "render" => {
             "Render a view to renders/<config>.<view>.png and return it as an image: the 2D drawings \
@@ -234,10 +236,11 @@ fn when(name: &str) -> &'static str {
              sits; look with the render tool, and check with the design_check tool."
         }
         "part_help" => {
-            "How to write a custom part. With no topic, the kinds of feature and the ops of the \
-             part_edit tool. With a kind (extrude, hole, sketch, ...) or an op as the topic, its fields \
-             as a JSON Schema and an example to put into the part_edit tool. Read the topic of a kind \
-             before using it for the first time."
+            "How to write a custom part. With no topic, what there is to ask for: the kinds of feature, \
+             the ops of the part_edit tool, and a few topics more. With a kind (extrude, hole, sketch, \
+             ...) or an op as the topic, one line for each field and an example to put into the \
+             part_edit tool. Read the topic of a kind before using it for the first time, once. Leave \
+             schema out: it adds the same as a long JSON Schema, for programs."
         }
         "schema_get" => {
             "Read a published JSON Schema by name (check-report, tools/model_patch.input, ...), or list \

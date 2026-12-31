@@ -133,6 +133,9 @@ enum Cmd {
         /// `path=value` overrides (not written).
         #[arg(long = "set")]
         set: Vec<String>,
+        /// Only what involves this custom part.
+        #[arg(long)]
+        part: Option<String>,
     },
     /// Render a view to renders/<config>.<view>.png.
     Render {
@@ -574,7 +577,12 @@ enum PartCmd {
     Place(#[command(flatten)] Box<cmd::place::Place>),
     /// The kinds of feature and the ops of `rw part edit`; with a topic, its
     /// fields and an example.
-    Help { topic: Option<String> },
+    Help {
+        topic: Option<String>,
+        /// Print the JSON Schema of the kind or op as well
+        #[arg(long)]
+        schema: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -709,7 +717,8 @@ fn main() -> ExitCode {
             config,
             variant,
             set,
-        } => cmd::check::check(&opts, strict, sim, config, variant, &set),
+            part,
+        } => cmd::check::check(&opts, strict, sim, config, variant, &set, part.as_deref()),
         Cmd::Render {
             view,
             config,
@@ -864,7 +873,7 @@ fn main() -> ExitCode {
                 imgsize,
             } => cmd::part::render(&opts, &part, view, &look, imgsize.as_deref()),
             PartCmd::Place(p) => cmd::place::place(&opts, &p),
-            PartCmd::Help { topic } => cmd::part::help(topic),
+            PartCmd::Help { topic, schema } => cmd::part::help(topic, schema),
         },
         Cmd::Cad { what } => match what {
             CadCmd::Doctor => cmd::cad::doctor(),

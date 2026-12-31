@@ -2,6 +2,7 @@
   "provenance": "contract-fixture",
   "type": "tools/part_help.input",
   "payload": {
-    "topic": "fillet"
+    "topic": "fillet",
+    "schema": true
   }
 }

@@ -15,8 +15,12 @@ pub fn check(
     config: Option<String>,
     variant: Option<String>,
     set: &[String],
+    part: Option<&str>,
 ) -> CmdResult {
     let mut args = json!({"strict": strict});
+    if let Some(p) = part {
+        args["part"] = json!(p);
+    }
     if let Some(s) = sim {
         if s != "quick" {
             return Err(usage(format!("--sim takes `quick`, got `{s}`")));
@@ -45,10 +49,54 @@ pub fn check(
         _ => false,
     };
     Ok(Outcome {
-        human: report_titled(&v, &opts.units(), "check"),
+        human: match part {
+            Some(_) => of_part(&v),
+            None => report_titled(&v, &opts.units(), "check"),
+        },
         value: v,
         ok,
     })
+}
+
+/// What `rw check --part` says: the numbers of the rocket are not of the part.
+fn of_part(v: &Value) -> String {
+    let p = &v["part"];
+    let list = |v: &Value| -> Vec<String> {
+        let all = v.as_array().into_iter().flatten().filter_map(Value::as_str);
+        all.map(str::to_owned).collect()
+    };
+    let mut lines = vec![format!(
+        "check of the part {}: {} ({})",
+        p["id"].as_str().unwrap_or("?"),
+        v["status"].as_str().unwrap_or("?"),
+        p["state"].as_str().unwrap_or("?")
+    )];
+    lines.push(match list(&p["placed_by"]) {
+        by if by.is_empty() => "  not in the rocket".to_owned(),
+        by => format!("  placed by {}", by.join(", ")),
+    });
+    lines.extend(
+        list(&p["failed"])
+            .iter()
+            .map(|f| format!("  in error: {f}")),
+    );
+    for c in v["clearance"].as_array().into_iter().flatten() {
+        lines.push(format!(
+            "  {}: {} with {}: {}",
+            c["rule"].as_str().unwrap_or("?"),
+            c["a"].as_str().unwrap_or("?"),
+            c["b"].as_str().unwrap_or("-"),
+            if c["pass"] == true { "ok" } else { "fails" }
+        ));
+    }
+    lines.extend(diag_lines(&v["diagnostics"]));
+    let (errors, warnings) = (&p["errors_elsewhere"], &p["warnings_elsewhere"]);
+    if errors != 0 || warnings != 0 {
+        lines.push(format!(
+            "  elsewhere in the rocket: {errors} errors, {warnings} warnings"
+        ));
+    }
+    lines.join("\n")
 }
 
 /// The human form of a check report in display units, headed
