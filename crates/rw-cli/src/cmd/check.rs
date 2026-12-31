@@ -15,11 +15,15 @@ pub fn check(
     config: Option<String>,
     variant: Option<String>,
     set: &[String],
-    part: Option<&str>,
+    // A custom part, and the holes of it to look at.
+    part: Option<(&str, &[String])>,
 ) -> CmdResult {
     let mut args = json!({"strict": strict});
-    if let Some(p) = part {
+    if let Some((p, openings)) = part {
         args["part"] = json!(p);
+        if !openings.is_empty() {
+            args["openings"] = json!(openings);
+        }
     }
     if let Some(s) = sim {
         if s != "quick" {
@@ -89,6 +93,7 @@ fn of_part(v: &Value) -> String {
             if c["pass"] == true { "ok" } else { "fails" }
         ));
     }
+    lines.extend(of_solids(&v["solids"]));
     lines.extend(diag_lines(&v["diagnostics"]));
     let (errors, warnings) = (&p["errors_elsewhere"], &p["warnings_elsewhere"]);
     if errors != 0 || warnings != 0 {
@@ -97,6 +102,53 @@ fn of_part(v: &Value) -> String {
         ));
     }
     lines.join("\n")
+}
+
+/// What the solids of a placed part came to: its fit, its thinnest wall and
+/// what lies in front of its holes, in the mm its document is written in.
+fn of_solids(s: &Value) -> Vec<String> {
+    let mm = |v: &Value| num(&json!(v.as_f64().map(|m| (m * 1e6).round() / 1e3)));
+    let named = |v: &Value| {
+        let id = v["component"].as_str().unwrap_or("?");
+        match v["copy"].as_u64() {
+            Some(n) => format!("{id} (copy {n})"),
+            None => id.to_owned(),
+        }
+    };
+    let each = |k: &str| s[k].as_array().cloned().unwrap_or_default();
+    let mut lines = Vec::new();
+    for f in each("fits").iter().filter(|f| !f["clearance"].is_null()) {
+        lines.push(format!(
+            "  fit: {} in {}: {} mm to spare on each side",
+            named(&f["a"]),
+            f["tube"].as_str().unwrap_or("?"),
+            mm(&f["clearance"])
+        ));
+    }
+    for w in each("walls").iter().filter(|w| !w["thickness"].is_null()) {
+        let id = w["component"].as_str().unwrap_or("?");
+        lines.push(format!("  wall: {id}: {} mm at least", mm(&w["thickness"])));
+    }
+    for o in each("openings") {
+        let ends = o["ends"].as_array().into_iter().flatten();
+        let ends: Vec<String> = ends
+            .map(|e| {
+                let by = e["by"].as_array().into_iter().flatten();
+                let by: Vec<String> = by
+                    .map(|b| format!("{} {} mm away", named(&b["b"]), mm(&b["gap"])))
+                    .collect();
+                match (e["covered"].as_bool(), by.is_empty()) {
+                    (Some(false), true) => "clear".to_owned(),
+                    (None, true) => "not checked".to_owned(),
+                    (_, _) => by.join(", "),
+                }
+            })
+            .collect();
+        let face = o["face"].as_str().unwrap_or("?");
+        let of = named(&o["a"]);
+        lines.push(format!("  opening: {face} of {of}: {}", ends.join(" | ")));
+    }
+    lines
 }
 
 /// The human form of a check report in display units, headed

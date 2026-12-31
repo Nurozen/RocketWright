@@ -3,11 +3,15 @@
 //! shipped build has.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
+#[path = "double/quiet.rs"]
+mod quiet;
+
 use std::io::{self, Read, Write};
 use std::process::{ExitCode, exit};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+use quiet::quiet;
 use rw_part::worker::double::{self, Act};
 use rw_part::worker::frame::FrameLimits;
 use rw_part::worker::{
@@ -86,12 +90,13 @@ fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
         }
         // Questions about finished parts, which cannot misbehave.
         other => {
-            return double::answer_to(&other).unwrap_or_else(|| {
+            let answer = double::answer_to(&other).unwrap_or_else(|| {
                 Err(CadError::new(
                     CadErrorCode::BadRequest,
                     format!("the stand-in worker has no `{}`", other.name()),
                 ))
             });
+            return quiet(&other, answer);
         }
     };
     let sleep = |ms| std::thread::sleep(Duration::from_millis(ms));

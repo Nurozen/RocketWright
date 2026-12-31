@@ -87,7 +87,8 @@ provider:
   faces and bodies are set_appearance in rw_part_edit. After placing or moving
   parts, check for interference, for fit, and that wire
   holes, vent holes and the way to fasteners stay clear; fix what you find or
-  report it.
+  report it. rw_design_check with part and openings (the ids of the features
+  that make the holes) answers all three.
 - To look for yourself use rw_render (drawings and 3D views; camera, section,
   isolate, hide and clear show what is inside) and rw_part_render: neither
   touches the person's window. To show the person something use

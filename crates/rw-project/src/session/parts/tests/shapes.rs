@@ -108,9 +108,9 @@ fn seat(s: &Session) -> [f64; 3] {
 
 fn asked_of(cad: &Fake) -> Vec<BuildShape> {
     let all = cad.questions().into_iter();
-    all.map(|c| match c {
-        Call::BuildShape(b) => *b,
-        other => panic!("{other:?}"),
+    all.filter_map(|c| match c {
+        Call::BuildShape(b) => Some(*b),
+        _ => None,
     })
     .collect()
 }

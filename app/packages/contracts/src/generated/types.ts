@@ -367,6 +367,44 @@ export interface CadKernel {
 }
 
 /**
+ * `[cad]`: what the check holds the solids of custom parts to, and how much
+ * the CAD worker may take. Quantities here are written out, not computed.
+ */
+export interface CadSettings {
+  /**
+   * The least room between a custom part and the wall of the tube it is in
+   * (`RW-W154`). Absent or 0: any.
+   */
+  clearance?: (string | 0) | null;
+  /**
+   * Two solids interfere when they share more than this (`RW-E158`); 0.01
+   * mm^3 unless set.
+   */
+  interference?: (string | 0) | null;
+  /**
+   * The thinnest wall the printer makes (`RW-W156`); 0.8 mm unless set.
+   */
+  min_wall?: (string | 0) | null;
+  /**
+   * The size of the printer bed and its height (`RW-W157`); 256 mm each way
+   * unless set.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  bed?: [string | 0, string | 0, string | 0] | null;
+  /**
+   * How long the CAD worker may take over one part, or one question about
+   * parts; 120 s unless set.
+   */
+  timeout?: (string | 0) | null;
+  /**
+   * How much memory the CAD worker may use, in MB; 4096 unless set.
+   */
+  memory_mb?: number | null;
+}
+
+/**
  * Call context; the app sets it from MCP `_meta`
  * (`rw/thread`, `rw/tool_call`, `rw/label`), Lecturn the thread and the turn
  * of an agent's call (`lecturn/context`).
@@ -552,6 +590,10 @@ export interface CheckReport {
    * Present with `--sim quick`.
    */
   sim?: RunSummary | null;
+  /**
+   * Present when custom parts are placed.
+   */
+  solids?: SolidsReport | null;
   /**
    * Present when one custom part was asked about. The lists of the report
    * then hold only what involves it, and `status` is that of its
@@ -1240,6 +1282,12 @@ export interface DesignCheckIn {
    * the checks that involve it.
    */
   part?: string | null;
+  /**
+   * Holes of `part` to look at from both ends, each the id of the feature that
+   * makes it or the name of its round face: whether anything is in the way
+   * within 5 mm of a mouth. Holes marked `keep_clear` are always looked at.
+   */
+  openings?: string[];
 }
 
 /**
@@ -5582,6 +5630,7 @@ export interface ProjectManifest {
     [k: string]: string | undefined;
   };
   lib?: LibManifest | null;
+  cad?: CadSettings | null;
 }
 
 export interface ProjectRenameIn {
@@ -6459,6 +6508,182 @@ export interface SnapshotRestoreIn {
    */
   confirm_delete?: boolean;
 }
+
+export interface SolidCover {
+  /**
+   * The part itself, when the hole does not go through it.
+   */
+  b: SolidRef;
+  /**
+   * From the mouth to where it begins.
+   */
+  gap: number;
+}
+
+export interface SolidFit {
+  a: SolidRef;
+  /**
+   * The component whose bore it is in.
+   */
+  tube: string;
+  /**
+   * What is left between the part and the wall; below zero, by how much too
+   * far out the part reaches. Absent when it was not checked.
+   */
+  clearance?: number | null;
+  /**
+   * How far it reaches out of the front and the rear end of the tube.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  beyond?: [number, number];
+  /**
+   * Which of these ends has nothing after it: a part that reaches out there
+   * is outside the rocket.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  open?: [boolean, boolean];
+  /**
+   * Where it is closest to the wall, or farthest out.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at?: [number, number, number] | null;
+  why?: string | null;
+}
+
+export interface SolidMeeting {
+  a: SolidRef;
+  b: SolidRef;
+  how: SolidMeets;
+  /**
+   * What they share.
+   */
+  volume?: number | null;
+  /**
+   * The middle of what they share: from the nose tip, and off the axis.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at?: [number, number, number] | null;
+  /**
+   * Why it was not checked.
+   */
+  why?: string | null;
+}
+
+/**
+ * How two solids are to one another.
+ */
+export type SolidMeets = ("apart" | "overlap" | "not_checked") | "contact";
+
+export interface SolidOpening {
+  a: SolidRef;
+  /**
+   * The part's name for the hole's wall.
+   */
+  face: string;
+  /**
+   * The hole is marked `keep_clear` in the part.
+   */
+  keep_clear: boolean;
+  diameter?: number | null;
+  /**
+   * Both ends of the hole. Empty when it was not checked.
+   */
+  ends?: SolidOpeningEnd[];
+  why?: string | null;
+}
+
+export interface SolidOpeningEnd {
+  /**
+   * The middle of the hole's mouth.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at: [number, number, number];
+  /**
+   * Whether something is in the way within 5 mm of it. Absent when that could
+   * not be told.
+   */
+  covered?: boolean | null;
+  by?: SolidCover[];
+  not_checked?: string[];
+}
+
+/**
+ * A component, or one of its copies.
+ */
+export interface SolidRef {
+  component: string;
+  /**
+   * Counted from 1, for a component with several.
+   */
+  copy?: number | null;
+}
+
+export interface SolidWall {
+  /**
+   * The first component that places the part at these sizes.
+   */
+  component: string;
+  /**
+   * Absent when it was not measured.
+   */
+  thickness?: number | null;
+  /**
+   * The faces it is between, by the part's names.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  faces?: [string, string] | null;
+  /**
+   * The part's box, in its own axes.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  size: [number, number, number];
+  why?: string | null;
+}
+
+/**
+ * The solids of the placed custom parts: how they meet each other and the
+ * components near them, how they fit their tubes, and their walls. Made by the
+ * CAD worker after the rest of the check.
+ */
+export interface SolidsReport {
+  state: SolidsState;
+  /**
+   * Every two solids that are near enough to touch.
+   */
+  meetings?: SolidMeeting[];
+  /**
+   * Each copy of a part in the bore of the tube it is in.
+   */
+  fits?: SolidFit[];
+  /**
+   * The holes marked `keep_clear`, and those a call asked about.
+   */
+  openings?: SolidOpening[];
+  /**
+   * The thinnest wall and the size of each part that is printed: one with a
+   * material and no stated mass.
+   */
+  walls?: SolidWall[];
+}
+
+/**
+ * Where the numbers of [`SolidsReport`] stand.
+ */
+export type SolidsState = "done" | "pending" | "unavailable";
 
 export interface StabilityReport {
   /**

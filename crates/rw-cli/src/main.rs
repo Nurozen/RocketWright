@@ -136,6 +136,10 @@ enum Cmd {
         /// Only what involves this custom part.
         #[arg(long)]
         part: Option<String>,
+        /// A hole of the part to look at from both ends (repeat it): the id of
+        /// its feature, or the name of its round face.
+        #[arg(long = "opening", requires = "part")]
+        openings: Vec<String>,
     },
     /// Render a view to renders/<config>.<view>.png.
     Render {
@@ -741,7 +745,11 @@ fn main() -> ExitCode {
             variant,
             set,
             part,
-        } => cmd::check::check(&opts, strict, sim, config, variant, &set, part.as_deref()),
+            openings,
+        } => {
+            let of = part.as_deref().map(|p| (p, &*openings));
+            cmd::check::check(&opts, strict, sim, config, variant, &set, of)
+        }
         Cmd::Render {
             view,
             config,

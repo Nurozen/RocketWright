@@ -289,6 +289,9 @@ caller has to know beyond the types.
   - "Not checked" comes with a reason in each of these and is never a pass: a
     feature of the part fails, the component is not available, the kernel gives
     no answer or two that differ, or there is no round hole to look at.
+  - The design check asks it, one thing at a time
+    ([project-session.md](project-session.md#checking-solids)), and only for a hole
+    that is wanted: every hole of one assembly took 108 s.
 - **`export_solids`** writes the solids of such a scene as one STEP file, each at
   its pose in the numbers of its surfaces and named after its id; with ids that
   are the rocket's own and poses in the rocket's axes that is a section at its

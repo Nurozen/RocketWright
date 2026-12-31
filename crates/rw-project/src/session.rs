@@ -32,12 +32,14 @@ use rw_api::{
     HistoryListOut, HistoryShowOut, ModelDiff, ModelGetIn, ModelGetOut, MutationOut, Origin,
     ProjectFiles, ProjectRenameIn, ProjectValidateIn, Response, ValidateOut,
 };
-use rw_check::CheckReport;
+use rw_check::{CheckDelta, CheckReport};
 use rw_model::diag::{self, Diagnostic};
 use rw_model::source::{PART_LOCK, SourceKind, parse_source_with_warnings, source_kind};
 use rw_model::{EvalOptions, EvaluatedModel, ModelValue, PatchError, PatchOp, SourceSet};
 use serde_json::Value;
 
+use self::parts::{AskedOpenings, comparable};
+use self::runs_cmd::check_options;
 use crate::cad::{CadConfig, CadService, CadSupervisor};
 use crate::check::{Checker, StaticChecker, sort_diagnostics};
 use crate::copies::Copies;
@@ -640,8 +642,23 @@ impl Session {
 
     fn check(&self, model: &EvaluatedModel, known: &BTreeMap<String, String>) -> CheckReport {
         let resolve = self.motor_resolver(model);
-        self.checker
-            .check(model, &self.external_diags(), &self.inputs(known), &resolve)
+        let mut extra = self.external_diags();
+        let solids = self.solids(model, known, &AskedOpenings::default());
+        let solids = solids.map(|mut l| {
+            extra.append(&mut l.diagnostics);
+            l.report
+        });
+        let mut report = (self.checker).check(model, &extra, &self.inputs(known), &resolve);
+        report.solids = solids;
+        report
+    }
+
+    /// What changed between two reports ([`comparable`]).
+    fn delta(&self, before: &CheckReport, after: &CheckReport, step: Option<String>) -> CheckDelta {
+        match comparable(before, after) {
+            Some((b, a)) => self.checker.delta(&b, &a, step),
+            None => self.checker.delta(before, after, step),
+        }
     }
 
     // ---- execute ------------------------------------------------------------------
@@ -649,6 +666,7 @@ impl Session {
     /// One go at a command ([`Session::execute`]).
     fn execute_once(&mut self, cmd: &Command, ctx: &CallCtx) -> Result<Response, ApiError> {
         self.catch_up();
+        self.limit_worker();
         Ok(match cmd {
             Command::ModelGet(i) => Response::ModelGet(self.model_get(i)?),
             Command::ModelPatch(i) => {
@@ -857,8 +875,30 @@ impl Session {
         })
     }
 
-    fn design_check(&self, i: &DesignCheckIn) -> Result<CheckReport, ApiError> {
-        let report = self.design_check_sim(i)?;
+    fn design_check(&mut self, i: &DesignCheckIn) -> Result<CheckReport, ApiError> {
+        let openings = self.asked_openings(i.part.as_deref(), &i.openings)?;
+        let (opts, asked) = (check_options(i), !i.openings.is_empty());
+        let model = if opts == EvalOptions::default() {
+            self.model.clone()
+        } else {
+            self.evaluate(&self.store, &opts)
+        };
+        let known = self.known.clone();
+        self.wait_for_solids(&model, &known, &openings)?;
+        let mut report = self.design_check_sim(i)?;
+        if asked && let Some(looked) = self.solids(&model, &known, &openings) {
+            if let ([first, ..], Some(part)) = (&looked.unknown[..], &i.part) {
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::InvalidInput,
+                        format!("`{part}` has no round hole `{first}`"),
+                    ),
+                    "give the id of a hole feature, or the name of a round face (part_names \
+                     lists them)",
+                ));
+            }
+            report.solids = Some(looked.report);
+        }
         match &i.part {
             Some(part) => self.check_of_part(report, part),
             None => Ok(report),
@@ -1245,6 +1285,9 @@ impl Session {
                 None => next_known.remove(p),
             };
         }
+        if rules == parts::PartRules::Edit && Self::waits_for_solids(ctx.origin, tool) {
+            self.wait_for_solids(&model, &next_known, &AskedOpenings::default())?;
+        }
         if dry_run || writes.is_empty() {
             let report = self.check(&model, &next_known);
             return Ok(MutationOut {
@@ -1252,7 +1295,7 @@ impl Session {
                 model_hash: model.model_hash.clone(),
                 dry_run,
                 files: if dry_run { files } else { Vec::new() },
-                delta: self.checker.delta(&self.report, &report, None),
+                delta: self.delta(&self.report, &report, None),
                 warnings,
             });
         }
@@ -1318,7 +1361,7 @@ impl Session {
             self.lock_on_disk = None;
         }
         let step_ref = step.as_ref().map(|s| format!("step:{}", s.seq));
-        let delta = self.checker.delta(&before, &self.report, step_ref.clone());
+        let delta = self.delta(&before, &self.report, step_ref.clone());
         self.emit(SessionEvent {
             uris: if step.is_some() {
                 MUTATION_URIS.to_vec()

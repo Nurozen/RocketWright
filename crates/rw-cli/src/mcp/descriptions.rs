@@ -62,7 +62,14 @@ fn when(name: &str) -> &'static str {
              checked model (overrides included) and sim-based assertions; strict: true treats warnings \
              as failures. part: the id of a custom part, for a short report on that part alone while \
              you work on it: its own problems and, when it is placed, its mass and place and the \
-             checks that involve it. What is wrong elsewhere is counted, not listed."
+             checks that involve it. What is wrong elsewhere is counted, not listed. With custom \
+             parts in the rocket it waits for the CAD worker, a minute or more the first time, and solids \
+             in the report holds, in meters: meetings (what overlaps, with its volume in m^3, or touches), \
+             fits (clearance on each side of the tube around a part), walls (the thinnest one of each \
+             printed part, and its size) and openings (what lies within 5 mm of each end of a hole). \
+             openings: holes of part to look at besides those marked keep_clear, each by the id of its \
+             feature. The limits are the [cad] table of rocketwright.toml: clearance, interference, \
+             min_wall, bed."
         }
         "render" => {
             "Render a view to renders/<config>.<view>.png and return it as an image: the 2D drawings \

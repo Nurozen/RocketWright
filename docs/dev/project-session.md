@@ -256,12 +256,47 @@ the next event. `Session::fill_parts` does one round in place.
   the tolerance nothing is written; otherwise the part `Differs`, and
   `Session::accept_rebuilt` takes the new numbers of all its uses as an ordinary
   step.
+- **Checking solids** has a section of its own, below.
 - Tests: `session/parts/tests.rs`, and `tests/commands.rs` and
   `tests/placed.rs` beside it (a kernel in
   the process that can fail, or change the project while it works),
   `tests/cad_worker.rs` (a real process),
   `crates/rw-cli/tests/parts.rs` (the whole program with a stand-in worker),
   and `crates/rw-wasm/tests/native_equiv.rs` (both evaluators).
+
+### Checking solids
+
+Whether custom parts run into what is near them, fit their tubes, keep their
+holes clear and can be printed is asked of the kernel (`parts/solids.rs`), and
+judged by `rw_check::solids` with the limits of `[cad]` in `rocketwright.toml`.
+The findings are ordinary diagnostics, and the numbers behind them are
+`CheckReport.solids`. A rocket without a custom part has neither.
+
+- **A check never asks the kernel.** `Session::solids` works out the questions,
+  takes the answers that are kept (`PartCache::told`), and with one missing says
+  `state: pending`. So the check that runs under the lock at every commit stays
+  fast.
+- **One question, one request**, in the axes of the part it is about, with the
+  solids beside it told from that part. An answer then holds while the whole
+  assembly moves, and one that takes too long costs no other. Only pairs with a
+  custom part in them, whose boxes come near, are asked about.
+- **Who asks.** `design_check` always waits for the answers, and so do the edits
+  of an agent or the CLI that change the model (`waits_for_solids`): the ticket
+  has `Task::Solids`, and the command runs again when they are kept. An edit from
+  the window does not wait, nor does `part_edit`; there the filler asks, some at
+  a time, and announces the new check (`URI_CHECK`). `rw part build` does not
+  ask.
+- **A delta compares like with like.** While either of two reports still waits,
+  `comparable` leaves the findings about solids out of the difference, so an
+  edit does not seem to have solved what was only not looked at yet.
+- **A worker that is not there** is one warning for the project (`RW-W158`,
+  `state: unavailable`). A question that ran into a fault is remembered with its
+  reason and is a warning by itself; the session does not ask it again until
+  something about the question changes.
+- The page's own evaluator has no kernel, so its check has no such findings.
+- The stand-in's shapes are made up, so what it says of them is made up too. It
+  finds nothing unless a document has `double: solids` in its text
+  (`bin/double/quiet.rs`).
 
 ## People and agents on one project (`session/coedit.rs`, `copies.rs`)
 

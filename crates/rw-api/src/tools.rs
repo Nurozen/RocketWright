@@ -254,6 +254,11 @@ pub struct DesignCheckIn {
     /// the checks that involve it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
+    /// Holes of `part` to look at from both ends, each the id of the feature that
+    /// makes it or the name of its round face: whether anything is in the way
+    /// within 5 mm of a mouth. Holes marked `keep_clear` are always looked at.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openings: Vec<String>,
 }
 
 // ---- render ----------------------------------------------------------------

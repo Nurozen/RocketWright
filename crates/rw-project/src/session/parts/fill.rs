@@ -23,7 +23,7 @@ use super::settle::{Kernel, Wanted, agree, no_such_face, request, row};
 use super::{BuildTicket, Missing, PartRules, Session, SharedSession, Task, err, unavailable};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadRole, CadService};
-use crate::session::CommitOptions;
+use crate::session::{CommitOptions, SessionEvent, URI_CHECK};
 
 /// Builds pending parts in the background. It ends with the session.
 pub struct PartFiller {
@@ -57,7 +57,7 @@ impl PartFiller {
                     while rx.try_recv().is_ok() {}
                     // Not held while the kernel works, so that closing the
                     // project does not wait for it.
-                    let r = fill(|step| {
+                    let r = fill(true, |step| {
                         let Some(s) = session.upgrade() else {
                             return Ok(None);
                         };
@@ -80,6 +80,8 @@ enum Job {
         ticket: Box<BuildTicket>,
     },
     Compare(Box<Comparison>),
+    /// Questions about solids the report waits for.
+    Solids(Box<BuildTicket>),
 }
 
 /// A row of another kernel to be built again.
@@ -94,11 +96,17 @@ struct Comparison {
 type Step<'a> = dyn FnMut(&mut Session) -> Result<Option<Job>, ApiError> + 'a;
 
 /// Builds everything pending that can be built. `with` gives the session to a
-/// step; it is free in between, while the kernel works.
+/// step; it is free in between, while the kernel works. `solids`: then has the
+/// solids checked too, for the report that people look at.
 fn fill(
+    solids: bool,
     mut with: impl FnMut(&mut Step<'_>) -> Result<Option<Job>, ApiError>,
 ) -> Result<(), ApiError> {
-    let mut job = with(&mut |s| Ok(s.next_job(None)))?;
+    let next = |s: &mut Session, last: Option<(&str, &str)>| {
+        let job = s.next_job(last);
+        job.or_else(|| s.next_solids().filter(|_| solids).map(Job::Solids))
+    };
+    let mut job = with(&mut |s| Ok(next(s, None)))?;
     while let Some(now) = job {
         job = match now {
             Job::Fill { id, key, ticket } => {
@@ -114,7 +122,7 @@ fn fill(
                     Ok(if gone {
                         None
                     } else {
-                        s.next_job(Some((&id, &key)))
+                        next(s, Some((&id, &key)))
                     })
                 })?
             }
@@ -124,7 +132,20 @@ fn fill(
                     if let Some(row) = found.clone() {
                         s.parts.differs.insert(row.key.clone(), row);
                     }
-                    Ok(s.next_job(None))
+                    Ok(next(s, None))
+                })?
+            }
+            Job::Solids(ticket) => {
+                let gone = ticket.build().is_err();
+                with(&mut |s| {
+                    if s.look_again() {
+                        s.emit(SessionEvent {
+                            uris: vec![URI_CHECK],
+                            origin: Origin::Watcher,
+                            step: None,
+                        });
+                    }
+                    Ok(if gone { None } else { next(s, None) })
                 })?
             }
         };
@@ -161,20 +182,21 @@ impl Comparison {
 /// [`Session::fill_parts`] on a shared session, its lock free while the kernel
 /// works.
 pub fn fill_parts_shared(session: &SharedSession) -> Result<(), ApiError> {
-    fill(|step| step(&mut super::lock(session)))
+    fill(false, |step| step(&mut super::lock(session)))
 }
 
 impl Session {
     /// Builds every pending part that can be built, each in a step of its own.
     /// Without a worker they stay pending, which is no error.
     pub fn fill_parts(&mut self) -> Result<(), ApiError> {
-        fill(|step| step(self))
+        fill(false, |step| step(self))
     }
 
     /// The next part to build, or to compare. `last` is the use just built and
     /// its key: if it still wants that, it could not be filed. Another part may
     /// have the same key, when one document is a copy of the other.
     fn next_job(&mut self, last: Option<(&str, &str)>) -> Option<Job> {
+        self.limit_worker();
         // A file that does not parse holds text this must not write over.
         if !self.writable || !self.external.is_empty() || self.unfinished {
             return None;

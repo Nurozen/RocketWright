@@ -289,7 +289,8 @@ another, give the first a mate_frame where the second goes and mount on it:
   part_render change nothing the person sees. viewport_show shows them the
   part or the component, when they should look.
 - Then check for interference, for fit, and that wire holes, vent holes and the
-  way to fasteners stay clear. Then design_check.
+  way to fasteners stay clear: design_check with `part` and `openings` answers
+  all three (see "How the parts go together").
 
 ## A refusal is an answer
 
@@ -373,15 +374,33 @@ instances = { count = 4, pattern = "radial" }
 After you place parts, or change one that is placed, look at three things, and
 put right or report what you find:
 
-- **Interference.** design_check lists solids that overlap, with how much they
-  share. A part that meant to slide in must not.
-- **Fit.** Compare what has to pass with what it passes through: the part's
-  widest corner against the bore, a rod against its hole, with room to spare on
-  each side. Quote both numbers.
+- **Interference.** design_check lists solids that overlap (`RW-E158`), with how
+  much they share. A part that meant to slide in must not. Faces that only touch
+  are no problem.
+- **Fit.** `solids.fits` has the room each part leaves on every side in the tube
+  around it, at its widest corner; `RW-E159` says a part does not go in and by
+  how much. For a rod in a hole, compare the two yourself with part_measure.
+  Quote both numbers.
 - **Openings that have to stay clear.** Wire holes, vent holes, and the way in
   for a screwdriver or a rod. A hole can be the right size in the right place
-  and still end against the part beside it, and no overlap shows it. For each
-  opening, name what lies in front of it and how far away it is.
+  and still end against the part beside it, and no overlap shows it. Give
+  design_check the ids of the features that make them:
+  `{"part": "sled", "openings": ["f7", "f9"]}`. `solids.openings` then names, for
+  each end, what lies in front of it within 5 mm and how far away it is. A hole
+  whose feature has `keep_clear = true` is looked at every time, and a covered
+  one is a warning (`RW-W155`).
+
+It also says when a wall is thinner than the project prints (`RW-W156`) or a part
+is larger than the printer's bed (`RW-W157`). What it could not work out is a
+warning too (`RW-W158`), never silence. The limits are in `rocketwright.toml`:
+
+```toml
+[cad]
+clearance = "0.2 mm"        # the least room on each side of a part in its tube (0)
+interference = "0.01 mm^3"  # the least shared volume that counts
+min_wall = "0.8 mm"         # the thinnest printable wall
+bed = ["256 mm", "256 mm", "256 mm"]
+```
 
 Say which of the three you looked at. If one could not be checked, say that
 too.

@@ -2,9 +2,12 @@
 //! that has one, and are skipped (with a line that says so) without: everything
 //! else here uses the stand-in, whose numbers are made up.
 
+use rw_api::DesignCheckIn;
+use rw_check::{CheckReport, SolidMeets, SolidsState};
 use rw_model::MountStatus;
 use rw_part::worker::{FeatureStatus, PartBuilt};
 use serde_json::json;
+use std::time::Duration;
 
 use super::*;
 use crate::cad::{CadConfig, CadSupervisor, WORKER_ENV, doctor};
@@ -170,4 +173,179 @@ fn a_part_on_the_bore_of_a_tube_follows_its_diameter() {
     assert_true(&d, &s);
     restore(&mut s, &was);
     assert_eq!(radius(&s), before);
+}
+
+fn check(s: &mut Session, i: DesignCheckIn) -> CheckReport {
+    match s.execute(&Command::DesignCheck(i), &ctx()).unwrap() {
+        Response::DesignCheck(r) => r,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The findings about solids in `r`, by code.
+fn found(r: &CheckReport) -> Vec<(&str, &str)> {
+    let ours = |code: &str| ("RW-E158"..="RW-E159").contains(&code) || code.starts_with("RW-W15");
+    let all = r.diagnostics.iter().filter(|d| ours(&d.code));
+    all.map(|d| (d.code.as_str(), d.message.as_str())).collect()
+}
+
+fn patch(s: &mut Session, ops: serde_json::Value) -> MutationOut {
+    let cmd = Command::ModelPatch(ModelPatchIn {
+        ops: serde_json::from_value(ops).unwrap(),
+        dry_run: false,
+        label: None,
+    });
+    patched(s.execute(&cmd, &ctx())).unwrap()
+}
+
+#[test]
+fn the_lit_rocket_has_no_interference_and_its_sled_fits() {
+    let Some((_d, mut s)) = with_kernel("rk-solids", "night-launch-lit", &[]) else {
+        return;
+    };
+    let start = std::time::Instant::now();
+    let r = check(&mut s, DesignCheckIn::default());
+    println!("checked in {:?}", start.elapsed());
+    assert_eq!(found(&r), []);
+    let solids = r.solids.unwrap();
+    assert_eq!(solids.state, SolidsState::Done);
+    // The four strips lie on the carrier.
+    let touch = solids
+        .meetings
+        .iter()
+        .filter(|m| m.how == SolidMeets::Contact);
+    assert_eq!(touch.count(), 4, "{:?}", solids.meetings);
+    let sled = solids
+        .fits
+        .iter()
+        .find(|f| f.a.component == "sled")
+        .unwrap();
+    assert_eq!(sled.tube, "electronics_bay");
+    // Its corners are 29.15 mm out in a bore of 63.
+    assert!(
+        (sled.clearance.unwrap() - 0.002345).abs() < 1e-6,
+        "{sled:?}"
+    );
+    // Each LED shines out: 16 windows on each of 4 strips.
+    assert_eq!(solids.openings.len(), 64);
+    let start = std::time::Instant::now();
+    check(&mut s, DesignCheckIn::default());
+    println!("again in {:?}", start.elapsed());
+}
+
+/// A round bar about the x axis, or a pipe with a wall of 0.4 mm.
+fn bar(length: &str, pipe: bool) -> String {
+    let inner = match pipe {
+        true => "  { id = \"c2\", type = \"circle\", center = \"p1\", radius = 4.6 },\n",
+        false => "",
+    };
+    let text = format!(
+        r#"format = 1
+name = "Bar"
+next_id = 3
+
+[[features]]
+id = "f1"
+name = "Outline"
+kind = "sketch"
+on = {{ plane = "yz" }}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "c1", type = "circle", center = "p1", radius = 5 }},
+{inner}]
+
+[[features]]
+id = "f2"
+name = "Bar"
+kind = "extrude"
+profiles = {{ sketch = "f1" }}
+distance = "{length}"
+operation = "new_body"
+"#
+    );
+    rw_part::document::format_text("parts/x.part.toml", &text).unwrap()
+}
+
+#[test]
+fn what_is_planted_is_found() {
+    let parts = [
+        ("parts/peg.part.toml", &*bar("20 mm", false)),
+        ("parts/pipe.part.toml", &*bar("20 mm", true)),
+        ("parts/rod.part.toml", &*bar("370 mm", false)),
+    ];
+    let Some((_d, mut s)) = with_kernel("rk-planted", "simple", &parts) else {
+        return;
+    };
+    let place = |id: &str, document: &str, offset: &str| {
+        json!({ "op": "add", "path": format!("/c/{id}"), "value": {
+            "type": "part", "document": document, "material": "cardboard",
+            "attach": { "to": "body.fore", "at": "fore", "offset": offset }
+        }})
+    };
+    // The second peg begins 0.2 mm before the first one ends.
+    let ops = json!([place("one", "peg", "60 mm"), place("two", "peg", "79.8 mm")]);
+    let out = patch(&mut s, ops);
+    let new = &out.delta.new_diagnostics;
+    assert_eq!(new.len(), 1, "{new:?}");
+    let says = "`one` and `two` share 15.708 mm^3";
+    assert!(
+        new[0].code == "RW-E158" && new[0].message.starts_with(says),
+        "{new:?}"
+    );
+    // End to end they touch, which is nothing to report.
+    let apart = json!([{ "op": "replace", "path": "/c/two/attach/offset", "value": "80 mm" }]);
+    let out = patch(&mut s, apart);
+    assert_eq!(out.delta.resolved_diagnostics, ["RW-E158@/c/one"]);
+
+    let both = json!([
+        { "op": "remove", "path": "/c/one" },
+        { "op": "remove", "path": "/c/two" },
+        place("thin", "pipe", "60 mm"),
+        place("long", "rod", "10 mm")
+    ]);
+    patch(&mut s, both);
+    let r = check(&mut s, DesignCheckIn::default());
+    let got = found(&r);
+    let has = |code: &str, says: &str| got.iter().any(|(c, m)| *c == code && m.starts_with(says));
+    assert!(
+        has("RW-W156", "the thinnest wall of `thin` is 0.4 mm"),
+        "{got:?}"
+    );
+    assert!(
+        has("RW-W157", "`long` is 370 x 10 x 10 mm, larger than"),
+        "{got:?}"
+    );
+    assert!(has("RW-E158", "`long` and `thin` share"), "{got:?}");
+}
+
+/// An edit of the tube builds the carrier and the strips anew and checks them,
+/// and the project can be read all along.
+#[test]
+fn a_tube_edit_that_rebuilds_parts_lets_others_read() {
+    let Some((_d, s)) = with_kernel("rk-reads", "night-launch-lit", &[]) else {
+        return;
+    };
+    let s = shared(s);
+    let writer = s.clone();
+    let edit = std::thread::spawn(move || {
+        let start = std::time::Instant::now();
+        let cmd = set("/c/payload_tube/length", "310 mm");
+        super::super::execute_shared(&writer, &cmd, &ctx()).unwrap();
+        start.elapsed()
+    });
+    let (mut longest, mut reads) = (Duration::ZERO, 0);
+    while !edit.is_finished() {
+        let start = std::time::Instant::now();
+        let cmd = Command::ModelGet(ModelGetIn::default());
+        super::super::execute_shared(&s, &cmd, &ctx()).unwrap();
+        longest = longest.max(start.elapsed());
+        reads += 1;
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let took = edit.join().unwrap();
+    println!("the edit took {took:?}; {reads} reads, the longest {longest:?}");
+    assert!(
+        reads > 3 && longest < took / 2,
+        "{reads} reads, {longest:?} of {took:?}"
+    );
 }

@@ -55,6 +55,9 @@ pub struct CheckReport {
     /// Present with `--sim quick`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim: Option<RunSummary>,
+    /// Present when custom parts are placed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solids: Option<crate::SolidsReport>,
     /// Present when one custom part was asked about. The lists of the report
     /// then hold only what involves it, and `status` is that of its
     /// diagnostics.

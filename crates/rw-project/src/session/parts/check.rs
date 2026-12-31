@@ -76,6 +76,13 @@ impl Session {
         report.motor.clear();
         report.interference.retain(|i| is(&i.a) || is(&i.b));
         (report.clearance).retain(|c| is(&c.a) || c.b.as_deref().is_some_and(is));
+        if let Some(s) = &mut report.solids {
+            s.meetings
+                .retain(|m| is(&m.a.component) || is(&m.b.component));
+            s.fits.retain(|f| is(&f.a.component));
+            s.openings.retain(|o| is(&o.a.component));
+            s.walls.retain(|w| is(&w.component));
+        }
         let named = |expr: &str| {
             let mut ids = expr.split("c.").skip(1);
             ids.any(|e| {

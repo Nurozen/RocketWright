@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use rw_part::worker::{CadError, CadErrorCode, Call, Reply, ReplyBody, Request};
 
 use super::process::{Outgoing, Worker};
-use super::{CadAnswer, CadConfig, CadRequest, CadRole, CadService};
+use super::{CadAnswer, CadConfig, CadLimits, CadRequest, CadRole, CadService};
 
 /// Runs up to three worker processes, one per [`CadRole`], from one program.
 ///
@@ -23,12 +23,15 @@ pub struct CadSupervisor {
     config: CadConfig,
     slots: [Arc<Slot>; 3],
     next_id: AtomicU64,
+    /// The limits of a request: those of `config`, or what the project says.
+    limits: Mutex<CadLimits>,
 }
 
 impl CadSupervisor {
     /// Starts nothing: a worker is looked for when it is first needed.
     pub fn new(config: CadConfig) -> Self {
         Self {
+            limits: Mutex::new(config.limits),
             config,
             slots: Default::default(),
             next_id: AtomicU64::new(1),
@@ -70,7 +73,7 @@ impl Drop for CadSupervisor {
 impl CadService for CadSupervisor {
     fn call(&self, request: CadRequest) -> Result<CadAnswer, CadError> {
         let what = request.call.name();
-        let limits = &self.config.limits;
+        let limits = *self.limits.lock().unwrap_or_else(|e| e.into_inner());
         let limit = limits.deadline(request.deadline);
         let ends = matches!(request.call, Call::Shutdown);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -109,6 +112,15 @@ impl CadService for CadSupervisor {
 
     fn kernel_pin(&self) -> &str {
         &self.config.kernel_pin
+    }
+
+    fn limit(&self, time: Option<Duration>, memory_bytes: Option<u64>) {
+        let set = self.config.limits;
+        *self.limits.lock().unwrap_or_else(|e| e.into_inner()) = CadLimits {
+            call: time.unwrap_or(set.call),
+            memory_bytes: memory_bytes.unwrap_or(set.memory_bytes),
+            ..set
+        };
     }
 
     fn find_worker(&self) -> Result<PathBuf, CadError> {

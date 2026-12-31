@@ -131,11 +131,14 @@ interface Fixture {
   about: string;
   parts: Record<string, () => string>;
   placed: readonly Placement[];
+  /** What `rocketwright.toml` ends with. */
+  settings?: string;
 }
 
 export const FIXTURES: Record<string, Fixture> = {
   "night-launch-lit": {
     about: "The night-launch rocket with its light: a carrier with four strips of LEDs in the\nclear payload section, and the electronics sled in the bay below.",
+    settings: '\n# The thinnest web of the carrier is 0.77 mm.\n[cad]\nmin_wall = "0.7 mm"\n',
     parts: { sled: partText.sled, carrier: () => carrier(true), light_strip: () => lights(true), led: () => lights(false) },
     placed: [
       SLED,
@@ -184,6 +187,14 @@ function rwIn(rw: string, project: string, args: readonly string[]): string {
   return r.stdout;
 }
 
+/** What `rw check` finds. Without a kernel it says that the solids were not checked (RW-W158), and that alone is as it should be. */
+function checkProblems(rw: string, project: string, kernel: boolean): string[] {
+  const r = spawnSync(rw, ["-C", project, "check", "--json"], { encoding: "utf8", maxBuffer: 1 << 28 });
+  if (!r.stdout) throw new Error(`rw check: ${r.stderr || String(r.error)}`);
+  const { diagnostics } = JSON.parse(r.stdout) as { diagnostics: { code: string; severity: string; message: string }[] };
+  return diagnostics.filter((d) => d.severity !== "info" && (kernel || d.code !== "RW-W158")).map((d) => `rw check: ${d.code} ${d.message}`);
+}
+
 /** Makes the fixture at `dir` with the product, and has its parts built when `build`. */
 export function makeFixture(rw: string, name: string, dir: string, build: boolean): void {
   const f = FIXTURES[name]!;
@@ -193,7 +204,7 @@ export function makeFixture(rw: string, name: string, dir: string, build: boolea
   for (const [id, text] of Object.entries(f.parts)) writeFileSync(partFile(history, id), text());
   const about = `${f.about.split("\n").map((l) => `# ${l}\n`).join("")}`;
   const settings = join(history, "rocketwright.toml");
-  writeFileSync(settings, about + readFileSync(settings, "utf8").replace(/^(#.*\n)+/, ""));
+  writeFileSync(settings, about + readFileSync(settings, "utf8").replace(/^(#.*\n)+/, "") + (f.settings ?? ""));
   for (const p of f.placed) rwIn(rw, history, ["call", "part_place", JSON.stringify(p)]);
   if (build) rwIn(rw, history, ["part", "build"]);
   cpSync(history, dir, { recursive: true, filter: (p) => !/\/(\.rw|renders|runs|out)$/.test(p) });
@@ -342,7 +353,7 @@ export function check(rw: string | undefined, judge = false): { problems: string
       const listed = JSON.parse(rwIn(rw, project, ["part", "list", "--json"])) as { parts: { id: string; state?: string; status?: string }[] };
       bad(Object.keys(f.parts).filter((id) => !listed.parts.some((p) => p.id === id && (p.state ?? p.status) === "current")).map((id) => `${id} is not current: ${JSON.stringify(listed.parts.find((p) => p.id === id))}`));
       bad(placeProblems((JSON.parse(rwIn(rw, project, ["eval", "--json"])) as { model: Evaluated }).model, name));
-      rwIn(rw, project, ["check", "--strict"]);
+      bad(checkProblems(rw, project, kernel));
       said.push(`${name}: ${f.placed.map((p) => p.part).join(", ")} placed as in the brief`);
 
       // The same made again.

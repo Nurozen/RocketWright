@@ -38,6 +38,7 @@ mod read;
 mod rocket;
 mod settle;
 mod shapes;
+mod solids;
 mod step;
 #[cfg(test)]
 mod tests;
@@ -66,6 +67,7 @@ pub use help::part_help;
 pub use picture::{PartPicture, Scene, part_picture_shared};
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, no_such_face, settle};
+pub(super) use solids::{AskedOpenings, comparable};
 pub(super) use step::steps;
 
 /// How often a command is worked out again because the project changed while
@@ -168,6 +170,9 @@ enum Task {
     },
     /// Anything else, answered into the cache under `asked`.
     Ask { asked: String, call: Box<Call> },
+    /// How solids meet and fit. One that ends in a fault is an answer too: it
+    /// was not checked.
+    Solids(Vec<solids::Question>),
 }
 
 impl std::fmt::Debug for BuildTicket {
@@ -206,6 +211,14 @@ impl BuildTicket {
                 self.cache.keep_answer(&asked, Arc::new(answer));
                 Ok(())
             }
+            Task::Solids(questions) => {
+                let kernel = Kernel {
+                    cache: &self.cache,
+                    pin: self.cad.kernel_pin(),
+                    worker: Some((self.cad.as_ref(), self.role)),
+                };
+                (solids::answer(questions, &kernel)).map_err(|error| Fault { part: None, error })
+            }
         }
     }
 }
@@ -233,6 +246,8 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         | Command::ComponentRemove(_)
         | Command::ComponentMove(_) => Some(OnFault::LeaveIfUnavailable),
         Command::HistoryRestore(_) | Command::SnapshotRestore(_) => Some(OnFault::Leave),
+        // What is not checked is in the report.
+        Command::DesignCheck(_) => Some(OnFault::Leave),
         Command::PartGet(i) if i.meshes => Some(OnFault::Leave),
         Command::PartEdit(_) | Command::PartNames(_) | Command::PartMeasure(_) => {
             Some(OnFault::Refuse)

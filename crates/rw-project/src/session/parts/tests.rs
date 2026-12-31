@@ -12,7 +12,11 @@ mod placed;
 mod real;
 mod rocket;
 mod shapes;
+mod solids;
 mod told;
+
+#[path = "../../bin/double/quiet.rs"]
+mod quiet;
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
@@ -26,6 +30,8 @@ use rw_part::document::{PartDoc, QuantityKind, Value as PartValue};
 use rw_part::worker::double::{self, Act};
 use rw_part::worker::{BuildPart, Call, Output, PartBuilt};
 use serde_json::json;
+
+use quiet::quiet;
 
 use super::super::{SessionOptions, SyncOutcome};
 use super::*;
@@ -46,6 +52,8 @@ struct Fake {
     asked: Mutex<Vec<BuildPart>>,
     /// Everything else it was asked.
     questions: Mutex<Vec<Call>>,
+    /// Runs before any of these is answered.
+    asking: Mutex<Option<Box<dyn FnMut() + Send>>>,
     /// Runs while the "kernel works"; a code it returns ends the build.
     hook: Mutex<Option<Hook>>,
     rework: Mutex<Option<Rework>>,
@@ -63,6 +71,7 @@ impl Fake {
             scale,
             asked: Mutex::default(),
             questions: Mutex::default(),
+            asking: Mutex::default(),
             hook: Mutex::default(),
             rework: Mutex::default(),
             gone: AtomicBool::new(false),
@@ -109,9 +118,13 @@ impl CadService for Fake {
             Call::BuildPart(b) => b,
             other => {
                 self.questions.lock().unwrap().push(other.clone());
+                if let Some(f) = &mut *self.asking.lock().unwrap() {
+                    f();
+                }
                 let answer = double::answer_to(&other);
                 let answer = answer.unwrap_or_else(|| panic!("asked for {other:?}"));
-                return answer.map(|(output, payload)| CadAnswer { output, payload });
+                return quiet(&other, answer)
+                    .map(|(output, payload)| CadAnswer { output, payload });
             }
         };
         self.asked.lock().unwrap().push((*b).clone());

@@ -119,6 +119,18 @@ pub fn land(doc: &PartDoc, bodies: &[BodyReport], named: &[Named]) -> Landed {
     out
 }
 
+/// The faces `feature` made, and those that a pattern made of them later on.
+#[must_use]
+pub fn faces_of<'n>(named: &'n [Named], feature: &str) -> Vec<&'n Named> {
+    let faces = || named.iter().filter(|n| n.kind == RefKind::Face && n.exact);
+    let own: Vec<&Named> = faces()
+        .filter(|n| n.feature.as_deref() == Some(feature))
+        .collect();
+    faces()
+        .filter(|n| own.iter().any(|o| is_or_copies(&n.name, &o.name)))
+        .collect()
+}
+
 /// The look of each reference in `landed.lost`, as something that is wrong with
 /// `doc`. It is no reason to refuse the part, whose shape is what it was.
 #[must_use]

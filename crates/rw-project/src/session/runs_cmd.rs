@@ -263,6 +263,15 @@ fn quantity<D: rw_units::UnitDim>(
     }
 }
 
+/// The rocket a design check is of.
+pub(super) fn check_options(i: &DesignCheckIn) -> EvalOptions {
+    EvalOptions {
+        config: i.config.clone(),
+        variant: i.variant.clone(),
+        set: i.set.clone(),
+    }
+}
+
 impl Session {
     /// The simulation job queue.
     pub fn jobs(&self) -> &JobQueue {
@@ -472,11 +481,7 @@ impl Session {
     }
 
     pub(super) fn design_check_sim(&self, i: &DesignCheckIn) -> Result<CheckReport, ApiError> {
-        let opts = EvalOptions {
-            config: i.config.clone(),
-            variant: i.variant.clone(),
-            set: i.set.clone(),
-        };
+        let opts = check_options(i);
         let default = opts == EvalOptions::default();
         if i.sim.is_none() && default {
             return Ok(self.report.clone());

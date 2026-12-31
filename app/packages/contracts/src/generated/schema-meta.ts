@@ -149,6 +149,26 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       }
     }
   },
+  "CadSettings": {
+    "fields": {
+      "clearance": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "interference": {
+        "unitDimension": "volume",
+        "expr": true
+      },
+      "min_wall": {
+        "unitDimension": "length",
+        "expr": true
+      },
+      "timeout": {
+        "unitDimension": "time",
+        "expr": true
+      }
+    }
+  },
   "Camera": {
     "fields": {
       "position": {
@@ -1760,6 +1780,60 @@ export const SCHEMA_META: Readonly<Record<string, TypeMeta>> = {
       },
       "launch_into_wind": {
         "uiGroup": "Launch"
+      }
+    }
+  },
+  "SolidCover": {
+    "fields": {
+      "gap": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidFit": {
+    "fields": {
+      "clearance": {
+        "unitDimension": "length"
+      },
+      "beyond": {
+        "unitDimension": "length"
+      },
+      "at": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidMeeting": {
+    "fields": {
+      "volume": {
+        "unitDimension": "volume"
+      },
+      "at": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidOpening": {
+    "fields": {
+      "diameter": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidOpeningEnd": {
+    "fields": {
+      "at": {
+        "unitDimension": "length"
+      }
+    }
+  },
+  "SolidWall": {
+    "fields": {
+      "thickness": {
+        "unitDimension": "length"
+      },
+      "size": {
+        "unitDimension": "length"
       }
     }
   },

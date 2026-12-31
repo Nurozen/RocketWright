@@ -407,7 +407,7 @@ fn usual(kind: ComponentType) -> AppearancePreset {
 }
 
 /// `pose`, then the component's own roll and its place in the pattern; mm.
-fn at(pose: &PartPose, copy: &InstanceGeometry) -> rw_api::ScenePose {
+pub(super) fn at(pose: &PartPose, copy: &InstanceGeometry) -> rw_api::ScenePose {
     let turned = |v: [f64; 3]| rw_geom::frames::roll_about_x(v, copy.roll);
     let t = pose.turn;
     let columns = [0, 1, 2].map(|k| turned([t[0][k], t[1][k], t[2][k]]));

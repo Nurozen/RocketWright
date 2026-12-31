@@ -49,6 +49,7 @@ struct Inner {
     /// Answers that are kept as builds are, by a hash of what was asked and the
     /// pin: where a component's faces are, and how solids meet.
     told: BTreeMap<String, Arc<Output>>,
+    worker_gone: bool,
     /// Measurements and files, by a hash of what was asked, oldest first.
     answers: VecDeque<(String, Arc<CadAnswer>)>,
 }
@@ -137,6 +138,16 @@ impl PartCache {
                 self.sweep();
             }
         }
+    }
+
+    /// Whether the last question found no worker: what is not known then is not
+    /// on its way either.
+    pub(crate) fn is_worker_gone(&self) -> bool {
+        self.inner().worker_gone
+    }
+
+    pub(crate) fn set_worker_gone(&self, gone: bool) {
+        self.inner().worker_gone = gone;
     }
 
     pub(crate) fn note_fault(&self, key: &str, how: String) {
