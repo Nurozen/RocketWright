@@ -15,6 +15,8 @@ export interface InspectorProps {
   thumb?: { url: string | undefined; icon: IconName } | null;
   /** The project has no parts: there is nothing to select yet (R0.3a). */
   noParts?: boolean;
+  /** Not there while there is nothing to show in it: at Night the rocket has its corner. */
+  away?: boolean;
   /** Controls for the selected part, below its cards. */
   actions?: ReactNode;
   /** Export part… (R7.4): Fabricate with the selected part; without it there is no button. */
@@ -58,8 +60,9 @@ function Card({ title, testid, rows, onOpen }: { title: string; testid: string; 
   );
 }
 
-export function Inspector({ view, thumb = null, noParts = false, actions, onOpenCard, onExportPart }: InspectorProps) {
+export function Inspector({ view, thumb = null, noParts = false, away = false, actions, onOpenCard, onExportPart }: InspectorProps) {
   const [open, setOpen] = useState(true);
+  if (away) return null;
   return (
     <aside
       className="rw-inspector"

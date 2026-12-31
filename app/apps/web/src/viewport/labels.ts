@@ -88,11 +88,18 @@ export interface LabelLayoutOptions {
    * at most `maxEvenSlide` px), so packed parts do not crowd one stretch.
    */
   spread?: "alternate" | "even";
+  /** Labels that stay where they are: only the anchors without one here are placed, around them. */
+  fixed?: readonly PlacedLabel[];
+  /** How far a leader stays from where another one ends on its part (px; default 0: it may touch). A hard rule. */
+  clear?: number;
   maxEvenSlide?: number;
 }
 
 const DEFAULT_REACHES = [22, 34, 48, 64, 84, 108, 136, 170] as const;
 const DEFAULT_SLIDES = [0, 18, -18, 36, -36, 56, -56, 80, -80] as const;
+/** Further out, for a label that found no room. */
+const FAR_REACHES = [...DEFAULT_REACHES, 205, 245] as const;
+const FAR_SLIDES = [...DEFAULT_SLIDES, 110, -110, 145, -145] as const;
 const HARD = 1e6;
 
 export function labelWidth(text: string, charWidth = 6.6, padX = 6): number {
@@ -162,6 +169,45 @@ export function leaderSegments(l: Pick<PlacedLabel, "start" | "elbow" | "end">):
   ];
 }
 
+/** Whether a point is within `d` of any of the segments. */
+function nearSegments(p: Pt, segs: readonly Seg[], d: number): boolean {
+  return segs.some(([a, b]) => {
+    const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+    const t = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]) < d;
+  });
+}
+
+/** Two leaders nearer than this to each other's end are read as one (px). */
+export const LEADER_CLEAR = 6;
+
+/** Whether two labels can be taken for one another: their leaders cross, or one runs through the other's name or over the point it is for. */
+export function tangled(a: PlacedLabel, b: PlacedLabel, clear = LEADER_CLEAR): boolean {
+  const [p, q] = [leaderSegments(a), leaderSegments(b)];
+  return !leadersClean([a, b]) || nearSegments(a.start, q, clear) || nearSegments(b.start, p, clear);
+}
+
+/**
+ * `labels` with no two leaders tangled: of two that are, the one later in
+ * `rank` is placed again with more room, and goes when there is none. The
+ * labels nothing is wrong with stay where they are.
+ */
+export function layoutUntangled(labels: readonly PlacedLabel[], anchors: readonly LabelAnchor[], opts: LabelLayoutOptions, rank: (id: string) => number = () => 0): PlacedLabel[] {
+  const inRank = [...labels].sort((a, b) => rank(a.id) - rank(b.id));
+  const kept: PlacedLabel[] = [];
+  for (const l of inRank) if (!kept.some((k) => tangled(k, l))) kept.push(l);
+  if (kept.length === labels.length) return [...labels];
+  const order = new Map(labels.map((l, i) => [l.id, i]));
+  for (const { id } of inRank) {
+    if (kept.some((k) => k.id === id)) continue;
+    const only = new Set([id, ...kept.map((k) => k.id)]);
+    const room = { ...opts, fixed: kept, clear: LEADER_CLEAR, reaches: opts.reaches ?? FAR_REACHES, slides: opts.slides ?? FAR_SLIDES };
+    const again = layoutLabels(anchors.filter((a) => only.has(a.id)), room).find((l) => l.id === id);
+    if (again !== undefined && !again.collided && !kept.some((k) => tangled(k, again))) kept.push(again);
+  }
+  return kept.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+}
+
 /** Lays out one label per anchor. Anchors outside the viewport are dropped. */
 export function layoutLabels(anchors: readonly LabelAnchor[], opts: LabelLayoutOptions): PlacedLabel[] {
   const { width, height } = opts;
@@ -173,6 +219,7 @@ export function layoutLabels(anchors: readonly LabelAnchor[], opts: LabelLayoutO
   const reaches = opts.reaches ?? DEFAULT_REACHES;
   const slides = opts.slides ?? DEFAULT_SLIDES;
   const obstacles = opts.obstacles ?? [];
+  const clear = opts.clear ?? 0;
   let normal = opts.normal ?? [0.6, -0.8];
   const nl = Math.hypot(normal[0], normal[1]) || 1;
   normal = [normal[0] / nl, normal[1] / nl];
@@ -196,12 +243,14 @@ export function layoutLabels(anchors: readonly LabelAnchor[], opts: LabelLayoutO
     return Math.max(-maxEven, Math.min(maxEven, slot - axial[i]!));
   });
 
-  const placed: PlacedLabel[] = [];
+  const placed: PlacedLabel[] = [...(opts.fixed ?? [])];
+  const stay = new Set(placed.map((l) => l.id));
   const avoid = opts.avoid ?? [];
   // Small keep-outs on the parts' own centres so labels never sit on a part's middle.
   const dots: Rect[] = visible.map((a) => ({ x: a.x - 6, y: a.y - 6, w: 12, h: 12 }));
 
   visible.forEach((a, index) => {
+    if (stay.has(a.id)) return;
     const accessory = Math.max(0, a.accessory ?? 0);
     const w = (a.width === undefined ? labelWidth(a.text, charWidth, padX) : Math.ceil(a.width) + 2 * padX) + accessory;
     // Alternate sides along the diagonal, starting on the normal's side (even: always the normal's side).
@@ -228,6 +277,7 @@ export function layoutLabels(anchors: readonly LabelAnchor[], opts: LabelLayoutO
           for (const p of placed) {
             if (rectsOverlap(box, p.box, gap)) hard++;
             const ps = leaderSegments(p);
+            if (clear > 0 && (nearSegments(start, ps, clear) || nearSegments(p.start, segs, clear))) hard++;
             for (const s of ps) if (segmentHitsRect(s, box, 2)) hard++;
             for (const s of segs) {
               if (segmentHitsRect(s, p.box, 2)) hard++;

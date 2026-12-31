@@ -10,7 +10,7 @@ import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import { gizmoAxes } from "./gizmo.ts";
 import { glbModelHash, loadAssemblyGlb, MESH_OPTIONS } from "./glb-source.ts";
-import { labelsDisjoint, layoutLabels, leadersClean, rectsOverlap, segmentHitsRect, segmentsCross, type LabelAnchor } from "./labels.ts";
+import { labelsDisjoint, layoutLabels, layoutUntangled, leadersClean, rectsOverlap, segmentHitsRect, segmentsCross, tangled, type LabelAnchor } from "./labels.ts";
 import { lookFor, PRESET_LOOKS } from "./materials.ts";
 import { AssemblyModel, isInternalKind, pickPart, SECTION_AT_MAX } from "./scene.ts";
 import { sectionText } from "./AssemblyViewport.tsx";
@@ -120,6 +120,27 @@ describe("leader labels", () => {
     const sides = placed.map((l) => l.side);
     expect(sides.filter((s) => s === 1).length).toBeGreaterThan(3);
     expect(sides.filter((s) => s === -1).length).toBeGreaterThan(3);
+  });
+
+  it("untangles two leaders by moving one of them, and leaves the rest", () => {
+    const on: LabelAnchor[] = [
+      { id: "nose", text: "Nosecone", x: 90, y: 60, r: 20, order: 0 },
+      { id: "button", text: "Forward rail button", x: 519, y: 392, r: 0, order: 1 },
+      { id: "tube", text: "Airframe", x: 512, y: 437, r: 26, order: 2 },
+      { id: "fins", text: "Fins", x: 640, y: 540, r: 26, order: 3 },
+    ];
+    const opts = { width: 893, height: 690, normal: [0.65, -0.76] as [number, number], spread: "even" as const, maxEvenSlide: 0 };
+    // A button on a tube, where the tube's leader starts: it runs over the end of the button's.
+    const before = layoutLabels(on, opts).map((l) => (l.id === "tube" ? { ...l, start: [530, 417] as [number, number], elbow: [495, 321] as [number, number], end: [509, 321] as [number, number], box: { x: 509, y: 312, w: 73, h: 18 } } : l.id === "button" ? { ...l, elbow: [461, 295] as [number, number], end: [475, 295] as [number, number], box: { x: 475, y: 286, w: 157, h: 18 } } : l));
+    const pairs = (l: typeof before) => l.flatMap((a, i) => l.slice(i + 1).filter((b) => tangled(a, b)).map((b) => `${a.id} ${b.id}`));
+    expect(pairs(before)).toEqual(["button tube"]);
+    const after = layoutUntangled(before, on, opts, (id) => on.findIndex((a) => a.id === id));
+    expect(pairs(after)).toEqual([]);
+    expect(after.map((l) => l.id)).toEqual(["nose", "button", "tube", "fins"]);
+    for (const id of ["nose", "button", "fins"]) expect(after.find((l) => l.id === id)).toEqual(before.find((l) => l.id === id));
+    // Nothing wrong, nothing moved.
+    const two = [on[0]!, on[3]!];
+    expect(layoutUntangled(layoutLabels(two, opts), two, opts)).toEqual(layoutLabels(two, opts));
   });
 
   it("keeps labels off the model's footprint and reserves the accessory slot", () => {

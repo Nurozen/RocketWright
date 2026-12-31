@@ -14,6 +14,8 @@ import { selectedComponentIds } from "../../state/slices/selection.ts";
 import { Menu, MenuButton } from "../../ui/Menu.tsx";
 import { AssemblyViewport } from "../../viewport/AssemblyViewport.tsx";
 import type { EngineState, FitMargin } from "../../viewport/engine.ts";
+import { isLit } from "../../viewport/night.ts";
+import type { AssemblyModel } from "../../viewport/scene.ts";
 import type { GlbDeps } from "../../viewport/glb-source.ts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { AddPartButton } from "./AddPartPopover.tsx";
@@ -111,6 +113,9 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
   const view = useMemo(() => (first === null ? null : inspectorView(first, evaluated, check, ui.units, files)), [first, evaluated, check, ui.units, files]);
   const cardUrl = useAppState(store, (s) => (first === null ? undefined : s.thumbs.urls[thumbKey(first, "card")]));
   const firstComponent = first === null ? undefined : evaluated?.components.find((c) => c.id === first);
+  // Night needs a rocket with a light of its own; any other stays in the studio, and its panel where it is.
+  const [lit, setLit] = useState(false);
+  const cornerFree = lit && ui.look === "night" && view === null && placement === null;
   const thumb = firstComponent ? { url: cardUrl, icon: iconFor(firstComponent as Parameters<typeof iconFor>[0]) } : null;
   const noParts = evaluated?.components.length === 0;
   // The committed model: a part that exists only in an unsaved preview cannot be renamed or deleted yet.
@@ -151,6 +156,7 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
     const el = ref.current?.querySelector<HTMLElement>('[data-testid="inspector"], [data-testid="placement"]');
     return el ? el.offsetTop + el.offsetHeight : undefined;
   }, []);
+  const noteModel = useCallback((m: AssemblyModel | null) => setLit(isLit(m)), []);
   return (
     <div className="rw-asm" data-testid="assembly">
       <div className="rw-asm__stage" ref={ref}>
@@ -159,7 +165,9 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
           evaluated={evaluated as Parameters<typeof AssemblyViewport>[0]["evaluated"]}
           glbDeps={glbDeps}
           insetRight={placement === null ? INSPECTOR_INSET : PLACEMENT_WIDTH + 8}
+          insetOpen={!cornerFree}
           measureInsetHeight={measureInsetHeight}
+          onModel={noteModel}
           fitMargin={ASSEMBLY_FIT_MARGIN}
           labelOnly={labelled}
           {...(named === undefined ? {} : { labelNames: named })}
@@ -191,6 +199,7 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
             view={view}
             thumb={thumb}
             noParts={noParts}
+            away={cornerFree}
             onOpenCard={() => store.getState().ui.navigate("components")}
             onExportPart={actionItems === null || first === null ? undefined : () => openExportPart(store, first)}
             actions={

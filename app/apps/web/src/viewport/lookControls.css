@@ -48,7 +48,10 @@
   outline-offset: 2px;
 }
 
+/* In the corner, not in the middle: the rocket lies there, and what it lights under it. */
 .rw-brightness {
+  left: 14px;
+  transform: none;
   flex-wrap: wrap;
   row-gap: 2px;
   width: 330px;

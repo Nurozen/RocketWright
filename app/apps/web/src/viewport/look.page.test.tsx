@@ -37,7 +37,10 @@ async function show(state: Partial<EngineState>, lit = true, props: Partial<Para
 const look = () => q("viewport")!.dataset["look"];
 
 beforeAll(browserDoubles);
-afterEach(unmountAll);
+afterEach(async () => {
+  await unmountAll();
+  vi.restoreAllMocks();
+});
 
 describe("the looks of the view", () => {
   it("are a choice of two, and a rocket with no light of its own has only the studio", async () => {
@@ -64,6 +67,37 @@ describe("the looks of the view", () => {
       slider.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(onLook).toHaveBeenLastCalledWith({ brightness: 0.35 });
+  });
+
+  it("name at Night only the part that is selected or under the pointer", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 900, 600));
+    const names = () => [...document.querySelectorAll<HTMLElement>('[data-testid="vp.leader-label"]')].map((l) => l.dataset["part"]);
+    await show({ look: "studio", showInternals: true });
+    expect(names()).toEqual(["strip"]);
+    await act(async () => unmountAll());
+    await show({ look: "night", showInternals: true });
+    expect(names()).toEqual([]);
+    const canvas = q("viewport-canvas")!;
+    const at = (window as unknown as { __rwViewport: { screenCentres(): Record<string, [number, number]> } }).__rwViewport.screenCentres()["strip"]!;
+    await act(async () => void canvas.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: at[0], clientY: at[1] })));
+    await settle(60);
+    expect(names()).toEqual(["strip"]);
+    await act(async () => void canvas.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 1, clientY: 1 })));
+    await settle(60);
+    expect(names()).toEqual([]);
+    await act(async () => unmountAll());
+    await show({ look: "night", selected: ["strip"] });
+    expect(names()).toEqual(["strip"]);
+  });
+
+  it("have the view's corner when no panel stands in it, with the axes under the switch", async () => {
+    await show({ look: "night" }, true, { insetRight: 232, insetOpen: false });
+    expect([q("look")!.style.right, q("vp.axis-gizmo")!.style.right]).toEqual(["16px", "16px"]);
+    expect(parseInt(q("vp.axis-gizmo")!.style.top)).toBeGreaterThan(12 + 30);
+    await act(async () => unmountAll());
+    await show({ look: "night" }, true, { insetRight: 232 });
+    expect(parseInt(q("look")!.style.right)).toBeGreaterThan(232);
+    expect(q("vp.axis-gizmo")!.style.top).toBe("");
   });
 
   it("make room for the panel that places a part, and stay as they were", async () => {
