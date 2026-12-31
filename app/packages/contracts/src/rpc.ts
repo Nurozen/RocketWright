@@ -44,6 +44,8 @@ import type {
   PartGetOut,
   PartHelpIn,
   PartHelpOut,
+  PartImportBodyIn,
+  PartImportBodyOut,
   PartListOut,
   PartMeasureIn,
   PartMeasureOut,
@@ -308,6 +310,12 @@ export interface RpcMethods {
   "part.measure": { params: P & PartMeasureIn; result: PartMeasureOut };
   /** The sidecar's `part_names`: what can be referred to on a part, each with the feature that made it. */
   "part.names": { params: P & PartNamesIn; result: PartNamesOut };
+  /**
+   * The sidecar's `part_import_body`: a STEP file of another program into
+   * `lib/bodies/`, for a boolean feature to name. Reads any path, as
+   * `import.file` does; a file it cannot use is refused with `RW-E079`.
+   */
+  "part.importBody": { params: P & PartImportBodyIn; result: PartImportBodyOut };
   /** The sidecar's `part_help`: the kinds of feature, and the schema of one, which the Parts page draws its dialog from. */
   "part.help": { params: P & PartHelpIn; result: PartHelpOut };
   /**
@@ -430,6 +438,7 @@ export const RPC_METHODS = [
   "part.edit",
   "part.measure",
   "part.names",
+  "part.importBody",
   "part.help",
   "part.draft",
   "snapshot.list",

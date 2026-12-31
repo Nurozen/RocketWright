@@ -103,6 +103,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
+  "part.importBody": { projectId: true, path: true, id: true, replace: true, dry_run: true },
   "part.help": { projectId: true, topic: true, topics: true, schema: true },
   "part.draft": { projectId: true, parts: true },
   "snapshot.list": { projectId: true },
@@ -290,6 +291,15 @@ export function importFileArgs(p: JsonObject): schema.ImportFileIn {
   if (typeof kind !== "string" || !(IMPORT_KINDS as readonly string[]).includes(kind)) throw new RpcFail("invalid_params", `kind: expected ${IMPORT_KINDS.join("|")}`);
   const out: schema.ImportFileIn = { path: str(p, "path"), kind: kind as schema.ImportKind };
   if (optBool(p, "dry_run") === true) out.dry_run = true;
+  return out;
+}
+
+/** `part.importBody` params. `path` may be anywhere, as an import's. */
+export function partImportBodyArgs(p: JsonObject): schema.PartImportBodyIn {
+  const out: schema.PartImportBodyIn = { path: str(p, "path") };
+  const id = optStr(p, "id");
+  if (id !== undefined) out.id = id;
+  for (const key of ["replace", "dry_run"] as const) if (optBool(p, key) === true) out[key] = true;
   return out;
 }
 
