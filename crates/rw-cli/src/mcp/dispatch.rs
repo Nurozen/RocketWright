@@ -258,6 +258,9 @@ pub fn execute_answered(
             }
             // The part is built and drawn outside the lock.
             Command::PartRender(i) => to_json(crate::render3d::part_shared(s, i, ctx)?),
+            Command::ComponentFaces(i) => {
+                to_json(rw_project::session::component_faces_shared(s, i, ctx)?)
+            }
             // A drag asks many times a second, and nobody waits for it.
             Command::PartSketch(i) => to_json(rw_project::session::part_sketch_shared(s, i)?),
             Command::Render(i) if crate::render3d::draws_itself(&mut lock(s), i)? => {

@@ -87,6 +87,31 @@ pub(super) fn shape(
     })
 }
 
+/// Every solid of the component `id`, copy by copy, in the rocket's axes and as
+/// [`shape`] has them: for a mesh of the same shape.
+pub(super) fn placed(
+    model: &EvaluatedModel,
+    id: &str,
+    taken: Taken,
+) -> Result<Vec<Node>, SolidError> {
+    let (ctx, c) = the(model, id)?;
+    let part = produce(&ctx, c)?;
+    let mut out = Vec::new();
+    for k in 0..part.bodies.len() {
+        for i in 0..part.instances.len() {
+            let Some(whole) = part.body_at(k, i) else {
+                continue;
+            };
+            let (tree, _) = apply_cuts(&ctx, c, whole)?;
+            out.push(match taken {
+                Taken::Cuts => tree,
+                Taken::CutsAndSlots => apply_tab_slots(&ctx, c, tree, 0.0, &[])?.0,
+            });
+        }
+    }
+    Ok(out)
+}
+
 fn the<'m>(
     model: &'m EvaluatedModel,
     id: &str,

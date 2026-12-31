@@ -326,6 +326,7 @@ fn exit_for_tests(var: &str, tool: &str) {
 /// Commands of the desktop app that are no agent's: they are in no
 /// `tools/list`, and a call Lecturn proxied finds them unknown.
 const APP_COMMANDS: &[&str] = &[
+    "component_faces",
     "part_draft",
     "part_sketch",
     "snapshot_list",

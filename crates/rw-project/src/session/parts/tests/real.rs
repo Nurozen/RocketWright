@@ -1106,3 +1106,48 @@ fn parts_of_an_older_kernel_are_compared_and_kept() {
     }
     assert_eq!((disk(&d), steps(&s).len()), was);
 }
+
+#[test]
+fn the_faces_of_the_rockets_own_components_can_be_picked() {
+    use super::faces::{drawn, faces_of};
+    let mut whole = std::collections::BTreeSet::new();
+    for fixture in ["night-launch-with-sled", "printable-kit"] {
+        let Some((_d, mut s)) = with_kernel("rk-faces", fixture, &[]) else {
+            return;
+        };
+        let solid = |c: &&rw_model::EvalComponent| {
+            let kind = c.shape.component_type();
+            let kind = format!("{kind:?}");
+            !["Part", "Parachute", "Streamer", "ShockCord", "Mass"].contains(&&*kind)
+        };
+        let all: Vec<_> = (s.model.components.iter().filter(solid))
+            .map(|c| (c.id.clone(), format!("{:?}", c.shape.component_type())))
+            .collect();
+        for (id, kind) in all {
+            let out = faces_of(&mut s, &id).unwrap();
+            assert_eq!(out.note, None, "{id}");
+            let mesh = drawn(&s, &out);
+            let not: Vec<_> = (out.faces.iter().filter(|f| !f.drawn))
+                .map(|f| f.name.as_str())
+                .collect();
+            if id == "fins_airfoil" {
+                // The two sides of an airfoil run into each other at its nose.
+                assert!(not.iter().all(|n| n.starts_with("outline")), "{not:?}");
+                assert_eq!((out.faces.len(), mesh.faces.len(), not.len()), (15, 12, 6));
+                continue;
+            }
+            assert_eq!(not, [""; 0], "{id} of {fixture}");
+            assert_eq!(mesh.faces.len(), out.faces.len(), "{id} of {fixture}");
+            for f in out.faces.iter().filter(|f| f.exact) {
+                let is = |m: &&rw_part::mesh::Face| m.name == f.name;
+                assert_eq!(mesh.faces.iter().filter(is).count(), 1, "{id} {}", f.name);
+            }
+            whole.insert(kind);
+        }
+    }
+    println!("{whole:?}");
+    // A fin with round edges is one of them: its sides are flats.
+    for kind in ["NoseCone", "Transition", "BodyTube", "TrapezoidalFinSet"] {
+        assert!(whole.contains(kind), "{whole:?}");
+    }
+}

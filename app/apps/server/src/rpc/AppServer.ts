@@ -88,7 +88,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partImportBodyArgs, partMeasureArgs, partNamesArgs, partSketchArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { cfdImportArgs, checkFields, componentFacesArgs, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partImportBodyArgs, partMeasureArgs, partNamesArgs, partSketchArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -180,7 +180,7 @@ const SAFE_SEGMENT = /^[A-Za-z0-9._-]+$/;
 /** PNG only: the drawing's SVG could run script if opened as a page on this origin. */
 const RENDER_FILE_RE = /^\/api\/projects\/([^/]+)\/renders\/([^/]+\.png)$/;
 
-/** A mesh of a custom part, named by its hash (`PART_MESH_PATH`). */
+/** A mesh of a custom part, or of a component to pick a face of, named by its hash (`PART_MESH_PATH`). */
 const PART_MESH_RE = /^\/api\/projects\/([^/]+)\/parts\/meshes\/([0-9a-f]{64})$/;
 /** Where the sidecar keeps them (`rw-project`, `cad/meshes.rs`). */
 const PART_MESH_DIR = [".rw", "cache", "parts"] as const;
@@ -764,6 +764,8 @@ export class AppServer {
     "part.measure": (_c, params) => this.hostOf(params).tool<schema.PartMeasureOut>("part_measure", { ...partMeasureArgs(params) }),
 
     "part.names": (_c, params) => this.hostOf(params).tool<schema.PartNamesOut>("part_names", { ...partNamesArgs(params) }),
+
+    "component.faces": (_c, params) => this.hostOf(params).tool<schema.ComponentFacesOut>("component_faces", { ...componentFacesArgs(params) }),
 
     "part.importBody": (_c, params) => {
       const args = partImportBodyArgs(params);

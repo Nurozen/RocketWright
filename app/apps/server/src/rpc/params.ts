@@ -103,6 +103,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
+  "component.faces": { projectId: true, component: true },
   "part.importBody": { projectId: true, path: true, id: true, replace: true, dry_run: true },
   "part.sketch": { projectId: true, part: true, feature: true, sketch: true, drag: true },
   "part.help": { projectId: true, topic: true, topics: true, schema: true },
@@ -488,6 +489,11 @@ export function partMeasureArgs(p: JsonObject): schema.PartMeasureIn {
     out.density_kg_m3 = density;
   }
   return out;
+}
+
+/** `component.faces` params. */
+export function componentFacesArgs(p: JsonObject): schema.ComponentFacesIn {
+  return { component: str(p, "component") };
 }
 
 const PART_NAME_KINDS: readonly schema.PartNameKind[] = ["face", "edge", "vertex", "body", "profile", "frame"];

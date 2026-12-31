@@ -617,6 +617,23 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "component_faces"
+        },
+        "input": {
+          "$ref": "#/$defs/ComponentFacesIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "The faces of one of the rocket's own components and a mesh to pick them on; the app's, for no agent."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_render"
         },
         "input": {
@@ -5954,6 +5971,20 @@
         "to"
       ],
       "description": "Something held by the pointer. A drag goes on from the last answer as long\nas `of` and `from` stay the same."
+    },
+    "ComponentFacesIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "component": {
+          "type": "string",
+          "description": "The component's id. For one that is a custom part, `part_get` and\n`part_names` have this.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        }
+      },
+      "required": [
+        "component"
+      ]
     },
     "PartRenderIn": {
       "type": "object",

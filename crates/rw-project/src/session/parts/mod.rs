@@ -29,6 +29,7 @@ mod body;
 mod check;
 mod edit;
 mod export;
+mod faces;
 mod fill;
 mod find;
 mod flat;
@@ -68,6 +69,7 @@ use crate::cad::cache::PartCache;
 use crate::cad::{CadError, CadErrorCode, CadRole, CadService, api_error};
 use crate::store::{self, TomlStore};
 
+pub use faces::component_faces_shared;
 pub use fill::{PartFiller, fill_parts_shared};
 pub use guard::{Preflight, asked_for_something_else};
 pub use help::part_help;
@@ -282,9 +284,10 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         // What is not checked is in the report.
         Command::DesignCheck(_) => Some(OnFault::Leave),
         Command::PartGet(i) if i.meshes => Some(OnFault::Leave),
-        Command::PartEdit(_) | Command::PartNames(_) | Command::PartMeasure(_) => {
-            Some(OnFault::Refuse)
-        }
+        Command::PartEdit(_)
+        | Command::PartNames(_)
+        | Command::PartMeasure(_)
+        | Command::ComponentFaces(_) => Some(OnFault::Refuse),
         // The file is read, and nothing is built: the parts made with it wait.
         Command::PartImportBody(_) => Some(OnFault::Refuse),
         Command::ExportFile(i) if i.part.is_some() || i.assembly => Some(OnFault::Refuse),

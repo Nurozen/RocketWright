@@ -28,7 +28,7 @@ use super::picture::{Pick, Scene, Shape, Stage, cross, dot, unit};
 use super::{Attempt, OnFault, Session, SharedSession, drive, err, lock, role_of, with_hint};
 
 /// How far the polygons of a round part may be from it, mm.
-const CHORD: f64 = 0.02;
+pub(super) const CHORD: f64 = 0.02;
 /// Segments of a turn, of every round part: tubes that touch then touch all
 /// round.
 const SEGMENTS: u32 = 144;
@@ -440,17 +440,21 @@ fn solids(
     })?;
     let mut out = Vec::new();
     for solid in &plan.solids {
-        let opts = rw_solid::MeshOptions {
-            tolerance_mm: CHORD,
-            segments: SEGMENTS,
-        };
         let mesh = crate::export_parts::guarded(solid, || {
-            rw_solid::mesh::evaluate(&solid.placed(), &opts)
+            rw_solid::mesh::evaluate(&solid.placed(), &options())
         });
         let mesh = mesh.map_err(|e| Some(e.message))?;
         out.push((creased(&mesh, &c.id), c.id.clone()));
     }
     Ok(out)
+}
+
+/// How finely a component is meshed to be looked at.
+pub(super) fn options() -> rw_solid::MeshOptions {
+    rw_solid::MeshOptions {
+        tolerance_mm: CHORD,
+        segments: SEGMENTS,
+    }
 }
 
 /// What `rw-geom` draws of one copy.
@@ -476,6 +480,14 @@ fn one_face(triangles: usize, name: &str) -> Face {
 /// A solid of flat triangles with the normals of the shape it stands for: one
 /// over what is round, and an edge where two sides meet.
 fn creased(m: &MeshSolid, name: &str) -> MeshFile {
+    let mut out = creased_stretches(m);
+    out.faces = vec![one_face(out.triangles.len(), name)];
+    out
+}
+
+/// The same with a face, that has no name yet, for each stretch of triangles no
+/// edge crosses.
+pub(super) fn creased_stretches(m: &MeshSolid) -> MeshFile {
     let sharp = CREASE.to_radians().cos();
     // Twice the area, along the normal: a sliver says little of the direction.
     let flat: Vec<[f64; 3]> = (m.triangles.iter())
@@ -498,6 +510,9 @@ fn creased(m: &MeshSolid, name: &str) -> MeshFile {
     };
     let mut out = MeshFile::default();
     let mut edges: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    // Which stretch each triangle is of: the first of its triangles, by way of
+    // others of it.
+    let mut of: Vec<usize> = (0..m.triangles.len()).collect();
     for (n, t) in m.triangles.iter().enumerate() {
         let first = out.positions.len() as u32;
         for v in t {
@@ -516,7 +531,10 @@ fn creased(m: &MeshSolid, name: &str) -> MeshFile {
             let Some(other) = edges.insert((a.min(b), a.max(b)), n) else {
                 continue;
             };
-            if !smooth(n, other) {
+            if smooth(n, other) {
+                let (a, b) = (first_of(&mut of, n), first_of(&mut of, other));
+                of[a.max(b)] = a.min(b);
+            } else {
                 let ends = [a, b].map(|v| m.positions[v as usize].map(|x| x as f32));
                 out.edges.push(Edge {
                     points: ends.to_vec(),
@@ -525,6 +543,27 @@ fn creased(m: &MeshSolid, name: &str) -> MeshFile {
             }
         }
     }
-    out.faces = vec![one_face(out.triangles.len(), name)];
+    let mut stretches: BTreeMap<usize, Vec<[u32; 3]>> = BTreeMap::new();
+    for (n, t) in out.triangles.iter().enumerate() {
+        stretches.entry(first_of(&mut of, n)).or_default().push(*t);
+    }
+    out.triangles.clear();
+    for t in stretches.into_values() {
+        let from = out.triangles.len() as u32;
+        out.triangles.extend(t);
+        out.faces.push(Face {
+            triangles: from..out.triangles.len() as u32,
+            name: String::new(),
+            label: String::new(),
+        });
+    }
     out
+}
+
+pub(super) fn first_of(of: &mut [usize], mut n: usize) -> usize {
+    while of[n] != n {
+        of[n] = of[of[n]];
+        n = of[n];
+    }
+    n
 }

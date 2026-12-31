@@ -812,6 +812,10 @@ export type Command =
       input: PartSketchIn;
     }
   | {
+      command: "component_faces";
+      input: ComponentFacesIn;
+    }
+  | {
       command: "part_render";
       input: PartRenderIn;
     }
@@ -1007,6 +1011,67 @@ export interface ComponentDims {
   length: number;
   od?: number | null;
   id?: number | null;
+}
+
+export interface ComponentFace {
+  /**
+   * `outer`, `bore`, `fore`; `outer.2` on the second copy. A mount says it
+   * after the component: `airframe.outer`.
+   */
+  name: string;
+  label: string;
+  /**
+   * False: the name may come to mean another face, and nothing may refer to
+   * it.
+   */
+  exact: boolean;
+  /**
+   * `plane`, `cylinder`, ...
+   */
+  shape?: string | null;
+  area_mm2?: number | null;
+  /**
+   * A point on it.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  at_mm?: [number, number, number] | null;
+  /**
+   * Where a part mounted on it goes. Absent for a face nothing can be mounted
+   * on.
+   */
+  frame?: PartFrameOut | null;
+  /**
+   * The mesh has it. False where the mesh does not tell it from a face beside
+   * it: it can then be named and not picked.
+   */
+  drawn: boolean;
+}
+
+export interface ComponentFacesIn {
+  /**
+   * The component's id. For one that is a custom part, `part_get` and
+   * `part_names` have this.
+   */
+  component: string;
+}
+
+/**
+ * Lengths are mm in the rocket's axes: x aft from the nose tip. Every copy of
+ * the component is there, in its place.
+ */
+export interface ComponentFacesOut {
+  component: string;
+  faces: ComponentFace[];
+  /**
+   * The component's mesh, for a program that lets a person pick on it: a file
+   * like those of a custom part's bodies, whose faces have the names here.
+   * `body` is the component. Absent when it could not be made; `note` says
+   * why.
+   */
+  mesh?: PartMesh | null;
+  note?: string | null;
 }
 
 /**
@@ -6737,6 +6802,10 @@ export type Response =
   | {
       command: "part_sketch";
       output: PartSketchOut;
+    }
+  | {
+      command: "component_faces";
+      output: ComponentFacesOut;
     }
   | {
       command: "part_render";

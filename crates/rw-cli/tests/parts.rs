@@ -969,6 +969,7 @@ fn the_app_follows_an_agents_turn_and_can_go_back_before_it() {
 
     let listed = s.rpc.result("tools/list", json!({})).to_string();
     for name in [
+        "component_faces",
         "part_draft",
         "part_sketch",
         "snapshot_list",

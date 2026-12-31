@@ -12,6 +12,7 @@
 pub mod coedit;
 pub mod command;
 pub mod error;
+pub mod faces;
 pub mod fixture;
 pub mod history;
 pub mod oracle;
@@ -28,6 +29,7 @@ pub mod tools;
 pub use coedit::*;
 pub use command::*;
 pub use error::*;
+pub use faces::*;
 pub use fixture::*;
 pub use history::*;
 pub use oracle::*;

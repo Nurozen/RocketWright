@@ -27,6 +27,8 @@ import type { PartWriting, ProjectCopy } from "./coedit.ts";
 import type {
   CfdDataset,
   CfdImportOut,
+  ComponentFacesIn,
+  ComponentFacesOut,
   ComponentRemoveIn,
   EngineDesignOut,
   ExportFileIn,
@@ -313,6 +315,13 @@ export interface RpcMethods {
   /** The sidecar's `part_names`: what can be referred to on a part, each with the feature that made it. */
   "part.names": { params: P & PartNamesIn; result: PartNamesOut };
   /**
+   * The sidecar's `component_faces`: the faces of one of the rocket's own
+   * components, by the names a mount may use, with their frames and a mesh to
+   * pick on (`PART_MESH_PATH`), in the rocket's axes. A custom part has
+   * `part.get` and `part.names`. No tool of an agent's.
+   */
+  "component.faces": { params: P & ComponentFacesIn; result: ComponentFacesOut };
+  /**
    * The sidecar's `part_import_body`: a STEP file of another program into
    * `lib/bodies/`, for a boolean feature to name. Reads any path, as
    * `import.file` does; a file it cannot use is refused with `RW-E079`.
@@ -449,6 +458,7 @@ export const RPC_METHODS = [
   "part.edit",
   "part.measure",
   "part.names",
+  "component.faces",
   "part.importBody",
   "part.sketch",
   "part.help",

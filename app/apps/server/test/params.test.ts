@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import type { JsonObject, RpcMethod } from "@rw/contracts";
 import { RpcFail } from "../src/rpc/errors.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partImportBodyArgs, partMeasureArgs, partNamesArgs, partSketchArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
+import { cfdImportArgs, checkFields, componentFacesArgs, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, libraryQuery, motorSearchArgs, motorShowArgs, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partImportBodyArgs, partMeasureArgs, partNamesArgs, partSketchArgs, projectCreateArgs, renderArgs, thrustcurveFetchQuery, thrustcurveSearchQuery } from "../src/rpc/params.ts";
 
 const projectId = "p1";
 
@@ -26,6 +26,7 @@ const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] =
   ["part.edit", partEditArgs, { projectId, part: "sled", ops: [{ op: "set_param", name: "length", value: "150 mm" }], label: "Longer sled" }],
   ["part.measure", partMeasureArgs, { projectId, part: "sled", a: { edge: [0, 0, 3] }, b: { face: "f2:end" } }],
   ["part.names", partNamesArgs, { projectId, part: "sled", kind: "face", limit: 1000 }],
+  ["component.faces", componentFacesArgs, { projectId, component: "airframe" }],
   ["part.importBody", partImportBodyArgs, { projectId, path: "~/battery.step", id: "battery", replace: true, dry_run: true }],
   ["part.sketch", partSketchArgs, { projectId, part: "sled", feature: "f1", sketch: { on: { plane: "xy" } }, drag: { of: "p1", to: [1, 2] } }],
   ["part.help", partHelpArgs, { projectId, topic: "fillet" }],

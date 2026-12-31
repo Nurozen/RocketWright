@@ -6,6 +6,7 @@
 mod assembly;
 mod bodies;
 mod commands;
+mod faces;
 mod fonts;
 mod looks;
 mod mounts;

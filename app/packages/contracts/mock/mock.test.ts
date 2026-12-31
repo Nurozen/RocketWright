@@ -128,6 +128,7 @@ describe("mock RPC: every method", () => {
     expect((await call("part.edit", { ...P, part: "shroud", ops: [{ op: "set_param", name: "height", value: "24 mm" }] })).applied).toBe(true);
     expect((await call("part.measure", { ...P, part: "shroud" })).part).toBe("shroud");
     expect((await call("part.names", { ...P, part: "shroud" })).names.length).toBeGreaterThan(0);
+    expect((await call("component.faces", { ...P, component: "airframe" })).component).toBe("airframe");
     expect((await call("part.importBody", { ...P, path: "/elsewhere/battery.step", id: "battery" })).body_count).toBe(1);
     expect((await call("part.sketch", { ...P, part: "shroud", feature: "f1" })).solved.status).toBe("full");
     expect((await call("part.help", P)).summary).not.toBe("");

@@ -243,6 +243,15 @@ the next event. `Session::fill_parts` does one round in place.
   keeps the last question, so a frame of a drag costs no evaluation of the
   document. A frame waits for nobody: one that a newer one overtakes is a
   `conflict`. `more` in the answer means that the same request goes further.
+- **`component_faces`** (`faces.rs`) is what the app needs to let a person pick a
+  face of a tube, a fin or another of the rocket's own components: the names a
+  mount may use, their frames, and a mesh whose faces have those names. It too
+  is the app's alone. The worker names the faces and says where a point of each
+  is, but sends no mesh of a component, so the mesh is `rw-solid`'s of the same
+  shape, split where it has edges and where a flat runs into a round. A piece
+  gets the name of the one face that has its point there and the same area;
+  otherwise it has none, and the face says `drawn: false`. The two sides of an
+  airfoil are such faces.
 - **What a person has to agree to** (`guard.rs`): a call that deletes a part, or
   more than half of its features, or restores a version without them. A command
   cannot raise a prompt, so the MCP server asks `Session::preflight` first,

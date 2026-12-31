@@ -222,7 +222,7 @@ fn measure_faces(
             && store.lock().face(&u.component, &u.face, &u.key).is_none()
     }) {
         seen.insert(u.clone());
-        let Some(shape) = face_shape(store.lock(), rocket, &u) else {
+        let Some(shape) = component_shape(store.lock(), rocket, &u.component) else {
             continue;
         };
         let frame = match measured(shape, kernel) {
@@ -257,16 +257,20 @@ fn measure_faces(
     Ok(())
 }
 
-/// The component a face is on, in the axes a row of `[[faces]]` is told in.
-/// `None` when it has no solid.
-fn face_shape(lock: &PartLock, rocket: &Rocket, u: &FaceUse) -> Option<ComponentShape> {
-    let axes = shapes::motion(&rocket.axes_of(&u.component)?);
+/// The component `id`, in the axes a row of `[[faces]]` is told in. `None` when
+/// it has no solid.
+pub(super) fn component_shape(
+    lock: &PartLock,
+    rocket: &Rocket,
+    id: &str,
+) -> Option<ComponentShape> {
+    let axes = shapes::motion(&rocket.axes_of(id)?);
     let model = rocket.model(lock);
-    let x = (model.components.iter().find(|c| c.id == u.component))?.x_fore;
+    let x = (model.components.iter().find(|c| c.id == id))?.x_fore;
     let along = [[1.0, 0.0, 0.0, x * 1000.0], STAY[1], STAY[2]];
     let to = shapes::settled(&compose(&shapes::back(&axes), &along));
     let model = shapes::from_station(model, x);
-    shapes::shape(&model, &u.component, &to, Taken::Cuts).ok()
+    shapes::shape(&model, id, &to, Taken::Cuts).ok()
 }
 
 fn measured(
@@ -296,7 +300,7 @@ pub(super) fn no_such_face(
     if lock.face(&u.component, &u.face, &u.key).is_some() {
         return None;
     }
-    let Some(shape) = face_shape(lock, rocket, u) else {
+    let Some(shape) = component_shape(lock, rocket, &u.component) else {
         let c = &u.component;
         return Some(format!("`{c}` has no solid, so it has no face to mount on"));
     };
