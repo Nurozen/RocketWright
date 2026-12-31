@@ -19,6 +19,15 @@ fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/research-vehicle")
 }
 
+/// What the page can work out of a session's report. The solid checks are the
+/// kernel's, which the page does not have: it takes them from the sidecar's
+/// report when that arrives, and its own evaluation carries none.
+fn page_report(s: &Session) -> rw_check::CheckReport {
+    let mut report = s.report().clone();
+    report.solids = None;
+    report
+}
+
 fn files_json(s: &Session) -> String {
     serde_json::to_string(&s.files().files).unwrap()
 }
@@ -89,7 +98,7 @@ fn custom_parts_read_alike() {
         let files = files_json(s);
         let got = rw_wasm::api::apply_and_eval(&files, "[]").unwrap();
         assert_eq!(&got.evaluated, s.model());
-        assert_eq!(&got.check, s.report());
+        assert_eq!(got.check, page_report(s));
         assert!(got.check.inputs.contains_key(PART_LOCK));
         assert!(!got.check.inputs.contains_key("parts/sled.part.toml"));
         assert_eq!(&rw_wasm::api::eval_model(&files).unwrap(), s.model());
@@ -191,7 +200,7 @@ attach = { to = "sled_a.aft", at = "fore" }
         let files = files_json(s);
         let got = rw_wasm::api::apply_and_eval(&files, "[]").unwrap();
         assert_eq!(&got.evaluated, s.model());
-        assert_eq!(&got.check, s.report());
+        assert_eq!(got.check, page_report(s));
         assert_eq!(got.evaluated.model_hash, s.model().model_hash);
         got
     };
@@ -295,7 +304,7 @@ mount = { on = { component = "airframe", face = "s1/aft", label = "Aft end" }, t
     let alike = |s: &Session| {
         let got = rw_wasm::api::apply_and_eval(&files_json(s), "[]").unwrap();
         assert_eq!(&got.evaluated, s.model());
-        assert_eq!(&got.check, s.report());
+        assert_eq!(got.check, page_report(s));
         got.evaluated
     };
     let s = Session::open(d.path(), SessionOptions::writer()).unwrap();

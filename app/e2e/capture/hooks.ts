@@ -7,7 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BrokerArgs, JsonObject, JsonValue, Mention, RpcMethod, RpcParams, RpcResult, RwRef, TestHookOp, ThreadBinding } from "../../packages/contracts/src/index.ts";
+import type { BrokerArgs, HistoryStep, JsonObject, JsonValue, Mention, RpcMethod, RpcParams, RpcResult, RwRef, TestHookOp, ThreadBinding, WithPartSteps } from "../../packages/contracts/src/index.ts";
 import { RpcClient } from "../../apps/web/src/state/rpc.ts";
 import { REPO_ROOT } from "../bar/paths.ts";
 import type { PageLike } from "../regions.ts";
@@ -170,6 +170,21 @@ async function connect(rpcUrl: string | null): Promise<{ client: RpcClient; proj
     throw new Error("capture: the server has no open project");
   }
   return { client, projectId };
+}
+
+/** As much of a step as a drive holds a canned thread to. */
+export type HistoryStepLike = Pick<HistoryStep, "seq" | "title" | "origin"> & WithPartSteps;
+
+/** The project's history as recorded, and whether the tests' stand-in made up the numbers of `part`. */
+export async function readRecorded(rpcUrl: string | null, part: string): Promise<{ steps: readonly HistoryStepLike[]; standIn: boolean }> {
+  const { client, projectId } = await connect(rpcUrl);
+  try {
+    const { snapshot } = await client.call("project.subscribe", { projectId });
+    const { warnings } = await client.call("part.get", { projectId, part });
+    return { steps: snapshot.history.steps, standIn: (warnings ?? []).some((w) => w.includes("stand-in")) };
+  } finally {
+    client.close();
+  }
 }
 
 /** What `seedEmbedThreads` needs: a way to import a bundle and open its last thread. */

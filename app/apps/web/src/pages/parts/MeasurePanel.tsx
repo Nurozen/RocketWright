@@ -96,7 +96,7 @@ export function MeasurePanel({ store, ui, entry, model }: { store: AppStore; ui:
   }, [store, key]);
 
   const out = answer !== null && answer.key === key ? answer.out : null;
-  const words = (t: Topo): string => (model === null ? "" : inUnits(model.words.of(t).text, units));
+  const words = (t: Topo): string => (model === null ? "" : inUnits(model.words.full(t), units));
   const mass = manifestDisplayUnits(manifest)["mass"];
   const at = a?.kind === "vertex" && b === undefined ? model?.bodies.find((x) => x.body === a.body)?.mesh.vertices[a.index]?.position : undefined;
 

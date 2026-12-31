@@ -48,6 +48,7 @@ pub(super) fn length(value: &str) -> LockedParam {
 /// A part with one parameter that reads the rocket, and one feature that does.
 pub(super) fn sled() -> LockedPart {
     LockedPart {
+        name: "Electronics \"sled\"".into(),
         document: "d".repeat(64),
         record: "e".repeat(64),
         uses: vec!["c.body.id".into()],
@@ -144,6 +145,8 @@ fn the_file_reads_back_and_is_one_text() {
     assert!(text.starts_with(HEADER), "{text}");
     assert!(text.contains("\n[parts.sled]\n"), "{text}");
     assert!(text.contains("\nvolume = 1.25e-5\n"), "{text}");
+    // A part without a name has no line for it: an older lock is still one text.
+    assert!(text.contains("\n[parts.tube]\ndocument"), "{text}");
     assert!(
         text.contains("\n\"params.length\" = \"0.02 m\"\n"),
         "{text}"

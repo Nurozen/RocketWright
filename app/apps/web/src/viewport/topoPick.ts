@@ -513,20 +513,23 @@ export function anchorOf(mesh: PartMeshFile, t: Topo): { point: THREE.Vector3; n
 const ON_EDGE_MM = 0.2;
 
 /** The edge through a point of the part, by its lasting name. */
-export function edgeAt(bodies: readonly TopoBody[], at: readonly [number, number, number]): string | null {
+export const edgeAt = (bodies: readonly TopoBody[], at: readonly [number, number, number]): string | null => edgeOf(bodies, at)?.name ?? null;
+
+/** The edge with a lasting name through a point of the part. */
+export function edgeOf(bodies: readonly TopoBody[], at: readonly [number, number, number]): Topo | null {
   const p = new THREE.Vector3(...at);
   const line = new THREE.Line3();
   const near = new THREE.Vector3();
-  let best: { name: string; d: number } | null = null;
-  for (const { mesh } of bodies)
-    for (const e of mesh.edges) {
+  let best: { topo: Topo; d: number } | null = null;
+  for (const { body, mesh } of bodies)
+    for (const [index, e] of mesh.edges.entries()) {
       if (e.name === "") continue;
       for (let i = 3; i < e.points.length; i += 3) {
         line.start.fromArray(e.points as unknown as number[], i - 3);
         line.end.fromArray(e.points as unknown as number[], i);
         const d = line.closestPointToPoint(p, true, near).distanceTo(p);
-        if (d < (best?.d ?? ON_EDGE_MM)) best = { name: e.name, d };
+        if (d < (best?.d ?? ON_EDGE_MM)) best = { topo: { kind: "edge", body, index, name: e.name }, d };
       }
     }
-  return best?.name ?? null;
+  return best?.topo ?? null;
 }

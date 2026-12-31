@@ -38,6 +38,43 @@ describe("topoWords", () => {
   });
 });
 
+/** One body of several blocks, each a feature's; blocks of one name are one feature's. */
+function join(...blocks: [string, readonly number[], readonly number[]][]): PartMeshFile {
+  const out = { positions: [] as number[], normals: [] as number[], triangles: [] as number[], faces: [] as PartMeshFile["faces"], edges: [] as PartMeshFile["edges"], vertices: [] as PartMeshFile["vertices"] };
+  blocks.forEach(([name, min, max], i) => {
+    const { mesh } = boxMesh(min, max, name);
+    const [v, t] = [out.positions.length / 3, out.triangles.length / 3];
+    out.positions.push(...mesh.positions);
+    out.normals.push(...mesh.normals);
+    out.triangles.push(...[...mesh.triangles].map((k) => k + v));
+    out.faces.push(...mesh.faces.map((f) => ({ ...f, name: `${i}/${f.name}`, firstTriangle: f.firstTriangle + t })));
+    out.edges.push(...mesh.edges.map((e) => ({ ...e, name: `${i}/${e.name}` })));
+    out.vertices.push(...mesh.vertices.map((x) => ({ ...x, name: `${i}/${x.name}` })));
+  });
+  return { ...out, positions: new Float32Array(out.positions), normals: new Float32Array(out.normals), triangles: new Uint32Array(out.triangles) };
+}
+
+describe("a wall", () => {
+  const mesh = join(["Plate", [0, -29, -3], [150, 29, 0]], ["Walls", [78, -20, 0], [148, -18, 20]], ["Walls", [78, 18, 0], [148, 20, 20]]);
+  const words = topoWords([{ body: "f1", mesh }], { features: [{ id: "f1", name: "Plate" }, { id: "f2", name: "Walls" }], bodyName: () => "Plate" });
+  const face = (name: string) => ({ kind: "face", body: "f1", index: mesh.faces.findIndex((f) => f.name === name), name }) as const;
+  const edge = (name: string) => ({ kind: "edge", body: "f1", index: mesh.edges.findIndex((e) => e.name === name), name }) as const;
+
+  it("has an outer and an inner side by where it stands on the part, whichever way it looks", () => {
+    expect(["1/Walls/y0", "1/Walls/y1", "2/Walls/y0", "2/Walls/y1", "1/Walls/x1", "1/Walls/z1"].map((n) => words.of(face(n)).text)).toEqual(["Walls · outer face", "Walls · inner face", "Walls · inner face", "Walls · outer face", "Walls · end face", "Walls · top face"]);
+    // A plate is none, however thin it lies.
+    expect(words.of(face("0/Plate/y0")).text).toBe("Plate · front face");
+    expect(words.of(edge("1/Walls/ex01")).text).toBe("Walls · top outer edge");
+  });
+
+  it("is told from its twin in a list, and gives its thickness to what is wrong at its edge", () => {
+    expect([edge("1/Walls/ex01"), edge("2/Walls/ex11")].map(words.full)).toEqual(["Walls · top outer edge, −Y side", "Walls · top outer edge, +Y side"]);
+    expect(words.full(face("0/Plate/z1"))).toBe("Plate · top face");
+    expect(words.wallAt([100, -20, 20])).toMatchObject({ feature: "Walls", thick: 2, which: "−Y side" });
+    expect(words.wallAt([10, -29, 0])).toBeNull();
+  });
+});
+
 describe("the feature that made it", () => {
   it("is the pattern for a copy, once the session has said so", () => {
     const { mesh } = boxMesh([0, 0, 0], [1, 1, 1], "Post");

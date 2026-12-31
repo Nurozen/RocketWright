@@ -36,7 +36,7 @@ test("hover names and colours what is under the pointer, clicks and boxes pick i
   const picking = page.getByTestId("parts.picking");
 
   // A face, an edge and a corner each light up under the pointer, with words and never a stored name.
-  const face = await inSight(page, "face", real ? /^Battery walls · front face$/ : /./);
+  const face = await inSight(page, "face", real ? /^Battery walls · outer face$/ : /./);
   expect(teal(await colourAt(page, face.at))).toBe(false);
   await page.mouse.move(face.at.x, face.at.y);
   await expect(tip(page)).toHaveText(face.words);
@@ -107,7 +107,7 @@ test("hover names and colours what is under the pointer, clicks and boxes pick i
   expect(await drag(12, -12)).toBeGreaterThan(inside);
 
   // O steps through what lies behind.
-  const again = await inSight(page, "face", real ? /^Battery walls · front face$/ : /./);
+  const again = await inSight(page, "face", real ? /^Battery walls · outer face$/ : /./);
   await page.mouse.move(again.at.x, again.at.y);
   await page.keyboard.press("o");
   await expect(page.getByTestId("parts.tip.depth")).toContainText("2 of ");

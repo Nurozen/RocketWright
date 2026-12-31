@@ -15,6 +15,11 @@ describe("why a feature failed", () => {
       text: "Radius 1.5 mm is too large for the faces beside “Slab · top face, right edge”. It builds at 0.9 mm.",
       fix: { field: "radius", value: "0.9 mm" },
     });
+    // Where the page knows the wall, that says more than the edge; beside the field the size is there to be read.
+    expect(explain(TOO_LARGE, { fields: { radius: "1.5 mm" }, near: () => "x", wall: () => ({ name: "Walls", thick: "1.8 mm" }) })).toMatchObject({
+      text: "Radius 1.5 mm is too large for Walls, 1.8 mm thick. It builds at 0.9 mm.",
+      short: "Too large for Walls, 1.8 mm thick. It builds at 0.9 mm.",
+    });
     expect(explain(TOO_LARGE, { fields: { radius: "= params.r" } }).text).toBe("Radius is too large for the faces beside its edges. It builds at 0.9 mm.");
   });
 

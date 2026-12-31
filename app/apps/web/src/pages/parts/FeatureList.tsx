@@ -7,16 +7,43 @@ import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from
 import { Icon } from "../../shell/Icon.tsx";
 import { NO_RAIL_MATCHES } from "../../shell/railSearch.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
-import { Menu } from "../../ui/Menu.tsx";
+import { Menu, MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
+import { restingEnd, restingScroll, useScrollCue } from "../../ui/scrollCue.ts";
 import { useAgentWork } from "./AgentSteps.tsx";
 import { explain } from "./featureText.ts";
 import { barMenu, featureMenu } from "./featureMenu.tsx";
 import { kindIcon, kindLabel, matchingFeatures, type PartDoc, type PartFeature } from "./model.ts";
+import { startable } from "./PartsToolbar.tsx";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
 import { useRowDrag } from "./useRowDrag.ts";
 
 /** The bar, where a feature's id is expected; no feature has it. */
 const BAR = "bar";
+
+/** Scrolls the list to show `row` whole, clear of the bar, with a whole row first. */
+function bring(list: HTMLElement | null, row: HTMLElement | null | undefined): void {
+  if (list === null || row == null) return;
+  const bar = list.querySelector<HTMLElement>(".rw-rollback");
+  // The bar stays at the edge it would have left by.
+  const covered = bar === null ? 0 : bar.offsetHeight + 8;
+  const before = bar !== null && (row.compareDocumentPosition(bar) & Node.DOCUMENT_POSITION_PRECEDING) !== 0;
+  const to = restingScroll({ at: list.scrollTop, room: list.clientHeight, starts: rowStarts(list), top: row.offsetTop, bottom: row.offsetTop + row.offsetHeight, edge: before ? { top: covered, bottom: 0 } : { top: 0, bottom: covered } });
+  if (to !== list.scrollTop) list.scrollTop = to;
+}
+
+const rowStarts = (list: HTMLElement): number[] => [...list.querySelectorAll<HTMLElement>(".rw-feature-row")].map((r) => r.offsetTop);
+
+/** The list's end is made to rest on a whole row too, and the bar says where it belongs while it waits at an edge. */
+function settle(list: HTMLElement): void {
+  const pad = Number.parseFloat(list.style.getPropertyValue("--rw-rest") || "0");
+  const to = restingEnd({ room: list.clientHeight, all: list.scrollHeight - pad, starts: rowStarts(list) });
+  if (to !== pad) list.style.setProperty("--rw-rest", `${to}px`);
+  const bar = list.querySelector<HTMLElement>(".rw-rollback");
+  if (bar === null) return;
+  const [before, after] = [bar.previousElementSibling, bar.nextElementSibling] as [HTMLElement | null, HTMLElement | null];
+  const away = (before !== null && bar.offsetTop < before.offsetTop + before.offsetHeight) || (after !== null && bar.offsetTop + bar.offsetHeight > after.offsetTop);
+  bar.toggleAttribute("data-away", away);
+}
 
 /** Why a feature failed, for a person. */
 export const failure = (f: PartFeature, doc: PartDoc): string => explain(f, { fields: f.fields ?? {} }, doc).text;
@@ -24,6 +51,8 @@ export const failure = (f: PartFeature, doc: PartDoc): string => explain(f, { fi
 export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStore; ui: PartsUi; doc: PartDoc | null; folded: boolean; onFold: (folded: boolean) => void }) {
   const selected = useAppState(store, (s) => s.parts.feature);
   const dialog = useAppState(store, (s) => s.parts.dialog);
+  const kinds = useAppState(store, (s) => s.parts.kinds);
+  const busy = useAppState(store, (s) => s.parts.busy);
   const bar = useAppState(store, (s) => s.parts.bar);
   const rolling = useAppState(store, (s) => s.parts.rolling);
   const { madeBy, overBy, renaming } = usePartsUi(ui);
@@ -42,26 +71,23 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
   const rows = useRef(new Map<string, HTMLLIElement>());
   const parts = () => store.getState().parts;
 
-  // What made the pick shows, wherever the list had been scrolled to.
-  useEffect(() => {
-    if (dialog !== null) return;
-    const row = madeBy.length === 0 ? undefined : rows.current.get(madeBy.at(-1)!);
-    row?.scrollIntoView?.({ block: "nearest" });
-  }, [madeBy]);
+  useScrollCue(list, "y", settle);
   useEffect(() => {
     if (selected !== null) setBarChosen(false);
   }, [selected]);
-  // While a dialog is open its own feature shows instead, however much room the dialog leaves the list.
-  const about = dialog === null ? null : (dialog.feature ?? "");
+  // The row that matters is in sight, wherever the list had been scrolled to and whatever room it has:
+  // an open dialog's feature, else what made the thing under the pointer, else what made the pick.
+  const about = dialog !== null ? (dialog.feature ?? "") : (overBy ?? madeBy.at(-1) ?? null);
+  const inDialog = dialog !== null;
   useEffect(() => {
     const el = list.current;
     if (about === null || el === null) return;
-    const show = () => el.querySelector('[data-editing="true"], [data-draft="true"]')?.scrollIntoView?.({ block: "nearest" });
+    const show = () => bring(el, inDialog ? el.querySelector<HTMLElement>('[data-editing="true"], [data-draft="true"]') : rows.current.get(about));
     show();
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(show);
     ro?.observe(el);
     return () => ro?.disconnect();
-  }, [about]);
+  }, [about, inDialog]);
 
   /** How many features stand above the bar. While a dialog is open the part is shown up to its feature, and while that is out of date, whole. */
   const above = dialog?.stale === true ? features.length : dialog !== null && dialog.feature !== null ? features.findIndex((f) => f.id === dialog.feature) + 1 : bar === null ? features.length : features.findIndex((f) => f.id === bar) + 1;
@@ -130,9 +156,9 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
     if (of !== BAR) select(of);
     setMenu({ x: e.clientX, y: e.clientY, of });
   };
-  const barName = bar === null ? "at the end" : bar === "" ? "before the first feature" : `after ${features.find((f) => f.id === bar)?.name ?? ""}`;
+  const barName = above >= features.length ? "at the end" : above === 0 ? "before the first feature" : `after ${features[above - 1]!.name}`;
   const barRow =
-    folded || !whole || features.length === 0 || dialog !== null ? null : (
+    folded || !whole || features.length === 0 ? null : (
       <li
         key={BAR}
         className="rw-rollback"
@@ -141,21 +167,23 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
         aria-label={`Rollback bar, ${barName}. Up and down arrows move it.`}
         aria-selected={barChosen}
         aria-busy={rolling ? true : undefined}
-        tabIndex={0}
+        aria-disabled={inDialog ? true : undefined}
+        tabIndex={inDialog ? -1 : 0}
         data-testid="parts.rollback"
         data-after={bar ?? undefined}
         data-dragging={drag?.what === BAR ? "true" : undefined}
-        title="Drag to see the part as it stood earlier"
-        onPointerDown={(e) => start(BAR, e)}
+        title={inDialog ? `Accept or cancel ${dialog!.name} first` : "Drag to see the part as it stood earlier"}
+        onPointerDown={(e) => !inDialog && start(BAR, e)}
         onClick={() => {
-          if (dragged()) return;
+          if (inDialog || dragged()) return;
           select(null);
           setBarChosen(true);
         }}
-        onFocus={() => setBarChosen(true)}
+        onFocus={() => !inDialog && setBarChosen(true)}
         onBlur={() => setBarChosen(false)}
         onContextMenu={(e) => onMenu(e, BAR)}
         onKeyDown={(e) => {
+          if (inDialog) return;
           const to = e.key === "ArrowUp" ? above - 1 : e.key === "ArrowDown" ? above + 1 : e.key === "Home" ? 0 : e.key === "End" ? features.length : null;
           if (to !== null) {
             e.preventDefault();
@@ -168,7 +196,9 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
         }}
       >
         <Icon name="grip" size={16} />
-        <span>Rollback</span>
+        <span>
+          Rollback<span className="rw-rollback__where">{` · ${barName}`}</span>
+        </span>
         {rolling && <Icon name="spinner" size={14} className="rw-spin" />}
       </li>
     );
@@ -179,9 +209,9 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
     stood.current = bar;
     const row = list.current?.querySelector<HTMLElement>('[data-testid="parts.rollback"]');
     if (barChosen) row?.focus();
-    // With the first of the features it hides, so it is seen that it hides some.
-    row?.nextElementSibling?.scrollIntoView?.({ block: "nearest" });
-    row?.scrollIntoView?.({ block: "nearest" });
+    // Between the last feature it shows and the first it hides, so it is seen that it hides some.
+    bring(list.current, row?.nextElementSibling as HTMLElement | null);
+    bring(list.current, row?.previousElementSibling as HTMLElement | null);
   }, [bar]);
 
   const menuOf = menu === null || menu.of === BAR ? null : (features.find((f) => f.id === menu.of) ?? null);
@@ -216,6 +246,9 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
             <button type="button" className="rw-icon-button" data-testid="parts.features.filter" aria-label="Filter features" title="Filter features" aria-pressed={query !== null} onClick={() => setQuery((q) => (q === null ? "" : null))}>
               <Icon name="filter" size={18} />
             </button>
+            <MenuButton label="New feature" testId="parts.features.new" className="rw-icon-button" items={startable((kinds ?? []).map((k) => k.name)).map((k): MenuEntry => ({ id: k, label: kindLabel(k), icon: <Icon name={kindIcon(k)} size={18} />, disabled: doc === null || busy || dialog !== null, onSelect: () => void store.getState().parts.newFeature(k) }))}>
+              <Icon name="plus" size={18} />
+            </MenuButton>
           </>
         )}
         <button type="button" className="rw-icon-button" data-testid="parts.fold" aria-label={folded ? "Unfold the panels" : "Fold the panels"} title={folded ? "Unfold the panels" : "Fold the panels"} aria-expanded={!folded} onClick={() => onFold(!folded)}>
@@ -224,8 +257,8 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
       </div>
       {!folded && query !== null && <input className="rw-rail__search" type="search" placeholder="Filter features" aria-label="Filter features by name or kind" data-testid="parts.features.query" value={query} autoFocus onChange={(e) => setQuery(e.currentTarget.value)} />}
       <ul ref={list} className="rw-list rw-parts-rail__list" role="listbox" aria-label="Features" data-testid="parts.features.list" data-dragging={drag !== null ? "true" : undefined}>
-        {above === 0 && barRow}
         {above === 0 && draftRow}
+        {above === 0 && barRow}
         {shown.flatMap((f, i) => {
           const at = features.indexOf(f);
           const rolled = at >= above;
@@ -277,11 +310,11 @@ export function FeatureList({ store, ui, doc, folded, onFold }: { store: AppStor
               {!folded && mark !== undefined && <Icon name="agent" size={16} className="rw-feature-row__agent" />}
             </li>
           );
-          return at === above - 1 ? [row, barRow, draftRow] : [row];
+          return at === above - 1 ? [row, draftRow, barRow] : [row];
         })}
       </ul>
       {!folded && doc !== null && features.length === 0 && dialog === null && <p className="rw-rail__empty">No features yet.</p>}
-      {!folded && marks.size > 0 && (
+      {!folded && marks.size > 0 && dialog === null && (
         <p className="rw-parts-rail__legend" data-testid="parts.features.legend">
           <Icon name="agent" size={16} className="rw-feature-row__agent" />
           {[...marks.values()].includes("changed") ? "Made or changed by agent" : "Made by agent"}

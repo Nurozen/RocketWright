@@ -106,8 +106,8 @@ pub struct SessionOptions {
     pub cad: Arc<dyn CadService>,
     /// The queue simulations run on (shared with the caller to wait on jobs).
     pub jobs: JobQueue,
-    /// Title of the snapshot step recorded on open (default: `Initial
-    /// snapshot` for a project without history, else `External edit`).
+    /// Title of the snapshot step recorded on open (default:
+    /// `Project opened` for a project without history, else `External edit`).
     pub snapshot_title: Option<String>,
     /// Origin of that snapshot step (default: `watcher`, an edit made while
     /// no owner ran; `rw init` / `project_create` pass their caller's).
@@ -481,7 +481,7 @@ impl Session {
                 .is_some_and(|h| h.head().ok().flatten().is_none());
             let title = match snapshot_title {
                 Some(t) => t,
-                None if first => "Initial snapshot".to_string(),
+                None if first => "Project opened".to_string(),
                 None => "External edit".to_string(),
             };
             let ctx = CallCtx {

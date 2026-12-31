@@ -54,6 +54,26 @@ fn a_part_goes_in_with_its_values_built_in_one_step() {
     assert_eq!(held(&s, "spare")["document"], "a");
 }
 
+/// The name is the document's for as long as the component has none: a part that
+/// is renamed later takes the rocket's row with it.
+#[test]
+fn a_placed_part_goes_by_its_documents_name() {
+    let (_d, _cad, mut s) = project("pp-name", &[("a", plain("10 mm"))]);
+    let name = |s: &Session, id: &str| {
+        let c = s.model.components.iter().find(|c| c.id == id).unwrap();
+        c.name.clone()
+    };
+    let doc = s.document("a").unwrap().name.clone();
+    assert_ne!(doc, "bay");
+    let i = json!({ "part": "a", "id": "bay", "mass": "5 g", "attach": { "to": "body.fore", "at": "fore" } });
+    place(&mut s, i).unwrap();
+    assert_eq!(name(&s, "bay"), doc);
+    assert_eq!(held(&s, "bay")["name"], Value::Null, "it is not written");
+    let ops = json!([{ "op": "describe_part", "name": "Electronics sled" }]);
+    super::commands::done(&mut s, "a", ops);
+    assert_eq!(name(&s, "bay"), "Electronics sled");
+}
+
 /// A project that has just been copied has no rows, and a command of the CLI has
 /// no filler beside it: what is placed is built with the edit all the same.
 #[test]

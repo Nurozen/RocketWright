@@ -400,6 +400,7 @@ impl PartDoc {
         uses.sort();
         uses.dedup();
         LockedPart {
+            name: self.name.clone(),
             document: self.content_hash(),
             record: self.record_hash(),
             uses,

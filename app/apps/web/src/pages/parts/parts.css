@@ -20,6 +20,10 @@
   border-bottom: var(--rw-hairline) solid var(--rw-line);
 }
 
+.rw-part-docs__strip {
+  flex: 0 1 auto;
+}
+
 .rw-part-docs__tabs {
   display: flex;
   flex: 0 1 auto;
@@ -262,6 +266,20 @@
   line-height: 18px;
 }
 
+.rw-part-view__why {
+  padding: 6px 12px 6px 10px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+  color: var(--rw-text-primary);
+}
+
+.rw-part-view__build {
+  flex: none;
+  margin: -4px 0;
+  pointer-events: auto;
+}
+
 .rw-part-view__note[data-tone="danger"] {
   color: var(--rw-danger);
 }
@@ -338,6 +356,13 @@
   font: var(--rw-font-weight-strong) 12px var(--rw-font-sans);
 }
 
+/* In the corner, where a part in view leaves room. */
+.rw-part-view > .rw-menu-button {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+}
+
 .rw-view-cube__menu {
   display: inline-flex;
   align-items: center;
@@ -350,6 +375,10 @@
   color: var(--rw-text-secondary);
   font: inherit;
   cursor: pointer;
+}
+
+.rw-part-view:has(> .rw-section-bar) > .rw-menu-button {
+  bottom: 64px;
 }
 
 .rw-view-cube__menu:hover,
@@ -374,15 +403,82 @@
   min-height: 130px;
 }
 
+/* Beside the parameters the list gives up height down to six rows; then they do. */
+.rw-parts-rail__features:has(+ .rw-parts-rail__params) {
+  flex-shrink: 1000;
+  min-height: min(280px, 62%);
+}
+
 .rw-parts-rail__features .rw-rail__nav-head {
   flex: none;
 }
 
+.rw-feature-dialog + .rw-parts-rail__features {
+  min-height: 168px;
+}
+
+.rw-feature-dialog + .rw-parts-rail__features .rw-rail__nav-head {
+  min-height: 38px;
+}
+
 .rw-parts-rail__list {
+  position: relative;
   flex: 0 1 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-snap-type: y proximity;
+}
+
+/* Dragging scrolls it by a few px at a time. */
+.rw-parts-rail__list[data-dragging="true"] {
+  scroll-snap-type: none;
+}
+
+.rw-parts-rail__list > .rw-feature-row {
+  scroll-snap-align: start;
+}
+
+/* A list with more in it than it shows: a bar beside the rows, and a shade at the end that hides some. */
+.rw-parts-rail__list::-webkit-scrollbar,
+.rw-parts-rail__params::-webkit-scrollbar {
+  width: 6px;
+}
+
+.rw-parts-rail__list::-webkit-scrollbar-thumb,
+.rw-parts-rail__params::-webkit-scrollbar-thumb {
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--rw-text-secondary) 45%, transparent);
+}
+
+.rw-parts-rail__list::before,
+.rw-parts-rail__list::after {
+  position: sticky;
+  z-index: 1;
+  display: block;
+  height: 12px;
+  opacity: 0;
+  content: "";
+  pointer-events: none;
+}
+
+.rw-parts-rail__list::before {
+  top: 0;
+  margin-bottom: -12px;
+  background: linear-gradient(color-mix(in srgb, black 45%, transparent), transparent);
+}
+
+.rw-parts-rail__list::after {
+  bottom: 0;
+  height: 26px;
+  /* With the room the list's end needs to rest on a whole row. */
+  margin-top: calc(var(--rw-rest, 0px) - 26px);
+  background: linear-gradient(transparent, var(--rw-bg-canvas));
+}
+
+.rw-parts-rail__list[data-more~="before"]::before,
+.rw-parts-rail__list[data-more~="after"]::after {
+  opacity: 1;
 }
 
 .rw-feature-row {
@@ -437,7 +533,8 @@
 }
 
 .rw-parts-rail__params {
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 118px;
   max-height: 45%;
   overflow-y: auto;
 }
@@ -449,18 +546,10 @@
   table-layout: fixed;
 }
 
-.rw-params__row {
-  border-bottom: var(--rw-hairline) solid var(--rw-line);
-}
-
-.rw-params__row:first-child {
-  border-top: var(--rw-hairline) solid var(--rw-line);
-}
-
 .rw-params__name {
-  width: 56%;
+  width: 50%;
   overflow: hidden;
-  padding: 0;
+  padding: 0 8px 0 0;
   color: var(--rw-text-primary);
   font-weight: var(--rw-font-weight-regular);
   text-align: left;
@@ -475,34 +564,44 @@
   text-align: right;
 }
 
-.rw-params__input {
+.rw-params__box {
   box-sizing: border-box;
-  width: 100%;
-  height: 26px;
-  margin: 3px 0;
-  padding: 0 6px;
-  border: var(--rw-hairline) solid transparent;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  margin: 2px 0;
+  border: var(--rw-hairline) solid var(--rw-line);
   border-radius: var(--rw-radius-sm);
+  background: var(--rw-panel);
+}
+
+.rw-params__box:focus-within {
+  border-color: var(--rw-accent);
+}
+
+.rw-params__row[data-invalid="true"] .rw-params__box {
+  border-color: var(--rw-danger);
+}
+
+.rw-params__input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: 0;
+  outline: none;
   background: none;
   color: var(--rw-text-primary);
   font: inherit;
   font-variant-numeric: tabular-nums;
-  text-align: right;
   text-overflow: ellipsis;
 }
 
-.rw-params__input:hover {
-  border-color: var(--rw-line);
-}
-
-.rw-params__input:focus {
-  border-color: var(--rw-accent);
-  outline: none;
-  background: var(--rw-panel);
-}
-
-.rw-params__row[data-invalid="true"] .rw-params__input {
-  border-color: var(--rw-danger);
+.rw-params__unit {
+  flex: none;
+  padding-right: 8px;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
 }
 
 .rw-params__error {
@@ -611,6 +710,29 @@
 
 .rw-part-picking__tip[data-flip-x="true"][data-flip-y="true"] {
   transform: translate(calc(-100% - 12px), calc(-100% - 12px));
+}
+
+.rw-part-picking__lead {
+  stroke: var(--rw-warning);
+  stroke-width: 1.25;
+}
+
+.rw-part-picking__yours {
+  position: absolute;
+  max-width: 320px;
+  padding: 4px 10px;
+  overflow: hidden;
+  border: var(--rw-hairline) solid var(--rw-warning);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-bg-canvas) 90%, transparent);
+  color: var(--rw-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translate(-10px, -100%);
+}
+
+.rw-part-picking__yours[data-flip-x="true"] {
+  transform: translate(calc(-100% + 10px), -100%);
 }
 
 .rw-part-picking__depth {
@@ -772,6 +894,7 @@
 }
 
 .rw-part-tool {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -802,8 +925,21 @@
 
 .rw-part-tool:is([aria-disabled="true"], :disabled) {
   color: var(--rw-text-secondary);
-  opacity: 0.6;
   cursor: default;
+}
+
+/* Held back, and still to be read. */
+.rw-part-tool:is([aria-disabled="true"], :disabled) > .rw-icon {
+  opacity: 0.6;
+}
+
+/* The agent is who does this one. */
+.rw-part-tool > .rw-part-tool__by.rw-icon {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  color: var(--rw-accent);
+  opacity: 1;
 }
 
 /* The features that made what is picked. */
@@ -905,7 +1041,12 @@
   font: inherit;
 }
 
+/* Always in sight: scrolled past, it waits at the list's edge, over the rows. */
 .rw-rollback {
+  position: sticky;
+  z-index: 2;
+  top: 4px;
+  bottom: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -915,6 +1056,7 @@
   padding: 0 10px;
   border-radius: 13px;
   background: var(--rw-line);
+  box-shadow: 0 0 0 5px var(--rw-bg-canvas);
   color: var(--rw-text-primary);
   font-size: var(--rw-font-size-secondary);
   cursor: grab;
@@ -927,10 +1069,26 @@
 }
 
 .rw-rollback > span:not(.rw-icon) {
+  overflow: hidden;
   margin-right: auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.rw-rollback:hover {
+.rw-rollback__where {
+  color: var(--rw-text-secondary);
+}
+
+.rw-rollback:not([data-away]) .rw-rollback__where {
+  display: none;
+}
+
+.rw-rollback[aria-disabled="true"] {
+  color: var(--rw-text-secondary);
+  cursor: default;
+}
+
+.rw-rollback:hover:not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--rw-line) 70%, var(--rw-text-secondary));
 }
 
@@ -951,8 +1109,8 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  /* The feature list keeps room for its head and two rows. */
-  max-height: calc(100% - 150px);
+  /* The feature list keeps room for its head, two rows and the rollback bar. */
+  max-height: calc(100% - 182px);
   min-height: 0;
   margin: 10px 8px 4px;
   border: 1px solid var(--rw-accent);
@@ -1028,6 +1186,11 @@
   flex: none;
   padding: 6px 12px 8px;
   border-top: var(--rw-hairline) solid var(--rw-line);
+}
+
+/* There are more fields below. */
+.rw-feature-dialog__body[data-more~="after"] + .rw-feature-dialog__foot {
+  box-shadow: 0 -8px 10px -4px color-mix(in srgb, black 55%, transparent);
 }
 
 .rw-feature-dialog__foot .rw-switch {
@@ -1445,6 +1608,7 @@
   gap: 8px;
 }
 
+.rw-agent-extras[data-placement="embed"] > .rw-agent-steps:first-child,
 :not(:empty) + .rw-agent-steps {
   margin-top: 12px;
 }
@@ -1521,6 +1685,85 @@
   margin: 0;
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
+}
+
+.rw-agent-step__picture {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-agent-step__picture > .rw-agent-section__drawing {
+  width: 100%;
+  height: 120px;
+}
+
+.rw-agent-section {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+  padding: 8px 14px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius);
+}
+
+.rw-agent-section > .rw-agent-section__drawing {
+  flex: none;
+  width: 96px;
+  height: 72px;
+}
+
+.rw-agent-section figcaption {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-agent-section__title {
+  color: var(--rw-text-primary);
+  font-size: var(--rw-font-size-body, inherit);
+}
+
+.rw-agent-section__drawing path {
+  fill: none;
+  stroke: var(--rw-text-primary);
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.rw-agent-section__drawing .rw-agent-section__hatch {
+  stroke: color-mix(in srgb, var(--rw-text-secondary) 70%, transparent);
+  stroke-width: 0.75;
+}
+
+.rw-agent-section__drawing .rw-agent-section__own {
+  stroke: var(--rw-accent);
+  stroke-width: 2;
+}
+
+.rw-agent-picked {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--rw-warning);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-warning) 12%, transparent);
+  line-height: 1.4;
+}
+
+.rw-agent-picked > .rw-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--rw-warning);
 }
 
 .rw-part-view__agent {

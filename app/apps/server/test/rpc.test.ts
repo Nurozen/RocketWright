@@ -422,7 +422,7 @@ describe("app server RPC over a real project Session (M1.26 x M1.40 x M1.45)", (
     const check = snapshot.check as unknown as { status: string; mass: { liftoff: number }; stability: { liftoff: number } };
     expect(check.status).toBe("clean");
     expect(check.mass.liftoff).toBeGreaterThan(0.05);
-    expect(snapshot.history.steps.map((s) => s.title)).toEqual(["Initial snapshot"]);
+    expect(snapshot.history.steps.map((s) => s.title)).toEqual(["Project opened"]);
     expect(await c.call("check.run", { projectId: pid })).toEqual(snapshot.check);
 
     const from = since(c);

@@ -229,7 +229,7 @@ describe("surface scripts", () => {
     for (const id of SURFACES) {
       const script = surfaceScript(id, SURFACE_CAPTURE_DIR);
       if (script === null) continue;
-      expect(/\bHooks\.seedOnly\b/.test(readFileSync(script, "utf8")), id).toBe(specs[id].thread !== undefined);
+      expect(/\b(Hooks\.seedOnly|openTold)\(/.test(readFileSync(script, "utf8")), id).toBe(specs[id].thread !== undefined);
     }
   });
 
@@ -275,6 +275,7 @@ describe("custom-part surfaces", () => {
       return () => loadSurfaces(p);
     };
     const seed = specs["s-parts-agent"].seed!;
+    expect(load({ seed: { ...seed, steps: [{ ...seed.steps![2]!, restore: { features: ["Flats"] } }] } })).toThrow(/only a part_edit of the seed's earlier part/);
     expect(load({ seed: { ...seed, steps: [{ ...seed.steps![0]!, author: "robot" as never }] } })).toThrow(/author is person or agent, not robot/);
     expect(load({ seed: { ...seed, fixture: "simple" } })).toThrow(/fixtures\/simple has no custom parts/);
     expect(load({ references: ["../README.md"] })).toThrow(/not a file name/);

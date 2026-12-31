@@ -56,7 +56,13 @@ pub struct CheckReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sim: Option<RunSummary>,
     /// Present when custom parts are placed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    // The page's build never makes one and reads none of it, so it goes without
+    // the code to read and write it (size budget, `docs/dev/wasm.md`).
+    #[cfg_attr(target_arch = "wasm32", serde(skip))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub solids: Option<crate::SolidsReport>,
     /// Present when one custom part was asked about. The lists of the report
     /// then hold only what involves it, and `status` is that of its

@@ -720,9 +720,15 @@ pub fn eval_with_parts(sources: &SourceSet, lock: &PartLock, opts: &EvalOptions)
         let aero = matches!(node.containment, AnchorKind::Axial | AnchorKind::Surface)
             && !c.cut
             && !matches!(p.shape, EvalShape::Part(_));
+        // A custom part has a name already, the one its document gives it.
+        let part_name = match &p.shape {
+            EvalShape::Part(p) => lock.parts.get(&p.document).map(|l| &l.name),
+            _ => None,
+        };
+        let name = c.name.as_ref().or(part_name.filter(|n| !n.is_empty()));
         components.push(EvalComponent {
             id: id.clone(),
-            name: c.name.clone().unwrap_or_else(|| id.clone()),
+            name: name.unwrap_or(id).clone(),
             parent: node.parent.clone(),
             children: children[id].clone(),
             stage: stage_of(id),

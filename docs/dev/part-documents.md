@@ -97,7 +97,8 @@ commit it, so a machine with no kernel, the WASM preview and a past step all
 have the numbers. Code: `rw_model::parts`. An evaluator reads the lock and
 never a part document.
 
-- **A header for each document**: its two hashes, the default of each
+- **A header for each document**: its name, which a component that places the part
+  goes by when it has none of its own (`EvalComponent.name`), its two hashes, the default of each
   parameter as an expression, and `uses`, everything else its shape depends on:
   rocket expressions its features read, `component:<id>` and `part:<id>`.
   `PartDoc::lock_header` makes it. What only a parameter's default reads is not
@@ -478,7 +479,9 @@ one step of the history.
 - **Snapshots** (`shell/Snapshots.tsx`) come from `snapshot.list`: the copies
   the session keeps from before an agent's turns
   ([project-session.md](project-session.md#people-and-agents-on-one-project-sessioncoeditrs-copiesrs)).
-  A restore is a step of the history.
+  A restore is a step of the history and a state of its own: Undo goes back to
+  what it replaced. It deletes the parts made since, which the session asks an
+  agent about and not a window, so the page tries it first (`dry_run`) and asks.
 - **In the rocket's views** (Assembly, Components, Compare, thumbnails) a placed
   part is a node beside the typed components' (`viewport/assembly-model.ts`), so
   caps, picks and the exploded view need nothing of their own. The model has the

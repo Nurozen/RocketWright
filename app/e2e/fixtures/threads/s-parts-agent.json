@@ -1,0 +1,118 @@
+{
+  "description": "The canned chat of the shared-part surface (the light carrier after a person moved its wire hole). Seeded with app_seed_thread. Its two part_edit cards are the agent's steps 5 and 6 of the surface's seed, with what the real CAD worker measures of them (the drive compares them).",
+  "threads": [
+    {
+      "thread": "Light carrier",
+      "binding": {
+        "page": "parts"
+      },
+      "ageMs": 300000,
+      "messages": [
+        {
+          "role": "user",
+          "text": "Give the light carrier four flats for the light strips, and check each cut."
+        },
+        {
+          "role": "assistant",
+          "text": "The carrier has four flats now, each 10.4 mm wide and a quarter turn from the next. The wire hole stays where you moved it, 23 mm from the end.",
+          "steps": [
+            {
+              "tool": "part_get",
+              "input": {
+                "part": "carrier"
+              },
+              "output": {},
+              "summary": "Light carrier · 8 features"
+            },
+            {
+              "tool": "part_edit",
+              "input": {
+                "part": "carrier",
+                "ops": [],
+                "label": "Cut the first flat",
+                "expect": {
+                  "bodies": 1,
+                  "volume_mm3": 46600,
+                  "volume_within_pct": 1
+                }
+              },
+              "output": {
+                "part": "carrier",
+                "applied": true,
+                "numbers": {
+                  "bodies": 1,
+                  "volume_mm3": 46595.458,
+                  "area_mm2": 64385.986,
+                  "center_mm": [
+                    140.380147,
+                    0,
+                    -0.55577
+                  ],
+                  "min_mm": [
+                    0,
+                    -19,
+                    -19
+                  ],
+                  "max_mm": [
+                    280,
+                    19,
+                    18.274572
+                  ]
+                }
+              },
+              "summary": "Added Flat section and First flat",
+              "card": {
+                "kind": "step",
+                "ref": "rw:step/5",
+                "title": "Cut the first flat"
+              }
+            },
+            {
+              "tool": "part_edit",
+              "input": {
+                "part": "carrier",
+                "ops": [],
+                "label": "Cut four flats",
+                "expect": {
+                  "bodies": 1,
+                  "volume_mm3": 42400,
+                  "volume_within_pct": 1
+                }
+              },
+              "output": {
+                "part": "carrier",
+                "applied": true,
+                "numbers": {
+                  "bodies": 1,
+                  "volume_mm3": 42410.6637,
+                  "area_mm2": 64208.7565,
+                  "center_mm": [
+                    140.261803,
+                    0,
+                    0
+                  ],
+                  "min_mm": [
+                    0,
+                    -18.274572,
+                    -18.274572
+                  ],
+                  "max_mm": [
+                    280,
+                    18.274572,
+                    18.274572
+                  ]
+                }
+              },
+              "summary": "Added Flats",
+              "card": {
+                "kind": "step",
+                "ref": "rw:step/6",
+                "title": "Cut four flats"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

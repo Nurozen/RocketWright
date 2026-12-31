@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { FeatureDialog } from "../../state/types.ts";
 import { topoKey, type Topo, type TopoKind } from "../../viewport/topo.ts";
-import { anchorOf, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
+import { anchorOf, type Hit, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
 import { Menu } from "../../ui/Menu.tsx";
 import { overlayOpen } from "../assembly/partOps.ts";
 import type { PreviewView } from "../fabricate/previewView.ts";
@@ -67,10 +67,26 @@ export interface PartPickingProps {
   frame: unknown;
   /** What the agent has made or changed since a person last changed the part. */
   agent: readonly string[];
+  /** The features of the person's change that the agent went on from, and its name. */
+  yours: { name: string; ids: readonly string[] } | null;
   actions: MenuActions;
 }
 
-export function PartPicking({ store, ui, entry, doc, model, view, host, frame, agent, actions }: PartPickingProps) {
+/** The room the view's name takes in its corner, from the view's own corner. */
+function chipOf(host: HTMLElement | null): { right: number; bottom: number } {
+  const chip = host?.closest(".rw-part-view")?.querySelector<HTMLElement>(".rw-part-view__name") ?? null;
+  return chip === null ? { right: 0, bottom: 0 } : { right: chip.offsetLeft + chip.offsetWidth, bottom: chip.offsetTop + chip.offsetHeight };
+}
+
+/** Where a mark's words hang from: up and to the right of it, to the left near the edge, and past the view's name rather than over it. */
+export function tagAt(mark: { x: number; y: number }, width: number, chip: { right: number; bottom: number }): { x: number; y: number } {
+  const HEIGHT = 28;
+  const y = Math.max(HEIGHT + 4, mark.y - 38);
+  if (mark.x > width - 260) return { x: mark.x - 30, y };
+  return { x: y - HEIGHT < chip.bottom + 6 ? Math.max(mark.x + 30, chip.right + 20) : mark.x + 30, y };
+}
+
+export function PartPicking({ store, ui, entry, doc, model, view, host, frame, agent, yours, actions }: PartPickingProps) {
   const hover = useHover(ui);
   const { section, filter, box } = usePartsUi(ui);
   const chosen = useAppState(store, (s) => s.parts.picks);
@@ -115,7 +131,7 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   const say = useCallback((h: Hover | null) => {
     const m = live.current.model;
     const hit = h?.stack[h.at];
-    if (m !== null && hit !== undefined) setSpoken(m.words.of(hit.topo).text);
+    if (m !== null && hit !== undefined) setSpoken(m.words.full(hit.topo));
   }, []);
 
   // The pointer. The host hears it before the camera's own controls do, so a box is never also a turn.
@@ -270,6 +286,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
   }, [ui, store, say]);
 
   const over = hover?.stack[hover.at] ?? null;
+  /** The faces on show are what would build, not what was asked for. */
+  const instead = dialog !== null && dialog.preview && dialog.result === null && dialog.would !== null;
   const made = useMemo((): readonly Topo[] => {
     if (model === null || feature === null) return [];
     const { index, words } = model.drawn ?? model;
@@ -285,17 +303,34 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     view.current?.invalidate();
   }, [model, lit, view]);
 
+  // The person's change, until something else is asked of the view.
+  const quiet = dialog !== null || feature !== null || picks.length > 0;
+  const mine = useMemo((): readonly Topo[] => {
+    if (model === null || yours === null || quiet) return [];
+    const ids = new Set(yours.ids);
+    return (["face", "edge"] as const).flatMap((k) => topoOf(model.index, k)).filter((t) => ids.has(model.words.of(t).maker ?? ""));
+  }, [model, yours, quiet]);
+  useEffect(() => {
+    if (model === null) return;
+    model.scene.made.set("yours", mine);
+    view.current?.invalidate();
+  }, [model, mine, view]);
+
   // The colours on the part itself.
   useEffect(() => {
     if (model === null) return;
-    model.scene.made.set("made", made);
+    model.scene.made.set("made", instead ? [] : made);
+    // With their outline: they are narrow, and only they tell where it is.
+    const { index, words } = model.drawn ?? model;
+    model.scene.made.set("would", instead ? [...made, ...topoOf(index, "edge").filter((t) => words.of(t).maker === feature)] : []);
     view.current?.invalidate();
-  }, [model, made, view]);
+  }, [model, made, instead, feature, view]);
   useEffect(() => {
     if (model === null) return;
-    model.scene.marks.set("pick", picks);
+    // The edges it is made on are gone from the shape on show, and would lie over what took their place.
+    model.scene.marks.set("pick", instead ? [] : picks);
     view.current?.invalidate();
-  }, [model, picks, view]);
+  }, [model, picks, instead, view]);
   useEffect(() => {
     if (model === null) return;
     model.scene.marks.set("hover", over === null ? [] : [over.topo]);
@@ -328,7 +363,23 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     return v === undefined || c === null ? null : project(c, v.position);
   };
   const text = (t: Topo): string => inUnits(model!.words.of(t).text, units);
+  /** Where the person's change is: the middle of its nearest edge. */
+  const mark = ((): { x: number; y: number } | null => {
+    if (c === null || model === null) return null;
+    let best: { at: Hit["point"]; d: number } | null = null;
+    for (const t of mine) {
+      const e = t.kind === "edge" ? model.bodies.find((b) => b.body === t.body)?.mesh.edges[t.index] : undefined;
+      if (e === undefined) continue;
+      const at = c.eye.clone().set(0, 0, 0);
+      for (let i = 0; i < e.points.length; i += 3) at.add({ x: e.points[i]!, y: e.points[i + 1]!, z: e.points[i + 2]! } as typeof at);
+      at.multiplyScalar(3 / e.points.length);
+      const d = at.distanceTo(c.eye);
+      if (d < (best?.d ?? Infinity)) best = { at, d };
+    }
+    return best === null ? null : project(c, best.at);
+  })();
   const width = host.current?.clientWidth ?? 0;
+  const tag = mark === null ? { x: 0, y: 0 } : tagAt(mark, width, chipOf(host.current));
   const height = host.current?.clientHeight ?? 0;
 
   return (
@@ -341,6 +392,16 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
           })}
           {over !== null && over.topo.kind === "vertex" && dot(over.topo) !== null && <circle className="rw-part-picking__dot" data-hover="true" cx={dot(over.topo)!.x} cy={dot(over.topo)!.y} r={6} />}
         </svg>
+        {mark !== null && yours !== null && (
+          <>
+            <svg className="rw-part-picking__dots" width="100%" height="100%">
+              <line className="rw-part-picking__lead" x1={mark.x + Math.sign(tag.x - mark.x) * 5} y1={mark.y - 6} x2={tag.x} y2={tag.y} />
+            </svg>
+            <span className="rw-part-picking__yours" data-testid="parts.yours" data-flip-x={tag.x < mark.x ? "true" : undefined} style={{ left: tag.x, top: tag.y }}>
+              {yours.name} · changed by you
+            </span>
+          </>
+        )}
         {drag !== null && (
           <div
             className="rw-part-picking__box"

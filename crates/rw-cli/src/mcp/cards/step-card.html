@@ -11,9 +11,11 @@
   the result (step, check status, delta.changed). Compare opens the step
   through ui/open-link rw:step/<n>, which Lecturn turns into lecturn/navigate.
   history_show renders the step it names (its title, Step <n>, a count of the
-  model diff when it has one). part_edit has a row for what the call expected
-  and one for what the part measures, in the words of the app's Parts page, and
-  when it was refused the reasons. With nothing to list under the head (no
+  model diff when it has one). part_edit is the whole proof of the step: a row
+  for what the call expected and one for what the part measures, the picture of
+  the part when the result carries one, and the new issues, in the words and the
+  numbers of the app's Parts page; when it was refused, the reasons. The title
+  wraps: a step is known by its title, so it is never cut. With nothing to list under the head (no
   changed metric, no diagnostic), the card is one row (data-form="compact"):
   the title over the subtitle with the status, and Compare at the row's
   end, as tall as Lecturn's 80 px minimum card frame (CPW1R3A, CPW1R4A,
@@ -37,29 +39,38 @@
   html, body { margin: 0; padding: 0; background: transparent; }
   body { font: 14px/1.4 var(--rw-sans); color: var(--rw-fg); }
   .card { background: var(--rw-bg); border-radius: var(--rw-radius); padding: 14px 16px; }
-  .head { display: flex; align-items: center; gap: 10px; }
+  .head { display: flex; align-items: flex-start; gap: 10px; }
   .icon { flex: none; width: 22px; height: 22px; color: var(--rw-ring); }
+  .icon[data-state="waiting"], .icon[data-state="dry-run"] { color: var(--rw-muted); }
+  .icon[data-state="failed"] { color: var(--rw-danger); }
+  .icon[data-state="issues"] { color: var(--rw-warning); }
   .titles { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-  .title { font-weight: 600; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .subtitle { color: var(--rw-muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title { font-weight: 600; font-size: 14.5px; overflow-wrap: anywhere; }
+  .subtitle { color: var(--rw-muted); font-size: 12.5px; overflow-wrap: anywhere; }
   /* Compact: one row (the title over the muted subtitle, Compare at its end) that fills Lecturn's
      80 px minimum card frame (MCP_APP_MIN_HEIGHT; CP-W1 r4: a shorter card left the rest of the frame empty). */
   .card[data-form="compact"] { padding: 10px 12px 10px 14px; min-height: 80px; display: flex; flex-direction: column; justify-content: center; }
+  .card[data-form="compact"] .head { align-items: center; }
   .chip { flex: none; border: 1px solid var(--rw-border); border-radius: 999px; padding: 1px 9px; font-size: 12px; color: var(--rw-muted); }
   .chip[data-status="errors"] { color: var(--rw-danger); border-color: var(--rw-danger); }
   .chip[data-status="warnings"] { color: var(--rw-warning); border-color: var(--rw-warning); }
   .changes { margin: 12px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 16px; row-gap: 4px; }
   .changes li { display: contents; }
-  .changes .key { font-family: var(--rw-mono); font-size: 12.5px; color: var(--rw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .changes .key { font-family: var(--rw-mono); font-size: 12.5px; color: var(--rw-muted); overflow-wrap: anywhere; }
   .changes .delta { font-variant-numeric: tabular-nums; font-size: 13px; text-align: right; }
   .changes .delta .arrow { color: var(--rw-ring); padding: 0 4px; }
-  .numbers { margin: 12px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 16px; row-gap: 4px; font-size: 13px; }
-  .numbers dt { color: var(--rw-muted); }
-  .numbers dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .facts { margin: 0; display: grid; grid-template-columns: 92px minmax(0, 1fr); font-size: 13px; }
+  .head + .facts { margin-top: 10px; }
+  .facts dt, .facts dd { margin: 0; padding: 7px 0; border-top: 1px solid var(--rw-border); }
+  .facts dt { color: var(--rw-muted); padding-right: 12px; }
+  .facts dd { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .facts dd[data-issues="some"] { color: var(--rw-warning); }
+  .picture { display: block; width: 100%; max-height: 220px; margin: 2px 0 10px; object-fit: contain; border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); background: rgba(0, 0, 0, 0.2); }
   .more, .empty { color: var(--rw-muted); font-size: 12.5px; margin-top: 8px; }
   .diag { margin-top: 8px; font-size: 12.5px; color: var(--rw-warning); }
-  .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
-  .compare { all: unset; cursor: pointer; border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); padding: 4px 12px; font-size: 13px; }
+  .actions { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  .actions .compare { margin-left: auto; }
+  .compare { all: unset; flex: none; cursor: pointer; border: 1px solid var(--rw-border); border-radius: calc(var(--rw-radius) - 2px); padding: 4px 12px; font-size: 13px; }
   .compare:hover, .compare:focus-visible { border-color: var(--rw-ring); color: var(--rw-ring); }
   .compare[disabled] { opacity: 0.5; cursor: default; }
   .error { color: var(--rw-danger); margin-top: 10px; font-size: 13px; }
@@ -85,7 +96,7 @@
   const notify = (method, params) => post({ jsonrpc: "2.0", method, params });
 
   const BASES = ["component_add", "part_place", "part_edit", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
-  const st = { ctx: {}, args: {}, result: undefined };
+  const st = { ctx: {}, args: {}, result: undefined, picture: undefined };
   const MAX_ROWS = 6;
 
   function baseTool() {
@@ -179,15 +190,19 @@
     if (v === null || v === undefined || !Number.isFinite(v)) return "–";
     if (v === 0) return "0";
     const a = Math.abs(v);
-    if (a >= 1e5 || a < 1e-3) return v.toExponential(3);
-    return String(Number(v.toPrecision(4)));
+    if (a >= 1e9 || a < 1e-3) return v.toExponential(3);
+    return grouped(String(Number(v.toPrecision(4))));
   }
 
-  // A part's numbers, in mm. Lengths keep a hundredth, volumes at least three figures.
+  // "42,400": a comma where a row of digits gets hard to count, so not in "6380".
+  const grouped = (s) => s.replace(/^(-?)(\d{5,})/, (_, sign, whole) => sign + whole.replace(/\B(?=(\d{3})+$)/g, ","));
+
+  // A part's numbers, in mm, as the Parts page writes them (partUnits.ts).
+  // Lengths keep a hundredth, volumes at least three figures.
   const mm = (x) => String(Number(x.toFixed(2)) + 0);
   function volume(x) {
     const lead = x === 0 ? 0 : 2 - Math.floor(Math.log10(Math.abs(x)));
-    return `${Number(x.toFixed(Math.min(9, Math.max(1, lead))))} mm³`;
+    return `${grouped(String(Number(x.toFixed(Math.min(9, Math.max(1, lead))))))} mm³`;
   }
   const bodies = (n) => `${n} ${n === 1 ? "body" : "bodies"}`;
   const size = (v) => `${v.map(mm).join(" × ")} mm`;
@@ -221,6 +236,74 @@
     return rows.filter((r) => r[1] !== "");
   }
 
+  // What the edit brought that was not there before: problems of the part, then
+  // of the rocket. null for another tool, and for an edit that was not made.
+  function newIssues(tool, sc) {
+    if (tool !== "part_edit" || sc.refused) return null;
+    const found = [].concat(Array.isArray(sc.problems) ? sc.problems : [], (sc.delta && Array.isArray(sc.delta.new_diagnostics) && sc.delta.new_diagnostics) || []);
+    return [...new Set(found.map((d) => String((d && (d.message || d.code)) || "A problem without a message.")))];
+  }
+  function issuesText(issues) {
+    if (issues.length === 0) return "None";
+    const more = issues.length - MAX_ROWS;
+    return issues.slice(0, MAX_ROWS).join(" ") + (more > 0 ? ` And ${more} more.` : "");
+  }
+
+  // The picture of the part after the step, when the result carries one: its
+  // bytes, or the PNG under renders/ that it names. A host may leave the bytes
+  // out of what it passes on, and the card then reads the named one with the
+  // app-only render_picture tool, as render-card.html does.
+  function imageOf(r) {
+    const blocks = (r && !r.isError && Array.isArray(r.content) && r.content) || [];
+    const img = blocks.find((b) => b && b.type === "image" && typeof b.data === "string" && b.data !== "");
+    if (!img) return undefined;
+    const mime = /^image\/(png|jpeg|webp|gif)$/.test(img.mimeType || "") ? img.mimeType : "image/png";
+    return `data:${mime};base64,${img.data}`;
+  }
+  async function readPicture() {
+    const r = st.result;
+    const visual = r && !r.isError && r.structuredContent && r.structuredContent.visual;
+    const path = visual && visual.path;
+    if (imageOf(r) || typeof path !== "string" || !/^renders\//.test(path)) return;
+    const name = st.ctx.toolInfo && st.ctx.toolInfo.tool && st.ctx.toolInfo.tool.name;
+    const base = typeof name === "string" ? BASES.find((b) => name.endsWith(b)) : undefined;
+    for (const prefix of base ? [name.slice(0, name.length - base.length)] : ["rw_", ""]) {
+      try {
+        const src = imageOf(await request("tools/call", { name: `${prefix}render_picture`, arguments: { path } }));
+        // Another result may have come in the meantime.
+        if (src && st.result === r) {
+          st.picture = src;
+          render();
+          return;
+        }
+      } catch (_) {
+        // Try the next prefix; without a picture the card has no place for one.
+      }
+    }
+  }
+
+  const SVG = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs) {
+    const e = document.createElementNS(SVG, tag);
+    for (const k in attrs) e.setAttribute(k, String(attrs[k]));
+    return e;
+  }
+  // A ring while the step is not one yet, a filled disc with its mark after.
+  const MARKS = { done: "M7.5 12.4l3.1 3.1 6-6.6", failed: "M8.6 8.6l6.8 6.8M15.4 8.6l-6.8 6.8", issues: "M12 7v6M12 16.4v.1" };
+  function stateIcon(state) {
+    const icon = svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true", "data-card-icon": "", "data-state": state });
+    if (MARKS[state] === undefined) icon.append(svg("circle", { cx: 12, cy: 12, r: 8, fill: "none", stroke: "currentColor", "stroke-width": 2 }));
+    else icon.append(svg("circle", { cx: 12, cy: 12, r: 10, fill: "currentColor" }), svg("path", { d: MARKS[state], fill: "none", stroke: "var(--rw-bg)", "stroke-width": 2, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    return icon;
+  }
+
+  function facts(testid, rows) {
+    const list = el("dl", "facts");
+    list.setAttribute("data-testid", testid);
+    for (const [name, value] of rows) list.append(el("dt", "", name), el("dd", "", value));
+    return list;
+  }
+
   function el(tag, cls, text) {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -244,20 +327,16 @@
     // Nothing to list under the head: one compact row.
     const numbers = r && !r.isError ? numberRows(tool, sc) : [];
     const refused = tool === "part_edit" && sc.refused ? sc.refused : null;
-    const compact = !!r && !r.isError && (shown !== null || (changed.length === 0 && nd === 0 && !imported && numbers.length === 0 && !refused));
+    const picture = r && !refused ? imageOf(r) || st.picture : undefined;
+    const issues = r && !r.isError ? newIssues(tool, sc) : null;
+    const bare = changed.length === 0 && nd === 0 && !imported && numbers.length === 0 && !refused && !picture && !(issues && issues.length > 0);
+    const compact = !!r && !r.isError && (shown !== null || bare);
     root.setAttribute("data-form", compact ? "compact" : "full");
 
     const head = el("div", "head");
     head.setAttribute("data-card-title", "");
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    icon.setAttribute("class", "icon");
-    icon.setAttribute("viewBox", "0 0 24 24");
-    icon.setAttribute("aria-hidden", "true");
-    icon.setAttribute("data-card-icon", "");
-    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    for (const [k, v] of [["cx", 12], ["cy", 12], ["r", 8], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", 2]]) circle.setAttribute(k, String(v));
-    icon.appendChild(circle);
-    head.appendChild(icon);
+    const state = !r ? "waiting" : r.isError || refused ? "failed" : sc.dry_run ? "dry-run" : issues && issues.length > 0 ? "issues" : "done";
+    head.appendChild(stateIcon(state));
     const titles = el("div", "titles");
     const title = el("span", "title", r ? action(tool) : "Design edit");
     title.setAttribute("data-testid", "rw.step-card.title");
@@ -275,12 +354,6 @@
     subtitle.setAttribute("data-card-subtitle", "");
     titles.appendChild(subtitle);
     head.appendChild(titles);
-    if (r && !r.isError && delta.status && !compact && !refused) {
-      const chip = el("span", "chip", statusText(delta.status));
-      chip.setAttribute("data-status", delta.status);
-      chip.setAttribute("data-card-chip", "");
-      head.appendChild(chip);
-    }
     root.appendChild(head);
 
     if (r && r.isError) {
@@ -293,10 +366,17 @@
         root.appendChild(x);
       }
     } else if (r && !compact) {
-      if (numbers.length > 0) {
-        const list = el("dl", "numbers");
-        list.setAttribute("data-testid", "rw.step-card.numbers");
-        for (const [name, value] of numbers) list.append(el("dt", "", name), el("dd", "", value));
+      if (numbers.length > 0) root.appendChild(facts("rw.step-card.numbers", numbers));
+      if (picture) {
+        const img = el("img", "picture");
+        img.setAttribute("data-testid", "rw.step-card.picture");
+        img.alt = `${typeof sc.part === "string" ? sc.part : "The part"} after this step`;
+        img.src = picture;
+        root.appendChild(img);
+      }
+      if (issues) {
+        const list = facts("rw.step-card.issues", [["New issues", issuesText(issues)]]);
+        list.lastElementChild.setAttribute("data-issues", issues.length > 0 ? "some" : "none");
         root.appendChild(list);
       }
       if (refused) {
@@ -317,14 +397,21 @@
         }
         root.appendChild(list);
         if (changed.length > MAX_ROWS) root.appendChild(el("div", "more", `+${changed.length - MAX_ROWS} more`));
-      } else if (numbers.length === 0) {
+      } else if (numbers.length === 0 && !issues && !picture) {
         root.appendChild(el("div", "empty", "No metric changed."));
       }
-      if (nd > 0 && !refused) root.appendChild(el("div", "diag", `${nd} new diagnostic${nd === 1 ? "" : "s"}`));
+      if (nd > 0 && !issues && !refused) root.appendChild(el("div", "diag", `${nd} new diagnostic${nd === 1 ? "" : "s"}`));
       if (imported) root.appendChild(el("div", "note", sc.imported.join(", ")));
     }
 
     const actions = compact ? head : el("div", "actions");
+    // Beside Compare, not beside the title, which has the width to itself.
+    if (r && !r.isError && delta.status && !compact && !refused) {
+      const chip = el("span", "chip", statusText(delta.status));
+      chip.setAttribute("data-status", delta.status);
+      chip.setAttribute("data-card-chip", "");
+      actions.appendChild(chip);
+    }
     const compare = el("button", "compare", "Compare");
     compare.type = "button";
     compare.setAttribute("data-testid", "rw.step-card.compare");
@@ -334,9 +421,22 @@
     });
     actions.appendChild(compare);
     if (!compact) root.appendChild(actions);
-    const rect = document.documentElement.getBoundingClientRect();
-    // The content height: the root's scrollHeight never drops below the host frame's (initially 320 px).
-    notify("ui/notifications/size-changed", { width: Math.ceil(rect.width), height: Math.ceil(document.body.getBoundingClientRect().height || rect.height) });
+    report();
+  }
+
+  // The content height, the body's: the root's scrollHeight never drops below the
+  // host frame's (initially 320 px).
+  let told = "";
+  function report(again) {
+    const { width, height } = document.body.getBoundingClientRect();
+    // A frame that is not laid out measures 0, and a host that is told so cuts
+    // the card at its minimum. The observer reports when there is a size.
+    if (!(height > 0)) return;
+    const size = { width: Math.ceil(width), height: Math.ceil(height) };
+    const key = `${size.width}x${size.height}`;
+    if (key === told && !again) return;
+    told = key;
+    notify("ui/notifications/size-changed", size);
   }
 
   function applyContext(ctx) {
@@ -382,14 +482,24 @@
       render();
     } else if (m.method === "ui/notifications/tool-result") {
       st.result = p;
+      st.picture = undefined;
       render();
+      void readPicture();
     } else if (m.method === "ui/notifications/host-context-changed") {
       applyContext(p);
       render();
     }
   });
 
+  // A size said before this may have gone to a host that was not listening yet.
+  const ready = () => {
+    notify("ui/notifications/initialized", {});
+    report(true);
+  };
+
   render();
+  // Fonts, a picture and a new frame width change the height with no message.
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => report()).observe(document.body);
   request("ui/initialize", {
     protocolVersion: "2026-01-26",
     appInfo: { name: "rocketwright-step-card", version: "1" },
@@ -398,9 +508,9 @@
     (r) => {
       applyContext(r && r.hostContext);
       render();
-      notify("ui/notifications/initialized", {});
+      ready();
     },
-    () => notify("ui/notifications/initialized", {}),
+    ready,
   );
 })();
 </script>

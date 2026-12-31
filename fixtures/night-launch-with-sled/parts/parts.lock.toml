@@ -4,6 +4,7 @@
 format = 1
 
 [parts.sled]
+name = "Electronics sled"
 document = "05f141d48bd6be79620ad135e35618587b7f0d3cbd3c346be308a1cf1afb6965"
 record = "624d8c39be029ba3852beaf7e7929c02a733228cf1619fdf16b91c9fd0589379"
 uses = []

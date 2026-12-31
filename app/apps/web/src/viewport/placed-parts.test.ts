@@ -232,6 +232,18 @@ describe("a part that is not at hand", () => {
     expect(bodyBox(model).lo[0]).toBeCloseTo(x * 1e3 - 20, 2);
   });
 
+  it("stands in at the size the session keeps of its last build, in a window that never saw it built, and before what this one saw", async () => {
+    const last = { min: [0.005, -0.02, -0.005], max: [0.065, 0.02, 0.005] } as const;
+    const parts = shapesOf();
+    await load(withPart(), parts);
+    for (const p of [shapesOf(), parts]) {
+      const { model, undrawn } = await load(withPart({ shape: { ...pending, last_box: last as never } }), p);
+      expect(undrawn).toMatchObject([{ why: "pending", box: true }]);
+      near(bodyBox(model).lo, [X, -20, -5]);
+      near(bodyBox(model).hi, [X + 60, 20, 5]);
+    }
+  });
+
   it("is said to be missing when nothing is known of its size", async () => {
     const { model, undrawn } = await load(withPart({ shape: pending }));
     expect(model.parts.has("sled")).toBe(false);
@@ -278,7 +290,7 @@ describe("the shapes of a project's parts", () => {
   it("asks the document for its own values, and a dry run for a component's", async () => {
     const own = session();
     await own.shapes.bodies(placed(), "row");
-    expect(own.calls).toEqual([["part.get", { projectId: "p", part: "sled", outline: true }]]);
+    expect(own.calls).toEqual([["part.get", { projectId: "p", part: "sled", outline: true, meshes: true }]]);
     expect(own.fetched).toEqual(["http://h/api/projects/p/parts/meshes/m1"]);
     const other = session();
     await other.shapes.bodies(placed({ key: "other", params: { length: { value: 0.07, dim: "length" }, turn: { value: 0.5, dim: "angle" }, holes: { value: 4, dim: "dimensionless" } } }), "row");

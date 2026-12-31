@@ -61,6 +61,10 @@ impl Default for PartLock {
 /// it.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct LockedPart {
+    /// What people call the part: a component that places it and has no name
+    /// of its own goes by this. Empty in a lock from before it was kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// Hash of the document without its records.
     pub document: String,
     /// Hash of the records.
@@ -126,9 +130,13 @@ impl PartLock {
         let mut out = format!("{HEADER}format = {}\n", self.format);
         for (id, p) in &self.parts {
             let at = format!("parts.{}", key(id));
+            let _ = write!(out, "\n[{at}]\n");
+            if !p.name.is_empty() {
+                let _ = writeln!(out, "name = {}", text(&p.name));
+            }
             let _ = write!(
                 out,
-                "\n[{at}]\ndocument = {}\nrecord = {}\nuses = [{}]\n",
+                "document = {}\nrecord = {}\nuses = [{}]\n",
                 text(&p.document),
                 text(&p.record),
                 p.uses

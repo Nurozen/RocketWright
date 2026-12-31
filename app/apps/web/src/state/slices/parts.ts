@@ -234,6 +234,18 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
       };
       return edit("The part was not deleted", { part: id, ops: [{ op: "delete_part" }], label: `Delete part ${nameOf(id)}` }, next).then(drop);
     },
+    async buildHere(id): Promise<boolean> {
+      ctx.patch("parts", { problem: null });
+      try {
+        const { client, projectId } = ctx.conn();
+        await client.call("part.get", { projectId, part: id, meshes: true });
+        await read();
+        return true;
+      } catch (e) {
+        ctx.patch("parts", { problem: { title: `${nameOf(id)} was not built`, messages: [message(e)], hint: null } });
+        return false;
+      }
+    },
     async duplicate(id): Promise<boolean> {
       const title = `${nameOf(id)} was not duplicated`;
       const refuse = (text: string): false => {

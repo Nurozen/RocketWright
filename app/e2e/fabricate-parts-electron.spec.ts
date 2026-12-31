@@ -74,7 +74,8 @@ test.describe.serial("custom parts in Fabricate on the desktop", () => {
     for (const f of ["stl", "3mf", "step"]) await expect(format(f)).toHaveAttribute("data-state", "enabled");
     for (const f of ["dxf", "svg"]) {
       await expect(format(f)).toHaveAttribute("data-state", "disabled");
-      await expect(format(f)).toHaveAttribute("title", "A custom part has no flat outline to cut along yet");
+      // The session says why: the sled has walls and rounds, so it is no flat plate.
+      await expect(format(f)).toHaveAttribute("title", /^DXF and SVG need a flat part: /);
     }
     const row = page.getByTestId("fabricate.files.row");
     await expect(row).toHaveCount(1);

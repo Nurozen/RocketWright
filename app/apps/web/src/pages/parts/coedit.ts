@@ -30,7 +30,13 @@ export function stepsOn(history: History, part: string): Step[] {
   return inOrder(history?.steps ?? []).filter((s) => s.kind !== "fill" && touches(s, part));
 }
 
-export const recordOf = (step: Step, part: string, seen: SeenSteps): DeepReadonly<PartStepRecord> | null => step.parts?.find((p) => p.part === part) ?? (seen[stepKey(step.seq)]?.part === part ? seen[stepKey(step.seq)]! : null);
+/** What the step did to the part: the session's word, else what the page saw. The session says of an edit only the problems it made: none said is none. */
+export function recordOf(step: Step, part: string, seen: SeenSteps): DeepReadonly<PartStepRecord> | null {
+  const told = step.parts?.find((p) => p.part === part);
+  if (told !== undefined) return told.problems === undefined && step.tool === "part_edit" ? { ...told, problems: [] } : told;
+  const saw = seen[stepKey(step.seq)];
+  return saw?.part === part ? saw : null;
+}
 
 // ---- whose each feature is ----------------------------------------------------------
 
@@ -131,6 +137,35 @@ export function noticed(was: Seen, doc: PartDoc, history: History, seen: SeenSte
   // What the page's own edit did since then is not the agent's.
   const later = new Set(known.filter((s) => s.seq > last.seq).flatMap((s) => recordOf(s, doc.part, seen)!.features.map((f) => f.id)));
   return { step: last.seq, record: { part: doc.part, features: changesBetween(was.doc, doc).filter((f) => !later.has(f.id)) } };
+}
+
+/** What the person did to the part that the agent then went on from. */
+export interface PickedUp {
+  step: Step;
+  features: DeepReadonly<PartStepRecord>["features"];
+}
+
+/**
+ * The person's last step on the part when the agent's came after it and
+ * nothing has since. What they only added counts where the agent had already
+ * been at work: before that there was nothing of the agent's to change.
+ */
+export function pickedUp(history: History, part: string, seen: SeenSteps): PickedUp | null {
+  const steps = stepsOn(history, part);
+  const at = steps.findLastIndex((s) => !byAgent(s));
+  const step = steps[at];
+  if (step?.origin !== "ui" || at === steps.length - 1 || restoreTarget(step, history?.revisions ?? []) !== null) return null;
+  const all = (recordOf(step, part, seen)?.features ?? []).filter((f) => f.change !== "rebuilt" && f.change !== "moved");
+  const changed = all.filter((f) => f.change !== "added");
+  const features = changed.length > 0 ? changed : steps.slice(0, at).some(byAgent) ? all : [];
+  return features.length === 0 ? null : { step, features };
+}
+
+/** "You changed Wire hole position" */
+export function pickedUpText({ features }: PickedUp): string {
+  const [first, ...rest] = features;
+  const verb = { added: "added", changed: "changed", deleted: "deleted" }[first!.change as string] ?? "changed";
+  return `You ${verb} ${first!.name}${rest.length === 0 ? "" : ` and ${rest.length} more`}`;
 }
 
 type Problems = NonNullable<PartStepRecord["problems"]>;

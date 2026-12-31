@@ -19,6 +19,8 @@ export interface Failure {
 
 export interface Explained {
   text: string;
+  /** The same beside the field it is about, which gives the size and its name; where there is a shorter way. */
+  short?: string;
   /** A size the kernel tried and could build. */
   fix: { field: string; value: string } | null;
 }
@@ -30,6 +32,8 @@ export interface About {
   title?: (field: string) => string;
   /** What is picked nearest to a point of the part (mm), in words. */
   near?: (at: readonly [number, number, number]) => string | null;
+  /** The wall at a point of the part, and how thick it is, in words. */
+  wall?: (at: readonly [number, number, number]) => { name: string; thick: string } | null;
 }
 
 const THINGS: Record<string, [string, string]> = { face: ["face", "faces"], edge: ["edge", "edges"], vertex: ["corner", "corners"], body: ["body", "bodies"] };
@@ -89,9 +93,15 @@ export function explain(f: Failure, about: About, doc: PartDoc | null = null): E
     const title = (about.title ?? words)(fix.field);
     const typed = about.fields[fix.field];
     const at = /\bat \((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)/.exec(message);
-    const near = at === null ? null : (about.near?.([Number(at[1]), Number(at[2]), Number(at[3])]) ?? null);
+    const point = at === null ? null : ([Number(at[1]), Number(at[2]), Number(at[3])] as const);
+    const wall = point === null ? null : (about.wall?.(point) ?? null);
+    const near = point === null ? null : (about.near?.(point) ?? null);
     const where = large[1]!.replace(/\bits edges\b/, near === null ? "its edges" : `“${near}”`);
     const size = typed == null || String(typed).trimStart().startsWith("=") ? title : `${title} ${String(typed)}`;
+    if (wall !== null) {
+      const thin = `too large for ${wall.name}, ${wall.thick} thick. It builds at ${fix.value}.`;
+      return { text: `${size} is ${thin}`, short: `T${thin.slice(1)}`, fix };
+    }
     return { text: `${size} is too large for ${where}. It builds at ${fix.value}.`, fix };
   }
   const said = sentence(tidy(message, about, doc));

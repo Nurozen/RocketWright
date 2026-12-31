@@ -318,8 +318,8 @@ export interface RpcMethods {
   "part.draft": { params: P & { parts: string[] }; result: Record<string, never> };
   /** The sidecar's `snapshot_list`: the copies taken before an agent's turn wrote, newest first. */
   "snapshot.list": { params: P; result: { snapshots: ProjectCopy[] } };
-  /** The sidecar's `snapshot_restore`: every file as it is in the copy, as one step of the history. */
-  "snapshot.restore": { params: P & { id: string }; result: MutationOut };
+  /** The sidecar's `snapshot_restore`: every file as it is in the copy, as one step of the history. The Session deletes the parts the copy does not have without asking a window, so the window asks. */
+  "snapshot.restore": { params: P & { id: string; dry_run?: boolean }; result: MutationOut };
   /**
    * The sidecar's `import_file` into the open project. Reads any path in both
    * modes: an import only writes inside the project (D18).

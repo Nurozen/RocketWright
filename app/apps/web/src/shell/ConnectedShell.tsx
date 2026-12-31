@@ -24,7 +24,7 @@ import { wirePane } from "../embed/wiring.ts";
 import type { PaneBridge } from "../embed/bridge.ts";
 import { EmbedPane } from "../embed/EmbedPane.tsx";
 import { StartChatPrompt } from "../embed/StartChatPrompt.tsx";
-import { Snapshots, useProjectCopies } from "./Snapshots.tsx";
+import { partsLost, RestoreDialog, Snapshots, useProjectCopies } from "./Snapshots.tsx";
 import { defaultCompare, versionLabel } from "../pages/compare/model.ts";
 import { deleteAlso, deleteKeyTarget, isPartDeleteKey, overlayOpen } from "../pages/assembly/partOps.ts";
 import { PartDialogs } from "../pages/assembly/PartActions.tsx";
@@ -143,6 +143,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
   const [reverting, setReverting] = useState(false);
   /** The step the Tag dialog names, captured on open so later steps cannot change its target. */
   const [tagging, setTagging] = useState<string | null>(null);
+  const [losing, setLosing] = useState<{ id: string; parts: readonly string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastDesign, setLastDesign] = useState<DesignTab>("assembly");
 
@@ -232,13 +233,19 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
     );
   };
   const { copies, read: readCopies } = useProjectCopies(client, projectId, s.project.snapshot?.history.steps.at(-1)?.seq ?? null);
-  const restoreCopy = (id: string): void => {
+  /** `agreed`: the person was told which parts it deletes. The session asks agents that, and not a window. */
+  const restoreCopy = (id: string, agreed = false): void => {
     if (client === null || projectId === null || reverting) return;
     setReverting(true);
     run(
       settleForHistory(store, "revert")
         .then(async (go) => {
           if (!go) return;
+          const losing = agreed ? [] : await partsLost(client, projectId, id);
+          if (losing.length > 0) {
+            setLosing({ id, parts: losing });
+            return;
+          }
           await client.call("snapshot.restore", { projectId, id });
           store.getState().ui.setCompare(null);
         })
@@ -455,6 +462,16 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       <ErrorBoundary key={compareOpen ? "compare" : page}>{compareOpen ? renderCompare() : renderPage?.(page)}</ErrorBoundary>
       <PartDialogs store={store} />
       {s.ui.leaving !== null && <UnsavedPrompt question={{ problems: s.ui.leaving.problems, answer: (leave) => store.getState().ui.answerLeave(leave) }} />}
+      {losing !== null && (
+        <RestoreDialog
+          parts={losing.parts}
+          onRestore={() => {
+            setLosing(null);
+            restoreCopy(losing.id, true);
+          }}
+          onClose={() => setLosing(null)}
+        />
+      )}
       {tagging !== null && client !== null && projectId !== null && (
         <TagVersionDialog versionLabel={versionLabel(tagging, snap)} onTag={(name) => client.call("history.tag", { projectId, name, version: tagging })} onClose={() => setTagging(null)} />
       )}
