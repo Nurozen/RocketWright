@@ -395,17 +395,18 @@ export class AssemblyModel {
   }
 }
 
-/**
- * Picks the nearest visible part under a normalised device coordinate,
- * skipping hits on the clipped-away side while the section is on.
- */
-export function pickPart(model: AssemblyModel, camera: THREE.Camera, ndc: { x: number; y: number }, raycaster = new THREE.Raycaster()): string | null {
+/** The nearest visible surface under a normalised device coordinate, skipping the clipped-away side while the section is on, and the parts in `skip`. */
+export function hitPart(model: AssemblyModel, camera: THREE.Camera, ndc: { x: number; y: number }, raycaster = new THREE.Raycaster(), skip?: ReadonlySet<string>): { id: string; hit: THREE.Intersection } | null {
   raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
-  const hits = raycaster.intersectObjects(model.pickables(), false);
-  for (const h of hits) {
-    if (model.section && model.sectionPlane.distanceToPoint(h.point) < 0) continue;
-    const id = model.partOf(h.object);
-    if (id !== null) return id;
+  for (const hit of raycaster.intersectObjects(model.pickables(), false)) {
+    if (model.section && model.sectionPlane.distanceToPoint(hit.point) < 0) continue;
+    const id = model.partOf(hit.object);
+    if (id !== null && skip?.has(id) !== true) return { id, hit };
   }
   return null;
+}
+
+/** The part `hitPart` finds. */
+export function pickPart(model: AssemblyModel, camera: THREE.Camera, ndc: { x: number; y: number }, raycaster = new THREE.Raycaster()): string | null {
+  return hitPart(model, camera, ndc, raycaster)?.id ?? null;
 }

@@ -20,7 +20,7 @@ import { crispOutline, loadStudioRig, readCanvas, STUDIO, STUDIO_RIG } from "./l
 import { analyzeOutput, type OutputProbe } from "./outputProbe.ts";
 import { freshCapture, nextRenderFrame } from "./renderFrame.ts";
 import { bakeStage, POOL_GRADIENT, STAGE_LOOK, type StageBake } from "./stage.ts";
-import { type AssemblyModel, pickPart } from "./scene.ts";
+import { type AssemblyModel, hitPart, pickPart } from "./scene.ts";
 import { alignOffset, fitPlacement, footprintClear, unionRect } from "./fit.ts";
 import { cameraBasis, fitDistance, isoTiltFor, viewPose, type Vec3, type ViewPose } from "./views.ts";
 import { explodeAt, ExplodeAnimator } from "./explodeAnim.ts";
@@ -461,6 +461,28 @@ export class ViewportEngine {
     if (!this.model) return null;
     const ndc = { x: (x / this.size.w) * 2 - 1, y: -(y / this.size.h) * 2 + 1 };
     return pickPart(this.model, this.camera, ndc, this.raycaster);
+  }
+
+  /** The nearest surface under canvas px, in the body frame as the rocket is put together (`mates.ts`). */
+  surfaceAt(x: number, y: number, skip: ReadonlySet<string>): { id: string; point: THREE.Vector3; normal: THREE.Vector3; distance: number } | null {
+    const m = this.model;
+    if (!m) return null;
+    const found = hitPart(m, this.camera, { x: (x / this.size.w) * 2 - 1, y: -(y / this.size.h) * 2 + 1 }, this.raycaster, skip);
+    if (found === null) return null;
+    const { id, hit } = found;
+    const back = m.body.matrixWorld.clone().invert();
+    const normal = (hit.face?.normal ?? new THREE.Vector3(0, 0, 1)).clone().transformDirection(hit.object.matrixWorld).transformDirection(back);
+    return { id, point: hit.point.clone().applyMatrix4(back).sub(m.parts.get(id)!.node.position), normal, distance: hit.distance };
+  }
+
+  /** Where a body-frame point of part `id` is on the canvas, wherever the exploded view has moved the part; null when it is not shown. */
+  see(id: string, point: THREE.Vector3): { x: number; y: number; distance: number } | null {
+    const m = this.model;
+    const part = m?.parts.get(id);
+    if (!m || !part?.node.visible) return null;
+    const world = point.clone().add(part.node.position).applyMatrix4(m.body.matrixWorld);
+    const s = this.project(world);
+    return s.z > 1 ? null : { x: s.x, y: s.y, distance: this.camera.position.distanceTo(world) };
   }
 
   /** World point -> canvas px (y down); `z > 1` means behind the camera. */
@@ -1162,7 +1184,7 @@ export class ViewportEngine {
     if (this.outlineOn) this.outlineOn.value = objs.length > 0 ? 1 : 0;
   }
 
-  private invalidate(): void {
+  invalidate(): void {
     this.dirty = true;
     // Without a render loop, listeners still need to hear about the change.
     if (this.renderer === null && !this.disposed) queueMicrotask(() => this.notify());
