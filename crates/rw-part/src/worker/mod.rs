@@ -21,6 +21,7 @@ mod flat;
 pub mod frame;
 mod part;
 mod serve;
+mod sketch;
 mod solids;
 mod typed;
 
@@ -35,6 +36,10 @@ pub use part::{
     Picked, Round, Target,
 };
 pub use serve::{Answer, Identity, serve};
+pub use sketch::{
+    BuiltSketch, Dragged, LoopFault, LoopFaultKind, RuleState, SketchDrag, SketchRegion,
+    SketchRegions, SketchSolved, SketchState, SketchStatus, SolveSketch,
+};
 pub use solids::{
     Bore, BoreFit, COVER_MM3, CheckSolids, Cover, ExportSolids, Meeting, Meets, Opening,
     OpeningEnd, PIN_GAP_MM, PlacedSolid, SolidAnswer, SolidAsk, SolidScene, SolidSource,
@@ -173,6 +178,11 @@ pub enum Call {
     /// file. One that is not there to be written, and two that would have one
     /// name, are a [`CadErrorCode::BadRequest`]: a file never leaves one out.
     ExportSolids(Box<ExportSolids>),
+    /// Answers [`Output::SketchSolved`]: where the constraints and dimensions of
+    /// one sketch put everything in it. A sketch that cannot be solved is an
+    /// answer; one that names something it does not have is a
+    /// [`CadErrorCode::BadRequest`].
+    SolveSketch(Box<SolveSketch>),
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -195,6 +205,7 @@ impl Call {
             Call::BuildShape(_) => "build_shape",
             Call::CheckSolids(_) => "check_solids",
             Call::ExportSolids(_) => "export_solids",
+            Call::SolveSketch(_) => "solve_sketch",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -275,6 +286,7 @@ pub enum Output {
     SolidsChecked(SolidsChecked),
     /// Its payload is the file.
     SolidsExported(SolidsExported),
+    SketchSolved(Box<SketchSolved>),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,

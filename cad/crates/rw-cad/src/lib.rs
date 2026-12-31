@@ -5,6 +5,7 @@
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
 pub mod build;
+mod drag;
 mod facet;
 pub mod fault;
 mod flat;
@@ -15,6 +16,7 @@ pub mod names;
 pub mod place;
 pub mod placed;
 pub mod record;
+mod regions;
 pub mod result;
 mod shaping;
 pub mod sketch;

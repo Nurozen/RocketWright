@@ -388,35 +388,9 @@ impl Builder<'_> {
         let Some(content) = &f.feature.sketch else {
             return Err(Fault::input("the sketch is empty"));
         };
-        let scene = self.scene();
-        let on = f.reference("on")?;
-        let mut frame = scene.plane(on)?;
-        if on.kind == RefKind::Face && f.choice("origin") == "center" {
-            let spot = scene.face(on)?;
-            let middle = scene.flat(spot).map(|f| f.origin);
-            frame.origin = middle.ok_or_else(|| Fault::lost(on, "it is not flat"))?;
-        }
-        if f.flag("flip") {
-            frame = frame.flipped();
-        }
-        frame = frame.spun(f.number("turn"));
-        let mut outside = Outside::default();
-        each(&content.entities, |e| {
-            if let Geometry::Projected { from } = &e.geometry {
-                let seen = scene.project(from, &frame)?;
-                outside.projections.insert(e.id.clone(), seen);
-            }
-            Ok(())
-        })?;
-        each(&content.constraints, |c| {
-            if let Some(curve) = &c.curve {
-                let at = scene.pierce(curve, &frame)?;
-                outside.pierced.insert(c.id.clone(), at);
-            }
-            Ok(())
-        })?;
+        let (frame, outside) = surroundings(&self.scene(), f, content)?;
         let value = |at: &str| self.value(&format!("/features/{i}/{at}"));
-        let (report, drawing) = sketch::solve(id, content, &outside, &value);
+        let (report, drawing) = sketch::solve(id, &frame, content, &outside, &value);
         if let Some(r) = report {
             if let Freedom::Over(what) = &r.freedom {
                 let names: Vec<String> = what.iter().map(ToString::to_string).collect();
@@ -750,6 +724,70 @@ fn role_of(link: &str) -> String {
         (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
     });
     format!("link:{digest:016x}")
+}
+
+/// The axes of a sketch, and what it takes from the shape around it.
+fn surroundings(
+    scene: &Scene<'_>,
+    f: &Fields<'_>,
+    content: &rw_part::document::sketch::Sketch,
+) -> Result<(Frame, Outside), Fault> {
+    let on = f.reference("on")?;
+    let mut frame = scene.plane(on)?;
+    if on.kind == RefKind::Face && f.choice("origin") == "center" {
+        let spot = scene.face(on)?;
+        let middle = scene.flat(spot).map(|f| f.origin);
+        frame.origin = middle.ok_or_else(|| Fault::lost(on, "it is not flat"))?;
+    }
+    if f.flag("flip") {
+        frame = frame.flipped();
+    }
+    frame = frame.spun(f.number("turn"));
+    let mut outside = Outside::default();
+    each(&content.entities, |e| {
+        if let Geometry::Projected { from } = &e.geometry {
+            let seen = scene.project(from, &frame)?;
+            outside.projections.insert(e.id.clone(), seen);
+        }
+        Ok(())
+    })?;
+    each(&content.constraints, |c| {
+        if let Some(curve) = &c.curve {
+            let at = scene.pierce(curve, &frame)?;
+            outside.pierced.insert(c.id.clone(), at);
+        }
+        Ok(())
+    })?;
+    Ok((frame, outside))
+}
+
+impl Built {
+    /// What the sketch `f` would take from this part, as its next feature.
+    /// `turn` is the number of its field of that name.
+    ///
+    /// # Errors
+    /// What it names and is not there, or cannot be projected.
+    pub fn around(
+        &self,
+        f: &Feature,
+        turn: f64,
+        components: &[ComponentShape],
+    ) -> Result<Outside, Fault> {
+        let content = (f.sketch.as_ref()).ok_or_else(|| Fault::input("the sketch is empty"))?;
+        let components = Components::new(components);
+        let scene = Scene {
+            state: &self.state,
+            index: &self.index,
+            made: &self.made,
+            components: Some(&components),
+        };
+        let fields = Fields {
+            feature: f,
+            number: 0,
+            numbers: BTreeMap::from([("turn", turn)]),
+        };
+        Ok(surroundings(&scene, &fields, content)?.1)
+    }
 }
 
 /// The solids of the component `id` as a part that has nothing else. Its bodies

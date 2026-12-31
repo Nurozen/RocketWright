@@ -515,7 +515,7 @@ dimensions = [
         let b = sound(&doc(&[text.clone(), solid.clone()]));
         close(volume(&b), BLOCK);
         assert_eq!(b.sketches[0].freedom, Freedom::Full);
-        close(b.sketches[0].driven["d3"], 5200f64.sqrt());
+        close(b.sketches[0].state.driven["d3"], 5200f64.sqrt());
         let less = text.replace("  { id = \"d2\", name = \"High\", type = \"distance\", of = [\"l1\", \"l3\"], value = \"40 mm\" },\n", "");
         assert_eq!(
             sound(&doc(&[less, solid.clone()])).sketches[0].freedom,

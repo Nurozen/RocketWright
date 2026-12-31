@@ -208,6 +208,15 @@ pub fn profiles(f: &Fields<'_>, scene: &Scene<'_>) -> Result<(Frame, Sketch, Pro
     let Some((frame, drawing)) = scene.made.drawings.get(&p.sketch) else {
         return Err(Fault::input(format!("there is no sketch `{}`", p.sketch)));
     };
+    if !drawing.closed {
+        let why: Vec<&str> = drawing.faults.iter().map(|f| f.message.as_str()).collect();
+        let why = match why.len() {
+            0 => "nothing in it goes round".to_owned(),
+            _ => why.join("; "),
+        };
+        let what = format!("the sketch has no closed region: {why}");
+        return Err(Fault::input(what));
+    }
     let pick = match &p.pick {
         Pick::Material => ProfileSel::DrawnMaterialFilled,
         Pick::EveryRegion => ProfileSel::All,

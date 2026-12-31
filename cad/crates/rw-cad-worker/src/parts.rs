@@ -10,10 +10,12 @@ use rw_part::worker::{
     Answer, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, CheckPlate, CheckSolids,
     ComponentShape, ExportPart, ExportSolids, ExportedPart, FeatureReport, FeatureStatus,
     MESH_CHORD_MM, MeasurePart, OutlineFace, Output, PartBuilt, PartExported, PartFormat,
-    PartWarning, PickPart, Picked, SolidScene, SolidSource, SolidsChecked, SolidsExported, Target,
+    PartWarning, PickPart, Picked, SolidScene, SolidSource, SolidsChecked, SolidsExported,
+    SolveSketch, Target,
 };
 
 use crate::clock;
+use crate::sketch::{self, Sketches};
 
 /// How many finished parts, and how many components, are held: an edit asks
 /// about the part before and after it, and about it cut short at the feature a
@@ -26,6 +28,7 @@ pub struct Parts {
     /// The newest last.
     held: VecDeque<Held>,
     components: VecDeque<(ComponentShape, Source)>,
+    sketches: Sketches,
 }
 
 struct Held {
@@ -110,7 +113,7 @@ impl Parts {
         let unusable = |e| part.unusable(e);
         let answer = PartBuilt {
             summary: built.summary().map_err(unusable)?,
-            features: built.outcomes.iter().map(report).collect(),
+            features: built.outcomes.iter().map(|o| report(o, built)).collect(),
             records: new_records(doc, built),
             meshes,
             warnings: (built.warnings.iter())
@@ -150,6 +153,22 @@ impl Parts {
         let face = Reference::new(RefKind::Face, &request.face);
         let found = part.built.outline(&face).map_err(refused)?;
         Ok((Output::Outline(found), Vec::new()))
+    }
+
+    pub fn sketch(&mut self, request: SolveSketch) -> Answer {
+        let mut sketches = std::mem::take(&mut self.sketches);
+        let answer = sketches.solve(request, |r| {
+            if !sketch::looks_out(r)? {
+                return Ok(None);
+            }
+            let Some(part) = &r.part else {
+                let what = "the part the sketch takes edges from was not sent";
+                return Err(CadError::new(CadErrorCode::BadRequest, what));
+            };
+            Ok(Some(sketch::around(r, &self.part(part)?.built)?))
+        });
+        self.sketches = sketches;
+        answer
     }
 
     fn component(&mut self, shape: &ComponentShape) -> Source {
@@ -251,7 +270,7 @@ fn refused(e: Fault) -> CadError {
     CadError::new(CadErrorCode::BadRequest, e.message)
 }
 
-fn report(o: &rw_cad::Outcome) -> FeatureReport {
+fn report(o: &rw_cad::Outcome, built: &Built) -> FeatureReport {
     let (status, fault) = match &o.status {
         Status::Ok => (FeatureStatus::Ok, None),
         Status::Suppressed => (FeatureStatus::Suppressed, None),
@@ -260,10 +279,14 @@ fn report(o: &rw_cad::Outcome) -> FeatureReport {
     FeatureReport {
         id: o.id.clone(),
         status,
+        code: fault.map(|e| e.code.name().to_owned()),
         message: fault.map(|e| e.message.clone()),
         hint: fault.and_then(|e| e.hint.clone()),
         lost: fault.map_or_else(Vec::new, |e| e.lost.clone()),
         ms: o.ms.max(0.0).round() as u32,
+        sketch: (built.sketches.iter())
+            .find(|s| s.id == o.id)
+            .map(|s| Box::new(s.wire())),
     }
 }
 

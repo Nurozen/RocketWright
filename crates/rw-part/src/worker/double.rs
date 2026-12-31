@@ -12,6 +12,7 @@
 //! Every body is a cube, in a row along x. Every feature that makes a shape
 //! gives its body two flat faces, a round one, two edges and a corner.
 
+mod sketch;
 mod solids;
 
 use std::collections::BTreeMap;
@@ -29,6 +30,7 @@ use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse,
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_model::{PartFrame, PartNames};
 
+pub use sketch::solve;
 pub use solids::{check, export_solids};
 
 /// The largest radius a fillet can have here.
@@ -83,30 +85,38 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
         let mut report = FeatureReport {
             id: f.id.clone(),
             status: FeatureStatus::Ok,
+            code: None,
             message: None,
             hint: None,
             lost: lost(f, &named),
             ms: 1,
+            sketch: None,
+        };
+        let mut fail = |code: &str, message: String| {
+            report.status = FeatureStatus::Failed;
+            report.code = Some(code.to_owned());
+            report.message = Some(message);
         };
         let radius = request.part.values.get(&format!("/features/{i}/radius"));
         if f.suppressed {
             report.status = FeatureStatus::Suppressed;
             report.lost.clear();
         } else if told(&f.id) {
-            report.status = FeatureStatus::Failed;
-            report.message = Some("it was asked to fail".to_owned());
+            fail("kernel", "it was asked to fail".to_owned());
         } else if !report.lost.is_empty() {
-            report.status = FeatureStatus::Failed;
-            report.message = Some(format!("reference lost, {} missing", report.lost.len()));
+            let what = format!("reference lost, {} missing", report.lost.len());
+            fail("reference_lost", what);
         } else if f.kind == FeatureKind::Fillet && radius.is_some_and(|r| *r > MOST_MM) {
-            report.status = FeatureStatus::Failed;
-            report.message = Some("the radius does not fit beside these edges".to_owned());
+            let what = "the radius does not fit beside these edges";
+            fail("kernel", what.to_owned());
             report.hint = Some(format!("the largest radius that builds is {MOST_MM} mm"));
         } else if makes_a_shape(f) {
             if bodies.is_empty() || f.choice("operation") == Some("new_body") {
                 bodies.push(f.id.clone());
             }
             named.extend(made(f, i, &bodies[bodies.len() - 1]));
+        } else if f.kind == FeatureKind::Sketch {
+            report.sketch = sketch::built(f, i, &request.part.values).map(Box::new);
         }
         features.push(report);
     }
@@ -308,6 +318,7 @@ pub fn answer_to(call: &Call) -> Option<Answer> {
         Call::OutlineFace(r) => outline(r).map(|o| (Output::Outline(o), Vec::new())),
         Call::BuildShape(r) => plain(Output::ShapeBuilt(Box::new(shape(&r.shape)))),
         Call::CheckSolids(r) => check(r).map(|c| (Output::SolidsChecked(c), Vec::new())),
+        Call::SolveSketch(r) => solve(r).map(|s| (Output::SketchSolved(Box::new(s)), Vec::new())),
         Call::ExportSolids(r) => {
             export_solids(r).map(|(said, file)| (Output::SolidsExported(said), file))
         }

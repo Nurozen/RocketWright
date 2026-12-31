@@ -10,6 +10,7 @@
 
 mod clock;
 mod parts;
+mod sketch;
 mod stdin;
 
 use std::process::ExitCode;
@@ -90,6 +91,7 @@ fn handle(parts: &mut parts::Parts, call: Call) -> Answer {
         Call::BuildShape(request) => parts::shape(&request),
         Call::CheckSolids(request) => parts.check(&request),
         Call::ExportSolids(request) => parts.export_solids(&request),
+        Call::SolveSketch(request) => parts.sketch(*request),
         other => Err(CadError::new(
             CadErrorCode::BadRequest,
             format!("this CAD worker has no `{}`", other.name()),

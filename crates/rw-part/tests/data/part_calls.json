@@ -1243,5 +1243,401 @@
         }
       }
     }
+  },
+  {
+    "request": {
+      "id": 17,
+      "deadline": "call",
+      "kind": "solve_sketch",
+      "feature": "f3",
+      "sketch": {
+        "kind": "sketch",
+        "on": {
+          "plane": "xy"
+        },
+        "entities": [
+          {
+            "id": "p1",
+            "type": "point",
+            "at": [
+              0,
+              0
+            ]
+          },
+          {
+            "id": "p2",
+            "type": "point",
+            "at": [
+              20,
+              0
+            ]
+          },
+          {
+            "id": "p3",
+            "type": "point",
+            "at": [
+              20,
+              10
+            ]
+          },
+          {
+            "id": "l1",
+            "type": "line",
+            "start": "p1",
+            "end": "p2"
+          },
+          {
+            "id": "l2",
+            "type": "line",
+            "start": "p2",
+            "end": "p3"
+          },
+          {
+            "id": "l3",
+            "type": "line",
+            "start": "p3",
+            "end": "p1"
+          },
+          {
+            "id": "c1",
+            "type": "circle",
+            "center": "p3",
+            "radius": 2.5
+          }
+        ],
+        "constraints": [
+          {
+            "id": "k1",
+            "type": "coincident",
+            "of": [
+              "p1",
+              "origin"
+            ]
+          }
+        ],
+        "dimensions": [
+          {
+            "id": "d1",
+            "type": "diameter",
+            "of": [
+              "c1"
+            ],
+            "value": "5 mm"
+          },
+          {
+            "id": "d2",
+            "type": "length",
+            "of": [
+              "l1"
+            ],
+            "driven": true
+          }
+        ],
+        "shapes": [
+          {
+            "id": "s1",
+            "type": "polygon",
+            "name": "Gusset",
+            "members": [
+              "l1",
+              "l2",
+              "l3"
+            ]
+          }
+        ]
+      },
+      "values": {
+        "dimensions/0/value": 5.0
+      }
+    },
+    "reply": {
+      "id": 17,
+      "result": {
+        "kind": "sketch_solved",
+        "status": "under",
+        "freedom": 5,
+        "free": [
+          "p1",
+          "p2",
+          "p3",
+          "l1",
+          "l2",
+          "l3",
+          "c1"
+        ],
+        "points": {
+          "origin": [
+            0.0,
+            0.0
+          ],
+          "p1": [
+            0.0,
+            0.0
+          ],
+          "p2": [
+            20.0,
+            0.0
+          ],
+          "p3": [
+            20.0,
+            10.0
+          ]
+        },
+        "radii": {
+          "c1": 2.5
+        },
+        "driven": {
+          "d2": 1.0
+        },
+        "rules": {
+          "d1": "satisfied",
+          "k1": "satisfied"
+        },
+        "regions": {
+          "closed": [
+            {
+              "name": "c1",
+              "outer": [
+                "c1"
+              ],
+              "area": 19.634954084936208,
+              "loops": [
+                {
+                  "curves": [
+                    {
+                      "type": "circle",
+                      "center": [
+                        20.0,
+                        10.0
+                      ],
+                      "radius": 2.5,
+                      "ccw": true
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "name": "Gusset",
+              "outer": [
+                "l1",
+                "l2",
+                "l3"
+              ],
+              "area": 100.0,
+              "loops": [
+                {
+                  "curves": [
+                    {
+                      "type": "line",
+                      "from": [
+                        0.0,
+                        0.0
+                      ],
+                      "to": [
+                        20.0,
+                        0.0
+                      ]
+                    },
+                    {
+                      "type": "line",
+                      "from": [
+                        20.0,
+                        0.0
+                      ],
+                      "to": [
+                        20.0,
+                        10.0
+                      ]
+                    },
+                    {
+                      "type": "line",
+                      "from": [
+                        20.0,
+                        10.0
+                      ],
+                      "to": [
+                        0.0,
+                        0.0
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "request": {
+      "id": 18,
+      "deadline": "call",
+      "kind": "solve_sketch",
+      "feature": "f3",
+      "sketch": {
+        "kind": "sketch",
+        "on": {
+          "plane": "xy"
+        },
+        "entities": [
+          {
+            "id": "p1",
+            "type": "point",
+            "at": [
+              0,
+              0
+            ]
+          },
+          {
+            "id": "p2",
+            "type": "point",
+            "at": [
+              20,
+              0
+            ]
+          },
+          {
+            "id": "p3",
+            "type": "point",
+            "at": [
+              20,
+              10
+            ]
+          },
+          {
+            "id": "l1",
+            "type": "line",
+            "start": "p1",
+            "end": "p2"
+          },
+          {
+            "id": "l2",
+            "type": "line",
+            "start": "p2",
+            "end": "p3"
+          },
+          {
+            "id": "l3",
+            "type": "line",
+            "start": "p3",
+            "end": "p1"
+          },
+          {
+            "id": "c1",
+            "type": "circle",
+            "center": "p3",
+            "radius": 2.5
+          }
+        ],
+        "constraints": [
+          {
+            "id": "k1",
+            "type": "coincident",
+            "of": [
+              "p1",
+              "origin"
+            ]
+          }
+        ],
+        "dimensions": [
+          {
+            "id": "d1",
+            "type": "diameter",
+            "of": [
+              "c1"
+            ],
+            "value": "5 mm"
+          },
+          {
+            "id": "d2",
+            "type": "length",
+            "of": [
+              "l1"
+            ],
+            "driven": true
+          }
+        ],
+        "shapes": [
+          {
+            "id": "s1",
+            "type": "polygon",
+            "name": "Gusset",
+            "members": [
+              "l1",
+              "l2",
+              "l3"
+            ]
+          }
+        ]
+      },
+      "values": {
+        "dimensions/0/value": 5.0
+      },
+      "drag": {
+        "of": "p2",
+        "from": [
+          20.0,
+          0.0
+        ],
+        "to": [
+          24.0,
+          1.0
+        ]
+      }
+    },
+    "reply": {
+      "id": 18,
+      "result": {
+        "kind": "sketch_solved",
+        "status": "under",
+        "freedom": 5,
+        "free": [
+          "p1",
+          "p2",
+          "p3",
+          "l1",
+          "l2",
+          "l3",
+          "c1"
+        ],
+        "points": {
+          "origin": [
+            0.0,
+            0.0
+          ],
+          "p1": [
+            0.0,
+            0.0
+          ],
+          "p2": [
+            24.0,
+            1.0
+          ],
+          "p3": [
+            20.0,
+            10.0
+          ]
+        },
+        "radii": {
+          "c1": 2.5
+        },
+        "driven": {
+          "d2": 1.0
+        },
+        "rules": {
+          "d1": "satisfied",
+          "k1": "satisfied"
+        },
+        "drag": {
+          "at": [
+            24.0,
+            1.0
+          ],
+          "reached": true
+        }
+      }
+    }
   }
 ]

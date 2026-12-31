@@ -245,6 +245,29 @@ caller has to know beyond the types.
   `other_round` are each one's axis and diameter; a cone's has no diameter, and
   of a ring `radius` is its tube's. Show the axis distance whenever it is there:
   a caller who has only the other adds the radii to it by hand.
+- **`solve_sketch`** solves one sketch without building the part. It takes the
+  feature as an edit gives it, and the number of every value by its place in the
+  feature (`dimensions/0/value`): the Session evaluates expressions, the worker
+  never does. `part`, cut short before the sketch, is needed only for a
+  `projected` entity or a `pierce`.
+  - `rules` says of each constraint and dimension whether it holds, contradicts
+    others or repeats them, `free` what can still move, `status` the worst of it.
+    A conflict names every rule that takes part in it, not the one written last.
+  - `regions.closed` are the regions, with the lists of ids a document's
+    `profiles` takes, and `regions.faults` the loops that are open, cross
+    themselves or enclose nothing.
+  - A drag is the same request over and over with `drag` in it; the first starts
+    from nothing and the others from the last positions, so `of` and `from` must
+    stay as they were. It holds what is dragged and walks there, so the rest does
+    not jump to another solution. Frames are answered without `regions`; ask once
+    without `drag` when it ends. The worker keeps one sketch, so two people who
+    drag two sketches through one worker each start from nothing on every frame.
+  - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
+    Exchange them in the document as well when the positions are written down.
+- **A build says how each sketch stands** in the report of its feature:
+  `sketch` has the solved positions, the freedom, the state of every rule and
+  the sketch's axes. `code` says what kind of failure a feature has
+  (`FeatureReport.code`). A program decides by it; `message` is for people.
 - **`check_plate`** says whether a body is a plate and how thick. Ask it before
   a DXF or an SVG: only of a plate does one outline say everything. `why` is
   written for people and can be passed on.

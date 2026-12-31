@@ -8,3 +8,4 @@
 #
 # The paths on the right are upstream's, at the commit in PIN.
 [ported]
+"cad/crates/rw-cad/src/drag.rs" = ["crates/engine/src/cmd/sketch_drag.rs"]

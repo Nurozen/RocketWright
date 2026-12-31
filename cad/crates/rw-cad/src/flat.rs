@@ -331,6 +331,19 @@ fn turned(l: OutlineLoop) -> OutlineLoop {
 }
 
 fn piece(p: PlanarPiece) -> OutlineCurve {
+    match p {
+        PlanarPiece::Spline(s) => OutlineCurve::Spline {
+            degree: s.degree as u32,
+            knots: s.knots,
+            points: s.points.into_iter().map(P2::from).collect(),
+            weights: s.weights,
+        },
+        PlanarPiece::Seg(s) => segment(s),
+    }
+}
+
+/// A piece of a sketch or a section as the wire writes it.
+pub(crate) fn segment(s: Seg2) -> OutlineCurve {
     let one = |points: Vec<Vec2>, weights: Vec<f64>| {
         let degree = points.len() - 1;
         let mut knots = vec![0.0; degree + 1];
@@ -342,46 +355,38 @@ fn piece(p: PlanarPiece) -> OutlineCurve {
             weights,
         }
     };
-    match p {
-        PlanarPiece::Spline(s) => OutlineCurve::Spline {
-            degree: s.degree as u32,
-            knots: s.knots,
-            points: s.points.into_iter().map(P2::from).collect(),
-            weights: s.weights,
+    match s {
+        Seg2::Line { a, b } => OutlineCurve::Line {
+            from: a.into(),
+            to: b.into(),
         },
-        PlanarPiece::Seg(s) => match s {
-            Seg2::Line { a, b } => OutlineCurve::Line {
-                from: a.into(),
-                to: b.into(),
-            },
-            Seg2::Arc {
-                center,
-                radius,
-                start,
-                sweep,
-            } => {
-                let at = |t: f64| [center.x + radius * t.cos(), center.y + radius * t.sin()];
-                let (center, ccw) = (center.into(), sweep > 0.0);
-                if sweep.abs() > TAU - 1e-9 {
-                    OutlineCurve::Circle {
-                        center,
-                        radius,
-                        ccw,
-                    }
-                } else {
-                    OutlineCurve::Arc {
-                        from: at(start),
-                        to: at(start + sweep),
-                        center,
-                        radius,
-                        ccw,
-                    }
+        Seg2::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        } => {
+            let at = |t: f64| [center.x + radius * t.cos(), center.y + radius * t.sin()];
+            let (center, ccw) = (center.into(), sweep > 0.0);
+            if sweep.abs() > TAU - 1e-9 {
+                OutlineCurve::Circle {
+                    center,
+                    radius,
+                    ccw,
+                }
+            } else {
+                OutlineCurve::Arc {
+                    from: at(start),
+                    to: at(start + sweep),
+                    center,
+                    radius,
+                    ccw,
                 }
             }
-            Seg2::Cubic { p0, p1, p2, p3 } => one(vec![p0, p1, p2, p3], Vec::new()),
-            Seg2::Conic { a, apex, b, w } => one(vec![a, apex, b], vec![1.0, w, 1.0]),
-            Seg2::Bezier { n, p } => one(p[..=n as usize].to_vec(), Vec::new()),
-        },
+        }
+        Seg2::Cubic { p0, p1, p2, p3 } => one(vec![p0, p1, p2, p3], Vec::new()),
+        Seg2::Conic { a, apex, b, w } => one(vec![a, apex, b], vec![1.0, w, 1.0]),
+        Seg2::Bezier { n, p } => one(p[..=n as usize].to_vec(), Vec::new()),
     }
 }
 
@@ -402,7 +407,7 @@ fn sweep(from: P2, to: P2, center: P2, ccw: bool) -> f64 {
 
 /// Puts pieces of one line and of one circle together: where a wall beside the
 /// face is in two, so is the edge, and that is nothing to see in a drawing.
-fn joined(curves: Vec<OutlineCurve>) -> Vec<OutlineCurve> {
+pub(crate) fn joined(curves: Vec<OutlineCurve>) -> Vec<OutlineCurve> {
     let mut out: Vec<OutlineCurve> = Vec::new();
     for c in curves {
         match out.last().and_then(|last| one(last, &c)) {
@@ -490,7 +495,7 @@ fn closed(curves: &[OutlineCurve]) -> Result<(), Fault> {
 }
 
 /// What the curves go round, in mm^2: more than nothing when they turn left.
-fn area(curves: &[OutlineCurve]) -> f64 {
+pub(crate) fn area(curves: &[OutlineCurve]) -> f64 {
     let chord = |a: P2, b: P2| (a[0] * b[1] - a[1] * b[0]) / 2.0;
     let bow = |radius: f64, turn: f64| radius * radius * (turn - turn.sin()) / 2.0;
     let of = |c: &OutlineCurve| match c {

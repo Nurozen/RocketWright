@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::Instant;
 
 use rw_part::document::RefKind;
 use rw_part::mesh::MeshFile;
@@ -14,9 +15,10 @@ use rw_part::worker::{
     BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate, CheckSolids, ComponentShape,
     ComponentSolid, DeadlineClass, ExportPart, ExportSolids, FeatureStatus, Hello, HelloReply,
     MadeWith, MeasurePart, Meets, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt, PartFormat,
-    PartSource, PickPart, PlacedSolid, Reply, ReplyBody, Request, STAY, SolidAnswer, SolidAsk,
-    SolidScene, SolidSource, Target,
+    PartSource, PickPart, PlacedSolid, Reply, ReplyBody, Request, STAY, SketchDrag, SketchStatus,
+    SolidAnswer, SolidAsk, SolidScene, SolidSource, SolveSketch, Target,
 };
+use serde_json::json;
 
 struct Worker {
     child: Child,
@@ -26,7 +28,8 @@ struct Worker {
 
 impl Worker {
     fn start() -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rw-cad-worker"))
+        let own = env!("CARGO_BIN_EXE_rw-cad-worker").into();
+        let mut child = Command::new(std::env::var_os("RW_CAD_WORKER").unwrap_or(own))
             .arg("batch")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -264,6 +267,13 @@ fn a_part_is_built_and_what_failed_is_reported() {
     );
     let why = part.features[4].message.as_deref().unwrap();
     assert!(why.contains("Front corner"), "{why}");
+    assert_eq!(part.features[4].code.as_deref(), Some("reference_lost"));
+    // A sketch says where everything in it is, and how much of it can move.
+    let sketch = part.features[2].sketch.as_deref().unwrap();
+    assert_eq!(sketch.state.points["p3"], [20.0, 41.0]);
+    assert_eq!(sketch.state.freedom, 8);
+    assert_eq!(sketch.frame.z, [0.0, 0.0, 1.0]);
+    assert!(part.features[3].sketch.is_none() && part.features[3].code.is_none());
     let lost = &part.features[4].lost[0];
     assert_eq!(
         (lost.kind, lost.name.as_str()),
@@ -594,4 +604,198 @@ fn placed_solids_are_checked() {
     gone.solids[2].of = SolidSource::Shape { shape: 3 };
     let e = worker.try_ask(2, ask(&gone, &all)).unwrap_err();
     assert_eq!(e.code, CadErrorCode::BadRequest);
+}
+
+/// Rounded plates in a row, each pinned to the next: five lines and arcs apiece,
+/// six points. 20 of them are 100 curves, 20 of them arcs, under 150
+/// constraints and dimensions, and everything hangs together.
+fn row_of_plates(n: usize) -> SolveSketch {
+    let mut entities = Vec::new();
+    let mut constraints = Vec::new();
+    let mut dimensions = Vec::new();
+    let mut values = BTreeMap::new();
+    let mut rule = |kind: &str, of: Vec<String>| {
+        let id = format!("k{}", constraints.len() + 1);
+        constraints.push(json!({ "id": id, "type": kind, "of": of }));
+    };
+    let mut size = |kind: &str, of: Vec<String>, along: Option<&str>, v: f64| {
+        let i = dimensions.len();
+        let mut d = json!({
+            "id": format!("d{}", i + 1), "type": kind, "of": of, "value": format!("{v} mm"),
+        });
+        if let Some(along) = along {
+            d["along"] = json!(along);
+        }
+        dimensions.push(d);
+        values.insert(format!("dimensions/{i}/value"), v);
+    };
+    for i in 0..n {
+        let x = 25.0 * i as f64;
+        let id = |c: &str, k: usize| format!("{c}{}", 10 * (i + 1) + k);
+        let at = [
+            [0.0, 0.0],
+            [20.0, 0.0],
+            [20.0, 9.0],
+            [17.0, 12.0],
+            [0.0, 12.0],
+            [17.0, 9.0],
+        ];
+        for (k, [dx, y]) in at.into_iter().enumerate() {
+            entities.push(json!({ "id": id("p", k), "type": "point", "at": [x + dx, y] }));
+        }
+        for (k, a, b) in [(0, 0, 1), (1, 1, 2), (2, 3, 4), (3, 4, 0)] {
+            let (a, b) = (id("p", a), id("p", b));
+            entities.push(json!({ "id": id("l", k), "type": "line", "start": a, "end": b }));
+            let way = if k % 2 == 0 { "horizontal" } else { "vertical" };
+            rule(way, vec![id("l", k)]);
+        }
+        entities.push(json!({
+            "id": id("a", 0), "type": "arc",
+            "center": id("p", 5), "start": id("p", 2), "end": id("p", 3),
+        }));
+        rule("tangent", vec![id("l", 1), id("a", 0)]);
+        rule("tangent", vec![id("l", 2), id("a", 0)]);
+        let next = |c: &str, k: usize| format!("{c}{}", 10 * (i + 2) + k);
+        if i + 1 < n {
+            // One radius for all, and every other gap is given.
+            rule("equal", vec![id("a", 0), next("a", 0)]);
+            if i % 2 == 0 {
+                size("distance", vec![id("p", 1), next("p", 0)], Some("x"), 5.0);
+            }
+        }
+    }
+    rule("coincident", vec!["p10".into(), "origin".into()]);
+    SolveSketch {
+        feature: "f1".to_owned(),
+        sketch: json!({
+            "kind": "sketch",
+            "on": { "plane": "xy" },
+            "entities": entities,
+            "constraints": constraints,
+            "dimensions": dimensions,
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+        values,
+        part: None,
+        drag: None,
+    }
+}
+
+fn frame(sketch: &SolveSketch, of: &str, from: [f64; 2], to: [f64; 2]) -> Call {
+    Call::SolveSketch(Box::new(SolveSketch {
+        drag: Some(SketchDrag {
+            of: of.to_owned(),
+            from: Some(from),
+            to,
+        }),
+        ..sketch.clone()
+    }))
+}
+
+#[test]
+fn a_sketch_is_solved_and_dragged_over_the_pipe() {
+    let mut worker = Worker::start();
+    worker.greet(pin());
+    let sketch = row_of_plates(4);
+    let Output::SketchSolved(still) = worker.ask(1, Call::SolveSketch(Box::new(sketch.clone())))
+    else {
+        panic!("not solved")
+    };
+    assert_eq!(still.state.status, SketchStatus::Under);
+    assert_eq!(still.regions.unwrap().closed.len(), 4);
+    let mut held = None;
+    for i in 1..=10 {
+        let to = [70.0 + f64::from(i), 0.0];
+        let ask = frame(&sketch, "p31", [70.0, 0.0], to);
+        let Output::SketchSolved(now) = worker.ask(1 + i as u64, ask) else {
+            panic!("not solved")
+        };
+        assert!(now.drag.unwrap().reached, "{:?}", now.drag);
+        assert!((now.state.points["p31"][0] - to[0]).abs() < 1e-6);
+        assert!(now.regions.is_none());
+        held = Some(now.state);
+    }
+    // The gap to the next one is given, so it came along.
+    let p = held.unwrap().points;
+    assert!((p["p40"][0] - p["p31"][0] - 5.0).abs() < 1e-6);
+
+    let mut gone = sketch;
+    gone.values.clear();
+    let e = worker
+        .try_ask(20, Call::SolveSketch(Box::new(gone)))
+        .unwrap_err();
+    assert_eq!(e.code, CadErrorCode::BadRequest);
+}
+
+/// Experiment E5, the worker's share: `cargo test --release -p rw-cad-worker
+/// frame_rate -- --ignored --nocapture`, with `RW_CAD_WORKER` naming the worker
+/// to time.
+#[test]
+#[ignore = "a measurement"]
+fn the_frame_rate_of_a_drag() {
+    let mut worker = Worker::start();
+    worker.greet(pin());
+    let sketch = row_of_plates(20);
+    let count = |list: &str| sketch.sketch[list].as_array().unwrap().len();
+    println!(
+        "{} points and curves, {} constraints, {} dimensions",
+        count("entities"),
+        count("constraints"),
+        count("dimensions"),
+    );
+    let first = Instant::now();
+    let Output::SketchSolved(still) = worker.ask(1, Call::SolveSketch(Box::new(sketch.clone())))
+    else {
+        panic!("not solved")
+    };
+    println!(
+        "solved from nothing in {:.1} ms, {} freedoms left, {:?}",
+        first.elapsed().as_secs_f64() * 1e3,
+        still.state.freedom,
+        still.state.status,
+    );
+    // The far corner of the tenth plate goes round in a loop; the round of the
+    // fifth is pulled at, which changes all twenty; and the first plate's
+    // corner is pulled where its own constraints will not let it.
+    let loops: [(&str, &str, [f64; 2], [f64; 2]); 3] = [
+        ("a corner", "p104", [225.0, 12.0], [9.0, 6.0]),
+        ("a round, which all share", "a50", [119.1, 11.1], [2.0, 2.0]),
+        (
+            "a point that cannot leave its line",
+            "p11",
+            [20.0, 0.0],
+            [6.0, 40.0],
+        ),
+    ];
+    for (what, of, from, wide) in loops {
+        let mut took: Vec<f64> = Vec::new();
+        let (mut reached, mut more) = (0, 0);
+        for i in 0..600 {
+            let t = f64::from(i + 1) / 600.0 * std::f64::consts::TAU * 3.0;
+            let to = [
+                from[0] + wide[0] * t.sin(),
+                from[1] + wide[1] * (t.cos() - 1.0),
+            ];
+            let ask = frame(&sketch, of, from, to);
+            let start = Instant::now();
+            let answer = worker.ask(i as u64 + 2, ask);
+            took.push(start.elapsed().as_secs_f64() * 1e3);
+            let Output::SketchSolved(now) = answer else {
+                panic!("not solved")
+            };
+            let drag = now.drag.unwrap();
+            reached += usize::from(drag.reached);
+            more += usize::from(drag.more);
+        }
+        took.sort_by(f64::total_cmp);
+        let at = |q: f64| took[((took.len() - 1) as f64 * q).round() as usize];
+        println!(
+            "{what}: p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms; {reached} of 600 at the pointer, {more} out of time",
+            at(0.5),
+            at(0.95),
+            at(1.0),
+        );
+    }
 }

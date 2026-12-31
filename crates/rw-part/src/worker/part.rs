@@ -30,7 +30,7 @@ use rw_model::{PartFrame, PartNames};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::ComponentShape;
+use super::{BuiltSketch, ComponentShape};
 use crate::document::RefKind;
 
 /// How far a triangle of [`PartBuilt::meshes`] may be from the surface it
@@ -183,6 +183,11 @@ pub struct PartSummary {
 pub struct FeatureReport {
     pub id: String,
     pub status: FeatureStatus,
+    /// What kind of failure it is, for a program: `value`, `input`,
+    /// `reference_lost`, `depends`, `sketch_conflict`, `kernel`, `not_trusted`,
+    /// `warning` or `unsupported`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     /// Why it failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
@@ -195,6 +200,9 @@ pub struct FeatureReport {
     pub lost: Vec<LostReference>,
     /// How long it took. Shown to people, never kept with the part.
     pub ms: u32,
+    /// Of a sketch the solver ran on, also when it found no solution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sketch: Option<Box<BuiltSketch>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
