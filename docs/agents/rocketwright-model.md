@@ -635,8 +635,8 @@ results. `simulate`, `engine_simulate`, `job_status` and `run_diff` declare
 both runs' altitude traces); a `simulate` that starts a job shows a one-line
 status there, and the full card is on the `job_status` that completes the run;
 the editing
-tools (`component_add`, `component_remove`, `part_place`, `model_patch`,
-`import_file`, `history_restore`) and `history_show` declare `ui://rw/step-card`; `render` and
+tools (`component_add`, `component_remove`, `part_place`, `part_edit`,
+`model_patch`, `import_file`, `history_restore`) and `history_show` declare `ui://rw/step-card`; `render` and
 `history_compare` declare `ui://rw/render-card`. Cards read a run's samples
 with `run_series` and a stored render's PNG with `render_picture`, tools listed
 with `_meta.ui.visibility: ["app"]` that hosts hide from you; read summaries

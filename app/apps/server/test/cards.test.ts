@@ -531,6 +531,48 @@ describe("ui://rw/step-card (B3)", () => {
   });
 });
 
+describe("ui://rw/step-card for part_edit", () => {
+  const input = {
+    part: "sled",
+    ops: [{ op: "set_param", name: "height", value: "20 mm" }],
+    expect: { bodies: 1, volume_mm3: 42400, size_mm: [80, 40, 20] },
+  };
+  const numbers = { bodies: 2, volume_mm3: 42381.25, area_mm2: 1, center_mm: [0, 0, 0], min_mm: [0, -20, 0], max_mm: [80, 20, 20.004] };
+  const delta = { status: "clean", changed: {}, new_diagnostics: [] };
+  const rows = (m: Mounted) => [...m.doc.querySelectorAll('[data-testid="rw.step-card.numbers"] > *')].map((e) => e.textContent);
+
+  it("shows what was expected beside what was measured", async () => {
+    const structuredContent = { part: "sled", applied: true, summary: "", numbers, draft_open: false, step: "step:7", delta };
+    const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the result", () => text(m.doc, "rw.step-card.subtitle") === "Step 7");
+    expect(text(m.doc, "rw.step-card.title")).toBe("Edited part sled");
+    expect(rows(m)).toEqual(["Expected", "1 body · about 42400 mm³ · 80 × 40 × 20 mm", "Measured", "2 bodies · 42381.3 mm³ · 80 × 40 × 20 mm"]);
+    expect(m.doc.querySelector(".empty")).toBeNull();
+  });
+
+  it("says why an edit was refused, and has no step to compare", async () => {
+    const refused = { reason: "expect", messages: ["The result has 2 bodies, not 1."] };
+    const structuredContent = { part: "sled", applied: false, refused, summary: "", numbers, draft_open: false, delta };
+    const m = mount("step-card", { width: 352, toolName: "", input, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the result", () => text(m.doc, "rw.step-card.subtitle") === "Not applied");
+    expect(m.doc.getElementById("root")!.getAttribute("data-tool")).toBe("part_edit");
+    expect(rows(m)).toHaveLength(4);
+    expect(m.doc.querySelector('[role="alert"]')!.textContent).toBe("The result has 2 bodies, not 1.");
+    expect(m.doc.querySelector(".chip")).toBeNull();
+    expect((m.doc.querySelector('[data-testid="rw.step-card.compare"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("is one row when there is nothing to list", async () => {
+    const structuredContent = { part: "sled", applied: true, summary: "", draft_open: false, step: "step:8", delta };
+    const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: { part: "sled", ops: [{ op: "create_part", name: "Sled" }] }, result: { content: [], structuredContent } });
+    open.push(m);
+    await until("the result", () => text(m.doc, "rw.step-card.title") === "New part sled");
+    expect(m.doc.getElementById("root")!.getAttribute("data-form")).toBe("compact");
+  });
+});
+
 describe("ui://rw/step-card, compact (CPW1R3A)", () => {
   it("history_show names the seeded step in one row: its title, Step <n> with the diff count, Compare", async () => {
     const shown = fixture<EditFixture>("history-show");

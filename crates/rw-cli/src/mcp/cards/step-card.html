@@ -6,12 +6,14 @@
 <title>RocketWright step</title>
 <!--
   ui://rw/step-card (B3, D7, D8): a recorded design step (component_add, part_place,
-  component_remove, model_patch, import_file, history_restore) as an MCP Apps
-  card. Self-contained; renders from the tool input (what the edit did) and
+  part_edit, component_remove, model_patch, import_file, history_restore) as an
+  MCP Apps card. Self-contained; renders from the tool input (what the edit did) and
   the result (step, check status, delta.changed). Compare opens the step
   through ui/open-link rw:step/<n>, which Lecturn turns into lecturn/navigate.
   history_show renders the step it names (its title, Step <n>, a count of the
-  model diff when it has one). With nothing to list under the head (no
+  model diff when it has one). part_edit has a row for what the call expected
+  and one for what the part measures, in the words of the app's Parts page, and
+  when it was refused the reasons. With nothing to list under the head (no
   changed metric, no diagnostic), the card is one row (data-form="compact"):
   the title over the subtitle with the status, and Compare at the row's
   end, as tall as Lecturn's 80 px minimum card frame (CPW1R3A, CPW1R4A,
@@ -51,6 +53,9 @@
   .changes .key { font-family: var(--rw-mono); font-size: 12.5px; color: var(--rw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .changes .delta { font-variant-numeric: tabular-nums; font-size: 13px; text-align: right; }
   .changes .delta .arrow { color: var(--rw-ring); padding: 0 4px; }
+  .numbers { margin: 12px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: 16px; row-gap: 4px; font-size: 13px; }
+  .numbers dt { color: var(--rw-muted); }
+  .numbers dd { margin: 0; font-variant-numeric: tabular-nums; }
   .more, .empty { color: var(--rw-muted); font-size: 12.5px; margin-top: 8px; }
   .diag { margin-top: 8px; font-size: 12.5px; color: var(--rw-warning); }
   .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
@@ -79,7 +84,7 @@
     });
   const notify = (method, params) => post({ jsonrpc: "2.0", method, params });
 
-  const BASES = ["component_add", "part_place", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
+  const BASES = ["component_add", "part_place", "part_edit", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
   const st = { ctx: {}, args: {}, result: undefined };
   const MAX_ROWS = 6;
 
@@ -89,6 +94,7 @@
     const shown = st.result && st.result.structuredContent && st.result.structuredContent.step;
     if (shown && typeof shown === "object") return "history_show";
     const a = st.args;
+    if (typeof a.part === "string" && Array.isArray(a.ops)) return "part_edit";
     if (Array.isArray(a.ops)) return "model_patch";
     if (typeof a.part === "string") return "part_place";
     if (a.component && typeof a.id === "string") return "component_add";
@@ -117,6 +123,11 @@
       case "part_place": {
         const out = (st.result && st.result.structuredContent) || {};
         return `${out.added === false ? "Changed" : "Placed"} ${a.id || a.part}`;
+      }
+      case "part_edit": {
+        if (typeof a.label === "string" && a.label.trim() !== "") return a.label.trim();
+        const made = Array.isArray(a.ops) && a.ops.some((o) => o && o.op === "create_part");
+        return `${made ? "New part" : "Edited part"} ${a.part}`;
       }
       case "component_remove":
         return Array.isArray(a.also) && a.also.length > 0 ? `Removed ${a.also.length + 1} components` : `Removed ${a.id}`;
@@ -172,6 +183,44 @@
     return String(Number(v.toPrecision(4)));
   }
 
+  // A part's numbers, in mm. Lengths keep a hundredth, volumes at least three figures.
+  const mm = (x) => String(Number(x.toFixed(2)) + 0);
+  function volume(x) {
+    const lead = x === 0 ? 0 : 2 - Math.floor(Math.log10(Math.abs(x)));
+    return `${Number(x.toFixed(Math.min(9, Math.max(1, lead))))} mm³`;
+  }
+  const bodies = (n) => `${n} ${n === 1 ? "body" : "bodies"}`;
+  const size = (v) => `${v.map(mm).join(" × ")} mm`;
+  const corner = (v) => `(${v.map(mm).join(", ")}) mm`;
+  function expected(e) {
+    const out = [];
+    if (typeof e.bodies === "number") out.push(bodies(e.bodies));
+    if (typeof e.volume_mm3 === "number") out.push(`about ${volume(e.volume_mm3)}`);
+    if (Array.isArray(e.size_mm)) out.push(size(e.size_mm));
+    if (Array.isArray(e.min_mm)) out.push(`from ${corner(e.min_mm)}`);
+    if (Array.isArray(e.max_mm)) out.push(`to ${corner(e.max_mm)}`);
+    return out.join(" · ");
+  }
+  function measured(n, e) {
+    const out = [bodies(n.bodies)];
+    if (n.bodies > 0) {
+      out.push(volume(n.volume_mm3));
+      if (Array.isArray(e.size_mm)) out.push(size(n.max_mm.map((x, i) => x - n.min_mm[i])));
+      if (Array.isArray(e.min_mm)) out.push(`from ${corner(n.min_mm)}`);
+      if (Array.isArray(e.max_mm)) out.push(`to ${corner(n.max_mm)}`);
+    }
+    return out.join(" · ");
+  }
+
+  // The part_edit rows: [name, text], none for another tool.
+  function numberRows(tool, sc) {
+    if (tool !== "part_edit") return [];
+    const e = st.args.expect && typeof st.args.expect === "object" ? st.args.expect : {};
+    const rows = [["Expected", expected(e)]];
+    if (sc.numbers) rows.push(["Measured", measured(sc.numbers, e)]);
+    return rows.filter((r) => r[1] !== "");
+  }
+
   function el(tag, cls, text) {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -193,7 +242,9 @@
     const nd = Array.isArray(delta.new_diagnostics) ? delta.new_diagnostics.length : 0;
     const imported = Array.isArray(sc.imported) && sc.imported.length > 0;
     // Nothing to list under the head: one compact row.
-    const compact = !!r && !r.isError && (shown !== null || (changed.length === 0 && nd === 0 && !imported));
+    const numbers = r && !r.isError ? numberRows(tool, sc) : [];
+    const refused = tool === "part_edit" && sc.refused ? sc.refused : null;
+    const compact = !!r && !r.isError && (shown !== null || (changed.length === 0 && nd === 0 && !imported && numbers.length === 0 && !refused));
     root.setAttribute("data-form", compact ? "compact" : "full");
 
     const head = el("div", "head");
@@ -213,7 +264,7 @@
     titles.appendChild(title);
     let sub;
     if (!r) sub = "Waiting for the result";
-    else if (r.isError) sub = "Not applied";
+    else if (r.isError || refused) sub = "Not applied";
     else if (shown) sub = diffCount(sc.diff) === 0 ? `Step ${n === undefined ? "?" : n}` : `Step ${n === undefined ? "?" : n} · ${diffText(sc.diff)}`;
     else if (sc.dry_run) sub = "Dry run · nothing recorded";
     else if (n !== undefined) sub = compact && delta.status ? `Step ${n} · ${statusText(delta.status)}` : `Step ${n}`;
@@ -224,7 +275,7 @@
     subtitle.setAttribute("data-card-subtitle", "");
     titles.appendChild(subtitle);
     head.appendChild(titles);
-    if (r && !r.isError && delta.status && !compact) {
+    if (r && !r.isError && delta.status && !compact && !refused) {
       const chip = el("span", "chip", statusText(delta.status));
       chip.setAttribute("data-status", delta.status);
       chip.setAttribute("data-card-chip", "");
@@ -242,7 +293,17 @@
         root.appendChild(x);
       }
     } else if (r && !compact) {
-      if (changed.length > 0) {
+      if (numbers.length > 0) {
+        const list = el("dl", "numbers");
+        list.setAttribute("data-testid", "rw.step-card.numbers");
+        for (const [name, value] of numbers) list.append(el("dt", "", name), el("dd", "", value));
+        root.appendChild(list);
+      }
+      if (refused) {
+        const x = el("div", "error", (Array.isArray(refused.messages) ? refused.messages : []).slice(0, MAX_ROWS).join(" ") || "The edit was refused.");
+        x.setAttribute("role", "alert");
+        root.appendChild(x);
+      } else if (changed.length > 0) {
         const list = el("ul", "changes");
         list.setAttribute("data-testid", "rw.step-card.changes");
         for (const [key, pair] of changed.slice(0, MAX_ROWS)) {
@@ -256,10 +317,10 @@
         }
         root.appendChild(list);
         if (changed.length > MAX_ROWS) root.appendChild(el("div", "more", `+${changed.length - MAX_ROWS} more`));
-      } else {
+      } else if (numbers.length === 0) {
         root.appendChild(el("div", "empty", "No metric changed."));
       }
-      if (nd > 0) root.appendChild(el("div", "diag", `${nd} new diagnostic${nd === 1 ? "" : "s"}`));
+      if (nd > 0 && !refused) root.appendChild(el("div", "diag", `${nd} new diagnostic${nd === 1 ? "" : "s"}`));
       if (imported) root.appendChild(el("div", "note", sc.imported.join(", ")));
     }
 
