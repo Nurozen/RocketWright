@@ -10,6 +10,7 @@
 //! result, takes back constraints that say what others say, and refuses a
 //! change that would move what was there.
 
+mod copies;
 mod corner;
 mod cut;
 mod hits;
@@ -95,6 +96,17 @@ pub fn apply(
             toward,
             alone,
         } => offset::offset(&mut d, of, distance, *toward, !alone)?,
+        SketchTool::Mirror { of, line } => copies::mirror(&mut d, of, line)?,
+        SketchTool::LinearPattern { of, along, across } => {
+            copies::linear(&mut d, of, along, across.as_ref())?;
+        }
+        SketchTool::CircularPattern {
+            of,
+            center,
+            count,
+            step,
+            clockwise,
+        } => copies::circular(&mut d, of, center, *count, step, *clockwise)?,
     }
     let old: BTreeSet<&str> = start.ids().collect();
     if stands {

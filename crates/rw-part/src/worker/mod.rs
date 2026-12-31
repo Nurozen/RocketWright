@@ -48,7 +48,7 @@ pub use solids::{
     OpeningEnd, PIN_GAP_MM, PlacedSolid, SolidAnswer, SolidAsk, SolidScene, SolidSource,
     SolidsChecked, SolidsExported, ThinWall,
 };
-pub use tools::{ApplySketchTool, SketchChanged, SketchTool};
+pub use tools::{ApplySketchTool, PatternRow, SketchChanged, SketchTool};
 pub use typed::{
     BuildShape, ComponentShape, ComponentSolid, FaceFrame, Motion, PROGRAM_VERSION, ProgramPoint,
     ProgramSeg, STAY, ShapeBuilt, SolidOp, SolidProgram,

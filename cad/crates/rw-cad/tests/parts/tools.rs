@@ -9,7 +9,7 @@ use rw_cad::sketch_tools::{Applied, apply};
 use rw_part::document::Sketch;
 use rw_part::document::draw::{NewShape, Size, Spot};
 use rw_part::document::sketch::Geometry;
-use rw_part::worker::{RuleState, SketchState, SketchStatus, SketchTool};
+use rw_part::worker::{PatternRow, RuleState, SketchState, SketchStatus, SketchTool};
 
 use super::sketch::{P2, arc, circle, drag, line, points, sketch};
 use super::*;
@@ -921,6 +921,250 @@ fn an_offset_is_as_far_away_everywhere() {
             (&start, offset(&["l1"], 1.0, [15.0, 0.0]), "beside"),
         ] {
             let e = from.try_tool(&tool).err().unwrap();
+            assert!(e.message.contains(why), "{e:?}");
+        }
+    });
+}
+
+/// A round, a line, an arc and a spline to the right of the y axis.
+fn mixed() -> Drawn {
+    drawn(
+        &(points(&[
+            ("p1", [20.0, 5.0]),
+            ("p2", [10.0, 0.0]),
+            ("p3", [14.0, 8.0]),
+            ("p4", [10.0, 8.0]),
+            ("p5", [10.0, 12.0]),
+            ("p6", [16.0, 15.0]),
+            ("p7", [0.0, 12.0]),
+        ]) + &circle("c1", "p1", 3.0)
+            + &line("l1", "p2", "p3")
+            + &arc("a1", "p4", "p3", "p5")
+            + &line("l2", "p5", "p7")
+            + "{ id = \"s1\", type = \"spline\", through = [\"p3\", \"p6\", \"p1\"] },\n"),
+        "",
+    )
+}
+
+const MIXED: [&str; 5] = ["c1", "l1", "a1", "l2", "s1"];
+
+fn picks(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|s| (*s).to_owned()).collect()
+}
+
+#[test]
+fn a_mirrored_sketch_stays_mirrored() {
+    deep(|| {
+        let start = mixed();
+        let was = start.open().at_rest().state.freedom;
+        let c = start.tool(&SketchTool::Mirror {
+            of: picks(&MIXED),
+            line: "y_axis".into(),
+        });
+        // The end on the axis is one point for both sides, held on the axis.
+        assert_eq!(c.state.freedom, was - 1);
+        let twins = |s: &SketchState, tight: f64| {
+            let of = |id: &str| {
+                let copy = c.of(c.after.sketch.entity(id).unwrap().geometry.kind());
+                let lines = ["l1", "l2"].iter().position(|l| *l == id).unwrap_or(0);
+                copy[lines].to_owned()
+            };
+            let flip = |p: P2| [-p[0], p[1]];
+            let sk = &c.after.sketch;
+            for (id, turns) in [("l1", false), ("l2", false), ("a1", true)] {
+                let (a, b, r) = ends(sk, s, id);
+                let (p, q, t) = ends(sk, s, &of(id));
+                let (p, q) = if turns { (q, p) } else { (p, q) };
+                assert!(far(p, flip(a)) < tight && far(q, flip(b)) < tight, "{id}");
+                assert!((r - t).abs() < tight);
+            }
+            assert!((s.radii["c1"] - s.radii[&of("c1")]).abs() < tight);
+        };
+        twins(&c.state, 1e-6);
+        let mut open = c.after.open();
+        drag(&mut open, "p5", [10.0, 12.0], [13.0, 16.0], 8, |s| {
+            twins(s, 1e-5);
+        });
+        drag(&mut open, "p1", [20.0, 5.0], [26.0, 3.0], 8, |s| {
+            twins(s, 1e-5);
+        });
+
+        // About a line that leans.
+        let leaning = drawn(
+            &(points(&[
+                ("p1", [0.0, 0.0]),
+                ("p2", [10.0, 10.0]),
+                ("p3", [8.0, 2.0]),
+                ("p4", [12.0, 2.0]),
+                ("p5", [8.0, 6.0]),
+            ]) + &line("l1", "p1", "p2")
+                + &arc("a1", "p3", "p4", "p5")),
+            "",
+        );
+        let c = leaning.tool(&SketchTool::Mirror {
+            of: picks(&["a1"]),
+            line: "l1".into(),
+        });
+        let new = c.of("arc")[0];
+        both(c.curve(new), [6.0, 8.0], [2.0, 12.0]);
+        assert_eq!(c.state.freedom, leaning.open().at_rest().state.freedom);
+        let e = leaning.try_tool(&SketchTool::Mirror {
+            of: picks(&["l1"]),
+            line: "l1".into(),
+        });
+        assert!(e.err().unwrap().message.contains("pick what to copy"));
+    });
+}
+
+/// `at` turned by `deg` about the origin and moved.
+fn put(at: P2, deg: f64, by: P2) -> P2 {
+    let (s, c) = deg.to_radians().sin_cos();
+    [at[0] * c - at[1] * s + by[0], at[0] * s + at[1] * c + by[1]]
+}
+
+/// Every copy of `mixed` is where `places` says, in the order they were made.
+#[track_caller]
+fn copied(c: &Change, s: &SketchState, places: &[(f64, P2)], tight: f64) {
+    let sk = &c.after.sketch;
+    let new = |kind: &str| -> Vec<&String> {
+        let all = sk.entities.iter().filter(|e| {
+            !e.construction && e.geometry.kind() == kind && c.done.added.contains(&e.id)
+        });
+        all.map(|e| &e.id).collect()
+    };
+    let (lines, arcs, rounds) = (new("line"), new("arc"), new("circle"));
+    assert_eq!(
+        [lines.len(), arcs.len(), rounds.len()],
+        [2 * places.len(), places.len(), places.len()]
+    );
+    for (n, (deg, by)) in places.iter().enumerate() {
+        for (id, copy) in [
+            ("l1", lines[2 * n]),
+            ("l2", lines[2 * n + 1]),
+            ("a1", arcs[n]),
+        ] {
+            let (a, b, r) = ends(sk, s, id);
+            let (p, q, t) = ends(sk, s, copy);
+            assert!(far(p, put(a, *deg, *by)) < tight, "{copy} of {id}");
+            assert!(far(q, put(b, *deg, *by)) < tight, "{copy} of {id}");
+            assert!((r - t).abs() < tight);
+        }
+        assert!((s.radii["c1"] - s.radii[rounds[n]]).abs() < tight);
+    }
+}
+
+fn row(line: &str, count: u32, spacing: f64) -> PatternRow {
+    PatternRow {
+        line: line.into(),
+        reversed: false,
+        count,
+        spacing: mm(spacing),
+    }
+}
+
+#[test]
+fn copies_in_a_row_are_one_spacing_apart() {
+    deep(|| {
+        let start = mixed();
+        let was = start.open().at_rest().state.freedom;
+        let c = start.tool(&SketchTool::LinearPattern {
+            of: picks(&MIXED),
+            along: row("x_axis", 3, 30.0),
+            across: Some(row("y_axis", 2, 25.0)),
+        });
+        let places = |x: f64, y: f64| {
+            [[x, 0.0], [2.0 * x, 0.0], [0.0, y], [x, y], [2.0 * x, y]].map(|by| (0.0, by))
+        };
+        copied(&c, &c.state, &places(30.0, 25.0), 1e-6);
+        assert_eq!(c.state.freedom, was);
+        assert_eq!(c.after.sketch.dimensions.len(), 2);
+        let mut open = c.after.open();
+        drag(&mut open, "p3", [14.0, 8.0], [15.0, 6.0], 6, |s| {
+            copied(&c, s, &places(30.0, 25.0), 1e-4);
+        });
+        // One number spreads all of them.
+        let mut wide = c.after.clone();
+        wide.values.insert("dimensions/0/value".into(), 35.0);
+        copied(&c, &wide.open().at_rest().state, &places(35.0, 25.0), 1e-5);
+
+        // Along a line of the sketch, the other way.
+        let c = start.tool(&SketchTool::LinearPattern {
+            of: picks(&["c1"]),
+            along: PatternRow {
+                reversed: true,
+                ..row("l1", 2, 80f64.sqrt())
+            },
+            across: None,
+        });
+        same(middle(&c, c.of("circle")[0]), [16.0, -3.0]);
+
+        for (along, across, why) in [
+            (row("x_axis", 1, 5.0), None, "second copy"),
+            (row("x_axis", 201, 5.0), None, "1 to 200"),
+            (row("x_axis", 2, 0.0), None, "more than zero"),
+            (row("c1", 2, 5.0), None, "no line"),
+            (
+                row("x_axis", 2, 5.0),
+                Some(row("x_axis", 2, 5.0)),
+                "are one",
+            ),
+        ] {
+            let tool = SketchTool::LinearPattern {
+                of: picks(&["c1"]),
+                along,
+                across,
+            };
+            let e = start.try_tool(&tool).err().unwrap();
+            assert!(e.message.contains(why), "{e:?}");
+        }
+    });
+}
+
+fn around(of: &[&str], count: u32, step: f64, clockwise: bool) -> SketchTool {
+    SketchTool::CircularPattern {
+        of: picks(of),
+        center: "origin".into(),
+        count,
+        step: Size {
+            value: format!("{step} deg"),
+            is: step,
+        },
+        clockwise,
+    }
+}
+
+#[test]
+fn copies_around_a_point_are_one_angle_apart() {
+    deep(|| {
+        let start = mixed();
+        let was = start.open().at_rest().state.freedom;
+        for (count, step, clockwise) in [
+            (4, 90.0, false),
+            (3, 40.0, true),
+            (6, 60.0, false),
+            (2, 180.0, false),
+            (3, 120.0, false),
+        ] {
+            let c = start.tool(&around(&MIXED, count, step, clockwise));
+            let sign = if clockwise { -1.0 } else { 1.0 };
+            let places: Vec<(f64, P2)> = (1..count)
+                .map(|i| (sign * step * f64::from(i), [0.0, 0.0]))
+                .collect();
+            copied(&c, &c.state, &places, 1e-6);
+            assert_eq!(c.state.freedom, was, "{count} at {step}");
+            let mut open = c.after.open();
+            drag(&mut open, "p5", [10.0, 12.0], [11.0, 13.0], 4, |s| {
+                copied(&c, s, &places, 1e-4);
+            });
+        }
+        // A bolt circle: one dimension for each hole after the first.
+        let c = start.tool(&around(&["c1"], 8, 45.0, false));
+        assert_eq!(c.after.sketch.dimensions.len(), 7);
+        for (tool, why) in [
+            (around(&["c1"], 9, 45.0, false), "lie on the first"),
+            (around(&["c1"], 2, 200.0, false), "at most 180"),
+        ] {
+            let e = start.try_tool(&tool).err().unwrap();
             assert!(e.message.contains(why), "{e:?}");
         }
     });

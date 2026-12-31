@@ -76,6 +76,47 @@ pub enum SketchTool {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         alone: bool,
     },
+    /// Copies curves and points to the other side of a line, and keeps the two
+    /// sides alike.
+    Mirror {
+        of: Vec<String>,
+        /// A line of the sketch, `x_axis` or `y_axis`.
+        line: String,
+    },
+    /// Copies curves and points in a row, or in rows. One dimension holds the
+    /// spacing of each direction.
+    LinearPattern {
+        of: Vec<String>,
+        along: PatternRow,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        across: Option<PatternRow>,
+    },
+    /// Copies curves and points around a point. Each copy has a dimension of its
+    /// own for the angle, all with one text.
+    CircularPattern {
+        of: Vec<String>,
+        /// A point: `origin`, `p4`.
+        center: String,
+        /// How many there are with the first.
+        count: u32,
+        /// From each to the next, at most 180 degrees.
+        step: Size,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        clockwise: bool,
+    },
+}
+
+/// One direction of a pattern.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PatternRow {
+    /// A line of the sketch, `x_axis` or `y_axis`: from its start to its end.
+    pub line: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reversed: bool,
+    /// How many there are with the first.
+    pub count: u32,
+    /// From each to the next.
+    pub spacing: Size,
 }
 
 /// The answer to [`ApplySketchTool`].
