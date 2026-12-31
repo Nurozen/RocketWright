@@ -4,8 +4,8 @@
 
 use rw_part::document::{RefKind, Reference};
 use solidcraft_doc::{
-    BodyName, FacePick, FeatureKind, ModelState, ProfileSel, SketchId, SolvedSketch, naming,
-    select_profiles,
+    BodyName, FacePick, FeatureKind, FilletCorner, FilletFit, FilletStyle, FilletTurn, ModelState,
+    Position, ProfileSel, SketchId, SolvedSketch, naming, select_profiles,
 };
 use solidcraft_kernel::api::Loop2;
 use solidcraft_kernel::{self as kernel, FaceSurface};
@@ -14,7 +14,7 @@ use crate::fault::{Code, Fault, each};
 use crate::flat;
 use crate::place::Scene;
 use crate::solids::{self, Fields, Plan, deg, direction, mm, plane_ref, profiles};
-use crate::vector::{V3, cross, dot, from_vec3, len, neg, sub, unit};
+use crate::vector::{V3, cross, dist, dot, from_vec3, len, neg, sub, unit, vec3};
 
 /// The kernel gives an area to this, in mm.
 const MEASURE: f64 = 1e-3;
@@ -100,6 +100,46 @@ pub fn draft(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         pull,
         sine: f.number("angle").to_radians().sin(),
     });
+    Ok(plan)
+}
+
+pub fn variable_fillet(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
+    let spots = solids::edges(f, scene)?;
+    let edges = solids::picked(&spots, scene)?;
+    let start = scene.point(f.reference("start")?)?;
+    for (b, e) in &spots {
+        let body = &scene.at(*b).body;
+        let ends = body.topology().edge_vertices(*e).unwrap_or([0, 0]);
+        let far = |v: u32| {
+            let p = body.vertex_point(v as usize).map(from_vec3);
+            p.map_or(0.0, |p| dist(p, start))
+        };
+        if (far(ends[0]) - far(ends[1])).abs() < 1e-6 {
+            let what = "the start is as near to one end of an edge as to the other";
+            return Err(Fault::input(what));
+        }
+    }
+    let mut plan = Plan::new(FeatureKind::Fillet {
+        faces: Vec::new(),
+        edges: edges.iter().map(|e| Position(vec3(e.at))).collect(),
+        radius: mm(f.number("radius")),
+        body: solids::only_body(&spots, scene),
+        style: FilletStyle::Variable {
+            radius2: mm(f.number("end_radius")),
+            start: Position(vec3(start)),
+            mid: Vec::new(),
+            smooth: false,
+        },
+        fit: FilletFit::Exact,
+        corner: FilletCorner::Rolling,
+        setbacks: Vec::new(),
+        turn: FilletTurn::Auto,
+        tangent_chain: f.flag("tangent_chain"),
+        edge_radii: Vec::new(),
+        overflow: solids::overflow(f),
+        saved_radii: Vec::new(),
+    });
+    plan.edges = edges;
     Ok(plan)
 }
 

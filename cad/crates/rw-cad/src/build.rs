@@ -468,7 +468,10 @@ impl Builder<'_> {
             let own = own.ok_or_else(|| Fault::kernel("the hole's points are not there"))?;
             points.flip = dot(from_vec3(own), way) < 0.0;
         }
-        if matches!(f.feature.kind, Kind::Fillet | Kind::Chamfer) {
+        if matches!(
+            f.feature.kind,
+            Kind::Fillet | Kind::VariableFillet | Kind::Chamfer
+        ) {
             let edges = self.index.edges_by_kernel_name(&self.state);
             self.history.rounded.insert(f.number, edges);
         }

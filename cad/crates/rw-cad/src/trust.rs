@@ -290,7 +290,7 @@ pub fn check(asked: &Asked<'_>, before: &[Measured], after: &[Measured]) -> Resu
             }
             Ok(())
         }
-        (Kind::Fillet | Kind::Chamfer, _) => {
+        (Kind::Fillet | Kind::VariableFillet | Kind::Chamfer, _) => {
             if n1 != n0 {
                 return Err(suspect(format!("{n0} bodies became {n1}")));
             }

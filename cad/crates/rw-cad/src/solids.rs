@@ -184,6 +184,7 @@ pub fn plan(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
         Kind::Transform => shaping::transform(f, scene),
         Kind::DeleteBody => shaping::delete_body(f, scene).map(Some),
         Kind::Draft => finishing::draft(f, scene).map(Some),
+        Kind::VariableFillet => finishing::variable_fillet(f, scene).map(Some),
         Kind::Sketch | Kind::Plane | Kind::Axis | Kind::Point | Kind::MateFrame => Ok(None),
     }
 }

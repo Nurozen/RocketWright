@@ -1,7 +1,10 @@
 //! The rows of the kinds that lean, thicken and move faces, cut threads, put
 //! outlines on a face and wind a shape around an axis.
 
-use super::{FeatureDef, FeatureKind, PLANES, RefKind, angle, one, some, switch};
+use super::{
+    FeatureDef, FeatureKind, OVERFLOW, PLANES, RefKind, TANGENT_CHAIN, angle, is, length, one,
+    some, switch,
+};
 
 pub static DRAFT: FeatureDef = FeatureDef {
     kind: FeatureKind::Draft,
@@ -30,5 +33,31 @@ pub static DRAFT: FeatureDef = FeatureDef {
             "Flip direction",
             "Leans the faces outward. Otherwise the body gets narrower the way the plane's normal points.",
         ),
+    ],
+};
+
+pub static VARIABLE_FILLET: FeatureDef = FeatureDef {
+    kind: FeatureKind::VariableFillet,
+    title: "Variable fillet",
+    summary: "Rounds edges with a radius that goes evenly from one size to another along each.",
+    fields: &[
+        some(
+            "edges",
+            "Edges",
+            &[RefKind::Edge],
+            1,
+            None,
+            "The edges to round, all of one body.",
+        ),
+        length("radius", "Radius", "The radius at the start.").above(0.0),
+        length("end_radius", "End radius", "The radius at the other end.").above(0.0),
+        one(
+            "start",
+            "Start",
+            &[RefKind::Vertex],
+            "A corner at the end where the first radius is. Of several edges, each starts at its end nearest to it.",
+        ),
+        TANGENT_CHAIN,
+        OVERFLOW,
     ],
 };

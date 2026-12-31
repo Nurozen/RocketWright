@@ -60,6 +60,8 @@ Some rules a row cannot say; the adapter checks them and refuses the feature:
   it to the larger side, which a changed size turns round.
 - A **transform** turns first and then moves. It moves bodies only: a sketch or
   frame that lies on one follows it when it comes later in the list.
+- A **variable fillet**'s start is a corner, and each edge begins at its end
+  nearest to it; an edge as near with one end as with the other is refused.
 
 [cad-features.md](cad-features.md) says what of the kernel's makes each kind, and
 which test holds it to a closed form.

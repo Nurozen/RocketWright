@@ -1,6 +1,8 @@
 //! Draft, variable fillet, thicken, offset face, thread, emboss and helix, each
 //! against a volume or a position worked out by hand.
 
+use std::f64::consts::PI;
+
 use rw_cad::Code;
 
 use super::*;
@@ -139,5 +141,43 @@ fn a_draft_that_cannot_be_says_so() {
             )],
         );
         assert!(matches!(make(&flat).status("f3"), Some(Status::Failed(_))));
+    });
+}
+
+// ---- variable fillet --------------------------------------------------------------
+
+#[test]
+fn a_variable_fillet_grows_along_its_edge() {
+    deep(|| {
+        let of = |r: [f64; 2], start: &str| {
+            let b = sound(&with(block(), []));
+            let e = edge(&b, "f2:side:l1", "f2:top");
+            let corner = |x: f64| {
+                let all = b.named().unwrap();
+                let hit = all.iter().find(|n| {
+                    n.name.matches('|').count() == 2
+                        && n.at
+                            .is_some_and(|p| (p[0] - x).abs() < 1e-9 && p[1] == 0.0 && p[2] == 10.0)
+                });
+                hit.unwrap().name.clone()
+            };
+            let start = corner(if start == "left" { 0.0 } else { 60.0 });
+            let fields = format!(
+                "edges = [{{ edge = \"{e}\" }}]\nradius = \"{} mm\"\nend_radius = \"{} mm\"\nstart = {{ vertex = \"{start}\" }}",
+                r[0], r[1]
+            );
+            sound(&with(block(), [feature("f3", "variable_fillet", &fields)]))
+        };
+        // The corner left by a round is (1 - pi/4) of its radius squared; the
+        // radius goes evenly from one end to the other.
+        let gone = |a: f64, b: f64| (1.0 - PI / 4.0) * 60.0 * (a * a + a * b + b * b) / 3.0;
+        let left = of([2.0, 5.0], "left");
+        near(BLOCK - volume(&left), gone(2.0, 5.0), 2e-3);
+        // More is gone where the radius is large, so the middle of what is left
+        // moves away from there.
+        assert!(centre(&left)[0] < 30.0, "{:?}", centre(&left));
+        let right = of([2.0, 5.0], "right");
+        near(volume(&right), volume(&left), 1e-6);
+        assert!(centre(&right)[0] > 30.0, "{:?}", centre(&right));
     });
 }

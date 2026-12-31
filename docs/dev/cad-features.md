@@ -31,5 +31,6 @@ help, a mapping that writes out every option of the kernel's, limits in
 | `delete_body` | `Remove` | `shaping::a_part_keeps_at_least_one_body` |
 | `split` by a plane | `Split` | `shaping::a_split_leaves_two_bodies_with_names` |
 | `draft` | `Draft` | `finishing::drafts_lean_about_the_neutral_plane` |
+| `variable_fillet` | `Fillet`, `FilletStyle::Variable` | `finishing::a_variable_fillet_grows_along_its_edge` |
 
 Threads are not in the document yet.
