@@ -19,6 +19,11 @@
   font-size: var(--rw-font-size-body);
 }
 
+.rw-section-bar__name {
+  flex: none;
+  white-space: nowrap;
+}
+
 .rw-section-bar__slider {
   flex: 1 1 220px;
   width: 220px;

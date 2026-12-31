@@ -26,7 +26,7 @@ const met = (how: schema.SolidMeets, over: Partial<schema.SolidMeeting> = {}): s
 
 describe("a part's results", () => {
   it("say it fits with what is to spare, and what it touches", () => {
-    expect(of(with_(DONE))).toMatchObject({ fit: { tone: "good", text: "Fits, 12.5 mm to spare" }, interference: { tone: "good", text: "None", detail: "Touches Light strip (4)." }, findings: [] });
+    expect(of(with_(DONE))).toMatchObject({ fit: { tone: "good", text: "Fits, 12.5 mm to the wall" }, interference: { tone: "good", text: "None", detail: "Touches Light strip (4)." }, findings: [] });
   });
 
   it("say what it cuts into and by how much, and that it is too wide", () => {

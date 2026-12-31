@@ -87,7 +87,7 @@ describe("the placement of a part", () => {
     expect(q("placement")!.dataset).toMatchObject({ part: "carrier", on: "payload_tube.mid", state: "saved" });
     expect(text("placement.on")).toBe("Clear payload tube · middle");
     expect(field("x").value).toBe("0 mm");
-    expect(text("placement.fit")).toContain("Fits, 12.5 mm to spare");
+    expect(text("placement.fit")).toContain("Fits, 12.5 mm to the wall");
     expect(text("placement.interference")).toContain("None");
     expect(text("assembly.interference")).toBe("No interference");
     expect(text("assembly.mass")).toMatch(/^Mass [\d,.]+ g$/);
@@ -213,7 +213,7 @@ describe("the rest of the page", () => {
     await act(async () => s.store.getState().selection.select([componentRef("carrier")], "tree"));
     const said = text("inspector")!;
     expect(said).toContain("OnClear payload tube · middle");
-    expect(said).toContain("Fit in bore12.5 mm to spare");
+    expect(said).toContain("Fit in bore12.5 mm to the wall");
     expect(q("insp.placement")).not.toBeNull();
     await act(async () => s.store.getState().selection.select([componentRef("nose")], "tree"));
     expect(q("insp.placement")).toBeNull();
