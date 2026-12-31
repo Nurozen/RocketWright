@@ -84,21 +84,14 @@ fn handle(call: Call, payload: Vec<u8>, held: &mut Vec<Vec<u8>>) -> Answer {
             let files = double::payload(&built);
             return Ok((Output::PartBuilt(built), files));
         }
-        Call::MeasurePart(request) => {
-            return Ok((Output::Measured(double::measure(&request)?), Vec::new()));
-        }
-        Call::PickPart(request) => {
-            return Ok((Output::Picked(double::pick(&request)), Vec::new()));
-        }
-        Call::ExportPart(request) => {
-            let (said, files) = double::export(&request);
-            return Ok((Output::PartExported(said), files));
-        }
+        // Questions about finished parts, which cannot misbehave.
         other => {
-            return Err(CadError::new(
-                CadErrorCode::BadRequest,
-                format!("the stand-in worker has no `{}`", other.name()),
-            ));
+            return double::answer_to(&other).unwrap_or_else(|| {
+                Err(CadError::new(
+                    CadErrorCode::BadRequest,
+                    format!("the stand-in worker has no `{}`", other.name()),
+                ))
+            });
         }
     };
     let sleep = |ms| std::thread::sleep(Duration::from_millis(ms));
