@@ -82,6 +82,35 @@ fn a_planted_difference_is_reported_and_nothing_is_written_over() {
     assert_true(&d, &s);
 }
 
+/// A command run by itself, as `rw part edit` is: no filler has looked at the
+/// parts, and the session ends with it.
+#[test]
+fn a_difference_nobody_has_looked_at_yet_is_compared_and_taken_at_once() {
+    let (d, was) = made("pu-alone");
+    let accept = json!([{ "op": "accept_rebuilt" }]);
+    let cad = Fake::of("pin-2", 1.0);
+    *cad.rework.lock().unwrap() = Some(Box::new(|b, built, _| {
+        if b.part.id == "a" {
+            built.summary.volume *= 1.001;
+        }
+    }));
+    cad.during(|b| (b.part.id == "b").then_some(CadErrorCode::Deadline));
+
+    let no = edit(&mut open_with(&d, &cad), "b", accept.clone()).refused;
+    let no = no.unwrap();
+    assert!(no.messages[0].contains("cannot build"), "{no:?}");
+    let no = edit(&mut open_with(&d, &cad), "c", accept.clone()).refused;
+    assert!(no.is_some(), "it comes out the same");
+    assert_eq!(disk(&d), was);
+
+    let mut s = open_with(&d, &cad);
+    done(&mut s, "a", accept);
+    assert_eq!(volume(&s, "a"), 21.021e-9);
+    assert_eq!(of(&s, "a").upgrade, None);
+    assert_eq!(cad.asked(), ["b", "c", "a"], "only what was asked for");
+    assert_true(&d, &s);
+}
+
 #[test]
 fn the_same_numbers_with_one_other_name_are_reported() {
     let (d, _, s) = with_shroud("pu-name");

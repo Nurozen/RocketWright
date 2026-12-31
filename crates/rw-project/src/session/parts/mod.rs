@@ -195,6 +195,9 @@ enum Task {
     /// How solids meet and fit. One that ends in a fault is an answer too: it
     /// was not checked.
     Solids(Vec<solids::Question>),
+    /// Rows of another kernel, for the command to compare. A part this one
+    /// cannot build is an answer too.
+    Compare(Vec<fill::Comparison>),
 }
 
 impl std::fmt::Debug for BuildTicket {
@@ -256,6 +259,17 @@ impl BuildTicket {
                     worker: Some((self.cad.as_ref(), self.role)),
                 };
                 (solids::answer(questions, &kernel)).map_err(|error| Fault { part: None, error })
+            }
+            Task::Compare(rows) => {
+                for c in &rows {
+                    match c.build(self.role) {
+                        Err(error) if unavailable(&error) => {
+                            return Err(Fault { part: None, error });
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(())
             }
         }
     }

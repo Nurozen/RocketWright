@@ -18,10 +18,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak, mpsc};
 
 use rw_api::{ApiError, ApiErrorCode, CallCtx, MutationOut, Origin, STEP_FILL};
-use rw_model::parts::{self, Rocket};
+use rw_model::parts::{self, PartUse, Rocket};
 use rw_model::{EvalPart, PartRow, PartStatus};
 use rw_part::document::path_of;
-use rw_part::worker::{BuildPart, PartBuilt};
+use rw_part::worker::{BuildPart, CadError, PartBuilt};
 
 use super::settle::{Kernel, Wanted, no_such_face, request, row};
 use super::upgrade::{Rebuilt, explained};
@@ -190,25 +190,42 @@ impl Comparison {
     /// What this kernel makes, if that is something else. `None` when there is
     /// no worker to ask.
     fn run(&self) -> Option<Option<Rebuilt>> {
+        if self.build(CadRole::Batch).is_err_and(|e| unavailable(&e)) {
+            return None;
+        }
+        let found = self.known()?;
+        self.cache.confirm(&self.request.key);
+        Some(found)
+    }
+
+    /// Has the answer put into the cache, or why there is none.
+    pub(super) fn build(&self, role: CadRole) -> Result<(), CadError> {
         let kernel = Kernel {
             cache: &self.cache,
             pin: self.cad.kernel_pin(),
-            worker: Some((self.cad.as_ref(), CadRole::Batch)),
+            worker: Some((self.cad.as_ref(), role)),
         };
-        let build = self.request.key.clone();
-        let found = match kernel.get(self.request.clone()) {
-            Ok(Some(b)) => self.compared(&b, kernel.pin),
-            Ok(None) => return None,
-            Err(e) if unavailable(&e) => return None,
-            // The part it was is still in the project, and may be in the
-            // rocket: that nobody can make it here any more has to be said.
-            Err(e) => Some(Rebuilt {
-                row: None,
-                changes: vec![e.to_string()],
-            }),
-        };
-        self.cache.confirm(&build);
-        Some(found)
+        let built = kernel.get(self.request.clone()).map(|_| ());
+        if let Err(e) = built.as_ref()
+            && !unavailable(e)
+        {
+            self.cache.note_fault(&self.request.key, e.to_string());
+        }
+        built
+    }
+
+    /// [`Comparison::run`] of what is in the cache, `None` when nothing is.
+    fn known(&self) -> Option<Option<Rebuilt>> {
+        if let Some(b) = self.cache.get(&self.request.key) {
+            return Some(self.compared(&b, self.cad.kernel_pin()));
+        }
+        // The part it was is still in the project, and may be in the rocket:
+        // that nobody can make it here any more has to be said.
+        let how = self.cache.fault(&self.request.key)?;
+        Some(Some(Rebuilt {
+            row: None,
+            changes: vec![how],
+        }))
     }
 
     fn compared(&self, now: &PartBuilt, pin: &str) -> Option<Rebuilt> {
@@ -320,15 +337,54 @@ impl Session {
             if held.pin == pin || self.parts.cache.is_confirmed(&build) {
                 continue;
             }
-            let request = request(&self.store, &rocket, &uses[*id], &held.key, &pin)?;
-            return Some(Job::Compare(Box::new(Comparison {
-                request,
-                cad: self.cad.clone(),
-                cache: self.parts.cache.clone(),
-                held: held.clone(),
-            })));
+            let c = self.comparison(&rocket, &uses[*id], held)?;
+            return Some(Job::Compare(Box::new(c)));
         }
         None
+    }
+
+    /// To build `held`, the row of a use of a part, again with this kernel.
+    fn comparison(&self, rocket: &Rocket, used: &PartUse, held: &PartRow) -> Option<Comparison> {
+        let pin = self.cad.kernel_pin();
+        Some(Comparison {
+            request: request(&self.store, rocket, used, &held.key, pin)?,
+            cad: self.cad.clone(),
+            cache: self.parts.cache.clone(),
+            held: held.clone(),
+        })
+    }
+
+    /// Compares the rows another kernel made of the part `id` where nobody has
+    /// yet: a program that answers one command has no filler that did. Fails
+    /// with a ticket when they have to be built first.
+    fn compare_now(&mut self, id: &str) -> Result<(), ApiError> {
+        let pin = self.cad.kernel_pin();
+        let (lock, rocket) = (self.store.lock(), self.rocket());
+        let open: Vec<Comparison> = (rocket.uses(lock).into_values())
+            .filter(|used| used.document == id)
+            .filter_map(|used| {
+                let held = rocket.part(lock, &used).0.row?;
+                let build = parts::build_key(&held.key, pin);
+                let done = held.pin == pin || self.parts.cache.is_confirmed(&build);
+                (!done).then(|| self.comparison(&rocket, &used, &held))?
+            })
+            .collect();
+        let mut unbuilt = Vec::new();
+        for c in open {
+            match c.known() {
+                Some(found) => {
+                    c.cache.confirm(&c.request.key);
+                    self.look_taken(&c, found);
+                }
+                None => unbuilt.push(c),
+            }
+        }
+        if unbuilt.is_empty() || self.parts.missing == Missing::Leave {
+            return Ok(());
+        }
+        let keys: Vec<&str> = unbuilt.iter().map(|c| c.request.key.as_str()).collect();
+        let what = format!("compare {}", keys.join(" "));
+        Err(self.leave(what, Task::Compare(unbuilt)))
     }
 
     /// The next part whose meshes are gone, or were never made here. One that
@@ -462,6 +518,7 @@ impl Session {
     /// ([`super::PartState::Differs`]), at its own values and at those it is
     /// placed with, as an ordinary step.
     pub fn accept_rebuilt(&mut self, id: &str, ctx: &CallCtx) -> Result<MutationOut, ApiError> {
+        self.compare_now(id)?;
         let (lock, rocket) = (self.store.lock(), self.rocket());
         let rows: BTreeMap<String, String> = (rocket.uses(lock).into_iter())
             .filter(|(_, used)| used.document == id)
@@ -479,7 +536,7 @@ impl Session {
         if rows.is_empty() {
             return Err(err(
                 ApiErrorCode::NotFound,
-                format!("nothing is known of `{id}` coming out differently now"),
+                format!("`{id}` does not come out differently with this CAD version"),
             ));
         }
         let options = CommitOptions {

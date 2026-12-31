@@ -1178,14 +1178,14 @@ fn another_kernels_part_is_accepted_by_an_op() {
     let cad = Fake::of("pin-2", 1.5);
     let mut s = open_with(&d, &cad);
     let accept = json!([{ "op": "accept_rebuilt" }]);
-    let r = edit(&mut s, "shroud", accept.clone()).refused.unwrap();
-    assert!(r.hint.unwrap().contains("`differs`"));
     s.fill_parts().unwrap();
     let p = get(&mut s, "shroud");
     assert_eq!(p.state, rw_api::PartBuildState::Differs);
     let new = p.rebuilt.unwrap();
-    let out = done(&mut s, "shroud", accept);
+    let out = done(&mut s, "shroud", accept.clone());
     assert_eq!(out.numbers.as_ref(), Some(&new));
+    let r = edit(&mut s, "shroud", accept).refused.unwrap();
+    assert!(r.hint.unwrap().contains("`differs`"));
     assert_eq!(get(&mut s, "shroud").numbers, Some(new));
     assert_eq!(
         s.part_list().parts[0].state,
