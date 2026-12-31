@@ -126,3 +126,24 @@ pub static THICKEN: FeatureDef = FeatureDef {
         OTHER_BODIES,
     ],
 };
+
+pub static OFFSET_FACE: FeatureDef = FeatureDef {
+    kind: FeatureKind::OffsetFace,
+    title: "Offset face",
+    summary: "Moves faces of a body in or out; the faces around them follow.",
+    fields: &[
+        some(
+            "faces",
+            "Faces",
+            &[RefKind::Face],
+            1,
+            None,
+            "The faces to move, all of one body.",
+        ),
+        length(
+            "distance",
+            "Distance",
+            "How far out of the material they move; less than zero moves them in.",
+        ),
+    ],
+};

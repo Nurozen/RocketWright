@@ -905,7 +905,7 @@ fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
         copy: f.flag("copy"),
         bodies: f.feature.references("bodies").len(),
         inside: f.choice("side") == "inside",
-        outward: None,
+        outward: (f.feature.kind == Kind::OffsetFace).then(|| f.number("distance") > 0.0),
     }
 }
 

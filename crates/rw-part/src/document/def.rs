@@ -25,7 +25,7 @@ use super::value::QuantityKind;
 mod finishing;
 mod shaping;
 
-use finishing::{DRAFT, THICKEN, VARIABLE_FILLET};
+use finishing::{DRAFT, OFFSET_FACE, THICKEN, VARIABLE_FILLET};
 pub use shaping::MAX_SECTIONS;
 use shaping::{DELETE_BODY, LOFT, SHELL, SPLIT, SWEEP, TRANSFORM};
 
@@ -346,6 +346,7 @@ kinds! {
     Draft => "draft", DRAFT;
     VariableFillet => "variable_fillet", VARIABLE_FILLET;
     Thicken => "thicken", THICKEN;
+    OffsetFace => "offset_face", OFFSET_FACE;
     Split => "split", SPLIT;
     Transform => "transform", TRANSFORM;
     DeleteBody => "delete_body", DELETE_BODY;

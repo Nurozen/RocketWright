@@ -1237,6 +1237,10 @@ fn the_schema_refuses_what_the_parser_refuses() {
             FeatureKind::Thicken,
             json!({ "kind": "thicken", "curves": [{ "sketch_curve": "f1/l5" }], "thickness": "1 mm" }),
         ),
+        (
+            FeatureKind::OffsetFace,
+            json!({ "kind": "offset_face", "faces": [], "distance": "1 mm" }),
+        ),
     ] {
         let schema = feature_schema(kind);
         assert!(!jsonschema::is_valid(&schema, &bad), "{bad}");

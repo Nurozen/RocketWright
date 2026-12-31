@@ -278,3 +278,29 @@ fn faces_get_a_layer() {
         close(volume(&two), BLOCK + 40.0 * (62.0 * 12.0 - 600.0));
     });
 }
+
+// ---- offset face ------------------------------------------------------------------
+
+#[test]
+fn faces_move_out_and_in() {
+    deep(|| {
+        let of = |base: Vec<String>, face: &str, by: &str| {
+            sound(&with(
+                base,
+                [feature(
+                    "f9",
+                    "offset_face",
+                    &format!("faces = [{{ face = \"{face}\" }}]\ndistance = \"{by} mm\""),
+                )],
+            ))
+        };
+        close(volume(&of(block(), "f2:top", "3")), BLOCK * 1.3);
+        close(volume(&of(block(), "f2:top", "-3")), BLOCK * 0.7);
+        close(volume(&of(block(), "f2:top", "0")), BLOCK);
+        let thin = of(rod(10.0, 20.0), "f2:side:c1", "-1.5");
+        close(volume(&thin), PI * 8.5 * 8.5 * 20.0);
+        // Out of the material is into the hole.
+        let hole = of(bored(5.0, 10.0), "f4:side:c1", "1");
+        close(volume(&hole), 4000.0 - PI * 16.0 * 10.0);
+    });
+}

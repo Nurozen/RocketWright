@@ -186,6 +186,7 @@ pub fn plan(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
         Kind::Draft => finishing::draft(f, scene).map(Some),
         Kind::VariableFillet => finishing::variable_fillet(f, scene).map(Some),
         Kind::Thicken => finishing::thicken(f, scene).map(Some),
+        Kind::OffsetFace => finishing::offset_face(f, scene),
         Kind::Sketch | Kind::Plane | Kind::Axis | Kind::Point | Kind::MateFrame => Ok(None),
     }
 }

@@ -224,7 +224,7 @@ pub fn check(asked: &Asked<'_>, before: &[Measured], after: &[Measured]) -> Resu
             }
             Ok(())
         }
-        (Kind::Draft, _) => {
+        (Kind::Draft | Kind::OffsetFace, _) => {
             if n1 != n0 {
                 return Err(suspect(format!("{n0} bodies became {n1}")));
             }

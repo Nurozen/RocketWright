@@ -243,6 +243,21 @@ pub struct Sheet {
     pub gone: u64,
 }
 
+pub fn offset_face(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
+    let (body, faces) = faces_of_one(f.feature.references("faces"), scene)?;
+    if f.number("distance") == 0.0 {
+        return Ok(None);
+    }
+    let (picks, names) = picks(body, &faces, scene)?;
+    let mut plan = Plan::new(FeatureKind::OffsetFace {
+        faces: picks,
+        distance: mm(f.number("distance")),
+        body: Some(named(body, scene)),
+    });
+    plan.faces = names;
+    Ok(Some(plan))
+}
+
 /// Holds the model after a feature against what the feature was to do.
 ///
 /// # Errors
