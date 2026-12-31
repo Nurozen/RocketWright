@@ -379,12 +379,22 @@ one step of the history.
   run of `part_edit` that the window sends. A
   box is never capped, and no thumbnail is kept of it. A face's look is a
   material group of the body's one mesh, which stays the closed solid a cut
-  needs; a still's cut has only the look that covers most of it.
+  needs; a still's cut keeps the groups and adds the cap's.
 - **The rocket's section** (Assembly) has the same position bar. The store keeps
   a share, -1 to 1, of how far the visible parts reach from the centre line, so
   it holds when the rocket changes. Each `AssemblyModel` owns its plane.
+- **Fabricate** (`pages/fabricate/customPart.ts`) has a custom part or
+  components, never both, because `export_file` takes one part by itself. The
+  part is a document: every one is listed, placed or not, and a component that
+  places one stands for it, with the document's own values. The rocket's hash
+  says nothing of a part that no component places, so a dry run of a part is
+  asked again after each step of the history; the approval is what guards the
+  write. `export.preview` refuses a part, so `partPreviews.ts` answers it from
+  the worker's meshes. The panel has no placement, bed or wall for a part: the
+  engine writes it where it was drawn and checks neither.
 
-The Playwright specs `app/e2e/parts-*.spec.ts` run with the stand-in worker that
+The Playwright specs `app/e2e/parts-*.spec.ts` and
+`fabricate-parts-electron.spec.ts` run with the stand-in worker that
 `make bin-doubles` puts beside the doubles CLI, or with the worker
 `RW_CAD_WORKER` names, on a copy of night-launch. The stand-in's meshes carry
 other names than its answers to `part_measure` and `part_names`, so what a

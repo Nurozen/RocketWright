@@ -15,6 +15,7 @@ import type { RpcParams } from "@rw/contracts";
 import type { RpcLike } from "../../state/rpc.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import { latestWins, type LatestWins } from "./dryRun.ts";
+import { exportBasis } from "./customPart.ts";
 import { componentIndex, dryRunParams, IDLE_DRY, partRequest, requestKey, withoutHiddenSlots } from "./model.ts";
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -56,9 +57,10 @@ function release(store: AppStore, s: Shared): void {
 /** The request the panel stands for and its key, as the button and the page read them. */
 export function useFabricateRequestKey(store: AppStore): string | null {
   const components = useAppState(store, (s) => s.fabricate.components);
+  const part = useAppState(store, (s) => s.fabricate.part);
   const panel = useAppState(store, (s) => s.fabricate.panel);
-  const hash = useAppState(store, (s) => s.project.snapshot?.evaluated?.model_hash ?? null);
-  return useMemo(() => requestKey(partRequest(components, panel), hash), [components, panel, hash]);
+  const basis = useAppState(store, (s) => exportBasis(s, s.fabricate.part));
+  return useMemo(() => requestKey(partRequest(components, panel, part), basis), [components, panel, part, basis]);
 }
 
 /** Runs the panel's dry runs while the caller is mounted. No client (a surface without an engine): nothing. */
@@ -85,7 +87,7 @@ export function useFabricateDryRun(store: AppStore, client: RpcLike | null): voi
       f.setPanel({ tabSlots: null, slotClearance: null });
       return;
     }
-    const request = partRequest(f.components, f.panel);
+    const request = partRequest(f.components, f.panel, f.part);
     if (request === null || key === null || projectId === null) {
       r.request(null, null);
       if (f.dry !== IDLE_DRY) f.setDry(IDLE_DRY);

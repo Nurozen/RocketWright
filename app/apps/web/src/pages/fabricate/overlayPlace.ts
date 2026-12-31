@@ -59,6 +59,12 @@ export function labelOnLeader(p: P2, away: P2, size: Size2, leader: number): { l
   return { label: { x: end.x + d.x * r, y: end.y + d.y * r }, end };
 }
 
+/** A label's centre moved as little as keeps the whole label in a stage of `stage` px. */
+export function keptIn(at: P2, size: Size2, stage: Size2, edge = 6): P2 {
+  const keep = (v: number, half: number, end: number): number => Math.max(half + edge, Math.min(v, end - half - edge));
+  return { x: keep(at.x, size.w / 2, stage.w), y: keep(at.y, size.h / 2, stage.h) };
+}
+
 /** True when two centred boxes overlap. */
 export function boxesOverlap(a: P2, as: Size2, b: P2, bs: Size2): boolean {
   return Math.abs(a.x - b.x) * 2 < as.w + bs.w && Math.abs(a.y - b.y) * 2 < as.h + bs.h;

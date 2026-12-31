@@ -1,6 +1,6 @@
 /**
  * The part of a surface's seed (`SurfaceSeed.parts`, `.steps`) that needs a
- * running session: custom parts built before the window opens, and design
+ * running session: the project's custom parts built before the window opens, and design
  * steps by a person and by an agent in the order the surface tells them.
  *
  * One sidecar makes every call, as the app would: a person's call carries
@@ -44,7 +44,7 @@ async function call<T>(sidecar: SidecarClient, name: string, args: Record<string
   return r.structuredContent as T;
 }
 
-/** Waits until no part of the project is still to be built; throws naming one that did not come out. */
+/** Waits until no part of the project is still to be built and every shape is at hand; throws naming one that did not come out. */
 async function partsBuilt(sidecar: SidecarClient): Promise<SeededParts> {
   const deadline = Date.now() + BUILD_TIMEOUT_MS;
   for (;;) {
@@ -52,6 +52,8 @@ async function partsBuilt(sidecar: SidecarClient): Promise<SeededParts> {
     const bad = parts.find((p) => !["current", "pending", "building"].includes(p.state));
     if (bad !== undefined) throw new Error(`seed: the part ${bad.id} is ${bad.state}: ${bad.state_message ?? "no message"}`);
     if (parts.every((p) => p.state === "current")) {
+      // Current by the lock file is not yet built here: a question about its shape has it built.
+      for (const p of parts) await call(sidecar, "part_measure", { part: p.id });
       const said = await Promise.all(parts.map((p) => call<schema.PartGetOut>(sidecar, "part_get", { part: p.id })));
       return { standIn: said.some((p) => (p.warnings ?? []).some((w) => w.includes("stand-in"))) };
     }

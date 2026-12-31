@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { CALLOUT, calloutMargins, sheetCallouts, sheetView, type Circle } from "./OutlinePreview.tsx";
-import { boxesOverlap, labelBesideLine, labelOnLeader, labelSize } from "./overlayPlace.ts";
+import { boxesOverlap, keptIn, labelBesideLine, labelOnLeader, labelSize } from "./overlayPlace.ts";
 
 type Seg = { x1: number; y1: number; x2: number; y2: number };
 type Rect = { x: number; y: number; w: number; h: number };
@@ -138,5 +138,15 @@ describe("3D preview labels", () => {
     expect(boxesOverlap(label, size, p, { w: 2, h: 2 })).toBe(false);
     // A point on the part's centre still gets a leader.
     expect(labelOnLeader(away, away, size, 26).end).not.toEqual(away);
+  });
+});
+
+describe("a label near the edge", () => {
+  it("is moved in as little as shows all of it", () => {
+    const stage = { w: 800, h: 600 };
+    const size = { w: 80, h: 22 };
+    expect(keptIn({ x: 400, y: 300 }, size, stage)).toEqual({ x: 400, y: 300 });
+    expect(keptIn({ x: 10, y: 300 }, size, stage)).toEqual({ x: 46, y: 300 });
+    expect(keptIn({ x: 795, y: 599 }, size, stage)).toEqual({ x: 754, y: 583 });
   });
 });

@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import * as THREE from "three/webgpu";
-import type { CheckReport, EvaluatedModel } from "@rw/contracts";
+import type { CheckReport, EvaluatedModel, schema } from "@rw/contracts";
 import { formatLength } from "../assembly/inspector-model.ts";
 import { ADD_FIRST_PART, FIRST_PART_HINT, type DeepReadonly, type Units } from "../../state/index.ts";
 import { loadAssembly, PART_PATIENCE_MS, type UndrawnPart } from "../../viewport/assembly-model.ts";
@@ -20,6 +20,7 @@ import { loadStudioEnvironment, STUDIO } from "../../viewport/lighting.ts";
 import { UndrawnParts, undrawnAttrs } from "../../viewport/UndrawnParts.tsx";
 import { pickPart, type AssemblyModel } from "../../viewport/scene.ts";
 import { cameraBasis, viewPose } from "../../viewport/views.ts";
+import { partOutlines } from "./part-outline.ts";
 import {
   fitFrame,
   isFinSet,
@@ -350,8 +351,8 @@ export function ProfileView({ evaluated, check, base, selected, view, units, hid
           view={view}
           units={units}
           selectedIsFins={isFinSet(sel)}
-          selectedOutline={sel !== null && !isFinSet(sel) ? boxOutline(sel, overlay.frame, view) : null}
-          ghostOutline={prev !== null && !isFinSet(prev) && proposal ? boxOutline(prev, overlay.frame, view) : null}
+          selectedOutlines={sel !== null ? outlines(sel, overlay.frame, view) : []}
+          ghostOutlines={prev !== null && proposal ? outlines(prev, overlay.frame, view) : []}
           finSpan={spanOf(sel)}
           ghostSpan={spanOf(prev)}
           proposal={proposal}
@@ -406,6 +407,14 @@ function boxOutline(c: { x_fore: number; x_aft: number; shape: unknown; radial: 
   return pts;
 }
 
+/** What is drawn round a selected part that is not a fin set (those have their own). */
+function outlines(c: DeepReadonly<schema.EvalComponent>, f: Frame, view: ViewId): [number, number][][] {
+  if (isFinSet(c)) return [];
+  if (c.shape.type === "part") return partOutlines(c, f, view);
+  const box = boxOutline(c, f, view);
+  return box === null ? [] : [box];
+}
+
 const pointsAttr = (pts: readonly [number, number][]) => pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
 
 function Overlay({
@@ -413,8 +422,8 @@ function Overlay({
   view,
   units,
   selectedIsFins,
-  selectedOutline,
-  ghostOutline,
+  selectedOutlines,
+  ghostOutlines,
   finSpan,
   ghostSpan,
   proposal,
@@ -423,8 +432,8 @@ function Overlay({
   view: ViewId;
   units: Units;
   selectedIsFins: boolean;
-  selectedOutline: [number, number][] | null;
-  ghostOutline: [number, number][] | null;
+  selectedOutlines: [number, number][][];
+  ghostOutlines: [number, number][][];
   finSpan: number | null;
   ghostSpan: number | null;
   proposal: boolean;
@@ -471,7 +480,9 @@ function Overlay({
           {o.fins.map((fin: FinOutline) => (
             <polygon key={`fin-${fin.index}`} className="rw-profile__fin" data-testid="vp.fin" data-index={fin.index} data-facing={fin.facing ? "true" : "false"} points={pointsAttr(fin.points)} />
           ))}
-          {selectedOutline !== null && <polygon className="rw-profile__sel" data-testid="vp.selection" points={pointsAttr(selectedOutline)} />}
+          {selectedOutlines.map((p, i) => (
+            <polygon key={i} className="rw-profile__sel" data-testid="vp.selection" points={pointsAttr(p)} />
+          ))}
         </g>
         {showGhost && (
           <g data-testid="vp.ghost" data-fins={o.ghost.length}>
@@ -482,9 +493,11 @@ function Overlay({
               ))}
           </g>
         )}
-        {proposal && ghostOutline !== null && (
+        {proposal && ghostOutlines.length > 0 && (
           <g data-testid="vp.ghost" data-fins={0}>
-            <polygon className="rw-profile__ghost" points={pointsAttr(ghostOutline)} />
+            {ghostOutlines.map((p, i) => (
+              <polygon key={i} className="rw-profile__ghost" points={pointsAttr(p)} />
+            ))}
           </g>
         )}
         {side && (

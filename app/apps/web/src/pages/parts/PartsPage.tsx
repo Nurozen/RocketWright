@@ -5,47 +5,26 @@
  * What can be done with the part is in the shell's toolbar row
  * (`PartsToolbar`); picking and measuring are the view's.
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { PageSlots } from "../../shell/ConnectedShell.tsx";
 import { Icon } from "../../shell/Icon.tsx";
+import { useTabInView } from "../../shell/Workspace.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { KernelMeshDeps } from "../../viewport/kernel-source.ts";
 import { Banner } from "../../ui/Banner.tsx";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { MenuButton, type MenuEntry } from "../../ui/Menu.tsx";
-import { draftedParts } from "../../state/slices/partFeatures.ts";
 import { AgentSteps } from "./AgentSteps.tsx";
+import { exportPart } from "./exportPart.ts";
 import { DeletePartDialog, NamePartDialog } from "./PartDialogs.tsx";
 import { newPartName, unbuilt } from "./model.ts";
 import { PartsRail } from "./PartsRail.tsx";
 import { PartsToolbar } from "./PartsToolbar.tsx";
 import { PartView } from "./PartView.tsx";
 import { PICK_FILTERS, usePartsUi, type PartsUi } from "./partsUi.ts";
+import { usePartsSync } from "./usePartsSync.ts";
 import type { PickFilter } from "../../viewport/topoPick.ts";
 import "./parts.css";
-
-/** How often a part that is being built is asked for again, in case its last push was missed (ms). */
-const BUILD_POLL_MS = 3000;
-
-/** Reads the parts again whenever the project changed: an edit here, by the agent or by another program, and each part a worker finishes. */
-export function usePartsSync(store: AppStore): void {
-  const connected = useAppState(store, (s) => s.project.connection === "open" && s.project.snapshot !== null);
-  const history = useAppState(store, (s) => s.project.snapshot?.history ?? null);
-  const evaluated = useAppState(store, (s) => s.project.snapshot?.evaluated ?? null);
-  const waiting = useAppState(store, (s) => (s.parts.list ?? []).some((p) => unbuilt(p.state)));
-  useEffect(() => {
-    if (connected) void store.getState().parts.refresh();
-  }, [store, connected, history, evaluated]);
-  const drafted = useAppState(store, (s) => draftedParts(s.parts, s.ui.units).join());
-  useEffect(() => {
-    if (connected) void store.getState().parts.tellDrafts();
-  }, [store, connected, drafted]);
-  useEffect(() => {
-    if (!connected || !waiting) return;
-    const timer = setInterval(() => void store.getState().parts.refresh(), BUILD_POLL_MS);
-    return () => clearInterval(timer);
-  }, [store, connected, waiting]);
-}
 
 export function partsSlots(store: AppStore, ui: PartsUi, httpBase: string, meshDeps: KernelMeshDeps): PageSlots & { content: ReactNode } {
   return {
@@ -65,12 +44,15 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
   const { section, filter, box } = usePartsUi(ui);
   const [dialog, setDialog] = useState<Dialog>(null);
   const list = parts.list;
+  const tabs = useRef<HTMLDivElement>(null);
+  useTabInView(tabs, '[data-open="true"]', [parts.open, list]);
   const entry = list?.find((p) => p.id === parts.open) ?? null;
   const target = dialog !== null && dialog.kind !== "new" ? (list?.find((p) => p.id === dialog.id) ?? null) : null;
 
   const menu = (id: string): MenuEntry[] => [
     { id: "rename", label: "Rename…", icon: <Icon name="pencil" size={16} />, disabled: parts.busy, onSelect: () => setDialog({ kind: "rename", id }) },
     { id: "duplicate", label: "Duplicate", icon: <Icon name="copy" size={16} />, disabled: parts.busy, onSelect: () => void store.getState().parts.duplicate(id) },
+    { id: "export", testId: "export", label: "Export…", icon: <Icon name="file" size={16} />, onSelect: () => exportPart(store, id) },
     { kind: "divider", id: "d" },
     { id: "delete", label: "Delete…", icon: <Icon name="trash" size={16} />, danger: true, disabled: parts.busy, onSelect: () => setDialog({ kind: "delete", id }) },
   ];
@@ -83,7 +65,7 @@ export function PartsWorkspace({ store, ui, httpBase, meshDeps }: { store: AppSt
     <div className="rw-part-docs" data-testid="parts" data-open={parts.open ?? ""} data-busy={parts.busy ? "true" : undefined}>
       {list !== null && list.length > 0 && (
         <div className="rw-part-docs__bar">
-          <div className="rw-part-docs__tabs" role="tablist" aria-label="Parts" data-testid="parts.tabs">
+          <div ref={tabs} className="rw-part-docs__tabs" role="tablist" aria-label="Parts" data-testid="parts.tabs">
             {list.map((p) => (
               <span key={p.id} className="rw-part-docs__tab" data-open={p.id === parts.open ? "true" : undefined}>
                 <button

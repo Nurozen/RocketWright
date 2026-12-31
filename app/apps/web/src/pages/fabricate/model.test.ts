@@ -234,7 +234,7 @@ describe("the format cards", () => {
     const formats = kitDry().formats!.map((f) => (f.format === "step" ? { format: "step" as const, writable: true } : f.writable ? f : { ...f, reason: flat }));
     const cards = formatCards(kitDry({ formats, writable_formats: ["stl", "3mf", "step"] }));
     expect(cards.filter((c) => c.writable).map((c) => c.format)).toEqual(["stl", "3mf", "step"]);
-    expect(formatReasons(cards)).toEqual([{ reason: flat, formats: ["dxf", "svg"] }]);
+    expect(formatReasons(cards)).toEqual([{ reason: `A${flat.slice(1)}`, formats: ["dxf", "svg"] }]);
   });
 
   it("offer every format before the first answer", () => {

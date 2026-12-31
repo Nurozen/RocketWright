@@ -14,6 +14,10 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { makeProject } from "../../scripts/fixtures/night-launch-parts.ts";
 import { auxProject, REPO, type AuxProject } from "./aux-project.ts";
+import type { SurfaceId } from "./bar/paths.ts";
+import { recordSeedSteps } from "./bar/seed-steps.ts";
+import { loadSurfaces } from "./bar/surfaces.ts";
+import { writeSurfaceSeed } from "./bar/visual.ts";
 import { SCRATCH } from "./live.ts";
 import { viewport, vp, WEB } from "./viewport-helpers.ts";
 
@@ -24,10 +28,43 @@ export interface NightLaunch {
   stop(): Promise<void>;
 }
 
-/** `place`: arguments of `rw part place`, one component each, put in before the app opens the project. */
-export async function nightLaunch(place: readonly (readonly string[])[] = []): Promise<NightLaunch> {
+/** The CAD worker the specs use. */
+export const workerHere = (): string => {
   const worker = process.env["RW_CAD_WORKER"] || join(dirname(process.env["RW_SIDECAR_BIN"] ?? join(REPO, "target/rw-doubles/rocketwright")), "rw-cad-worker-stand-in");
   if (!existsSync(worker)) throw new Error(`no CAD worker at ${worker}: run \`make bin-doubles\`, or set RW_CAD_WORKER`);
+  return worker;
+};
+
+/** The project of a surface's seed, as it is before the seed's steps, with its parts built. */
+export async function seededProject(id: SurfaceId): Promise<NightLaunch> {
+  const seed = { ...loadSurfaces()[id].seed!, steps: [] };
+  const bin = process.env["RW_SIDECAR_BIN"] ?? join(REPO, "target/rw-doubles/rocketwright");
+  const scratch = mkdtempSync(join(SCRATCH, "rw-e2e-parts-"));
+  const src = join(scratch, seed.name);
+  // Its session finds the worker by the environment.
+  const RW_CAD_WORKER = workerHere();
+  const had = process.env["RW_CAD_WORKER"];
+  process.env["RW_CAD_WORKER"] = RW_CAD_WORKER;
+  try {
+    writeSurfaceSeed(seed, src, bin);
+    await recordSeedSteps(seed, src, bin);
+  } finally {
+    if (had === undefined) delete process.env["RW_CAD_WORKER"];
+    else process.env["RW_CAD_WORKER"] = had;
+  }
+  const aux = await auxProject(src, seed.name, { RW_CAD_WORKER });
+  return {
+    aux,
+    async stop() {
+      await aux.stop();
+      rmSync(scratch, { recursive: true, force: true });
+    },
+  };
+}
+
+/** `place`: arguments of `rw part place`, one component each, put in before the app opens the project. */
+export async function nightLaunch(place: readonly (readonly string[])[] = []): Promise<NightLaunch> {
+  const worker = workerHere();
   const src = join(mkdtempSync(join(SCRATCH, "rw-e2e-parts-")), "Night launch");
   makeProject(src);
   for (const args of place) {
