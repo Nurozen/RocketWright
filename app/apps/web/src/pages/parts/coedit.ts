@@ -139,6 +139,35 @@ export function noticed(was: Seen, doc: PartDoc, history: History, seen: SeenSte
   return { step: last.seq, record: { part: doc.part, features: changesBetween(was.doc, doc).filter((f) => !later.has(f.id)) } };
 }
 
+/** What the person did to the part that the agent then went on from. */
+export interface PickedUp {
+  step: Step;
+  features: DeepReadonly<PartStepRecord>["features"];
+}
+
+/**
+ * The person's last step on the part when the agent's came after it and
+ * nothing has since. What they only added counts where the agent had already
+ * been at work: before that there was nothing of the agent's to change.
+ */
+export function pickedUp(history: History, part: string, seen: SeenSteps): PickedUp | null {
+  const steps = stepsOn(history, part);
+  const at = steps.findLastIndex((s) => !byAgent(s));
+  const step = steps[at];
+  if (step?.origin !== "ui" || at === steps.length - 1 || restoreTarget(step, history?.revisions ?? []) !== null) return null;
+  const all = (recordOf(step, part, seen)?.features ?? []).filter((f) => f.change !== "rebuilt" && f.change !== "moved");
+  const changed = all.filter((f) => f.change !== "added");
+  const features = changed.length > 0 ? changed : steps.slice(0, at).some(byAgent) ? all : [];
+  return features.length === 0 ? null : { step, features };
+}
+
+/** "You changed Wire hole position" */
+export function pickedUpText({ features }: PickedUp): string {
+  const [first, ...rest] = features;
+  const verb = { added: "added", changed: "changed", deleted: "deleted" }[first!.change as string] ?? "changed";
+  return `You ${verb} ${first!.name}${rest.length === 0 ? "" : ` and ${rest.length} more`}`;
+}
+
 type Problems = NonNullable<PartStepRecord["problems"]>;
 /** The problems of `now` that `was` did not have. */
 export function newProblems(was: PartDoc, now: PartDoc): Problems {

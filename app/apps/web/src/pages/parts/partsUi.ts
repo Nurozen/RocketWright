@@ -4,6 +4,7 @@
  * folded away. Presentation only, so it
  * lives beside the page, as the Fabricate previews' does.
  */
+import type { PartMeshFile } from "@rw/contracts";
 import { useMemo, useSyncExternalStore } from "react";
 import type { Hit, PickFilter } from "../../viewport/topoPick.ts";
 import type { ViewPose } from "../../viewport/views.ts";
@@ -84,6 +85,13 @@ export interface Naming {
   wallAt(at: readonly [number, number, number]): { feature: string; thick: number } | null;
 }
 
+export interface Whole {
+  part: string;
+  bodies: readonly { body: string; mesh: PartMeshFile }[];
+  /** The feature that made a face, by its number. */
+  makerOf: (body: string, face: number) => string | null;
+}
+
 export interface PartsUiState {
   view: StandardView;
   /** A new object each time a view is asked for, so asking again comes back to it after an orbit. */
@@ -104,6 +112,8 @@ export interface PartsUiState {
   materials: Readonly<Record<string, string>>;
   /** The canvas's words for what is on it; null where there is no canvas. */
   naming: Naming | null;
+  /** The part as it is saved, once it is on the canvas: what the agent's pane draws of it. */
+  whole: Whole | null;
   /** The feature whose name is being typed over in the list. */
   renaming: string | null;
   /** The sheet of shortcuts is open. */
@@ -126,6 +136,7 @@ export interface PartsUi {
   setOverBy(feature: string | null): void;
   weighAs(part: string, material: string): void;
   setNaming(naming: PartsUiState["naming"]): void;
+  setWhole(whole: Whole | null): void;
   setRenaming(feature: string | null): void;
   setSheet(open: boolean): void;
   /** Apart from the rest: it changes with every move of the pointer. */
@@ -134,7 +145,7 @@ export interface PartsUi {
 }
 
 export function createPartsUi(): PartsUi {
-  let state: PartsUiState = { view: "iso", pose: standardPose("iso"), section: DEFAULT_SECTION, folded: null, filter: "any", box: false, measure: false, madeBy: [], overBy: null, materials: {}, naming: null, renaming: null, sheet: false };
+  let state: PartsUiState = { view: "iso", pose: standardPose("iso"), section: DEFAULT_SECTION, folded: null, filter: "any", box: false, measure: false, madeBy: [], overBy: null, materials: {}, naming: null, whole: null, renaming: null, sheet: false };
   let hover: Hover | null = null;
   const hovering = new Set<() => void>();
   const listeners = new Set<() => void>();
@@ -160,6 +171,7 @@ export function createPartsUi(): PartsUi {
     },
     weighAs: (part, material) => set({ materials: { ...state.materials, [part]: material } }),
     setNaming: (naming) => set({ naming }),
+    setWhole: (whole) => set({ whole }),
     setRenaming: (renaming) => set({ renaming }),
     setSheet: (sheet) => set({ sheet }),
     hover: {

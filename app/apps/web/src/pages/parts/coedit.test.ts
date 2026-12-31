@@ -1,6 +1,6 @@
 import type { PartStepRecord } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
-import { agentMarks, agentWriting, changesBetween, expectedText, measuredText, newProblems, noticed, type Step } from "./coedit.ts";
+import { agentMarks, agentWriting, changesBetween, expectedText, measuredText, newProblems, noticed, pickedUp, pickedUpText, type Step } from "./coedit.ts";
 import { plate } from "./fixtures.ts";
 
 const step = (seq: number, origin: Step["origin"], over: Partial<Step> = {}): Step => ({ seq, id: `s${seq}`, ts: "", origin, title: `Step ${seq}`, files: [{ path: "parts/plate.part.toml", status: seq === 1 ? "A" : "M" }], model_hash: "", metrics: {} as never, ...over });
@@ -58,6 +58,29 @@ describe("what the page sees an agent do", () => {
   it("has the problems that were not there before", () => {
     const problem = (message: string) => ({ code: "RW-W153", severity: "warning", message, path: "/features/f4" }) as never;
     expect(newProblems(plate({ diagnostics: [problem("old")] }), plate({ diagnostics: [problem("old"), problem("new")] }))).toEqual([problem("new")]);
+  });
+});
+
+describe("the person's change the agent went on from", () => {
+  const picked = (...steps: Step[]) => {
+    const p = pickedUp(history(...steps), "plate", {});
+    return p === null ? null : `${p.step.seq}: ${pickedUpText(p)}`;
+  };
+  const mine = did({ id: "f4", name: "Slab", change: "changed" }, { id: "f5", name: "Rounded edge", change: "rebuilt" });
+
+  it("is their last step on the part while only the agent's came after it", () => {
+    expect(picked(step(1, "ui"), step(2, "ui", mine))).toBeNull();
+    expect(picked(step(1, "ui"), step(2, "ui", mine), step(3, "mcp"), step(4, "mcp"))).toBe("2: You changed Slab");
+    expect(picked(step(1, "ui"), step(2, "ui", mine), step(3, "mcp"), step(4, "ui", mine))).toBeNull();
+    // One that does not say what it did, or that somebody else made, is not guessed at.
+    expect(picked(step(1, "ui", mine), step(2, "ui"), step(3, "mcp"))).toBeNull();
+    expect(picked(step(1, "ui", mine), step(2, "watcher", mine), step(3, "mcp"))).toBeNull();
+  });
+
+  it("counts what they only added where the agent had been at work before", () => {
+    const added = did({ id: "f4", name: "Slab", change: "added" }, { id: "f5", name: "Rounded edge", change: "added" });
+    expect(picked(step(1, "ui", added), step(2, "mcp"))).toBeNull();
+    expect(picked(step(1, "mcp"), step(2, "ui", added), step(3, "mcp"))).toBe("2: You added Slab and 1 more");
   });
 });
 

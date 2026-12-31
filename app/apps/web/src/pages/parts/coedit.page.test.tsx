@@ -64,9 +64,9 @@ async function open() {
         return out.applied ? { ...out, step: `step:${add("ui", String(p["label"]))}` } : out;
       },
     },
-    (store) => (
+    (store, ui) => (
       <>
-        <AgentSteps store={store} />
+        <AgentSteps store={store} ui={ui} />
         <Strip store={store} />
       </>
     ),
@@ -131,6 +131,23 @@ describe("the agent's work", () => {
     expect(q("parts.agent-steps")).toBeNull();
     await show("t-other");
     expect(cards().map((c) => c.step)).toEqual(["2"]);
+  });
+
+  it("says that it went on from the person's change, and marks that on the model until something is picked", async () => {
+    const { write } = await open();
+    expect(q("parts.agent-picked")).toBeNull();
+    await write("ui", "Thicken the slab", [{ op: "change_feature", feature: "f4", set: { distance: "6 mm" } }], { parts: [{ part: "plate", features: [{ id: "f4", name: "Slab", change: "changed" }] }] } as Partial<Step>);
+    expect(q("parts.agent-picked")).toBeNull();
+    await write("mcp", "Drill the wire hole", [HOLE], { tool: "part_edit" });
+    expect(q("parts.agent-picked")!.textContent).toBe("You changed Slab. The agent picked up your change.");
+    expect(q("parts.agent-picked")!.dataset["step"]).toBe("2");
+    await settle(200);
+    expect(q("parts.yours")!.textContent).toBe("Slab · changed by you");
+    await click(row("f1"));
+    expect(q("parts.yours")).toBeNull();
+    // The person's next change is not the agent's to have picked up.
+    await write("ui", "Thin the slab", [{ op: "change_feature", feature: "f4", set: { distance: "5 mm" } }]);
+    expect(q("parts.agent-picked")).toBeNull();
   });
 
   it("is told by how the part changed where the session does not say, and a feature the person changes is theirs again", async () => {

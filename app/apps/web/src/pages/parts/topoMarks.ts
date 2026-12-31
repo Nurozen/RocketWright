@@ -10,10 +10,12 @@ import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js
 import * as THREE from "three/webgpu";
 import type { Topo } from "../../viewport/topo.ts";
 
-export type MarkRole = "agent" | "made" | "would" | "pick" | "hover";
+export type MarkRole = "agent" | "yours" | "made" | "would" | "pick" | "hover";
 
 const LOOK: Record<MarkRole, { color: number; opacity: number; ghost: number; width: number; order: number }> = {
   agent: { color: 0x5fb8ae, opacity: 0.38, ghost: 0, width: 2.5, order: 0 },
+  // What the person changed under the agent's hands.
+  yours: { color: 0xe0a23c, opacity: 0.5, ghost: 0, width: 4, order: 1 },
   made: { color: 0x3f9f96, opacity: 0.66, ghost: 0, width: 2.5, order: 1 },
   // Amber, as the message that goes with it: not what was asked for, but what builds.
   would: { color: 0xe0a23c, opacity: 0.85, ghost: 0, width: 2.5, order: 1 },

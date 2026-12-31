@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { FeatureDialog } from "../../state/types.ts";
 import { topoKey, type Topo, type TopoKind } from "../../viewport/topo.ts";
-import { anchorOf, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
+import { anchorOf, type Hit, pickAt, pickBox, project, topoOf, type PickCamera, type PickOptions, type TopoBody, type TopoIndex } from "../../viewport/topoPick.ts";
 import { Menu } from "../../ui/Menu.tsx";
 import { overlayOpen } from "../assembly/partOps.ts";
 import type { PreviewView } from "../fabricate/previewView.ts";
@@ -67,10 +67,12 @@ export interface PartPickingProps {
   frame: unknown;
   /** What the agent has made or changed since a person last changed the part. */
   agent: readonly string[];
+  /** The features of the person's change that the agent went on from, and its name. */
+  yours: { name: string; ids: readonly string[] } | null;
   actions: MenuActions;
 }
 
-export function PartPicking({ store, ui, entry, doc, model, view, host, frame, agent, actions }: PartPickingProps) {
+export function PartPicking({ store, ui, entry, doc, model, view, host, frame, agent, yours, actions }: PartPickingProps) {
   const hover = useHover(ui);
   const { section, filter, box } = usePartsUi(ui);
   const chosen = useAppState(store, (s) => s.parts.picks);
@@ -287,6 +289,19 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     view.current?.invalidate();
   }, [model, lit, view]);
 
+  // The person's change, until something else is asked of the view.
+  const quiet = dialog !== null || feature !== null || picks.length > 0;
+  const mine = useMemo((): readonly Topo[] => {
+    if (model === null || yours === null || quiet) return [];
+    const ids = new Set(yours.ids);
+    return (["face", "edge"] as const).flatMap((k) => topoOf(model.index, k)).filter((t) => ids.has(model.words.of(t).maker ?? ""));
+  }, [model, yours, quiet]);
+  useEffect(() => {
+    if (model === null) return;
+    model.scene.made.set("yours", mine);
+    view.current?.invalidate();
+  }, [model, mine, view]);
+
   // The colours on the part itself.
   useEffect(() => {
     if (model === null) return;
@@ -334,6 +349,21 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
     return v === undefined || c === null ? null : project(c, v.position);
   };
   const text = (t: Topo): string => inUnits(model!.words.of(t).text, units);
+  /** Where the person's change is: the middle of its nearest edge. */
+  const mark = ((): { x: number; y: number } | null => {
+    if (c === null || model === null) return null;
+    let best: { at: Hit["point"]; d: number } | null = null;
+    for (const t of mine) {
+      const e = t.kind === "edge" ? model.bodies.find((b) => b.body === t.body)?.mesh.edges[t.index] : undefined;
+      if (e === undefined) continue;
+      const at = c.eye.clone().set(0, 0, 0);
+      for (let i = 0; i < e.points.length; i += 3) at.add({ x: e.points[i]!, y: e.points[i + 1]!, z: e.points[i + 2]! } as typeof at);
+      at.multiplyScalar(3 / e.points.length);
+      const d = at.distanceTo(c.eye);
+      if (d < (best?.d ?? Infinity)) best = { at, d };
+    }
+    return best === null ? null : project(c, best.at);
+  })();
   const width = host.current?.clientWidth ?? 0;
   const height = host.current?.clientHeight ?? 0;
 
@@ -347,6 +377,16 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
           })}
           {over !== null && over.topo.kind === "vertex" && dot(over.topo) !== null && <circle className="rw-part-picking__dot" data-hover="true" cx={dot(over.topo)!.x} cy={dot(over.topo)!.y} r={6} />}
         </svg>
+        {mark !== null && yours !== null && (
+          <>
+            <svg className="rw-part-picking__dots" width="100%" height="100%">
+              <line className="rw-part-picking__lead" x1={mark.x + (mark.x > width - 260 ? -5 : 5)} y1={mark.y - 6} x2={mark.x + (mark.x > width - 260 ? -30 : 30)} y2={mark.y - 38} />
+            </svg>
+            <span className="rw-part-picking__yours" data-testid="parts.yours" data-flip-x={mark.x > width - 260 ? "true" : undefined} style={{ left: mark.x + (mark.x > width - 260 ? -30 : 30), top: mark.y - 38 }}>
+              {yours.name} · changed by you
+            </span>
+          </>
+        )}
         {drag !== null && (
           <div
             className="rw-part-picking__box"

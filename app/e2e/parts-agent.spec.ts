@@ -11,7 +11,7 @@ import { SidecarClient } from "../apps/server/src/sidecar/SidecarClient.ts";
 import { stepArguments, stepMeta } from "./bar/seed-steps.ts";
 import { loadSurfaces, type SeedStep } from "./bar/surfaces.ts";
 import { readAgentWork } from "./capture/surfaces/parts.ts";
-import { AGENT_FEATURES, LAST_STEPS } from "./capture/surfaces/s-parts-agent.ts";
+import { AGENT_FEATURES, CHANGED, LAST_STEPS } from "./capture/surfaces/s-parts-agent.ts";
 import { openPart, real, seededProject, shaped, type NightLaunch } from "./parts-helpers.ts";
 
 const SLOW = { timeout: 90_000 };
@@ -62,7 +62,10 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   expect(work.legend).toBe("Made by agent");
   // More steps than have room: the newest is in sight.
   await expect(page.getByTestId("history.step").last()).toBeInViewport({ ratio: 0.9 });
-  expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { expected: real ? "1 body · about 42400 mm³" : "1 body", measured: expect.stringMatching(/^1 body · [\d.,]+ mm³$/), problems: "None" } });
+  expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { expected: real ? "1 body · about 42,400 mm³" : "1 body", measured: expect.stringMatching(/^1 body · [\d.,]+ mm³$/), problems: "None" } });
+
+  // The agent went on from the person's change, which is marked, and the card has a section of what was cut.
+  await expect.poll(() => page.evaluate(readAgentWork), SLOW).toMatchObject({ picked: `You changed ${CHANGED}. The agent picked up your change.`, yours: real ? `${CHANGED} · changed by you` : "", section: real ? "Section of Light carrier, across X" : "" });
 
   // Something typed in a dialog, and the agent writes under it.
   const dialog = page.getByTestId("parts.dialog");

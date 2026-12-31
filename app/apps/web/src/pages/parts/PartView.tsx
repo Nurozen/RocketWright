@@ -15,8 +15,8 @@ import { cameraBasis } from "../../viewport/views.ts";
 import { overlayOpen } from "../assembly/partOps.ts";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
 import { PreviewView, type PreviewBackend, type PreviewLook } from "../fabricate/previewView.ts";
-import { useAgentWork } from "./AgentSteps.tsx";
-import { agentWriting } from "./coedit.ts";
+import { useAgentWork, usePickedUp } from "./AgentSteps.tsx";
+import { agentWriting, type PickedUp } from "./coedit.ts";
 import { bodiesOf, bodyCount, stateNote, unbuilt, type PartDoc, type PartEntry } from "./model.ts";
 import { buildPartScene, looksOf, sectionAt, sectionRange, type PartBodyMesh, type PartScene } from "./partScene.ts";
 import { DragHandle } from "./DragHandle.tsx";
@@ -49,6 +49,17 @@ export interface PartViewProps {
   meshDeps: KernelMeshDeps;
 }
 
+/** What to mark of a person's change: the feature, and for one that is only drawn or placed (a sketch, a plane) what is made straight from it. */
+export function markOf({ features }: PickedUp, doc: PartDoc): { name: string; ids: readonly string[] } | null {
+  const there = features.filter((f) => doc.features.some((x) => x.id === f.id));
+  if (there.length === 0) return null;
+  const from = doc.features.filter((f) => {
+    const fields = JSON.stringify(f.fields ?? {});
+    return there.some(({ id }) => fields.includes(`"${id}"`) || fields.includes(`"${id}/`));
+  });
+  return { name: there[0]!.name, ids: [...there, ...from].map((f) => f.id) };
+}
+
 /** The step a slider moves by: a round number near a two-hundredth of the range. */
 export function sliderStep(span: number): number {
   if (!(span > 0)) return 0.1;
@@ -64,6 +75,8 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const makers = useAppState(store, (s) => s.parts.makers);
   const writing = useAppState(store, (s) => agentWriting(s.project.snapshot?.writing, entry.id));
   const { steps } = useAgentWork(store, doc);
+  const picked = usePickedUp(store, doc?.part ?? null);
+  const yours = useMemo(() => (picked === null || doc === null || bar !== null ? null : markOf(picked, doc)), [picked, doc, bar]);
   const agent = useMemo(() => [...new Set(bar !== null ? [] : steps.flatMap((s) => (s.unanswered ? (s.record?.features ?? []) : [])).flatMap((f) => (f.change === "added" || f.change === "changed" ? [f.id] : [])))], [steps, bar]);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -178,6 +191,17 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     return { part: shape.part, scene: shape.scene, bodies: shape.over, index, words: words(shape.over), drawn: drawnIndex === null ? null : { index: drawnIndex, words: words(shape.bodies) }, whole: dialog === null && shape.keys === own };
   }, [shape, index, drawnIndex, entry.id, features, makers, draftId, own, dialog === null]);
 
+  // The part as it is saved, for what the agent's pane draws of it. It stays while something else is on show.
+  useEffect(() => {
+    if (model?.whole !== true) return;
+    ui.setWhole({
+      part: model.part,
+      bodies: model.bodies,
+      makerOf: (body, index) => model.words.of({ kind: "face", body, index, name: "" }).maker,
+    });
+  }, [ui, model]);
+  useEffect(() => () => ui.setWhole(null), [ui]);
+
   // The rail names what a dialog refers to as the view does.
   useEffect(() => {
     ui.setNaming(
@@ -270,7 +294,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null && !dialog.stale ? (!dialog.preview || (dialog.result ?? dialog.would) === null ? "before" : dialog.result !== null ? "preview" : "would") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? at.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
       <div className="rw-part-view__stage" ref={hostRef} data-stale={dialog === null && onScreen && (state === "building" || state === "loading") ? "true" : undefined}>
         <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. Arrow keys step through its faces and edges, Enter picks.`} />
-        <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} agent={agent} actions={{ fit }} />
+        <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} agent={agent} yours={yours} actions={{ fit }} />
         {handle !== null && <DragHandle store={store} view={viewRef} handle={handle} title={dialog?.form.fields.find((f) => f.key === handle.field)?.title ?? "Size"} frame={basis} />}
       </div>
       {dialog !== null && dialog.preview && !dialog.stale ? (

@@ -30,7 +30,7 @@ export function partsSlots(store: AppStore, ui: PartsUi, httpBase: string, meshD
   return {
     railNav: <PartsRail store={store} ui={ui} />,
     toolbar: <PartsToolbar store={store} ui={ui} />,
-    agentExtra: <AgentSteps store={store} />,
+    agentExtra: <AgentSteps store={store} ui={ui} />,
     content: <PartsWorkspace store={store} ui={ui} httpBase={httpBase} meshDeps={meshDeps} />,
   };
 }

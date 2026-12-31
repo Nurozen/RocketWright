@@ -220,6 +220,10 @@ export interface AgentWork {
   legend: string;
   history: { title: string; agent: boolean }[];
   cards: { title: string; rows: Record<string, string> }[];
+  /** What the agent's pane says of the person's change, the name on its mark on the model, and what the section is of. */
+  picked: string;
+  yours: string;
+  section: string;
 }
 
 export function readAgentWork(): AgentWork {
@@ -230,6 +234,9 @@ export function readAgentWork(): AgentWork {
     legend: text(document.querySelector('[data-testid="parts.features.legend"]')),
     history: all("history.step").map((s) => ({ title: text(s.querySelector(".rw-step__name")), agent: s.querySelector('[data-icon="agent"]') !== null })),
     cards: all("parts.agent-step").map((c) => ({ title: text(c.querySelector(".rw-agent-step__title")), rows: Object.fromEntries([...c.querySelectorAll<HTMLElement>("[data-row]")].map((r) => [r.dataset["row"] ?? "", text(r.querySelector("dd"))])) })),
+    picked: text(document.querySelector('[data-testid="parts.agent-picked"]')),
+    yours: text(document.querySelector('[data-testid="parts.yours"]')),
+    section: document.querySelector('[data-testid="parts.agent-section.drawing"]')?.getAttribute("aria-label") ?? "",
   };
 }
 
@@ -260,7 +267,7 @@ export function requireTold(told: ReturnType<typeof cannedSteps>, history: reado
 }
 
 /** Puts the surface's canned thread in the pane, and answers with its cards once they agree with the history. */
-export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-parts-agent"): Promise<{ chat: unknown; cards: AgentWork["cards"] }> {
+export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-parts-agent"): Promise<{ chat: unknown; cards: AgentWork["cards"]; standIn: boolean }> {
   const told = cannedSteps(page);
   const { steps, standIn } = await readRecorded(ctx.rpcUrl, told[0]?.part ?? "");
   requireTold(told, steps, standIn);
@@ -269,14 +276,14 @@ export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-pa
   for (;;) {
     const cards = ((await ctx.guest?.()?.evaluateFrames(readChatCard, null)) ?? []).filter((c) => c !== null);
     const missing = told.filter((t) => !cards.some((c) => c.title === t.title && (c.rows["expected"] ?? "") !== "" && (c.rows["measured"] ?? "") !== ""));
-    if (missing.length === 0) return { chat, cards };
+    if (missing.length === 0) return { chat, cards, standIn };
     if (Date.now() > deadline) throw new Error(`capture: the conversation has no card with numbers for ${missing.map((m) => m.title).join(", ")}: ${JSON.stringify(cards)}`);
     await settle(ctx.page, 300);
   }
 }
 
-/** Throws unless the marks, the history and the newest card say what `want` does. */
-export function requireAgentWork(work: AgentWork, want: { marked: readonly string[]; steps: readonly { title: string; agent: boolean }[] }): void {
+/** Throws unless the marks, the history and the newest card say what `want` does. The stand-in worker's shapes do not say what made each face, so nothing is marked on them or cut from them. */
+export function requireAgentWork(work: AgentWork, want: { marked: readonly string[]; steps: readonly { title: string; agent: boolean }[]; changed: string }, standIn = false): void {
   const told = work.history.slice(-want.steps.length);
   const says = (steps: AgentWork["history"]) => steps.map((s) => `${s.title}${s.agent ? " (agent)" : ""}`).join(", ") || "nothing";
   if (says(told) !== says([...want.steps])) throw new Error(`capture: the history ends with ${says(told)}, not ${says([...want.steps])}`);
@@ -284,5 +291,8 @@ export function requireAgentWork(work: AgentWork, want: { marked: readonly strin
   const [card] = work.cards;
   const last = want.steps.findLast((s) => s.agent)?.title;
   if (card?.title !== last) throw new Error(`capture: the newest step card is ${card?.title ?? "missing"}, not ${last ?? "none"}`);
+  if (!work.picked.startsWith(`You changed ${want.changed}.`)) throw new Error(`capture: the agent's pane says "${work.picked}" of the person's change, not that ${want.changed} was picked up`);
+  if (!standIn && !work.yours.startsWith(want.changed)) throw new Error(`capture: marked on the model as the person's change is ${work.yours || "nothing"}, not ${want.changed}`);
+  if (!standIn && work.section === "") throw new Error("capture: the newest step has no picture of the section");
   for (const row of ["expected", "measured"]) if ((card?.rows[row] ?? "") === "") throw new Error(`capture: the card of ${card!.title} does not say what was ${row}`);
 }

@@ -479,14 +479,15 @@
     "references": [
       "02-feature-list-rollback-bar.png"
     ],
-    "ready": "[data-testid=\"parts.agent-step\"]",
+    "ready": "[data-testid=\"parts.agent-picked\"]",
     "overlay": null,
     "pane": "visible",
     "checks": [
       "The light carrier is the open part.",
       "The features the agent made carry its mark in the feature list, and the person's do not.",
       "The history has the person's step that moved the wire hole, then the agent's steps that cut the flats, and says whose each is.",
-      "The agent pane shows a step card with what was expected and what was measured."
+      "The agent pane shows a step card with what was expected and what was measured, and a section of the part through what the newest step cut.",
+      "The agent pane says that the agent picked up the person's change, and that change is marked on the model."
     ]
   },
   "s-assembly-night": {
