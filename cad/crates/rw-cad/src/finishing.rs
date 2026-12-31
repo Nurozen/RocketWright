@@ -8,12 +8,15 @@ use solidcraft_doc::{
     Position, ProfileSel, SketchId, SolvedSketch, naming, select_profiles,
 };
 use solidcraft_kernel::api::Loop2;
-use solidcraft_kernel::{self as kernel, FaceSurface};
+use solidcraft_kernel::{self as kernel, FaceSurface, OffsetCorners};
 
 use crate::fault::{Code, Fault, each};
 use crate::flat;
 use crate::place::Scene;
-use crate::solids::{self, Fields, Plan, deg, direction, mm, plane_ref, profiles};
+use crate::shaping::sketch_at;
+use crate::solids::{
+    self, Fields, Plan, body_names, deg, direction, mm, operation, plane_ref, profiles,
+};
 use crate::vector::{V3, cross, dist, dot, from_vec3, len, neg, sub, unit, vec3};
 
 /// The kernel gives an area to this, in mm.
@@ -140,6 +143,91 @@ pub fn variable_fillet(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault>
         saved_radii: Vec::new(),
     });
     plan.edges = edges;
+    Ok(plan)
+}
+
+pub fn thicken(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
+    let targets = body_names(f.feature.references("bodies"), scene)?;
+    let mut helpers = Vec::new();
+    let (sheet, names) = if f.choice("of") == "faces" {
+        let (body, faces) = faces_of_one(f.feature.references("faces"), scene)?;
+        let (picks, names) = picks(body, &faces, scene)?;
+        let sheet = FeatureKind::SurfaceOffset {
+            faces: picks,
+            body: Some(named(body, scene)),
+            distance: mm(0.0),
+            chain: false,
+            tolerance: None,
+            stays_surface: true,
+            corners: Some(OffsetCorners::Extended),
+            shown_pick: true,
+            picks_on_bodies: true,
+        };
+        (sheet, names)
+    } else {
+        let list = f.feature.references("curves");
+        let found = each(list, |r| scene.curve(r))?;
+        let Some((on, _)) = found.first().copied() else {
+            return Err(Fault::input("`curves` is empty"));
+        };
+        if found.iter().any(|(s, _)| *s != on) {
+            return Err(Fault::input("the curves are not all of one sketch"));
+        }
+        let Some((frame, drawing)) = scene.made.drawings.get(on) else {
+            return Err(Fault::input(format!("there is no sketch `{on}`")));
+        };
+        helpers.push((f.helper(0), sketch_at(frame, drawing.sketch.clone())));
+        let way = if f.flag("flip") {
+            solidcraft_doc::Direction::Negative
+        } else {
+            solidcraft_doc::Direction::Positive
+        };
+        let mut curves: Vec<String> = Vec::new();
+        for (_, id) in found {
+            if !curves.iter().any(|c| c == id) {
+                curves.push(id.to_owned());
+            }
+        }
+        let sheet = FeatureKind::SurfaceExtrude {
+            sketch: SketchId(f.helper(0)),
+            profiles: None,
+            curves,
+            extent: solids::extent(f.number("height"), way),
+            to_next: false,
+            whole_curves: true,
+            omit_construction: false,
+        };
+        (sheet, Vec::new())
+    };
+    let thickness = f.number("thickness");
+    let thickness = if f.choice("side") == "left" {
+        -thickness
+    } else {
+        thickness
+    };
+    let name = format!("sheet {}", f.number);
+    let mut plan = Plan::new(FeatureKind::Thicken {
+        bodies: vec![BodyName::from(name.clone())],
+        body_features: Vec::new(),
+        thickness: mm(thickness),
+        varying: None,
+        places_on: None,
+        distances_saved_with: None,
+        symmetric: f.choice("side") == "both",
+        form_half_walls: None,
+        form_planar_walls: None,
+        operation: operation(f.choice("operation")),
+        targets,
+        target_features: Vec::new(),
+    });
+    plan.helpers = helpers;
+    plan.sheet = Some(Sheet {
+        number: f.helper(1),
+        kind: sheet,
+        faces: names,
+        name,
+        gone: f.helper(2),
+    });
     Ok(plan)
 }
 

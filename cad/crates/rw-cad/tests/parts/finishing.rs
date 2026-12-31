@@ -181,3 +181,100 @@ fn a_variable_fillet_grows_along_its_edge() {
         assert!(centre(&right)[0] > 30.0, "{:?}", centre(&right));
     });
 }
+
+// ---- thicken ----------------------------------------------------------------------
+
+const ARC: &str = r#"
+[[features]]
+id = "f1"
+name = "Arc"
+kind = "sketch"
+on = { plane = "xy" }
+entities = [
+  { id = "p1", type = "point", at = [0, 0] },
+  { id = "p2", type = "point", at = [20, 0] },
+  { id = "p3", type = "point", at = [0, 20] },
+  { id = "p4", type = "point", at = [-20, 20] },
+  { id = "a1", type = "arc", center = "p1", start = "p2", end = "p3" },
+  { id = "l2", type = "line", start = "p3", end = "p4" },
+]
+"#;
+
+fn wall(curves: &[&str], more: &str) -> PartDoc {
+    let curves: Vec<String> = (curves.iter())
+        .map(|c| format!("{{ sketch_curve = \"f1/{c}\" }}"))
+        .collect();
+    doc(&[
+        ARC.to_owned(),
+        feature(
+            "f2",
+            "thicken",
+            &format!(
+                "curves = [{}]\nheight = \"30 mm\"\nthickness = \"2 mm\"\n{more}",
+                curves.join(", ")
+            ),
+        ),
+    ])
+}
+
+#[test]
+fn curves_become_walls() {
+    deep(|| {
+        let ring = |a: f64, b: f64| PI / 4.0 * (b * b - a * a) * 30.0;
+        let of = |curves: &[&str], more: &str| {
+            let b = sound(&wall(curves, more));
+            assert_eq!(b.body_reports().unwrap().len(), 1);
+            b
+        };
+        // Counter-clockwise, its right side is the outside.
+        let out = of(&["a1"], "");
+        close(volume(&out), ring(20.0, 22.0));
+        close(span(&out)[0][1], 22.0);
+        close(span(&out)[2][1], 30.0);
+        close(volume(&of(&["a1"], "side = \"left\"")), ring(18.0, 20.0));
+        close(volume(&of(&["a1"], "side = \"both\"")), ring(19.0, 21.0));
+        // Which side is which does not change with the way it is drawn out.
+        let down = of(&["a1"], "flip = true");
+        close(volume(&down), ring(20.0, 22.0));
+        close(span(&down)[2][0], -30.0);
+        // A line, and a line after an arc that it runs on from.
+        let line = of(&["l2"], "");
+        close(volume(&line), 20.0 * 2.0 * 30.0);
+        close(span(&line)[1][1], 22.0);
+        let both = of(&["a1", "l2"], "");
+        close(volume(&both), ring(20.0, 22.0) + 1200.0);
+        let turned = of(&["l2", "a1"], "");
+        close(volume(&turned), ring(20.0, 22.0) + 1200.0);
+    });
+}
+
+#[test]
+fn faces_get_a_layer() {
+    deep(|| {
+        let of = |faces: &str, more: &str| {
+            sound(&with(
+                block(),
+                [feature(
+                    "f3",
+                    "thicken",
+                    &format!("of = \"faces\"\nfaces = [{faces}]\nthickness = \"2 mm\"\n{more}"),
+                )],
+            ))
+        };
+        let top = "{ face = \"f2:top\" }";
+        let own = of(top, "");
+        assert_eq!(own.body_reports().unwrap().len(), 2);
+        close(volume(&own), BLOCK + 4800.0);
+        let on = of(top, "operation = \"add\"");
+        assert_eq!(on.body_reports().unwrap().len(), 1);
+        close(volume(&on), BLOCK + 4800.0);
+        let cut = of(top, "operation = \"remove\"\nside = \"left\"");
+        close(volume(&cut), BLOCK - 4800.0);
+        // Round the edge between two of them.
+        let two = of(
+            &format!("{top}, {{ face = \"f2:side:l2\" }}"),
+            "operation = \"add\"",
+        );
+        close(volume(&two), BLOCK + 40.0 * (62.0 * 12.0 - 600.0));
+    });
+}

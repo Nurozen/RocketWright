@@ -1,9 +1,10 @@
 //! The rows of the kinds that lean, thicken and move faces, cut threads, put
 //! outlines on a face and wind a shape around an axis.
 
+use super::shaping::OTHER_BODIES;
 use super::{
-    FeatureDef, FeatureKind, OVERFLOW, PLANES, RefKind, TANGENT_CHAIN, angle, is, length, one,
-    some, switch,
+    FeatureDef, FeatureKind, OPERATION, OVERFLOW, PLANES, RefKind, TANGENT_CHAIN, angle, choice,
+    is, length, one, opt, some, switch,
 };
 
 pub static DRAFT: FeatureDef = FeatureDef {
@@ -59,5 +60,69 @@ pub static VARIABLE_FILLET: FeatureDef = FeatureDef {
         ),
         TANGENT_CHAIN,
         OVERFLOW,
+    ],
+};
+
+pub static THICKEN: FeatureDef = FeatureDef {
+    kind: FeatureKind::Thicken,
+    title: "Thicken",
+    summary: "Makes a wall of one thickness along drawn curves, or a layer on faces of a body.",
+    fields: &[
+        choice(
+            "of",
+            "Thicken",
+            &[
+                opt("curves", "Curves of a sketch, drawn out along its normal."),
+                opt("faces", "Faces of a body, which stays as it is."),
+            ],
+            "What gets a thickness.",
+        ),
+        some(
+            "curves",
+            "Curves",
+            &[RefKind::SketchCurve],
+            1,
+            None,
+            "Curves of one sketch that follow each other. They need not close.",
+        )
+        .when(&[is("of", &["curves"])]),
+        length(
+            "height",
+            "Height",
+            "How far the wall goes from the sketch, forward.",
+        )
+        .above(0.0)
+        .when(&[is("of", &["curves"])]),
+        switch(
+            "flip",
+            "Flip direction",
+            "Goes backward from the sketch instead of forward.",
+        )
+        .when(&[is("of", &["curves"])]),
+        some(
+            "faces",
+            "Faces",
+            &[RefKind::Face],
+            1,
+            None,
+            "The faces to put the layer on, all of one body.",
+        )
+        .when(&[is("of", &["faces"])]),
+        length("thickness", "Thickness", "How thick it is.").above(0.0),
+        choice(
+            "side",
+            "Side",
+            &[
+                opt(
+                    "right",
+                    "To the right of the first curve, seen from its start with the sketch's normal up; outside the body.",
+                ),
+                opt("left", "To the left of it; inside the body."),
+                opt("both", "Half the thickness to each side."),
+            ],
+            "Where the thickness goes.",
+        ),
+        OPERATION,
+        OTHER_BODIES,
     ],
 };

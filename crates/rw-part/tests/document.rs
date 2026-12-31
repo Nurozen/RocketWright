@@ -1229,6 +1229,14 @@ fn the_schema_refuses_what_the_parser_refuses() {
             FeatureKind::VariableFillet,
             json!({ "kind": "variable_fillet", "edges": [{ "edge": "a" }], "radius": "1 mm", "end_radius": "2 mm" }),
         ),
+        (
+            FeatureKind::Thicken,
+            json!({ "kind": "thicken", "of": "faces", "faces": [{ "face": "a" }], "height": "5 mm", "thickness": "1 mm" }),
+        ),
+        (
+            FeatureKind::Thicken,
+            json!({ "kind": "thicken", "curves": [{ "sketch_curve": "f1/l5" }], "thickness": "1 mm" }),
+        ),
     ] {
         let schema = feature_schema(kind);
         assert!(!jsonschema::is_valid(&schema, &bad), "{bad}");

@@ -32,5 +32,9 @@ help, a mapping that writes out every option of the kernel's, limits in
 | `split` by a plane | `Split` | `shaping::a_split_leaves_two_bodies_with_names` |
 | `draft` | `Draft` | `finishing::drafts_lean_about_the_neutral_plane` |
 | `variable_fillet` | `Fillet`, `FilletStyle::Variable` | `finishing::a_variable_fillet_grows_along_its_edge` |
+| `thicken`: curves of a sketch, faces of a body | `SurfaceExtrude` or `SurfaceOffset`, `Thicken`, and `Remove` for the surface | `finishing::curves_become_walls`, `finishing::faces_get_a_layer` |
 
 Threads are not in the document yet.
+
+What the kernel does not do, or not well enough, and what is done about it is in
+[cad-upstream-gaps.md](cad-upstream-gaps.md).
