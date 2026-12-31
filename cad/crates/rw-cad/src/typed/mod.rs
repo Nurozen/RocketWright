@@ -211,15 +211,26 @@ fn same_faces(copy: &Body, of: &Body) -> Result<Vec<usize>, String> {
     }
     let mut out = Vec::new();
     for (area, at) in theirs {
-        let hits: Vec<usize> = (0..ours.len())
-            .filter(|i| {
-                let (a, p) = ours[*i];
-                (a - area).abs() <= 1e-4 * a.max(1.0) && dist(p, at) <= 10.0 * NEAR
-            })
+        // In shares of what a file may move, one for the area and one for the
+        // place. The two sides of a very thin tube are both within it, and only
+        // one of them is as good as the same.
+        let off = |i: usize| {
+            let (a, p) = ours[i];
+            ((a - area).abs() / (1e-4 * a.max(1.0))).max(dist(p, at) / (10.0 * NEAR))
+        };
+        let mut near: Vec<(f64, usize)> = (0..ours.len())
+            .map(|i| (off(i), i))
+            .filter(|(o, _)| *o <= 1.0)
             .collect();
-        match hits.as_slice() {
-            [one] if !out.contains(one) => out.push(*one),
-            _ => return Err("its faces cannot be told apart in a file".to_owned()),
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let clear = match near.as_slice() {
+            [(best, one), (next, _), ..] => (best * 100.0 < *next).then_some(*one),
+            [(_, one)] => Some(*one),
+            [] => None,
+        };
+        match clear.filter(|i| !out.contains(i)) {
+            Some(i) => out.push(i),
+            None => return Err("its faces cannot be told apart in a file".to_owned()),
         }
     }
     Ok(out)

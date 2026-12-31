@@ -96,8 +96,15 @@ fn faces(body: &Body, of: &dyn Fn(&FaceOrigin) -> Option<Role>) -> R<Vec<Role>> 
     if h.faces.len() != body.face_count() {
         return Err("the kernel does not say where all its faces are from".to_owned());
     }
+    // Next to a very thin wall the kernel also lists the pieces the face only
+    // meets. A piece that has a face to itself did not make another.
+    let alone = |o: &FaceOrigin| h.faces.iter().any(|f| f.origins == [*o]);
     let all = h.faces.iter().map(|f| {
-        let from: Option<Vec<Role>> = f.origins.iter().map(of).collect();
+        let mut made: Vec<&FaceOrigin> = f.origins.iter().collect();
+        if made.len() > 1 && !made.iter().all(|o| alone(o)) {
+            made.retain(|o| !alone(o));
+        }
+        let from: Option<Vec<Role>> = made.into_iter().map(of).collect();
         joined(&from.unwrap_or_default())
     });
     Ok(all.collect())

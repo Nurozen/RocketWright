@@ -149,6 +149,15 @@ fn turned_components_are_exact_and_their_faces_are_named() {
         edges.sort_unstable();
         assert_eq!(edges, ["aft|bore", "aft|outer", "bore|fore", "fore|outer"]);
 
+        // A wall of a thousandth, whose two sides are nearly one face.
+        let t = made("thin", tube("thin", 507.0, 577.0, 12.064, 12.065));
+        weighs(
+            &t,
+            PI * (12.065f64.powi(2) - 12.064f64.powi(2)) * 70.0,
+            1e-6,
+        );
+        assert_eq!(faces(&t), ["aft", "bore", "fore", "outer"]);
+
         // A tangent ogive 150 long on a radius of 25, its wall 2 thick, with a
         // shoulder of radius 23 and 20 long.
         let (l, r) = (150.0, 25.0);
