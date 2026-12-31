@@ -348,6 +348,7 @@ fn put_part(asked: &mut Value, part: &Value) {
             for (name, v) in fields {
                 match v {
                     Value::Null if name == "part" => *v = part.clone(),
+                    Value::Null if name == "parts" => *v = json!([part]),
                     _ => put_part(v, part),
                 }
             }

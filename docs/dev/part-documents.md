@@ -261,6 +261,26 @@ caller has to know beyond the types.
   `PartLock::put_face` keeps. `ComponentShape` lists the names a face can have.
   A fin's edge has none that lasts (`outline`), so nothing can refer to one
   piece of it.
+- **`check_solids`** asks about parts and components where they sit
+  (`SolidScene`: the parts, the shapes, and for each solid which of them it is
+  and its pose). One request can hold many asks and gets one answer for each;
+  what is built is kept, so asks may also be spread over requests to put a
+  limit on each. It reports and does not judge: the checker has the limits.
+  - `meetings`: apart, in contact, or the volume two solids share. Contact is
+    not a finding.
+  - `bore_fit`: what is left between a solid and a bore's wall, below zero by how
+    much it is too wide, and how far it reaches beyond the bore's ends. The bore
+    is given in numbers, so the tube need not be built.
+  - `openings`: each round hole with what is in the way at either end, over the
+    distance asked for. It is told by a pin a little thinner than the hole, so a
+    part that only touches the rim covers nothing, and a hole that is only half
+    covered counts as covered. A blind hole is covered by its own solid. A hole
+    that is not round is not found.
+  - `thinnest_wall`: measured on the solid, with the solid's box. A sharp edge is
+    no wall.
+  - "Not checked" comes with a reason in each of these and is never a pass: a
+    feature of the part fails, the component is not available, the kernel gives
+    no answer or two that differ, or there is no round hole to look at.
 - **The stand-in** (`worker::double`) answers all of them with made-up shapes.
   `double::answer_to` takes any question about finished parts, so a program that
   plays the worker needs an arm of its own only for builds, which can hang or

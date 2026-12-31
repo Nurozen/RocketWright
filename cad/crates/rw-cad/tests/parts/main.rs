@@ -8,6 +8,7 @@ mod kinds;
 mod look;
 mod mesh;
 mod names;
+mod placed;
 mod refusals;
 mod rules;
 mod shaping;

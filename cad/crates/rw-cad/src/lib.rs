@@ -13,6 +13,7 @@ mod look;
 mod mesh;
 pub mod names;
 pub mod place;
+pub mod placed;
 pub mod record;
 pub mod result;
 mod shaping;

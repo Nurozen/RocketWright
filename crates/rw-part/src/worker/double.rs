@@ -12,6 +12,8 @@
 //! Every body is a cube, in a row along x. Every feature that makes a shape
 //! gives its body two flat faces, a round one, two edges and a corner.
 
+mod solids;
+
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
@@ -26,6 +28,8 @@ use super::{
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_model::{PartFrame, PartNames};
+
+pub use solids::check;
 
 /// The largest radius a fillet can have here.
 pub const MOST_MM: f64 = 10.0;
@@ -303,6 +307,7 @@ pub fn answer_to(call: &Call) -> Option<Answer> {
         Call::CheckPlate(r) => plate(r).map(|p| (Output::Plate(p), Vec::new())),
         Call::OutlineFace(r) => outline(r).map(|o| (Output::Outline(o), Vec::new())),
         Call::BuildShape(r) => plain(Output::ShapeBuilt(Box::new(shape(&r.shape)))),
+        Call::CheckSolids(r) => check(r).map(|c| (Output::SolidsChecked(c), Vec::new())),
         _ => return None,
     })
 }

@@ -1,0 +1,468 @@
+//! Solids where they sit: how they meet, fit and are covered, and how thin they
+//! are. The rocket's lit section stands for all of it: a clear tube, the carrier
+//! in it and four strips on the carrier.
+
+use rw_cad::placed::{Placed, Scene, Source};
+use rw_cad::typed;
+use rw_part::worker::{
+    Bore, BoreFit, Meets, Motion, Opening, STAY, SolidAnswer, SolidAsk, ThinWall,
+};
+
+use super::examples::{CARRIER, LED, SLED, STRIP};
+use super::typed::{component, tube};
+use super::*;
+
+fn part(id: &str, text: &str) -> Source {
+    Source::part(id, &sound(&parse(text)), None).unwrap()
+}
+
+/// A tube about x from 0 to `length`; one with no bore is a rod.
+fn round(id: &str, length: f64, inner: f64, outer: f64) -> Source {
+    let made = tube(id, 0.0, length, inner, outer);
+    Source::component(typed::lower(&component(id, made, &[STAY])))
+}
+
+fn at(x: f64, y: f64, z: f64) -> Motion {
+    let mut m = STAY;
+    (m[0][3], m[1][3], m[2][3]) = (x, y, z);
+    m
+}
+
+/// Turned about x by quarters, after `m`.
+fn quarters(n: usize, m: &Motion) -> Motion {
+    let (c, s) = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][n % 4];
+    let turn = [[1.0, 0.0, 0.0, 0.0], [0.0, c, -s, 0.0], [0.0, s, c, 0.0]];
+    typed::after(&turn, m)
+}
+
+fn seat() -> f64 {
+    (19.0f64 * 19.0 - 5.2 * 5.2).sqrt()
+}
+
+struct Lit {
+    tube: Source,
+    carrier: Source,
+    strip: Source,
+}
+
+impl Lit {
+    fn new() -> Lit {
+        Lit {
+            tube: round("clear", 300.0, 31.5, 33.0),
+            carrier: part("carrier", CARRIER),
+            strip: part("strip", STRIP),
+        }
+    }
+
+    /// With the first strip moved along the tube and off its flat, and the whole
+    /// of it somewhere else.
+    fn scene(&self, slid: f64, lifted: f64, all: &Motion) -> Scene {
+        let put =
+            |id: &str, s: &Source, m: &Motion| Placed::new(id, s, &typed::after(all, m)).unwrap();
+        let mut out = vec![
+            put("clear", &self.tube, &STAY),
+            put("carrier", &self.carrier, &at(10.0, 0.0, 0.0)),
+        ];
+        for k in 0..4 {
+            let (x, z) = if k == 0 { (slid, lifted) } else { (0.0, 0.0) };
+            let on = quarters(k, &at(17.2 + x, 0.0, seat() + z));
+            out.push(put(&format!("strip.{}", k + 1), &self.strip, &on));
+        }
+        Scene::new(out).unwrap()
+    }
+}
+
+fn meetings(s: &Scene) -> Vec<(String, Meets)> {
+    let SolidAnswer::Meetings(m) = s.answer(&SolidAsk::Meetings { pairs: None }).unwrap() else {
+        panic!("no meetings")
+    };
+    m.into_iter().map(|m| (m.solids.join(" "), m.how)).collect()
+}
+
+fn openings(s: &Scene, solid: &str, face: Option<&str>) -> Vec<Opening> {
+    let ask = SolidAsk::Openings {
+        solid: solid.into(),
+        face: face.map(str::to_owned),
+        reach: 5.0,
+    };
+    match s.answer(&ask).unwrap() {
+        SolidAnswer::Openings(o) => o,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn volume_of(m: &Meets) -> f64 {
+    match m {
+        Meets::Overlap { volume, .. } => *volume,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Turned about an axis that is none of the axes, and moved.
+fn askew() -> Motion {
+    // Rows of 1/9 [1 8 4; 8 1 -4; -4 4 -7] with the last turned about.
+    let m = [[1.0, 8.0, -4.0], [8.0, 1.0, 4.0], [4.0, -4.0, -7.0]];
+    let t = [120.0, -45.0, 7.5];
+    [0, 1, 2].map(|i| [m[i][0] / 9.0, m[i][1] / 9.0, m[i][2] / 9.0, t[i]])
+}
+
+#[test]
+fn the_lit_section_touches_and_shares_nothing() {
+    deep(|| {
+        let lit = Lit::new();
+        let start = std::time::Instant::now();
+        for all in [STAY, askew()] {
+            let told = meetings(&lit.scene(0.0, 0.0, &all));
+            assert_eq!(told.len(), 15);
+            for (pair, how) in told {
+                let on = pair.starts_with("carrier strip");
+                let want = if on { Meets::Contact } else { Meets::Apart };
+                assert_eq!(how, want, "{pair}");
+            }
+        }
+        println!("30 pairs in {:.1} s", start.elapsed().as_secs_f64());
+
+        // The first strip 0.2 mm into its flat, along the whole of it.
+        for all in [STAY, askew()] {
+            let told = meetings(&lit.scene(0.0, -0.2, &all));
+            let sunk: Vec<_> = told
+                .iter()
+                .filter(|(_, how)| matches!(how, Meets::Overlap { .. }))
+                .collect();
+            assert_eq!(sunk.len(), 1, "{told:?}");
+            assert_eq!(sunk[0].0, "carrier strip.1");
+            let v = volume_of(&sunk[0].1);
+            println!("sunk by 0.2 mm: {v:.6} mm3");
+            // Less where a wire hole is under it.
+            let hole = std::f64::consts::PI * 9.0 * 0.2;
+            assert!((v - (10.0 * 265.6 * 0.2 - hole)).abs() < 1e-3, "{v}");
+        }
+        assert!(!told_overlap(&meetings(&lit.scene(0.0, 0.05, &STAY))));
+    });
+}
+
+fn told_overlap(all: &[(String, Meets)]) -> bool {
+    all.iter().any(|(_, h)| matches!(h, Meets::Overlap { .. }))
+}
+
+#[test]
+fn a_ring_too_wide_for_its_tube_shares_its_rim() {
+    deep(|| {
+        let bore = round("bt", 200.0, 31.5, 33.0);
+        let meets = |outer: f64, x: f64| {
+            let ring = round("ring", 5.0, 10.0, outer);
+            let s = Scene::new(vec![
+                Placed::new("bt", &bore, &STAY).unwrap(),
+                Placed::new("ring", &ring, &at(x, 0.0, 0.0)).unwrap(),
+            ]);
+            meetings(&s.unwrap()).remove(0).1
+        };
+        assert_eq!(meets(31.4, 50.0), Meets::Apart);
+        assert_eq!(meets(31.5, 50.0), Meets::Contact);
+        // Against the tube's end.
+        assert_eq!(meets(32.0, -5.0), Meets::Contact);
+        let v = volume_of(&meets(31.7, 50.0));
+        let want = std::f64::consts::PI * 5.0 * (31.7f64.powi(2) - 31.5f64.powi(2));
+        println!("0.2 mm too wide: {v:.6} mm3, closed form {want:.6}");
+        assert!((v - want).abs() < 1e-6 * want);
+
+        // Wholly inside the wall no face is near another.
+        let pin = round("pin", 1.0, 0.0, 0.4);
+        let s = Scene::new(vec![
+            Placed::new("bt", &bore, &STAY).unwrap(),
+            Placed::new("pin", &pin, &at(80.0, 32.25, 0.0)).unwrap(),
+        ]);
+        let v = volume_of(&meetings(&s.unwrap())[0].1);
+        assert!((v - std::f64::consts::PI * 0.16).abs() < 1e-9, "{v}");
+    });
+}
+
+fn fit(s: &Scene, solid: &str, bore: Bore) -> BoreFit {
+    let ask = SolidAsk::BoreFit {
+        solid: solid.into(),
+        bore,
+    };
+    match s.answer(&ask).unwrap() {
+        SolidAnswer::Fit(f) => f,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn bore(from: f64, to: f64, radius: f64, all: &Motion) -> Bore {
+    Bore {
+        from: typed::moved(all, [from, 0.0, 0.0]),
+        to: typed::moved(all, [to, 0.0, 0.0]),
+        radius,
+    }
+}
+
+#[test]
+fn how_a_part_fits_in_a_bore() {
+    deep(|| {
+        let sled = part("sled", SLED);
+        // The lower corners of the plate are farthest out.
+        let far = (29.0f64 * 29.0 + 9.0).sqrt();
+        for all in [STAY, askew()] {
+            let s = Scene::new(vec![Placed::new("sled", &sled, &all).unwrap()]).unwrap();
+            for (from, to, radius) in [
+                (-10.0, 160.0, 31.5),
+                (0.0, 150.0, 31.5),
+                (-10.0, 160.0, 28.0),
+                (10.0, 120.0, 31.5),
+            ] {
+                let f = fit(&s, "sled", bore(from, to, radius, &all));
+                println!("bore {from} to {to}, {radius}: {f:?}");
+                assert!((f.clearance - (radius - far)).abs() < 1e-7, "{f:?}");
+                let want = [f64::max(from, 0.0), f64::max(150.0 - to, 0.0)];
+                for (got, want) in f.beyond.iter().zip(want) {
+                    assert!((got - want).abs() < 1e-7, "{f:?}");
+                }
+            }
+            let none = SolidAsk::BoreFit {
+                solid: "sled".into(),
+                bore: bore(200.0, 300.0, 31.5, &all),
+            };
+            let told = s.answer(&none).unwrap();
+            let SolidAnswer::NotChecked(why) = told else {
+                panic!("{told:?}")
+            };
+            assert!(why.contains("`sled`"), "{why}");
+        }
+        // Round in round, as wide as the bore and wider.
+        for (outer, want) in [(31.5, 0.0), (31.7, -0.2), (31.0, 0.5)] {
+            let ring = round("ring", 5.0, 10.0, outer);
+            let s = Scene::new(vec![Placed::new("ring", &ring, &askew()).unwrap()]).unwrap();
+            let f = fit(&s, "ring", bore(-20.0, 60.0, 31.5, &askew()));
+            assert!((f.clearance - want).abs() < 1e-7, "{f:?}");
+            assert_eq!(f.beyond, [0.0; 2]);
+        }
+    });
+}
+
+#[test]
+fn a_strip_over_a_wire_hole_covers_it() {
+    deep(|| {
+        let lit = Lit::new();
+        let bar = std::f64::consts::PI * 2.95f64.powi(2) * 0.3;
+        for all in [STAY, askew()] {
+            // Where it belongs, the first strip has a light over the hole. Slid
+            // back by half a step there is only the strip itself, and slid the
+            // other way its end is past the hole.
+            for (slid, covered) in [(0.0, true), (-8.3, true), (12.0, false)] {
+                let s = lit.scene(slid, 0.0, &all);
+                let start = std::time::Instant::now();
+                let holes = openings(&s, "carrier", None);
+                println!("asked in {:.1} s", start.elapsed().as_secs_f64());
+                let wires: Vec<_> = holes.iter().filter(|h| h.diameter < 10.0).collect();
+                assert_eq!((holes.len(), wires.len()), (5, 4), "{holes:#?}");
+                for h in &wires {
+                    assert!((h.diameter - 6.0).abs() < 1e-9);
+                    let [shut, open]: [Vec<_>; 2] = [true, false]
+                        .map(|c| h.ends.iter().filter(|e| e.covered() == Some(c)).collect());
+                    // Which strip is over it is told by where it is.
+                    let away = |e: &rw_part::worker::OpeningEnd| {
+                        let p = typed::moved(&typed::inverse(&all), e.at);
+                        ((p[2] - seat()).abs() < 1e-6, p)
+                    };
+                    let first = h.ends.iter().any(|e| away(e).0);
+                    if first && !covered {
+                        assert_eq!((shut.len(), open.len()), (0, 2), "{h:#?}");
+                        continue;
+                    }
+                    assert_eq!((shut.len(), open.len()), (1, 1), "{h:#?}");
+                    let [c] = shut[0].covers.as_slice() else {
+                        panic!("{h:#?}")
+                    };
+                    assert!(c.solid.starts_with("strip.") && c.gap < 1e-6, "{c:?}");
+                    assert_eq!(first, c.solid == "strip.1");
+                    if first && slid < 0.0 {
+                        assert!((c.volume - bar).abs() < 1e-6, "{} not {bar}", c.volume);
+                    } else {
+                        assert!(c.volume > 2.0 * bar, "{c:?}");
+                    }
+                }
+            }
+        }
+    });
+}
+
+const BLOCK: &str = r#"format = 1
+name = "Block"
+
+[[features]]
+id = "f1"
+name = "Outline"
+kind = "sketch"
+on = { plane = "xy" }
+entities = [
+  { id = "p1", type = "point", at = [0, 0] },
+  { id = "p2", type = "point", at = [40, 0] },
+  { id = "p3", type = "point", at = [40, 30] },
+  { id = "p4", type = "point", at = [0, 30] },
+  { id = "l1", type = "line", start = "p1", end = "p2" },
+  { id = "l2", type = "line", start = "p2", end = "p3" },
+  { id = "l3", type = "line", start = "p3", end = "p4" },
+  { id = "l4", type = "line", start = "p4", end = "p1" },
+]
+
+[[features]]
+id = "f2"
+name = "Block"
+kind = "extrude"
+profiles = { sketch = "f1" }
+distance = "20 mm"
+"#;
+
+/// Round holes in the block: one along `normal` of a plane through the origin.
+fn drill(n: u32, plane: &str, [x, y, r]: [f64; 3], distance: &str) -> String {
+    let (sketch, cut) = (2 * n + 1, 2 * n + 2);
+    circles(
+        &format!("f{sketch}"),
+        &format!("{{ plane = \"{plane}\" }}"),
+        &[[x, y, r]],
+    ) + &format!(
+        "\n[[features]]\nid = \"f{cut}\"\nname = \"Hole {n}\"\nkind = \"extrude\"\nprofiles = {{ sketch = \"f{sketch}\" }}\noperation = \"remove\"\n{distance}\n"
+    )
+}
+
+#[test]
+fn a_blind_hole_is_covered_by_its_own_solid() {
+    deep(|| {
+        let blind = drill(1, "xy", [10.0, 10.0, 3.0], "distance = \"12 mm\"");
+        let through = drill(2, "xy", [30.0, 15.0, 2.0], "extent = \"through_all\"");
+        let block = part("block", &format!("{BLOCK}{blind}{through}"));
+        let s = Scene::new(vec![Placed::new("block", &block, &STAY).unwrap()]).unwrap();
+        let all = openings(&s, "block", None);
+        assert_eq!(all.len(), 2, "{all:#?}");
+        let one = openings(&s, "block", Some("f4:side:c1"));
+        assert_eq!(one, [all[0].clone()]);
+        assert_eq!(
+            one[0].ends[0].covered().map(u8::from).unwrap_or(9)
+                + one[0].ends[1].covered().map(u8::from).unwrap_or(9),
+            1
+        );
+        let floor = one[0].ends.iter().find(|e| !e.covers.is_empty()).unwrap();
+        assert_eq!(floor.covers[0].solid, "block");
+        let want = std::f64::consts::PI * 2.95f64.powi(2) * 5.0;
+        assert!((floor.covers[0].volume - want).abs() < 1e-6, "{floor:?}");
+        assert_eq!((floor.at[2], floor.out), (12.0, [0.0, 0.0, 1.0]));
+        assert!(all[1].ends.iter().all(|e| e.covered() == Some(false)));
+
+        let ask = |face: &str| {
+            s.answer(&SolidAsk::Openings {
+                solid: "block".into(),
+                face: Some(face.into()),
+                reach: 5.0,
+            })
+        };
+        assert!(matches!(ask("f2:top"), Ok(SolidAnswer::NotChecked(_))));
+        assert!(ask("f9:top").is_err());
+    });
+}
+
+fn thinnest(s: &Source) -> ThinWall {
+    let s = Scene::new(vec![Placed::new("it", s, &askew()).unwrap()]).unwrap();
+    let ask = SolidAsk::ThinnestWall { solid: "it".into() };
+    match s.answer(&ask).unwrap() {
+        SolidAnswer::Wall(w) => w,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_thinnest_wall_is_found_and_measured() {
+    deep(|| {
+        let block = |holes: &str| part("block", &format!("{BLOCK}{holes}"));
+        // A pocket that leaves a floor of 0.4.
+        let pocket = drill(1, "xy", [20.0, 15.0, 6.0], "distance = \"19.6 mm\"");
+        // Two bores that cross 0.3 apart, far from any corner.
+        let crossing = drill(1, "yz", [15.0, 6.0, 2.0], "extent = \"through_all\"")
+            + &drill(2, "xy", [20.0, 20.3, 3.0], "extent = \"through_all\"");
+        for (name, source, want) in [
+            ("sled", part("sled", SLED), 1.9),
+            ("light", part("led", LED), 0.3),
+            ("strip", part("strip", STRIP), 0.3),
+            ("carrier", part("carrier", CARRIER), seat() - 17.5),
+            ("block", block(""), 20.0),
+            ("pocket", block(&pocket), 0.4),
+            ("crossing", block(&crossing), 0.3),
+            ("tube", round("bt", 300.0, 31.5, 33.0), 1.5),
+            ("rod", round("rod", 80.0, 0.0, 2.5), 5.0),
+        ] {
+            let start = std::time::Instant::now();
+            let w = thinnest(&source);
+            println!(
+                "{name}: {:.6} mm between {:?}, {:.1} s",
+                w.thickness,
+                w.faces,
+                start.elapsed().as_secs_f64()
+            );
+            assert!((w.thickness - want).abs() < 1e-6, "{name}: {w:?}");
+            let [a, b] = w.between;
+            let apart = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt();
+            assert!((apart - w.thickness).abs() < 0.05, "{w:?}");
+        }
+    });
+}
+
+#[test]
+fn what_cannot_be_told_is_said() {
+    deep(|| {
+        // The hole's sketch is gone, so the block is not the part.
+        let broken = format!(
+            "{BLOCK}{}",
+            drill(1, "xy", [10.0, 10.0, 3.0], "distance = \"12 mm\"").replace(
+                "sketch = \"f3\"",
+                "sketch = \"f1\", pick = \"regions\", regions = [{ outer = [\"c9\"] }]"
+            )
+        );
+        let built = make(&parse(&broken));
+        let bad = Source::part("block", &built, None).unwrap();
+        let tube = round("bt", 200.0, 31.5, 33.0);
+        let s = Scene::new(vec![
+            Placed::new("bt", &tube, &STAY).unwrap(),
+            Placed::new("block", &bad, &STAY).unwrap(),
+        ])
+        .unwrap();
+        let told = meetings(&s);
+        let Meets::NotChecked { why } = &told[0].1 else {
+            panic!("{told:?}")
+        };
+        assert!(why.contains("`f4` of `block`"), "{why}");
+        for ask in [
+            SolidAsk::ThinnestWall {
+                solid: "block".into(),
+            },
+            SolidAsk::BoreFit {
+                solid: "block".into(),
+                bore: bore(0.0, 9.0, 40.0, &STAY),
+            },
+            SolidAsk::Openings {
+                solid: "block".into(),
+                face: None,
+                reach: 5.0,
+            },
+        ] {
+            assert!(matches!(s.answer(&ask), Ok(SolidAnswer::NotChecked(_))));
+        }
+        // An end that nothing known covers is not called open.
+        let bt = openings(&s, "bt", None);
+        assert_eq!(bt[0].ends[0].covered(), None, "{bt:?}");
+        // A name that is not there is the caller's mistake.
+        assert!(
+            s.answer(&SolidAsk::ThinnestWall { solid: "x".into() })
+                .is_err()
+        );
+        let whole = sound(&parse(BLOCK));
+        assert!(Source::part("block", &whole, Some("f2")).is_ok());
+        assert!(Source::part("block", &whole, Some("f7")).is_err());
+        let twice = vec![
+            Placed::new("bt", &tube, &STAY).unwrap(),
+            Placed::new("bt", &tube, &STAY).unwrap(),
+        ];
+        assert!(Scene::new(twice).is_err());
+        let mut mirrored = STAY;
+        mirrored[2][2] = -1.0;
+        assert!(Placed::new("bt", &tube, &mirrored).is_err());
+    });
+}

@@ -67,12 +67,12 @@ fn turned(id: &str, start: ProgramPoint, segs: Vec<ProgramSeg>) -> SolidProgram 
 }
 
 /// A tube from `x0` to `x1`.
-fn tube(id: &str, x0: f64, x1: f64, inner: f64, outer: f64) -> SolidProgram {
+pub fn tube(id: &str, x0: f64, x1: f64, inner: f64, outer: f64) -> SolidProgram {
     let corners = [[x1, inner], [x1, outer], [x0, outer]];
     turned(id, [x0, inner], corners.map(line).to_vec())
 }
 
-fn component(id: &str, program: SolidProgram, copies: &[Motion]) -> ComponentShape {
+pub fn component(id: &str, program: SolidProgram, copies: &[Motion]) -> ComponentShape {
     ComponentShape {
         id: id.into(),
         solids: vec![ComponentSolid {

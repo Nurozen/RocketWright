@@ -21,6 +21,7 @@ mod flat;
 pub mod frame;
 mod part;
 mod serve;
+mod solids;
 mod typed;
 
 pub use error::{CadError, CadErrorCode};
@@ -34,6 +35,10 @@ pub use part::{
     Picked, Target,
 };
 pub use serve::{Answer, Identity, serve};
+pub use solids::{
+    Bore, BoreFit, COVER_MM3, CheckSolids, Cover, Meeting, Meets, Opening, OpeningEnd, PIN_GAP_MM,
+    PlacedSolid, SolidAnswer, SolidAsk, SolidScene, SolidSource, SolidsChecked, ThinWall,
+};
 pub use typed::{
     BuildShape, ComponentShape, ComponentSolid, FaceFrame, Motion, PROGRAM_VERSION, ProgramPoint,
     ProgramSeg, STAY, ShapeBuilt, SolidOp, SolidProgram,
@@ -159,6 +164,10 @@ pub enum Call {
     /// itself. A shape the kernel cannot build is a [`CadErrorCode::BadRequest`]
     /// that names the component.
     BuildShape(Box<BuildShape>),
+    /// Answers [`Output::SolidsChecked`]: solids where they sit. A name that is
+    /// not in the scene is a [`CadErrorCode::BadRequest`]; what the kernel cannot
+    /// tell is part of the answer.
+    CheckSolids(Box<CheckSolids>),
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -179,6 +188,7 @@ impl Call {
             Call::CheckPlate(_) => "check_plate",
             Call::OutlineFace(_) => "outline_face",
             Call::BuildShape(_) => "build_shape",
+            Call::CheckSolids(_) => "check_solids",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -256,6 +266,7 @@ pub enum Output {
     Plate(PlateCheck),
     Outline(FaceOutline),
     ShapeBuilt(Box<ShapeBuilt>),
+    SolidsChecked(SolidsChecked),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,

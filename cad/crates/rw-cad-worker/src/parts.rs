@@ -3,25 +3,29 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
+use rw_cad::placed::{Placed, Scene, Source};
 use rw_cad::{Built, Fault, Status, build_with, result, typed};
 use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
 use rw_part::worker::{
-    Answer, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, CheckPlate, ExportPart,
-    ExportedPart, FeatureReport, FeatureStatus, MESH_CHORD_MM, MeasurePart, OutlineFace, Output,
-    PartBuilt, PartExported, PartFormat, PartWarning, PickPart, Picked, Target,
+    Answer, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, CheckPlate, CheckSolids,
+    ComponentShape, ExportPart, ExportedPart, FeatureReport, FeatureStatus, MESH_CHORD_MM,
+    MeasurePart, OutlineFace, Output, PartBuilt, PartExported, PartFormat, PartWarning, PickPart,
+    Picked, SolidScene, SolidSource, SolidsChecked, Target,
 };
 
 use crate::clock;
 
-/// How many finished parts are held: an edit asks about the part before and
-/// after it, and about it cut short at the feature a reference is for.
-const HELD: usize = 4;
+/// How many finished parts, and how many components, are held: an edit asks
+/// about the part before and after it, and about it cut short at the feature a
+/// reference is for; a check of the rocket about every part in it.
+const HELD: usize = 12;
 
-/// The parts built last, so that a question about one does not build it again.
+/// What was built last, so that a question about it does not build it again.
 #[derive(Default)]
 pub struct Parts {
     /// The newest last.
     held: VecDeque<Held>,
+    components: VecDeque<(ComponentShape, Source)>,
 }
 
 struct Held {
@@ -146,6 +150,51 @@ impl Parts {
         let face = Reference::new(RefKind::Face, &request.face);
         let found = part.built.outline(&face).map_err(refused)?;
         Ok((Output::Outline(found), Vec::new()))
+    }
+
+    fn component(&mut self, shape: &ComponentShape) -> Source {
+        let known = self.components.iter().position(|(s, _)| s == shape);
+        let found = match known.and_then(|i| self.components.remove(i)) {
+            Some(found) => found,
+            None => (shape.clone(), Source::component(typed::lower(shape))),
+        };
+        if self.components.len() == HELD {
+            self.components.pop_front();
+        }
+        let source = found.1.clone();
+        self.components.push_back(found);
+        source
+    }
+
+    fn scene(&mut self, asked: &SolidScene) -> Result<Scene, CadError> {
+        let gone = |what: &str, i: u32| {
+            let what = format!("a solid is of {what} {i}, which was not sent");
+            CadError::new(CadErrorCode::BadRequest, what)
+        };
+        let mut placed = Vec::new();
+        for s in &asked.solids {
+            let source = match &s.of {
+                SolidSource::Part { part, body } => {
+                    let request = asked.parts.get(*part as usize);
+                    let request = request.ok_or_else(|| gone("part", *part))?;
+                    let built = &self.part(request)?.built;
+                    Source::part(&request.part.id, built, body.as_deref()).map_err(refused)?
+                }
+                SolidSource::Shape { shape } => {
+                    let found = asked.shapes.get(*shape as usize);
+                    self.component(found.ok_or_else(|| gone("shape", *shape))?)
+                }
+            };
+            placed.push(Placed::new(&s.id, &source, &s.pose).map_err(refused)?);
+        }
+        Scene::new(placed).map_err(refused)
+    }
+
+    pub fn check(&mut self, request: &CheckSolids) -> Answer {
+        let scene = self.scene(&request.scene)?;
+        let answers = request.asks.iter().map(|a| scene.answer(a));
+        let answers = answers.collect::<Result<_, _>>().map_err(refused)?;
+        Ok((Output::SolidsChecked(SolidsChecked { answers }), Vec::new()))
     }
 
     pub fn export(&mut self, request: &ExportPart) -> Answer {

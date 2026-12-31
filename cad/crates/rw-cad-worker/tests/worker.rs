@@ -11,10 +11,11 @@ use rw_part::document::RefKind;
 use rw_part::mesh::MeshFile;
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
 use rw_part::worker::{
-    BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate, ComponentShape,
+    BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate, CheckSolids, ComponentShape,
     ComponentSolid, DeadlineClass, ExportPart, FeatureStatus, Hello, HelloReply, MadeWith,
-    MeasurePart, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt, PartFormat, PartSource, PickPart,
-    Reply, ReplyBody, Request, STAY, Target,
+    MeasurePart, Meets, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt, PartFormat, PartSource,
+    PickPart, PlacedSolid, Reply, ReplyBody, Request, STAY, SolidAnswer, SolidAsk, SolidScene,
+    SolidSource, Target,
 };
 
 struct Worker {
@@ -502,4 +503,82 @@ fn a_component_is_built_and_cuts_a_part() {
     );
     let face = |n: &str| cut.named.iter().any(|f| f.exact && f.name == n);
     assert!(face("f7:bt/bore") && face("f7:bt/outer"), "{:?}", cut.named);
+}
+
+/// A part and a component of one scene, asked about together and placed twice.
+#[test]
+fn placed_solids_are_checked() {
+    let mut worker = Worker::start();
+    worker.greet(pin());
+    let block = PARTED.split("[[features]]\nid = \"f3\"").next().unwrap();
+    let at = |x: f64, y: f64| {
+        let mut m = STAY;
+        (m[0][3], m[1][3]) = (x, y);
+        m
+    };
+    let placed = |id: &str, of: SolidSource, pose| PlacedSolid {
+        id: id.into(),
+        of,
+        pose,
+    };
+    let part_0 = |body: Option<&str>| SolidSource::Part {
+        part: 0,
+        body: body.map(str::to_owned),
+    };
+    let scene = SolidScene {
+        parts: vec![part(block)],
+        shapes: vec![tube()],
+        solids: vec![
+            placed("block", part_0(None), at(0.0, 25.0)),
+            placed("beside", part_0(Some("f2")), at(60.0, 25.5)),
+            placed("bt", SolidSource::Shape { shape: 0 }, STAY),
+        ],
+    };
+    let ask = |scene: &SolidScene, asks: &[SolidAsk]| {
+        Call::CheckSolids(Box::new(CheckSolids {
+            scene: scene.clone(),
+            asks: asks.to_vec(),
+        }))
+    };
+    let all = [
+        SolidAsk::Meetings { pairs: None },
+        SolidAsk::ThinnestWall { solid: "bt".into() },
+        SolidAsk::Openings {
+            solid: "bt".into(),
+            face: Some("bore".into()),
+            reach: 5.0,
+        },
+        SolidAsk::Openings {
+            solid: "block".into(),
+            face: None,
+            reach: 5.0,
+        },
+    ];
+    let Output::SolidsChecked(said) = worker.ask(1, ask(&scene, &all)) else {
+        panic!("not checked")
+    };
+    let [
+        SolidAnswer::Meetings(m),
+        SolidAnswer::Wall(w),
+        SolidAnswer::Openings(o),
+        SolidAnswer::NotChecked(why),
+    ] = said.answers.as_slice()
+    else {
+        panic!("{said:?}")
+    };
+    // The block stands on the tube; the other is half a millimetre off it.
+    let how: Vec<&Meets> = m.iter().map(|m| &m.how).collect();
+    assert_eq!(how, [&Meets::Contact, &Meets::Contact, &Meets::Apart]);
+    assert!((w.thickness - 2.0).abs() < 1e-9, "{w:?}");
+    assert_eq!((w.min[0], w.max[0]), (0.0, 300.0));
+    assert!(
+        o[0].ends.iter().all(|e| e.covered() == Some(false)),
+        "{o:?}"
+    );
+    assert!(why.contains("`block`"), "{why}");
+
+    let mut gone = scene.clone();
+    gone.solids[2].of = SolidSource::Shape { shape: 3 };
+    let e = worker.try_ask(2, ask(&gone, &all)).unwrap_err();
+    assert_eq!(e.code, CadErrorCode::BadRequest);
 }
