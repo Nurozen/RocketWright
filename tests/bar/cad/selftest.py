@@ -2,7 +2,8 @@
 """Judge every gold part (must pass) and every control (must fail on the named check).
 
 Run: judge.sh --selftest. The gold STL files and the controls are made first, in a temporary folder,
-by coarsen_meshes.py and control/make_controls.py. Also rebuilds the parts from lit-rocket/brief.md there
+by coarsen_meshes.py and control/make_controls.py, and a cone, a bend and a round rim by
+control/curved_shapes.py, each with a good mesh and one that is far too dense. Also rebuilds the parts from lit-rocket/brief.md there
 with rebuild_from_brief.py, which shares nothing with the gold files, and judges those (must pass). Then
 the agent tasks: agent-tasks/build_shapes.py builds each T task and its edit (must pass judge_task.py)
 and four wrong ones (must fail), and the gold variants stand in for E01 to E03. E04 is tried on the gold
@@ -23,8 +24,9 @@ import tempfile
 
 import judge_part as j
 
-sys.path[1:1] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in ("agent-tasks", "lit-rocket")]
+sys.path[1:1] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), d) for d in ("agent-tasks", "control", "lit-rocket")]
 import build_shapes  # noqa: E402
+import curved_shapes  # noqa: E402
 import rebuild_from_brief as brief  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -40,13 +42,6 @@ CONTROLS = [("carrier", "--step", "carrier-faceted.step", "round faces"),
             ("led", "--step", "led-as-splines.step", "b-splines"),
             ("sled", "--step", "sled-switch-hole-moved.step", ONLY + "round axes"),
             ("carrier", "--step", "carrier-wire-hole-moved.step", ONLY + "round axes")]
-# The gold meshes that are committed are another program's, kept as it wrote them. They are right parts, but
-# with grids the judge refuses, and one is coarser than it allows: `gold meshes` are judged apart.
-GOLD_MESHES = [("sled", "--threemf", "sled.3mf", ONLY + "density"),
-               ("led", "--stl", "led.stl", ONLY + "density"),
-               ("light-strip", "--threemf", "light-strip.3mf", ONLY + "density, volume"),
-               ("carrier", "--threemf", "carrier.3mf", ONLY + "density"),
-               ("light-assembly", "--threemf", "light-assembly.3mf", ONLY + "density, each body")]
 summary, wrong = [], 0
 
 
@@ -66,8 +61,8 @@ def note(ok, title, text):
     summary.append("%-5s %-58s %s" % ("ok" if ok else "WRONG", title, text))
 
 
-def judge(title, part, files, must_fail=None):
-    r = run(title, "judge_part.py", "--gold", part, *files)
+def judge(title, part, files, must_fail=None, by="--gold"):
+    r = run(title, "judge_part.py", by, part, *files)
     show(r.stdout + r.stderr)
     if must_fail:
         failed = [f.strip() for f in re.findall(r"^FAIL {4}.{4} (.{12})", r.stdout, re.M)]
@@ -99,10 +94,10 @@ def judge_task(title, task, step_file, edit_file=None, must_fail=None):
     note(ok, title, "failed %s, wanted %s" % (words(failed), words(want)))
 
 
-def files_for(name, *folders, but=()):
+def files_for(name, *folders):
     found = ((flag, os.path.join(folder, name + ext)) for flag, ext in
              (("--step", ".step"), ("--stl", ".stl"), ("--threemf", ".3mf")) for folder in folders)
-    return [x for flag, path in found if os.path.exists(path) and os.path.basename(path) not in but for x in (flag, path)]
+    return [x for flag, path in found if os.path.exists(path) for x in (flag, path)]
 
 
 tmp = tempfile.mkdtemp()
@@ -113,9 +108,7 @@ for program, folder in (("coarsen_meshes.py", meshes), (os.path.join("control", 
 metrics = json.load(open(j.METRICS))
 tasks = json.load(open(os.path.join(HERE, "agent-tasks", "expected.json")))["tasks"]
 for part in metrics["parts"]:
-    judge("gold " + part, part, files_for(part, GOLD, meshes, but=[m[2] for m in GOLD_MESHES]))
-for part, flag, name, check in GOLD_MESHES:
-    judge("gold mesh " + name, part, [flag, os.path.join(GOLD, name)], check)
+    judge("gold " + part, part, files_for(part, GOLD, meshes))
 # The tube320 variant has a STEP only, so only STEP files can be judged against it.
 for part in metrics["variants"]:
     judge("gold variant " + part, part, files_for(part, os.path.join(GOLD, "variants"), os.path.join(meshes, "variants")))
@@ -135,6 +128,13 @@ def step(name, shape):
         writer.Write(path)
     return path
 
+
+for name, shape, good, what, bad in curved_shapes.shapes():
+    solid, right_stl, wrong_stl = step(name, shape), os.path.join(tmp, name + ".stl"), os.path.join(tmp, name + "-dense.stl")
+    curved_shapes.write_stl(good, right_stl)
+    curved_shapes.write_stl(bad, wrong_stl)
+    judge("curved: a %s" % name, solid, ["--stl", right_stl], by="--against")
+    judge("curved: a %s %s" % (name, what), solid, ["--stl", wrong_stl], ONLY + "density", by="--against")
 
 # Other axes, another origin, another clocking: still the same part.
 moved = build_shapes.elsewhere(j.read_step(os.path.join(GOLD, "sled.step")))

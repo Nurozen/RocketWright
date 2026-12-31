@@ -3,8 +3,8 @@
 
 Measurements come from the files, through judge_part.py. The `trial_log` numbers are copied from
 the trial's log.md, occ_judge.txt and judge.txt (for the LATER variants, from the tool's own report)
-and are kept only for comparison. The STL files are made here, coarser (coarsen_meshes.py), all but
-the LED's, so the trial's STL volumes are recorded but compared only for the LED.
+and are kept only for comparison. The gold meshes are not the trial's (coarsen_meshes.py, gold_meshes.py), so
+its STL volumes are recorded and not compared.
 """
 import json
 import os
@@ -81,10 +81,6 @@ def entry(name, folder, images, mass_kg, mass_basis, source=None):
         differs("STEP volume, occ_judge.txt, mm3", step["volume_mm3"], occ,
                 "from_files. The trial's script used OpenCascade's fixed-order integration, which reads the "
                 "carrier low. Working the carrier out by hand gives 42410.663698, as SolidCraft reports.")
-    if slicer and name == "led" and abs(slicer - out["stl"]["volume_mm3"]) > 1e-3:
-        differs("STL volume, judge.txt (slicer), mm3", out["stl"]["volume_mm3"], slicer,
-                "from_files. The slicer adds up in single precision; the trial's own verify.py, rerun on the same "
-                "file, agrees with from_files.")
     if faces and faces != step["face_count"]:
         differs("face count", step["face_count"], faces,
                 "both. SolidCraft counts touching faces on one cylinder once; the STEP file writes each rail and each "
@@ -120,7 +116,7 @@ def main():
     metrics = {
         "about": "Gold numbers for the lit rocket. Millimetres and mm3 in each file's own axes. Made by make_metrics.py.",
         "made_by": "SolidCraft 0.77.0 CLI, commit 9f5429a56d39794717010ffa9141cbd9dfb0bf26",
-        "stl_made_by": "coarsen_meshes.py from the STEP files, except led.stl, which is SolidCraft's own",
+        "stl_made_by": "coarsen_meshes.py from the STEP files; led.stl and the 3MF files by RocketWright's CAD worker (gold_meshes.py)",
         "parts": {
             "sled": entry("sled", "", ["sled-top.png", "sled-below.png"], solid(PETG), petg),
             "led": entry("led", "", ["led.png"], by_length, strip),

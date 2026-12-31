@@ -6,8 +6,10 @@
 #   judge.sh --eval <case> --step f [--edit-step f]              the same for one case of evals/
 #   judge.sh --selftest                                          every gold part, control and task shape
 #   judge.sh --metrics                                           rebuild metrics.json from the gold files
+#   judge.sh --gold-meshes                                       remake the committed gold meshes with the CAD worker
 #   judge.sh --coarsen <folder>                                  make the gold STL files there, to look at
 #   judge.sh --controls <folder>                                 make the control files there, to look at
+#   judge.sh --against <step> [--stl f] [--threemf f]            judge meshes of any other solid
 # The gold STL files (all but led.stl) and the controls are not committed: --selftest makes them in a temporary
 # folder each time, and --metrics does the same for the STL files.
 # Set JUDGE_PYTHON to use another Python that has OCP and numpy; SLICER and OPENSCAD to move those.
@@ -18,6 +20,7 @@ py() {
 }
 case "$1" in
   --metrics) py "$here/make_metrics.py" ;;
+  --gold-meshes) py "$here/gold_meshes.py" ;;
   --coarsen) shift; py "$here/coarsen_meshes.py" "$@" ;;
   --controls) shift; py "$here/control/make_controls.py" "$@" ;;
   --task|--task=*) py "$here/judge_task.py" "$@" ;;

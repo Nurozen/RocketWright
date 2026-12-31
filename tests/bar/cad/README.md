@@ -11,7 +11,8 @@ OpenCascade, Snapmaker Orca and OpenSCAD, never with RocketWright's own code.
 | `selftest.py`, `judge-selftest.txt` | Proves the judge passes what is right and fails what is wrong; the record of the last run. |
 | `gold/lit-rocket/` | The reference parts, their variants and `metrics.json`, which holds the numbers compared with. See its README. |
 | `make_metrics.py`, `coarsen_meshes.py` | Rebuild `metrics.json`; make the gold STL files from the STEP files. |
-| `control/` | The script that makes the files the judge must fail. See its README. |
+| `gold_meshes.py` | Remakes the gold meshes that are committed, with RocketWright's own CAD worker. |
+| `control/` | The scripts that make the files the judge must fail, and three curved solids with a good and a far too dense mesh each. See its README. |
 | `lit-rocket/` | The build brief given to the agent, and a build from it that shares nothing with the gold files. |
 | `agent-tasks/` | The held-out tasks (below), their expected values, and shapes that solve them for the self-test. |
 | `evals/` | Our own authoring cases, replayed with no model (below). |
@@ -26,6 +27,7 @@ From the repository root:
 
 ```sh
 tests/bar/cad/judge.sh --gold sled --step sled.step --stl sled.stl --threemf sled.3mf
+tests/bar/cad/judge.sh --against bend.step --stl bend.stl   # the mesh of a part that has no gold one
 tests/bar/cad/judge.sh --task T02 --step ring.step --edit-step ring-edited.step
 tests/bar/cad/judge.sh --eval wedge --step wedge.step --edit-step wedge-edited.step
 tests/bar/cad/judge.sh --selftest          # about 5 minutes on an idle machine; must pass before any bar run
@@ -39,7 +41,12 @@ error. A T task needs `--edit-step`: without a readable one condition 4 fails an
 
 The control files and the gold STL files (all but `led.stl`) are not committed. `--selftest` makes them in a temporary
 folder at its start and deletes them at its end; `--metrics` does the same for the STL files. To look at them, run
-`judge.sh --controls <folder>` or `judge.sh --coarsen <folder>`.
+`judge.sh --controls <folder>` or `judge.sh --coarsen <folder>`. After changing how the CAD worker meshes, run
+`judge.sh --gold-meshes`, `--metrics` and the self-test, and commit what they write.
+
+A mesh may have 2.5 times the triangles its solid needs at 0.02 mm (`needed_triangles` in `judge_part.py`, from the exact
+faces) and a tenth of its corners idle. The gold parts have only planes and cylinders, so the
+self-test tries this on a cone, a bend and a round rim too.
 
 After changing the judge, run the self-test and commit its output as `judge-selftest.txt`.
 
