@@ -42,6 +42,9 @@ pub const USES_COMPONENT: &str = "component:";
 /// How it spells the body of a STEP file, `body:<id>@<hash of the file>`: the
 /// file itself is nothing an evaluator reads.
 pub const USES_BODY: &str = "body:";
+/// How it spells a font file of the project, which is no source: the path, `#`
+/// and the digest of the file, or the path alone when there is no such file.
+pub const USES_FONT: &str = "font:";
 
 /// The entry of [`LockedPart::uses`] for the file of `id`.
 #[must_use]

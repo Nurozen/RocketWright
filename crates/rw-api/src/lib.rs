@@ -22,6 +22,7 @@ pub mod registry;
 pub mod render;
 pub mod run;
 pub mod scene;
+pub mod sketch;
 pub mod tools;
 
 pub use coedit::*;
@@ -37,6 +38,7 @@ pub use registry::*;
 pub use render::*;
 pub use run::*;
 pub use scene::*;
+pub use sketch::*;
 pub use tools::*;
 
 /// Re-exports of the frozen IF types, so consumers depend on `rw-api` only.

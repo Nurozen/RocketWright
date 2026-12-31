@@ -11,7 +11,7 @@ use rw_part::worker::{
 use super::examples::SLED;
 use super::*;
 
-type P2 = [f64; 2];
+pub(super) type P2 = [f64; 2];
 
 /// The sketch `id` of `doc`, solved as the worker solves it.
 fn open(doc: &PartDoc, id: &str, outside: &Outside) -> Sketcher {
@@ -22,7 +22,7 @@ fn open(doc: &PartDoc, id: &str, outside: &Outside) -> Sketcher {
 }
 
 /// A sketch by its lists, as lines of TOML.
-fn sketch(entities: &str, rules: &str) -> PartDoc {
+pub(super) fn sketch(entities: &str, rules: &str) -> PartDoc {
     doc(&[format!(
         "\n[[features]]\nid = \"f1\"\nname = \"Sketch\"\nkind = \"sketch\"\non = {XY}\nentities = [\n{entities}\n]\n{rules}\n"
     )])
@@ -32,22 +32,22 @@ fn solved(entities: &str, rules: &str) -> SketchSolved {
     open(&sketch(entities, rules), "f1", &Outside::default()).at_rest()
 }
 
-fn points(list: &[(&str, P2)]) -> String {
+pub(super) fn points(list: &[(&str, P2)]) -> String {
     let one = |(id, [x, y]): &(&str, P2)| {
         format!("{{ id = \"{id}\", type = \"point\", at = [{x:?}, {y:?}] }},\n")
     };
     list.iter().map(one).collect()
 }
 
-fn line(id: &str, a: &str, b: &str) -> String {
+pub(super) fn line(id: &str, a: &str, b: &str) -> String {
     format!("{{ id = \"{id}\", type = \"line\", start = \"{a}\", end = \"{b}\" }},\n")
 }
 
-fn circle(id: &str, center: &str, r: f64) -> String {
+pub(super) fn circle(id: &str, center: &str, r: f64) -> String {
     format!("{{ id = \"{id}\", type = \"circle\", center = \"{center}\", radius = {r:?} }},\n")
 }
 
-fn arc(id: &str, center: &str, a: &str, b: &str) -> String {
+pub(super) fn arc(id: &str, center: &str, a: &str, b: &str) -> String {
     format!(
         "{{ id = \"{id}\", type = \"arc\", center = \"{center}\", start = \"{a}\", end = \"{b}\" }},\n"
     )
@@ -470,7 +470,7 @@ fn to(of: &str, from: P2, to: P2) -> SketchDrag {
 
 /// Drags `of` from `from` to `end` in `n` frames; every frame stays on the
 /// constraints, which `sound` looks at.
-fn drag(
+pub(super) fn drag(
     s: &mut Sketcher,
     of: &str,
     from: P2,
@@ -578,6 +578,52 @@ dimensions = [
         // The bar itself turns about its end.
         let turned = drag(&mut s, "l1", [10.0, 0.0], [0.0, 10.0], 30, holds);
         assert!(apart(turned.state.points["p2"], [0.0, 20.0]) < 1.0);
+    });
+}
+
+#[test]
+fn a_large_blocked_drag_settles_when_the_pointer_rests() {
+    // Forty circles of one size, the first with its middle on the x axis.
+    let mut all = String::new();
+    let mut rules = String::from(
+        "constraints = [\n  { id = \"k1\", type = \"coincident\", of = [\"p1\", \"x_axis\"] },\n",
+    );
+    for i in 1..=40 {
+        all += &points(&[(format!("p{i}").as_str(), [20.0 * f64::from(i - 1), 0.0])]);
+        all +=
+            &format!("{{ id = \"c{i}\", type = \"circle\", center = \"p{i}\", radius = 5.0 }},\n");
+        if i > 1 {
+            rules +=
+                &format!("  {{ id = \"k{i}\", type = \"equal\", of = [\"c1\", \"c{i}\"] }},\n");
+        }
+    }
+    let holds = |s: &SketchState| near(s.points["p1"][1], 0.0);
+    deep(|| {
+        let mut s = open(
+            &sketch(&all, &(rules.clone() + "]")),
+            "f1",
+            &Outside::default(),
+        );
+        // While the pointer goes on, a frame looks only at what is near by.
+        let moving = drag(&mut s, "p1", [0.0, 0.0], [30.0, 40.0], 20, holds);
+        let how = moving.drag.unwrap();
+        assert!(!how.reached && how.more, "{how:?}");
+        near(apart(how.at, [30.0, 0.0]), 0.0);
+        // The same frame again, until there is no more to do.
+        let mut rest = moving;
+        for _ in 0..5 {
+            if !rest.drag.unwrap().more {
+                break;
+            }
+            rest = s.drag(&to("p1", [0.0, 0.0], [30.0, 40.0])).unwrap();
+            holds(&rest.state);
+        }
+        let how = rest.drag.unwrap();
+        assert!(!how.reached && !how.more, "{how:?}");
+        near(apart(how.at, [30.0, 0.0]), 0.0);
+        // And back to where it can go.
+        let back = drag(&mut s, "p1", [0.0, 0.0], [-10.0, 0.0], 1, holds);
+        assert!(back.drag.unwrap().reached, "{:?}", back.drag);
     });
 }
 

@@ -391,6 +391,30 @@
           "properties": {
             "op": {
               "type": "string",
+              "const": "sketch_tool"
+            },
+            "feature": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "`{\"do\": \"trim\", \"of\": \"l3\", \"at\": [10, 0]}`. `part_help` topic\n`sketch_tool` has what each takes."
+            }
+          },
+          "required": [
+            "op",
+            "feature",
+            "tool"
+          ],
+          "description": "Draws a shape in a sketch, or changes its curves: trim, split, extend,\nfillet, chamfer, offset, mirror, linear_pattern, circular_pattern."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "op": {
+              "type": "string",
               "const": "set_appearance"
             },
             "on": {

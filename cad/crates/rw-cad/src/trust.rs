@@ -52,6 +52,8 @@ pub struct Asked<'a> {
     pub bodies: usize,
     /// A shell whose walls lie inside the body.
     pub inside: bool,
+    /// For faces that are moved: whether they go out of the material.
+    pub outward: Option<bool>,
 }
 
 impl Measured {
@@ -184,7 +186,7 @@ pub fn check(asked: &Asked<'_>, before: &[Measured], after: &[Measured]) -> Resu
         Ok(())
     };
     match (asked.kind, asked.operation) {
-        (Kind::Sweep | Kind::Loft, operation) => {
+        (Kind::Sweep | Kind::Loft | Kind::Thicken | Kind::Emboss | Kind::Helix, operation) => {
             match operation {
                 "add" => puts_on()?,
                 "remove" => takes_away()?,
@@ -221,6 +223,24 @@ pub fn check(asked: &Asked<'_>, before: &[Measured], after: &[Measured]) -> Resu
                 return Err(suspect("nothing changed"));
             }
             Ok(())
+        }
+        (Kind::Draft | Kind::OffsetFace | Kind::Thread, _) => {
+            if n1 != n0 {
+                return Err(suspect(format!("{n0} bodies became {n1}")));
+            }
+            if idle {
+                return Err(suspect("nothing changed"));
+            }
+            let (grew, shrank, _) = weigh(before, after)?;
+            let wrong = match asked.outward {
+                Some(true) => shrank,
+                Some(false) => grew,
+                None => false,
+            };
+            if wrong {
+                return Err(suspect("the faces moved the other way"));
+            }
+            fills_its_box(before, after)
         }
         (Kind::Split, _) => {
             if n1 <= n0 {
@@ -270,7 +290,7 @@ pub fn check(asked: &Asked<'_>, before: &[Measured], after: &[Measured]) -> Resu
             }
             Ok(())
         }
-        (Kind::Fillet | Kind::Chamfer, _) => {
+        (Kind::Fillet | Kind::VariableFillet | Kind::Chamfer, _) => {
             if n1 != n0 {
                 return Err(suspect(format!("{n0} bodies became {n1}")));
             }

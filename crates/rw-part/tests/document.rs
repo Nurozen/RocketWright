@@ -358,6 +358,27 @@ fn every_change_of_content_changes_its_hash() {
     }
 }
 
+/// A field that came after documents were saved is written only when it says
+/// something, so those keep their text and their hash.
+#[test]
+fn a_later_field_leaves_saved_documents_as_they_are() {
+    let with = |more: &str| {
+        let hole = "\n[[features]]\nid = \"f2\"\nname = \"Hole\"\nkind = \"hole\"\npoints = [{ sketch_point = \"f1/p2\" }]\ndiameter = \"5 mm\"\n";
+        doc(&part(&format!("{TRIANGLE}{hole}{more}")))
+    };
+    let saved = with("");
+    assert!(!format(&saved).contains("both_sides"));
+    let no = with("both_sides = false\n");
+    assert_eq!(format(&no), format(&saved));
+    assert_eq!(no.content_hash(), saved.content_hash());
+    let yes = with("both_sides = true\n");
+    assert!(format(&yes).contains("\nboth_sides = true\n"));
+    assert_eq!(doc(&format(&yes)), yes);
+    assert_ne!(yes.content_hash(), saved.content_hash());
+    // Every other default is written.
+    assert!(format(&saved).contains("\nflip = false\n"));
+}
+
 // ---- ids --------------------------------------------------------------------------
 
 #[test]
@@ -433,10 +454,30 @@ kind = "boolean"
 operation = "subtract"
 target = { body = "b" }
 tools = [{ component = "nose" }, { part = "cutter" }, { body = "a" }]
+[[features]]
+id = "f3"
+name = "Placed"
+kind = "transform"
+bodies = [{ part = "peg" }]
+[[features]]
+id = "f4"
+name = "Outline"
+kind = "sketch"
+on = { plane = "xy" }
+entities = [{ id = "j1", type = "projected", from = { face = "flat_a", component = "fins" } }]
 "#,
     ));
     let h = d.lock_header();
-    assert_eq!(h.uses, ["c.body.od", "component:nose", "part:cutter"]);
+    assert_eq!(
+        h.uses,
+        [
+            "c.body.od",
+            "component:fins",
+            "component:nose",
+            "part:cutter",
+            "part:peg"
+        ]
+    );
     assert_eq!(h.document, d.content_hash());
     assert_eq!(h.record, d.record_hash());
     let params: Vec<(&str, &str, &str)> = (h.params.iter())
@@ -743,6 +784,16 @@ fn each_mistake_has_its_code_and_place() {
             "RW-E072",
             "start = \"l1\"",
             "point",
+        ),
+        (
+            "constraint on a face's outline",
+            sketch((
+                "\n]\n",
+                "\n  { id = \"j4\", type = \"projected\", from = { face = \"b/top\" } },\n]\nconstraints = [{ id = \"k1\", type = \"parallel\", of = [\"l1\", \"j4\"] }]\n",
+            )),
+            "RW-E072",
+            "\"j4\"",
+            "parallel",
         ),
         (
             "place in words",
@@ -1190,6 +1241,42 @@ fn the_schema_refuses_what_the_parser_refuses() {
         (
             FeatureKind::DeleteBody,
             json!({ "kind": "delete_body", "bodies": [] }),
+        ),
+        (
+            FeatureKind::Draft,
+            json!({ "kind": "draft", "faces": [{ "face": "a" }], "angle": "5 deg" }),
+        ),
+        (
+            FeatureKind::VariableFillet,
+            json!({ "kind": "variable_fillet", "edges": [{ "edge": "a" }], "radius": "1 mm", "end_radius": "2 mm" }),
+        ),
+        (
+            FeatureKind::Thicken,
+            json!({ "kind": "thicken", "of": "faces", "faces": [{ "face": "a" }], "height": "5 mm", "thickness": "1 mm" }),
+        ),
+        (
+            FeatureKind::Thicken,
+            json!({ "kind": "thicken", "curves": [{ "sketch_curve": "f1/l5" }], "thickness": "1 mm" }),
+        ),
+        (
+            FeatureKind::OffsetFace,
+            json!({ "kind": "offset_face", "faces": [], "distance": "1 mm" }),
+        ),
+        (
+            FeatureKind::Thread,
+            json!({ "kind": "thread", "face": { "face": "a" } }),
+        ),
+        (
+            FeatureKind::Thread,
+            json!({ "kind": "thread", "face": { "face": "a" }, "size": "M6", "length": "8 mm" }),
+        ),
+        (
+            FeatureKind::Emboss,
+            json!({ "kind": "emboss", "profiles": { "sketch": "f1" }, "on": { "body": "f2" }, "depth": "1 mm" }),
+        ),
+        (
+            FeatureKind::Helix,
+            json!({ "kind": "helix", "profiles": { "sketch": "f1" }, "axis": { "axis": "z" }, "turns": 5 }),
         ),
     ] {
         let schema = feature_schema(kind);

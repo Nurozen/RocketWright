@@ -15,7 +15,8 @@
   document of the rocket, a part document, the part lock, or a body. Discovery, export
   protection, `project_validate`, `rw fmt`, the store and the WASM source filter
   all ask it. A new kind of source file is a new variant there.
-- Library: `lib/components/*.rw.toml`, `lib/materials/*.rw.toml`, `lib/motors/*.eng|*.rse`.
+- Library: `lib/components/*.rw.toml`, `lib/materials/*.rw.toml`, `lib/motors/*.eng|*.rse`,
+  `lib/fonts/*.ttf|*.otf`.
   `rocketwright.toml [lib.sha256]` pins each file:
   - mismatch, or a recorded file missing: `RW-E006 lib-hash` (error; the file is not used);
   - file with no recorded hash: `RW-W003 lib-unrecorded` (warning; used).
@@ -27,6 +28,7 @@
   what reads those takes documents of a few kilobytes.
 - Library materials merge into evaluation as defaults (project definitions win).
   Component presets and motors are search-only (`library_search`, `library_show`).
+  A font is what a text of a custom part may name ([part-documents.md](part-documents.md)).
 - `Session::lib_record` writes the current hashes into `[lib.sha256]` (a normal step).
 
 ## Project lifecycle in the app
@@ -227,6 +229,20 @@ the next event. `Session::fill_parts` does one round in place.
   `applied: false`, and the plan is dropped. Because `drive` runs the command
   again after a build, all of this is worked out again on the project as it is
   then; nothing may be carried over from the first run.
+- **Sketch tools** (`sketch.rs`): the op `sketch_tool` has the worker draw in a
+  sketch of the draft, or change it, and takes the whole sketch it answers and
+  its `next_id`. So a tool is a step like any other, and sees what earlier ops
+  of the call did. Sizes come as text and the Session works them out as it does a
+  parameter; ids and the shape's name are its own. The reply's `sketches` says
+  what each tool did, and for the window has the sketch and how it solves. The
+  worker's answer is kept as a build is, so a dry run and the write that follows
+  ask once.
+- **`part_sketch`** solves one sketch, saved or as the window has it, at rest or
+  with something dragged, and writes nothing. It is the app's: no agent is told
+  of it. `part_sketch_shared` frees the session while the worker solves, and
+  keeps the last question, so a frame of a drag costs no evaluation of the
+  document. A frame waits for nobody: one that a newer one overtakes is a
+  `conflict`. `more` in the answer means that the same request goes further.
 - **What a person has to agree to** (`guard.rs`): a call that deletes a part, or
   more than half of its features, or restores a version without them. A command
   cannot raise a prompt, so the MCP server asks `Session::preflight` first,
@@ -269,10 +285,14 @@ the next event. `Session::fill_parts` does one round in place.
   it wrote are compared with the evaluated project (names, boxes, and the volume
   of custom parts) before anything is written.
 - **Another kernel.** A row built with another pin stays current. When nothing
-  is pending the filler builds such a part again and compares (`agree`): within
-  the tolerance nothing is written; otherwise the part `Differs`, and
+  is pending the filler builds such a part again and compares (`upgrade.rs`,
+  `differences`): body count, volume, centre, box, names, and the mate frames, by
+  which a mounted part sits. Within the tolerance nothing is said but `agrees`.
+  Otherwise the part `Differs`, each difference is told in words, and with the old
+  build still in `.rw/parts` also which names went and which features fail now.
   `Session::accept_rebuilt` takes the new numbers of all its uses as an ordinary
-  step.
+  step. A part this kernel cannot build at all is told too (`cannot_build`) and has
+  nothing to accept. Nothing is written over by any of it.
 - **Checking solids** has a section of its own, below.
 - Tests: `session/parts/tests.rs`, and `tests/commands.rs` and
   `tests/placed.rs` beside it (a kernel in
@@ -580,10 +600,12 @@ the STEP kernel's statics under the worker thread.
   before the project has it, outside the lock like any other question. That the
   file cannot be used is an answer too, told once and then forgotten, so a retry
   asks again. The commit builds nothing (`Missing::Leave`): the parts made with
-  the file are left `pending` for `rw part build` or the open project. The file
-  text is held once, in the store, and the part cache has weak references to it
-  by digest (`PartCache::hold`), from which `PartCache::request` fills the
-  payload of a request.
+  the file are left `pending` for `rw part build` or the open project. The text
+  of a STEP file is held once, in the store, as the bytes of a font are in the
+  library. `Session::give_files` gives the part cache weak references to both, by
+  digest, from which `PartCache::request` fills the payload of a request. A file
+  that was replaced after the request was planned is a `conflict`, never a
+  request without it.
 - `part_place` is a patch of the rocket (`session/parts/place.rs`) and commits
   as one. A dry run works its `sits` out a second time, because a preview's
   model is not kept.

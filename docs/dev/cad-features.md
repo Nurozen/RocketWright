@@ -1,0 +1,47 @@
+# What builds each feature of a part
+
+Every kind a part document has, the operation of the CAD kernel's that makes it,
+and the test that builds it. A kind without a row here is not finished. The
+operations are variants of `solidcraft_doc::FeatureKind` at the pin in
+`third_party/solidcraft/PIN`; the adapter is `cad/crates/rw-cad/src/` (`solids.rs`,
+`shaping.rs`, `finishing.rs`, `build.rs` for what makes no solid) and the tests
+are `cad/crates/rw-cad/tests/parts/` (`make cad-test`). Each compares a volume, or
+a position where there is no volume, with one worked out by hand.
+
+A kind is done when it has: a row in `crates/rw-part/src/document/def/` with its
+help, a mapping that writes out every option of the kernel's, limits in
+`trust.rs` that a wrong answer breaks, a closed-form test, and a row below.
+
+| Kind | Made by | Test |
+| --- | --- | --- |
+| `sketch` on a plane, a flat face or a mate frame | `Sketch`, solved by `solidcraft_sketch` | `kinds::a_sketch_is_solved_and_reported`, `sketch::` |
+| `extrude`: distance, symmetric, through all, up to a face; new body, add, remove, intersect | `Extrude`, always a plain distance the adapter measures | `kinds::extrude_every_extent_and_operation` |
+| `revolve`: full and partial | `Revolve` | `kinds::revolve_full_partial_and_symmetric` |
+| `sweep` along a path | `Sweep` | `shaping::a_sweep_is_its_section_times_its_path` |
+| `loft` | `Loft` | `shaping::lofts_with_a_closed_form` |
+| `fillet` of edges and of a face's edges | `Fillet`, `FilletStyle::Constant` | `kinds::fillet_and_chamfer` |
+| `chamfer`: one distance, two, distance and angle | `Chamfer` | `kinds::fillet_and_chamfer` |
+| `shell` | `Shell` | `shaping::shells_on_every_side` |
+| `hole`: plain, counterbore, countersink; through, both ways through, blind, up to a face | `Hole` at the points of a sketch | `kinds::hole_every_mouth_and_extent`, `kinds::a_hole_from_the_middle_goes_through_both_sides` |
+| `linear_pattern`, `circular_pattern`, `mirror` of features and bodies | `Pattern`, `Mirror` | `kinds::patterns_and_mirror_of_features`, `kinds::patterns_and_mirror_of_bodies` |
+| `boolean` between bodies | `Combine` | `kinds::boolean_operations` |
+| `boolean` with a component of the rocket or another part | `Import` for each solid, then `Combine` | `typed::components_are_joined_and_cut_as_whole_sets`, `outside::` |
+| `plane`, `axis`, `point`, `mate_frame` | the adapter itself (`build.rs`, `place.rs`) | `kinds::planes_axes_points_and_frames` |
+| `transform`: move, turn, copy, place another part | `Move` | `shaping::a_body_is_turned_and_then_moved`, `shaping::a_copy_is_a_body_of_its_own` |
+| `delete_body` | `Remove` | `shaping::a_part_keeps_at_least_one_body` |
+| `split` by a plane | `Split` | `shaping::a_split_leaves_two_bodies_with_names` |
+| `draft` | `Draft` | `finishing::drafts_lean_about_the_neutral_plane` |
+| `variable_fillet` | `Fillet`, `FilletStyle::Variable` | `finishing::a_variable_fillet_grows_along_its_edge` |
+| `thicken`: curves of a sketch, faces of a body | `SurfaceExtrude` or `SurfaceOffset`, `Thicken`, and `Remove` for the surface | `finishing::curves_become_walls`, `finishing::faces_get_a_layer` |
+| `offset_face` | `OffsetFace` | `finishing::faces_move_out_and_in` |
+| `thread` | `Thread` with `modeled` | `finishing::a_rod_and_a_hole_are_threaded` |
+| `thread` with `style` cosmetic | nothing: the adapter works out size, pitch and length (`finishing.rs`) | `finishing::a_cosmetic_thread_is_told_and_cuts_nothing` |
+| `emboss`: text and other outlines, raised or engraved | `Emboss` with a face | `finishing::text_stands_out_of_a_face_or_is_cut_into_it`, `finishing::text_is_wrapped_around_a_rod` |
+| `helix` | `Coil` with a sketch | `finishing::a_helix_winds_a_region_around_an_axis` |
+
+A cosmetic thread is in no body and in no file of the part, so it travels as words:
+`FeatureReport.thread` of the build, `thread` of the feature in `part_get`, and
+`threads` of an export's reply. A modelled thread is told in the same places.
+
+What the kernel does not do, or not well enough, and what is done about it is in
+[cad-upstream-gaps.md](cad-upstream-gaps.md).

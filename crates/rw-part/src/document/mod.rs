@@ -21,6 +21,7 @@
 //! people and can change; positions mean nothing.
 
 pub mod def;
+pub mod draw;
 mod example;
 mod polygon;
 mod read;
@@ -30,13 +31,16 @@ mod tree;
 pub mod value;
 mod write;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rw_model::diag::Diagnostic;
 use rw_model::parts::{LockedParam, LockedPart, USES_COMPONENT, USES_PART};
 use serde_json::{Map, Value as Json};
 
-pub use def::{Choice, FeatureDef, FeatureKind, FieldDef, FieldType, KINDS, Preset, RefKind};
+pub use def::{
+    Choice, FeatureDef, FeatureKind, FieldDef, FieldType, KINDS, MAX_HELIX_TURNS, MAX_THREAD_TURNS,
+    Preset, RefKind,
+};
 pub use example::example;
 pub use polygon::{Across, RegularPolygon};
 pub use read::{appearance_from_json, feature_from_json, parse, validate};
@@ -413,6 +417,20 @@ impl PartDoc {
         }
     }
 
+    /// The fonts its texts name, but for the one that is always there.
+    #[must_use]
+    pub fn fonts(&self) -> BTreeSet<&str> {
+        let entities =
+            (self.features.iter()).flat_map(|f| f.sketch.iter().flat_map(|s| &s.entities));
+        entities
+            .filter_map(|e| match &e.geometry {
+                sketch::Geometry::Text { font, .. } => Some(font.as_str()),
+                _ => None,
+            })
+            .filter(|f| *f != sketch::SHIPPED_FONT)
+            .collect()
+    }
+
     /// Hash of everything the document says: not the records, and not the
     /// comments.
     #[must_use]
@@ -528,6 +546,14 @@ impl Feature {
     pub fn choice(&self, field: &str) -> Option<&'static str> {
         match self.fields.get(field) {
             Some(FieldValue::Choice(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn text(&self, field: &str) -> Option<&str> {
+        match self.fields.get(field) {
+            Some(FieldValue::Text(t)) => Some(t),
             _ => None,
         }
     }

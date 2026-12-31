@@ -263,6 +263,11 @@ impl<'a> Components<'a> {
         }
     }
 
+    /// The digests of the font files a sketch may name.
+    pub fn fonts(&self) -> &BTreeMap<String, String> {
+        &self.given.fonts
+    }
+
     /// What the tool `r` stands for: a component, another part or a file.
     ///
     /// # Errors

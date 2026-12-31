@@ -802,6 +802,10 @@ export type Command =
       input: PartMeasureIn;
     }
   | {
+      command: "part_sketch";
+      input: PartSketchIn;
+    }
+  | {
       command: "part_render";
       input: PartRenderIn;
     }
@@ -2448,6 +2452,11 @@ export interface ExportOut {
    */
   solids?: ExportedSolid[];
   /**
+   * Custom parts: the screw threads. One that is not `modelled` is in no
+   * file and has to be cut or tapped afterwards.
+   */
+  threads?: PartThread[];
+  /**
    * Export warnings (`RW-W300` to `RW-W349`). A warning never blocks the
    * export.
    */
@@ -3321,7 +3330,7 @@ export interface LibItem {
   };
 }
 
-export type LibKind = "component" | "material" | "preset" | "motor";
+export type LibKind = "component" | "material" | "preset" | "motor" | "font";
 
 /**
  * `[lib]`: project library paths and the sha256 of every file under `lib/`.
@@ -4337,6 +4346,10 @@ export interface PartEditOut {
   };
   features?: PartFeatureChange[];
   /**
+   * What each `sketch_tool` did, in the order of the ops.
+   */
+  sketches?: PartSketchChange[];
+  /**
    * The bodies that changed.
    */
   bodies?: PartBodyChange[];
@@ -4386,8 +4399,8 @@ export interface PartEntry {
    * `current`: built as it is now. `pending`, `building`: changed since; a
    * worker builds it in the background. `failed`: the worker gave up on it.
    * `cyclic`: it is made from itself. `differs`: another CAD version built
-   * it and this one makes something else of it. `unreadable`: its file has
-   * errors.
+   * it and this one makes something else of it, or cannot build it; see
+   * `upgrade`. `unreadable`: its file has errors.
    */
   state: PartBuildState;
   /**
@@ -4409,6 +4422,10 @@ export interface PartEntry {
    * each may give it values of its own.
    */
   placed_by?: string[];
+  /**
+   * Absent for a part whose numbers are this CAD version's own.
+   */
+  upgrade?: PartUpgrade | null;
 }
 
 /**
@@ -4493,6 +4510,10 @@ export interface PartFeature {
    * default is left out.
    */
   values?: PartFeatureValue[];
+  /**
+   * The screw thread it is, also when its turns are not in the shape.
+   */
+  thread?: PartThread | null;
 }
 
 export interface PartFeatureChange {
@@ -4654,6 +4675,10 @@ export interface PartGetOut {
    * `accept_rebuilt` of `part_edit` takes it.
    */
   rebuilt?: PartNumbers | null;
+  /**
+   * As in `part_list`.
+   */
+  upgrade?: PartUpgrade | null;
   /**
    * What the CAD worker said of the build.
    */
@@ -5225,6 +5250,17 @@ export type PartOp =
       };
     }
   | {
+      op: "sketch_tool";
+      feature: string;
+      /**
+       * `{"do": "trim", "of": "l3", "at": [10, 0]}`. `part_help` topic
+       * `sketch_tool` has what each takes.
+       */
+      tool: {
+        [k: string]: unknown | undefined;
+      };
+    }
+  | {
       op: "set_appearance";
       /**
        * What it is for: `[{"body": "<name or label>"}, {"face": ...}]`.
@@ -5562,6 +5598,333 @@ export interface PartSits {
 }
 
 /**
+ * What one `sketch_tool` of a `part_edit` did.
+ */
+export interface PartSketchChange {
+  /**
+   * The sketch's id.
+   */
+  feature: string;
+  /**
+   * Ids of what is new, of what is not as it was (other than moved), and of
+   * what is gone: entities, constraints, dimensions and shapes.
+   */
+  added?: string[];
+  changed?: string[];
+  removed?: string[];
+  /**
+   * What the tool could not keep.
+   */
+  notes?: string[];
+  /**
+   * `full`, `under` (something can still move), `over` (something is said
+   * twice), `conflict` or `failed`.
+   */
+  status: PartSketchStatus;
+  /**
+   * How many numbers can still change: the degrees of freedom.
+   */
+  freedom: number;
+  /**
+   * The constraints and dimensions that cannot all hold.
+   */
+  conflicts?: string[];
+  /**
+   * Why it cannot be solved, or what keeps its curves from enclosing a
+   * region.
+   */
+  problems?: string[];
+  /**
+   * The whole sketch as it is now, for the app's window. An agent reads it
+   * with `part_get`.
+   */
+  sketch?: {
+    [k: string]: unknown | undefined;
+  } | null;
+  /**
+   * The same solved, for the app's window.
+   */
+  solved?: PartSketchSolved | null;
+}
+
+/**
+ * A piece of an outline.
+ */
+export type PartSketchCurve =
+  | {
+      type: "line";
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      from: [number, number];
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      to: [number, number];
+    }
+  | {
+      type: "arc";
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      from: [number, number];
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      to: [number, number];
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      center: [number, number];
+      radius: number;
+      ccw: boolean;
+    }
+  | {
+      type: "circle";
+      /**
+       * @minItems 2
+       * @maxItems 2
+       */
+      center: [number, number];
+      radius: number;
+      ccw: boolean;
+    }
+  | {
+      type: "spline";
+      degree: number;
+      knots: number[];
+      points: [number, number][];
+      weights?: number[];
+    };
+
+/**
+ * Something held by the pointer. A drag goes on from the last answer as long
+ * as `of` and `from` stay the same.
+ */
+export interface PartSketchDrag {
+  /**
+   * The id of a point or a curve.
+   */
+  of: string;
+  /**
+   * Where a curve was taken hold of. A point is held at itself.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  from?: [number, number] | null;
+  /**
+   * Where the pointer is.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  to: [number, number];
+}
+
+/**
+ * How far a drag got.
+ */
+export interface PartSketchDragged {
+  /**
+   * Where the place that was taken hold of is now.
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  at: [number, number];
+  /**
+   * It is where the pointer is. Otherwise it is as near as the sketch lets
+   * it.
+   */
+  reached: boolean;
+  /**
+   * The time for one frame ran out on the way: the same request again goes
+   * further.
+   */
+  more?: boolean;
+}
+
+/**
+ * Curves that look like the outline of something and are not.
+ */
+export interface PartSketchFault {
+  /**
+   * `open`: it does not come back to where it starts. `crossing`: it passes
+   * through itself. `empty`: it encloses nothing.
+   */
+  what: string;
+  curves: string[];
+  /**
+   * Where: the loose ends, or the crossings.
+   */
+  at?: [number, number][];
+  /**
+   * The same in words.
+   */
+  message: string;
+}
+
+/**
+ * Asks how a sketch solves. Nothing is written.
+ *
+ * Every request is whole. For a drag, send the same one over and over with
+ * another `drag.to`: only the first is solved from nothing.
+ */
+export interface PartSketchIn {
+  part: string;
+  /**
+   * The sketch, by its id or name.
+   */
+  feature: string;
+  /**
+   * All of the sketch's fields as the window has them, in the form
+   * `change_feature` takes. Left out: as the part has them.
+   */
+  sketch?: {
+    [k: string]: unknown | undefined;
+  } | null;
+  drag?: PartSketchDrag | null;
+}
+
+export interface PartSketchLoop {
+  curves: PartSketchCurve[];
+}
+
+export interface PartSketchOut {
+  part: string;
+  /**
+   * The sketch's id.
+   */
+  feature: string;
+  solved: PartSketchSolved;
+}
+
+export interface PartSketchRegion {
+  /**
+   * The name of the shape it was drawn as, else its curves (`l1, l2, a1`).
+   */
+  name: string;
+  /**
+   * These three are a region of `profiles`, as they are.
+   */
+  outer: string[];
+  holes?: string[][];
+  sides?: string[];
+  /**
+   * mm^2.
+   */
+  area: number;
+  /**
+   * Its outline to draw and to pick in, the outer loop first.
+   */
+  loops: PartSketchLoop[];
+}
+
+/**
+ * What the curves of a sketch enclose.
+ */
+export interface PartSketchRegions {
+  /**
+   * Every region, each one apart: a ring and the disc in it are two.
+   */
+  closed: PartSketchRegion[];
+  /**
+   * What keeps curves from enclosing one.
+   */
+  faults?: PartSketchFault[];
+}
+
+/**
+ * What a constraint or a dimension does in its sketch.
+ */
+export type PartSketchRule = "satisfied" | "conflicting" | "redundant";
+
+/**
+ * How a sketch stands, and all there is to draw of it.
+ */
+export interface PartSketchSolved {
+  /**
+   * `full`: everything has one place. `under`: something can still move.
+   * `over`: something is said twice, and it still solves. `conflict`: some
+   * constraints and dimensions cannot all hold (`rules` has which), and the
+   * positions are no solution. `failed`: there is none, for the reason in
+   * `message`.
+   */
+  status: PartSketchStatus;
+  /**
+   * How many numbers can still change: the degrees of freedom.
+   */
+  freedom: number;
+  /**
+   * The entities that can still move, points included.
+   */
+  free?: string[];
+  points: {
+    /**
+     * @minItems 2
+     * @maxItems 2
+     */
+    [k: string]: [number, number] | undefined;
+  };
+  /**
+   * The radius of every circle, and half the short axis of an ellipse.
+   */
+  radii?: {
+    [k: string]: number | undefined;
+  };
+  /**
+   * The curves of what its points do not say: splines, texts, and what is
+   * projected.
+   */
+  drawn?: {
+    [k: string]: PartSketchCurve[] | undefined;
+  };
+  /**
+   * What each driven dimension measures.
+   */
+  driven?: {
+    [k: string]: number | undefined;
+  };
+  /**
+   * Every constraint, and every dimension that sets something, by its id.
+   * A conflicting one does not hold together with the others that are; a
+   * redundant one says what the others already do.
+   */
+  rules?: {
+    [k: string]: PartSketchRule | undefined;
+  };
+  /**
+   * The arcs that now run counter-clockwise from their `end` to their
+   * `start`. Exchange the two when the positions are written down.
+   */
+  turned?: string[];
+  /**
+   * For people: why it cannot be solved.
+   */
+  message?: string | null;
+  /**
+   * Absent while something is dragged and when the sketch does not solve.
+   */
+  regions?: PartSketchRegions | null;
+  /**
+   * In answer to a `drag`. `freedom`, `free` and `rules` are then those from
+   * before it: a drag changes none of them.
+   */
+  drag?: PartSketchDragged | null;
+}
+
+/**
+ * The worst that can be said of a sketch.
+ */
+export type PartSketchStatus = "full" | "under" | "over" | "conflict" | "failed";
+
+/**
  * The numbers of a built part that a rocket is worked out from: a [`PartRow`]
  * without what says who built it, so that the same numbers from another CAD
  * version are the same rocket.
@@ -5648,6 +6011,67 @@ export interface PartStepRecord {
    */
   problems?: Diagnostic[];
 }
+
+/**
+ * A screw thread, for whoever cuts, taps or measures it.
+ */
+export interface PartThread {
+  /**
+   * The name of the feature it is, where that is not said around it.
+   */
+  feature?: string | null;
+  /**
+   * `M6`, `1/4-20 UNC`.
+   */
+  size: string;
+  /**
+   * The largest diameter.
+   */
+  diameter_mm: number;
+  pitch_mm: number;
+  length_mm: number;
+  /**
+   * In a hole; otherwise around a rod.
+   */
+  internal: boolean;
+  left_handed?: boolean;
+  /**
+   * False for a cosmetic thread: the shape, and every file written of it, is
+   * smooth there, and the thread is still to be cut.
+   */
+  modelled: boolean;
+}
+
+/**
+ * A part whose numbers another CAD version worked out, looked at again by this
+ * one. Nothing of the part is written over by that.
+ */
+export interface PartUpgrade {
+  /**
+   * The CAD kernel the numbers are from.
+   */
+  built_with: string;
+  /**
+   * The CAD kernel of this version.
+   */
+  now: string;
+  /**
+   * `agrees`: the same within the tolerance. `waiting`: not looked at yet;
+   * the app does so in the background, and `rw part build`. `differs`: `changes` says how, and the op
+   * `accept_rebuilt` of `part_edit` takes the new numbers. `cannot_build`:
+   * `changes` says why; the old numbers stay.
+   */
+  result: PartUpgradeResult;
+  /**
+   * Each thing that is not as it was, in words, new before old.
+   */
+  changes?: string[];
+}
+
+/**
+ * What this CAD version makes of a part whose numbers are another one's.
+ */
+export type PartUpgradeResult = "agrees" | "waiting" | "differs" | "cannot_build";
 
 /**
  * The side a picture is taken from.
@@ -6218,6 +6642,10 @@ export type Response =
   | {
       command: "part_measure";
       output: PartMeasureOut;
+    }
+  | {
+      command: "part_sketch";
+      output: PartSketchOut;
     }
   | {
       command: "part_render";

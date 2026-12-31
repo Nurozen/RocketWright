@@ -12,8 +12,8 @@ use rw_model::{PartFrame, PartRow, PartStatus};
 use rw_part::document::{PartDoc, QuantityKind, format, path_of};
 use rw_part::looks::land;
 use rw_part::worker::{
-    BuildPart, BuildShape, Call, ComponentShape, DeadlineClass, MadeWith, Output, PartBuilt,
-    PartSource, STAY, ShapeBuilt,
+    BodyFile, BuildPart, BuildShape, Call, ComponentShape, DeadlineClass, MadeWith, Output,
+    PartBuilt, PartSource, STAY, ShapeBuilt,
 };
 use rw_solid::tree::compose;
 
@@ -402,6 +402,8 @@ pub(super) fn request(
             }
         }
     }
+    let docs = made_with.iter().chain([&used.document]);
+    let docs = docs.filter_map(|p| store.part(p));
     // One that is not in the project fails the feature that names it, and so does
     // a component that has no solid. What the solids of the others are made from is
     // in `key` already ([`rw_model::parts`], the digest of a shape).
@@ -418,12 +420,23 @@ pub(super) fn request(
         bodies: (bodies.into_iter())
             .filter_map(|b| store.body(b).cloned())
             .collect(),
+        fonts: font_files(store, docs),
     };
     Some(BuildPart {
         key: parts::build_key(key, pin),
         part: source(store, rocket, used)?.source,
         uses,
     })
+}
+
+/// The fonts of the project that the texts of `docs` name, each once.
+pub(super) fn font_files<'d>(
+    store: &TomlStore,
+    docs: impl Iterator<Item = &'d PartDoc>,
+) -> Vec<BodyFile> {
+    let names: BTreeSet<&str> = docs.flat_map(PartDoc::fonts).collect();
+    let fonts = names.into_iter().filter_map(|f| store.fonts().get(f));
+    fonts.map(|f| f.file.clone()).collect()
 }
 
 /// A part to send, and which of its numbers could not be worked out.
@@ -604,18 +617,6 @@ fn decimals(x: f64, places: usize) -> f64 {
     format!("{x:.places$}").parse::<f64>().unwrap_or(x) + 0.0
 }
 
-/// True when two kernels agree on a part (R12.4): the same bodies and names,
-/// the volume to 1e-7 of itself, and the centre and the box to 1e-4 mm.
-pub(super) fn agree(a: &PartRow, b: &PartRow) -> bool {
-    let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 1e-7);
-    a.bodies == b.bodies
-        && a.names == b.names
-        && (a.volume - b.volume).abs() <= 1e-7 * a.volume.abs().max(b.volume.abs())
-        && near(a.center, b.center)
-        && near(a.min, b.min)
-        && near(a.max, b.max)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,22 +668,6 @@ mod tests {
             ..summary()
         };
         assert_eq!(made(bad), None);
-    }
-
-    #[test]
-    fn kernels_agree_within_the_tolerance() {
-        let of = |edit: &dyn Fn(&mut PartSummary)| {
-            let mut s = summary();
-            edit(&mut s);
-            made(s).unwrap()
-        };
-        let base = of(&|_| {});
-        assert!(agree(&base, &of(&|s| s.volume *= 1.0 + 5e-8)));
-        assert!(!agree(&base, &of(&|s| s.volume *= 1.0 + 1e-6)));
-        assert!(agree(&base, &of(&|s| s.max[0] += 5e-5)));
-        assert!(!agree(&base, &of(&|s| s.max[0] += 5e-4)));
-        assert!(!agree(&base, &of(&|s| s.names.count += 1)));
-        assert!(!agree(&base, &of(&|s| s.bodies += 1)));
     }
 
     #[test]

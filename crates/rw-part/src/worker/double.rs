@@ -14,6 +14,7 @@
 
 mod sketch;
 mod solids;
+mod tools;
 
 use std::collections::BTreeMap;
 
@@ -22,16 +23,19 @@ use serde_json::{Map, Value};
 use super::{
     Answer, Axes, BodyFile, BodyMesh, BodyRead, BodyReport, BuildPart, CadError, CadErrorCode,
     Call, Candidate, CheckPlate, ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline,
-    FeatureReport, FeatureStatus, LostReference, MeasurePart, Measurement, Named, OutlineCurve,
-    OutlineFace, OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary,
-    PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target,
+    FeatureReport, FeatureStatus, LostReference, MadeWith, MeasurePart, Measurement, Named,
+    OutlineCurve, OutlineFace, OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat,
+    PartSummary, PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target,
+    ThreadReport,
 };
+use crate::document::sketch::{Geometry, SHIPPED_FONT};
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_model::{PartFrame, PartNames};
 
 pub use sketch::solve;
 pub use solids::{check, export_solids};
+pub use tools::apply;
 
 /// The largest radius a fillet can have here.
 pub const MOST_MM: f64 = 10.0;
@@ -91,6 +95,7 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
             lost: lost(f, &named),
             ms: 1,
             sketch: None,
+            thread: None,
         };
         let mut fail = |code: &str, message: String| {
             report.status = FeatureStatus::Failed;
@@ -115,6 +120,9 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
                 bodies.push(f.id.clone());
             }
             named.extend(made(f, i, &bodies[bodies.len() - 1]));
+            report.thread = thread(f, i, &request.part.values).map(Box::new);
+        } else if let Some(font) = not_sent(f, &request.uses) {
+            fail("input", format!("the font file `{font}` was not sent"));
         } else if f.kind == FeatureKind::Sketch {
             report.sketch = sketch::built(f, i, &request.part.values).map(Box::new);
         }
@@ -223,6 +231,32 @@ fn made(f: &Feature, i: usize, body: &str) -> Vec<Named> {
     ]
 }
 
+/// A font that a text of `f` names and that is not there.
+fn not_sent<'f>(f: &'f Feature, uses: &MadeWith) -> Option<&'f str> {
+    let entities = f.sketch.iter().flat_map(|s| &s.entities);
+    let mut fonts = entities.filter_map(|e| match &e.geometry {
+        Geometry::Text { font, .. } => Some(font.as_str()),
+        _ => None,
+    });
+    fonts.find(|font| *font != SHIPPED_FONT && !uses.fonts.iter().any(|f| f.id == *font))
+}
+
+/// A thread as its fields say it. The stand-in has no table of sizes, and takes
+/// each for a metric one of pitch 1.
+fn thread(f: &Feature, i: usize, values: &BTreeMap<String, f64>) -> Option<ThreadReport> {
+    let size = f.text("size").filter(|_| f.kind == FeatureKind::Thread)?;
+    let length = values.get(&format!("/features/{i}/length"));
+    Some(ThreadReport {
+        size: size.to_owned(),
+        diameter: size.trim_start_matches('M').parse().unwrap_or(6.0),
+        pitch: 1.0,
+        length: length.copied().unwrap_or(10.0),
+        internal: false,
+        left_handed: f.flag("left_handed"),
+        modelled: f.choice("style") != Some("cosmetic"),
+    })
+}
+
 /// The references of `f` written as a feature's that nothing in `named` is.
 fn lost(f: &Feature, named: &[Named]) -> Vec<LostReference> {
     let of_a_shape = [RefKind::Face, RefKind::Edge, RefKind::Vertex];
@@ -319,6 +353,9 @@ pub fn answer_to(call: &Call) -> Option<Answer> {
         Call::BuildShape(r) => plain(Output::ShapeBuilt(Box::new(shape(&r.shape)))),
         Call::CheckSolids(r) => check(r).map(|c| (Output::SolidsChecked(c), Vec::new())),
         Call::SolveSketch(r) => solve(r).map(|s| (Output::SketchSolved(Box::new(s)), Vec::new())),
+        Call::ApplySketchTool(r) => {
+            apply(r).map(|s| (Output::SketchChanged(Box::new(s)), Vec::new()))
+        }
         Call::ReadBody(r) => plain(Output::BodyRead(Box::new(read_body(&r.file)))),
         Call::ExportSolids(r) => {
             export_solids(r).map(|(said, file)| (Output::SolidsExported(said), file))

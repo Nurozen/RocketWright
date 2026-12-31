@@ -88,7 +88,7 @@ import { sidecarBinary, sidecarEnv } from "../sidecar/SidecarClient.ts";
 import type { BackoffOptions, SidecarConnection } from "../sidecar/SidecarSupervisor.ts";
 import { RpcFail, toRpcError } from "./errors.ts";
 import { HostChannel } from "./HostChannel.ts";
-import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partImportBodyArgs, partMeasureArgs, partNamesArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
+import { cfdImportArgs, checkFields, componentRemoveArgs, exportFileArgs, exportPreviewArgs, importFileArgs, isObject, libraryQuery, motorSearchArgs, motorShowArgs, optBool, optStr, partDraftArgs, partEditArgs, partGetArgs, partHelpArgs, partImportBodyArgs, partMeasureArgs, partNamesArgs, partSketchArgs, patchOps, projectCreateArgs, renderArgs, str, thrustcurveFetchQuery, thrustcurveSearchQuery } from "./params.ts";
 
 /** Lecturn `apps.updateHostContext` caps the text at 4 KB. */
 const HOST_CONTEXT_MAX_BYTES = 4096;
@@ -766,6 +766,8 @@ export class AppServer {
       const args = partImportBodyArgs(params);
       return this.hostOf(params).tool<schema.PartImportBodyOut>("part_import_body", { ...args, path: expandHome(args.path) });
     },
+
+    "part.sketch": (_c, params) => this.hostOf(params).tool<schema.PartSketchOut>("part_sketch", { ...partSketchArgs(params) }),
 
     "part.help": (_c, params) => this.hostOf(params).tool<schema.PartHelpOut>("part_help", { ...partHelpArgs(params) }),
 

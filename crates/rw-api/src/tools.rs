@@ -310,6 +310,9 @@ pub enum LibKind {
     Material,
     Preset,
     Motor,
+    // A file in `lib/fonts/`, which a text of a custom part may name. No doc
+    // comment, so that the schema stays a plain `enum`.
+    Font,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
@@ -1078,6 +1081,10 @@ pub struct ExportOut {
     /// without opening it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub solids: Vec<ExportedSolid>,
+    /// Custom parts: the screw threads. One that is not `modelled` is in no
+    /// file and has to be cut or tapped afterwards.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<crate::parts::PartThread>,
     /// Export warnings (`RW-W300` to `RW-W349`). A warning never blocks the
     /// export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

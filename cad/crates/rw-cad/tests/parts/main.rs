@@ -3,6 +3,7 @@
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
 mod examples;
+mod finishing;
 mod flat;
 mod kinds;
 mod look;
@@ -14,10 +15,11 @@ mod refusals;
 mod rules;
 mod shaping;
 mod sketch;
+mod tools;
 mod typed;
 
 use rw_cad::result::Listed;
-use rw_cad::{Built, Status, build, values};
+use rw_cad::{Built, Status, build, build_with, values};
 use rw_part::document::{PartDoc, RefKind, Reference};
 
 /// Runs `f` on a thread as deep as the kernel needs.

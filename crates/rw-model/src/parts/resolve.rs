@@ -8,8 +8,8 @@ use serde_json::Value;
 use super::mount::own_axes;
 use super::placed::{look_in, shape_digest, solid_digest};
 use super::{
-    KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_BODY, USES_COMPONENT, USES_PART, body_used,
-    digest,
+    KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_BODY, USES_COMPONENT, USES_FONT, USES_PART,
+    body_used, digest,
 };
 use crate::eval::eval_with_parts;
 use crate::expr::{self, ExprError, ExprErrorKind, Resolve, Roots, Scope, Val};
@@ -364,6 +364,10 @@ impl<'l, 's, 'a> Resolver<'l, 's, 'a> {
                 }
             } else if let Some(component) = u.strip_prefix(USES_COMPONENT) {
                 (self.shape)(component).unwrap_or_else(|| UNRESOLVED.to_owned())
+            } else if u.starts_with(USES_FONT) {
+                let (font, digest) = u.split_once('#').unwrap_or((u, UNRESOLVED));
+                out.insert(font.to_owned(), digest.to_owned());
+                continue;
             } else {
                 value_text(PartValues::new(&part.params, overrides, self.rocket).resolve(u))
             };

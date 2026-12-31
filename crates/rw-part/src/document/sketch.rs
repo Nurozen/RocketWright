@@ -19,12 +19,16 @@
 //! | regular polygon | lines on a construction circle, a `polygon` shape |
 //! | ellipse, spline through points, point | the entity of that name |
 //! | text outline | `text` |
-//! | projected edge | `projected` |
+//! | projected edge, outline of a flat face | `projected` |
 
 use serde::Serialize;
 
-use super::Reference;
 use super::value::Value;
+use super::{RefKind, Reference};
+
+/// The font that comes with RocketWright. Any other a text names is a file of
+/// the project, by its path.
+pub const SHIPPED_FONT: &str = "Liberation Sans";
 
 /// The points and lines every sketch has.
 pub const ORIGIN: &str = "origin";
@@ -86,7 +90,7 @@ pub enum Geometry {
         /// The start of the baseline (its middle or end by `align`).
         at: String,
         text: String,
-        /// A font shipped with the product, or a font file in the project.
+        /// [`SHIPPED_FONT`], or a font file in the project by its path.
         font: String,
         height: Value,
         /// Of the baseline, from the sketch's x axis.
@@ -95,9 +99,11 @@ pub enum Geometry {
         bold: bool,
         italic: bool,
     },
-    /// An edge or corner from outside the sketch, seen square to its plane.
+    /// An edge, a corner or a flat face from outside the sketch, seen square to
+    /// its plane.
     /// It follows what it was taken from. Its ends and middle are the points
-    /// `<id>.start`, `<id>.end` and `<id>.center`.
+    /// `<id>.start`, `<id>.end` and `<id>.center`. A flat face gives its whole
+    /// outline, of which nothing can be named.
     Projected {
         from: Reference,
     },
@@ -118,6 +124,14 @@ impl Geometry {
         }
     }
 }
+
+/// What a sketch can project onto its plane.
+pub(crate) const PROJECTED: &[RefKind] = &[
+    RefKind::Edge,
+    RefKind::Vertex,
+    RefKind::SketchCurve,
+    RefKind::Face,
+];
 
 /// `of` names entities of the sketch, or `origin`, `x_axis`, `y_axis`.
 #[derive(Debug, Clone, PartialEq)]
@@ -196,15 +210,17 @@ impl Sketch {
             _ => {}
         }
         if let Some((base, end)) = id.split_once('.') {
-            let projected = self
-                .entity(base)
-                .is_some_and(|e| matches!(e.geometry, Geometry::Projected { .. }));
+            let projected = self.entity(base).is_some_and(
+                |e| matches!(&e.geometry, Geometry::Projected { from } if from.kind != RefKind::Face),
+            );
             return projected && want == On::Point && matches!(end, "start" | "end" | "center");
         }
         let Some(e) = self.entity(id) else {
             return false;
         };
         match (&e.geometry, want) {
+            // An outline is many curves, and which is which does not last.
+            (Geometry::Projected { from }, _) if from.kind == RefKind::Face => false,
             // What a projected edge looks like is known once it is built.
             (Geometry::Projected { .. }, _)
             | (Geometry::Point { .. }, On::Point)
@@ -312,7 +328,7 @@ pub static ENTITIES: &[KindDef] = &[
     kind("text", "The outlines of a line of text."),
     kind(
         "projected",
-        "An edge or corner of the part, or of a component of the rocket, seen square to the sketch's plane.",
+        "An edge or corner of the part, or of a component of the rocket, seen square to the sketch's plane. A flat face parallel to it gives its whole outline, its holes included; nothing can be put on that outline.",
     ),
 ];
 

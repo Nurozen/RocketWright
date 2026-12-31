@@ -52,9 +52,11 @@ struct Inner {
     worker_gone: bool,
     /// Measurements and files, by a hash of what was asked, oldest first.
     answers: VecDeque<(String, Arc<CadAnswer>)>,
-    /// The STEP files parts are made with, by their hash. The project's files
-    /// hold them, and a build that was planned with older ones.
-    bodies: BTreeMap<String, Weak<str>>,
+    /// The files parts are made with, the STEP files and the fonts, by their
+    /// digest. The project's state holds them, and a build that was planned with
+    /// an older one. Two states may each have read the same file: it is there
+    /// for as long as either is.
+    files: BTreeMap<String, Vec<Weak<[u8]>>>,
 }
 
 impl PartCache {
@@ -182,31 +184,37 @@ impl PartCache {
 
     /// Remembers the files of a state of the project for as long as something
     /// holds that state.
-    pub(crate) fn hold<'a>(&self, files: impl Iterator<Item = (&'a BodyFile, &'a Arc<str>)>) {
+    pub(crate) fn hold<'a>(&self, files: impl Iterator<Item = (&'a BodyFile, Arc<[u8]>)>) {
         let mut inner = self.inner();
-        inner.bodies.retain(|_, text| text.strong_count() > 0);
-        for (file, text) in files {
-            (inner.bodies).insert(file.digest.clone(), Arc::downgrade(text));
+        inner.files.retain(|_, held| {
+            held.retain(|bytes| bytes.strong_count() > 0);
+            !held.is_empty()
+        });
+        for (file, bytes) in files {
+            let held = inner.files.entry(file.digest.clone()).or_default();
+            let bytes = Arc::downgrade(&bytes);
+            if !held.iter().any(|h| h.ptr_eq(&bytes)) {
+                held.push(bytes);
+            }
         }
     }
 
-    /// `call` with the files it is about.
+    /// `call` with the files it is about, STEP files and fonts alike. There is
+    /// no other way to make a request of a part: the worker refuses one that
+    /// comes without a file it names.
     ///
     /// # Errors
     /// When one of them was replaced since the call was made.
     pub(crate) fn request(&self, role: CadRole, call: Call) -> Result<CadRequest, CadError> {
         let mut payload = Vec::new();
         for file in call.files() {
-            let held = self
-                .inner()
-                .bodies
-                .get(&file.digest)
-                .and_then(Weak::upgrade);
-            let text = held.ok_or_else(|| {
+            let held = (self.inner().files.get(&file.digest))
+                .and_then(|held| held.iter().find_map(Weak::upgrade));
+            let bytes = held.ok_or_else(|| {
                 let what = format!("the file of `{}` changed meanwhile", file.id);
                 CadError::new(CadErrorCode::Superseded, what).with_hint("try again")
             })?;
-            payload.extend_from_slice(text.as_bytes());
+            payload.extend_from_slice(&bytes);
         }
         Ok(CadRequest::new(role, call).with_payload(payload))
     }
@@ -248,7 +256,7 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
     use rw_model::PartNames;
-    use rw_part::worker::PartSummary;
+    use rw_part::worker::{PartSummary, ReadBody};
 
     fn built(volume: f64) -> Arc<PartBuilt> {
         Arc::new(PartBuilt {
@@ -290,6 +298,34 @@ mod tests {
         assert_eq!(next.fault("other"), None);
         std::fs::write(next.file("bad"), "{").unwrap();
         assert_eq!(next.get("bad"), None);
+    }
+
+    #[test]
+    fn a_file_is_sent_for_as_long_as_a_state_has_it() {
+        let d = TempDir::new("part-cache-files");
+        let cache = PartCache::new(d.path());
+        let file = BodyFile::new("a", b"one");
+        let ask = || {
+            let file = file.clone();
+            cache.request(CadRole::Batch, Call::ReadBody(Box::new(ReadBody { file })))
+        };
+        assert_eq!(ask().unwrap_err().code, CadErrorCode::Superseded);
+        // Two states that read it for themselves, in the order they come to go.
+        for later_goes_first in [true, false] {
+            let [first, second]: [Arc<[u8]>; 2] = [(*b"one").into(), (*b"one").into()];
+            cache.hold([(&file, first.clone())].into_iter());
+            cache.hold([(&file, second.clone())].into_iter());
+            let (goes, stays) = match later_goes_first {
+                true => (second, first),
+                false => (first, second),
+            };
+            drop(goes);
+            assert_eq!(ask().unwrap().payload, b"one");
+            drop(stays);
+            assert_eq!(ask().unwrap_err().code, CadErrorCode::Superseded);
+        }
+        cache.hold(std::iter::empty());
+        assert!(cache.inner().files.is_empty());
     }
 
     #[test]

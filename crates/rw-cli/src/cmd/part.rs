@@ -159,7 +159,11 @@ fn listed(v: &Value) -> String {
                 text(p, "state").to_owned(),
                 format!("{} features", p["features"]),
                 numbers(&p["numbers"]),
-                text(p, "state_message").to_owned(),
+                // An upgrade is told below, a line for each difference.
+                match p["upgrade"].is_object() {
+                    true => String::new(),
+                    false => text(p, "state_message").to_owned(),
+                },
             ]
         })
         .collect();
@@ -190,7 +194,30 @@ fn listed(v: &Value) -> String {
         true => "\n`rw part build` builds what is pending",
         false => "",
     };
-    format!("{}{hint}{bodies}", table(&rows))
+    let upgrades: String = (items(v, "parts").iter())
+        .filter_map(|p| Some((text(p, "id"), p.get("upgrade").filter(|u| u.is_object())?)))
+        .map(|(id, u)| format!("\n{}", upgrade_lines(id, u)))
+        .collect();
+    format!("{}{hint}{upgrades}{bodies}", table(&rows))
+}
+
+/// A part whose numbers another CAD version made, and how this one compares.
+fn upgrade_lines(id: &str, u: &Value) -> String {
+    let what = match text(u, "result") {
+        "agrees" => "this CAD version makes the same of it",
+        "waiting" => "not compared with this CAD version yet; `rw part build` does",
+        "cannot_build" => "this CAD version cannot build it; its numbers are kept",
+        _ => {
+            "this CAD version makes something else of it; the old numbers are kept until the op \
+             `accept_rebuilt` of `rw part edit` takes the new ones"
+        }
+    };
+    let changes: String = (items(u, "changes").iter())
+        .filter_map(Value::as_str)
+        .map(|c| format!("\n  {c}"))
+        .collect();
+    let (was, now) = (text(u, "built_with"), text(u, "now"));
+    format!("{id}: built with {was}, now {now}: {what}{changes}")
 }
 
 /// `rw part get <part> [--feature <f>] [--outline]`.
@@ -281,8 +308,36 @@ fn feature_lines(f: &Value) -> Vec<String> {
     if let Some(m) = f["message"].as_str() {
         head.push_str(&format!(": {m}"));
     }
+    let thread = f.get("thread").filter(|t| t.is_object());
+    let thread = thread.map(|t| format!("      {}", thread_words(t)));
     let hint = f["hint"].as_str().map(|h| format!("      hint: {h}"));
-    std::iter::once(head).chain(hint).collect()
+    std::iter::once(head).chain(thread).chain(hint).collect()
+}
+
+/// `M6 thread in a hole, pitch 1 mm, 12 mm long; not in the shape, to be cut`.
+pub(super) fn thread_words(t: &Value) -> String {
+    let yes = |k: &str| t[k].as_bool() == Some(true);
+    format!(
+        "{}{} thread {}, pitch {} mm, {} mm long{}",
+        text(t, "size"),
+        if yes("left_handed") {
+            " left-handed"
+        } else {
+            ""
+        },
+        if yes("internal") {
+            "in a hole"
+        } else {
+            "on a rod"
+        },
+        told(&t["pitch_mm"], 4),
+        told(&t["length_mm"], 4),
+        if yes("modelled") {
+            ""
+        } else {
+            "; not in the shape, to be cut"
+        }
+    )
 }
 
 /// `rw part names <part> [filters]`.

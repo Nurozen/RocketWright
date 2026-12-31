@@ -72,6 +72,61 @@ done" can be acted on. A wrong "done" gets printed.
   copies. Rounded edges last, so that nothing after them needs an edge they
   took away.
 
+## Draw with the sketch tools
+
+The op `sketch_tool` of part_edit draws a whole shape with the constraints that
+keep it one, or changes curves that are there: `trim`, `split`, `extend`,
+`fillet`, `chamfer`, `offset`, `mirror`, `linear_pattern`, `circular_pattern`.
+The sizes you give become dimensions, so they can be expressions. part_help with
+the topic `sketch_tool` has what each takes.
+
+```json
+{"op": "sketch_tool", "feature": "Outline", "tool": {"do": "draw", "shape": "slot",
+  "from": "origin", "to": [20, 0], "across": 5, "length": "20 mm", "width": "= params.strap"}}
+```
+
+- It works on ids. part_get lists those of a sketch, and `sketches` of the reply
+  those that are new, changed and gone. An item that an earlier op of the same
+  call added goes by the name you gave it.
+- `sketches` also has `freedom`, how many numbers can still change. 0 is a sketch
+  that is held all over. `notes` says what a tool could not keep, such as a
+  dimension of a piece it took away.
+- To round or cut off a corner of the solid use the features fillet and chamfer.
+  Those of the sketch are for a corner of the outline that later features are
+  measured from.
+- What a sketch takes from the part or the rocket is an entity of type
+  `projected`. From a face it is the face's whole outline, holes too.
+
+## Kinds for finishing
+
+Beside extrude, revolve, sweep, loft, hole, shell, fillet, chamfer, patterns and
+mirror there are these. Read part_help for the one you use.
+
+- `draft`: leans faces by an angle about a neutral plane, so that a part leaves
+  its mould or prints without support.
+- `variable_fillet`: rounds an edge with a radius that changes along it.
+- `thicken`: a wall from the curves of a sketch, or a layer on faces of a body.
+- `offset_face`: moves faces out or in, for a clearance on a part that is drawn.
+- `thread`: cuts a metric or an inch thread on a rod or in a hole. It is in the solid,
+  so it prints and exports. It has 30 turns at most and is slow to build: for a
+  tapped hole, a die or a long rod set `style` to `cosmetic`. Then the solid stays
+  smooth, and part_get and the reply of an export say size, pitch and length. Tell
+  the person that such a thread is still to be cut.
+- `emboss`: raises text or another outline of a sketch from a face, or engraves
+  it, flat or around a cylinder. The text is an entity of the sketch, in
+  `Liberation Sans` or in a font file the project has in `lib/fonts/`, by its path
+  (library_search with kind `font` lists them). No font of the computer is used.
+- `helix`: winds a region of a sketch around an axis, for a spring or a groove.
+
+## Parts from another version
+
+When the CAD kernel in the app is another one than the one a part was built with,
+the part is built again and compared, and its old numbers stay. `upgrade` of a part
+in part_list and part_get has the result: `agrees`, `waiting`, `differs` or
+`cannot_build`, and in `changes` what is not as it was. Tell the person what differs
+before you take the new numbers with the op `accept_rebuilt`. A part that cannot be
+built any more keeps its numbers until its features are changed.
+
 ## Worked example: a rail
 
 A T-shaped rail, 50 mm long: a flange 20 mm wide and 3 mm thick with a web 4 mm
@@ -142,7 +197,8 @@ which leaves 5345.5248.
 
 A hole drills backward from its sketch, into a face the sketch lies on. This
 sketch lies under the rail, so the hole has to go forward: `flip` is true.
-Without it the hole goes into the air, and the volume says so.
+Without it the hole goes into the air, and the volume says so. For a hole that
+goes through everything, `"both_sides": true` needs no direction.
 
 ## Worked example: round two edges
 
@@ -237,6 +293,10 @@ takes it into the project as a **body**:
   "tools": [{"part": "battery"}]}` leaves room for it, and `union` makes it one
   with the part. It lies where its own file has it, over the part's axes, so
   draw the part around it.
+- **To have it as a part of its own**, or somewhere else in one, place it with a
+  transform feature: `{"kind": "transform", "bodies": [{"part": "battery"}],
+  "z": "40 mm"}`. In a new part that is the only feature it needs. Such a part gets
+  a material and a place in the rocket like any other.
 - Its surfaces stay what they are. A cylinder is a cylinder when the part is
   measured, and when it goes out again as STEP.
 - `replace: true` puts a new version in its place. The parts in `used_by` are
@@ -364,10 +424,10 @@ written, and the reply says what the volume is instead:
   out, an extrude and a revolve make a new body, and `bodies` in the reply goes
   up by one.
 - `through_all` goes one way from the sketch. For a sketch in the middle of the
-  part, give an extrude `"both_sides": true`. A hole has no such field and always
-  goes one way: from a sketch in the gap of a fork it goes through one ear. Make
-  a second hole on the same points with `"flip": true`, or draw a circle and cut
-  it with that extrude.
+  part, give an extrude `"both_sides": true`. A through hole starts at the
+  surface of the wall its sketch lies in and goes through that wall whole. From
+  a sketch in a gap between two walls, as between the ears of a fork, it goes
+  one way, through one of them, unless `"both_sides": true` is set.
 - To join two bodies, take their names from `bodies` in the reply and use the
   feature boolean. Pieces that only touch along an edge do not join.
 - When something moves with a parameter, give its dimension the parameter too.

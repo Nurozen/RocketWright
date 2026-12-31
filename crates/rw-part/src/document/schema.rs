@@ -6,7 +6,7 @@ use serde_json::{Map, Value as Json, json};
 use super::def::{FeatureDef, FeatureKind, FieldDef, FieldType, Limit, Preset, RefKind, When};
 use super::read::PICKS;
 use super::sketch::{
-    ALIGN, ALONG, CONSTRAINTS, DIMENSIONS, ENTITIES, KindDef, On, RuleDef, SHAPES,
+    ALIGN, ALONG, CONSTRAINTS, DIMENSIONS, ENTITIES, KindDef, On, PROJECTED, RuleDef, SHAPES,
 };
 use super::value::{QuantityKind, Value};
 use super::{FieldValue, SIDES};
@@ -565,7 +565,9 @@ fn entity(k: &KindDef, defs: &mut Defs) -> Json {
             ("text", json!({ "type": "string" }), true),
             (
                 "font",
-                point("A font that comes with RocketWright, or a font file in the project."),
+                point(
+                    "`Liberation Sans`, which comes with RocketWright, or a font file of the project, as `lib/fonts/Name.ttf`.",
+                ),
                 true,
             ),
             ("height", number(QuantityKind::Length, None, None), true),
@@ -579,9 +581,17 @@ fn entity(k: &KindDef, defs: &mut Defs) -> Json {
             ("italic", switch(), false),
         ],
         _ => {
-            let of = [RefKind::Edge, RefKind::Vertex, RefKind::SketchCurve];
-            let refs: Vec<Json> = of.iter().map(|k| reference(*k, true, defs)).collect();
-            vec![("from", json!({ "anyOf": refs }), true)]
+            let refs: Vec<Json> = (PROJECTED.iter())
+                .map(|k| reference(*k, true, defs))
+                .collect();
+            let kinds: Vec<String> = (PROJECTED.iter())
+                .map(|k| format!("\"{}\"", k.key()))
+                .collect();
+            let what = format!(
+                "{{{}: \"<name>\"}}, with \"component\": \"<id>\" when it is on a component of the rocket. A face gives its whole outline.",
+                kinds.join("|")
+            );
+            vec![("from", told(json!({ "anyOf": refs }), &what), true)]
         }
     };
     let mut properties = Map::from_iter([

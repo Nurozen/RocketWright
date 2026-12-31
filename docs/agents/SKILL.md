@@ -68,10 +68,11 @@ provider:
   them. Read one with rw_part_get and change it only with rw_part_edit;
   rw_part_help has the fields of every op and kind of feature: name all you
   will need in topics of one call. rw_part_names has the faces, edges and
-  frames to refer to. rw_part_render draws it for you, whole or cut open.
-  A hole goes one way from its sketch plane, also through all: from a sketch
-  between two walls it goes through one of them. For both make a second hole,
-  flipped, or cut a circle with an extrude that has both_sides. A shape made
+  frames to refer to. In a sketch the op sketch_tool draws whole shapes and
+  trims, rounds, offsets, mirrors and repeats curves, constraints included.
+  rw_part_render draws it for you, whole or cut open. A through hole starts
+  at the surface of the wall its sketch lies in; from a sketch in a gap
+  between two walls it goes one way unless both_sides is set. A shape made
   elsewhere (a battery, a motor retainer) comes in from a STEP file with
   rw_part_import_body; a boolean feature then cuts or joins with it as
   {part: its id}.

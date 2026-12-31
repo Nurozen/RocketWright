@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap};
 use rw_api::{
     ApiError, ApiErrorCode, ExportEntityCount, ExportFileIn, ExportFormat,
     ExportFormatAvailability, ExportInstances, ExportOptionsUsed, ExportOut, ExportPlacement,
-    ExportedFile, ExportedSolid,
+    ExportedFile, ExportedSolid, PartThread,
 };
 use rw_model::PartLook;
 use rw_model::components::appearance;
@@ -30,6 +30,7 @@ use rw_solid::tree::Bbox;
 use rw_solid::write::threemf::ThreeMfObject;
 use rw_solid::{ExportOptions, MeshSolid};
 
+use super::read::thread;
 use super::{Missing, Session, bad_answer, err, with_hint};
 use crate::export_parts::{self, Computed, FileBytes, six};
 use crate::layout::sha256_hex;
@@ -174,6 +175,7 @@ impl Session {
         export_parts::check_approved(i, &hash, &names, &digest)?;
         let targets = export_parts::targets(&self.root, target, &names, i.allow_outside)?;
         let mut out = export_parts::deliver(computed, &targets, i.dry_run)?;
+        out.threads = self.threads(id, &built);
         out.options = Some(options);
         out.formats = formats(flat.err());
         let can = out.formats.iter().filter(|f| f.writable);
@@ -202,6 +204,16 @@ impl Session {
         let looks = land(self.document(id)?, &built.bodies, &built.named).looks;
         let solids = built.bodies.iter().zip(&files);
         solids.map(|(b, f)| solid(b, f, &looks)).collect()
+    }
+
+    /// The threads the part has, cut or only told: no file says what they are.
+    fn threads(&self, id: &str, built: &PartBuilt) -> Vec<PartThread> {
+        let features = self.store.part(id).into_iter().flat_map(|d| &d.features);
+        let named = features.filter_map(|f| {
+            let report = built.features.iter().find(|r| r.id == f.id)?;
+            Some(thread(report.thread.as_deref()?, Some(f.name.clone())))
+        });
+        named.collect()
     }
 
     /// The plates a drawing of the part is made from, or why it has none. A dry

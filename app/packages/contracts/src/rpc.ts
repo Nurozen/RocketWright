@@ -51,6 +51,8 @@ import type {
   PartMeasureOut,
   PartNamesIn,
   PartNamesOut,
+  PartSketchIn,
+  PartSketchOut,
   RenderIn,
   RenderResult,
   ThrustcurveFetchOut,
@@ -316,6 +318,15 @@ export interface RpcMethods {
    * `import.file` does; a file it cannot use is refused with `RW-E079`.
    */
   "part.importBody": { params: P & PartImportBodyIn; result: PartImportBodyOut };
+  /**
+   * How a sketch solves, the saved one or as the window has it, at rest or with
+   * something of it dragged. Nothing is written. For a drag, send the whole
+   * request for every frame with another `drag.to`; when the answer's
+   * `solved.drag.more` is set, the same request again goes further. A frame
+   * that a newer one overtook fails with `conflict` and is to be dropped. No
+   * tool of an agent's: a tool on a sketch is `part.edit`'s op `sketch_tool`.
+   */
+  "part.sketch": { params: P & PartSketchIn; result: PartSketchOut };
   /** The sidecar's `part_help`: the kinds of feature, and the schema of one, which the Parts page draws its dialog from. */
   "part.help": { params: P & PartHelpIn; result: PartHelpOut };
   /**
@@ -439,6 +450,7 @@ export const RPC_METHODS = [
   "part.measure",
   "part.names",
   "part.importBody",
+  "part.sketch",
   "part.help",
   "part.draft",
   "snapshot.list",

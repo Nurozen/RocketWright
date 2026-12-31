@@ -187,8 +187,9 @@ fn notes(def: &FeatureDef) -> Vec<String> {
 }
 
 /// The kernel moves the mouth of a hole to the surface of the wall its sketch is
-/// in, so that wall goes whole; what is past a gap behind it does not.
-const ONE_WAY: &str = "A hole goes one way from the sketch plane, also with through_all: backward, or forward with \"flip\": true. A wall the sketch lies in is drilled through whole, but from a sketch in a gap, as between the ears of a fork, only the wall on one side is. For both sides make a second hole on the same points with the other flip, or draw a circle and cut it with an extrude: \"operation\": \"remove\", \"extent\": \"through_all\", \"both_sides\": true.";
+/// in, so that wall goes whole; what is past a gap behind it does not, unless
+/// the hole goes both ways.
+const ONE_WAY: &str = "A through hole starts at the surface of the wall its sketch lies in, so that wall is drilled whole. From a sketch in a gap between two walls, as between the ears of a fork, it goes one way, through one of them: backward, or forward with \"flip\": true. For both set \"both_sides\": true, which needs the mouth simple.";
 
 const PLANES: &str = "Plane xy: x is the part's +X, y its +Y, forward (the normal) +Z. Plane yz: +Y, +Z, +X. Plane xz: +X, +Z, forward -Y.";
 
@@ -498,10 +499,15 @@ fn about(asked: &str, schema: bool, all_ops: &[PartOpHelp]) -> Option<PartHelpAn
         return Some(out);
     }
     if let Some(op) = all_ops.iter().find(|o| o.name == name) {
+        let (tools, notes) = match name.as_str() {
+            "sketch_tool" => super::sketch::tool_help(),
+            _ => Default::default(),
+        };
         return Some(PartHelpAnswer {
             topic: name,
             summary: op.summary.clone(),
-            fields: op_rows(&op.schema),
+            fields: op_rows(&op.schema).into_iter().chain(tools).collect(),
+            notes,
             schema: schema.then(|| op.schema.clone()),
             example: Some(op.example.clone()),
             ..PartHelpAnswer::default()

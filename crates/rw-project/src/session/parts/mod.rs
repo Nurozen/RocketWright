@@ -42,10 +42,12 @@ mod read;
 mod rocket;
 mod settle;
 mod shapes;
+mod sketch;
 mod solids;
 mod step;
 #[cfg(test)]
 mod tests;
+mod upgrade;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -54,7 +56,7 @@ use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, MutationOut, Origin, Resp
 use rw_model::diag::Diagnostic;
 use rw_model::parts::{self, FaceUse, PartLock, Rocket};
 use rw_model::source::{PART_LOCK, SourceKind, source_kind};
-use rw_model::{EvalOptions, EvalShape, EvaluatedModel, PartRow, PartStatus, PlacedPart};
+use rw_model::{EvalOptions, EvalShape, EvaluatedModel, PartStatus, PlacedPart};
 use rw_part::document::path_of;
 use rw_part::worker::{Call, FeatureStatus, PartBuilt};
 use serde_json::Value;
@@ -72,8 +74,10 @@ pub use picture::{PartPicture, Scene, part_picture_shared};
 pub use preview::part_preview_shared;
 pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, no_such_face, settle};
+pub use sketch::part_sketch_shared;
 pub(super) use solids::{AskedOpenings, comparable};
 pub(super) use step::steps;
+pub use upgrade::Rebuilt;
 
 /// How often a command is worked out again because the project changed while
 /// its parts were built.
@@ -90,9 +94,10 @@ pub(super) struct Parts {
     building: Option<String>,
     /// What this kernel makes of a part another one built, where the two do
     /// not agree, by the row key both have.
-    differs: BTreeMap<String, PartRow>,
+    differs: BTreeMap<String, Rebuilt>,
     /// What was answered about the call that runs now.
     answer: Option<Preflight>,
+    sketch: Option<sketch::AskedSketch>,
 }
 
 impl Parts {
@@ -104,12 +109,8 @@ impl Parts {
             building: None,
             differs: BTreeMap::new(),
             answer: None,
+            sketch: None,
         }
-    }
-
-    /// Has the files of `store` at hand for what is asked of the kernel.
-    pub(super) fn hold(&self, store: &TomlStore) {
-        self.cache.hold(store.bodies());
     }
 }
 
@@ -149,9 +150,9 @@ pub enum PartState {
     Failed(String),
     /// It uses itself.
     Cyclic,
-    /// Another kernel built it, and this one makes something else of it:
-    /// this. [`Session::accept_rebuilt`] takes it.
-    Differs(Box<PartRow>),
+    /// Another kernel built it, and this one makes something else of it, or
+    /// nothing: this. [`Session::accept_rebuilt`] takes it.
+    Differs(Box<Rebuilt>),
 }
 
 /// Everything a command needs built, to be built without the session.
@@ -182,6 +183,9 @@ enum Task {
     Ask { asked: String, call: Box<Call> },
     /// What is in a STEP file. That it cannot be used is an answer too.
     Read(body::Reading),
+    /// Something the worker may refuse: that it did, and why, is then what the
+    /// command finds under `key`.
+    Tell { key: String, call: Box<Call> },
     /// How solids meet and fit. One that ends in a fault is an answer too: it
     /// was not checked.
     Solids(Vec<solids::Question>),
@@ -226,6 +230,19 @@ impl BuildTicket {
             }
             Task::Read(r) => (r.run(self.cad.as_ref(), self.role, &self.cache))
                 .map_err(|error| Fault { part: None, error }),
+            Task::Tell { key, call } => {
+                let kernel = Kernel {
+                    cache: &self.cache,
+                    pin: self.cad.kernel_pin(),
+                    worker: Some((self.cad.as_ref(), self.role)),
+                };
+                match kernel.tell(&key, || *call) {
+                    Err(error) if error.code != CadErrorCode::BadRequest => {
+                        Err(Fault { part: None, error })
+                    }
+                    _ => Ok(()),
+                }
+            }
             Task::Solids(questions) => {
                 let kernel = Kernel {
                     cache: &self.cache,
@@ -555,8 +572,20 @@ impl Session {
     /// Identifies the project's files as they are now
     /// ([`parts::project_revision`]).
     pub fn project_revision(&self) -> String {
-        // The STEP files in `lib/bodies/` are among the sources.
-        parts::project_revision(&self.known, [])
+        // The STEP files in `lib/bodies/` are among the sources; a font is not.
+        let fonts = self.library.fonts.values();
+        let fonts = fonts.map(|f| (f.file.id.as_str(), f.file.digest.as_str()));
+        parts::project_revision(&self.known, fonts)
+    }
+
+    /// Lets the parts of `store` be set in the fonts of the library as it is
+    /// now, and has every file they are made with at hand for what is asked of
+    /// the kernel.
+    pub(super) fn give_files(&self, store: &mut TomlStore) {
+        store.set_fonts(self.library.fonts.clone());
+        let bodies = store.bodies().map(|(f, text)| (f, text.clone().into()));
+        let fonts = store.fonts().values().map(|f| (&f.file, f.bytes.clone()));
+        self.parts.cache.hold(bodies.chain(fonts));
     }
 
     /// The part lock of `store` with its headers brought in line with the
@@ -591,6 +620,7 @@ impl Session {
         if next.lock().parts.is_empty() && next.parts().next().is_none() {
             return Ok(Vec::new());
         }
+        self.give_files(next);
         if let Some(lock) = self.refreshed(next) {
             next.set_lock(lock);
         }
@@ -939,6 +969,10 @@ fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLoc
                 *u = parts::uses_body(other, &b.digest);
             }
         }
+        header.uses.extend(doc.fonts().into_iter().map(|f| {
+            let digest = store.fonts().get(f).map(|x| format!("#{}", x.file.digest));
+            format!("{}{f}{}", parts::USES_FONT, digest.unwrap_or_default())
+        }));
         header.uses.sort();
         if let Some(p) = old.parts.get(id) {
             header.rows.clone_from(&p.rows);

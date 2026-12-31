@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use rw_model::Diagnostic;
 
+use crate::sketch::PartSketchChange;
 use crate::tools::MutationOut;
 
 // ---- shared ----------------------------------------------------------------
@@ -34,6 +35,37 @@ pub enum PartBuildState {
     Cyclic,
     Differs,
     Unreadable,
+}
+
+/// What this CAD version makes of a part whose numbers are another one's.
+// Sorted by what a reader has to know first: the last one of several counts.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum PartUpgradeResult {
+    Agrees,
+    Waiting,
+    Differs,
+    CannotBuild,
+}
+
+/// A part whose numbers another CAD version worked out, looked at again by this
+/// one. Nothing of the part is written over by that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartUpgrade {
+    /// The CAD kernel the numbers are from.
+    pub built_with: String,
+    /// The CAD kernel of this version.
+    pub now: String,
+    /// `agrees`: the same within the tolerance. `waiting`: not looked at yet;
+    /// the app does so in the background, and `rw part build`. `differs`: `changes` says how, and the op
+    /// `accept_rebuilt` of `part_edit` takes the new numbers. `cannot_build`:
+    /// `changes` says why; the old numbers stay.
+    pub result: PartUpgradeResult,
+    /// Each thing that is not as it was, in words, new before old.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<String>,
 }
 
 /// How one feature came out.
@@ -140,8 +172,8 @@ pub struct PartEntry {
     /// `current`: built as it is now. `pending`, `building`: changed since; a
     /// worker builds it in the background. `failed`: the worker gave up on it.
     /// `cyclic`: it is made from itself. `differs`: another CAD version built
-    /// it and this one makes something else of it. `unreadable`: its file has
-    /// errors.
+    /// it and this one makes something else of it, or cannot build it; see
+    /// `upgrade`. `unreadable`: its file has errors.
     pub state: PartBuildState,
     /// Why, for `failed`, `cyclic`, `differs` and `unreadable`, and for which
     /// component when it is one that places the part.
@@ -158,6 +190,9 @@ pub struct PartEntry {
     /// each may give it values of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placed_by: Vec<String>,
+    /// Absent for a part whose numbers are this CAD version's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<PartUpgrade>,
 }
 
 // ---- part_build ------------------------------------------------------------
@@ -223,6 +258,9 @@ pub struct PartGetOut {
     /// `accept_rebuilt` of `part_edit` takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rebuilt: Option<PartNumbers>,
+    /// As in `part_list`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade: Option<PartUpgrade>,
     /// What the CAD worker said of the build.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
@@ -275,6 +313,30 @@ pub struct PartFeature {
     /// default is left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<PartFeatureValue>,
+    /// The screw thread it is, also when its turns are not in the shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<PartThread>,
+}
+
+/// A screw thread, for whoever cuts, taps or measures it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartThread {
+    /// The name of the feature it is, where that is not said around it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    /// `M6`, `1/4-20 UNC`.
+    pub size: String,
+    /// The largest diameter.
+    pub diameter_mm: f64,
+    pub pitch_mm: f64,
+    pub length_mm: f64,
+    /// In a hole; otherwise around a rod.
+    pub internal: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left_handed: bool,
+    /// False for a cosmetic thread: the shape, and every file written of it, is
+    /// smooth there, and the thread is still to be cut.
+    pub modelled: bool,
 }
 
 /// One size of a feature.
@@ -516,6 +578,14 @@ pub enum PartOp {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         set: BTreeMap<String, Value>,
     },
+    /// Draws a shape in a sketch, or changes its curves: trim, split, extend,
+    /// fillet, chamfer, offset, mirror, linear_pattern, circular_pattern.
+    SketchTool {
+        feature: String,
+        /// `{"do": "trim", "of": "l3", "at": [10, 0]}`. `part_help` topic
+        /// `sketch_tool` has what each takes.
+        tool: Map<String, Value>,
+    },
     /// Sets how bodies or faces look, and with them the copies a pattern makes
     /// of them. With `on` alone it takes their look away.
     SetAppearance {
@@ -684,6 +754,9 @@ pub struct PartEditOut {
     pub ids: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<PartFeatureChange>,
+    /// What each `sketch_tool` did, in the order of the ops.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sketches: Vec<PartSketchChange>,
     /// The bodies that changed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<PartBodyChange>,
@@ -936,6 +1009,10 @@ fn op_example(name: &str) -> Value {
             ],
             "set": { "Width": "44 mm" }
         }),
+        "sketch_tool" => json!({
+            "feature": "Sketch",
+            "tool": { "do": "draw", "shape": "rectangle", "from": [0, 0], "to": [30, 20], "width": "30 mm" }
+        }),
         "set_appearance" => json!({
             "on": [{ "body": "<a body>" }],
             "look": { "color": "#e8e4d8", "roughness": 0.6 }
@@ -956,7 +1033,7 @@ mod tests {
     #[test]
     fn every_op_has_help_and_an_example_that_reads() {
         let ops = part_op_schemas();
-        assert_eq!(ops.len(), 14);
+        assert_eq!(ops.len(), 15);
         for o in &ops {
             assert!(!o.summary.is_empty(), "{}", o.name);
             let read: PartOp = serde_json::from_value(o.example.clone())

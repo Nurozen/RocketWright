@@ -12,7 +12,10 @@ time, so a file outlives any one kernel.
 
 - **Every option is written.** `format()` writes each field that applies, with
   its default when nobody chose one. A default that changes later must not
-  change a saved part, and a kernel's own default is never relied on.
+  change a saved part, and a kernel's own default is never relied on. A field
+  added after parts were saved is marked `.later()` in `def.rs` and is left out
+  at its default, which keeps those parts' text and hashes: for such a field the
+  default is what a missing one means, and must never change.
 - **One text per document.** Fixed key order, one spelling for a unit, one line
   for each sketch item and reference. `rw fmt` and every edit write that text,
   so a changed number is one changed line. Comments stay beside what they were
@@ -43,8 +46,10 @@ sends the worker a number for each (`rw_part::worker::PartSource`).
 default, limits, and the options they depend on. The parser, the formatter, the
 JSON Schemas (`feature_schema`, `add_feature_schema`) and dialogs read the same
 rows. To add a kind, add a row and a line in `kinds!` (`def/shaping.rs` holds
-those of shell, sweep, loft, split, transform and delete body); to add an option to an
-existing kind, give it the default that keeps the shape of parts already saved.
+those of shell, sweep, loft, split, transform and delete body, and
+`def/finishing.rs` those of the kinds after them); to add an option to an
+existing kind, give it the default that keeps the shape of parts already saved,
+and mark it `.later()`.
 `tests/document.rs` then tries every option of every row against the parser and
 the schema.
 
@@ -59,6 +64,20 @@ Some rules a row cannot say; the adapter checks them and refuses the feature:
   it to the larger side, which a changed size turns round.
 - A **transform** turns first and then moves. It moves bodies only: a sketch or
   frame that lies on one follows it when it comes later in the list.
+- A **variable fillet**'s start is a corner, and each edge begins at its end
+  nearest to it; an edge as near with one end as with the other is refused.
+- A **thicken** takes curves of one sketch, or faces of one body. Its sides are
+  named by the first curve as it was drawn, or by the material.
+- A **thread**'s face is within half a pitch of the thread's own size, and it has
+  30 turns at most when it is modelled. The kernel would move a face of any size to
+  it. A cosmetic one has the same rules but for the turns.
+- An **emboss**'s sketch lies on its face, or touches it when it is round, and
+  every outline is wholly on it.
+- A **helix** winds one outline that stays on one side of the axis and lower than
+  the pitch. The kernel would wind one turn into the next.
+
+[cad-features.md](cad-features.md) says what of the kernel's makes each kind, and
+which test holds it to a closed form.
 
 A regular polygon is not a kind of entity but lines, construction circles
 and constraints (`RegularPolygon::draw` makes them), so nothing that reads a sketch
@@ -86,8 +105,9 @@ never a part document.
 - **A header for each document**: its name, which a component that places the part
   goes by when it has none of its own (`EvalComponent.name`), its two hashes, the default of each
   parameter as an expression, and `uses`, everything else its shape depends on:
-  rocket expressions its features read, `component:<id>` and `part:<id>`.
-  `PartDoc::lock_header` makes it. What only a parameter's default reads is not
+  rocket expressions its features read, `component:<id>`, `part:<id>`,
+  `body:<id>@<digest>` and `font:<path>#<digest>`. `PartDoc::lock_header` makes it, but
+  for the last two, whose digests the session adds (`refreshed`). What only a parameter's default reads is not
   in `uses`; the value of the parameter tells.
 - **A row for each set of values** in use, the document's own and those each
   component gives it: bodies, volume, area, centre,
@@ -111,10 +131,24 @@ Three identities, one job each:
 | part revision (`part_revision`) | the document, its records, its current row | whether this one part has changed |
 
 The row does not depend on the pin, so an updated kernel leaves a project's
-numbers alone until somebody accepts new ones.
+numbers alone until somebody accepts new ones. Each row another pin made is built
+again and compared ([project-session.md](project-session.md)); what differs is told
+and nothing is written.
 
 When a build adds records, the row is filed under the key of the document that
 holds them.
+
+## Fonts
+
+A text is set in `Liberation Sans`, which the worker has in it, or in a font file of
+the project, `lib/fonts/<name>.ttf` or `.otf`, named by its path. The file is a
+library file like a motor: listed by `library_search` (`kind` font), pinned in
+`[lib.sha256]`, and not used when its hash is another one. Its bytes go to the worker
+in the payload of every request about a part that names it (`MadeWith.fonts`,
+`SolveSketch.fonts`), the way those of a STEP file do, and its digest is in the
+key. The adapter (`cad/crates/rw-cad/src/fonts.rs`) refuses every other name, and a
+letter the font does not have: the kernel would take one from the computer, and the
+part would come out differently on the next.
 
 ## Looks
 
@@ -271,9 +305,36 @@ caller has to know beyond the types.
     without `drag` when it ends. The worker keeps one sketch, so two people who
     drag two sketches through one worker each start from nothing on every frame.
     A frame does a counted amount of work and never looks at a clock; one that
-    ran out on the way says `more`, and the same frame sent again goes on.
+    ran out on the way says `more`, and the same frame sent again goes on. Where
+    the constraints are in the way, a frame of a large sketch moves only what is
+    nearest to the pointer and says `more` too: send the frame again once the
+    pointer rests, until it no longer does, and the whole sketch gives way.
   - `turned` lists the arcs whose `start` and `end` a drag has exchanged.
     Exchange them in the document as well when the positions are written down.
+- **`apply_sketch_tool`** draws a shape in a sketch or changes it by a tool. It
+  takes what `solve_sketch` takes, the tool with what was picked for it
+  (`SketchTool`), and the document's `next_id`; it answers the whole changed
+  feature, to be saved as it is with the new `next_id`, the number of every value
+  in it, what is new, changed and gone, and `solved`, the answer `solve_sketch`
+  would give.
+  - The tools are `draw` (every shape of `document::draw::NewShape`), `trim`,
+    `split`, `extend`, `fillet`, `chamfer`, `offset`, `mirror`,
+    `linear_pattern` and `circular_pattern`. A pick is an id, and a place where
+    it matters which piece, end or side is meant.
+  - A tool leaves entities, constraints and dimensions a person could have drawn
+    and nothing else: a document has no relation that only the kernel knows. So
+    an offset, a pattern and a rounded corner go on being what they are because of
+    constraints and construction lines, and each can be edited afterwards. Where
+    one number needs several dimensions they all have the text that was asked
+    for; name a parameter in it and there is one place to change.
+  - Nothing that was there moves. A change after which the sketch would not
+    solve, or would solve somewhere else, is refused in words for the person who
+    asked. Only `draw` works in a sketch that does not solve.
+  - Refused because no plain curve is the answer: the offset of a spline or an
+    ellipse, a trim of either, and a copy of a text or of a projected edge.
+    `notes` says what was let go, a length that no longer holds for one.
+  - The names of a sketch's sides come from its curves' ids. A trimmed curve
+    keeps its id; of a curve cut in two the first piece does.
 - **A build says how each sketch stands** in the report of its feature:
   `sketch` has the solved positions, the freedom, the state of every rule and
   the sketch's axes. `code` says what kind of failure a feature has
@@ -304,9 +365,12 @@ caller has to know beyond the types.
   the parts sent before it, the same components and the same files; when one of
   its features fails, so does the feature that uses it, because what is left of a
   part is not the part that was meant.
-  - A file goes in the payload of every request about a part made with it, not in
-    the message: `Call::files` gives the order, `BodyFile::new` the digest that
-    belongs in the build's key. The worker keeps what it read by that digest.
+  - A file, and a font of a text likewise, goes in the payload of every request
+    about a part made with it, not in the message: `Call::files` gives the order,
+    `BodyFile::new` the digest that belongs in the build's key. The worker keeps
+    what it read by that digest. Every request is made with `PartCache::request`,
+    which puts the files there: the worker refuses one that comes without a file
+    it names.
   - A face of a used part keeps the name it has there, `f7:clip/f2:side:c1`. A
     file has no history, so a face of it is named after its kind, its place and
     its size, `f7:battery/plane 1a2b3c4d`: in a new version of the file the faces
@@ -321,8 +385,9 @@ caller has to know beyond the types.
     own, moved and turned as the transform says. A `projected` entity whose `from`
     is a flat face, of the part or of a component, takes the whole outline of it,
     `j1.1`, `j1.2` and on; its plane must be parallel to the face. Nothing may
-    refer to one piece of an outline or to a wall made from it. The worker does
-    both; the document's reader refuses both, because no field takes them yet.
+    refer to one piece of an outline or to a wall made from it, so a profile of
+    such a sketch is picked with `pick = "material"`, not region by region, and
+    the reader refuses a constraint or a dimension on the outline.
 - **`read_body`** says what is in a STEP file before a part is made with it: each
   solid with its volume and box, in mm whatever the file's unit, and how many
   faces lie on each kind of surface. A file with an open or an unsound solid is
@@ -501,7 +566,9 @@ The Playwright specs `app/e2e/parts-*.spec.ts` and
 other names than its answers to `part_measure` and `part_names`, so what a
 picked face or edge measures, or a fillet on one, is only looked at with the
 real worker. `featureDefs.json`, which the unit tests build their forms from, is
-`part_help`'s answer for five kinds; take it again when those kinds change.
+`part_help`'s answer for the kinds whose forms they try. The test
+`the_page_tests_have_the_forms_as_they_are` compares the two, and with
+`RW_BLESS=1` writes the file again.
 
 On the Assembly page (`app/apps/web/src/pages/assembly/`):
 

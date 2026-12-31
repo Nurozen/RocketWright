@@ -22,8 +22,11 @@ use serde::{Deserialize, Serialize};
 
 use super::value::QuantityKind;
 
+mod finishing;
 mod shaping;
 
+use finishing::{DRAFT, EMBOSS, HELIX, OFFSET_FACE, THICKEN, THREAD, VARIABLE_FILLET};
+pub use finishing::{MAX_HELIX_TURNS, MAX_THREAD_TURNS};
 pub use shaping::MAX_SECTIONS;
 use shaping::{DELETE_BODY, LOFT, SHELL, SPLIT, SWEEP, TRANSFORM};
 
@@ -135,7 +138,7 @@ impl RefKind {
             RefKind::SketchCurve => "a sketch's id and a curve in it, as `f1/l3`",
             RefKind::Feature => "id of a feature",
             RefKind::Component => "id of a component of the rocket",
-            RefKind::Part => "id of another part of the project",
+            RefKind::Part => "id of another part or imported body",
         }
     }
 }
@@ -217,6 +220,10 @@ pub struct FieldDef {
     pub min: Option<Limit>,
     pub max: Option<Limit>,
     pub summary: &'static str,
+    /// It came after documents were saved without it. At its default it is not
+    /// written, so that those keep their text and their hash.
+    #[serde(skip)]
+    pub later: bool,
 }
 
 impl FieldDef {
@@ -235,7 +242,13 @@ impl FieldDef {
             min: None,
             max: None,
             summary,
+            later: false,
         }
+    }
+
+    const fn later(mut self) -> FieldDef {
+        self.later = true;
+        self
     }
 
     const fn or(mut self, default: Preset) -> FieldDef {
@@ -341,6 +354,13 @@ kinds! {
     Shell => "shell", SHELL;
     Sweep => "sweep", SWEEP;
     Loft => "loft", LOFT;
+    Helix => "helix", HELIX;
+    Draft => "draft", DRAFT;
+    VariableFillet => "variable_fillet", VARIABLE_FILLET;
+    Thicken => "thicken", THICKEN;
+    OffsetFace => "offset_face", OFFSET_FACE;
+    Thread => "thread", THREAD;
+    Emboss => "emboss", EMBOSS;
     Split => "split", SPLIT;
     Transform => "transform", TRANSFORM;
     DeleteBody => "delete_body", DELETE_BODY;
@@ -765,13 +785,23 @@ static HOLE: FeatureDef = FeatureDef {
             &[
                 opt(
                     "through_all",
-                    "Past everything it meets, one way only: a wall on the other side of the sketch stays.",
+                    "Past everything it meets, one way unless both_sides is set.",
                 ),
                 opt("blind", "A depth from the mouth."),
                 opt("up_to_face", "As far as a face or plane."),
             ],
             "How deep it goes.",
         ),
+        switch(
+            "both_sides",
+            "Both sides",
+            "Goes through everything on both sides of where it starts, as from a sketch in the middle of a part. Without it, a start in the open between two walls goes one way only.",
+        )
+        .when(&[
+            is("extent", &["through_all"]),
+            is("mouth", &["simple"]),
+        ])
+        .later(),
         length(
             "depth",
             "Depth",
@@ -1023,7 +1053,7 @@ static BOOLEAN: FeatureDef = FeatureDef {
             &[RefKind::Body, RefKind::Component, RefKind::Part],
             1,
             None,
-            "The bodies to combine with it. A component of the rocket stands for its shape where it sits in the rocket: x runs aft from the nose tip along the axis, so draw what it is to meet there. Another part stands for its shape at its own default values, laid over this part's coordinates.",
+            "The bodies to combine with it. A component of the rocket stands for its shape where it sits in the rocket: x runs aft from the nose tip along the axis, so draw what it is to meet there. Another part, or an imported body by its id, stands for its shape laid over this part's coordinates: a part at its own default values, a body where its file has it.",
         ),
         switch(
             "keep_tools",

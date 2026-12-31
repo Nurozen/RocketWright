@@ -158,6 +158,7 @@ export const RESULT_SCHEMAS: { [M in RpcMethod]: S } = {
   "part.measure": reg("tools/part_measure.output"),
   "part.names": reg("tools/part_names.output"),
   "part.importBody": reg("tools/part_import_body.output"),
+  "part.sketch": obj({ part: str, feature: str, solved: jsonObject }),
   "part.help": reg("tools/part_help.output"),
   "part.draft": empty,
   "snapshot.list": obj({ snapshots: { type: "array", items: obj({ id: str, ts: str, thread: { type: ["string", "null"] }, step: { type: ["integer", "null"] } }, ["id", "ts"]) } }),

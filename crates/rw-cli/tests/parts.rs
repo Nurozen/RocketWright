@@ -387,6 +387,59 @@ fn numbers_of_a_part_are_in_mm_everywhere() {
     assert!(o.contains("distance = params.height (20)"), "{o}");
 }
 
+/// A cosmetic thread is in no file, so both commands that give the part away
+/// say what is still to be cut.
+#[test]
+fn a_thread_that_is_not_in_the_shape_is_told() {
+    let p = project_with_tube();
+    let ops = r#"[{"op":"add_feature","name":"Screwed","feature":{"kind":"thread",
+        "face":{"face":"wall · side"},"size":"M20","style":"cosmetic"}}]"#;
+    rw_ok(&p.0, &["part", "edit", "tube", ops]);
+    let words = "M20 thread on a rod, pitch 1 mm, 10 mm long; not in the shape, to be cut";
+    let o = said(&rw_ok(&p.0, &["part", "get", "tube", "--outline"]));
+    assert!(o.contains(words), "{o}");
+    let args = ["export", "stl", "exports/t.stl", "--part", "tube"];
+    let o = said(&rw_ok(&p.0, &args));
+    assert!(o.contains(&format!("Screwed: {words}")), "{o}");
+}
+
+/// A project another CAD version built: `part build` compares, says what is not
+/// the same, and leaves every file as it was.
+#[test]
+fn parts_of_another_cad_version_are_compared_by_a_build() {
+    let p = project_with_tube();
+    let path = p.0.join("parts/parts.lock.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let pin = text.lines().find(|l| l.starts_with("pin = ")).unwrap();
+    std::fs::write(&path, text.replace(pin, "pin = \"v0.1.0@old\"")).unwrap();
+    let before = sources(&p);
+    let o = said(&rw_ok(&p.0, &["part", "list"]));
+    assert!(
+        o.contains("tube: built with v0.1.0@old, now ") && o.contains("not compared"),
+        "{o}"
+    );
+    let o = said(&rw_ok(&p.0, &["part", "build"]));
+    assert!(o.contains("makes the same of it"), "{o}");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(
+        &path,
+        text.replace("names = { count = ", "names = { count = 9"),
+    )
+    .unwrap();
+    let before_too = sources(&p);
+    let o = said(&rw_ok(&p.0, &["part", "build"]));
+    assert!(
+        o.contains("something else of it") && o.contains("\n  "),
+        "{o}"
+    );
+    assert!(
+        o.contains("names of faces, edges and corners, were 9"),
+        "{o}"
+    );
+    assert_eq!(sources(&p), before_too);
+    assert_ne!(before, before_too);
+}
+
 /// `rw export --help` is true of a custom part too.
 #[test]
 fn the_help_of_export_has_the_defaults_of_a_part() {
@@ -865,7 +918,12 @@ fn the_app_follows_an_agents_turn_and_can_go_back_before_it() {
     );
 
     let listed = s.rpc.result("tools/list", json!({})).to_string();
-    for name in ["part_draft", "snapshot_list", "snapshot_restore"] {
+    for name in [
+        "part_draft",
+        "part_sketch",
+        "snapshot_list",
+        "snapshot_restore",
+    ] {
         assert!(!listed.contains(name), "{name} is listed");
         let call = json!({"name": name, "arguments": {}, "_meta": agent});
         let e = s.rpc.call("tools/call", call);

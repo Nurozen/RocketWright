@@ -21,7 +21,7 @@ use rw_part::worker::{BodyFile, BodyRead, Call, Output, ReadBody};
 use super::read::{DIGITS, body, mm};
 use super::{Missing, Session, Task, bad_answer, err, unavailable, used_bodies, with_hint};
 use crate::cad::cache::PartCache;
-use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService};
+use crate::cad::{CadError, CadErrorCode, CadRole, CadService};
 use crate::store::TomlStore;
 
 /// The largest file that is taken in. It is kept with every step of the history
@@ -44,8 +44,10 @@ impl Reading {
         role: CadRole,
         cache: &PartCache,
     ) -> Result<(), CadError> {
+        let bytes: Arc<[u8]> = self.text.into();
+        cache.hold(std::iter::once((&self.file, bytes.clone())));
         let call = Call::ReadBody(Box::new(ReadBody { file: self.file }));
-        let request = CadRequest::new(role, call).with_payload(self.text.as_bytes().to_vec());
+        let request = cache.request(role, call)?;
         match cad.call(request) {
             Ok(a) => cache.keep_answer(&self.asked, Arc::new(a)),
             Err(e) if unavailable(&e) => return Err(e),

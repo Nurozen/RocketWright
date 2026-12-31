@@ -6,6 +6,7 @@
 mod assembly;
 mod bodies;
 mod commands;
+mod fonts;
 mod looks;
 mod mounts;
 mod pictures;
@@ -14,8 +15,10 @@ mod placed;
 mod real;
 mod rocket;
 mod shapes;
+mod sketch;
 mod solids;
 mod told;
+mod upgrade;
 
 #[path = "../../bin/double/quiet.rs"]
 mod quiet;
@@ -40,6 +43,7 @@ use super::*;
 use crate::cad::{CadAnswer, CadRequest};
 use crate::journal::{Point, on_point};
 use crate::layout;
+use crate::library::{Library, manifest_lib};
 use crate::testutil::{TempDir, fixture_project, wait_until};
 
 type Hook = Box<dyn FnMut(&BuildPart) -> Option<CadErrorCode> + Send>;
@@ -124,8 +128,8 @@ impl CadService for Fake {
         if self.gone.load(Ordering::SeqCst) {
             return Err(CadError::new(CadErrorCode::Unavailable, "no worker"));
         }
-        // As the worker does: the files a request is about come with it.
-        request.call.split(&request.payload).unwrap();
+        // Every request has with it the files it names, whoever sends it.
+        (request.call.split(&request.payload)).unwrap_or_else(|e| panic!("{e}"));
         let b = match request.call {
             Call::BuildPart(b) => b,
             other => {
@@ -359,7 +363,10 @@ fn hand_edit(d: &TempDir, s: &mut Session, id: &str, text: &str) {
 fn assert_true(d: &TempDir, s: &Session) {
     let files = disk(d);
     assert_eq!(files, s.known);
-    let store = TomlStore::load(files).unwrap();
+    let mut store = TomlStore::load(files).unwrap();
+    let lib = layout::read_project(d.path()).unwrap().lib;
+    let lib = Library::load(&lib, manifest_lib(store.sources()));
+    store.set_fonts(lib.fonts);
     assert_eq!(refreshed(&store, &|_| false), None, "a header is behind");
     assert_eq!(store.lock(), s.store.lock());
 }
@@ -845,7 +852,7 @@ fn opening_after_a_pin_change_keeps_what_the_new_kernel_agrees_with() {
     assert_eq!(e.code, ApiErrorCode::NotFound);
     s.fill_parts().unwrap();
     match &s.part_states()["a"] {
-        PartState::Differs(row) => assert_eq!(row.volume, 21.21e-9),
+        PartState::Differs(r) => assert_eq!(r.row.as_ref().unwrap().volume, 21.21e-9),
         other => panic!("{other:?}"),
     }
     assert_eq!((disk(&d), steps(&s)), was, "reported, not written");

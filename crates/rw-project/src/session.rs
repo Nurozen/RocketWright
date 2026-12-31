@@ -738,6 +738,7 @@ impl Session {
             Command::PartPlace(i) => Response::PartPlace(self.part_place(i, ctx)?),
             Command::PartMeasure(i) => Response::PartMeasure(self.part_measure(i)?),
             Command::PartImportBody(i) => Response::PartImportBody(self.part_import_body(i, ctx)?),
+            Command::PartSketch(i) => Response::PartSketch(self.part_sketch(i)?),
             Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
             Command::PartBuild(_) => {
                 self.require_writable()?;
@@ -1268,7 +1269,6 @@ impl Session {
             parts: rules,
             edited,
         } = options;
-        self.parts.hold(&next);
         let mut model = self.evaluate(&next, &EvalOptions::default());
         let mut warnings =
             self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
@@ -1520,7 +1520,9 @@ impl Session {
         step: Option<(&CallCtx, String)>,
         was: Option<&TomlStore>,
     ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
-        self.parts.hold(&self.store);
+        let mut store = std::mem::take(&mut self.store);
+        self.give_files(&mut store);
+        self.store = store;
         let lock = self.refreshed(&self.store);
         let Some(lock) = lock else {
             self.model = self.evaluate(&self.store, &EvalOptions::default());
@@ -1797,8 +1799,8 @@ impl Session {
         if !dry_run {
             self.library = Library::load(&disk.lib, manifest_lib(self.store.sources()));
             self.lib_hashes = lib_hash_map(&disk.lib);
-            self.model = self.evaluate(&self.store, &EvalOptions::default());
-            self.report = self.check(&self.model, &self.known);
+            // A font that is used from now on changes what a part is made from.
+            self.take_in(Some((ctx, "Record library hashes".into())), None)?;
         }
         Ok(out)
     }
@@ -2083,7 +2085,7 @@ pub use parts::{
     EditInfo, PartFiller, PartPicture, PartState, Preflight, RocketLook, RocketPicture, Scene,
     asked_for_something_else, builds_parts, edit_part_shared, execute_answered,
     execute_json_shared, execute_shared, fill_parts_shared, part_help, part_picture_shared,
-    part_preview_shared, rocket_look_shared,
+    part_preview_shared, part_sketch_shared, rocket_look_shared,
 };
 pub use runs_cmd::{OR_STATIC_KEYS, schema_get};
 

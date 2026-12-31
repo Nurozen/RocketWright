@@ -325,7 +325,12 @@ fn exit_for_tests(var: &str, tool: &str) {
 
 /// Commands of the desktop app that are no agent's: they are in no
 /// `tools/list`, and a call Lecturn proxied finds them unknown.
-const APP_COMMANDS: &[&str] = &["part_draft", "snapshot_list", "snapshot_restore"];
+const APP_COMMANDS: &[&str] = &[
+    "part_draft",
+    "part_sketch",
+    "snapshot_list",
+    "snapshot_restore",
+];
 
 /// One connection's handler.
 #[derive(Clone)]

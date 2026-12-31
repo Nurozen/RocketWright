@@ -16,6 +16,7 @@ use crate::place::*;
 use crate::render::RenderResult;
 use crate::run::JobInfo;
 use crate::scene::*;
+use crate::sketch::*;
 use crate::tools::*;
 
 /// Where a command came from.
@@ -280,6 +281,8 @@ commands! {
         "Edit a custom part with a batch of ops, all or none (rw part edit).";
     PartMeasure = "part_measure" (PartMeasureIn) -> PartMeasureOut, mcp: true, ToolHints::READ, Approval::Never,
         "Distances, angles, sizes and mass of a custom part (rw part measure).";
+    PartSketch = "part_sketch" (PartSketchIn) -> PartSketchOut, mcp: false, ToolHints::READ, Approval::Never,
+        "How a sketch of a custom part solves, also while something in it is dragged; the app's, for no agent.";
     PartRender = "part_render" (PartRenderIn) -> PartRenderOut, mcp: true, ToolHints::ACT, Approval::Never,
         "Draw a custom part to an image, whole or cut open (rw part render).";
     PartPlace = "part_place" (PartPlaceIn) -> PartPlaceOut, mcp: true, ToolHints::MUTATE, Approval::Never,

@@ -28,6 +28,11 @@
             3.979057,
             3.979057
           ]
+        },
+        "upgrade": {
+          "built_with": "v0.76.0@0123456789abcdef",
+          "now": "v0.77.0@9f5429a56d39794717010ffa9141cbd9dfb0bf26",
+          "result": "agrees"
         }
       }
     ],

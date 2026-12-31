@@ -18,21 +18,18 @@ use rw_part::worker::{
 };
 use solidcraft_sketch::{
     ConstraintKind, CurveKind, LinkGeom, Nurbs, Sketch, SketchError, TextAlign, TextStyle,
-    solve_after_value_edit, text_geometry_styled,
+    solve_after_value_edit,
 };
 
 use crate::drag::{self, Thing};
 use crate::fault::{Code, Fault};
 use crate::flat::{joined, segment};
+use crate::fonts;
 use crate::place::Frame;
 use crate::regions;
 use crate::vector::vec2;
 
 pub type P2 = [f64; 2];
-
-/// The one font the kernel carries. Any other would be a file, which the
-/// worker is not sent.
-pub const BUILT_IN_FONT: &str = "Liberation Sans";
 
 /// Lengths and positions closer than this are one, in millimetres: what the
 /// solver's own answers are good to.
@@ -105,6 +102,8 @@ pub struct Outside {
     pub projections: BTreeMap<String, Projection>,
     /// Where the curve of a `pierce` passes the plane, by the constraint's id.
     pub pierced: BTreeMap<String, P2>,
+    /// The digests of the font files its texts may name ([`crate::fonts`]).
+    pub fonts: BTreeMap<String, String>,
 }
 
 /// A curve of a solved sketch, for features that point at it.
@@ -219,7 +218,12 @@ impl Work {
                 self.point(&e.id, *at, false)?;
             }
         }
-        for e in &from.entities {
+        // So may what is projected, whose ends are points too.
+        let projected = |e: &&doc::Entity| matches!(e.geometry, Geometry::Projected { .. });
+        for e in from.entities.iter().filter(projected) {
+            self.curve(e)?;
+        }
+        for e in from.entities.iter().filter(|e| !projected(e)) {
             self.curve(e)?;
         }
         for c in &from.constraints {
@@ -873,10 +877,6 @@ impl Work {
             else {
                 continue;
             };
-            if font != BUILT_IN_FONT {
-                let what = format!("the font `{font}` is not available to the CAD worker");
-                return Err(Fault::unsupported(what));
-            }
             let p = self.p(at)?;
             let height = value(&format!("entities/{n}/height"))?;
             let turn = value(&format!("entities/{n}/turn"))?;
@@ -892,8 +892,9 @@ impl Work {
             };
             let at = self.sk.points[p].pos;
             let turn = turn.to_radians();
-            let geom = text_geometry_styled(None, text, at, height, turn, &style, None);
-            for (k, g) in geom.map_err(wrong)?.iter().enumerate() {
+            let files = &self.outside.fonts;
+            let geom = fonts::outlines(font, files, text, at, (height, turn), &style)?;
+            for (k, g) in geom.iter().enumerate() {
                 self.outline(&format!("{}.{}", e.id, k + 1), g, e.construction, false)?;
             }
         }
@@ -1067,6 +1068,7 @@ struct Grab {
     from: Option<P2>,
     thing: Option<Thing>,
     at: P2,
+    blocked: Option<drag::Blocked>,
 }
 
 /// A solved sketch that stays, so that each frame of a drag goes on from the
@@ -1114,6 +1116,31 @@ impl Sketcher {
         })
     }
 
+    /// How `from` stands, without its regions and texts.
+    ///
+    /// # Errors
+    /// As for [`Sketcher::new`].
+    pub(crate) fn look(
+        from: &doc::Sketch,
+        outside: &Outside,
+        value: &dyn Fn(&str) -> Result<f64, Fault>,
+    ) -> Result<SketchState, Fault> {
+        Ok(Work::new(from, outside, value)?.settle().state)
+    }
+
+    /// The solver's sketch, as it solved.
+    pub(crate) fn sketch(&self) -> &Sketch {
+        &self.rest
+    }
+
+    pub(crate) fn state(&self) -> &SketchState {
+        &self.solved.state
+    }
+
+    pub(crate) fn solved(self) -> SketchSolved {
+        self.solved
+    }
+
     /// The sketch at rest. It ends a drag.
     pub fn at_rest(&mut self) -> SketchSolved {
         self.grab = None;
@@ -1132,7 +1159,8 @@ impl Sketcher {
         };
         let mut more = false;
         if let Some(thing) = grab.thing {
-            let got = drag::drag(&mut self.work.sk, thing, vec2(grab.at), vec2(to.to));
+            let (at, to) = (vec2(grab.at), vec2(to.to));
+            let got = drag::drag(&mut self.work.sk, thing, at, to, &mut grab.blocked);
             grab.at = got.at.into();
             more = got.more;
         }
@@ -1199,6 +1227,7 @@ impl Sketcher {
             from: to.from,
             thing: thing.filter(|_| moves),
             at: own.or(to.from).unwrap_or(to.to),
+            blocked: None,
         })
     }
 }

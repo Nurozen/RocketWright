@@ -17,13 +17,14 @@ use rw_api::{ApiError, ApiErrorCode, CallCtx, MutationOut, Origin, STEP_FILL};
 use rw_model::parts::{self, Rocket};
 use rw_model::{EvalPart, PartRow, PartStatus};
 use rw_part::document::path_of;
-use rw_part::worker::BuildPart;
+use rw_part::worker::{BuildPart, PartBuilt};
 
-use super::settle::{Kernel, Wanted, agree, no_such_face, request, row};
+use super::settle::{Kernel, Wanted, no_such_face, request, row};
+use super::upgrade::{Rebuilt, explained};
 use super::{BuildTicket, Missing, PartRules, Session, SharedSession, Task, err, unavailable};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadRole, CadService};
-use crate::session::{CommitOptions, SessionEvent, URI_CHECK};
+use crate::session::{CommitOptions, SessionEvent, URI_CHECK, URI_MODEL};
 
 /// Builds pending parts in the background. It ends with the session.
 pub struct PartFiller {
@@ -129,9 +130,7 @@ fn fill(
             Job::Compare(c) => {
                 let Some(found) = c.run() else { return Ok(()) };
                 with(&mut |s| {
-                    if let Some(row) = found.clone() {
-                        s.parts.differs.insert(row.key.clone(), row);
-                    }
+                    s.look_taken(&c, found.clone());
                     Ok(next(s, None))
                 })?
             }
@@ -154,28 +153,47 @@ fn fill(
 }
 
 impl Comparison {
-    /// The row this kernel makes, if it is another one. `None` when there is
+    /// What this kernel makes, if that is something else. `None` when there is
     /// no worker to ask.
-    fn run(&self) -> Option<Option<PartRow>> {
+    fn run(&self) -> Option<Option<Rebuilt>> {
         let kernel = Kernel {
             cache: &self.cache,
             pin: self.cad.kernel_pin(),
             worker: Some((self.cad.as_ref(), CadRole::Batch)),
         };
         let build = self.request.key.clone();
-        let built = match kernel.get(self.request.clone()) {
-            Ok(b) => b,
+        let found = match kernel.get(self.request.clone()) {
+            Ok(Some(b)) => self.compared(&b, kernel.pin),
+            Ok(None) => return None,
             Err(e) if unavailable(&e) => return None,
-            Err(_) => None,
+            // The part it was is still in the project, and may be in the
+            // rocket: that nobody can make it here any more has to be said.
+            Err(e) => Some(Rebuilt {
+                row: None,
+                changes: vec![e.to_string()],
+            }),
         };
         self.cache.confirm(&build);
-        let row = built.and_then(|b| {
-            let inputs = self.held.inputs.clone();
-            let part = &self.request.part;
-            let doc = rw_part::document::parse(&path_of(&part.id), &part.document).ok();
-            row(self.held.key.clone(), kernel.pin, inputs, &b, doc.as_ref())
-        });
-        Some(row.filter(|r| !agree(r, &self.held)))
+        Some(found)
+    }
+
+    fn compared(&self, now: &PartBuilt, pin: &str) -> Option<Rebuilt> {
+        let part = &self.request.part;
+        let doc = rw_part::document::parse(&path_of(&part.id), &part.document).ok();
+        let (key, inputs) = (self.held.key.clone(), self.held.inputs.clone());
+        let Some(row) = row(key, pin, inputs, now, doc.as_ref()) else {
+            return Some(Rebuilt {
+                row: None,
+                changes: vec!["it measures something that is not a number".to_owned()],
+            });
+        };
+        let was = parts::build_key(&self.held.key, &self.held.pin);
+        let was = self.cache.get(&was);
+        let changes = explained((&self.held, &row), was.as_deref(), now, doc.as_ref());
+        (!changes.is_empty()).then_some(Rebuilt {
+            row: Some(row),
+            changes,
+        })
     }
 }
 
@@ -190,6 +208,19 @@ impl Session {
     /// Without a worker they stay pending, which is no error.
     pub fn fill_parts(&mut self) -> Result<(), ApiError> {
         fill(false, |step| step(self))
+    }
+
+    /// Keeps what a comparison found, and tells whoever shows the parts: an
+    /// agreement is news too, for a report that says a part is not looked at.
+    fn look_taken(&mut self, c: &Comparison, found: Option<Rebuilt>) {
+        if let Some(r) = found {
+            self.parts.differs.insert(c.held.key.clone(), r);
+        }
+        self.emit(SessionEvent {
+            uris: vec![URI_MODEL],
+            origin: Origin::Watcher,
+            step: None,
+        });
     }
 
     /// The next part to build, or to compare. `last` is the use just built and
@@ -368,8 +399,16 @@ impl Session {
         let rows: BTreeMap<String, String> = (rocket.uses(lock).into_iter())
             .filter(|(_, used)| used.document == id)
             .filter_map(|(name, used)| Some((name, rocket.part(lock, &used).0.row?.key)))
-            .filter(|(_, key)| self.parts.differs.contains_key(key))
+            .filter(|(_, key)| self.parts.differs.get(key).is_some_and(|r| r.row.is_some()))
             .collect();
+        if rows.is_empty() && self.cannot_build(id) {
+            return Err(err(
+                ApiErrorCode::NotFound,
+                format!(
+                    "this CAD version cannot build `{id}`, so there are no new numbers to take"
+                ),
+            ));
+        }
         if rows.is_empty() {
             return Err(err(
                 ApiErrorCode::NotFound,

@@ -1,5 +1,5 @@
 //! The project library (M1.25b, R2.1): `lib/components`, `lib/materials`,
-//! and `lib/motors`, each file pinned by a sha256 in `rocketwright.toml
+//! `lib/motors`, and `lib/fonts`, each file pinned by a sha256 in `rocketwright.toml
 //! [lib]`.
 //!
 //! - A recorded hash that does not match the file, or a recorded file that is
@@ -8,6 +8,8 @@
 //!   (warning); it is used.
 //! - Materials from library files merge into evaluation as defaults: a
 //!   `[materials.<id>]` in the project's own sources wins.
+//! - A font is what a text of a custom part may name; the CAD worker is sent
+//!   its bytes and sees no other font of this machine.
 //! - Component presets and motors are searchable (`rw lib search|show`,
 //!   `library_search`); they are not part of the tree until a component is
 //!   added from one.
@@ -15,6 +17,7 @@
 //! (Named `library` because `lib.rs` is the crate root.)
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use rw_api::{FacetCount, LibItem, LibKind, LibraryFacets, LibrarySearchIn, LibrarySearchOut};
 use rw_model::diag::{self, Diagnostic};
@@ -22,9 +25,10 @@ use rw_model::patch::main_rocket_path;
 use rw_model::source::parse_source;
 use rw_model::{LibManifest, RocketDoc, SourceDoc, SourceSet};
 use rw_motor::{MotorSource, ThrustCurve};
+use rw_part::worker::BodyFile;
 use serde_json::{Value, json};
 
-use crate::layout::{LIB_MOTORS, sha256_hex};
+use crate::layout::{LIB_FONTS, LIB_MOTORS, sha256_hex};
 
 /// Hash state of one library file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,10 +63,23 @@ impl LibFile {
     }
 }
 
+/// A font file, for the texts of custom parts.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Font {
+    /// What a text calls it, which is its path, and its digest.
+    pub file: BodyFile,
+    pub bytes: Arc<[u8]>,
+}
+
+/// The fonts a text may name, by path.
+pub type Fonts = Arc<BTreeMap<String, Font>>;
+
 /// The loaded library and its diagnostics.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Library {
     pub files: Vec<LibFile>,
+    /// The font files that are used ([`LibFile::usable`]).
+    pub fonts: Fonts,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -71,6 +88,8 @@ fn kind_of(path: &str) -> LibKind {
         LibKind::Component
     } else if path.starts_with("lib/materials/") {
         LibKind::Material
+    } else if path.starts_with(LIB_FONTS) {
+        LibKind::Font
     } else {
         LibKind::Motor
     }
@@ -321,6 +340,7 @@ impl Library {
             })
             .unwrap_or_default();
         let mut out = Library::default();
+        let mut fonts = BTreeMap::new();
         for (path, bytes) in lib {
             let sha = sha256_hex(bytes);
             let hash = match recorded.get(path.as_str()) {
@@ -345,6 +365,25 @@ impl Library {
                 }
             };
             let kind = kind_of(path);
+            if kind == LibKind::Font {
+                if hash != LibHash::Mismatch {
+                    let font = Font {
+                        file: BodyFile::new(path, bytes),
+                        bytes: bytes.as_slice().into(),
+                    };
+                    fonts.insert(path.clone(), font);
+                }
+                out.files.push(LibFile {
+                    path: path.clone(),
+                    kind,
+                    sha256: sha,
+                    hash,
+                    doc: None,
+                    motor: None,
+                    curves: Vec::new(),
+                });
+                continue;
+            }
             let text = String::from_utf8_lossy(bytes);
             let mut curves = Vec::new();
             let (doc, motor) = if path.starts_with(LIB_MOTORS) {
@@ -393,6 +432,7 @@ impl Library {
                 ));
             }
         }
+        out.fonts = Arc::new(fonts);
         out
     }
 
@@ -500,6 +540,17 @@ impl Library {
                         data: serde_json::to_value(m).unwrap_or(Value::Null),
                     });
                 }
+            } else if f.kind == LibKind::Font {
+                let name = f.path.rsplit('/').next().unwrap_or(&f.path);
+                out.push(LibItem {
+                    id: format!("lib:{}", f.path),
+                    kind: LibKind::Font,
+                    name: name.rsplit_once('.').map_or(name, |(s, _)| s).to_owned(),
+                    source,
+                    sha256: Some(f.sha256.clone()),
+                    // As a text of a sketch writes it.
+                    data: json!({ "font": f.path }),
+                });
             } else if f.kind == LibKind::Motor {
                 let data = f.motor.clone().unwrap_or(Value::Null);
                 let stem = f
@@ -674,6 +725,26 @@ mod tests {
             "lib:lib/materials/woods.rw.toml#birch"
         );
         assert!(l.show("lib:nope").is_none());
+    }
+
+    #[test]
+    fn fonts_are_listed_and_used_while_they_are_what_was_recorded() {
+        let files = lib(&[("lib/fonts/A.ttf", "a"), ("lib/fonts/B.otf", "b")]);
+        let mut m = LibManifest::default();
+        m.sha256.insert("lib/fonts/B.otf".into(), "00".repeat(32));
+        let l = Library::load(&files, Some(&m));
+        assert_eq!(l.fonts.keys().collect::<Vec<_>>(), ["lib/fonts/A.ttf"]);
+        let a = &l.fonts["lib/fonts/A.ttf"];
+        assert_eq!(a.file, BodyFile::new("lib/fonts/A.ttf", b"a"));
+        assert_eq!(&*a.bytes, b"a");
+        let found = l.search(None, Some(LibKind::Font), None);
+        assert_eq!(found.len(), 2);
+        assert_eq!(
+            (found[0].name.as_str(), found[0].data["font"].as_str()),
+            ("A", Some("lib/fonts/A.ttf"))
+        );
+        assert_eq!(l.hashes().len(), 2);
+        assert!(l.search(None, Some(LibKind::Motor), None).is_empty());
     }
 
     fn search(l: &Library, v: Value) -> LibrarySearchOut {

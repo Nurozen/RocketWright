@@ -67,7 +67,8 @@
         "component",
         "material",
         "preset",
-        "motor"
+        "motor",
+        "font"
       ]
     },
     "LibraryFacets": {

@@ -14,13 +14,14 @@ use rw_part::document::{
     Feature, FeatureKind as Kind, FieldType, FieldValue, PartDoc, QuantityKind, RefKind, Reference,
 };
 use rw_part::mesh::MeshFile;
-use rw_part::worker::{Candidate, ComponentShape};
+use rw_part::worker::{Candidate, ComponentShape, ThreadReport};
 use serde_json::{Map, Value};
 use solidcraft_doc as kdoc;
 use solidcraft_doc::persistent_name::{Base, FaceName, Role};
 use solidcraft_doc::{Document, FeatureKind, Model, ModelState, Touching};
 
 use crate::fault::{Code, Fault, each};
+use crate::finishing;
 use crate::label::{self, Says};
 use crate::names::{History, Index};
 use crate::outside::Given;
@@ -62,6 +63,8 @@ pub struct Built {
     pub outcomes: Vec<Outcome>,
     /// One for every sketch the solver ran on.
     pub sketches: Vec<SketchReport>,
+    /// Every thread, cut or only told of, by its feature.
+    pub threads: BTreeMap<String, ThreadReport>,
     /// The new `[record]` of every feature that needs one, by id.
     pub records: BTreeMap<String, Map<String, Value>>,
     pub warnings: Vec<Warning>,
@@ -90,6 +93,7 @@ struct Builder<'a> {
     measured: Vec<Measured>,
     status: BTreeMap<String, Status>,
     sketches: Vec<SketchReport>,
+    threads: BTreeMap<String, ThreadReport>,
     records: BTreeMap<String, Map<String, Value>>,
     warnings: Vec<Warning>,
 }
@@ -132,6 +136,7 @@ pub fn build_with(
         measured: Vec::new(),
         status: BTreeMap::new(),
         sketches: Vec::new(),
+        threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
     };
@@ -229,6 +234,7 @@ impl Builder<'_> {
             outcomes,
             titles: self.titles(),
             sketches: self.sketches,
+            threads: self.threads,
             records: self.records,
             warnings: self.warnings,
             state: self.state,
@@ -283,6 +289,14 @@ impl Builder<'_> {
                 let m = mate_frame(&fields, &self.scene())?;
                 self.made.frames.insert(f.id.clone(), m);
                 self.mate_frames.insert(f.id.clone(), m);
+                Ok(())
+            }
+            Kind::Thread => {
+                let (plan, report) = finishing::thread(&fields, &self.scene())?;
+                if let Some(plan) = plan {
+                    self.solid(&fields, plan)?;
+                }
+                self.threads.insert(f.id.clone(), report);
                 Ok(())
             }
             _ => match solids::plan(&fields, &self.scene())? {
@@ -411,7 +425,9 @@ impl Builder<'_> {
         let imports: Vec<u64> = plan.imports.iter().map(|(n, _)| *n).collect();
         let added: Vec<u64> = (plan.helpers.iter().map(|(n, _)| *n))
             .chain(imports.iter().copied())
+            .chain(plan.sheet.iter().map(|s| s.number))
             .chain([f.number])
+            .chain(plan.sheet.iter().map(|s| s.gone))
             .collect();
         let made = self.try_solid(f, plan);
         if made.is_err() {
@@ -465,7 +481,10 @@ impl Builder<'_> {
             let own = own.ok_or_else(|| Fault::kernel("the hole's points are not there"))?;
             points.flip = dot(from_vec3(own), way) < 0.0;
         }
-        if matches!(f.feature.kind, Kind::Fillet | Kind::Chamfer) {
+        if matches!(
+            f.feature.kind,
+            Kind::Fillet | Kind::VariableFillet | Kind::Chamfer
+        ) {
             let edges = self.index.edges_by_kernel_name(&self.state);
             self.history.rounded.insert(f.number, edges);
         }
@@ -479,6 +498,22 @@ impl Builder<'_> {
         if let Some(s) = plan.sections {
             self.history.sections.insert(f.number, s);
         }
+        let mut gone = None;
+        if let Some(s) = plan.sheet {
+            let mut sheet = feature(s.number, title, s.kind);
+            sheet.body_names = vec![s.name.clone()];
+            sheet.face_names = s.faces;
+            self.insert(sheet)?;
+            let bodies = vec![s.name.into()];
+            let body_features = Vec::new();
+            gone = Some((
+                s.gone,
+                FeatureKind::Remove {
+                    bodies,
+                    body_features,
+                },
+            ));
+        }
         let mut own = feature(f.number, title, kind);
         own.participants = plan.participants;
         own.face_names = plan.faces;
@@ -487,6 +522,10 @@ impl Builder<'_> {
             own.edge_names.push(e.name);
         }
         self.insert(own)?;
+        if let Some((n, kind)) = gone {
+            self.insert(feature(n, title, kind))?;
+        }
+        let old = self.state.clone();
         self.evaluate()?;
         if let Some(side) = &plan.first_side {
             let wrong = solids::lies_wrong(side, &self.scene())?;
@@ -508,6 +547,9 @@ impl Builder<'_> {
         // What is brought in and moved is counted before: it is not one more.
         told.copy &= before.is_none();
         trust::check(&told, before.as_deref().unwrap_or(&self.measured), &after)?;
+        if let Some(proof) = &plan.proof {
+            finishing::prove(proof, &old, &self.scene())?;
+        }
         let front = match &plan.divide {
             Some(d) => self.front(d, &after)?,
             None => None,
@@ -767,7 +809,10 @@ fn surroundings(
         frame = frame.flipped();
     }
     frame = frame.spun(f.number("turn"));
-    let mut outside = Outside::default();
+    let mut outside = Outside {
+        fonts: (scene.components.map(Components::fonts).cloned()).unwrap_or_default(),
+        ..Outside::default()
+    };
     each(&content.entities, |e| {
         if let Geometry::Projected { from } = &e.geometry {
             let seen = scene.project(from, &frame)?;
@@ -837,6 +882,7 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
         measured: Vec::new(),
         status: BTreeMap::new(),
         sketches: Vec::new(),
+        threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
     };
@@ -858,8 +904,12 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
 fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
     Asked {
         kind: f.feature.kind,
-        operation: f.choice("operation"),
-        size: ["radius", "distance", "second_distance"]
+        operation: match f.choice("effect") {
+            "raise" => "add",
+            "engrave" => "remove",
+            _ => f.choice("operation"),
+        },
+        size: ["radius", "end_radius", "distance", "second_distance"]
             .map(|n| f.number(n))
             .into_iter()
             .fold(0.0, f64::max),
@@ -872,6 +922,7 @@ fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
         copy: f.flag("copy"),
         bodies: f.feature.references("bodies").len(),
         inside: f.choice("side") == "inside",
+        outward: (f.feature.kind == Kind::OffsetFace).then(|| f.number("distance") > 0.0),
     }
 }
 

@@ -24,6 +24,7 @@ mod part;
 mod serve;
 mod sketch;
 mod solids;
+mod tools;
 mod typed;
 
 pub use body::{BodyFile, BodyRead, ReadBody};
@@ -35,7 +36,7 @@ pub use part::{
     Axes, BodyMesh, BodyReport, BuildPart, Candidate, ExportPart, ExportedPart, FeatureReport,
     FeatureStatus, LostReference, MESH_CHORD_MM, MadeWith, MeasurePart, Measurement, Named,
     PICK_MM, PartBuilt, PartExported, PartFormat, PartSource, PartSummary, PartWarning, PickPart,
-    Picked, Round, Target,
+    Picked, Round, Target, ThreadReport,
 };
 pub use serve::{Answer, Identity, serve};
 pub use sketch::{
@@ -47,6 +48,7 @@ pub use solids::{
     OpeningEnd, PIN_GAP_MM, PlacedSolid, SolidAnswer, SolidAsk, SolidScene, SolidSource,
     SolidsChecked, SolidsExported, ThinWall,
 };
+pub use tools::{ApplySketchTool, PatternRow, SketchChanged, SketchTool};
 pub use typed::{
     BuildShape, ComponentShape, ComponentSolid, FaceFrame, Motion, PROGRAM_VERSION, ProgramPoint,
     ProgramSeg, STAY, ShapeBuilt, SolidOp, SolidProgram,
@@ -56,7 +58,7 @@ use serde::{Deserialize, Serialize};
 
 /// Version of everything in this module except [`Hello`] and [`HelloReply`],
 /// whose shape must not change: they are how two versions find out they differ.
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 8;
 
 /// The only environment variables a worker keeps. The kernel's libraries read
 /// theirs (thread counts, tuning switches), and a part must not depend on whose
@@ -185,6 +187,10 @@ pub enum Call {
     /// answer; one that names something it does not have is a
     /// [`CadErrorCode::BadRequest`].
     SolveSketch(Box<SolveSketch>),
+    /// Answers [`Output::SketchChanged`]: a sketch with something drawn in it, or
+    /// changed by a tool. What the tool cannot do is a
+    /// [`CadErrorCode::BadRequest`] in words for the person who asked.
+    ApplySketchTool(Box<ApplySketchTool>),
     /// Answers [`Output::BodyRead`]: what is in a STEP file. One without a closed
     /// solid, or with a solid that is not sound, is a
     /// [`CadErrorCode::BadRequest`].
@@ -212,6 +218,7 @@ impl Call {
             Call::CheckSolids(_) => "check_solids",
             Call::ExportSolids(_) => "export_solids",
             Call::SolveSketch(_) => "solve_sketch",
+            Call::ApplySketchTool(_) => "apply_sketch_tool",
             Call::ReadBody(_) => "read_body",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
@@ -294,6 +301,7 @@ pub enum Output {
     /// Its payload is the file.
     SolidsExported(SolidsExported),
     SketchSolved(Box<SketchSolved>),
+    SketchChanged(Box<SketchChanged>),
     BodyRead(Box<BodyRead>),
     #[cfg(feature = "doubles")]
     Env {

@@ -88,7 +88,7 @@ fn when(name: &str) -> &'static str {
              the viewport_render tool shows the live viewport."
         }
         "library_search" => {
-            "Search the project library (lib/components, lib/materials, lib/motors) and the built-in \
+            "Search the project library (lib/components, lib/materials, lib/motors, lib/fonts) and the built-in \
              parts presets (openrocket-database catalogs) by text and kind. Use to find a part or \
              material ref before adding or editing a component. Without a limit, at most 100 \
              presets are listed."
@@ -202,7 +202,8 @@ fn when(name: &str) -> &'static str {
         "part_edit" => {
             "Make or change a custom part with an ordered list of ops, all or none: create_part, \
              set_param, add_feature, change_feature, move_feature, suppress_feature, delete_feature, \
-             rename_feature, edit_sketch, set_appearance and others; the part_help tool has the fields \
+             rename_feature, edit_sketch, sketch_tool (draws shapes, trims, rounds and repeats curves), \
+             set_appearance and others; the part_help tool has the fields \
              and an example of each op and each kind of feature. Put all the ops of one change in one \
              call: later ops can use what earlier ones made, by the names you gave. Name a feature by \
              its name or id; a face, edge, corner or body by {\"face\": \"<name or label>\"} or by a \

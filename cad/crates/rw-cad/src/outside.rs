@@ -36,6 +36,9 @@ pub struct Given<'a> {
     pub components: &'a [ComponentShape],
     /// Other parts and the bodies of files, by id.
     pub others: BTreeMap<String, Solids>,
+    /// The digests of the project's font files by their names
+    /// ([`crate::fonts`]).
+    pub fonts: BTreeMap<String, String>,
 }
 
 impl<'a> From<&'a [ComponentShape]> for Given<'a> {
@@ -43,6 +46,7 @@ impl<'a> From<&'a [ComponentShape]> for Given<'a> {
         Given {
             components,
             others: BTreeMap::new(),
+            fonts: BTreeMap::new(),
         }
     }
 }

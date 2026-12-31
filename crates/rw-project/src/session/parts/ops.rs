@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rw_api::{PartCandidate, PartOp};
+use rw_api::{PartCandidate, PartOp, PartSketchChange};
 use rw_model::patch::valid_id;
 use rw_part::diag::E_FIELD;
 use rw_part::document::sketch::{ORIGIN, X_AXIS, Y_AXIS, id_prefix};
@@ -27,6 +27,8 @@ pub(super) struct Draft {
     /// What the caller's names became: a feature's name, `<feature>/<item>`.
     pub ids: BTreeMap<String, String>,
     pub moved: BTreeSet<String>,
+    /// What each sketch tool did.
+    pub sketches: Vec<PartSketchChange>,
 }
 
 impl Session {
@@ -140,6 +142,7 @@ impl Session {
                 let added = [entities, constraints, dimensions, shapes];
                 self.draw(part, d, f, added, remove, set)?;
             }
+            PartOp::SketchTool { feature: f, tool } => self.use_tool(part, d, f, tool)?,
             PartOp::SetAppearance { on, look } => self.paint(part, d, on, look)?,
         }
         Ok(())
@@ -554,7 +557,7 @@ fn free(doc: &PartDoc, name: &str, except: Option<usize>) -> Result<(), Wrong> {
     Ok(())
 }
 
-fn fields_of(f: &Feature) -> Map<String, Value> {
+pub(super) fn fields_of(f: &Feature) -> Map<String, Value> {
     match feature_to_json(f) {
         Value::Object(m) => m,
         _ => Map::new(),
@@ -562,13 +565,13 @@ fn fields_of(f: &Feature) -> Map<String, Value> {
 }
 
 /// `p3` of `p3.start`.
-fn base(id: &str) -> &str {
+pub(super) fn base(id: &str) -> &str {
     id.split_once('.').map_or(id, |(b, _)| b)
 }
 
 /// The id of an item of the sketch `sketch` that the caller calls `id`, which
 /// may be one of their own from this call. `id.start` stays that end.
-fn drawn_id(d: &Draft, sketch: &str, id: &str) -> String {
+pub(super) fn drawn_id(d: &Draft, sketch: &str, id: &str) -> String {
     let b = base(id);
     match d.ids.get(&format!("{sketch}/{b}")) {
         Some(new) => format!("{new}{}", &id[b.len()..]),
@@ -576,7 +579,7 @@ fn drawn_id(d: &Draft, sketch: &str, id: &str) -> String {
     }
 }
 
-fn no_item(f: &Feature, id: &str) -> Wrong {
+pub(super) fn no_item(f: &Feature, id: &str) -> Wrong {
     let mut wrong = Wrong::new(
         format!("the sketch `{}` has no `{id}`", f.name),
         "give the id of one of its items; part_get lists them",
@@ -590,7 +593,7 @@ fn no_item(f: &Feature, id: &str) -> Wrong {
     wrong
 }
 
-fn each_text(v: &mut Value, f: &mut dyn FnMut(&mut String)) {
+pub(super) fn each_text(v: &mut Value, f: &mut dyn FnMut(&mut String)) {
     match v {
         Value::String(t) => f(t),
         Value::Array(items) => items.iter_mut().for_each(|v| each_text(v, f)),

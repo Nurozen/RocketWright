@@ -10,7 +10,7 @@ use rw_part::worker::{
     BodyFile, BuildPart, CadError, CadErrorCode, Call, CheckPlate, CheckSolids, DeadlineClass,
     Hello, HelloReply, Identity, KernelInfo, LoopFaultKind, MadeWith, OutlineCurve, Output,
     PROGRAM_VERSION, PROTOCOL, PartSource, Reply, ReplyBody, Request, RuleState, SketchDrag,
-    SketchStatus, SolidProgram, SolidScene, SolveSketch, TestCall, double, serve,
+    SketchStatus, SketchTool, SolidProgram, SolidScene, SolveSketch, TestCall, double, serve,
 };
 use serde_json::{Value, json};
 
@@ -422,6 +422,7 @@ fn a_stand_in_sketch_has_every_state() {
         .map(|(at, v)| (at.to_owned(), v.trim_end_matches(" mm").parse().unwrap()))
         .into(),
         part: None,
+        fonts: Vec::new(),
         drag: None,
     };
     let line = json!([
@@ -538,9 +539,17 @@ fn files_travel_in_the_payload() {
     assert!(refused(&sent[1..]).contains("another one"));
     assert!(refused(&sent[..20]).contains("not sent whole"));
     assert!(refused(&[sent.as_slice(), b"x"].concat()).contains("1 bytes"));
+    // A font goes the same way, behind the bodies, and is known to be one.
+    let inter = BodyFile::new("lib/fonts/Inter.ttf", b"a font");
+    let mut lettered = part("tray", vec![a.clone()]);
+    lettered.uses.fonts = vec![inter.clone()];
+    let call = Call::BuildPart(Box::new(lettered));
+    assert_eq!(call.files(), [&a, &inter]);
+    assert_eq!(call.fonts(), [&inter]);
+    call.split(&[one, b"a font"].concat()).unwrap();
     // A part that is made with none says nothing of it, as before.
     let plain = serde_json::to_value(part("lid", Vec::new())).unwrap();
-    assert!(plain.get("bodies").is_none());
+    assert!(plain.get("bodies").is_none() && plain.get("fonts").is_none());
 }
 
 /// The recorded part is round at an edge; without that it is a plate.
@@ -590,4 +599,101 @@ fn the_exporter_s_programs_fit_the_message() {
         }
     }
     assert!(read > 15);
+}
+
+/// A request as it goes over the wire, and what the stand-in makes of it.
+fn tooled(tool: Value) -> Result<rw_part::worker::SketchChanged, CadError> {
+    let ask = json!({
+        "id": 3, "deadline": "call", "kind": "apply_sketch_tool",
+        "feature": "f1", "next_id": 20, "tool": tool,
+        "sketch": {
+            "kind": "sketch", "on": { "plane": "xy" },
+            "entities": [
+                { "id": "p1", "type": "point", "at": [2, 0] },
+                { "id": "p2", "type": "point", "at": [9, 0] },
+                { "id": "l1", "type": "line", "start": "p1", "end": "p2" },
+                { "id": "c1", "type": "circle", "center": "p1", "radius": 1.5 },
+            ],
+            "dimensions": [
+                { "id": "d1", "type": "length", "of": ["l1"], "value": "7 mm" },
+                { "id": "d2", "type": "radius", "of": ["c1"], "value": "= params.r" },
+            ],
+        },
+        "values": { "dimensions/0/value": 7.0, "dimensions/1/value": 1.5 },
+    });
+    let read: Request = serde_json::from_value(ask.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&read).unwrap(), ask);
+    assert_eq!(read.call.name(), "apply_sketch_tool");
+    match double::answer_to(&read.call).unwrap()? {
+        (Output::SketchChanged(done), files) if files.is_empty() => Ok(*done),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Shapes come out as from the worker; the tools that change curves are there
+/// as far as a page needs them.
+#[test]
+fn the_stand_in_changes_sketches() {
+    let new = tooled(json!({
+        "do": "draw", "shape": "rectangle", "name": "Plate",
+        "from": [9.0, 1.0], "to": [30.0, 20.0],
+        "width": { "value": "21 mm", "is": 21.0 },
+        "height": { "value": "= params.h", "is": 20.0 },
+    }))
+    .unwrap();
+    let list = |of: &str| new.sketch[of].as_array().unwrap().clone();
+    assert_eq!(list("shapes")[0]["name"], "Plate");
+    assert_eq!(list("dimensions")[3]["value"], "= params.h");
+    assert_eq!(new.values["dimensions/3/value"], 20.0);
+    assert_eq!(new.values["dimensions/1/value"], 1.5);
+    let area = |r: &rw_part::worker::SketchRegion| (r.area - 420.0).abs() < 1e-9;
+    assert!(new.solved.regions.unwrap().closed.iter().any(area));
+    assert!(new.next_id > 20);
+
+    let less = tooled(json!({ "do": "trim", "of": "l1", "at": [5.0, 0.0] })).unwrap();
+    assert_eq!(less.removed, ["l1"]);
+    assert_eq!(less.values, [("dimensions/0/value".to_owned(), 1.5)].into());
+
+    let twice = tooled(json!({ "do": "mirror", "of": ["l1"], "line": "y_axis" })).unwrap();
+    assert_eq!(twice.added, ["p20", "p21", "l22"]);
+    assert_eq!(twice.solved.state.points["p21"], [-9.0, 0.0]);
+    let row = tooled(json!({
+        "do": "linear_pattern", "of": ["c1"],
+        "along": { "line": "x_axis", "count": 3, "spacing": { "value": "10 mm", "is": 10.0 } },
+    }))
+    .unwrap();
+    assert_eq!(row.solved.state.points["p22"], [22.0, 0.0]);
+
+    for (tool, why) in [
+        (
+            json!({ "do": "split", "of": "l1", "at": [[5.0, 0.0]] }),
+            "no kernel",
+        ),
+        (
+            json!({ "do": "trim", "of": "l9", "at": [5.0, 0.0] }),
+            "no curve `l9`",
+        ),
+        (
+            json!({ "do": "draw", "shape": "circle", "center": [0.0, 0.0], "radius": 1.0,
+                    "diameter": { "value": "5 mm", "is": 6.0 } }),
+            "`5 mm` is not 6",
+        ),
+    ] {
+        let e = tooled(tool).unwrap_err();
+        assert!(e.message.contains(why), "{e:?}");
+    }
+    // Every other tool as it is written.
+    for tool in [
+        json!({ "do": "extend", "of": "l1", "at": [9.0, 0.0] }),
+        json!({ "do": "fillet", "of": ["l1", "l2"], "radius": { "value": "2 mm", "is": 2.0 } }),
+        json!({ "do": "chamfer", "of": ["l1", "l2"], "near": [1.0, 2.0],
+                "distance": { "value": "2 mm", "is": 2.0 }, "second": { "value": "1 mm", "is": 1.0 } }),
+        json!({ "do": "offset", "of": ["l1"], "distance": { "value": "2 mm", "is": 2.0 },
+                "toward": [0.0, 1.0] }),
+        json!({ "do": "circular_pattern", "of": ["c1"], "center": "origin", "count": 6,
+                "step": { "value": "60 deg", "is": 60.0 }, "clockwise": true }),
+    ] {
+        let read: SketchTool = serde_json::from_value(tool.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&read).unwrap(), tool);
+    }
 }

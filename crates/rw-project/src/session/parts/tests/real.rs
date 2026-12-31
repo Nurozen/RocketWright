@@ -601,7 +601,7 @@ fn every_part_of_the_lit_rocket_lies_on_the_bed() {
 }
 
 /// What the help on holes says of one drilled from the gap of a fork, and of
-/// the two ways to have it go through both ears.
+/// how to have it go through both ears.
 #[test]
 fn a_hole_from_the_gap_of_a_fork_goes_one_way() {
     let Some((_d, mut s)) = with_kernel("rk-one-way", "simple", &[]) else {
@@ -626,9 +626,10 @@ fn a_hole_from_the_gap_of_a_fork_goes_one_way() {
             { "id": "m", "type": "point", "at": [0, 0] },
             { "id": "c", "type": "circle", "center": "m", "radius": radius }] })
     };
-    let hole = |flip: bool| {
-        json!({ "op": "add_feature", "name": format!("Hole {flip}"), "feature": { "kind": "hole",
-            "points": [{ "sketch_point": "Place/p10" }], "diameter": "4 mm", "flip": flip } })
+    let hole = |name: &str, how: &str| {
+        let mut f = json!({ "kind": "hole", "points": [{ "sketch_point": "Place/p10" }], "diameter": "4 mm" });
+        f[how] = true.into();
+        json!([{ "op": "add_feature", "name": name, "feature": f }])
     };
     let fork = volume(json!([
         { "op": "create_part", "name": "Fork" },
@@ -643,16 +644,12 @@ fn a_hole_from_the_gap_of_a_fork_goes_one_way() {
     ]));
     let ear = std::f64::consts::PI * 4.0 * 3.0;
     let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-4, "{got}, not {want}");
-    near(volume(json!([hole(false)])), fork - ear);
-    near(volume(json!([hole(true)])), fork - 2.0 * ear);
-    let cut = volume(json!([
-        { "op": "delete_feature", "feature": "Hole false" },
-        { "op": "delete_feature", "feature": "Hole true" },
-        { "op": "add_feature", "name": "Cut", "feature": { "kind": "extrude",
-            "profiles": { "sketch": "Place" }, "operation": "remove",
-            "extent": "through_all", "both_sides": true } },
-    ]));
-    near(cut, fork - 2.0 * ear);
+    let without = |name: &str| json!([{ "op": "delete_feature", "feature": name }]);
+    near(volume(hole("Back", "keep_clear")), fork - ear);
+    near(volume(hole("Forward", "flip")), fork - 2.0 * ear);
+    volume(without("Back"));
+    near(volume(without("Forward")), fork);
+    near(volume(hole("Both", "both_sides")), fork - 2.0 * ear);
 }
 
 /// A bar of 12 mm across, 30 mm long, for another program to have made.
@@ -783,6 +780,27 @@ fn an_imported_cylinder_stays_a_cylinder() {
         );
     }
 
+    // A part that is the body and nothing else, moved and turned: its
+    // cylinder lies along z now, 40 mm up.
+    let ops = json!([
+        { "op": "create_part", "name": "Battery" },
+        { "op": "add_feature", "name": "Battery", "feature": { "kind": "transform",
+            "bodies": [{ "part": "bar_from_outside" }], "z": "40 mm",
+            "rotate": true, "axis": { "axis": "y" }, "angle": "-90 deg" } }
+    ]);
+    super::commands::done(&mut s, "battery", ops);
+    built(&s, "battery");
+    assert!((volume(&s, "battery") * 1e9 - bar_mm3).abs() < 1e-3);
+    let whole = s.part_built("battery").unwrap().summary.clone();
+    assert_eq!(whole.bodies, 1);
+    for (got, want) in [
+        (whole.min, [-6.0, -6.0, 40.0]),
+        (whole.max, [6.0, 6.0, 70.0]),
+    ] {
+        assert!((0..3).all(|a| (got[a] - want[a]).abs() < 1e-6), "{got:?}");
+    }
+    assert!(step_of(&mut s, &d, "battery").contains("CYLINDRICAL_SURFACE"));
+
     // What the reader cannot use is a finding, not a crash.
     std::fs::write(d.path().join("junk.step"), "ISO-10303-21;\nHEADER;\n").unwrap();
     let no = import(&mut s, "junk.step", "junk").unwrap_err();
@@ -805,4 +823,284 @@ fn an_imported_cylinder_stays_a_cylinder() {
         }
     };
     assert_eq!(d.path().join("lib/bodies/nose.step").exists(), kept);
+}
+
+/// What the page and an agent do to a sketch, with the solver: drawn, trimmed,
+/// rounded, and pulled at where it cannot go.
+#[test]
+fn a_sketch_is_drawn_and_changed_with_tools() {
+    use super::commands::{done, get};
+    let Some((d, mut s)) = with_kernel("rk-sketch", "simple", &[]) else {
+        return;
+    };
+    let mut own = |ops: serde_json::Value| {
+        let before = steps(&s).len();
+        let out = done(&mut s, "plate", ops);
+        assert_eq!(steps(&s).len(), before + 1);
+        let p = get(&mut s, "plate");
+        let sketch = serde_json::to_value(&p.features[0].fields).unwrap();
+        (out, sketch)
+    };
+    let tool =
+        |t: serde_json::Value| json!([{ "op": "sketch_tool", "feature": "Outline", "tool": t }]);
+    let (out, _) = own(json!([
+        { "op": "create_part", "name": "Plate" },
+        { "op": "add_feature", "name": "Outline", "feature": {
+            "kind": "sketch", "on": { "plane": "xy" } } },
+        { "op": "sketch_tool", "feature": "Outline", "tool": {
+            "do": "draw", "shape": "rectangle", "from": "origin", "to": [31, 19],
+            "width": "30 mm", "height": "20 mm" } }
+    ]));
+    let c = &out.sketches[0];
+    assert_eq!(
+        (c.freedom, c.status),
+        (0, rw_api::PartSketchStatus::Full),
+        "{c:?}"
+    );
+    assert!(c.conflicts.is_empty() && c.problems.is_empty(), "{c:?}");
+
+    // A line across it, trimmed where it leaves on the right.
+    let (out, _) = own(
+        json!([{ "op": "edit_sketch", "feature": "Outline", "entities": [
+        { "id": "a", "type": "point", "at": [-10, 8] },
+        { "id": "b", "type": "point", "at": [45, 8] },
+        { "id": "across", "type": "line", "start": "a", "end": "b" } ] }]),
+    );
+    let across = (out
+        .ids
+        .iter()
+        .find(|(k, _)| k.ends_with("/across"))
+        .unwrap()
+        .1)
+        .clone();
+    let (out, sketch) = own(tool(json!({ "do": "trim", "of": across, "at": [40, 8] })));
+    assert_eq!(out.sketches.len(), 1);
+    let ends = line_ends(&sketch, &across);
+    assert!((ends[1][0] - 30.0).abs() < 1e-6, "{ends:?}");
+    assert!((ends[0][0] + 10.0).abs() < 1e-6, "{ends:?}");
+    // Then the piece inside, and the last one: there is no line any more.
+    own(tool(json!({ "do": "trim", "of": across, "at": [15, 8] })));
+    own(tool(json!({ "do": "trim", "of": across, "at": [-5, 8] })));
+
+    // One corner rounded: 30 x 20 less what a quarter turn of 4 mm leaves.
+    let sides = |sketch: &serde_json::Value| -> Vec<String> {
+        let all = sketch["entities"].as_array().unwrap().iter();
+        all.filter(|e| e["type"] == "line")
+            .map(|e| e["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let lines = sides(&sketch);
+    let (out, _) = own(tool(
+        json!({ "do": "fillet", "of": [lines[0], lines[1]], "radius": "4 mm" }),
+    ));
+    assert_eq!(out.sketches[0].status, rw_api::PartSketchStatus::Full);
+    own(json!([{ "op": "add_feature", "name": "Slab", "feature": {
+        "kind": "extrude", "profiles": { "sketch": "Outline", "pick": "material" }, "distance": "5 mm" } }]));
+    let want = (600.0 - 16.0 * (1.0 - std::f64::consts::FRAC_PI_4)) * 5.0 * 1e-9;
+    let got = volume(&s, "plate");
+    assert!((got - want).abs() < 1e-6 * want, "{got}, not {want}");
+    assert_true(&d, &s);
+}
+
+/// Where a line of a sketch starts and ends.
+fn line_ends(sketch: &serde_json::Value, line: &str) -> [[f64; 2]; 2] {
+    let all = sketch["entities"].as_array().unwrap();
+    let of = |id: &str| all.iter().find(|e| e["id"] == id).unwrap();
+    ["start", "end"].map(|end| {
+        let p = of(of(line)[end].as_str().unwrap());
+        serde_json::from_value(p["at"].clone()).unwrap()
+    })
+}
+
+/// Forty circles of one size, the first with its middle on the x axis and
+/// pulled off it: a frame of a drag looks only at what is near by, and says that
+/// there is more to do until the pointer rests.
+#[test]
+fn a_blocked_drag_settles_when_the_same_frame_is_sent_again() {
+    use super::commands::done;
+    let Some((d, mut s)) = with_kernel("rk-drag", "simple", &[]) else {
+        return;
+    };
+    let (mut entities, mut rules) = (Vec::new(), Vec::new());
+    rules.push(json!({ "id": "k1", "type": "coincident", "of": ["p1", "x_axis"] }));
+    for i in 1..=40 {
+        entities.push(json!({ "id": format!("p{i}"), "type": "point", "at": [20 * (i - 1), 0] }));
+        entities.push(json!({
+            "id": format!("c{i}"), "type": "circle", "center": format!("p{i}"), "radius": 5 }));
+        if i > 1 {
+            let of = ["c1".to_owned(), format!("c{i}")];
+            rules.push(json!({ "id": format!("k{i}"), "type": "equal", "of": of }));
+        }
+    }
+    let row = json!({ "on": { "plane": "xy" }, "entities": entities, "constraints": rules });
+    done(
+        &mut s,
+        "row",
+        json!([
+            { "op": "create_part", "name": "Row" },
+            { "op": "add_feature", "name": "Circles", "feature": { "kind": "sketch", "on": { "plane": "xy" } } }
+        ]),
+    );
+    let (n, was) = (steps(&s).len(), disk(&d));
+    let s = shared(s);
+    let frame = |to: [f64; 2]| {
+        let i = rw_api::PartSketchIn {
+            part: "row".into(),
+            feature: "Circles".into(),
+            sketch: row.as_object().cloned(),
+            drag: Some(rw_api::PartSketchDrag {
+                of: "p1".into(),
+                from: None,
+                to,
+            }),
+        };
+        let start = std::time::Instant::now();
+        let o = crate::session::part_sketch_shared(&s, &i).unwrap().solved;
+        assert!(o.points["p1"][1].abs() < 1e-6, "it left its line");
+        (o.drag.unwrap(), start.elapsed().as_secs_f64() * 1e3)
+    };
+    let mut took = Vec::new();
+    let mut last = None;
+    for i in 1..=20 {
+        let t = f64::from(i) / 20.0;
+        let (drag, ms) = frame([30.0 * t, 40.0 * t]);
+        took.push(ms);
+        last = Some(drag);
+    }
+    let last = last.unwrap();
+    assert!(last.more && !last.reached, "{last:?}");
+    let mut rest = last;
+    for _ in 0..5 {
+        if !rest.more {
+            break;
+        }
+        rest = frame([30.0, 40.0]).0;
+    }
+    assert!(!rest.more && !rest.reached, "{rest:?}");
+    assert!(
+        (rest.at[0] - 30.0).abs() < 1e-6 && rest.at[1].abs() < 1e-6,
+        "{rest:?}"
+    );
+    took.sort_by(f64::total_cmp);
+    println!(
+        "a frame through the session: {:.1} ms, {:.1} ms at most",
+        took[10], took[19]
+    );
+    let s = lock(&s);
+    assert_eq!((steps(&s).len(), disk(&d)), (n, was));
+}
+
+/// The kernel sets a text in a font file of the project, and in no other font
+/// but its own: with the file gone the text fails, although this machine may
+/// well have the font.
+#[test]
+fn a_text_in_a_font_of_the_project_is_built() {
+    let of = |font: &str| {
+        let text = format!(
+            r#"format = 1
+name = "Sign"
+next_id = 3
+[[features]]
+id = "f1"
+name = "Words"
+kind = "sketch"
+on = {{ plane = "xy" }}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "t1", type = "text", at = "p1", text = "RW8", height = "10 mm", font = "{font}" }},
+]
+[[features]]
+id = "f2"
+name = "Raised"
+kind = "extrude"
+profiles = {{ sketch = "f1" }}
+distance = "1 mm"
+operation = "new_body"
+"#
+        );
+        rw_part::document::format_text("parts/x.part.toml", &text).unwrap()
+    };
+    let font = "lib/fonts/Inter.ttf";
+    let (ours, theirs) = (of("Liberation Sans"), of(font));
+    let parts = [
+        ("parts/ours.part.toml", ours.as_str()),
+        ("parts/theirs.part.toml", theirs.as_str()),
+    ];
+    let Some((d, mut s)) = with_kernel("rk-font", "simple", &parts) else {
+        return;
+    };
+    let failed = |s: &Session| {
+        let b = s.part_built("theirs").unwrap();
+        b.features[0].message.clone().unwrap_or_default()
+    };
+    assert!(failed(&s).contains(font), "{}", failed(&s));
+
+    let inter =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../rw-cli/assets/fonts/Inter-Regular.ttf");
+    std::fs::create_dir_all(d.path().join("lib/fonts")).unwrap();
+    std::fs::copy(inter, d.path().join(font)).unwrap();
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    s.fill_parts().unwrap();
+    built(&s, "ours");
+    built(&s, "theirs");
+    let (a, b) = (volume(&s, "ours"), volume(&s, "theirs"));
+    // Three letters 10 mm high and 1 mm thick, of two families.
+    assert!(a > 20e-9 && b > 20e-9 && (a - b).abs() > 1e-9, "{a} {b}");
+    assert_true(&d, &s);
+}
+
+/// A project an older kernel built is opened with this one: the parts come out
+/// the same, and the two that were tampered with are told. Nothing is written.
+#[test]
+fn parts_of_an_older_kernel_are_compared_and_kept() {
+    if with_kernel("rk-up-is", "simple", &[]).is_none() {
+        return;
+    }
+    let d = TempDir::new("rk-up");
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+    copy_dir(&fixtures.join("night-launch-lit"), d.path());
+    let lock = disk(&d)[PART_LOCK].clone();
+    let pin = rw_model::source::parse_lock(PART_LOCK, &lock).unwrap();
+    let pin = pin.parts["carrier"].rows[0].pin.clone();
+    let old = "v0.76.0@0123456789abcdef";
+    let of = |id: &str, from: &str, to: &str, text: &str| {
+        let at = text.find(&format!("[[parts.{id}.rows]]")).unwrap();
+        let after = text[at..].replacen(from, to, 1);
+        format!("{}{after}", &text[..at])
+    };
+    let text = lock.replace(&pin, old);
+    let text = of(
+        "carrier",
+        "volume = 4.24106637e-5",
+        "volume = 4.24206637e-5",
+        &text,
+    );
+    let text = of("led", "hash = \"", "hash = \"0", &text);
+    assert_eq!(text.matches(old).count(), lock.matches(&pin).count());
+    write(&d, PART_LOCK, &text);
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    let was = (disk(&d), steps(&s).len());
+    s.fill_parts().unwrap();
+    for p in s.part_list().parts {
+        let up = p.upgrade.unwrap();
+        assert_eq!(
+            (up.built_with.as_str(), up.now.as_str()),
+            (old, pin.as_str())
+        );
+        println!("{}: {:?} {:?}", p.id, up.result, up.changes);
+        let want = match p.id.as_str() {
+            "carrier" => "volume 42410.6637 mm^3, was 42420.6637 mm^3 (-0.0236%)",
+            "led" => "not all are the same",
+            _ => {
+                assert_eq!(up.result, rw_api::PartUpgradeResult::Agrees);
+                continue;
+            }
+        };
+        assert_eq!(up.result, rw_api::PartUpgradeResult::Differs);
+        assert!(
+            up.changes.len() == 1 && up.changes[0].contains(want),
+            "{up:?}"
+        );
+    }
+    assert_eq!((disk(&d), steps(&s).len()), was);
 }

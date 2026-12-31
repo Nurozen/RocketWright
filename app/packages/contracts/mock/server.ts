@@ -63,7 +63,7 @@ import type {
   RunListOut,
   SimulateOut,
 } from "../src/types.ts";
-import type { CfdImportOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, PartEditOut, PartGetOut, PartHelpOut, PartImportBodyOut, PartListOut, PartMeasureOut, PartNamesOut, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
+import type { CfdImportOut, EngineDesignOut, ExportOut, ImportOut, LibrarySearchOut, MotorSearchOut, Origin, PartEditOut, PartGetOut, PartHelpOut, PartImportBodyOut, PartListOut, PartMeasureOut, PartNamesOut, PartSketchOut, RenderResult, ThrustCurve, ThrustcurveFetchOut, ThrustcurveSearchOut } from "../src/generated/types.ts";
 import type { HostRequest, HostResponse, HostShow } from "../src/projectTools.ts";
 import { PROJECT_TEMPLATES } from "../src/projectTools.ts";
 import { clone, DEFAULT_FIXTURES_DIR, type FixtureSet, loadFixtures } from "./fixtures.ts";
@@ -732,6 +732,12 @@ export class MockRpc {
       str(params, "path");
       const out = this.fixtures.payload<PartImportBodyOut>("tools/part_import_body.output");
       return { ...out, dry_run: bool(params, "dry_run") };
+    },
+
+    // An empty sketch: the tests of the page script their own.
+    "part.sketch": (_c, params): PartSketchOut => {
+      this.project(str(params, "projectId")!);
+      return { part: str(params, "part")!, feature: str(params, "feature")!, solved: { status: "full", freedom: 0, points: { origin: [0, 0] } } };
     },
 
     "part.help": (_c, params) => {

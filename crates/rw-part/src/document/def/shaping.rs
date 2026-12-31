@@ -8,7 +8,8 @@ use super::{
 /// The most sketches a loft goes through: the kernel's own limit.
 pub const MAX_SECTIONS: u32 = 50;
 
-const OTHER_BODIES: FieldDef = BODIES.when(&[is("operation", &["add", "remove", "intersect"])]);
+pub(super) const OTHER_BODIES: FieldDef =
+    BODIES.when(&[is("operation", &["add", "remove", "intersect"])]);
 
 pub static SHELL: FeatureDef = FeatureDef {
     kind: FeatureKind::Shell,
@@ -111,10 +112,10 @@ pub static TRANSFORM: FeatureDef = FeatureDef {
         some(
             "bodies",
             "Bodies",
-            &[RefKind::Body],
+            &[RefKind::Body, RefKind::Part],
             1,
             None,
-            "The bodies to move.",
+            "The bodies to move. Another part, or an imported body by its id, is placed here as a body of its own: a copy, of a part at its default values, turned and moved from where it lies in its own coordinates.",
         ),
         switch(
             "rotate",

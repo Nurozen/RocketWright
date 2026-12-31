@@ -136,7 +136,7 @@ fn state(sketch: &Sketch, value: &dyn Fn(&str) -> Option<f64>) -> SketchState {
     }
 }
 
-fn points(sketch: &Sketch) -> BTreeMap<String, P2> {
+pub(super) fn points(sketch: &Sketch) -> BTreeMap<String, P2> {
     let own = sketch.entities.iter().filter_map(|e| match &e.geometry {
         Geometry::Point { at } => Some((e.id.clone(), *at)),
         _ => None,
