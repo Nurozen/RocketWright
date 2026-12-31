@@ -403,6 +403,75 @@
   min-height: 130px;
 }
 
+/* A short window: the rows and heads sit closer, so more of what was built is in sight. */
+@media (max-height: 919.98px) {
+  .rw-rail:has(.rw-parts-rail) .rw-rail__threads {
+    padding-block: 8px;
+  }
+
+  .rw-rail:has(.rw-parts-rail) .rw-thread {
+    height: 32px;
+  }
+
+  .rw-parts-rail .rw-rail__nav {
+    padding-block: 4px;
+  }
+
+  .rw-parts-rail .rw-rail__nav-head {
+    min-height: 36px;
+  }
+
+  .rw-parts-rail .rw-feature-row {
+    min-height: 28px;
+  }
+
+  .rw-parts-rail .rw-feature-row__message {
+    margin-bottom: 3px;
+  }
+
+  .rw-parts-rail .rw-rollback {
+    height: 22px;
+    margin-block: 3px;
+  }
+
+  /* One value is as low as they go before the list gives way. */
+  .rw-parts-rail .rw-parts-rail__params {
+    min-height: 84px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog {
+    max-height: calc(100% - 158px);
+    margin-block: 6px 2px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog__head {
+    padding-block: 6px 5px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog__body {
+    gap: 6px;
+    padding-bottom: 6px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog__foot {
+    padding-block: 4px;
+  }
+
+  .rw-parts-rail .rw-feature-dialog + .rw-parts-rail__features {
+    min-height: 148px;
+  }
+
+  .rw-parts-rail .rw-parts-rail__foot {
+    min-height: 22px;
+    margin-top: 2px;
+    padding-top: 2px;
+  }
+
+  .rw-parts-rail .rw-parts-rail__page {
+    height: 22px;
+  }
+}
+
 /* Beside the parameters the list gives up height down to six rows; then they do. */
 .rw-parts-rail__features:has(+ .rw-parts-rail__params) {
   flex-shrink: 1000;
@@ -1041,12 +1110,8 @@
   font: inherit;
 }
 
-/* Always in sight: scrolled past, it waits at the list's edge, over the rows. */
+/* Where it stands among the features, and nowhere else: the list's foot says when it is out of sight. */
 .rw-rollback {
-  position: sticky;
-  z-index: 2;
-  top: 4px;
-  bottom: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1056,7 +1121,6 @@
   padding: 0 10px;
   border-radius: 13px;
   background: var(--rw-line);
-  box-shadow: 0 0 0 5px var(--rw-bg-canvas);
   color: var(--rw-text-primary);
   font-size: var(--rw-font-size-secondary);
   cursor: grab;
@@ -1073,14 +1137,6 @@
   margin-right: auto;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.rw-rollback__where {
-  color: var(--rw-text-secondary);
-}
-
-.rw-rollback:not([data-away]) .rw-rollback__where {
-  display: none;
 }
 
 .rw-rollback[aria-disabled="true"] {
@@ -1183,14 +1239,35 @@
 }
 
 .rw-feature-dialog__foot {
+  position: relative;
   flex: none;
   padding: 6px 12px 8px;
   border-top: var(--rw-hairline) solid var(--rw-line);
 }
 
-/* There are more fields below. */
-.rw-feature-dialog__body[data-more~="after"] + .rw-feature-dialog__foot {
-  box-shadow: 0 -8px 10px -4px color-mix(in srgb, black 55%, transparent);
+/* There are more fields below: said over the last of what is in sight, which fades out under it. */
+.rw-feature-dialog__more {
+  position: absolute;
+  right: 1px;
+  bottom: 100%;
+  left: 1px;
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  height: 34px;
+  padding: 0 0 4px;
+  border: 0;
+  background: linear-gradient(transparent, var(--rw-bg-canvas) 55%);
+  color: var(--rw-text-primary);
+  font: inherit;
+  font-size: var(--rw-font-size-secondary);
+  line-height: 14px;
+  cursor: pointer;
+}
+
+.rw-feature-dialog__body[data-more~="after"] + .rw-feature-dialog__foot > .rw-feature-dialog__more {
+  display: flex;
 }
 
 .rw-feature-dialog__foot .rw-switch {
@@ -1227,7 +1304,7 @@
 }
 
 .rw-feature-dialog__said p {
-  margin: 0 0 4px;
+  margin: 0 0 2px;
   overflow-wrap: anywhere;
 }
 
@@ -1591,16 +1668,51 @@
   margin-left: 0;
 }
 
-.rw-parts-rail__legend {
+/* Under the list: what its marks mean, and what it has out of sight. */
+.rw-parts-rail__foot {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 10px;
-  margin: 0;
-  padding: 10px 24px;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  margin-top: 6px;
+  padding: 4px 0 0 14px;
   border-top: var(--rw-hairline) solid var(--rw-line);
   color: var(--rw-text-secondary);
   font-size: var(--rw-font-size-secondary);
+}
+
+.rw-parts-rail__legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.rw-parts-rail__more {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.rw-parts-rail__page {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 24px;
+  padding: 0 6px 0 4px;
+  border: 0;
+  border-radius: var(--rw-radius-sm);
+  background: none;
+  color: var(--rw-text-primary);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.rw-parts-rail__page:hover {
+  background: var(--rw-panel);
 }
 
 .rw-agent-steps {
@@ -1610,7 +1722,12 @@
 
 .rw-agent-extras[data-placement="embed"] > .rw-agent-steps:first-child,
 :not(:empty) + .rw-agent-steps {
-  margin-top: 12px;
+  margin-top: 8px;
+}
+
+/* The notice alone is a line over the conversation, not a block in front of it. */
+.rw-agent-extras[data-placement="embed"]:has(> .rw-agent-steps:only-child > .rw-agent-picked:only-child) {
+  padding: 0 16px 8px;
 }
 
 .rw-agent-step {
@@ -1702,35 +1819,6 @@
   height: 120px;
 }
 
-.rw-agent-section {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  margin: 0;
-  padding: 8px 14px;
-  border: var(--rw-hairline) solid var(--rw-line);
-  border-radius: var(--rw-radius);
-}
-
-.rw-agent-section > .rw-agent-section__drawing {
-  flex: none;
-  width: 96px;
-  height: 72px;
-}
-
-.rw-agent-section figcaption {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  color: var(--rw-text-secondary);
-  font-size: var(--rw-font-size-secondary);
-}
-
-.rw-agent-section__title {
-  color: var(--rw-text-primary);
-  font-size: var(--rw-font-size-body, inherit);
-}
-
 .rw-agent-section__drawing path {
   fill: none;
   stroke: var(--rw-text-primary);
@@ -1751,13 +1839,14 @@
 .rw-agent-picked {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
   margin: 0;
-  padding: 10px 14px;
+  padding: 6px 10px;
   border-left: 3px solid var(--rw-warning);
   border-radius: var(--rw-radius-sm);
   background: color-mix(in srgb, var(--rw-warning) 12%, transparent);
-  line-height: 1.4;
+  font-size: var(--rw-font-size-secondary);
+  line-height: 1.35;
 }
 
 .rw-agent-picked > .rw-icon {
