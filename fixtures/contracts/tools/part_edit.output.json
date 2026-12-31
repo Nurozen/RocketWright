@@ -96,6 +96,41 @@
         "bytes": 1094
       }
     ],
+    "visual": {
+      "path": "renders/steps/shroud.5d0c2a9b7e4f1836.png",
+      "width": 600,
+      "height": 168,
+      "section": {
+        "normal": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "through_mm": [
+          0.0,
+          2.080084,
+          0.0
+        ]
+      },
+      "camera": {
+        "from": [
+          0.0,
+          -1.0,
+          0.0
+        ],
+        "up": [
+          0.0,
+          0.0,
+          1.0
+        ],
+        "center_mm": [
+          2.080084,
+          2.080084,
+          2.080084
+        ],
+        "height_mm": 4.659388
+      }
+    },
     "draft_open": false,
     "step": "step:3",
     "model_hash": "fce1524e366d5ec1c2c1027534401b6760437ffdafce470841be081b72c3eadb",

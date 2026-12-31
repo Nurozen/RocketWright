@@ -3,7 +3,7 @@
 //! is made by the session from the project as it is; drawing it needs no
 //! window, no model and no kernel, and the same request gives the same file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rw_model::SchemaTag;
 use rw_model::components::appearance::Pbr;
@@ -159,6 +159,10 @@ pub struct SceneItem {
     /// Faces that look unlike the rest, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub faces: BTreeMap<String, Pbr>,
+    /// Of those, the ones whose line in the plane of the section is drawn in
+    /// their colour too: looked at squarely, a cut wall is only that line.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub marked: BTreeSet<String>,
     pub style: SceneStyle,
 }
 

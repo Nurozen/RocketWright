@@ -11,7 +11,9 @@
 //! (`doubles` feature, the app's offline tests) or "no project here" with a
 //! hint to call `project_create`.
 
-use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, schema_entry};
+use rw_api::{
+    ApiError, ApiErrorCode, CallCtx, Command, Origin, PartEditOut, Response, schema_entry,
+};
 use rw_project::SharedSession;
 use rw_project::session::Preflight;
 use serde_json::{Value, json};
@@ -134,10 +136,17 @@ pub fn execute_session(
         }
         Command::Render(i) => to_json(crate::render::render(s, i)?),
         Command::PartRender(i) => to_json(crate::render3d::part(s, i, ctx)?),
+        Command::PartEdit(_) => {
+            let mut out = edited(s.execute(cmd, ctx)?);
+            if ctx.origin != Origin::Ui {
+                crate::render3d::step(s, &mut out);
+            }
+            to_json(out)
+        }
         // `visual`: the compare profile of `b` against `a` (rw-draw lives here).
         Command::HistoryCompare(i) if i.visual => {
             let mut out = match s.execute(cmd, ctx)? {
-                rw_api::Response::HistoryCompare(o) => o,
+                Response::HistoryCompare(o) => o,
                 _ => unreachable!("history_compare answers HistoryCompare"),
             };
             let r = rw_api::RenderIn {
@@ -164,6 +173,13 @@ pub fn execute_session(
             })
         }
         _ => s.execute_json(cmd, ctx),
+    }
+}
+
+fn edited(r: Response) -> PartEditOut {
+    match r {
+        Response::PartEdit(o) => o,
+        _ => unreachable!("part_edit answers PartEdit"),
     }
 }
 
@@ -250,6 +266,12 @@ pub fn execute_answered(
                 rw_project::session::fill_parts_shared(s)?;
                 execute_session(&mut lock(s), cmd, ctx)
             }
+            // The app draws its own edits.
+            Command::PartEdit(_) if ctx.origin != Origin::Ui => {
+                let mut out = edited(rw_project::session::execute_answered(s, cmd, ctx, answer)?);
+                crate::render3d::step_shared(s, &mut out);
+                to_json(out)
+            }
             // So can the custom parts an edit changes.
             _ if rw_project::session::builds_parts(cmd) => {
                 rw_project::session::execute_json_shared(s, cmd, ctx, answer)
@@ -318,7 +340,6 @@ pub fn read_resource(session: Option<&SharedSession>, uri: &str) -> Result<Value
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rw_api::Origin;
 
     fn ctx() -> CallCtx {
         CallCtx {

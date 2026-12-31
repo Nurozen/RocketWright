@@ -26,9 +26,10 @@ Lecturn part_edit is rw_part_edit.
    your numbers in `expect` and, for a part that exists, its `if_revision`.
    Either all of it is written or nothing.
 4. **Look.** Read the reply: `summary` first, then the bodies before and
-   after. part_names shows what faces and edges there are and where.
-   part_render draws the part and gives you the picture: once whole, and once
-   cut open with `section` when there is something inside.
+   after, and the picture that comes with it: the part cut open where the edit
+   changed it, what changed in orange. part_names shows what faces and edges
+   there are and where. part_render draws the part larger, whole or from another
+   side; `visual.section` and `visual.camera` of the reply give it the same cut.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a
    bore, the distance between two holes (`axes.distance_mm`, from axis to axis;
    `distance_mm` is from wall to wall), a clearance, the mass with

@@ -12,7 +12,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { FIXTURE_CLOCK, parseThreadBundle, type ThreadBundle } from "../../apps/server/src/lecturn/bundle.ts";
+import { FIXTURE_CLOCK, parseThreadBundle, seededPicturePath, type ThreadBundle } from "../../apps/server/src/lecturn/bundle.ts";
 import { APP_ICON_PATH as RW_APP_ICON_PATH, RW_APP_ID, RW_APP_NAME, iconDataUrl } from "../../apps/server/src/lecturn/registration.ts";
 import { THREAD_FIXTURES } from "../bar/paths.ts";
 import { driveLines } from "../bar/visual.ts";
@@ -32,6 +32,19 @@ describe("Lecturn thread bundles (convert-threads.ts)", () => {
   it("are the converter's output for every page (convert-threads --check)", () => {
     expect(driftedPages()).toEqual([]);
     expect(FIXTURE_APP_ID).toBe(RW_APP_ID);
+  });
+
+  it("give each canned part_edit card the picture its result names", () => {
+    let shown = 0;
+    for (const page of ["s-parts-studio", "s-parts-agent"] as const) {
+      const b = bundle(page);
+      const named = JSON.stringify(b.projects).match(/renders\/window\/step\.[0-9a-f]{16}\.png/g) ?? [];
+      const held = b.assets.filter((a) => a.mimeType === "image/png").map((a) => seededPicturePath(a.sha256));
+      expect(held.length, page).toBe(2);
+      expect(new Set(named), page).toEqual(new Set(held));
+      shown += held.length;
+    }
+    expect(shown).toBe(4);
   });
 
   it("stamp every app tool row with the declared title, the call's summary and the app toolSource a live row gets (Lecturn FIXH; pin4 draws the success check only on app rows)", () => {

@@ -7,7 +7,7 @@
 //! other question ([`super::ask`]). With no worker, or for one the kernel gave
 //! up on, a marked box stands in for it, and the notes say so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rw_api::{
@@ -308,6 +308,7 @@ impl Stage {
             pose,
             look,
             faces: BTreeMap::new(),
+            marked: BTreeSet::new(),
             style,
         });
         let last = self.items.len() - 1;

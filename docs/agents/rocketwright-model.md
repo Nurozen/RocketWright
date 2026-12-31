@@ -614,7 +614,7 @@ name your host lists.
 | `engine_design`, `engine_simulate` | `rw engine design`, `rw engine sim` | `{"engine":"demo"}`; the design lists `missing_inputs` and `RW-E22x` rule findings |
 | `cfd_import` | `rw cfd import` | `{"path":"fixtures/cfd","study":"tank"}`; writes `runs/cfd.<id>/<run>/`, `provenance` `cfd`; needs the user's approval |
 | `part_list`, `part_get`, `part_names`, `part_measure`, `part_help` | `rw part ...` | read-only; see [Custom parts](#custom-parts) |
-| `part_edit` | `rw part edit` | `{"part":"shroud","if_revision":"<revision>","ops":[{"op":"set_param","name":"height","value":"24 mm"}]}`; a refused edit is a normal result with `applied: false` |
+| `part_edit` | `rw part edit` | `{"part":"shroud","if_revision":"<revision>","ops":[{"op":"set_param","name":"height","value":"24 mm"}]}`; a refused edit is a normal result with `applied: false`; a written one also returns a small picture of the part, cut open where it changed (`visual`) |
 | `part_render` | `rw part render` | `{"part":"shroud","section":{"normal":[0,-1,0]}}`; returns the picture; needs no app and leaves the window alone |
 | `part_place` | `rw part place` | `{"part":"sled","material":"petg","attach":{"to":"electronics_bay.mid","at":"mid"}}`; an edit of the rocket like any other, and `sits` in its reply says where the part is |
 | `part_import_body` | `rw part import-body` | `{"path":"/abs/Battery 2S.step","id":"battery"}`; a STEP file as a body that parts are made with; needs the user's approval |

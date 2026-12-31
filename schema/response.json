@@ -8862,6 +8862,17 @@
           },
           "description": "Problems of the part's document that were not there before."
         },
+        "visual": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartStepPicture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The part after the step. Absent for a dry run, a refused edit, the app's\nown edits, and when there is nothing to draw."
+        },
         "draft_open": {
           "type": "boolean",
           "description": "A person has this part open with changes of their own."
@@ -9588,6 +9599,72 @@
         "name"
       ],
       "description": "A body before and after; one side is absent for a body that is new or gone."
+    },
+    "PartStepPicture": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "PNG path (project-relative)."
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "section": {
+          "$ref": "#/$defs/SectionCut",
+          "description": "The plane it is cut with. `part_render` takes it and `camera` for a\nlarger or a closer look."
+        },
+        "camera": {
+          "$ref": "#/$defs/PictureFrom"
+        }
+      },
+      "required": [
+        "path",
+        "width",
+        "height",
+        "section",
+        "camera"
+      ],
+      "description": "The part after an edit, cut open where the edit changed it. What it changed\nis orange, unless that is most of the part."
+    },
+    "SectionCut": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "through_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point the plane goes through; the middle when it is left out."
+        }
+      },
+      "required": [
+        "normal"
+      ],
+      "description": "A cut through what is drawn. The side `normal` points to is taken away and\nthe cut faces are filled."
     },
     "PartMeasureOut": {
       "type": "object",

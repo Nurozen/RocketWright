@@ -585,6 +585,13 @@ the STEP kernel's statics under the worker thread.
   section plane. `draw3d.rs` rasterizes it in the process, on the processor, so
   it needs no renderer, no GPU and no window, and works in a build machine. The
   file is `renders/parts/<part>.<hash of the request>.png`; the newest 200 stay.
+- A written `part_edit` answers with a picture too (`visual`, not for the app's
+  own edits, which it draws itself): the part cut through a face the step made or
+  changed (`session/parts/step_picture.rs` chooses the plane), 600 by 168 px, in
+  `renders/steps/`. It is drawn after the commit, outside the session's lock, from
+  the meshes the build left; it builds nothing and its failure fails nothing. It
+  costs 70 to 100 ms of processor time on the electronics sled (release speed, a
+  loaded M-series laptop), most of it in the rasterizer.
   The part is built outside the session's lock when its meshes are not at hand.
   With no worker its row's box is drawn, marked, and `notes` says so.
 - Pictures of the rocket with custom parts in it, or cut, or with something

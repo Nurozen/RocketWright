@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use rw_api::{SceneRequest, SceneStyle};
+use rw_api::{SceneItem, ScenePlane, SceneRequest, SceneStyle};
 use rw_model::components::appearance::Pbr;
 use rw_part::mesh::MeshFile;
 
@@ -59,6 +59,8 @@ struct Seen<'a> {
     looks: Vec<Paint>,
     /// The edges of the shape.
     lines: Vec<Vec<[f64; 3]>>,
+    /// Where the plane cuts what is marked, and its colour.
+    marks: Vec<([[f64; 3]; 2], Rgb)>,
     /// Outline of the points: x and y.
     span: [(f64, f64); 2],
 }
@@ -142,6 +144,12 @@ pub fn draw(req: &SceneRequest, meshes: &BTreeMap<String, MeshFile>) -> Result<R
                 _ => 0,
             })
             .collect();
+        let marks = match &req.section {
+            Some(plane) if !item.marked.is_empty() => (cut_lines(item, mesh, plane).into_iter())
+                .map(|(ends, look)| (ends.map(&project), paint(look, item.style).base))
+                .collect(),
+            _ => Vec::new(),
+        };
         let span = [0, 1].map(|k| {
             points
                 .iter()
@@ -156,6 +164,7 @@ pub fn draw(req: &SceneRequest, meshes: &BTreeMap<String, MeshFile>) -> Result<R
             faces,
             looks,
             lines,
+            marks,
             span,
         });
     }
@@ -258,6 +267,7 @@ impl Band {
         let mut line = vec![f32::NEG_INFINITY; self.depth.len()];
         for (_, s) in &near {
             self.edges(s, cut, scale, &mut line);
+            self.marks(s, scale);
         }
         self.blend();
         self.shrunk()
@@ -541,6 +551,41 @@ impl Band {
         }
     }
 
+    /// Draws the lines the plane cuts what is marked in, over the edges.
+    fn marks(&mut self, s: &Seen<'_>, scale: f64) {
+        let near = 1.0 / scale;
+        for ([a, b], color) in &s.marks {
+            let long = (b[0] - a[0]).abs().max((b[1] - a[1]).abs());
+            if long.is_nan() || long >= 1e6 {
+                continue;
+            }
+            let steps = long.ceil().max(1.0) as usize;
+            for i in 0..=steps {
+                let t = i as f64 / steps as f64;
+                let p = [0, 1, 2].map(|k| a[k] + t * (b[k] - a[k]));
+                let (col, row) = (p[0].floor() as i64, p[1].floor() as i64 - self.top);
+                for dy in -MARK..=MARK {
+                    for dx in -MARK..=MARK {
+                        let (c, r) = (col + dx, row + dy);
+                        let round = dx * dx + dy * dy <= MARK * MARK;
+                        if !round
+                            || c < 0
+                            || r < 0
+                            || c >= self.wide as i64
+                            || r >= self.rows as i64
+                        {
+                            continue;
+                        }
+                        let at = r as usize * self.wide + c as usize;
+                        if (p[2] + near) as f32 >= self.depth[at] {
+                            self.color[at] = *color;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// Lays what is clear over what is behind it.
     fn blend(&mut self) {
         let mut layers = std::mem::take(&mut self.layers);
@@ -576,6 +621,37 @@ impl Band {
         out
     }
 }
+
+/// The lines the plane of the section cuts the marked faces in, and how each
+/// face looks.
+fn cut_lines<'i>(
+    item: &'i SceneItem,
+    mesh: &MeshFile,
+    plane: &ScenePlane,
+) -> Vec<([[f64; 3]; 2], &'i Pbr)> {
+    let mut out = Vec::new();
+    for f in &mesh.faces {
+        let look = (item.marked.contains(&f.name)).then(|| item.faces.get(&f.name));
+        let Some(look) = look.flatten() else { continue };
+        for t in &mesh.triangles[f.triangles.start as usize..f.triangles.end as usize] {
+            let p = t.map(|i| item.pose.apply(mesh.positions[i as usize].map(f64::from)));
+            let off = p.map(|p| dot(plane.normal, p) - plane.at);
+            let mut ends = ([(0, 1), (1, 2), (2, 0)].into_iter())
+                .filter(|(a, b)| (off[*a] < 0.0) != (off[*b] < 0.0))
+                .map(|(a, b)| {
+                    let t = off[a] / (off[a] - off[b]);
+                    [0, 1, 2].map(|k| p[a][k] + t * (p[b][k] - p[a][k]))
+                });
+            if let (Some(a), Some(b)) = (ends.next(), ends.next()) {
+                out.push(([a, b], look));
+            }
+        }
+    }
+    out
+}
+
+/// Half the width of the line round what is marked, in samples.
+const MARK: i64 = 3;
 
 /// How far behind what is solid, in samples, a clear surface still counts as
 /// before it: a glass tube on the coupler that fills it.
@@ -682,7 +758,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rw_api::{SceneCamera, SceneItem, ScenePlane, ScenePose};
+    use rw_api::{SceneCamera, ScenePose};
     use rw_model::SchemaTag;
     use rw_model::components::appearance::resolve;
     use rw_part::mesh::Face;
@@ -720,6 +796,7 @@ mod tests {
             pose: ScenePose::HERE,
             look: resolve(None),
             faces: BTreeMap::new(),
+            marked: Default::default(),
             style,
         }
     }
@@ -856,5 +933,34 @@ mod tests {
             a.name()
         );
         assert!(draw(&a, &BTreeMap::new()).unwrap_err().contains("box"));
+    }
+    /// Looked at squarely, a cut wall is a line: where it is marked, the line
+    /// has its colour, and what is not cut has only its own.
+    #[test]
+    fn what_is_marked_is_drawn_where_it_is_cut() {
+        let mut marked = item("box", SceneStyle::Solid);
+        let orange = Pbr {
+            color: [240, 138, 36],
+            ..resolve(None)
+        };
+        marked.faces.insert("all".into(), orange);
+        let cut = |marked: &SceneItem| {
+            let plane = ScenePlane {
+                normal: [0.0, -1.0, 0.0],
+                at: 0.0,
+            };
+            draw(&scene(vec![marked.clone()], Some(plane)), &hollow()).unwrap()
+        };
+        let plain = cut(&marked);
+        marked.marked.insert("all".into());
+        let shown = cut(&marked);
+        for (x, z) in [(4.0, 1.0), (-4.0, -1.0), (2.0, 0.5), (0.5, -2.0)] {
+            let [r, g, b] = at(&shown, x, z).map(i32::from);
+            assert!(r - g > 60 && g > b, "{x} {z}: {r} {g} {b}");
+            assert_ne!(at(&plain, x, z), at(&shown, x, z));
+        }
+        for (x, z) in [(3.0, 3.0), (5.0, 0.0), (0.0, 0.0)] {
+            assert_eq!(at(&plain, x, z), at(&shown, x, z));
+        }
     }
 }

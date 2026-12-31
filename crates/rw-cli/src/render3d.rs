@@ -35,8 +35,9 @@ use std::time::{Duration, Instant};
 
 use base64::Engine;
 use rw_api::{
-    ApiError, ApiErrorCode, CallCtx, Camera, PartRenderIn, PartRenderOut, PictureFrom,
-    RenderBackend, RenderIn, RenderRequest, RenderResult, RenderScheme, SceneCamera, View,
+    ApiError, ApiErrorCode, CallCtx, Camera, PartEditOut, PartRenderIn, PartRenderOut,
+    PartStepPicture, PictureFrom, RenderBackend, RenderIn, RenderRequest, RenderResult,
+    RenderScheme, SceneCamera, SectionCut, View,
 };
 use rw_model::{EvalShape, EvaluatedModel};
 use rw_project::session::{
@@ -490,6 +491,47 @@ fn drawn(p: PartPicture) -> Result<(PartRenderOut, Vec<u8>), ApiError> {
         notes: p.scene.notes,
     };
     Ok((out, png))
+}
+
+/// Where the pictures edits answer with are kept.
+pub const STEPS_DIR: &str = "renders/steps";
+
+/// Puts the picture of the part after the step in what a `part_edit` answers.
+/// Without one the edit is as good, so nothing here fails it.
+pub fn step(s: &mut Session, out: &mut PartEditOut) {
+    if let Some((visual, png)) = s.step_picture(out).and_then(drawn_step)
+        && stored(s, STEPS_DIR, &visual.path, png).is_ok()
+    {
+        out.visual = Some(visual);
+    }
+}
+
+/// [`step`] on a shared session, its lock free while the picture is drawn.
+pub fn step_shared(session: &SharedSession, out: &mut PartEditOut) {
+    let lock = || session.lock().unwrap_or_else(|e| e.into_inner());
+    let picture = lock().step_picture(out);
+    if let Some((visual, png)) = picture.and_then(drawn_step)
+        && stored(&mut lock(), STEPS_DIR, &visual.path, png).is_ok()
+    {
+        out.visual = Some(visual);
+    }
+}
+
+fn drawn_step(p: PartPicture) -> Option<(PartStepPicture, Vec<u8>)> {
+    let png = picture(&p.scene).ok()?;
+    let r = p.scene.request;
+    let cut = r.section.as_ref()?;
+    let visual = PartStepPicture {
+        path: format!("{STEPS_DIR}/{}.{}.png", p.part, r.name()),
+        width: r.width,
+        height: r.height,
+        section: SectionCut {
+            normal: cut.normal,
+            through_mm: Some(cut.normal.map(|n| n * cut.at + 0.0)),
+        },
+        camera: taken_from(&r.camera),
+    };
+    Some((visual, png))
 }
 
 /// The camera as a caller gives it.

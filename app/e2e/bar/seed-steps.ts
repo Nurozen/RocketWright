@@ -89,8 +89,8 @@ async function buildBefore(dir: string, rw: string): Promise<void> {
   }
 }
 
-/** Makes a seed's steps, each by its author, and has its parts built. */
-export async function recordSeedSteps(seed: SurfaceSeed, dir: string, rw: string): Promise<SeededParts> {
+/** Makes a seed's steps, each by its author, and has its parts built. `made` is told what each step answered. */
+export async function recordSeedSteps(seed: SurfaceSeed, dir: string, rw: string, made: (step: SeedStep, out: Record<string, unknown>) => void = () => undefined): Promise<SeededParts> {
   if (seed.parts !== true && (seed.steps ?? []).length === 0) return { standIn: false };
   const whole = seed.earlier === undefined ? null : readWhole(seed, join(REPO_ROOT, "fixtures"), rw);
   if (whole !== null) await buildBefore(dir, rw);
@@ -99,9 +99,10 @@ export async function recordSeedSteps(seed: SurfaceSeed, dir: string, rw: string
     for (const told of seed.steps ?? []) {
       const { restore } = told;
       const step = restore === undefined || whole === null ? told : { ...told, arguments: { ...told.arguments, ops: restoreOps(whole, restore.features, restore.params) } };
-      const out = await call<{ applied?: boolean; refused?: unknown }>(sidecar, step.tool, stepArguments(step, standIn), stepMeta(step));
+      const out = await call<Record<string, unknown>>(sidecar, step.tool, stepArguments(step, standIn), stepMeta(step));
       // A refused edit is an ordinary answer, and a seed that lost a step would show another history.
-      if (out.applied === false) throw new Error(`seed: "${step.label}" was refused: ${JSON.stringify(out.refused)}`);
+      if (out["applied"] === false) throw new Error(`seed: "${step.label}" was refused: ${JSON.stringify(out["refused"])}`);
+      made(told, out);
     }
     return seed.parts === true ? await partsBuilt(sidecar) : { standIn: false };
   });

@@ -4366,6 +4366,11 @@ export interface PartEditOut {
    */
   problems?: Diagnostic[];
   /**
+   * The part after the step. Absent for a dry run, a refused edit, the app's
+   * own edits, and when there is nothing to draw.
+   */
+  visual?: PartStepPicture | null;
+  /**
    * A person has this part open with changes of their own.
    */
   draft_open: boolean;
@@ -5985,6 +5990,25 @@ export interface PartStepFeature {
    * came out as.
    */
   change: PartFeatureChangeKind;
+}
+
+/**
+ * The part after an edit, cut open where the edit changed it. What it changed
+ * is orange, unless that is most of the part.
+ */
+export interface PartStepPicture {
+  /**
+   * PNG path (project-relative).
+   */
+  path: string;
+  width: number;
+  height: number;
+  /**
+   * The plane it is cut with. `part_render` takes it and `camera` for a
+   * larger or a closer look.
+   */
+  section: SectionCut;
+  camera: PictureFrom;
 }
 
 /**

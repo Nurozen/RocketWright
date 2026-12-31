@@ -3,7 +3,7 @@
 //!
 //! - result content: the output JSON as text (mirroring
 //!   `structuredContent`), plus the PNG as image content for `render`,
-//!   `part_render` and `history_compare` with `visual`;
+//!   `part_render`, `history_compare` with `visual`, and `part_edit`;
 //! - `project_create` on a sidecar started in an empty directory: the
 //!   project is created there and the sidecar adopts its session (without
 //!   the `doubles` feature; contract-fixture mode keeps the double).
@@ -114,11 +114,11 @@ pub fn call(
     let mut content = vec![ContentBlock::text(
         serde_json::to_string(&out).unwrap_or_default(),
     )];
-    // The picture of a render, or of a visual comparison (the render card's
-    // thumbnail, B3).
+    // The picture of a render, of a visual comparison (the render card's
+    // thumbnail, B3), or of a part after a step.
     let picture = match def.name {
         "render" | "part_render" => out.get("path"),
-        "history_compare" => out.get("visual").and_then(|v| v.get("path")),
+        "history_compare" | "part_edit" => out.get("visual").and_then(|v| v.get("path")),
         _ => None,
     };
     if hub.session().is_some()

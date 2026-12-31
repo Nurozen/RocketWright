@@ -128,7 +128,7 @@ export class ProjectHost {
    * internal `render_store` (the session writes it, I1); its path, which the
    * render card reads through `render_picture` (CPW2B).
    */
-  private async storePicture(kind: string, pngBase64: string): Promise<string> {
+  async storePicture(kind: string, pngBase64: string): Promise<string> {
     const r = await this.sidecar.callTool("render_store", { kind, png_base64: pngBase64 }, {});
     const path = (r.structuredContent as { path?: unknown } | undefined)?.path;
     if (r.isError === true || typeof path !== "string" || !path.startsWith("renders/")) {

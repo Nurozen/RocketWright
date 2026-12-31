@@ -214,7 +214,9 @@ fn when(name: &str) -> &'static str {
              is a normal result: applied is false, nothing is written, and refused says why, with a \
              hint and candidates. So is one that would leave a feature in error, unless allow_errors \
              is true. The result lists the features and bodies that changed, before and after; read \
-             summary first, it says when the number of bodies changed. A part does not have to be in \
+             summary first, it says when the number of bodies changed. After a write it also has a \
+             small picture: the part cut open where the edit changed it, the change in orange; the \
+             part_render tool takes visual.section and visual.camera for a larger one. A part does not have to be in \
              the rocket. Deleting the part, or more than half of its features in one call, needs the \
              user's approval. draft_open true: a person has this part open with changes that are not \
              saved; summary says so. Tell the user what you changed."

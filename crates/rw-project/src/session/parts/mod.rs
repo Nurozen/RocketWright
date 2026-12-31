@@ -45,6 +45,7 @@ mod shapes;
 mod sketch;
 mod solids;
 mod step;
+mod step_picture;
 #[cfg(test)]
 mod tests;
 mod upgrade;

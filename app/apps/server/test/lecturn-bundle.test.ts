@@ -7,7 +7,8 @@
  * {bundle}` through the app server's test hooks (real sidecar, fake Lecturn
  * connection).
  */
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ import type { EmbedThread } from "@rw/contracts";
 import { TestClient, makeValidator } from "@rw/contracts/mock/harness";
 import { acceptUpgrade } from "@rw/contracts/ws";
 import { lecturnRpc, readServerOrigin, readSidecarAppSession, socketUrl } from "../src/lecturn/appsRpc.ts";
-import { BundleError, FIXTURE_CLOCK, bundleThreadIds, completeRunIds, instantiateBundle, linkThreadSteps, parseThreadBundle, runIdTemplate, threadStepLinks, type BundleThread, type ThreadBundle } from "../src/lecturn/bundle.ts";
+import { BundleError, FIXTURE_CLOCK, bundleThreadIds, completeRunIds, instantiateBundle, linkThreadSteps, parseThreadBundle, runIdTemplate, seededPicturePath, threadStepLinks, type BundleThread, type ThreadBundle } from "../src/lecturn/bundle.ts";
 import { LecturnLink, LecturnUnavailable, type ImportResult } from "../src/lecturn/connection.ts";
 import { RW_APP_ID } from "../src/lecturn/registration.ts";
 import { AppServer } from "../src/rpc/AppServer.ts";
@@ -377,6 +378,19 @@ describe("app_seed_thread {bundle} through the test hooks (B13)", () => {
     expect(imported.projects[0]!.workspaceRoot).not.toContain("{");
     expect(imported.projects[0]!.title).toBe("Research vehicle");
     expect(imported.projects[0]!.threads[1]!.updatedAt).toBe("2026-10-24T11:56:20.000Z");
+  });
+
+  it("keeps the bundle's pictures in the project, where its results say they are, and off Lecturn", async () => {
+    const dir = join(base, "Simple rocket");
+    cpSync(join(import.meta.dirname, "../../../../fixtures/simple"), dir, { recursive: true });
+    const p = await server.openProject(dir);
+    const png = Buffer.from("89504e470d0a1a0a00", "hex");
+    const sha256 = createHash("sha256").update(png).digest("hex");
+    const raw = sampleBundle();
+    raw.assets.push({ sourceAttachmentId: "rw-01-new-png", mimeType: "image/png", byteLength: png.byteLength, sha256, dataBase64: png.toString("base64") });
+    await c.call("test.call", { projectId: p.projectId, op: "app_seed_thread", args: { bundle: raw as never, now: Date.parse(FIXTURE_CLOCK) } });
+    expect(readFileSync(join(dir, seededPicturePath(sha256)))).toEqual(png);
+    expect((conn.imports.at(-1) as ThreadBundle).assets.map((a) => a.mimeType)).toEqual(["text/html"]);
   });
 
   it("refuses a malformed bundle or another app's bundle as invalid arguments", async () => {

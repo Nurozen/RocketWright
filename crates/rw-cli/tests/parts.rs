@@ -237,6 +237,51 @@ fn a_refused_edit_is_an_answer() {
     assert_eq!(sources(&p), before);
 }
 
+/// An edit answers with a small picture of what it did, which can be asked for
+/// again, larger, with part_render. What wrote nothing has none.
+#[test]
+fn an_edit_shows_what_it_did() {
+    let p = project_with_tube();
+    let mut s = sidecar(&p.0, &worker());
+    let taller = |height: &str| json!([{ "op": "set_param", "name": "height", "value": height }]);
+    let r = (s.rpc).tool(
+        "part_edit",
+        json!({ "part": "tube", "ops": taller("30 mm") }),
+    );
+    let out = &r["structuredContent"];
+    assert_eq!(validate("tools/part_edit.output", out), [] as [String; 0]);
+    let visual = &out["visual"];
+    let path = visual["path"].as_str().unwrap_or_else(|| panic!("{out}"));
+    assert!(path.starts_with("renders/steps/tube."), "{path}");
+    let png = std::fs::read(p.0.join(path)).unwrap();
+    assert_eq!(rw_cli::render3d::png_size(&png), Some((600, 168)));
+    use base64::Engine as _;
+    let sent = r["content"][1]["data"].as_str().unwrap();
+    let sent = base64::engine::general_purpose::STANDARD.decode(sent);
+    assert_eq!(sent.unwrap(), png);
+    let larger = (s.rpc).ok(
+        "part_render",
+        json!({ "part": "tube", "section": visual["section"], "camera": visual["camera"] }),
+    );
+    assert_eq!(larger["camera"], visual["camera"]);
+    let nothing = [
+        json!({ "part": "tube", "ops": taller("31 mm"), "dry_run": true }),
+        json!({ "part": "tube", "ops": taller("31 mm"), "expect": { "bodies": 7 } }),
+    ];
+    for args in nothing {
+        let r = s.rpc.tool("part_edit", args);
+        assert_eq!(r["structuredContent"].get("visual"), None, "{r}");
+        assert_eq!(r["content"].as_array().unwrap().len(), 1);
+    }
+    // The page has the part before it.
+    let mine = json!({ "name": "part_edit",
+        "arguments": { "part": "tube", "ops": taller("32 mm") }, "_meta": { "rw/origin": "ui" } });
+    let r = s.rpc.result("tools/call", mine);
+    assert_eq!(r["structuredContent"]["applied"], true, "{r}");
+    assert_eq!(r["structuredContent"].get("visual"), None);
+    assert!(s.stop().success());
+}
+
 /// Without a worker the numbers of the last build are still there; an edit
 /// says what is missing and writes nothing.
 #[test]

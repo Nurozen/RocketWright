@@ -641,9 +641,10 @@ describe("ui://rw/step-card for part_edit", () => {
     const css = m.doc.defaultView!.getComputedStyle(m.doc.querySelector('[data-testid="rw.step-card.title"]')!);
     expect(css.getPropertyValue("overflow-wrap")).toBe("anywhere");
     expect([css.whiteSpace, css.overflow, css.textOverflow].filter((v) => /nowrap|hidden|ellipsis/.test(v))).toEqual([]);
-    // Nothing stands beside it but the mark: the chip and Compare are in a row of their own.
-    expect(m.doc.querySelector("[data-card-title] [data-card-chip]")).toBeNull();
-    expect(m.doc.querySelector(".actions [data-card-chip]")!.textContent).toBe("Check clean");
+    // Nothing stands beside it but the mark: the chip and Compare are on the line below.
+    const title = m.doc.querySelector('[data-testid="rw.step-card.title"]')!;
+    expect([...title.parentElement!.children].map((e) => e.className)).toEqual(["title", "line"]);
+    expect(m.doc.querySelector(".line [data-card-chip]")!.textContent).toBe("Check clean");
   });
 
   describe("the picture of the part after the step", () => {
@@ -657,7 +658,9 @@ describe("ui://rw/step-card for part_edit", () => {
       expect(picture(m)!.getAttribute("src")).toBe("data:image/png;base64,iVBORw0KGgo=");
       expect(picture(m)!.getAttribute("alt")).toBe("sled after this step");
       // Between what was measured and what is new.
-      expect([...m.doc.getElementById("root")!.children].map((e) => e.getAttribute("data-testid"))).toEqual([null, "rw.step-card.numbers", "rw.step-card.picture", "rw.step-card.issues", null]);
+      expect([...m.doc.getElementById("root")!.children].map((e) => e.getAttribute("data-testid"))).toEqual([null, "rw.step-card.numbers", "rw.step-card.picture", "rw.step-card.issues"]);
+      // No row of its own for the button: the card has to stay low.
+      expect(m.doc.querySelector('.line [data-testid="rw.step-card.compare"]')).not.toBeNull();
       expect(m.calls).toEqual([]);
     });
 

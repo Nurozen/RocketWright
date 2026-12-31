@@ -73,7 +73,7 @@ import {
   type schema,
 } from "@rw/contracts";
 import { acceptUpgrade } from "@rw/contracts/ws";
-import { BundleError, bundleThreadIds, completeRunIds, instantiateBundle, linkThreadSteps, parseThreadBundle } from "../lecturn/bundle.ts";
+import { BundleError, SEEDED_PICTURE_KIND, bundleThreadIds, completeRunIds, instantiateBundle, linkThreadSteps, parseThreadBundle, takePictures } from "../lecturn/bundle.ts";
 import { workspaceRootOf, type LecturnLink, type LecturnLinkEvents } from "../lecturn/connection.ts";
 import { RW_APP_ID } from "../lecturn/registration.ts";
 import { BrokerArgsError, ViewportBroker } from "../broker/ViewportBroker.ts";
@@ -541,7 +541,8 @@ export class AppServer {
    * `app_seed_thread` with a Lecturn bundle (B13, RW_TEST_HOOKS or RW_TEST_SEED_THREADS only): the
    * bundle for this project (its realpath and name, timestamps at `now`,
    * `{runId:<sim>}` as the sim's complete run, B14, and each thread's step
-   * links in its appData for the pane strip's thread history),
+   * links in its appData for the pane strip's thread history; its pictures
+   * go to the project),
    * imported through the link; resolves with the imported threads' ids in
    * bundle order once the project's thread list shows them.
    */
@@ -557,7 +558,9 @@ export class AppServer {
     }
     if (bundle.appId !== RW_APP_ID) throw new BrokerArgsError(`app_seed_thread: the bundle belongs to ${bundle.appId}, not ${RW_APP_ID}`);
     if (bundle.projects.length !== 1) throw new BrokerArgsError("app_seed_thread: a fixture bundle holds exactly one project");
-    await link.importThreads(info.projectId, bundle);
+    const { bundle: threads, pictures } = takePictures(bundle);
+    for (const p of pictures) await this.projects.get(info.projectId)?.storePicture(SEEDED_PICTURE_KIND, p.dataBase64);
+    await link.importThreads(info.projectId, threads);
     return link.waitForThreads(info.projectId, bundleThreadIds(bundle));
   }
 

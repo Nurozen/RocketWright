@@ -17,6 +17,7 @@ use serde_json::{Map, Value, json};
 
 use rw_model::Diagnostic;
 
+use crate::scene::{PictureFrom, SectionCut};
 use crate::sketch::PartSketchChange;
 use crate::tools::MutationOut;
 
@@ -732,6 +733,20 @@ pub struct PartBodyChange {
     pub after: Option<PartBody>,
 }
 
+/// The part after an edit, cut open where the edit changed it. What it changed
+/// is orange, unless that is most of the part.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartStepPicture {
+    /// PNG path (project-relative).
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    /// The plane it is cut with. `part_render` takes it and `camera` for a
+    /// larger or a closer look.
+    pub section: SectionCut,
+    pub camera: PictureFrom,
+}
+
 /// What an edit did, or would have done: only what changed, and only problems
 /// that are new. A refused edit answers with this too, `applied` false.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -769,6 +784,10 @@ pub struct PartEditOut {
     /// Problems of the part's document that were not there before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub problems: Vec<Diagnostic>,
+    /// The part after the step. Absent for a dry run, a refused edit, the app's
+    /// own edits, and when there is nothing to draw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub visual: Option<PartStepPicture>,
     /// A person has this part open with changes of their own.
     pub draft_open: bool,
     /// The step, the files and the rocket's checks, as every edit has them.

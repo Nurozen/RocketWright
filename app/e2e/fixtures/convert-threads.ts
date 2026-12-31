@@ -89,6 +89,7 @@ import {
   type JsonValue,
   type ThreadBundle,
   runIdTemplate,
+  seededPicturePath,
 } from "../../apps/server/src/lecturn/bundle.ts";
 import { REPO_ROOT, THREAD_FIXTURES, type ThreadFixtureId } from "../bar/paths.ts";
 import type { SeedThread as CannedThread } from "../capture/hooks.ts";
@@ -107,6 +108,8 @@ export const FIXTURE_RUNTIME_MODE = "approval-required" satisfies BundleRuntimeM
 export const FIXTURE_INTERACTION_MODE = "default" satisfies BundleInteractionMode;
 export const THREADS_DIR = join(REPO_ROOT, "app/e2e/fixtures/threads");
 export const BUNDLE_DIR = join(REPO_ROOT, "tests/fixtures/lecturn");
+/** The pictures of the canned `part_edit` cards, `<page>.<step>.png` (`step-pictures.ts` draws them). */
+export const PICTURES_DIR = join(THREADS_DIR, "pictures");
 export const STEP_CARD_PATH = join(REPO_ROOT, "crates/rw-cli/src/mcp/cards/step-card.html");
 export const STEP_CARD_URI = "ui://rw/step-card";
 export const RUN_CARD_PATH = join(REPO_ROOT, "crates/rw-cli/src/mcp/cards/run-card.html");
@@ -278,9 +281,23 @@ export function liveCardOutput(result: JsonObject, reference: JsonObject, summar
   };
 }
 
-function asset(id: string, html: string): BundleAsset {
-  const bytes = Buffer.from(html, "utf8");
-  return { sourceAttachmentId: id, mimeType: "text/html", byteLength: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"), dataBase64: bytes.toString("base64") };
+/**
+ * A canned step's picture, as an asset the seeding stores in the project
+ * (`takePictures`), and what the step's result says of it. A project keeps no
+ * file a fixture brought, and Lecturn passes no image bytes on, so the card
+ * reads this one as it does a live one: by the path in its result.
+ */
+function stepPicture(id: string, page: ThreadFixtureId, step: string): { asset: BundleAsset; visual: JsonObject } | null {
+  const path = join(PICTURES_DIR, `${page}.${step}.png`);
+  if (!existsSync(path)) return null;
+  const bytes = readFileSync(path);
+  const made = asset(id, bytes, "image/png");
+  return { asset: made, visual: { path: seededPicturePath(made.sha256), width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) } };
+}
+
+function asset(id: string, content: string | Buffer, mimeType = "text/html"): BundleAsset {
+  const bytes = Buffer.from(content);
+  return { sourceAttachmentId: id, mimeType, byteLength: bytes.byteLength, sha256: createHash("sha256").update(bytes).digest("hex"), dataBase64: bytes.toString("base64") };
 }
 
 interface Turn {
@@ -407,7 +424,9 @@ export function convertThread(page: ThreadFixtureId, t: SeedThread, docs: CardDo
             s.tool === "history_show"
               ? { step: { seq: Number(step), title: c.title }, diff: { a: `step:${Number(step) - 1}`, b: `step:${step}`, added: [], removed: [], changed: [] } }
               : { step, dry_run: false, delta: { step, status: "clean", changed: {} } };
-          cardRow(id, attachmentId, s.tool, s.input, { ...extra, ...sc }, STEP_CARD_URI, docs.step, summary());
+          const shown = s.tool === "part_edit" ? stepPicture(`${tid}-t${k}-tool${j + 1}-png`, page, step) : null;
+          if (shown !== null) assets.push(shown.asset);
+          cardRow(id, attachmentId, s.tool, s.input, { ...extra, ...(shown === null ? {} : { visual: shown.visual }), ...sc }, STEP_CARD_URI, docs.step, summary());
         } else if (c.kind === "run") {
           const sim = simOfRef(c.ref);
           const sc: JsonObject =

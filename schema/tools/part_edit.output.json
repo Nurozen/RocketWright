@@ -81,6 +81,17 @@
       },
       "description": "Problems of the part's document that were not there before."
     },
+    "visual": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PartStepPicture"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The part after the step. Absent for a dry run, a refused edit, the app's\nown edits, and when there is nothing to draw."
+    },
     "draft_open": {
       "type": "boolean",
       "description": "A person has this part open with changes of their own."
@@ -1077,6 +1088,126 @@
         "warning",
         "info"
       ]
+    },
+    "PartStepPicture": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "PNG path (project-relative)."
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "section": {
+          "$ref": "#/$defs/SectionCut",
+          "description": "The plane it is cut with. `part_render` takes it and `camera` for a\nlarger or a closer look."
+        },
+        "camera": {
+          "$ref": "#/$defs/PictureFrom"
+        }
+      },
+      "required": [
+        "path",
+        "width",
+        "height",
+        "section",
+        "camera"
+      ],
+      "description": "The part after an edit, cut open where the edit changed it. What it changed\nis orange, unless that is most of the part."
+    },
+    "SectionCut": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "through_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "A point the plane goes through; the middle when it is left out."
+        }
+      },
+      "required": [
+        "normal"
+      ],
+      "description": "A cut through what is drawn. The side `normal` points to is taken away and\nthe cut faces are filled."
+    },
+    "PictureFrom": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction from the thing to the eye."
+        },
+        "up": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The direction that is up in the picture."
+        },
+        "center_mm": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The point in the middle of the picture."
+        },
+        "height_mm": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "How much the picture shows from its lower to its upper edge: a small\none is a close look."
+        }
+      },
+      "description": "Where a picture is taken from. What is left out comes from the view and\nfrom what is drawn. There is no perspective: every place has one scale."
     },
     "FileChange": {
       "type": "object",

@@ -79,9 +79,9 @@ provider:
 - Work on a custom part in this order. Read what is there. Work out the
   bodies, volume and size the result must have. Send the whole change as one
   rw_part_edit with those numbers in expect. Look at what the reply says
-  changed. Check the sizes that matter with rw_part_measure, then the part
-  with rw_design_check (part: its id), and the whole rocket when the part is
-  in it. A name the person writes for something that has a size is the name of
+  changed, and at its picture of the part cut open there. Check the sizes
+  that matter with rw_part_measure, then the part with rw_design_check (part:
+  its id), and the whole rocket when the part is in it. A name the person writes for something that has a size is the name of
   the parameter that sets that size, even if a feature carries the name too.
   Only then report the part done, naming what you verified. draft_open in a
   reply means that the person has unsaved changes to that part: tell them what

@@ -293,6 +293,7 @@ impl Session {
             numbers: None,
             meshes: Vec::new(),
             problems: Vec::new(),
+            visual: None,
             draft_open: false,
             mutation,
         }
