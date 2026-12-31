@@ -599,3 +599,58 @@ fn every_part_of_the_lit_rocket_lies_on_the_bed() {
         }
     }
 }
+
+/// What the help on holes says of one drilled from the gap of a fork, and of
+/// the two ways to have it go through both ears.
+#[test]
+fn a_hole_from_the_gap_of_a_fork_goes_one_way() {
+    let Some((_d, mut s)) = with_kernel("rk-one-way", "simple", &[]) else {
+        return;
+    };
+    let mut volume = |ops: serde_json::Value| {
+        let i = json!({ "command": "part_edit", "input": { "part": "fork", "ops": ops } });
+        let i: Command = serde_json::from_value(i).unwrap();
+        let Response::PartEdit(out) = s.execute(&i, &ctx()).unwrap() else {
+            panic!("not an edit");
+        };
+        assert!(out.applied, "{:?}", out.refused);
+        let read = json!({ "command": "part_measure", "input": { "part": "fork" } });
+        let read: Command = serde_json::from_value(read).unwrap();
+        match s.execute(&read, &ctx()).unwrap() {
+            Response::PartMeasure(m) => m.numbers.unwrap().volume_mm3,
+            other => panic!("{other:?}"),
+        }
+    };
+    let circle = |on: &str, radius: f64| {
+        json!({ "kind": "sketch", "on": { "plane": on }, "entities": [
+            { "id": "m", "type": "point", "at": [0, 0] },
+            { "id": "c", "type": "circle", "center": "m", "radius": radius }] })
+    };
+    let hole = |flip: bool| {
+        json!({ "op": "add_feature", "name": format!("Hole {flip}"), "feature": { "kind": "hole",
+            "points": [{ "sketch_point": "Place/p10" }], "diameter": "4 mm", "flip": flip } })
+    };
+    let fork = volume(json!([
+        { "op": "create_part", "name": "Fork" },
+        { "op": "add_feature", "name": "Outline", "feature": circle("xy", 20.0) },
+        { "op": "add_feature", "name": "Fork", "feature": { "kind": "extrude",
+            "profiles": { "sketch": "Outline" }, "extent": "symmetric", "distance": "10 mm" } },
+        { "op": "add_feature", "name": "Gap", "feature": circle("xy", 15.0) },
+        { "op": "add_feature", "name": "Slot", "feature": { "kind": "extrude",
+            "profiles": { "sketch": "Gap" }, "extent": "symmetric", "distance": "4 mm",
+            "operation": "remove" } },
+        { "op": "add_feature", "name": "Place", "feature": circle("xy", 2.0) },
+    ]));
+    let ear = std::f64::consts::PI * 4.0 * 3.0;
+    let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-4, "{got}, not {want}");
+    near(volume(json!([hole(false)])), fork - ear);
+    near(volume(json!([hole(true)])), fork - 2.0 * ear);
+    let cut = volume(json!([
+        { "op": "delete_feature", "feature": "Hole false" },
+        { "op": "delete_feature", "feature": "Hole true" },
+        { "op": "add_feature", "name": "Cut", "feature": { "kind": "extrude",
+            "profiles": { "sketch": "Place" }, "operation": "remove",
+            "extent": "through_all", "both_sides": true } },
+    ]));
+    near(cut, fork - 2.0 * ear);
+}

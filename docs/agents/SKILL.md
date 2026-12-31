@@ -69,6 +69,9 @@ provider:
   rw_part_help has the fields of every op and kind of feature: name all you
   will need in topics of one call. rw_part_names has the faces, edges and
   frames to refer to. rw_part_render draws it for you, whole or cut open.
+  A hole goes one way from its sketch plane, also through all: from a sketch
+  between two walls it goes through one of them. For both make a second hole,
+  flipped, or cut a circle with an extrude that has both_sides.
 - Work on a custom part in this order. Read what is there. Work out the
   bodies, volume and size the result must have. Send the whole change as one
   rw_part_edit with those numbers in expect. Look at what the reply says

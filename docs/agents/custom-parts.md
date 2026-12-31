@@ -327,7 +327,10 @@ written, and the reply says what the volume is instead:
   out, an extrude and a revolve make a new body, and `bodies` in the reply goes
   up by one.
 - `through_all` goes one way from the sketch. For a sketch in the middle of the
-  part add `"both_sides": true`.
+  part, give an extrude `"both_sides": true`. A hole has no such field and always
+  goes one way: from a sketch in the gap of a fork it goes through one ear. Make
+  a second hole on the same points with `"flip": true`, or draw a circle and cut
+  it with that extrude.
 - To join two bodies, take their names from `bodies` in the reply and use the
   feature boolean. Pieces that only touch along an edge do not join.
 - When something moves with a parameter, give its dimension the parameter too.

@@ -1308,6 +1308,11 @@ fn help_takes_several_topics() {
     }
     assert!(!all.notes.is_empty());
     assert!(size(&all) < alone, "{} of {alone}", size(&all));
+    let hole = &all.answers[2].notes;
+    assert!(
+        hole.iter()
+            .any(|n| n.contains("one way") && n.contains("both_sides"))
+    );
     // The two ways to ask go together, and one asked for twice is one.
     let both = part_help(&PartHelpIn {
         topic: Some("sketch".into()),

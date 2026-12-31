@@ -763,7 +763,10 @@ static HOLE: FeatureDef = FeatureDef {
             "extent",
             "Extent",
             &[
-                opt("through_all", "Past everything it meets."),
+                opt(
+                    "through_all",
+                    "Past everything it meets, one way only: a wall on the other side of the sketch stays.",
+                ),
                 opt("blind", "A depth from the mouth."),
                 opt("up_to_face", "As far as a face or plane."),
             ],

@@ -177,11 +177,18 @@ fn notes(def: &FeatureDef) -> Vec<String> {
                 .replace(">>", ">")
         ));
     }
+    if def.kind == FeatureKind::Hole {
+        out.push(ONE_WAY.to_owned());
+    }
     if (def.fields.iter()).any(|f| f.name == "on" || (f.name == "plane" || f.name == "base")) {
         out.push(PLANES.to_owned());
     }
     out
 }
+
+/// The kernel moves the mouth of a hole to the surface of the wall its sketch is
+/// in, so that wall goes whole; what is past a gap behind it does not.
+const ONE_WAY: &str = "A hole goes one way from the sketch plane, also with through_all: backward, or forward with \"flip\": true. A wall the sketch lies in is drilled through whole, but from a sketch in a gap, as between the ears of a fork, only the wall on one side is. For both sides make a second hole on the same points with the other flip, or draw a circle and cut it with an extrude: \"operation\": \"remove\", \"extent\": \"through_all\", \"both_sides\": true.";
 
 const PLANES: &str = "Plane xy: x is the part's +X, y its +Y, forward (the normal) +Z. Plane yz: +Y, +Z, +X. Plane xz: +X, +Z, forward -Y.";
 
