@@ -12,6 +12,7 @@ that builds runs as a separate worker process.
 | `patches/` | our changes, applied in order; each file opens with its reason |
 | `PORTED.toml` | our files ported from upstream crates we do not build |
 | `src/` | the fetched and patched source; ignored by git, never edit or commit it |
+| `upstream/` | upstream's history between two releases, for moving the pin; ignored as well |
 
 `make cad-fetch` (`scripts/cad/fetch.sh`) fills `src/` and does nothing when
 `PIN` and `patches/` have not changed. `make cad-worker` then builds `cad/`;
@@ -47,12 +48,16 @@ Upstream's tests are not fetched, so test a patch in `cad/`.
 
 ## Moving the pin
 
+First record what the old pin makes and fetch the reasons for what changed:
+[docs/dev/cad-kernel-sync.md](../../docs/dev/cad-kernel-sync.md), which also says
+what to do when a check fails. Go one release at a time.
+
 1. In `PIN`, change `tag`, `commit` and `tree` together
    (`git rev-parse <tag>^{commit} <tag>^{tree}` in a clone).
 2. `make cad-fetch`. A `keep` path that is gone, or a patch that no longer
    applies, stops it; fix `PIN` or remake the patch.
 3. Set `cad/rust-toolchain.toml` to the version in upstream's
-   `rust-toolchain.toml`.
+   `rust-toolchain.toml` (in `upstream/<old>..<new>/` once the range is fetched).
 4. Copy `src/Cargo.lock` over `cad/Cargo.lock` and run `cargo metadata` in
    `cad/`: it drops what we do not use. A crate it cannot find is one the
    closure gained: add it to `PIN`.
@@ -63,4 +68,4 @@ Upstream's tests are not fetched, so test a patch in `cad/`.
    `LICENSE-BRAND` may be a file in `src/`.
 7. Bring the files in `PORTED.toml` up to date, and the versions and licence
    texts in `NOTICE.md` and `LICENSES/`.
-8. `make cad-worker`, then the tests in `cad/`.
+8. `make cad-worker`, then `make cad-sync-gate`.

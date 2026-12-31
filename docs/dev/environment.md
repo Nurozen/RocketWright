@@ -554,6 +554,8 @@ current folder. How the source is pinned and patched, and how to move the pin:
   files with the gold ones. It then runs the session's own tests that need the
   kernel (`rw-project`, `session/parts/tests/real.rs`); without a worker named
   in `RW_CAD_WORKER` these are skipped.
+- `make cad-sync-gate` says whether everything still holds at the pinned kernel,
+  for whoever moves the pin: [cad-kernel-sync.md](cad-kernel-sync.md).
 - `rocketwright cad doctor` says whether custom parts work: the pin this build
   expects, the worker it found, their handshake, the kernel's versions, and
   the volume of a cube the kernel builds. It exits 1 with a hint when they do

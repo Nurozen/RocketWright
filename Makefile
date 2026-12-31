@@ -72,11 +72,11 @@ endef
 
 .PHONY: help env-check check check-fast check-rust check-ts check-cea schema schema-check merge-gate audit docs-check test-gpu \
 	e2e wasm dev bombadil bombadil-replay bombadil-campaign parity cea-tables cea-data seed-fixture \
-	bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
+	bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence cad-sync-gate bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
 
 help:
 	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity cad-worker cad-test cad-e2e"
-	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence bar-live bar-b2-live kit package vendor-lecturn"
+	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence cad-sync-gate bar-live bar-b2-live kit package vendor-lecturn"
 
 env-check:
 	@scripts/env-check.sh
@@ -479,6 +479,8 @@ bar-agent:
 #   bar-cad-check    what needs no worker: generated cases and fixtures, leaks of held-out tasks
 #   cad-pin-evidence what the pinned kernel makes of each fixture part, into tests/bar/cad/pins/<tag>.json;
 #                    needs a CAD worker with a kernel; CHECK=1 compares and writes nothing
+#   cad-sync-gate    is the product whole at the kernel PIN names (docs/dev/cad-kernel-sync.md): builds it and
+#                    runs every check there is, an hour or more. ONLY=<line>,<line>  AGAINST=<tag>  OUT=<dir>
 #   both runs: ONLY=<id>,<id>  OUT=<dir>  RW_SIDECAR_BIN=<rocketwright> instead of building one
 cad_loop = RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-loop.ts $(if $(ONLY),--only "$(ONLY)",) $(if $(OUT),--out "$(OUT)",)
 bar-cad:
@@ -497,6 +499,9 @@ bar-cad-check:
 cad-pin-evidence:
 	@[ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain
 	RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-pins.ts $(if $(CHECK),--check,)
+cad-sync-gate:
+	@[ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain cad-worker
+	RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-sync-gate.ts $(if $(ONLY),--only "$(ONLY)",) $(if $(AGAINST),--against "$(AGAINST)",) $(if $(OUT),--out "$(OUT)",)
 # B4(b) live smoke (M1.18 harness, M5.6 driver): non-gating until Q2; a no-op
 # unless RW_LIVE=1 (network + your provider CLI's login). Never in `make check`.
 # With RW_LIVE=1: builds rw-wasm, the web bundle, and the plain CLI

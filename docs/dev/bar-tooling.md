@@ -129,6 +129,7 @@ make bar-cad FROM=<turn folder>         # replay what an agent did, from its log
 RW_LIVE=1 make bar-cad-live             # the evals with a model; SET=tasks the held-out tasks, SET=brief the sled
 make bar-cad-check                      # generated files and leaks; needs no worker
 make cad-pin-evidence                   # tests/bar/cad/pins/<tag>.json anew; CHECK=1 compares
+make cad-sync-gate                      # every check there is at this kernel pin: cad-kernel-sync.md
 ```
 
 **The worker decides what a run can say.** With a CAD worker that has the kernel (`RW_CAD_WORKER`, or beside the CLI)
