@@ -54,6 +54,16 @@ export function kindIcon(kind: schema.ComponentType): IconName {
   return KIND_ICON[kind] ?? (kind.endsWith("fin_set") ? "fin-set" : "body-tube");
 }
 
+/** The icon of a custom part by what it is like: parts of one rocket are told apart before there is a picture of each. */
+function partIcon(shape: DeepReadonly<schema.PlacedPart>): IconName {
+  if (shape.solid?.looks?.some((l) => l.look.emission != null && (l.look.emission_strength ?? 1) > 0)) return "part-light";
+  const box = shape.solid ?? shape.last_box;
+  if (box == null) return "part";
+  const [long, wide, thin] = box.max.map((v, i) => v - box.min[i]!).sort((a, b) => b - a) as [number, number, number];
+  if (thin < 0.35 * wide) return "part-plate";
+  return long > 2.5 * wide && thin > 0.8 * wide ? "part-rod" : "part";
+}
+
 /** Part icon for a component (by kind, refined by name and look). */
 export function iconFor(c: DeepReadonly<EvalComponent>): IconName {
   const kind = c.shape.type;
@@ -61,6 +71,7 @@ export function iconFor(c: DeepReadonly<EvalComponent>): IconName {
   if (kind === "body_tube" && (/recovery|payload/.test(name) || c.appearance?.preset === "clear_polycarbonate")) return "recovery-bay";
   if (kind === "inner_tube" && /motor|casing/.test(name)) return "motor";
   if (kind === "mass_component" && (/electronic|avionic|altimeter/.test(name) || c.appearance?.preset === "pcb_green")) return "electronics-bay";
+  if (c.shape.type === "part") return partIcon(c.shape);
   return kindIcon(kind);
 }
 

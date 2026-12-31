@@ -30,7 +30,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 0 4px;
+  padding: 0 3px;
   border: var(--rw-hairline) solid var(--rw-accent);
   border-radius: var(--rw-radius-sm);
   color: var(--rw-accent);
@@ -43,15 +43,13 @@
   border-color: transparent;
 }
 
-/* The mark takes some of the row, so its parts stand closer than a plain row's. */
+/* The mark takes some of the row, and the name gives it none: the mark goes to the row's very end. What is before the name stands where it does in every other row. */
 .rw-asm-tree__row:has(> .rw-custom) {
-  gap: 8px;
-  padding-right: 8px;
+  padding-right: 2px;
 }
 
-/* The eye and the picture stand where they do in every other row. */
-.rw-asm-tree__row:has(> .rw-custom) > .rw-asm-tree__eye {
-  margin-right: 2px;
+.rw-asm-tree__row:has(> .rw-custom) > .rw-asm-tree__label {
+  margin-right: -10px;
 }
 
 .rw-loose {
@@ -599,4 +597,68 @@
   .rw-asm-status__item:not(:last-child)::after {
     margin: 0 8px;
   }
+}
+
+/* ---- the whole rocket in small ---------------------------------------------- */
+
+.rw-whole {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  box-sizing: border-box;
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+  pointer-events: none;
+}
+
+.rw-whole__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 2px 0 14px;
+}
+
+.rw-whole__head button {
+  height: 24px;
+  padding: 0 10px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-radius: var(--rw-radius-sm);
+  background: color-mix(in srgb, var(--rw-panel) 80%, transparent);
+  color: var(--rw-text-primary);
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.rw-whole__head button:hover {
+  border-color: var(--rw-accent);
+  color: var(--rw-accent);
+}
+
+.rw-whole svg {
+  display: block;
+  margin-top: 4px;
+}
+
+.rw-whole__rocket {
+  fill: color-mix(in srgb, var(--rw-text-secondary) 28%, transparent);
+  stroke: var(--rw-text-secondary);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.rw-whole__part {
+  fill: var(--rw-accent);
+}
+
+.rw-whole__window {
+  fill: none;
+  stroke: var(--rw-accent);
+  stroke-width: 1;
+}
+
+.rw-whole__name {
+  fill: var(--rw-text-primary);
+  font-size: 11px;
 }

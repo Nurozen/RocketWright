@@ -1,6 +1,6 @@
 /** Camera auto-fit placement (fit.ts): largest clear scale and alignment. */
 import { describe, expect, it } from "vitest";
-import { alignOffset, fitPlacement, footprintClear, unionRect, type FitRect } from "./fit.ts";
+import { alignOffset, fitPlacement, focusPlacement, footprintClear, unionRect, type FitRect } from "./fit.ts";
 
 // A diagonal "rocket" footprint from (0, 0) to (100, 100), slices of 10 px.
 const diag: FitRect[] = Array.from({ length: 10 }, (_, i) => ({ x: i * 10, y: i * 10, w: 12, h: 12 }));
@@ -41,5 +41,31 @@ describe("fit placement", () => {
     const p = fitPlacement(diag, { x: 0, y: 0, w: 100, h: 100 }, [{ x: -10, y: -10, w: 200, h: 200 }], 0);
     expect(p.clear).toBe(false);
     expect(fitPlacement([], { x: 0, y: 0, w: 1, h: 1 }, [], 0).clear).toBe(true);
+  });
+});
+
+describe("placement of what is in focus", () => {
+  // A rocket seen from the side, as long as the view, with the part that is placed near its nose.
+  const rocket: FitRect[] = Array.from({ length: 20 }, (_, i) => ({ x: i * 100, y: 0, w: 100, h: 60 }));
+  const part: FitRect[] = [{ x: 300, y: 5, w: 500, h: 50 }];
+  const view = { w: 900, h: 600 };
+  const rect = { x: 40, y: 40, w: 820, h: 520 };
+
+  it("keeps the size where the rest of the rocket can pass under the panel, and puts both clear of it", () => {
+    const panel = { x: 590, y: 0, w: 310, h: 330 };
+    const p = focusPlacement(part, rocket, rect, view, [panel], 4);
+    expect(p).toMatchObject({ scale: 1, clear: true });
+    const [tx, ty] = alignOffset(part[0]!, rect, p.ax, p.ay);
+    expect(ty + 5).toBeGreaterThan(330);
+    // The nose is nearer than the tail: more of what is behind the part is in the view.
+    expect(tx + 300).toBeLessThan(900 - (tx + 800));
+  });
+
+  it("covers the rest rather than the part when both have no room", () => {
+    const panel = { x: 700, y: 0, w: 200, h: 600 };
+    const p = focusPlacement(part, rocket, rect, view, [panel], 4);
+    expect(p.clear).toBe(true);
+    const [tx] = alignOffset({ x: 0, y: 0, w: 500 * p.scale, h: 50 * p.scale }, rect, p.ax, p.ay);
+    expect(tx + 500 * p.scale).toBeLessThanOrEqual(696.01);
   });
 });

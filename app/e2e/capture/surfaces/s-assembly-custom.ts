@@ -3,7 +3,7 @@
  * Assembly tab, cut lengthwise and seen from the side, with the light carrier
  * selected and its Placement panel open over the view.
  */
-import { requireEmbed, settle, waitFor, type DriveContext } from "../hooks.ts";
+import { requireEmbed, settle, treePictures, waitFor, type DriveContext } from "../hooks.ts";
 
 export interface PlacedState {
   tab: string;
@@ -99,6 +99,7 @@ export async function openPlacementOf(ctx: DriveContext, part: string): Promise<
   await waitFor(page, `${part} in the inspector`, () => document.querySelector('[data-testid="insp.placement"]') !== null, null, { diag: readPlaced });
   await press(ctx, "Placement button in the inspector", '[data-testid="insp.placement"]');
   await waitFor(page, "the design check's word on the shapes", () => ["good", "bad"].includes(document.querySelector<HTMLElement>('[data-testid="assembly.interference"]')?.dataset["tone"] ?? ""), null, { timeoutMs: 120_000, diag: readPlaced });
+  await treePictures(page);
   await settle(page, 800);
   return page.evaluate(readPlaced, null);
 }

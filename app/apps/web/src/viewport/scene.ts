@@ -12,7 +12,7 @@ import { DEFAULT_SPACING, explodeOffsets, planExplode, type ExplodeItem, type Ex
 import { BODY_TO_YUP_RX } from "./probe.ts";
 import { GHOST_OPACITY, lookFor, type PbrLook } from "./materials.ts";
 import { RW_LOOKS, RW_STAND_IN } from "./placed-parts.ts";
-import { applyLook, ensureTangents, needsTangents, physicalMaterial } from "./presets.ts";
+import { applyLook, ensureTangents, lampColor, needsTangents, physicalMaterial } from "./presets.ts";
 import { DIM_COLOR, DIM_OPACITY, MARK_COLORS, type MarkMap, type MarkStatus } from "./marks.ts";
 import type { schema } from "@rw/contracts";
 import { StencilCaps } from "../render/section.ts";
@@ -70,6 +70,8 @@ export interface PartStateInput {
    * viewer, -1 at the far edge.
    */
   sectionAt?: number;
+  /** Parts the section leaves whole, so that what is being placed is seen in what it goes in (an assembly drawing does not cut such parts either). */
+  uncut?: readonly string[];
 }
 
 /** The furthest the plane goes either way: at the very edge it would cut nothing, or leave nothing. */
@@ -115,10 +117,14 @@ export class AssemblyModel {
   readonly plan: ExplodePlan;
   private explodeFactor = 0;
   private sectionOn = false;
+  /** Where the parts the section leaves whole hang while it is on: as `body`, outside the clipping group. */
+  readonly whole: THREE.Group;
+  private uncut = "";
   /** Compare marks (M2.7); null when not comparing. */
   private markState: MarkMap | null = null;
   /** Share of the light its parts give off that is drawn (`setEmission`). */
   private emission = 1;
+  private lamps = false;
   /** Where each part's bounds were last found, and what they were. */
   private readonly boxes = new Map<string, { detail: Part["detail"]; at: THREE.Matrix4; box: THREE.Box3 }>();
   private readonly disposers: (() => void)[] = [];
@@ -178,13 +184,17 @@ export class AssemblyModel {
     }
     this.overlay = new THREE.Group();
     this.overlay.name = "rw-assembly-overlay";
+    this.whole = new THREE.Group();
+    this.whole.name = "rw-body-whole";
+    this.whole.rotation.x = BODY_TO_YUP_RX;
+    this.overlay.add(this.whole);
     // Proxy volumes (stowed chute, streamer, avionics mass) get no cap: their detail shows through the cut.
     // Nor does the box a custom part has while its shape is not at hand: it is no solid.
     this.caps = new StencilCaps(
       [...this.parts.values()].filter((p) => !CAP_PROXY_KINDS.has(p.kind)).flatMap((p) => p.meshes.filter((m) => m.userData[RW_STAND_IN] !== true)),
       this.sectionPlane,
     );
-    this.overlay.add(this.caps.cap);
+    this.overlay.add(...this.caps.caps);
     this.root.updateMatrixWorld(true);
     // Assembled bounds; world (x, y, z) = body (x, z, -y).
     const items: ExplodeItem[] = [];
@@ -272,10 +282,28 @@ export class AssemblyModel {
     this.emit();
   }
 
+  /**
+   * Shows what gives off light by its colour (`lampColor`) and not as light: in
+   * the studio's light a lit white face is as white as the strip it is on.
+   */
+  showLamps(on: boolean): void {
+    if (this.lamps === on) return;
+    this.lamps = on;
+    this.emit();
+  }
+
   private emit(): void {
     // A mark's colour is its own light.
     if (this.markState !== null) return;
-    for (const p of this.parts.values()) for (const [i, m] of p.materials.entries()) if (p.looks[i]!.emission !== undefined) m.emissiveIntensity = (p.looks[i]!.emissionStrength ?? 1) * this.emission;
+    for (const p of this.parts.values())
+      for (const [i, m] of p.materials.entries()) {
+        const { emission, emissionStrength = 1, color } = p.looks[i]!;
+        if (emission === undefined) continue;
+        const lamp = this.lamps && emissionStrength > 0;
+        m.color.set(lamp ? "#000000" : color);
+        m.emissive.set(lamp ? lampColor(emission) : emission);
+        m.emissiveIntensity = lamp ? 1 : emissionStrength * this.emission;
+      }
   }
 
   /** Applies explode, visibility, x-ray, and section. Returns true when anything changed. */
@@ -331,7 +359,19 @@ export class AssemblyModel {
       this.caps.setEnabled(s.section);
       changed = true;
     }
+    const uncut = s.section ? (s.uncut ?? []).filter((id) => this.parts.has(id)).sort() : [];
+    if (this.uncut !== uncut.join()) {
+      this.uncut = uncut.join();
+      const nodes = new Set(uncut.map((id) => this.parts.get(id)!.node));
+      for (const { node } of this.parts.values()) {
+        const home = nodes.has(node) ? this.whole : this.body;
+        if (node.parent !== home) home.add(node);
+      }
+      this.caps.setUncut(nodes);
+      changed = true;
+    }
     this.root.updateMatrixWorld(true);
+    this.overlay.updateMatrixWorld(true);
     if (this.sectionOn) {
       const b = this.bounds();
       const at = Math.min(SECTION_AT_MAX, Math.max(-SECTION_AT_MAX, s.sectionAt ?? 0)) * depthOf(b);
@@ -347,6 +387,11 @@ export class AssemblyModel {
   /** How far the visible parts reach from the centre line toward and away from the viewer (m): what `sectionAt` is a share of. */
   sectionDepth(): number {
     return depthOf(this.bounds());
+  }
+
+  /** Whether the section passes a part by (`PartStateInput.uncut`). */
+  isUncut(id: string): boolean {
+    return this.parts.get(id)?.node.parent === this.whole;
   }
 
   isVisible(id: string): boolean {
@@ -421,8 +466,8 @@ export class AssemblyModel {
 export function hitPart(model: AssemblyModel, camera: THREE.Camera, ndc: { x: number; y: number }, raycaster = new THREE.Raycaster(), skip?: ReadonlySet<string>): { id: string; hit: THREE.Intersection } | null {
   raycaster.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
   for (const hit of raycaster.intersectObjects(model.pickables(), false)) {
-    if (model.section && model.sectionPlane.distanceToPoint(hit.point) < 0) continue;
     const id = model.partOf(hit.object);
+    if (model.section && model.sectionPlane.distanceToPoint(hit.point) < 0 && (id === null || !model.isUncut(id))) continue;
     if (id !== null && skip?.has(id) !== true) return { id, hit };
   }
   return null;

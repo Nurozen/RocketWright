@@ -17,6 +17,7 @@
  *
  * Visual tier only (I13): nothing here feeds mass or aero.
  */
+import { materialEmissive, normalView, positionViewDirection, uniform } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { ownGlassTargets } from "../render/glassTargets.ts";
 import type { PbrLook } from "./materials.ts";
@@ -34,6 +35,51 @@ export const ANISOTROPY_ROTATION = Math.PI / 2;
 
 /** Material IOR of transmissive (thin-shell) parts. */
 export const THIN_WALL_IOR = 1.0;
+
+/**
+ * What a clear part gives off of its own while the rocket is cut: with half of
+ * its wall gone and the dark view behind it there is nothing left to reflect,
+ * and the tube reads as a black hole. More where the wall turns away from the
+ * viewer, as light runs along the edge of a real one.
+ */
+const CUT_GLASS = { color: [0.62, 0.86, 0.92], face: 0.03, edge: 0.4, falloff: 3 } as const;
+
+/** Lights the edges of every clear surface under `root` at `share` of what a cut rocket's are, in `color` (default daylight); 0 stops it. */
+export function lightEdges(root: THREE.Object3D, share: number, color?: THREE.Color): void {
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.Material[]) {
+      const edges = m.userData["rwEdges"] as { share: { value: number }; color: { value: THREE.Vector3 } } | undefined;
+      if (edges === undefined) continue;
+      edges.share.value = share;
+      edges.color.value.set(...(color === undefined ? CUT_GLASS.color : ([color.r, color.g, color.b] as const)));
+    }
+  });
+}
+
+/** How much deeper: 1 leaves the colour as it is. */
+export const DEEPER = 3;
+
+/**
+ * The colour of a light where there is no other to see by. A warm white lamp is
+ * all but white beside daylight, and grey on what it lights dimly; in the dark
+ * its warmth is what is seen of it. White stays white and red red.
+ */
+export function deepened(c: THREE.Color): THREE.Color {
+  const top = Math.max(c.r, c.g, c.b);
+  const at = (x: number) => (top > 0 ? top * (x / top) ** DEEPER : 0);
+  return new THREE.Color().setRGB(at(c.r), at(c.g), at(c.b), THREE.LinearSRGBColorSpace);
+}
+
+/** Lightness at most of the colour a lamp is shown by. */
+const LAMP_LIGHTNESS = 0.68;
+
+/** The colour of a light, deep enough to be told from white: warm white is amber, red stays red. */
+export function lampColor(emission: string): THREE.Color {
+  const c = new THREE.Color(emission);
+  const { h, s, l } = c.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+  return c.setHSL(h, s, Math.min(l, LAMP_LIGHTNESS), THREE.SRGBColorSpace);
+}
 
 /** The physical node material for one look. */
 export function physicalMaterial(look: PbrLook, opts: PhysicalOptions = {}): THREE.MeshPhysicalNodeMaterial {
@@ -82,6 +128,13 @@ export function applyLook(m: THREE.MeshPhysicalNodeMaterial, look: PbrLook, opts
     m.opacity = 1;
     m.depthWrite = (opts.clearLayer ?? "outer") === "inner";
     m.userData["rwClear"] = true;
+    if (m.userData["rwEdges"] === undefined) {
+      const share = uniform(0);
+      const color = uniform(new THREE.Vector3(...CUT_GLASS.color));
+      m.userData["rwEdges"] = { share, color };
+      const edge = normalView.dot(positionViewDirection).abs().oneMinus().pow(CUT_GLASS.falloff);
+      m.emissiveNode = materialEmissive.add(color.mul(edge.mul(CUT_GLASS.edge).add(CUT_GLASS.face)).mul(share));
+    }
     m.userData["rwDepthWrite"] = m.depthWrite;
   } else {
     m.transparent = look.opacity < 1;

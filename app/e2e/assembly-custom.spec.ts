@@ -91,7 +91,7 @@ test("K27: a custom part is marked in the tree, placed by a click in the view, a
 
   await openPlacement(page, "sled");
   await expect(page.getByTestId("placement.on")).toHaveText("Electronics bay · middle");
-  if (real) await expect(page.getByTestId("placement.fit")).toContainText(/Fits, [\d.]+ mm to spare/);
+  if (real) await expect(page.getByTestId("placement.fit")).toContainText(/Fits, [\d.]+ mm to the wall/);
 
   if ((await vp<string>(page, "backend")) === "none") {
     // Nothing is drawn, so nothing can be clicked: from the list instead.
@@ -135,6 +135,92 @@ test("K27: a custom part is marked in the tree, placed by a click in the view, a
   await expect.poll(() => written("sled")!.attach, SLOW).toEqual({ to: "electronics_bay.mid", at: "mid" });
   await expect(line("cg")).toHaveText(cg!, SLOW);
   if (real) expect(await verdict(page)).toBe("good");
+});
+
+test("a part being placed is seen in what it goes in, named at every size, with the whole rocket at hand", async ({ page }) => {
+  await openCut(page);
+  test.skip((await vp<string>(page, "backend")) === "none", "the view needs a renderer");
+  await openPlacement(page, "carrier");
+  const inView = (id: string) => page.locator(`[data-testid="vp.leader-label"][data-part="${id}"]`);
+  // The stand-in's strip is a small cube at the carrier's own, with no room for a line of its own at each size.
+  const names = ["carrier", ...(real ? ["light_strip"] : []), "payload_tube", "sled"];
+  // What of the rocket's length is in the view, as the picture of the whole rocket has it.
+  const share = async () => {
+    const [rocket, window] = [await page.locator(".rw-whole__rocket").boundingBox(), await page.getByTestId("vp.whole-window").boundingBox()];
+    return window!.width / rocket!.width;
+  };
+  const apart = async () => {
+    const at = await vp<Record<string, [number, number]>>(page, "screenCentres");
+    return at["airframe"]![0] - at["payload_tube"]![0];
+  };
+
+  for (const [w, h] of [[1536, 1024], [1440, 900], [1280, 800]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await frames(page, 4);
+    for (const id of names) await expect(inView(id), `${id} is named at ${w}x${h}`).toHaveCount(1, SLOW);
+    await expect(page.getByTestId("vp.mate-label")).toHaveCount(1);
+    // On the tube the part is in, which is a quarter of the rocket.
+    await expect(page.getByTestId("vp.whole-window")).toBeVisible();
+    expect(await share(), `the part's surroundings at ${w}x${h}`).toBeLessThan(0.6);
+
+    // Each line ends on the part whose name it has, and turns to the side its name is on.
+    const lines = await page.evaluate(() => {
+      const { left, top } = document.querySelector('[data-testid="viewport"] canvas')!.getBoundingClientRect();
+      const { pickAt } = (window as unknown as { __rwViewport: { pickAt(x: number, y: number): string | null } }).__rwViewport;
+      return [...document.querySelectorAll<SVGPolylineElement>("polyline.rw-asm-leader")].map((l) => {
+        const [start, elbow, end] = [...l.points].map((p) => ({ x: p.x, y: p.y })) as [DOMPoint, DOMPoint, DOMPoint];
+        return { part: l.dataset["part"]!, on: pickAt(left + start.x, top + start.y), folded: (elbow.x - start.x) * (end.x - elbow.x) < -1 };
+      });
+    });
+    expect(lines.map((l) => l.part)).toEqual(expect.arrayContaining(["mate", ...names]));
+    for (const l of lines) {
+      expect(l.folded, `the line of ${l.part} at ${w}x${h}`).toBe(false);
+      if (l.part !== "mate") expect(l.on, `where the line of ${l.part} ends at ${w}x${h}`).toBe(l.part);
+    }
+    // The button is right beside the name it is for.
+    const gap = await page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('[data-testid="vp.leader-label"][data-part="carrier"]')!);
+      const [name, chip] = [range.getBoundingClientRect(), document.querySelector('[data-testid="vp.mention"]')!.getBoundingClientRect()];
+      return Math.max(chip.left - name.right, name.left - chip.right);
+    });
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(10);
+
+    // The balance is there at each size, in the picture of the whole rocket.
+    await expect(page.getByTestId("vp.whole-station")).toHaveCount(2);
+    // The slider has its name, and its controls are inside its bar.
+    await expect(page.getByLabel("Section depth")).toBeVisible();
+    const [bar, last] = [await page.getByTestId("section-bar").boundingBox(), await page.getByTestId("section-bar.centre").boundingBox()];
+    expect(last!.x + last!.width).toBeLessThanOrEqual(bar!.x + bar!.width);
+  }
+
+  const near = await apart();
+  await page.getByTestId("vp.whole-toggle").click();
+  await expect(page.getByTestId("vp.whole-window")).toHaveCount(0);
+  await expect.poll(apart).toBeLessThan(near / 2);
+  for (const id of ["nose", "fins"]) expect(await vp(page, "pointFor", id)).not.toBeNull();
+  // What else fills the rocket has its name when the section shows it; the motor is drawn in its mount.
+  for (const [id, name] of [["chute", "Parachute"], ["mount", "Motor"], ["carrier", "Light carrier"]] as const) await expect(inView(id)).toHaveText(name);
+  await expect(page.getByTestId("vp.mate-label")).toHaveCount(1);
+  await page.getByTestId("vp.whole-toggle").click();
+  await expect.poll(apart).toBeCloseTo(near, 0);
+});
+
+test("a custom part's row stands in line with its neighbours, and a list that goes on says so", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openCut(page);
+  const left = async (id: string, what: string) => (await row(page, id).locator(what).boundingBox())!.x;
+  for (const what of [".rw-asm-tree__thumb", ".rw-asm-tree__label"]) {
+    const plain = await left("payload_coupler", what);
+    for (const id of ["carrier", "light_strip", "sled"]) expect(await left(id, what)).toBeCloseTo(plain, 0);
+  }
+  const more = page.getByTestId("rail.more");
+  await expect(more).toHaveCSS("opacity", "1");
+  await page.getByTestId("left-rail").evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+  await expect(more).toHaveCSS("opacity", "0");
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await expect(more).toHaveCSS("opacity", "0");
 });
 
 test("K26: a sketch, a feature, a parameter and a placement are one step each, undone and redone by the same two buttons", async ({ page }) => {

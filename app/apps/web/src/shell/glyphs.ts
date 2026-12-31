@@ -71,6 +71,10 @@ export const GLYPH_BODIES = {
     '<circle cx="10" cy="10" r="2.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4"/><circle cx="10" cy="10" r="5.5"/>',
   /** Custom parts (the Parts page): a solid block. */
   part: '<path d="M10 2.8l6.4 3.5v7.4L10 17.2l-6.4-3.5V6.3z"/><path d="M3.6 6.3L10 9.8l6.4-3.5M10 9.8v7.4"/>',
+  /** A long round one, a flat one, and one that gives light. */
+  "part-rod": '<path d="M4.6 6.2h10.8M4.6 13.8h10.8"/><ellipse cx="4.6" cy="10" rx="1.9" ry="3.8"/><path d="M15.4 6.2c1.05 0 1.9 1.7 1.9 3.8s-.85 3.8-1.9 3.8"/>',
+  "part-plate": '<path d="M2.6 10.6l8-4.1 6.8 2.6-8 4.1z"/><path d="M2.6 10.6v2l6.8 2.6v-2M17.4 9.1v2l-8 4.1"/>',
+  "part-light": '<rect x="2.8" y="10.2" width="14.4" height="4.6" rx="1"/><path d="M6.2 12.5h.01M10 12.5h.01M13.8 12.5h.01"/><path d="M10 7.4V4.4M5.6 7.6L4.2 5.2M14.4 7.6l1.4-2.4"/>',
   /** Features, by kind. */
   extrude: '<path d="M4 11.5l6-3 6 3-6 3z"/><path d="M4 11.5v2.7l6 3 6-3v-2.7"/><path d="M10 8.3V2.8M7.8 5L10 2.8 12.2 5"/>',
   revolve: '<path d="M10 2.5v15" stroke-dasharray="2.4 2"/><path d="M12.6 5.5h3.2v9h-3.2z"/><path d="M7.4 6.4c-2.4.7-4 1.9-4 3.4 0 1.9 2.6 3.3 5 3.7"/><path d="M6.6 11.6l1.9 1.9-1.9 1.9"/>',

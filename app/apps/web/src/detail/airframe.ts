@@ -30,7 +30,8 @@ function shoulderOf(c: EvalComponent): Shoulder | null {
  * Nose cone shoulder: a satin-machined sleeve over the rw-geom shoulder (just
  * proud of it, below the body OD), with a chamfered aft edge and a seating
  * step at the base, so the shoulder reads as its own lip. The cone keeps its
- * rw-geom mesh.
+ * rw-geom mesh, and with it its own bore: a section looks into the cone's
+ * material, not into a dark metal tube.
  */
 export function noseShoulderDetail(ctx: DetailContext): DetailResult | null {
   const c = ctx.component;
@@ -38,7 +39,7 @@ export function noseShoulderDetail(ctx: DetailContext): DetailResult | null {
   const od = dim(c, "od");
   if (!sh || !(od > 0)) return null;
   const ro = Math.min(sh.od / 2 + 0.0003, od / 2 - 0.0002);
-  const ri = Math.max(0.5 * ro, sh.od / 2 - sh.thickness - 0.0002);
+  const ri = Math.max(0.5 * ro, sh.od / 2 - 0.6 * sh.thickness);
   const x0 = c.x_aft - 0.0004;
   const x1 = c.x_aft + sh.length;
   const prof = tubeProfile({ x0, x1, ro, ri, bevel: Math.min(0.4 * (ro - ri), 0.0008), grooves: [0.18], grooveDepth: 0.00025, grooveWidth: 0.0003, steps: 3 });

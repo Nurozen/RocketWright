@@ -3,11 +3,13 @@
  * plane is, and on the Parts page which way it faces. The slider is a range
  * input, so arrow keys move the plane too.
  */
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import "./sectionBar.css";
 
 /** What the controls take up of the view's foot (px), the gap over them included. */
 export const SECTION_BAR_HEIGHT = 62;
+/** At most this wide (px) without `children`. */
+export const SECTION_BAR_WIDTH = 540;
 
 export interface SectionBarProps {
   value: number;
@@ -26,15 +28,19 @@ export interface SectionBarProps {
 }
 
 export function SectionBar({ value, min, max, step, text, onChange, insetRight = 0, onCentre, children }: SectionBarProps) {
+  const id = useId();
   const pct = max > min ? ((value - min) / (max - min)) * 100 : 50;
   return (
     <div className="rw-section-bar" role="group" aria-label="Section plane" data-testid="section-bar" style={{ ["--rw-section-inset" as string]: `${insetRight}px` }}>
       {children}
+      <label className="rw-section-bar__name" htmlFor={id}>
+        Section depth
+      </label>
       <input
+        id={id}
         type="range"
         className="rw-section-bar__slider"
         data-testid="section-bar.position"
-        aria-label="Section position"
         aria-valuetext={text}
         min={min}
         max={max}

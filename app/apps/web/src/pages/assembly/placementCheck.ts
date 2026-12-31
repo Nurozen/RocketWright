@@ -81,7 +81,7 @@ export function partResults(id: string, components: readonly Component[], check:
       : skipped !== undefined
         ? { tone: "unknown", text: "Not checked", detail: `In ${tube(skipped)}: ${skipped.why ?? "no reason given"}.` }
         : tight !== undefined
-          ? { tone: diagnostics.some((d) => d.code === "RW-W154") ? "warn" : "good", text: `Fits, ${mm(tight.clearance!, units)} to spare`, detail: `Between the part and the bore of ${tube(tight)}, where it is closest.` }
+          ? { tone: diagnostics.some((d) => d.code === "RW-W154") ? "warn" : "good", text: `Fits, ${mm(tight.clearance!, units)} to the wall`, detail: `From the part to the bore wall of ${tube(tight)}, where it is closest.` }
           : { tone: "unknown", text: "Not inside a tube", detail: "It is in no bore that it could be too wide for." };
 
   const met = (solids.meetings ?? []).flatMap((m) => (m.a.component === id ? [{ ...m, other: m.b }] : m.b.component === id ? [{ ...m, other: m.a }] : []));

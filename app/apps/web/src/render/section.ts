@@ -29,7 +29,7 @@
  *   a sheet has no inside).
  */
 import type { Manifold, ManifoldToplevel } from "manifold-3d";
-import { float, fract, mix, positionWorld, step, uniform } from "three/tsl";
+import { float, fract, fwidth, mix, positionWorld, smoothstep, step, uniform } from "three/tsl";
 import * as THREE from "three/webgpu";
 
 export type Axis = "x" | "y" | "z";
@@ -214,34 +214,47 @@ export function meshArea(positions: ArrayLike<number>, indices: ArrayLike<number
 
 /** Layer of the cap quad: the main view camera enables it; the outline and AO cameras do not. */
 export const CAP_LAYER = 3;
-/** Hatch pitch on the cap (world metres). */
+/** Hatch pitch on the cap (world metres), until a view sets its own (`StencilCaps.setPitch`). */
 export const HATCH_PITCH_M = 0.0035;
+/** Pitch of the hatch in a view, along the rocket (px): finer than a pixel or two it is a pattern of dots, another at every size. */
+export const HATCH_PITCH_PX = 11;
+/** The share of the pitch the dark line takes: a tube's wall of three pixels stays a wall with ticks in it. */
+const HATCH_LINE = 0.16;
+/** The cut face of a clear part: plain, so its wall is told from a solid one's. */
+export const CLEAR_CAP_COLOR = "#cfe9ee";
 /** Cap hatch (light, dark) per scheme: studio grey; the check scheme's blue-violet is the headless mask colour. */
 export const CAP_COLORS = { studio: ["#aab3b8", "#4e565b"], check: ["#7b80e6", "#4d52b8"] } as const;
 
 export type CapScheme = keyof typeof CAP_COLORS;
 
+/** Draws only where the stencil count is non-zero, and resets it. */
+function whereCounted<M extends THREE.Material>(m: M): M {
+  m.stencilWrite = true;
+  m.stencilRef = 0;
+  m.stencilFunc = THREE.NotEqualStencilFunc;
+  m.stencilFail = THREE.ReplaceStencilOp;
+  m.stencilZFail = THREE.ReplaceStencilOp;
+  m.stencilZPass = THREE.ReplaceStencilOp;
+  return m;
+}
+
 /**
- * The cut-face material: a 45° hatch in world metres (raster). With
- * `stencil`, it draws only where the stencil count is non-zero and resets
- * the count (`StencilCaps`).
+ * The cut-face material: a 45° hatch in world metres (raster), its lines
+ * smoothed over a pixel in the studio. The check scheme's stay hard: its two
+ * colours are counted. With `stencil`, it draws only where the stencil count
+ * is non-zero and resets the count (`StencilCaps`).
  */
-export function capMaterial(scheme: CapScheme = "studio", stencil = false): THREE.MeshStandardNodeMaterial {
+export function capMaterial(scheme: CapScheme = "studio", stencil = false, pitch: { value: number } = uniform(HATCH_PITCH_M)): THREE.MeshStandardNodeMaterial {
   const [light, dark] = CAP_COLORS[scheme];
   const m = new THREE.MeshStandardNodeMaterial({ color: new THREE.Color(light), roughness: 0.62, metalness: 0.05, side: THREE.FrontSide });
-  const stripe = step(float(0.62), fract(positionWorld.x.add(positionWorld.y).add(positionWorld.z).div(HATCH_PITCH_M)));
+  const along = positionWorld.x.add(positionWorld.y).add(positionWorld.z).div(pitch as ReturnType<typeof uniform<"float", number>>);
+  const soft = fwidth(along).mul(0.5);
+  const fromLine = fract(along).sub(0.5).abs();
+  const stripe = scheme === "studio" ? smoothstep(float(HATCH_LINE / 2).sub(soft), float(HATCH_LINE / 2).add(soft), fromLine).oneMinus() : step(float(0.62), fract(along));
   m.colorNode = mix(uniform(new THREE.Color(light)), uniform(new THREE.Color(dark)), stripe);
   m.name = `rw-section-cap-${scheme}`;
   m.userData["rwSectionCap"] = true;
-  if (stencil) {
-    m.stencilWrite = true;
-    m.stencilRef = 0;
-    m.stencilFunc = THREE.NotEqualStencilFunc;
-    m.stencilFail = THREE.ReplaceStencilOp;
-    m.stencilZFail = THREE.ReplaceStencilOp;
-    m.stencilZPass = THREE.ReplaceStencilOp;
-  }
-  return m;
+  return stencil ? whereCounted(m) : m;
 }
 
 function writerMaterial(side: THREE.Side, op: THREE.StencilOp): THREE.MeshBasicNodeMaterial {
@@ -261,6 +274,10 @@ function writerMaterial(side: THREE.Side, op: THREE.StencilOp): THREE.MeshBasicN
 /** Render order of the writers (after every ordinary opaque mesh) and of the cap (after the writers). */
 export const WRITER_ORDER = 10;
 export const CAP_ORDER = 11;
+/** The clear parts' writers and cap come first: their cap resets the count for the rest. */
+const CLEAR_BEFORE = 2;
+
+const isClear = (mesh: THREE.Mesh): boolean => (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).some((m) => m.userData["rwClear"] === true);
 
 export interface StencilCapStats {
   /** Stencil writer meshes (two per source mesh). */
@@ -276,14 +293,17 @@ export interface StencilCapStats {
  * Live section caps for meshes clipped by `plane` (keeps `plane.distanceToPoint >= 0`).
  * The writers are children of their source meshes, so they explode, hide,
  * and clip with them; `cap` lives outside the clipping group (add it to the
- * scene). The renderer's scene pass needs a stencil buffer.
+ * scene), and so does `clearCap`, which there is when a source is clear. The
+ * renderer's scene pass needs a stencil buffer.
  */
 export class StencilCaps {
   readonly cap: THREE.Mesh;
+  readonly clearCap: THREE.Mesh | null;
   private readonly writers: THREE.Mesh[] = [];
+  private readonly pitch = uniform(HATCH_PITCH_M);
+  private uncut: ReadonlySet<THREE.Object3D> = new Set();
   private readonly back = writerMaterial(THREE.BackSide, THREE.IncrementWrapStencilOp);
   private readonly front = writerMaterial(THREE.FrontSide, THREE.DecrementWrapStencilOp);
-  private readonly capMat: THREE.MeshStandardNodeMaterial;
   private on = false;
 
   constructor(
@@ -291,11 +311,14 @@ export class StencilCaps {
     readonly plane: THREE.Plane,
     scheme: CapScheme = "studio",
   ) {
+    let clear = false;
     for (const src of sources) {
+      const before = isClear(src) ? CLEAR_BEFORE : 0;
+      clear ||= before > 0;
       for (const mat of [this.back, this.front]) {
         const w = new THREE.Mesh(src.geometry, mat);
         w.name = "rw-section-writer";
-        w.renderOrder = WRITER_ORDER;
+        w.renderOrder = WRITER_ORDER - before;
         w.castShadow = false;
         w.receiveShadow = false;
         w.visible = false;
@@ -305,17 +328,47 @@ export class StencilCaps {
         this.writers.push(w);
       }
     }
-    this.capMat = capMaterial(scheme, true);
-    this.cap = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.capMat);
-    this.cap.name = "rw-section-cap";
-    this.cap.renderOrder = CAP_ORDER;
-    this.cap.castShadow = false;
-    this.cap.receiveShadow = false;
-    this.cap.visible = false;
-    this.cap.layers.set(CAP_LAYER);
-    this.cap.raycast = () => undefined;
+    this.cap = this.quad("rw-section-cap", capMaterial(scheme, true, this.pitch), CAP_ORDER);
+    this.clearCap = clear ? this.quad("rw-section-cap-clear", whereCounted(new THREE.MeshBasicNodeMaterial({ color: new THREE.Color(CLEAR_CAP_COLOR) })), CAP_ORDER - CLEAR_BEFORE) : null;
+  }
+
+  private quad(name: string, material: THREE.Material, order: number): THREE.Mesh {
+    const q = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
+    material.userData["rwSectionCap"] = true;
+    q.name = name;
+    q.renderOrder = order;
+    q.castShadow = false;
+    q.receiveShadow = false;
+    q.visible = false;
+    q.layers.set(CAP_LAYER);
+    q.raycast = () => undefined;
     // The quad faces the removed side (-normal): the view looks into the cut.
-    this.cap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), plane.normal.clone().negate());
+    q.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.plane.normal.clone().negate());
+    return q;
+  }
+
+  /** Both cap quads there are. */
+  get caps(): THREE.Mesh[] {
+    return this.clearCap === null ? [this.cap] : [this.clearCap, this.cap];
+  }
+
+  /** How far apart the lines of the hatch are (m, along the rocket). */
+  setPitch(metres: number): void {
+    this.pitch.value = metres;
+  }
+
+  /** Meshes under these are drawn whole: they count for nothing in the cut. */
+  setUncut(nodes: ReadonlySet<THREE.Object3D>): void {
+    this.uncut = nodes;
+    this.showWriters();
+  }
+
+  private showWriters(): void {
+    for (const w of this.writers) {
+      let cut = this.on;
+      for (let o: THREE.Object3D | null = w.parent; o && cut; o = o.parent) cut = !this.uncut.has(o);
+      w.visible = cut;
+    }
   }
 
   get enabled(): boolean {
@@ -324,18 +377,20 @@ export class StencilCaps {
 
   setEnabled(on: boolean): void {
     this.on = on;
-    this.cap.visible = on;
-    for (const w of this.writers) w.visible = on;
+    for (const c of this.caps) c.visible = on;
+    this.showWriters();
   }
 
-  /** Sizes and centres the cap quad on the plane to cover `box` (world). */
+  /** Sizes and centres the cap quads on the plane to cover `box` (world). */
   fit(box: THREE.Box3): void {
     if (box.isEmpty()) return;
     const c = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3()).length() * 1.5 + 1e-3;
-    this.plane.projectPoint(c, this.cap.position);
-    this.cap.scale.set(size, size, 1);
-    this.cap.updateMatrixWorld(true);
+    for (const cap of this.caps) {
+      this.plane.projectPoint(c, cap.position);
+      cap.scale.set(size, size, 1);
+      cap.updateMatrixWorld(true);
+    }
   }
 
   stats(): StencilCapStats {
@@ -351,11 +406,13 @@ export class StencilCaps {
   dispose(): void {
     for (const w of this.writers) w.removeFromParent();
     this.writers.length = 0;
-    this.cap.removeFromParent();
-    this.cap.geometry.dispose();
+    for (const cap of this.caps) {
+      cap.removeFromParent();
+      cap.geometry.dispose();
+      (cap.material as THREE.Material).dispose();
+    }
     this.back.dispose();
     this.front.dispose();
-    this.capMat.dispose();
   }
 }
 

@@ -87,12 +87,44 @@ describe("the placement of a part", () => {
     expect(q("placement")!.dataset).toMatchObject({ part: "carrier", on: "payload_tube.mid", state: "saved" });
     expect(text("placement.on")).toBe("Clear payload tube · middle");
     expect(field("x").value).toBe("0 mm");
-    expect(text("placement.fit")).toContain("Fits, 12.5 mm to spare");
+    expect(text("placement.fit")).toContain("Fits, 12.5 mm to the wall");
     expect(text("placement.interference")).toContain("None");
     expect(text("assembly.interference")).toBe("No interference");
     expect(text("assembly.mass")).toMatch(/^Mass [\d,.]+ g$/);
     expect(seen().stations!.map((o) => o.label)).toEqual(["CG", "CP"]);
-    expect([...seen().labelOnly!].sort()).toEqual(["carrier", "light_strip", "payload_tube", "sled"]);
+    expect([...seen().labelOnly!].sort()).toEqual(["carrier", "chute", "light_strip", "mount", "payload_tube", "sled"]);
+    // The view draws the motor in its mount.
+    expect(seen().labelNames!.get("mount")).toBe("Motor");
+  });
+
+  it("is seen close up in the cut, whole itself with what is on it, and all of the rocket is a button away", async () => {
+    await openOn("carrier");
+    expect(seen()).toMatchObject({ placing: "carrier" });
+    // Closed, there is nothing of it to see.
+    expect(seen().state.focus).toBeNull();
+    expect(seen().onWhole).toBeUndefined();
+    await act(async () => s.store.getState().ui.setView({ section: true }));
+    expect(seen().state.focus).toEqual(["carrier", "payload_tube"]);
+    expect([...seen().state.uncut!].sort()).toEqual(["carrier", "light_strip"]);
+    await act(async () => seen().onWhole!(true));
+    expect(seen().state.focus).toBeNull();
+    await act(async () => seen().onWhole!(false));
+    expect(seen().state.focus).toEqual(["carrier", "payload_tube"]);
+    // What it goes on may be anywhere.
+    await click(q("placement.on"));
+    expect(seen().state.focus).toBeNull();
+    await key("Escape");
+    await act(async () => seen().onWhole!(true));
+    expect(seen().state.focus).toBeNull();
+    // The next one is seen close up again, be it the same part.
+    await click(q("placement.cancel"));
+    await openOn("carrier");
+    expect(seen().state.focus).toEqual(["carrier", "payload_tube"]);
+    await click(q("placement.cancel"));
+    await openOn("sled");
+    expect(seen().state.focus).toEqual(["sled", "electronics_bay"]);
+    await click(q("placement.cancel"));
+    expect(seen()).toMatchObject({ placing: null, state: { focus: null, uncut: [] } });
   });
 
   it("K27: is picked in the view, shows what it does to the mass, the balance and the stability, and is one step", async () => {
@@ -213,7 +245,7 @@ describe("the rest of the page", () => {
     await act(async () => s.store.getState().selection.select([componentRef("carrier")], "tree"));
     const said = text("inspector")!;
     expect(said).toContain("OnClear payload tube · middle");
-    expect(said).toContain("Fit in bore12.5 mm to spare");
+    expect(said).toContain("Fit in bore12.5 mm to the wall");
     expect(q("insp.placement")).not.toBeNull();
     await act(async () => s.store.getState().selection.select([componentRef("nose")], "tree"));
     expect(q("insp.placement")).toBeNull();

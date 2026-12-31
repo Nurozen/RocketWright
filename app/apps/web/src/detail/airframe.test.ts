@@ -149,6 +149,11 @@ describe("airframe joints", () => {
     expect(b.max.x).toBeCloseTo(nose.x_aft + sh.length, 4);
     expect(b.max.y).toBeGreaterThan(sh.od / 2);
     expect(b.max.y).toBeLessThan((nose.shape as unknown as { od: number }).od / 2);
+    // Its bore is the cone's own, in the cone's material: a section looks into it.
+    const pos = (r.group.children[0] as THREE.Mesh).geometry.getAttribute("position");
+    const inner = Math.min(...Array.from({ length: pos.count }, (_, i) => Math.hypot(pos.getY(i), pos.getZ(i))));
+    const wall = (nose.shape as unknown as { shoulder: { thickness: number } }).shoulder.thickness;
+    expect(inner).toBeGreaterThan(sh.od / 2 - wall + 1e-5);
   });
 
   it("adds a coupler lip where a tube slips onto the part ahead, and the motor retainer at the tail", () => {

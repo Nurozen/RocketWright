@@ -65,6 +65,44 @@ function alignments(steps: number, prefer: readonly [number, number]): [number, 
   return out.sort((a, b) => d(a) - d(b) || a[1] - b[1] || a[0] - b[0]);
 }
 
+/** How much of the view's width, and at most of its height, what is in focus takes: the rest is what is next to it. */
+export const FOCUS_SHARE = { w: 0.56, h: 0.5 } as const;
+
+/** The same for the lit parts at Night, seen from any side: what they light is next to them. */
+export const LIT_SHARE = { w: 0.42, h: 0.42 } as const;
+
+const within = (r: FitRect, w: number, h: number): FitRect | null => {
+  const x = Math.max(0, r.x);
+  const y = Math.max(0, r.y);
+  const out = { x, y, w: Math.min(w, r.x + r.w) - x, h: Math.min(h, r.y + r.h) - y };
+  return out.w > 0 && out.h > 0 ? out : null;
+};
+
+/**
+ * Where to put a part of the model (`focus`) that is to be seen close up. The
+ * rest of it (`all`) may run out of the view, and what of it stays in the view
+ * is kept from under the occluders too where that can be; `scale` is at most 1.
+ */
+export function focusPlacement(focus: readonly FitRect[], all: readonly FitRect[], rect: FitRect, view: { w: number; h: number }, occluders: readonly FitRect[], clearance: number): FitPlacement {
+  const b = unionRect(focus);
+  if (!b) return { scale: 1, ax: 0.5, ay: 0.5, clear: true };
+  // Off the middle toward the nose: of a rocket's parts the ones behind are the larger.
+  const grid = alignments(16, [0.4, 0.5]);
+  for (const rest of [all, []]) {
+    for (let scale = 1; scale > 0.5; scale -= 0.04) {
+      const at = (r: FitRect): FitRect => ({ x: (r.x - b.x) * scale, y: (r.y - b.y) * scale, w: r.w * scale, h: r.h * scale });
+      const [near, far] = [focus.map(at), rest.map(at)];
+      const ub = { x: 0, y: 0, w: b.w * scale, h: b.h * scale };
+      for (const [ax, ay] of grid) {
+        const [tx, ty] = alignOffset(ub, rect, ax, ay);
+        const seen = far.flatMap((r) => within({ ...r, x: r.x + tx, y: r.y + ty }, view.w, view.h) ?? []);
+        if (footprintClear(near, tx, ty, occluders, clearance) && footprintClear(seen, 0, 0, occluders, 0)) return { scale, ax, ay, clear: true };
+      }
+    }
+  }
+  return { scale: 1, ax: 0.5, ay: 0.5, clear: false };
+}
+
 /**
  * Largest scale in [minScale, rect-limited] (bisection) at which some
  * alignment is clear; the footprint is scaled about its own origin (exact for
