@@ -22,8 +22,10 @@ use serde::{Deserialize, Serialize};
 
 use super::value::QuantityKind;
 
+mod finishing;
 mod shaping;
 
+use finishing::DRAFT;
 pub use shaping::MAX_SECTIONS;
 use shaping::{DELETE_BODY, LOFT, SHELL, SPLIT, SWEEP, TRANSFORM};
 
@@ -341,6 +343,7 @@ kinds! {
     Shell => "shell", SHELL;
     Sweep => "sweep", SWEEP;
     Loft => "loft", LOFT;
+    Draft => "draft", DRAFT;
     Split => "split", SPLIT;
     Transform => "transform", TRANSFORM;
     DeleteBody => "delete_body", DELETE_BODY;

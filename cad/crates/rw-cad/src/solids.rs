@@ -21,6 +21,7 @@ use solidcraft_kernel::{self as kernel, Members, api::Plane};
 use solidcraft_sketch::{PatternAlignment, Sketch};
 
 use crate::fault::{Code, Fault, each};
+use crate::finishing::{self, Proof, Sheet};
 use crate::names::Copies;
 use crate::place::{Frame, Line, Scene};
 use crate::shaping;
@@ -60,7 +61,7 @@ pub struct Plan {
     pub first_side: Option<FirstSide>,
     /// For a hole: the way it goes.
     pub drill: Option<V3>,
-    /// The kernel's names of the faces a shell opens.
+    /// The kernel's names of the faces it is on.
     pub faces: Vec<String>,
     /// For a loft: the document's sketches it goes through.
     pub sections: Option<Vec<String>>,
@@ -69,6 +70,10 @@ pub struct Plan {
     /// Solids from outside the part that come in just before, as tools or to be
     /// placed, each with its number.
     pub imports: Vec<(u64, Linked)>,
+    /// A surface it is made from.
+    pub sheet: Option<Sheet>,
+    /// What the result has to show.
+    pub proof: Option<Proof>,
 }
 
 /// An edge as the kernel stores one.
@@ -101,6 +106,8 @@ impl Plan {
             sections: None,
             divide: None,
             imports: Vec::new(),
+            sheet: None,
+            proof: None,
         }
     }
 }
@@ -136,7 +143,7 @@ pub fn deg(v: f64) -> Expr {
     Expr::from(format!("{v} deg"))
 }
 
-fn plain(v: f64) -> Expr {
+pub fn plain(v: f64) -> Expr {
     Expr::from(format!("{v}"))
 }
 
@@ -176,6 +183,7 @@ pub fn plan(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
         Kind::Split => shaping::split(f, scene).map(Some),
         Kind::Transform => shaping::transform(f, scene),
         Kind::DeleteBody => shaping::delete_body(f, scene).map(Some),
+        Kind::Draft => finishing::draft(f, scene).map(Some),
         Kind::Sketch | Kind::Plane | Kind::Axis | Kind::Point | Kind::MateFrame => Ok(None),
     }
 }
@@ -282,7 +290,7 @@ fn reach(scene: &Scene<'_>, from: V3, n: V3) -> Result<Option<(f64, f64)>, Fault
     Ok(out)
 }
 
-fn extent(distance: f64, direction: Direction) -> Extent {
+pub fn extent(distance: f64, direction: Direction) -> Extent {
     Extent {
         distance: mm(distance),
         convention: ExtrudeConvention::TotalDistance,
@@ -638,7 +646,7 @@ fn hole(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
 }
 
 /// The edges a fillet or chamfer is on, each once, in the order of the list.
-fn edges(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Vec<(usize, usize)>, Fault> {
+pub fn edges(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Vec<(usize, usize)>, Fault> {
     let found = each(f.feature.references("edges"), |r| {
         if r.kind != RefKind::Face {
             return Ok(vec![scene.edge(r)?]);
@@ -661,7 +669,7 @@ fn edges(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Vec<(usize, usize)>, Fault
     Ok(out)
 }
 
-fn picked(spots: &[(usize, usize)], scene: &Scene<'_>) -> Result<Vec<PickedEdge>, Fault> {
+pub fn picked(spots: &[(usize, usize)], scene: &Scene<'_>) -> Result<Vec<PickedEdge>, Fault> {
     let mut out = Vec::new();
     for (b, e) in spots {
         let at = kernel::edge_middle(&scene.at(*b).body, *e).map_err(Fault::kernel)?;
@@ -684,13 +692,13 @@ fn picked(spots: &[(usize, usize)], scene: &Scene<'_>) -> Result<Vec<PickedEdge>
 
 /// The body all the edges are on. A split leaves edges in two bodies that the
 /// kernel calls the same, and it needs to be told which body is meant.
-fn only_body(spots: &[(usize, usize)], scene: &Scene<'_>) -> Option<BodyName> {
+pub fn only_body(spots: &[(usize, usize)], scene: &Scene<'_>) -> Option<BodyName> {
     let (first, _) = spots.first()?;
     let one = spots.iter().all(|(b, _)| b == first);
     one.then(|| BodyName::from(scene.at(*first).name.clone()))
 }
 
-fn overflow(f: &Fields<'_>) -> FilletOverflow {
+pub fn overflow(f: &Fields<'_>) -> FilletOverflow {
     match f.choice("overflow") {
         "roll_past" => FilletOverflow::RollPast,
         _ => FilletOverflow::KeepEdges,

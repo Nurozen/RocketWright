@@ -532,6 +532,14 @@ impl Feature {
         }
     }
 
+    #[must_use]
+    pub fn text(&self, field: &str) -> Option<&str> {
+        match self.fields.get(field) {
+            Some(FieldValue::Text(t)) => Some(t),
+            _ => None,
+        }
+    }
+
     /// The references of a field; empty when it does not exist.
     #[must_use]
     pub fn references(&self, field: &str) -> &[Reference] {

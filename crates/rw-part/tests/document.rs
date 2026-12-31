@@ -1221,6 +1221,10 @@ fn the_schema_refuses_what_the_parser_refuses() {
             FeatureKind::DeleteBody,
             json!({ "kind": "delete_body", "bodies": [] }),
         ),
+        (
+            FeatureKind::Draft,
+            json!({ "kind": "draft", "faces": [{ "face": "a" }], "angle": "5 deg" }),
+        ),
     ] {
         let schema = feature_schema(kind);
         assert!(!jsonschema::is_valid(&schema, &bad), "{bad}");

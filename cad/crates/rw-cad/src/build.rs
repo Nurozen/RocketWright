@@ -21,6 +21,7 @@ use solidcraft_doc::persistent_name::{Base, FaceName, Role};
 use solidcraft_doc::{Document, FeatureKind, Model, ModelState, Touching};
 
 use crate::fault::{Code, Fault, each};
+use crate::finishing;
 use crate::label::{self, Says};
 use crate::names::{History, Index};
 use crate::outside::Given;
@@ -411,7 +412,9 @@ impl Builder<'_> {
         let imports: Vec<u64> = plan.imports.iter().map(|(n, _)| *n).collect();
         let added: Vec<u64> = (plan.helpers.iter().map(|(n, _)| *n))
             .chain(imports.iter().copied())
+            .chain(plan.sheet.iter().map(|s| s.number))
             .chain([f.number])
+            .chain(plan.sheet.iter().map(|s| s.gone))
             .collect();
         let made = self.try_solid(f, plan);
         if made.is_err() {
@@ -479,6 +482,22 @@ impl Builder<'_> {
         if let Some(s) = plan.sections {
             self.history.sections.insert(f.number, s);
         }
+        let mut gone = None;
+        if let Some(s) = plan.sheet {
+            let mut sheet = feature(s.number, title, s.kind);
+            sheet.body_names = vec![s.name.clone()];
+            sheet.face_names = s.faces;
+            self.insert(sheet)?;
+            let bodies = vec![s.name.into()];
+            let body_features = Vec::new();
+            gone = Some((
+                s.gone,
+                FeatureKind::Remove {
+                    bodies,
+                    body_features,
+                },
+            ));
+        }
         let mut own = feature(f.number, title, kind);
         own.participants = plan.participants;
         own.face_names = plan.faces;
@@ -487,6 +506,10 @@ impl Builder<'_> {
             own.edge_names.push(e.name);
         }
         self.insert(own)?;
+        if let Some((n, kind)) = gone {
+            self.insert(feature(n, title, kind))?;
+        }
+        let old = self.state.clone();
         self.evaluate()?;
         if let Some(side) = &plan.first_side {
             let wrong = solids::lies_wrong(side, &self.scene())?;
@@ -508,6 +531,9 @@ impl Builder<'_> {
         // What is brought in and moved is counted before: it is not one more.
         told.copy &= before.is_none();
         trust::check(&told, before.as_deref().unwrap_or(&self.measured), &after)?;
+        if let Some(proof) = &plan.proof {
+            finishing::prove(proof, &old, &self.scene())?;
+        }
         let front = match &plan.divide {
             Some(d) => self.front(d, &after)?,
             None => None,
@@ -858,8 +884,12 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
 fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
     Asked {
         kind: f.feature.kind,
-        operation: f.choice("operation"),
-        size: ["radius", "distance", "second_distance"]
+        operation: match f.choice("effect") {
+            "raise" => "add",
+            "engrave" => "remove",
+            _ => f.choice("operation"),
+        },
+        size: ["radius", "end_radius", "distance", "second_distance"]
             .map(|n| f.number(n))
             .into_iter()
             .fold(0.0, f64::max),
@@ -872,6 +902,7 @@ fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
         copy: f.flag("copy"),
         bodies: f.feature.references("bodies").len(),
         inside: f.choice("side") == "inside",
+        outward: None,
     }
 }
 

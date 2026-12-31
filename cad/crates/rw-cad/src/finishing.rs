@@ -1,0 +1,222 @@
+//! The features that lean, thicken and move faces, cut threads, put outlines on
+//! a face and wind a shape around an axis. What [`crate::solids`] says of the
+//! others holds here too: every option of the kernel's is written out.
+
+use rw_part::document::{RefKind, Reference};
+use solidcraft_doc::{
+    BodyName, FacePick, FeatureKind, ModelState, ProfileSel, SketchId, SolvedSketch, naming,
+    select_profiles,
+};
+use solidcraft_kernel::api::Loop2;
+use solidcraft_kernel::{self as kernel, FaceSurface};
+
+use crate::fault::{Code, Fault, each};
+use crate::flat;
+use crate::place::Scene;
+use crate::solids::{self, Fields, Plan, deg, direction, mm, plane_ref, profiles};
+use crate::vector::{V3, cross, dot, from_vec3, len, neg, sub, unit};
+
+/// The kernel gives an area to this, in mm.
+const MEASURE: f64 = 1e-3;
+
+/// What the result is held against once it is there, where the volume alone
+/// would not tell a wrong answer.
+pub enum Proof {
+    /// The flat ones of these faces lean by `sine` against `pull`.
+    Leans {
+        faces: Vec<String>,
+        pull: V3,
+        sine: f64,
+    },
+    /// The outlines of the helper sketch cover this much of a surface, by the
+    /// area of the outlines themselves.
+    Covers {
+        surface: FaceSurface,
+        sketch: SketchId,
+        profiles: ProfileSel,
+    },
+}
+
+/// The faces of a list, which must all be of one body: its place, and theirs.
+fn faces_of_one(list: &[Reference], scene: &Scene<'_>) -> Result<(usize, Vec<usize>), Fault> {
+    let spots = each(list, |r| scene.face(r))?;
+    let Some((body, _)) = spots.first().copied() else {
+        return Err(Fault::input("no face is given"));
+    };
+    if spots.iter().any(|(b, _)| *b != body) {
+        return Err(Fault::input("the faces are not all of one body"));
+    }
+    let mut faces: Vec<usize> = Vec::new();
+    for (_, f) in spots {
+        if !faces.contains(&f) {
+            faces.push(f);
+        }
+    }
+    Ok((body, faces))
+}
+
+/// Faces of one body as the kernel wants them: a point on each, and its name.
+fn picks(
+    body: usize,
+    faces: &[usize],
+    scene: &Scene<'_>,
+) -> Result<(Vec<FacePick>, Vec<String>), Fault> {
+    let at = scene.at(body);
+    let points = each(faces, |f| {
+        at.body.point_inside_face(*f).map_err(Fault::kernel)
+    })?;
+    let names = naming::face_names(at);
+    Ok((
+        points.into_iter().map(FacePick).collect(),
+        faces.iter().map(|f| names[*f].clone()).collect(),
+    ))
+}
+
+fn named(body: usize, scene: &Scene<'_>) -> BodyName {
+    BodyName::from(scene.at(body).name.clone())
+}
+
+pub fn draft(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
+    let (body, faces) = faces_of_one(f.feature.references("faces"), scene)?;
+    let neutral = scene.plane(f.reference("neutral")?)?;
+    let pull = if f.flag("flip") {
+        neg(neutral.z)
+    } else {
+        neutral.z
+    };
+    let (picks, names) = picks(body, &faces, scene)?;
+    let mut plan = Plan::new(FeatureKind::Draft {
+        faces: picks,
+        angle: deg(f.number("angle")),
+        neutral: plane_ref(&neutral),
+        pull: direction(pull),
+        tangent: false,
+        body: Some(named(body, scene)),
+    });
+    plan.faces = names;
+    let known = &scene.index.bodies[body].faces;
+    plan.proof = Some(Proof::Leans {
+        faces: faces.iter().map(|i| known[*i].text.clone()).collect(),
+        pull,
+        sine: f.number("angle").to_radians().sin(),
+    });
+    Ok(plan)
+}
+
+/// A surface the feature is made from, which is not left in the part.
+pub struct Sheet {
+    pub number: u64,
+    pub kind: FeatureKind,
+    /// The kernel's names of the faces it is taken from.
+    pub faces: Vec<String>,
+    /// What the kernel is to call it.
+    pub name: String,
+    /// The number of the feature that takes it away afterwards.
+    pub gone: u64,
+}
+
+/// Holds the model after a feature against what the feature was to do.
+///
+/// # Errors
+/// What is not as it was asked for.
+pub fn prove(proof: &Proof, before: &ModelState, after: &Scene<'_>) -> Result<(), Fault> {
+    match proof {
+        Proof::Leans { faces, pull, sine } => {
+            for name in faces {
+                let r = Reference::new(RefKind::Face, name.clone());
+                let Some(flat) = after.face(&r).ok().and_then(|spot| after.flat(spot)) else {
+                    continue;
+                };
+                if (dot(flat.z, *pull) - sine).abs() > 1e-6 {
+                    let what = format!("result not trusted: `{name}` does not lean as asked for");
+                    return Err(Fault::new(Code::NotTrusted, what));
+                }
+            }
+            Ok(())
+        }
+        Proof::Covers {
+            surface,
+            sketch,
+            profiles,
+        } => {
+            let drawn = after.state.sketches.iter();
+            let drawn = drawn.map(AsRef::as_ref).find(|s| s.feature == sketch.0);
+            let drawn = drawn.ok_or_else(|| Fault::kernel("the sketch is not there"))?;
+            let want = drawn_area(drawn, profiles)?;
+            let got = area_on(before, surface)? - area_on(after.state, surface)?;
+            if (got - want).abs() > 1e-4 * want.max(1.0) {
+                return Err(Fault::input(format!(
+                    "the outlines are not wholly on the face: {got:.3} mm² of {want:.3} are"
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+fn drawn_area(drawn: &SolvedSketch, profiles: &ProfileSel) -> Result<f64, Fault> {
+    let loop_area = |l: &Loop2| {
+        let curves: Vec<_> = l.segs.iter().map(|s| flat::segment(*s)).collect();
+        flat::area(&curves).abs()
+    };
+    let regions = select_profiles(drawn, profiles).map_err(Fault::kernel)?;
+    let one =
+        |r: &kernel::api::Region2| loop_area(&r.outer) - r.holes.iter().map(loop_area).sum::<f64>();
+    Ok(regions.iter().map(one).sum())
+}
+
+/// How much of the model's outside lies on `surface`.
+fn area_on(state: &ModelState, surface: &FaceSurface) -> Result<f64, Fault> {
+    let mut all = 0.0;
+    for b in &state.bodies {
+        let mut faces = None;
+        for i in 0..b.body.face_count() {
+            let Some(own) = kernel::face_surface(&b.body, i) else {
+                continue;
+            };
+            if !same_surface(&own, surface) {
+                continue;
+            }
+            if faces.is_none() {
+                faces = Some(b.body.faces(MEASURE).map_err(Fault::kernel)?);
+            }
+            let known = faces.iter().flatten().find(|f| f.index == i);
+            all += known.map_or(0.0, |f| f.area);
+        }
+    }
+    Ok(all)
+}
+
+fn same_surface(a: &FaceSurface, b: &FaceSurface) -> bool {
+    match (a, b) {
+        (
+            FaceSurface::Plane { normal, point },
+            FaceSurface::Plane {
+                normal: m,
+                point: q,
+            },
+        ) => {
+            let (n, m) = (from_vec3(normal.vec()), from_vec3(m.vec()));
+            dot(n, m) > 1.0 - 1e-12 && dot(sub(from_vec3(*point), from_vec3(*q)), m).abs() < 1e-6
+        }
+        (
+            FaceSurface::Cylinder {
+                origin,
+                axis,
+                radius,
+            },
+            FaceSurface::Cylinder {
+                origin: o,
+                axis: d,
+                radius: r,
+            },
+        ) => {
+            let d = unit(from_vec3(d.vec())).unwrap_or_default();
+            let off = cross(sub(from_vec3(*origin), from_vec3(*o)), d);
+            (radius - r).abs() < 1e-6
+                && len(cross(from_vec3(axis.vec()), d)) < 1e-7
+                && len(off) < 1e-6
+        }
+        _ => false,
+    }
+}

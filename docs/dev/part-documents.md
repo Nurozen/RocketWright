@@ -43,7 +43,8 @@ sends the worker a number for each (`rw_part::worker::PartSource`).
 default, limits, and the options they depend on. The parser, the formatter, the
 JSON Schemas (`feature_schema`, `add_feature_schema`) and dialogs read the same
 rows. To add a kind, add a row and a line in `kinds!` (`def/shaping.rs` holds
-those of shell, sweep, loft, split, transform and delete body); to add an option to an
+those of shell, sweep, loft, split, transform and delete body, and
+`def/finishing.rs` those of the kinds after them); to add an option to an
 existing kind, give it the default that keeps the shape of parts already saved.
 `tests/document.rs` then tries every option of every row against the parser and
 the schema.
@@ -59,6 +60,9 @@ Some rules a row cannot say; the adapter checks them and refuses the feature:
   it to the larger side, which a changed size turns round.
 - A **transform** turns first and then moves. It moves bodies only: a sketch or
   frame that lies on one follows it when it comes later in the list.
+
+[cad-features.md](cad-features.md) says what of the kernel's makes each kind, and
+which test holds it to a closed form.
 
 A regular polygon is not a kind of entity but lines, construction circles
 and constraints (`RegularPolygon::draw` makes them), so nothing that reads a sketch

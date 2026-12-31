@@ -8,6 +8,7 @@ pub mod build;
 mod drag;
 mod facet;
 pub mod fault;
+mod finishing;
 mod flat;
 mod label;
 mod look;

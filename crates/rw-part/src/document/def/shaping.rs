@@ -8,7 +8,8 @@ use super::{
 /// The most sketches a loft goes through: the kernel's own limit.
 pub const MAX_SECTIONS: u32 = 50;
 
-const OTHER_BODIES: FieldDef = BODIES.when(&[is("operation", &["add", "remove", "intersect"])]);
+pub(super) const OTHER_BODIES: FieldDef =
+    BODIES.when(&[is("operation", &["add", "remove", "intersect"])]);
 
 pub static SHELL: FeatureDef = FeatureDef {
     kind: FeatureKind::Shell,

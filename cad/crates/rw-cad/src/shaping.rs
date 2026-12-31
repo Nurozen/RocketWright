@@ -22,7 +22,7 @@ use crate::vector::{V3, dist, vec3};
 /// is good to much less.
 const MEET: f64 = 1e-6;
 
-fn sketch_at(frame: &Frame, sketch: Sketch) -> FeatureKind {
+pub fn sketch_at(frame: &Frame, sketch: Sketch) -> FeatureKind {
     FeatureKind::Sketch {
         plane: plane_ref(frame),
         sketch,
