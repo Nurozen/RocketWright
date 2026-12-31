@@ -447,6 +447,128 @@ fn deleting_a_part_asks_the_person() {
     assert!(s.stop().success());
 }
 
+/// Through Lecturn's approval: most of a part asks as the whole of it does,
+/// and what a person agreed to is not done to a part somebody else changed
+/// while the delete was built.
+#[test]
+fn deleting_most_of_a_part_holds_for_what_was_asked() {
+    let p = project_with_tube();
+    let mut s = sidecar(&p.0, &worker());
+    let edit = |ops: Value| json!({ "part": "tube", "ops": ops, "allow_errors": true });
+    let params = |args: &Value, meta: Value| json!({ "name": "part_edit", "arguments": args, "_meta": meta });
+    let ask = json!({ "lecturn/approval": { "approved": false } });
+    let yes = json!({ "lecturn/approval": { "approved": true, "requestId": "r1" } });
+    let code = |r: &Value| r["_meta"]["rw/error"]["code"].clone();
+    let ledge = json!([
+        { "op": "add_feature", "name": "Ledge", "feature": {
+            "kind": "extrude", "profiles": { "sketch": "Outline" }, "distance": "2 mm"
+        }},
+        { "op": "describe_part", "description": "double: slow 3000" }
+    ]);
+    s.rpc.ok("part_edit", edit(ledge));
+
+    let most = edit(json!([
+        { "op": "delete_feature", "feature": "Wall" },
+        { "op": "delete_feature", "feature": "Ledge" }
+    ]));
+    let r = s.rpc.result("tools/call", params(&most, ask.clone()));
+    assert_eq!(code(&r), "approval_required", "{r}");
+    let reason = &r["_meta"]["lecturn/approval-required"]["reason"];
+    assert_eq!(reason, "Deletes 2 of 3 features of Tube");
+    // Approved, and on its way. The person takes one of the two away in the
+    // window, whose builds do not wait for an agent's.
+    let approved = params(&most, yes.clone());
+    s.rpc.send(
+        &json!({ "jsonrpc": "2.0", "id": "slow", "method": "tools/call", "params": approved }),
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let person = edit(json!([
+        { "op": "describe_part", "description": "" },
+        { "op": "delete_feature", "feature": "Ledge" }
+    ]));
+    let person = params(&person, json!({ "rw/origin": "ui" }));
+    s.rpc.send(
+        &json!({ "jsonrpc": "2.0", "id": "person", "method": "tools/call", "params": person }),
+    );
+    let mut answers = std::collections::BTreeMap::new();
+    while answers.len() < 2 {
+        let r = (s.rpc.recv(Instant::now() + Duration::from_secs(60))).unwrap();
+        if let Some(id) = r["id"].as_str() {
+            answers.insert(id.to_owned(), r["result"].clone());
+        }
+    }
+    let done = &answers["person"];
+    assert_eq!(done["structuredContent"]["applied"], true, "{done}");
+    assert_eq!(code(&answers["slow"]), "conflict", "{}", answers["slow"]);
+    let doc = std::fs::read_to_string(p.0.join("parts/tube.part.toml")).unwrap();
+    assert!(
+        doc.contains("\"Wall\"") && !doc.contains("\"Ledge\""),
+        "{doc}"
+    );
+    assert!(s.stop().success());
+}
+
+/// A question is kept by the process that asked it. Where it is not known any
+/// more, a person's yes says nothing about the project as it is, while a call
+/// nobody was asked about is held to what it finds.
+#[test]
+fn an_approval_of_an_unknown_question_is_a_conflict() {
+    let p = project_with_tube();
+    let delete = json!({ "part": "tube", "ops": [{ "op": "delete_part" }] });
+    let code = |r: &Value| r["_meta"]["rw/error"]["code"].clone();
+    let call = |s: &mut Sidecar, approval: Value| {
+        let meta = json!({ "lecturn/approval": approval });
+        let params = json!({ "name": "part_edit", "arguments": delete, "_meta": meta });
+        s.rpc.result("tools/call", params)
+    };
+    let mut s = sidecar(&p.0, &worker());
+    let r = call(&mut s, json!({ "approved": false }));
+    assert_eq!(code(&r), "approval_required", "{r}");
+    assert!(s.stop().success());
+    let mut s = sidecar(&p.0, &worker());
+    let r = call(&mut s, json!({ "approved": true, "requestId": "r1" }));
+    assert_eq!(code(&r), "conflict", "{r}");
+    assert!(p.0.join("parts/tube.part.toml").is_file());
+    // Full access: nobody was asked, so there is no request.
+    let r = call(&mut s, json!({ "approved": true }));
+    assert_eq!(r["structuredContent"]["applied"], true, "{r}");
+    assert!(s.stop().success());
+}
+
+/// Plain MCP has no prompt: each kind of call has to say that a person agreed.
+#[test]
+fn without_an_approval_a_delete_needs_the_flag() {
+    let p = project_with_tube();
+    let mut s = sidecar(&p.0, &worker());
+    let both = json!([
+        { "op": "delete_feature", "feature": "Wall" },
+        { "op": "delete_feature", "feature": "Outline" }
+    ]);
+    let before = sources(&p);
+    for (name, args) in [
+        ("part_edit", json!({ "part": "tube", "ops": both })),
+        (
+            "part_edit",
+            json!({ "part": "tube", "ops": [{ "op": "delete_part" }] }),
+        ),
+        ("history_restore", json!({ "version": "step:1" })),
+    ] {
+        let r = (s.rpc).result("tools/call", json!({ "name": name, "arguments": args }));
+        let e = &r["_meta"]["rw/error"];
+        assert_eq!(e["code"], "approval_required", "{r}");
+        assert!(
+            e["hint"].as_str().unwrap().contains("confirm_delete"),
+            "{e}"
+        );
+        assert_eq!(r["_meta"].get("lecturn/approval-required"), None);
+    }
+    assert_eq!(sources(&p), before);
+    let flagged = json!({ "version": "step:1", "confirm_delete": true });
+    s.rpc.ok("history_restore", flagged);
+    assert!(!p.0.join("parts/tube.part.toml").exists());
+    assert!(s.stop().success());
+}
+
 /// Pictures of parts are drawn by the program itself: with no app to be found
 /// and no window. Each is a file of its own, and the same one again is the
 /// same file.

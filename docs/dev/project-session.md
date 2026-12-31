@@ -206,7 +206,9 @@ the next event. `Session::fill_parts` does one round in place.
   answer names the call and, when a person gave it, the project revision. Each
   attempt works out again what would go, and an answer that does not fit is a
   `conflict`, because Lecturn reads an approval request once for a call and
-  cannot be asked a second time inside it. A call with no approval context has
+  cannot be asked a second time inside it. An approval that names a request
+  whose question this process never asked (its owner has left the project) is
+  one too: what the person saw is not known. A call with no approval context has
   to carry `confirm_delete`; one from the window does not, since the person
   made it.
 - `part_names`, `part_measure` and an export of a part ask the kernel about the

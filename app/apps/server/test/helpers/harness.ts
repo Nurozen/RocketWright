@@ -26,7 +26,7 @@ export function sidecarBin(): string {
   if (built !== undefined) return built;
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  execFileSync(cargo(), ["build", "-q", "-p", "rw-cli", "--features", "doubles", "--bin", "rocketwright"], {
+  execFileSync(cargo(), ["build", "-q", "-p", "rw-cli", "--features", "doubles", "--bin", "rocketwright", "--bin", "rw-cad-worker-stand-in"], {
     cwd: REPO,
     env,
     stdio: ["ignore", "inherit", "inherit"],
@@ -36,6 +36,13 @@ export function sidecarBin(): string {
   ) as { target_directory: string };
   built = join(meta.target_directory, "debug", "rocketwright");
   return built;
+}
+
+/** The tests' CAD worker, which `make bin-doubles` and the build above put beside the sidecar. For `RW_CAD_WORKER`: the sidecar never picks it up by itself. */
+export function standInWorker(): string {
+  const worker = join(dirname(sidecarBin()), "rw-cad-worker-stand-in");
+  if (!existsSync(worker)) throw new Error(`no stand-in CAD worker at ${worker}: run \`make bin-doubles\``);
+  return worker;
 }
 
 export type JsonObj = Record<string, unknown>;

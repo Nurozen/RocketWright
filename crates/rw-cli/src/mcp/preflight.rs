@@ -5,9 +5,12 @@
 //!
 //! Lecturn sends the approved call again with the same arguments. The question
 //! is kept until then: the approval is for the project the person was asked
-//! about, not for the one it finds. Under Auto and Full access the first call
-//! comes approved and nobody was asked; it is held to the project as it is
-//! when it comes.
+//! about, not for the one it finds. Such a call names the request it was
+//! approved by. If the question is not here (another process asked it, and has
+//! left the project since), what the person saw is not known, and the call has
+//! to be made afresh. Under Auto and Full access the first call comes approved,
+//! nobody was asked and no request is named; it is held to the project as it
+//! is when it comes.
 //!
 //! [`Session::preflight`]: rw_project::Session::preflight
 
@@ -25,15 +28,9 @@ use super::approval::Gate;
 /// an end to how many.
 const KEPT: usize = 32;
 
-#[derive(Debug)]
-struct Question {
-    request: Option<String>,
-    about: Preflight,
-}
-
 /// The questions asked and not answered yet.
 #[derive(Debug, Default)]
-pub struct Questions(Mutex<VecDeque<Question>>);
+pub struct Questions(Mutex<VecDeque<Preflight>>);
 
 impl Questions {
     /// What to run `cmd` with, for a call with `lecturn/approval` meta
@@ -49,30 +46,25 @@ impl Questions {
         let Some(now) = now else {
             return Ok(None);
         };
-        let request = approval["requestId"].as_str();
         let mut asked = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let same_request = |q: &Question| request.is_some() && q.request.as_deref() == request;
         if approval["approved"] == Value::Bool(true) {
-            let of_call = asked.iter().position(|q| q.about.same_call(&now));
+            let of_call = asked.iter().position(|q| q.same_call(&now));
             if let Some(q) = of_call.and_then(|i| asked.remove(i)) {
-                return Ok(Some(q.about));
+                return Ok(Some(q));
             }
-            return match asked.iter().any(same_request) {
-                true => Err(Gate::Refuse(asked_for_something_else())),
-                false => Ok(Some(now)),
+            return match approval["requestId"].is_null() {
+                true => Ok(Some(now)),
+                false => Err(Gate::Refuse(asked_for_something_else())),
             };
         }
         let Some(what) = now.asks.clone() else {
             return Ok(Some(now));
         };
-        asked.retain(|q| !q.about.same_call(&now) && !same_request(q));
+        asked.retain(|q| !q.same_call(&now));
         if asked.len() == KEPT {
             asked.pop_front();
         }
-        asked.push_back(Question {
-            request: request.map(str::to_owned),
-            about: now,
-        });
+        asked.push_back(now);
         Err(Gate::Ask(what))
     }
 }

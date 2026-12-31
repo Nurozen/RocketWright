@@ -107,8 +107,10 @@ provider:
   project. Keep all of them inside its artifacts/ folder, in subfolders if
   you like, and create the folder if it is missing. RocketWright ignores
   artifacts/, so nothing there changes the model or its history.
-- Imports, exports, network fetches, and large jobs may need the user's
-  approval. Do not retry a refused or unapproved call unless the user asks.
+- Imports, exports, network fetches, large jobs, and calls that delete a
+  custom part or most of its features (a history restore too) may need the
+  user's approval. Do not retry a refused or unapproved call unless the user
+  asks.
 - To export parts for printing, cutting, or CAD, call rw_export_file with
   components and a format (stl, 3mf, step, dxf, or svg). Name only parts
   with a solid: a parachute, streamer, shock cord, mass, or cut fails the

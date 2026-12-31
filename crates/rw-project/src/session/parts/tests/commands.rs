@@ -1004,6 +1004,81 @@ fn an_answer_holds_for_what_was_asked() {
     assert_eq!(done["applied"], true, "{done}");
 }
 
+/// R12.1: the part loses features to somebody else while the approved delete
+/// is worked out. Nothing of the delete is written, and nor is one that asked
+/// for nothing until then.
+#[test]
+fn a_delete_is_not_made_on_a_part_that_lost_features_meanwhile() {
+    for (features, title) in [
+        (
+            &["Round", "Shell"][..],
+            Some("Deletes 2 of 3 features of Shroud"),
+        ),
+        (&["Shell"][..], None),
+    ] {
+        let (d, cad, s) = with_shroud("guard-meanwhile");
+        let s = shared(s);
+        let delete = |f: &[&str], confirm: bool| {
+            let ops: Vec<Value> = (f.iter())
+                .map(|f| json!({ "op": "delete_feature", "feature": f }))
+                .collect();
+            let input = json!({ "part": "shroud", "ops": ops, "allow_errors": true,
+                "confirm_delete": confirm });
+            command("part_edit", input)
+        };
+        let cmd = delete(features, false);
+        let asked = go(&s).preflight(&cmd).unwrap();
+        assert_eq!(asked.asks.as_deref(), title);
+        let other = match title {
+            Some(_) => delete(&["Round"], false),
+            None => delete(&["Round", "Outline"], true),
+        };
+        let (t, left) = (s.clone(), Arc::new(Mutex::new(None)));
+        let (root, after) = (d.path().to_owned(), left.clone());
+        cad.once(move || {
+            execute_json_shared(&t, &other, &ctx(), None).unwrap();
+            let now = layout::read_project(&root).unwrap().sources;
+            *after.lock().unwrap() = Some((now, steps(&go(&t)).len()));
+        });
+        let e = execute_json_shared(&s, &cmd, &ctx(), Some(&asked)).unwrap_err();
+        assert_eq!(e.code, ApiErrorCode::Conflict, "{e:?}");
+        assert!(e.message.contains("nothing is written"), "{}", e.message);
+        assert!(e.hint.unwrap().contains("once more"));
+        let left = left.lock().unwrap().take().expect("no build to wait for");
+        assert_eq!((disk(&d), steps(&go(&s)).len()), left);
+    }
+}
+
+/// An approved restore is for the project the person saw, as a delete is.
+#[test]
+fn a_restore_that_drops_a_part_holds_for_what_was_asked() {
+    let (d, _, s) = with_shroud("guard-restore");
+    let s = shared(s);
+    let back = command("history_restore", json!({ "version": "step:1" }));
+    let ask = || go(&s).preflight(&back).unwrap();
+    let asked = ask();
+    assert_eq!(
+        asked.asks.as_deref(),
+        Some("Restoring step:1 deletes the part Shroud")
+    );
+    let ops = json!([{ "op": "set_param", "name": "height", "value": "21 mm" }]);
+    let edit = command("part_edit", json!({ "part": "shroud", "ops": ops }));
+    execute_json_shared(&s, &edit, &ctx(), None).unwrap();
+    let before = (disk(&d), steps(&go(&s)).len());
+    let run = |p: &Preflight| execute_json_shared(&s, &back, &ctx(), Some(p));
+    assert_eq!(run(&asked).unwrap_err().code, ApiErrorCode::Conflict);
+    assert_eq!((disk(&d), steps(&go(&s)).len()), before);
+    run(&ask()).unwrap();
+    assert!(!d.path().join(file("shroud")).exists());
+    // With the flag it needs nobody to be asked.
+    let forth = json!({ "version": format!("step:{}", before.1) });
+    let mut s = go(&s);
+    call(&mut s, "history_restore", forth).unwrap();
+    let flagged = json!({ "version": "step:1", "confirm_delete": true });
+    call(&mut s, "history_restore", flagged).unwrap();
+    assert!(!d.path().join(file("shroud")).exists());
+}
+
 /// A name that is misspelt is no new parameter: it is refused with the names
 /// there are, unless something in the call uses it or the op says `add`.
 #[test]
