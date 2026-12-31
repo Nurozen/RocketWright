@@ -382,6 +382,8 @@ export interface PartSketching {
   draw(fields: SketchFields, inferred?: readonly string[]): Promise<void>;
   /** How the drawing would stand with a change, without making it. */
   tryDraw(fields: SketchFields): Promise<Solved | { why: string }>;
+  /** How a sketch of the open part stands as it is saved; null when that cannot be told. */
+  solvedSketch(id: string): Promise<Solved | null>;
   /** A tool of the worker's (`part.help sketch_tool`): false, with the reason in `error`, when it cannot be done. */
   applyTool(tool: Readonly<Record<string, unknown>>): Promise<boolean>;
   /** Moves what the pointer holds. Null lets go of it where it is. */

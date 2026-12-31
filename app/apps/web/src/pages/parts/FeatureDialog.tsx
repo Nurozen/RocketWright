@@ -3,7 +3,7 @@
  * fields come from the kind's own definition (`featureForm.ts`); what it holds
  * is tried in the view as it changes, and is written only by the tick.
  */
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../state/store.ts";
 import type { FeatureDialog as Dialog } from "../../state/types.ts";
@@ -19,8 +19,8 @@ import { inUnits } from "./partUnits.ts";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
 import { refOptions, refWords, type RefContext } from "./refWords.ts";
 
-const NOUN: Record<string, [string, string]> = { face: ["face", "faces"], edge: ["edge", "edges"], vertex: ["corner", "corners"], body: ["body", "bodies"], feature: ["feature", "features"] };
-const PICKABLE = new Set(["face", "edge", "vertex", "body"]);
+const NOUN: Record<string, [string, string]> = { face: ["face", "faces"], edge: ["edge", "edges"], vertex: ["corner", "corners"], body: ["body", "bodies"], feature: ["feature", "features"], sketch_curve: ["drawn curve", "drawn curves"], sketch_point: ["drawn point", "drawn points"] };
+const PICKABLE = new Set(["face", "edge", "vertex", "body", "sketch_curve", "sketch_point"]);
 
 /** "edges or faces", of what can be clicked on for a field. */
 function pickNoun(takes: readonly string[], many: boolean): string | null {
@@ -52,6 +52,10 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
   const titleId = useId();
   const actions = () => store.getState().parts;
   const { form, values, said, wrong, refused } = dialog;
+  const problems = formProblems(form, values, units);
+  const missing = Object.keys(problems).length > 0;
+  const doing = busy ? "Saving it" : dialog.asking && !missing ? "Building it" : null;
+  const long = useLong(doing);
 
   const at = dialog.feature === null ? (bar === null ? doc.features.length : doc.features.findIndex((f) => f.id === bar) + 1) : doc.features.findIndex((f) => f.id === dialog.feature);
   const context: RefContext = {
@@ -62,7 +66,6 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
     parts: (parts ?? []).map((p) => ({ id: p.id, name: p.name })),
     naming,
   };
-  const problems = formProblems(form, values, units);
   // A field still to be filled says so once the person has tried to finish, or has typed something that will not do.
   const complaint = (f: FormField): string | null => wrong[f.key] ?? (problems[f.key] !== undefined && (dialog.pressed === true || (f.type === "quantity" && String(values[f.key] ?? "").trim() !== "")) ? problems[f.key]! : null);
 
@@ -103,9 +106,9 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
   const tight = (point: readonly [number, number, number], builds: string) => tightText(naming?.tightAt(point) ?? null, (parseLiteral(builds) ?? 0) * 1000, (edge) => held.has(`edge ${edge}`), units);
   const told = said === null || said.message == null ? null : explain({ ...said, lost: said.lost }, { fields: values, title: (key) => form.fields.find((f) => f.key === key)?.title ?? key, near, tight }, doc);
   const text = (atField ? told?.short : undefined) ?? told?.text ?? said?.text ?? "";
-  const why = said === null ? null : <Why text={text} fix={atField ? said.fix : null} use={(field, value) => actions().setField(field, value)} />;
+  // What was said of the last size is no word on the one that is being built.
+  const why = said === null || (long !== null && dialog.asking) ? null : <Why text={text} fix={atField ? said.fix : null} use={(field, value) => actions().setField(field, value)} />;
   const lost = new Set((said?.lost ?? []).map((l) => `${l.kind} ${l.name}`));
-  const missing = Object.keys(problems).length > 0;
   const { stale } = dialog;
   const ready = !missing && said === null && Object.keys(wrong).length === 0;
   return (
@@ -160,6 +163,7 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
           </div>
         )}
       </div>
+      {doing !== null && long !== null && <Slow what={doing} now={long} />}
       <footer className="rw-feature-dialog__foot">
         {/* Shown while the fields above it go on out of sight (parts.css). */}
         <button type="button" className="rw-feature-dialog__more" data-testid="parts.dialog.more" onClick={() => body.current !== null && (body.current.scrollTop = body.current.scrollHeight)}>
@@ -175,6 +179,34 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
         </button>
       </footer>
     </section>
+  );
+}
+
+/** Whole seconds that `what` has gone on, from the first it is worth saying; null before. */
+const LONG_S = 3;
+function useLong(what: string | null): number | null {
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    if (what === null) return;
+    const from = Date.now();
+    const timer = setInterval(() => setNow(Math.floor((Date.now() - from) / 1000)), 500);
+    return () => {
+      clearInterval(timer);
+      setNow(0);
+    };
+  }, [what]);
+  return what === null || now < LONG_S ? null : now;
+}
+
+function Slow({ what, now }: { what: string; now: number }) {
+  return (
+    <div className="rw-feature-dialog__slow" role="status" data-testid="parts.dialog.slow">
+      <Icon name="spinner" size={16} className="rw-spin" />
+      <p>
+        {what}: <span aria-hidden>{now} s so far. </span>A long thread can take a minute or more.
+        {what === "Building it" && " You can go on: what you change is tried next."}
+      </p>
+    </div>
   );
 }
 
@@ -283,6 +315,7 @@ function Field(props: FieldProps) {
     );
   }
   if (field.type === "quantity") return frame(<Size {...props} field={field} errorId={complaint === null ? undefined : errorId} />);
+  if (field.type === "text") return frame(<Words {...props} field={field} errorId={complaint === null ? undefined : errorId} />);
   if (field.type === "profiles") return frame(<Profiles {...props} field={field} />);
   return frame(<Refs {...props} field={field} />);
 }
@@ -345,6 +378,27 @@ function Size({ store, field, value, errorId }: FieldProps & { field: FormField 
             ))}
           </span>
         )}
+      </span>
+    </label>
+  );
+}
+
+function Words({ store, field, value, errorId }: FieldProps & { field: FormField & { type: "text" }; errorId: string | undefined }) {
+  return (
+    <label className="rw-feature-field__row">
+      <span className="rw-feature-field__label">{field.title}</span>
+      <span className="rw-feature-field__size">
+        <input
+          className="rw-feature-field__input"
+          aria-label={field.title}
+          aria-invalid={errorId !== undefined ? true : undefined}
+          aria-describedby={errorId}
+          placeholder={field.sample === "" ? undefined : `Such as ${field.sample}`}
+          value={String(value ?? "")}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => store.getState().parts.setField(field.key, e.currentTarget.value)}
+        />
       </span>
     </label>
   );

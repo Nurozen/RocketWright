@@ -43,7 +43,7 @@ export function freeName(features: readonly PartFeature[], title: string): strin
 /** A typed value is tried once the person has stopped for this long (ms). */
 const TRY_AFTER_MS = 120;
 
-const PICKABLE = new Set(["face", "edge", "vertex", "body"]);
+const PICKABLE = new Set(["face", "edge", "vertex", "body", "sketch_curve", "sketch_point"]);
 /** The features that stand for a reference of their own. */
 const OF_KIND: Record<string, string> = { plane: "plane", axis: "axis", point: "point", mate_frame: "frame" };
 

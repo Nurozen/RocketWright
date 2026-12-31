@@ -769,6 +769,10 @@
   transform: translate(16px, 18px);
 }
 
+.rw-part-picking__nameless {
+  color: var(--rw-warning);
+}
+
 .rw-part-picking__tip[data-flip-x="true"] {
   transform: translate(calc(-100% - 12px), 18px);
 }
@@ -779,6 +783,61 @@
 
 .rw-part-picking__tip[data-flip-x="true"][data-flip-y="true"] {
   transform: translate(calc(-100% - 12px), calc(-100% - 12px));
+}
+
+/* The part's drawings, while a field takes what is drawn. */
+.rw-sketch-picks {
+  --rw-sketch-free: oklch(from var(--rw-series-c) 0.74 0.13 h);
+
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.rw-sketch-picks path {
+  fill: none;
+}
+
+.rw-sketch-picks__item {
+  cursor: pointer;
+}
+
+.rw-sketch-picks [data-aside="true"] .rw-sketch-picks__item:not([data-over="true"]) {
+  opacity: 0.35;
+}
+
+.rw-sketch-picks__reach {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+
+circle.rw-sketch-picks__reach {
+  stroke-width: 0;
+  pointer-events: fill;
+}
+
+.rw-sketch-picks__curve {
+  stroke: var(--rw-sketch-free);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.rw-sketch-picks__item[data-construction="true"] .rw-sketch-picks__curve {
+  stroke-dasharray: 6 5;
+}
+
+.rw-sketch-picks__point {
+  fill: var(--rw-bg-canvas);
+  stroke: var(--rw-sketch-free);
+  stroke-width: 2;
+}
+
+.rw-sketch-picks__item:is([data-picked="true"], [data-over="true"]) :is(.rw-sketch-picks__curve, .rw-sketch-picks__point) {
+  stroke: var(--rw-accent);
+  stroke-width: 3;
 }
 
 .rw-part-picking__lead {
@@ -1285,6 +1344,26 @@
   margin: 0;
   color: var(--rw-text-secondary);
   font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-dialog__slow {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
+  color: var(--rw-text-secondary);
+  font-size: var(--rw-font-size-secondary);
+}
+
+.rw-feature-dialog__slow p {
+  margin: 0;
+}
+
+.rw-feature-dialog__slow .rw-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--rw-accent);
 }
 
 .rw-feature-dialog__said {

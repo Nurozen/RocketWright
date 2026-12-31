@@ -480,7 +480,12 @@ one step of the history.
   typed meanwhile are tried once, together. A feature whose outcome is the
   saved one is not in the answer: its saved state stands.
 - **A dialog's picks** are made on the part before its feature, which is what
-  the feature's references mean, while its result is what is drawn.
+  the feature's references mean, while its result is what is drawn. A field
+  that takes a curve or a point of a sketch has the sketches before the feature
+  drawn over the view while it is the one being filled (`SketchPicks.tsx`).
+  What has no lasting name cannot be picked, and the view says so.
+- **A slow kind** (a modelled thread takes 10 to 60 s) keeps its dialog open to
+  changes, with the seconds it has taken. What is typed meanwhile is tried next.
 - **Moving and suppressing** a feature are sent with `allow_errors`: they are
   done, and the list marks what broke. Every other change that would break a
   feature is refused first, with a way to make it all the same.

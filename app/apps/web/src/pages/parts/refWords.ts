@@ -56,6 +56,9 @@ function curvesOf(f: PartFeature): { id: string; label: string }[] {
   });
 }
 
+/** The curves or points of a sketch that a reference can be to, each with its words. */
+export const drawnItems = (kind: "sketch_curve" | "sketch_point", f: PartFeature): { id: string; label: string }[] => (kind === "sketch_curve" ? curvesOf(f) : pointsOf(f));
+
 /** A label somebody wrote; the session's own describe a thing for a program, with quotes and drawing ids. */
 const written = (label: string | undefined): string | null => (label === undefined || label === "" || /["`]|\bfacing [-+(]/.test(label) ? null : label);
 
@@ -80,7 +83,7 @@ export function refWords(ref: Ref, ctx: RefContext): string {
     case "sketch_curve": {
       const [sketch, item] = name.split("/");
       const f = ctx.doc.features.find((x) => x.id === sketch);
-      const of = f === undefined ? undefined : (kind === "sketch_point" ? pointsOf(f) : curvesOf(f)).find((e) => e.id === item);
+      const of = f === undefined ? undefined : drawnItems(kind, f).find((e) => e.id === item);
       return f === undefined ? "A sketch that was deleted" : `${f.name} · ${of?.label ?? (kind === "sketch_point" ? "point" : "curve")}`;
     }
     default:
@@ -118,8 +121,7 @@ export function refOptions(takes: readonly string[], many: boolean, ctx: RefCont
       case "sketch_curve":
         return ctx.above.flatMap((f) => {
           if (f.kind !== "sketch") return [];
-          const items = kind === "sketch_point" ? pointsOf(f) : curvesOf(f);
-          const each = items.map((i) => one(kind, `${f.id}/${i.id}`));
+          const each = drawnItems(kind, f).map((i) => one(kind, `${f.id}/${i.id}`));
           return many && kind === "sketch_point" && each.length > 1 ? [{ label: `${f.name} · all ${each.length} points`, refs: each.flatMap((o) => o.refs) }, ...each] : each;
         });
       default:

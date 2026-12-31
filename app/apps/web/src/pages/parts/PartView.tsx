@@ -32,6 +32,7 @@ import { flatFace, frameOf, framePose, SHEET, sheetOf, toPart, type SketchFrame 
 import { extent, geometryOf } from "./sketch/geom.ts";
 import type { P2, SketchFields } from "./sketch/model.ts";
 import { PlanePicker } from "./sketch/PlanePicker.tsx";
+import { SketchPicks } from "./SketchPicks.tsx";
 import { SketchView } from "./sketch/SketchView.tsx";
 
 const FIT = { x0: 0.07, y0: 0.12, x1: 0.9, y1: 0.86 };
@@ -57,9 +58,11 @@ export function aroundSketch(at: SketchFrame, fields: SketchFields, box: THREE.B
   const size = box.getSize(new THREE.Vector3()).length();
   const wide = Math.hypot(drawn.max[0] - drawn.min[0], drawn.max[1] - drawn.min[1]);
   if (wide < SMALL * size) return corners(...grown(drawn, 0.6, 0.06 * size));
-  const part = [box.min.x, box.max.x].flatMap((x) => [box.min.y, box.max.y].flatMap((y) => [box.min.z, box.max.z].map((z) => world(new THREE.Vector3(x, y, z)))));
-  return [...part, ...corners(drawn.min, drawn.max)];
+  return [...cornersOf(box), ...corners(drawn.min, drawn.max)];
 }
+
+/** Of a box in the part's axes, in the world's. */
+const cornersOf = ({ min, max }: THREE.Box3): [number, number, number][] => [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z): [number, number, number] => [x, z, -y])));
 
 const grown = ({ min, max }: { min: P2; max: P2 }, by: number, least = 5): [P2, P2] => {
   const m = Math.max(least, by * Math.max(max[0] - min[0], max[1] - min[1]));
@@ -337,6 +340,18 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     setMaking(false);
   };
 
+  /** The view goes back to take in more, from where it looks. */
+  const reveal = useCallback(
+    (points: readonly THREE.Vector3[]) => {
+      const box = (sceneRef.current?.scene.box ?? new THREE.Box3()).clone();
+      for (const p of points) box.expandByPoint(p);
+      if (box.isEmpty()) return;
+      viewRef.current?.setLook({ ...lookOf(ui), around: cornersOf(box) });
+      viewRef.current?.fitView();
+    },
+    [ui],
+  );
+
   const fit = useCallback(() => {
     viewRef.current?.fitView();
   }, []);
@@ -403,6 +418,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
         <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. ${drawing ? "Arrow keys move the drawing point, Enter clicks there." : "Arrow keys step through its faces and edges, Enter picks."}`} />
         {drawing && !waiting && <SketchView store={store} ui={ui.sketch} sketch={sketch as typeof sketch & { fields: SketchFields }} view={viewRef} host={hostRef} at={at} frame={basis} />}
         {!drawing && <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} agent={agent} yours={yours} actions={{ fit }} />}
+        {dialog !== null && !dialog.stale && doc !== null && backend !== "none" && <SketchPicks store={store} dialog={dialog} doc={doc} above={doc.features.slice(0, dialog.feature === null ? (bar === null ? undefined : doc.features.findIndex((f) => f.id === bar) + 1) : doc.features.findIndex((f) => f.id === dialog.feature))} bodies={shape?.part === entry.id ? shape.over : NOTHING} view={viewRef} frame={basis} onReveal={reveal} />}
         {handle !== null && <DragHandle store={store} view={viewRef} handle={handle} title={dialog?.form.fields.find((f) => f.key === handle.field)?.title ?? "Size"} frame={basis} />}
       </div>
       {wants && doc !== null && <PlanePicker store={store} doc={doc} />}

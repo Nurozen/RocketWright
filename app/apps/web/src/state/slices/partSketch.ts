@@ -290,6 +290,16 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
         return { why: message(e) };
       }
     },
+    async solvedSketch(id): Promise<Solved | null> {
+      const { doc } = slice();
+      if (doc === null) return null;
+      try {
+        const { client, projectId } = ctx.conn();
+        return (await client.call("part.sketch", { projectId, part: doc.part, feature: id })).solved;
+      } catch {
+        return null;
+      }
+    },
     async applyTool(tool): Promise<boolean> {
       const { sketch: s, doc } = slice();
       if (s?.fields == null || doc === null || s.stale || s.working) return false;

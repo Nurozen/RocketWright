@@ -16,23 +16,26 @@ import { usePartsUi, type PartsUi } from "./partsUi.ts";
 import { SHORTCUTS, TOOL_KEYS } from "./shortcuts.ts";
 import { SketchToolbar } from "./sketch/SketchToolbar.tsx";
 
-type Tool = string | { id: string; label: string; icon: string; kinds: readonly string[] };
+/** One kind; a menu of kinds; or, as a `pair`, kinds that share a button, which makes the one used last. */
+type Tool = string | { id: string; label: string; icon: string; kinds: readonly string[]; pair?: true };
 
+const pair = (...kinds: string[]): Tool => ({ id: kinds[0]!, label: kindLabel(kinds[0]!), icon: kinds[0]!, kinds, pair: true });
 const GROUPS: readonly (readonly Tool[])[] = [
-  ["sketch", "extrude", "revolve", "sweep", "loft"],
-  ["fillet", "chamfer", "shell"],
-  ["hole", { id: "linear_patterns", label: "Pattern", icon: "linear_pattern", kinds: ["linear_pattern", "circular_pattern"] }, "mirror", "boolean"],
+  ["sketch", "extrude", "revolve", pair("sweep", "helix"), "loft"],
+  [pair("fillet", "variable_fillet"), "chamfer", pair("shell", "thicken"), { id: "faces", label: "Faces", icon: "offset_face", kinds: ["draft", "offset_face", "emboss"] }],
+  [pair("hole", "thread"), { id: "linear_patterns", label: "Pattern", icon: "linear_pattern", kinds: ["linear_pattern", "circular_pattern"] }, "mirror", "boolean"],
   [
     { id: "planes", label: "Plane", icon: "plane", kinds: ["plane", "axis", "point", "mate_frame"] },
     { id: "bodies", label: "Bodies", icon: "split", kinds: ["split", "transform", "delete_body"] },
   ],
 ];
+const kindsOf = (t: Tool): readonly string[] => (typeof t === "string" ? [t] : t.kinds);
 /** What the "More" menu takes when the row is narrower than `under` px: those used least first. */
 const LATER: readonly { under: number; kinds: readonly string[] }[] = [
-  { under: 1030, kinds: ["boolean", "plane", "axis", "point", "mate_frame", "split", "transform", "delete_body"] },
-  { under: 890, kinds: ["sweep", "loft", "shell", "mirror"] },
+  { under: 1105, kinds: ["draft", "offset_face", "emboss", "boolean", "plane", "axis", "point", "mate_frame", "split", "transform", "delete_body"] },
+  { under: 898, kinds: ["sweep", "helix", "loft", "shell", "thicken", "mirror"] },
 ];
-const PLACED = new Set(GROUPS.flat().flatMap((t) => (typeof t === "string" ? [t] : t.kinds)));
+const PLACED = new Set(GROUPS.flat().flatMap(kindsOf));
 
 const ON_ITS_WAY = "A change is on its way";
 
@@ -52,6 +55,8 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
   const row = useRef<HTMLDivElement>(null);
   /** How many of `LATER` apply. */
   const [tight, setTight] = useState(0);
+  /** Of the kinds that share a button, the one it makes. */
+  const [last, setLast] = useState<Readonly<Record<string, string>>>({});
   useLayoutEffect(() => {
     const el = row.current;
     if (el === null || typeof ResizeObserver === "undefined") return;
@@ -137,13 +142,28 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
   };
   const others = [...known.keys()].filter((k) => !PLACED.has(k));
   const later = LATER.slice(0, tight).flatMap((l) => l.kinds);
-  const more: Tool = { id: "more", label: "More", icon: "more", kinds: [...GROUPS.flat().flatMap((t) => (typeof t === "string" ? [t] : t.kinds)).filter((k) => later.includes(k)), ...others] };
-  const layout: readonly (readonly Tool[])[] = tight > 0 ? [...GROUPS.map((g) => g.filter((t) => !later.includes(typeof t === "string" ? t : t.kinds[0]!))), [more]] : [...GROUPS, others];
+  const more: Tool = { id: "more", label: "More", icon: "more", kinds: [...GROUPS.flat().flatMap(kindsOf).filter((k) => later.includes(k)), ...others] };
+  const layout: readonly (readonly Tool[])[] = tight > 0 ? [...GROUPS.map((g) => g.filter((t) => !later.includes(kindsOf(t)[0]!))), [more]] : [...GROUPS, others];
   const groups = layout.flatMap((group) => {
     const tools = group.flatMap((t) => {
       if (typeof t === "string") return known.has(t) ? [button(t)] : [];
       const has = t.kinds.filter((k) => known.has(k));
       if (has.length < 2) return has.map(button);
+      const items = (taken?: (k: string) => void) => has.map((k): MenuEntry => ({ id: k, label: kindLabel(k), icon: <Icon name={kindIcon(k)} size={18} />, onSelect: () => (taken?.(k), make(k)) }));
+      if (t.pair === true) {
+        // The longer names have no room in a narrow row.
+        const now = dialog !== null && has.includes(dialog.kind) ? dialog.kind : ((tight === 0 ? last[t.id] : undefined) ?? has[0]!);
+        return [
+          <span key={t.id} className="rw-part-tool-pair">
+            {button(now)}
+            {held === null && (
+              <MenuButton testId={`parts.tool.${t.id}.more`} label={`Kinds of ${t.label.toLowerCase()}`} className="rw-part-tool-pair__more" items={items((k) => setLast({ ...last, [t.id]: k }))}>
+                <Icon name="chevron-down" size={12} />
+              </MenuButton>
+            )}
+          </span>,
+        ];
+      }
       const icon = <Icon name={t.id === "more" ? "more" : kindIcon(t.icon)} size={20} />;
       if (held !== null) {
         const on = dialog !== null && has.includes(dialog.kind);
@@ -155,7 +175,7 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
         ];
       }
       return [
-        <MenuButton key={t.label} testId={`parts.tool.${t.id}`} label={t.label} className="rw-part-tool" items={has.map((k): MenuEntry => ({ id: k, label: kindLabel(k), icon: <Icon name={kindIcon(k)} size={18} />, onSelect: () => make(k) }))}>
+        <MenuButton key={t.label} testId={`parts.tool.${t.id}`} label={t.label} className="rw-part-tool" items={items()}>
           {icon}
           <span className="rw-part-tool__menu">
             {t.label}

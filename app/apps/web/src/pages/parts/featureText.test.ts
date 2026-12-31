@@ -49,6 +49,15 @@ describe("why a feature failed", () => {
     expect(refusalText({ messages: ["`f5` is made on `f4`, which goes"], hint: "delete it too with delete_feature in the same call" }, doc)).toEqual({ messages: ["“Rounded edge” is made on “Slab”, which goes."], hint: null });
   });
 
+  it("keeps the kernel's own account and its places out of what a person reads", () => {
+    const message =
+      "could not blend the picked edge (the operation failed: the variable fillet is larger than the faces beside its edges allow (at 1.0): the ball does not fit); 2 edges that the picked edge runs on into smoothly are still sharp because the round takes the picked edges alone (to blend them too, pick them in another fillet, which may fail where the edges meet); a point on each: (78.000, 19.707, 19.707); (78.000, 20.000, 9.500).";
+    expect(explain({ message }, { fields: {} }).text).toBe(
+      "Could not blend the picked edge; 2 edges that the picked edge runs on into smoothly are still sharp because the round takes the picked edges alone (to blend them too, pick them in another fillet, which may fail where the edges meet).",
+    );
+    expect(explain({ message: "the wall is thinnest at (1.0, 2.0, 3.0), which is too thin" }, { fields: {} }).text).toBe("The wall is thinnest, which is too thin.");
+  });
+
   it("names an outline that no feature can fill by what its curves are called, with no ids and no coordinates", () => {
     const doc = plate();
     const p = (id: string, at: number[]) => ({ id, type: "point", at });

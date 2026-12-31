@@ -65,6 +65,9 @@ const plain = (label: string): string => label.replace(/ from `[^`]*`/g, "").rep
 /** Clauses that tell a program which tool to call. */
 const FOR_PROGRAMS = /\bpart_\w+|\ballow_errors\b|\bin the same call\b|\{"|\bset_\w+/;
 
+/** Places in the part's numbers, which nobody reads off a view. */
+const PLACE = /\((?:-?[\d.]+, ){2}-?[\d.]+\)/;
+
 /** The worker names an outline by the ids of its curves, and says where in the sketch's numbers. */
 const LOOP = /\bthe loop of ([\w.]+(?:, [\w.]+)*) (is not closed|encloses no area|crosses itself)(?: where ((?:`\w+` and `\w+`(?:, )?)+) meet)?(?:, at \[[^\]]*\](?: and \[[^\]]*\])*)?/g;
 const WHAT: Readonly<Record<string, string>> = { "is not closed": "open", "crosses itself": "crossing", "encloses no area": "empty" };
@@ -86,8 +89,10 @@ function loops(message: string, about: About, doc: PartDoc | null): string {
 function tidy(message: string, about: About, doc: PartDoc | null): string {
   const title = about.title ?? words;
   return loops(message, about, doc)
+    // What the kernel tried first, and why that failed.
+    .replace(/ \(the operation failed: (?:[^()]|\([^()]*\))*\)/g, "")
     .split("; ")
-    .filter((c) => !FOR_PROGRAMS.test(c))
+    .filter((c) => !FOR_PROGRAMS.test(c) && !/^(?:a point on each: )?\([-\d., ]+\)\.?$/.test(c))
     .join("; ")
     .replace(/`([^`]*)`/g, (_, name: string) => {
       const f = doc?.features.find((x) => x.id === name || x.name === name);
@@ -96,7 +101,8 @@ function tidy(message: string, about: About, doc: PartDoc | null): string {
     })
     .replace(/\ba feature that was deleted, which is no longer there/g, "a feature that was deleted")
     .replace(/(^|\s)\/(\w+)(?:\/\S*)? (?=is |has |must )/g, (_, before: string, field: string) => `${before}${title(field)} `)
-    .replace(/, at the edge at \([^)]*\)/g, "");
+    .replace(/, at the edge at \([^)]*\)/g, "")
+    .replace(new RegExp(`(?: at)? ${PLACE.source}`, "g"), "");
 }
 
 /** "it builds with a radius of 0.9 mm": the field and the value. */

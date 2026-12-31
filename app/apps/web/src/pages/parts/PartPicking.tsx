@@ -146,8 +146,8 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
       return [e.clientX - r.left, e.clientY - r.top];
     };
     const down = (e: PointerEvent): void => {
-      // The handle over the view has its own drag.
-      if (press !== null || (e.target instanceof Element && e.target.closest("button") !== null)) return;
+      // The handle over the view has its own drag, and what is drawn over it its own click.
+      if (press !== null || (e.target instanceof Element && e.target.closest("button, [data-own-pick]") !== null)) return;
       const [x, y] = at(e);
       press = { x, y, button: e.button, box: e.button === 0 && (e.shiftKey || live.current.box), moved: false };
       if (!press.box) return;
@@ -415,6 +415,11 @@ export function PartPicking({ store, ui, entry, doc, model, view, host, frame, a
         {over !== null && hover !== null && menu === null && (
           <div className="rw-part-picking__tip" data-testid="parts.tip" data-flip-x={hover.x > width - 280 ? "true" : undefined} data-flip-y={hover.y > height - 80 ? "true" : undefined} style={{ left: hover.x, top: hover.y }}>
             <span className="rw-part-picking__words">{text(over.topo)}</span>
+            {takes !== null && over.topo.name === "" && (
+              <span className="rw-part-picking__nameless" data-testid="parts.tip.nameless">
+                Has no lasting name, so nothing can be made on it
+              </span>
+            )}
             {hover.at > 0 && (
               <span className="rw-part-picking__depth" data-testid="parts.tip.depth">
                 {hover.at + 1} of {hover.stack.length} here

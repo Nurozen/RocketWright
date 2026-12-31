@@ -418,6 +418,115 @@ describe("a feature's dialog", () => {
   });
 });
 
+describe("the late kinds", () => {
+  it("K19: a thread's size is typed as words, its style takes the clearance and the chamfer away, and a long one says that it goes on", async () => {
+    const part = fakePart();
+    let land: (() => void) | null = null;
+    let slow = false;
+    const { parts } = await (async () => {
+      const page = await openPage({ doc: () => part.doc(), help: helpOf, edit: (p) => (slow && p["dry_run"] === true ? new Promise((done) => (land = () => done(part.edit(p)))) : part.edit(p)) as never });
+      return { parts: () => page.store.getState().parts };
+    })();
+    await clickAt(thing("face", TOP).at);
+    await click(q("parts.tool.hole.more"));
+    await click(menuItem("Thread"));
+    await settle();
+    expect(parts().dialog).toMatchObject({ kind: "thread", values: { face: { face: "Slab/z1" }, size: "" } });
+    expect(dialog()!.dataset["state"]).toBe("incomplete");
+    const input = size("size");
+    expect([document.activeElement, input.placeholder]).toEqual([input, "Such as M6"]);
+    expect([field("clearance"), field("chamfer")]).not.toContain(null);
+    await click(q("parts.dialog.accept"));
+    expect(field("size").textContent).toContain("Still to be given, such as M6.");
+
+    slow = true;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    try {
+      await type(input, "M8x1");
+      await settle(200);
+      expect(q("parts.dialog.slow")).toBeNull();
+      await act(async () => void vi.advanceTimersByTime(14_000));
+      expect(q("parts.dialog.slow")!.textContent).toMatch(/^Building it: 14 s so far\. A long thread can take a minute or more\. You can go on/);
+    } finally {
+      vi.useRealTimers();
+    }
+    slow = false;
+    await act(async () => land!());
+    await settle(200);
+    expect(q("parts.dialog.slow")).toBeNull();
+    expect(dialog()!.dataset["state"]).toBe("ready");
+    await type(field("style").querySelector("select")!, "cosmetic");
+    expect([field("clearance"), field("chamfer")]).toEqual([null, null]);
+    await settle(200);
+    await key("Enter");
+    await settle();
+    expect(part.features.at(-1)).toMatchObject({ kind: "thread", name: "Thread 1", fields: { size: "M8x1", style: "cosmetic" } });
+    expect(part.features.at(-1)!.fields).not.toHaveProperty("clearance");
+    // The button now makes what was made last.
+    expect(q("parts.tool.thread")).not.toBeNull();
+    expect(q("parts.tool.hole")).toBeNull();
+  });
+
+  it("K19: thicken takes curves that are clicked in the drawing, or chosen by name", async () => {
+    const at = (id: string, x: number, y: number) => ({ id, type: "point", at: [x, y] });
+    const part = fakePart();
+    part.features = [
+      ...part.features,
+      {
+        id: "f6",
+        name: "Rib",
+        kind: "sketch",
+        status: "ok",
+        fields: { on: { plane: "xy" }, entities: [at("p1", 0, 0), at("p2", 20, 0), at("p3", 20, 10), { id: "l4", type: "line", start: "p1", end: "p2" }, { id: "l5", type: "line", start: "p2", end: "p3" }, { id: "b6", type: "spline", through: ["p1", "p3"] }] } as never,
+      },
+    ];
+    const asked: unknown[] = [];
+    const page = await openPage({
+      doc: () => part.doc(),
+      help: helpOf,
+      edit: (p) => part.edit(p),
+      sketch: (p) => (asked.push(p["feature"]), { part: "plate", feature: p["feature"], solved: { status: "under", freedom: 1, points: {}, drawn: { b6: [{ type: "line", from: [0, 0], to: [20, 10] }] } } }),
+    });
+    const parts = () => page.store.getState().parts;
+    await click(q("parts.tool.thicken"));
+    await settle();
+    expect(parts().dialog).toMatchObject({ kind: "thicken", active: "curves" });
+    const pick = (ref: string) => qa("parts.sketch-pick").find((g) => g.dataset["ref"] === ref);
+    // The spline is as the worker draws it; what is in no other sketch of its own is not asked about.
+    expect(asked).toEqual(["f6"]);
+    expect(qa("parts.sketch-pick").map((g) => g.dataset["ref"])).toEqual(["f1/c3", "f6/l4", "f6/l5", "f6/b6"]);
+    expect(field("curves").textContent).toContain("Pick drawn curves in the view");
+    const press = (el: Element | undefined) => act(async () => void el!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+    await act(async () => void pick("f6/l4")!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 9, clientY: 9 })));
+    expect(q("parts.sketch-picks.tip")!.textContent).toBe("Rib · line 1");
+    await press(pick("f6/l4"));
+    await press(pick("f6/l5"));
+    expect(parts().dialog!.values["curves"]).toEqual([{ sketch_curve: "f6/l4" }, { sketch_curve: "f6/l5" }]);
+    expect(pick("f6/l4")!.dataset["picked"]).toBe("true");
+    await press(pick("f6/l5"));
+    expect(parts().dialog!.values["curves"]).toEqual([{ sketch_curve: "f6/l4" }]);
+    await type(field("curves").querySelector("select")!, String([...field("curves").querySelectorAll("option")].findIndex((o) => o.textContent === "Rib · line 2") - 1));
+    expect(parts().dialog!.values["curves"]).toEqual([{ sketch_curve: "f6/l4" }, { sketch_curve: "f6/l5" }]);
+    // On faces it picks faces again.
+    await type(field("of").querySelector("select")!, "faces");
+    expect([parts().dialog!.active, q("parts.sketch-picks")]).toEqual(["faces", null]);
+    await clickAt(thing("face", TOP).at);
+    expect(parts().dialog!.values["faces"]).toEqual([{ face: "Slab/z1" }]);
+  });
+
+  it("K19: a variable fillet takes its edges and then the corner it starts at", async () => {
+    const { parts } = await open();
+    await clickAt(thing("edge", EDGE).at);
+    await click(q("parts.tool.fillet.more"));
+    await click(menuItem("Variable fillet"));
+    await settle();
+    expect(parts().dialog).toMatchObject({ kind: "variable_fillet", active: "start", values: { edges: [{ edge: "Slab/ex01" }] } });
+    expect(field("start").textContent).toContain("Pick a corner in the view");
+    await clickAt(thing("vertex", /./).at);
+    expect(parts().dialog!.values["start"]).toEqual({ vertex: expect.any(String) });
+  });
+});
+
 describe("the tools", () => {
   it("make what the document can hold, and stand aside while a sketch is drawn", async () => {
     const { parts } = await open();
@@ -443,19 +552,19 @@ describe("the tools", () => {
     const session = { doc: () => fakePart().doc(), help: (topic?: string) => (topic === undefined ? { summary: "", kinds: kinds.map((name) => ({ name, summary: name })) } : helpOf(topic)) };
     const names = () => [...q("parts.tools")!.querySelectorAll("button")].map((b) => b.textContent);
     await openPage(session);
-    expect(names()).toEqual(["Sketch", "Extrude", "Revolve", "Sweep", "Loft", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Mirror", "Boolean", "Plane", "Bodies", "Emboss", "Measure", "Keys"]);
+    expect(names()).toEqual(["Sketch", "Extrude", "Revolve", "Sweep", "Loft", "Fillet", "Chamfer", "Shell", "Emboss", "Hole", "Pattern", "Mirror", "Boolean", "Plane", "Bodies", "Measure", "Keys"]);
     await unmountAll();
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(898);
     await openPage(session);
     expect(names()).toEqual(["Sketch", "Extrude", "Revolve", "Sweep", "Loft", "Fillet", "Chamfer", "Shell", "Hole", "Pattern", "Mirror", "More", "Measure", "Keys"]);
     await click(q("parts.tool.more"));
-    expect(menuLabels()).toEqual(["Boolean", "Plane", "Axis", "Split", "Transform", "Delete body", "Emboss"]);
+    expect(menuLabels()).toEqual(["Emboss", "Boolean", "Plane", "Axis", "Split", "Transform", "Delete body"]);
     await unmountAll();
     vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(642);
     await openPage(session);
     expect(names()).toEqual(["Sketch", "Extrude", "Revolve", "Fillet", "Chamfer", "Hole", "Pattern", "More", "Measure", "Keys"]);
     await click(q("parts.tool.more"));
-    expect(menuLabels()).toEqual(["Sweep", "Loft", "Shell", "Mirror", "Boolean", "Plane", "Axis", "Split", "Transform", "Delete body", "Emboss"]);
+    expect(menuLabels()).toEqual(["Sweep", "Loft", "Shell", "Emboss", "Mirror", "Boolean", "Plane", "Axis", "Split", "Transform", "Delete body"]);
   });
 
   it("K23, in part: each shortcut works, the sheet lists them all, and none fires while a field has the focus", async () => {

@@ -28,6 +28,8 @@ interface FieldBase {
 export type FormField = FieldBase &
   (
     | { type: "quantity"; dim: string; positive: boolean }
+    /** Words with a form of their own, such as a thread's size; `sample` is one. */
+    | { type: "text"; sample: string }
     | { type: "choice"; choices: readonly Choice[] }
     | { type: "flag" }
     /** `min` to `max` things of the kinds it `takes`; `many` is false for the one a field holds by itself. */
@@ -66,7 +68,7 @@ export const words = (key: string): string => (key.charAt(0).toUpperCase() + key
 /** The part of a description that is for a person: not the spelling of a value, nor the names of other fields. */
 function helpOf(description: string): string {
   const end = description.search(/ ?(?:Only when `|An? (?:\w+ )?(?:length|angle|number)\b[^.]*with its unit|A whole number,|[a-z_]+: [A-Z])/);
-  return (end === -1 ? description : description.slice(0, end)).trim();
+  return (end === -1 ? description : description.slice(0, end)).trim().replaceAll("`", "");
 }
 
 function choicesOf(p: Json): Choice[] {
@@ -87,13 +89,14 @@ function refKinds(p: Json): string[] {
   return kinds.length > 0 && kinds.every((k) => k !== undefined) ? (kinds as string[]) : [];
 }
 
-function fieldOf(key: string, p: Json): FormField | null {
+function fieldOf(key: string, p: Json, example: unknown): FormField | null {
   const description = text(p["description"]);
   const base: FieldBase = { key, title: text(p["title"]) || words(key), help: helpOf(description), initial: p["default"] };
   const dim = p["x-unit-dimension"];
   if (typeof dim === "string") return { ...base, type: "quantity", dim, positive: /\bAbove 0\b|\bAt least 1\b/.test(description) };
   if (p["enum"] !== undefined) return { ...base, type: "choice", choices: choicesOf(p) };
   if (p["type"] === "boolean") return { ...base, type: "flag" };
+  if (p["type"] === "string") return { ...base, type: "text", sample: text(example) };
   const one = refKinds(p);
   if (one.length > 0) return { ...base, type: "refs", takes: one, min: 1, max: 1, many: false };
   const each = refKinds(object(p["items"]));
@@ -117,7 +120,8 @@ function ruleOf(r: Json): Rule {
 export function featureForm(kind: string, schema: unknown, example?: unknown): FeatureForm {
   const s = object(schema);
   const all = Object.entries(object(s["properties"])).filter(([key]) => key !== "kind");
-  const fields = all.map(([key, p]) => fieldOf(key, object(p)));
+  const shown = object(object(example)["feature"]);
+  const fields = all.map(([key, p]) => fieldOf(key, object(p), shown[key]));
   return {
     kind,
     title: text(s["title"]) || words(kind),
@@ -126,7 +130,7 @@ export function featureForm(kind: string, schema: unknown, example?: unknown): F
     required: array(s["required"]).filter((k): k is string => typeof k === "string" && k !== "kind"),
     rules: array(s["allOf"]).map((r) => ruleOf(object(r))),
     beyond: all.flatMap(([key], i) => (fields[i] === null ? [key] : [])),
-    example: object(object(example)["feature"]),
+    example: shown,
   };
 }
 
@@ -160,6 +164,8 @@ export function newValues(form: FeatureForm, last: Values | null, refs: Values):
   for (const f of form.fields) {
     if (refs[f.key] !== undefined) out[f.key] = refs[f.key];
     else if (f.type === "quantity") out[f.key] = String(last?.[f.key] ?? f.initial ?? form.example[f.key] ?? "");
+    // An example is no answer to what only the person knows.
+    else if (f.type === "text") out[f.key] = String(last?.[f.key] ?? f.initial ?? "");
     else if (f.type === "refs") out[f.key] = f.initial ?? (f.many ? [] : null);
     else if (f.type !== "profiles") out[f.key] = f.initial ?? (f.type === "flag" ? false : f.choices[0]?.value);
   }
@@ -200,6 +206,8 @@ export function formProblems(form: FeatureForm, values: Values, units: Units): R
       const n = quantity(typed, f.dim, units);
       if (n === null) out[f.key] = `Give ${f.dim === "dimensionless" ? "a number" : `a value`}, such as ${SAMPLE[f.dim] ?? "1"}, or an expression that starts with =.`;
       else if (f.positive && !isExpression(typed) && (parseLiteral(n) ?? 1) <= 0) out[f.key] = "It has to be more than zero.";
+    } else if (f.type === "text") {
+      if (String(v ?? "").trim() === "" && isRequired(form, values, f.key)) out[f.key] = `Still to be given${f.sample === "" ? "" : `, such as ${f.sample}`}.`;
     } else if (f.type === "refs") {
       const n = refsOf(v).length;
       const least = f.many ? f.min : isRequired(form, values, f.key) ? 1 : 0;
@@ -217,6 +225,9 @@ export function writtenFields(form: FeatureForm, values: Values, units: Units): 
     if (f.type === "quantity") {
       const q = quantity(String(v ?? ""), f.dim, units);
       if (q !== null) out[f.key] = q;
+    } else if (f.type === "text") {
+      const said = String(v ?? "").trim();
+      if (said !== "") out[f.key] = said;
     } else if (v != null) out[f.key] = v;
   }
   return out;

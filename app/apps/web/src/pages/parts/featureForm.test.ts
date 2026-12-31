@@ -32,6 +32,33 @@ describe("a form from a kind's definition", () => {
     expect(keys(plane, { by: "points" })).toEqual(["by", "points", "flip"]);
   });
 
+  it("asks for words where a kind wants them, and takes no example for an answer", () => {
+    const thread = formOf("thread");
+    expect(thread.fields.find((f) => f.key === "size")).toMatchObject({ type: "text", title: "Size", sample: "M6", help: "M6, M8x1, or an inch size as 1/4-20 UNC." });
+    expect(cannotSay(thread)).toEqual([]);
+    const values = newValues(thread, null, { face: { face: "Rod/side" } });
+    expect(values["size"]).toBe("");
+    expect(newValues(thread, { size: "M8x1" }, {})["size"]).toBe("M8x1");
+    expect(formProblems(thread, values, SI)).toEqual({ size: "Still to be given, such as M6." });
+    expect(formProblems(thread, { ...values, size: "1/4-20 UNC" }, SI)).toEqual({});
+    expect(writtenFields(thread, { ...values, size: " M8x1 " }, SI)).toMatchObject({ size: "M8x1", style: "modelled", clearance: "0 mm" });
+    expect(writtenFields(thread, values, SI)).not.toHaveProperty("size");
+    // Only turns that are cut can be given room, or their ends cut off.
+    expect(keys(thread, { style: "modelled" })).toEqual(["face", "size", "style", "left_handed", "extent", "clearance", "chamfer"]);
+    expect(keys(thread, { style: "cosmetic", extent: "length" })).toEqual(["face", "size", "style", "left_handed", "extent", "length", "from"]);
+  });
+
+  it("offers a hole both ways only where it goes through everything from a plain mouth", () => {
+    const hole = formOf("hole");
+    expect(keys(hole, { place: "sketch_points", extent: "through_all", mouth: "simple" })).toContain("both_sides");
+    for (const other of [{ extent: "blind", mouth: "simple" }, { extent: "through_all", mouth: "countersink" }]) expect(keys(hole, { place: "sketch_points", ...other })).not.toContain("both_sides");
+    expect(hole.fields.find((f) => f.key === "both_sides")).toMatchObject({ type: "flag", title: "Both sides", initial: false });
+  });
+
+  it("can say all that each of the late kinds needs", () => {
+    for (const kind of ["draft", "variable_fillet", "thicken", "offset_face", "thread", "emboss", "helix"]) expect([kind, cannotSay(formOf(kind)), formOf(kind).beyond]).toEqual([kind, [], []]);
+  });
+
   it("says which kinds need what it cannot ask for", () => {
     expect(formOf("sketch").beyond).toEqual(["entities", "constraints", "dimensions", "shapes"]);
     expect(cannotSay(formOf("sketch"))).toEqual([]);

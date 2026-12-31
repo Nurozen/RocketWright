@@ -84,6 +84,12 @@ export async function nightLaunch(place: readonly (readonly string[])[] = []): P
   };
 }
 
+/** Puts a part into the running project, as an agent does: `ops` are those of `part.edit`. */
+export function addPart(aux: AuxProject, part: string, ops: readonly unknown[]): void {
+  const put = spawnSync(process.env["RW_SIDECAR_BIN"] ?? join(REPO, "target/rw-doubles/rocketwright"), ["-C", aux.dir, "call", "part_edit", JSON.stringify({ part, ops })], { env: { ...process.env, RW_CAD_WORKER: workerHere() }, encoding: "utf8" });
+  if (put.status !== 0) throw new Error(`part_edit ${part}: ${put.stdout}${put.stderr}`);
+}
+
 /** Opens the Parts tab on `part` and waits for its shape. False where nothing can be drawn. */
 export async function openPart(page: Page, aux: AuxProject, part: string): Promise<boolean> {
   await page.goto(`${WEB}?rpc=${encodeURIComponent(aux.rpc)}&http=${encodeURIComponent(aux.http)}&page=01`);
