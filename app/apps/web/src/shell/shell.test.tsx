@@ -115,20 +115,12 @@ describe("BC0 polish (concept 01)", () => {
     const css = readFileSync(resolve(here, "shell.css"), "utf8");
     // One connector between each pair of steps, a flex item of its own with an equal share of the width.
     expect(select(all, '[data-testid="history.link"]')).toHaveLength(steps.length - 1);
-    expect(css).toMatch(/\.rw-step__link \{[^}]*flex: 1 1 0;[^}]*height: var\(--rw-hairline\);[^}]*margin: 0 12px;/);
-    // With room, step text wraps within the step's width instead of running into Compare; only a narrow strip ends it in an ellipsis.
-    expect(css).toMatch(/\.rw-step__name,\s*\.rw-step__date \{[^}]*overflow-wrap: anywhere;/);
-    const narrow = /@container rw-steps \(max-width: 479\.98px\) \{[\s\S]*?\n\}\n/.exec(css)?.[0] ?? "";
-    expect(narrow).toMatch(/\.rw-step__name,\s*\.rw-step__date \{[^}]*white-space: nowrap;[^}]*text-overflow: ellipsis;/);
-    // Nor is there room for more than five steps: those keep their whole label on one line, and the strip scrolls.
-    const crowded = /\.rw-history__steps\[data-crowded="true"\] :is\(\.rw-step__name, \.rw-step__date\) \{[^}]*\}/.exec(css)?.[0] ?? "";
-    expect(crowded).toMatch(/white-space: nowrap;/);
-    expect(css).toMatch(/\.rw-history__steps\[data-crowded="true"\] \{[^}]*overflow-x: auto;/);
-    expect(css.replace(narrow, "")).not.toMatch(/\.rw-step__(name|date)[^{]*\{[^}]*text-overflow: ellipsis;/);
-    expect(css).not.toMatch(/\[data-crowded="true"\] \.rw-step \{[^}]*max-width/);
-    const strip = (n: number) => renderToStaticMarkup(<HistoryStrip steps={Array.from({ length: n }, (_, i) => ({ id: `s${i}`, number: i + 1, name: "Step", date: "" }))} currentStepId={null} />);
-    expect(strip(5)).not.toContain("data-crowded");
-    expect(strip(6)).toContain('data-crowded="true"');
+    expect(css).toMatch(/\.rw-step__link \{[^}]*flex: 1 1 0;[^}]*height: var\(--rw-hairline\);[^}]*margin: 0 8px;/);
+    // A step gives up none of its width: the strip scrolls, and no label ends in an ellipsis.
+    expect(css).toMatch(/\.rw-step \{[^}]*flex: none;/);
+    expect(css).toMatch(/\.rw-history__steps \{[^}]*overflow: auto hidden;/);
+    expect(css).not.toMatch(/\.rw-step__(name|date|text)[^{]*\{[^}]*(text-overflow|overflow: hidden)/);
+    expect(css).toMatch(/\.rw-strip \[data-cut="true"\] \{[^}]*opacity: 0;/);
   });
 
   it("Check model: check-in-circle icon, live status text, and the issue count", () => {

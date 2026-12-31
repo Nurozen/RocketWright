@@ -62,6 +62,15 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   expect(work.legend).toBe("Made by agent");
   // More steps than have room: the newest is in sight.
   await expect(page.getByTestId("history.step").last()).toBeInViewport({ ratio: 0.9 });
+  // Nor is a part's name cut in the row of tabs.
+  const cut = () => page.getByTestId("parts.tabs").evaluate((row) => [...row.children].some((t) => (t as HTMLElement).dataset["cut"] !== "true" && (t.getBoundingClientRect().left < row.getBoundingClientRect().left - 2 || t.getBoundingClientRect().right > row.getBoundingClientRect().right + 2)));
+  const wide = page.viewportSize()!;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByRole("button", { name: "Parts after" })).toBeVisible();
+  await expect.poll(cut).toBe(false);
+  await page.getByRole("button", { name: "Parts after" }).click();
+  await expect.poll(cut).toBe(false);
+  await page.setViewportSize(wide);
   expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { expected: real ? "1 body · about 42,400 mm³" : "1 body", measured: expect.stringMatching(/^1 body · [\d.,]+ mm³$/), problems: "None" } });
 
   // The agent went on from the person's change, which is marked, and the card has a section of what was cut.

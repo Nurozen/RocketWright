@@ -20,6 +20,10 @@
   border-bottom: var(--rw-hairline) solid var(--rw-line);
 }
 
+.rw-part-docs__strip {
+  flex: 0 1 auto;
+}
+
 .rw-part-docs__tabs {
   display: flex;
   flex: 0 1 auto;
