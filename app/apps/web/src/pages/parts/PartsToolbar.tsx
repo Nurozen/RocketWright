@@ -34,6 +34,8 @@ const LATER: readonly { under: number; kinds: readonly string[] }[] = [
 ];
 const PLACED = new Set(GROUPS.flat().flatMap((t) => (typeof t === "string" ? [t] : t.kinds)));
 
+const ON_ITS_WAY = "A change is on its way";
+
 /** The kinds the document takes that a person starts, in the order of the tools. */
 export function startable(kinds: readonly string[]): string[] {
   return [...[...PLACED].filter((k) => kinds.includes(k)), ...kinds.filter((k) => !PLACED.has(k))];
@@ -65,9 +67,17 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
 
   const known = new Map((kinds ?? []).map((k) => [k.name, k.summary]));
   /** Why no tool can be used now. */
-  const held = drawing ? "A sketch is open" : !ready ? "The part is still being read" : dialog !== null ? `Accept or cancel ${dialog.name} first` : busy ? "A change is on its way" : null;
+  const held = drawing ? "A sketch is open" : !ready ? "The part is still being read" : dialog !== null ? `Accept or cancel ${dialog.name} first` : busy ? ON_ITS_WAY : null;
   const make = (kind: string): void => (kind === "sketch" ? store.getState().parts.newSketch() : void store.getState().parts.newFeature(kind));
   const latest = { known, held, make };
+  /** The tool whose key was pressed while a change was on its way. The key comes right after Confirm, and a key that is dropped says nothing. */
+  const early = useRef<string | null>(null);
+  useEffect(() => {
+    const kind = early.current;
+    if (kind === null || held === ON_ITS_WAY) return;
+    early.current = null;
+    if (held === null) latest.make(kind);
+  });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -78,12 +88,24 @@ export function PartsToolbar({ store, ui }: { store: AppStore; ui: PartsUi }) {
         return;
       }
       const kind = !e.shiftKey ? undefined : Object.keys(TOOL_KEYS).find((k) => e.code === `Key${TOOL_KEYS[k]!.at(-1)!}`);
-      if (kind === undefined || latest.held !== null || !latest.known.has(kind)) return;
+      if (kind === undefined || !latest.known.has(kind) || (latest.held !== null && latest.held !== ON_ITS_WAY)) return;
       e.preventDefault();
+      if (latest.held !== null) {
+        early.current = kind;
+        return;
+      }
       latest.make(kind);
     };
+    // Whoever has gone on to something else no longer wants it.
+    const forget = (): void => void (early.current = null);
+    window.addEventListener("keydown", forget, true);
+    window.addEventListener("pointerdown", forget, true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", forget, true);
+      window.removeEventListener("pointerdown", forget, true);
+      window.removeEventListener("keydown", onKey);
+    };
   });
 
   if (open === null) return null;

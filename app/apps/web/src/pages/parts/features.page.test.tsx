@@ -478,4 +478,34 @@ describe("the tools", () => {
     const keys = SHORTCUTS.flatMap((g) => g.keys.map((s) => s.keys));
     for (const k of ["Shift+E", "Shift+W", "Shift+F", "F", "N", "M", "B", "O", "Space", "?"]) expect(keys.some((x) => x.split(/[; ]/).includes(k)), k).toBe(true);
   });
+
+  it("K23, in part: a tool's key pressed while a change is on its way opens the tool once it has landed, unless something else was done", async () => {
+    let land = (): void => {};
+    let held = false;
+    const part = fakePart();
+    const { store } = await openPage({
+      doc: () => part.doc(),
+      help: helpOf,
+      edit: (p) => (held ? new Promise((done) => (land = () => ((held = false), done({ applied: true, summary: "" })))) : part.edit(p)) as never,
+    });
+    const parts = () => store.getState().parts;
+    const change = async (value: string): Promise<void> => {
+      held = true;
+      await act(async () => void parts().setParam("light_carrier", parts().doc!.params![0]!.name, value));
+      expect(parts().busy).toBe(true);
+    };
+    await change("6 mm");
+    await key("E", { shiftKey: true });
+    expect(parts().dialog).toBeNull();
+    await act(async () => land());
+    await settle();
+    expect(parts().dialog).toMatchObject({ kind: "extrude" });
+    await key("Escape");
+    await change("7 mm");
+    await key("E", { shiftKey: true });
+    await key("Escape");
+    await act(async () => land());
+    await settle();
+    expect([parts().busy, parts().dialog]).toEqual([false, null]);
+  });
 });
