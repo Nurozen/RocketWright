@@ -50,7 +50,7 @@ describe("the light next to a lit part", () => {
     expect(floor(0.33, 0)).toBeGreaterThan(3 * floor(0.33, 0.4));
     expect(floor(0.33, 0, -1)).toBeLessThan(0.05 * floor(0.33, 0));
     // Behind the LEDs, on the carrier, there is little of it.
-    expect(glowShare(l!, new THREE.Vector3(0.33, 0.012, 0), new THREE.Vector3(0, 1, 0))).toBeLessThan(0.05);
+    expect(glowShare(l!, new THREE.Vector3(0.33, 0.012, 0), new THREE.Vector3(0, 1, 0))).toBeLessThan(0.15 * along[0]!);
   });
 
   it("keeps the light of more parts than it draws", () => {

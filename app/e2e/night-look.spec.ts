@@ -139,14 +139,13 @@ async function expectTrue(page: Page, through: string): Promise<void> {
     if ((await hit(0)) !== a.part) expect([a.part, through, null], `where the name of ${a.part} points`).toContain(await hit(k));
   }
 }
-/** Where the clear tube meets the part on either side of it, seen in the middle of the body, and the way from there along that part. */
+/** Where a part (first the clear tube, on both its sides) meets the next, seen in the middle of the body, and the way from there along that next one. */
 async function besideTube(page: Page): Promise<{ edge: XY; way: XY }[]> {
   const at = await vp<Record<string, XY>>(page, "screenCentres");
   const box = (await page.getByTestId("viewport-canvas").boundingBox())!;
-  const tube = at["payload_tube"]!;
   const out: { edge: XY; way: XY }[] = [];
-  for (const id of ["nose", "electronics_bay"]) {
-    const to = at[id]!;
+  for (const [part, id] of [["payload_tube", "nose"], ["payload_tube", "electronics_bay"], ["electronics_bay", "airframe"]] as const) {
+    const [tube, to] = [at[part]!, at[id]!];
     const far = Math.hypot(to[0] - tube[0], to[1] - tube[1]);
     const way: XY = [(to[0] - tube[0]) / far, (to[1] - tube[1]) / far];
     let d = 0;
@@ -169,12 +168,12 @@ test("the strips light what is next to them, warm and fading", async ({ page }) 
   test.skip((await vp<string>(page, "backend")) === "none", "nothing is drawn");
   await page.getByTestId("look.night").click();
   await expect.poll(async () => (await vp<{ lamps: number }>(page, "look")).lamps, { timeout: 120_000 }).toBe(4);
-  const [a, b] = await besideTube(page);
+  const [a, b, seam] = await besideTube(page);
   const length = Math.hypot(b!.edge[0] - a!.edge[0], b!.edge[1] - a!.edge[1]);
   const lit = await picture(page, "night-spill");
   const level = ({ r, g, b }: { r: number; g: number; b: number }) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
   // Forward on the nose and aft on the bay, from beside the tube to half its length away.
-  for (const { edge, way } of await besideTube(page)) {
+  for (const { edge, way } of [a!, b!]) {
     const patches = [0.06, 0.22, 0.45].map((d) => colour(lit, [edge[0] + way[0] * d * length, edge[1] + way[1] * d * length], 4));
     const levels = patches.map(level);
     expect(levels[0], `${levels}`).toBeGreaterThan(1.25 * levels[2]!);
@@ -182,6 +181,21 @@ test("the strips light what is next to them, warm and fading", async ({ page }) 
     expect(patches[0]!.r, JSON.stringify(patches[0])).toBeGreaterThan(1.05 * patches[0]!.b);
     console.log(`the light along the body: ${levels.map((l) => l.toFixed(0)).join(", ")}, ${(patches[0]!.r / patches[0]!.b).toFixed(2)} red over blue`);
   }
+  // The white airframe behind the grey bay is further from the light, and no lighter than it.
+  const [bay, airframe] = [-10, 10].map((d) => level(colour(lit, [seam!.edge[0] + seam!.way[0] * d, seam!.edge[1] + seam!.way[1] * d], 3)));
+  expect(airframe! / bay!, `${bay} and ${airframe} at the seam`).toBeLessThan(1.06);
+  // A pool on the floor under the tube, on a ground that is there without it and has no colour of its own.
+  const tube = (await vp<Record<string, XY>>(page, "screenCentres"))["payload_tube"]!;
+  const down: XY = b!.way[0] > 0 ? [-b!.way[1], b!.way[0]] : [b!.way[1], -b!.way[0]];
+  const floor = (d: number) => colour(lit, [tube[0] + down[0] * d * length, tube[1] + down[1] * d * length], 4);
+  const [pool, edge] = [floor(0.45), floor(1.1)];
+  const ground = colour(lit, [lit.width * 0.75, lit.height * 0.45], 8);
+  console.log(`the floor: pool ${JSON.stringify(pool)}, its edge ${JSON.stringify(edge)}, ground ${JSON.stringify(ground)}; the seam ${bay}, ${airframe}`);
+  expect(pool.r).toBeGreaterThan(1.8 * pool.b);
+  expect(level(pool)).toBeGreaterThan(2 * level(edge));
+  expect(level(ground)).toBeGreaterThan(8);
+  expect(level(ground)).toBeLessThan(45);
+  expect(Math.max(ground.r, ground.g, ground.b) - Math.min(ground.r, ground.g, ground.b)).toBeLessThan(6);
 });
 
 test("all of the rocket is in the view at Night, where the studio had it, at every size", async ({ page }) => {

@@ -10,6 +10,7 @@ import { PRESET_LOOKS } from "../viewport/materials.ts";
 import { revolve, tubeProfile } from "./bevel.ts";
 import { dim } from "./dims.ts";
 import { bevelledTubeDetail } from "./hardware.ts";
+import { STUDIO_ONLY } from "../viewport/look.ts";
 import type { DetailContext, DetailResult, EvalComponent } from "./types.ts";
 
 const TUBE_KINDS = new Set(["body_tube", "nose_cone", "transition"]);
@@ -45,6 +46,8 @@ export function noseShoulderDetail(ctx: DetailContext): DetailResult | null {
   const prof = tubeProfile({ x0, x1, ro, ri, bevel: Math.min(0.4 * (ro - ri), 0.0008), grooves: [0.18], grooveDepth: 0.00025, grooveWidth: 0.0003, steps: 3 });
   const sleeve = new THREE.Mesh(revolve(prof.points, { segments: ctx.segments, closed: true }), ctx.materials.finish("machined"));
   sleeve.name = "nose-shoulder";
+  // Bare metal is what it reflects, and at Night that is a dark room: a black band between the light and the nose.
+  sleeve.userData[STUDIO_ONLY] = true;
   const group = new THREE.Group();
   group.add(sleeve);
   return { group, replacesBase: false, outline: [sleeve] };

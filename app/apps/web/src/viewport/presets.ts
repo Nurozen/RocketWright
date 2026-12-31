@@ -44,21 +44,37 @@ export const THIN_WALL_IOR = 1.0;
  */
 const CUT_GLASS = { color: [0.62, 0.86, 0.92], face: 0.03, edge: 0.4, falloff: 3 } as const;
 
-/** Lights the edges of every clear surface under `root` at `share` of what a cut rocket's are, in `color` (default daylight); 0 stops it. */
+/**
+ * With a light in it a clear tube is as clear as before: its light is a thin
+ * line where the wall turns away.
+ */
+const LIT_GLASS = { face: 0.004, edge: 0.7, falloff: 6 } as const;
+
+interface Edges {
+  share: { value: number };
+  color: { value: THREE.Vector3 };
+  face: { value: number };
+  edge: { value: number };
+  falloff: { value: number };
+}
+
+/** Lights the edges of every clear surface under `root` at `share` of what a cut rocket's are; 0 stops it. In `color`, that of a light in it, or else in daylight. */
 export function lightEdges(root: THREE.Object3D, share: number, color?: THREE.Color): void {
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.Material[]) {
-      const edges = m.userData["rwEdges"] as { share: { value: number }; color: { value: THREE.Vector3 } } | undefined;
+      const edges = m.userData["rwEdges"] as Edges | undefined;
       if (edges === undefined) continue;
       edges.share.value = share;
+      const glass = color === undefined ? CUT_GLASS : LIT_GLASS;
+      for (const k of ["face", "edge", "falloff"] as const) edges[k].value = glass[k];
       edges.color.value.set(...(color === undefined ? CUT_GLASS.color : ([color.r, color.g, color.b] as const)));
     }
   });
 }
 
 /** How much deeper: 1 leaves the colour as it is. */
-export const DEEPER = 3;
+export const DEEPER = 5;
 
 /**
  * The colour of a light where there is no other to see by. A warm white lamp is
@@ -131,9 +147,10 @@ export function applyLook(m: THREE.MeshPhysicalNodeMaterial, look: PbrLook, opts
     if (m.userData["rwEdges"] === undefined) {
       const share = uniform(0);
       const color = uniform(new THREE.Vector3(...CUT_GLASS.color));
-      m.userData["rwEdges"] = { share, color };
-      const edge = normalView.dot(positionViewDirection).abs().oneMinus().pow(CUT_GLASS.falloff);
-      m.emissiveNode = materialEmissive.add(color.mul(edge.mul(CUT_GLASS.edge).add(CUT_GLASS.face)).mul(share));
+      const [face, edge, falloff] = [uniform(CUT_GLASS.face as number), uniform(CUT_GLASS.edge as number), uniform(CUT_GLASS.falloff as number)];
+      m.userData["rwEdges"] = { share, color, face, edge, falloff } satisfies Edges;
+      const turned = normalView.dot(positionViewDirection).abs().oneMinus().pow(falloff);
+      m.emissiveNode = materialEmissive.add(color.mul(turned.mul(edge).add(face)).mul(share));
     }
     m.userData["rwDepthWrite"] = m.depthWrite;
   } else {

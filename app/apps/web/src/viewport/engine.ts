@@ -18,7 +18,7 @@ import type { MarkMap } from "./marks.ts";
 import { SELECTION_TEAL } from "./materials.ts";
 import { crispOutline, loadStudioRig, readCanvas, STUDIO, STUDIO_RIG } from "./lighting.ts";
 import { NIGHT_BRIGHTNESS, type Look } from "./look.ts";
-import { isLit, NIGHT, NightView } from "./night.ts";
+import { dusk, isLit, NIGHT, NightView } from "./night.ts";
 import { analyzeOutput, type OutputProbe } from "./outputProbe.ts";
 import { freshCapture, nextRenderFrame } from "./renderFrame.ts";
 import { bakeStage, POOL_GRADIENT, STAGE_LOOK, type StageBake } from "./stage.ts";
@@ -436,6 +436,7 @@ export class ViewportEngine {
       for (const g of drawnGroups(this.model)) {
         dimGlass(g, on ? NIGHT.glass : 1);
         lightEdges(g, !on && this.model.section ? 1 : 0);
+        dusk(g, on);
       }
     this.front.visible = !on && this.model?.section === true;
     this.model?.showLamps(!on && this.model.section);

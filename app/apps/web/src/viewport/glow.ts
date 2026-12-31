@@ -47,7 +47,7 @@ export function glowShare(line: Pick<GlowLine, "from" | "to" | "radius">, p: THR
   const toward = along.clone().multiplyScalar(ends).addScaledVector(off, -Math.max(0, s - line.radius) / Math.max(s, 1e-6));
   const d = toward.length();
   const facing = GLOW_WRAP + (1 - GLOW_WRAP) * n.dot(toward.divideScalar(Math.max(d, 1e-6)));
-  return (Math.max(0, facing) * Math.min(1, s / line.radius) ** 3) / (1 + ((HALF * d) / (2 * line.radius * GLOW_REACH)) ** 2) ** FALL;
+  return (Math.max(0, facing) * Math.min(1, s / line.radius) ** 2) / (1 + ((HALF * d) / (2 * line.radius * GLOW_REACH)) ** 2) ** FALL;
 }
 
 class GlowLight extends THREE.Light {
@@ -55,6 +55,8 @@ class GlowLight extends THREE.Light {
   readonly along = uniform(new THREE.Vector3(1, 0, 0));
   readonly length = uniform(0);
   readonly radius = uniform(0.01);
+  /** Its colour times its intensity; black while it is off. */
+  readonly floor = uniform(new THREE.Vector3());
 }
 
 class GlowLightNode extends THREE.AnalyticLightNode<GlowLight> {
@@ -79,7 +81,7 @@ function shareOf({ from, along, length, radius }: GlowLight, normal: typeof norm
   const toward = along.mul(ends).sub(off.mul(s.sub(radius).max(0).div(s.max(1e-6))));
   const d = toward.length();
   const facing = normal.dot(toward.div(d.max(1e-6))).mul(1 - GLOW_WRAP).add(GLOW_WRAP).max(0);
-  return facing.mul(s.div(radius).min(1).pow(3)).div(float(1).add(d.mul(HALF).div(radius.mul(2 * GLOW_REACH)).pow(2)).pow(FALL));
+  return facing.mul(s.div(radius).min(1).pow(2)).div(float(1).add(d.mul(HALF).div(radius.mul(2 * GLOW_REACH)).pow(2)).pow(FALL));
 }
 
 /** `deepened` where the shader is, for the glow in the air. */
@@ -178,7 +180,6 @@ export function glowLines(model: AssemblyModel, lights: readonly { part: string;
 /** The lines of light of the model on screen, as lights of the scene. */
 export class Glow {
   private readonly lights: GlowLight[];
-  private readonly lit = uniform(0);
 
   constructor(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
     const { library } = renderer as unknown as { library: { getLightNodeClass(l: unknown): unknown; addLight(node: unknown, light: unknown): void } };
@@ -191,19 +192,21 @@ export class Glow {
     }
   }
 
-  /** How much of the strongest line's light is on the floor here, 0 to 1. */
-  onFloor() {
-    return shareOf(this.lights[0]!, vec3(0, 1, 0) as unknown as typeof normalWorld).mul(this.lit);
+  /** The light of the lines on the floor here, `fall` times as soon at an end as on the rocket. */
+  onFloor(fall: number) {
+    const up = vec3(0, 1, 0) as unknown as typeof normalWorld;
+    return this.lights.map((l) => l.floor.mul(shareOf(l, up).pow(fall))).reduce((sum, l) => sum.add(l) as typeof sum);
   }
 
   set(lines: readonly GlowLine[], gain: number): void {
-    this.lit.value = lines.length > 0 && gain > 0 ? 1 : 0;
     for (const [i, light] of this.lights.entries()) {
       const line = lines[i];
       light.visible = line !== undefined;
+      light.floor.value.setScalar(0);
       if (line === undefined) continue;
       light.intensity = gain * line.strength;
       light.color.copy(line.color);
+      light.floor.value.set(line.color.r, line.color.g, line.color.b).multiplyScalar(light.intensity);
       light.from.value.copy(line.from);
       const span = line.to.clone().sub(line.from);
       light.length.value = span.length();

@@ -24,30 +24,47 @@
 import { RectAreaLightTexturesLib } from "three/addons/lights/RectAreaLightTexturesLib.js";
 import { bloom } from "three/addons/tsl/display/BloomNode.js";
 import { outline } from "three/addons/tsl/display/OutlineNode.js";
-import { emissive, float, interleavedGradientNoise, mix, mrt, pass, positionWorld, screenCoordinate, screenUV, smoothstep, texture, uniform, vec4 } from "three/tsl";
+import { emissive, float, interleavedGradientNoise, mix, mrt, mx_fractal_noise_float, output, pass, positionWorld, screenCoordinate, screenSize, screenUV, smoothstep, texture, uniform, vec2, vec3, vec4 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { crispOutline } from "./lighting.ts";
 import { deep, Glow, glowLines } from "./glow.ts";
-import { NIGHT_BACKDROP } from "./look.ts";
+import { NIGHT_BACKDROP, STUDIO_ONLY } from "./look.ts";
 import { SELECTION_TEAL, type PbrLook } from "./materials.ts";
-import { deepened, lightEdges } from "./presets.ts";
+import { DEEPER, deepened, lightEdges } from "./presets.ts";
 import type { AssemblyModel } from "./scene.ts";
 
 export const NIGHT = {
   /** What is left of the studio's light: enough to read the body and the fins. */
-  environment: 0.12,
-  glass: 0.05,
-  hemisphere: 0.24,
-  key: 0.16,
-  rim: 0.25,
+  environment: 0.16,
+  glass: 0.03,
+  hemisphere: 0.32,
+  key: 0.28,
+  rim: 0.32,
   /** Light that falls on what is in front of the emitting faces, over what they give off as drawn. */
-  spill: 5,
+  spill: 0.3,
   /** Light the lit parts give what is next to them, over the same. */
-  glow: 160,
+  glow: 330,
   /** How strongly the edges of a clear part with a light in it are lit. */
   edges: 0.8,
-  bloom: { strength: 6, radius: 0.75, scale: 0.5 },
-  floor: { color: "#51504e", roughness: 0.82, /** Where it has faded out, over the reach of the rocket. */ reach: 1.5 },
+  bloom: { strength: 5, radius: 0.5, scale: 0.5 },
+  /** How far the light of a lit face reaches over its own edge (px), and how strong it is there. */
+  chip: 0.8,
+  chipLight: 1,
+  /** The most a surface is drawn with, in the light the picture is made in: white and a little over. A pixel half on something far brighter would be as white as one all on it, and every edge a stair. */
+  brightest: 1.6,
+  floor: {
+    /** What there is to see of it away from the light. */
+    color: "#181919",
+    /** Light of the pool, over that of the lines it comes from. */
+    pool: 0.022,
+    /** How much sooner the pool ends than the light on the rocket: a room is dark a step away from a lamp on the floor. */
+    fall: 2,
+    /** Grain: the share it takes and adds, and how many grains there are in the floor's reach. */
+    grain: 0.3,
+    grains: 260,
+    /** Where it has faded out, over the reach of the rocket. */
+    reach: 1.5,
+  },
   /** Area lights at most; each is worked out at every pixel. */
   lights: 8,
 } as const;
@@ -160,6 +177,34 @@ export function isLit(model: AssemblyModel | null): boolean {
   return model !== null && [...model.parts.values()].some((p) => p.looks.some((l) => l.emission !== undefined && (l.emissionStrength ?? 1) > 0));
 }
 
+/** Of two pale paints in the dark one is not seen to be the paler; the light on them is. */
+const PALE = 0.3;
+const PALER = 0.1;
+
+/**
+ * The paint of everything under `root` at Night, or its own again. A white tube
+ * beside a grey one was the lighter of the two though it is further from the
+ * light, which looks like a light that is not there.
+ */
+export function dusk(root: THREE.Object3D, on: boolean): void {
+  root.traverse((o) => {
+    if (o.userData[STUDIO_ONLY] === true) o.visible = !on;
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.MeshPhysicalNodeMaterial[]) {
+      if (!(m.color instanceof THREE.Color) || m.metalness > 0.5) continue;
+      const was = m.userData["rwDusk"] as { day: THREE.Color; night: THREE.Color } | undefined;
+      // A comparison gives the parts colours of its own in between.
+      const day = was !== undefined && m.color.equals(was.night) ? was.day : m.color.clone();
+      const { r, g, b } = day;
+      const light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      // Clear plastic is clear: its trace of blue, twice over, turns the warm light behind it green.
+      const night = m.userData["rwClear"] === true ? new THREE.Color(light, light, light) : day.clone().multiplyScalar(light > PALE ? (PALE + PALER * (light - PALE)) / light : 1);
+      m.userData["rwDusk"] = { day, night };
+      m.color.copy(on ? night : day);
+    }
+  });
+}
+
 interface Lamp {
   light: THREE.RectAreaLight | THREE.PointLight;
   /** Its intensity at full brightness. */
@@ -244,14 +289,20 @@ export class NightView {
     const emission = pass(scene, cameras.opaque);
     emission.transparent = false;
     emission.setMRT(mrt({ output: vec4(deep(emissive), 1) }));
-    emission.setResolutionScale(NIGHT.bloom.scale);
     const glow = bloom(emission.getTextureNode("output"), NIGHT.bloom.strength, NIGHT.bloom.radius, 0);
     glow.setResolutionScale(NIGHT.bloom.scale);
-    const [top, bottom] = NIGHT_BACKDROP.map((c) => uniform(beforeToneMapping(new THREE.Color(c)))) as [ReturnType<typeof uniform<"color", THREE.Color>>, ReturnType<typeof uniform<"color", THREE.Color>>];
+    const [top, bottom] = NIGHT_BACKDROP.map((c) => uniform(new THREE.Color(c))) as [ReturnType<typeof uniform<"color", THREE.Color>>, ReturnType<typeof uniform<"color", THREE.Color>>];
     const behind = mix(top, bottom, screenUV.y);
     // The dark end has few steps to it: without noise the backdrop and the edge of the glow show as bands.
     const noise = interleavedGradientNoise(screenCoordinate.xy).sub(0.5).mul(0.0015);
-    const lit = scenePass.rgb.add(behind.mul(float(1).sub(scenePass.a))).add(glow.rgb.mul(this.bloomOn)).add(noise);
+    // An LED of a whole rocket is two or three pixels: its light takes the ones beside it too, as a camera has it, and it is a chip and not a speck.
+    const step = vec2(NIGHT.chip * renderer.getPixelRatio()).div(screenSize);
+    const lights = emission.getTextureNode("output");
+    const chip = [-1, 0, 1].flatMap((x) => [-1, 0, 1].map((y) => lights.sample(screenUV.add(step.mul(vec2(x, y)))).rgb)).reduce((a, b) => a.max(b) as typeof a);
+    const most = chip.r.max(chip.g).max(chip.b);
+    // In the colour it has itself: `deep` is for what it falls on.
+    const drawn = scenePass.rgb.max(chip.div(most.max(1e-6)).pow(vec3(1 / DEEPER)).mul(most.mul(NIGHT.chipLight).min(NIGHT.brightest)));
+    const lit = keepDark(drawn.add(behind.mul(float(1).sub(scenePass.a))).add(glow.rgb.mul(this.bloomOn)).add(noise).max(0));
     this.outline = outline(scene, cameras.outline, { selectedObjects: [], edgeThickness: uniform(1), edgeGlow: uniform(0) });
     const crisp = crispOutline(this.outline, vec4(lit, 1), SELECTION_TEAL);
     this.outlineOn = crisp.enabled;
@@ -316,13 +367,18 @@ export class NightView {
   }
 
   private makeFloor(shadow: THREE.Texture): THREE.Mesh {
-    const m = new THREE.MeshStandardNodeMaterial({ color: NIGHT.floor.color, roughness: NIGHT.floor.roughness, metalness: 0, side: THREE.DoubleSide });
+    // Worked out here and not by the lights: it is a pool under the lit part on a floor that is there without it.
+    const m = new THREE.NodeMaterial();
+    m.side = THREE.DoubleSide;
     const uv = positionWorld.xz.sub(this.shadowAt).div(this.shadowSize);
     const inside = uv.x.greaterThan(0).and(uv.x.lessThan(1)).and(uv.y.greaterThan(0)).and(uv.y.lessThan(1));
     const shade = texture(shadow, uv).a.mul(this.shadowOn).mul(inside.select(1, 0));
+    const at = positionWorld.xz.sub(this.centre).div(this.reach);
+    const grain = mx_fractal_noise_float(vec3(at.mul(NIGHT.floor.grains), 0), 3).mul(NIGHT.floor.grain).add(1);
+    const fade = smoothstep(float(1), float(0.15), at.length());
     // The shadow is the studio light's: what the rocket itself lights is not in it.
-    m.colorNode = vec4(uniform(new THREE.Color(NIGHT.floor.color)).mul(shade.mul(this.glow.onFloor().oneMinus()).oneMinus()), 1);
-    m.opacityNode = smoothstep(float(1), float(0.15), positionWorld.xz.sub(this.centre).length().div(this.reach));
+    const light = uniform(new THREE.Color(NIGHT.floor.color)).mul(shade.oneMinus()).add(this.glow.onFloor(NIGHT.floor.fall).mul(NIGHT.floor.pool));
+    m.fragmentNode = vec4(light.mul(grain), fade);
     // As the studio's floor: drawn first and without depth, so a fin tip below it still shows.
     m.transparent = false;
     m.depthWrite = false;
@@ -340,9 +396,12 @@ export class NightView {
   }
 }
 
-/** What the view's tone mapping turns into `c`, for the dark colours it presses towards black (three's neutral curve, below 0.08). */
-export function beforeToneMapping(c: THREE.Color): THREE.Color {
-  const low = Math.min(c.r, c.g, c.b);
-  const x = Math.sqrt(low / 6.25);
-  return new THREE.Color(c.r - low + x, c.g - low + x, c.b - low + x);
+/**
+ * What the view's tone mapping turns into `c`, for the dark colours it presses
+ * towards black (three's neutral curve, below 0.08): the curve takes the last
+ * blue of a dim warm light, and leaves an olive one.
+ */
+function keepDark(c: THREE.Node<"vec3">) {
+  const low = c.r.min(c.g).min(c.b);
+  return c.add(low.lessThan(0.04).select(low.div(6.25).sqrt(), low.add(0.04)).sub(low));
 }
