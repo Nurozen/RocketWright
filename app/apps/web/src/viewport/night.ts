@@ -8,9 +8,13 @@
  * set as a view changes look, so the studio renders what it did without this.
  *
  * - Each copy of a part that emits gets one area light over its emitting faces
- *   (`emittersOf`), so a strip of sixteen LEDs costs one light. No light casts a
- *   shadow, so one passes through walls: an area light shines one way only, which
- *   keeps a strip from lighting what is behind it.
+ *   (`emittersOf`), so a strip of sixteen LEDs costs one light. It is for what is
+ *   close in front of the faces. No light casts a shadow, so one passes through
+ *   walls: an area light shines one way only, which keeps a strip from lighting
+ *   what is behind it.
+ * - What is next to a lit part is lit by the part as a whole (`glow.ts`): a strip
+ *   in a clear tube shines past the parts before and behind it, and only the
+ *   tube's own glow, and the air's, reaches their sides.
  * - The glow comes from emission alone, never from a bright highlight, and is
  *   drawn from a pass of its own: a clear part is drawn over what is inside it, so
  *   in the pass that draws the scene the LEDs behind it are gone from any second
@@ -23,21 +27,27 @@ import { outline } from "three/addons/tsl/display/OutlineNode.js";
 import { emissive, float, interleavedGradientNoise, mix, mrt, pass, positionWorld, screenCoordinate, screenUV, smoothstep, texture, uniform, vec4 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { crispOutline } from "./lighting.ts";
+import { deep, Glow, glowLines } from "./glow.ts";
 import { NIGHT_BACKDROP } from "./look.ts";
 import { SELECTION_TEAL, type PbrLook } from "./materials.ts";
+import { deepened, lightEdges } from "./presets.ts";
 import type { AssemblyModel } from "./scene.ts";
 
 export const NIGHT = {
   /** What is left of the studio's light: enough to read the body and the fins. */
-  environment: 0.1,
+  environment: 0.12,
   glass: 0.05,
-  hemisphere: 0.25,
-  key: 0.14,
-  rim: 0.33,
-  /** Light that falls on surfaces, over what the emitting faces give off as drawn. */
-  spill: 150,
-  bloom: { strength: 8.5, radius: 0.75, scale: 0.5 },
-  floor: { color: "#6b6a68", roughness: 0.82, /** Where it has faded out, over the reach of the rocket. */ reach: 1.5 },
+  hemisphere: 0.24,
+  key: 0.16,
+  rim: 0.25,
+  /** Light that falls on what is in front of the emitting faces, over what they give off as drawn. */
+  spill: 5,
+  /** Light the lit parts give what is next to them, over the same. */
+  glow: 160,
+  /** How strongly the edges of a clear part with a light in it are lit. */
+  edges: 0.8,
+  bloom: { strength: 6, radius: 0.75, scale: 0.5 },
+  floor: { color: "#51504e", roughness: 0.82, /** Where it has faded out, over the reach of the rocket. */ reach: 1.5 },
   /** Area lights at most; each is worked out at every pixel. */
   lights: 8,
 } as const;
@@ -169,7 +179,7 @@ export function lampsFor(model: AssemblyModel): Lamp[] {
   return kept.map(({ mesh, emitter: e, power }) => {
     const scale = mesh.matrixWorld.getMaxScaleOnAxis();
     const [width, height] = [e.width * scale, e.height * scale];
-    const light = e.turn === null ? new THREE.PointLight(e.color) : new THREE.RectAreaLight(e.color, 1, width, height);
+    const light = e.turn === null ? new THREE.PointLight(deepened(e.color)) : new THREE.RectAreaLight(deepened(e.color), 1, width, height);
     light.name = "rw-lamp";
     light.position.copy(e.at);
     if (e.turn !== null) light.quaternion.copy(e.turn);
@@ -209,8 +219,12 @@ export class NightView {
   readonly outlineOn: { value: number };
   readonly floor: THREE.Mesh;
   private lamps: Lamp[] = [];
+  private lights: ReturnType<typeof emittersOf> = [];
+  /** Null while the look is off. */
+  private brightness: number | null = null;
+  private readonly glow: Glow;
   private model: AssemblyModel | null = null;
-  private readonly glow = uniform(0);
+  private readonly bloomOn = uniform(0);
   private readonly shadowOn = uniform(1);
   private readonly shadowAt = uniform(new THREE.Vector2());
   private readonly shadowSize = uniform(new THREE.Vector2(1, 1));
@@ -219,6 +233,7 @@ export class NightView {
 
   constructor(renderer: THREE.WebGPURenderer, scene: THREE.Scene, cameras: NightCameras, shadow: THREE.Texture) {
     prepareAreaLights();
+    this.glow = new Glow(renderer, scene);
     this.floor = this.makeFloor(shadow);
     scene.add(this.floor);
     const depthStencil = new THREE.DepthTexture(1, 1);
@@ -228,7 +243,7 @@ export class NightView {
     // That camera sees no light either, so what is drawn here is not lit first.
     const emission = pass(scene, cameras.opaque);
     emission.transparent = false;
-    emission.setMRT(mrt({ output: vec4(emissive, 1) }));
+    emission.setMRT(mrt({ output: vec4(deep(emissive), 1) }));
     emission.setResolutionScale(NIGHT.bloom.scale);
     const glow = bloom(emission.getTextureNode("output"), NIGHT.bloom.strength, NIGHT.bloom.radius, 0);
     glow.setResolutionScale(NIGHT.bloom.scale);
@@ -236,7 +251,7 @@ export class NightView {
     const behind = mix(top, bottom, screenUV.y);
     // The dark end has few steps to it: without noise the backdrop and the edge of the glow show as bands.
     const noise = interleavedGradientNoise(screenCoordinate.xy).sub(0.5).mul(0.0015);
-    const lit = scenePass.rgb.add(behind.mul(float(1).sub(scenePass.a))).add(glow.rgb.mul(this.glow)).add(noise);
+    const lit = scenePass.rgb.add(behind.mul(float(1).sub(scenePass.a))).add(glow.rgb.mul(this.bloomOn)).add(noise);
     this.outline = outline(scene, cameras.outline, { selectedObjects: [], edgeThickness: uniform(1), edgeGlow: uniform(0) });
     const crisp = crispOutline(this.outline, vec4(lit, 1), SELECTION_TEAL);
     this.outlineOn = crisp.enabled;
@@ -250,15 +265,28 @@ export class NightView {
       // The lights go with the model they hang from.
       this.model = model;
       this.lamps = model === null ? [] : lampsFor(model);
+      this.lights = model === null ? [] : emittersOf(model);
     }
     const on = brightness !== null;
     this.floor.visible = on;
-    this.glow.value = brightness === null || brightness > 0 ? 1 : 0;
+    this.bloomOn.value = brightness === null || brightness > 0 ? 1 : 0;
     model?.setEmission(brightness ?? 1);
+    this.brightness = brightness;
+    this.moved();
     for (const { light, full } of this.lamps) {
       light.intensity = full * (brightness ?? 0);
       light.visible = on && !(model!.section && model!.sectionPlane.distanceToPoint(light.getWorldPosition(new THREE.Vector3())) < 0);
     }
+  }
+
+  /** Parts moved, or came and went: the light next to the lit ones is found again. */
+  moved(): void {
+    const { model, brightness } = this;
+    const found = model === null || brightness === null ? null : glowLines(model, this.lights);
+    this.glow.set(found?.lines ?? [], NIGHT.glow * (brightness ?? 0));
+    if (model === null || brightness === null) return;
+    const color = found?.lines[0]?.color;
+    for (const p of model.parts.values()) if (p.look.clear) for (const node of p.detail ? [p.node, p.detail] : [p.node]) lightEdges(node, found?.through.has(p.id) === true ? NIGHT.edges * brightness : 0, color);
   }
 
   /** How many lights are on. */
@@ -282,6 +310,7 @@ export class NightView {
 
   dispose(): void {
     this.pipeline.dispose();
+    this.glow.dispose();
     this.floor.geometry.dispose();
     (this.floor.material as THREE.Material).dispose();
   }
@@ -291,7 +320,8 @@ export class NightView {
     const uv = positionWorld.xz.sub(this.shadowAt).div(this.shadowSize);
     const inside = uv.x.greaterThan(0).and(uv.x.lessThan(1)).and(uv.y.greaterThan(0)).and(uv.y.lessThan(1));
     const shade = texture(shadow, uv).a.mul(this.shadowOn).mul(inside.select(1, 0));
-    m.colorNode = vec4(uniform(new THREE.Color(NIGHT.floor.color)).mul(shade.oneMinus()), 1);
+    // The shadow is the studio light's: what the rocket itself lights is not in it.
+    m.colorNode = vec4(uniform(new THREE.Color(NIGHT.floor.color)).mul(shade.mul(this.glow.onFloor().oneMinus()).oneMinus()), 1);
     m.opacityNode = smoothstep(float(1), float(0.15), positionWorld.xz.sub(this.centre).length().div(this.reach));
     // As the studio's floor: drawn first and without depth, so a fin tip below it still shows.
     m.transparent = false;

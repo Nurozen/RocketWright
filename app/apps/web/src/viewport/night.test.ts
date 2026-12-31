@@ -1,56 +1,11 @@
 /** The Night look without a GPU: which lights a rocket has, and that the studio gets back what Night changed. */
 import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
-import { lookFor, PRESET_LOOKS, type PbrLook } from "./materials.ts";
+import { lookFor } from "./materials.ts";
 import { beforeToneMapping, emitterOf, emittersOf, isLit, lampsFor, NIGHT } from "./night.ts";
-import { RW_LOOKS } from "./placed-parts.ts";
+import { glow, PANES, plain, rocket, stripGeometry } from "./nightFixture.ts";
 import { lampColor } from "./presets.ts";
-import { AssemblyModel } from "./scene.ts";
-
-const plain = PRESET_LOOKS.composite_white;
-const glow: PbrLook = { ...plain, emission: "#ffcc88", emissionStrength: 3 };
-const PANES = 16;
-const MM = 0.001;
-
-/** A strip 265 mm long along x, 10 mm wide, facing +z at 0.3: a back, and `PANES` lit panes 4 mm square. */
-function stripGeometry(): THREE.BufferGeometry {
-  const p: number[] = [];
-  const quad = (x0: number, x1: number, y0: number, y1: number, z: number, up: boolean) => {
-    const c = [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
-    for (const i of up ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) p.push(...c[i]!);
-  };
-  quad(0, 265, -5, 5, 0, false);
-  for (let i = 0; i < PANES; i++) quad(6 + 16.6 * i, 10 + 16.6 * i, -2, 2, 0.3, true);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(p), 3));
-  g.computeVertexNormals();
-  g.addGroup(0, 6, 0);
-  g.addGroup(6, 6 * PANES, 1);
-  return g;
-}
-
-/** A rocket with `copies` of the strip round its axis, 16 mm out, and a plain tube. */
-function rocket(copies = 4, looks: PbrLook[] = [plain, glow]): AssemblyModel {
-  const scene = new THREE.Group();
-  const strip = new THREE.Group();
-  strip.name = "strip";
-  strip.userData["rw_type"] = "part";
-  const mesh = new THREE.Mesh(stripGeometry());
-  mesh.userData[RW_LOOKS] = looks;
-  for (let i = 0; i < copies; i++) {
-    const copy = new THREE.Group();
-    copy.matrixAutoUpdate = false;
-    copy.matrix.makeRotationX((2 * Math.PI * i) / copies).multiply(new THREE.Matrix4().makeTranslation(0.2, 0, 0.016)).scale(new THREE.Vector3(MM, MM, MM));
-    copy.add(i === 0 ? mesh : mesh.clone());
-    strip.add(copy);
-  }
-  const tube = new THREE.Group();
-  tube.name = "tube";
-  tube.userData["rw_type"] = "body_tube";
-  tube.add(new THREE.Mesh(new THREE.CylinderGeometry(0.033, 0.033, 0.3).rotateZ(Math.PI / 2)));
-  scene.add(tube, strip);
-  return new AssemblyModel(scene);
-}
+import type { AssemblyModel } from "./scene.ts";
 
 const emission = (m: AssemblyModel) => m.parts.get("strip")!.materials.map((x) => x.emissiveIntensity);
 
