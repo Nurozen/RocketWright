@@ -197,18 +197,18 @@ function ask<T>(rw: Rw, project: string, args: readonly string[], ok: readonly n
 }
 
 interface Doc {
-  c?: Record<string, { type?: unknown; part?: unknown }>;
+  c?: Record<string, { type?: unknown; document?: unknown }>;
 }
 
-/** The components of type `part`, from the model's text: the evaluated model has no such type before parts can be placed. */
-function placements(project: string): ProjectState["placements"] {
+/** The components of type `part`, from the model's text: what the author wrote, whether or not it evaluates. */
+export function placements(project: string): ProjectState["placements"] {
   const { parse } = createRequire(join(REPO_ROOT, "app/package.json"))("smol-toml") as { parse: (text: string) => Doc };
   const out: ProjectState["placements"] = {};
   const files = [join(project, "rocket.rw.toml")];
   if (existsSync(join(project, "parts"))) files.push(...readdirSync(join(project, "parts")).filter((f) => f.endsWith(".rw.toml")).map((f) => join(project, "parts", f)));
   for (const f of files) {
     for (const [id, c] of Object.entries(parse(readFileSync(f, "utf8")).c ?? {})) {
-      if (c.type === "part") out[id] = { part: String(c.part), text: stableStringify(c) };
+      if (c.type === "part") out[id] = { part: String(c.document), text: stableStringify(c) };
     }
   }
   return out;

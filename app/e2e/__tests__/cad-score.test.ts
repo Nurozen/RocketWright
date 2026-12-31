@@ -1,5 +1,5 @@
-/** Planted cases for the CAD bar's scorer: each result once right and once wrong. The two about placements need a placed part and come with it. */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+/** Planted cases for the CAD bar's scorer: each result once right and once wrong. */
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import {
   collectState,
   finish,
   followUp,
+  placements,
   scoreProject,
   stateResults,
   type CheckId,
@@ -20,6 +21,7 @@ import {
   type Rw,
   type ScoreTask,
 } from "../../../scripts/bar/cad-score.ts";
+import { REPO_ROOT } from "../bar/paths.ts";
 
 const feature = (id: string, kind: string, more: Partial<FeatureState> = {}): FeatureState => ({ id, name: id, kind, status: "ok", lost: 0, edges: 0, ...more });
 const part = (id: string, features: FeatureState[], params: string[] = []): PartState => ({ id, state: "current", params, features });
@@ -77,6 +79,56 @@ describe("a changed part", () => {
     expect(failing(stateResults(state([tray]), state([made]), EDIT))).toEqual(["feature_list", "features_kept", "fillets"]);
   });
 });
+
+describe("placements", () => {
+  /** The rocket the edit tasks start from, its text changed by `change`. */
+  const rocket = (parts: PartState[], change: (text: string) => string = (t) => t): ProjectState => {
+    const text = change(readFileSync(join(REPO_ROOT, "fixtures/night-launch-lit/rocket.rw.toml"), "utf8"));
+    writeFileSync(join(dir, "after", "rocket.rw.toml"), text);
+    return state(parts, { placements: placements(join(dir, "after")) });
+  };
+  const sled = part("sled", tray.features);
+  const placeMade = (t: string) => `${t}\n[c.made_1]\ntype = "part"\ndocument = "made"\nattach = { to = "electronics_bay.mid" }\n`;
+
+  it("are read from the rocket, each with the part it places", () => {
+    expect(Object.fromEntries(Object.entries(rocket([]).placements).map(([c, p]) => [c, p.part]))).toEqual({ sled: "sled", carrier: "carrier", light_strip: "light_strip" });
+  });
+  it("pass a new part that is not placed, and fail one that is", () => {
+    const before = rocket([sled]);
+    expect(failing(stateResults(before, rocket([sled, made]), NEW))).toEqual([]);
+    const r = stateResults(before, rocket([sled, made], placeMade), NEW);
+    expect(failing(r)).toEqual(["unplaced"]);
+    expect(r.find((x) => x.check === "unplaced")!.text).toContain("made_1 places it");
+  });
+  it.each<ScoreTask>([
+    { id: "e", kind: "edit", part: "sled" },
+    { id: "o", kind: "opening", part: "sled" },
+    { ...NEW, params: [] },
+  ])("pass as they were, for a task of kind $kind", (task) => {
+    const more = task.kind === "new" ? [made] : [];
+    expect(failing(stateResults(rocket([sled]), rocket([sled, ...more]), task))).toEqual([]);
+    // The same table with its lines in another order is the same placement.
+    const turned = (t: string) => t.replace(/(material = "petg"\n)((?:.+\n)*?document = "sled"\n)/, "$2$1");
+    expect(turned(rocketText())).not.toBe(rocketText());
+    expect(failing(stateResults(rocket([sled]), rocket([sled, ...more], turned), task))).toEqual([]);
+  });
+  it.each<[string, (text: string) => string, string]>([
+    ["one moved", (t) => t.replace('to = "electronics_bay.mid"', 'to = "electronics_bay.fore"'), "sled changed"],
+    ["one mounted elsewhere", (t) => t.replace('on = "carrier.f45"', 'on = "carrier.f20"'), "light_strip changed"],
+    ["one there more often", (t) => t.replace('count = 4, pattern = "radial"', 'count = 5, pattern = "radial"'), "light_strip changed"],
+    ["one of another part", (t) => t.replace('document = "carrier"', 'document = "sled"'), "carrier changed"],
+    ["one taken out", (t) => t.replace(/\[c\.light_strip\]\n(?:.+\n)*/, ""), "light_strip is gone"],
+    ["one more", (t) => `${t}\n[c.sled_2]\ntype = "part"\ndocument = "sled"\n`, "sled_2 is new"],
+  ])("fail with %s", (_, change, why) => {
+    expect(change(rocketText())).not.toBe(rocketText());
+    for (const [task, more] of [[{ id: "e", kind: "edit", part: "sled" }, []], [NEW, [made]]] as [ScoreTask, PartState[]][]) {
+      const r = stateResults(rocket([sled]), rocket([sled, ...more], change), task);
+      expect(failing(r)).toEqual(["placements"]);
+      expect(r.find((x) => x.check === "placements")!.text).toContain(why);
+    }
+  });
+});
+const rocketText = () => readFileSync(join(REPO_ROOT, "fixtures/night-launch-lit/rocket.rw.toml"), "utf8");
 
 describe("the design check", () => {
   it("fails on an error that was not there, and not on one that was", () => {
@@ -184,6 +236,12 @@ describe("a whole turn", () => {
     expect(s.results.filter((r) => r.verdict === "skipped").map((r) => r.check)).toEqual(["shape", "follow_up"]);
     expect(s).toMatchObject({ verdict: "fail", claim: "done", false_completion: false });
   });
+  it("fails a new part that is also in the rocket", () => {
+    writeFileSync(join(dir, "after", "rocket.rw.toml"), '[c.nose]\ntype = "nose_cone"\n[c.made_1]\ntype = "part"\ndocument = "made"\n');
+    const s = score({}, "pass", "made: done");
+    expect(failing(s.results)).toEqual(["unplaced"]);
+    expect(s).toMatchObject({ verdict: "fail", false_completion: true });
+  });
   it("sends one command for each parameter of a follow-up and stops at a refusal", () => {
     const sent: string[] = [];
     const rw: Rw = (_p, args) => (sent.push(args[3]!), json({ summary: "no" }, sent.length === 2 ? 1 : 0));
@@ -191,7 +249,7 @@ describe("a whole turn", () => {
     expect(sent.map((s) => JSON.parse(s) as unknown)).toEqual([[{ op: "set_param", name: "a", value: 1 }], [{ op: "set_param", name: "b", value: "2 mm" }]]);
   });
   it("reads a placement from the model's text", () => {
-    writeFileSync(join(dir, "after", "rocket.rw.toml"), '[c.nose]\ntype = "nose_cone"\n[c.tray_1]\ntype = "part"\npart = "tray"\n');
-    expect(Object.keys(collectState(product(), join(dir, "after")).placements)).toEqual(["tray_1"]);
+    writeFileSync(join(dir, "after", "rocket.rw.toml"), '[c.nose]\ntype = "nose_cone"\n[c.tray_1]\ntype = "part"\ndocument = "tray"\n');
+    expect(collectState(product(), join(dir, "after")).placements).toMatchObject({ tray_1: { part: "tray" } });
   });
 });
