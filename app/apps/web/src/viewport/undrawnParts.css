@@ -1,0 +1,26 @@
+/* What a 3D view says about custom parts it cannot draw as themselves. */
+
+.rw-undrawn {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 2;
+  max-width: min(360px, calc(100% - 28px));
+  margin: 0;
+  padding: 7px 11px;
+  border: var(--rw-hairline) solid var(--rw-line);
+  border-left: 2px solid var(--rw-warning);
+  border-radius: var(--rw-radius);
+  background: color-mix(in srgb, var(--rw-panel) 94%, transparent);
+  color: var(--rw-text-primary);
+  font-size: var(--rw-font-size-body);
+  line-height: 1.4;
+  list-style: none;
+  pointer-events: none;
+}
+
+/* The profile view keeps its stability at the top left. */
+.rw-profile .rw-undrawn {
+  top: auto;
+  bottom: 40px;
+}

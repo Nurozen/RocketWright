@@ -9,19 +9,20 @@
  * reads state; it never seeds it (seeding is the I12 broker hooks).
  */
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import * as THREE from "three/webgpu";
 import type { EvaluatedModel } from "@rw/contracts";
-import { applyDetail, defaultDetailRegistry, type DetailReportRow } from "../detail/registry.ts";
+import { type DetailReportRow } from "../detail/registry.ts";
 import { ViewportEngine, type EngineState, type ExplodeAnimState, type FitMargin, type PoolScreen, type RenderBackend } from "./engine.ts";
 import { poolCss } from "./stage.ts";
 import type { OutputProbe } from "./outputProbe.ts";
 import { AXIS_COLORS, gizmoAxes, type GizmoAxis } from "./gizmo.ts";
-import { applyCuts, cutAttrs } from "./cuts.ts";
-import { glbModelHash, loadAssemblyGlb, type GlbDeps, type GlbSource } from "./glb-source.ts";
+import { loadAssembly, PART_PATIENCE_MS, type UndrawnPart } from "./assembly-model.ts";
+import { cutAttrs } from "./cuts.ts";
+import { type GlbDeps, type GlbSource } from "./glb-source.ts";
 import { layoutLabels, type PlacedLabel, type Rect } from "./labels.ts";
 import { clearActiveViewport, setActiveViewport, type ViewportController } from "./registry.ts";
-import { AssemblyModel, SECTION_AT_MAX, type PartMeta } from "./scene.ts";
+import { UndrawnParts, undrawnAttrs } from "./UndrawnParts.tsx";
+import { SECTION_AT_MAX, type AssemblyModel } from "./scene.ts";
 import { ASSEMBLY_SPACING } from "./explode.ts";
 import { StillPanel } from "./StillPanel.tsx";
 import { SectionBar } from "./SectionBar.tsx";
@@ -86,6 +87,8 @@ export interface ViewportProbeApi {
   pointFor(id: string): { x: number; y: number } | null;
   /** World offset of a part's node (explode), or null. */
   partOffset(id: string): [number, number, number] | null;
+  /** Assembled bounds of a part in the body frame (m, x aft), or null when it is not drawn. */
+  bodyBox(id: string): { min: [number, number, number]; max: [number, number, number] } | null;
   /** Unit vector from the orbit target to the camera. */
   cameraDir(): [number, number, number];
   visibleParts(): string[];
@@ -223,6 +226,8 @@ export function AssemblyViewport({
   const [overlay, setOverlay] = useState<Overlay>({ labels: [], gizmo: [], axis: [], anim: null, pool: null });
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [stillOpen, setStillOpen] = useState(false);
+  const [undrawn, setUndrawn] = useState<UndrawnPart[]>([]);
+  const [reload, setReload] = useState(0);
   const pool = lightPool ?? buildModel === undefined;
   const live = useRef({ state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool });
   live.current = { state, evaluated, onPick, onMention, insetRight, measureInsetHeight, labelOnly, buildModel, onModel, pool };
@@ -302,31 +307,22 @@ export function AssemblyViewport({
           }
           setModel(m);
           setSource(null);
+          setUndrawn([]);
           setLoadedKey(key);
           setLoadError(null);
           return;
         }
         // Every page here is live: wait for the first evaluation rather than show the fixture rocket (R0.3a).
         if (live.current.evaluated === null) return;
-        const glb = await loadAssemblyGlb(live.current.evaluated, glbDeps);
-        const ab = glb.bytes.buffer.slice(glb.bytes.byteOffset, glb.bytes.byteOffset + glb.bytes.byteLength) as ArrayBuffer;
-        const gltf = await new GLTFLoader().parseAsync(ab, "");
-        // Cut components (vents, slots) come out of their parents before the model is built (R2.4).
-        const cuts = await applyCuts(gltf.scene);
-        if (!alive) return;
-        const meta: Record<string, PartMeta> = {};
-        for (const c of live.current.evaluated?.components ?? []) meta[c.id] = { name: c.name, appearance: c.appearance ?? null, parent: c.parent ?? null };
-        const m = new AssemblyModel(gltf.scene, meta, glbModelHash(glb.bytes), ASSEMBLY_SPACING);
-        m.cutReport = cuts;
-        // M3.0 visual-only detail (I13: never feeds mass or aero); torn down with the model.
-        const components = live.current.evaluated?.components ?? [];
-        if (components.length > 0) {
-          const applied = applyDetail(m, components, defaultDetailRegistry());
-          m.detailReport = applied.report;
-          m.onDispose(applied.dispose);
+        const { model: m, source: from, undrawn: rest, late } = await loadAssembly(live.current.evaluated, glbDeps, { spacing: ASSEMBLY_SPACING, patience: PART_PATIENCE_MS });
+        if (!alive) {
+          m.dispose();
+          return;
         }
+        void late?.then(() => alive && setReload((n) => n + 1));
+        setUndrawn(rest);
         setModel(m);
-        setSource(glb.source);
+        setSource(from);
         setLoadedKey(key);
         setLoadError(null);
       } catch (e) {
@@ -336,7 +332,7 @@ export function AssemblyViewport({
     return () => {
       alive = false;
     };
-  }, [modelHash, glbDeps, modelKey]);
+  }, [modelHash, glbDeps, modelKey, reload]);
 
   useEffect(() => {
     engineRef.current?.setModel(model);
@@ -396,6 +392,7 @@ export function AssemblyViewport({
       data-hidden={[...state.hidden].sort().join(",")}
       data-glb-source={source ?? ""}
       {...cutAttrs(model?.cutReport ?? null)}
+      {...undrawnAttrs(undrawn)}
       data-model-hash={model?.modelHash ?? ""}
       data-model-key={loadedKey}
       data-render={backend}
@@ -486,6 +483,7 @@ export function AssemblyViewport({
             </button>
           );
         })}
+      <UndrawnParts parts={undrawn} />
       <AxisGizmo axes={overlay.gizmo} right={insetRight + GIZMO_GAP} view={state.view} />
       {state.section && onSectionAt !== undefined && model !== null && (
         <SectionBar
@@ -610,6 +608,13 @@ function probeApi(engine: ViewportEngine, canvas: HTMLCanvasElement): ViewportPr
     partOffset(id) {
       const p = engine.model?.parts.get(id);
       return p ? [p.node.position.x, p.node.position.y, p.node.position.z] : null;
+    },
+    bodyBox(id) {
+      const b = engine.model?.partBounds(id);
+      const at = engine.model?.parts.get(id)?.node.position;
+      if (b == null || at === undefined || b.isEmpty()) return null;
+      // World (x, y, z) is body (x, z, -y).
+      return { min: [b.min.x - at.x, -b.max.z - at.y, b.min.y - at.z], max: [b.max.x - at.x, -b.min.z - at.y, b.max.y - at.z] };
     },
     cameraDir() {
       const b = engine.basis();

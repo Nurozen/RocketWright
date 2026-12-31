@@ -68,6 +68,8 @@ export function applyLook(m: THREE.MeshPhysicalNodeMaterial, look: PbrLook, opts
     m.sheenColor = new THREE.Color(look.color).lerp(new THREE.Color("#ffffff"), 0.35);
     m.sheenRoughness = 0.55;
   }
+  m.emissive.set(look.emission ?? "#000000");
+  m.emissiveIntensity = look.emission !== undefined ? (look.emissionStrength ?? 1) : 0;
   m.transmission = look.transmission;
   if (look.transmission > 0) {
     m.ior = THIN_WALL_IOR;

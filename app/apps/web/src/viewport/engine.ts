@@ -613,7 +613,7 @@ export class ViewportEngine {
       part.node.updateWorldMatrix(true, true);
       const s = span.get(anchor) ?? [Infinity, -Infinity];
       for (const mesh of part.meshes) {
-        let drawn = !Array.isArray(mesh.material) && (mesh.material as THREE.Material).visible;
+        let drawn = [mesh.material as THREE.Material | THREE.Material[]].flat().some((m) => m.visible);
         mesh.traverseAncestors((a) => (drawn &&= a.visible));
         if (!drawn || !mesh.visible) continue;
         const pos = mesh.geometry.getAttribute("position");
