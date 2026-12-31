@@ -53,8 +53,9 @@ MESH_PLACE_MM = 0.05
 # not idle but far closer together than any tolerance asks for, as on a bend or a round edge laid out as a
 # grid: `needed_triangles` works out from the exact faces about how many a mesh within NEEDED_MM needs.
 # OpenCascade's meshes of the gold parts have 1.1 times that, RocketWright's of a cone, a bend and a round
-# rim 1.1, 1.9 and 1.5, where grids it once laid on them had 7, 9 and 3 times. A twisted spline face, whose
-# curvature is mostly in one place, can need more than this allows for.
+# rim 1.1, 1.9 and 1.5, where grids it once laid on them had 7, 9 and 3 times. A twisted face passes when it is
+# finest where it is twisted most: of a square drawn into a circle RocketWright's mesh has 1.7 times that, where
+# the same spacing all over had 3.5, and OpenCascade's own mesh at NEEDED_MM has 7.
 MAX_IDLE_SHARE = 0.1
 IDLE_MM = 2e-4
 NEEDED_MM = 0.02

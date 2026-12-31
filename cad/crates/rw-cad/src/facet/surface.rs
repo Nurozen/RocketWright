@@ -436,12 +436,60 @@ pub fn grid(s: &Surface, steps: &Steps, chord: f64, outline: &[P2], rows: &[f64]
                     best = Some((corners, rows));
                 }
             }
+            // A spline that is twisted in one place more than in another: every
+            // column, or every row, gets the corners it needs itself.
+            if let Surface::Net(n) = s {
+                let least = best.as_ref().map_or(usize::MAX, |(n, _)| *n);
+                if let Some(own) = by_twist(n, &columns, wide, [low, high], round, steps, all)
+                    && own.len() < least
+                {
+                    return own;
+                }
+            }
             let rows = best.map(|(_, rows)| rows).unwrap_or_default();
             let row = |(v, k): (f64, usize)| columns.iter().step_by(k).map(move |u| [*u, v]);
             rows.into_iter().flat_map(row).collect()
         }
         _ => Vec::new(),
     }
+}
+
+/// The fewest corners for a net between two heights with a grid that is not as
+/// fine everywhere: `columns` a step `wide` apart, or rows as far apart as
+/// `steps` allows, each with corners of its own.
+fn by_twist(
+    n: &Net,
+    columns: &[f64],
+    wide: f64,
+    [low, high]: P2,
+    round: Result<f64, (f64, f64)>,
+    steps: &Steps,
+    all: f64,
+) -> Option<Vec<P2>> {
+    // Even places between two ends, the ends left out.
+    let even = |low: f64, high: f64, n: usize| {
+        (1..n).map(move |j| low + (high - low) * j as f64 / n as f64)
+    };
+    let whole = n.size_in_steps();
+    let share = |of: usize, long: f64| long / whole[of];
+    let some = |cells: usize, part: f64| (cells as f64 * part - 1e-9).ceil().max(1.0) as usize;
+    let up = columns.iter().flat_map(|u| {
+        let cells = some(n.cells(0, *u, wide, all), share(1, high - low));
+        even(low, high, cells).map(|v| [*u, v])
+    });
+    let up: Vec<P2> = up.collect();
+    // Round a closed one a row has to begin somewhere, so only columns do there.
+    let Err((left, right)) = round else {
+        return Some(up);
+    };
+    let rows = ((high - low) / steps.most[1] - 1e-9).ceil().max(1.0) as usize;
+    let tall = (high - low) / rows as f64;
+    let flat = even(low, high, rows).flat_map(|v| {
+        let cells = some(n.cells(1, v, tall, all), share(0, right - left));
+        even(left, right, cells).map(move |u| [u, v])
+    });
+    let flat: Vec<P2> = flat.collect();
+    Some(if flat.len() < up.len() { flat } else { up })
 }
 
 /// Places no farther apart than `most`, round a circle of length `Ok` or between

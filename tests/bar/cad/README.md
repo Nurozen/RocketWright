@@ -48,7 +48,7 @@ folder at its start and deletes them at its end; `--metrics` does the same for t
 
 A mesh may have 2.5 times the triangles its solid needs at 0.02 mm (`needed_triangles` in `judge_part.py`, from the exact
 faces) and a tenth of its corners idle. The gold parts have only planes and cylinders, so the
-self-test tries this on a cone, a bend and a round rim too.
+self-test tries this on a cone, a bend, a round rim and a square drawn into a circle too.
 
 After changing the judge, run the self-test and commit its output as `judge-selftest.txt`.
 

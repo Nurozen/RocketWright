@@ -612,6 +612,32 @@ PASS    stl  slicer       slicer: manifold = yes, no repairs
 PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
 round-rim: FAILED, 1 check(s)
 
+=== curved: a square-to-round
+PASS    stl  manifold     960 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       7410.923 mm3, gold 7409.693, off by +0.0166 % (limit 0.10 %)
+PASS    stl  size         20.000 x 20.000 x 25.000 mm, gold 20.000 x 20.000 x 25.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -1.397 mm from the middle of the box, gold -0.000 x -0.000 x -1.398, off by 0.0014 mm (limit 0.05)
+PASS    stl  density      34 of 482 corners add nothing to the shape, 7.1 % (limit 10 %); 960 triangles, about 470 needed (limit 1175)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+square-to-round: PASSED
+
+=== curved: a square-to-round as fine between its corners as at them
+PASS    stl  manifold     1920 triangles, 0 open edges, 0 edges used over twice, 0 degenerate triangles
+PASS    stl  bodies       1, gold 1
+PASS    stl  volume       7412.198 mm3, gold 7409.693, off by +0.0338 % (limit 0.10 %)
+PASS    stl  size         20.000 x 20.000 x 25.000 mm, gold 20.000 x 20.000 x 25.000, worst side off by 0.0000 mm (limit 0.05)
+INFO    stl  orientation  same as gold (one of 2 that fit equal sides)
+PASS    stl  placement    centre of mass 0.000 x -0.000 x -1.398 mm from the middle of the box, gold -0.000 x -0.000 x -1.398, off by 0.0001 mm (limit 0.05)
+FAIL    stl  density      26 of 962 corners add nothing to the shape, 2.7 % (limit 10 %); 1920 triangles, about 470 needed (limit 1175)
+INFO    stl  holes        0 holes right through
+PASS    stl  slicer       slicer: manifold = yes, no repairs
+PASS    stl  openscad     OpenSCAD: boolean on the mesh ran with no warning
+square-to-round: FAILED, 1 check(s)
+
 === gold sled built along other axes
 PASS    step valid solid  0 invalid bodies, 0 free edges, 0 edges used by over two faces, 0 faces outside a solid
 PASS    step bodies       1, gold 1
@@ -1142,6 +1168,8 @@ ok    curved: a bend                                             exit 0, wanted 
 ok    curved: a bend three times as fine each way                exit 1, wanted 1 on 'only density'
 ok    curved: a round-rim                                        exit 0, wanted 0
 ok    curved: a round-rim with 15 rows on the round edge         exit 1, wanted 1 on 'only density'
+ok    curved: a square-to-round                                  exit 0, wanted 0
+ok    curved: a square-to-round as fine between its corners as at them exit 1, wanted 1 on 'only density'
 ok    gold sled built along other axes                           exit 0, wanted 0
 ok    gold light-assembly turned 37 degrees about its axis       exit 0, wanted 0
 ok    task T01 and its edit                                      failed nothing, wanted nothing
@@ -1179,4 +1207,4 @@ ok    task E04: holes at 3.5 mm and a strip shifted 2 mm         failed 2 on unc
 ok    task T01 with no follow-up                                 failed 4 on follow-up, wanted 4 on follow-up
 ok    task T01 with an unreadable follow-up                      failed 4 on readable, wanted 4 on readable
 ok    task T08 with the follow-up's pitch left at 20             failed 4 on round axes, wanted 4 on round axes
-SELF-TEST PASSED: 70 checks, 0 wrong
+SELF-TEST PASSED: 72 checks, 0 wrong
