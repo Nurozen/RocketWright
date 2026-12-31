@@ -36,8 +36,8 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use rw_api::{
     ApiError, ApiErrorCode, CallCtx, Camera, PartEditOut, PartRenderIn, PartRenderOut,
-    PartStepPicture, PictureFrom, RenderBackend, RenderIn, RenderRequest, RenderResult,
-    RenderScheme, SceneCamera, SectionCut, View,
+    PartStepPicture, PictureFrom, PictureLook, RenderBackend, RenderIn, RenderRequest,
+    RenderResult, RenderScheme, SceneCamera, SectionCut, View,
 };
 use rw_model::{EvalShape, EvaluatedModel};
 use rw_project::session::{
@@ -567,6 +567,7 @@ pub const VIEWS_DIR: &str = "renders/views";
 pub fn draws_itself(s: &mut Session, i: &RenderIn) -> Result<bool, ApiError> {
     let asked = i.camera.is_some()
         || i.section.is_some()
+        || i.look == Some(PictureLook::Night)
         || [&i.isolate, &i.hide, &i.clear]
             .iter()
             .any(|v| !v.is_empty());
@@ -576,7 +577,7 @@ pub fn draws_itself(s: &mut Session, i: &RenderIn) -> Result<bool, ApiError> {
             true => Err(err(
                 ApiErrorCode::InvalidInput,
                 "compare shows the whole rocket from one of the views",
-                Some("leave out camera, section, isolate, hide and clear, or compare"),
+                Some("leave out camera, section, isolate, hide, clear and look, or compare"),
             )),
         };
     }

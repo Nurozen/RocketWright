@@ -80,7 +80,8 @@ fn when(name: &str) -> &'static str {
              own file: camera looks from any direction (from, up) or closer (center_mm, height_mm), in \
              x aft from the nose tip and z up; section cuts the rocket open with a plane \
              ({\"normal\": [0, -1, 0]}, through_mm) and fills the cut faces; isolate draws only the \
-             components named, hide leaves them out, clear lets one see through them. taken_from in the \
+             components named, hide leaves them out, clear lets one see through them; look: \"night\" is \
+             the rocket in the dark, lit by its parts that have an emission. taken_from in the \
              result can be changed and given as camera; notes says what is not drawn as it is. \
              None of this changes what the person sees; to show them something, use the \
              viewport_show tool. compare=<version> draws what changed since it (removed red, \
@@ -239,8 +240,9 @@ fn when(name: &str) -> &'static str {
              changed and given again. section cuts it open with a plane ({\"normal\": [0, -1, 0]} takes \
              the half toward -y away) and fills the cut faces. For a part of several bodies: isolate \
              draws only those named, hide leaves them out, clear lets one see through them. It does not \
-             use or change the person's window (the viewport_show tool shows a part to them). notes says when a box stands in for a part that could \
-             not be built."
+             use or change the person's window (the viewport_show tool shows a part to them). \
+             look: \"night\" draws the part in the dark, lit by its own emission. notes says when a \
+             box stands in for a part that could not be built."
         }
         "part_place" => {
             "Put a custom part into the rocket, or put one that is there elsewhere: a custom part \

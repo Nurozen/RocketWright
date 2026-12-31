@@ -223,6 +223,7 @@ impl RocketLook {
             size,
             true,
         )?;
+        let scene = scene.in_light(ask.look, "the rocket");
         let reach = (parts.keys())
             .filter_map(|id| Some((id.clone(), reach(&scene, id)?)))
             .collect();

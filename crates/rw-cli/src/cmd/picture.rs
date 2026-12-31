@@ -34,6 +34,10 @@ pub struct Look {
     /// Draw this so that one sees through it.
     #[arg(long, value_name = "ID")]
     pub clear: Vec<String>,
+    /// `night`: in the dark, lit by what of it gives off light. Left out:
+    /// `studio`.
+    #[arg(long, value_name = "LOOK")]
+    pub look: Option<String>,
 }
 
 fn triple(what: &str, text: &str) -> Result<Value, ApiError> {
@@ -99,6 +103,9 @@ impl Look {
                 out.insert(key.to_owned(), json!(v));
             }
         }
+        if let Some(l) = &self.look {
+            out.insert("look".to_owned(), json!(l));
+        }
         Ok(out)
     }
 }
@@ -114,6 +121,7 @@ mod tests {
             span: Some(20.0),
             section: Some("-y@0,12.5,0".into()),
             hide: vec!["lid".into()],
+            look: Some("night".into()),
             ..Look::default()
         };
         assert_eq!(
@@ -122,6 +130,7 @@ mod tests {
                 "camera": { "from": [1.0, -1.0, 1.0], "height_mm": 20.0 },
                 "section": { "normal": [0.0, -1.0, 0.0], "through_mm": [0.0, 12.5, 0.0] },
                 "hide": ["lid"],
+                "look": "night",
             })
         );
         assert_eq!(side("1,0,1").unwrap(), json!([1.0, 0.0, 1.0]));

@@ -58,6 +58,17 @@
       },
       "description": "Draw these bodies as clear, to see what is behind them."
     },
+    "look": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PictureLook"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "`night` draws it in the dark, lit by its own faces and bodies with an\n`emission`. Left out: `studio`."
+    },
     "width": {
       "type": [
         "integer",
@@ -205,6 +216,14 @@
         "normal"
       ],
       "description": "A cut through what is drawn. The side `normal` points to is taken away and\nthe cut faces are filled."
+    },
+    "PictureLook": {
+      "type": "string",
+      "enum": [
+        "studio",
+        "night"
+      ],
+      "description": "The light a picture is drawn in."
     }
   }
 }

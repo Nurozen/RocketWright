@@ -113,7 +113,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "export.file": EXPORT_FILE_FIELDS,
   // `path`, `allow_outside`, `dry_run` and `approved` are taken and dropped, so the page can send its dry-run request as it is.
   "export.preview": EXPORT_FILE_FIELDS,
-  render: { projectId: true, view: true, config: true, explode: true, compare: true, width: true, height: true, scheme: true, camera: true, section: true, isolate: true, hide: true, clear: true },
+  render: { projectId: true, view: true, config: true, explode: true, compare: true, width: true, height: true, scheme: true, camera: true, section: true, isolate: true, hide: true, clear: true, look: true },
   "motor.search": { projectId: true, query: true, class: true, diameter: true, min_impulse: true, max_impulse: true, limit: true },
   "motor.show": { projectId: true, id: true },
   "run.delete": { projectId: true, run: true, dry_run: true },

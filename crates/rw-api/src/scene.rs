@@ -60,6 +60,24 @@ pub struct SectionCut {
     pub through_mm: Option<[f64; 3]>,
 }
 
+/// The light a picture is drawn in.
+// The variants have no doc comments, so that the schema stays a plain `enum`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PictureLook {
+    // Evenly lit, on white.
+    #[default]
+    Studio,
+    // Dark, and lit by what of it gives off light.
+    Night,
+}
+
+impl PictureLook {
+    pub fn is_studio(&self) -> bool {
+        *self == PictureLook::Studio
+    }
+}
+
 // ---- part_render -----------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
@@ -84,6 +102,10 @@ pub struct PartRenderIn {
     /// Draw these bodies as clear, to see what is behind them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clear: Vec<String>,
+    /// `night` draws it in the dark, lit by its own faces and bodies with an
+    /// `emission`. Left out: `studio`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<PictureLook>,
     /// Pixels; 1200 by 800 when both are left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 1, max = 4096))]
@@ -126,6 +148,8 @@ pub struct SceneRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<ScenePlane>,
     pub items: Vec<SceneItem>,
+    #[serde(default, skip_serializing_if = "PictureLook::is_studio")]
+    pub look: PictureLook,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

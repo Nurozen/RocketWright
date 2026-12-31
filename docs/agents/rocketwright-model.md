@@ -598,7 +598,7 @@ name your host lists.
 | `component_add` | `rw add` | `{"id":"lug2","component":{...}}` |
 | `component_remove` | `rw rm` | destructive; also removes the part's `motors` and `deploy` entries in every configuration; `also` lists more parts for the same step |
 | `design_check` | `rw check` | `{"strict":true}`, the gate after every edit; `part` for one custom part, `openings` for holes of it |
-| `render` | `rw render` | `{"view":"profile"}`; the 3D views also take `camera`, `section`, `isolate`, `hide` and `clear`; leaves the window alone |
+| `render` | `rw render` | `{"view":"profile"}`; the 3D views also take `camera`, `section`, `isolate`, `hide`, `clear` and `look`; leaves the window alone |
 | `simulate` | `rw sim` | returns `job_id` unless the run is cached |
 | `job_status` | | poll a job until `complete` or `failed` |
 | `job_cancel` | | |
@@ -799,6 +799,10 @@ the person sees in the window does not change.
 - `section` cuts it open with a plane. The side `normal` points to goes, from
   the middle or from the point `through_mm`, and the cut faces are hatched.
 - `isolate`, `hide` and `clear` name bodies, for a part that has several.
+- `look: "night"` (`--look night`) draws it in the dark, lit by its own faces and
+  bodies with an `emission`. How strong the light looks is set by eye, and it
+  goes through walls, so it is no measure of brightness. Where nothing gives off
+  light the picture is the usual one, and `notes` says so.
 - There is no perspective. A length across the picture has the same scale
   everywhere, but take sizes from `part_measure`, not from pixels.
 - `notes` says when a marked box stands in for a part that could not be built.
@@ -841,7 +845,7 @@ rw part place strip --to payload_tube.mid --on sled.f12 --frame f2 --count 4
 ### Pictures of the rocket
 
 The 3D views of `render` take what `part_render` takes, with components in the
-place of bodies: `camera`, `section`, `isolate`, `hide` and `clear`. Points are
+place of bodies: `camera`, `section`, `isolate`, `hide`, `clear` and `look`. Points are
 in mm from the nose tip, x aft and z up. The engine then draws the picture
 itself, as it does whenever a custom part is in the rocket: `backend` is `cpu`,
 the file has a name of its own in `renders/views/`, and `taken_from` in the

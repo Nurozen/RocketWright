@@ -5460,6 +5460,11 @@ export interface PartRenderIn {
    */
   clear?: string[];
   /**
+   * `night` draws it in the dark, lit by its own faces and bodies with an
+   * `emission`. Left out: `studio`.
+   */
+  look?: PictureLook | null;
+  /**
    * Pixels; 1200 by 800 when both are left out.
    */
   width?: number | null;
@@ -6190,6 +6195,11 @@ export interface PictureFrom {
 }
 
 /**
+ * The light a picture is drawn in.
+ */
+export type PictureLook = "studio" | "night";
+
+/**
  * A custom part as one component places it (`type = "part"`). In SI and the
  * part's own axes: +X aft, with the X axis on the component's axis.
  */
@@ -6431,6 +6441,11 @@ export interface RenderIn {
    * Draw these components as clear, to see what is behind them.
    */
   clear?: string[];
+  /**
+   * `night` draws the rocket in the dark, lit by those of its parts
+   * that have an `emission`. Left out: `studio`.
+   */
+  look?: PictureLook | null;
 }
 
 /**

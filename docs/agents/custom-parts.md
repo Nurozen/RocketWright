@@ -328,10 +328,11 @@ set_appearance in part_edit:
 - **Name one, not every copy.** A look for a face is also for the copies a
   pattern makes of it, however many there are. Give it to the first recess of a
   row, and it stays right when the count changes.
-- **The user sees the light with Night**, in the Look switch on Design's Assembly
-  tab, which is there when a part of the rocket gives off light. Its brightness
-  is a setting of the picture: it says nothing about how bright the lights are,
-  and it is not kept in the project.
+- **See the light with `"look": "night"`** in render or part_render: the picture
+  is dark but for what gives off light and what that falls on. The user has the
+  same with Night, in the Look switch on Design's Assembly tab, which is there
+  when a part of the rocket gives off light. Neither says how bright the lights
+  are: brightness is a setting of the picture, and is not kept in the project.
 - The same op without `look` takes the look away.
 - RW-W079 says that a look is for a face the part no longer has. Give it to the
   face that took its place, or take it away.

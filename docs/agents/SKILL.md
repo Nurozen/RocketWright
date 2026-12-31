@@ -98,9 +98,10 @@ provider:
   that make the holes) answers all three.
 - To look for yourself use rw_render (drawings and 3D views; camera, section,
   isolate, hide and clear show what is inside) and rw_part_render: neither
-  touches the person's window. To show the person something use
-  rw_viewport_show. rw_viewport_render captures the window as they see it, and
-  rw_plot_render a Results plot.
+  touches the person's window. Both take look: "night", in the dark and lit by
+  the parts that have an emission; use it to judge lights. To show the person
+  something use rw_viewport_show. rw_viewport_render captures the window as
+  they see it, and rw_plot_render a Results plot.
 - rw_simulate returns a job_id: poll rw_job_status until complete or
   failed. rw_engine_simulate returns the finished run.
 - A thread cannot change projects. In this app, start a new project with

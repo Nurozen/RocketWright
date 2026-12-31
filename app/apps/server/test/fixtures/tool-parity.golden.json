@@ -178,7 +178,7 @@
     {
       "name": "part_render",
       "title": "Draw part",
-      "input": "sha256:917443d08f0aa2a9c1cfc8827785fcdc38bb8ade6137e7f12f13240aca7b8c5a",
+      "input": "sha256:2bc1f1ac21c761b24e86cbeccf311235c5d139291c88e8c7ab5662483c6a4445",
       "output": "sha256:f5a3dfcffc8e1c43b5debbe216aadd3a123e65abe3b42b3ee1ececd81bef8e29"
     },
     {
@@ -202,7 +202,7 @@
     {
       "name": "render",
       "title": "Render view",
-      "input": "sha256:4c2647703c802d58d3d6fd13b3a21b7c33d71cf08dbbebff44f2a204426693c4",
+      "input": "sha256:73feae8185e070490d24408e2b2eafa830a62314ba939e0bf033fa575faf0440",
       "output": "sha256:282b128de9aabf5b355fb73bbaa510a06c44b204c85b40e1cf642c80b2305946"
     },
     {

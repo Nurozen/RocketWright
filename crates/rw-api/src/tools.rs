@@ -17,7 +17,7 @@ use crate::error::ApiError;
 use crate::history::{ComponentMark, FileChange, HistoryStep, Revision};
 use crate::render::{RenderResult, RenderScheme, View};
 use crate::run::{JobInfo, Provenance, RunListEntry, RunStatus};
-use crate::scene::{PictureFrom, SectionCut};
+use crate::scene::{PictureFrom, PictureLook, SectionCut};
 
 // ---- shared outputs --------------------------------------------------------
 
@@ -299,6 +299,10 @@ pub struct RenderIn {
     /// Draw these components as clear, to see what is behind them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clear: Vec<String>,
+    /// `night` draws the rocket in the dark, lit by those of its parts
+    /// that have an `emission`. Left out: `studio`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<PictureLook>,
 }
 
 // ---- library and motors ----------------------------------------------------

@@ -22,11 +22,15 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use rw_api::{SceneItem, ScenePlane, SceneRequest, SceneStyle};
+use rw_api::{PictureLook, SceneItem, ScenePlane, SceneRequest, SceneStyle};
 use rw_model::components::appearance::Pbr;
 use rw_part::mesh::MeshFile;
 
 use crate::render2d::Raster;
+
+mod night;
+
+use night::Night;
 
 /// Samples to a pixel, along each side.
 const FINE: usize = 3;
@@ -75,7 +79,7 @@ struct Paint {
     gloss: (f32, f32),
     /// How much of what is behind it is hidden, looked at squarely.
     cover: f32,
-    stand_in: bool,
+    style: SceneStyle,
 }
 
 /// The plane as this picture sees it: `z` of a sample on it, and whether the
@@ -190,10 +194,17 @@ pub fn draw(req: &SceneRequest, meshes: &BTreeMap<String, MeshFile>) -> Result<R
         }
     });
 
+    let night = (req.look == PictureLook::Night).then(|| Night::of(&seen, half, scale));
+    let wide = (w as usize).div_ceil(night::CELL);
+    let cells = night
+        .as_ref()
+        .map_or(0, |_| wide * (h as usize).div_ceil(night::CELL));
+    let mut shine = vec![[0.0_f32; 3]; cells];
+
     let bands = h.div_ceil(BAND);
     let next = AtomicU32::new(0);
     let mut rgba = vec![0_u8; w as usize * h as usize * 4];
-    let done = Mutex::new(&mut rgba);
+    let done = Mutex::new((&mut rgba, &mut shine));
     let hands = std::thread::available_parallelism()
         .map_or(1, usize::from)
         .min(8);
@@ -207,13 +218,22 @@ pub fn draw(req: &SceneRequest, meshes: &BTreeMap<String, MeshFile>) -> Result<R
                     }
                     let rows = n * BAND..((n + 1) * BAND).min(h);
                     let first = rows.start as usize * w as usize * 4;
-                    let px = Band::new(samples, &rows).drawn(&seen, cut.as_ref(), scale);
+                    let band = Band::new(samples, &rows, night.as_ref());
+                    let (px, glow) = band.drawn(&seen, cut.as_ref(), scale);
                     let mut all = done.lock().unwrap_or_else(|e| e.into_inner());
-                    all[first..first + px.len()].copy_from_slice(&px);
+                    all.0[first..first + px.len()].copy_from_slice(&px);
+                    // A band is a whole number of cells high.
+                    let first = rows.start as usize / night::CELL * wide;
+                    if !glow.is_empty() {
+                        all.1[first..first + glow.len()].copy_from_slice(&glow);
+                    }
                 }
             });
         }
     });
+    if night.is_some() {
+        night::glow(&mut rgba, (w as usize, h as usize), &shine);
+    }
     Ok(Raster {
         width: w,
         height: h,
@@ -222,7 +242,7 @@ pub fn draw(req: &SceneRequest, meshes: &BTreeMap<String, MeshFile>) -> Result<R
 }
 
 /// Some rows of the picture, in samples.
-struct Band {
+struct Band<'n> {
     wide: usize,
     /// The first sample row held, which may be above the picture.
     top: i64,
@@ -232,10 +252,17 @@ struct Band {
     /// The item seen at a sample, from 1.
     who: Vec<u32>,
     layers: Vec<Layer>,
+    night: Option<&'n Night>,
+    /// At night, the light given off at a sample.
+    glow: Vec<Rgb>,
 }
 
-impl Band {
-    fn new((wide, _): (usize, usize), rows: &std::ops::Range<u32>) -> Band {
+impl<'n> Band<'n> {
+    fn new(
+        (wide, _): (usize, usize),
+        rows: &std::ops::Range<u32>,
+        night: Option<&'n Night>,
+    ) -> Band<'n> {
         let top = rows.start as i64 * FINE as i64 - MARGIN as i64;
         let rows = (rows.end - rows.start) as usize * FINE + 2 * MARGIN;
         let n = wide * rows;
@@ -244,13 +271,15 @@ impl Band {
             top,
             rows,
             depth: vec![f32::NEG_INFINITY; n],
-            color: vec![PAPER; n],
+            color: vec![night.map_or(PAPER, |_| night::DARK); n],
             who: vec![0; n],
             layers: Vec::new(),
+            night,
+            glow: vec![[0.0; 3]; night.map_or(0, |_| n)],
         }
     }
 
-    fn drawn(mut self, seen: &[Seen<'_>], cut: Option<&Cut>, scale: f64) -> Vec<u8> {
+    fn drawn(mut self, seen: &[Seen<'_>], cut: Option<&Cut>, scale: f64) -> (Vec<u8>, Vec<Rgb>) {
         let here = |s: &&(usize, &Seen<'_>)| {
             let (lo, hi) = s.1.span[1];
             lo.is_finite()
@@ -270,7 +299,7 @@ impl Band {
             self.marks(s, scale);
         }
         self.blend();
-        self.shrunk()
+        (self.shrunk(), self.shine())
     }
 
     fn faces(&mut self, n: usize, s: &Seen<'_>, cut: Option<&Cut>, inside: &mut [i16]) {
@@ -422,10 +451,10 @@ impl Band {
         if z <= self.depth[at] - if clear { TOUCH } else { 0.0 } {
             return;
         }
-        let (mut color, facing) = lit(look, normal);
-        if look.stand_in {
+        let (mut color, facing) = self.lit(look, normal, xy, z, clear);
+        if look.style == SceneStyle::StandIn {
             if stripe(xy, 9.0, false) {
-                color = STAND_IN;
+                color = STAND_IN.map(|c| c * self.drawn_at());
             }
             self.layer(at, z, color, 0.55);
         } else if clear {
@@ -436,7 +465,62 @@ impl Band {
             self.depth[at] = z;
             self.color[at] = color;
             self.who[at] = n as u32 + 1;
+            if self.night.is_some() {
+                self.glow[at] = look.glow;
+            }
         }
+    }
+
+    /// The light off a surface in this picture, and how squarely it is seen.
+    fn lit(&self, p: &Paint, n: Rgb, xy: (f64, f64), z: f32, clear: bool) -> (Rgb, f32) {
+        let (color, facing, n) = lit(p, n);
+        let Some(night) = self.night else {
+            return (color, facing);
+        };
+        let lamps = night.on(xy, f64::from(z), n, clear);
+        // What is clear lets the light through and has little of it to show.
+        let body = (1.0 - 0.5 * p.metal) * if clear { 0.35 } else { 1.0 };
+        let color = [0, 1, 2].map(|k| {
+            let studio = color[k] - p.glow[k];
+            studio * night::AMBIENT + p.base[k] * body * lamps[k] + p.glow[k]
+        });
+        (night::tone(color), facing)
+    }
+
+    /// How bright what is no surface is drawn: hatching and marks.
+    fn drawn_at(&self) -> f32 {
+        self.night.map_or(1.0, |_| night::DRAWN)
+    }
+
+    /// A line over `c`: dark on what is light, and light on what is dark.
+    fn inked(&self, c: Rgb) -> Rgb {
+        let bright = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        match self.night {
+            _ if bright > 0.06 => c.map(|v| v * 0.22),
+            None => c.map(|v| v + 0.16),
+            Some(_) => c.map(|v| v + 0.02),
+        }
+    }
+
+    /// At night, the light given off in each cell of the glow.
+    fn shine(&self) -> Vec<Rgb> {
+        if self.night.is_none() {
+            return Vec::new();
+        }
+        let side = FINE * night::CELL;
+        let rows = self.rows - 2 * MARGIN;
+        let wide = self.wide.div_ceil(side);
+        let mut out = vec![[0.0_f32; 3]; wide * rows.div_ceil(side)];
+        for row in 0..rows {
+            for col in 0..self.wide {
+                let glow = self.glow[(row + MARGIN) * self.wide + col];
+                let cell = &mut out[row / side * wide + col / side];
+                for k in 0..3 {
+                    cell[k] += glow[k] / (side * side) as f32;
+                }
+            }
+        }
+        out
     }
 
     /// Material the plane goes through.
@@ -449,9 +533,13 @@ impl Band {
             let c = 0.12 + 0.80 * c;
             if dark { c * 0.55 } else { c }
         });
+        let color = color.map(|c| c * self.drawn_at());
         self.depth[at] = z;
         self.color[at] = color;
         self.who[at] = n as u32 + 1;
+        if self.night.is_some() {
+            self.glow[at] = [0.0; 3];
+        }
     }
 
     fn layer(&mut self, at: usize, z: f32, color: Rgb, cover: f32) {
@@ -485,13 +573,13 @@ impl Band {
             }
         }
         for at in dark {
-            self.color[at] = inked(self.color[at]);
+            self.color[at] = self.inked(self.color[at]);
         }
     }
 
     /// Draws the edges of the shape that nothing hides.
     fn edges(&mut self, s: &Seen<'_>, cut: Option<&Cut>, scale: f64, line: &mut [f32]) {
-        let clear = s.looks[0].cover < 1.0 || s.looks[0].stand_in;
+        let clear = s.looks[0].cover < 1.0 || s.looks[0].style == SceneStyle::StandIn;
         // Half a sample of a face at 80 degrees to the picture.
         let lift = 3.0 / scale;
         let mut hit: Vec<usize> = Vec::new();
@@ -544,9 +632,10 @@ impl Band {
         for at in hit {
             let z = std::mem::replace(&mut line[at], f32::NEG_INFINITY);
             if clear {
-                self.layer(at, z, [0.05, 0.07, 0.09], 0.45);
+                let ink = [0.05, 0.07, 0.09].map(|c| c * self.drawn_at());
+                self.layer(at, z, ink, 0.45);
             } else {
-                self.color[at] = inked(self.color[at]);
+                self.color[at] = self.inked(self.color[at]);
             }
         }
     }
@@ -663,15 +752,6 @@ fn stripe((x, y): (f64, f64), wide: f64, other: bool) -> bool {
     (along / (wide * FINE as f64 / 3.0)).rem_euclid(3.0) < 1.0
 }
 
-/// A line over `c`: dark on what is light, and light on what is dark.
-fn inked(c: Rgb) -> Rgb {
-    let bright = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    match bright > 0.06 {
-        true => c.map(|v| v * 0.22),
-        false => c.map(|v| v + 0.16),
-    }
-}
-
 fn paint(l: &Pbr, style: SceneStyle) -> Paint {
     let linear = |c: [u8; 3]| c.map(from_srgb);
     let tint = linear(l.tint);
@@ -694,13 +774,14 @@ fn paint(l: &Pbr, style: SceneStyle) -> Paint {
         } else {
             1.0 - 0.85 * through
         },
-        stand_in: style == SceneStyle::StandIn,
+        style,
     }
 }
 
-/// The light off a surface, and how squarely it is looked at. Two lamps by the
-/// eye's left and right shoulder and a bright sky.
-fn lit(p: &Paint, n: Rgb) -> (Rgb, f32) {
+/// The light off a surface in the studio, how squarely it is looked at, and
+/// its unit normal on the eye's side. Two lamps by the eye's left and right
+/// shoulder and a bright sky.
+fn lit(p: &Paint, n: Rgb) -> (Rgb, f32, Rgb) {
     let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
     let mut n = if len > 1e-6 {
         n.map(|v| v / len)
@@ -721,7 +802,7 @@ fn lit(p: &Paint, n: Rgb) -> (Rgb, f32) {
         let high = shine * (1.0 + p.metal * (2.0 * p.base[k] - 1.0));
         own + high + p.glow[k]
     });
-    (color, n[2])
+    (color, n[2], n)
 }
 
 fn from_srgb(c: u8) -> f32 {
@@ -815,6 +896,7 @@ mod tests {
             },
             section,
             items,
+            look: PictureLook::Studio,
         }
     }
 
@@ -962,5 +1044,52 @@ mod tests {
         for (x, z) in [(3.0, 3.0), (5.0, 0.0), (0.0, 0.0)] {
             assert_eq!(at(&plain, x, z), at(&shown, x, z));
         }
+    }
+
+    /// A plate that looks at the eye, another edge-on beside it, and a lamp
+    /// above the second that shines down on it.
+    #[test]
+    fn at_night_things_are_lit_by_what_gives_off_light() {
+        let mut plate = MeshFile::default();
+        block([-4.0, 3.0, -4.0], [4.0, 3.5, 4.0], false, &mut plate);
+        let mut lamp = MeshFile::default();
+        block([1.0, -0.5, -0.5], [2.0, 0.5, 0.5], false, &mut lamp);
+        // The one face that shines looks away from the eye, at the plate.
+        let faces = (0..6).map(|n| Face {
+            triangles: 2 * n..2 * n + 2,
+            name: format!("f{n}"),
+            label: String::new(),
+        });
+        lamp.faces = faces.collect();
+        let back = (lamp.normals.chunks(4)).position(|n| n[0] == [0.0, 1.0, 0.0]);
+        let mut lit = resolve(None);
+        lit.emission = [0xff, 0x20, 0x20];
+        lit.emission_strength = 3.0;
+        let mut one = item("lamp", SceneStyle::Solid);
+        one.faces = BTreeMap::from([(format!("f{}", back.unwrap()), lit)]);
+        let meshes = BTreeMap::from([("plate".to_owned(), plate), ("lamp".to_owned(), lamp)]);
+        let day = scene(vec![item("plate", SceneStyle::Solid), one], None);
+        let mut night = day.clone();
+        night.look = PictureLook::Night;
+        assert_ne!(day.name(), night.name());
+
+        let sum = |c: [u8; 3]| c.map(u32::from).iter().sum::<u32>();
+        let (d, n) = (draw(&day, &meshes).unwrap(), draw(&night, &meshes).unwrap());
+        assert!(sum(at(&d, -5.0, 5.0)) > 600 && sum(at(&n, -5.0, 5.0)) < 60);
+        // The plate is lit beside the lamp, in the lamp's colour, and less so
+        // further off. The dark side of the lamp stays dark.
+        let (near, far) = (at(&n, 0.6, 0.0), at(&n, -3.5, -3.5));
+        assert!(near[0] > 2 * far[0], "{near:?} {far:?}");
+        assert!(near[0] > near[1] + 40, "{near:?}");
+        assert!(sum(at(&n, 1.5, 0.0)) < sum(near), "the lamp's own back");
+        assert_eq!(draw(&night, &meshes).unwrap().rgba, n.rgba);
+
+        // Turned round, it is seen to shine, and there is a glow about it.
+        let mut turned = night;
+        turned.items[1].pose.turn = [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]];
+        let n = draw(&turned, &meshes).unwrap();
+        let (own, about) = (at(&n, -1.5, 0.0), at(&n, -0.8, 0.0));
+        assert!(own[0] > 250 && own[0] > own[1], "{own:?}");
+        assert!(about[0] > at(&n, 3.5, -3.5)[0], "{about:?}");
     }
 }

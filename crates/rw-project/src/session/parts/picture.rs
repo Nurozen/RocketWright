@@ -11,8 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use rw_api::{
-    ApiError, ApiErrorCode, CallCtx, PartRenderIn, PartView, PictureFrom, SceneCamera, SceneItem,
-    ScenePlane, ScenePose, SceneRequest, SceneStyle, SectionCut,
+    ApiError, ApiErrorCode, CallCtx, PartRenderIn, PartView, PictureFrom, PictureLook, SceneCamera,
+    SceneItem, ScenePlane, ScenePose, SceneRequest, SceneStyle, SectionCut,
 };
 use rw_model::components::appearance::{self, Pbr};
 use rw_model::parts::PartUse;
@@ -146,6 +146,7 @@ impl Session {
             size,
             false,
         )?;
+        let scene = scene.in_light(i.look, "it");
         Ok(PartPicture {
             scene,
             part: id.to_owned(),
@@ -442,10 +443,33 @@ impl Stage {
                 },
                 section: plane,
                 items: self.items,
+                look: PictureLook::Studio,
             },
             meshes: self.meshes,
             notes: self.notes,
         })
+    }
+}
+
+impl Scene {
+    /// The scene in the light that is asked for. Without a lamp a night is
+    /// black, so what gives off none, called `what`, is drawn as by day.
+    pub(super) fn in_light(mut self, look: Option<PictureLook>, what: &str) -> Scene {
+        if look.unwrap_or_default().is_studio() {
+            return self;
+        }
+        let shines = |l: &Pbr| l.emission != [0; 3] && l.emission_strength > 0.0;
+        let lamp = |i: &SceneItem| {
+            i.style != SceneStyle::StandIn && (shines(&i.look) || i.faces.values().any(shines))
+        };
+        match self.request.items.iter().any(lamp) {
+            true => self.request.look = PictureLook::Night,
+            false => (self.notes).push(format!(
+                "drawn in the studio's light: nothing of {what} in the picture gives off light \
+                 (`emission`)"
+            )),
+        }
+        self
     }
 }
 

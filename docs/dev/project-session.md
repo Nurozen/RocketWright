@@ -585,6 +585,10 @@ the STEP kernel's statics under the worker thread.
   section plane. `draw3d.rs` rasterizes it in the process, on the processor, so
   it needs no renderer, no GPU and no window, and works in a build machine. The
   file is `renders/parts/<part>.<hash of the request>.png`; the newest 200 stay.
+  With `look: night` the emitting faces of each item become up to 24 lamps, lines
+  that shine to one side or all round (`draw3d/night.rs`), and the light given
+  off is blurred over the picture. As in the app's `night.ts` no lamp casts a
+  shadow and the strengths are set by eye; the two pictures are alike, not equal.
 - A written `part_edit` answers with a picture too (`visual`, not for the app's
   own edits, which it draws itself): the part cut through a face the step made or
   changed (`session/parts/step_picture.rs` chooses the plane), 600 by 168 px, in

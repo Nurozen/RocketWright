@@ -162,6 +162,7 @@ pub fn execute_session(
                 isolate: Vec::new(),
                 hide: Vec::new(),
                 clear: Vec::new(),
+                look: None,
             };
             out.visual = Some(crate::render::render_2d_at(s, &r, &i.b)?);
             serde_json::to_value(out).map_err(|e| ApiError {

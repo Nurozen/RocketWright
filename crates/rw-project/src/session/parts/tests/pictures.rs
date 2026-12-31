@@ -1,6 +1,6 @@
 //! What a picture of a part is made from.
 
-use rw_api::{PartRenderIn, PictureFrom, SceneStyle, SectionCut};
+use rw_api::{PartRenderIn, PictureFrom, PictureLook, SceneStyle, SectionCut};
 
 use super::*;
 use crate::session::PartPicture;
@@ -136,4 +136,32 @@ fn a_part_that_cannot_be_built_is_a_marked_box_of_its_last_size() {
     let p = picture(&mut s, &of("block")).unwrap();
     assert_eq!(p.scene.request.items[0].style, SceneStyle::Solid);
     assert_eq!(cad.asked(), ["block"]);
+}
+
+/// Night needs something that gives off light; without it the picture is the
+/// one of the day, and says so.
+#[test]
+fn night_is_for_what_gives_off_light() {
+    let (_d, _cad, mut s) = with_block("pp-night");
+    let day = picture(&mut s, &of("block")).unwrap().scene;
+    let ask = PartRenderIn {
+        look: Some(PictureLook::Night),
+        ..of("block")
+    };
+    let dark = picture(&mut s, &ask).unwrap().scene;
+    assert_eq!(dark.request, day.request);
+    assert!(
+        dark.notes[0].contains("gives off light"),
+        "{:?}",
+        dark.notes
+    );
+
+    let ops = json!([{ "op": "set_appearance", "on": [{ "body": "Body 1" }],
+        "look": { "emission": "#fff2d8", "emission_strength": 3 } }]);
+    super::commands::done(&mut s, "block", ops);
+    let lit = picture(&mut s, &ask).unwrap().scene;
+    assert_eq!((lit.request.look, lit.notes.len()), (PictureLook::Night, 0));
+    let day = picture(&mut s, &of("block")).unwrap().scene;
+    assert_eq!(day.request.look, PictureLook::Studio);
+    assert_ne!(day.request.name(), lit.request.name());
 }
