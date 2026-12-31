@@ -455,6 +455,10 @@ one step of the history.
   box is never capped, and no thumbnail is kept of it. A face's look is a
   material group of the body's one mesh, which stays the closed solid a cut
   needs; a still's cut keeps the groups and adds the cap's.
+- **A clear part drawn small** (a thumbnail) must not disturb the view: three
+  keeps what is behind a clear part once for each target, but all at one size.
+  `render/glassTargets.ts` gives each its own. Without it the view stops at the
+  last frame it drew, with "Destroyed texture used in a submit" in the console.
 - **The rocket's section** (Assembly) has the same position bar. The store keeps
   a share, -1 to 1, of how far the visible parts reach from the centre line, so
   it holds when the rocket changes. Each `AssemblyModel` owns its plane.
