@@ -1,9 +1,10 @@
 /**
  * A person and an agent on one part in the browser, over a real session: the
  * seed of the `s-parts-agent` surface is played while the page is open, the
- * agent's steps through a sidecar of its own as its tools are. K28 is asserted
- * whole, with what was expected of a step, in `coedit.page.test.tsx`; here is
- * what the page finds out by itself, and a draft that the agent outdates.
+ * agent's steps through a sidecar of its own as its tools are. Everything the
+ * page says of who did what is the session's word: whose each feature is, what
+ * was expected and measured of a step, that the agent is at work, and the
+ * copies from before its turns. A draft that the agent outdates is kept.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { SidecarClient } from "../apps/server/src/sidecar/SidecarClient.ts";
@@ -26,18 +27,34 @@ test.afterAll(async () => {
   await night?.stop();
 });
 
-/** One step by somebody other than the page, once the page has it. */
-async function play(page: Page, step: SeedStep): Promise<void> {
-  const r = await other.callTool(step.tool, stepArguments(step, !real), stepMeta(step));
+/** One step by somebody other than the page, once the page has it. Returns what the session answered. */
+async function play(page: Page, step: SeedStep, meta: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const r = await other.callTool(step.tool, stepArguments(step, !real), { ...stepMeta(step), ...meta });
   expect(r.structuredContent, JSON.stringify(r.content)).toMatchObject({ step: expect.stringMatching(/^step:/) });
   await expect(page.getByTestId("history.step").last()).toContainText(step.label, SLOW);
-  await shaped(page, "carrier");
+  return r.structuredContent as Record<string, unknown>;
+}
+
+/** What the view's notice of the agent has said from now on. */
+async function noticed(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const said: string[] = ((window as unknown as { __said: string[] }).__said = []);
+    const notice = document.querySelector('[data-testid="parts.view.agent"]')!;
+    new MutationObserver(() => said.push(notice.textContent ?? "")).observe(notice, { childList: true, subtree: true, characterData: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { __said: string[] }).__said);
 }
 
 test("the agent's features and steps are marked as its own, and a draft it outdates is kept", async ({ page }) => {
   test.slow();
   test.skip(!(await openPart(page, night.aux, "carrier")), "the part's view needs a renderer");
-  for (const step of loadSurfaces()["s-parts-agent"].seed!.steps!) await play(page, step);
+  const said = await noticed(page);
+  for (const step of loadSurfaces()["s-parts-agent"].seed!.steps!) {
+    await play(page, step);
+    await shaped(page, "carrier");
+  }
+  expect(await said()).toContain("Agent is working on this part");
+  await expect(page.getByTestId("parts.view.agent")).toHaveText("");
 
   await expect.poll(async () => (await page.evaluate(readAgentWork)).marked).toEqual(AGENT_FEATURES);
   const work = await page.evaluate(readAgentWork);
@@ -45,7 +62,7 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   expect(work.legend).toBe("Made by agent");
   // More steps than have room: the newest is in sight.
   await expect(page.getByTestId("history.step").last()).toBeInViewport({ ratio: 0.9 });
-  expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { measured: expect.stringMatching(/^\d+ bod(y|ies) · [\d.,]+ mm³$/) } });
+  expect(work.cards[0]).toMatchObject({ title: "Cut four flats", rows: { expected: real ? "1 body · about 42400 mm³" : "1 body", measured: expect.stringMatching(/^1 body · [\d.,]+ mm³$/), problems: "None" } });
 
   // Something typed in a dialog, and the agent writes under it.
   const dialog = page.getByTestId("parts.dialog");
@@ -53,6 +70,7 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   await expect(dialog).toHaveAttribute("data-state", /ready|failed/, SLOW);
   const count = dialog.locator('[data-field="count"] input');
   await count.fill("6");
+  await expect.poll(async () => (await other.callTool("part_edit", { part: "carrier", ops: [{ op: "rename_feature", feature: "Flats", name: "Four flats" }], dry_run: true }, stepMeta({ author: "agent", label: "" }))).structuredContent).toMatchObject({ draft_open: true });
   await play(page, { author: "agent", label: "Rename the first flat", tool: "part_edit", arguments: { part: "carrier", ops: [{ op: "rename_feature", feature: "First flat", name: "Upper flat" }] } });
   await expect(dialog).toHaveAttribute("data-state", "stale");
   await expect(page.getByTestId("parts.dialog.stale")).toContainText("The agent changed this part while this was open");
@@ -66,4 +84,25 @@ test("the agent's features and steps are marked as its own, and a draft it outda
   await expect(dialog).toHaveAttribute("data-state", "stale", SLOW);
   await page.getByTestId("parts.dialog.discard").click();
   await expect(dialog).toHaveCount(0);
+});
+
+test("a copy from before the agent's turn goes back in one step, and asks before it deletes a part", async ({ page }) => {
+  test.slow();
+  test.skip(!(await openPart(page, night.aux, "carrier")), "the part's view needs a renderer");
+  const tabs = page.getByTestId("parts.tab");
+  const before = await tabs.count();
+  await expect(page.getByTestId("history.snapshots")).toHaveCount(0);
+  const turn = { "lecturn/context": { projectId: "p", threadId: "seeded", workspaceRoot: night.aux.dir, turnId: "turn-1" } };
+  await play(page, { author: "agent", label: "New part Clip", tool: "part_edit", arguments: { part: "clip", ops: [{ op: "create_part", name: "Clip" }] } }, turn);
+  await expect(tabs).toHaveCount(before + 1, SLOW);
+
+  const question = page.getByTestId("snapshot-restore");
+  await page.getByTestId("history.snapshots").click();
+  await page.getByTestId("history.snapshot.restore").first().click();
+  await expect(question).toContainText("Delete Clip?", SLOW);
+  await page.getByTestId("snapshot-restore.confirm").click();
+  await expect(tabs).toHaveCount(before, SLOW);
+  // A step like any other, so Undo brings the part back.
+  await page.getByTestId("header.undo").click();
+  await expect(tabs).toHaveCount(before + 1, SLOW);
 });

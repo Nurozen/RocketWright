@@ -52,7 +52,8 @@ export async function seededProject(id: SurfaceId): Promise<NightLaunch> {
     if (had === undefined) delete process.env["RW_CAD_WORKER"];
     else process.env["RW_CAD_WORKER"] = had;
   }
-  const aux = await auxProject(src, seed.name, { RW_CAD_WORKER });
+  // An agent's turn leaves a copy of the project in the user data, which must not be the developer's.
+  const aux = await auxProject(src, seed.name, { RW_CAD_WORKER, RW_USER_DATA_DIR: join(scratch, "user-data") });
   return {
     aux,
     async stop() {

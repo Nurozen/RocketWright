@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RpcLike } from "../state/rpc.ts";
 import type { DeepReadonly } from "../state/index.ts";
 import { stepLabel } from "./model.ts";
+import { Modal } from "../ui/Modal.tsx";
 import { Icon } from "./Icon.tsx";
 
 /** The project's copies, newest first, read again with each step; none where the session keeps none. */
@@ -35,6 +36,46 @@ export function useProjectCopies(client: RpcLike | null, projectId: string | nul
   }, [client, projectId]);
   useEffect(read, [read, head]);
   return { copies, read };
+}
+
+const PART_FILE = /^parts\/([^/]+)\.part\.toml$/;
+
+/** The names of the parts that going back to a copy would delete: those made since it was taken. */
+export async function partsLost(client: RpcLike, projectId: string, id: string): Promise<string[]> {
+  const { files } = await client.call("snapshot.restore", { projectId, id, dry_run: true });
+  const lost = files.flatMap((f) => (f.status === "D" ? (PART_FILE.exec(f.path)?.[1] ?? []) : []));
+  if (lost.length === 0) return [];
+  const { parts } = await client.call("part.list", { projectId });
+  return lost.map((part) => parts.find((p) => p.id === part)?.name ?? part);
+}
+
+/** The question before a restore that deletes parts. */
+export function RestoreDialog({ parts, onRestore, onClose }: { parts: readonly string[]; onRestore: () => void; onClose: () => void }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  const one = parts.length === 1;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Delete ${one ? parts[0]! : `${parts.length} parts`}?`}
+      testId="snapshot-restore"
+      initialFocus={cancel}
+      footer={
+        <>
+          <button ref={cancel} type="button" className="rw-button" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="rw-button rw-button--primary" data-testid="snapshot-restore.confirm" onClick={onRestore}>
+            Restore and delete
+          </button>
+        </>
+      }
+    >
+      <p>
+        {one ? `${parts[0]!} was` : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)!} were`} made after this snapshot, so going back to it deletes {one ? "it" : "them"}. Undo brings {one ? "it" : "them"} back.
+      </p>
+    </Modal>
+  );
 }
 
 /** Day and time by the person's own clock: `Apr 12, 2026, 3:20 PM`. */

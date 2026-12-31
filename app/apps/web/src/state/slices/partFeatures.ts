@@ -334,8 +334,8 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
 
   /** The dialog is on its way to be written: the answer says whether a change that is seen meanwhile was this one. */
   let accepting = false;
-  /** What was last said of drafts, and to whom; a session that knows nothing of them is not asked again. */
-  let told: { client: unknown; parts: string; deaf: boolean } | null = null;
+  /** What was last said of drafts, and to whom. */
+  let told: { client: unknown; parts: string } | null = null;
 
   /** The part has another revision than the dialog's, or the dialog came back to it. */
   const meet = (doc: PartDoc): void => {
@@ -399,14 +399,16 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
       if (ctx.client === null || ctx.projectId === null) return;
       const { client, projectId } = ctx.conn();
       const parts = draftedParts(slice(), units());
-      if (told?.client !== client) told = { client, parts: "", deaf: false };
-      if (told.deaf || told.parts === parts.join()) return;
+      if (told?.client !== client) told = { client, parts: "" };
+      if (told.parts === parts.join()) return;
       const mine = told;
+      const before = mine.parts;
       mine.parts = parts.join();
       try {
         await client.call("part.draft", { projectId, parts });
       } catch {
-        mine.deaf = true;
+        // Said again with the next change.
+        if (mine.parts === parts.join()) mine.parts = before;
       }
     },
     editFeature(id): Promise<void> {

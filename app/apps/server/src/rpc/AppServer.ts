@@ -773,7 +773,7 @@ export class AppServer {
     // Neither is a tool an agent is told of: a person's way back from an agent's turn (R12.1).
     "snapshot.list": (_c, params) => this.hostOf(params).tool<{ snapshots: ProjectCopy[] }>("snapshot_list", {}),
 
-    "snapshot.restore": (_c, params) => this.hostOf(params).tool<MutationOut>("snapshot_restore", { id: str(params, "id")! }),
+    "snapshot.restore": (_c, params) => this.hostOf(params).tool<MutationOut>("snapshot_restore", { id: str(params, "id")!, dry_run: optBool(params, "dry_run") ?? false }),
 
     // Browser mode types the path (D18), and the sidecar reads a leading `~` as a folder in the project.
     "import.file": (_c, params) => {

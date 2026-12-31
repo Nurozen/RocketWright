@@ -101,7 +101,8 @@ describe("the agent's work", () => {
 
     // The session says what the step did and what was expected of it.
     await write("mcp", "Drill the wire hole", [HOLE], {
-      parts: [{ part: "plate", features: [{ id: "f10", name: "Wire hole", change: "added" }], expect: { bodies: 1, volume_mm3: 6380, volume_within_pct: 2 }, numbers: { ...NUMBERS, volume_mm3: 6371.7 }, problems: [] }],
+      tool: "part_edit",
+      parts: [{ part: "plate", features: [{ id: "f10", name: "Wire hole", change: "added" }], expect: { bodies: 1, volume_mm3: 6380, volume_within_pct: 2 }, numbers: { ...NUMBERS, volume_mm3: 6371.7 } }],
     } as Partial<Step>);
     expect(part.features.map((f) => f.id)).toContain("f10");
 

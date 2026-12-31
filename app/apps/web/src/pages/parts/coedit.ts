@@ -30,7 +30,13 @@ export function stepsOn(history: History, part: string): Step[] {
   return inOrder(history?.steps ?? []).filter((s) => s.kind !== "fill" && touches(s, part));
 }
 
-export const recordOf = (step: Step, part: string, seen: SeenSteps): DeepReadonly<PartStepRecord> | null => step.parts?.find((p) => p.part === part) ?? (seen[stepKey(step.seq)]?.part === part ? seen[stepKey(step.seq)]! : null);
+/** What the step did to the part: the session's word, else what the page saw. The session says of an edit only the problems it made: none said is none. */
+export function recordOf(step: Step, part: string, seen: SeenSteps): DeepReadonly<PartStepRecord> | null {
+  const told = step.parts?.find((p) => p.part === part);
+  if (told !== undefined) return told.problems === undefined && step.tool === "part_edit" ? { ...told, problems: [] } : told;
+  const saw = seen[stepKey(step.seq)];
+  return saw?.part === part ? saw : null;
+}
 
 // ---- whose each feature is ----------------------------------------------------------
 

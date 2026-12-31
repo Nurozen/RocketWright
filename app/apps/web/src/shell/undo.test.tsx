@@ -50,6 +50,12 @@ describe("undoState (no separate stack: derived from the steps)", () => {
     expect(restoreTarget(step(4, "Restore step:2", "model_patch"))).toBeNull();
   });
 
+  it("a restored snapshot is a new state: undo goes back to what it replaced, whatever its step is called", () => {
+    const copy = (seq: number, title: string) => step(seq, title, "snapshot_restore");
+    expect(undoState([step(1), step(2), step(3), copy(4, "Restore the project from before an agent's turn")])).toEqual({ shown: 4, undo: 3, redo: null });
+    expect(undoState([step(1), step(2), copy(3, "Restore step:1")])).toEqual({ shown: 3, undo: 2, redo: null });
+  });
+
   describe("fills (a part changed by hand was built)", () => {
     const fill = (seq: number) => ({ ...step(seq, "Built sled", "part_fill"), kind: "fill" });
 

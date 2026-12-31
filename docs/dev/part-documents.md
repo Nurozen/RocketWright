@@ -363,7 +363,9 @@ one step of the history.
 - **Snapshots** (`shell/Snapshots.tsx`) come from `snapshot.list`: the copies
   the session keeps from before an agent's turns
   ([project-session.md](project-session.md#people-and-agents-on-one-project-sessioncoeditrs-copiesrs)).
-  A restore is a step of the history.
+  A restore is a step of the history and a state of its own: Undo goes back to
+  what it replaced. It deletes the parts made since, which the session asks an
+  agent about and not a window, so the page tries it first (`dry_run`) and asks.
 - **In the rocket's views** (Assembly, Components, Compare, thumbnails) a placed
   part is a node beside the typed components' (`viewport/assembly-model.ts`), so
   caps, picks and the exploded view need nothing of their own. The model has the

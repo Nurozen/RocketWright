@@ -105,7 +105,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.help": { projectId: true, topic: true, schema: true },
   "part.draft": { projectId: true, parts: true },
   "snapshot.list": { projectId: true },
-  "snapshot.restore": { projectId: true, id: true },
+  "snapshot.restore": { projectId: true, id: true, dry_run: true },
   "import.file": { projectId: true, path: true, kind: true, dry_run: true },
   "export.file": EXPORT_FILE_FIELDS,
   // `path`, `allow_outside`, `dry_run` and `approved` are taken and dropped, so the page can send its dry-run request as it is.

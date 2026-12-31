@@ -15,7 +15,7 @@ const COPIES = [
   { id: "c1", ts: "2026-12-30T10:00:00Z", thread: "t1", step: null },
 ];
 
-async function setup(list: () => Promise<unknown>) {
+async function setup(list: () => Promise<unknown>, files: readonly { path: string; status: string }[] = []) {
   const store = createAppStore();
   const snapshot = new MockRpc().snapshot();
   const step = (seq: number, title: string) => ({ seq, id: `s${seq}`, title, tool: "model_patch", origin: "ui", ts: "2026-12-30T09:00:00Z", files: [] });
@@ -26,7 +26,7 @@ async function setup(list: () => Promise<unknown>) {
   const client = {
     call: (method: string, params: unknown) => {
       sent.push({ method, params });
-      return method === "snapshot.list" ? list() : Promise.resolve({});
+      return method === "snapshot.list" ? list() : Promise.resolve({ files, parts: [{ id: "ring", name: "Ring" }] });
     },
     on: () => () => undefined,
   } as unknown as RpcLike;
@@ -44,9 +44,31 @@ describe("snapshots", () => {
     const [restore] = qa("history.snapshot.restore");
     expect(restore!.getAttribute("aria-label")).toBe("Restore the project as it was after step 02 · Fins");
     await click(restore!);
-    await vi.waitFor(() => expect(of("snapshot.restore")).toEqual([{ projectId: "p", id: "c2" }]));
+    await vi.waitFor(() => expect(of("snapshot.restore")).toEqual([{ projectId: "p", id: "c2", dry_run: true }, { projectId: "p", id: "c2" }]));
     expect(q("history.snapshots-list")).toBeNull();
     expect(of("history.restore")).toEqual([]);
+  });
+
+  it("ask before a restore deletes the parts made since, and name them", async () => {
+    const { of } = await setup(() => Promise.resolve({ snapshots: COPIES }), [
+      { path: "parts/ring.part.toml", status: "D" },
+      { path: "parts/plate.part.toml", status: "M" },
+      { path: "sims.toml", status: "D" },
+    ]);
+    const restored = () => of("snapshot.restore").filter((p) => (p as { dry_run?: boolean }).dry_run !== true);
+    const ask = async () => {
+      await click(q("history.snapshots"));
+      await click(qa("history.snapshot.restore")[0]!);
+      await vi.waitFor(() => expect(q("snapshot-restore")).not.toBeNull());
+    };
+    await ask();
+    expect(q("snapshot-restore")!.textContent).toContain("Delete Ring?");
+    await click([...q("snapshot-restore")!.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!);
+    expect(q("snapshot-restore")).toBeNull();
+    expect(restored()).toEqual([]);
+    await ask();
+    await click(q("snapshot-restore.confirm"));
+    await vi.waitFor(() => expect(restored()).toEqual([{ projectId: "p", id: "c2" }]));
   });
 
   it("are asked for again with each step, and closed by Escape", async () => {
