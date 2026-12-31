@@ -129,6 +129,9 @@ describe("mock RPC: every method", () => {
     expect((await call("part.measure", { ...P, part: "shroud" })).part).toBe("shroud");
     expect((await call("part.names", { ...P, part: "shroud" })).names.length).toBeGreaterThan(0);
     expect((await call("part.help", P)).summary).not.toBe("");
+    expect(await call("part.draft", { ...P, parts: ["shroud"] })).toEqual({});
+    const [copy] = (await call("snapshot.list", P)).snapshots;
+    expect((await call("snapshot.restore", { ...P, id: copy!.id })).step).toMatch(/^step:\d+$/);
     expect((await call("import.file", { ...P, path: "/elsewhere/C6.eng", kind: "motor", dry_run: true })).dry_run).toBe(true);
     expect((await call("import.file", { ...P, path: "/elsewhere/C6.eng", kind: "motor" })).imported.length).toBeGreaterThan(0);
     expect((await call("export.file", { ...P, format: "csv", path: "exports/a.csv" })).path).toBe("exports/a.csv");

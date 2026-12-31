@@ -11,6 +11,7 @@ export * from "./desktop.ts";
 export * from "./projectTools.ts";
 export * from "./containment.ts";
 export * from "./partMesh.ts";
+export * from "./coedit.ts";
 /** Every generated schema type (`schema.RocketDoc`, `schema.Command`, ...). */
 export type * as schema from "./generated/types.ts";
 export * from "./generated/schema-meta.ts";

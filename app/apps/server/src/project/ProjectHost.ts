@@ -305,6 +305,21 @@ export class ProjectHost {
     return r.structuredContent as T;
   }
 
+  /** The parts each window holds unsaved changes to. */
+  private readonly drafts = new Map<object, readonly string[]>();
+
+  /** Says which parts `window` has drafts on, and tells the sidecar when that changes what all of them have. */
+  async setDrafts(window: object, parts: readonly string[]): Promise<void> {
+    const before = this.drafted().join();
+    if (parts.length > 0) this.drafts.set(window, [...parts]);
+    else this.drafts.delete(window);
+    if (this.drafted().join() !== before && !this.closed) await this.tool("part_draft", { parts: this.drafted() });
+  }
+
+  private drafted(): string[] {
+    return [...new Set([...this.drafts.values()].flat())].sort();
+  }
+
   // ---- mirror ----
 
   private sidecarState(s: SidecarState): void {
@@ -318,6 +333,8 @@ export class ProjectHost {
     await Promise.all(uris.map((u) => conn.subscribe(u).catch(() => undefined)));
     this.invalidate(MIRROR_KEYS);
     for (const id of this.jobs.keys()) void this.pollJob(id);
+    // A sidecar that is new has not been told.
+    if (this.drafts.size > 0) void this.tool("part_draft", { parts: this.drafted() }).catch(() => undefined);
   }
 
   private resourceUpdated(uri: string): void {

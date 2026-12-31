@@ -34,6 +34,7 @@ const FAKE_SIDECAR = `
 const readline = require("node:readline");
 let gen = 1;
 const subs = [];
+const drafts = [];
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
 const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
@@ -61,7 +62,8 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
         gen += 1;
         send({ jsonrpc: "2.0", method: "${UPSTREAM_CHANGED}", params: { role: "owner" } });
       }
-      return reply(m.id, { content: [{ type: "text", text: JSON.stringify({ gen, subs }) }], structuredContent: { gen, subs } });
+      if (m.params.name === "part_draft") drafts.push(m.params.arguments.parts);
+      return reply(m.id, { content: [{ type: "text", text: JSON.stringify({ gen, subs, drafts }) }], structuredContent: { gen, subs, drafts } });
     default:
       return send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "no " + m.method } });
   }
@@ -100,6 +102,31 @@ describe("ProjectHost upstream changes (B1b)", () => {
   };
   afterAll(() => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  it("tells the sidecar which parts any window holds unsaved changes to", async () => {
+    const bin = join(temp(join(tmpdir(), "rw-fake-sidecar-")), "rocketwright");
+    writeFileSync(bin, `#!${process.execPath}\n${FAKE_SIDECAR}`);
+    chmodSync(bin, 0o755);
+    const h = host(temp(join(tmpdir(), "rw-host-")), bin, []);
+    try {
+      await h.start();
+      const said = async () => ((await h.sidecar.callTool("test_stats", {}, {})).structuredContent as { drafts: string[][] }).drafts;
+      const [one, two] = [{}, {}];
+      await h.setDrafts(one, ["sled"]);
+      await h.setDrafts(two, ["ring", "sled"]);
+      // Another window still has it, so nothing is different for the sidecar.
+      await h.setDrafts(one, []);
+      await h.setDrafts(two, []);
+      expect(await said()).toEqual([["sled"], ["ring", "sled"], []]);
+
+      // The owner behind the sidecar is a new one, which was told nothing.
+      await h.setDrafts(one, ["sled"]);
+      await h.sidecar.callTool("test_upstream_changed", {}, {});
+      await expect.poll(async () => (await said()).slice(3)).toEqual([["sled"], ["sled"]]);
+    } finally {
+      await h.close();
+    }
   });
 
   it("resyncs its mirror on rw/upstream-changed without a restart", async () => {

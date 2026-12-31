@@ -732,6 +732,25 @@ export class MockRpc {
       return this.fixtures.payload<PartHelpOut>("tools/part_help.output");
     },
 
+    "part.draft": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return {};
+    },
+
+    "snapshot.list": (_c, params) => {
+      this.project(str(params, "projectId")!);
+      return { snapshots: [{ id: "s1", ts: "2026-08-01T12:00:00Z", thread: "t1", step: 3 }] };
+    },
+
+    "snapshot.restore": (_c, params, after) => {
+      const p = this.project(str(params, "projectId")!);
+      const id = str(params, "id")!;
+      if (id !== "s1") throw new RpcFail("api_error", `there is no snapshot ${id}`);
+      const out = this.commit(p, { title: `Restore snapshot ${id}`, origin: "ui", thread: "ui", tool: "snapshot_restore", toolCall: null, salt: `snapshot ${id}`, base: "tools/history_restore.output" });
+      after(() => this.resourcesUpdated(p.info.projectId, COMMIT_URIS));
+      return out;
+    },
+
     "import.file": (_c, params, after) => {
       const p = this.project(str(params, "projectId")!);
       const path = str(params, "path")!;
