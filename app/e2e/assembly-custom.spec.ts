@@ -1,0 +1,209 @@
+/**
+ * A custom part placed from the Assembly tab in the browser (K27), and one
+ * design history for everything done to a part (K26), with a session and a CAD
+ * worker behind the page. Both items are asserted in detail in
+ * `placement.page.test.tsx`. The stand-in worker's parts are small cubes, so
+ * what they fit and meet is asked for only with `RW_CAD_WORKER`.
+ */
+import { expect, test, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { parse } from "smol-toml";
+import { RpcClient } from "../../scripts/bar/live-smoke.ts";
+import { clickPart, openPart, real, seededProject, type NightLaunch } from "./parts-helpers.ts";
+import { chip, frames, row, saveArtifact, viewport, vp, WEB } from "./viewport-helpers.ts";
+
+const SLOW = { timeout: 90_000 };
+interface Mate {
+  component: string;
+  frame: string;
+}
+interface Rocket {
+  c: Record<string, { attach?: Record<string, unknown>; mount?: Record<string, unknown> }>;
+}
+
+let night: NightLaunch;
+test.beforeEach(async () => {
+  // Without a graphics card, every new cut and light has its shaders made by the processor: most of the time goes there.
+  test.setTimeout(600_000);
+  night = await seededProject("s-assembly-custom");
+});
+test.afterEach(async () => night?.stop());
+
+const placement = (page: Page) => page.getByTestId("placement");
+const written = (id: string) => (parse(readFileSync(join(night.aux.dir, "rocket.rw.toml"), "utf8")) as unknown as Rocket).c[id];
+const steps = (page: Page) => page.getByTestId("history.step");
+
+/** Turns the rocket side on and cuts it, so that what is inside can be clicked. */
+async function openCut(page: Page): Promise<void> {
+  await page.goto(`${WEB}?rpc=${encodeURIComponent(night.aux.rpc)}&http=${encodeURIComponent(night.aux.http)}&page=01`);
+  await expect(viewport(page)).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
+  await expect(viewport(page)).not.toHaveAttribute("data-not-drawn", /./, SLOW);
+  await page.getByTestId("toolbar.section").click();
+  await chip(page, "Side").click();
+  await expect(viewport(page)).toHaveAttribute("data-view", "side");
+  await frames(page, 3);
+}
+
+async function openPlacement(page: Page, id: string): Promise<void> {
+  await row(page, id).click();
+  await page.getByTestId("insp.placement").click();
+  await expect(placement(page)).toHaveAttribute("data-part", id);
+}
+
+/** Where on the screen a click places the part on `want`: what the page itself says of each point. */
+async function pointOn(page: Page, want: Mate): Promise<{ x: number; y: number }> {
+  const box = (await viewport(page).boundingBox())!;
+  const at = await page.evaluate(
+    ([{ x, y, width, height }, { component, frame }]) => {
+      const { mateAt } = (window as unknown as { __rwViewport: { mateAt(x: number, y: number): { component: string; frame: string } | null } }).__rwViewport;
+      const here = (px: number, py: number) => {
+        const m = mateAt(px, py);
+        return m !== null && m.component === component && m.frame === frame && document.elementFromPoint(px, py)?.tagName === "CANVAS";
+      };
+      for (let py = y + 4; py < y + height; py += 4) {
+        for (let px = x + 4; px < x + width; px += 4) if (here(px, py) && here(px + 1, py + 1)) return { x: px, y: py };
+      }
+      return null;
+    },
+    [box, want] as const,
+  );
+  if (at === null) throw new Error(`nothing in the view places a part on ${want.component}.${want.frame}`);
+  return at;
+}
+
+/** What the comparison of the shapes came to, once it has. */
+async function verdict(page: Page): Promise<string> {
+  const line = page.getByTestId("assembly.interference");
+  await expect(line).not.toHaveAttribute("data-tone", "wait", SLOW);
+  return (await line.getAttribute("data-tone"))!;
+}
+
+test("K27: a custom part is marked in the tree, placed by a click in the view, and its balance and interference are said", async ({ page }) => {
+  await openCut(page);
+  for (const id of ["carrier", "light_strip", "sled"]) await expect(row(page, id).getByTestId("tree.custom")).toContainText("Custom");
+  await expect(row(page, "payload_tube").getByTestId("tree.custom")).toHaveCount(0);
+  const line = (what: string) => page.getByTestId(`assembly.${what}`);
+  await expect(line("mass")).toHaveText(/^Mass [\d,.]+ g$/);
+  const cg = await line("cg").textContent();
+  if (real) expect(await verdict(page)).toBe("good");
+  const before = await steps(page).count();
+
+  await openPlacement(page, "sled");
+  await expect(page.getByTestId("placement.on")).toHaveText("Electronics bay · middle");
+  if (real) await expect(page.getByTestId("placement.fit")).toContainText(/Fits, [\d.]+ mm to spare/);
+
+  if ((await vp<string>(page, "backend")) === "none") {
+    // Nothing is drawn, so nothing can be clicked: from the list instead.
+    await page.getByTestId("placement.on-list").selectOption("airframe.mid");
+  } else {
+    // Each kind that can be picked: a wall, the line down the middle, and a frame of another part.
+    await page.getByTestId("placement.on").click();
+    await expect(page.getByTestId("placement.picking")).toBeVisible();
+    for (const want of [{ component: "airframe", frame: "bore" }, { component: "airframe", frame: "axis" }, { component: "carrier", frame: "f45" }]) await pointOn(page, want);
+    const at = await pointOn(page, { component: "airframe", frame: "mid" });
+    await page.mouse.move(at.x, at.y);
+    await expect(page.getByTestId("vp.mate-tip")).toHaveText("Airframe · middle");
+    saveArtifact("placed", "picking.png", (await page.screenshot()).toString("base64"));
+    await page.mouse.click(at.x, at.y);
+    await expect(page.getByTestId("placement.picking")).toHaveCount(0);
+  }
+  await expect(placement(page)).toHaveAttribute("data-on", "airframe.mid");
+  await expect(placement(page)).toHaveAttribute("data-state", "edited");
+  // Seen before it is written: the balance moves aft, and the comparison is still to come.
+  await expect(line("cg")).toHaveText(/ aft$/);
+  await expect(line("stability")).toHaveText(/ −\d/);
+  await expect(page.getByTestId("placement.interference")).toContainText("Checked once placed");
+  expect(written("sled")!.attach).toEqual({ to: "electronics_bay.mid", at: "mid" });
+
+  const offset = page.getByTestId("placement.x");
+  await offset.fill("-12");
+  await offset.press("Enter");
+  await expect(offset).toHaveValue("-12 mm");
+  await offset.press("Enter");
+  await expect(placement(page)).toHaveCount(0, SLOW);
+  await expect.poll(() => written("sled")!.attach).toEqual({ to: "airframe.mid", at: "mid", offset: "-12 mm" });
+  await expect(steps(page)).toHaveCount(before + 1, SLOW);
+  await expect(line("cg")).toHaveText(/ aft$/, SLOW);
+  // The motor mount and its forward ring are there.
+  if (real) {
+    expect(await verdict(page)).toBe("bad");
+    await expect(line("interference")).toHaveText("Electronics sled overlaps 2 parts");
+  }
+
+  await page.getByTestId("header.undo").click();
+  await expect.poll(() => written("sled")!.attach, SLOW).toEqual({ to: "electronics_bay.mid", at: "mid" });
+  await expect(line("cg")).toHaveText(cg!, SLOW);
+  if (real) expect(await verdict(page)).toBe("good");
+});
+
+test("K26: a sketch, a feature, a parameter and a placement are one step each, undone and redone by the same two buttons", async ({ page }) => {
+  test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");
+  const undo = page.getByTestId("header.undo");
+  const redo = page.getByTestId("header.redo");
+  const features = page.getByTestId("parts.feature");
+  const length = page.locator('[data-testid="parts.param"][data-param="sled_length"]').getByTestId("parts.param.value");
+  const plate = features.filter({ has: page.getByText("Extrude plate", { exact: true }) });
+  const count = await features.count();
+  const at = async () => ({ features: await features.count(), plate: await plate.count(), length: await length.inputValue(), offset: written("carrier")!.attach!["offset"] ?? null });
+  const seen = [await at()];
+  const targets = [await undo.getAttribute("data-target")];
+  const done = async (change: Partial<(typeof seen)[number]>): Promise<void> => {
+    const now = { ...seen.at(-1)!, ...change };
+    await expect.poll(at, SLOW).toEqual(now);
+    // One more step to go back to, and nothing ahead.
+    await expect.poll(() => undo.getAttribute("data-target"), SLOW).not.toBe(targets.at(-1));
+    await expect(redo).toBeDisabled();
+    seen.push(now);
+    targets.push(await undo.getAttribute("data-target"));
+  };
+
+  // The app has no sketch mode yet: the call is the one its commit will make.
+  const rpc = await RpcClient.connect(night.aux.rpc);
+  try {
+    const { projects } = await rpc.call<{ projects: { projectId: string }[] }>("project.list", {});
+    await rpc.call("part.edit", {
+      projectId: projects[0]!.projectId,
+      part: "sled",
+      label: "Sketch a mark",
+      ops: [{ op: "add_feature", name: "Mark", feature: { kind: "sketch", on: { plane: "xy" }, entities: [{ id: "a", type: "point", at: [0, 0] }, { id: "mark", type: "circle", center: "a", radius: 2 }], constraints: [{ type: "coincident", of: ["origin", "a"] }], dimensions: [{ name: "Mark width", type: "diameter", of: ["mark"], value: "4 mm" }] } }],
+    });
+  } finally {
+    rpc.close();
+  }
+  await done({ features: count + 1 });
+
+  await plate.click();
+  await page.keyboard.press("F2");
+  await page.getByTestId("parts.feature.name").fill("Base plate");
+  await page.keyboard.press("Enter");
+  await done({ plate: 0 });
+
+  const was = await length.inputValue();
+  await length.fill("140");
+  await length.press("Enter");
+  expect(was).toBe("150");
+  await done({ length: "140" });
+
+  await page.getByRole("tab", { name: "Assembly", exact: true }).click();
+  await openPlacement(page, "carrier");
+  await page.getByTestId("placement.x").fill("6");
+  await page.getByTestId("placement.x").press("Enter");
+  await page.getByTestId("placement.accept").click();
+  await expect(placement(page)).toHaveCount(0, SLOW);
+  await page.getByRole("tab", { name: "Parts", exact: true }).click();
+  await clickPart(page, "sled");
+  await done({ offset: "6 mm" });
+
+  for (let i = seen.length - 2; i >= 0; i--) {
+    await expect(undo).toBeEnabled(SLOW);
+    await undo.click();
+    await expect.poll(at, SLOW).toEqual(seen[i]);
+  }
+  for (let i = 1; i < seen.length; i++) {
+    await expect(redo).toBeEnabled(SLOW);
+    await redo.click();
+    await expect.poll(at, SLOW).toEqual(seen[i]);
+  }
+  await expect(redo).toBeDisabled();
+});
