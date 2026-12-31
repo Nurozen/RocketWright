@@ -308,11 +308,27 @@ function judged(check: CheckId, j: JudgeResult, which: (condition: number) => bo
   return result(check, bad, mine.flatMap((c) => c.checks.map((k) => k.check)).join(", "));
 }
 
+/**
+ * Whether an edit asked for with `--json` went in. The CLI exits 1 when the
+ * strict check fails, and it does so too when the check failed before the edit
+ * and the edit was written, so the exit code cannot tell a refusal from a
+ * change made to a design that already warns. A written edit names its step.
+ */
+export function wentIn(r: Ran): boolean {
+  if (r.status === 0) return true;
+  try {
+    const o = JSON.parse(r.stdout) as { applied?: boolean; step?: unknown; dry_run?: boolean };
+    return o.applied !== false && o.dry_run !== true && typeof o.step === "string" && o.step !== "";
+  } catch {
+    return false;
+  }
+}
+
 /** Makes the follow-up in `project`, one command for each parameter. The first that is refused says why. */
 export function followUp(rw: Rw, project: string, part: string, set: Record<string, string | number>): string | undefined {
   for (const [name, value] of Object.entries(set)) {
     const r = rw(project, ["part", "edit", part, JSON.stringify([{ op: "set_param", name, value }]), "--json"]);
-    if (r.status !== 0) return `${name} = ${value} was refused: ${refusal(r)}`;
+    if (!wentIn(r)) return `${name} = ${value} was refused: ${refusal(r)}`;
   }
   return undefined;
 }

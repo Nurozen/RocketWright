@@ -281,6 +281,18 @@ describe("a whole turn", () => {
     expect(followUp(rw, dir, "made", { a: 1, b: "2 mm", c: 3 })).toContain("b = 2 mm was refused");
     expect(sent.map((s) => JSON.parse(s) as unknown)).toEqual([[{ op: "set_param", name: "a", value: 1 }], [{ op: "set_param", name: "b", value: "2 mm" }]]);
   });
+
+  it("takes an edit that was written into a design that still warns, and not one that was not", () => {
+    // The CLI exits 1 for both: the strict check failed before the edit too.
+    const written: Rw = () => json({ applied: true, step: "step:15", check_strict_status: "warnings" }, 1);
+    expect(followUp(written, dir, "made", { a: 1 })).toBeUndefined();
+    const notWritten: Rw = () => json({ applied: false, summary: "`Up` fails" }, 1);
+    expect(followUp(notWritten, dir, "made", { a: 1 })).toContain("a = 1 was refused: `Up` fails");
+    const tried: Rw = () => json({ applied: true, step: "step:15", dry_run: true }, 1);
+    expect(followUp(tried, dir, "made", { a: 1 })).toContain("was refused");
+    const silent: Rw = () => ({ status: 1, stdout: "", stderr: "cad_failed" });
+    expect(followUp(silent, dir, "made", { a: 1 })).toContain("was refused: cad_failed");
+  });
   it("reads a placement from the model's text", () => {
     writeFileSync(join(dir, "after", "rocket.rw.toml"), '[c.nose]\ntype = "nose_cone"\n[c.tray_1]\ntype = "part"\ndocument = "tray"\n');
     expect(collectState(product(), join(dir, "after")).placements).toMatchObject({ tray_1: { part: "tray" } });

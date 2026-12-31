@@ -36,7 +36,7 @@ import { createRequire } from "node:module";
 import { basename, join, relative, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
 import { readJson, REPO_ROOT, stableStringify } from "../../app/e2e/bar/paths.ts";
-import { ask, assemblyProblems, builtProblems, claimOf, collectState, followUp, JUDGE, refusal, result, rwAt, scoreLines, type JudgeResult, type ProjectState, type Result, type Rw, type Score } from "./cad-score.ts";
+import { ask, assemblyProblems, builtProblems, claimOf, collectState, followUp, JUDGE, refusal, result, rwAt, scoreLines, wentIn, type JudgeResult, type ProjectState, type Result, type Rw, type Score } from "./cad-score.ts";
 import { boreFits, copiesOf, interferenceProblems, moved, nameOf, pairName, pairsThatCanTouch, sectionOf, TUBES, turned, type CheckOut, type Copy, type Look, type Ref, type RocketModel } from "./cad-solids.ts";
 
 // ---- the brief's numbers -----------------------------------------------------------------------
@@ -466,7 +466,7 @@ function scored(i: BriefInput, work: string): Score<BriefCheck> {
   function changed(c: Change, project: string): string[] {
     const refused = c.part
       ? followUp(rw, project, c.part, { [c.at.split(".").at(-1)!]: c.to })
-      : ((r) => (r.status === 0 ? undefined : `${c.at} = ${c.to} was refused: ${refusal(r)}`))(rw(project, ["set", `${c.at.replace(/^rocket\./, "")}=${JSON.stringify(c.to)}`]));
+      : ((r) => (wentIn(r) ? undefined : `${c.at} = ${c.to} was refused: ${refusal(r)}`))(rw(project, ["set", `${c.at.replace(/^rocket\./, "")}=${JSON.stringify(c.to)}`, "--json"]));
     if (refused) return [refused];
     rw(project, ["part", "build"]);
     const m = evaluated(project);
