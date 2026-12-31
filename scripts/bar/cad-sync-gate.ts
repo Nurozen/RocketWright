@@ -22,7 +22,7 @@ import { cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readdirS
 import { dirname, join, resolve } from "node:path";
 import { REPO_ROOT } from "../../app/e2e/bar/paths.ts";
 import { makeProject } from "../fixtures/night-launch-parts.ts";
-import { goldCondition } from "./cad-loop.ts";
+import { goldCondition } from "./cad-brief.ts";
 import { evidence, least, locks, machine, pinned, PINS, rebuilds, rwJson, type Evidence, type Machine, type Work } from "./cad-pins.ts";
 
 // ---- what a line says --------------------------------------------------------------------------
