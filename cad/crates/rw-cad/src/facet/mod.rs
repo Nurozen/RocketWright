@@ -523,6 +523,9 @@ impl Filler<'_> {
             if self.steps.inside || matches!(self.surface, Surface::Plane(_)) {
                 fill::improve(&flat, &sides, around, self.steps.weigh, &mut found);
             }
+            if let (Surface::Net(_), true) = (self.surface, self.steps.inside) {
+                self.lean(&spots, &sides, &mut found);
+            }
             let mut more = Vec::new();
             if self.steps.inside {
                 let moved = self.centred(&spots, &found, &spots[on_outline..]);
@@ -549,6 +552,19 @@ impl Filler<'_> {
             }
         }
         None
+    }
+
+    /// Turns the side two facets share wherever the other diagonal is nearer to the
+    /// surface: on a twisted one that is one of the two in every cell.
+    fn lean(&self, spots: &[Spot], sides: &[[usize; 2]], found: &mut [[usize; 3]]) {
+        let flat: Vec<P2> = spots.iter().map(|s| s.0).collect();
+        let none = BTreeMap::new();
+        let far = |t: &[usize; 3]| self.middles(spots, t, &none).iter().fold(0.0, wider);
+        let around = self.surface.around();
+        fill::flip(&flat, sides, around, [1.0; 2], found, |[a, b, c, d], _| {
+            let now = far(&[a, b, c]).max(far(&[b, a, d]));
+            far(&[a, d, c]).max(far(&[d, b, c])) < now - 1e-3 * self.chord
+        });
     }
 
     /// Where the corners `free` go so that the facets have as much of the

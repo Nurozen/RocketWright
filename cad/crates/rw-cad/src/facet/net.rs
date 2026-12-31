@@ -18,6 +18,9 @@ const LOOKS: usize = 8;
 /// More rows than any face has.
 const MOST_ROWS: usize = 10_000;
 
+/// Past so many corners it is not worth counting them exactly.
+const MOST_CORNERS: f64 = 1e6;
+
 /// Closer than this two points of a surface are one, in mm.
 const ONE: f64 = 1e-6;
 
@@ -73,8 +76,11 @@ pub struct Net {
     pub tips: [bool; 2],
     /// Whether it is straight along each of its numbers.
     straight: [bool; 2],
-    /// How far a cell one step wide each way is off by being twisted.
-    twist: f64,
+    /// How far a cell one step wide each way is off by being twisted, at most in
+    /// each piece of the first number and in each of the second (between two of
+    /// [`Axis::to`]). A square drawn into a circle is twisted at its corners and
+    /// hardly at all between them.
+    twists: [Vec<f64>; 2],
     /// A step in mm, about the middle of what it is anywhere.
     size: P2,
 }
@@ -307,9 +313,18 @@ impl Net {
             let i = i.max(1);
             (a.to[i] - a.to[i - 1]) / (a.from[i] - a.from[i - 1])
         };
-        let twist = (twists.iter())
-            .map(|(i, j, t)| t / rate(0, *i) / rate(1, *j))
-            .fold(0.0, f64::max);
+        let mut worst = [0, 1].map(|k| vec![0.0_f64; from[k].len() - 1]);
+        for (i, j, t) in twists {
+            let t = t / rate(0, i) / rate(1, j);
+            for (worst, at) in worst.iter_mut().zip([i, j]) {
+                // The end of one piece and the start of the next.
+                for piece in [at.checked_sub(1), Some(at)].into_iter().flatten() {
+                    if let Some(w) = worst.get_mut(piece) {
+                        *w = w.max(t);
+                    }
+                }
+            }
+        }
         Some(Net {
             knots,
             points,
@@ -318,7 +333,7 @@ impl Net {
             closed,
             tips,
             straight,
-            twist,
+            twists: worst,
             size,
         })
     }
@@ -439,6 +454,70 @@ impl Net {
         [0.0, 0.0, 1.0]
     }
 
+    /// The most a cell is twisted anywhere.
+    fn twist(&self) -> f64 {
+        self.twists[0].iter().copied().fold(0.0, f64::max)
+    }
+
+    /// The whole surface as `n` strips, side by side along its number `k`: in how
+    /// many cells each line between two of them has to be cut, for the strips on
+    /// both sides of it. `all` is [`BOTH`] times the tolerance.
+    pub fn lines(&self, k: usize, n: usize, all: f64) -> Vec<usize> {
+        let ends = [0, 1].map(|k| self.axes[k].end());
+        let wide = ends[k] / n as f64;
+        (1..n)
+            .map(|i| self.cells(k, wide * i as f64, wide, all))
+            .collect()
+    }
+
+    /// In how many cells a line across the surface has to be cut, where its number
+    /// `k` is `at`, beside strips this `wide`. A twist is as much above the surface
+    /// as below, which moving the corners does not help: it gets the tolerance
+    /// alone.
+    pub fn cells(&self, k: usize, at: f64, wide: f64, all: f64) -> usize {
+        let to = &self.axes[k].to;
+        let first = to.partition_point(|t| *t <= at - wide).saturating_sub(1);
+        let last = to.partition_point(|t| *t < at + wide).min(to.len() - 1);
+        let near = &self.twists[k][first.min(last - 1)..last];
+        let twist = BOTH * wide * near.iter().copied().fold(0.0, f64::max);
+        let bend = |k: usize| if self.straight[k] { 0.0 } else { 1.0 };
+        let left = (all - bend(k) * wide * wide).max(0.25 * all);
+        let long = if self.straight[1 - k] {
+            left / twist.max(1e-12)
+        } else {
+            2.0 * left / (twist + (twist * twist + 4.0 * left).sqrt())
+        };
+        let long = long.max(self.leaning(k, wide, twist / wide / BOTH, all / BOTH));
+        (self.axes[1 - k].end() / long - 1e-9).ceil().max(1.0) as usize
+    }
+
+    /// How long a cell may be across a strip this `wide` along number `k`, on a
+    /// surface that is straight one way, when its two triangles share the better of
+    /// its diagonals. Along that one the twist goes against the bend, which takes
+    /// off what the bend adds along the other: the cell can be longer than one
+    /// whose diagonal may be either. 0 on other surfaces and where a side alone is
+    /// too far off.
+    fn leaning(&self, k: usize, wide: f64, twist: f64, chord: f64) -> f64 {
+        // Some of the tolerance is left for places that are bent less than the
+        // most the stretched numbers know of.
+        let (side, help) = (0.9 * chord, 0.8);
+        let twist = twist * wide;
+        match (self.straight[k], self.straight[1 - k]) {
+            (false, true) if wide * wide <= side => (chord + help * wide * wide) / twist.max(1e-12),
+            (true, false) => {
+                // Shorter than the least length at which the twist is too much.
+                let under = twist * twist - 4.0 * help * chord;
+                let most = if under > 0.0 {
+                    2.0 * chord / (twist + under.sqrt())
+                } else {
+                    f64::INFINITY
+                };
+                most.min(side.sqrt())
+            }
+            _ => 0.0,
+        }
+    }
+
     /// The largest steps that keep a facet within `chord`, and whether there are
     /// corners inside.
     pub fn steps(&self, chord: f64) -> (P2, bool) {
@@ -447,14 +526,15 @@ impl Net {
         // steps with which these add up to the tolerance, those with the fewest
         // corners.
         let bend = self.straight.map(|s| if s { 0.0 } else { 1.0 });
+        let most = self.twist();
         let mut best = ([f64::INFINITY; 2], false, f64::INFINITY);
         for rows in 1..=MOST_ROWS {
             let v = whole[1] / rows as f64;
             let widest = |inside: bool| {
                 let (all, twist) = if inside {
-                    (BOTH * chord, BOTH * self.twist * v)
+                    (BOTH * chord, BOTH * most * v)
                 } else {
-                    (chord, self.twist * v)
+                    (chord, most * v)
                 };
                 let left = all - bend[1] * v * v;
                 if left <= 0.0 {
@@ -467,6 +547,9 @@ impl Net {
                 }
             };
             let mut u = widest(rows > 1);
+            if rows > 1 {
+                u = u.max(self.leaning(1, v, most, chord));
+            }
             if rows > 1 && u >= whole[0] {
                 u = widest(false);
             }
@@ -474,9 +557,19 @@ impl Net {
                 continue;
             }
             let columns = (whole[0] / u - 1e-9).ceil().max(1.0);
-            let corners = (columns + 1.0) * (rows + 1) as f64;
+            let inside = rows > 1 && columns > 1.0;
+            let mut corners = (columns + 1.0) * (rows + 1) as f64;
+            if inside && corners < MOST_CORNERS {
+                let lines = [columns, rows as f64].map(|n| n as usize);
+                for k in [0, 1] {
+                    let all = self.lines(k, lines[k], BOTH * chord);
+                    let own: usize = all.iter().map(|n| n - 1).sum();
+                    // Those of the outline have as many as the worst needs.
+                    corners = corners.min((own + 2 * (lines[0] + lines[1])) as f64);
+                }
+            }
             if corners < best.2 {
-                best = ([u, v], rows > 1 && columns > 1.0, corners);
+                best = ([u, v], inside, corners);
             }
             if rows as f64 > best.2 {
                 break;
@@ -500,18 +593,23 @@ impl Net {
     pub fn left(&self, across: f64, along: f64, all: f64) -> f64 {
         let bend = self.straight.map(|s| if s { 0.0 } else { 1.0 });
         let sides = bend[0] * across * across + bend[1] * along * along;
-        all - sides - BOTH * self.twist * across * along
+        all - sides - BOTH * self.twist() * across * along
     }
 
     /// How long a cell this wide may be.
     pub fn along(&self, across: f64, all: f64) -> f64 {
         let left = self.left(across, 0.0, all).max(0.25 * all);
-        let twist = BOTH * self.twist * across;
+        let twist = BOTH * self.twist() * across;
         if self.straight[1] {
             left / twist.max(1e-12)
         } else {
             2.0 * left / (twist + (twist * twist + 4.0 * left).sqrt())
         }
+    }
+
+    /// How many steps of one the surface has each way.
+    pub fn size_in_steps(&self) -> P2 {
+        [self.axes[0].end(), self.axes[1].end()]
     }
 
     /// A step of one, in mm.

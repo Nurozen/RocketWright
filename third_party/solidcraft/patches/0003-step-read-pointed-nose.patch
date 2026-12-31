@@ -1,0 +1,71 @@
+Read a pointed nose: a surface of revolution whose face reaches its axis.
+
+The reader keeps the arc of the profile on the face's side of the axis, and
+finds that side from the middle one of the face's boundary points. For an ogive
+nose written by OpenCascade that point can be the tip, which lies on the axis
+and has no side. The reader then falls back on the profile's point farthest
+from the axis. An ogive's circle has its centre beyond the axis, so that point
+is on the wrong side, and the face is refused ("a face whose boundary does not
+lie on its surface").
+
+Where the arc is then cut at the axis, its end is a rounding away from it. For
+some noses that is enough for the kernel's check to fail the solid ("Surface is
+close to singular at boundary - should be tightened to exactly singular").
+
+- The side comes from the boundary point farthest from the axis.
+- An end of the profile less than 1e-9 mm from the axis is put on it.
+
+diff --git a/solidcore/crates/solidcore-step/src/topology/swept.rs b/solidcore/crates/solidcore-step/src/topology/swept.rs
+index 4876f93..340c0bc 100644
+--- a/solidcore/crates/solidcore-step/src/topology/swept.rs
++++ b/solidcore/crates/solidcore-step/src/topology/swept.rs
+@@ -399,8 +399,10 @@ fn revolution_of(profile: &Curve, axis: &Axis1, ext: &Extent, tube: Option<(f64,
+             let ts: Vec<f64> = ext.points.iter().filter_map(|q| param(*q)).collect();
+             let seam: Vec<f64> = ext.seam.iter().filter_map(|q| param(*q)).collect();
+             let walks: Vec<Vec<f64>> = ext.walks.iter().map(|w| w.iter().filter_map(|q| param(*q)).collect()).collect();
+-            // The profile's side of the axis where the face is.
+-            let mid = ts.get(ts.len() / 2).copied().ok_or("a face without boundary points")?;
++            // The profile's side of the axis where the face is, by the boundary point farthest
++            // from the axis: one on the axis (a nose's tip) has no side.
++            let off_axis = |t: f64| probe(t).map_or(0.0, |q| radial(q).len());
++            let mid = ts.iter().copied().max_by(|a, b| off_axis(*a).total_cmp(&off_axis(*b))).ok_or("a face without boundary points")?;
+             let e = probe(mid).map(radial).and_then(|r| r.normalized()).unwrap_or(e);
+             // A trimmed profile is the file's range of its basis exactly; otherwise the face's
+             // reach along it.
+@@ -434,7 +436,35 @@ fn revolution_of(profile: &Curve, axis: &Axis1, ext: &Extent, tube: Option<(f64,
+             }
+         }
+     };
+-    Ok(revolved(curve, o, k))
++    Ok(revolved(on_axis(curve, o, k), o, k))
++}
++
++/// `curve`, each end of it that lies a rounding away from the axis put on it: turned about the
++/// axis that end is then one point, not a circle too small to be told from one, which the kernel's
++/// check refuses ("close to singular at boundary - should be tightened to exactly singular").
++fn on_axis(mut curve: BCurve, o: Vec3, k: Vec3) -> BCurve {
++    let foot = |at: Vec3| Some(o + k * (at - o).dot(k)).filter(|foot| at.dist(*foot) < 1e-9);
++    match &mut curve {
++        BCurve::RationalSpline { homogeneous, .. } => {
++            for end in [0, homogeneous.len().saturating_sub(1)] {
++                let Some(point) = homogeneous.get_mut(end) else { continue };
++                let [x, y, z, w] = *point;
++                if let Some(q) = foot(Vec3::new(x / w, y / w, z / w)) {
++                    *point = [q.x * w, q.y * w, q.z * w, w];
++                }
++            }
++        }
++        BCurve::Spline { points, .. } => {
++            for end in [0, points.len().saturating_sub(1)] {
++                let Some(point) = points.get_mut(end) else { continue };
++                if let Some(q) = foot(v3(*point)) {
++                    *point = p3(q);
++                }
++            }
++        }
++        _ => {}
++    }
++    curve
+ }
+ 
+ /// An exact profile turned about the axis through `o` along the unit `k`: u the angle, v the

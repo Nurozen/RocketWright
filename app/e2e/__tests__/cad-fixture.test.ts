@@ -134,7 +134,7 @@ describe("the pin evidence", () => {
   });
   it("is the same with other timings or another worker, and not the same with anything else changed", () => {
     const now = had();
-    now.timings = { rebuilds: 1, rebuild_ms: { led: { fastest: 1, median: 9e9 } } };
+    now.timings = { ...now.timings, rebuilds: 1, rebuild_ms: { led: { fastest: 1, median: 9e9 } }, rebuild_cpu: {} };
     expect(evidenceProblems(had(), now)).toEqual([]);
     const changed = (change: (e: Evidence) => void) => {
       const e = had();

@@ -72,11 +72,11 @@ endef
 
 .PHONY: help env-check check check-fast check-rust check-ts check-cea schema schema-check merge-gate audit docs-check test-gpu \
 	e2e wasm dev bombadil bombadil-replay bombadil-campaign parity cea-tables cea-data seed-fixture \
-	bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
+	bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence cad-sync-gate bar-live bar-b2-live kit package bin-plain bin-doubles bin-step vendor-lecturn
 
 help:
-	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity cad-worker cad-test cad-e2e"
-	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence bar-live bar-b2-live kit package vendor-lecturn"
+	@echo "targets: env-check check check-fast check-cea schema schema-check merge-gate audit docs-check e2e wasm test-gpu dev bombadil parity cad-worker cad-test cad-e2e cad-bench"
+	@echo "         cea-tables cea-data seed-fixture bar bar-visual bar-parity bar-agent bar-cad bar-cad-live bar-cad-check cad-pin-evidence cad-sync-gate bar-live bar-b2-live kit package vendor-lecturn"
 
 env-check:
 	@scripts/env-check.sh
@@ -203,11 +203,13 @@ occt:
 #               the kernel cad-worker built is used and not compiled again
 #               (scripts/cad/test.sh)
 #   cad-e2e     the part commands of the plain CLI on the real worker
+#   cad-bench   the time budgets of custom parts on this machine, as a table; never a
+#               gate. Builds the CLI as it ships (target/release). ONLY=open RUNS=5
 #   FORCE=1                     fetch again
 #   RW_SOLIDCRAFT_GIT=<url>     fetch from a mirror or a local clone
 RW_CAD_TARGET = $(abspath $(or $(CARGO_TARGET_DIR),cad/target))
 RW_CAD_WORKER_BIN = $(RW_CAD_TARGET)/release/rw-cad-worker
-.PHONY: cad-fetch cad-worker cad-test cad-e2e
+.PHONY: cad-fetch cad-worker cad-test cad-e2e cad-bench
 cad-fetch:
 	$(if $(FORCE),FORCE=1) scripts/cad/fetch.sh
 
@@ -225,7 +227,12 @@ cad-test: cad-fetch
 
 cad-e2e: bin-plain cad-worker
 	RW_BIN="$(RW_PLAIN_BIN)" scripts/cad/real-worker.py
-	RW_CAD_WORKER="$(RW_CAD_WORKER_BIN)" $(CARGO) test -p rw-project --lib -- session::parts::tests::real
+	RW_CAD_WORKER="$(RW_CAD_WORKER_BIN)" $(CARGO) test -p rw-project --lib -- session::parts::tests::real session::parts::tests::reference
+
+cad-bench: cad-worker
+	$(CARGO) build --release --locked -p rw-cli --bin rocketwright
+	RW_BIN="$(abspath $(or $(CARGO_TARGET_DIR),target))/release/rocketwright" RW_CAD_WORKER="$(RW_CAD_WORKER_BIN)" \
+	  scripts/cad/bench.py $(if $(ONLY),--only "$(ONLY)",) $(if $(RUNS),--runs "$(RUNS)",)
 
 # Shell tests of the scripts that act on folders outside target/: build-occt.sh
 # never replaces a folder it did not make, and an install path with spaces works;
@@ -480,6 +487,8 @@ bar-agent:
 #   bar-cad-check    what needs no worker: generated cases and fixtures, leaks of held-out tasks
 #   cad-pin-evidence what the pinned kernel makes of each fixture part, into tests/bar/cad/pins/<tag>.json;
 #                    needs a CAD worker with a kernel; CHECK=1 compares and writes nothing
+#   cad-sync-gate    is the product whole at the kernel PIN names (docs/dev/cad-kernel-sync.md): builds it and
+#                    runs every check there is, half an hour or more. ONLY=<line>,<line>  AGAINST=<tag>  OUT=<dir>
 #   both runs: ONLY=<id>,<id>  OUT=<dir>  RW_SIDECAR_BIN=<rocketwright> instead of building one
 cad_loop = RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-loop.ts $(if $(ONLY),--only "$(ONLY)",) $(if $(OUT),--out "$(OUT)",)
 bar-cad:
@@ -498,6 +507,9 @@ bar-cad-check:
 cad-pin-evidence:
 	@[ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain
 	RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-pins.ts $(if $(CHECK),--check,)
+cad-sync-gate:
+	@[ -n "$$RW_SIDECAR_BIN" ] || $(MAKE) -s bin-plain cad-worker
+	RW_SIDECAR_BIN="$${RW_SIDECAR_BIN:-$(RW_PLAIN_BIN)}" node scripts/bar/cad-sync-gate.ts $(if $(ONLY),--only "$(ONLY)",) $(if $(AGAINST),--against "$(AGAINST)",) $(if $(OUT),--out "$(OUT)",)
 # B4(b) live smoke (M1.18 harness, M5.6 driver): non-gating until Q2; a no-op
 # unless RW_LIVE=1 (network + your provider CLI's login). Never in `make check`.
 # With RW_LIVE=1: builds rw-wasm, the web bundle, and the plain CLI

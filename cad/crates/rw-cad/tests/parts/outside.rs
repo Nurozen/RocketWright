@@ -409,3 +409,24 @@ fn a_fin_s_whole_outline_is_drawn_into_a_sketch() {
         assert_eq!(failure(&edge_on, "f1").code, Code::ReferenceLost);
     });
 }
+
+/// Two noses OpenCascade wrote: faces of revolution that come to a point on
+/// their axis (patch 0003 of the kernel). The volumes are worked out by hand.
+#[test]
+fn a_pointed_nose_from_another_program_is_read() {
+    let thin =
+        include_str!("../../../../../crates/rw-project/src/session/parts/tests/data/occ-nose.step");
+    let with_shoulder = include_str!(
+        "../../../../../crates/rw-project/src/session/parts/tests/data/occ-nose-with-shoulder.step"
+    );
+    deep(move || {
+        for (file, volume, most) in [
+            (thin, 10_198.978_9, 1e-6),
+            (with_shoulder, 110_002.410_9, 1e-9),
+        ] {
+            let read = of_file(file.as_bytes()).unwrap().read;
+            assert_eq!(read.bodies.len(), 1);
+            assert!((read.volume / volume - 1.0).abs() < most, "{read:?}");
+        }
+    });
+}

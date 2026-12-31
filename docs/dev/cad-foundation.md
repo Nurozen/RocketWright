@@ -1,0 +1,133 @@
+# What the CAD kernel costs, and how fast it is
+
+Custom parts are built by SolidCraft's kernel, SolidCore v0.77.0, compiled into a
+program of its own, `rw-cad-worker`. This page has what that adds to a build, to
+the download and to memory, whether its files are the same from one run to the
+next, and how the time budgets of the parts stand. Every number is a report.
+None is a gate.
+
+`make cad-bench` measures again what is not a build time. Rewrite the numbers
+here when the pin moves.
+
+The Mac is an Apple M4 with 10 cores and 24 GB, macOS 26.2 (25C56). The Linux
+machine is GitHub's `ubuntu-24.04` runner on x86_64, 4 cores. The Mac was shared
+with other builds: where the clock matters, the load is given.
+
+## Building it
+
+| | macOS arm64 | Linux x86_64 |
+| --- | --- | --- |
+| Kernel and worker from nothing | 42 min 47 s on GitHub's `macos-15` | 14 min 33 s |
+| A patch to one kernel crate | 18 to 23 min on the M4 | not measured |
+| A change to `cad/` only | about 20 min on the M4 | 9 min 37 s |
+| Nothing changed, `cad/target` from CI's cache | 6 min 1 s | about 3 min |
+
+From nothing on the M4 it took 3 h 20 min, at a load of 100 to 300. That says
+nothing of the machine. Most of a rebuild is one link: the kernel's code is
+generated for the worker then (4,068 s of processor time in 18 minutes).
+Everything outside `cad/` is built without the kernel and takes as long as before.
+
+## The download
+
+Without symbols, in bytes.
+
+| | macOS arm64 | Linux x86_64 |
+| --- | --- | --- |
+| CLI before custom parts (`e7ab7e1f`) | 45,038,392 | 50,845,704 |
+| CLI with them (`e2b87bb0`) | 53,835,640 | 60,717,448 |
+| The worker beside it | 167,275,560 | not measured |
+
+The kernel is not in the CLI. What it grew by is ours: the documents, the
+session, the tools and the help. The worker's file is 209,753,104 bytes on
+macOS and 257,155,320 on Linux with its symbols.
+
+## Memory
+
+On the M4 the worker has 50 MB after one rebuild of the gold sled, 197 MB after
+twenty and 290 MB after 160, each with a new length. The step from 40 rebuilds
+to 160 is 0.7 MB each: slow growth that nobody has looked into. A worker over
+its limit is replaced by a fresh one between two requests. The CLI with the
+project open has 28 MB. Linux: not measured.
+
+## The same bytes
+
+On one machine, two processes with nothing kept from each other write the same
+bytes for all five gold parts (the LED, the light strip, the carrier and the
+sled as STEP and STL, the light assembly as STEP). On macOS the digests begin:
+
+| Part | STEP | STL |
+| --- | --- | --- |
+| LED | `e2d02cf59a65eef8` | `cf176619dcafe531` |
+| Light strip | `8f2bb7bb5bc296a1` | `6d72b96de5a49514` |
+| Carrier | `b7098445ccaeab06` | `619e6fe613bda1ee` |
+| Sled | `962a282cf2fd52da` | `4805b8d51680d201` |
+| Light assembly | `bf465e7cb003266c` | |
+
+Whether Linux writes the same ones is not known yet. The numbers agree: the
+kernel's tests hold both systems to the same volumes, boxes and names.
+
+The `cad` job runs `scripts/cad/bench.py --only size,memory,bytes` on both
+systems and puts the answers in its summary. The three Linux gaps above are
+filled from the first run that has the step.
+
+## STEP without OpenCascade
+
+A component that is not a custom part goes into a STEP file through OpenCascade
+(the `step` feature). The same shapes can be lowered for this kernel
+(`rw_solid::brep::lower`). The ten reference solids of the component export were
+built that way and written by SolidCore, and OpenCascade 8.0.1 read them back. Ten
+of ten pass: valid, closed, one solid, no edge with more than two faces, sizes
+within 0.0001 mm.
+
+| Solid | Volume, mm³ | Off the reference | Faces (reference) | Bytes (reference) |
+| --- | --- | --- | --- | --- |
+| `boattail` | 36,049.7757 | 0 | 4 (4) | 8,500 (9,274) |
+| `body-with-tab-slots` | 143,684.4135 | 0 | 16 (16) | 46,015 (70,574) |
+| `button-on-tube` | 145,388.4723 | 7e-10 | 10 (10) | 41,513 (41,105) |
+| `fin-airfoil` | 23,018.7053 | -4e-6 | 4 (5) | 12,531 (19,438) |
+| `fin-can-merged` | 196,247.1690 | 0 | 46 (46) | 99,583 (150,051) |
+| `fin-with-tab` | 17,520.0000 | 0 | 10 (10) | 19,131 (29,530) |
+| `nose` | 110,002.4109 | 0 | 7 (7) | 18,553 (15,246) |
+| `ring-tangent-hole` | 33,910.3511 | 0 | 6 (6) | 13,463 (18,050) |
+| `ring-with-vent-holes` | 30,253.5373 | 0 | 7 (7) | 19,222 (24,179) |
+| `tube-flush-cut` | 144,564.2259 | 0 | 7 (7) | 19,372 (26,027) |
+
+Two differ in kind. The ogive of the nose is a B-spline surface and not a surface
+of revolution, and the airfoil is one B-spline face where the reference has two.
+The kernel also reads the ten files OpenCascade wrote, the nose with
+[a patch](cad-upstream-gaps.md#a-pointed-nose-in-a-step-file-is-not-read). The
+test `the_kernel_makes_the_reference_solids_of_the_step_export` repeats it.
+
+Leaving OpenCascade out would take 12,358,016 bytes from the CLI on macOS and
+14,327,680 on Linux, about a fifth of it. What it would cost is that an
+export of the rocket then needs the worker.
+
+## The time budgets
+
+R11 of the specification. Measured with `make cad-bench` on the M4 with the
+release build, at a load of 4 to 5. Times are the middle of the runs and the
+worst, in ms; the processor's time is the CLI's and the worker's.
+
+| Budget | Clock | Worst | Processor | Allowed |
+| --- | --- | --- | --- | --- |
+| R11.1 Dragging a corner, 220 entities and 140 constraints, 95th percentile | 4.1 | 8.0 | | 33 |
+| R11.1 Dragging what all of them share | 3.9 | 10.2 | | 33 |
+| R11.2 The gold sled after one parameter | 403 | 432 | 38 + 460 | 1,500 |
+| R11.5 Ten operations on the sled in one call | 598 | 752 | 47 + 676 | 5,000 |
+| R11.6 Opening a rocket without parts | 24 | 37 | 18 | |
+| R11.6 With ten custom parts, opened before | 198 | 266 | 194 + 102 | 3,024 |
+| R11.6 With ten, a fresh clone | 2,037 | 2,607 | 198 + 2,954 | 3,024 |
+| R11.6 With ten, without their locks | 3,233 | 3,233 | 734 + 2,802 | |
+
+R11.1 is the solver in the worker, by the test `the_frame_rate_of_a_drag`: 600
+frames each, without the page's drawing. At a load of 15 to 28 it was 17.3 ms at
+most. R11.3 (hovering) and R11.4 (orbiting) are the page's and are not here. R11.2
+and R11.5 end when the mesh file is on the disk and read.
+
+A clone has the locks of its parts, so the rocket is right at once, and nothing
+they are drawn from. The filler has the missing meshes made before it looks at
+the solids, starting from the last part, while whoever opened the project has
+them made from the first by the other worker. Without that the two workers built
+the same parts twice (7.5 s at a load of 24 to 33, with 7.4 s of the worker's
+time). Parts without a lock are built one after another; that happens once, for
+whoever commits the lock.

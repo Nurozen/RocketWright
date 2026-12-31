@@ -443,7 +443,7 @@ fn spline_surfaces_follow_the_tolerance() {
         let wing = vec![outline, extrude("f2", "f1", "new_body", 80.0)];
 
         for (what, parts, most) in [
-            ("a square to a circle", round, [2_000, 7_500]),
+            ("a square to a circle", round, [1_000, 3_600]),
             ("a barrel", barrel, [3_600, 14_000]),
             ("a wing", wing, [350, 450]),
         ] {

@@ -432,7 +432,10 @@ caller has to know beyond the types.
   kernel's mesher keeps a grid off a round face: planes, cylinders, cones, balls
   and rings from their own numbers whatever feature made them (a loft between two
   circles is a spline to the kernel and a cone here), splines in coordinates that
-  count facets. Nothing is divided along a straight direction. The volume is right
+  count facets, where a face that twists, as a square drawn into a circle does,
+  has its corners close together only where it twists, and each cell is cut along
+  the diagonal that is nearer to the surface. Nothing is divided along a straight
+  direction. The volume is right
   to 0.09 % at 0.02 mm, for which a round wall is cut finer than `chord` alone
   asks; on a face that curves both ways the corners inside are moved off the
   surface instead, by less than `chord`, so that the facets are as much outside as

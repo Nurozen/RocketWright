@@ -95,6 +95,8 @@ pub(super) struct Parts {
     ticket: Option<Box<BuildTicket>>,
     /// The row key of what the filler has with the kernel.
     building: Option<String>,
+    /// The builds the filler has had drawn, each once ([`fill`]).
+    drawn: BTreeSet<String>,
     /// What this kernel makes of a part another one built, where the two do
     /// not agree, by the row key both have.
     differs: BTreeMap<String, Rebuilt>,
@@ -110,6 +112,7 @@ impl Parts {
             missing: Missing::Leave,
             ticket: None,
             building: None,
+            drawn: BTreeSet::new(),
             differs: BTreeMap::new(),
             answer: None,
             sketch: None,

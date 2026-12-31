@@ -14,6 +14,7 @@ mod pictures;
 mod place;
 mod placed;
 mod real;
+mod reference;
 mod rocket;
 mod shapes;
 mod sketch;
@@ -40,6 +41,7 @@ use serde_json::json;
 use quiet::quiet;
 
 use super::super::{SessionOptions, SyncOutcome};
+use super::fill::Job;
 use super::*;
 use crate::cad::{CadAnswer, CadRequest};
 use crate::journal::{Point, on_point};
@@ -1041,4 +1043,80 @@ fn the_filler_builds_what_the_watcher_brings() {
     drop(s);
     filler._thread.join().unwrap();
     assert!(!Path::new(&d.path().join(crate::journal::JOURNAL)).exists());
+}
+
+fn drawn(part: &str) -> Command {
+    Command::PartGet(rw_api::PartGetIn {
+        part: part.into(),
+        meshes: true,
+        ..Default::default()
+    })
+}
+
+/// Three parts that are built, as a clone has them: their rows, and nothing the
+/// program keeps for itself.
+fn a_clone(tag: &str) -> (TempDir, Arc<Fake>, Session) {
+    let parts = [("a", "10 mm"), ("b", "20 mm"), ("c", "30 mm")];
+    let (d, _, s) = project(tag, &parts.map(|(id, length)| (id, plain(length))));
+    drop(s);
+    std::fs::remove_dir_all(d.path().join(".rw")).unwrap();
+    let cad = Fake::new();
+    let s = open_with(&d, &cad);
+    (d, cad, s)
+}
+
+#[test]
+fn the_filler_makes_what_a_clone_is_drawn_from_once_and_from_the_last_part_on() {
+    let (d, cad, mut s) = a_clone("pl-clone");
+    let next = |s: &mut Session| match s.next_drawing() {
+        Some(Job::Draw(d)) => Some((d.request.part.id.clone(), d.request.key.clone())),
+        _ => None,
+    };
+    let (last, key) = next(&mut s).unwrap();
+    assert_eq!(last, "c");
+    // One that somebody else has with a worker is theirs.
+    s.parts.drawn.clear();
+    let cache = s.parts.cache.clone();
+    let making = cache.making(&key);
+    assert_eq!(next(&mut s).unwrap().0, "b");
+    drop(making);
+    s.parts.drawn.clear();
+
+    let s = shared(s);
+    let filler = PartFiller::start(&s).unwrap();
+    let there = |id: &str| {
+        let s = lock(&s);
+        let row = s.model.parts[id].row.as_ref();
+        let key = row.map(|r| parts::build_key(&r.key, "pin-1"));
+        let built = key.and_then(|k| s.parts.cache.get(&k));
+        built.is_some_and(|b| s.parts.cache.meshes.has_all(&b.meshes))
+    };
+    assert!(wait_until(60_000, || there("a")));
+    assert_eq!(cad.asked(), ["c", "b", "a"]);
+
+    // Files that go later are made for whoever asks for them.
+    std::fs::remove_dir_all(d.path().join(crate::cad::MESH_CACHE)).unwrap();
+    write(&d, &file("a"), &plain("11 mm"));
+    lock(&s).sync_from_disk(Origin::Watcher).unwrap();
+    assert!(wait_until(60_000, || there("a")));
+    drop(s);
+    filler._thread.join().unwrap();
+    assert_eq!(cad.asked(), ["a"]);
+}
+
+#[test]
+fn two_who_want_the_same_meshes_have_them_made_once() {
+    let (_d, cad, s) = a_clone("pl-once");
+    let s = shared(s);
+    let (other, second) = (s.clone(), Arc::new(Mutex::new(None)));
+    let begun = second.clone();
+    cad.once(move || {
+        let asks = std::thread::spawn(move || execute_shared(&other, &drawn("a"), &ctx()));
+        *begun.lock().unwrap() = Some(asks);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    });
+    execute_shared(&s, &drawn("a"), &ctx()).unwrap();
+    let second = second.lock().unwrap().take().unwrap();
+    second.join().unwrap().unwrap();
+    assert_eq!(cad.asked(), ["a"]);
 }

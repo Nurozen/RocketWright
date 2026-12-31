@@ -5,10 +5,13 @@
  *
  * For each part document (one entry for all copies of it) the file has the
  * numbers, how many bodies and faces there are, and every name something can be
- * referred to by. Beside them it has the worker's size, and under `timings`,
- * which no comparison looks at, how long a rebuild takes: a length is
- * changed a little, each time to a value that was not built before, in a
- * project that is open, so the worker is running and warm.
+ * referred to by; and the part locks of the fixture projects, which another
+ * version finds in a project this one saved. Beside them it has the worker's
+ * size, and under `timings` how long a rebuild takes: a length is changed a
+ * little, each time to a value that was not built before, in a project that is
+ * open, so the worker is running and warm. `rebuild_ms` is by the clock and for
+ * people; `rebuild_cpu` is what the worker's process cost, which
+ * cad-sync-gate.ts compares. `--check` looks at neither.
  *
  *   node scripts/bar/cad-pins.ts --rw <rocketwright>            writes the file; needs a worker with a kernel
  *   ... --check [--rw <rocketwright>]                           nothing written; exit 1 on a difference.
@@ -18,12 +21,13 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpus, loadavg } from "node:os";
 import { basename, join, relative, resolve } from "node:path";
 import { REPO_ROOT } from "../../app/e2e/bar/paths.ts";
 import { differences } from "../fixtures/night-launch-lit.ts";
 import { makeProject, namesOf, workerHere, type Named } from "../fixtures/night-launch-parts.ts";
 
-const PINS = join(REPO_ROOT, "tests/bar/cad/pins");
+export const PINS = join(REPO_ROOT, "tests/bar/cad/pins");
 /** One density for every part, so that a mass is a number of the part's alone: PETG, kg/m^3. */
 const DENSITY = 1270;
 const REBUILDS = 6;
@@ -45,13 +49,44 @@ export interface Entry {
   shared_names: string[];
 }
 
+/** The least of several rebuilds: what else the machine does only ever adds. */
+export interface Work {
+  cpu_ms: number;
+  /** Of the processor, where the system counts them; they hardly depend on the load. */
+  instructions: number | null;
+}
+
+/** Where and how busy: a time from another processor says nothing, and one from a busy machine is too long. */
+export interface Machine {
+  platform: string;
+  processor: string;
+  cores: number;
+  /** The load average over the last minute, at the end. */
+  load: number;
+  loaded: boolean;
+}
+
 export interface Evidence {
   about: string;
   kernel_pin: string;
   density_kg_m3: number;
   documents: Record<string, Entry>;
+  /** The lines of each part lock under fixtures/. */
+  locks: Record<string, string[]>;
   worker: { platform: string; bytes: number };
-  timings: { rebuilds: number; rebuild_ms: Record<string, { fastest: number; median: number }> };
+  timings: { machine: Machine; rebuilds: number; rebuild_ms: Record<string, { fastest: number; median: number }>; rebuild_cpu: Record<string, Work> };
+}
+
+export function machine(): Machine {
+  const all = cpus();
+  const load = Math.round(loadavg()[0]! * 10) / 10;
+  return { platform: `${process.platform}-${process.arch}`, processor: all[0]?.model ?? "unknown", cores: all.length, load, loaded: load > all.length / 2 };
+}
+
+/** The part locks of the fixture projects, by file. */
+export function locks(root = REPO_ROOT): Record<string, string[]> {
+  const files = readdirSync(join(root, "fixtures"), { recursive: true, encoding: "utf8" }).filter((p) => p.endsWith("/parts/parts.lock.toml") && !p.includes(".rw/"));
+  return Object.fromEntries(files.sort().map((f) => [`fixtures/${f}`, readFileSync(join(root, "fixtures", f), "utf8").split("\n")]));
 }
 
 /** The part documents under `root`'s fixtures. Two different ones of one id are told apart by their folder. */
@@ -70,9 +105,9 @@ export function documents(root = REPO_ROOT): Record<string, Doc> {
   return Object.fromEntries(all.map((d): [string, Doc] => [key(d), d]).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 
-function rwJson<T>(rw: string, args: readonly string[]): T {
+export function rwJson<T>(rw: string, args: readonly string[], fine: readonly number[] = [0]): T {
   const r = spawnSync(rw, args, { encoding: "utf8", maxBuffer: 1 << 28 });
-  if (r.status !== 0) throw new Error(`rw ${args.join(" ")}: ${r.stderr || r.stdout || String(r.error)}`);
+  if (!fine.includes(r.status ?? -1)) throw new Error(`rw ${args.join(" ")}: ${r.stderr || r.stdout || String(r.error)}`);
   return JSON.parse(r.stdout) as T;
 }
 
@@ -83,8 +118,24 @@ export function sortedNames(all: readonly Named[]): Pick<Entry, "names" | "share
   return { names, shared_names: all.filter((n) => !n.exact).map((n) => `${n.kind} ${n.label}`).sort() };
 }
 
-/** Milliseconds of each rebuild of a part in an open project. The first, which starts the worker, is left out. */
-async function rebuilds(rw: string, project: string, id: string): Promise<number[]> {
+/** What the CAD worker that `parent` started has cost so far. */
+function workSoFar(parent: number): Work {
+  const ps = spawnSync("ps", ["-axo", "pid=,ppid=,comm="], { encoding: "utf8" });
+  const mine = ps.stdout.split("\n").map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m) => m && Number(m[2]) === parent && m[3]!.includes("rw-cad-worker"));
+  if (mine.length !== 1) throw new Error(`the open project has ${mine.length} CAD workers, not 1`);
+  const r = spawnSync("python3", [join(REPO_ROOT, "scripts/bar/cpu_work.py"), mine[0]![1]!], { encoding: "utf8" });
+  if (r.status !== 0) throw new Error(r.stderr || String(r.error));
+  return JSON.parse(r.stdout) as Work;
+}
+
+/** The least of each. */
+export const least = (all: readonly Work[]): Work => ({
+  cpu_ms: Math.round(Math.min(...all.map((w) => w.cpu_ms))),
+  instructions: all.some((w) => w.instructions === null) ? null : Math.min(...all.map((w) => w.instructions!)),
+});
+
+/** Each rebuild of a part in an open project, by the clock and by the worker's work. The first, which starts the worker, is left out. */
+export async function rebuilds(rw: string, project: string, id: string, count = REBUILDS): Promise<(Work & { ms: number })[]> {
   const { params } = rwJson<{ params: { name: string; resolved: number; kind?: string }[] }>(rw, ["-C", project, "part", "get", id, "--json"]);
   const p = params.find((q) => q.kind === "length");
   if (!p) throw new Error(`${id} has no length to change, so its rebuild cannot be timed`);
@@ -94,17 +145,21 @@ async function rebuilds(rw: string, project: string, id: string): Promise<number
   try {
     const socket = join(project, ".rw/sidecar.sock");
     for (let n = 0; !statSync(socket, { throwIfNoEntry: false }); n++) {
-      if (n > 200) throw new Error(`${id}: the project did not open`);
+      if (n > 1200) throw new Error(`${id}: the project did not open`);
       await new Promise((r) => setTimeout(r, 50));
     }
-    const took: number[] = [];
-    for (let n = 0; n <= REBUILDS; n++) {
+    const took: (Work & { ms: number })[] = [];
+    let before: Work = { cpu_ms: 0, instructions: 0 };
+    for (let n = 0; n <= count; n++) {
       const value = `${(p.resolved + 0.1 * (n + 1)).toFixed(3)} mm`;
       const from = performance.now();
       rwJson(rw, ["-C", project, "part", "edit", id, JSON.stringify([{ op: "set_param", name: p.name, value }]), "--json"]);
-      took.push(performance.now() - from);
+      const ms = Math.round(performance.now() - from);
+      const now = workSoFar(open.pid!);
+      took.push({ ms, cpu_ms: now.cpu_ms - before.cpu_ms, instructions: now.instructions === null ? null : now.instructions - before.instructions! });
+      before = now;
     }
-    return took.slice(1).map((ms) => Math.round(ms));
+    return took.slice(1);
   } finally {
     open.stdin.end();
     await closed;
@@ -120,8 +175,9 @@ export async function evidence(rw: string, timed = true): Promise<Evidence> {
     kernel_pin: doctor.handshake.kernel_pin,
     density_kg_m3: DENSITY,
     documents: {},
+    locks: locks(),
     worker: { platform: `${process.platform}-${process.arch}`, bytes: statSync(doctor.worker).size },
-    timings: { rebuilds: REBUILDS, rebuild_ms: {} },
+    timings: { machine: machine(), rebuilds: REBUILDS, rebuild_ms: {}, rebuild_cpu: {} },
   };
   const tmp = mkdtempSync("/tmp/rw-pins-");
   try {
@@ -140,9 +196,12 @@ export async function evidence(rw: string, timed = true): Promise<Evidence> {
         ...sortedNames(all),
       };
       if (!timed) continue;
-      const took = (await rebuilds(rw, project, id)).sort((a, b) => a - b);
+      const all_took = await rebuilds(rw, project, id);
+      const took = all_took.map((t) => t.ms).sort((a, b) => a - b);
       out.timings.rebuild_ms[key] = { fastest: took[0]!, median: took[took.length >> 1]! };
+      out.timings.rebuild_cpu[key] = least(all_took);
     }
+    out.timings.machine = machine();
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -155,10 +214,10 @@ export function evidenceProblems(had: Evidence, now: Evidence): string[] {
   return differences(kept(had), kept(now));
 }
 
-/** The committed file has every part document as it is now, and no other. */
-export function staleProblems(had: Evidence, now: Record<string, Doc>): string[] {
+/** The committed file has every part document as it is now, and no other; and every part lock. */
+export function staleProblems(had: Evidence, now: Record<string, Doc>, locked?: Record<string, string[]>): string[] {
   const of = (d: Record<string, { files: string[]; sha256: string }>) => Object.fromEntries(Object.entries(d).map(([k, { files, sha256 }]) => [k, { files, sha256 }]));
-  return differences(of(had.documents), of(now));
+  return [...differences(of(had.documents), of(now)), ...(locked ? differences(had.locks, locked, "locks") : [])];
 }
 
 /** The kernel this checkout is pinned to (`third_party/solidcraft/PIN`), and its file. */
@@ -185,7 +244,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   if (!existsSync(file)) throw new Error(`${name} is not there: run make cad-pin-evidence`);
   const had = JSON.parse(readFileSync(file, "utf8")) as Evidence;
-  const problems = had.kernel_pin === pin ? staleProblems(had, documents()) : [`it is of ${had.kernel_pin}, and PIN has ${pin}`];
+  const problems = had.kernel_pin === pin ? staleProblems(had, documents(), locks()) : [`it is of ${had.kernel_pin}, and PIN has ${pin}`];
   const kernel = rw !== undefined && spawnSync(rw, ["cad", "doctor"], { stdio: "ignore" }).status === 0;
   if (kernel && !problems.length) {
     const now = await evidence(rw, false);

@@ -2,8 +2,8 @@
 """Judge every gold part (must pass) and every control (must fail on the named check).
 
 Run: judge.sh --selftest. The gold STL files and the controls are made first, in a temporary folder,
-by coarsen_meshes.py and control/make_controls.py, and a cone, a bend and a round rim by
-control/curved_shapes.py, each with a good mesh and one that is far too dense. Also rebuilds the parts from lit-rocket/brief.md there
+by coarsen_meshes.py and control/make_controls.py, and a cone, a bend, a round rim and a square drawn into a
+circle by control/curved_shapes.py, each with a good mesh and one that is far too dense. Also rebuilds the parts from lit-rocket/brief.md there
 with rebuild_from_brief.py, which shares nothing with the gold files, and judges those (must pass). Then
 the agent tasks: agent-tasks/build_shapes.py builds each T task and its edit (must pass judge_task.py)
 and four wrong ones (must fail), and the gold variants stand in for E01 to E03. E04 is tried on the gold

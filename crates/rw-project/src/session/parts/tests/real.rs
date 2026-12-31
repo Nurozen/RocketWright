@@ -13,14 +13,22 @@ use super::*;
 use crate::cad::{CadConfig, CadSupervisor, WORKER_ENV, doctor};
 use crate::testutil::copy_dir;
 
-/// A session with the kernel on `fixture`, all of its parts built. `None`
-/// without one.
-fn with_kernel(tag: &str, fixture: &str, more: &[(&str, &str)]) -> Option<(TempDir, Session)> {
+/// Whether there is a kernel to test with; says so when there is not.
+pub(super) fn kernel() -> bool {
     let named = std::env::var_os(WORKER_ENV);
     let found = named.map(|_| doctor(&CadSupervisor::new(CadConfig::default())));
     let kernel = found.and_then(|d| d.kernel);
-    if kernel.is_none_or(|k| k.solidcraft.ends_with("double")) {
+    let real = kernel.is_some_and(|k| !k.solidcraft.ends_with("double"));
+    if !real {
         println!("skipped: {WORKER_ENV} names no CAD worker with a kernel");
+    }
+    real
+}
+
+/// A session with the kernel on `fixture`, all of its parts built. `None`
+/// without one.
+fn with_kernel(tag: &str, fixture: &str, more: &[(&str, &str)]) -> Option<(TempDir, Session)> {
+    if !kernel() {
         return None;
     }
     let d = TempDir::new(tag);
@@ -808,23 +816,20 @@ fn an_imported_cylinder_stays_a_cylinder() {
     let no = import(&mut s, "junk.step", "junk").unwrap_err();
     println!("{}", no.message);
     assert_eq!(no.diagnostics[0].code, "RW-E079", "{no:?}");
-    // One that OpenCascade wrote, the nose of a rocket. A reader that has no way
-    // with its surface says so; one that has gives its solid.
+    // One that OpenCascade wrote: the pointed nose of a rocket.
     let nose = include_str!("data/occ-nose.step");
     std::fs::write(d.path().join("nose.step"), nose).unwrap();
-    let kept = match import(&mut s, "nose.step", "nose") {
-        Ok(Response::PartImportBody(r)) => {
-            assert!((r.max_mm[0] - r.min_mm[0]).max(r.max_mm[2] - r.min_mm[2]) > 149.0);
-            true
-        }
-        Ok(other) => panic!("{other:?}"),
-        Err(no) => {
-            println!("{}", no.message);
-            assert_eq!(no.diagnostics[0].code, "RW-E079", "{no:?}");
-            false
-        }
+    let r = match import(&mut s, "nose.step", "nose") {
+        Ok(Response::PartImportBody(r)) => r,
+        other => panic!("{other:?}"),
     };
-    assert_eq!(d.path().join("lib/bodies/nose.step").exists(), kept);
+    // Between two circles turned about the axis, 0.6 mm apart: worked out by hand.
+    assert!((r.volume_mm3 - 10_198.9789).abs() < 0.01, "{r:?}");
+    let size = [0, 1, 2].map(|k| r.max_mm[k] - r.min_mm[k]);
+    for (got, want) in size.into_iter().zip([54.0, 54.0, 150.0]) {
+        assert!((got - want).abs() < 1e-3, "{size:?}");
+    }
+    assert!(d.path().join("lib/bodies/nose.step").exists());
 }
 
 /// What the page and an agent do to a sketch, with the solver: drawn, trimmed,

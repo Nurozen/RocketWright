@@ -133,6 +133,7 @@ RW_LIVE=1 make bar-cad-live SET=brief ONLY=sled   # one part of it, alone and no
 node scripts/bar/cad-brief.ts --selftest          # wrong lit rockets, each found on its line; needs a kernel, half an hour
 make bar-cad-check                      # generated files and leaks; needs no worker
 make cad-pin-evidence                   # tests/bar/cad/pins/<tag>.json anew; CHECK=1 compares
+make cad-sync-gate                      # every check there is at this kernel pin: cad-kernel-sync.md
 ```
 
 **The worker decides what a run can say.** With a CAD worker that has the kernel (`RW_CAD_WORKER`, or beside the CLI)
