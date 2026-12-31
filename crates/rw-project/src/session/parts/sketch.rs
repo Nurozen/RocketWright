@@ -26,9 +26,10 @@ use serde_json::{Map, Value, json};
 
 use super::find::{Stop, Wrong, feature};
 use super::ops::{Draft, base, drawn_id, each_text, fields_of, no_item};
-use super::settle::asked;
+use super::settle::{asked, font_files};
 use super::{Session, SharedSession, Task, bad_answer, err, lock, with_hint};
-use crate::cad::{CadErrorCode, CadRequest, CadRole, CadService, api_error};
+use crate::cad::cache::PartCache;
+use crate::cad::{CadErrorCode, CadRole, CadService, api_error};
 
 /// What of a tool names nothing in the sketch.
 const NO_IDS: [&str; 3] = ["do", "shape", "name"];
@@ -53,16 +54,17 @@ pub fn part_sketch_shared(
     session: &SharedSession,
     i: &PartSketchIn,
 ) -> Result<PartSketchOut, ApiError> {
-    let (ask, cad) = {
+    let (ask, cad, cache) = {
         let mut s = lock(session);
         s.catch_up();
-        (s.sketch_asked(i)?, s.cad.clone())
+        (s.sketch_asked(i)?, s.cad.clone(), s.parts.cache.clone())
     };
-    solve(cad.as_ref(), ask, i)
+    solve(cad.as_ref(), &cache, ask, i)
 }
 
 fn solve(
     cad: &dyn CadService,
+    cache: &PartCache,
     mut ask: SolveSketch,
     i: &PartSketchIn,
 ) -> Result<PartSketchOut, ApiError> {
@@ -73,7 +75,7 @@ fn solve(
         to: d.to,
     });
     let frame = ask.drag.is_some();
-    let mut request = CadRequest::new(CadRole::Sketch, Call::SolveSketch(Box::new(ask)));
+    let mut request = cache.request(CadRole::Sketch, Call::SolveSketch(Box::new(ask)));
     // A frame nobody has begun on is of no use once there is a newer one.
     request.preview = frame;
     let answer = cad.call(request).map_err(|e| match e.code {
@@ -118,7 +120,7 @@ impl Session {
     pub(crate) fn part_sketch(&mut self, i: &PartSketchIn) -> Result<PartSketchOut, ApiError> {
         let ask = self.sketch_asked(i)?;
         let cad = self.cad.clone();
-        solve(cad.as_ref(), ask, i)
+        solve(cad.as_ref(), &self.parts.cache, ask, i)
     }
 
     /// What the worker is asked for `i`, but for its `drag`.
@@ -226,11 +228,14 @@ impl Session {
                 }))
             }
         };
+        let mut itself = doc.clone();
+        itself.features = vec![f.clone()];
         let ask = SolveSketch {
             feature: f.id.clone(),
             sketch: fields_of(f),
             values,
             part,
+            fonts: font_files(&self.store, [&itself].into_iter()),
             drag: None,
         };
         Ok((ask, came))

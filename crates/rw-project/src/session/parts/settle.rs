@@ -12,15 +12,15 @@ use rw_model::{PartFrame, PartRow, PartStatus};
 use rw_part::document::{PartDoc, QuantityKind, format, path_of};
 use rw_part::looks::land;
 use rw_part::worker::{
-    BuildPart, BuildShape, Call, ComponentShape, DeadlineClass, MadeWith, Output, PartBuilt,
-    PartSource, STAY, ShapeBuilt,
+    BodyFile, BuildPart, BuildShape, Call, ComponentShape, DeadlineClass, MadeWith, Output,
+    PartBuilt, PartSource, STAY, ShapeBuilt,
 };
 use rw_solid::tree::compose;
 
 use super::shapes::{self, Taken};
 use super::{refreshed, unavailable, used_parts};
 use crate::cad::cache::PartCache;
-use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService};
+use crate::cad::{CadError, CadErrorCode, CadRole, CadService};
 use crate::store::TomlStore;
 
 /// Significant digits of a volume, an area and an inertia in the lock.
@@ -58,7 +58,7 @@ impl Kernel<'_> {
         }
         let call = Call::BuildPart(Box::new(request));
         let answer = cad
-            .call(CadRequest::new(role, call).with_deadline(DeadlineClass::Call))
+            .call((self.cache.request(role, call)).with_deadline(DeadlineClass::Call))
             .and_then(|a| match a.output {
                 Output::PartBuilt(b) => {
                     self.cache.meshes.put(&b.meshes, &a.payload)?;
@@ -97,7 +97,7 @@ impl Kernel<'_> {
         let Some((cad, role)) = self.worker else {
             return Ok(None);
         };
-        match cad.call(CadRequest::new(role, call())) {
+        match cad.call(self.cache.request(role, call())) {
             Ok(a) => {
                 let output = Arc::new(a.output);
                 self.cache.tell(key, output.clone());
@@ -399,6 +399,8 @@ pub(super) fn request(
             }
         }
     }
+    let docs = made_with.iter().chain([&used.document]);
+    let docs = docs.filter_map(|p| store.part(p));
     // One that is not in the project fails the feature that names it, and so does
     // a component that has no solid. What the solids of the others are made from is
     // in `key` already ([`rw_model::parts`], the digest of a shape).
@@ -414,12 +416,23 @@ pub(super) fn request(
         },
         // A project keeps no body files yet; what names one is told it was not sent.
         bodies: Vec::new(),
+        fonts: font_files(store, docs),
     };
     Some(BuildPart {
         key: parts::build_key(key, pin),
         part: source(store, rocket, used)?.source,
         uses,
     })
+}
+
+/// The fonts of the project that the texts of `docs` name, each once.
+pub(super) fn font_files<'d>(
+    store: &TomlStore,
+    docs: impl Iterator<Item = &'d PartDoc>,
+) -> Vec<BodyFile> {
+    let names: BTreeSet<&str> = docs.flat_map(PartDoc::fonts).collect();
+    let fonts = names.into_iter().filter_map(|f| store.fonts().get(f));
+    fonts.map(|f| f.file.clone()).collect()
 }
 
 /// A part to send, and which of its numbers could not be worked out.

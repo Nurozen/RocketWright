@@ -23,10 +23,12 @@ use serde_json::{Map, Value};
 use super::{
     Answer, Axes, BodyFile, BodyMesh, BodyRead, BodyReport, BuildPart, CadError, CadErrorCode,
     Call, Candidate, CheckPlate, ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline,
-    FeatureReport, FeatureStatus, LostReference, MeasurePart, Measurement, Named, OutlineCurve,
-    OutlineFace, OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary,
-    PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target, ThreadReport,
+    FeatureReport, FeatureStatus, LostReference, MadeWith, MeasurePart, Measurement, Named,
+    OutlineCurve, OutlineFace, OutlineLoop, Output, PICK_MM, PartBuilt, PartExported, PartFormat,
+    PartSummary, PartWarning, PickPart, Picked, Plate, PlateCheck, Round, ShapeBuilt, Target,
+    ThreadReport,
 };
+use crate::document::sketch::{Geometry, SHIPPED_FONT};
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
 use rw_model::{PartFrame, PartNames};
@@ -119,6 +121,8 @@ fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
             }
             named.extend(made(f, i, &bodies[bodies.len() - 1]));
             report.thread = thread(f, i, &request.part.values).map(Box::new);
+        } else if let Some(font) = not_sent(f, &request.uses) {
+            fail("input", format!("the font file `{font}` was not sent"));
         } else if f.kind == FeatureKind::Sketch {
             report.sketch = sketch::built(f, i, &request.part.values).map(Box::new);
         }
@@ -225,6 +229,16 @@ fn made(f: &Feature, i: usize, body: &str) -> Vec<Named> {
         one(4, Edge, "seam", Some("line"), Some(2.0)),
         one(5, Vertex, "corner", None, None),
     ]
+}
+
+/// A font that a text of `f` names and that is not there.
+fn not_sent<'f>(f: &'f Feature, uses: &MadeWith) -> Option<&'f str> {
+    let entities = f.sketch.iter().flat_map(|s| &s.entities);
+    let mut fonts = entities.filter_map(|e| match &e.geometry {
+        Geometry::Text { font, .. } => Some(font.as_str()),
+        _ => None,
+    });
+    fonts.find(|font| *font != SHIPPED_FONT && !uses.fonts.iter().any(|f| f.id == *font))
 }
 
 /// A thread as its fields say it. The stand-in has no table of sizes, and takes

@@ -4,17 +4,18 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
+use rw_cad::fonts;
 use rw_cad::outside::{FromFile, Solids, of_file, of_part};
 use rw_cad::placed::{Placed, Scene, Source};
 use rw_cad::sketch::Outside;
 use rw_cad::{Built, Fault, Given, Status, build_with, result, typed};
 use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
 use rw_part::worker::{
-    Answer, ApplySketchTool, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, Call,
-    CheckPlate, CheckSolids, ComponentShape, ExportPart, ExportSolids, ExportedPart, FeatureReport,
-    FeatureStatus, MESH_CHORD_MM, MadeWith, MeasurePart, OutlineFace, Output, PartBuilt,
-    PartExported, PartFormat, PartSource, PartWarning, PickPart, Picked, ReadBody, SolidScene,
-    SolidSource, SolidsChecked, SolidsExported, SolveSketch, Target,
+    Answer, ApplySketchTool, BodyFile, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode,
+    Call, CheckPlate, CheckSolids, ComponentShape, ExportPart, ExportSolids, ExportedPart,
+    FeatureReport, FeatureStatus, MESH_CHORD_MM, MadeWith, MeasurePart, OutlineFace, Output,
+    PartBuilt, PartExported, PartFormat, PartSource, PartWarning, PickPart, Picked, ReadBody,
+    SolidScene, SolidSource, SolidsChecked, SolidsExported, SolveSketch, Target,
 };
 
 use crate::clock;
@@ -98,6 +99,11 @@ impl Parts {
     /// what names it.
     pub fn receive(&mut self, call: &Call, payload: &[u8]) -> Result<(), CadError> {
         let sent = call.split(payload)?;
+        let fonts = call.fonts();
+        let is_font = |digest: &str| fonts.iter().any(|f| f.digest == digest);
+        let (fonts, sent): (Vec<_>, Vec<_>) =
+            (sent.into_iter()).partition(|(f, _)| is_font(&f.digest));
+        fonts::keep(fonts.iter().map(|(f, bytes)| (f.digest.as_str(), *bytes)));
         let most = HELD.max(sent.len());
         for (file, bytes) in sent {
             let known = self.files.iter().position(|(d, _)| *d == file.digest);
@@ -136,6 +142,7 @@ impl Parts {
             });
             given.others.insert(b.id.clone(), solids);
         }
+        given.fonts = named(&uses.fonts);
         let most = HELD.max(uses.parts.len());
         for (i, source) in uses.parts.iter().enumerate() {
             if given.others.contains_key(&source.id) {
@@ -152,6 +159,7 @@ impl Parts {
                     parts: uses.parts[..i].to_vec(),
                     components: uses.components.clone(),
                     bodies: uses.bodies.clone(),
+                    fonts: uses.fonts.clone(),
                 },
             };
             let known = self.used.iter().position(|(r, _)| *r == request);
@@ -251,14 +259,19 @@ impl Parts {
 
     /// What a sketch takes from the part it is drawn on, when it does.
     fn around(&mut self, r: &SolveSketch) -> Result<Outside, CadError> {
+        let fonts = named(&r.fonts);
         if !sketch::looks_out(r)? {
-            return Ok(Outside::default());
+            return Ok(Outside {
+                fonts,
+                ..Outside::default()
+            });
         }
         let Some(part) = &r.part else {
             let what = "the part the sketch takes edges from was not sent";
             return Err(CadError::new(CadErrorCode::BadRequest, what));
         };
-        sketch::around(r, &self.part(part)?.built)
+        let seen = sketch::around(r, &self.part(part)?.built)?;
+        Ok(Outside { fonts, ..seen })
     }
 
     fn component(&mut self, shape: &ComponentShape) -> Source {
@@ -348,6 +361,13 @@ impl Parts {
         }
         Ok((Output::PartExported(PartExported { files }), bytes))
     }
+}
+
+/// The digests of files by what a document calls them.
+fn named(files: &[BodyFile]) -> BTreeMap<String, String> {
+    (files.iter())
+        .map(|f| (f.id.clone(), f.digest.clone()))
+        .collect()
 }
 
 fn read(source: &PartSource) -> Result<PartDoc, CadError> {

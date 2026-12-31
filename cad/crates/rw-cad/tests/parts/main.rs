@@ -19,7 +19,7 @@ mod tools;
 mod typed;
 
 use rw_cad::result::Listed;
-use rw_cad::{Built, Status, build, values};
+use rw_cad::{Built, Status, build, build_with, values};
 use rw_part::document::{PartDoc, RefKind, Reference};
 
 /// Runs `f` on a thread as deep as the kernel needs.

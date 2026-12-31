@@ -39,6 +39,9 @@ use crate::types::PartRow;
 pub const USES_PART: &str = "part:";
 /// How it spells a component of the rocket whose shape is used.
 pub const USES_COMPONENT: &str = "component:";
+/// How it spells a font file of the project, which is no source: the path, `#`
+/// and the digest of the file, or the path alone when there is no such file.
+pub const USES_FONT: &str = "font:";
 
 /// Significant digits of a number in a key.
 pub const KEY_DIGITS: usize = 12;

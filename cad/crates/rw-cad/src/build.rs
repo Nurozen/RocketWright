@@ -809,7 +809,10 @@ fn surroundings(
         frame = frame.flipped();
     }
     frame = frame.spun(f.number("turn"));
-    let mut outside = Outside::default();
+    let mut outside = Outside {
+        fonts: (scene.components.map(Components::fonts).cloned()).unwrap_or_default(),
+        ..Outside::default()
+    };
     each(&content.entities, |e| {
         if let Geometry::Projected { from } = &e.geometry {
             let seen = scene.project(from, &frame)?;

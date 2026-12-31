@@ -11,6 +11,7 @@
 //! lib/components/*.rw.toml component presets (`[c.<id>]`), searchable
 //! lib/materials/*.rw.toml  `[materials.<id>]`, merged into evaluation
 //! lib/motors/*.eng|*.rse   motor files, kept verbatim
+//! lib/fonts/*.ttf|*.otf    fonts that texts of custom parts are set in
 //! renders/ runs/ .rw/      outputs and state (never sources)
 //! artifacts/               agents' planning and scratch files (never sources)
 //! ```
@@ -36,6 +37,7 @@ pub const MANIFEST_JSON: &str = "rocketwright.json";
 pub const LIB_COMPONENTS: &str = "lib/components";
 pub const LIB_MATERIALS: &str = "lib/materials";
 pub const LIB_MOTORS: &str = "lib/motors";
+pub const LIB_FONTS: &str = "lib/fonts";
 
 /// Top-level directories that never hold sources.
 const OUTPUT_DIRS: [&str; 6] = [
@@ -178,6 +180,7 @@ pub fn is_lib_file(rel: &str) -> bool {
     match segs[1] {
         "components" | "materials" => name.ends_with(".rw.toml") || name.ends_with(".rw.json"),
         "motors" => name.ends_with(".eng") || name.ends_with(".rse"),
+        "fonts" => name.ends_with(".ttf") || name.ends_with(".otf"),
         _ => false,
     }
 }
@@ -196,7 +199,9 @@ pub fn may_hold_relevant(rel: &str) -> bool {
         return false;
     }
     match segs[0] {
-        "lib" => segs.len() == 1 || matches!(segs[1], "components" | "materials" | "motors"),
+        "lib" => {
+            segs.len() == 1 || matches!(segs[1], "components" | "materials" | "motors" | "fonts")
+        }
         top => !OUTPUT_DIRS.contains(&top),
     }
 }
@@ -313,6 +318,7 @@ mod tests {
             "lib/components/bt55.rw.toml",
             "lib/motors/RW_A8G.eng",
             "lib/motors/vendor/X.rse",
+            "lib/fonts/Inter.ttf",
         ] {
             assert!(is_lib_file(p), "{p}");
             assert!(!is_source(p), "{p}");

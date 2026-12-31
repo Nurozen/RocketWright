@@ -718,7 +718,7 @@ fn a_part_is_made_with_a_file_and_with_another_part() {
         uses: MadeWith {
             parts: vec![source("ring", &block_without("plug"))],
             bodies: vec![file],
-            components: Vec::new(),
+            ..MadeWith::default()
         },
         ..part(&block_without("ring"))
     };
@@ -818,6 +818,7 @@ fn row_of_plates(n: usize) -> SolveSketch {
         .clone(),
         values,
         part: None,
+        fonts: Vec::new(),
         drag: None,
     }
 }
@@ -831,6 +832,87 @@ fn frame(sketch: &SolveSketch, of: &str, from: [f64; 2], to: [f64; 2]) -> Call {
         }),
         ..sketch.clone()
     }))
+}
+
+/// The letters of a font file of the project, sent with the part and with a
+/// sketch of it; another file under the same name gives other letters.
+#[test]
+fn a_font_travels_with_what_names_it() {
+    let mut worker = Worker::start();
+    worker.greet(pin());
+    let sketch = json!({
+        "kind": "sketch",
+        "on": { "plane": "xy" },
+        "entities": [
+            { "id": "p1", "type": "point", "at": [0, 0] },
+            { "id": "t1", "type": "text", "at": "p1", "text": "I", "font": "lib/fonts/Own.ttf", "height": "10 mm" },
+        ],
+    });
+    let document = r#"format = 1
+name = "Sign"
+
+[[features]]
+id = "f1"
+name = "Letters"
+kind = "sketch"
+on = { plane = "xy" }
+entities = [
+  { id = "p1", type = "point", at = [0, 0] },
+  { id = "t1", type = "text", at = "p1", text = "I", font = "lib/fonts/Own.ttf", height = "10 mm" },
+]
+
+[[features]]
+id = "f2"
+name = "Raise"
+kind = "extrude"
+profiles = { sketch = "f1" }
+distance = "2 mm"
+operation = "new_body"
+"#;
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../");
+    let read = |p: &str| std::fs::read(format!("{root}{p}")).unwrap();
+    let inter = read("crates/rw-cli/assets/fonts/Inter-Regular.ttf");
+    let bold = read("crates/rw-cli/assets/fonts/Inter-SemiBold.ttf");
+    let own = |file: &[u8]| BodyFile::new("lib/fonts/Own.ttf", file);
+    let of = |fonts: Vec<BodyFile>| {
+        let mut p = part(document);
+        p.uses.fonts = fonts;
+        let sizes = [
+            ("/features/0/entities/1/height", 10.0),
+            ("/features/1/distance", 2.0),
+        ];
+        let sizes = sizes.map(|(k, v)| (k.to_owned(), v));
+        p.part.values.extend(sizes);
+        Call::BuildPart(Box::new(p))
+    };
+    let thin = volume_of(worker.send(1, of(vec![own(&inter)]), &inter));
+    let thick = volume_of(worker.send(2, of(vec![own(&bold)]), &bold));
+    // A capital I is a bar as tall as a capital; in the heavier font it is wider.
+    assert!(
+        thin > 2.0 * 10.0 * 0.5 && thick > thin * 1.2,
+        "{thin} {thick}"
+    );
+    let Output::PartBuilt(none) = worker.ask(3, of(Vec::new())) else {
+        panic!("not built")
+    };
+    assert_eq!(none.features[0].code.as_deref(), Some("input"));
+
+    let ask = SolveSketch {
+        feature: "f1".to_owned(),
+        sketch: sketch.as_object().unwrap().clone(),
+        values: [("entities/1/height", 10.0), ("entities/1/turn", 0.0)]
+            .map(|(k, v)| (k.to_owned(), v))
+            .into(),
+        part: None,
+        fonts: vec![own(&inter)],
+        drag: None,
+    };
+    let call = Call::SolveSketch(Box::new(ask));
+    let (answer, _) = worker.send(4, call, &inter).unwrap();
+    let Output::SketchSolved(solved) = answer else {
+        panic!("not solved")
+    };
+    assert_eq!(solved.regions.unwrap().closed.len(), 1);
 }
 
 #[test]

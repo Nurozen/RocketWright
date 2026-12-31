@@ -108,6 +108,7 @@ pub fn apply(request: &ApplySketchTool) -> Result<SketchChanged, CadError> {
         sketch: sketch.clone(),
         values: values.clone(),
         part: None,
+        fonts: Vec::new(),
         drag: None,
     })?;
     Ok(SketchChanged {

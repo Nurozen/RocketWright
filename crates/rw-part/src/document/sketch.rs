@@ -26,6 +26,10 @@ use serde::Serialize;
 use super::value::Value;
 use super::{RefKind, Reference};
 
+/// The font that comes with RocketWright. Any other a text names is a file of
+/// the project, by its path.
+pub const SHIPPED_FONT: &str = "Liberation Sans";
+
 /// The points and lines every sketch has.
 pub const ORIGIN: &str = "origin";
 pub const X_AXIS: &str = "x_axis";
@@ -86,7 +90,7 @@ pub enum Geometry {
         /// The start of the baseline (its middle or end by `align`).
         at: String,
         text: String,
-        /// A font shipped with the product, or a font file in the project.
+        /// [`SHIPPED_FONT`], or a font file in the project by its path.
         font: String,
         height: Value,
         /// Of the baseline, from the sketch's x axis.

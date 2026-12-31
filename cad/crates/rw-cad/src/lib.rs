@@ -10,6 +10,7 @@ mod facet;
 pub mod fault;
 mod finishing;
 mod flat;
+pub mod fonts;
 mod label;
 mod look;
 mod mesh;

@@ -110,7 +110,9 @@ mirror there are these. Read part_help for the one you use.
   smooth, and part_get and the reply of an export say size, pitch and length. Tell
   the person that such a thread is still to be cut.
 - `emboss`: raises text or another outline of a sketch from a face, or engraves
-  it, flat or around a cylinder.
+  it, flat or around a cylinder. The text is an entity of the sketch, in
+  `Liberation Sans` or in a font file the project has in `lib/fonts/`, by its path
+  (library_search with kind `font` lists them). No font of the computer is used.
 - `helix`: winds a region of a sketch around an axis, for a spring or a groove.
 
 ## Worked example: a rail

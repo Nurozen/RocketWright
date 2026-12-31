@@ -41,6 +41,7 @@ use toml_edit::{
     Array, ArrayOfTables, Decor, DocumentMut, InlineTable, Item, Key, Table, TableLike, Value,
 };
 
+use crate::library::Fonts;
 use crate::tomlpatch::{
     Seg, default_array_decor, insert_new, max_position, replace_preserving, surface_implicit,
     to_toml10_string,
@@ -111,6 +112,9 @@ pub struct TomlStore {
     parts: BTreeMap<String, PartFile>,
     /// What the part lock says; empty when there is none.
     lock: Arc<PartLock>,
+    /// The library's fonts. Not a source: part of what a part that names one is
+    /// built from.
+    fonts: Fonts,
 }
 
 /// A file kept as it was written, with the part document it holds; the part
@@ -233,6 +237,15 @@ impl TomlStore {
     /// The part lock: the header and the rows of every custom part.
     pub fn lock(&self) -> &PartLock {
         &self.lock
+    }
+
+    /// The fonts a text of a part may name.
+    pub(crate) fn fonts(&self) -> &Fonts {
+        &self.fonts
+    }
+
+    pub(crate) fn set_fonts(&mut self, fonts: Fonts) {
+        self.fonts = fonts;
     }
 
     /// Puts `lock` in the place of the part lock; one that says nothing is no
@@ -400,6 +413,7 @@ impl TomlStore {
                 sources: target,
                 parts: self.parts.clone(),
                 lock: self.lock.clone(),
+                fonts: self.fonts.clone(),
             },
             changes,
         ))

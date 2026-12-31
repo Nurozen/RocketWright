@@ -1279,7 +1279,7 @@ fn entity(cx: &mut Cx, t: &mut Fields<'_>) -> Option<Entity> {
                 .need_text(
                     cx,
                     "font",
-                    "name a font that comes with RocketWright, or a font file in the project",
+                    "name `Liberation Sans`, or a font file in the project, as `lib/fonts/Name.ttf`",
                 )
                 .unwrap_or_default();
             let height = t

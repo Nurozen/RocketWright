@@ -565,7 +565,9 @@ fn entity(k: &KindDef, defs: &mut Defs) -> Json {
             ("text", json!({ "type": "string" }), true),
             (
                 "font",
-                point("A font that comes with RocketWright, or a font file in the project."),
+                point(
+                    "`Liberation Sans`, which comes with RocketWright, or a font file of the project, as `lib/fonts/Name.ttf`.",
+                ),
                 true,
             ),
             ("height", number(QuantityKind::Length, None, None), true),

@@ -61,7 +61,7 @@ use serde_json::Value;
 use super::coedit::Writing;
 use super::{Session, SharedSession, URI_WRITING, err, with_hint};
 use crate::cad::cache::PartCache;
-use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService, api_error};
+use crate::cad::{CadError, CadErrorCode, CadRole, CadService, api_error};
 use crate::store::{self, TomlStore};
 
 pub use fill::{PartFiller, fill_parts_shared};
@@ -215,7 +215,7 @@ impl BuildTicket {
                 }
             }
             Task::Ask { asked, call } => {
-                let answer = (self.cad.call(CadRequest::new(self.role, *call)))
+                let answer = (self.cad.call(self.cache.request(self.role, *call)))
                     .map_err(|error| Fault { part: None, error })?;
                 self.cache.keep_answer(&asked, Arc::new(answer));
                 Ok(())
@@ -560,8 +560,15 @@ impl Session {
     /// Identifies the project's files as they are now
     /// ([`parts::project_revision`]).
     pub fn project_revision(&self) -> String {
-        // No feature reads a library file yet.
-        parts::project_revision(&self.known, [])
+        let fonts = self.library.fonts.values();
+        let fonts = fonts.map(|f| (f.file.id.as_str(), f.file.digest.as_str()));
+        parts::project_revision(&self.known, fonts)
+    }
+
+    /// Lets the parts of `store` be set in the fonts of the library as it is now.
+    pub(super) fn give_fonts(&self, store: &mut TomlStore) {
+        self.parts.cache.keep_fonts(&self.library.fonts);
+        store.set_fonts(self.library.fonts.clone());
     }
 
     /// The part lock of `store` with its headers brought in line with the
@@ -596,6 +603,7 @@ impl Session {
         if next.lock().parts.is_empty() && next.parts().next().is_none() {
             return Ok(Vec::new());
         }
+        self.give_fonts(next);
         if let Some(lock) = self.refreshed(next) {
             next.set_lock(lock);
         }
@@ -924,6 +932,11 @@ fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLoc
     };
     for (id, doc) in store.parts() {
         let mut header = doc.lock_header();
+        header.uses.extend(doc.fonts().into_iter().map(|f| {
+            let digest = store.fonts().get(f).map(|x| format!("#{}", x.file.digest));
+            format!("{}{f}{}", parts::USES_FONT, digest.unwrap_or_default())
+        }));
+        header.uses.sort();
         if let Some(p) = old.parts.get(id) {
             header.rows.clone_from(&p.rows);
         }

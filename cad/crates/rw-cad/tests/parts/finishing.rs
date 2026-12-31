@@ -3,7 +3,8 @@
 
 use std::f64::consts::PI;
 
-use rw_cad::Code;
+use rw_cad::{Code, Given, fonts};
+use rw_part::worker::ThreadReport;
 
 use super::*;
 
@@ -707,6 +708,92 @@ fn the_time_a_thread_takes() {
                     b.status("f9")
                 );
             }
+        }
+    });
+}
+
+/// A text in `font`, 10 mm tall and 1 mm thick, with `files` of the project.
+fn sign(font: &str, words: &str, more: &str, files: &[(&str, &[u8])]) -> Built {
+    let text = TEXT
+        .replace("ON", "xy")
+        .replace("AT", "0, 0")
+        .replace("Liberation Sans", font)
+        .replace("RW8", words)
+        .replace("height = \"8 mm\"", &format!("height = \"10 mm\"{more}"));
+    let d = doc(&[text, extrude("f4", "f3", "new_body", 1.0)]);
+    let digest = |file: &[u8]| format!("d{}-{}", file.len(), file[file.len() / 2]);
+    let all: Vec<_> = files.iter().map(|(_, f)| (digest(f), *f)).collect();
+    fonts::keep(all.iter().map(|(d, f)| (d.as_str(), *f)));
+    let given = Given {
+        fonts: files
+            .iter()
+            .map(|(n, f)| ((*n).to_owned(), digest(f)))
+            .collect(),
+        ..Given::default()
+    };
+    build_with(&d, &values::resolve(&d, &[]).unwrap(), given, &|| 0.0)
+}
+
+/// A font of the project is used from its file, another font than the shipped
+/// one gives other letters, and nothing is taken from the computer: no font by
+/// its name or path, and no letter that the font does not have.
+#[test]
+fn a_text_is_set_in_a_font_file_of_the_project() {
+    deep(|| {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../");
+        let read = |p: &str| std::fs::read(format!("{root}{p}")).unwrap();
+        let inter = read("crates/rw-cli/assets/fonts/Inter-Regular.ttf");
+        let shipped = read(
+            "third_party/solidcraft/src/crates/sketch/assets/fonts/liberation-sans/LiberationSans-Regular.ttf",
+        );
+        let files: [(&str, &[u8]); 3] = [
+            ("lib/fonts/Inter.ttf", &inter),
+            ("lib/fonts/Copy.ttf", &shipped),
+            ("lib/fonts/None.ttf", b"no font at all"),
+        ];
+        let of = |font: &str| {
+            let b = sign(font, "RW8", "", &files);
+            all_ok(&b);
+            volume(&b)
+        };
+        let own = of("Liberation Sans");
+        // The same letters under another name.
+        close(of("lib/fonts/Copy.ttf"), own);
+        let other = of("lib/fonts/Inter.ttf");
+        assert!((other - own).abs() > 0.5, "{other} {own}");
+
+        let says = |font: &str, words: &str, more: &str, what: &str, hint: &str| {
+            let b = sign(font, words, more, &files);
+            refused(&b, "f3", Code::Input, what);
+            let said = failure(&b, "f3").hint.clone().unwrap_or_default();
+            assert!(said.contains(hint), "{said}");
+        };
+        let installed = "installed on a computer are not used";
+        says("Helvetica", "A", "", installed, "`lib/fonts/Helvetica.ttf`");
+        for path in [
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/usr/share/fonts/a.ttf",
+            "fonts/b.otf",
+        ] {
+            says(path, "A", "", "not one of the project's", "lib/fonts/");
+        }
+        says("lib/fonts/None.ttf", "A", "", "TrueType", "");
+        let bold = ", bold = true";
+        says(
+            "lib/fonts/Inter.ttf",
+            "A",
+            bold,
+            "no bold letters",
+            "bold file",
+        );
+        for font in ["Liberation Sans", "lib/fonts/Inter.ttf"] {
+            says(
+                font,
+                "A\u{6f22}A",
+                "",
+                "no letter for `\u{6f22}`",
+                "other letters",
+            );
         }
     });
 }

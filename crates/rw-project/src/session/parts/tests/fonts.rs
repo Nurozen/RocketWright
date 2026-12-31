@@ -1,0 +1,133 @@
+//! Texts set in a font file of the project: the file goes to the worker with
+//! the part, another file is another part, and no font of the machine is used.
+
+use rw_api::{PartFeatureStatus as Status, PartGetIn, PartSketchIn};
+use rw_part::worker::BodyFile;
+
+use super::commands::{done, get};
+use super::*;
+
+const FONT: &str = "lib/fonts/Inter.ttf";
+
+/// A part with `RW8` on its xy plane, set in `font`.
+fn sign(font: &str) -> String {
+    let text = format!(
+        r#"[[features]]
+id = "f2"
+name = "Words"
+kind = "sketch"
+on = {{ plane = "xy" }}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "t1", type = "text", at = "p1", text = "RW8", height = "10 mm", font = "{font}" }},
+]
+"#
+    );
+    part("10 mm", "= params.length", &text)
+}
+
+fn put(d: &TempDir, bytes: &[u8]) {
+    std::fs::create_dir_all(d.path().join("lib/fonts")).unwrap();
+    std::fs::write(d.path().join(FONT), bytes).unwrap();
+}
+
+fn sent(cad: &Fake) -> Vec<Vec<BodyFile>> {
+    let mut asked = cad.asked.lock().unwrap();
+    asked.drain(..).map(|b| b.uses.fonts).collect()
+}
+
+/// [`Fake`] checks that every request carries the bytes of what it names.
+#[test]
+fn a_font_file_travels_with_the_part_and_is_in_its_key() {
+    let d = TempDir::new("pf-key");
+    fixture_project(d.path());
+    put(&d, b"one");
+    write(&d, &file("a"), &sign(FONT));
+    write(&d, &file("b"), &cut_with("5 mm", "a"));
+    write(&d, &file("c"), &plain("5 mm"));
+    let cad = Fake::new();
+    let mut s = open_with(&d, &cad);
+    s.fill_parts().unwrap();
+    let one = vec![BodyFile::new(FONT, b"one")];
+    // What `b` is cut with is built again there.
+    assert_eq!(sent(&cad), [one.clone(), one, vec![]]);
+    assert_eq!(get(&mut s, "a").features[1].status, Status::Ok);
+    let lock = &disk(&d)[PART_LOCK];
+    let digest = BodyFile::new(FONT, b"one").digest;
+    assert!(lock.contains(&format!("font:{FONT}#{digest}")), "{lock}");
+    assert_true(&d, &s);
+
+    let key = |s: &Session, id: &str| s.model.parts[id].key.clone();
+    let (was, rows) = (["a", "b", "c"].map(|id| key(&s, id)), disk(&d));
+    let revision = s.project_revision();
+    put(&d, b"another one");
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    assert_ne!(s.project_revision(), revision);
+    assert_eq!(status(&s, "a"), PartStatus::Pending);
+    assert_eq!(status(&s, "b"), PartStatus::Pending);
+    assert_eq!(key(&s, "c"), was[2]);
+    s.fill_parts().unwrap();
+    assert_ne!(key(&s, "a"), was[0]);
+    assert_ne!(key(&s, "b"), was[1]);
+    assert_eq!(cad.asked(), ["a", "b"]);
+    assert_true(&d, &s);
+
+    // The first file again: nothing is built twice.
+    put(&d, b"one");
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    s.fill_parts().unwrap();
+    assert_eq!(key(&s, "a"), was[0]);
+    assert_eq!(cad.asked(), [""; 0]);
+    assert_eq!(disk(&d)[PART_LOCK], rows[PART_LOCK]);
+}
+
+#[test]
+fn a_font_that_is_not_in_the_project_is_not_looked_for() {
+    let (d, cad, mut s) = project("pf-none", &[("a", sign(FONT))]);
+    let p = get(&mut s, "a");
+    assert_eq!(p.features[1].status, Status::Failed);
+    let why = p.features[1].message.clone().unwrap();
+    assert!(why.contains(FONT), "{why}");
+    // It is built as soon as the file is there.
+    put(&d, b"one");
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    s.fill_parts().unwrap();
+    assert_eq!(cad.asked(), ["a"]);
+    assert_eq!(get(&mut s, "a").features[1].status, Status::Ok);
+    // One that is not the file the manifest recorded is none.
+    s.lib_record(&ctx(), false).unwrap();
+    put(&d, b"changed by somebody");
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    s.fill_parts().unwrap();
+    assert_eq!(get(&mut s, "a").features[1].status, Status::Failed);
+    s.lib_record(&ctx(), false).unwrap();
+    s.fill_parts().unwrap();
+    assert_eq!(get(&mut s, "a").features[1].status, Status::Ok);
+    assert_true(&d, &s);
+}
+
+#[test]
+fn a_sketch_and_its_tools_are_asked_about_with_the_font() {
+    let (d, cad, mut s) = project("pf-sketch", &[]);
+    put(&d, b"one");
+    write(&d, &file("a"), &sign(FONT));
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    let i: PartSketchIn = serde_json::from_value(json!({ "part": "a", "feature": "f2" })).unwrap();
+    s.part_sketch(&i).unwrap();
+    let ops = json!([{ "op": "sketch_tool", "feature": "Words", "tool":
+        { "do": "draw", "shape": "rectangle", "from": [20, 0], "to": [24, 3] } }]);
+    done(&mut s, "a", ops);
+    let one = BodyFile::new(FONT, b"one");
+    let asked = cad.questions();
+    let sketches =
+        (asked.iter()).filter(|c| matches!(c, Call::SolveSketch(_) | Call::ApplySketchTool(_)));
+    let fonts: Vec<_> = sketches.map(Call::fonts).collect();
+    assert_eq!(fonts, [vec![&one], vec![&one]]);
+    // Without its texts a part needs no font.
+    let i = PartGetIn {
+        part: "a".into(),
+        outline: true,
+        ..PartGetIn::default()
+    };
+    assert!(s.part_get(&i).unwrap().features[1].thread.is_none());
+}

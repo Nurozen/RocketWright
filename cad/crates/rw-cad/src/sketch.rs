@@ -18,21 +18,18 @@ use rw_part::worker::{
 };
 use solidcraft_sketch::{
     ConstraintKind, CurveKind, LinkGeom, Nurbs, Sketch, SketchError, TextAlign, TextStyle,
-    solve_after_value_edit, text_geometry_styled,
+    solve_after_value_edit,
 };
 
 use crate::drag::{self, Thing};
 use crate::fault::{Code, Fault};
 use crate::flat::{joined, segment};
+use crate::fonts;
 use crate::place::Frame;
 use crate::regions;
 use crate::vector::vec2;
 
 pub type P2 = [f64; 2];
-
-/// The one font the kernel carries. Any other would be a file, which the
-/// worker is not sent.
-pub const BUILT_IN_FONT: &str = "Liberation Sans";
 
 /// Lengths and positions closer than this are one, in millimetres: what the
 /// solver's own answers are good to.
@@ -105,6 +102,8 @@ pub struct Outside {
     pub projections: BTreeMap<String, Projection>,
     /// Where the curve of a `pierce` passes the plane, by the constraint's id.
     pub pierced: BTreeMap<String, P2>,
+    /// The digests of the font files its texts may name ([`crate::fonts`]).
+    pub fonts: BTreeMap<String, String>,
 }
 
 /// A curve of a solved sketch, for features that point at it.
@@ -878,10 +877,6 @@ impl Work {
             else {
                 continue;
             };
-            if font != BUILT_IN_FONT {
-                let what = format!("the font `{font}` is not available to the CAD worker");
-                return Err(Fault::unsupported(what));
-            }
             let p = self.p(at)?;
             let height = value(&format!("entities/{n}/height"))?;
             let turn = value(&format!("entities/{n}/turn"))?;
@@ -897,8 +892,9 @@ impl Work {
             };
             let at = self.sk.points[p].pos;
             let turn = turn.to_radians();
-            let geom = text_geometry_styled(None, text, at, height, turn, &style, None);
-            for (k, g) in geom.map_err(wrong)?.iter().enumerate() {
+            let files = &self.outside.fonts;
+            let geom = fonts::outlines(font, files, text, at, (height, turn), &style)?;
+            for (k, g) in geom.iter().enumerate() {
                 self.outline(&format!("{}.{}", e.id, k + 1), g, e.construction, false)?;
             }
         }

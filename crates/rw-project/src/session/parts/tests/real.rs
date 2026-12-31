@@ -648,3 +648,62 @@ fn a_blocked_drag_settles_when_the_same_frame_is_sent_again() {
     let s = lock(&s);
     assert_eq!((steps(&s).len(), disk(&d)), (n, was));
 }
+
+/// The kernel sets a text in a font file of the project, and in no other font
+/// but its own: with the file gone the text fails, although this machine may
+/// well have the font.
+#[test]
+fn a_text_in_a_font_of_the_project_is_built() {
+    let of = |font: &str| {
+        let text = format!(
+            r#"format = 1
+name = "Sign"
+next_id = 3
+[[features]]
+id = "f1"
+name = "Words"
+kind = "sketch"
+on = {{ plane = "xy" }}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "t1", type = "text", at = "p1", text = "RW8", height = "10 mm", font = "{font}" }},
+]
+[[features]]
+id = "f2"
+name = "Raised"
+kind = "extrude"
+profiles = {{ sketch = "f1" }}
+distance = "1 mm"
+operation = "new_body"
+"#
+        );
+        rw_part::document::format_text("parts/x.part.toml", &text).unwrap()
+    };
+    let font = "lib/fonts/Inter.ttf";
+    let (ours, theirs) = (of("Liberation Sans"), of(font));
+    let parts = [
+        ("parts/ours.part.toml", ours.as_str()),
+        ("parts/theirs.part.toml", theirs.as_str()),
+    ];
+    let Some((d, mut s)) = with_kernel("rk-font", "simple", &parts) else {
+        return;
+    };
+    let failed = |s: &Session| {
+        let b = s.part_built("theirs").unwrap();
+        b.features[0].message.clone().unwrap_or_default()
+    };
+    assert!(failed(&s).contains(font), "{}", failed(&s));
+
+    let inter =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../rw-cli/assets/fonts/Inter-Regular.ttf");
+    std::fs::create_dir_all(d.path().join("lib/fonts")).unwrap();
+    std::fs::copy(inter, d.path().join(font)).unwrap();
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    s.fill_parts().unwrap();
+    built(&s, "ours");
+    built(&s, "theirs");
+    let (a, b) = (volume(&s, "ours"), volume(&s, "theirs"));
+    // Three letters 10 mm high and 1 mm thick, of two families.
+    assert!(a > 20e-9 && b > 20e-9 && (a - b).abs() > 1e-9, "{a} {b}");
+    assert_true(&d, &s);
+}

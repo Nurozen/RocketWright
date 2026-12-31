@@ -310,6 +310,9 @@ pub enum LibKind {
     Material,
     Preset,
     Motor,
+    // A file in `lib/fonts/`, which a text of a custom part may name. No doc
+    // comment, so that the schema stays a plain `enum`.
+    Font,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]

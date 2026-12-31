@@ -14,12 +14,14 @@
   document of the rocket, a part document, or the part lock. Discovery, export
   protection, `project_validate`, `rw fmt`, the store and the WASM source filter
   all ask it. A new kind of source file is a new variant there.
-- Library: `lib/components/*.rw.toml`, `lib/materials/*.rw.toml`, `lib/motors/*.eng|*.rse`.
+- Library: `lib/components/*.rw.toml`, `lib/materials/*.rw.toml`, `lib/motors/*.eng|*.rse`,
+  `lib/fonts/*.ttf|*.otf`.
   `rocketwright.toml [lib.sha256]` pins each file:
   - mismatch, or a recorded file missing: `RW-E006 lib-hash` (error; the file is not used);
   - file with no recorded hash: `RW-W003 lib-unrecorded` (warning; used).
 - Library materials merge into evaluation as defaults (project definitions win).
   Component presets and motors are search-only (`library_search`, `library_show`).
+  A font is what a text of a custom part may name ([part-documents.md](part-documents.md)).
 - `Session::lib_record` writes the current hashes into `[lib.sha256]` (a normal step).
 
 ## Project lifecycle in the app

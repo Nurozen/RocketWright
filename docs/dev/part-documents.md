@@ -105,8 +105,9 @@ never a part document.
 - **A header for each document**: its name, which a component that places the part
   goes by when it has none of its own (`EvalComponent.name`), its two hashes, the default of each
   parameter as an expression, and `uses`, everything else its shape depends on:
-  rocket expressions its features read, `component:<id>` and `part:<id>`.
-  `PartDoc::lock_header` makes it. What only a parameter's default reads is not
+  rocket expressions its features read, `component:<id>`, `part:<id>` and
+  `font:<path>#<digest>`. `PartDoc::lock_header` makes it, but for the fonts, whose
+  digests the session adds (`refreshed`). What only a parameter's default reads is not
   in `uses`; the value of the parameter tells.
 - **A row for each set of values** in use, the document's own and those each
   component gives it: bodies, volume, area, centre,
@@ -134,6 +135,18 @@ numbers alone until somebody accepts new ones.
 
 When a build adds records, the row is filed under the key of the document that
 holds them.
+
+## Fonts
+
+A text is set in `Liberation Sans`, which the worker has in it, or in a font file of
+the project, `lib/fonts/<name>.ttf` or `.otf`, named by its path. The file is a
+library file like a motor: listed by `library_search` (`kind` font), pinned in
+`[lib.sha256]`, and not used when its hash is another one. Its bytes go to the worker
+in the payload of every request about a part that names it (`MadeWith.fonts`,
+`SolveSketch.fonts`; `PartCache::request` puts them there), and its digest is in the
+key. The adapter (`cad/crates/rw-cad/src/fonts.rs`) refuses every other name, and a
+letter the font does not have: the kernel would take one from the computer, and the
+part would come out differently on the next.
 
 ## Looks
 
@@ -347,8 +360,8 @@ caller has to know beyond the types.
   the parts sent before it, the same components and the same files; when one of
   its features fails, so does the feature that uses it, because what is left of a
   part is not the part that was meant.
-  - A file goes in the payload of every request about a part made with it, not in
-    the message: `Call::files` gives the order, `BodyFile::new` the digest that
+  - A file, and a font of a text likewise, goes in the payload of every request
+    about a part made with it, not in the message: `Call::files` gives the order, `BodyFile::new` the digest that
     belongs in the build's key. The worker keeps what it read by that digest.
   - A face of a used part keeps the name it has there, `f7:clip/f2:side:c1`. A
     file has no history, so a face of it is named after its kind, its place and

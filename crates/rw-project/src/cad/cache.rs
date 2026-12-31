@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use rw_part::worker::{Output, PartBuilt};
+use rw_part::worker::{Call, Output, PartBuilt};
 
-use super::CadAnswer;
 use super::meshes::MeshStore;
+use super::{CadAnswer, CadRequest, CadRole};
 use crate::fsutil;
+use crate::library::Fonts;
 
 /// Where results are kept, relative to the project.
 pub const PART_CACHE: &str = ".rw/parts";
@@ -52,6 +53,9 @@ struct Inner {
     worker_gone: bool,
     /// Measurements and files, by a hash of what was asked, oldest first.
     answers: VecDeque<(String, Arc<CadAnswer>)>,
+    /// The bytes of the project's fonts by digest. One that was replaced stays:
+    /// a build may be on its way that names it.
+    fonts: BTreeMap<String, Arc<[u8]>>,
 }
 
 impl PartCache {
@@ -67,6 +71,23 @@ impl PartCache {
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn keep_fonts(&self, fonts: &Fonts) {
+        let mut inner = self.inner();
+        for f in fonts.values() {
+            (inner.fonts.entry(f.file.digest.clone())).or_insert_with(|| f.bytes.clone());
+        }
+    }
+
+    /// `call` with the files it names. The worker says of one that is not here
+    /// that it was not sent.
+    pub(crate) fn request(&self, role: CadRole, call: Call) -> CadRequest {
+        let inner = self.inner();
+        let files = call.files().into_iter();
+        let payload = files.filter_map(|f| inner.fonts.get(&f.digest));
+        let payload = payload.flat_map(|b| b.iter().copied()).collect();
+        CadRequest::new(role, call).with_payload(payload)
     }
 
     fn file(&self, key: &str) -> PathBuf {

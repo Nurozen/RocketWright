@@ -31,7 +31,7 @@ mod tree;
 pub mod value;
 mod write;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rw_model::diag::Diagnostic;
 use rw_model::parts::{LockedParam, LockedPart, USES_COMPONENT, USES_PART};
@@ -415,6 +415,20 @@ impl PartDoc {
                 .collect(),
             rows: Vec::new(),
         }
+    }
+
+    /// The fonts its texts name, but for the one that is always there.
+    #[must_use]
+    pub fn fonts(&self) -> BTreeSet<&str> {
+        let entities =
+            (self.features.iter()).flat_map(|f| f.sketch.iter().flat_map(|s| &s.entities));
+        entities
+            .filter_map(|e| match &e.geometry {
+                sketch::Geometry::Text { font, .. } => Some(font.as_str()),
+                _ => None,
+            })
+            .filter(|f| *f != sketch::SHIPPED_FONT)
+            .collect()
     }
 
     /// Hash of everything the document says: not the records, and not the

@@ -422,6 +422,7 @@ fn a_stand_in_sketch_has_every_state() {
         .map(|(at, v)| (at.to_owned(), v.trim_end_matches(" mm").parse().unwrap()))
         .into(),
         part: None,
+        fonts: Vec::new(),
         drag: None,
     };
     let line = json!([
@@ -538,9 +539,17 @@ fn files_travel_in_the_payload() {
     assert!(refused(&sent[1..]).contains("another one"));
     assert!(refused(&sent[..20]).contains("not sent whole"));
     assert!(refused(&[sent.as_slice(), b"x"].concat()).contains("1 bytes"));
+    // A font goes the same way, behind the bodies, and is known to be one.
+    let inter = BodyFile::new("lib/fonts/Inter.ttf", b"a font");
+    let mut lettered = part("tray", vec![a.clone()]);
+    lettered.uses.fonts = vec![inter.clone()];
+    let call = Call::BuildPart(Box::new(lettered));
+    assert_eq!(call.files(), [&a, &inter]);
+    assert_eq!(call.fonts(), [&inter]);
+    call.split(&[one, b"a font"].concat()).unwrap();
     // A part that is made with none says nothing of it, as before.
     let plain = serde_json::to_value(part("lid", Vec::new())).unwrap();
-    assert!(plain.get("bodies").is_none());
+    assert!(plain.get("bodies").is_none() && plain.get("fonts").is_none());
 }
 
 /// The recorded part is round at an edge; without that it is a plate.

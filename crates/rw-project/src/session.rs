@@ -1515,6 +1515,9 @@ impl Session {
         step: Option<(&CallCtx, String)>,
         was: Option<&TomlStore>,
     ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
+        let mut store = std::mem::take(&mut self.store);
+        self.give_fonts(&mut store);
+        self.store = store;
         let lock = self.refreshed(&self.store);
         let Some(lock) = lock else {
             self.model = self.evaluate(&self.store, &EvalOptions::default());
@@ -1791,8 +1794,8 @@ impl Session {
         if !dry_run {
             self.library = Library::load(&disk.lib, manifest_lib(self.store.sources()));
             self.lib_hashes = lib_hash_map(&disk.lib);
-            self.model = self.evaluate(&self.store, &EvalOptions::default());
-            self.report = self.check(&self.model, &self.known);
+            // A font that is used from now on changes what a part is made from.
+            self.take_in(Some((ctx, "Record library hashes".into())), None)?;
         }
         Ok(out)
     }

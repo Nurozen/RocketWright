@@ -21,8 +21,8 @@ fn from(doc: &PartDoc, given: Given<'_>) -> Built {
 
 fn others<const N: usize>(list: [(&str, Solids); N]) -> Given<'static> {
     Given {
-        components: &[],
         others: list.map(|(id, s)| (id.to_owned(), s)).into(),
+        ..Given::default()
     }
 }
 

@@ -5,6 +5,7 @@
 
 mod assembly;
 mod commands;
+mod fonts;
 mod looks;
 mod mounts;
 mod pictures;
@@ -40,6 +41,7 @@ use super::*;
 use crate::cad::{CadAnswer, CadRequest};
 use crate::journal::{Point, on_point};
 use crate::layout;
+use crate::library::{Library, manifest_lib};
 use crate::testutil::{TempDir, fixture_project, wait_until};
 
 type Hook = Box<dyn FnMut(&BuildPart) -> Option<CadErrorCode> + Send>;
@@ -121,6 +123,8 @@ impl CadService for Fake {
         if self.gone.load(Ordering::SeqCst) {
             return Err(CadError::new(CadErrorCode::Unavailable, "no worker"));
         }
+        // Every request has with it the files it names, whoever sends it.
+        (request.call.split(&request.payload)).unwrap_or_else(|e| panic!("{e}"));
         let b = match request.call {
             Call::BuildPart(b) => b,
             other => {
@@ -351,7 +355,10 @@ fn hand_edit(d: &TempDir, s: &mut Session, id: &str, text: &str) {
 fn assert_true(d: &TempDir, s: &Session) {
     let files = disk(d);
     assert_eq!(files, s.known);
-    let store = TomlStore::load(files).unwrap();
+    let mut store = TomlStore::load(files).unwrap();
+    let lib = layout::read_project(d.path()).unwrap().lib;
+    let lib = Library::load(&lib, manifest_lib(store.sources()));
+    store.set_fonts(lib.fonts);
     assert_eq!(refreshed(&store, &|_| false), None, "a header is behind");
     assert_eq!(store.lock(), s.store.lock());
 }

@@ -68,6 +68,9 @@ pub struct MadeWith {
     /// The STEP files it is made with, named as the parts are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bodies: Vec<BodyFile>,
+    /// The font files its texts name, and those of the parts it is made with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fonts: Vec<BodyFile>,
 }
 
 impl FromIterator<PartSource> for MadeWith {

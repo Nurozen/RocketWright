@@ -88,7 +88,7 @@ fn when(name: &str) -> &'static str {
              the viewport_render tool shows the live viewport."
         }
         "library_search" => {
-            "Search the project library (lib/components, lib/materials, lib/motors) and the built-in \
+            "Search the project library (lib/components, lib/materials, lib/motors, lib/fonts) and the built-in \
              parts presets (openrocket-database catalogs) by text and kind. Use to find a part or \
              material ref before adding or editing a component. Without a limit, at most 100 \
              presets are listed."

@@ -10,7 +10,7 @@ use rw_model::PartFrame;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::{BuildPart, OutlineCurve, OutlineLoop};
+use super::{BodyFile, BuildPart, OutlineCurve, OutlineLoop};
 
 /// Asks for a sketch as its constraints and dimensions put it, and for what is
 /// left to say of it.
@@ -34,6 +34,9 @@ pub struct SolveSketch {
     /// sketch. Only a sketch with a `projected` entity or a `pierce` needs it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Box<BuildPart>>,
+    /// The font files its own texts name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fonts: Vec<BodyFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drag: Option<SketchDrag>,
 }
