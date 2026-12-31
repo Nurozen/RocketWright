@@ -10,6 +10,7 @@
 //! result, takes back constraints that say what others say, and refuses a
 //! change that would move what was there.
 
+mod corner;
 mod cut;
 mod hits;
 
@@ -74,6 +75,19 @@ pub fn apply(
         SketchTool::Trim { of, at } => cut::trim(&mut d, of, vec2(*at))?,
         SketchTool::Split { of, at } => cut::split(&mut d, of, at)?,
         SketchTool::Extend { of, at } => cut::extend(&mut d, of, vec2(*at))?,
+        SketchTool::Fillet { of, near, radius } => {
+            let [a, b] = of;
+            corner::fillet(&mut d, [a, b], *near, radius)?;
+        }
+        SketchTool::Chamfer {
+            of,
+            near,
+            distance,
+            second,
+        } => {
+            let [a, b] = of;
+            corner::chamfer(&mut d, [a, b], *near, distance, second.as_ref())?;
+        }
     }
     let old: BTreeSet<&str> = start.ids().collect();
     if stands {

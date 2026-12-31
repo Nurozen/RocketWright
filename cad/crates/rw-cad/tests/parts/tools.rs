@@ -600,3 +600,174 @@ fn a_curve_from_outside_cuts_and_is_not_cut() {
         assert!(e.message.contains("outside the sketch"), "{e:?}");
     });
 }
+
+fn fillet(a: &str, b: &str, radius: f64) -> SketchTool {
+    SketchTool::Fillet {
+        of: [a.into(), b.into()],
+        near: None,
+        radius: mm(radius),
+    }
+}
+
+fn chamfer(a: &str, b: &str, distance: f64, second: Option<f64>) -> SketchTool {
+    SketchTool::Chamfer {
+        of: [a.into(), b.into()],
+        near: None,
+        distance: mm(distance),
+        second: second.map(mm),
+    }
+}
+
+/// 30 by 20 from the origin: `l1` at the bottom, on to the right.
+fn plate(rules: &str) -> Drawn {
+    drawn(
+        &(points(&[
+            ("p1", [0.0, 0.0]),
+            ("p2", [30.0, 0.0]),
+            ("p3", [30.0, 20.0]),
+            ("p4", [0.0, 20.0]),
+        ]) + &line("l1", "p1", "p2")
+            + &line("l2", "p2", "p3")
+            + &line("l3", "p3", "p4")
+            + &line("l4", "p4", "p1")),
+        &format!(
+            "constraints = [\n{{ id = \"k1\", type = \"horizontal\", of = [\"l1\"] }},\n{{ id = \"k2\", type = \"vertical\", of = [\"l2\"] }},\n{{ id = \"k3\", type = \"horizontal\", of = [\"l3\"] }},\n{{ id = \"k4\", type = \"vertical\", of = [\"l4\"] }},\n]\ndimensions = [\n{rules}]"
+        ),
+    )
+}
+
+const SIZES: &str = "{ id = \"d1\", type = \"length\", of = [\"l1\"], value = \"30 mm\" },\n{ id = \"d2\", type = \"length\", of = [\"l2\"], value = \"20 mm\" },\n";
+
+/// How far the line through `l` is from `c`.
+fn off(l: (P2, P2, f64), c: P2) -> f64 {
+    let (a, b, _) = l;
+    let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    (cross / far(a, b)).abs()
+}
+
+fn middle(c: &Change, arc: &str) -> P2 {
+    match &c.after.sketch.entity(arc).unwrap().geometry {
+        Geometry::Arc { center, .. } | Geometry::Circle { center, .. } => c.at(center),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_rounded_corner_is_tangent_to_both_sides() {
+    deep(|| {
+        let start = plate(SIZES);
+        let was = start.open().at_rest().state.freedom;
+        let c = start.tool(&fillet("l2", "l1", 5.0));
+        both(c.curve("l1"), [0.0, 0.0], [25.0, 0.0]);
+        both(c.curve("l2"), [30.0, 5.0], [30.0, 20.0]);
+        let round = c.of("arc")[0].to_owned();
+        both(c.curve(&round), [25.0, 0.0], [30.0, 5.0]);
+        same(middle(&c, &round), [25.0, 5.0]);
+        close(c.area(), 600.0 - 25.0 * (1.0 - PI / 4.0));
+        // The plate is as large as it was said to be, to where its sides meet.
+        assert_eq!(c.state.freedom, was);
+        assert_eq!(c.after.sketch.dimensions.len(), 3);
+        let mut other = c.after.clone();
+        let of = |kind: &str| {
+            let all = &c.after.sketch.dimensions;
+            let n = all.iter().position(|d| d.kind == kind).unwrap();
+            format!("dimensions/{n}/value")
+        };
+        other.values.insert(of("radius"), 8.0);
+        other.values.insert(of("distance"), 40.0);
+        let now = other.open().at_rest();
+        let regions = now.regions.unwrap();
+        close(regions.closed[0].area, 800.0 - 64.0 * (1.0 - PI / 4.0));
+        for l in ["l1", "l2"] {
+            let l = ends(&other.sketch, &now.state, l);
+            let Geometry::Arc { center, .. } = &other.sketch.entity(&round).unwrap().geometry
+            else {
+                unreachable!()
+            };
+            assert!((off(l, now.state.points[center]) - 8.0).abs() < 1e-7);
+        }
+
+        // Nothing measured to the corner: the corner goes.
+        let c = plate("").tool(&fillet("l1", "l2", 5.0));
+        assert!(c.after.sketch.entity("p2").is_none());
+        close(c.area(), 600.0 - 25.0 * (1.0 - PI / 4.0));
+
+        // All four, one after the other, on a plate with equal sides.
+        let square = drawn(
+            &(points(&[
+                ("p1", [0.0, 0.0]),
+                ("p2", [20.0, 0.0]),
+                ("p3", [20.0, 20.0]),
+                ("p4", [0.0, 20.0]),
+            ]) + &line("l1", "p1", "p2")
+                + &line("l2", "p2", "p3")
+                + &line("l3", "p3", "p4")
+                + &line("l4", "p4", "p1")),
+            "constraints = [\n{ id = \"k1\", type = \"equal\", of = [\"l1\", \"l2\"] },\n{ id = \"k2\", type = \"equal\", of = [\"l2\", \"l3\"] },\n{ id = \"k3\", type = \"horizontal\", of = [\"l1\"] },\n]",
+        );
+        let mut c = square.tool(&fillet("l1", "l2", 4.0));
+        for (a, b) in [("l2", "l3"), ("l3", "l4"), ("l4", "l1")] {
+            c = c.after.tool(&fillet(a, b, 2.0));
+        }
+        close(c.area(), 400.0 - (16.0 + 3.0 * 4.0) * (1.0 - PI / 4.0));
+
+        for (tool, why) in [
+            (fillet("l1", "l2", 25.0), "less than 20.0000 mm"),
+            (fillet("l1", "l3", 2.0), "do not meet"),
+            (fillet("l1", "l1", 2.0), "two curves"),
+            (fillet("l1", "l2", 0.0), "more than zero"),
+        ] {
+            let e = start.try_tool(&tool).err().unwrap();
+            assert!(e.message.contains(why), "{e:?}");
+        }
+    });
+}
+
+#[test]
+fn a_line_and_an_arc_are_rounded_too() {
+    deep(|| {
+        // A half disc of 10 on a line along x.
+        let half = drawn(
+            &(points(&[
+                ("p1", [0.0, 0.0]),
+                ("p2", [10.0, 0.0]),
+                ("p3", [-10.0, 0.0]),
+            ]) + &line("l1", "p3", "p2")
+                + &arc("a1", "p1", "p2", "p3")),
+            "",
+        );
+        let meets_twice = half.try_tool(&fillet("l1", "a1", 2.0)).err().unwrap();
+        assert!(meets_twice.message.contains("say which"));
+        let c = half.tool(&SketchTool::Fillet {
+            of: ["l1".into(), "a1".into()],
+            near: Some([9.0, 1.0]),
+            radius: mm(2.0),
+        });
+        let round = c.of("arc")[0].to_owned();
+        // The middle is 2 above the line and 10 - 2 from the middle of the disc.
+        let m = middle(&c, &round);
+        same(m, [60f64.sqrt(), 2.0]);
+        same(c.curve("l1").1, [60f64.sqrt(), 0.0]);
+        same(c.curve("a1").0, [m[0] * 1.25, 2.5]);
+        close(c.curve(&round).2, 2.0);
+    });
+}
+
+#[test]
+fn a_chamfer_is_as_far_along_each_side_as_it_says() {
+    deep(|| {
+        let start = plate(SIZES);
+        let was = start.open().at_rest().state.freedom;
+        let c = start.tool(&chamfer("l1", "l2", 5.0, None));
+        both(c.curve("l1"), [0.0, 0.0], [25.0, 0.0]);
+        both(c.curve("l2"), [30.0, 5.0], [30.0, 20.0]);
+        close(c.area(), 600.0 - 12.5);
+        assert_eq!(c.state.freedom, was);
+        let c = start.tool(&chamfer("l2", "l3", 6.0, Some(2.0)));
+        both(c.curve("l2"), [30.0, 0.0], [30.0, 14.0]);
+        both(c.curve("l3"), [28.0, 20.0], [0.0, 20.0]);
+        close(c.area(), 600.0 - 6.0);
+        let e = start.try_tool(&chamfer("l1", "l2", 20.0, None)).err();
+        assert!(e.unwrap().message.contains("only 20.0000 mm long"));
+    });
+}

@@ -44,6 +44,26 @@ pub enum SketchTool {
     Split { of: String, at: Vec<[f64; 2]> },
     /// Lengthens the end of `of` nearer `at`, to the first curve on its way.
     Extend { of: String, at: [f64; 2] },
+    /// Rounds the corner two lines or arcs make. A corner that something is
+    /// measured to stays, where the sides would meet.
+    Fillet {
+        of: [String; 2],
+        /// Which corner, when they have two.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        near: Option<[f64; 2]>,
+        radius: Size,
+    },
+    /// Cuts the corner of two lines off. The corner stays as a point, for the
+    /// sizes to be measured from.
+    Chamfer {
+        of: [String; 2],
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        near: Option<[f64; 2]>,
+        /// Along the first line, and along the second when that has none.
+        distance: Size,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        second: Option<Size>,
+    },
 }
 
 /// The answer to [`ApplySketchTool`].
