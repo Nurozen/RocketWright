@@ -128,6 +128,22 @@ describe("components tree", () => {
   });
 });
 
+describe("custom parts in the tree", () => {
+  const part = (id: string, size: [number, number, number], looks: object[] = [], last = false) => {
+    const box = { min: [0, 0, 0], max: size };
+    return { id, name: id, parent: null, children: [], shape: { type: "part", document: id, ...(last ? { last_box: box } : { solid: { ...box, looks } }) } } as unknown as EvaluatedModel["components"][number];
+  };
+
+  it("have an icon of what they are like until there is a picture of them", () => {
+    expect(iconFor(part("carrier", [0.28, 0.038, 0.038]))).toBe("part-rod");
+    expect(iconFor(part("strip", [0.2656, 0.01, 0.0019], [{ faces: ["f"], look: { emission: "#fff2d8" } }]))).toBe("part-light");
+    expect(iconFor(part("plate", [0.1, 0.05, 0.003], [{ look: { color: "#112233" } }]))).toBe("part-plate");
+    expect(iconFor(part("sled", [0.15, 0.05, 0.03]))).toBe("part");
+    expect(iconFor(part("waiting", [0.28, 0.038, 0.038], [], true))).toBe("part-rod");
+    expect(iconFor({ ...part("new", [1, 1, 1]), shape: { type: "part", document: "new", status: "pending" } } as never)).toBe("part");
+  });
+});
+
 describe("nested components tree", () => {
   // The research-vehicle shape: the airframe stack chains parents, contents nest.
   const comp = (id: string, type: string, parent: string | null) =>

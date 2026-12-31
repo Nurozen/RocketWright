@@ -30,7 +30,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  padding: 0 4px;
+  padding: 0 3px;
   border: var(--rw-hairline) solid var(--rw-accent);
   border-radius: var(--rw-radius-sm);
   color: var(--rw-accent);
@@ -43,15 +43,13 @@
   border-color: transparent;
 }
 
-/* The mark takes some of the row, so its parts stand closer than a plain row's. */
+/* The mark takes some of the row, and the name gives it none: the mark goes to the row's very end. What is before the name stands where it does in every other row. */
 .rw-asm-tree__row:has(> .rw-custom) {
-  gap: 8px;
-  padding-right: 8px;
+  padding-right: 2px;
 }
 
-/* The eye and the picture stand where they do in every other row. */
-.rw-asm-tree__row:has(> .rw-custom) > .rw-asm-tree__eye {
-  margin-right: 2px;
+.rw-asm-tree__row:has(> .rw-custom) > .rw-asm-tree__label {
+  margin-right: -10px;
 }
 
 .rw-loose {

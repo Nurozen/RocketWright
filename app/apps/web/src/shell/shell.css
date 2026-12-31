@@ -319,6 +319,42 @@ h2 {
   border-right: var(--rw-hairline) solid var(--rw-line);
 }
 
+/* The list goes on below: a fade over the last row, which ends where the list does. It takes no room, and a rail with nothing to scroll has no scroll timeline and so no fade. */
+.rw-rail__more {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  flex: none;
+  place-items: end center;
+  height: 44px;
+  margin-top: -44px;
+  padding-bottom: 2px;
+  background: linear-gradient(to bottom, transparent, var(--rw-bg-canvas) 60%);
+  color: var(--rw-text-secondary);
+  opacity: 0;
+  pointer-events: none;
+  animation: rw-rail-more linear both;
+}
+
+/* In a rule of its own: the bundler would fold it into the shorthand, which no browser reads. */
+@supports (animation-timeline: scroll()) {
+  .rw-rail__more {
+    animation-timeline: scroll(nearest block);
+  }
+}
+
+@keyframes rw-rail-more {
+  0%,
+  92% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
 .rw-rail__threads {
   padding: 12px 8px;
 }
