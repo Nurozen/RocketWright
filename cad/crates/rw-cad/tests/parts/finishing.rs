@@ -304,3 +304,117 @@ fn faces_move_out_and_in() {
         close(volume(&hole), 4000.0 - PI * 16.0 * 10.0);
     });
 }
+
+// ---- thread -----------------------------------------------------------------------
+
+/// The volume of an M6 thread's teeth, for each mm of its length: each radius
+/// keeps what the groove leaves of a turn. `more` is how far the whole profile
+/// lies from its own place.
+fn m6(more: f64) -> f64 {
+    // ISO 68-1: a sharp V of 60 degrees, cut off at a quarter of its height at
+    // the minor diameter and at an eighth at the major.
+    let (r, p) = (3.0, 1.0);
+    let h = 3.0_f64.sqrt() / 2.0 * p;
+    let minor = r - 5.0 / 8.0 * h;
+    // How much of a pitch is metal at radius x.
+    let metal = |x: f64| p / 8.0 + 2.0 * (r - x) * (PI / 6.0).tan();
+    let steps = 4000;
+    let mut all = 0.0;
+    for i in 0..steps {
+        let x = minor + (r - minor) * (f64::from(i) + 0.5) / f64::from(steps);
+        let full = metal(x) / p;
+        all += full * 2.0 * PI * (x + more) * (r - minor) / f64::from(steps);
+    }
+    let core = PI * (minor + more).powi(2);
+    core + all
+}
+
+#[test]
+fn a_rod_and_a_hole_are_threaded() {
+    deep(|| {
+        let on = |face: &str, more: &str| {
+            feature(
+                "f9",
+                "thread",
+                &format!("face = {{ face = \"{face}\" }}\nsize = \"M6\"\n{more}"),
+            )
+        };
+        let bolt = sound(&with(rod(3.0, 6.0), [on("f2:side:c1", "")]));
+        let loose = sound(&with(
+            rod(3.0, 6.0),
+            [on("f2:side:c1", "clearance = \"0.1 mm\"")],
+        ));
+        let nut = sound(&with(bored(2.5, 6.0), [on("f4:side:c1", "")]));
+        near(volume(&bolt), 6.0 * m6(0.0), 2e-3);
+        near(volume(&loose), 6.0 * m6(-0.1), 2e-3);
+        near(volume(&nut), 2400.0 - 6.0 * m6(0.0), 2e-3);
+        // Left-handed it is the same amount, the other way round.
+        let left = sound(&with(
+            rod(3.0, 6.0),
+            [on("f2:side:c1", "left_handed = true")],
+        ));
+        near(volume(&left), volume(&bolt), 1e-6);
+        let (a, b) = (centre(&bolt), centre(&left));
+        assert!(
+            (a[1] + b[1]).abs() < 1e-3 || (a[0] + b[0]).abs() < 1e-3,
+            "{a:?} {b:?}"
+        );
+        // Nothing may refer to a flank.
+        let names = bolt.names().faces;
+        assert!(names.iter().any(|f| f.name == "f2:top" && f.exact));
+        assert!(
+            names
+                .iter()
+                .filter(|f| f.name.starts_with("f9:"))
+                .all(|f| !f.exact)
+        );
+    });
+}
+
+#[test]
+fn part_of_a_rod_is_threaded() {
+    deep(|| {
+        let plain = sound(&with(rod(3.0, 12.0), []));
+        let of = |end: &str, more: &str| {
+            let e = edge(&plain, "f2:side:c1", end);
+            let fields = format!(
+                "face = {{ face = \"f2:side:c1\" }}\nsize = \"M6\"\nextent = \"length\"\nlength = \"5 mm\"\nfrom = {{ edge = \"{e}\" }}\n{more}"
+            );
+            sound(&with(rod(3.0, 12.0), [feature("f9", "thread", &fields)]))
+        };
+        // The groove ends a part of a turn before the length does or after it.
+        let want = 5.0 * m6(0.0) + 7.0 * PI * 9.0;
+        let (top, foot) = (of("f2:top", ""), of("f2:start", ""));
+        near(volume(&top), want, 1e-2);
+        near(volume(&foot), want, 1e-2);
+        assert!(centre(&top)[2] < 5.9 && centre(&foot)[2] > 6.1);
+        let sharp = volume(&of("f2:top", "chamfer = true"));
+        assert!(sharp < volume(&top) - 1.0, "{sharp}");
+    });
+}
+
+#[test]
+fn a_thread_that_does_not_fit_is_refused() {
+    deep(|| {
+        let of = |base: Vec<String>, more: &str| {
+            let face = "face = { face = \"f2:side:c1\" }";
+            make(&with(
+                base,
+                [feature("f9", "thread", &format!("{face}\n{more}"))],
+            ))
+        };
+        let says = |b: Built, code: Code, what: &str| refused(&b, "f9", code, what);
+        says(of(rod(4.0, 6.0), "size = \"M6\""), Code::Input, "6.000 mm");
+        says(of(rod(3.0, 6.0), "size = \"M6.3q\""), Code::Input, "M6.3q");
+        for other in ["M16xPh3P1.5", "1/8-27 NPT"] {
+            let b = of(rod(3.0, 6.0), &format!("size = \"{other}\""));
+            says(b, Code::Unsupported, "one start");
+        }
+        says(
+            of(rod(3.0, 31.0), "size = \"M6\""),
+            Code::Unsupported,
+            "31.0 turns",
+        );
+        says(of(block(), "size = \"M6\""), Code::ReferenceLost, "");
+    });
+}

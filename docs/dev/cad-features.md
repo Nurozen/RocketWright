@@ -34,8 +34,9 @@ help, a mapping that writes out every option of the kernel's, limits in
 | `variable_fillet` | `Fillet`, `FilletStyle::Variable` | `finishing::a_variable_fillet_grows_along_its_edge` |
 | `thicken`: curves of a sketch, faces of a body | `SurfaceExtrude` or `SurfaceOffset`, `Thicken`, and `Remove` for the surface | `finishing::curves_become_walls`, `finishing::faces_get_a_layer` |
 | `offset_face` | `OffsetFace` | `finishing::faces_move_out_and_in` |
+| `thread` | `Thread` with `modeled` | `finishing::a_rod_and_a_hole_are_threaded` |
 
-Threads are not in the document yet.
+A thread that is only noted on a drawing, not cut, is not in the document yet.
 
 What the kernel does not do, or not well enough, and what is done about it is in
 [cad-upstream-gaps.md](cad-upstream-gaps.md).

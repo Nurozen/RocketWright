@@ -3,10 +3,13 @@
 
 use super::shaping::OTHER_BODIES;
 use super::{
-    FeatureDef, FeatureKind, OPERATION, OVERFLOW, PLANES, RefKind, TANGENT_CHAIN, angle, choice,
-    is, length, one, opt, some, switch,
+    FeatureDef, FeatureKind, FieldDef, FieldType, OPERATION, OVERFLOW, PLANES, Preset, RefKind,
+    TANGENT_CHAIN, angle, choice, is, length, one, opt, some, switch,
 };
 
+/// The most turns a modelled thread has. A rebuild has 30 s, and this many took
+/// 29 s on a machine with five times the work it has cores for.
+pub const MAX_THREAD_TURNS: f64 = 30.0;
 pub static DRAFT: FeatureDef = FeatureDef {
     kind: FeatureKind::Draft,
     title: "Draft",
@@ -144,6 +147,58 @@ pub static OFFSET_FACE: FeatureDef = FeatureDef {
             "distance",
             "Distance",
             "How far out of the material they move; less than zero moves them in.",
+        ),
+    ],
+};
+
+pub static THREAD: FeatureDef = FeatureDef {
+    kind: FeatureKind::Thread,
+    title: "Thread",
+    summary: "Cuts a real screw thread into a rod or a hole, for printing. A tapped hole that is drilled needs none of this, and it is slow: 30 turns at most.",
+    fields: &[
+        one(
+            "face",
+            "Face",
+            &[RefKind::Face],
+            "The side of a rod, or the wall of a hole. It is set to the thread's own size: draw a rod as thick as the thread's name says, and a hole as wide as its tapping drill.",
+        ),
+        FieldDef::new(
+            "size",
+            "Size",
+            FieldType::Text,
+            "`M6`, `M8x1`, or an inch size as `1/4-20 UNC`.",
+        ),
+        switch("left_handed", "Left-handed", "Turns the other way."),
+        choice(
+            "extent",
+            "Extent",
+            &[
+                opt("full", "The whole face."),
+                opt("length", "A length from one end of it."),
+            ],
+            "How far the thread goes.",
+        ),
+        length("length", "Length", "The threaded length.")
+            .above(0.0)
+            .when(&[is("extent", &["length"])]),
+        one(
+            "from",
+            "From",
+            &[RefKind::Edge, RefKind::Vertex],
+            "The edge at the end the thread starts from.",
+        )
+        .when(&[is("extent", &["length"])]),
+        length(
+            "clearance",
+            "Clearance",
+            "How far the thread's surface is moved into the material, so that two printed parts turn: 0.1 to 0.2 mm on each.",
+        )
+        .or(Preset::Quantity("0 mm"))
+        .at_least(0.0),
+        switch(
+            "chamfer",
+            "Chamfer ends",
+            "Cuts the free ends of the thread off at an angle, so that it starts easily.",
         ),
     ],
 };

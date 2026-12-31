@@ -2,10 +2,10 @@
 //! a face and wind a shape around an axis. What [`crate::solids`] says of the
 //! others holds here too: every option of the kernel's is written out.
 
-use rw_part::document::{RefKind, Reference};
+use rw_part::document::{MAX_THREAD_TURNS, RefKind, Reference};
 use solidcraft_doc::{
     BodyName, FacePick, FeatureKind, FilletCorner, FilletFit, FilletStyle, FilletTurn, ModelState,
-    Position, ProfileSel, SketchId, SolvedSketch, naming, select_profiles,
+    Position, ProfileSel, SketchId, SolvedSketch, naming, select_profiles, thread_forms,
 };
 use solidcraft_kernel::api::Loop2;
 use solidcraft_kernel::{self as kernel, FaceSurface, OffsetCorners};
@@ -17,7 +17,7 @@ use crate::shaping::sketch_at;
 use crate::solids::{
     self, Fields, Plan, body_names, deg, direction, mm, operation, plane_ref, profiles,
 };
-use crate::vector::{V3, cross, dist, dot, from_vec3, len, neg, sub, unit, vec3};
+use crate::vector::{V3, add, cross, dist, dot, from_vec3, len, neg, scale, sub, unit, vec3};
 
 /// The kernel gives an area to this, in mm.
 const MEASURE: f64 = 1e-3;
@@ -256,6 +256,119 @@ pub fn offset_face(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fa
     });
     plan.faces = names;
     Ok(Some(plan))
+}
+
+pub fn thread(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
+    let r = f.reference("face")?;
+    let (body, face) = scene.face(r)?;
+    let Some(round) = kernel::cylinder_face(&scene.at(body).body, face) else {
+        return Err(Fault::input(format!(
+            "`{}` is not the side of a round rod or hole",
+            r.name
+        )));
+    };
+    let size = f.feature.text("size").unwrap_or_default().trim();
+    let thread = thread_forms::read_thread(size).map_err(Fault::input)?;
+    if thread.taper.is_some() || thread.starts != 1 {
+        let what = "only a straight thread with one start can be cut";
+        return Err(Fault::unsupported(what));
+    }
+    if !thread.takes_side(round.internal) {
+        let what = if round.internal {
+            format!("`{size}` is a thread for rods only")
+        } else {
+            format!("`{size}` is a thread for holes only")
+        };
+        return Err(Fault::input(what));
+    }
+    // The kernel moves the face to the thread's own size, from however far.
+    let side = if round.internal {
+        kernel::threads::ThreadSide::Internal
+    } else {
+        kernel::threads::ThreadSide::External
+    };
+    let own = kernel::threads::modelled_crest_diameter(&thread.designation, side, None)
+        .map_err(|_| Fault::unsupported(format!("a {size} thread cannot be cut")))?;
+    let drawn = 2.0 * round.radius;
+    if (drawn - own).abs() > thread.pitch / 2.0 {
+        let what = if round.internal { "hole" } else { "rod" };
+        return Err(Fault::input(format!(
+            "a {} thread goes in a {what} {own:.3} mm across, and this one is {drawn:.3} mm",
+            thread.designation
+        )));
+    }
+    let along = from_vec3(round.axis.vec());
+    let end = |h: f64| add(from_vec3(round.axis_point), scale(along, h));
+    let whole = round.end - round.start;
+    let part = f.choice("extent") == "length";
+    let length = if part { f.number("length") } else { whole };
+    if length > whole + 1e-6 {
+        let what = format!("the face is only {whole:.3} mm long");
+        return Err(Fault::new(Code::Value, what));
+    }
+    let turns = length / thread.pitch;
+    if turns > MAX_THREAD_TURNS {
+        return Err(Fault::unsupported(format!(
+            "it would have {turns:.1} turns, and more than {MAX_THREAD_TURNS} take too long to make; thread a shorter length"
+        )));
+    }
+    // Which end it starts from decides how the groove lies, so it is always
+    // said: the kernel's own choice goes with a point on the face.
+    let from = if part {
+        let near = scene.point(f.reference("from")?)?;
+        let h = dot(sub(near, from_vec3(round.axis_point)), along);
+        let (a, b) = ((h - round.start).abs(), (h - round.end).abs());
+        if a.min(b) > 1e-3 {
+            let what = "`from` is not at an end of the face";
+            return Err(Fault::input(what));
+        }
+        end(if a < b { round.start } else { round.end })
+    } else {
+        end(round.start)
+    };
+    let (picks, names) = picks(body, &[face], scene)?;
+    let clearance = f.number("clearance");
+    let mut plan = Plan::new(FeatureKind::Thread {
+        face: picks[0],
+        designation: Some(thread.designation.clone()),
+        length: (part && length < whole - 1e-6).then(|| mm(length)),
+        offset: None,
+        modeled: true,
+        continuous_flanks: true,
+        cone_tip: true,
+        // On a bore the kernel takes this for a groove that starts elsewhere.
+        start_on_face: !round.internal,
+        from: Some(Position(vec3(from))),
+        up_to: None,
+        series: thread.series,
+        class: None,
+        hand: if f.flag("left_handed") || thread.left_hand {
+            thread_forms::ThreadHand::Left
+        } else {
+            thread_forms::ThreadHand::Right
+        },
+        starts: 1,
+        ease_out: None,
+        // Printed, not tapped: no room is needed for a tap's lead.
+        to_bottom: round.internal,
+        tip: if f.flag("chamfer") {
+            thread_forms::ThreadTip::Both
+        } else {
+            thread_forms::ThreadTip::None
+        },
+        chamfer_angle: None,
+        chamfer_depth: None,
+        clearance: (clearance > 0.0).then(|| mm(clearance)),
+        steep_flank: thread_forms::SteepFlank::End,
+        old_auto_size: false,
+        face_as_drawn: false,
+        series_from_designation: false,
+        additional_faces: Vec::new(),
+        target_bodies: vec![named(body, scene)],
+        single_face_selection: false,
+    });
+    plan.faces = names;
+    Ok(plan)
 }
 
 /// Holds the model after a feature against what the feature was to do.

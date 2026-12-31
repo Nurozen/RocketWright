@@ -1241,6 +1241,14 @@ fn the_schema_refuses_what_the_parser_refuses() {
             FeatureKind::OffsetFace,
             json!({ "kind": "offset_face", "faces": [], "distance": "1 mm" }),
         ),
+        (
+            FeatureKind::Thread,
+            json!({ "kind": "thread", "face": { "face": "a" } }),
+        ),
+        (
+            FeatureKind::Thread,
+            json!({ "kind": "thread", "face": { "face": "a" }, "size": "M6", "length": "8 mm" }),
+        ),
     ] {
         let schema = feature_schema(kind);
         assert!(!jsonschema::is_valid(&schema, &bad), "{bad}");

@@ -64,6 +64,8 @@ Some rules a row cannot say; the adapter checks them and refuses the feature:
   nearest to it; an edge as near with one end as with the other is refused.
 - A **thicken** takes curves of one sketch, or faces of one body. Its sides are
   named by the first curve as it was drawn, or by the material.
+- A **thread**'s face is within half a pitch of the thread's own size, and it has
+  30 turns at most. The kernel would move a face of any size to it.
 
 [cad-features.md](cad-features.md) says what of the kernel's makes each kind, and
 which test holds it to a closed form.
