@@ -435,9 +435,9 @@
       "11-mate-dialog.png",
       "12-assembly-instance-tree.png"
     ],
-    "ready": null,
+    "ready": "[data-testid=\"placement\"]",
     "overlay": null,
-    "pane": null,
+    "pane": "visible",
     "checks": [
       "Assembly is the active tab, with the rocket cut lengthwise.",
       "The light carrier is selected, in the tree and in the view, and the tree marks custom parts as Custom.",
