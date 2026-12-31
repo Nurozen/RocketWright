@@ -110,6 +110,22 @@ pub struct PartListIn {}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PartListOut {
     pub parts: Vec<PartEntry>,
+    /// The STEP files of other programs that parts can be made with
+    /// (`part_import_body`), in no list of features.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<PartBodyFile>,
+}
+
+/// A body that came from a STEP file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct PartBodyFile {
+    /// What a feature names it by: `{"part": "<id>"}`.
+    pub id: String,
+    pub path: String,
+    pub bytes: u64,
+    /// The parts that are made with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

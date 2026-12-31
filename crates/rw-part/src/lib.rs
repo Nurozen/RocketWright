@@ -5,6 +5,7 @@
 //! - [`document`]: the part document, `parts/<id>.part.toml`: its types, its
 //!   text form, and the table that says what each kind of feature holds.
 //! - [`diag`]: the codes of what can be wrong with one.
+//! - [`bodies`]: the STEP files a part can be made with, and their names.
 //! - [`worker`]: the messages between a session and its worker processes, and
 //!   the frames that carry them.
 //! - [`looks`]: which faces of a finished part each look of its document is on.
@@ -15,6 +16,7 @@
 //! framing works over any `Read` and `Write`; `rw-project` owns the processes.
 #![deny(clippy::disallowed_methods, clippy::disallowed_types)]
 
+pub mod bodies;
 pub mod diag;
 pub mod document;
 pub mod looks;

@@ -58,6 +58,7 @@ pub const TITLES: &[(&str, &str)] = &[
     ("part_measure", "Measure custom part"),
     ("part_render", "Draw custom part"),
     ("part_place", "Place custom part"),
+    ("part_import_body", "Import STEP body"),
     ("part_help", "Read part help"),
 ];
 
@@ -372,6 +373,15 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
             };
             mutation(out, format!("{did} {id}"), &format!("{would} {id}"))
         }
+        "part_import_body" => {
+            let id = text(out, "id").unwrap_or("body");
+            let holds = count(len(out, "bodies"), "solid", "solids");
+            mutation(
+                out,
+                format!("Imported {id} · {holds}"),
+                &format!("import {id} · {holds}"),
+            )
+        }
         "component_add" => {
             let id = text(args, "id").unwrap_or("component");
             mutation(out, format!("Added {id}"), &format!("add {id}"))
@@ -644,6 +654,12 @@ mod tests {
                 json!({"part": "strip", "id": "light", "dry_run": true}),
                 json!({"id": "light", "added": false, "dry_run": true, "delta": {}}),
                 "Dry run · change light",
+            ),
+            (
+                "part_import_body",
+                json!({"path": "/tmp/battery.step"}),
+                json!({"id": "battery", "bodies": [{}, {}], "step": "step:2", "dry_run": false, "delta": {}}),
+                "Imported battery · 2 solids",
             ),
             (
                 "component_add",

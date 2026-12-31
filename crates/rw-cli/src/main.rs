@@ -610,6 +610,22 @@ enum PartCmd {
     /// Put a part into the rocket, or put one that is there elsewhere:
     /// `rw part place sled --to electronics_bay.mid --at mid --material petg`.
     Place(#[command(flatten)] Box<cmd::place::Place>),
+    /// Take a STEP file of another program into lib/bodies/, to make parts with:
+    /// a boolean feature names it as `{ part = "<id>" }`. Prints what is in it.
+    /// Builds nothing: `rw part build` does.
+    ImportBody {
+        /// The .step or .stp file.
+        file: String,
+        /// What features call it (default: from the file's name).
+        #[arg(long)]
+        id: Option<String>,
+        /// Put it in the place of another file with this id.
+        #[arg(long)]
+        replace: bool,
+        /// Read the file and write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// The kinds of feature and the ops of `rw part edit`; with topics, the
     /// fields and an example of each: `rw part help sketch extrude hole`.
     Help {
@@ -922,6 +938,12 @@ fn main() -> ExitCode {
                 imgsize,
             } => cmd::part::render(&opts, &part, view, &look, imgsize.as_deref()),
             PartCmd::Place(p) => cmd::place::place(&opts, &p),
+            PartCmd::ImportBody {
+                file,
+                id,
+                replace,
+                dry_run,
+            } => cmd::part::import_body(&opts, &file, id, replace, dry_run),
             PartCmd::Help { topics, schema } => cmd::part::help(topics, schema),
         },
         Cmd::Cad { what } => match what {

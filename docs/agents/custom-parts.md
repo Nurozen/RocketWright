@@ -216,6 +216,39 @@ Its volume is pi x 12^2 x 30 / 3 = 4523.8934 mm^3.
     "profiles": {"sketch": "Half section"}, "axis": {"axis": "z"}}}]}
 ```
 
+## A shape from another program
+
+A bought or finished thing, such as a battery, a camera or a motor retainer, is
+seldom worth drawing again. When there is a STEP file of it, part_import_body
+takes it into the project as a **body**:
+
+```json
+{"path": "/Users/me/Downloads/Battery 2S.step", "id": "battery"}
+```
+
+- The file is copied to `lib/bodies/battery.step` and is part of the project
+  from then on: of its history, its snapshots, and what an undo puts back. The
+  person agrees to the import first, because it reads a file from anywhere.
+- **Read what is in it.** `body_count`, `volume_mm3`, and the box from `min_mm`
+  to `max_mm` in the axes of the file. A size that is off by 25.4 or by 1000 is
+  a file with the wrong unit. `dry_run: true` reads it and writes nothing.
+- **Use it in a boolean feature**, where the id stands for all of its solids:
+  `{"kind": "boolean", "operation": "subtract", "target": {"body": "Tray"},
+  "tools": [{"part": "battery"}]}` leaves room for it, and `union` makes it one
+  with the part. It lies where its own file has it, over the part's axes, so
+  draw the part around it.
+- Its surfaces stay what they are. A cylinder is a cylinder when the part is
+  measured, and when it goes out again as STEP.
+- `replace: true` puts a new version in its place. The parts in `used_by` are
+  then `pending` until they are built again, and so are they when somebody saves
+  over the file. A reference to a face that moved is lost, and said to be.
+- A body has no parameters and cannot be edited, and its id cannot be that of a
+  part as well. `bodies` of part_list names those there are.
+- `RW-E079` means that the file cannot be used, with the reason: it holds
+  surfaces and no closed solid, or a surface of a kind that cannot be read yet.
+  Nothing was written. Ask for another export, or draw what matters of the
+  shape as a part. Do not go on as if it were there.
+
 ## How it looks
 
 A component's `appearance` is for the whole part. For one face or one body, use

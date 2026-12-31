@@ -159,6 +159,46 @@ fn both_doors_give_the_same_answers() {
     assert_eq!(by_mcp["dry_run"], true);
 }
 
+/// A STEP file comes in by either door, with a path relative to where the
+/// command runs, and is told of alike.
+#[test]
+fn a_step_file_comes_in_as_a_body() {
+    let p = project_with_tube();
+    let from = p.0.join("Battery Pack.STEP");
+    std::fs::write(&from, "the stand-in reads anything").unwrap();
+    let from = from.to_str().unwrap();
+    let args = ["part", "import-body", from, "--json"];
+    let dry = told(&rw_ok(&p.0, &[&args as &[&str], &["--dry-run"]].concat()));
+    assert_eq!(dry["body_count"], 1, "{dry}");
+    assert!(!p.0.join("lib/bodies").exists());
+
+    let mut s = sidecar(&p.0, &worker());
+    let by_mcp = s
+        .rpc
+        .ok("part_import_body", json!({ "path": from, "dry_run": true }));
+    assert!(s.stop().success());
+    assert_eq!(dry, by_mcp);
+    assert_eq!(
+        validate("tools/part_import_body.output", &by_mcp),
+        [] as [String; 0]
+    );
+
+    let done = told(&rw_ok(&p.0, &args));
+    assert_eq!(done["path"], "lib/bodies/battery_pack.step");
+    assert!(p.0.join("lib/bodies/battery_pack.step").is_file());
+    let list = said(&rw_ok(&p.0, &["part", "list"]));
+    assert!(list.contains("battery_pack"), "{list}");
+    // Another file does not take its place unasked.
+    std::fs::write(from, "a longer file than the one before it").unwrap();
+    let o = part_with(&worker(), &p.0, &args, 1);
+    assert!(stderr(&o).contains("replace"), "{}", stderr(&o));
+    let o = said(&rw_ok(&p.0, &["part", "import-body", from, "--replace"]));
+    assert!(
+        o.contains("battery_pack (lib/bodies/battery_pack.step): 1 body"),
+        "{o}"
+    );
+}
+
 /// A refused batch is a normal reply that wrote nothing; the command line
 /// says it by its exit code.
 #[test]

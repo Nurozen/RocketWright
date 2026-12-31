@@ -7,7 +7,10 @@ use serde_json::Value;
 
 use super::mount::own_axes;
 use super::placed::{look_in, shape_digest, solid_digest};
-use super::{KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_COMPONENT, USES_PART, digest};
+use super::{
+    KEY_DIGITS, LockedParam, LockedPart, PartLock, USES_BODY, USES_COMPONENT, USES_PART, body_used,
+    digest,
+};
 use crate::eval::eval_with_parts;
 use crate::expr::{self, ExprError, ExprErrorKind, Resolve, Roots, Scope, Val};
 use crate::patch::merge;
@@ -346,6 +349,10 @@ impl<'l, 's, 'a> Resolver<'l, 's, 'a> {
         self.open.push(id.to_owned());
         let mut whole = true;
         for u in &part.uses {
+            if let Some((body, digest)) = body_used(u) {
+                out.insert(format!("{USES_BODY}{body}"), digest.to_owned());
+                continue;
+            }
             let v = if let Some(other) = u.strip_prefix(USES_PART) {
                 if self.lock.parts.contains_key(other) {
                     self.key(other, &Overrides::new()).unwrap_or_else(|| {

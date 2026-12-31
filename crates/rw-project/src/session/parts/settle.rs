@@ -18,9 +18,9 @@ use rw_part::worker::{
 use rw_solid::tree::compose;
 
 use super::shapes::{self, Taken};
-use super::{refreshed, unavailable, used_parts};
+use super::{refreshed, unavailable, used_bodies, used_parts};
 use crate::cad::cache::PartCache;
-use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService};
+use crate::cad::{CadError, CadErrorCode, CadRole, CadService};
 use crate::store::TomlStore;
 
 /// Significant digits of a volume, an area and an inertia in the lock.
@@ -57,8 +57,9 @@ impl Kernel<'_> {
             return Ok(Some(b));
         }
         let call = Call::BuildPart(Box::new(request));
+        let request = self.cache.request(role, call)?;
         let answer = cad
-            .call(CadRequest::new(role, call).with_deadline(DeadlineClass::Call))
+            .call(request.with_deadline(DeadlineClass::Call))
             .and_then(|a| match a.output {
                 Output::PartBuilt(b) => {
                     self.cache.meshes.put(&b.meshes, &a.payload)?;
@@ -97,7 +98,7 @@ impl Kernel<'_> {
         let Some((cad, role)) = self.worker else {
             return Ok(None);
         };
-        match cad.call(CadRequest::new(role, call())) {
+        match cad.call(self.cache.request(role, call())?) {
             Ok(a) => {
                 let output = Arc::new(a.output);
                 self.cache.tell(key, output.clone());
@@ -389,8 +390,10 @@ pub(super) fn request(
 ) -> Option<BuildPart> {
     let mut made_with = BTreeSet::new();
     let mut components = BTreeSet::new();
+    let mut bodies = BTreeSet::new();
     let mut open = vec![used.document.clone()];
     while let Some(p) = open.pop() {
+        bodies.extend(used_bodies(store.lock(), &p));
         let of = store.lock().parts.get(&p).into_iter().flat_map(|p| &p.uses);
         components.extend(of.filter_map(|u| u.strip_prefix(USES_COMPONENT)));
         for u in used_parts(store.lock(), &p) {
@@ -412,8 +415,9 @@ pub(super) fn request(
             true => Vec::new(),
             false => shapes::in_rocket(&rocket.model(store.lock()), components),
         },
-        // A project keeps no body files yet; what names one is told it was not sent.
-        bodies: Vec::new(),
+        bodies: (bodies.into_iter())
+            .filter_map(|b| store.body(b).cloned())
+            .collect(),
     };
     Some(BuildPart {
         key: parts::build_key(key, pin),

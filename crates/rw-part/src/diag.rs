@@ -1,4 +1,5 @@
-//! Diagnostics about part documents, `RW-E070` to `RW-E079` and `RW-W079`.
+//! Diagnostics about part documents and the STEP files parts are made with,
+//! `RW-E070` to `RW-E079` and `RW-W079`.
 //! Mistakes a rocket document can also hold (syntax, units, expressions) keep
 //! the codes they have there.
 //!
@@ -27,6 +28,7 @@ codes! {
     E_ID = "RW-E076", "part-bad-id", Error, "An id in a part document, or the name of its file, is not spelt as ids are.";
     E_RANGE = "RW-E077", "part-value-range", Error, "A number in a part document lies outside the range its field allows.";
     E_CYCLE = "RW-E078", "part-cycle", Error, "Parts use one another in a circle, so none of them can be built first.";
+    E_BODY = "RW-E079", "part-body-unusable", Error, "A STEP file cannot be a body that parts are made with: it cannot be read, or a solid in it is missing, open or not sound.";
     W_LOOK_LOST = "RW-W079", "part-look-lost", Warning, "A look of a part document is for a face or body the finished part does not have.";
 }
 

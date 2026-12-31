@@ -202,7 +202,7 @@ impl Session {
 
     /// Leaves a ticket for `task`. The error is nobody's: [`super::drive`]
     /// takes the ticket and runs the command again.
-    fn leave(&mut self, what: String, task: Task) -> ApiError {
+    pub(super) fn leave(&mut self, what: String, task: Task) -> ApiError {
         if let Missing::Ask { role, .. } = self.parts.missing {
             self.parts.ticket = Some(Box::new(BuildTicket {
                 revision: self.project_revision(),

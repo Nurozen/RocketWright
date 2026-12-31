@@ -5,9 +5,9 @@
 use std::collections::BTreeMap;
 
 use rw_api::{
-    ApiError, ApiErrorCode, PartAxes, PartBody, PartBuildState, PartCandidate, PartEntry,
-    PartFeature, PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn, PartGetOut,
-    PartListOut, PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName,
+    ApiError, ApiErrorCode, PartAxes, PartBody, PartBodyFile, PartBuildState, PartCandidate,
+    PartEntry, PartFeature, PartFeatureStatus, PartFeatureValue, PartFrameOut, PartGetIn,
+    PartGetOut, PartListOut, PartLostReference, PartMeasureIn, PartMeasureOut, PartMesh, PartName,
     PartNameKind, PartNamesIn, PartNamesOut, PartNumbers, PartParam, PartRound,
 };
 use rw_model::parts::{PartUse, rounded};
@@ -31,10 +31,10 @@ use super::{PartState, Session, bad_answer, err, placed, used_parts, with_hint};
 /// Names on a page when the caller does not say.
 const PAGE: u32 = 100;
 /// Significant digits of a volume or an area in an answer.
-const DIGITS: usize = 9;
+pub(super) const DIGITS: usize = 9;
 
 /// A place in mm, to a thousandth of a micrometre.
-fn mm(v: [f64; 3]) -> [f64; 3] {
+pub(super) fn mm(v: [f64; 3]) -> [f64; 3] {
     v.map(|x| (x * 1e6).round() / 1e6 + 0.0)
 }
 
@@ -162,7 +162,15 @@ impl Session {
             });
         }
         parts.sort_by(|a, b| a.id.cmp(&b.id));
-        PartListOut { parts }
+        let bodies = (self.store.bodies())
+            .map(|(b, _)| PartBodyFile {
+                id: b.id.clone(),
+                path: rw_part::bodies::path_of(&b.id),
+                bytes: b.bytes,
+                used_by: self.body_used_by(&b.id),
+            })
+            .collect();
+        PartListOut { parts, bodies }
     }
 
     /// The part's numbers as the lock has them.

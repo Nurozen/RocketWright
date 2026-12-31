@@ -165,7 +165,7 @@ fn notes(def: &FeatureDef) -> Vec<String> {
                 RefKind::SketchCurve => "<sketch>/<curve>",
                 RefKind::Feature => "a feature",
                 RefKind::Component => "a component of the rocket",
-                _ => "another part of the project",
+                _ => "another part of the project, or a body of part_import_body",
             };
             format!("{{\"{}\": \"<{is}>\"}}", k.key())
         });

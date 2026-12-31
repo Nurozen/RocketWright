@@ -6,13 +6,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::SystemTime;
 
-use rw_part::worker::{Output, PartBuilt};
+use rw_part::worker::{BodyFile, Call, Output, PartBuilt};
 
-use super::CadAnswer;
 use super::meshes::MeshStore;
+use super::{CadAnswer, CadError, CadErrorCode, CadRequest, CadRole};
 use crate::fsutil;
 
 /// Where results are kept, relative to the project.
@@ -52,6 +52,9 @@ struct Inner {
     worker_gone: bool,
     /// Measurements and files, by a hash of what was asked, oldest first.
     answers: VecDeque<(String, Arc<CadAnswer>)>,
+    /// The STEP files parts are made with, by their hash. The project's files
+    /// hold them, and a build that was planned with older ones.
+    bodies: BTreeMap<String, Weak<str>>,
 }
 
 impl PartCache {
@@ -175,6 +178,43 @@ impl PartCache {
         while inner.answers.len() > ANSWERS {
             inner.answers.pop_front();
         }
+    }
+
+    /// Remembers the files of a state of the project for as long as something
+    /// holds that state.
+    pub(crate) fn hold<'a>(&self, files: impl Iterator<Item = (&'a BodyFile, &'a Arc<str>)>) {
+        let mut inner = self.inner();
+        inner.bodies.retain(|_, text| text.strong_count() > 0);
+        for (file, text) in files {
+            (inner.bodies).insert(file.digest.clone(), Arc::downgrade(text));
+        }
+    }
+
+    /// `call` with the files it is about.
+    ///
+    /// # Errors
+    /// When one of them was replaced since the call was made.
+    pub(crate) fn request(&self, role: CadRole, call: Call) -> Result<CadRequest, CadError> {
+        let mut payload = Vec::new();
+        for file in call.files() {
+            let held = self
+                .inner()
+                .bodies
+                .get(&file.digest)
+                .and_then(Weak::upgrade);
+            let text = held.ok_or_else(|| {
+                let what = format!("the file of `{}` changed meanwhile", file.id);
+                CadError::new(CadErrorCode::Superseded, what).with_hint("try again")
+            })?;
+            payload.extend_from_slice(text.as_bytes());
+        }
+        Ok(CadRequest::new(role, call).with_payload(payload))
+    }
+
+    /// [`PartCache::fault`], which is then forgotten: whoever asks is told, and
+    /// the next one has it tried again.
+    pub(crate) fn take_fault(&self, key: &str) -> Option<String> {
+        self.inner().faults.remove(key)
     }
 
     pub(crate) fn is_confirmed(&self, key: &str) -> bool {

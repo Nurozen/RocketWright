@@ -146,10 +146,16 @@
       "output": "sha256:65e34cd993b02f42cfc1cba4b5eddf8ead78809b8c0ae469e49e07825c3fb36e"
     },
     {
+      "name": "part_import_body",
+      "title": "Import STEP body",
+      "input": "sha256:c8ff74662490658e95412d2bf14ec6195c8a40b6b18104f3db6b3b69b017345c",
+      "output": "sha256:42b32b9a14e0475b2c70727dca196e7cd97be785b7dcdb2a0fd9c63af80ca6cf"
+    },
+    {
       "name": "part_list",
       "title": "List custom parts",
       "input": "sha256:cac1adab0c3847ef0a5398c75a5b4d02ecc0ba180941e7180731999e5386207b",
-      "output": "sha256:ffd3f8561f7a92e4165218740756f6396d4073ac37daccae443ec2a6e457f579"
+      "output": "sha256:d9387ad4e1ff6d0216d52efb7e3774bdedcbc335a6e756cc19d52646bb442b1b"
     },
     {
       "name": "part_measure",

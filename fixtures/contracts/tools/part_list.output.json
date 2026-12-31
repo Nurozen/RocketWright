@@ -30,6 +30,16 @@
           ]
         }
       }
+    ],
+    "bodies": [
+      {
+        "id": "battery",
+        "path": "lib/bodies/battery.step",
+        "bytes": 48210,
+        "used_by": [
+          "shroud"
+        ]
+      }
     ]
   }
 }

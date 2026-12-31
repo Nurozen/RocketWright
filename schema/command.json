@@ -634,6 +634,23 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_import_body"
+        },
+        "input": {
+          "$ref": "#/$defs/PartImportBodyIn"
+        }
+      },
+      "required": [
+        "command",
+        "input"
+      ],
+      "description": "Take a STEP file into the project as a fixed body for custom parts (rw part import-body)."
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_help"
         },
         "input": {
@@ -6021,6 +6038,37 @@
       },
       "required": [
         "part"
+      ]
+    },
+    "PartImportBodyIn": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The STEP file: absolute, or relative to the project. It is only read."
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What parts call it. Without it, the file's name in lower case with `_`\nfor whatever an id cannot have.",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "replace": {
+          "type": "boolean",
+          "description": "Puts the file in the place of another one the project has under this id.\nThe parts made with that one are then built again.",
+          "default": false
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Read the file and say what is in it, and write nothing.",
+          "default": false
+        }
+      },
+      "required": [
+        "path"
       ]
     },
     "PartHelpIn": {

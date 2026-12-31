@@ -47,6 +47,8 @@ pub fn format_text(path: &str, text: &str) -> Result<String, Vec<Diagnostic>> {
         Some(SourceKind::PartLock) => {
             return parse_lock(path, text).map(|_| text.to_owned());
         }
+        // Another program's file.
+        Some(SourceKind::Body) => return Ok(text.to_owned()),
         Some(SourceKind::Rocket(..)) | None => {}
     }
     let before = parse_source(path, text)?;

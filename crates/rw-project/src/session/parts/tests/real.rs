@@ -654,3 +654,155 @@ fn a_hole_from_the_gap_of_a_fork_goes_one_way() {
     ]));
     near(cut, fork - 2.0 * ear);
 }
+
+/// A bar of 12 mm across, 30 mm long, for another program to have made.
+const BAR: &str = r#"format = 1
+name = "Bar"
+next_id = 3
+
+[[features]]
+id = "f1"
+name = "Outline"
+kind = "sketch"
+on = { plane = "yz" }
+entities = [
+  { id = "p1", type = "point", at = [0, 0] },
+  { id = "c1", type = "circle", center = "p1", radius = 6 },
+]
+
+[[features]]
+id = "f2"
+name = "Bar"
+kind = "extrude"
+profiles = { sketch = "f1" }
+distance = "30 mm"
+operation = "new_body"
+"#;
+
+/// A block with the bar taken out of it, or in one with it.
+fn holder(operation: &str) -> String {
+    format!(
+        r#"format = 1
+name = "Holder"
+next_id = 4
+
+[[features]]
+id = "f1"
+name = "Outline"
+kind = "sketch"
+on = {{ plane = "yz" }}
+entities = [
+  {{ id = "p1", type = "point", at = [-10, -10] }},
+  {{ id = "p2", type = "point", at = [10, -10] }},
+  {{ id = "p3", type = "point", at = [10, 10] }},
+  {{ id = "p4", type = "point", at = [-10, 10] }},
+  {{ id = "l1", type = "line", start = "p1", end = "p2" }},
+  {{ id = "l2", type = "line", start = "p2", end = "p3" }},
+  {{ id = "l3", type = "line", start = "p3", end = "p4" }},
+  {{ id = "l4", type = "line", start = "p4", end = "p1" }},
+]
+
+[[features]]
+id = "f2"
+name = "Block"
+kind = "extrude"
+profiles = {{ sketch = "f1" }}
+distance = "20 mm"
+operation = "new_body"
+
+[[features]]
+id = "f3"
+name = "With the bar"
+kind = "boolean"
+operation = "{operation}"
+target = {{ body = "f2" }}
+tools = [{{ part = "bar_from_outside" }}]
+"#
+    )
+}
+
+/// The STEP file of a part, as text.
+fn step_of(s: &mut Session, d: &TempDir, part: &str) -> String {
+    let path = format!("exports/{part}.step");
+    let cmd = json!({ "command": "export_file", "input": {
+        "part": part, "format": "step", "path": path
+    }});
+    s.execute(&serde_json::from_value(cmd).unwrap(), &ctx())
+        .unwrap();
+    std::fs::read_to_string(d.path().join(path)).unwrap()
+}
+
+/// A cylinder that went out as STEP, came in as a body and goes out in another
+/// part is a cylinder the whole way: 6 mm in radius, not a net of flat faces.
+#[test]
+fn an_imported_cylinder_stays_a_cylinder() {
+    let bar = rw_part::document::format_text("parts/x.part.toml", BAR).unwrap();
+    let more = [("parts/bar.part.toml", bar.as_str())];
+    let Some((d, mut s)) = with_kernel("rk-body", "simple", &more) else {
+        return;
+    };
+    let out = step_of(&mut s, &d, "bar");
+    assert!(out.contains("CYLINDRICAL_SURFACE"));
+    let import = |s: &mut Session, path: &str, id: &str| {
+        let input = json!({ "path": path, "id": id });
+        let cmd = json!({ "command": "part_import_body", "input": input });
+        s.execute(&serde_json::from_value(cmd).unwrap(), &ctx())
+    };
+    let Response::PartImportBody(r) =
+        import(&mut s, "exports/bar.step", "bar_from_outside").unwrap()
+    else {
+        unreachable!()
+    };
+    let bar_mm3 = std::f64::consts::PI * 36.0 * 30.0;
+    assert_eq!(r.body_count, 1);
+    assert!((r.volume_mm3 - bar_mm3).abs() < 1e-3, "{r:?}");
+    assert_eq!((r.min_mm, r.max_mm), ([0.0, -6.0, -6.0], [30.0, 6.0, 6.0]));
+    assert_eq!(r.surfaces["cylinder"], 1);
+
+    let inside = bar_mm3 / 30.0 * 20.0;
+    for (operation, want) in [
+        ("subtract", 8000.0 - inside),
+        ("union", 8000.0 + bar_mm3 - inside),
+    ] {
+        let text = rw_part::document::format_text("parts/x.part.toml", &holder(operation));
+        write(&d, "parts/holder.part.toml", &text.unwrap());
+        s.sync_from_disk(Origin::Watcher).unwrap();
+        s.fill_parts().unwrap();
+        built(&s, "holder");
+        let got = volume(&s, "holder") * 1e9;
+        assert!((got - want).abs() < 1e-3, "{operation}: {got}, not {want}");
+        let out = step_of(&mut s, &d, "holder");
+        let round = out.lines().filter(|l| l.contains("CYLINDRICAL_SURFACE"));
+        assert!(round.clone().count() > 0, "{operation}");
+        assert!(
+            round
+                .clone()
+                .all(|l| l.contains(",6.") || l.contains(", 6.")),
+            "{:?}",
+            round.collect::<Vec<_>>()
+        );
+    }
+
+    // What the reader cannot use is a finding, not a crash.
+    std::fs::write(d.path().join("junk.step"), "ISO-10303-21;\nHEADER;\n").unwrap();
+    let no = import(&mut s, "junk.step", "junk").unwrap_err();
+    println!("{}", no.message);
+    assert_eq!(no.diagnostics[0].code, "RW-E079", "{no:?}");
+    // One that OpenCascade wrote, the nose of a rocket. A reader that has no way
+    // with its surface says so; one that has gives its solid.
+    let nose = include_str!("data/occ-nose.step");
+    std::fs::write(d.path().join("nose.step"), nose).unwrap();
+    let kept = match import(&mut s, "nose.step", "nose") {
+        Ok(Response::PartImportBody(r)) => {
+            assert!((r.max_mm[0] - r.min_mm[0]).max(r.max_mm[2] - r.min_mm[2]) > 149.0);
+            true
+        }
+        Ok(other) => panic!("{other:?}"),
+        Err(no) => {
+            println!("{}", no.message);
+            assert_eq!(no.diagnostics[0].code, "RW-E079", "{no:?}");
+            false
+        }
+    };
+    assert_eq!(d.path().join("lib/bodies/nose.step").exists(), kept);
+}

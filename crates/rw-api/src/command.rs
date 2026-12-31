@@ -10,6 +10,7 @@ use rw_check::CheckReport;
 
 use crate::coedit::*;
 use crate::history::Revision;
+use crate::part_body::*;
 use crate::parts::*;
 use crate::place::*;
 use crate::render::RenderResult;
@@ -283,6 +284,8 @@ commands! {
         "Draw a custom part to an image, whole or cut open (rw part render).";
     PartPlace = "part_place" (PartPlaceIn) -> PartPlaceOut, mcp: true, ToolHints::MUTATE, Approval::Never,
         "Put a custom part into the rocket, or put it elsewhere (rw part place).";
+    PartImportBody = "part_import_body" (PartImportBodyIn) -> PartImportBodyOut, mcp: true, ToolHints::MUTATE, Approval::Always,
+        "Take a STEP file into the project as a fixed body for custom parts (rw part import-body).";
     PartHelp = "part_help" (PartHelpIn) -> PartHelpOut, mcp: true, ToolHints::READ, Approval::Never,
         "What a feature or a part_edit op takes, with an example (rw part help).";
     PartBuild = "part_build" (PartBuildIn) -> PartListOut, mcp: false, ToolHints::FORMAT, Approval::Never,

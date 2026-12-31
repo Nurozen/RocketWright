@@ -575,11 +575,13 @@ impl Session {
         }
     }
 
-    /// `rw://project/files`: last good source texts.
+    /// `rw://project/files`: last good source texts. Not the STEP files of
+    /// other programs: they can be large, and nobody reads one as text.
     pub fn files(&self) -> ProjectFiles {
+        let files = (self.known.iter()).filter(|(p, _)| source_kind(p) != Some(SourceKind::Body));
         ProjectFiles {
             model_hash: self.model.model_hash.clone(),
-            files: self.known.clone(),
+            files: files.map(|(p, t)| (p.clone(), t.clone())).collect(),
         }
     }
 
@@ -620,12 +622,13 @@ impl Session {
         &self.liquid
     }
 
-    /// The hash of every file a report is made from. Part documents are not:
-    /// a report reads what was built from them, which the part lock names.
+    /// The hash of every file a report is made from. Part documents are not, nor
+    /// what else a part is made from: a report reads what was built from them,
+    /// which the part lock names.
     fn inputs(&self, known: &BTreeMap<String, String>) -> BTreeMap<String, String> {
         let mut out: BTreeMap<String, String> = known
             .iter()
-            .filter(|(p, _)| source_kind(p) != Some(SourceKind::Part))
+            .filter(|(p, _)| !matches!(source_kind(p), Some(SourceKind::Part | SourceKind::Body)))
             .map(|(p, t)| (p.clone(), blake3_hex(t)))
             .collect();
         for f in &self.library.files {
@@ -734,6 +737,7 @@ impl Session {
             Command::PartEdit(i) => Response::PartEdit(self.part_edit(i, ctx)?),
             Command::PartPlace(i) => Response::PartPlace(self.part_place(i, ctx)?),
             Command::PartMeasure(i) => Response::PartMeasure(self.part_measure(i)?),
+            Command::PartImportBody(i) => Response::PartImportBody(self.part_import_body(i, ctx)?),
             Command::PartHelp(i) => Response::PartHelp(parts::part_help(i)?),
             Command::PartBuild(_) => {
                 self.require_writable()?;
@@ -921,6 +925,7 @@ impl Session {
                 Some(SourceKind::PartLock) => rw_model::source::parse_lock(path, text)
                     .err()
                     .unwrap_or_default(),
+                Some(SourceKind::Body) => rw_part::bodies::named(path).err().unwrap_or_default(),
                 Some(SourceKind::Rocket(..)) | None => {
                     match parse_source_with_warnings(path, text) {
                         Ok((_, warnings)) => warnings,
@@ -1263,6 +1268,7 @@ impl Session {
             parts: rules,
             edited,
         } = options;
+        self.parts.hold(&next);
         let mut model = self.evaluate(&next, &EvalOptions::default());
         let mut warnings =
             self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
@@ -1514,6 +1520,7 @@ impl Session {
         step: Option<(&CallCtx, String)>,
         was: Option<&TomlStore>,
     ) -> Result<Option<rw_api::HistoryStep>, ApiError> {
+        self.parts.hold(&self.store);
         let lock = self.refreshed(&self.store);
         let Some(lock) = lock else {
             self.model = self.evaluate(&self.store, &EvalOptions::default());

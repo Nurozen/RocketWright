@@ -71,7 +71,10 @@ provider:
   frames to refer to. rw_part_render draws it for you, whole or cut open.
   A hole goes one way from its sketch plane, also through all: from a sketch
   between two walls it goes through one of them. For both make a second hole,
-  flipped, or cut a circle with an extrude that has both_sides.
+  flipped, or cut a circle with an extrude that has both_sides. A shape made
+  elsewhere (a battery, a motor retainer) comes in from a STEP file with
+  rw_part_import_body; a boolean feature then cuts or joins with it as
+  {part: its id}.
 - Work on a custom part in this order. Read what is there. Work out the
   bodies, volume and size the result must have. Send the whole change as one
   rw_part_edit with those numbers in expect. Look at what the reply says

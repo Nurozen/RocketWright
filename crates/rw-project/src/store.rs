@@ -19,10 +19,10 @@
 //!    file that does not is rebuilt from the target (flagged `rewritten`);
 //!    the property test `tests/patch_equiv.rs` asserts that never happens.
 //!
-//! Part documents and the part lock are kept beside the rocket's documents,
-//! outside its model: [`TomlStore::sources`] does not hold them, model patches
-//! do not reach them, and they are changed as whole files
-//! ([`TomlStore::preview_part`]).
+//! Part documents, the part lock and the STEP files in `lib/bodies/` are kept
+//! beside the rocket's documents, outside its model: [`TomlStore::sources`] does
+//! not hold them, model patches do not reach them, and they are changed as whole
+//! files ([`TomlStore::preview_part`]).
 //!
 //! Keys the schema does not know (reported as `RW-W001`) are never in the
 //! typed JSON, so the diff never touches them. Every write is TOML 1.0.
@@ -36,6 +36,7 @@ use rw_model::patch::{MERGED_TABLES, Origins, json_eq, merge, parse_pointer};
 use rw_model::source::{PART_LOCK, SourceKind, parse_lock, parse_source, source_kind};
 use rw_model::{PatchError, PatchOp, SourceDoc, SourceSet};
 use rw_part::document::PartDoc;
+use rw_part::worker::BodyFile;
 use serde_json::{Map, Value as Json};
 use toml_edit::{
     Array, ArrayOfTables, Decor, DocumentMut, InlineTable, Item, Key, Table, TableLike, Value,
@@ -107,18 +108,34 @@ pub struct FileChange {
 pub struct TomlStore {
     docs: BTreeMap<String, Doc>,
     sources: SourceSet,
-    /// Part documents and the part lock, by path. Never a path of `docs`.
+    /// Part documents, the part lock and the bodies of other programs, by path.
+    /// Never a path of `docs`.
     parts: BTreeMap<String, PartFile>,
     /// What the part lock says; empty when there is none.
     lock: Arc<PartLock>,
 }
 
-/// A file kept as it was written, with the part document it holds; the part
-/// lock holds none.
+/// A file kept as it was written, with what it holds.
 #[derive(Debug, Clone)]
 struct PartFile {
-    text: String,
-    doc: Option<PartDoc>,
+    text: Arc<str>,
+    holds: Holds,
+}
+
+#[derive(Debug, Clone)]
+enum Holds {
+    Doc(Box<PartDoc>),
+    Lock,
+    Body(BodyFile),
+}
+
+impl PartFile {
+    fn doc(&self) -> Option<&PartDoc> {
+        match &self.holds {
+            Holds::Doc(d) => Some(d),
+            _ => None,
+        }
+    }
 }
 
 impl TomlStore {
@@ -154,16 +171,21 @@ impl TomlStore {
     /// store is unchanged.
     pub fn insert(&mut self, path: impl Into<String>, text: &str) -> Result<(), Vec<Diagnostic>> {
         let path = path.into();
-        let part = match source_kind(&path) {
-            Some(SourceKind::Part) => Some(rw_part::document::parse(&path, text)?),
+        let holds = match source_kind(&path) {
+            Some(SourceKind::Part) => Holds::Doc(Box::new(rw_part::document::parse(&path, text)?)),
             Some(SourceKind::PartLock) => {
                 self.lock = Arc::new(parse_lock(&path, text)?);
-                None
+                Holds::Lock
+            }
+            // What is in it only the CAD worker can say.
+            Some(SourceKind::Body) => {
+                let id = rw_part::bodies::named(&path)?;
+                Holds::Body(BodyFile::new(id, text.as_bytes()))
             }
             Some(SourceKind::Rocket(..)) | None => return self.insert_rocket(path, text),
         };
-        let text = text.to_owned();
-        self.parts.insert(path, PartFile { text, doc: part });
+        let text = text.into();
+        self.parts.insert(path, PartFile { text, holds });
         Ok(())
     }
 
@@ -210,7 +232,7 @@ impl TomlStore {
         self.docs
             .get(path)
             .map(Doc::render)
-            .or_else(|| self.parts.get(path).map(|p| p.text.clone()))
+            .or_else(|| self.parts.get(path).map(|p| p.text.to_string()))
     }
 
     /// Every file's text, keyed by path.
@@ -218,16 +240,30 @@ impl TomlStore {
         self.docs
             .iter()
             .map(|(p, d)| (p.clone(), d.render()))
-            .chain(self.parts.iter().map(|(p, f)| (p.clone(), f.text.clone())))
+            .chain((self.parts.iter()).map(|(p, f)| (p.clone(), f.text.to_string())))
             .collect()
     }
 
     /// The part document `id` (`parts/<id>.part.toml`).
     pub fn part(&self, id: &str) -> Option<&PartDoc> {
-        self.parts
-            .get(&rw_part::document::path_of(id))?
-            .doc
-            .as_ref()
+        self.parts.get(&rw_part::document::path_of(id))?.doc()
+    }
+
+    /// The file of the body `id` (`lib/bodies/<id>.step`).
+    pub fn body(&self, id: &str) -> Option<&BodyFile> {
+        let path = rw_part::bodies::path_of(id);
+        match &self.parts.get(&path)?.holds {
+            Holds::Body(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// Every body made by another program, by id, with its file.
+    pub fn bodies(&self) -> impl Iterator<Item = (&BodyFile, &Arc<str>)> {
+        self.parts.values().filter_map(|f| match &f.holds {
+            Holds::Body(b) => Some((b, &f.text)),
+            _ => None,
+        })
     }
 
     /// The part lock: the header and the rows of every custom part.
@@ -241,9 +277,9 @@ impl TomlStore {
         if lock.parts.is_empty() {
             self.parts.remove(PART_LOCK);
         } else {
-            let text = lock.to_text();
+            let (text, holds) = (lock.to_text().into(), Holds::Lock);
             self.parts
-                .insert(PART_LOCK.to_owned(), PartFile { text, doc: None });
+                .insert(PART_LOCK.to_owned(), PartFile { text, holds });
         }
         self.lock = Arc::new(lock);
     }
@@ -252,7 +288,7 @@ impl TomlStore {
     pub fn parts(&self) -> impl Iterator<Item = (&str, &PartDoc)> {
         self.parts
             .iter()
-            .filter_map(|(p, f)| Some((rw_part::document::id_of(p)?, f.doc.as_ref()?)))
+            .filter_map(|(p, f)| Some((rw_part::document::id_of(p)?, f.doc()?)))
     }
 
     /// The store with the part `id` set to `doc`, or without it, and the file

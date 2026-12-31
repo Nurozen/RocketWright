@@ -11,6 +11,7 @@
 //! lib/components/*.rw.toml component presets (`[c.<id>]`), searchable
 //! lib/materials/*.rw.toml  `[materials.<id>]`, merged into evaluation
 //! lib/motors/*.eng|*.rse   motor files, kept verbatim
+//! lib/bodies/<id>.step     solids from other programs, for custom parts
 //! renders/ runs/ .rw/      outputs and state (never sources)
 //! artifacts/               agents' planning and scratch files (never sources)
 //! ```
@@ -21,11 +22,16 @@
 //! watched, and never replaced by an export. Library files are
 //! read-only inputs: their sha256 must match `rocketwright.toml [lib]`
 //! ([`crate::library`]).
+//!
+//! The STEP files in `lib/bodies/` are sources, though they lie in `lib/`: a
+//! part is made from one as from its own document, so an import is a step that
+//! can be undone, every snapshot holds the file, and the part lock, not
+//! `[lib]`, says which contents a part was built from.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rw_model::source::source_kind;
+use rw_model::source::{SourceKind, source_kind};
 use sha2::Digest;
 
 /// The manifest file name.
@@ -137,10 +143,10 @@ pub fn is_source(rel: &str) -> bool {
     {
         return false;
     }
-    if segs.len() > 1 && OUTPUT_DIRS.contains(&segs[0]) {
-        return false;
+    match source_kind(rel) {
+        Some(SourceKind::Body) => true,
+        kind => kind.is_some() && (segs.len() == 1 || !OUTPUT_DIRS.contains(&segs[0])),
     }
-    source_kind(rel).is_some()
 }
 
 /// True when `seg`, a top-level folder under exactly this name, never
@@ -196,7 +202,9 @@ pub fn may_hold_relevant(rel: &str) -> bool {
         return false;
     }
     match segs[0] {
-        "lib" => segs.len() == 1 || matches!(segs[1], "components" | "materials" | "motors"),
+        "lib" => {
+            segs.len() == 1 || matches!(segs[1], "components" | "materials" | "motors" | "bodies")
+        }
         top => !OUTPUT_DIRS.contains(&top),
     }
 }
@@ -304,6 +312,9 @@ mod tests {
             "engines/main.rw.toml",
             "parts/sled.part.toml",
             "parts/parts.lock.toml",
+            "lib/bodies/battery.step",
+            // Not a name it can have: reported, not passed over.
+            "lib/bodies/Battery Pack.STP",
         ] {
             assert!(is_source(p), "{p}");
             assert!(!is_lib_file(p), "{p}");
@@ -333,6 +344,9 @@ mod tests {
             "notes.md",
             "lib/motors/PROVENANCE.md",
             "lib/other/x.rw.toml",
+            "lib/bodies/notes.md",
+            "lib/bodies/old/battery.step",
+            "lib/battery.step",
         ] {
             assert!(!is_relevant(p), "{p}");
         }
@@ -342,6 +356,7 @@ mod tests {
             "lib",
             "lib/materials",
             "lib/motors/vendor",
+            "lib/bodies",
         ] {
             assert!(may_hold_relevant(d), "{d}");
         }

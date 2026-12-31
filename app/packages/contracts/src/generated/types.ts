@@ -810,6 +810,10 @@ export type Command =
       input: PartPlaceIn;
     }
   | {
+      command: "part_import_body";
+      input: PartImportBodyIn;
+    }
+  | {
       command: "part_help";
       input: PartHelpIn;
     }
@@ -4199,6 +4203,22 @@ export interface PartBodyChange {
 }
 
 /**
+ * A body that came from a STEP file.
+ */
+export interface PartBodyFile {
+  /**
+   * What a feature names it by: `{"part": "<id>"}`.
+   */
+  id: string;
+  path: string;
+  bytes: number;
+  /**
+   * The parts that are made with it.
+   */
+  used_by?: string[];
+}
+
+/**
  * Corners in the part's own axes.
  */
 export interface PartBox {
@@ -4748,10 +4768,107 @@ export interface PartHelpTopic {
   summary: string;
 }
 
+export interface PartImportBodyIn {
+  /**
+   * The STEP file: absolute, or relative to the project. It is only read.
+   */
+  path: string;
+  /**
+   * What parts call it. Without it, the file's name in lower case with `_`
+   * for whatever an id cannot have.
+   */
+  id?: string | null;
+  /**
+   * Puts the file in the place of another one the project has under this id.
+   * The parts made with that one are then built again.
+   */
+  replace?: boolean;
+  /**
+   * Read the file and say what is in it, and write nothing.
+   */
+  dry_run?: boolean;
+}
+
+/**
+ * Output of every mutating tool (S:86).
+ */
+export interface PartImportBodyOut {
+  /**
+   * What a feature names it by: `{"part": "<id>"}`.
+   */
+  id: string;
+  /**
+   * Where the project keeps the file.
+   */
+  path: string;
+  /**
+   * True when another file had this id before.
+   */
+  replaced: boolean;
+  /**
+   * How many separate solids the file holds.
+   */
+  body_count: number;
+  /**
+   * Each solid, in the order of the file; `label` is what the file calls it.
+   */
+  bodies: PartBody[];
+  /**
+   * Of all of them together.
+   */
+  volume_mm3: number;
+  area_mm2: number;
+  /**
+   * Corners of the box around all of them, in the file's own axes.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  min_mm: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  max_mm: [number, number, number];
+  /**
+   * How many faces lie on each kind of surface: `plane`, `cylinder`, `cone`,
+   * `sphere`, `torus`, `bspline`, `other`. They stay as exact as in the file.
+   */
+  surfaces: {
+    [k: string]: number | undefined;
+  };
+  /**
+   * What the file holds that is not in the solids.
+   */
+  notes?: string[];
+  /**
+   * The parts that are made with it.
+   */
+  used_by?: string[];
+  /**
+   * Recorded step (`None` for dry runs and edits that change nothing, D3).
+   */
+  step?: string | null;
+  model_hash: string;
+  dry_run: boolean;
+  files: FileChange[];
+  delta: CheckDelta;
+  /**
+   * What the change left undone, in words: custom parts it affects that are
+   * not rebuilt yet, so that their numbers read as pending.
+   */
+  warnings?: string[];
+}
+
 export interface PartListIn {}
 
 export interface PartListOut {
   parts: PartEntry[];
+  /**
+   * The STEP files of other programs that parts can be made with
+   * (`part_import_body`), in no list of features.
+   */
+  bodies?: PartBodyFile[];
 }
 
 /**
@@ -6111,6 +6228,10 @@ export type Response =
       output: PartPlaceOut;
     }
   | {
+      command: "part_import_body";
+      output: PartImportBodyOut;
+    }
+  | {
       command: "part_help";
       output: PartHelpOut;
     }
@@ -7424,6 +7545,8 @@ export type RwContract =
   | PartRenderOut
   | PartPlaceIn
   | PartPlaceOut
+  | PartImportBodyIn
+  | PartImportBodyOut
   | PartHelpIn
   | PartHelpOut
   | EngineDesignIn

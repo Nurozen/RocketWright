@@ -597,6 +597,22 @@
       "properties": {
         "command": {
           "type": "string",
+          "const": "part_import_body"
+        },
+        "output": {
+          "$ref": "#/$defs/PartImportBodyOut"
+        }
+      },
+      "required": [
+        "command",
+        "output"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string",
           "const": "part_help"
         },
         "output": {
@@ -7981,6 +7997,13 @@
           "items": {
             "$ref": "#/$defs/PartEntry"
           }
+        },
+        "bodies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartBodyFile"
+          },
+          "description": "The STEP files of other programs that parts can be made with\n(`part_import_body`), in no list of features."
         }
       },
       "required": [
@@ -8065,6 +8088,36 @@
         "unreadable"
       ],
       "description": "Where a part stands with the CAD worker that builds it."
+    },
+    "PartBodyFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "What a feature names it by: `{\"part\": \"<id>\"}`."
+        },
+        "path": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "used_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts that are made with it."
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "bytes"
+      ],
+      "description": "A body that came from a STEP file."
     },
     "PartGetOut": {
       "type": "object",
@@ -9202,6 +9255,134 @@
         "built"
       ],
       "description": "Where a placed part is, in the rocket's axes: x aft from the nose tip."
+    },
+    "PartImportBodyOut": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "What a feature names it by: `{\"part\": \"<id>\"}`."
+        },
+        "path": {
+          "type": "string",
+          "description": "Where the project keeps the file."
+        },
+        "replaced": {
+          "type": "boolean",
+          "description": "True when another file had this id before."
+        },
+        "body_count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "How many separate solids the file holds."
+        },
+        "bodies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartBody"
+          },
+          "description": "Each solid, in the order of the file; `label` is what the file calls it."
+        },
+        "volume_mm3": {
+          "type": "number",
+          "format": "double",
+          "description": "Of all of them together."
+        },
+        "area_mm2": {
+          "type": "number",
+          "format": "double"
+        },
+        "min_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Corners of the box around all of them, in the file's own axes."
+        },
+        "max_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "surfaces": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "description": "How many faces lie on each kind of surface: `plane`, `cylinder`, `cone`,\n`sphere`, `torus`, `bspline`, `other`. They stay as exact as in the file."
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the file holds that is not in the solids."
+        },
+        "used_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts that are made with it."
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Recorded step (`None` for dry runs and edits that change nothing, D3)."
+        },
+        "model_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FileChange"
+          }
+        },
+        "delta": {
+          "$ref": "#/$defs/CheckDelta"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "replaced",
+        "body_count",
+        "bodies",
+        "volume_mm3",
+        "area_mm2",
+        "min_mm",
+        "max_mm",
+        "surfaces",
+        "model_hash",
+        "dry_run",
+        "files",
+        "delta"
+      ],
+      "description": "Output of every mutating tool (S:86)."
     },
     "PartHelpOut": {
       "type": "object",

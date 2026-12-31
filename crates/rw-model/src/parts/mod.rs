@@ -39,6 +39,21 @@ use crate::types::PartRow;
 pub const USES_PART: &str = "part:";
 /// How it spells a component of the rocket whose shape is used.
 pub const USES_COMPONENT: &str = "component:";
+/// How it spells the body of a STEP file, `body:<id>@<hash of the file>`: the
+/// file itself is nothing an evaluator reads.
+pub const USES_BODY: &str = "body:";
+
+/// The entry of [`LockedPart::uses`] for the file of `id`.
+#[must_use]
+pub fn uses_body(id: &str, digest: &str) -> String {
+    format!("{USES_BODY}{id}@{digest}")
+}
+
+/// The id and the hash in an entry that [`uses_body`] made.
+#[must_use]
+pub fn body_used(entry: &str) -> Option<(&str, &str)> {
+    entry.strip_prefix(USES_BODY)?.split_once('@')
+}
 
 /// Significant digits of a number in a key.
 pub const KEY_DIGITS: usize = 12;

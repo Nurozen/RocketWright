@@ -181,7 +181,8 @@ fn when(name: &str) -> &'static str {
         "part_list" => {
             "List the custom parts of the project (parts/<id>.part.toml, solids made of features such as \
              extrude, hole and fillet) with the state, revision, size and volume of each, and which parts \
-             are made with which. Reads only; nothing is built."
+             are made with which. bodies lists the STEP files that parts can be made with (the \
+             part_import_body tool brings one in). Reads only; nothing is built."
         }
         "part_get" => {
             "Read one custom part: its parameters with the values they come to, its features in order \
@@ -250,6 +251,19 @@ fn when(name: &str) -> &'static str {
              weighs. instances puts several of it round the axis. With an id that is there, what is \
              given replaces what the component has. The result says from where to where it reaches in \
              sits; look with the render tool, and check with the design_check tool."
+        }
+        "part_import_body" => {
+            "Take a STEP file made by another program into the project as a body that custom parts can \
+             be made with, such as a battery to cut a pocket for. path is the file; id is what features \
+             call it (the file's name without it). The file is copied to lib/bodies/<id>.step, so the \
+             original can go. The result says how many solids it holds, their volume in volume_mm3, the \
+             box around them in min_mm and max_mm in the file's own axes, and what surfaces they have; \
+             those stay exact. Check the size against what the user said, in case the file has the wrong \
+             unit. Then name it in a boolean feature of the part_edit tool, \
+             {\"tools\": [{\"part\": \"<id>\"}]}. dry_run: true only reads it. replace: true puts a new \
+             file in the place of one with that id, and the parts in used_by wait until they are built again. A file \
+             the CAD worker cannot use is refused with RW-E079 and the reason; tell the user, or draw \
+             the shape as a part. Needs the user's approval."
         }
         "part_help" => {
             "How to write a custom part. topics takes the names of kinds of feature and of ops of the \

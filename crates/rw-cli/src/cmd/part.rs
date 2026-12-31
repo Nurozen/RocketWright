@@ -3,7 +3,7 @@
 use rw_api::{ApiError, PartHelpIn, PartHelpTopic};
 use serde_json::{Map, Value, json};
 
-use super::{CmdResult, Opts, Outcome, diag_lines, mutation_outcome, usage};
+use super::{CmdResult, Opts, Outcome, cli_path, diag_lines, mutation_outcome, usage};
 
 /// `args` without the options that were not given.
 fn given(args: Value) -> Value {
@@ -93,6 +93,45 @@ pub fn list(opts: &Opts) -> CmdResult {
     Ok(Outcome::ok(in_mm(v), human))
 }
 
+/// `rw part import-body <file> [--id <id>] [--replace] [--dry-run]`.
+pub fn import_body(
+    opts: &Opts,
+    file: &str,
+    id: Option<String>,
+    replace: bool,
+    dry_run: bool,
+) -> CmdResult {
+    let args = json!({
+        "path": cli_path(file), "id": id, "replace": replace, "dry_run": dry_run,
+    });
+    let v = opts.call("part_import_body", given(args), None)?;
+    let sizes = json!({
+        "bodies": v["body_count"], "volume_mm3": v["volume_mm3"],
+        "min_mm": v["min_mm"], "max_mm": v["max_mm"],
+    });
+    let mut head = format!(
+        "{} ({}): {}\n",
+        text(&v, "id"),
+        text(&v, "path"),
+        numbers(&sizes)
+    );
+    for note in items(&v, "notes").iter().filter_map(Value::as_str) {
+        head.push_str(&format!("note: {note}\n"));
+    }
+    let used: Vec<&str> = (items(&v, "used_by").iter())
+        .filter_map(Value::as_str)
+        .collect();
+    let wait = v["replaced"] == true && !used.is_empty() && !dry_run;
+    let tail = match wait {
+        true => format!(
+            "\n{} made with it: `rw part build` builds what is pending",
+            used.join(", ")
+        ),
+        false => String::new(),
+    };
+    Ok(mutation_outcome(opts, in_mm(v), &head, &tail))
+}
+
 /// `rw part build`. Exit 1 when a part has no numbers after it.
 pub fn build(opts: &Opts) -> CmdResult {
     let v = opts.call("part_build", json!({}), None)?;
@@ -124,15 +163,34 @@ fn listed(v: &Value) -> String {
             ]
         })
         .collect();
+    let bodies: Vec<Vec<String>> = (items(v, "bodies").iter())
+        .map(|b| {
+            let used: Vec<&str> = (items(b, "used_by").iter())
+                .filter_map(Value::as_str)
+                .collect();
+            vec![
+                text(b, "id").to_owned(),
+                text(b, "path").to_owned(),
+                match used.is_empty() {
+                    true => "no part uses it".to_owned(),
+                    false => format!("used by {}", used.join(", ")),
+                },
+            ]
+        })
+        .collect();
+    let bodies = match bodies.is_empty() {
+        true => String::new(),
+        false => format!("\nimported bodies:\n{}", table(&bodies)),
+    };
     if rows.is_empty() {
-        return "no custom parts".to_owned();
+        return format!("no custom parts{bodies}");
     }
     let waits = (items(v, "parts").iter()).any(|p| text(p, "state") == "pending");
     let hint = match waits {
         true => "\n`rw part build` builds what is pending",
         false => "",
     };
-    format!("{}{hint}", table(&rows))
+    format!("{}{hint}{bodies}", table(&rows))
 }
 
 /// `rw part get <part> [--feature <f>] [--outline]`.

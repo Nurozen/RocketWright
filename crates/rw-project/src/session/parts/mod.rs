@@ -25,6 +25,7 @@
 
 mod ask;
 mod assembly;
+mod body;
 mod check;
 mod edit;
 mod export;
@@ -61,7 +62,7 @@ use serde_json::Value;
 use super::coedit::Writing;
 use super::{Session, SharedSession, URI_WRITING, err, with_hint};
 use crate::cad::cache::PartCache;
-use crate::cad::{CadError, CadErrorCode, CadRequest, CadRole, CadService, api_error};
+use crate::cad::{CadError, CadErrorCode, CadRole, CadService, api_error};
 use crate::store::{self, TomlStore};
 
 pub use fill::{PartFiller, fill_parts_shared};
@@ -104,6 +105,11 @@ impl Parts {
             differs: BTreeMap::new(),
             answer: None,
         }
+    }
+
+    /// Has the files of `store` at hand for what is asked of the kernel.
+    pub(super) fn hold(&self, store: &TomlStore) {
+        self.cache.hold(store.bodies());
     }
 }
 
@@ -174,6 +180,8 @@ enum Task {
     },
     /// Anything else, answered into the cache under `asked`.
     Ask { asked: String, call: Box<Call> },
+    /// What is in a STEP file. That it cannot be used is an answer too.
+    Read(body::Reading),
     /// How solids meet and fit. One that ends in a fault is an answer too: it
     /// was not checked.
     Solids(Vec<solids::Question>),
@@ -210,11 +218,14 @@ impl BuildTicket {
                 }
             }
             Task::Ask { asked, call } => {
-                let answer = (self.cad.call(CadRequest::new(self.role, *call)))
+                let answer = (self.cache.request(self.role, *call))
+                    .and_then(|r| self.cad.call(r))
                     .map_err(|error| Fault { part: None, error })?;
                 self.cache.keep_answer(&asked, Arc::new(answer));
                 Ok(())
             }
+            Task::Read(r) => (r.run(self.cad.as_ref(), self.role, &self.cache))
+                .map_err(|error| Fault { part: None, error }),
             Task::Solids(questions) => {
                 let kernel = Kernel {
                     cache: &self.cache,
@@ -256,6 +267,8 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         Command::PartEdit(_) | Command::PartNames(_) | Command::PartMeasure(_) => {
             Some(OnFault::Refuse)
         }
+        // The file is read, and nothing is built: the parts made with it wait.
+        Command::PartImportBody(_) => Some(OnFault::Refuse),
         Command::ExportFile(i) if i.part.is_some() || i.assembly => Some(OnFault::Refuse),
         _ => None,
     }
@@ -542,7 +555,7 @@ impl Session {
     /// Identifies the project's files as they are now
     /// ([`parts::project_revision`]).
     pub fn project_revision(&self) -> String {
-        // No feature reads a library file yet.
+        // The STEP files in `lib/bodies/` are among the sources.
         parts::project_revision(&self.known, [])
     }
 
@@ -583,6 +596,7 @@ impl Session {
         }
         if *rules == PartRules::Edit {
             self.refuse_cycle(next)?;
+            self.refuse_twin(next)?;
         }
         let mut rocket = Rocket::new(self.library.eval_sources(next.sources()), model);
         self.keep_held(next, &mut rocket, rules);
@@ -874,12 +888,12 @@ impl Session {
     }
 }
 
-/// True when `path` holds a part document or the part lock: a commit that
-/// writes one goes through the journal, alone or not.
+/// True when `path` holds a part document, the part lock or a body: a commit
+/// that writes one goes through the journal, alone or not.
 pub(super) fn is_part_file(path: &str) -> bool {
     matches!(
         source_kind(path),
-        Some(SourceKind::Part | SourceKind::PartLock)
+        Some(SourceKind::Part | SourceKind::PartLock | SourceKind::Body)
     )
 }
 
@@ -898,6 +912,13 @@ fn used_parts<'l>(lock: &'l PartLock, id: &str) -> impl Iterator<Item = &'l str>
         .filter_map(|u| u.strip_prefix(parts::USES_PART))
 }
 
+/// The files `id` is made with.
+fn used_bodies<'l>(lock: &'l PartLock, id: &str) -> impl Iterator<Item = &'l str> {
+    (lock.parts.get(id).into_iter())
+        .flat_map(|p| &p.uses)
+        .filter_map(|u| Some(parts::body_used(u)?.0))
+}
+
 fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLock> {
     let old = store.lock();
     let mut lock = PartLock {
@@ -906,6 +927,19 @@ fn refreshed(store: &TomlStore, unread: &dyn Fn(&str) -> bool) -> Option<PartLoc
     };
     for (id, doc) in store.parts() {
         let mut header = doc.lock_header();
+        // A document does not know whether a name is a part's or a file's, nor
+        // what is in the file. Where both are there the part is meant, also
+        // when it cannot be read just now.
+        for u in &mut header.uses {
+            if let Some(other) = u.strip_prefix(parts::USES_PART)
+                && store.part(other).is_none()
+                && !(unread(other) && old.parts.contains_key(other))
+                && let Some(b) = store.body(other)
+            {
+                *u = parts::uses_body(other, &b.digest);
+            }
+        }
+        header.uses.sort();
         if let Some(p) = old.parts.get(id) {
             header.rows.clone_from(&p.rows);
         }

@@ -312,6 +312,11 @@ caller has to know beyond the types.
     its size, `f7:battery/plane 1a2b3c4d`: in a new version of the file the faces
     that stayed keep their names, and a reference to one that moved is lost rather
     than given to its neighbour.
+  - In a project the file is `lib/bodies/<id>.step`, a source like the documents
+    ([project-session.md](project-session.md)). `PartDoc::lock_header` cannot tell
+    a body from a part, so the session's `refreshed` writes `body:<id>@<digest>`
+    in `uses` where a part is not there and a file is. That puts the contents in
+    the key without giving the file to an evaluator, in the browser or here.
   - A `transform` whose `bodies` name a part leaves a copy of it as a body of its
     own, moved and turned as the transform says. A `projected` entity whose `from`
     is a flat face, of the part or of a component, takes the whole outline of it,

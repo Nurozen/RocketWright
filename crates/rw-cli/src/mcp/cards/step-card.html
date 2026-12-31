@@ -6,7 +6,7 @@
 <title>RocketWright step</title>
 <!--
   ui://rw/step-card (B3, D7, D8): a recorded design step (component_add, part_place,
-  part_edit, component_remove, model_patch, import_file, history_restore) as an
+  part_edit, part_import_body, component_remove, model_patch, import_file, history_restore) as an
   MCP Apps card. Self-contained; renders from the tool input (what the edit did) and
   the result (step, check status, delta.changed). Compare opens the step
   through ui/open-link rw:step/<n>, which Lecturn turns into lecturn/navigate.
@@ -95,7 +95,7 @@
     });
   const notify = (method, params) => post({ jsonrpc: "2.0", method, params });
 
-  const BASES = ["component_add", "part_place", "part_edit", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
+  const BASES = ["component_add", "part_place", "part_edit", "part_import_body", "component_remove", "model_patch", "import_file", "history_restore", "history_show"];
   const st = { ctx: {}, args: {}, result: undefined, picture: undefined };
   const MAX_ROWS = 6;
 
@@ -110,6 +110,7 @@
     if (typeof a.part === "string") return "part_place";
     if (a.component && typeof a.id === "string") return "component_add";
     if (typeof a.version === "string") return "history_restore";
+    if (typeof a.path === "string" && /\.(step|stp)$/i.test(a.path)) return "part_import_body";
     if (typeof a.path === "string" && typeof a.kind === "string") return "import_file";
     if (typeof a.id === "string") return "component_remove";
     return undefined;
@@ -134,6 +135,11 @@
       case "part_place": {
         const out = (st.result && st.result.structuredContent) || {};
         return `${out.added === false ? "Changed" : "Placed"} ${a.id || a.part}`;
+      }
+      case "part_import_body": {
+        const out = (st.result && st.result.structuredContent) || {};
+        const id = out.id || a.id || basename(a.path);
+        return `${out.replaced === true ? "Replaced" : "Imported"} the body ${id}`;
       }
       case "part_edit": {
         if (typeof a.label === "string" && a.label.trim() !== "") return a.label.trim();

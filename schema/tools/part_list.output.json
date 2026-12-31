@@ -6,6 +6,13 @@
       "items": {
         "$ref": "#/$defs/PartEntry"
       }
+    },
+    "bodies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/PartBodyFile"
+      },
+      "description": "The STEP files of other programs that parts can be made with\n(`part_import_body`), in no list of features."
     }
   },
   "required": [
@@ -149,6 +156,36 @@
         "max_mm"
       ],
       "description": "The finished part in numbers, in its own axes."
+    },
+    "PartBodyFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "What a feature names it by: `{\"part\": \"<id>\"}`."
+        },
+        "path": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "used_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The parts that are made with it."
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "bytes"
+      ],
+      "description": "A body that came from a STEP file."
     }
   }
 }

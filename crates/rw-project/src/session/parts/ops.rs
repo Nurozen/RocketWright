@@ -500,21 +500,26 @@ impl Session {
     }
 
     fn other_part(&self, part: &str, id: &str) -> Result<(), Wrong> {
-        if id != part && self.store.part(id).is_some() {
+        if id != part && (self.store.part(id).is_some() || self.store.body(id).is_some()) {
             return Ok(());
         }
         let mut wrong = Wrong::new(
             match id == part {
                 true => format!("`{id}` is the part itself"),
-                false => format!("the project has no part `{id}`"),
+                false => format!("the project has no part or imported body `{id}`"),
             },
-            "give the id of another part; part_list lists them",
+            "give the id of another part or body; part_list lists them",
         );
         let others = self.store.parts().filter(|(o, _)| *o != part);
         let all = others.map(|(id, doc)| PartCandidate {
             name: id.to_owned(),
             label: doc.name.clone(),
         });
+        let bodies = self.store.bodies().map(|(b, _)| PartCandidate {
+            name: b.id.clone(),
+            label: rw_part::bodies::path_of(&b.id),
+        });
+        let all = all.chain(bodies);
         wrong.candidates = nearest(id, all.collect());
         Err(wrong)
     }
