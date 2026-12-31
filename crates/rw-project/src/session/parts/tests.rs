@@ -370,6 +370,19 @@ fn an_edit_and_its_row_are_one_step() {
     assert_eq!((disk(&d), steps(&s)), was);
 }
 
+/// A part and a copy of its file have one key, and both get their row.
+#[test]
+fn a_part_and_its_copy_are_both_filled() {
+    let (d, _, mut s) = project("pl-copy", &[("a", plain("10 mm"))]);
+    let text = disk(&d)[&file("a")].clone();
+    hand_edit(&d, &mut s, "b", &text);
+    hand_edit(&d, &mut s, "c", &text);
+    s.fill_parts().unwrap();
+    for id in ["b", "c"] {
+        assert_eq!(status(&s, id), PartStatus::Current, "{id}");
+    }
+}
+
 /// A build adds the records it needs to the document, and the part is then
 /// known by the state that leaves: no second build.
 #[test]

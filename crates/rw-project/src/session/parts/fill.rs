@@ -108,7 +108,7 @@ fn fill(
                         s.commit_fill(&id)?;
                     }
                     // With no worker there is none for the next part either.
-                    Ok(if gone { None } else { s.next_job(Some(&key)) })
+                    Ok(if gone { None } else { s.next_job(Some((&id, &key))) })
                 })?
             }
             Job::Compare(c) => {
@@ -164,9 +164,10 @@ impl Session {
         fill(|step| step(self))
     }
 
-    /// The next part to build, or to compare. `last` is the key just built: a
-    /// part that still wants it could not be filed.
-    fn next_job(&mut self, last: Option<&str>) -> Option<Job> {
+    /// The next part to build, or to compare. `last` is the use just built and
+    /// its key: if it still wants that, it could not be filed. Another part may
+    /// have the same key, when one document is a copy of the other.
+    fn next_job(&mut self, last: Option<(&str, &str)>) -> Option<Job> {
         // A file that does not parse holds text this must not write over.
         if !self.writable || !self.external.is_empty() || self.unfinished {
             return None;
@@ -190,7 +191,7 @@ impl Session {
                 continue;
             };
             let build = parts::build_key(key, &pin);
-            if last == Some(key) && self.parts.cache.fault(&build).is_none() {
+            if last == Some((id.as_str(), key)) && self.parts.cache.fault(&build).is_none() {
                 let how = "its result could not be written".to_owned();
                 self.parts.cache.note_fault(&build, how);
             }
