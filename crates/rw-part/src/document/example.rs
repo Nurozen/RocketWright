@@ -36,7 +36,8 @@ fn field(d: &FieldDef) -> Json {
     match d.ty {
         FieldType::Quantity { quantity } => number(d, quantity),
         FieldType::Boolean => false.into(),
-        FieldType::Text => d.title.into(),
+        // The first one its help gives.
+        FieldType::Text => d.summary.split('`').nth(1).unwrap_or(d.title).into(),
         FieldType::Choice { options } => options[0].name.into(),
         FieldType::Reference {
             of, max: Some(1), ..
@@ -145,5 +146,6 @@ mod tests {
             example(FeatureKind::Fillet),
             json!({"kind": "fillet", "edges": [{"edge": "<an edge>"}], "radius": "5 mm"})
         );
+        assert_eq!(example(FeatureKind::Thread)["size"], "M6");
     }
 }
