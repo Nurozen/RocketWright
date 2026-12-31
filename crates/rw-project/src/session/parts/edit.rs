@@ -40,6 +40,11 @@ impl Session {
         ctx: &CallCtx,
     ) -> Result<PartEditOut, ApiError> {
         let mut out = self.edited(i, ctx)?;
+        // The document's reader speaks of the file, and these are for a call.
+        let refused = out.refused.iter_mut().map(|r| &mut r.hint);
+        for h in refused.chain(out.problems.iter_mut().map(|d| &mut d.hint)) {
+            *h = h.as_deref().map(as_json);
+        }
         self.tell_draft(&mut out, ctx);
         Ok(out)
     }
@@ -476,6 +481,32 @@ fn new_problems(was: Option<&State<'_>>, now: &State<'_>) -> Vec<Diagnostic> {
         .collect()
 }
 
+/// `hint` with what it writes in TOML, `{ face = "..." }` or `name = "Plate"`, the
+/// way an op has it.
+fn as_json(hint: &str) -> String {
+    let mut out = String::with_capacity(hint.len() + 8);
+    let mut rest = hint;
+    let mut depth = 0i32;
+    while let Some(at) = rest.find(" = ") {
+        let (before, after) = (&rest[..at], &rest[at + 3..]);
+        depth += before.matches('{').count() as i32 - before.matches('}').count() as i32;
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let head = before.trim_end_matches(word);
+        let key = &before[head.len()..];
+        let value = after.starts_with(['"', '[', '{']);
+        out.push_str(head);
+        if !key.is_empty() && (depth > 0 || value || head.ends_with('`')) {
+            out.push_str(&format!("\"{key}\": "));
+        } else {
+            out.push_str(key);
+            out.push_str(" = ");
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Why the result is not to be written, if it is not.
 fn refusal(
     i: &PartEditIn,
@@ -708,4 +739,32 @@ fn summary(out: &PartEditOut, was: Option<&State<'_>>, now: &State<'_>) -> Strin
         let _ = write!(text, " {}, {} mm^3.", bodies(n.bodies), n.volume_mm3);
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_json;
+
+    #[test]
+    fn hints_for_ops_are_in_json() {
+        let same = |h: &str| assert_eq!(as_json(h), h);
+        for (toml, json) in [
+            (
+                r#"write it as { edge = "...", label = "..." }"#,
+                r#"write it as { "edge": "...", "label": "..." }"#,
+            ),
+            (
+                r#"list each as { outer = [the ids] }, or use pick = "material""#,
+                r#"list each as { "outer": [the ids] }, or use "pick": "material""#,
+            ),
+            (
+                r#"such as `on = [{ body = "..." }]`"#,
+                r#"such as `"on": [{ "body": "..." }]`"#,
+            ),
+        ] {
+            assert_eq!(as_json(toml), json);
+        }
+        same(r#"such as "54 mm", or as an expression, such as "= params.width / 2""#);
+        same("where a = b, nothing is to be written");
+    }
 }

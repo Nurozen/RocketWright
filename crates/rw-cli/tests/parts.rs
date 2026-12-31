@@ -44,6 +44,10 @@ fn part_with(worker: &str, project: &Path, args: &[&str], code: i32) -> Output {
     o
 }
 
+fn printed(o: &Output) -> String {
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
 fn rw_ok(project: &Path, args: &[&str]) -> Output {
     part_with(&worker(), project, args, 0)
 }
@@ -875,4 +879,43 @@ fn the_app_follows_an_agents_turn_and_can_go_back_before_it() {
     let none = &["snapshot", "restore", "nope", "--json"];
     let none = json_error(&part_with(&worker(), &p.0, none, 1));
     assert_eq!(none["code"], "not_found", "{none}");
+}
+
+/// A rocket without a diameter is an error the part has nothing to do with: the
+/// edit is fine, and what makes the exit code 1 is said.
+#[test]
+fn an_edit_beside_older_errors_says_why_it_exits_1() {
+    let p = TempProject::fixture("fixtures/simple");
+    std::fs::write(p.0.join("rocket.rw.toml"), "name = \"Empty\"\n").unwrap();
+    let ops = tube().to_string();
+    let dry = part_with(
+        &worker(),
+        &p.0,
+        &["part", "edit", "tube", &ops, "--dry-run"],
+        1,
+    );
+    let text = printed(&dry);
+    assert!(
+        text.contains("exit 1: the model has errors, all of them from before"),
+        "{text}"
+    );
+    let o = part_with(&worker(), &p.0, &["part", "edit", "tube", &ops], 1);
+    let text = printed(&o);
+    assert!(
+        text.contains("RW-E100") && text.contains("as it did before this edit"),
+        "{text}"
+    );
+    // A length has its unit, as everywhere, and a hint is in the form of an op.
+    let bare = r#"[{"op":"set_param","name":"height","value":20}]"#;
+    let o = part_with(&worker(), &p.0, &["part", "edit", "tube", bare], 1);
+    let text = printed(&o);
+    assert!(text.contains("unit") && text.contains("54 mm"), "{text}");
+    let form =
+        r#"[{"op":"add_feature","feature":{"kind":"fillet","edges":["x"],"radius":"1 mm"}}]"#;
+    let o = part_with(&worker(), &p.0, &["part", "edit", "tube", form], 1);
+    let text = printed(&o);
+    assert!(
+        text.contains(r#"{ "edge": "...", "label": "..." }"#),
+        "{text}"
+    );
 }

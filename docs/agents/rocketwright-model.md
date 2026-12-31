@@ -733,8 +733,10 @@ examples to start from. The loop, over MCP or with `rw part ...`:
   name>"}` as `part_names` lists it, or `{"face": [x, y, z]}`, the one nearest
   to that point in mm.
 - Numbers in replies carry their unit in the field's name, and with `--json`
-  the `units` map of `rw part` and of a part export says mm too. In an op a plain
-  number is mm or degrees, a text has its unit (`"12 mm"`), and `"= ..."` is an
+  the `units` map of `rw part` and of a part export says mm too. In an op a field
+  with a unit is a text that has it (`"12 mm"`, `"45 deg"`); a plain number is
+  refused there, except `0`. Points and radii of a sketch, and the numbers of
+  `expect`, are plain numbers in mm. `"= ..."` is an
   expression with the part's `params.<name>` or the rocket's values.
 - A part's `state` is `current`; `pending` or `building` (changed since its
   last build, or not buildable here). `part_measure`, `part_names` and an export

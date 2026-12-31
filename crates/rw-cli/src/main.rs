@@ -251,7 +251,8 @@ enum Cmd {
         /// Export this component as a part, a closed solid in mm (repeatable).
         #[arg(long = "component", value_name = "ID")]
         components: Vec<String>,
-        /// Export this custom part by itself, where it was drawn (stl, 3mf, step).
+        /// Export this custom part by itself, where it was drawn (stl, 3mf, step;
+        /// dxf and svg when it is flat).
         #[arg(long, value_name = "ID", conflicts_with = "components")]
         part: Option<String>,
         /// One STEP file of the components, or of the whole rocket: every solid by
@@ -272,7 +273,7 @@ enum Cmd {
         /// frame. A custom part (--part) is always where it was drawn (`design`).
         #[arg(long, value_name = "print|design", value_parser = ["print", "design"])]
         placement: Option<String>,
-        /// Largest gap between a curve and its facets, for stl and 3mf (default
+        /// Largest gap between a curve and its facets, for all but step (default
         /// 0.01mm; 0.02mm for a custom part, --part).
         #[arg(long, value_name = "LENGTH")]
         tolerance: Option<String>,

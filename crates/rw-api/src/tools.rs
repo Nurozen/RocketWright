@@ -821,8 +821,8 @@ pub struct ExportFileIn {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<String>,
     /// A custom part of the project (`part_list`) to export by itself, whether
-    /// or not the rocket has it: `stl`, `3mf` or `step`, where it was drawn,
-    /// with no component selected. A STEP file has the part's exact surfaces,
+    /// or not the rocket has it: `stl`, `3mf` or `step`, or `dxf` or `svg` when
+    /// it is flat, where it was drawn, with no component selected. A STEP file has the part's exact surfaces,
     /// also where this build cannot write STEP for components.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,

@@ -279,6 +279,13 @@ pub fn mutation_human(
     out
 }
 
+/// True when what is wrong with the model was wrong before the edit too.
+fn was_wrong(v: &Value) -> bool {
+    v["delta"]["new_diagnostics"]
+        .as_array()
+        .is_none_or(|new| new.iter().all(|d| d["severity"] == "info"))
+}
+
 /// Ok unless the delta has errors.
 pub fn mutation_ok(v: &Value) -> bool {
     v["delta"]["status"].as_str() != Some("errors")
@@ -328,10 +335,14 @@ impl StrictCheck {
     }
 
     /// The `check --strict: <status>` section of a gated edit.
-    pub fn human(&self, units: &Units) -> String {
+    /// `old`: nothing of what it finds is new.
+    pub fn human(&self, units: &Units, old: bool) -> String {
         let mut s = self.report_human(units);
         if self.report.is_ok() && !self.ok() {
-            s.push_str("\n  exit 1: the strict check fails (the edit is written; fix it or undo with history_restore)");
+            s.push_str(match old {
+                true => "\n  exit 1: the strict check fails, as it did before this edit (which is written)",
+                false => "\n  exit 1: the strict check fails (the edit is written; fix it or undo with history_restore)",
+            });
         }
         s
     }
@@ -364,9 +375,17 @@ fn edit_outcome(opts: &Opts, mut v: Value, prefix: &str, suffix: &str, gated: bo
         mutation_human(&v, &units, metrics.as_ref())
     );
     let mut ok = !gated || mutation_ok(&v);
+    if !ok && dry {
+        human.push_str(match was_wrong(&v) {
+            true => {
+                "exit 1: the model has errors, all of them from before this edit; `rw check` lists them\n"
+            }
+            false => "exit 1: this edit would leave the model with errors\n",
+        });
+    }
     if let Some(sc) = &strict {
         human.push_str(&if gated {
-            sc.human(&units)
+            sc.human(&units, was_wrong(&v))
         } else {
             sc.report_human(&units)
         });
