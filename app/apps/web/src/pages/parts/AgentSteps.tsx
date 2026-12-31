@@ -2,7 +2,9 @@
  * What the agent did to the open part, over its chat: a card for each of its
  * latest steps, with what the step was expected to give and what was measured
  * of it. The numbers are the session's; nothing here is worked out. A step the
- * open conversation tells of has its card there, in its place, and none here.
+ * open conversation tells of has its card there, in its place, and nothing of
+ * it here: what proves a step is read in one place, and what stands over the
+ * conversation takes the height its cards need.
  */
 import { useMemo } from "react";
 import { Icon } from "../../shell/Icon.tsx";
@@ -64,28 +66,16 @@ export function AgentSteps({ store, ui }: { store: AppStore; ui: PartsUi }) {
   const doc = read?.part === open ? read : null;
   const work = useAgentWork(store, doc);
   const told = useTold(store);
-  const units = useAppState(store, (s) => s.ui.units);
   const steps = work.steps.filter((s) => !told.has(s.step.seq));
-  const newest = work.steps[0];
+  const newest = steps[0];
   const picture = useSection(ui, doc, newest);
   const picked = usePickedUp(store, doc?.part ?? null);
-  // Its card is in the conversation, which cannot show the part: the picture goes over it.
-  const apart = picture !== null && newest !== undefined && told.has(newest.step.seq);
-  if (doc === null || (steps.length === 0 && !apart && picked === null)) return null;
+  if (doc === null || (steps.length === 0 && picked === null)) return null;
   return (
     <section className="rw-agent-steps" data-testid="parts.agent-steps" aria-label={`What the agent did to ${doc.name}`}>
       {steps.slice(0, SHOWN).map((s, i) => (
         <StepCard key={s.step.id} store={store} of={s} doc={doc} open={i === 0} picture={s === newest ? picture : null} />
       ))}
-      {apart && (
-        <figure className="rw-agent-section" data-testid="parts.agent-section">
-          <Section of={picture} name={doc.name} />
-          <figcaption>
-            <span className="rw-agent-section__title">{newest!.step.title}</span>
-            <span>{sectionText(picture, units)}</span>
-          </figcaption>
-        </figure>
-      )}
       {picked !== null && (
         <p className="rw-agent-picked" data-testid="parts.agent-picked" data-step={picked.step.seq}>
           <Icon name="hand" size={18} />

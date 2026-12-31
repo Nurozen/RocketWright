@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { PANE_STYLE, stylePane } from "./paneStyle.ts";
+
+describe("the agent pane's own style", () => {
+  it("goes into each document the pane loads, and one that is gone by then is no error", async () => {
+    const put: string[] = [];
+    let ready = (): void => undefined;
+    let gone = false;
+    stylePane({
+      on: (_, listener) => void (ready = listener),
+      insertCSS: (css) => (put.push(css), gone ? Promise.reject(new Error("the frame is gone")) : Promise.resolve("key")),
+    });
+    expect(put).toEqual([]);
+    ready();
+    gone = true;
+    ready();
+    await Promise.resolve();
+    expect(put).toEqual([PANE_STYLE, PANE_STYLE]);
+  });
+
+  it("lets a tool's row wrap, and cuts nothing in it", () => {
+    expect(PANE_STYLE).toContain("white-space: normal");
+    expect(PANE_STYLE).not.toMatch(/ellipsis|nowrap|hidden/);
+  });
+});

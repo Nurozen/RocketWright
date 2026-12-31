@@ -91,6 +91,7 @@ import { APP_NAME, createMenuController, linkAction, type MenuController } from 
 import { bootProjects, buildPreload, PANE_DROP_PRELOAD_SRC, desktopArg, documentsDirOverride, harnessModule, lecturnBaseDirFor, parseDesktopArgs, REPO_ROOT, resolveDevProject, seededProfileDir, startBackend, userDataOverride, waitForHttp, type Backend, type DevProject } from "./backend.ts";
 import { createConsentDialogs, exportFileParams, registerDesktopServices } from "./nativeDialogs.ts";
 import { packagedLayout, packagedServerOptions, userArgv } from "./packaged.ts";
+import { stylePane } from "./paneStyle.ts";
 import { createPreferences, restorableBounds } from "./preferences.ts";
 import { installProtocol, linkInArgv, linkQueue, openFromLink, parseOpenUrl, projectActivator } from "./protocol.ts";
 import { createPageDirtyCheck, createPageFlush, guardQuit, once, QUIT_PROMPT, quitChoice, quitSaveFailedPrompt, SAVE_FAILED_DISCARD_BUTTON } from "./quit.ts";
@@ -375,6 +376,7 @@ function startPane(win: BrowserWindow, rpc: MainRpc | null, dropPreload: string 
     });
     // The helper loads the guest only after an await on its target, so this is in place for the first document. Each mount has its own partition.
     if (dropPreload !== undefined) bridge.webContents.session.registerPreloadScript({ type: "frame", id: "rw-pane-drop", filePath: dropPreload });
+    stylePane(bridge.webContents);
     return bridge;
   };
   return createPaneController({

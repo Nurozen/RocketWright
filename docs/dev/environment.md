@@ -258,6 +258,14 @@ strip `AgentExtras`, outside the embed's rect.
   the pane says so in the rect; the static shell (no server) shows a still
   picture of a canned exchange.
 
+The desktop app adds one style of its own to the pane, `PANE_STYLE` in
+`app/apps/desktop/src/paneStyle.ts`: the embed takes only colours and fonts
+from its host, and cuts a tool row to one line, so the app lets the tool's
+name and what it did wrap. It finds the row by Lecturn's test ids; one that is
+renamed leaves the row as Lecturn draws it, and the captures of `s-parts-studio`
+and `s-parts-agent` then fail. The browser build has no way into the frame and
+shows the rows cut. Remove it once Lecturn wraps them itself.
+
 ## Make targets
 
 `make check` grows in stages. Stage 0 runs `cargo fmt --check`, `cargo
