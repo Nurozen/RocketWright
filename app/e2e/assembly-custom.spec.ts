@@ -202,6 +202,7 @@ test("a part being placed is seen in what it goes in, named at every size, with 
   for (const id of ["nose", "fins"]) expect(await vp(page, "pointFor", id)).not.toBeNull();
   // What else fills the rocket has its name when the section shows it; the motor is drawn in its mount.
   for (const [id, name] of [["chute", "Parachute"], ["mount", "Motor"], ["carrier", "Light carrier"]] as const) await expect(inView(id)).toHaveText(name);
+  await expect(page.getByTestId("vp.mate-label")).toHaveCount(1);
   await page.getByTestId("vp.whole-toggle").click();
   await expect.poll(apart).toBeCloseTo(near, 0);
 });

@@ -21,7 +21,7 @@ export interface CalloutAnchor {
   accessory?: number;
   /** Where the part is seen, the best place for a line first. */
   points: readonly (readonly [number, number])[];
-  /** A line straight up from it would lie on something of its own (the mate's axis). */
+  /** It is a mark with an axis straight up: its own line leaves it to one side, and no other starts in line with it, whether it has a name or not. */
   aside?: boolean;
 }
 
@@ -133,7 +133,8 @@ function place(a: CalloutAnchor, placed: readonly PlacedLabel[], opts: CalloutOp
  * with the most names wins, then the one with the shortest lines.
  */
 export function layoutCallouts(anchors: readonly CalloutAnchor[], opts: CalloutOptions): PlacedLabel[] {
-  const all = anchors.filter((a) => a.points.length > 0);
+  const marks = anchors.filter((a) => a.aside === true).flatMap((a) => a.points);
+  const all = anchors.map((a) => (a.aside === true ? a : { ...a, points: a.points.filter((p) => !marks.some((m) => Math.abs(m[0] - p[0]) < APART / 2)) })).filter((a) => a.points.length > 0);
   let best: { labels: PlacedLabel[]; cost: number } = { labels: [], cost: Infinity };
   for (const first of all) {
     const labels: PlacedLabel[] = [];

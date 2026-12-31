@@ -55,6 +55,14 @@ describe("the names of a placement", () => {
     expect(label!.accessory).toBe(26);
   });
 
+  it("leave the mate's axis free, also where the mate itself has no room for its name", () => {
+    // Where a click finds the carrier is right over the mate first.
+    const labels = layoutCallouts([{ ...anchors[0]!, width: 2000 }, ...anchors.slice(1)], { width: 900, height: 700, avoid: [PANEL], obstacles: [TUBE, CARRIER] });
+    expect(labels.map((l) => l.id)).not.toContain("mate");
+    expect(labels.map((l) => l.id)).toContain("carrier");
+    for (const l of labels) expect(Math.abs(l.start[0] - 330)).toBeGreaterThanOrEqual(8);
+  });
+
   it("do not start in line with one another where there is another place", () => {
     const labels = layoutCallouts(anchors, { width: 900, height: 700, obstacles: [TUBE] });
     const xs = labels.map((l) => l.start[0]).sort((a, b) => a - b);
