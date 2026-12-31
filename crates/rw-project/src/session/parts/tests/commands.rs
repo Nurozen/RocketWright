@@ -1,7 +1,7 @@
 //! The part tools: what they answer, and what they leave on disk.
 
 use rw_api::{
-    ExportFileIn, ExportFormat, ExportOut, PartEditOut, PartFeatureChangeKind as Kind,
+    ExportFileIn, ExportFormat, ExportOut, PartEditIn, PartEditOut, PartFeatureChangeKind as Kind,
     PartFeatureStatus as Status, PartGetIn, PartGetOut, PartHelpIn, PartMeasureIn, PartNameKind,
     PartNamesIn, PartNamesOut, PartRefusalReason as Reason,
 };
@@ -562,6 +562,59 @@ fn a_part_is_deleted_when_nothing_uses_it() {
     assert!(!d.path().join(file("a")).exists());
     assert!(s.part_list().parts.is_empty());
     assert_true(&d, &s);
+}
+
+#[test]
+fn meshes_that_are_gone_are_made_again_for_who_draws_them() {
+    let (d, cad, mut s) = with_shroud("tool-lost-meshes");
+    let lose = || std::fs::remove_dir_all(d.path().join(crate::cad::MESH_CACHE)).unwrap();
+    let drawn = |s: &mut Session, meshes: bool| {
+        let i = PartGetIn {
+            part: "shroud".into(),
+            meshes,
+            ..PartGetIn::default()
+        };
+        match s.execute(&Command::PartGet(i), &ctx()).unwrap() {
+            Response::PartGet(p) => p,
+            other => panic!("{other:?}"),
+        }
+    };
+    let files = disk(&d);
+    let keys = drawn(&mut s, false).meshes;
+    assert_eq!(keys.len(), 1);
+
+    lose();
+    assert_eq!(drawn(&mut s, false).meshes, []);
+    assert!(cad.asked().is_empty(), "a read builds nothing");
+    assert_eq!(drawn(&mut s, true).meshes, keys);
+    assert_eq!(cad.asked().len(), 1);
+    drawn(&mut s, true);
+    assert!(cad.asked().is_empty());
+
+    // The page tries an edit to see it; an agent's try has the numbers.
+    let ops = json!([{ "op": "set_param", "name": "height", "value": "25 mm" }]);
+    let i: PartEditIn =
+        serde_json::from_value(json!({ "part": "shroud", "ops": ops, "dry_run": true })).unwrap();
+    let tried = |s: &mut Session, origin: Origin| {
+        let ctx = CallCtx { origin, ..ctx() };
+        match s.execute(&Command::PartEdit(i.clone()), &ctx).unwrap() {
+            Response::PartEdit(p) => p.meshes.len(),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(tried(&mut s, Origin::Ui), 1);
+    lose();
+    assert_eq!(tried(&mut s, Origin::Mcp), 0);
+    assert_eq!(tried(&mut s, Origin::Ui), 1);
+    cad.asked();
+
+    // With nobody to make them the answer is as good as without.
+    lose();
+    cad.gone.store(true, Ordering::SeqCst);
+    assert_eq!(tried(&mut s, Origin::Ui), 0);
+    let p = drawn(&mut s, true);
+    assert!(p.meshes.is_empty() && p.numbers.is_some());
+    assert_eq!(disk(&d), files);
 }
 
 #[test]

@@ -161,6 +161,10 @@ pub struct PartGetIn {
     /// that can be changed, and nothing else of what it holds.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub outline: bool,
+    /// For a program that draws the part: when it is built and its mesh files
+    /// are gone from this computer, they are made again first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub meshes: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

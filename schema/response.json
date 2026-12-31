@@ -2906,6 +2906,36 @@
       ],
       "description": "How some bodies or faces of a built part look. A face looks as the entry\nthat names it says; else as the entry of its body; and what that leaves out,\nor a face with no entry, as the `appearance` of the component."
     },
+    "PartBox": {
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "x-unit-dimension": "length"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "description": "Corners in the part's own axes."
+    },
     "EvalMount": {
       "type": "object",
       "properties": {
@@ -3042,6 +3072,17 @@
             }
           ],
           "description": "What was built, only when it is current. No older number is ever shown\nin its place."
+        },
+        "last_box": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartBox"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How big it was when it was last built, only while it is `pending`: for\na box to stand in its place on a screen. Nothing is worked out from it,\nand `model_hash` leaves it out."
         },
         "mount": {
           "anyOf": [

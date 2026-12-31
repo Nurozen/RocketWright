@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use rw_api::{
-    ApiError, ApiErrorCode, CallCtx, Command, MutationOut, PartBodyChange, PartCandidate,
+    ApiError, ApiErrorCode, CallCtx, Command, MutationOut, Origin, PartBodyChange, PartCandidate,
     PartEditIn, PartEditOut, PartExpect, PartFeatureChange, PartFeatureChangeKind as Kind,
     PartFeatureStatus, PartOp, PartRefusal, PartRefusalReason, PartStepRecord,
 };
@@ -83,6 +83,10 @@ impl Session {
             None => None,
         };
         let after = self.look(id, &draft.doc, GaveUp::IsAnError)?;
+        if i.dry_run && ctx.origin == Origin::Ui {
+            // The page tries an edit to draw what comes of it.
+            self.want_meshes(id, &draft.doc, after.built.as_deref())?;
+        }
         let state = |doc, looked| State::of(doc, looked);
         let was = doc.as_ref().zip(before.as_ref()).map(|(d, l)| state(d, l));
         let now = state(&draft.doc, &after);

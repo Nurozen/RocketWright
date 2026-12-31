@@ -219,6 +219,7 @@ impl Session {
                 cad: self.cad.clone(),
                 cache: self.parts.cache.clone(),
                 role: CadRole::Batch,
+                spare: false,
             };
             let (id, key) = ((*id).clone(), key.to_owned());
             self.parts.building = Some(key.clone());

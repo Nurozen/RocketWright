@@ -1015,6 +1015,11 @@ pub fn model_hash(m: &EvaluatedModel) -> String {
     let mut m = m.clone();
     m.model_hash = String::new();
     m.parts.clear();
+    for c in &mut m.components {
+        if let EvalShape::Part(p) = &mut c.shape {
+            p.last_box = None;
+        }
+    }
     // By way of `Value`, which keeps the order of the fields: the same bytes,
     // and WASM needs one serializer for the types of the model, not two.
     let text = serde_json::to_value(&m).unwrap_or_default().to_string();

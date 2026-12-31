@@ -14,14 +14,16 @@ use rw_units::QtyRaw;
 use serde_json::Value;
 
 use super::mount::{mount_of, mounted_on};
-use super::{Overrides, PartLock, Resolver, USES_COMPONENT, USES_PART, digest, rounded};
+use super::{
+    LockedPart, Overrides, PartLock, Resolver, USES_COMPONENT, USES_PART, digest, rounded,
+};
 use crate::attach::Tree;
 use crate::diag::{self, Diagnostic};
 use crate::expr::Val;
 use crate::shape::Fields;
 use crate::types::{
     Component, ComponentKind, CustomPart, EvalComponent, EvalInstance, EvalParam, EvalShape,
-    ParamValue, PartStatus, PlacedPart,
+    ParamValue, PartBox, PartRow, PartStatus, PlacedPart,
 };
 
 /// What a component looks like to a part that is made with it: its shape and
@@ -283,6 +285,23 @@ pub(crate) struct Known<'a> {
     pub cyclic: bool,
 }
 
+/// The box of the row that was built from the most like `inputs`: rows do not
+/// say when they were built, and those of other values are another component's.
+fn last_box(part: &LockedPart, inputs: &BTreeMap<String, String>) -> Option<PartBox> {
+    let mut best: Option<(usize, &PartRow)> = None;
+    for r in part.rows.iter().filter(|r| r.bodies > 0) {
+        let same = (r.inputs.iter()).filter(|(k, v)| inputs.get(*k) == Some(v));
+        let n = same.count();
+        if best.is_none_or(|(most, _)| n > most) {
+            best = Some((n, r));
+        }
+    }
+    best.map(|(_, r)| PartBox {
+        min: r.min,
+        max: r.max,
+    })
+}
+
 /// The part the component `id` places: its values, and the row of the lock
 /// they lead to. A document that is not there, or a value that cannot be read,
 /// leaves it without a key: it is never taken for the part at its defaults.
@@ -294,6 +313,7 @@ pub(crate) fn place(id: &str, c: &CustomPart, known: &Known<'_>, f: &mut Fields)
         key: None,
         mass: (c.mass.as_ref()).map(|m| f.at(m, &format!("c.{id}.mass"))),
         solid: None,
+        last_box: None,
         mount: None,
     };
     let Some(part) = known.lock.parts.get(&c.document) else {
@@ -363,7 +383,12 @@ pub(crate) fn place(id: &str, c: &CustomPart, known: &Known<'_>, f: &mut Fields)
         return out;
     }
     let shape = |id: &str| shape_digest(known.look, id);
-    let found = Resolver::new(known.lock, &mut f.scope, &shape).look_up(&c.document, &overrides);
+    let mut resolver = Resolver::new(known.lock, &mut f.scope, &shape);
+    let found = resolver.look_up(&c.document, &overrides);
+    if found.status == PartStatus::Pending {
+        let inputs = resolver.inputs(&c.document, &overrides).unwrap_or_default();
+        out.last_box = last_box(part, &inputs);
+    }
     out.status = found.status;
     out.key = found.key;
     out.solid = found.row.map(Into::into);

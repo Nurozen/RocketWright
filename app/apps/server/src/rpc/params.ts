@@ -98,7 +98,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "motor.thrustcurveFetch": { projectId: true, motor: true, manufacturer: true, format: true, dry_run: true },
   "component.remove": { projectId: true, id: true, also: true, recursive: true, dry_run: true, label: true },
   "part.list": { projectId: true },
-  "part.get": { projectId: true, part: true, feature: true, outline: true },
+  "part.get": { projectId: true, part: true, feature: true, outline: true, meshes: true },
   "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
@@ -259,6 +259,7 @@ export function partGetArgs(p: JsonObject): schema.PartGetIn {
   const feature = optStr(p, "feature");
   if (feature !== undefined) out.feature = feature;
   if (optBool(p, "outline") === true) out.outline = true;
+  if (optBool(p, "meshes") === true) out.meshes = true;
   return out;
 }
 

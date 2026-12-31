@@ -711,7 +711,7 @@ impl Session {
             Command::MotorShow(i) => Response::MotorShow(self.motor_show(&i.id)?),
             Command::SchemaGet(i) => Response::SchemaGet(schema_get(i.name.as_deref())?),
             Command::PartList(_) => Response::PartList(self.part_list()),
-            Command::PartGet(i) => Response::PartGet(self.part_get(i)?),
+            Command::PartGet(i) => Response::PartGet(self.part_shown(i)?),
             Command::PartNames(i) => Response::PartNames(self.part_names(i)?),
             Command::PartEdit(i) => Response::PartEdit(self.part_edit(i, ctx)?),
             Command::PartPlace(i) => Response::PartPlace(self.part_place(i, ctx)?),

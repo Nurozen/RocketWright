@@ -112,9 +112,23 @@ pub struct PlacedPart {
     /// in its place.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solid: Option<PartSolid>,
+    /// How big it was when it was last built, only while it is `pending`: for
+    /// a box to stand in its place on a screen. Nothing is worked out from it,
+    /// and `model_hash` leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_box: Option<PartBox>,
     /// Where `mount` puts it, for a component that has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mount: Option<EvalMount>,
+}
+
+/// Corners in the part's own axes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartBox {
+    #[schemars(extend("x-unit-dimension" = "length"))]
+    pub min: [f64; 3],
+    #[schemars(extend("x-unit-dimension" = "length"))]
+    pub max: [f64; 3],
 }
 
 /// What a frame of the part is joined to, and where that puts the part.

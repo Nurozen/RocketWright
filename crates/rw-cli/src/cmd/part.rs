@@ -136,8 +136,16 @@ fn listed(v: &Value) -> String {
 }
 
 /// `rw part get <part> [--feature <f>] [--outline]`.
-pub fn get(opts: &Opts, part: &str, feature: Option<String>, outline: bool) -> CmdResult {
-    let args = given(json!({ "part": part, "feature": feature, "outline": outline }));
+pub fn get(
+    opts: &Opts,
+    part: &str,
+    feature: Option<String>,
+    outline: bool,
+    meshes: bool,
+) -> CmdResult {
+    let args = json!({ "part": part, "feature": feature, "outline": outline,
+        "meshes": meshes.then_some(true) });
+    let args = given(args);
     let v = opts.call("part_get", args, None)?;
     let mut lines = vec![format!(
         "{} ({part}): {}",

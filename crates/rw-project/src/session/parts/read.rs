@@ -241,6 +241,17 @@ impl Session {
         }
     }
 
+    /// [`Session::part_get`], with the meshes made again if they are asked for
+    /// and gone. A part that waits for its build is not built by a read.
+    pub(crate) fn part_shown(&mut self, i: &PartGetIn) -> Result<PartGetOut, ApiError> {
+        if i.meshes && self.row(&i.part).is_some() {
+            let doc = self.document(&i.part)?.clone();
+            let built = self.part_built(&i.part);
+            self.want_meshes(&i.part, &doc, built.as_deref())?;
+        }
+        self.part_get(i)
+    }
+
     pub(crate) fn part_get(&self, i: &PartGetIn) -> Result<PartGetOut, ApiError> {
         let id = i.part.as_str();
         let doc = self.document(id)?;

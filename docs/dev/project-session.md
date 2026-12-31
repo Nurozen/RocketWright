@@ -201,7 +201,9 @@ the next event. `Session::fill_parts` does one round in place.
 - `.rw/parts/<build key>.json` keeps every answer of the kernel (`cad/cache.rs`):
   the newest 1000, never needed, only faster. `.rw/cache/parts/<hash>.rwmesh`
   keeps the meshes that came with them (`cad/meshes.rs`), named by the hash of
-  their bytes, up to a size, least recently used out first. No reply holds a
+  their bytes, up to a size, least recently used out first. A caller that draws
+  the part asks for lost ones (`want_meshes`); that ticket is `spare`: when it
+  cannot be had the command goes on without the files. No reply holds a
   mesh: it holds the hash. The app server gives the file out at
   `PART_MESH_PATH`, and the page checks the hash before it draws
   (`viewport/kernel-source.ts`).

@@ -21,7 +21,7 @@ const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] =
   ["motor.thrustcurveSearch", thrustcurveSearchQuery, { projectId, query: "C6" }],
   ["motor.thrustcurveFetch", thrustcurveFetchQuery, { projectId, motor: "C6", dry_run: true }],
   ["component.remove", componentRemoveArgs, { projectId, id: "fins", recursive: true, label: "Delete Fins" }],
-  ["part.get", partGetArgs, { projectId, part: "sled", outline: true }],
+  ["part.get", partGetArgs, { projectId, part: "sled", outline: true, meshes: true }],
   ["part.edit", partEditArgs, { projectId, part: "sled", ops: [{ op: "set_param", name: "length", value: "150 mm" }], label: "Longer sled" }],
   ["part.measure", partMeasureArgs, { projectId, part: "sled", a: { edge: [0, 0, 3] }, b: { face: "f2:end" } }],
   ["part.names", partNamesArgs, { projectId, part: "sled", kind: "face", limit: 1000 }],

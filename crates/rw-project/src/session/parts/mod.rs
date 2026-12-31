@@ -105,8 +105,9 @@ impl Parts {
 enum Missing {
     /// Commits without its row and says so.
     Leave,
-    /// Fails and leaves a ticket.
-    Ask(CadRole),
+    /// Fails and leaves a ticket. `meshes`: for the mesh files of a part that
+    /// is built too, when they are wanted and gone.
+    Ask { role: CadRole, meshes: bool },
 }
 
 /// How a commit treats the parts it touches.
@@ -151,6 +152,8 @@ pub(crate) struct BuildTicket {
     cad: Arc<dyn CadService>,
     cache: Arc<PartCache>,
     role: CadRole,
+    /// Only for meshes the command can do without.
+    spare: bool,
 }
 
 enum Task {
@@ -229,6 +232,7 @@ fn replayable(cmd: &Command) -> Option<OnFault> {
         | Command::ComponentRemove(_)
         | Command::ComponentMove(_) => Some(OnFault::LeaveIfUnavailable),
         Command::HistoryRestore(_) | Command::SnapshotRestore(_) => Some(OnFault::Leave),
+        Command::PartGet(i) if i.meshes => Some(OnFault::Leave),
         Command::PartEdit(_) | Command::PartNames(_) | Command::PartMeasure(_) => {
             Some(OnFault::Refuse)
         }
@@ -269,8 +273,9 @@ fn drive<T>(
     let mut planned: Option<String> = None;
     let mut asked: BTreeSet<String> = BTreeSet::new();
     let mut moves = 0;
+    let mut meshes = true;
     loop {
-        let ticket = match attempt(Missing::Ask(role)) {
+        let ticket = match attempt(Missing::Ask { role, meshes }) {
             Attempt::Done(r) => return r,
             Attempt::Build(t) => t,
         };
@@ -279,6 +284,10 @@ fn drive<T>(
             None => {}
             // One command may need several things, one after another.
             Some(before) if before == ticket.revision && !again => {}
+            Some(before) if before == ticket.revision && ticket.spare => {
+                meshes = false;
+                continue;
+            }
             Some(before) if before == ticket.revision => {
                 return Err(err(
                     ApiErrorCode::Internal,
@@ -299,7 +308,12 @@ fn drive<T>(
                 asked = BTreeSet::from([ticket.what.clone()]);
             }
         }
+        let spare = ticket.spare;
         let Err(fault) = ticket.build() else { continue };
+        if spare {
+            meshes = false;
+            continue;
+        }
         let leave = match on_fault {
             OnFault::Refuse => false,
             OnFault::LeaveIfUnavailable => fault.is_unavailable(),
@@ -560,7 +574,7 @@ impl Session {
         };
         let left = settle(next, &mut rocket, &wanted, &kernel)?;
         if !left.is_empty()
-            && let Missing::Ask(role) = self.parts.missing
+            && let Missing::Ask { role, .. } = self.parts.missing
             && !self.unfinished
         {
             if !dry_run {
@@ -582,6 +596,7 @@ impl Session {
                 cad: self.cad.clone(),
                 cache: self.parts.cache.clone(),
                 role,
+                spare: false,
             }));
             return Err(err(ApiErrorCode::Internal, "parts have to be built first"));
         }

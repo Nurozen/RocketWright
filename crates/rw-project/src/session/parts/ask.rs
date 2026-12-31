@@ -123,6 +123,27 @@ impl Session {
         ))
     }
 
+    /// Has the meshes of `built`, which is what `doc` comes to as the part
+    /// `id`, made again when they are gone from the disk: they are a cache with
+    /// a size, and what is known of a part outlasts them. Goes on without them
+    /// when nobody can make them.
+    pub(super) fn want_meshes(
+        &mut self,
+        id: &str,
+        doc: &PartDoc,
+        built: Option<&PartBuilt>,
+    ) -> Result<(), ApiError> {
+        let wanted = matches!(self.parts.missing, Missing::Ask { meshes: true, .. });
+        if !wanted || built.is_some_and(|b| self.parts.cache.meshes.has_all(&b.meshes)) {
+            return Ok(());
+        }
+        let looked = self.look_at(&PartUse::plain(id), doc, GaveUp::IsAnAnswer, true);
+        if let Some(t) = &mut self.parts.ticket {
+            t.spare = true;
+        }
+        looked.map(|_| ())
+    }
+
     /// The part `id` as the project has it. When it had to be built for this,
     /// its row is written down before the command goes on ([`super::fill`]), so
     /// that the revision in the answer is the one the part keeps.
@@ -187,7 +208,7 @@ impl Session {
     /// Leaves a ticket for `task`. The error is nobody's: [`super::drive`]
     /// takes the ticket and runs the command again.
     fn leave(&mut self, what: String, task: Task) -> ApiError {
-        if let Missing::Ask(role) = self.parts.missing {
+        if let Missing::Ask { role, .. } = self.parts.missing {
             self.parts.ticket = Some(Box::new(BuildTicket {
                 revision: self.project_revision(),
                 what,
@@ -195,6 +216,7 @@ impl Session {
                 cad: self.cad.clone(),
                 cache: self.parts.cache.clone(),
                 role,
+                spare: false,
             }));
         }
         err(

@@ -522,6 +522,9 @@ enum PartCmd {
         /// changed, by the names `rw part edit` takes.
         #[arg(long)]
         outline: bool,
+        /// Make its mesh files again if they are gone from this computer.
+        #[arg(long)]
+        meshes: bool,
     },
     /// What can be named on a part: faces, edges, corners, bodies, profiles
     /// and frames.
@@ -850,7 +853,8 @@ fn main() -> ExitCode {
                 part,
                 feature,
                 outline,
-            } => cmd::part::get(&opts, &part, feature, outline),
+                meshes,
+            } => cmd::part::get(&opts, &part, feature, outline, meshes),
             PartCmd::Names {
                 part,
                 kind,

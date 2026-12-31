@@ -16,6 +16,10 @@
     "outline": {
       "type": "boolean",
       "description": "The short form: of each feature its status and, in `values`, the sizes\nthat can be changed, and nothing else of what it holds."
+    },
+    "meshes": {
+      "type": "boolean",
+      "description": "For a program that draws the part: when it is built and its mesh files\nare gone from this computer, they are made again first."
     }
   },
   "required": [

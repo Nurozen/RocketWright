@@ -309,7 +309,12 @@ one step of the history.
   component with values of its own from a dry run with those values, and are
   taken only if the answer's numbers are the model's. A part without its shape
   is an amber box: at its size when it is built and the mesh is not on this
-  computer, at the size last seen in the window while it waits for a build. A
+  computer, at the size last seen in the window while it waits for a build. The
+  model has that size too (`last_box`), for a window that never saw the part
+  built: the box of the kept row whose inputs are most like the component's. No
+  mass, place or `model_hash` comes from it. `part_get` with `meshes: true` has
+  the mesh files made again when the cache no longer has them, and so has a dry
+  run of `part_edit` that the window sends. A
   box is never capped, and no thumbnail is kept of it. A face's look is a
   material group of the body's one mesh, which stays the closed solid a cut
   needs; a still's cut has only the look that covers most of it.

@@ -4123,6 +4123,22 @@ export interface PartBodyChange {
 }
 
 /**
+ * Corners in the part's own axes.
+ */
+export interface PartBox {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  min: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  max: [number, number, number];
+}
+
+/**
  * Answered with the list, as it is afterwards.
  */
 export interface PartBuildIn {}
@@ -4483,6 +4499,11 @@ export interface PartGetIn {
    * that can be changed, and nothing else of what it holds.
    */
   outline?: boolean;
+  /**
+   * For a program that draws the part: when it is built and its mesh files
+   * are gone from this computer, they are made again first.
+   */
+  meshes?: boolean;
 }
 
 export interface PartGetOut {
@@ -5472,6 +5493,12 @@ export interface PlacedPart {
    * in its place.
    */
   solid?: PartSolid | null;
+  /**
+   * How big it was when it was last built, only while it is `pending`: for
+   * a box to stand in its place on a screen. Nothing is worked out from it,
+   * and `model_hash` leaves it out.
+   */
+  last_box?: PartBox | null;
   /**
    * Where `mount` puts it, for a component that has one.
    */
