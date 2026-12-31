@@ -76,12 +76,15 @@ describe("the colour of a light in the dark", () => {
 
   it("is on the edges of a clear part, which have none in the studio", () => {
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(), physicalMaterial(PRESET_LOOKS.clear_polycarbonate));
-    const edges = () => (mesh.material.userData["rwEdges"] as { share: { value: number }; color: { value: THREE.Vector3 } });
+    const edges = () => (mesh.material.userData["rwEdges"] as { share: { value: number }; color: { value: THREE.Vector3 }; ends: { value: number } });
     const daylight = edges().color.value.toArray();
     expect(edges().share.value).toBe(0);
     lightEdges(mesh, 0.5, new THREE.Color(1, 0.5, 0.2));
     expect([edges().share.value, ...edges().color.value.toArray()]).toEqual([0.5, 1, 0.5, 0.2]);
+    // None on the ends of a tube: a ring that thin against the next part is a row of dots.
+    expect(edges().ends.value).toBe(0);
     lightEdges(mesh, 0);
     expect([edges().share.value, ...edges().color.value.toArray()]).toEqual([0, ...daylight]);
+    expect(edges().ends.value).toBe(1);
   });
 });

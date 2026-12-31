@@ -17,7 +17,7 @@
  *
  * Visual tier only (I13): nothing here feeds mass or aero.
  */
-import { materialEmissive, normalView, positionViewDirection, uniform } from "three/tsl";
+import { float, materialEmissive, mix, normalLocal, normalView, positionViewDirection, uniform } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { ownGlassTargets } from "../render/glassTargets.ts";
 import type { PbrLook } from "./materials.ts";
@@ -46,9 +46,10 @@ const CUT_GLASS = { color: [0.62, 0.86, 0.92], face: 0.03, edge: 0.4, falloff: 3
 
 /**
  * With a light in it a clear tube is as clear as before: its light is a thin
- * line where the wall turns away.
+ * line where the wall turns away. Its ends have none: they are ring faces a
+ * fraction of a pixel wide against the next part, and drew a row of dots there.
  */
-const LIT_GLASS = { face: 0.004, edge: 0.7, falloff: 6 } as const;
+const LIT_GLASS = { face: 0.004, edge: 0.7, falloff: 6, ends: 0 } as const;
 
 interface Edges {
   share: { value: number };
@@ -56,6 +57,7 @@ interface Edges {
   face: { value: number };
   edge: { value: number };
   falloff: { value: number };
+  ends: { value: number };
 }
 
 /** Lights the edges of every clear surface under `root` at `share` of what a cut rocket's are; 0 stops it. In `color`, that of a light in it, or else in daylight. */
@@ -68,6 +70,7 @@ export function lightEdges(root: THREE.Object3D, share: number, color?: THREE.Co
       edges.share.value = share;
       const glass = color === undefined ? CUT_GLASS : LIT_GLASS;
       for (const k of ["face", "edge", "falloff"] as const) edges[k].value = glass[k];
+      edges.ends.value = color === undefined ? 1 : LIT_GLASS.ends;
       edges.color.value.set(...(color === undefined ? CUT_GLASS.color : ([color.r, color.g, color.b] as const)));
     }
   });
@@ -147,10 +150,12 @@ export function applyLook(m: THREE.MeshPhysicalNodeMaterial, look: PbrLook, opts
     if (m.userData["rwEdges"] === undefined) {
       const share = uniform(0);
       const color = uniform(new THREE.Vector3(...CUT_GLASS.color));
-      const [face, edge, falloff] = [uniform(CUT_GLASS.face as number), uniform(CUT_GLASS.edge as number), uniform(CUT_GLASS.falloff as number)];
-      m.userData["rwEdges"] = { share, color, face, edge, falloff } satisfies Edges;
+      const [face, edge, falloff, ends] = [uniform(CUT_GLASS.face as number), uniform(CUT_GLASS.edge as number), uniform(CUT_GLASS.falloff as number), uniform(1)];
+      m.userData["rwEdges"] = { share, color, face, edge, falloff, ends } satisfies Edges;
       const turned = normalView.dot(positionViewDirection).abs().oneMinus().pow(falloff);
-      m.emissiveNode = materialEmissive.add(color.mul(turned.mul(edge).add(face)).mul(share));
+      // A tube lies along its own x.
+      const wall = mix(float(1).sub(normalLocal.x.abs()), float(1), ends);
+      m.emissiveNode = materialEmissive.add(color.mul(turned.mul(edge).add(face)).mul(wall).mul(share));
     }
     m.userData["rwDepthWrite"] = m.depthWrite;
   } else {

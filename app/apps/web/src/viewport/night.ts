@@ -285,6 +285,8 @@ export class NightView {
     depthStencil.format = THREE.DepthStencilFormat;
     depthStencil.type = THREE.UnsignedInt248Type;
     const scenePass = pass(scene, cameras.view, { stencilBuffer: true, depthTexture: depthStencil });
+    if (renderer.getPixelRatio() < 1.5) scenePass.setResolutionScale(2);
+    scenePass.setMRT(mrt({ output: vec4(output.rgb.mul(float(NIGHT.brightest).div(output.r.max(output.g).max(output.b).max(NIGHT.brightest))), output.a) }));
     // That camera sees no light either, so what is drawn here is not lit first.
     const emission = pass(scene, cameras.opaque);
     emission.transparent = false;
