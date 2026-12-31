@@ -513,3 +513,25 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
 - **Mass, centre of gravity and stability** come from the preview of the draft,
   or from the dry run where the preview has none. The change a placement made
   stays in the status line until the rocket changes again (`ui.placed`).
+- **What is being placed is seen close up** while the section is on: the engine
+  frames `state.focus` (the part and what it is on) instead of the rocket, and
+  leaves `state.uncut` (the part and what is mounted on it) whole. Uncut parts
+  hang from `AssemblyModel.whole`, outside the clipping group; whatever walks
+  the drawn parts walks both groups. While a target is being picked the view
+  is of the whole rocket again. `WholeRocket.tsx` has it in small at every
+  size, with the balance and the way to all of it: a view this close has no
+  station of its own to mark.
+- **Its names** (`viewport/callouts.ts`) are not laid out as the exploded
+  view's are (`labels.ts`): the parts lie in one another, so the view looks
+  for points where a click would find each part and a line may end only there.
+  A name without a place is left out, never forced.
+- **A cut wall is a few pixels thick**, so the hatch has its pitch in pixels
+  (`HATCH_PITCH_PX`, set when the camera frames); one in millimetres was a row
+  of dots at one size and stripes at another. A clear part has a plain cut
+  face of its own, counted and drawn before the hatched ones.
+- **A clear tube with a custom part in it is drawn as glass alone**
+  (`clearTubeDetail`). The rods, nuts and end plates of `clearBayDetail` are
+  decoration, and would run through a part that somebody designed.
+- **In a cut rocket a face that gives off light is drawn in the light's own
+  colour, deepened** (`lampColor`), and as light everywhere else. In the
+  studio's light a lit white LED is as white as the strip it is on.

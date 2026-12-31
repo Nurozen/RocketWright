@@ -163,6 +163,10 @@ export async function renderStill(model: AssemblyModel, camera: THREE.Perspectiv
       for (const c of cut.group.children) disposables.push((c as THREE.Mesh).geometry);
       content = swappedCut.group;
       disposables.push(...swappedCut.created);
+      // What the section leaves whole is beside the group it cuts.
+      const whole = stillCopy(model.whole);
+      content.add(...whole.group.children);
+      disposables.push(...whole.created);
     } else {
       const copy = stillCopy(model.root);
       content = copy.group;

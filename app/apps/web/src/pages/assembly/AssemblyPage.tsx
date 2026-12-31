@@ -50,6 +50,8 @@ export function assemblySlots(store: AppStore, glbDeps: GlbDeps, client: RpcLike
   };
 }
 
+const holdsMotor = (c: { shape: { type: string } }): boolean => c.shape.type === "inner_tube" && (c.shape as { motor_mount?: boolean }).motor_mount === true;
+
 /** Inspector strip inset: width plus its 8 px margin. */
 const INSPECTOR_INSET = INSPECTOR_WIDTH + 8;
 
@@ -76,6 +78,16 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
   const refs = useAppState(store, (s) => s.selection.refs);
   const files = useAppState(store, (s) => s.project.snapshot?.files.files);
   const selected = useMemo(() => selectedComponentIds(refs), [refs]);
+  const placement = usePlacement(store);
+  const placing = placement?.id ?? null;
+  const mateOn = placement?.value.on.component;
+  // Close up on what is placed and what it is on; to pick what it goes on, and when the person asks, all of the rocket.
+  const [wholeFor, setWholeFor] = useState<string | null>(null);
+  if (placing === null && wholeFor !== null) setWholeFor(null);
+  const near = placing !== null && ui.section && placement?.armed !== true && wholeFor !== placing;
+  const skip = placement?.skip;
+  const focus = useMemo(() => (near ? [placing!, ...(mateOn === undefined ? [] : [mateOn])] : null), [near, placing, mateOn]);
+  const uncut = useMemo(() => (placing === null ? [] : [...(skip ?? [])]), [placing, skip]);
   const state: EngineState = useMemo(
     () => ({
       view: ui.view,
@@ -89,8 +101,10 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
       brightness: ui.brightness,
       hidden: ui.hidden,
       selected,
+      focus,
+      uncut,
     }),
-    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.look, ui.brightness, ui.hidden, selected],
+    [ui.view, ui.explode, ui.explodeAnimate, ui.section, ui.sectionAt, ui.showInternals, ui.shadows, ui.look, ui.brightness, ui.hidden, selected, focus, uncut],
   );
   const first = selected[0] ?? null;
   const view = useMemo(() => (first === null ? null : inspectorView(first, evaluated, check, ui.units, files)), [first, evaluated, check, ui.units, files]);
@@ -100,9 +114,6 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
   const noParts = evaluated?.components.length === 0;
   // The committed model: a part that exists only in an unsaved preview cannot be renamed or deleted yet.
   const actionItems = first === null || committed === null || !committed.components.some((c) => c.id === first) ? null : partMenuItems(store, committed.components, first);
-  const placement = usePlacement(store);
-  const placing = placement?.id ?? null;
-  const mateOn = placement?.value.on.component;
   const drafted = useAppState(store, (s) => s.draft.previewCheck);
   const mate: MatePick | null =
     placement === null
@@ -125,11 +136,13 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
           { id: "cg", label: "CG", x: (drafted ?? check).mass.cg, was: drafted !== null ? check.mass.cg : undefined },
           { id: "cp", label: "CP", x: (drafted ?? check).aero.cp },
         ];
-  // What is being placed, what it is on and the other custom parts: every ring and button by name would hide them.
+  // What is being placed, what it is on, the other custom parts, and what fills the rocket: every ring and button by name would hide them.
   const labelled = useMemo(() => {
     if (placing === null) return null;
-    return new Set((evaluated?.components ?? []).filter((c) => c.shape.type === "part" || c.id === mateOn).map((c) => c.id));
+    return new Set((evaluated?.components ?? []).filter((c) => c.shape.type === "part" || c.id === mateOn || c.shape.type === "parachute" || holdsMotor(c)).map((c) => c.id));
   }, [evaluated, placing, mateOn]);
+  // The view draws the motor in its mount, and that is what is seen of the two.
+  const named = useMemo(() => (placing === null ? undefined : new Map((evaluated?.components ?? []).map((c) => [c.id, holdsMotor(c) ? "Motor" : c.name]))), [evaluated, placing]);
   const custom = committed?.components.some((c) => c.shape.type === "part") === true;
   const ref = useRef<HTMLDivElement>(null);
   // Read at framing time (layout is current then), not tracked: the camera does not chase the inspector.
@@ -148,6 +161,9 @@ export function AssemblyWorkspace({ store, glbDeps }: { store: AppStore; glbDeps
           measureInsetHeight={measureInsetHeight}
           fitMargin={ASSEMBLY_FIT_MARGIN}
           labelOnly={labelled}
+          {...(named === undefined ? {} : { labelNames: named })}
+          placing={placing}
+          onWhole={ui.section && placement?.armed !== true ? (whole) => setWholeFor(whole ? placing : null) : undefined}
           mate={mate}
           stations={stations}
           onMention={mentionInChat}

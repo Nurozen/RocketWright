@@ -42,6 +42,8 @@
   inset: 0;
   pointer-events: none;
   overflow: visible;
+  /* Lines end on parts of every colour, as light as the lines themselves. */
+  filter: drop-shadow(0 0 1px color-mix(in srgb, var(--rw-bg-canvas) 80%, transparent));
 }
 
 .rw-asm-leader {

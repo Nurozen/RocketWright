@@ -17,7 +17,7 @@ import { loadAssembly, partMeta, type LoadAssemblyOptions } from "./assembly-mod
 import { glbModelHash, MESH_OPTIONS, type GlbDeps } from "./glb-source.ts";
 import { faceLook, lookFor } from "./materials.ts";
 import { projectPartShapes, type EvalComponent, type PartShapes } from "./part-shapes.ts";
-import { AssemblyModel, pickPart } from "./scene.ts";
+import { AssemblyModel, hitPart, pickPart } from "./scene.ts";
 import { boxMesh } from "./topoFixture.ts";
 import { undrawnAttrs, undrawnText } from "./UndrawnParts.tsx";
 
@@ -188,6 +188,30 @@ describe("what the scene does with it", () => {
     expect(cut.bodyVolume! * 1e9).toBeCloseTo(8000, 1);
     expect(cut.volume! * 1e9).toBeCloseTo(4000, 1);
     expect(cut.capArea * 1e6).toBeCloseTo(400, 2);
+  });
+
+  it("the section leaves a part whole that it is told to, and a click in front of the cut picks it", async () => {
+    const { model } = await load(withPart());
+    const cam = cameraOn(model);
+    const state = { explode: 0, hidden: [], showInternals: false, section: true };
+    model.apply(state);
+    const part = model.parts.get("sled")!;
+    const writers = () => part.meshes[0]!.children.filter((c) => c.userData["rwSectionWriter"] === true && c.visible).length;
+    const place = part.node.getWorldPosition(new THREE.Vector3()).toArray();
+    // From the side, in front of the plane, only what is not cut is in the way.
+    const front = () => hitPart(model, cam, { x: 0, y: 0 })!.hit.point.z;
+    const cut = front();
+    expect(model.apply({ ...state, uncut: ["sled"] })).toBe(true);
+    expect([model.isUncut("sled"), part.node.parent === model.whole, writers()]).toEqual([true, true, 0]);
+    expect(part.node.getWorldPosition(new THREE.Vector3()).toArray()).toEqual(place.map((v) => expect.closeTo(v, 9)));
+    expect(pickPart(model, cam, { x: 0, y: 0 })).toBe("sled");
+    expect(front()).toBeGreaterThan(cut + 0.004);
+    // Closed or let go, it hangs with the rest again.
+    model.apply({ ...state, section: false, uncut: ["sled"] });
+    expect(part.node.parent).toBe(model.body);
+    model.apply({ ...state, uncut: ["sled"] });
+    model.apply(state);
+    expect([part.node.parent === model.body, writers()]).toEqual([true, 2]);
   });
 
   it("the cap also closes a part whose faces have looks of their own", async () => {

@@ -25,6 +25,8 @@ export interface LabelAnchor {
   r: number;
   /** Order key along the assembly axis (e.g. body station); ties by id. */
   order: number;
+  /** Width of the text (px), where it is known; else `charWidth` a letter. */
+  width?: number | undefined;
   /** Extra width reserved at the label's far end (e.g. the `@` button). */
   accessory?: number;
 }
@@ -201,7 +203,7 @@ export function layoutLabels(anchors: readonly LabelAnchor[], opts: LabelLayoutO
 
   visible.forEach((a, index) => {
     const accessory = Math.max(0, a.accessory ?? 0);
-    const w = labelWidth(a.text, charWidth, padX) + accessory;
+    const w = (a.width === undefined ? labelWidth(a.text, charWidth, padX) : Math.ceil(a.width) + 2 * padX) + accessory;
     // Alternate sides along the diagonal, starting on the normal's side (even: always the normal's side).
     const preferred: 1 | -1 = even || index % 2 === 0 ? 1 : -1;
     const want = wanted[index]!;

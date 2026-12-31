@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { lookFor, PRESET_LOOKS, type PbrLook } from "./materials.ts";
 import { beforeToneMapping, emitterOf, emittersOf, isLit, lampsFor, NIGHT } from "./night.ts";
 import { RW_LOOKS } from "./placed-parts.ts";
+import { lampColor } from "./presets.ts";
 import { AssemblyModel } from "./scene.ts";
 
 const plain = PRESET_LOOKS.composite_white;
@@ -127,6 +128,25 @@ describe("what a part's look says it gives off", () => {
     model.setEmission(1);
     expect(emission(model)).toEqual([0, 3, 0, 3, 0, 3, 0, 3]);
     expect(model.parts.get("strip")!.materials[1]!.emissive.getHexString()).toBe("ffcc88");
+  });
+
+  it("is its colour in a cut rocket, deep enough to be seen on a white strip, and the light again after", () => {
+    const model = rocket();
+    const led = model.parts.get("strip")!.materials[1]!;
+    const own = led.color.getHexString();
+    model.showLamps(true);
+    const { l } = led.emissive.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+    expect([led.color.getHexString(), led.emissiveIntensity]).toEqual(["000000", 1]);
+    expect(l).toBeLessThan(0.7);
+    // Only what gives off light.
+    expect(emission(model)[0]).toBe(0);
+    // A comparison between the two leaves neither behind.
+    model.setMarks({ strip: "changed" });
+    model.showLamps(false);
+    model.setMarks(null);
+    expect([led.color.getHexString(), led.emissive.getHexString(), led.emissiveIntensity]).toEqual([own, "ffcc88", 3]);
+    expect(lampColor("#ff0000").getHexString()).toBe("ff0000");
+    expect(lampColor("#fff2d8").getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace)).toMatchObject({ h: expect.closeTo(0.111, 2), l: expect.closeTo(0.68, 2) });
   });
 
   it("holds for a component with an emission of its own", () => {

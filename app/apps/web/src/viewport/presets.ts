@@ -17,6 +17,7 @@
  *
  * Visual tier only (I13): nothing here feeds mass or aero.
  */
+import { materialEmissive, normalView, positionViewDirection, uniform, vec3 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { ownGlassTargets } from "../render/glassTargets.ts";
 import type { PbrLook } from "./materials.ts";
@@ -34,6 +35,35 @@ export const ANISOTROPY_ROTATION = Math.PI / 2;
 
 /** Material IOR of transmissive (thin-shell) parts. */
 export const THIN_WALL_IOR = 1.0;
+
+/**
+ * What a clear part gives off of its own while the rocket is cut: with half of
+ * its wall gone and the dark view behind it there is nothing left to reflect,
+ * and the tube reads as a black hole. More where the wall turns away from the
+ * viewer, as light runs along the edge of a real one.
+ */
+const CUT_GLASS = { color: [0.62, 0.86, 0.92], face: 0.03, edge: 0.4, falloff: 3 } as const;
+
+/** Lights the edges of every clear surface under `root`, or stops doing so. */
+export function lightEdges(root: THREE.Object3D, on: boolean): void {
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    for (const m of (Array.isArray(o.material) ? o.material : [o.material]) as THREE.Material[]) {
+      const share = m.userData["rwEdges"] as { value: number } | undefined;
+      if (share !== undefined) share.value = on ? 1 : 0;
+    }
+  });
+}
+
+/** Lightness at most of the colour a lamp is shown by. */
+const LAMP_LIGHTNESS = 0.68;
+
+/** The colour of a light, deep enough to be told from white: warm white is amber, red stays red. */
+export function lampColor(emission: string): THREE.Color {
+  const c = new THREE.Color(emission);
+  const { h, s, l } = c.getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace);
+  return c.setHSL(h, s, Math.min(l, LAMP_LIGHTNESS), THREE.SRGBColorSpace);
+}
 
 /** The physical node material for one look. */
 export function physicalMaterial(look: PbrLook, opts: PhysicalOptions = {}): THREE.MeshPhysicalNodeMaterial {
@@ -82,6 +112,12 @@ export function applyLook(m: THREE.MeshPhysicalNodeMaterial, look: PbrLook, opts
     m.opacity = 1;
     m.depthWrite = (opts.clearLayer ?? "outer") === "inner";
     m.userData["rwClear"] = true;
+    if (m.userData["rwEdges"] === undefined) {
+      const on = uniform(0);
+      m.userData["rwEdges"] = on;
+      const edge = normalView.dot(positionViewDirection).abs().oneMinus().pow(CUT_GLASS.falloff);
+      m.emissiveNode = materialEmissive.add(vec3(...CUT_GLASS.color).mul(edge.mul(CUT_GLASS.edge).add(CUT_GLASS.face)).mul(on));
+    }
     m.userData["rwDepthWrite"] = m.depthWrite;
   } else {
     m.transparent = look.opacity < 1;

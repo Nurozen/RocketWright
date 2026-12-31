@@ -42,20 +42,22 @@ export interface StationOnScreen {
 export const MATE_AXIS = 26;
 
 const CENTRE = { r: 8, tick: 11 };
+const SMALL = { r: 5.5, tick: 8 };
 
 /** The usual mark of a centre of mass or pressure: a ring with a cross through it. */
-export function StationMark({ station: { id, x, y, was } }: { station: StationOnScreen }) {
-  const cross = (at: number) => `M${at - CENTRE.tick} ${y}h${2 * CENTRE.tick}M${at} ${y - CENTRE.tick}v${2 * CENTRE.tick}`;
+export function StationMark({ station: { id, x, y, was }, small = false }: { station: StationOnScreen; small?: boolean }) {
+  const { r, tick } = small ? SMALL : CENTRE;
+  const cross = (at: number) => `M${at - tick} ${y}h${2 * tick}M${at} ${y - tick}v${2 * tick}`;
   return (
     <g data-station={id}>
       {was !== null && (
         <g className="rw-asm-station__was" data-testid="vp.station-was">
-          <circle cx={was} cy={y} r={CENTRE.r} />
+          <circle cx={was} cy={y} r={r} />
           <path d={cross(was)} />
         </g>
       )}
       <g className="rw-asm-station__mark">
-        <circle cx={x} cy={y} r={CENTRE.r} />
+        <circle cx={x} cy={y} r={r} />
         <path d={cross(x)} />
       </g>
     </g>
