@@ -190,3 +190,34 @@ export function requireTooLarge(d: DialogState, field: string, value: string): v
   if (!(d.said.includes(`${value} is too large for `) && /It builds at [\d.]+ mm/.test(d.said))) throw new Error(`capture: the dialog says ${d.said || "nothing"}`);
   if (!d.preview || d.notApplied === "") throw new Error("capture: the view does not say that its preview is not applied");
 }
+
+/** Who did what to the open part, as the page says it; plain data. */
+export interface AgentWork {
+  marked: string[];
+  legend: string;
+  history: { title: string; agent: boolean }[];
+  cards: { title: string; rows: Record<string, string> }[];
+}
+
+export function readAgentWork(): AgentWork {
+  const all = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
+  const text = (el: Element | null | undefined) => el?.textContent?.trim() ?? "";
+  return {
+    marked: all("parts.feature").flatMap((f) => (f.dataset["agent"] === undefined ? [] : [text(f.querySelector(".rw-feature-row__name"))])),
+    legend: text(document.querySelector('[data-testid="parts.features.legend"]')),
+    history: all("history.step").map((s) => ({ title: text(s.querySelector(".rw-step__name")), agent: s.querySelector('[data-icon="agent"]') !== null })),
+    cards: all("parts.agent-step").map((c) => ({ title: text(c.querySelector(".rw-agent-step__title")), rows: Object.fromEntries([...c.querySelectorAll<HTMLElement>("[data-row]")].map((r) => [r.dataset["row"] ?? "", text(r.querySelector("dd"))])) })),
+  };
+}
+
+/** Throws unless the marks, the history and the newest card say what `want` does. */
+export function requireAgentWork(work: AgentWork, want: { marked: readonly string[]; steps: readonly { title: string; agent: boolean }[] }): void {
+  const told = work.history.slice(-want.steps.length);
+  const says = (steps: AgentWork["history"]) => steps.map((s) => `${s.title}${s.agent ? " (agent)" : ""}`).join(", ") || "nothing";
+  if (says(told) !== says([...want.steps])) throw new Error(`capture: the history ends with ${says(told)}, not ${says([...want.steps])}`);
+  if (work.marked.join() !== want.marked.join() || work.legend === "") throw new Error(`capture: marked as the agent's are ${work.marked.join(", ") || "none"}, not ${want.marked.join(", ")}: does the session record what a step did to a part?`);
+  const [card] = work.cards;
+  const last = want.steps.findLast((s) => s.agent)?.title;
+  if (card?.title !== last) throw new Error(`capture: the newest step card is ${card?.title ?? "missing"}, not ${last ?? "none"}`);
+  for (const row of ["expected", "measured"]) if ((card?.rows[row] ?? "") === "") throw new Error(`capture: the card of ${card!.title} does not say what was ${row}`);
+}
