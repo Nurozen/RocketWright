@@ -64,8 +64,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const makers = useAppState(store, (s) => s.parts.makers);
   const writing = useAppState(store, (s) => agentWriting(s.project.snapshot?.writing, entry.id));
   const { steps } = useAgentWork(store, doc);
-  const did = steps[0]?.newest === true && bar === null ? steps[0].record : null;
-  const agent = useMemo(() => (did?.features ?? []).filter((f) => f.change !== "deleted").map((f) => f.id), [did]);
+  const agent = useMemo(() => [...new Set(bar !== null ? [] : steps.flatMap((s) => (s.unanswered ? (s.record?.features ?? []) : [])).flatMap((f) => (f.change === "added" || f.change === "changed" ? [f.id] : [])))], [steps, bar]);
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<PreviewView | null>(null);
@@ -283,7 +282,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
           <Icon name="part" size={18} />
           <span className="rw-part-view__title">{entry.name}</span>
           {dialog?.stale === true ? (
-            <span className="rw-part-view__bodies">· as it is now, without {dialog.name}</span>
+            <span className="rw-part-view__bodies">· as it is now</span>
           ) : dialog !== null ? (
             <span className="rw-part-view__bodies">· before {dialog.name}</span>
           ) : at0 !== null ? (

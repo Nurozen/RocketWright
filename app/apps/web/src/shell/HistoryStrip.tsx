@@ -33,6 +33,9 @@ export interface HistoryStripProps {
   children?: ReactNode;
 }
 
+/** As many steps as fit beside each other with their names whole; more than that scroll. */
+const ROOMY = 5;
+
 /** The strip's meta shows the revision number only (`Rev 07`); the step's tooltip has its name. */
 export function shortRevision(rev: string): string {
   return rev.split(" · ")[0] ?? rev;
@@ -56,6 +59,15 @@ export function HistoryStrip({
 }: HistoryStripProps) {
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const crowded = steps.length > ROOMY;
+  // With more than there is room for, the step that is on show is in sight, and the newest while that is it.
+  useEffect(() => {
+    const el = list.current;
+    const step = el?.querySelector<HTMLElement>('[aria-current="step"]') ?? el?.querySelector<HTMLElement>(".rw-step:last-child");
+    if (el == null || step == null || !crowded) return;
+    el.scrollLeft = Math.max(0, step.offsetLeft + step.offsetWidth - el.offsetLeft - el.clientWidth);
+  }, [crowded, steps.length, currentStepId]);
   useEffect(() => {
     if (!menu) return;
     const close = (e: MouseEvent) => {
@@ -68,7 +80,7 @@ export function HistoryStrip({
     <footer className="rw-history" data-rw-region="history-strip" data-testid="history-strip">
       <div className="rw-history__row">
         <h2 className="rw-history__title">Design history</h2>
-        <ol className="rw-history__steps">
+        <ol ref={list} className="rw-history__steps" data-crowded={crowded ? "true" : undefined}>
           {steps.length === 0 && <li className="rw-history__empty">No steps yet. Every change is recorded here.</li>}
           {steps.flatMap((s, i) => [
             ...(i > 0 ? [<li key={`${s.id}:link`} className="rw-step__link" aria-hidden data-testid="history.link" />] : []),

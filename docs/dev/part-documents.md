@@ -276,6 +276,26 @@ one step of the history.
   the kind. The way an extrusion goes is read off the shape that was built.
 - **Overlays** (hover, picks) have their own copies of the vertices: disposing
   of a geometry in `three/webgpu` deletes attributes it shares with another.
+- **Whose work is whose** (`coedit.ts`). A feature is the agent's while the
+  last step to make or change it was: origin `mcp`. What a step did to a part is
+  read from the step (`HistoryStep.parts`, `contracts/coedit.ts`), which the
+  session does not record yet. Until it does the page goes by what it saw: its
+  own edits by their answers, an agent's by how the document differs from the
+  one read before. So the marks are gone after a reload, and what was expected
+  is never shown. Where it cannot be told, nothing is marked.
+- **A dialog on a part that changed.** With nothing typed it follows the part.
+  With something typed, or for a new feature, it is out of date
+  (`FeatureDialog.stale`): nothing is tried or written until the person
+  re-applies or discards it. An undo outdates it like anybody's change; only
+  what the page itself writes does not. Dialogs of parts that are not on screen
+  wait in `parts.drafts`. `part.draft` tells the session which parts have one;
+  a session that refuses it is not asked again.
+- **"Agent is working"** shows while `ProjectSnapshot.writing` names the open
+  part with origin `mcp`. The app server mirrors that from
+  `rw://project/writing`, which no session serves yet: the page cannot find it
+  out, because an agent's calls do not pass through the app server.
+- **Snapshots** (`shell/Snapshots.tsx`) come from `snapshot.list` and are there
+  only where the session has any. A restore is a step of the history.
 - **In the rocket's views** (Assembly, Components, Compare, thumbnails) a placed
   part is a node beside the typed components' (`viewport/assembly-model.ts`), so
   caps, picks and the exploded view need nothing of their own. The model has the

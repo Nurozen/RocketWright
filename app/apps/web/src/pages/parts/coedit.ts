@@ -176,16 +176,19 @@ export function measuredText(n: DeepReadonly<schema.PartNumbers>, e: DeepReadonl
 export interface AgentStep {
   step: Step;
   record: DeepReadonly<PartStepRecord> | null;
-  /** Nobody has changed the part since, so it can be seen what the step made. */
+  /** Nothing has changed the part since. */
   newest: boolean;
+  /** Nobody but the agent has changed the part since, so what the step made can still be seen as its work. */
+  unanswered: boolean;
 }
 
 /** The agent's steps on the part, newest first. */
 export function agentSteps(history: History, part: string, seen: SeenSteps): AgentStep[] {
   const steps = stepsOn(history, part);
   const last = steps.at(-1);
+  const person = steps.findLast((s) => !byAgent(s))?.seq ?? 0;
   return steps
     .filter(byAgent)
-    .map((step) => ({ step, record: recordOf(step, part, seen), newest: step === last }))
+    .map((step) => ({ step, record: recordOf(step, part, seen), newest: step === last, unanswered: step.seq > person }))
     .reverse();
 }

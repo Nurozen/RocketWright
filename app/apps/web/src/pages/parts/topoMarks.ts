@@ -1,6 +1,6 @@
 /**
  * The colour laid over what is hovered, picked, or made by the chosen
- * feature or by the agent's last step. Faces are filled again from the body's own triangles, edges are
+ * feature or by the agent since the person last changed the part. Faces are filled again from the body's own triangles, edges are
  * drawn as wide lines; corners are the page's dots (`PartOverlay`), because a
  * dot keeps its size at any zoom.
  */

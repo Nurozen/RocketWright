@@ -65,7 +65,7 @@ export interface PartPickingProps {
   host: RefObject<HTMLDivElement | null>;
   /** A new object with each frame drawn, so the overlay follows the camera. */
   frame: unknown;
-  /** The features of the agent's last step, while the part is as it left it. */
+  /** What the agent has made or changed since a person last changed the part. */
   agent: readonly string[];
   actions: MenuActions;
 }

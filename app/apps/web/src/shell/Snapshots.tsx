@@ -8,7 +8,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RpcLike } from "../state/rpc.ts";
 import type { DeepReadonly } from "../state/index.ts";
 import { stepLabel } from "./model.ts";
-import { formatDate } from "./format.ts";
 import { Icon } from "./Icon.tsx";
 
 /** The project's copies, newest first, read again with each step; none where the session keeps none. */
@@ -38,9 +37,10 @@ export function useProjectCopies(client: RpcLike | null, projectId: string | nul
   return { copies, read };
 }
 
-const clock = (iso: string): string => {
+/** Day and time by the person's own clock: `Apr 12, 2026, 3:20 PM`. */
+const when = (iso: string): string => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
 };
 
 export interface SnapshotsProps {
@@ -104,7 +104,7 @@ export function Snapshots({ copies, steps, busy, onOpen, onRestore }: SnapshotsP
                       {after}
                     </span>
                     <time className="rw-snapshots__date" dateTime={c.ts}>
-                      {formatDate(c.ts)}, {clock(c.ts)}
+                      {when(c.ts)}
                     </time>
                   </span>
                   <button

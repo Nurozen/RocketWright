@@ -663,6 +663,24 @@ h2 {
   }
 }
 
+/* More steps than have room: each keeps a readable width on one line, and the
+   row scrolls to the one on show. */
+.rw-history__steps[data-crowded="true"] {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.rw-history__steps[data-crowded="true"] .rw-step {
+  flex: none;
+  max-width: 190px;
+}
+
+.rw-history__steps[data-crowded="true"] :is(.rw-step__name, .rw-step__date) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* ---- agent pane ---------------------------------------------------------- */
 
 .rw-agent {
@@ -1038,6 +1056,7 @@ button:disabled {
 }
 
 .rw-step__agent {
+  display: inline-block;
   margin-right: 5px;
   color: var(--rw-accent);
   vertical-align: -2px;
