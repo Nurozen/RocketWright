@@ -24,7 +24,7 @@ import { freshCapture, nextRenderFrame } from "./renderFrame.ts";
 import { bakeStage, POOL_GRADIENT, STAGE_LOOK, type StageBake } from "./stage.ts";
 import { type AssemblyModel, hitPart, pickPart } from "./scene.ts";
 import { alignOffset, FOCUS_SHARE, fitPlacement, focusPlacement, footprintClear, unionRect } from "./fit.ts";
-import { lightEdges } from "./presets.ts";
+import { lightEdges, placingLight } from "./presets.ts";
 import { cameraBasis, fitDistance, isoTiltFor, viewPose, type Vec3, type ViewPose } from "./views.ts";
 import { explodeAt, ExplodeAnimator } from "./explodeAnim.ts";
 import { CAP_LAYER, HATCH_PITCH_PX } from "../render/section.ts";
@@ -436,6 +436,7 @@ export class ViewportEngine {
       for (const g of drawnGroups(this.model)) {
         dimGlass(g, on ? NIGHT.glass : 1);
         lightEdges(g, !on && this.model.section ? 1 : 0);
+        placingLight(g, !on && this.model.section && (this.state?.uncut ?? []).length > 0);
         dusk(g, on);
       }
     this.front.visible = !on && this.model?.section === true;

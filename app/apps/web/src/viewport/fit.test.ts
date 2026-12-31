@@ -61,6 +61,25 @@ describe("placement of what is in focus", () => {
     expect(tx + 300).toBeLessThan(900 - (tx + 800));
   });
 
+  it("lies between the panel and the bar at the foot, with room to the panel and for a row of names over the bar", () => {
+    const panel = { x: 590, y: 0, w: 310, h: 330 };
+    const lies = (h: number, bar: number) => {
+      const p = focusPlacement(part, rocket, { ...rect, h: h - 80 }, { w: 900, h }, [panel, { x: 100, y: bar, w: 700, h: h - bar }], 4);
+      const top = alignOffset({ ...part[0]!, h: 50 * p.scale }, { ...rect, h: h - 80 }, p.ax, p.ay)[1] + 5 - 5 * p.scale;
+      return { ...p, over: top - 330, under: bar - top - 60 * p.scale };
+    };
+    // With height to spare it is neither against the one nor far from the other.
+    const roomy = lies(700, 640);
+    expect(roomy.scale).toBe(1);
+    expect(roomy.over).toBeGreaterThan(40);
+    expect(roomy.under / roomy.over).toBeLessThan(3);
+    // With little it is made smaller before it touches.
+    const tight = lies(500, 430);
+    expect(tight.scale).toBeGreaterThan(0.8);
+    expect(tight.over).toBeGreaterThanOrEqual(9.9);
+    expect(tight.under).toBeGreaterThanOrEqual(32.9);
+  });
+
   it("covers the rest rather than the part when both have no room", () => {
     const panel = { x: 700, y: 0, w: 200, h: 600 };
     const p = focusPlacement(part, rocket, rect, view, [panel], 4);

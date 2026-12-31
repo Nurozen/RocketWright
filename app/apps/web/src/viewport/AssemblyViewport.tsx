@@ -28,7 +28,7 @@ import { UndrawnParts, undrawnAttrs } from "./UndrawnParts.tsx";
 import { SECTION_AT_MAX, type AssemblyModel } from "./scene.ts";
 import { ASSEMBLY_SPACING } from "./explode.ts";
 import { StillPanel } from "./StillPanel.tsx";
-import { SECTION_BAR_HEIGHT, SECTION_BAR_WIDTH, SectionBar } from "./SectionBar.tsx";
+import { SECTION_BAR_HEIGHT, SECTION_BAR_WIDTH, SECTION_NOTE_WIDTH, SectionBar } from "./SectionBar.tsx";
 import { BrightnessBar, LOOK_SWITCH, LookSwitch } from "./LookControls.tsx";
 import { NIGHT_BACKDROP, NIGHT_BRIGHTNESS, type Look } from "./look.ts";
 import { isLit } from "./night.ts";
@@ -255,7 +255,7 @@ function occludersFor(w: number, h: number, inset: Insets, sectionBar = false): 
   if (inset.whole !== null) out.push({ x: 0, y: 0, w: WHOLE_AT + inset.whole.w, h: WHOLE_AT + inset.whole.h });
   if (sectionBar) {
     const right = barRight(h, inset);
-    const bar = Math.min(w - right - 24, SECTION_BAR_WIDTH);
+    const bar = Math.min(w - right - 24, SECTION_BAR_WIDTH + (inset.whole === null ? 0 : SECTION_NOTE_WIDTH));
     out.push({ x: (w - right - bar) / 2, y: h - SECTION_BAR_HEIGHT, w: bar, h: SECTION_BAR_HEIGHT });
   }
   if (inset.right > 0) out.push({ x: w - inset.right - 8, y: 0, w: inset.right + 8, h: Math.min(h, inset.height ?? h) });
@@ -659,6 +659,7 @@ export function AssemblyViewport({
           text={sectionText(state.sectionAt ?? 0, model.sectionDepth(), formatLength)}
           onChange={onSectionAt}
           onCentre={() => onSectionAt(0)}
+          note={placing !== null && state.uncut?.includes(placing) === true ? `${names.get(placing) ?? placing} shown whole` : undefined}
         />
       )}
       {looks && <LookSwitch look={night ? "night" : "studio"} right={lookRight(edge, !insetOpen)} onLook={(look) => onLook({ look })} />}

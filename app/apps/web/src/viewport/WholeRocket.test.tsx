@@ -57,7 +57,15 @@ describe("the whole rocket in small", () => {
     }
     // 200 px for 1 m, 14 px in: from 0.1 to 0.6 m.
     expect(draw()).toMatch(/data-testid="vp.whole-window" x="34(\.0\d*)?" y="1" width="100/);
-    expect(wholeRocketHeight(rocket(), 228)).toBeCloseTo(30 + 12 + 40, 6);
+    expect(wholeRocketHeight(rocket(), 228)).toBeCloseTo(30 + 12 + 46, 6);
+  });
+
+  it("keeps the marks off the frame of what the view shows, wherever that ends", () => {
+    const html = draw({ span: [0.1, 0.5] });
+    const frame = /data-testid="vp.whole-window"[^>]* y="([\d.]+)"[^>]* height="([\d.]+)"/.exec(html)!;
+    const crosses = [...html.matchAll(/M[\d.]+ ([\d.]+)v/g)].map((m) => Number(m[1]));
+    expect(crosses.length).toBeGreaterThanOrEqual(2);
+    expect(Math.min(...crosses) - Number(frame[1]) - Number(frame[2])).toBeGreaterThanOrEqual(5);
   });
 
   it("has the way to all of it and back, and none where there is one way to look", () => {

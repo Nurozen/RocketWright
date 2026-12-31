@@ -8,6 +8,7 @@ import * as THREE from "three/webgpu";
 import { chamferedPrism, merge, revolve, tubeProfile, type ProfilePoint } from "./bevel.ts";
 import { dim } from "./dims.ts";
 import { twistLockLugs } from "./fittings.ts";
+import { LINER } from "../viewport/presets.ts";
 import type { DetailContext, DetailResult, EvalComponent } from "./types.ts";
 
 
@@ -237,7 +238,7 @@ export function bevelledTubeDetail(ctx: DetailContext): DetailResult | null {
     ),
     ctx.materials.finish("liner"),
   );
-  liner.name = "tube-liner";
+  liner.name = LINER;
   group.add(shell, liner);
   return { group, outline: [shell] };
 }
