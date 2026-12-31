@@ -23,7 +23,7 @@ use rw_part::worker::{FeatureReport, FeatureStatus, PartBuilt};
 
 use super::ask::{GaveUp, Looked};
 use super::find::{Stop, Wrong, feature};
-use super::read::{body, hint, lost, numbers, status};
+use super::read::{body, hint, lost, numbers, status, thread};
 use super::step::same;
 use super::{Session, err, used_parts, with_hint};
 use crate::session::CommitOptions;
@@ -408,6 +408,7 @@ fn change(f: &Feature, r: Option<&FeatureReport>, change: Kind) -> PartFeatureCh
         message: r.and_then(|r| r.message.clone()),
         hint: r.and_then(hint),
         lost: r.map_or_else(Vec::new, |r| r.lost.iter().map(lost).collect()),
+        thread: (r.and_then(|r| r.thread.as_ref())).map(|t| thread(t, None)),
     }
 }
 

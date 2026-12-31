@@ -439,7 +439,12 @@ fn a_thread_that_is_not_in_the_shape_is_told() {
     let p = project_with_tube();
     let ops = r#"[{"op":"add_feature","name":"Screwed","feature":{"kind":"thread",
         "face":{"face":"wall · side"},"size":"M20","style":"cosmetic"}}]"#;
-    rw_ok(&p.0, &["part", "edit", "tube", ops]);
+    let made = stdout_json(&rw_ok(&p.0, &["part", "edit", "tube", ops, "--json"]));
+    let made = (made["features"].as_array().unwrap().iter())
+        .find(|f| f["name"] == "Screwed")
+        .unwrap();
+    assert_eq!(made["thread"]["size"], "M20", "{made}");
+    assert_eq!(made["thread"]["modelled"], false, "{made}");
     let words = "M20 thread on a rod, pitch 1 mm, 10 mm long; not in the shape, to be cut";
     let o = said(&rw_ok(&p.0, &["part", "get", "tube", "--outline"]));
     assert!(o.contains(words), "{o}");

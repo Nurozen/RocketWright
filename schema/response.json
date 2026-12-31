@@ -9027,6 +9027,17 @@
           "items": {
             "$ref": "#/$defs/PartLostReference"
           }
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartThread"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The screw thread it makes, when it makes one."
         }
       },
       "required": [

@@ -578,6 +578,47 @@ describe("ui://rw/step-card for part_edit", () => {
     expect(m.calls).toEqual([]);
   });
 
+  it("names the screw threads of the step", async () => {
+    const thread = { size: "M4", diameter_mm: 4, pitch_mm: 0.7, length_mm: 8, internal: true, modelled: false };
+    const hole = { id: "h", name: "Rail hole", kind: "hole", change: "added", status: "ok", thread };
+    const rod = { id: "r", name: "Rod", kind: "thread", change: "changed", status: "ok", thread: { ...thread, size: "M20", pitch_mm: 1, internal: false, left_handed: true, modelled: true } };
+    const plain = { id: "s", name: "Sled", kind: "extrude", change: "rebuilt", status: "ok" };
+    const said = async (features: unknown[]) => {
+      const structuredContent = { part: "sled", applied: true, summary: "", numbers, features, draft_open: false, step: "step:7", delta };
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: { ...input, expect: {} }, result: { content: [], structuredContent } });
+      open.push(m);
+      await until("the rows", () => rows(m).length > 0);
+      return rows(m).slice(2);
+    };
+    expect(await said([plain])).toEqual([]);
+    expect(await said([plain, hole])).toEqual(["Thread", "M4 in a hole · pitch 0.7 mm · 8 mm long · not in the shape, to be cut"]);
+    expect((await said([hole, rod]))[1]).toBe("Rail hole: M4 in a hole · pitch 0.7 mm · 8 mm long · not in the shape, to be cut; Rod: M20 on a rod · pitch 1 mm · 8 mm long · left-handed");
+  });
+
+  it("says what a sketch tool drew, and what can still move", async () => {
+    const said = async (sketch: Record<string, unknown>) => {
+      const structuredContent = {
+        part: "sled",
+        applied: true,
+        summary: "",
+        numbers,
+        features: [{ id: "o", name: "Outline", kind: "sketch", change: "changed" }],
+        sketches: [{ feature: "o", ...sketch }],
+        draft_open: false,
+        step: "step:7",
+        delta,
+      };
+      const drawn = { part: "sled", ops: [{ op: "sketch_tool", feature: "Outline", tool: { do: "fillet", of: ["a", "b"], radius: "3 mm" } }] };
+      const m = mount("step-card", { width: 352, toolName: "rw_part_edit", input: drawn, result: { content: [], structuredContent } });
+      open.push(m);
+      await until("the rows", () => rows(m).length > 0);
+      return rows(m).slice(2);
+    };
+    expect(await said({ added: ["a", "b", "c"], changed: ["d"], removed: ["e", "f"], status: "under", freedom: 4 })).toEqual(["Sketch", "3 added · 1 changed · 2 removed · 4 degrees of freedom left"]);
+    expect(await said({ added: ["a"], notes: ["the dimension of the corner is gone"], status: "full", freedom: 0 })).toEqual(["Sketch", "1 added · fully defined. The dimension of the corner is gone."]);
+    expect(await said({ changed: ["a"], status: "conflict", freedom: 0 })).toEqual(["Sketch", "1 changed · its sizes contradict each other"]);
+  });
+
   it("writes numbers as the Parts page does", async () => {
     // The texts of the web app's partUnits.ts: a comma from four digits, no fewer than three figures.
     const said: [number, string][] = [

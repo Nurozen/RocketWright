@@ -129,13 +129,13 @@
     },
     {
       "name": "part_edit",
-      "title": "Edit custom part",
+      "title": "Edit part",
       "input": "sha256:dbeddaf8981146dd37cfdcaf7ca7e5e3ec0595968d96b40a1045618a95662c55",
-      "output": "sha256:29fed3b42eddf2551687f31e042add3f7cb2093df6ce3892bb5cb5a2b6bfd461"
+      "output": "sha256:e0b2701e811bc86c36a7fd31aa035d88affae1c902c514dc0f832955d0aa52b7"
     },
     {
       "name": "part_get",
-      "title": "Read custom part",
+      "title": "Read part",
       "input": "sha256:9786774c639fc38cceec61ca74de902be231c1efa9e1b467f70f45295789d829",
       "output": "sha256:bba5652b2ccacb3a390893b649183f41e68a2193697176eab685b48e3902395a"
     },
@@ -153,13 +153,13 @@
     },
     {
       "name": "part_list",
-      "title": "List custom parts",
+      "title": "List parts",
       "input": "sha256:cac1adab0c3847ef0a5398c75a5b4d02ecc0ba180941e7180731999e5386207b",
       "output": "sha256:5eecb84fc799cf72d02a844a5d09b8d4c2549819bc70b259682ddda60c533f79"
     },
     {
       "name": "part_measure",
-      "title": "Measure custom part",
+      "title": "Measure part",
       "input": "sha256:52aef59623c557b2c8b8b93daffa966d12eb813fde48732d8526b303130c0201",
       "output": "sha256:2b07b2dd40bffd06e7f269ee244ade6f58a5ad748a950fdf6b9cd104acb3b9b5"
     },
@@ -171,13 +171,13 @@
     },
     {
       "name": "part_place",
-      "title": "Place custom part",
+      "title": "Place part",
       "input": "sha256:4b9cf2e7b32cafade51c7b5c1c257703c8717c536e394dd6063777c0686429ce",
       "output": "sha256:248ac0a6fc8426285187337f71b6ea89b0de032de32418b357da94f5e48d2715"
     },
     {
       "name": "part_render",
-      "title": "Draw custom part",
+      "title": "Draw part",
       "input": "sha256:917443d08f0aa2a9c1cfc8827785fcdc38bb8ade6137e7f12f13240aca7b8c5a",
       "output": "sha256:f5a3dfcffc8e1c43b5debbe216aadd3a123e65abe3b42b3ee1ececd81bef8e29"
     },

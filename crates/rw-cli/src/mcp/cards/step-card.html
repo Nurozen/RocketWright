@@ -242,12 +242,45 @@
     return out.join(" · ");
   }
 
+  // The screw threads the step made or changed, in the words of the exports:
+  // "M4 in a hole · pitch 0.7 mm · 8 mm long · not in the shape, to be cut".
+  function threads(features) {
+    const made = (Array.isArray(features) ? features : []).filter((f) => f && f.thread);
+    const out = made.slice(0, MAX_ROWS).map((f) => {
+      const t = f.thread;
+      const text = [`${t.size} ${t.internal ? "in a hole" : "on a rod"}`, `pitch ${mm(t.pitch_mm)} mm`, `${mm(t.length_mm)} mm long`];
+      if (t.left_handed) text.push("left-handed");
+      if (!t.modelled) text.push("not in the shape, to be cut");
+      return (made.length > 1 ? `${f.name}: ` : "") + text.join(" · ");
+    });
+    if (made.length > MAX_ROWS) out.push(`and ${made.length - MAX_ROWS} more`);
+    return out.join("; ");
+  }
+
+  // What was drawn in the part's sketches, and what of it can still move.
+  function sketches(sc) {
+    const list = (Array.isArray(sc.sketches) ? sc.sketches : []).filter((s) => s && typeof s === "object");
+    const nameOf = (id) => ((Array.isArray(sc.features) ? sc.features : []).find((f) => f && f.id === id) || {}).name || id;
+    return list.map((s) => {
+      const n = (k) => (Array.isArray(s[k]) ? s[k].length : 0);
+      const text = ["added", "changed", "removed"].filter((k) => n(k) > 0).map((k) => `${n(k)} ${k}`);
+      if (s.status === "full") text.push("fully defined");
+      else if (s.status === "over") text.push("defined more than once");
+      else if (s.status === "conflict") text.push("its sizes contradict each other");
+      else if (s.status === "failed") text.push("not solved");
+      else if (s.freedom > 0) text.push(`${s.freedom} ${s.freedom === 1 ? "degree" : "degrees"} of freedom left`);
+      const notes = (Array.isArray(s.notes) ? s.notes : []).map((x) => ` ${String(x).replace(/^./, (c) => c.toUpperCase()).replace(/[^.!?]$/, "$&.")}`).join("");
+      return (list.length > 1 ? `${nameOf(s.feature)}: ` : "") + text.join(" · ") + (notes && `.${notes}`);
+    }).join("; ");
+  }
+
   // The part_edit rows: [name, text], none for another tool.
   function numberRows(tool, sc) {
     if (tool !== "part_edit") return [];
     const e = st.args.expect && typeof st.args.expect === "object" ? st.args.expect : {};
     const rows = [["Expected", expected(e)]];
     if (sc.numbers) rows.push(["Measured", measured(sc.numbers, e)]);
+    if (!sc.refused) rows.push(["Thread", threads(sc.features)], ["Sketch", sketches(sc)]);
     return rows.filter((r) => r[1] !== "");
   }
 

@@ -51,13 +51,13 @@ pub const TITLES: &[(&str, &str)] = &[
     ("thrustcurve_fetch", "Download motor"),
     ("run_series", "Read run samples"),
     ("render_picture", "Load render"),
-    ("part_list", "List custom parts"),
-    ("part_get", "Read custom part"),
+    ("part_list", "List parts"),
+    ("part_get", "Read part"),
     ("part_names", "List part names"),
-    ("part_edit", "Edit custom part"),
-    ("part_measure", "Measure custom part"),
-    ("part_render", "Draw custom part"),
-    ("part_place", "Place custom part"),
+    ("part_edit", "Edit part"),
+    ("part_measure", "Measure part"),
+    ("part_render", "Draw part"),
+    ("part_place", "Place part"),
     ("part_import_body", "Import STEP body"),
     ("part_help", "Read part help"),
 ];
@@ -238,6 +238,81 @@ fn mutation(out: &Value, done: String, planned: &str) -> String {
     }
 }
 
+/// What an edit did to the part's features, by name while there are few:
+/// "Added Flat section and First flat". What was only built anew is said when
+/// it is all there is.
+fn part_changes(args: &Value, out: &Value) -> String {
+    let features = out["features"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut said: Vec<String> = Vec::new();
+    for (kind, word) in [
+        ("added", "added"),
+        ("changed", "changed"),
+        ("moved", "moved"),
+        ("deleted", "deleted"),
+        ("rebuilt", "rebuilt"),
+    ] {
+        if kind == "rebuilt" && !said.is_empty() {
+            break;
+        }
+        let names: Vec<&str> = (features.iter())
+            .filter(|f| f["change"] == kind)
+            .filter_map(|f| f["name"].as_str())
+            .collect();
+        match names[..] {
+            [] => {}
+            [a] => said.push(format!("{word} {a}")),
+            [a, b] => said.push(format!("{word} {a} and {b}")),
+            [a, b, c] => said.push(format!("{word} {a}, {b} and {c}")),
+            _ => said.push(format!("{word} {} features", names.len())),
+        }
+    }
+    if said.is_empty() {
+        // Parameters, colours and names, which no feature is made of.
+        said.push(format!(
+            "{} made",
+            count(len(args, "ops"), "change", "changes")
+        ));
+    }
+    upper_first(&said.join(", "))
+}
+
+fn upper_first(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
+fn lower_first(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(|c| c.to_lowercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
+/// A part's number as the Parts page writes it (`partUnits.ts`): lengths to a
+/// hundredth, areas and volumes to at least three figures, thousands apart.
+fn part_number(x: f64, unit: &str) -> String {
+    let digits = match unit {
+        "mm²" | "mm³" if x != 0.0 => (2.0 - x.abs().log10().floor()).clamp(1.0, 9.0) as usize,
+        "mm²" | "mm³" => 1,
+        _ => 2,
+    };
+    let text = format!("{x:.digits$}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    let (sign, text) = text.strip_prefix('-').map_or(("", text), |t| ("-", t));
+    let (whole, rest) = text.split_at(text.find('.').unwrap_or(text.len()));
+    if whole == "0" && rest.is_empty() {
+        return "0".into();
+    }
+    let mut out = String::from(sign);
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out + rest
+}
+
 /// A run's state: the apogee when it has one, else its status.
 fn run_state(status: &str, summary: Option<&Value>, progress: Option<f64>) -> String {
     match status {
@@ -332,8 +407,8 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
         "part_edit" => match out["refused"]["messages"][0].as_str() {
             Some(why) => format!("Not applied · {why}"),
             None => {
-                let ops = count(len(args, "ops"), "op", "ops");
-                mutation(out, format!("{ops} applied"), &ops)
+                let did = part_changes(args, out);
+                mutation(out, did.clone(), &lower_first(&did))
             }
         },
         "part_measure" => {
@@ -347,7 +422,7 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
             let one = || (told.iter()).find_map(|(k, unit)| Some((out[*k].as_f64()?, *unit)));
             let volume = || Some((out["numbers"]["volume_mm3"].as_f64()?, "mm³"));
             match axes().or_else(one).or_else(volume) {
-                Some((x, unit)) => format!("{} {unit}", rw_check::canon::round_sig(x, 5)),
+                Some((x, unit)) => format!("{} {unit}", part_number(x, unit)),
                 None => "Measured".into(),
             }
         }
@@ -538,6 +613,30 @@ mod tests {
         })
     }
 
+    fn part_out(step: Option<&str>, dry: bool, features: &[(&str, &str)]) -> Value {
+        let mut out = mutation_out(step, dry, 0);
+        out["features"] = (features.iter())
+            .map(|(change, name)| json!({"change": change, "name": name}))
+            .collect();
+        out
+    }
+
+    #[test]
+    fn part_numbers_read_as_on_the_parts_page() {
+        for (x, unit, want) in [
+            (1_234_567.891, "mm³", "1,234,567.9"),
+            (48_730.0, "mm³", "48,730"),
+            (0.012_345, "mm³", "0.0123"),
+            (0.0, "mm³", "0"),
+            (999.96, "mm³", "1,000"),
+            (1_200.0, "mm", "1,200"),
+            (-0.001, "mm", "0"),
+            (6.004, "mm radius", "6"),
+        ] {
+            assert_eq!(super::part_number(x, unit), want);
+        }
+    }
+
     fn rows(pct: f64) -> Value {
         json!([{"key": "max_mach", "delta_pct": 3.0}, {"key": "apogee_m", "a": 1.0, "b": 2.0, "delta_pct": pct}])
     }
@@ -610,8 +709,44 @@ mod tests {
             (
                 "part_edit",
                 json!({"ops": [{}, {}]}),
+                part_out(
+                    Some("step:3"),
+                    false,
+                    &[
+                        ("added", "Flat section"),
+                        ("added", "First flat"),
+                        ("rebuilt", "Sled"),
+                    ],
+                ),
+                "Added Flat section and First flat",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}, {}]}),
+                part_out(
+                    Some("step:3"),
+                    false,
+                    &[
+                        ("changed", "Wall"),
+                        ("deleted", "A"),
+                        ("deleted", "B"),
+                        ("deleted", "C"),
+                        ("deleted", "D"),
+                    ],
+                ),
+                "Changed Wall, deleted 4 features",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}]}),
+                part_out(None, true, &[("rebuilt", "Sled")]),
+                "Dry run · rebuilt Sled",
+            ),
+            (
+                "part_edit",
+                json!({"ops": [{}]}),
                 mutation_out(Some("step:3"), false, 0),
-                "2 ops applied",
+                "1 change made",
             ),
             (
                 "part_edit",
@@ -635,7 +770,13 @@ mod tests {
                 "part_measure",
                 none.clone(),
                 json!({"distance_mm": 12.345_678}),
-                "12.346 mm",
+                "12.35 mm",
+            ),
+            (
+                "part_measure",
+                none.clone(),
+                json!({"numbers": {"volume_mm3": 48_730.96}}),
+                "48,731 mm³",
             ),
             (
                 "part_render",

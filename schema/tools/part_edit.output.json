@@ -265,6 +265,17 @@
           "items": {
             "$ref": "#/$defs/PartLostReference"
           }
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartThread"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The screw thread it makes, when it makes one."
         }
       },
       "required": [
@@ -321,6 +332,55 @@
         "name"
       ],
       "description": "A stored reference that names nothing in the shape any more."
+    },
+    "PartThread": {
+      "type": "object",
+      "properties": {
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The name of the feature it is, where that is not said around it."
+        },
+        "size": {
+          "type": "string",
+          "description": "`M6`, `1/4-20 UNC`."
+        },
+        "diameter_mm": {
+          "type": "number",
+          "format": "double",
+          "description": "The largest diameter."
+        },
+        "pitch_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "length_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "internal": {
+          "type": "boolean",
+          "description": "In a hole; otherwise around a rod."
+        },
+        "left_handed": {
+          "type": "boolean"
+        },
+        "modelled": {
+          "type": "boolean",
+          "description": "False for a cosmetic thread: the shape, and every file written of it, is\nsmooth there, and the thread is still to be cut."
+        }
+      },
+      "required": [
+        "size",
+        "diameter_mm",
+        "pitch_mm",
+        "length_mm",
+        "internal",
+        "modelled"
+      ],
+      "description": "A screw thread, for whoever cuts, taps or measures it."
     },
     "PartSketchChange": {
       "type": "object",

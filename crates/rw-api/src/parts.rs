@@ -692,6 +692,9 @@ pub struct PartFeatureChange {
     pub hint: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lost: Vec<PartLostReference>,
+    /// The screw thread it makes, when it makes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<PartThread>,
 }
 
 /// A feature a step of the history changed.

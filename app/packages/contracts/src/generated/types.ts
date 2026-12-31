@@ -4541,6 +4541,10 @@ export interface PartFeatureChange {
   message?: string | null;
   hint?: string | null;
   lost?: PartLostReference[];
+  /**
+   * The screw thread it makes, when it makes one.
+   */
+  thread?: PartThread | null;
 }
 
 /**
