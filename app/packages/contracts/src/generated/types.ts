@@ -2444,6 +2444,11 @@ export interface ExportOut {
    */
   solids?: ExportedSolid[];
   /**
+   * Custom parts: the screw threads. One that is not `modelled` is in no
+   * file and has to be cut or tapped afterwards.
+   */
+  threads?: PartThread[];
+  /**
    * Export warnings (`RW-W300` to `RW-W349`). A warning never blocks the
    * export.
    */
@@ -3317,7 +3322,7 @@ export interface LibItem {
   };
 }
 
-export type LibKind = "component" | "material" | "preset" | "motor";
+export type LibKind = "component" | "material" | "preset" | "motor" | "font";
 
 /**
  * `[lib]`: project library paths and the sha256 of every file under `lib/`.
@@ -4353,8 +4358,8 @@ export interface PartEntry {
    * `current`: built as it is now. `pending`, `building`: changed since; a
    * worker builds it in the background. `failed`: the worker gave up on it.
    * `cyclic`: it is made from itself. `differs`: another CAD version built
-   * it and this one makes something else of it. `unreadable`: its file has
-   * errors.
+   * it and this one makes something else of it, or cannot build it; see
+   * `upgrade`. `unreadable`: its file has errors.
    */
   state: PartBuildState;
   /**
@@ -4376,6 +4381,10 @@ export interface PartEntry {
    * each may give it values of its own.
    */
   placed_by?: string[];
+  /**
+   * Absent for a part whose numbers are this CAD version's own.
+   */
+  upgrade?: PartUpgrade | null;
 }
 
 /**
@@ -4460,6 +4469,10 @@ export interface PartFeature {
    * default is left out.
    */
   values?: PartFeatureValue[];
+  /**
+   * The screw thread it is, also when its turns are not in the shape.
+   */
+  thread?: PartThread | null;
 }
 
 export interface PartFeatureChange {
@@ -4621,6 +4634,10 @@ export interface PartGetOut {
    * `accept_rebuilt` of `part_edit` takes it.
    */
   rebuilt?: PartNumbers | null;
+  /**
+   * As in `part_list`.
+   */
+  upgrade?: PartUpgrade | null;
   /**
    * What the CAD worker said of the build.
    */
@@ -5777,6 +5794,67 @@ export interface PartStepRecord {
    */
   problems?: Diagnostic[];
 }
+
+/**
+ * A screw thread, for whoever cuts, taps or measures it.
+ */
+export interface PartThread {
+  /**
+   * The name of the feature it is, where that is not said around it.
+   */
+  feature?: string | null;
+  /**
+   * `M6`, `1/4-20 UNC`.
+   */
+  size: string;
+  /**
+   * The largest diameter.
+   */
+  diameter_mm: number;
+  pitch_mm: number;
+  length_mm: number;
+  /**
+   * In a hole; otherwise around a rod.
+   */
+  internal: boolean;
+  left_handed?: boolean;
+  /**
+   * False for a cosmetic thread: the shape, and every file written of it, is
+   * smooth there, and the thread is still to be cut.
+   */
+  modelled: boolean;
+}
+
+/**
+ * A part whose numbers another CAD version worked out, looked at again by this
+ * one. Nothing of the part is written over by that.
+ */
+export interface PartUpgrade {
+  /**
+   * The CAD kernel the numbers are from.
+   */
+  built_with: string;
+  /**
+   * The CAD kernel of this version.
+   */
+  now: string;
+  /**
+   * `agrees`: the same within the tolerance. `waiting`: not looked at yet;
+   * the app does so in the background, and `rw part build`. `differs`: `changes` says how, and the op
+   * `accept_rebuilt` of `part_edit` takes the new numbers. `cannot_build`:
+   * `changes` says why; the old numbers stay.
+   */
+  result: PartUpgradeResult;
+  /**
+   * Each thing that is not as it was, in words, new before old.
+   */
+  changes?: string[];
+}
+
+/**
+ * What this CAD version makes of a part whose numbers are another one's.
+ */
+export type PartUpgradeResult = "agrees" | "waiting" | "differs" | "cannot_build";
 
 /**
  * The side a picture is taken from.

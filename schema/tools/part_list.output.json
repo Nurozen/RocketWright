@@ -27,7 +27,7 @@
         },
         "state": {
           "$ref": "#/$defs/PartBuildState",
-          "description": "`current`: built as it is now. `pending`, `building`: changed since; a\nworker builds it in the background. `failed`: the worker gave up on it.\n`cyclic`: it is made from itself. `differs`: another CAD version built\nit and this one makes something else of it. `unreadable`: its file has\nerrors."
+          "description": "`current`: built as it is now. `pending`, `building`: changed since; a\nworker builds it in the background. `failed`: the worker gave up on it.\n`cyclic`: it is made from itself. `differs`: another CAD version built\nit and this one makes something else of it, or cannot build it; see\n`upgrade`. `unreadable`: its file has errors."
         },
         "state_message": {
           "type": [
@@ -65,6 +65,17 @@
             "type": "string"
           },
           "description": "The components of the rocket that place it. `state` is about those too:\neach may give it values of its own."
+        },
+        "upgrade": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartUpgrade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a part whose numbers are this CAD version's own."
         }
       },
       "required": [
@@ -142,6 +153,46 @@
         "max_mm"
       ],
       "description": "The finished part in numbers, in its own axes."
+    },
+    "PartUpgrade": {
+      "type": "object",
+      "properties": {
+        "built_with": {
+          "type": "string",
+          "description": "The CAD kernel the numbers are from."
+        },
+        "now": {
+          "type": "string",
+          "description": "The CAD kernel of this version."
+        },
+        "result": {
+          "$ref": "#/$defs/PartUpgradeResult",
+          "description": "`agrees`: the same within the tolerance. `waiting`: not looked at yet;\nthe app does so in the background, and `rw part build`. `differs`: `changes` says how, and the op\n`accept_rebuilt` of `part_edit` takes the new numbers. `cannot_build`:\n`changes` says why; the old numbers stay."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Each thing that is not as it was, in words, new before old."
+        }
+      },
+      "required": [
+        "built_with",
+        "now",
+        "result"
+      ],
+      "description": "A part whose numbers another CAD version worked out, looked at again by this\none. Nothing of the part is written over by that."
+    },
+    "PartUpgradeResult": {
+      "type": "string",
+      "enum": [
+        "agrees",
+        "waiting",
+        "differs",
+        "cannot_build"
+      ],
+      "description": "What this CAD version makes of a part whose numbers are another one's."
     }
   }
 }

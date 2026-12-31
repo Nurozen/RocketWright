@@ -6104,7 +6104,8 @@
         "component",
         "material",
         "preset",
-        "motor"
+        "motor",
+        "font"
       ]
     },
     "LibraryFacets": {
@@ -7566,6 +7567,13 @@
           },
           "description": "Part exports: every output solid, with its size, bounding box, volume\nand connected-part count in millimetres, so the file can be trusted\nwithout opening it."
         },
+        "threads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartThread"
+          },
+          "description": "Custom parts: the screw threads. One that is not `modelled` is in no\nfile and has to be cut or tapped afterwards."
+        },
         "diagnostics": {
           "type": "array",
           "items": {
@@ -7816,6 +7824,55 @@
       ],
       "description": "One output solid of a part export. Lengths are millimetres, the unit of\nthe file, and say so in the field name."
     },
+    "PartThread": {
+      "type": "object",
+      "properties": {
+        "feature": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The name of the feature it is, where that is not said around it."
+        },
+        "size": {
+          "type": "string",
+          "description": "`M6`, `1/4-20 UNC`."
+        },
+        "diameter_mm": {
+          "type": "number",
+          "format": "double",
+          "description": "The largest diameter."
+        },
+        "pitch_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "length_mm": {
+          "type": "number",
+          "format": "double"
+        },
+        "internal": {
+          "type": "boolean",
+          "description": "In a hole; otherwise around a rod."
+        },
+        "left_handed": {
+          "type": "boolean"
+        },
+        "modelled": {
+          "type": "boolean",
+          "description": "False for a cosmetic thread: the shape, and every file written of it, is\nsmooth there, and the thread is still to be cut."
+        }
+      },
+      "required": [
+        "size",
+        "diameter_mm",
+        "pitch_mm",
+        "length_mm",
+        "internal",
+        "modelled"
+      ],
+      "description": "A screw thread, for whoever cuts, taps or measures it."
+    },
     "ExportSkipped": {
       "type": "object",
       "properties": {
@@ -8015,7 +8072,7 @@
         },
         "state": {
           "$ref": "#/$defs/PartBuildState",
-          "description": "`current`: built as it is now. `pending`, `building`: changed since; a\nworker builds it in the background. `failed`: the worker gave up on it.\n`cyclic`: it is made from itself. `differs`: another CAD version built\nit and this one makes something else of it. `unreadable`: its file has\nerrors."
+          "description": "`current`: built as it is now. `pending`, `building`: changed since; a\nworker builds it in the background. `failed`: the worker gave up on it.\n`cyclic`: it is made from itself. `differs`: another CAD version built\nit and this one makes something else of it, or cannot build it; see\n`upgrade`. `unreadable`: its file has errors."
         },
         "state_message": {
           "type": [
@@ -8053,6 +8110,17 @@
             "type": "string"
           },
           "description": "The components of the rocket that place it. `state` is about those too:\neach may give it values of its own."
+        },
+        "upgrade": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartUpgrade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for a part whose numbers are this CAD version's own."
         }
       },
       "required": [
@@ -8074,6 +8142,46 @@
         "unreadable"
       ],
       "description": "Where a part stands with the CAD worker that builds it."
+    },
+    "PartUpgrade": {
+      "type": "object",
+      "properties": {
+        "built_with": {
+          "type": "string",
+          "description": "The CAD kernel the numbers are from."
+        },
+        "now": {
+          "type": "string",
+          "description": "The CAD kernel of this version."
+        },
+        "result": {
+          "$ref": "#/$defs/PartUpgradeResult",
+          "description": "`agrees`: the same within the tolerance. `waiting`: not looked at yet;\nthe app does so in the background, and `rw part build`. `differs`: `changes` says how, and the op\n`accept_rebuilt` of `part_edit` takes the new numbers. `cannot_build`:\n`changes` says why; the old numbers stay."
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Each thing that is not as it was, in words, new before old."
+        }
+      },
+      "required": [
+        "built_with",
+        "now",
+        "result"
+      ],
+      "description": "A part whose numbers another CAD version worked out, looked at again by this\none. Nothing of the part is written over by that."
+    },
+    "PartUpgradeResult": {
+      "type": "string",
+      "enum": [
+        "agrees",
+        "waiting",
+        "differs",
+        "cannot_build"
+      ],
+      "description": "What this CAD version makes of a part whose numbers are another one's."
     },
     "PartGetOut": {
       "type": "object",
@@ -8161,6 +8269,17 @@
             }
           ],
           "description": "For `differs`: what this CAD version makes of the part. The op\n`accept_rebuilt` of `part_edit` takes it."
+        },
+        "upgrade": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartUpgrade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "As in `part_list`."
         },
         "warnings": {
           "type": "array",
@@ -8273,6 +8392,17 @@
             "$ref": "#/$defs/PartFeatureValue"
           },
           "description": "With `outline`: the sizes it has. Those of a sketch are its dimensions,\nby the name `edit_sketch` takes in `set`; those of another feature are\nits fields, by the name `change_feature` takes in `set`. A field at its\ndefault is left out."
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartThread"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The screw thread it is, also when its turns are not in the shape."
         }
       },
       "required": [
