@@ -27,7 +27,7 @@ struct Cli {
     #[arg(long, short = 'C', global = true)]
     project: Option<PathBuf>,
     /// Title of the snapshot step this command records when it opens a
-    /// project with unrecorded changes (default: `Initial snapshot` for a
+    /// project with unrecorded changes (default: `Project opened` for a
     /// project without history, else `External edit`).
     #[arg(long, global = true, value_name = "TITLE")]
     snapshot_label: Option<String>,

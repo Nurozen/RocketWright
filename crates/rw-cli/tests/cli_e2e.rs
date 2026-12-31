@@ -89,7 +89,7 @@ fn goldens_on_fixtures_simple() {
     let o = run(&p.0, &["history", "log", "--json"], 0);
     let steps = json_out(&o)["steps"].clone();
     assert_eq!(steps.as_array().unwrap().len(), 1, "{steps}");
-    assert_eq!(steps[0]["title"], "Initial snapshot");
+    assert_eq!(steps[0]["title"], "Project opened");
 }
 
 #[test]

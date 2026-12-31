@@ -55,8 +55,9 @@ ops -> `TomlStore::preview` -> eval (+library, +part lock) -> the rows of custom
   hash-mismatched files are not used). `StaticCheckDouble` (diagnostics and
   dimensions, zero physics) remains for write-path tests.
 - A no-op mutation writes nothing and records no step (D3).
-- Opening a writer session records `Initial snapshot` (first time) or
-  `External edit` (files changed while no owner ran); an unchanged tree adds nothing.
+- Opening a writer session records `Project opened` (first time;
+  `Project created` when RocketWright wrote the files itself) or `External edit`
+  (files changed while no owner ran); an unchanged tree adds nothing.
 
 ## Commits of several files (`journal.rs`)
 
@@ -407,7 +408,7 @@ what. None of this is written into the project.
 - Never touches the user's repo (I15; test with a dirty index and 10 steps).
 - `RW_CLOCK` pins step time (and run `started`): RFC 3339 UTC (`2026-10-15T14:04:00Z`) or Unix seconds.
 - `rw --snapshot-label <title> <cmd>` titles the snapshot step an in-process
-  writer records on open (`Initial snapshot` / `External edit` by default;
+  writer records on open (`Project opened` / `External edit` by default;
   `SessionOptions::with_snapshot_title`). Ignored when forwarding to a live owner.
 - `history_tag` takes an optional `number` (`rw history tag <name> [version]
   --number N`); it must exceed every existing revision number.

@@ -149,7 +149,7 @@ fn step_shape(mut s: rw_api::HistoryStep) -> rw_api::HistoryStep {
 fn assert_new(d: &TempDir, first: &Files, why: &str) {
     let s = open(d);
     assert_eq!(&disk(d), first, "{why}");
-    let want = ["Initial snapshot", "Second", "Restore step:1"];
+    let want = ["Project opened", "Second", "Restore step:1"];
     assert_eq!(titles(&s), want, "{why}");
     assert_eq!(&recorded(&s, "HEAD"), first, "{why}");
     assert_eq!(leftovers(d), Vec::<String>::new(), "{why}");
@@ -172,7 +172,7 @@ fn a_crash_at_any_boundary_leaves_the_old_state_or_the_new() {
             assert!(!leftovers(&d).is_empty(), "the crash left staged files");
             let s = open(&d);
             assert_eq!(disk(&d), second, "{why}");
-            assert_eq!(titles(&s), ["Initial snapshot", "Second"], "{why}");
+            assert_eq!(titles(&s), ["Project opened", "Second"], "{why}");
             assert_eq!(leftovers(&d), Vec::<String>::new(), "{why}");
             continue;
         }
@@ -273,7 +273,7 @@ fn a_file_changed_by_hand_after_a_crash_is_kept_and_recorded_after_the_step() {
 
         let mut s = open(&d);
         let want = [
-            "Initial snapshot",
+            "Project opened",
             "Second",
             "Restore step:1",
             "External edit",
@@ -411,7 +411,7 @@ fn a_journal_that_cannot_be_finished_changes_nothing() {
         damage(&d).unwrap();
         let mut s = open(&d);
         assert_eq!(disk(&d), second, "{why}");
-        assert_eq!(titles(&s), ["Initial snapshot", "Second"], "{why}");
+        assert_eq!(titles(&s), ["Project opened", "Second"], "{why}");
         assert_eq!(leftovers(&d), Vec::<String>::new(), "{why}");
         assert_eq!(s.take_conflicts(), [], "{why}");
     }
@@ -445,7 +445,7 @@ fn a_journal_that_leads_out_of_the_project_is_refused() {
         std::fs::write(&file, j.to_string()).unwrap();
         let s = open(&d);
         assert_eq!(disk(&d), second, "case {i}");
-        assert_eq!(titles(&s), ["Initial snapshot", "Second"], "case {i}");
+        assert_eq!(titles(&s), ["Project opened", "Second"], "case {i}");
         assert_eq!(leftovers(&d), Vec::<String>::new(), "case {i}");
         let victim = outer.path().join("victim.rw.toml");
         assert_eq!(std::fs::read_to_string(victim).unwrap(), "precious");
@@ -472,7 +472,7 @@ fn a_recovered_step_holds_edits_the_history_did_not_have() {
             s.patch(&ops, false, &ctx(), "model_patch", "Third".into())
         });
         let s = open(&d);
-        assert_eq!(titles(&s), ["Initial snapshot", "Second", "Third"]);
+        assert_eq!(titles(&s), ["Project opened", "Second", "Third"]);
         let head = recorded(&s, "HEAD");
         assert_eq!(head[sim], edited);
         assert!(head[ROCKET].contains("Third") && head[MANIFEST].contains("Third"));

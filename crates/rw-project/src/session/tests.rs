@@ -302,7 +302,7 @@ fn open_records_an_initial_snapshot_once() {
     let s = Session::open(d.path(), SessionOptions::writer()).unwrap();
     let steps = s.steps().unwrap();
     assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].title, "Initial snapshot");
+    assert_eq!(steps[0].title, "Project opened");
     assert_eq!(steps[0].origin, Origin::Watcher);
     assert_eq!(steps[0].files.len(), 5);
     assert_eq!(steps[0].model_hash, s.model().model_hash);

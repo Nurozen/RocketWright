@@ -399,6 +399,10 @@ pub fn project_files(i: &ProjectCreateIn) -> Result<Vec<(String, String)>, ApiEr
     Ok(out)
 }
 
+/// The first step of a project RocketWright made, where one that was there
+/// before says `Project opened`.
+pub const CREATED: &str = "Project created";
+
 /// Creates a project in `dir` (created if missing). Fails with `conflict`
 /// when `dir` is a symbolic link, or already holds a project or a file the
 /// project would replace.
@@ -437,6 +441,7 @@ pub fn create_project(
             dir,
             SessionOptions::writer()
                 .with_lock(LockMode::Held(lock))
+                .with_snapshot_title(Some(CREATED.into()))
                 .with_snapshot_origin(ctx.origin),
         )
     };
@@ -606,6 +611,9 @@ mod tests {
         let out = create_project(&dir, &i, &ctx()).unwrap();
         assert_eq!(out.step.as_deref(), Some("step:1"));
         assert_eq!(out.model_hash, dry.model_hash);
+        let made = Session::open(&dir, SessionOptions::read_only()).unwrap();
+        assert_eq!(made.steps().unwrap()[0].title, CREATED);
+        drop(made);
         assert!(out.files.iter().any(|f| f.path == "rocketwright.toml"));
         assert!(
             std::fs::read_to_string(dir.join("rocketwright.toml"))

@@ -69,6 +69,7 @@ fn create_here(hub: &Arc<Hub>, args: Value, ctx: &CallCtx) -> Result<Value, ApiE
         .ok_or_else(|| internal("the sidecar lost its lock"))?;
     let opts = rw_project::SessionOptions::writer()
         .with_lock(rw_project::LockMode::Held(lock))
+        .with_snapshot_title(Some(rw_project::create::CREATED.into()))
         .with_snapshot_origin(ctx.origin)
         .with_copies(crate::userdata::copies());
     let s = rw_project::Session::open(&hub.project, opts)?;
