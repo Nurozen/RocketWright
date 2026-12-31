@@ -988,7 +988,7 @@ fn help_is_made_from_the_definitions() {
     for t in list.kinds.iter().chain(&list.ops).chain(&list.topics) {
         let topic = PartHelpIn {
             topic: Some(t.name.clone()),
-            schema: false,
+            ..PartHelpIn::default()
         };
         let h = part_help(&topic).unwrap();
         assert_eq!(h.summary, t.summary);
@@ -1035,7 +1035,7 @@ fn help_is_made_from_the_definitions() {
     let example = |t: &str| {
         let i = PartHelpIn {
             topic: Some(t.into()),
-            schema: false,
+            ..PartHelpIn::default()
         };
         part_help(&i).unwrap().example.unwrap()
     };
@@ -1065,11 +1065,53 @@ fn help_is_made_from_the_definitions() {
     // A topic is found however its words are joined.
     let topic = |t: &str| PartHelpIn {
         topic: Some(t.into()),
-        schema: false,
+        ..PartHelpIn::default()
     };
     assert!(part_help(&topic("Sketch constraints")).is_ok());
     let e = part_help(&topic("knit"));
     assert!(e.unwrap_err().hint.unwrap().contains("extrude"));
+}
+
+/// Several topics are one call, which says each thing as one call for each
+/// would, and what holds for all of them once.
+#[test]
+fn help_takes_several_topics() {
+    let ask = |topics: &[&str]| {
+        part_help(&PartHelpIn {
+            topics: Some(topics.iter().map(|t| (*t).to_owned()).collect()),
+            ..PartHelpIn::default()
+        })
+    };
+    let names = ["sketch", "extrude", "hole", "edit_sketch"];
+    let all = ask(&names).unwrap();
+    let got: Vec<&str> = all.answers.iter().map(|a| a.topic.as_str()).collect();
+    assert_eq!(got, names);
+    assert!(all.topic.is_none() && all.fields.is_empty() && all.kinds.is_empty());
+    let size = |h: &rw_api::PartHelpOut| serde_json::to_string(h).unwrap().len();
+    let mut alone = 0;
+    for a in &all.answers {
+        let one = ask(&[&a.topic]).unwrap();
+        alone += size(&one);
+        assert_eq!(one.topic.as_ref(), Some(&a.topic));
+        assert_eq!((&one.fields, &one.example), (&a.fields, &a.example));
+        assert_eq!((&one.summary, &one.topics), (&a.summary, &a.topics));
+        for n in &one.notes {
+            let said = all.notes.contains(n) != a.notes.contains(n);
+            assert!(said, "{}: {n}", a.topic);
+        }
+    }
+    assert!(!all.notes.is_empty());
+    assert!(size(&all) < alone, "{} of {alone}", size(&all));
+    // The two ways to ask go together, and one asked for twice is one.
+    let both = part_help(&PartHelpIn {
+        topic: Some("sketch".into()),
+        topics: Some(vec!["sketch".into(), "hole".into()]),
+        schema: false,
+    });
+    assert_eq!(both.unwrap().answers.len(), 2);
+    assert!(!ask(&[]).unwrap().kinds.is_empty());
+    let e = ask(&["hole", "knit", "sew"]).unwrap_err();
+    assert_eq!(e.message, "there is no help on `knit`, `sew`");
 }
 
 // ---- what a person has to agree to ---------------------------------------------

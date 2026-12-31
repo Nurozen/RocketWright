@@ -103,7 +103,7 @@ const FIELD_SETS: { [M in RpcMethod]: FieldSet<RpcParams<M>> } = {
   "part.edit": { projectId: true, part: true, ops: true, if_revision: true, expect: true, dry_run: true, allow_errors: true, label: true },
   "part.measure": { projectId: true, part: true, a: true, b: true, density_kg_m3: true },
   "part.names": { projectId: true, part: true, kind: true, feature: true, body: true, text: true, offset: true, limit: true },
-  "part.help": { projectId: true, topic: true, schema: true },
+  "part.help": { projectId: true, topic: true, topics: true, schema: true },
   "part.draft": { projectId: true, parts: true },
   "snapshot.list": { projectId: true },
   "snapshot.restore": { projectId: true, id: true, dry_run: true },
@@ -500,10 +500,13 @@ export function partNamesArgs(p: JsonObject): schema.PartNamesIn {
   return out;
 }
 
-/** `part.help` params: a topic, or none for the list of them. The page makes its dialogs from the schema, which an agent is not given unasked. */
+/** `part.help` params: a topic or several, or none for the list of them. The page makes its dialogs from the schema, which an agent is not given unasked. */
 export function partHelpArgs(p: JsonObject): schema.PartHelpIn {
   const topic = optStr(p, "topic");
-  return topic === undefined ? {} : { topic, schema: true };
+  const topics = p.topics ?? undefined;
+  if (topics !== undefined && (!Array.isArray(topics) || !topics.every((x) => typeof x === "string"))) throw new RpcFail("invalid_params", "topics: expected an array of topics");
+  if (topic === undefined && topics === undefined) return {};
+  return { ...(topic === undefined ? {} : { topic }), ...(topics === undefined ? {} : { topics: topics as string[] }), schema: true };
 }
 
 /** `part.draft` params: the ids of parts, or none. */

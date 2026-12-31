@@ -607,10 +607,11 @@ enum PartCmd {
     /// Put a part into the rocket, or put one that is there elsewhere:
     /// `rw part place sled --to electronics_bay.mid --at mid --material petg`.
     Place(#[command(flatten)] Box<cmd::place::Place>),
-    /// The kinds of feature and the ops of `rw part edit`; with a topic, its
-    /// fields and an example.
+    /// The kinds of feature and the ops of `rw part edit`; with topics, the
+    /// fields and an example of each: `rw part help sketch extrude hole`.
     Help {
-        topic: Option<String>,
+        #[arg(value_name = "TOPIC")]
+        topics: Vec<String>,
         /// Print the JSON Schema of the kind or op as well
         #[arg(long)]
         schema: bool,
@@ -918,7 +919,7 @@ fn main() -> ExitCode {
                 imgsize,
             } => cmd::part::render(&opts, &part, view, &look, imgsize.as_deref()),
             PartCmd::Place(p) => cmd::place::place(&opts, &p),
-            PartCmd::Help { topic, schema } => cmd::part::help(topic, schema),
+            PartCmd::Help { topics, schema } => cmd::part::help(topics, schema),
         },
         Cmd::Cad { what } => match what {
             CadCmd::Doctor => cmd::cad::doctor(),

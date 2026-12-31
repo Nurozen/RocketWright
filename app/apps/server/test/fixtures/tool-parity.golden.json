@@ -142,8 +142,8 @@
     {
       "name": "part_help",
       "title": "Read part help",
-      "input": "sha256:801eafabdc39585178a68c35e8686146ce77b66d5bda537e367571a7b63cc660",
-      "output": "sha256:63c2988329f296b84ece73533682f940504529a3ca52f1932165e045403a2bdb"
+      "input": "sha256:1b1a91b3e98fdb70aa3c83a46c934612564e9ad3be534f783c9ccd14d0712e64",
+      "output": "sha256:65e34cd993b02f42cfc1cba4b5eddf8ead78809b8c0ae469e49e07825c3fb36e"
     },
     {
       "name": "part_list",
@@ -155,7 +155,7 @@
       "name": "part_measure",
       "title": "Measure custom part",
       "input": "sha256:52aef59623c557b2c8b8b93daffa966d12eb813fde48732d8526b303130c0201",
-      "output": "sha256:296f823f2e67e33d218bd8134564b58af83c363a514338fa1b0859584645f66b"
+      "output": "sha256:2b07b2dd40bffd06e7f269ee244ade6f58a5ad748a950fdf6b9cd104acb3b9b5"
     },
     {
       "name": "part_names",

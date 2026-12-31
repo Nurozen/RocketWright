@@ -9204,7 +9204,7 @@
             "string",
             "null"
           ],
-          "description": "What the answer is about; absent for the list."
+          "description": "What the answer is about; absent for the list, and when several topics\nwere asked for."
         },
         "summary": {
           "type": "string",
@@ -9246,10 +9246,17 @@
           "items": {
             "type": "string"
           },
-          "description": "How values and references are written, and what else to know."
+          "description": "How values and references are written, and what else to know; of\nseveral topics, what holds for more than one."
         },
         "example": {
           "description": "An op to put into `part_edit`. Names in `<...>` stand for ones\n`part_names` lists."
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartHelpAnswer"
+          },
+          "description": "One for each topic when several were asked for, in that order."
         }
       },
       "required": [
@@ -9270,6 +9277,48 @@
         "name",
         "summary"
       ]
+    },
+    "PartHelpAnswer": {
+      "type": "object",
+      "properties": {
+        "topic": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string",
+          "description": "What it does."
+        },
+        "topics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartHelpTopic"
+          },
+          "description": "More to ask for by name."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "One line for each field."
+        },
+        "schema": true,
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What to know of this one beside the `notes` of them all."
+        },
+        "example": {
+          "description": "An op to put into `part_edit`."
+        }
+      },
+      "required": [
+        "topic",
+        "summary"
+      ],
+      "description": "The help on one of several topics, as [`PartHelpOut`] has it of one."
     },
     "PartDraftOut": {
       "type": "object",

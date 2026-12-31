@@ -775,6 +775,9 @@ pub struct PartHelpIn {
     /// another topic of the list. Left out: the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Several of them in one call: `["sketch", "extrude", "hole"]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topics: Option<Vec<String>>,
     /// Adds the JSON Schema of the kind or op. It is long and says nothing
     /// that `fields` does not; it is for programs that make forms of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -783,7 +786,8 @@ pub struct PartHelpIn {
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PartHelpOut {
-    /// What the answer is about; absent for the list.
+    /// What the answer is about; absent for the list, and when several topics
+    /// were asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
     /// What it does.
@@ -805,11 +809,37 @@ pub struct PartHelpOut {
     /// for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub schema: Option<Value>,
-    /// How values and references are written, and what else to know.
+    /// How values and references are written, and what else to know; of
+    /// several topics, what holds for more than one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
     /// An op to put into `part_edit`. Names in `<...>` stand for ones
     /// `part_names` lists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<Value>,
+    /// One for each topic when several were asked for, in that order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<PartHelpAnswer>,
+}
+
+/// The help on one of several topics, as [`PartHelpOut`] has it of one.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct PartHelpAnswer {
+    pub topic: String,
+    /// What it does.
+    pub summary: String,
+    /// More to ask for by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<PartHelpTopic>,
+    /// One line for each field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<Value>,
+    /// What to know of this one beside the `notes` of them all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// An op to put into `part_edit`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub example: Option<Value>,
 }

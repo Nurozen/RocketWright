@@ -1,6 +1,6 @@
 //! `rw part`: custom parts, through the same tools an agent calls.
 
-use rw_api::{ApiError, PartHelpIn};
+use rw_api::{ApiError, PartHelpIn, PartHelpTopic};
 use serde_json::{Map, Value, json};
 
 use super::{CmdResult, Opts, Outcome, diag_lines, mutation_outcome, usage};
@@ -417,16 +417,17 @@ pub fn measure(
     Ok(Outcome::ok(in_mm(v), lines.join("\n")))
 }
 
-/// `rw part help [<topic>]`. It needs no project.
-pub fn help(topic: Option<String>, schema: bool) -> CmdResult {
-    let out = rw_project::session::part_help(&PartHelpIn { topic, schema })?;
+/// `rw part help [<topic>...]`. It needs no project.
+pub fn help(topics: Vec<String>, schema: bool) -> CmdResult {
+    let asked = PartHelpIn {
+        topics: Some(topics).filter(|t| !t.is_empty()),
+        schema,
+        ..PartHelpIn::default()
+    };
+    let out = rw_project::session::part_help(&asked)?;
     let v = serde_json::to_value(&out).map_err(|e| usage(e.to_string()))?;
     let mut lines = vec![out.summary];
-    for (title, topics) in [
-        ("kinds of feature", &out.kinds),
-        ("ops", &out.ops),
-        ("other topics", &out.topics),
-    ] {
+    let list = |lines: &mut Vec<String>, title: &str, topics: &[PartHelpTopic]| {
         if !topics.is_empty() {
             lines.push(format!("{title}:"));
             let rows: Vec<Vec<String>> = (topics.iter())
@@ -434,14 +435,35 @@ pub fn help(topic: Option<String>, schema: bool) -> CmdResult {
                 .collect();
             lines.push(table(&rows));
         }
-    }
-    lines.extend(out.fields.iter().map(|f| format!("  {f}")));
-    lines.extend(out.notes.iter().cloned());
-    for (title, x) in [("schema", &out.schema), ("example op", &out.example)] {
-        if let Some(x) = x {
-            let text = serde_json::to_string_pretty(x).unwrap_or_default();
-            lines.push(format!("{title}:\n{text}"));
+    };
+    list(&mut lines, "kinds of feature", &out.kinds);
+    list(&mut lines, "ops", &out.ops);
+    list(&mut lines, "other topics", &out.topics);
+    let written = |lines: &mut Vec<String>,
+                   fields: &[String],
+                   notes: &[String],
+                   schema: &Option<Value>,
+                   example: &Option<Value>| {
+        lines.extend(fields.iter().map(|f| format!("  {f}")));
+        lines.extend(notes.iter().cloned());
+        for (title, x) in [("schema", schema), ("example op", example)] {
+            if let Some(x) = x {
+                let text = serde_json::to_string_pretty(x).unwrap_or_default();
+                lines.push(format!("{title}:\n{text}"));
+            }
         }
+    };
+    written(
+        &mut lines,
+        &out.fields,
+        &out.notes,
+        &out.schema,
+        &out.example,
+    );
+    for a in &out.answers {
+        lines.push(format!("\n{}: {}", a.topic, a.summary));
+        list(&mut lines, "other topics", &a.topics);
+        written(&mut lines, &a.fields, &a.notes, &a.schema, &a.example);
     }
     Ok(Outcome::ok(in_mm(v), lines.join("\n")))
 }

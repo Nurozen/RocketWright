@@ -452,7 +452,7 @@ A custom part can also have looks for single faces and bodies
 | `rw export step <path> --assembly [--component <id>]` | one STEP file of the rocket or some of it, custom parts too, each part a named solid where the rocket has it |
 | `rw part list`, `rw part get <id> [--feature <f>] [--outline]` | the custom parts and the state of each; one part's parameters, features and bodies (`--outline`: the short form, with every size that can be changed and its name; `--meshes`: make its mesh files again if they are gone) |
 | `rw part build` | build every part that is `pending` and keep its numbers; exit `1` when one is left without. An edit, a measurement and an open project build by themselves |
-| `rw part help [<topic>]` | the kinds of feature and the ops; the fields and an example of one |
+| `rw part help [<topic>...]` | the kinds of feature and the ops; with topics, the fields and an example of each |
 | `rw part edit <id> '<ops JSON>' [--dry-run] [--if-revision <r>] [--expect '<JSON>'] [--allow-errors] [--confirm-delete]` | make or change a custom part, all ops or none (`@file.json` or `-` for stdin); exit `1` and nothing written when it is refused |
 | `rw part names <id> [--kind face] [--feature <f>] [--text <t>]` | the faces, edges, corners, bodies, profiles and frames that can be referred to |
 | `rw part measure <id> [<a> [<b>]] [--density <kg/m^3>]` | size, volume and mass; or the distance and angle between two things, each as `face=<name or label>` or `edge=<x>,<y>,<z>`. Of a hole or a rim it also gives the axis, and of two how far their axes are apart |
@@ -680,8 +680,9 @@ last build, and an edit answers `cad_unavailable` and writes nothing.
 [custom-parts.md](custom-parts.md) is how to work with them, with worked
 examples to start from. The loop, over MCP or with `rw part ...`:
 
-1. `part_help`, then `part_help` with the topic of each kind of feature you
-   mean to use. It gives a line for each field and an example.
+1. `part_help` with `topics`: every kind of feature you mean to use, in one
+   call. It gives a line for each field and an example of each. Without
+   topics it lists the kinds and the ops.
 2. For a part that exists, `part_get`. Keep its `revision`. With
    `outline: true` it is short: the parameters, and the sizes of each feature
    under `values`, by the names an op takes.

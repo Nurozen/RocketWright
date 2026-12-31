@@ -4635,12 +4635,46 @@ export interface PartGetOut {
   diagnostics?: Diagnostic[];
 }
 
+/**
+ * The help on one of several topics, as [`PartHelpOut`] has it of one.
+ */
+export interface PartHelpAnswer {
+  topic: string;
+  /**
+   * What it does.
+   */
+  summary: string;
+  /**
+   * More to ask for by name.
+   */
+  topics?: PartHelpTopic[];
+  /**
+   * One line for each field.
+   */
+  fields?: string[];
+  schema?: unknown;
+  /**
+   * What to know of this one beside the `notes` of them all.
+   */
+  notes?: string[];
+  /**
+   * An op to put into `part_edit`.
+   */
+  example?: {
+    [k: string]: unknown | undefined;
+  };
+}
+
 export interface PartHelpIn {
   /**
    * A kind of feature (`extrude`), an op of `part_edit` (`add_feature`), or
    * another topic of the list. Left out: the list.
    */
   topic?: string | null;
+  /**
+   * Several of them in one call: `["sketch", "extrude", "hole"]`.
+   */
+  topics?: string[] | null;
   /**
    * Adds the JSON Schema of the kind or op. It is long and says nothing
    * that `fields` does not; it is for programs that make forms of it.
@@ -4650,7 +4684,8 @@ export interface PartHelpIn {
 
 export interface PartHelpOut {
   /**
-   * What the answer is about; absent for the list.
+   * What the answer is about; absent for the list, and when several topics
+   * were asked for.
    */
   topic?: string | null;
   /**
@@ -4682,7 +4717,8 @@ export interface PartHelpOut {
     [k: string]: unknown | undefined;
   };
   /**
-   * How values and references are written, and what else to know.
+   * How values and references are written, and what else to know; of
+   * several topics, what holds for more than one.
    */
   notes?: string[];
   /**
@@ -4692,6 +4728,10 @@ export interface PartHelpOut {
   example?: {
     [k: string]: unknown | undefined;
   };
+  /**
+   * One for each topic when several were asked for, in that order.
+   */
+  answers?: PartHelpAnswer[];
 }
 
 export interface PartHelpTopic {

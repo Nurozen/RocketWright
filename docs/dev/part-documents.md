@@ -225,7 +225,10 @@ caller is told is made from the definitions here and never written twice:
   from its row of the feature table, the fields of an op from its Rust type, and
   an example (`document/example.rs`) that a test applies. A model reads it at
   every use, so a test keeps each topic under 6,000 characters: what few uses
-  need goes under a topic of its own (`MORE`). `schema: true` adds the JSON
+  need goes under a topic of its own (`MORE`). `topics` takes several in one
+  call; a note that holds for more than one of them is then in the top `notes`,
+  once, so keep a note that several kinds share word for word the same.
+  `schema: true` adds the JSON
   Schema, which the app server asks for because the dialogs are made from it.
 - Names and labels come from the worker. A command compares them and returns
   them; it never takes one apart.

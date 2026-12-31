@@ -103,7 +103,7 @@ fn told(o: &Output) -> Value {
 #[test]
 fn both_doors_give_the_same_answers() {
     let p = project_with_tube();
-    let reads: [(&str, Value, &[&str]); 5] = [
+    let reads: [(&str, Value, &[&str]); 6] = [
         ("part_list", json!({}), &["part", "list"]),
         (
             "part_get",
@@ -124,6 +124,11 @@ fn both_doors_give_the_same_answers() {
             "part_help",
             json!({ "topic": "fillet" }),
             &["part", "help", "fillet"],
+        ),
+        (
+            "part_help",
+            json!({ "topics": ["sketch", "extrude"] }),
+            &["part", "help", "sketch", "extrude"],
         ),
     ];
     let mut said = Vec::new();

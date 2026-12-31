@@ -11,11 +11,13 @@ Lecturn part_edit is rw_part_edit.
 1. **Read.** part_list says which parts there are. For a part that exists,
    part_get with `outline: true` gives its parameters, its features and their
    status, every size that can be changed, and its `revision`; without it, all
-   that each feature holds. For a kind of feature you have not used in this session,
-   part_help with its name gives the fields and an example; once is enough.
-   What it lists under `topics` says more of one matter, such as
-   sketch_constraints. Read what the part
-   has to fit with model_get, and take sizes from there, not from memory.
+   that each feature holds. For the kinds of feature
+   you have not used in this session, part_help gives the fields and an example.
+   Work out which the part needs and name them all in one call,
+   `{"topics": ["sketch", "extrude", "hole"]}`; once is enough. The sketch
+   lists more topics, such as sketch_constraints, for when its own help does not
+   do. Read what the part has to fit with model_get, and take sizes from there,
+   not from memory.
 2. **State expectations.** Work out what the result must be before you send
    it: the number of bodies, the volume, the size of its box. A plain solid's
    volume is a line of arithmetic, and a wrong one is the cheapest way to find

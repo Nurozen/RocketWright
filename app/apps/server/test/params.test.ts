@@ -73,6 +73,8 @@ describe("RPC params refuse unknown fields", () => {
 
   it("part.help asks for the schema the dialogs are made from, of a topic only", () => {
     expect(partHelpArgs({ projectId, topic: "fillet" })).toEqual({ topic: "fillet", schema: true });
+    expect(partHelpArgs({ projectId, topics: ["fillet", "hole"] })).toEqual({ topics: ["fillet", "hole"], schema: true });
+    expect(() => partHelpArgs({ projectId, topics: "fillet" })).toThrow("topics");
     expect(partHelpArgs({ projectId })).toEqual({});
   });
 

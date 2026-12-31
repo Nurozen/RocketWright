@@ -355,10 +355,15 @@ fn success(name: &str, args: &Value, out: &Value) -> String {
             text(out, "part").unwrap_or_default(),
             count(len(out, "bodies"), "body", "bodies")
         ),
-        "part_help" => text(out, "topic").map_or_else(
-            || count(len(out, "kinds"), "kind of feature", "kinds of feature"),
-            str::to_string,
-        ),
+        "part_help" => {
+            let several = out["answers"].as_array().into_iter().flatten();
+            let several: Vec<&str> = several.filter_map(|a| text(a, "topic")).collect();
+            match text(out, "topic") {
+                Some(one) => one.to_string(),
+                None if !several.is_empty() => several.join(", "),
+                None => count(len(out, "kinds"), "kind of feature", "kinds of feature"),
+            }
+        }
         "part_place" => {
             let id = text(out, "id").unwrap_or("part");
             let (did, would) = match out["added"].as_bool() {

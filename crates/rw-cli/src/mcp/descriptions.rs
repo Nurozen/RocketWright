@@ -250,11 +250,15 @@ fn when(name: &str) -> &'static str {
              sits; look with the render tool, and check with the design_check tool."
         }
         "part_help" => {
-            "How to write a custom part. With no topic, what there is to ask for: the kinds of feature, \
-             the ops of the part_edit tool, and a few topics more. With a kind (extrude, hole, sketch, \
-             ...) or an op as the topic, one line for each field and an example to put into the \
-             part_edit tool. Read the topic of a kind before using it for the first time, once. Leave \
-             schema out: it adds the same as a long JSON Schema, for programs."
+            "How to write a custom part. topics takes the names of kinds of feature and of ops of the \
+             part_edit tool, and gives for each one line for every field and an example to put into \
+             the part_edit tool. Before the first edit work out which kinds the part needs and ask for \
+             all of them in one call, {\"topics\": [\"sketch\", \"extrude\", \"hole\"]}; read each once. \
+             The kinds are sketch, extrude, revolve, hole, fillet, chamfer, linear_pattern, \
+             circular_pattern, mirror, boolean, shell, sweep, loft, split, transform, delete_body, \
+             plane, axis, point and mate_frame. topic is for a single one. With neither, a line on \
+             each kind, op and other topic. Leave schema out: it adds the same as a long JSON Schema, \
+             for programs."
         }
         "schema_get" => {
             "Read a published JSON Schema by name (check-report, tools/model_patch.input, ...), or list \
@@ -321,6 +325,15 @@ mod tests {
                 d.name
             );
             assert!(!text.contains("  "), "{}", d.name);
+        }
+    }
+
+    /// The kinds are named so that nobody has to ask for the list of them first.
+    #[test]
+    fn part_help_names_every_kind_of_feature() {
+        let list = rw_project::session::part_help(&rw_api::PartHelpIn::default()).unwrap();
+        for k in &list.kinds {
+            assert!(when("part_help").contains(&k.name), "{}", k.name);
         }
     }
 
