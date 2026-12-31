@@ -11,9 +11,10 @@ use rw_part::document::RefKind;
 use rw_part::mesh::MeshFile;
 use rw_part::worker::frame::{FrameLimits, read_frame, write_frame};
 use rw_part::worker::{
-    BuildPart, CadError, CadErrorCode, Call, CheckPlate, DeadlineClass, ExportPart, FeatureStatus,
-    Hello, HelloReply, MeasurePart, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt, PartFormat,
-    PartSource, PickPart, Reply, ReplyBody, Request, Target,
+    BuildPart, BuildShape, CadError, CadErrorCode, Call, CheckPlate, ComponentShape,
+    ComponentSolid, DeadlineClass, ExportPart, FeatureStatus, Hello, HelloReply, MadeWith,
+    MeasurePart, OutlineFace, Output, PROBE_CUBE_MM, PartBuilt, PartFormat, PartSource, PickPart,
+    Reply, ReplyBody, Request, STAY, Target,
 };
 
 struct Worker {
@@ -223,7 +224,7 @@ fn part(document: &str) -> BuildPart {
             document: document.into(),
             values,
         },
-        uses: Vec::new(),
+        uses: MadeWith::default(),
     }
 }
 
@@ -425,4 +426,80 @@ fn a_part_is_measured_picked_and_exported() {
     let mut second = Worker::start();
     second.greet(pin());
     assert!(second.try_ask(1, step()).unwrap().1 == file);
+}
+
+/// A tube 300 long, 46 inside and 50 outside, from x = 0, as the exporter
+/// writes it.
+fn tube() -> ComponentShape {
+    let program = serde_json::json!({ "version": 2, "ops": [
+        { "wire": {
+            "frame": STAY, "start": [0, 23],
+            "segs": [
+                { "line": { "to": [300, 23] } }, { "line": { "to": [300, 25] } },
+                { "line": { "to": [0, 25] } }, { "line": { "to": [0, 23] } },
+            ],
+        } },
+        { "face": { "holes": 0 } },
+        { "revolve": { "origin": [0, 0, 0], "dir": [1, 0, 0] } },
+    ] });
+    ComponentShape {
+        id: "bt".into(),
+        solids: vec![ComponentSolid {
+            name: String::new(),
+            program: serde_json::from_value(program).unwrap(),
+            copies: vec![STAY],
+        }],
+    }
+}
+
+/// The block of `PARTED` less what the tube takes of it.
+const FITTED: &str = r#"
+[[features]]
+id = "f7"
+name = "Fit the tube"
+kind = "boolean"
+operation = "subtract"
+target = { body = "f2" }
+tools = [{ component = "bt" }]
+"#;
+
+#[test]
+fn a_component_is_built_and_cuts_a_part() {
+    let mut worker = Worker::start();
+    worker.greet(pin());
+    let ask = |shape| Call::BuildShape(Box::new(BuildShape { shape }));
+    let Output::ShapeBuilt(s) = worker.ask(1, ask(tube())) else {
+        panic!("not a shape")
+    };
+    let want = std::f64::consts::PI * (625.0 - 529.0) * 300.0;
+    assert!((s.bodies[0].volume - want).abs() < 1e-6 * want, "{s:?}");
+    let faces: Vec<&str> = s.frames.iter().map(|f| f.face.as_str()).collect();
+    assert_eq!(faces, ["aft", "bore", "fore", "outer"]);
+    let mut other = tube();
+    other.solids[0].program.version = 1;
+    let e = worker.try_ask(2, ask(other)).unwrap_err();
+    assert_eq!(e.code, CadErrorCode::BadRequest);
+    assert!(e.message.starts_with("not available for `bt`: "), "{e}");
+
+    let whole = PARTED.split("[[features]]\nid = \"f3\"").next().unwrap();
+    let mut with = part(&format!("{whole}{FITTED}"));
+    with.uses.components = vec![tube()];
+    let build = Call::BuildPart(Box::new(with));
+    let (cut, _) = built(worker.try_ask(3, build).unwrap());
+    assert!(
+        (cut.features.iter()).all(|f| f.status == FeatureStatus::Ok),
+        "{:?}",
+        cut.features
+    );
+    // The wall crosses the block between y = sqrt(23^2 - z^2) and the same of
+    // 25, for z from 0 to 10, along all 60 mm of it.
+    let under = |r: f64| 5.0 * (r * r - 100.0).sqrt() + r * r / 2.0 * (10.0 / r).asin();
+    let want = 24_000.0 - 60.0 * (under(25.0) - under(23.0));
+    assert!(
+        (cut.summary.volume - want).abs() < 1e-4,
+        "{}",
+        cut.summary.volume
+    );
+    let face = |n: &str| cut.named.iter().any(|f| f.exact && f.name == n);
+    assert!(face("f7:bt/bore") && face("f7:bt/outer"), "{:?}", cut.named);
 }

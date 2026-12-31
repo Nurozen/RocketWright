@@ -87,6 +87,7 @@ fn handle(parts: &mut parts::Parts, call: Call) -> Answer {
         Call::ExportPart(request) => parts.export(&request),
         Call::CheckPlate(request) => parts.plate(&request),
         Call::OutlineFace(request) => parts.outline(&request),
+        Call::BuildShape(request) => parts::shape(&request),
         other => Err(CadError::new(
             CadErrorCode::BadRequest,
             format!("this CAD worker has no `{}`", other.name()),

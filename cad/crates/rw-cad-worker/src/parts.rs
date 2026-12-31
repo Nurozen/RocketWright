@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use rw_cad::{Built, Fault, Status, build, result};
+use rw_cad::{Built, Fault, Status, build_with, result, typed};
 use rw_part::document::{PartDoc, RefKind, Reference, parse, path_of};
 use rw_part::worker::{
-    Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, CheckPlate, ExportPart,
+    Answer, BodyMesh, BuildPart, BuildShape, CadError, CadErrorCode, CheckPlate, ExportPart,
     ExportedPart, FeatureReport, FeatureStatus, MESH_CHORD_MM, MeasurePart, OutlineFace, Output,
     PartBuilt, PartExported, PartFormat, PartWarning, PickPart, Picked, Target,
 };
@@ -71,7 +71,8 @@ impl Parts {
                     );
                     CadError::new(CadErrorCode::BadRequest, what)
                 })?;
-                let built = build(&doc, &source.values, &clock::cpu_ms);
+                let made_with = &request.uses.components;
+                let built = build_with(&doc, &source.values, made_with, &clock::cpu_ms);
                 Held {
                     request: request.clone(),
                     doc,
@@ -103,7 +104,6 @@ impl Parts {
             files.extend(file);
         }
         let unusable = |e| part.unusable(e);
-        let bodies = built.body_reports().map_err(unusable)?;
         let answer = PartBuilt {
             summary: built.summary().map_err(unusable)?,
             features: built.outcomes.iter().map(report).collect(),
@@ -115,17 +115,7 @@ impl Parts {
                     message: w.message.clone(),
                 })
                 .collect(),
-            bodies: (bodies.into_iter())
-                .map(|b| BodyReport {
-                    name: b.name,
-                    label: b.label,
-                    volume: b.volume,
-                    area: b.area,
-                    center: b.center,
-                    min: b.min,
-                    max: b.max,
-                })
-                .collect(),
+            bodies: built.bodies_sent().map_err(unusable)?,
             named: built.named().map_err(unusable)?,
         };
         Ok((Output::PartBuilt(Box::new(answer)), files))
@@ -189,6 +179,11 @@ impl Parts {
         }
         Ok((Output::PartExported(PartExported { files }), bytes))
     }
+}
+
+pub fn shape(request: &BuildShape) -> Answer {
+    let built = typed::shape(&request.shape).map_err(refused)?;
+    Ok((Output::ShapeBuilt(Box::new(built)), Vec::new()))
 }
 
 /// A question the part has no answer to.

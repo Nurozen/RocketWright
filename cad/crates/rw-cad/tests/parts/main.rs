@@ -11,6 +11,7 @@ mod names;
 mod refusals;
 mod rules;
 mod shaping;
+mod typed;
 
 use rw_cad::result::Listed;
 use rw_cad::{Built, Status, build, values};

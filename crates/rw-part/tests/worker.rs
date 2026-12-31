@@ -7,7 +7,8 @@ use rw_part::document::RefKind;
 use rw_part::worker::frame::{FrameError, FrameLimits, encode_header, read_frame, write_frame};
 use rw_part::worker::{
     CadError, CadErrorCode, Call, CheckPlate, DeadlineClass, Hello, HelloReply, Identity,
-    KernelInfo, OutlineCurve, Output, PROTOCOL, Reply, ReplyBody, Request, TestCall, double, serve,
+    KernelInfo, OutlineCurve, Output, PROGRAM_VERSION, PROTOCOL, Reply, ReplyBody, Request,
+    SolidProgram, TestCall, double, serve,
 };
 use serde_json::{Value, json};
 
@@ -340,6 +341,22 @@ fn a_reply_lists_bodies_and_names_and_carries_meshes() {
     assert_eq!(built.meshes[0].key, blake3::hash(&files).to_hex().as_str());
 }
 
+/// Writes `part` wherever a recording left a part out.
+fn put_part(asked: &mut Value, part: &Value) {
+    match asked {
+        Value::Object(fields) => {
+            for (name, v) in fields {
+                match v {
+                    Value::Null if name == "part" => *v = part.clone(),
+                    _ => put_part(v, part),
+                }
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(|v| put_part(v, part)),
+        _ => {}
+    }
+}
+
 #[test]
 fn measuring_and_exporting_on_the_wire() {
     let wire: Value = serde_json::from_str(include_str!("data/part_calls.json")).unwrap();
@@ -351,7 +368,7 @@ fn measuring_and_exporting_on_the_wire() {
     for exchange in wire.as_array().unwrap() {
         // The part is the one of the other recording, not written out again.
         let mut asked = exchange["request"].clone();
-        asked["part"] = part.clone();
+        put_part(&mut asked, &part);
         let request: Request = serde_json::from_value(asked.clone()).unwrap();
         assert_eq!(serde_json::to_value(&request).unwrap(), asked);
         let answer = double::answer_to(&request.call).unwrap();
@@ -442,4 +459,26 @@ fn the_stand_in_has_plates_too() {
     let plate = said.plate.unwrap();
     assert!(plate.thickness > 0.0 && plate.face != plate.opposite);
     assert_eq!(ask("f7").unwrap_err().code, CadErrorCode::BadRequest);
+}
+
+/// Every program `rw-solid` keeps as a fixture is one the worker's messages can
+/// carry, with nothing left out.
+#[test]
+#[allow(clippy::disallowed_methods)]
+fn the_exporter_s_programs_fit_the_message() {
+    let all = concat!(env!("CARGO_MANIFEST_DIR"), "/../rw-solid/tests/brep");
+    let mut read = 0;
+    for entry in std::fs::read_dir(all).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "json") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let theirs: Value = serde_json::from_str(&text).unwrap();
+            let ours: SolidProgram = serde_json::from_value(theirs.clone()).unwrap();
+            assert_eq!(ours.version, PROGRAM_VERSION, "{}", path.display());
+            let back = serde_json::to_value(&ours).unwrap();
+            assert_eq!(back, theirs, "{}", path.display());
+            read += 1;
+        }
+    }
+    assert!(read > 15);
 }

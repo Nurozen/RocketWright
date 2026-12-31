@@ -2,15 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use rw_model::{PartFrame, PartNames};
+use rw_model::PartNames;
 use rw_part::document::{RefKind, Reference};
 use rw_part::mesh::{Edge, Face, MeshFile, Vertex};
-use rw_part::worker::PartSummary;
+use rw_part::worker::{self, PartSummary};
 use solidcraft_kernel as kernel;
 
 use crate::build::{Built, Status};
 use crate::fault::Fault;
-use crate::label;
+use crate::label::{self, Says};
 use crate::mesh;
 use crate::names::{Index, Name};
 use crate::place::{Frame, Scene};
@@ -61,6 +61,7 @@ impl Built {
             state: &self.state,
             index,
             made: &self.made,
+            components: None,
         }
     }
 
@@ -100,6 +101,26 @@ impl Built {
             });
         }
         Ok(out)
+    }
+
+    /// [`Built::body_reports`] as the worker sends them.
+    ///
+    /// # Errors
+    /// The kernel's words, when a body cannot be measured.
+    pub fn bodies_sent(&self) -> Result<Vec<worker::BodyReport>, Fault> {
+        let sent = self
+            .body_reports()?
+            .into_iter()
+            .map(|b| worker::BodyReport {
+                name: b.name,
+                label: b.label,
+                volume: b.volume,
+                area: b.area,
+                center: b.center,
+                min: b.min,
+                max: b.max,
+            });
+        Ok(sent.collect())
     }
 
     /// The whole part in numbers, as the session keeps them.
@@ -149,14 +170,7 @@ impl Built {
             min: corner(&|b| b.min, f64::min),
             max: corner(&|b| b.max, f64::max),
             frames: (self.mate_frames.iter())
-                .map(|(id, f)| {
-                    let frame = PartFrame {
-                        origin: f.origin,
-                        x: f.x,
-                        z: f.z,
-                    };
-                    (id.clone(), frame)
-                })
+                .map(|(id, f)| (id.clone(), f.wire()))
                 .collect(),
             names: PartNames {
                 count: names.len() as u32,
@@ -187,8 +201,15 @@ impl Built {
         self.outcomes.iter().find(|o| o.id == id).map(|o| &o.status)
     }
 
+    pub(crate) fn says(&self) -> Says<'_> {
+        Says {
+            titles: &self.titles,
+            history: &self.history,
+        }
+    }
+
     pub(crate) fn face_labels(&self, b: usize) -> Vec<String> {
-        label::faces(&self.state.bodies[b], &|n| self.titles.get(&n).cloned())
+        label::faces(&self.state.bodies[b], self.says())
     }
 
     /// Every name in the part with its words, body by body.
@@ -241,38 +262,26 @@ impl Built {
         list.into_iter().find(|l| l.name == r.name).map(|l| l.label)
     }
 
-    /// The bodies as one STEP file. Its header has no date and names no
-    /// program but RocketWright, so the same part gives the same bytes.
+    /// The bodies as one STEP file.
     ///
     /// # Errors
     /// The kernel's words.
     pub fn step(&self, part: &str) -> Result<String, Fault> {
-        let bodies: Vec<_> = (self.state.bodies.iter().zip(&self.index.bodies))
-            .map(|(b, named)| kernel::ExportBody {
-                name: if self.index.bodies.len() == 1 {
-                    part.to_owned()
-                } else {
-                    format!("{part} {}", named.name)
-                },
-                body: &b.body,
-                color: None,
-            })
-            .collect();
+        let bodies: Vec<(String, &kernel::Body)> =
+            (self.state.bodies.iter().zip(&self.index.bodies))
+                .map(|(b, named)| {
+                    let name = if self.index.bodies.len() == 1 {
+                        part.to_owned()
+                    } else {
+                        format!("{part} {}", named.name)
+                    };
+                    (name, &b.body)
+                })
+                .collect();
         if bodies.is_empty() {
             return Err(Fault::input("the part has no body"));
         }
-        let header = kernel::StepHeader {
-            part_number: part.to_owned(),
-            revision: String::new(),
-            file_name: String::new(),
-            time_stamp: String::new(),
-            author: String::new(),
-            organization: String::new(),
-            description: String::new(),
-            originating_system: "RocketWright".to_owned(),
-            edition: kernel::Ap242Edition::default(),
-        };
-        kernel::step_export_bodies(&bodies, &header).map_err(failed)
+        step_text(part, &bodies)
     }
 
     /// Each body as triangles no farther than `chord` mm from the real
@@ -343,6 +352,36 @@ impl Built {
         }
         Ok(file)
     }
+}
+
+/// Some solids with their names as one STEP file. Its header has no date and
+/// names no program but RocketWright, so the same solids give the same bytes.
+///
+/// # Errors
+/// The kernel's words.
+pub(crate) fn step_text(
+    product: &str,
+    bodies: &[(String, &kernel::Body)],
+) -> Result<String, Fault> {
+    let bodies: Vec<_> = (bodies.iter())
+        .map(|(name, body)| kernel::ExportBody {
+            name: name.clone(),
+            body,
+            color: None,
+        })
+        .collect();
+    let header = kernel::StepHeader {
+        part_number: product.to_owned(),
+        revision: String::new(),
+        file_name: String::new(),
+        time_stamp: String::new(),
+        author: String::new(),
+        organization: String::new(),
+        description: String::new(),
+        originating_system: "RocketWright".to_owned(),
+        edition: kernel::Ap242Edition::default(),
+    };
+    kernel::step_export_bodies(&bodies, &header).map_err(failed)
 }
 
 /// How many faces of each surface type `step`, a file of [`Built::step`],

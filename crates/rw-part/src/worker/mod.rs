@@ -21,6 +21,7 @@ mod flat;
 pub mod frame;
 mod part;
 mod serve;
+mod typed;
 
 pub use error::{CadError, CadErrorCode};
 pub use flat::{
@@ -28,11 +29,15 @@ pub use flat::{
 };
 pub use part::{
     BodyMesh, BodyReport, BuildPart, Candidate, ExportPart, ExportedPart, FeatureReport,
-    FeatureStatus, LostReference, MESH_CHORD_MM, MeasurePart, Measurement, Named, PICK_MM,
-    PartBuilt, PartExported, PartFormat, PartSource, PartSummary, PartWarning, PickPart, Picked,
-    Target,
+    FeatureStatus, LostReference, MESH_CHORD_MM, MadeWith, MeasurePart, Measurement, Named,
+    PICK_MM, PartBuilt, PartExported, PartFormat, PartSource, PartSummary, PartWarning, PickPart,
+    Picked, Target,
 };
 pub use serve::{Answer, Identity, serve};
+pub use typed::{
+    BuildShape, ComponentShape, ComponentSolid, FaceFrame, Motion, PROGRAM_VERSION, ProgramPoint,
+    ProgramSeg, STAY, ShapeBuilt, SolidOp, SolidProgram,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -150,6 +155,10 @@ pub enum Call {
     /// Answers [`Output::Outline`]. A face that is not there or not flat is a
     /// [`CadErrorCode::BadRequest`].
     OutlineFace(Box<OutlineFace>),
+    /// Answers [`Output::ShapeBuilt`]: a component of the rocket, built by
+    /// itself. A shape the kernel cannot build is a [`CadErrorCode::BadRequest`]
+    /// that names the component.
+    BuildShape(Box<BuildShape>),
     /// Answers [`Output::Done`], then the worker exits.
     Shutdown,
     /// Misbehaves on purpose (stand-in worker only).
@@ -169,6 +178,7 @@ impl Call {
             Call::ExportPart(_) => "export_part",
             Call::CheckPlate(_) => "check_plate",
             Call::OutlineFace(_) => "outline_face",
+            Call::BuildShape(_) => "build_shape",
             Call::Shutdown => "shutdown",
             #[cfg(feature = "doubles")]
             Call::Test(_) => "test",
@@ -245,6 +255,7 @@ pub enum Output {
     PartExported(PartExported),
     Plate(PlateCheck),
     Outline(FaceOutline),
+    ShapeBuilt(Box<ShapeBuilt>),
     #[cfg(feature = "doubles")]
     Env {
         names: Vec<String>,

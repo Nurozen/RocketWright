@@ -18,10 +18,10 @@ use serde_json::{Map, Value};
 
 use super::{
     Answer, BodyMesh, BodyReport, BuildPart, CadError, CadErrorCode, Call, Candidate, CheckPlate,
-    ExportPart, ExportedPart, FaceOutline, FeatureReport, FeatureStatus, LostReference,
-    MeasurePart, Measurement, Named, OutlineCurve, OutlineFace, OutlineLoop, Output, PICK_MM,
-    PartBuilt, PartExported, PartFormat, PartSummary, PartWarning, PickPart, Picked, Plate,
-    PlateCheck, Target,
+    ComponentShape, ExportPart, ExportedPart, FaceFrame, FaceOutline, FeatureReport, FeatureStatus,
+    LostReference, MeasurePart, Measurement, Named, OutlineCurve, OutlineFace, OutlineLoop, Output,
+    PICK_MM, PartBuilt, PartExported, PartFormat, PartSummary, PartWarning, PickPart, Picked,
+    Plate, PlateCheck, ShapeBuilt, Target,
 };
 use crate::document::{Feature, FeatureKind, FieldValue, PartDoc, RefKind, parse, path_of};
 use crate::mesh::{Edge, Face, MeshFile, Vertex};
@@ -65,7 +65,7 @@ pub fn build(request: &BuildPart) -> Act {
 }
 
 fn answer(request: &BuildPart, doc: &PartDoc, asked: &[&str]) -> PartBuilt {
-    let all = std::iter::once(&request.part).chain(&request.uses);
+    let all = std::iter::once(&request.part).chain(&request.uses.parts);
     let size = 1.0
         + all
             .flat_map(|p| p.values.values())
@@ -302,6 +302,7 @@ pub fn answer_to(call: &Call) -> Option<Answer> {
         }
         Call::CheckPlate(r) => plate(r).map(|p| (Output::Plate(p), Vec::new())),
         Call::OutlineFace(r) => outline(r).map(|o| (Output::Outline(o), Vec::new())),
+        Call::BuildShape(r) => plain(Output::ShapeBuilt(Box::new(shape(&r.shape)))),
         _ => return None,
     })
 }
@@ -478,4 +479,104 @@ pub fn outline(request: &OutlineFace) -> Result<FaceOutline, CadError> {
             OutlineLoop { curves: vec![hole] },
         ],
     })
+}
+
+/// A component as the stand-in builds it: every copy of every solid is a tube
+/// about the x axis of its own place, however it was made, and has a tube's four
+/// faces. Its size is made up from the numbers of the program.
+#[must_use]
+pub fn shape(component: &ComponentShape) -> ShapeBuilt {
+    fn sum(v: &Value) -> f64 {
+        match v {
+            Value::Number(n) => n.as_f64().unwrap_or(0.0).abs(),
+            Value::Array(all) => all.iter().map(sum).sum(),
+            Value::Object(all) => all.values().map(sum).sum(),
+            _ => 0.0,
+        }
+    }
+    let mut out = ShapeBuilt {
+        bodies: Vec::new(),
+        named: Vec::new(),
+        frames: Vec::new(),
+    };
+    for solid in &component.solids {
+        let made = serde_json::to_value(&solid.program).map_or(0.0, |v| sum(&v));
+        let edge = ((1.0 + made).cbrt() * 1e6).round() / 1e6;
+        let front = match solid.name.as_str() {
+            "" => String::new(),
+            name => format!("{name}/"),
+        };
+        for (i, copy) in solid.copies.iter().enumerate() {
+            let tail = match i {
+                0 => String::new(),
+                n => format!(".{}", n + 1),
+            };
+            let at = [copy[0][3], copy[1][3], copy[2][3]];
+            let half = edge / 2.0;
+            let body = match out.bodies.len() {
+                0 => component.id.clone(),
+                n => format!("{}.{}", component.id, n + 1),
+            };
+            out.bodies.push(BodyReport {
+                label: body.clone(),
+                name: body.clone(),
+                volume: edge * edge * edge,
+                area: 6.0 * edge * edge,
+                center: [at[0] + half, at[1], at[2]],
+                min: [at[0], at[1] - half, at[2] - half],
+                max: [at[0] + edge, at[1] + half, at[2] + half],
+            });
+            let faces = [
+                (
+                    "fore",
+                    "plane",
+                    [0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [-1.0, 0.0, 0.0],
+                ),
+                (
+                    "aft",
+                    "plane",
+                    [edge, 0.0],
+                    [0.0, 1.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                ),
+                (
+                    "outer",
+                    "cylinder",
+                    [0.0, half],
+                    [1.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0],
+                ),
+                (
+                    "bore",
+                    "cylinder",
+                    [0.0, half / 2.0],
+                    [1.0, 0.0, 0.0],
+                    [0.0, -1.0, 0.0],
+                ),
+            ];
+            for (name, shape, [along, up], x, z) in faces {
+                let name = format!("{front}{name}{tail}");
+                let origin = [at[0] + along, at[1] + up, at[2]];
+                out.named.push(Named {
+                    kind: RefKind::Face,
+                    body: body.clone(),
+                    label: name.clone(),
+                    name: name.clone(),
+                    exact: true,
+                    shape: Some(shape.to_owned()),
+                    size: Some(edge * edge),
+                    at: Some(origin),
+                    feature: None,
+                });
+                out.frames.push(FaceFrame {
+                    face: name,
+                    frame: PartFrame { origin, x, z },
+                });
+            }
+        }
+    }
+    out.frames.sort_by(|a, b| a.face.cmp(&b.face));
+    out
 }

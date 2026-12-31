@@ -247,6 +247,20 @@ caller has to know beyond the types.
   `Plate.face`. Nothing is sampled: a writer that has no splines (DXF R12)
   samples them itself, to its own tolerance. The order of the loops and where
   each starts are the kernel's, the same for the same part.
+- **A component of the rocket travels as a program** (`ComponentShape`): the
+  `rw_solid::brep::BrepProgram` that STEP export follows, turned into
+  `SolidProgram` through `serde_json`, and for each copy the motion from the
+  program's axes to those of the part that uses it. A build that names
+  `{ component = "..." }` as a tool or as what a sketch edge is projected from
+  needs that shape in `BuildPart.uses.components`; without it the feature fails
+  with "not available for ...". The shape is part of what the result depends on,
+  so its digest goes in the build's key.
+- **`build_shape`** builds a component by itself: its bodies, the names of its
+  faces and edges, and a frame for each face a mount can use. Send the shape in
+  the component's own axes, from its fore end, and the frames are the rows
+  `PartLock::put_face` keeps. `ComponentShape` lists the names a face can have.
+  A fin's edge has none that lasts (`outline`), so nothing can refer to one
+  piece of it.
 - **The stand-in** (`worker::double`) answers all of them with made-up shapes.
   `double::answer_to` takes any question about finished parts, so a program that
   plays the worker needs an arm of its own only for builds, which can hang or
