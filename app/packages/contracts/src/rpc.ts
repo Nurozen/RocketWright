@@ -148,7 +148,7 @@ export interface ProjectSnapshot {
   history: HistoryListOut;
   runs: RunListOut;
   jobs: JobInfo[];
-  /** Custom parts that are being written to. Absent: the Session does not say. */
+  /** Custom parts that are being written to (the sidecar's `rw://project/writing`). Absent: the Session does not say. */
   writing?: PartWriting[];
 }
 

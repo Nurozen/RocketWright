@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { ProjectPatch } from "@rw/contracts";
-import { MIRROR_KEYS, MIRROR_RESOURCES } from "../src/project/mirror.ts";
+import { MIRROR_KEYS, MIRROR_RESOURCES, WRITING_RESOURCE } from "../src/project/mirror.ts";
 import { ProjectHost } from "../src/project/ProjectHost.ts";
 import { SidecarClient, UPSTREAM_CHANGED } from "../src/sidecar/SidecarClient.ts";
 import { sidecarBin } from "./helpers/harness.ts";
@@ -35,6 +35,7 @@ const readline = require("node:readline");
 let gen = 1;
 const subs = [];
 const drafts = [];
+let writing = [];
 const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
 const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
 readline.createInterface({ input: process.stdin }).on("line", (line) => {
@@ -56,11 +57,19 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     case "resources/unsubscribe":
       return reply(m.id, {});
     case "resources/read":
+      if (m.params.uri === "${WRITING_RESOURCE}") {
+        if (writing === null) return send({ jsonrpc: "2.0", id: m.id, error: { code: -32002, message: "no such resource" } });
+        return reply(m.id, { contents: [{ uri: m.params.uri, mimeType: "application/json", text: JSON.stringify(writing) }] });
+      }
       return reply(m.id, { contents: [{ uri: m.params.uri, mimeType: "application/json", text: JSON.stringify({ gen, uri: m.params.uri }) }] });
     case "tools/call":
       if (m.params.name === "test_upstream_changed") {
         gen += 1;
         send({ jsonrpc: "2.0", method: "${UPSTREAM_CHANGED}", params: { role: "owner" } });
+      }
+      if (m.params.name === "test_writing") {
+        writing = m.params.arguments.writing;
+        send({ jsonrpc: "2.0", method: "notifications/resources/updated", params: { uri: "${WRITING_RESOURCE}" } });
       }
       if (m.params.name === "part_draft") drafts.push(m.params.arguments.parts);
       return reply(m.id, { content: [{ type: "text", text: JSON.stringify({ gen, subs, drafts }) }], structuredContent: { gen, subs, drafts } });
@@ -124,6 +133,29 @@ describe("ProjectHost upstream changes (B1b)", () => {
       await h.setDrafts(one, ["sled"]);
       await h.sidecar.callTool("test_upstream_changed", {}, {});
       await expect.poll(async () => (await said()).slice(3)).toEqual([["sled"], ["sled"]]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("mirrors which parts are being written to, and says none once the sidecar cannot", async () => {
+    const bin = join(temp(join(tmpdir(), "rw-fake-sidecar-")), "rocketwright");
+    writeFileSync(bin, `#!${process.execPath}\n${FAKE_SIDECAR}`);
+    chmodSync(bin, 0o755);
+    const patches: ProjectPatch[] = [];
+    const h = host(temp(join(tmpdir(), "rw-host-")), bin, patches);
+    try {
+      await h.start();
+      const held = [{ part: "sled", origin: "mcp", thread: "t1" }];
+      patches.length = 0;
+      await h.sidecar.callTool("test_writing", { writing: held }, {});
+      await until(() => patches.length > 0, "the part being written to");
+      expect(patches[0]).toMatchObject({ writing: held });
+      expect(h.snapshot().writing).toEqual(held);
+
+      await h.sidecar.callTool("test_writing", { writing: null }, {});
+      await until(() => patches.length > 1, "the end of it");
+      expect(h.snapshot().writing).toEqual([]);
     } finally {
       await h.close();
     }

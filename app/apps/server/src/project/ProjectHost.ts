@@ -35,7 +35,7 @@ import { SidecarSupervisor, type BackoffOptions, type SidecarConnection } from "
 import { ThumbCache } from "./ThumbCache.ts";
 import { listCfdDatasets } from "./cfdRuns.ts";
 import { displayName } from "./inspect.ts";
-import { isTerminal, jobIdOf, jobUri, MIRROR_KEYS, MIRROR_RESOURCES, mirrorKeysFor, type MirrorKey } from "./mirror.ts";
+import { isTerminal, jobIdOf, jobUri, MIRROR_KEYS, MIRROR_RESOURCES, mirrorKeysFor, WRITING_RESOURCE, type MirrorKey } from "./mirror.ts";
 
 /** `_meta` key the sidecar reads as the call origin. */
 export const META_ORIGIN = "rw/origin";
@@ -329,9 +329,9 @@ export class ProjectHost {
 
   /** After every (re)start or upstream change: subscribe, then refresh everything. */
   private async resync(conn: SidecarConnection): Promise<void> {
-    const uris = [...Object.values(MIRROR_RESOURCES), ...[...this.jobs.keys()].map(jobUri)];
+    const uris = [...Object.values(MIRROR_RESOURCES), WRITING_RESOURCE, ...[...this.jobs.keys()].map(jobUri)];
     await Promise.all(uris.map((u) => conn.subscribe(u).catch(() => undefined)));
-    this.invalidate(MIRROR_KEYS);
+    this.invalidate([...MIRROR_KEYS, "writing"]);
     for (const id of this.jobs.keys()) void this.pollJob(id);
     // A sidecar that is new has not been told.
     if (this.drafts.size > 0) void this.tool("part_draft", { parts: this.drafted() }).catch(() => undefined);
@@ -343,7 +343,7 @@ export class ProjectHost {
       if (this.jobs.has(jobId)) void this.pollJob(jobId);
       return;
     }
-    this.invalidate(mirrorKeysFor(uri));
+    this.invalidate(uri === WRITING_RESOURCE ? ["writing"] : mirrorKeysFor(uri));
   }
 
   /** Queues keys for refresh; notifications arriving together become one patch. */
@@ -371,13 +371,17 @@ export class ProjectHost {
     const changed: SnapshotKey[] = [];
     await Promise.all(
       keys.map(async (k) => {
-        if (!(k in MIRROR_RESOURCES)) return;
+        if (k !== "writing" && !(k in MIRROR_RESOURCES)) return;
         try {
-          const v = await conn.readJson(MIRROR_RESOURCES[k as MirrorKey]);
+          const v = await conn.readJson(k === "writing" ? WRITING_RESOURCE : MIRROR_RESOURCES[k as MirrorKey]);
           (this.snap as unknown as Record<string, unknown>)[k] = v;
           changed.push(k);
         } catch {
           // Keep the last good value (a parse error keeps the last good model).
+          if (k === "writing" && (this.snap.writing ?? []).length > 0) {
+            this.snap.writing = [];
+            changed.push(k);
+          }
         }
       }),
     );
