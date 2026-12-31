@@ -5,7 +5,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it } from "vitest";
 import { glbModelHash } from "../viewport/glb-source.ts";
 import { AssemblyModel } from "../viewport/scene.ts";
-import { bakeKeys, broadsideInstance, liftedColor, luminance, parseThumbKey, rollApart, SNAPSHOT_KEY, thumbKey, thumbKeys, thumbSubject, THUMB_MIN_LUMINANCE, THUMB_SIZES } from "./thumbnails.ts";
+import { bakeKeys, bakeOrder, broadsideInstance, liftedColor, luminance, parseThumbKey, rollApart, SNAPSHOT_KEY, thumbKey, thumbKeys, thumbSubject, THUMB_MIN_LUMINANCE, THUMB_SIZES } from "./thumbnails.ts";
 import * as THREE from "three";
 
 const repo = new URL("../../../../../", import.meta.url);
@@ -34,6 +34,15 @@ describe("thumbnail keys", () => {
     expect(parseThumbKey(SNAPSHOT_KEY)).toEqual({ id: "", variant: "snap" });
     expect(bakeKeys(["a"])).toEqual(["a", "a--card", SNAPSHOT_KEY]);
     expect(SNAPSHOT_KEY).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+  });
+});
+
+describe("the order the pictures are made in", () => {
+  it("is the tree's rows first, and a clear part, whose first picture takes long, after the others", () => {
+    const keys = bakeKeys(["nose", "tube", "fins"]);
+    expect(bakeOrder(keys, (id) => id === "tube")).toEqual(["nose", "fins", "tube", "nose--card", "fins--card", "tube--card", SNAPSHOT_KEY]);
+    // What the cache lacks may be only some of them.
+    expect(bakeOrder(["fins--card", "tube", "fins"], () => false)).toEqual(["tube", "fins", "fins--card"]);
   });
 });
 

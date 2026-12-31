@@ -49,6 +49,20 @@ export function thumbKeys(ids: readonly string[]): string[] {
   return ids.flatMap((id) => [thumbKey(id, "tree"), thumbKey(id, "card")]);
 }
 
+/**
+ * `keys` in the order they are drawn: what every page's tree shows before the
+ * cards, and the clear parts after the others. The first clear part has its
+ * shaders made then, which without a fast graphics card takes many seconds, and
+ * every row below it kept its icon for as long.
+ */
+export function bakeOrder(keys: readonly string[], isClear: (id: string) => boolean): string[] {
+  const rank = (key: string): number => {
+    const { id, variant } = parseThumbKey(key);
+    return variant === "snap" ? 4 : (variant === "tree" ? 0 : 2) + (isClear(id) ? 1 : 0);
+  };
+  return keys.map((key, i) => ({ key, i, r: rank(key) })).sort((a, b) => a.r - b.r || a.i - b.i).map((k) => k.key);
+}
+
 /** Every key the baker keeps current: the part thumbnails plus the snapshot. */
 export function bakeKeys(ids: readonly string[]): string[] {
   return [...thumbKeys(ids), SNAPSHOT_KEY];
@@ -373,7 +387,8 @@ export async function bakeThumbnails(
     if (loaded.source !== "rw-wasm") return [];
     const undrawn = new Set(loaded.undrawn.map((p) => p.id));
     model.apply({ explode: 0, hidden: [], showInternals: false, section: false });
-    for (const key of keys) {
+    const drawn = model;
+    for (const key of bakeOrder(keys, (id) => drawn.parts.get(id)?.look.clear === true)) {
       if (isCancelled()) break;
       const { id, variant } = parseThumbKey(key);
       if (!isWhole(model, id, variant, undrawn)) continue;

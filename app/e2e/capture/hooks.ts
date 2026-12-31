@@ -160,6 +160,28 @@ export async function settle(page: PageLike, ms = 300): Promise<void> {
   await sleep(ms);
 }
 
+/**
+ * Waits until the component tree's rows have their pictures: they are drawn
+ * after the page opens, one by one, and a capture taken meanwhile shows some
+ * rows with a picture and the rest with an icon. Without WebGPU there are none,
+ * and every row keeps its icon. Returns the rows that have none.
+ */
+export async function treePictures(page: PageLike, timeoutMs = 240_000): Promise<string[]> {
+  await waitFor(page, "the pictures of the parts in the tree", () => ["ready", "unavailable"].includes(document.querySelector<HTMLElement>('[data-testid="thumbs.status"]')?.dataset["state"] ?? ""), null, {
+    timeoutMs,
+    diag: () => ({ ...document.querySelector<HTMLElement>('[data-testid="thumbs.status"]')?.dataset }),
+  });
+  const { state, icons } = await page.evaluate(
+    () => ({
+      state: document.querySelector<HTMLElement>('[data-testid="thumbs.status"]')?.dataset["state"] ?? "",
+      icons: [...document.querySelectorAll<HTMLElement>('[data-testid="rail.nav-row"]')].filter((r) => r.querySelector('[data-source="icon"]') !== null).map((r) => r.dataset["part"] ?? ""),
+    }),
+    null,
+  );
+  if (state === "ready" && icons.length > 0) throw new Error(`capture: no picture in the tree of ${icons.join(", ")}`);
+  return icons;
+}
+
 /** A connection to the live server and the id of its (only) project. */
 async function connect(rpcUrl: string | null): Promise<{ client: RpcClient; projectId: string }> {
   if (rpcUrl === null) throw new Error("capture: no live server (run the desktop with --project)");
