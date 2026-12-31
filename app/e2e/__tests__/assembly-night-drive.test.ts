@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { surfaceScript } from "../bar/visual.ts";
 import { requireNight, type NightState } from "../capture/surfaces/s-assembly-night.ts";
 
-const right: NightState = { tab: "Assembly", view: "iso", section: false, look: "night", choices: ["Studio", "Night"], chosen: "Night", brightness: "70%", note: "A picture, not a brightness calculation", lamps: 4, notDrawn: "" };
+const right: NightState = { tab: "Assembly", view: "iso", section: false, look: "night", choices: ["Studio", "Night"], chosen: "Night", brightness: "70%", note: "A picture, not a brightness calculation", lamps: 4, notDrawn: "", labels: [], panel: false };
 
 describe("the Night look's drive", () => {
   it("takes the page as its surface describes it, and throws on anything else", () => {
@@ -18,6 +18,8 @@ describe("the Night look's drive", () => {
       [{ choices: [] }, "of none"],
       [{ notDrawn: "light_strip" }, "drawn: light_strip"],
       [{ lamps: 0 }, "0 of the rocket's lights are on"],
+      [{ labels: ["Nose cone"] }, "names Nose cone"],
+      [{ panel: true }, "the part panel is over the rocket"],
       [{ brightness: "" }, 'the brightness is ""'],
       [{ note: "" }, 'its note ""'],
     ];

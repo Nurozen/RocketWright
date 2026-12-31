@@ -2,7 +2,7 @@
  * `s-assembly-night` (mockup 06): the night-launch rocket on Design's Assembly
  * tab in the Night look, whole and seen as the tab opens, lit by its own strips.
  */
-import { requireEmbed, settle, waitFor, type DriveContext } from "../hooks.ts";
+import { requireEmbed, settle, treePictures, waitFor, type DriveContext } from "../hooks.ts";
 
 export interface NightState {
   tab: string;
@@ -17,6 +17,10 @@ export interface NightState {
   /** Lights of the rocket that are on. */
   lamps: number;
   notDrawn: string;
+  /** The names drawn beside the parts: none, until one is selected or pointed at. */
+  labels: string[];
+  /** The part panel is open, with nothing to say of a part. */
+  panel: boolean;
 }
 
 /** The page as a person reads it; plain data. */
@@ -36,6 +40,8 @@ export function readNight(): NightState {
     note: el("brightness-bar.note")?.textContent?.trim() ?? "",
     lamps: probe?.look().lamps ?? 0,
     notDrawn: [view?.dataset["notDrawn"], view?.dataset["standIns"]].filter((x) => x !== undefined && x !== "").join(","),
+    labels: [...document.querySelectorAll('[data-testid="vp.leader-label"]')].map((l) => l.textContent?.trim() ?? ""),
+    panel: el("inspector") !== null,
   };
 }
 
@@ -46,6 +52,8 @@ export function requireNight(s: NightState): void {
   if (s.choices.join() !== "Studio,Night" || s.chosen !== "Night" || s.look !== "night") throw new Error(`capture: the look is ${s.look || "none"} and the switch has ${s.chosen || "nothing"} on of ${s.choices.join(", ") || "none"}`);
   if (s.notDrawn !== "") throw new Error(`capture: not every custom part is drawn: ${s.notDrawn}`);
   if (s.lamps !== 4) throw new Error(`capture: ${s.lamps} of the rocket's lights are on, not the four strips`);
+  if (s.labels.length > 0) throw new Error(`capture: the view names ${s.labels.join(", ")}, with nothing selected`);
+  if (s.panel) throw new Error("capture: the part panel is over the rocket, with nothing selected");
   if (s.brightness === "" || !/not a brightness calculation/.test(s.note)) throw new Error(`capture: the brightness is "${s.brightness}" and its note "${s.note}"`);
 }
 
@@ -66,6 +74,7 @@ export async function switchToNight({ page }: DriveContext): Promise<NightState>
   await waitFor(page, "the rocket's lights", () => ((window as unknown as { __rwViewport?: { look(): { lamps: number } } }).__rwViewport?.look().lamps ?? 0) > 0, null, { timeoutMs: 120_000, diag: readNight });
   // The status line is at rest, as on the other surface of this tab.
   await waitFor(page, "the design check's word on the shapes", () => ["good", "bad"].includes(document.querySelector<HTMLElement>('[data-testid="assembly.interference"]')?.dataset["tone"] ?? ""), null, { timeoutMs: 120_000, diag: readNight });
+  await treePictures(page);
   await settle(page, 1500);
   return page.evaluate(readNight, null);
 }

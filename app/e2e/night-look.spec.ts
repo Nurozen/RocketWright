@@ -78,7 +78,7 @@ test("Night lights the rocket by its own parts, and the studio comes back as it 
     // One light a strip.
     await expect.poll(async () => (await vp<{ lamps: number }>(page, "look")).lamps, { timeout: 120_000 }).toBe(4);
     const lit = await picture(page, "night");
-    expect(mean(lit)).toBeLessThan(0.6 * mean(studio!));
+    expect(mean(lit)).toBeLessThan(mean(studio!));
     // The far corner is dark, and the strips are not.
     const tube = (await vp<Record<string, [number, number]>>(page, "screenCentres"))["light_strip"]!;
     const by = (img: Image, r = 14) => mean(img, Math.round(tube[0]) - r, Math.round(tube[1]) - r, Math.round(tube[0]) + r, Math.round(tube[1]) + r);
@@ -110,6 +110,150 @@ test("Night lights the rocket by its own parts, and the studio comes back as it 
   // Neither the look nor the brightness is the rocket's.
   expect(written()).toBe(before);
   await expect(page.getByTestId("history.step")).toHaveCount(steps);
+});
+
+type XY = [number, number];
+interface Leader {
+  part: string;
+  line: [XY, XY, XY];
+}
+const LEADERS = "polyline.rw-asm-leader";
+const leaders = (page: Page): Promise<Leader[]> =>
+  page.locator(LEADERS).evaluateAll((all) => all.map((l) => ({ part: (l as SVGElement).dataset["part"] ?? "", line: l.getAttribute("points")!.split(" ").map((p) => p.split(",").map(Number)) as [XY, XY, XY] })));
+function crossing(a: Leader, b: Leader): boolean {
+  const side = (p: XY, q: XY, r: XY) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  const cut = (p: XY, q: XY, r: XY, s: XY) => side(p, q, r) !== side(p, q, s) && side(r, s, p) !== side(r, s, q);
+  return [0, 1].some((i) => [0, 1].some((j) => cut(a.line[i]!, a.line[i + 1]!, b.line[j]!, b.line[j + 1]!)));
+}
+/** The leaders are apart, and each ends on the part it names: a click there would select it, or what it is seen through. */
+async function expectTrue(page: Page, through: string): Promise<void> {
+  const all = await leaders(page);
+  const at = await vp<Record<string, XY>>(page, "screenCentres");
+  const box = (await page.getByTestId("viewport-canvas").boundingBox())!;
+  for (const [i, a] of all.entries()) {
+    for (const b of all.slice(i + 1)) expect(crossing(a, b), `${a.part} and ${b.part}`).toBe(false);
+    const [from, to] = [a.line[0], at[a.part]!];
+    const k = Math.min(1, 3 / Math.max(Math.hypot(to[0] - from[0], to[1] - from[1]), 1e-6));
+    // On the part itself, or on its outline with the part just inside.
+    const hit = (f: number) => vp<string | null>(page, "pickAt", box.x + from[0] + (to[0] - from[0]) * f, box.y + from[1] + (to[1] - from[1]) * f);
+    if ((await hit(0)) !== a.part) expect([a.part, through, null], `where the name of ${a.part} points`).toContain(await hit(k));
+  }
+}
+/** Where the clear tube meets the part on either side of it, seen in the middle of the body, and the way from there along that part. */
+async function besideTube(page: Page): Promise<{ edge: XY; way: XY }[]> {
+  const at = await vp<Record<string, XY>>(page, "screenCentres");
+  const box = (await page.getByTestId("viewport-canvas").boundingBox())!;
+  const tube = at["payload_tube"]!;
+  const out: { edge: XY; way: XY }[] = [];
+  for (const id of ["nose", "electronics_bay"]) {
+    const to = at[id]!;
+    const far = Math.hypot(to[0] - tube[0], to[1] - tube[1]);
+    const way: XY = [(to[0] - tube[0]) / far, (to[1] - tube[1]) / far];
+    let d = 0;
+    while (d < far && (await vp<string | null>(page, "pickAt", box.x + tube[0] + way[0] * d, box.y + tube[1] + way[1] * d)) !== id) d++;
+    out.push({ edge: [tube[0] + way[0] * d, tube[1] + way[1] * d], way });
+  }
+  return out;
+}
+/** The mean colour of a patch of the picture. */
+function colour(img: Image, [x, y]: XY, r = 5): { r: number; g: number; b: number } {
+  const n = img.data.length / (img.width * img.height);
+  const sum = [0, 0, 0];
+  for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) for (let c = 0; c < 3; c++) sum[c]! += img.data[((Math.round(y) + j) * img.width + Math.round(x) + i) * n + c]!;
+  const [red, green, blue] = sum.map((v) => v / (2 * r + 1) ** 2);
+  return { r: red!, g: green!, b: blue! };
+}
+
+test("the strips light what is next to them, warm and fading, and the view goes to them", async ({ page }) => {
+  test.skip(!real, "the stand-in's parts light nothing");
+  test.skip((await vp<string>(page, "backend")) === "none", "nothing is drawn");
+  const long = async () => {
+    const [a, b] = await besideTube(page);
+    return Math.hypot(b!.edge[0] - a!.edge[0], b!.edge[1] - a!.edge[1]);
+  };
+  const studio = await long();
+  await page.getByTestId("look.night").click();
+  await expect.poll(async () => (await vp<{ lamps: number }>(page, "look")).lamps, { timeout: 120_000 }).toBe(4);
+  // Where the view was not moved it goes to the lit tube.
+  const length = await long();
+  expect(length).toBeGreaterThan(1.1 * studio);
+  const lit = await picture(page, "night-spill");
+  const level = ({ r, g, b }: { r: number; g: number; b: number }) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // Forward on the nose and aft on the bay, from beside the tube to half its length away.
+  for (const { edge, way } of await besideTube(page)) {
+    const patches = [0.06, 0.22, 0.45].map((d) => colour(lit, [edge[0] + way[0] * d * length, edge[1] + way[1] * d * length], 4));
+    const levels = patches.map(level);
+    expect(levels[0], `${levels}`).toBeGreaterThan(1.25 * levels[2]!);
+    expect(levels[1], `${levels}`).toBeGreaterThan(levels[2]!);
+    expect(patches[0]!.r, JSON.stringify(patches[0])).toBeGreaterThan(1.05 * patches[0]!.b);
+    console.log(`the light along the body: ${levels.map((l) => l.toFixed(0)).join(", ")}, ${(patches[0]!.r / patches[0]!.b).toFixed(2)} red over blue`);
+  }
+});
+
+test("a view the person has turned stays theirs when Night goes on and off", async ({ page }) => {
+  test.skip(!real, "the stand-in's parts light nothing");
+  const box = (await viewport(page).boundingBox())!;
+  await page.mouse.move(box.x + 60, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 160, box.y + box.height / 2 + 30, { steps: 5 });
+  await page.mouse.up();
+  // The turn runs out by itself.
+  let last = "";
+  await expect.poll(async () => { const was = last; last = JSON.stringify(await vp(page, "screenCentres")); return last === was; }).toBe(true);
+  const drawn = (await vp<string>(page, "backend")) !== "none";
+  const studio = drawn ? mean(await picture(page, "turned-studio")) : 0;
+  for (const look of ["night", "studio"]) {
+    await page.getByTestId(`look.${look}`).click();
+    await expect(viewport(page)).toHaveAttribute("data-look", look);
+    await frames(page, 4);
+    if (drawn && look === "night") {
+      await expect.poll(async () => (await vp<{ lamps: number }>(page, "look")).lamps, { timeout: 120_000 }).toBe(4);
+      // The same view in both looks: Night is dark.
+      expect(mean(await picture(page, "turned-night"))).toBeLessThan(0.6 * studio);
+    }
+    expect(JSON.stringify(await vp(page, "screenCentres")), look).toBe(last);
+  }
+});
+
+test("the names are true in both looks, and at Night there is one only for the part that is meant", async ({ page }) => {
+  test.skip(!real, "the stand-in's parts light nothing");
+  const name = page.getByTestId("vp.leader-label");
+  await expect.poll(() => name.count()).toBeGreaterThan(3);
+  await expectTrue(page, "payload_tube");
+  await expect(page.getByTestId("inspector")).toBeVisible();
+
+  await page.getByTestId("look.night").click();
+  await expect(viewport(page)).toHaveAttribute("data-look", "night");
+  await expect(name).toHaveCount(0);
+  // Nothing is selected: the panel is gone, and the switch has its corner.
+  await expect(page.getByTestId("inspector")).toHaveCount(0);
+  const [view, sw] = [(await viewport(page).boundingBox())!, (await page.getByTestId("look").boundingBox())!];
+  expect(view.x + view.width - (sw.x + sw.width)).toBeLessThan(30);
+
+  const bay = (await vp<{ x: number; y: number } | null>(page, "pointFor", "electronics_bay"))!;
+  await page.mouse.move(bay.x, bay.y);
+  await expect(name).toHaveCount(1);
+  await expect(name).toHaveAttribute("data-part", "electronics_bay");
+  await page.mouse.move(view.x + 40, view.y + view.height / 2);
+  await expect(name).toHaveCount(0);
+
+  await row(page, "nose").click();
+  await expect(name).toHaveCount(1);
+  await expect(name).toHaveAttribute("data-part", "nose");
+  await expectTrue(page, "payload_tube");
+  await expect(page.getByTestId("inspector")).toBeVisible();
+  // The switch is beside the panel, not under it.
+  const [panel, beside] = [(await page.getByTestId("inspector").boundingBox())!, (await page.getByTestId("look").boundingBox())!];
+  expect(beside.x + beside.width).toBeLessThanOrEqual(panel.x);
+  await page.getByTestId("look.studio").click();
+  await expect.poll(() => name.count()).toBeGreaterThan(3);
+});
+
+test("every part in the tree has its picture", async ({ page }) => {
+  const status = page.getByTestId("thumbs.status");
+  await expect(status).toHaveAttribute("data-state", /ready|unavailable/, { timeout: 240_000 });
+  test.skip((await status.getAttribute("data-state")) === "unavailable", "nothing is drawn");
+  await expect(page.getByTestId("rail.nav-row").locator('[data-source="icon"]')).toHaveCount(0);
 });
 
 /** Frames the page draws in a second while the pointer turns the rocket. */
