@@ -19,7 +19,7 @@ let other: SidecarClient;
 test.beforeAll(async () => {
   night = await nightLaunch();
   other = new SidecarClient();
-  await other.start({ projectDir: night.aux.dir, bin: process.env["RW_SIDECAR_BIN"], stderr: "ignore" });
+  await other.start({ projectDir: night.aux.dir, stderr: "ignore" });
 });
 test.afterAll(async () => {
   await other?.stop();
