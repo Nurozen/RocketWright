@@ -1,6 +1,6 @@
 # Where the CAD kernel falls short
 
-Each entry says what is missing or wrong in SolidCraft v0.77.0, how RocketWright
+Each entry says what is missing or wrong in SolidCraft v0.78.0, how RocketWright
 gets by, and an issue for upstream, drafted. None of them is filed: that is the
 owner's to do. Look at each again when the pin moves, and take out the ones that
 are closed. The drafts name the features as SolidCraft's document does.

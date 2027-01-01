@@ -4,7 +4,8 @@ Custom parts are built by a kernel that is pinned to one release
 (`third_party/solidcraft/PIN`). `make cad-sync-gate` answers one question
 about a checkout: is the product whole at the kernel it is pinned to? This page
 is for whoever moves the pin, a person or an agent. How to move it, file by
-file, is in [`third_party/solidcraft/README.md`](../../third_party/solidcraft/README.md).
+file, is in [`third_party/solidcraft/README.md`](../../third_party/solidcraft/README.md),
+and what one move came to is in [cad-kernel-bump-v0.78.0.md](cad-kernel-bump-v0.78.0.md).
 
 ## Before the pin moves
 
@@ -28,18 +29,41 @@ At the old pin, with nothing else changed:
    repository, for `git --git-dir=... log -p` on one of them. The first run
    takes minutes and 200 MB. It is upstream's work and stays out of our
    repository; git ignores the folder.
+4. Read, and write down what you expect, before anything is built: the numbers
+   and names that may move, what will not compile, what a patch or a ported file
+   has to follow. What happens beside the list is what you did not understand.
+   Besides `pending/`, read:
+   - the release notes (`README.md` at the new tag). `pending/` has results that
+     changed, not refusals that were lifted, and a test of ours may hold on to one;
+   - the diff of `crates/doc/src/document.rs`: every new field of a struct that
+     `rw-cad` writes out has to be set there. Give it the value that means "as
+     before", and the first build, which takes half an hour, compiles;
+   - the diff of each file in `PORTED.toml`.
+5. Copy `rocketwright` and `rw-cad-worker` from `target/rw-plain/` to a folder
+   outside the checkout. Later the two pairs, run on the same project, tell in a
+   minute whether a difference is the kernel's.
 
 ## At the new pin
+
+Look at the free disk first: `cad/target` and `target/` grow to 7 GB each.
 
 1. `make cad-sync-gate ONLY=programs,rust,licence,size,agreement,upgrade,rebuild,gold`.
    These take minutes once the worker is built and say whether the kernel still
    makes our parts.
-2. When they pass, `make cad-pin-evidence` for the new pin's own file, beside
-   the old one, and `node scripts/fixtures/night-launch-lit.ts --rw
-   target/rw-plain/rocketwright` for the fixtures, whose locks name the kernel.
-   The test suites read both, so `workspace` fails without them.
-3. `make cad-sync-gate`, whole. It still holds the product against the old
-   version's evidence, its locks included, so step 2 hides nothing.
+2. `make cad-test`. The quick lines do not run the tests of `rw-cad`, and what
+   fails there means another worker, 20 minutes, before the next step.
+3. When both pass, `node scripts/fixtures/night-launch-lit.ts --rw
+   target/rw-plain/rocketwright` for the fixtures, whose locks name the kernel,
+   and then `make cad-pin-evidence` for the new pin's own file, beside the old
+   one. In this order: the evidence has a copy of the locks. `make bar-cad-check`
+   says whether the two fit. The test suites read both, so `workspace` fails
+   without them.
+4. `make cad-sync-gate`, whole. It still holds the product against the old
+   version's evidence, its locks included, so step 3 hides nothing.
+5. Commit, and write down what moved: the list from before against what happened,
+   and what the `upgrade` line says of each part. Then bring
+   [cad-upstream-gaps.md](cad-upstream-gaps.md) and the numbers in
+   [cad-foundation.md](cad-foundation.md) up to the new pin.
 
 ## The lines
 
@@ -51,6 +75,9 @@ that other builds shared, 26 of them for `workspace`; a new pin's worker takes
 over an hour more.
 `ONLY=<line>,<line>` runs some of them, which is quick to repeat and is not the
 gate; `AGAINST=<tag>` names another evidence file than the version before.
+`OUT=<folder>` puts the logs elsewhere. Keep that path short: in a long one a
+project's socket has to go to another place, the gate does not find it, and
+`rebuild` says "the project did not open".
 
 | Line | Passes when | When it fails |
 | --- | --- | --- |
@@ -98,6 +125,11 @@ the gate both say how loaded the machine was, and when either was (a load
 average over half the cores), the count of instructions decides, which stayed
 within 3 %. The system gives that count on macOS only. On Linux run it on an idle
 machine. Size and time are compared with the same system and processor only.
+
+Hold a time of `make cad-bench` against the old programs the same way: run in
+turn with the new ones, on the same machine in the same hour (`RW_BIN` and
+`RW_CAD_WORKER` name them to `scripts/cad/bench.py`), not against a number in a
+page from a quiet day.
 
 ## Changing the gate
 
