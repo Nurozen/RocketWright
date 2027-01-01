@@ -114,6 +114,10 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
   const lost = new Set((said?.lost ?? []).map((l) => `${l.kind} ${l.name}`));
   const { stale } = dialog;
   const ready = !missing && said === null && Object.keys(wrong).length === 0;
+  const saving = dialog.saving === true;
+  const state = stale ? "stale" : dialog.asking ? "trying" : missing ? "incomplete" : ready ? "ready" : "failed";
+  // Pressed all the same it says what is missing, or offers to write it with the error.
+  const unable = state === "incomplete" ? "Something is still to be given" : state === "failed" ? "It does not build as it is" : null;
   return (
     <section
       ref={root}
@@ -124,17 +128,19 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
       data-testid="parts.dialog"
       data-kind={dialog.kind}
       data-feature={dialog.feature ?? undefined}
-      data-state={stale ? "stale" : dialog.asking ? "trying" : missing ? "incomplete" : ready ? "ready" : "failed"}
+      data-state={state}
+      data-saving={saving ? "true" : undefined}
+      aria-busy={saving ? true : undefined}
     >
       <header className="rw-feature-dialog__head">
         <Icon name={kindIcon(dialog.kind)} size={20} />
         <h2 id={titleId} className="rw-feature-dialog__title" title={form.help}>
           {dialog.name}
         </h2>
-        <button type="button" className="rw-icon-button rw-feature-dialog__cancel" data-testid="parts.dialog.cancel" aria-label="Cancel" title="Cancel (Escape)" onClick={() => actions().closeDialog()}>
+        <button type="button" className="rw-icon-button rw-feature-dialog__cancel" data-testid="parts.dialog.cancel" aria-label="Cancel" title={saving ? "It is being saved" : "Cancel (Escape)"} aria-disabled={saving ? true : undefined} onClick={() => actions().closeDialog()}>
           <Icon name="close" size={16} />
         </button>
-        <button type="button" className="rw-feature-dialog__accept" data-testid="parts.dialog.accept" aria-label="Accept" title="Accept (Enter)" aria-disabled={busy || stale ? true : undefined} onClick={() => void actions().acceptDialog()}>
+        <button type="button" className="rw-feature-dialog__accept" data-testid="parts.dialog.accept" aria-label={unable === null ? "Accept" : `Accept. ${unable}`} title={unable === null ? "Accept (Enter)" : `Cannot be applied yet. ${unable}`} aria-disabled={busy || stale ? true : undefined} onClick={() => void actions().acceptDialog()}>
           <Icon name={busy ? "spinner" : "check"} size={18} className={busy ? "rw-spin" : undefined} />
         </button>
       </header>

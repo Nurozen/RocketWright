@@ -1379,6 +1379,18 @@ circle.rw-sketch-picks__reach {
 .rw-feature-dialog__more {
   position: absolute;
   right: 1px;
+/* As it is there is nothing to apply: what is missing, or does not build, comes first. */
+.rw-feature-dialog:is([data-state="failed"], [data-state="incomplete"]) .rw-feature-dialog__accept {
+  border-color: var(--rw-line);
+  background: none;
+  color: color-mix(in srgb, var(--rw-text-secondary) 70%, transparent);
+}
+
+/* What it holds is on its way, and takes no change until the answer. */
+.rw-feature-dialog[data-saving="true"] :is(.rw-feature-dialog__body, .rw-feature-dialog__cancel) {
+  opacity: 0.55;
+}
+
   bottom: 100%;
   left: 1px;
   display: none;

@@ -353,6 +353,8 @@ describe("a feature's dialog", () => {
     expect(field("radius").contains(q("parts.dialog.said"))).toBe(true);
     expect(said()).not.toMatch(/f\d|kernel|part_|Slab\//);
     expect(dialog()!.dataset["state"]).toBe("failed");
+    // The tick does not look ready, and says why.
+    expect(q("parts.dialog.accept")!.title).toBe("Cannot be applied yet. It does not build as it is");
     // The view shows the size that builds, and says that it is another.
     expect(q("parts.view")!.dataset["showing"]).toBe("would");
     expect(q("parts.view.preview")!.textContent).toBe("Preview at 0.9 mm · not applied");
