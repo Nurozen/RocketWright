@@ -73,10 +73,10 @@ export function projectPartShapes(client: Pick<RpcLike, "call">, projectId: stri
   const parts = new Map<string, Promise<PartBody[] | null>>();
   const boxes = new Map<string, PartBox>();
 
-  const mesh = (key: string): Promise<PartMeshFile | null> => {
+  const mesh = (key: string, remake: () => Promise<unknown>): Promise<PartMeshFile | null> => {
     const kept = meshes.get(key);
     if (kept !== undefined) return kept;
-    const got = keep(meshes, key, loadPartMesh(httpBase, projectId, key, deps), KEPT_MESHES);
+    const got = keep(meshes, key, loadPartMesh(httpBase, projectId, key, deps, remake), KEPT_MESHES);
     // What was not there this time may be there after the next build.
     const forget = (): void => void meshes.delete(key);
     got.then((m) => m === null && forget(), forget);
@@ -86,12 +86,14 @@ export function projectPartShapes(client: Pick<RpcLike, "call">, projectId: stri
   const ask = async (placed: PlacedPart, solid: schema.PartSolid, own: boolean): Promise<PartBody[] | null> => {
     const params = Object.entries(placed.params ?? {});
     if (!own && params.length === 0) return null;
-    const answer = own
-      ? await client.call("part.get", { projectId, part: placed.document, outline: true, meshes: true })
-      : await client.call("part.edit", { projectId, part: placed.document, dry_run: true, ops: params.map(([name, p]) => ({ op: "set_param", name, value: editValue(p!) })) });
+    const look = (): Promise<schema.PartGetOut | schema.PartEditOut> =>
+      own
+        ? client.call("part.get", { projectId, part: placed.document, outline: true, meshes: true })
+        : client.call("part.edit", { projectId, part: placed.document, dry_run: true, ops: params.map(([name, p]) => ({ op: "set_param", name, value: editValue(p!) })) });
+    const answer = await look();
     const named = answer.meshes ?? [];
     if (named.length === 0 || !sameNumbers(solid, answer.numbers)) return null;
-    const files = await Promise.all(named.map(async ({ body, key }) => ({ body, mesh: await mesh(key) })));
+    const files = await Promise.all(named.map(async ({ body, key }) => ({ body, mesh: await mesh(key, look) })));
     return files.every((f): f is PartBody => f.mesh !== null) ? files : null;
   };
 

@@ -46,8 +46,9 @@ export function projectComponentFaces(client: Pick<RpcLike, "call">, projectId: 
     });
   };
   const ask = async (component: string): Promise<FaceSet | null> => {
-    const out = await client.call("component.faces", { projectId, component });
-    const mesh = out.mesh == null ? null : await loadPartMesh(httpBase, projectId, out.mesh.key, deps);
+    const look = () => client.call("component.faces", { projectId, component });
+    const out = await look();
+    const mesh = out.mesh == null ? null : await loadPartMesh(httpBase, projectId, out.mesh.key, deps, look);
     return out.faces.length === 0 ? null : { faces: out.faces, mesh, measured: out.measured ?? [] };
   };
   return {

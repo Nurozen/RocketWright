@@ -198,8 +198,9 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   /** What is picked on, when that is another shape. A dialog's fields refer to the part before its feature. */
   const before = useMemo((): Meshed | null => (part === null || dialog?.base == null ? null : { part, meshes: dialog.base.meshes }), [part, dialog?.base]);
   const cache = useRef<MeshCache>(new Map());
-  const meshes = usePartMeshes(httpBase, projectId, showing, meshDeps, cache);
-  const under = usePartMeshes(httpBase, projectId, before, meshDeps, cache);
+  const { remakeMeshes } = store.getState().parts;
+  const meshes = usePartMeshes(httpBase, projectId, showing, meshDeps, cache, remakeMeshes);
+  const under = usePartMeshes(httpBase, projectId, before, meshDeps, cache, remakeMeshes);
   const looks = useMemo(() => looksOf(doc?.appearances), [doc?.appearances]);
 
   useEffect(() => {

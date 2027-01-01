@@ -525,6 +525,8 @@ export interface PartsSlice extends PartFeatures, PartSketching {
   setPicks(what: readonly Topo[]): void;
   /** Lets go of every pick and of the chosen feature. */
   clearSelection(): void;
+  /** Has the session look at the files of a part's meshes, and make a damaged one again. */
+  remakeMeshes(id: string): Promise<void>;
   /** Makes the shape of a part that was built on another computer here; false when it could not be, and `problem` says why. */
   buildHere(id: string): Promise<boolean>;
   /** Takes what this CAD version makes of a part another one worked out. */

@@ -29,8 +29,8 @@ export type MeshCache = Map<string, PartMeshFile>;
 
 export const meshKeys = (of: Meshed | null): string => (of?.meshes ?? []).map((m) => `${m.body}=${m.key}`).join(" ");
 
-/** `cache` is given when two shapes on one page share most of their bodies. */
-export function usePartMeshes(httpBase: string, projectId: string, of: Meshed | null, deps: KernelMeshDeps, cache: RefObject<MeshCache>): PartMeshes {
+/** `cache` is given when two shapes on one page share most of their bodies. `remake` has the session look at the part's meshes again. */
+export function usePartMeshes(httpBase: string, projectId: string, of: Meshed | null, deps: KernelMeshDeps, cache: RefObject<MeshCache>, remake: (part: string) => Promise<unknown>): PartMeshes {
   const [state, setState] = useState<PartMeshes>({ phase: "none" });
   const keys = meshKeys(of);
   const part = of?.part ?? null;
@@ -46,7 +46,7 @@ export function usePartMeshes(httpBase: string, projectId: string, of: Meshed | 
       wanted.map(async ({ body, key }): Promise<PartBodyMesh> => {
         const kept = cache.current.get(key);
         if (kept !== undefined) return { body, mesh: kept };
-        const mesh = await loadPartMesh(httpBase, projectId, key, deps);
+        const mesh = await loadPartMesh(httpBase, projectId, key, deps, () => remake(part));
         if (mesh === null) throw new Error("The part's shape is no longer at hand. It comes back when the part is built again.");
         cache.current.set(key, mesh);
         while (cache.current.size > KEPT) cache.current.delete(cache.current.keys().next().value!);
@@ -63,6 +63,6 @@ export function usePartMeshes(httpBase: string, projectId: string, of: Meshed | 
     return () => {
       live = false;
     };
-  }, [httpBase, projectId, part, keys, deps]);
+  }, [httpBase, projectId, part, keys, deps, remake]);
   return state;
 }

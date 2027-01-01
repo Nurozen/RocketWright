@@ -322,6 +322,10 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
       };
       return edit("The part was not deleted", { part: id, ops: [{ op: "delete_part" }], label: `Delete part ${nameOf(id)}` }, next).then(drop);
     },
+    async remakeMeshes(id): Promise<void> {
+      const { client, projectId } = ctx.conn();
+      await client.call("part.get", { projectId, part: id, outline: true, meshes: true });
+    },
     async buildHere(id): Promise<boolean> {
       ctx.patch("parts", { problem: null });
       try {

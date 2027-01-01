@@ -7,8 +7,8 @@
 import { decodePartMesh, PART_MESH_PATH, type PartMeshFile } from "@rw/contracts";
 
 export interface KernelMeshDeps {
-  /** The bytes at `url`; `null` for 404: the cache has let it go, or the part was built elsewhere. */
-  fetchMesh: (url: string) => Promise<Uint8Array | null>;
+  /** The bytes at `url`; `null` for 404: the cache has let it go, or the part was built elsewhere. `anew`: not those the browser has kept. */
+  fetchMesh: (url: string, anew?: boolean) => Promise<Uint8Array | null>;
   /** BLAKE3 in lower-case hex (rw-wasm `contentHash`). */
   hash: (bytes: Uint8Array) => Promise<string>;
 }
@@ -20,22 +20,30 @@ export function partMeshUrl(baseUrl: string, projectId: string, key: string): st
 }
 
 /**
- * The mesh `key` names, or `null` when it is not at hand. Throws for bytes
- * that are not the ones `key` names, so a part is never drawn as another.
+ * The mesh `key` names, or `null` when it is not at hand. Bytes that are not
+ * the ones `key` names are a damaged file: `remake` asks the session for the
+ * part, which looks at the file and makes it again, and then it is fetched once
+ * more. Throws when that is no better, so a part is never drawn as another.
  */
-export async function loadPartMesh(baseUrl: string, projectId: string, key: string, deps: KernelMeshDeps): Promise<PartMeshFile | null> {
-  const bytes = await deps.fetchMesh(partMeshUrl(baseUrl, projectId, key));
+export async function loadPartMesh(baseUrl: string, projectId: string, key: string, deps: KernelMeshDeps, remake: () => Promise<unknown>): Promise<PartMeshFile | null> {
+  const url = partMeshUrl(baseUrl, projectId, key);
+  let bytes = await deps.fetchMesh(url);
   if (bytes === null) return null;
-  const got = await deps.hash(bytes);
-  if (got !== key) throw new Error(`part mesh ${key}: the server sent ${got}`);
+  if ((await deps.hash(bytes)) !== key) {
+    await remake();
+    bytes = await deps.fetchMesh(url, true);
+    if (bytes === null) return null;
+    const got = await deps.hash(bytes);
+    if (got !== key) throw new Error(`part mesh ${key}: the server sent ${got}`);
+  }
   return decodePartMesh(bytes);
 }
 
 /** Browser defaults: `fetch`, and `@rw/rw-wasm` for the hash. */
 export function browserKernelMeshDeps(): KernelMeshDeps {
   return {
-    fetchMesh: async (url) => {
-      const res = await fetch(url);
+    fetchMesh: async (url, anew = false) => {
+      const res = await fetch(url, anew ? { cache: "reload" } : {});
       if (res.status === 404) return null;
       if (!res.ok) throw new Error(`part mesh: HTTP ${res.status}`);
       return new Uint8Array(await res.arrayBuffer());
