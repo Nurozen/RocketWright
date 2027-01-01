@@ -583,14 +583,16 @@ one step of the history.
   A tool is the same call with `tool`: the page draws on with `change.sketch`,
   and a tool that cannot work is a failed call whose message is shown.
 - **A drag** sends one frame at a time, each for where the pointer is by then,
-  and draws the answer at once. Frames do not go through the store and are no
+  and draws the answer at once. A frame is `{part, drawing, drag}`, with the
+  name the last whole answer gave the drawing; on `not_found` that frame goes
+  whole once more, and its answer has a name again. A frame's answer has no
+  `free`, `rules` or `frame`: those of the last whole answer stay. Frames do not go through the store and are no
   render of React's: `sketch/paint.ts` moves the elements React drew
   (`drawOver`), by the same layout React draws by, and React catches up when the
   pointer lets go. Whatever a sketch shows that moves with its curves has to be
   moved there too. A frame that answers `more` is sent again only once the
-  pointer has rested, because that search takes longer than a frame. What the
-  session adds to a frame is most of its time in a build without optimisation:
-  do not judge a drag by one.
+  pointer has rested, because that search takes longer than a frame. A build
+  without optimisation is many times slower at it: do not judge a drag by one.
 - **What fights** is every rule the answer marks `conflicting`. Where none is
   marked and there is still no solution, the page shows `message`, with the ids
   in it put in words. An inferred constraint that turns out to say nothing new

@@ -4,6 +4,7 @@ import { fakePart } from "../../pages/parts/fakePart.ts";
 import { fakeSolver } from "../../pages/parts/fakeSketch.ts";
 import { entry, fakeSession, partsStore, refused } from "../../pages/parts/fixtures.ts";
 import { Draft, emptySketch, type P2, type SketchFields } from "../../pages/parts/sketch/model.ts";
+import { RpcCallError } from "../rpc.ts";
 import type { AppStore } from "../store.ts";
 
 const slice = (store: AppStore) => store.getState().parts;
@@ -179,6 +180,44 @@ describe("the open sketch", () => {
       waiting[3]!.answer(true, [5, 0]);
       await done;
       expect(asked()).toHaveLength(4);
+    });
+
+    it("sends the name of the drawing and where the pointer is, and the whole of it once more where the session has it no longer; what a frame does not say stays as it was", async () => {
+      const { parts, solver, solves } = await open();
+      parts().editSketch("f1");
+      const d = new Draft(emptySketch({ plane: "xy" }));
+      const [a, b] = [d.point([0, 0]), d.point([9, 0])];
+      d.constrain("fix", b);
+      await parts().draw(d.fields);
+      const frames = () => solves().filter((s) => s.params["drag"] !== undefined).map((s) => Object.keys(s.params).filter((k) => k !== "projectId").toSorted().join());
+      const drag = async (x: number) => {
+        await parts().drag({ of: a, from: [0, 0], to: [x, 0] });
+      };
+      const said = parts().sketch!;
+      await drag(1);
+      await drag(2);
+      expect(frames()).toEqual(["drag,drawing,part", "drag,drawing,part"]);
+      expect(parts().sketch).toMatchObject({ solved: { free: said.solved!.free, rules: said.solved!.rules }, frame: said.frame });
+      solver.drawings.clear();
+      await drag(3);
+      await drag(4);
+      expect(frames().slice(2)).toEqual(["drag,drawing,part", "drag,feature,part,sketch", "drag,drawing,part"]);
+      await parts().drag(null);
+      expect(parts().sketch!.fields!.entities[0]!.at).toEqual([4, 0]);
+      // What a tool made has no name yet.
+      const made = parts().sketch!.fields!;
+      const plain = solver.answer;
+      solver.answer = (p) => (p["tool"] === undefined ? plain(p) : ({ part: "plate", feature: "f1", change: { sketch: made }, solved: solver.solve(made as never) } as never));
+      await parts().applyTool({ do: "trim", of: a, at: [0, 0] });
+      await parts().drag({ of: a, from: [4, 0], to: [5, 0] });
+      expect(frames().at(-1)).toBe("drag,feature,part,sketch");
+      // Overtaken by a newer one, it is dropped and not sent again.
+      const n = frames().length;
+      solver.answer = () => {
+        throw new RpcCallError("conflict", "a newer frame came");
+      };
+      await parts().drag({ of: a, from: [4, 0], to: [6, 0] });
+      expect(frames()).toHaveLength(n + 1);
     });
 
     it("lets go of it when the sketch is closed or is out of date, so the next drag is another", async () => {

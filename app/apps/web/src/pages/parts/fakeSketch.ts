@@ -8,6 +8,7 @@
 import type { schema } from "@rw/contracts";
 import { slab } from "./slabMeshes.ts";
 import { flatNormal } from "../../viewport/topoPick.ts";
+import { RpcCallError } from "../../state/rpc.ts";
 import { sketchFields, type Constraint, type Entity, type P2, type SketchFields, type Solved } from "./sketch/model.ts";
 
 const TWO = new Set(["fix", "midpoint", "concentric", "symmetric"]);
@@ -35,9 +36,12 @@ export interface FakeSolver {
   lies: (on: Record<string, unknown>) => schema.PartSketchFrame;
   solve: (raw: Record<string, unknown>, drag?: { of: string; from?: P2; to: P2 }) => Solved;
   answer: (p: Record<string, unknown>) => schema.PartSketchOut;
+  /** What it has been asked about, by the name it gave each: a frame of a drag may say no more than that. */
+  drawings: Map<string, Record<string, unknown>>;
 }
 
 export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size" | "outline" | "lies">> = {}): FakeSolver {
+  const drawings: FakeSolver["drawings"] = new Map();
   const me: FakeSolver = {
     fights: () => null,
     size(v) {
@@ -113,9 +117,21 @@ export function fakeSolver(over: Partial<Pick<FakeSolver, "fights" | "size" | "o
         ...(drag === undefined ? { regions: { closed: [], faults: open(f) } as unknown as schema.PartSketchRegions } : { drag: { at: drag.to as [number, number], reached: true, more: false } }),
       };
     },
-    answer: (p) => ({ part: p["part"] as string, feature: (p["feature"] as string | undefined) ?? "f900", solved: me.solve(p["sketch"] as Record<string, unknown>, p["drag"] as never), frame: me.lies(sketchFields(p["sketch"] as Record<string, unknown>).on) }) as schema.PartSketchOut,
+    answer(p) {
+      if (p["drawing"] !== undefined) {
+        const of = drawings.get(String(p["drawing"]));
+        if (of === undefined) throw new RpcCallError("api_error", "there is no such drawing any more", { code: "not_found", message: "" } as never);
+        const { free: _f, rules: _r, ...solved } = me.solve(of, p["drag"] as never);
+        return { part: p["part"], feature: "f900", solved } as schema.PartSketchOut;
+      }
+      const drawing = `d${drawings.size + 1}`;
+      drawings.set(drawing, p["sketch"] as Record<string, unknown>);
+      return { drawing, ...whole(p) };
+    },
+    drawings,
     ...over,
   };
+  const whole = (p: Record<string, unknown>): schema.PartSketchOut => ({ part: p["part"] as string, feature: (p["feature"] as string | undefined) ?? "f900", solved: me.solve(p["sketch"] as Record<string, unknown>, p["drag"] as never), frame: me.lies(sketchFields(p["sketch"] as Record<string, unknown>).on) }) as schema.PartSketchOut;
 
   /** Each line in turn moves its end that nothing holds, until all is as it is said to be. */
   function relax(f: SketchFields, at: Map<string, [number, number]>, held: Set<string>): void {

@@ -10,6 +10,7 @@ import { refusalText } from "../../pages/parts/featureText.ts";
 import type { PartDoc } from "../../pages/parts/model.ts";
 import { dist } from "../../pages/parts/sketch/geom.ts";
 import { emptySketch, isDrawn, rebased, settled, sketchFields, solves, type P2, type SketchFields, type Solved } from "../../pages/parts/sketch/model.ts";
+import { RpcCallError } from "../rpc.ts";
 import type { DragFrame, PartSketching, PartsSlice, SketchMode, SliceCtx } from "../types.ts";
 import { barIndex, freeName, placeAtBar, type Broken, type ShapeAfter } from "./partFeatures.ts";
 
@@ -60,6 +61,8 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
     return client.call("part.sketch", { projectId, part: doc.part, ...(saved(doc, s) ? { feature: s.feature } : placeAtBar(doc.features, slice().bar)), sketch: fields, ...more });
   };
   const solve = async (doc: PartDoc, s: SketchMode, fields: SketchFields): Promise<Solved> => (fields.entities.length === 0 ? NOTHING : (await ask(doc, s, fields)).solved);
+  /** The drawing the session can be asked about by name, as it stands here once it is solved. */
+  let named: { fields: SketchFields; name: string } | null = null;
 
   /** What `frame` is of, or is being asked for: the opening, the part as it is, and the plane. */
   let lies = { opened: -1, on: "", plane: "" };
@@ -95,15 +98,22 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
     patch({ asking: true });
     let fields = s.fields;
     try {
-      let solved = await solve(doc, s, fields);
+      const asked = async (): Promise<{ solved: Solved; name?: string | null | undefined }> => {
+        if (fields.entities.length === 0) return { solved: NOTHING };
+        const { solved, drawing } = await ask(doc, s, fields);
+        return { solved, name: drawing };
+      };
+      let { solved, name } = await asked();
       const idle = inferred.filter((id) => solved.rules?.[id] !== undefined && solved.rules[id] !== "satisfied");
       if (idle.length > 0 && n === asks) {
         fields = { ...fields, constraints: fields.constraints.filter((c) => !idle.includes(c.id)) };
-        solved = await solve(doc, s, fields);
+        ({ solved, name } = await asked());
       }
       if (n !== asks) return;
       const good = solves(solved);
-      patch({ asking: false, solved, fields: good ? settled(fields, solved) : fields, ...(good ? { drawn: solved.drawn } : {}) });
+      if (good) fields = settled(fields, solved);
+      named = name == null ? null : { fields, name };
+      patch({ asking: false, solved, fields, ...(good ? { drawn: solved.drawn } : {}) });
     } catch (e) {
       if (n === asks) patch({ asking: false, error: { text: message(e), hint: null } });
     }
@@ -233,6 +243,22 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
           h.wake = end;
         });
 
+  /** One frame: by the name of the drawing where the session has it, which is a fraction of the work, and else the whole of it, which has a name from then on. */
+  const frame = async (doc: PartDoc, s: SketchMode, base: SketchFields, drag: schema.PartSketchDrag): Promise<Solved> => {
+    if (named?.fields === base) {
+      const { client, projectId } = ctx.conn();
+      try {
+        return (await client.call("part.sketch", { projectId, part: doc.part, drawing: named.name, drag })).solved;
+      } catch (e) {
+        // It keeps the last few only.
+        if (!(e instanceof RpcCallError) || (e.code !== "not_found" && e.api?.code !== "not_found")) throw e;
+      }
+    }
+    const { solved, drawing } = await ask(doc, s, base, { drag });
+    named = drawing == null ? null : { fields: base, name: drawing };
+    return solved;
+  };
+
   /** One frame after another, each for where the pointer is by then. */
   const frames = async (h: Held, doc: PartDoc, s: SketchMode): Promise<void> => {
     const point = h.base.entities.find((e) => e.id === h.of)?.type === "point";
@@ -243,7 +269,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
       const to = h.to;
       h.asked = to;
       try {
-        const { solved } = await ask(doc, s, h.base, { drag: { of: h.of, ...(point ? {} : { from: [h.from[0], h.from[1]] }), to: [to[0], to[1]] } });
+        const solved = await frame(doc, s, h.base, { of: h.of, ...(point ? {} : { from: [h.from[0], h.from[1]] }), to: [to[0], to[1]] });
         moved(h, { fields: h.base, solved });
         // It had no time to get there. The same again goes on from where it is and looks further, which takes
         // longer than a frame may: only for a pointer that rests, and for as long as it gets nearer.
