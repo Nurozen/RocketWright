@@ -15,6 +15,9 @@ export interface Said {
 /** Mistakes named of a file that cannot be read. */
 const MISTAKES = 3;
 
+/** Somebody else changed the part since it was read here, so an edit of what was read is not written. */
+export const isConflict = (e: unknown): boolean => e instanceof RpcCallError && e.api?.code === "conflict" && / was changed since that revision/.test(e.message);
+
 /** Why a call failed. */
 export function callFailure(e: unknown): Said {
   const text = e instanceof Error ? e.message : String(e);
@@ -33,6 +36,7 @@ export function callFailure(e: unknown): Said {
       hint: "Open the part to mend or delete what does not build, or suppress it if the part is meant to be without it.",
     };
   }
+  if (isConflict(e)) return { messages: ["Somebody else changed the part in the same moment, so nothing was written."], hint: NOT_KEPT.hint };
   const held = /^(`\S+`) was changed on disk and is not read yet, because (.+) has errors; nothing is written\.?$/.exec(text);
   if (e.api.code === "conflict" && held !== null) return { messages: [`${held[1]!} was changed on disk and is not read yet, because ${held[2]!} has errors. Nothing was written.`], hint: `Mend ${held[2]!} first.` };
   return { messages: [text], hint: e.api.code === "conflict" ? "Look at what is there now, and try again." : null };

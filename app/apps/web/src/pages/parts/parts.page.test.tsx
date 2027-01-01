@@ -378,6 +378,21 @@ describe("the parameters", () => {
     expect(edits()).toHaveLength(1);
   });
 
+  it("says over the view that a value was refused once its row is gone: with another part, or behind a dialog", async () => {
+    const { world, store } = await open();
+    let answer: (v: unknown) => void = () => undefined;
+    world.edit = () => new Promise((r) => (answer = r));
+    await act(async () => input("width").focus());
+    await type(input("width"), "60 mm");
+    await key(input("width"), "Enter");
+    await act(async () => store.getState().parts.show("sled"));
+    await settle();
+    await act(async () => answer(refused(["Rounded edge fails"])));
+    await settle();
+    expect(q("parts.problem")!.textContent).toContain("Plate: width was not set to 60 mm");
+    expect(q("parts.problem")!.textContent).toContain("Rounded edge fails");
+  });
+
   it("adds one by its name, its value and what it measures, and says why it will not", async () => {
     const { world, edits } = await open();
     const form = () => q("parts.params.new");

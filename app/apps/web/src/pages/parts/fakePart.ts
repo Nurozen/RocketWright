@@ -4,6 +4,7 @@
  * run. What builds and what does not is for each test to say. Test data only.
  */
 import type { schema } from "@rw/contracts";
+import { RpcCallError } from "../../state/rpc.ts";
 import { plate, refused } from "./fixtures.ts";
 
 type Feature = schema.PartFeature;
@@ -23,6 +24,10 @@ export interface FakePart {
 const mm = (v: unknown): number => Number.parseFloat(String(v));
 const SAID = { message: undefined, hint: undefined, lost: undefined };
 
+/** The session's answer to an edit of a part that is no longer as it was read. */
+export const changedSince = (part: string): RpcCallError =>
+  new RpcCallError("api_error", `\`${part}\` was changed since that revision; nothing is written`, { code: "conflict", message: "", hint: "read the part again" });
+
 export function fakePart(over: Partial<Pick<FakePart, "judge" | "features">> = {}): FakePart {
   let next = 10;
   let revision = 1;
@@ -32,6 +37,7 @@ export function fakePart(over: Partial<Pick<FakePart, "judge" | "features">> = {
     steps: [],
     doc: () => plate({ revision: `r${revision}`, features: me.features, meshes: meshesOf(me.features), numbers: { bodies: meshesOf(me.features).length } as never }),
     edit(p) {
+      if (p["if_revision"] !== undefined && p["if_revision"] !== `r${revision}`) throw changedSince("plate");
       const list = me.features.map((f) => ({ ...f, fields: { ...f.fields } }));
       const first = next;
       for (const op of p["ops"] as Op[]) apply(list, op);
@@ -70,7 +76,10 @@ export function fakePart(over: Partial<Pick<FakePart, "judge" | "features">> = {
         return;
       }
       case "change_feature":
-        Object.assign(list[at]!.fields!, op["set"]);
+        for (const [key, value] of Object.entries(op["set"] as Record<string, unknown>)) {
+          if (value === null) delete list[at]!.fields![key];
+          else list[at]!.fields![key] = value as never;
+        }
         return;
       case "suppress_feature":
         list[at] = { ...list[at]!, status: op["suppressed"] === false ? "ok" : "suppressed" };

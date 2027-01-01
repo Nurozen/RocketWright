@@ -183,8 +183,8 @@ describe("a change that would break others", () => {
     const { problem } = parts();
     expect(problem).toMatchObject({ title: "Slab was not deleted", messages: ["It would leave a feature broken.", "Rounded edge: 1 edge it was made on is no longer there."] });
     expect(part.features).toHaveLength(3);
-    const { title, ops, label } = problem!.force!;
-    expect(await parts().change(title, ops, label, true)).toBe(true);
+    expect(problem!.force).toMatchObject({ part: "plate" });
+    expect(await parts().changeAnyway()).toBe(true);
     expect(part.features.map((f) => [f.id, f.status])).toEqual([["f1", "ok"], ["f5", "failed"]]);
   });
 });

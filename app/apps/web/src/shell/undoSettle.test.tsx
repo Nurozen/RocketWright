@@ -55,6 +55,23 @@ describe("settleForHistory", () => {
     await expect(settle).resolves.toBe(true);
   });
 
+  it("waits for a write on its way that leaves the rocket as it was, which shows only as a step", async () => {
+    resetDirtyFields();
+    const s = store();
+    const at = (...seqs: number[]) => s.setState((x) => ({ ...x, project: { ...x.project, snapshot: { evaluated: { model_hash: "h1" }, files: {}, history: { steps: seqs.map((seq) => ({ seq })) } } as never } }));
+    at(1);
+    let land: () => void = () => undefined;
+    void trackWrite(new Promise<void>((r) => (land = r)));
+    let done: boolean | null = null;
+    const settle = settleForHistory(s, "undo").then((v) => (done = v));
+    land();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(done).toBeNull();
+    at(1, 2);
+    await settle;
+    expect(done).toBe(true);
+  });
+
   it("does not wait on the mirror for a write that failed: nothing landed, so nothing is coming", async () => {
     resetDirtyFields();
     const s = store();

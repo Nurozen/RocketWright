@@ -15,8 +15,8 @@ import { topoKey } from "../../viewport/topo.ts";
 import { trackWrite } from "../dirtyFields.ts";
 import { noteLanded } from "../mutate.ts";
 import type { PartsSlice, SliceCtx } from "../types.ts";
-import { callFailure, failureText, isNotKept, NOT_KEPT } from "../writeWords.ts";
-import { createPartFeatures, EMPTY_FEATURES } from "./partFeatures.ts";
+import { callFailure, failureText, isConflict, isNotKept, NOT_KEPT } from "../writeWords.ts";
+import { createPartFeatures, EMPTY_FEATURES, type InTurn, type Send } from "./partFeatures.ts";
 import { createPartSketch, EMPTY_SKETCHING } from "./partSketch.ts";
 
 /** What disconnecting goes back to. */
@@ -29,6 +29,12 @@ export const EMPTY_PARTS = { list: null, bodies: [], listError: null, open: null
 export function isAsRead(doc: PartDoc, p: schema.PartEntry): boolean {
   const drawn = doc.state !== "current" || (doc.meshes ?? []).length > 0 || bodiesOf(doc) === 0;
   return p.revision != null && p.id === doc.part && p.revision === doc.revision && p.state === doc.state && p.upgrade?.result === doc.upgrade?.result && drawn;
+}
+
+/** Two readings of a part have the same document, whatever became of its build between them. */
+function sameWork(a: PartDoc, b: PartDoc): boolean {
+  const said = (d: PartDoc): string => JSON.stringify([d.name, d.params.map((p) => [p.name, p.value]), d.features.map((f) => [f.id, f.name, f.status === "suppressed", f.fields ?? {}]), d.appearances ?? null]);
+  return said(a) === said(b);
 }
 
 /** What goes with the part that was open. */
@@ -60,7 +66,14 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
 
   /** The part to open once the list has it. A read for this can be overtaken by one for news, which then does it. */
   let next: string | null = null;
-  const read = async (open?: string): Promise<void> => {
+  let newest: Promise<void> | null = null;
+  /** There once the part is as the newest read has it: what comes next goes by its revision. */
+  const read = (open?: string): Promise<void> => {
+    const own: Promise<void> = readNow(open).then(() => (newest === own ? undefined : (newest ?? undefined)));
+    newest = own;
+    return own;
+  };
+  const readNow = async (open?: string): Promise<void> => {
     if (ctx.client === null || ctx.projectId === null) return;
     if (open !== undefined) next = open;
     const { client, projectId } = ctx.conn();
@@ -175,8 +188,50 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     }
   };
 
+  // ---- writing ---------------------------------------------------------------------
+
+  let turn: Promise<unknown> | null = null;
+  /**
+   * One write after another, each on the part as the one before left it. A move
+   * of the history waits for all of them; a page change need not, as what they
+   * change, and why one was refused, is kept here.
+   */
+  const inTurn: InTurn = (run, why, onPage = false) => {
+    const mine = turn === null ? run() : turn.then(run, run);
+    turn = mine;
+    const over = (): void => {
+      if (turn === mine) turn = null;
+    };
+    mine.then(over, over);
+    return trackWrite(mine, why, onPage);
+  };
+  const told = (written: boolean): string | null => {
+    const { problem } = slice();
+    return written ? null : problem === null ? "A change of a part was not made." : `${problem.title}. ${problem.messages.join(" ")}`;
+  };
+
+  /**
+   * An edit of the part as `on` has it: of one that somebody has changed since,
+   * which this window has yet to hear of, nothing is written. A build that came
+   * to its end meanwhile changes the revision and nothing a person would say was
+   * changed, and is no reason to refuse.
+   */
+  const send: Send = async (on, ops, more) => {
+    const { client, projectId } = ctx.conn();
+    const at = (revision: string): Promise<schema.PartEditOut> => client.call("part.edit", { projectId, part: on.part, ops: ops as unknown as schema.PartOp[], ...more, if_revision: revision });
+    try {
+      return await at(on.revision);
+    } catch (e) {
+      if (!isConflict(e)) throw e;
+      const now = await client.call("part.get", { projectId, part: on.part }).catch(() => null);
+      if (now === null || now.revision === on.revision || !sameWork(on, now)) throw e;
+      return at(now.revision);
+    }
+  };
+
   /** One edit. True when it was written; otherwise `problem` says why not. */
-  const edit = async (title: string, args: Omit<schema.PartEditIn, "confirm_delete">, open?: string): Promise<boolean> => {
+  const edit = (title: string, args: Omit<schema.PartEditIn, "confirm_delete">, open?: string): Promise<boolean> => inTurn(() => editNow(title, args, open), told);
+  const editNow = async (title: string, args: Omit<schema.PartEditIn, "confirm_delete">, open?: string): Promise<boolean> => {
     const { client, projectId } = ctx.conn();
     ctx.patch("parts", { busy: true, problem: null });
     try {
@@ -201,8 +256,8 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     }
   };
 
-  const { rebuilt: featuresRebuilt, park: parkDialog, shapeAfter, broken, ...features } = createPartFeatures(ctx, () => read(), wrote, isOwn);
-  const { sketchRebuilt, parkSketch, ...sketching } = createPartSketch(ctx, { read: () => read(), wrote, isOwn, shapeAfter, broken });
+  const { rebuilt: featuresRebuilt, park: parkDialog, shapeAfter, broken, ...features } = createPartFeatures(ctx, { read: () => read(), wrote, isOwn, inTurn, send, told });
+  const { sketchRebuilt, parkSketch, ...sketching } = createPartSketch(ctx, { read: () => read(), wrote, isOwn, shapeAfter, broken, inTurn, send });
   const rebuilt = (): void => {
     featuresRebuilt();
     sketchRebuilt();
@@ -213,11 +268,14 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
   };
   /** Null once written, else why not. */
   const writeParam = (part: string, op: schema.PartOp, label: string): Promise<string | null> => {
-    const { client, projectId } = ctx.conn();
-    ctx.patch("parts", { busy: true });
-    const write = client
-      .call("part.edit", { projectId, part, ops: [op], label })
-      .then(async (out) => {
+    // The part as it is on screen now, or as the write before this one leaves it.
+    const typedOn = slice().doc;
+    const write = async (): Promise<string | null> => {
+      ctx.patch("parts", { busy: true });
+      try {
+        const now = slice().doc;
+        const on = now?.part === part ? now : typedOn?.part === part ? typedOn : await ctx.conn().client.call("part.get", { projectId: ctx.conn().projectId, part });
+        const out = await send(on, [op as unknown as Record<string, unknown>], { label });
         if (isNotKept(out)) {
           await read();
           return NOT_KEPT.messages[0]!;
@@ -226,9 +284,15 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
         wrote(part, out);
         await read();
         return null;
-      }, failureText)
-      .finally(() => ctx.patch("parts", { busy: false }));
-    return trackWrite(write, (why) => why);
+      } catch (e) {
+        if (isConflict(e)) await read();
+        return failureText(e);
+      } finally {
+        ctx.patch("parts", { busy: false });
+      }
+    };
+    // A page change takes the row it was typed in away, so that waits for the answer too.
+    return inTurn(write, (why) => why, true);
   };
   const names = (): string[] => (slice().list ?? []).map((p) => p.name);
   const ids = (): string[] => (slice().list ?? []).map((p) => p.id);
@@ -249,7 +313,8 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     show(id): void {
       if (slice().open === id) return;
       park();
-      ctx.patch("parts", { open: id, doc: null, docError: null, ...OTHER_PART });
+      // What was refused was of the part that was open, and so is the offer to do it all the same.
+      ctx.patch("parts", { open: id, doc: null, docError: null, problem: null, ...OTHER_PART });
       void read(id);
     },
     selectFeature(id): void {
@@ -302,6 +367,9 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     dismissProblem(): void {
       ctx.patch("parts", { problem: null });
     },
+    sayNotTaken(id, what, why): void {
+      ctx.patch("parts", { problem: { title: `${nameOf(id)}: ${what}`, messages: [why], hint: null } });
+    },
     create(name): Promise<boolean> {
       const id = partIdFor(name, ids());
       return edit("The part was not made", { part: id, ops: [{ op: "create_part", name: name.trim() }], label: `New part ${name.trim()}` }, id);
@@ -344,10 +412,15 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     async importBody(path, id, replace = false) {
       try {
         const { client, projectId } = ctx.conn();
-        const out = await client.call("part.importBody", { projectId, path, id, ...(replace ? { replace } : {}) });
-        noteLanded(ctx, out);
-        await read();
-        return out;
+        return await inTurn(
+          async () => {
+            const out = await client.call("part.importBody", { projectId, path, id, ...(replace ? { replace } : {}) });
+            noteLanded(ctx, out);
+            await read();
+            return out;
+          },
+          () => null,
+        );
       } catch (e) {
         return { error: message(e) };
       }

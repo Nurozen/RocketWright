@@ -4,7 +4,7 @@
  * the rocket can have other values: they get a column of their own after the
  * value, in each row and the head.
  */
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from "react";
 import { Icon } from "../../shell/Icon.tsx";
 import { useDirtyField, windowLostFocus } from "../../state/dirtyFields.ts";
 import { useAppState, type AppStore } from "../../state/store.ts";
@@ -71,6 +71,18 @@ const KINDS = [
   { value: "ratio", label: "Ratio", dim: "dimensionless", sample: "0.5" },
 ] as const;
 
+/** False once the row is gone. */
+function useAlive(): RefObject<boolean> {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  return alive;
+}
+
 function NewParam({ store, part, names, onClose }: { store: AppStore; part: string; names: readonly string[]; onClose: () => void }) {
   const units = useAppState(store, (s) => s.ui.units);
   const busy = useAppState(store, (s) => s.parts.busy);
@@ -80,6 +92,7 @@ function NewParam({ store, part, names, onClose }: { store: AppStore; part: stri
   const [error, setError] = useState<string | null>(null);
   const form = useRef<HTMLFormElement>(null);
   const errorId = useId();
+  const alive = useAlive();
   const k = KINDS.find((x) => x.value === kind)!;
   useEffect(() => {
     form.current?.querySelector("input")?.focus({ preventScroll: true });
@@ -100,7 +113,7 @@ function NewParam({ store, part, names, onClose }: { store: AppStore; part: stri
     void store
       .getState()
       .parts.addParam(part, own, said, kind)
-      .then((why) => (why === null ? onClose() : setError(why)));
+      .then((why) => (!alive.current ? (why === null ? undefined : store.getState().parts.sayNotTaken(part, `${own} was not added`, why)) : why === null ? onClose() : setError(why)));
     return null;
   };
   // Half of one is nothing to save: leaving the page asks.
@@ -177,13 +190,7 @@ function ParamRow({ store, part, param, names }: { store: AppStore; part: string
   const errorId = useId();
   const input = useRef<HTMLInputElement>(null);
   const escaped = useRef(false);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const alive = useAlive();
   /** What was typed; a bare number is in the unit beside it. */
   const typed = text === null ? value : unit !== "" && /^-?[\d.]+$/.test(text.trim()) ? `${text.trim()} ${unit}` : withParams(text.trim(), names);
   const changed = text !== null && typed !== value;
@@ -201,7 +208,8 @@ function ParamRow({ store, part, param, names }: { store: AppStore; part: string
       .getState()
       .parts.setParam(part, param.name, typed)
       .then((why) => {
-        if (!alive.current) return;
+        // The row is gone, with what was typed in it: it is said over the view instead.
+        if (!alive.current) return why === null ? undefined : store.getState().parts.sayNotTaken(part, `${param.name} was not set to ${typed}`, why);
         // What was refused stays typed, beside why.
         setError(why);
         if (why === null) setText(null);
@@ -217,7 +225,7 @@ function ParamRow({ store, part, param, names }: { store: AppStore; part: string
     void store
       .getState()
       .parts.deleteParam(part, param.name)
-      .then((why) => alive.current && setError(why));
+      .then((why) => (alive.current ? setError(why) : why === null ? undefined : store.getState().parts.sayNotTaken(part, `${param.name} was not deleted`, why)));
   };
   useDirtyField({ dirty: () => changed, commit, discard });
   return (

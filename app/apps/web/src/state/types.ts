@@ -291,7 +291,7 @@ export interface PartProblem {
   /** What to do about it. */
   hint: string | null;
   /** The change can be made all the same, leaving features in error. */
-  force?: { title: string; ops: readonly Record<string, unknown>[]; label: string } | undefined;
+  force?: { title: string; ops: readonly Record<string, unknown>[]; label: string; part: string } | undefined;
 }
 
 /** A shape of the open part that is not the saved one: rolled back, or with a change that is being tried. */
@@ -339,6 +339,8 @@ export interface FeatureDialog {
   refused: { would: readonly string[]; force: boolean } | null;
   /** It was accepted while something was missing. */
   pressed?: boolean;
+  /** It is on its way to be written: until the answer it is neither changed nor closed, and it can be left for another part. */
+  saving?: boolean;
 }
 
 /** A dialog that was left open on a part when another came on screen. */
@@ -477,6 +479,8 @@ export interface PartFeatures {
   tellDrafts(): Promise<void>;
   /** One edit of the open part as one step of the history; `force` writes it even if it breaks features. */
   change(title: string, ops: readonly Record<string, unknown>[], label: string, force?: boolean): Promise<boolean>;
+  /** Makes the change `problem` tells of all the same, on the part it was refused of; false when that is not the one on screen. */
+  changeAnyway(): Promise<boolean>;
   /** `after` is a feature's id, or `""` for the start. */
   moveFeature(id: string, after: string): Promise<boolean>;
   suppressFeature(id: string, off: boolean): Promise<boolean>;
@@ -541,6 +545,8 @@ export interface PartsSlice extends PartFeatures, PartSketching {
   /** The session's measurement, or why there is none. Nothing is written. */
   measure(id: string, what: Omit<schema.PartMeasureIn, "part">): Promise<schema.PartMeasureOut | { error: string }>;
   dismissProblem(): void;
+  /** Says over the view that a change of a part was not made ("width was not set to 60 mm"), where the row it was typed in is gone. */
+  sayNotTaken(id: string, what: string, why: string): void;
   /** Each of these is one step of the history; false when it was refused, and `problem` says why. */
   create(name: string): Promise<boolean>;
   duplicate(id: string): Promise<boolean>;

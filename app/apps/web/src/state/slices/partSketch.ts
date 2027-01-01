@@ -12,8 +12,8 @@ import { dist } from "../../pages/parts/sketch/geom.ts";
 import { emptySketch, isDrawn, isShut, rebased, settled, sketchFields, solves, type P2, type SketchFields, type Solved } from "../../pages/parts/sketch/model.ts";
 import { RpcCallError } from "../rpc.ts";
 import type { DragFrame, PartSketching, PartsSlice, SketchMode, SliceCtx } from "../types.ts";
-import { failureText, isNotKept, NOT_KEPT } from "../writeWords.ts";
-import { barIndex, freeName, placeAtBar, type Broken, type ShapeAfter } from "./partFeatures.ts";
+import { failureText, isConflict, isNotKept, NOT_KEPT } from "../writeWords.ts";
+import { barIndex, freeName, placeAtBar, type Broken, type ShapeAfter, type Writing } from "./partFeatures.ts";
 
 export const EMPTY_SKETCHING = { sketch: null, sketches: {}, cancelled: null } as const;
 
@@ -27,16 +27,12 @@ const NOTHING: Solved = { status: "full", freedom: 0, points: {} };
 /** The pointer rests when it has not moved for this long. */
 const REST_MS = 60;
 
-interface Deps {
-  read: () => Promise<void>;
-  wrote: (part: string, out: schema.PartEditOut) => void;
-  /** The part is as this window last wrote it. */
-  isOwn: (doc: PartDoc) => boolean;
+interface Deps extends Writing {
   shapeAfter: ShapeAfter;
   broken: Broken;
 }
 
-export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter, broken }: Deps): Omit<PartSketching, "editPlane"> & { sketchRebuilt(): void; parkSketch(): void } {
+export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter, broken, inTurn, send }: Deps): Omit<PartSketching, "editPlane"> & { sketchRebuilt(): void; parkSketch(): void } {
   const slice = (): PartsSlice => ctx.get().parts;
   /** Which sketch is open, and which of its drawings was asked about last: an answer for another is dropped. */
   let opened = 0;
@@ -52,10 +48,6 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
 
   const patch = (partial: Partial<SketchMode>): void => ctx.patch("parts", (p) => (p.sketch === null ? {} : { sketch: { ...p.sketch, ...partial } }));
 
-  const edit = (doc: PartDoc, ops: readonly Record<string, unknown>[], more: object): Promise<schema.PartEditOut> => {
-    const { client, projectId } = ctx.conn();
-    return client.call("part.edit", { projectId, part: doc.part, ops: ops as unknown as schema.PartOp[], ...more });
-  };
   const saved = (doc: PartDoc, s: SketchMode): boolean => s.feature !== null && doc.features.some((f) => f.id === s.feature);
   /** The op that puts the drawing in the part. */
   const whole = (doc: PartDoc, s: SketchMode, fields: SketchFields): Record<string, unknown> => (saved(doc, s) ? { op: "change_feature", feature: s.feature, set: fields } : { op: "add_feature", name: s.name, ...placeAtBar(doc.features, slice().bar), feature: { kind: "sketch", ...fields } });
@@ -335,6 +327,54 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
     void settle();
   };
 
+  const confirmNow = async (doc: PartDoc, force: boolean): Promise<boolean> => {
+    try {
+      if (held !== null) await putDown();
+      const s = written(doc.part);
+      // The part is another by now, or is closed.
+      if (s === null || slice().doc !== doc) return false;
+      if (s.fields === null || (!isTouched(s) && s.feature !== null)) {
+        close();
+        return true;
+      }
+      const op = whole(doc, s, s.fields);
+      const set = Object.fromEntries(Object.entries(s.fields).filter(([key, v]) => JSON.stringify(v) !== JSON.stringify(s.was?.[key])));
+      const out = await send(doc, [op["op"] === "change_feature" ? { ...op, set } : op], { label: `${op["op"] === "change_feature" ? "Change" : "Draw"} ${s.name}`, ...(force ? { allow_errors: true } : {}) });
+      if (isNotKept(out)) {
+        // The drawing stays, to be made again on the part as it is by then.
+        ctx.patch("parts", { problem: { title: `${s.name} was not saved`, ...NOT_KEPT } });
+        await read();
+        return false;
+      }
+      const made = saved(doc, s) ? s.feature : (out.features?.find((f) => f.change === "added")?.id ?? null);
+      if (!out.applied) {
+        const only = out.refused?.reason === "feature_errors";
+        onWritten(doc.part, { refused: { would: only ? broken(out, doc, made) : [], force: only }, error: { text: only ? "It would leave part of the part broken." : refusalText(out.refused ?? { messages: [out.summary] }, doc).messages.join(" "), hint: null } });
+        return false;
+      }
+      if (slice().sketch?.saving === true) {
+        renew();
+        asks++;
+        ctx.patch("parts", (p) => ({ sketch: null, picks: [], feature: made, ...(p.bar !== null && !saved(doc, s) && made !== null ? { bar: made } : {}) }));
+      } else onWritten(doc.part, null);
+      wrote(doc.part, out);
+      await read();
+      return true;
+    } catch (e) {
+      const met = isConflict(e);
+      if (met) await read();
+      // One that was changed meanwhile is out of date, which says it all.
+      onWritten(doc.part, { error: met && slice().doc?.revision !== doc.revision ? null : { text: failureText(e), hint: null } });
+      return false;
+    } finally {
+      confirming = false;
+      ctx.patch("parts", { busy: false });
+      onWritten(doc.part, { saving: false });
+      const now = slice();
+      if (now.sketch !== null && now.doc !== null) meet(now.doc);
+    }
+  };
+
   return {
     ...EMPTY_SKETCHING,
     newSketch(on): void {
@@ -445,54 +485,13 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
     },
     undoDraw: () => goTo("past"),
     redoDraw: () => goTo("future"),
-    async confirmSketch(force = false): Promise<boolean> {
+    confirmSketch(force = false): Promise<boolean> {
       const { sketch: open, doc, busy } = slice();
-      if (open === null || doc === null || busy || isShut(open)) return false;
+      if (open === null || doc === null || busy || isShut(open)) return Promise.resolve(false);
       ctx.patch("parts", { busy: true });
       patch({ error: null, saving: true });
       confirming = true;
-      try {
-        if (held !== null) await putDown();
-        const s = written(doc.part);
-        // The part is another by now, or is closed.
-        if (s === null || slice().doc !== doc) return false;
-        if (s.fields === null || (!isTouched(s) && s.feature !== null)) {
-          close();
-          return true;
-        }
-        const op = whole(doc, s, s.fields);
-        const set = Object.fromEntries(Object.entries(s.fields).filter(([key, v]) => JSON.stringify(v) !== JSON.stringify(s.was?.[key])));
-        const out = await edit(doc, [op["op"] === "change_feature" ? { ...op, set } : op], { label: `${op["op"] === "change_feature" ? "Change" : "Draw"} ${s.name}`, ...(force ? { allow_errors: true } : {}) });
-        if (isNotKept(out)) {
-          // The drawing stays, to be made again on the part as it is by then.
-          ctx.patch("parts", { problem: { title: `${s.name} was not saved`, ...NOT_KEPT } });
-          await read();
-          return false;
-        }
-        const made = saved(doc, s) ? s.feature : (out.features?.find((f) => f.change === "added")?.id ?? null);
-        if (!out.applied) {
-          const only = out.refused?.reason === "feature_errors";
-          onWritten(doc.part, { refused: { would: only ? broken(out, doc, made) : [], force: only }, error: { text: only ? "It would leave part of the part broken." : refusalText(out.refused ?? { messages: [out.summary] }, doc).messages.join(" "), hint: null } });
-          return false;
-        }
-        if (slice().sketch?.saving === true) {
-          renew();
-          asks++;
-          ctx.patch("parts", (p) => ({ sketch: null, picks: [], feature: made, ...(p.bar !== null && !saved(doc, s) && made !== null ? { bar: made } : {}) }));
-        } else onWritten(doc.part, null);
-        wrote(doc.part, out);
-        await read();
-        return true;
-      } catch (e) {
-        onWritten(doc.part, { error: { text: failureText(e), hint: null } });
-        return false;
-      } finally {
-        confirming = false;
-        ctx.patch("parts", { busy: false });
-        onWritten(doc.part, { saving: false });
-        const now = slice();
-        if (now.sketch !== null && now.doc !== null) meet(now.doc);
-      }
+      return inTurn(() => confirmNow(doc, force), (written) => (written ? null : `${open.name} was not saved.`));
     },
     cancelSketch(): void {
       const s = slice().sketch;

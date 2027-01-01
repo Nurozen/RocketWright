@@ -244,7 +244,7 @@ describe("editing", () => {
     const store = await partsStore(client);
     await slice(store).refresh();
     expect(await slice(store).setParam("plate", "width", "54 mm")).toBeNull();
-    expect(edits()).toEqual([{ projectId: "p", part: "plate", ops: [{ op: "set_param", name: "width", value: "54 mm" }], label: "Set width to 54 mm" }]);
+    expect(edits()).toEqual([{ projectId: "p", part: "plate", ops: [{ op: "set_param", name: "width", value: "54 mm" }], label: "Set width to 54 mm", if_revision: "r1" }]);
     world.edit = () => refused(["`params.nope` is not a parameter"]);
     expect(await slice(store).setParam("plate", "width", "= params.nope")).toBe("`params.nope` is not a parameter");
     // The row says it; no banner does.

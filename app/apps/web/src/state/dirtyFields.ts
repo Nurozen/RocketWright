@@ -39,8 +39,13 @@ export function windowLostFocus(): boolean {
 }
 
 const fields = new Set<DirtyField>();
-/** Writes on their way; each resolves to why it failed, or null. */
-const writes = new Set<Promise<string | null>>();
+/**
+ * Writes on their way; each resolves to why it failed, or null. True for one
+ * that the page which started it has to be there for: a custom part's edits
+ * are kept by the store, with why one was refused, so only leaving the
+ * project or moving its history waits for those.
+ */
+const writes = new Map<Promise<string | null>, boolean>();
 /** Told when a field comes or goes and when a write lands. */
 const listeners = new Set<() => void>();
 
@@ -69,13 +74,13 @@ export function useDirtyField(field: DirtyField): void {
   useEffect(() => registerDirtyField({ dirty: () => latest.current.dirty(), commit: () => latest.current.commit(), discard: () => latest.current.discard?.() }), []);
 }
 
-/** Lets a flush wait for `write`. `failure` turns its result into the reason it did not save. */
-export function trackWrite<T>(write: Promise<T>, failure?: (result: T) => string | null): Promise<T> {
+/** Lets a flush wait for `write`. `failure` turns its result into the reason it did not save. `onPage` is false for a write a page change need not wait for. */
+export function trackWrite<T>(write: Promise<T>, failure?: (result: T) => string | null, onPage = true): Promise<T> {
   const settled: Promise<string | null> = write.then(
     (result) => failure?.(result) ?? null,
     (e: unknown) => (e instanceof Error ? e.message : String(e)),
   );
-  writes.add(settled);
+  writes.set(settled, onPage);
   void settled.finally(() => {
     writes.delete(settled);
     changed();
@@ -83,18 +88,21 @@ export function trackWrite<T>(write: Promise<T>, failure?: (result: T) => string
   return write;
 }
 
-/** True while any field write started by a blur or a flush is still on its way. */
-export function writesPending(): boolean {
-  return writes.size > 0;
+export type WriteScope = "page" | "project";
+const pending = (of: WriteScope): Promise<string | null>[] => [...writes].flatMap(([p, onPage]) => (onPage || of === "project" ? [p] : []));
+
+/** True while a tracked write is still on its way. */
+export function writesPending(of: WriteScope = "project"): boolean {
+  return pending(of).length > 0;
 }
 
-/** Waits for every tracked write; resolves to why any failed. */
-export async function settleWrites(): Promise<string[]> {
+/** Waits for the tracked writes; resolves to why any failed. */
+export async function settleWrites(of: WriteScope = "project"): Promise<string[]> {
   const problems: string[] = [];
   // A write that lands can start another (a field's commit settling an open draft). A write stays
   // listed until it answers (`trackWrite` removes it), so a page change during this wait still sees it.
   const seen = new Set<Promise<string | null>>();
-  for (let batch = [...writes]; batch.length > 0; batch = [...writes].filter((p) => !seen.has(p))) {
+  for (let batch = pending(of); batch.length > 0; batch = pending(of).filter((p) => !seen.has(p))) {
     for (const p of batch) seen.add(p);
     for (const problem of await Promise.all(batch)) if (problem !== null) problems.push(problem);
   }
