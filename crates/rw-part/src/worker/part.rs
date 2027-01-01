@@ -121,6 +121,17 @@ pub struct PartBuilt {
     pub named: Vec<Named>,
 }
 
+impl PartBuilt {
+    /// The warning on a part that no kernel built ([`PartBuilt::is_made_up`]).
+    pub const MADE_UP: &str = "this part was not built: a stand-in made its numbers up";
+
+    /// Whether the tests' stand-in made it. It says nothing then of what a kernel
+    /// makes of the part, whatever pin the worker named.
+    pub fn is_made_up(&self) -> bool {
+        self.warnings.iter().any(|w| w.message == Self::MADE_UP)
+    }
+}
+
 /// One body in numbers, as [`PartSummary`] has them for the whole part.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BodyReport {

@@ -171,6 +171,8 @@ impl CadService for Fake {
             Act::Answer(mut built) | Act::Slow(_, mut built) => {
                 let mut payload = double::payload(&built);
                 built.summary.volume *= self.scale;
+                // This one plays a kernel.
+                built.warnings.retain(|w| w.message != PartBuilt::MADE_UP);
                 if let Some(f) = &*self.rework.lock().unwrap() {
                     f(&b, &mut built, &mut payload);
                 }

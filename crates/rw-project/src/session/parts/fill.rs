@@ -230,6 +230,10 @@ impl Comparison {
     /// [`Comparison::run`] of what is in the cache, `None` when nothing is.
     fn known(&self) -> Option<Option<Rebuilt>> {
         if let Some(b) = self.cache.get(&self.request.key) {
+            if b.is_made_up() {
+                // No kernel made it: it is no reason to doubt what one did.
+                return Some(None);
+            }
             return Some(self.compared(&b, self.cad.kernel_pin()));
         }
         // The part it was is still in the project, and may be in the rocket:
