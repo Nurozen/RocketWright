@@ -42,8 +42,14 @@ export interface About {
 
 const THINGS: Record<string, [string, string]> = { face: ["face", "faces"], edge: ["edge", "edges"], vertex: ["corner", "corners"], body: ["body", "bodies"] };
 
+/** What is wrong with an expression, as the one who typed it would say it. */
+const ofExpression = (s: string): string =>
+  s
+    .replace(/^[`“]?(?:params\.)?([\w.]+)[`”]? is not a ref\.?$/, (_, name: string) => `there is no parameter ${name}`)
+    .replace(/^cannot (add|subtract) a (\w+) and a dimensionless\.?$/, (_, what: string, kind: string) => `the number to ${what} needs a unit, as the ${kind} has one`);
+
 export const sentence = (s: string): string => {
-  const t = s.trim();
+  const t = ofExpression(s.trim());
   return t === "" ? "" : `${t.charAt(0).toUpperCase()}${t.slice(1)}${/[.!?]$/.test(t) ? "" : "."}`;
 };
 

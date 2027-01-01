@@ -7,6 +7,7 @@ import { begin, type DrawOptions } from "./draw.ts";
 import { geometryOf, type Geometry } from "./geom.ts";
 import { Draft, solves, toggleConstruction, withItem, without, type Entity, type P2, type SketchFields } from "./model.ts";
 import { refKey, type Ref } from "../featureForm.ts";
+import { sentence } from "../featureText.ts";
 import type { SketchUi, Wording } from "./sketchUi.ts";
 import { FORMS, isDrawTool, newForm, toolOf, type SketchTool } from "./tools.ts";
 import { sizeText } from "./values.ts";
@@ -172,10 +173,7 @@ async function size(d: Deck, id: string | null, dimension: NewDimension, typed: 
 }
 
 /** The session names the field first; the person is looking at it. */
-export const plainWhy = (why: string): string => {
-  const text = why.replace(/^(?:[a-z_]+\/)*\w+(?:\/\w+)*: /, "").replaceAll("`", "");
-  return `${text.charAt(0).toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
-};
+export const plainWhy = (why: string): string => sentence(why.replace(/^(?:[a-z_]+\/)*\w+(?:\/\w+)*: /, "").replaceAll("`", ""));
 
 /** A dimension that only shows what it measures. */
 export async function showSize(d: Deck, id: string | null, dimension: NewDimension, offset: P2 | null): Promise<void> {

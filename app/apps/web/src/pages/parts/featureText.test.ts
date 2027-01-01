@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explain, lostText, refusalText, tightText } from "./featureText.ts";
+import { explain, lostText, refusalText, sentence, tightText } from "./featureText.ts";
 import { plate } from "./fixtures.ts";
 
 const TOO_LARGE = {
@@ -72,5 +72,12 @@ describe("why a feature failed", () => {
     );
     expect(said("the loop of a1, a2, a3, a4, a5 crosses itself")).toBe("“Outline” has no closed outline: the outline of 5 curves crosses itself.");
     expect(said("nothing in it goes round")).toBe("“Outline” has no closed outline.");
+  });
+
+  it("says what is wrong with an expression without the words of its grammar", () => {
+    expect(sentence("`sled_lenght` is not a ref")).toBe("There is no parameter sled_lenght.");
+    expect(explain({ message: "`params.a.b` is not a ref" }, { fields: {} }).text).toBe("There is no parameter a.b.");
+    expect(sentence("cannot subtract a length and a dimensionless")).toBe("The number to subtract needs a unit, as the length has one.");
+    expect(sentence("cannot add a length and a mass")).toBe("Cannot add a length and a mass.");
   });
 });
