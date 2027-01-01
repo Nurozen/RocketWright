@@ -24,7 +24,7 @@ import { wirePane } from "../embed/wiring.ts";
 import type { PaneBridge } from "../embed/bridge.ts";
 import { EmbedPane } from "../embed/EmbedPane.tsx";
 import { StartChatPrompt } from "../embed/StartChatPrompt.tsx";
-import { partsLost, RestoreDialog, Snapshots, useProjectCopies } from "./Snapshots.tsx";
+import { type Losing, losingTo, RestoreDialog, Snapshots, useProjectCopies } from "./Snapshots.tsx";
 import { defaultCompare, versionLabel } from "../pages/compare/model.ts";
 import { deleteAlso, deleteKeyTarget, isPartDeleteKey, overlayOpen } from "../pages/assembly/partOps.ts";
 import { PartDialogs } from "../pages/assembly/PartActions.tsx";
@@ -71,6 +71,8 @@ export interface ConnectedShellProps {
   onSwitchProject?: (projectId: string) => void;
   /** A shell action failed; given the window's banner rather than the pane's error line. */
   onError?: ((message: string) => void) | undefined;
+  /** What writes said of files, for the window's banner. */
+  onFileNotes?: ((notes: readonly string[]) => void) | undefined;
   /** Recents and the project commands; `AppRoot` owns both. */
   projectMenu?: ProjectMenuModel | undefined;
   /** Filled while mounted: the native menu commands that act on this project's shell. */
@@ -134,7 +136,7 @@ const chipOf = (v: ViewId): ViewChip => (v[0]!.toUpperCase() + v.slice(1)) as Vi
 const sketching = (s: { ui: { page: PageId }; parts: { sketch: unknown } }): boolean => s.ui.page === "parts" && s.parts.sketch !== null;
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function ConnectedShell({ store, client = null, renderPage, renderCompare, toolbarControls, pageSlots, now = Date.now, onPaneBridge, onSwitchProject, onError, projectMenu, commandsRef, onOpenHelp, onOpenSettings }: ConnectedShellProps) {
+export function ConnectedShell({ store, client = null, renderPage, renderCompare, toolbarControls, pageSlots, now = Date.now, onPaneBridge, onSwitchProject, onError, onFileNotes, projectMenu, commandsRef, onOpenHelp, onOpenSettings }: ConnectedShellProps) {
   const s = useAppState(store, (x) => x);
   const [clock, setClock] = useState(now());
   const [checking, setChecking] = useState(false);
@@ -144,7 +146,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
   const [reverting, setReverting] = useState(false);
   /** The step the Tag dialog names, captured on open so later steps cannot change its target. */
   const [tagging, setTagging] = useState<string | null>(null);
-  const [losing, setLosing] = useState<{ id: string; parts: readonly string[] } | null>(null);
+  const [losing, setLosing] = useState<(Losing & { id: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lastDesign, setLastDesign] = useState<DesignTab>("assembly");
 
@@ -156,6 +158,12 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
     },
     [onError],
   );
+  const { fileNotes } = s.ui;
+  useEffect(() => {
+    if (fileNotes.length === 0 || onFileNotes === undefined) return;
+    onFileNotes(fileNotes);
+    store.getState().ui.toldFileNotes();
+  }, [store, fileNotes, onFileNotes]);
   useEffect(() => {
     const t = setInterval(() => setClock(now()), 30_000);
     return () => clearInterval(t);
@@ -228,14 +236,14 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
           const version = target();
           if (version === null) return;
           // The next click can come before the push that shows this one.
-          store.getState().draft.noteLanded(await client.call("history.restore", { projectId, version }));
+          store.getState().draft.noteLanded(await client.call("history.restore", { projectId, version }), true);
           store.getState().ui.setCompare(null);
         })
         .finally(() => setReverting(false)),
     );
   };
   const { copies, read: readCopies } = useProjectCopies(client, projectId, s.project.snapshot?.history.steps.at(-1)?.seq ?? null);
-  /** `agreed`: the person was told which parts it deletes. The session asks agents that, and not a window. */
+  /** `agreed`: the person was told which parts it deletes and which library files it replaces. The session asks agents that, and not a window. */
   const restoreCopy = (id: string, agreed = false): void => {
     if (client === null || projectId === null || reverting) return;
     setReverting(true);
@@ -243,12 +251,12 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       settleForHistory(store, "revert")
         .then(async (go) => {
           if (!go) return;
-          const losing = agreed ? [] : await partsLost(client, projectId, id);
-          if (losing.length > 0) {
-            setLosing({ id, parts: losing });
+          const losing = agreed ? null : await losingTo(client, projectId, id);
+          if (losing !== null && losing.parts.length + losing.library.length > 0) {
+            setLosing({ id, ...losing });
             return;
           }
-          store.getState().draft.noteLanded(await client.call("snapshot.restore", { projectId, id }));
+          store.getState().draft.noteLanded(await client.call("snapshot.restore", { projectId, id }), true);
           store.getState().ui.setCompare(null);
         })
         .finally(() => setReverting(false)),
@@ -470,6 +478,7 @@ export function ConnectedShell({ store, client = null, renderPage, renderCompare
       {losing !== null && (
         <RestoreDialog
           parts={losing.parts}
+          library={losing.library}
           onRestore={() => {
             setLosing(null);
             restoreCopy(losing.id, true);

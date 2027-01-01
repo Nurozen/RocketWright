@@ -130,6 +130,12 @@ function itemList(items: readonly string[]): string {
   return items.length > MAX_NOTICE_ITEMS ? `${shown}, and ${items.length - MAX_NOTICE_ITEMS} more` : shown;
 }
 
+/** What the person is told of files that a write replaced or left alone. */
+export function fileNotice(notes: readonly string[]): Notice {
+  const shown = notes.slice(0, MAX_NOTICE_ITEMS).join(" ");
+  return { tone: "warning", text: notes.length > MAX_NOTICE_ITEMS ? `${shown} And ${notes.length - MAX_NOTICE_ITEMS} more.` : shown };
+}
+
 /** What the person is told after an import, warnings from the file included. */
 export function importedNotice(fileName: string, out: Pick<schema.ImportOut, "diagnostics">): Notice {
   const warnings = (out.diagnostics ?? []).map((d) => d.message);

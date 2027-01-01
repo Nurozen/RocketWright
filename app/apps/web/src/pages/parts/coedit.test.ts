@@ -28,6 +28,12 @@ describe("whose a feature is", () => {
     expect(marks(step(1, "ui"), made, step(3, "ui", did({ id: "f5", name: "", change: "changed" }, { id: "f4", name: "", change: "moved" })))).toEqual({ f4: "changed" });
   });
 
+  it("stays as it was after an undo over what only the engine had done, a step with no files", () => {
+    const made = step(2, "mcp", did({ id: "f5", name: "", change: "added" }));
+    const back = step(4, "ui", { tool: "history_restore", title: "Restore step:2", files: [] });
+    expect(marks(step(1, "ui"), made, step(3, "ui", { files: [{ path: "parts.lock", status: "M" }] }), back)).toEqual({ f5: "made" });
+  });
+
   it("does not count another part's steps, nor a fill", () => {
     expect(marks(step(1, "ui"), step(2, "mcp", { files: [{ path: "parts/ring.part.toml", status: "A" }] }), step(3, "watcher", { kind: "fill" }))).toEqual({});
     expect(marks(step(1, "mcp"), step(2, "ui", { kind: "fill" }))).toEqual({ f1: "made", f4: "made", f5: "made" });

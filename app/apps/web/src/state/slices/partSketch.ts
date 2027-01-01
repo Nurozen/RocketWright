@@ -12,6 +12,7 @@ import { dist } from "../../pages/parts/sketch/geom.ts";
 import { emptySketch, isDrawn, rebased, settled, sketchFields, solves, type P2, type SketchFields, type Solved } from "../../pages/parts/sketch/model.ts";
 import { RpcCallError } from "../rpc.ts";
 import type { DragFrame, PartSketching, PartsSlice, SketchMode, SliceCtx } from "../types.ts";
+import { failureText, isNotKept, NOT_KEPT } from "../writeWords.ts";
 import { barIndex, freeName, placeAtBar, type Broken, type ShapeAfter } from "./partFeatures.ts";
 
 export const EMPTY_SKETCHING = { sketch: null, sketches: {}, cancelled: null } as const;
@@ -435,6 +436,12 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
         const set = Object.fromEntries(Object.entries(s.fields).filter(([key, v]) => JSON.stringify(v) !== JSON.stringify(s.was?.[key])));
         const out = await edit(doc, [op["op"] === "change_feature" ? { ...op, set } : op], { label: `${op["op"] === "change_feature" ? "Change" : "Draw"} ${s.name}`, ...(force ? { allow_errors: true } : {}) });
         if (n !== opened) return false;
+        if (isNotKept(out)) {
+          // The drawing stays, to be made again on the part as it is by then.
+          ctx.patch("parts", { problem: { title: `${s.name} was not saved`, ...NOT_KEPT } });
+          await read();
+          return false;
+        }
         const made = saved(doc, s) ? s.feature : (out.features?.find((f) => f.change === "added")?.id ?? null);
         if (!out.applied) {
           const only = out.refused?.reason === "feature_errors";
@@ -448,7 +455,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
         await read();
         return true;
       } catch (e) {
-        if (n === opened) patch({ error: { text: message(e), hint: null } });
+        if (n === opened) patch({ error: { text: failureText(e), hint: null } });
         return false;
       } finally {
         confirming = false;

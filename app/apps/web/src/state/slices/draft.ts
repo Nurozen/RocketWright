@@ -6,6 +6,7 @@
 import type { CheckReport, EvaluatedModel, MutationOut, PatchOp, schema } from "@rw/contracts";
 import { createMutate, createRemoveComponent, mirrorHash, noteLanded } from "../mutate.ts";
 import type { DeepReadonly, DraftSlice, DraftSolids, Landed, SliceCtx } from "../types.ts";
+import { failureText } from "../writeWords.ts";
 
 /**
  * A later `replace` supersedes an earlier `replace` or `add` on the same path
@@ -80,7 +81,7 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
         landed(d.ops, out);
         return out;
       } catch (e) {
-        if (my === gen) ctx.patch("draft", { pending: false, error: e instanceof Error ? e.message : String(e) });
+        if (my === gen) ctx.patch("draft", { pending: false, error: failureText(e) });
         throw e;
       } finally {
         ctx.draftWriting = false;
@@ -145,8 +146,8 @@ export function createDraftSlice(ctx: SliceCtx): DraftSlice {
       return queued;
     },
 
-    noteLanded(out: Landed): void {
-      noteLanded(ctx, out);
+    noteLanded(out: Landed, restored = false): void {
+      noteLanded(ctx, out, restored);
     },
 
     stepDue(): number | null {

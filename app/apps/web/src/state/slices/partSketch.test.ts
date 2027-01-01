@@ -326,6 +326,21 @@ describe("the open sketch", () => {
     expect(Object.keys(last.ops[0]!.set)).toEqual(["entities"]);
   });
 
+  it("stays, to be made again, when another program saved the part's file in the same moment", async () => {
+    const { parts, part } = await open({
+      edit: () => {
+        part.edit({ ops: [{ op: "rename_feature", feature: "f4", name: "Base" }], label: "Rename" });
+        return { applied: false, summary: "", model_hash: "h2" };
+      },
+    });
+    parts().newSketch({ plane: "xy" });
+    await parts().draw(withLine(parts().sketch!.fields!, [0, 0], [5, 0]));
+    const drawn = parts().sketch!.fields;
+    expect(await parts().confirmSketch()).toBe(false);
+    expect(parts().problem).toMatchObject({ title: "Sketch 1 was not saved", messages: [expect.stringContaining("Another program saved")] });
+    expect(parts().sketch).toMatchObject({ stale: true, fields: drawn });
+  });
+
   it("is left alone on another tab, and is there again with what was drawn", async () => {
     const { parts } = await open();
     parts().editSketch("f1");

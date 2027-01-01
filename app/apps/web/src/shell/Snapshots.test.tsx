@@ -15,7 +15,7 @@ const COPIES = [
   { id: "c1", ts: "2026-12-30T10:00:00Z", thread: "t1", step: null },
 ];
 
-async function setup(list: () => Promise<unknown>, files: readonly { path: string; status: string }[] = []) {
+async function setup(list: () => Promise<unknown>, files: readonly { path: string; status: string }[] = [], warnings: readonly string[] = []) {
   const store = createAppStore();
   const snapshot = new MockRpc().snapshot();
   const step = (seq: number, title: string) => ({ seq, id: `s${seq}`, title, tool: "model_patch", origin: "ui", ts: "2026-12-30T09:00:00Z", files: [] });
@@ -26,13 +26,14 @@ async function setup(list: () => Promise<unknown>, files: readonly { path: strin
   const client = {
     call: (method: string, params: unknown) => {
       sent.push({ method, params });
-      return method === "snapshot.list" ? list() : Promise.resolve({ files, parts: [{ id: "ring", name: "Ring" }] });
+      return method === "snapshot.list" ? list() : Promise.resolve({ files, parts: [{ id: "ring", name: "Ring" }], ...(method.endsWith(".restore") && (params as { dry_run?: boolean }).dry_run !== true ? { model_hash: "h9", warnings } : {}) });
     },
     on: () => () => undefined,
   } as unknown as RpcLike;
   const onError = vi.fn<(message: string) => void>();
-  await renderInto(<ConnectedShell store={store} client={client} onError={onError} />);
-  return { show, onError, of: (method: string) => sent.filter((s) => s.method === method).map((s) => s.params) };
+  const onFileNotes = vi.fn<(notes: readonly string[]) => void>();
+  await renderInto(<ConnectedShell store={store} client={client} onError={onError} onFileNotes={onFileNotes} />);
+  return { show, onError, onFileNotes, of: (method: string) => sent.filter((s) => s.method === method).map((s) => s.params) };
 }
 const click = (el: Element | null) => act(async () => (el as HTMLElement).click());
 
@@ -69,6 +70,26 @@ describe("snapshots", () => {
     await ask();
     await click(q("snapshot-restore.confirm"));
     await vi.waitFor(() => expect(restored()).toEqual([{ projectId: "p", id: "c2" }]));
+  });
+
+  it("ask before a restore replaces library files, which Undo does not bring back, and pass on what it says of files", async () => {
+    const { of, onFileNotes } = await setup(
+      () => Promise.resolve({ snapshots: COPIES }),
+      [
+        { path: "lib/materials/print.rw.toml", status: "M" },
+        { path: "lib/motors/new.eng", status: "A" },
+      ],
+      ["lib/materials/print.rw.toml is replaced, and undo does not bring library files back; what was in it is kept in `.rw/conflicts/t/lib/materials/print.rw.toml`"],
+    );
+    await click(q("history.snapshots"));
+    await click(qa("history.snapshot.restore")[0]!);
+    await vi.waitFor(() => expect(q("snapshot-restore")).not.toBeNull());
+    expect(q("snapshot-restore")!.textContent).toContain("Replace a library file?");
+    expect(q("snapshot-restore.library")!.textContent).toMatch(/^lib\/materials\/print\.rw\.toml is replaced .* Undo does not bring library files back/);
+    expect(q("snapshot-restore.confirm")!.textContent).toBe("Restore");
+    await click(q("snapshot-restore.confirm"));
+    await vi.waitFor(() => expect(onFileNotes).toHaveBeenCalledWith(["`lib/materials/print.rw.toml` is replaced, and undo does not bring library files back; what was in it is kept in `.rw/conflicts/t/lib/materials/print.rw.toml`."]));
+    expect(of("snapshot.restore")).toHaveLength(2);
   });
 
   it("are asked for again with each step, and closed by Escape", async () => {

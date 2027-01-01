@@ -2,6 +2,7 @@
 import type { schema } from "@rw/contracts";
 import { describe, expect, it } from "vitest";
 import { entry, fakeSession, partsStore, plate, refused, took } from "../../pages/parts/fixtures.ts";
+import { RpcCallError } from "../rpc.ts";
 import type { AppStore } from "../store.ts";
 
 /** A project whose list and documents the edits change. */
@@ -204,6 +205,38 @@ describe("editing", () => {
     world.edit = () => took();
     expect(await slice(store).rename("plate", "Lid")).toBe(true);
     expect(slice(store).problem).toBeNull();
+  });
+
+  it("does not take an edit for written that another program's save came before, and reads the part again", async () => {
+    const { client, world, sent } = project();
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    world.edit = () => ({ applied: false, summary: "parts/plate.part.toml was saved by another program while this was written. Read the part again (part_get) and send the edit once more.", step: "step:4", model_hash: "h2" });
+    const lists = () => sent.filter((s) => s.method === "part.list").length;
+    const before = lists();
+    expect(await slice(store).rename("plate", "Lid")).toBe(false);
+    expect(slice(store).problem).toEqual({ title: "The part was not renamed", messages: [expect.stringContaining("Another program saved the part's file")], hint: "Look at the part as it is now, and make the change again." });
+    expect(await slice(store).setParam("plate", "width", "54 mm")).toContain("Another program saved");
+    expect(lists()).toBe(before + 2);
+    // Nor is the feature's change, which goes by another way.
+    expect(await slice(store).renameFeature("f4", "Base")).toBe(false);
+    expect(slice(store).problem).toMatchObject({ title: "The feature was not renamed", messages: [expect.stringContaining("Another program saved")] });
+  });
+
+  it("says of a file with mistakes in it which it is, what they are, and what waits for it", async () => {
+    const { client, world } = project();
+    const store = await partsStore(client);
+    await slice(store).refresh();
+    world.edit = () => {
+      throw new RpcCallError("api_error", "parts/plate.part.toml has errors, so it cannot be changed; nothing is written", { code: "invalid_input", message: "", hint: "mend the file; project_validate lists what is wrong and where", diagnostics: [{ code: "RW-E001", severity: "error", message: "expected a name", line: 4 }] });
+    };
+    expect(await slice(store).rename("plate", "Lid")).toBe(false);
+    expect(slice(store).problem).toEqual({ title: "The part was not renamed", messages: ["`parts/plate.part.toml` has errors, so it cannot be changed.", "Line 4: expected a name."], hint: expect.stringContaining("Mend the file") });
+    world.edit = () => {
+      throw new RpcCallError("api_error", "`parts/plate.part.toml` was changed on disk and is not read yet, because `sims.toml` has errors; nothing is written", { code: "conflict", message: "", hint: "mend `sims.toml` first (project_validate lists what is wrong and where), then read the project again" });
+    };
+    expect(await slice(store).rename("plate", "Lid")).toBe(false);
+    expect(slice(store).problem).toMatchObject({ messages: ["`parts/plate.part.toml` was changed on disk and is not read yet, because `sims.toml` has errors. Nothing was written."], hint: "Mend `sims.toml` first." });
   });
 
   it("changes a parameter, and hands back why a value was not taken", async () => {

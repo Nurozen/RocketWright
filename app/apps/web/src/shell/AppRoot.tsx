@@ -292,6 +292,7 @@ export function AppRoot({ url, requestedProjectId, initialPage, pageForced = fal
         onProjectInfo={onProjectInfo}
         onSidecarState={setSidecar}
         onError={report}
+        onFileNotes={actions.tellFiles}
         projectMenu={actions.menu}
         surfaceRef={surfaceRef}
         commandsRef={surfaceCommands}

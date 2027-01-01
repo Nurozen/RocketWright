@@ -66,6 +66,7 @@ export interface ProjectSurfaceProps {
   onSidecarState?: ((state: SidecarState | null) => void) | undefined;
   /** A shell action failed: `AppRoot` shows it on the dismissible banner. */
   onError?: ((message: string) => void) | undefined;
+  onFileNotes?: ((notes: readonly string[]) => void) | undefined;
   projectMenu?: ProjectMenuModel | undefined;
   /** Filled while this surface is mounted: what `AppRoot` needs before it can leave the project. */
   surfaceRef?: RefObject<SurfaceHandle | null> | undefined;
@@ -86,7 +87,7 @@ export interface ProjectSurfaceProps {
 
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined, exportParts, partsWorkspace = true }: ProjectSurfaceProps) {
+export function ProjectSurface({ client, projectId, initialPage, runSource, httpBase, onPageChange, onOpenFailed, onSwitchProject, onProjectInfo, onSidecarState, onError, onFileNotes, projectMenu, surfaceRef, commandsRef, onOpenHelp, initialView, onViewOptions, onOpenSettings, host = undefined, exportParts, partsWorkspace = true }: ProjectSurfaceProps) {
   const [store] = useState(() => {
     const st = createAppStore();
     st.getState().ui.navigate(initialPage);
@@ -281,7 +282,7 @@ export function ProjectSurface({ client, projectId, initialPage, runSource, http
   const quickExport: QuickExportDeps = useMemo(() => ({ client, writeParts, refusal: exportRefusal }), [client, writeParts, exportRefusal]);
   return (
     <QuickExportContext.Provider value={quickExport}>
-      <ConnectedShell store={store} client={client} renderPage={renderPage} renderCompare={renderCompare} pageSlots={pageSlots} onSwitchProject={onSwitchProject} onError={onError} projectMenu={projectMenu} commandsRef={commandsRef} onOpenHelp={onOpenHelp} onOpenSettings={onOpenSettings} />
+      <ConnectedShell store={store} client={client} renderPage={renderPage} renderCompare={renderCompare} pageSlots={pageSlots} onSwitchProject={onSwitchProject} onError={onError} onFileNotes={onFileNotes} projectMenu={projectMenu} commandsRef={commandsRef} onOpenHelp={onOpenHelp} onOpenSettings={onOpenSettings} />
       <ThumbnailBaker store={store} glbDeps={glbDeps} />
     </QuickExportContext.Provider>
   );

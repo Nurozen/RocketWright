@@ -127,8 +127,25 @@ describe("draft.mutate", () => {
 
 describe("noteLanded", () => {
   it("leaves nothing to wait for when the push beat the answer", () => {
-    const ctx = { landed: { from: "a", to: "b", through: [] }, get: () => ({ project: { snapshot: { evaluated: { model_hash: "h" } } } }) } as unknown as Pick<SliceCtx, "get" | "landed" | "landedStep">;
+    const ctx = { landed: { from: "a", to: "b", through: [] }, get: () => ({ project: { snapshot: { evaluated: { model_hash: "h" } } } }) } as unknown as Pick<SliceCtx, "get" | "patch" | "landed" | "landedStep">;
     noteLanded(ctx, { model_hash: "h" });
     expect(ctx.landed).toBeNull();
+  });
+
+  it("keeps what is said of files for the window, and of a restore all that is said", () => {
+    const store = createAppStore();
+    const { draft, ui } = store.getState();
+    const unbuilt = "not built yet: `sled`; this part has no volume, mass or box until the CAD worker has built what changed";
+    draft.noteLanded({ model_hash: "h", warnings: [unbuilt] });
+    expect(store.getState().ui.fileNotes).toEqual([]);
+    draft.noteLanded({ model_hash: "h", warnings: [unbuilt, "parts/sled.part.toml was changed by another program during a commit and is left as that program wrote it (a copy is in `.rw/conflicts/t/parts/sled.part.toml`); the committed text is in the history"] });
+    expect(store.getState().ui.fileNotes).toEqual(["`parts/sled.part.toml` was saved by another program in the same moment and is left as that program wrote it: a copy is in `.rw/conflicts/t/parts/sled.part.toml`. The change made here is in the design history."]);
+    ui.toldFileNotes();
+    draft.noteLanded({ model_hash: "h", warnings: [unbuilt, "sims.toml had errors and is replaced; what was in it is kept in `.rw/conflicts/t/sims.toml`", "no file is changed: what that version has otherwise, the engine works out again"] }, true);
+    expect(store.getState().ui.fileNotes).toEqual([
+      "Not built yet: `sled`; this part has no volume, mass or box until the CAD worker has built what changed.",
+      "`sims.toml` had errors and is replaced; what was in it is kept in `.rw/conflicts/t/sims.toml`.",
+      "No file changed: that version differs only in what the engine works out by itself.",
+    ]);
   });
 });

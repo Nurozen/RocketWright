@@ -112,7 +112,7 @@ export function ComparePage({ store, client, glbDeps }: ComparePageProps) {
     client
       .call("history.restore", { projectId, version: sel.old })
       .then((out) => {
-        store.getState().draft.noteLanded(out);
+        store.getState().draft.noteLanded(out, true);
         close();
       })
       .catch((e: unknown) => setError(message(e)))

@@ -15,6 +15,7 @@ import { topoKey } from "../../viewport/topo.ts";
 import { trackWrite } from "../dirtyFields.ts";
 import { noteLanded } from "../mutate.ts";
 import type { PartsSlice, SliceCtx } from "../types.ts";
+import { callFailure, failureText, isNotKept, NOT_KEPT } from "../writeWords.ts";
 import { createPartFeatures, EMPTY_FEATURES } from "./partFeatures.ts";
 import { createPartSketch, EMPTY_SKETCHING } from "./partSketch.ts";
 
@@ -180,6 +181,11 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     ctx.patch("parts", { busy: true, problem: null });
     try {
       const out = await client.call("part.edit", { projectId, ...args });
+      if (isNotKept(out)) {
+        ctx.patch("parts", { problem: { title, ...NOT_KEPT } });
+        await read();
+        return false;
+      }
       if (!out.applied) {
         ctx.patch("parts", { problem: { title, messages: out.refused?.messages ?? [out.summary], hint: out.refused?.hint ?? null } });
         return false;
@@ -188,7 +194,7 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
       await read(open);
       return true;
     } catch (e) {
-      ctx.patch("parts", { problem: { title, messages: [message(e)], hint: null } });
+      ctx.patch("parts", { problem: { title, ...callFailure(e) } });
       return false;
     } finally {
       ctx.patch("parts", { busy: false });
@@ -212,11 +218,15 @@ export function createPartsSlice(ctx: SliceCtx): PartsSlice {
     const write = client
       .call("part.edit", { projectId, part, ops: [op], label })
       .then(async (out) => {
+        if (isNotKept(out)) {
+          await read();
+          return NOT_KEPT.messages[0]!;
+        }
         if (!out.applied) return out.refused?.messages.join(" ") ?? out.summary;
         wrote(part, out);
         await read();
         return null;
-      }, message)
+      }, failureText)
       .finally(() => ctx.patch("parts", { busy: false }));
     return trackWrite(write, (why) => why);
   };

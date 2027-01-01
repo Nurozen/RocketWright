@@ -67,6 +67,23 @@ describe("a dialog", () => {
     expect(parts().dialog).toMatchObject({ asking: false, result: { meshes: [{ key: "slab7" }] } });
   });
 
+  it("stays with what was typed when another program saved the part's file in the same moment", async () => {
+    const part = fakePart();
+    const { parts } = await open(part);
+    await parts().editFeature("f4");
+    await wait(20);
+    parts().setField("distance", "7 mm");
+    const { edit } = part;
+    part.edit = (p) => {
+      if (p["dry_run"] === true) return edit(p);
+      edit({ ops: [{ op: "rename_feature", feature: "f5", name: "Round" }], label: "Rename" });
+      return { applied: false, summary: "", model_hash: "h2" };
+    };
+    expect(await parts().acceptDialog()).toBe(false);
+    expect(parts().problem).toMatchObject({ title: "Slab was not saved", messages: [expect.stringContaining("Another program saved")] });
+    expect(parts().dialog).toMatchObject({ stale: true, values: { distance: "7 mm" } });
+  });
+
   it("asks nothing while something is missing", async () => {
     const { parts, edits } = await open();
     await parts().newFeature("fillet", []);

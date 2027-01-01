@@ -47,7 +47,7 @@ export interface ProjectSlice {
 
 /** Unsaved UI edits previewed through rw-wasm (and sidecar dry runs). */
 /** What a write answers: where the model is now, and the step it recorded, if it did. */
-export type Landed = Pick<MutationOut, "model_hash" | "step">;
+export type Landed = Pick<MutationOut, "model_hash" | "step"> & Partial<Pick<MutationOut, "warnings">>;
 
 export type DraftSolids =
   | { state: "checking" }
@@ -81,8 +81,8 @@ export interface DraftSlice {
   commit(): Promise<MutationOut>;
   /** Resolves when no commit is on its way, to the `model_hash` the mirror still has to show (a landed write whose push has not come), or null. */
   settled(): Promise<string | null>;
-  /** A direct write answered with this: `settled` and `stepDue` report it until the push that shows it arrives. */
-  noteLanded(out: Landed): void;
+  /** A direct write answered with this: `settled` and `stepDue` report it until the push that shows it arrives. `restored`: it went back to an earlier state, and all it says is told. */
+  noteLanded(out: Landed, restored?: boolean): void;
   /** The last step a write of ours recorded, while the mirror's history does not have it yet. Not every step changes `model_hash`: the name of a part's feature does not. */
   stepDue(): number | null;
   /** Has the CAD worker compare the shapes as the draft has them, into `solids`. It takes seconds: ask once the draft has come to rest. One comparison runs at a time, and the answer for a draft that changed since is dropped. */
@@ -147,6 +147,10 @@ export interface UiSlice {
   focusStep: number | null;
   /** The open part dialog (rename, delete confirmation, or a failed part operation), or null. */
   partDialog: PartDialog | null;
+  /** What writes said of files that were replaced or left as another program wrote them, until the window has told the person. */
+  fileNotes: readonly string[];
+  /** The person was told. */
+  toldFileNotes(): void;
   /** A page change is waiting on the person: what could not be saved. */
   leaving: { problems: readonly string[] } | null;
   /** The answer to `leaving`: true drops what could not be saved and changes page. */

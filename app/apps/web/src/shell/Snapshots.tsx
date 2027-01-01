@@ -1,7 +1,9 @@
 /**
  * The copies of the project from before each of the agent's turns, beside the
  * design history: a list, and one press to go back to one. Going back is a
- * step of the history like any other, so Undo takes it back.
+ * step of the history like any other, and Undo takes that back; but the history
+ * does not hold library files, so those it replaces stay as the copy has them,
+ * and the person is asked first.
  */
 import type { ProjectCopy } from "@rw/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -40,24 +42,34 @@ export function useProjectCopies(client: RpcLike | null, projectId: string | nul
 
 const PART_FILE = /^parts\/([^/]+)\.part\.toml$/;
 
-/** The names of the parts that going back to a copy would delete: those made since it was taken. */
-export async function partsLost(client: RpcLike, projectId: string, id: string): Promise<string[]> {
-  const { files } = await client.call("snapshot.restore", { projectId, id, dry_run: true });
-  const lost = files.flatMap((f) => (f.status === "D" ? (PART_FILE.exec(f.path)?.[1] ?? []) : []));
-  if (lost.length === 0) return [];
-  const { parts } = await client.call("part.list", { projectId });
-  return lost.map((part) => parts.find((p) => p.id === part)?.name ?? part);
+export interface Losing {
+  /** The names of the parts it deletes: those made since the copy was taken. */
+  parts: readonly string[];
+  /** The library files it replaces, which Undo does not bring back. */
+  library: readonly string[];
 }
 
-/** The question before a restore that deletes parts. */
-export function RestoreDialog({ parts, onRestore, onClose }: { parts: readonly string[]; onRestore: () => void; onClose: () => void }) {
+/** What going back to a copy would take away. */
+export async function losingTo(client: RpcLike, projectId: string, id: string): Promise<Losing> {
+  const { files } = await client.call("snapshot.restore", { projectId, id, dry_run: true });
+  const library = files.flatMap((f) => (f.status === "M" && f.path.startsWith("lib/") ? [f.path] : []));
+  const lost = files.flatMap((f) => (f.status === "D" ? (PART_FILE.exec(f.path)?.[1] ?? []) : []));
+  if (lost.length === 0) return { parts: [], library };
+  const { parts } = await client.call("part.list", { projectId });
+  return { parts: lost.map((part) => parts.find((p) => p.id === part)?.name ?? part), library };
+}
+
+const listed = (names: readonly string[]): string => (names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`);
+
+/** The question before a restore that deletes parts or replaces library files. */
+export function RestoreDialog({ parts, library, onRestore, onClose }: Losing & { onRestore: () => void; onClose: () => void }) {
   const cancel = useRef<HTMLButtonElement>(null);
   const one = parts.length === 1;
   return (
     <Modal
       open
       onClose={onClose}
-      title={`Delete ${one ? parts[0]! : `${parts.length} parts`}?`}
+      title={parts.length === 0 ? `Replace ${library.length === 1 ? "a library file" : `${library.length} library files`}?` : `Delete ${one ? parts[0]! : `${parts.length} parts`}?`}
       testId="snapshot-restore"
       initialFocus={cancel}
       footer={
@@ -66,14 +78,21 @@ export function RestoreDialog({ parts, onRestore, onClose }: { parts: readonly s
             Cancel
           </button>
           <button type="button" className="rw-button rw-button--primary" data-testid="snapshot-restore.confirm" onClick={onRestore}>
-            Restore and delete
+            {parts.length === 0 ? "Restore" : "Restore and delete"}
           </button>
         </>
       }
     >
-      <p>
-        {one ? `${parts[0]!} was` : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)!} were`} made after this snapshot, so going back to it deletes {one ? "it" : "them"}. Undo brings {one ? "it" : "them"} back.
-      </p>
+      {parts.length > 0 && (
+        <p>
+          {listed(parts)} {one ? "was" : "were"} made after this snapshot, so going back to it deletes {one ? "it" : "them"}. Undo brings {one ? "it" : "them"} back.
+        </p>
+      )}
+      {library.length > 0 && (
+        <p data-testid="snapshot-restore.library">
+          {listed(library)} {library.length === 1 ? "is" : "are"} replaced by what the snapshot has. Undo does not bring library files back; a copy of what is there now is kept in .rw/conflicts.
+        </p>
+      )}
     </Modal>
   );
 }

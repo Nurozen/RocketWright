@@ -13,6 +13,7 @@ import { withParams } from "../../pages/parts/paramNames.ts";
 import type { Topo } from "../../viewport/topo.ts";
 import { isTouched } from "./partSketch.ts";
 import type { FeatureDialog, PartFeatures, PartShape, PartsSlice, SliceCtx, Units } from "../types.ts";
+import { callFailure, failureText, isNotKept, NOT_KEPT } from "../writeWords.ts";
 
 export const EMPTY_FEATURES = { bar: null, rolled: null, rolling: false, dialog: null, drafts: {}, kinds: null } as const;
 
@@ -341,6 +342,11 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
     ctx.patch("parts", { busy: true, problem: null });
     try {
       const out = await client.call("part.edit", { projectId, part: doc.part, ops: ops(list), label, ...(force ? { allow_errors: true } : {}) });
+      if (isNotKept(out)) {
+        ctx.patch("parts", { problem: { title, ...NOT_KEPT } });
+        await read();
+        return false;
+      }
       if (!out.applied) {
         const would = broken(out, doc);
         const only = out.refused?.reason === "feature_errors";
@@ -354,7 +360,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
       await read();
       return true;
     } catch (e) {
-      ctx.patch("parts", { problem: { title, messages: [message(e)], hint: null } });
+      ctx.patch("parts", { problem: { title, ...callFailure(e) } });
       return false;
     } finally {
       ctx.patch("parts", { busy: false });
@@ -541,6 +547,12 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
       try {
         const set = d.feature === null ? opOf(d, doc) : { op: "change_feature", feature: d.feature, set: spelt(changedFields(d.form, d.values, d.was, units()), doc) };
         const out = await client.call("part.edit", { projectId, part: d.part, ops: ops([set]), label: `${d.feature === null ? "Add" : "Change"} ${d.name}`, ...(force ? { allow_errors: true } : {}) });
+        if (isNotKept(out)) {
+          // What the dialog holds stays, to be made again on the part as it is by then.
+          ctx.patch("parts", { problem: { title: `${d.name} was not saved`, ...NOT_KEPT } });
+          await read();
+          return false;
+        }
         if (!out.applied) {
           if (n !== opened) return false;
           const would = broken(out, doc, d.feature ?? out.features?.find((f) => f.change === "added")?.id ?? null);
@@ -556,7 +568,7 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
         await read();
         return true;
       } catch (e) {
-        if (n === opened) patchDialog({ asking: false, said: { text: message(e), fix: null, lost: [] } });
+        if (n === opened) patchDialog({ asking: false, said: { text: failureText(e), fix: null, lost: [] } });
         return false;
       } finally {
         accepting = false;

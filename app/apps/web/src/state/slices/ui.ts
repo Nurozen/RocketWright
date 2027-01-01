@@ -99,6 +99,7 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     compare: null,
     focusStep: null,
     partDialog: null,
+    fileNotes: [],
     placing: null,
     placed: null,
     leaving: null,
@@ -154,6 +155,9 @@ export function createUiSlice(ctx: SliceCtx): UiSlice {
     },
     setPlacing(placing): void {
       ctx.patch("ui", { placing });
+    },
+    toldFileNotes(): void {
+      ctx.patch("ui", { fileNotes: [] });
     },
     setPlaced(placed): void {
       ctx.patch("ui", { placed });

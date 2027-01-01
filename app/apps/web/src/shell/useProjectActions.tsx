@@ -16,13 +16,14 @@ import { discardDirtyFields } from "../state/dirtyFields.ts";
 import type { RpcLike } from "../state/rpc.ts";
 import type { ExportChoices, ExportRunChoice } from "../state/selectors.ts";
 import { Banner } from "../ui/Banner.tsx";
+import { DiagnosticText } from "../ui/DiagnosticText.tsx";
 import { anyModalOpen, Modal, onModalsClosed } from "../ui/Modal.tsx";
 import { dispatchCommand, type CommandHandlers } from "./commands.ts";
 import type { LifecycleState } from "./lifecycle.ts";
 import type { ProjectMenuModel } from "./model.ts";
 import { NewProjectDialog, type NewProjectOffer } from "./NewProjectDialog.tsx";
 import { ExportDialog, OrkImportDialog } from "./ImportExportDialogs.tsx";
-import { ACTION_BUSY, DIALOG_OPEN, defaultUnits, errorText, exportDefaultName, exportedNotice, fileBase, IMPORT_BUSY, IMPORT_FILTERS, IMPORT_MOTOR_NEEDS_PROJECT, IMPORT_UNSUPPORTED, importedNotice, importKindOf, nextOpen, openFolder, openRecent, openSample, ORK_FILTERS, type Notice } from "./projectActions.ts";
+import { ACTION_BUSY, DIALOG_OPEN, defaultUnits, errorText, exportDefaultName, exportedNotice, fileBase, fileNotice, IMPORT_BUSY, IMPORT_FILTERS, IMPORT_MOTOR_NEEDS_PROJECT, IMPORT_UNSUPPORTED, importedNotice, importKindOf, nextOpen, openFolder, openRecent, openSample, ORK_FILTERS, type Notice } from "./projectActions.ts";
 import { RenameProjectDialog } from "./RenameProjectDialog.tsx";
 
 /** What `AppRoot` needs from the mounted project before it can leave it. */
@@ -65,6 +66,8 @@ export interface ProjectActions {
   actionSettled: () => void;
   /** Puts a failure from outside these actions in the same place. */
   report: (message: string) => void;
+  /** What writes said of files, on the window's banner. */
+  tellFiles: (notes: readonly string[]) => void;
   /** Imports a file named by path, whether picked, dropped or typed (D18). */
   importPath: (path: string) => void;
   /**
@@ -169,6 +172,7 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
   }
 
   const report = useCallback((message: string) => setError(message), []);
+  const tellFiles = useCallback((notes: readonly string[]) => setNotice(fileNotice(notes)), []);
 
   const perform = (work: (rpc: RpcLike) => Promise<void>, onRefused?: () => void) => {
     if (running.current || client === null) {
@@ -467,7 +471,7 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
       )}
       {notice !== null && (
         <Banner floating tone={notice.tone} testId="project-actions.notice" onDismiss={() => setNotice(null)}>
-          {notice.text}
+          <DiagnosticText text={notice.text} />
         </Banner>
       )}
     </>
@@ -497,5 +501,5 @@ export function useProjectActions({ client, host, lifecycle, surface, info, show
 
   const actionSettled = useCallback(() => drainPendingSwitch.current(), []);
 
-  return { commands, menu, switchProject, showFromMain, running, actionSettled, report, importPath, exportParts, banners, overlays };
+  return { commands, menu, switchProject, showFromMain, running, actionSettled, report, tellFiles, importPath, exportParts, banners, overlays };
 }

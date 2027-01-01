@@ -6,6 +6,7 @@
  */
 import type { MutationOut, PatchOp } from "@rw/contracts";
 import type { Landed, SliceCtx } from "./types.ts";
+import { fileNotes, restoreNotes } from "./writeWords.ts";
 
 export function mirrorHash(ctx: Pick<SliceCtx, "get">): string | null {
   const snap = ctx.get().project.snapshot;
@@ -15,9 +16,12 @@ export function mirrorHash(ctx: Pick<SliceCtx, "get">): string | null {
 /**
  * A write answered; its push comes a moment later. Until then the mirror (and
  * its history) is the model before this write, so anything that needs the
- * state after it waits for `to`.
+ * state after it waits for `to`. What it says of files it replaced or left
+ * alone goes to the window; of a restore, all it says.
  */
-export function noteLanded(ctx: Pick<SliceCtx, "get" | "landed" | "landedStep">, { model_hash: hash, step }: Landed): void {
+export function noteLanded(ctx: Pick<SliceCtx, "get" | "patch" | "landed" | "landedStep">, { model_hash: hash, step, warnings }: Landed, restored = false): void {
+  const notes = restored ? restoreNotes(warnings) : fileNotes(warnings);
+  if (notes.length > 0) ctx.patch("ui", (u) => ({ fileNotes: [...u.fileNotes, ...notes] }));
   const seq = step == null ? NaN : Number(/\d+$/.exec(step)?.[0]);
   if (seq > (ctx.landedStep ?? 0)) ctx.landedStep = seq;
   const from = mirrorHash(ctx);
