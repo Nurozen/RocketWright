@@ -14,6 +14,7 @@ import { buildTopoIndex, edgeAt, flatNormal, project, topoOf, type PickCamera } 
 import { cameraBasis } from "../../viewport/views.ts";
 import { overlayOpen } from "../assembly/partOps.ts";
 import { DiagnosticText } from "../../ui/DiagnosticText.tsx";
+import { fixed, fixText } from "./featureText.ts";
 import { PreviewView, type PreviewBackend, type PreviewLook } from "../fabricate/previewView.ts";
 import { useAgentWork, usePickedUp } from "./AgentSteps.tsx";
 import { agentWriting, sizeText, type PickedUp } from "./coedit.ts";
@@ -336,7 +337,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     }
     // A size that does not build is drawn as the one that does; the handle and its tag are of what is drawn.
     const would = dialog.preview && dialog.result === null ? dialog.would : null;
-    const shown = would === null ? dialog : { ...dialog, values: { ...dialog.values, [would.field]: would.value } };
+    const shown = would === null ? dialog : { ...dialog, values: { ...dialog.values, ...fixed(would) } };
     return featureHandle({ dialog: shown, typed: dialog, doc, base: model.bodies as readonly PartBodyMesh[], made, units });
   }, [dialog, doc, model, shape, units]);
 
@@ -517,7 +518,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
       {sketch !== null ? null : dialog !== null && dialog.preview && !dialog.stale ? (
         <p className="rw-part-view__name" data-tone="warning" data-testid="parts.view.preview" role="status">
           <Icon name="alert" size={18} />
-          {dialog.result === null && dialog.would !== null ? `Preview at ${dialog.would.value} · not applied` : "Preview · not applied"}
+          {dialog.result === null && dialog.would !== null ? `Preview at ${fixText(dialog.would)} · not applied` : "Preview · not applied"}
         </p>
       ) : (
         <p className="rw-part-view__name" data-testid="parts.view.name">

@@ -14,7 +14,7 @@ import { overlayOpen } from "../assembly/partOps.ts";
 import { formProblems, isRequired, refKey, refsOf, refTarget, shownFields, shownNumber, type Choice, type FormField, type Ref } from "./featureForm.ts";
 import { beyondReach } from "../../state/slices/partFeatures.ts";
 import { byAgent, stepsOn } from "./coedit.ts";
-import { explain, tightText } from "./featureText.ts";
+import { explain, fixed, fixText, ROLL_PAST, tightText, type Fix } from "./featureText.ts";
 import { kindIcon, type PartDoc } from "./model.ts";
 import { inUnits } from "./partUnits.ts";
 import { usePartsUi, type PartsUi } from "./partsUi.ts";
@@ -110,7 +110,7 @@ export function FeatureDialog({ store, ui, dialog, doc }: { store: AppStore; ui:
   const told = said === null || said.message == null ? null : explain({ ...said, lost: said.lost }, { fields: values, title: (key) => form.fields.find((f) => f.key === key)?.title ?? key, near, tight }, doc);
   const text = (atField ? told?.short : undefined) ?? told?.text ?? said?.text ?? "";
   // What was said of the last size is no word on the one that is being built.
-  const why = said === null || (long !== null && dialog.asking) ? null : <Why text={text} fix={atField ? said.fix : null} use={(field, value) => actions().setField(field, value)} />;
+  const why = said === null || (long !== null && dialog.asking) ? null : <Why text={text} fix={atField ? said.fix : null} past={said.past === true && form.fields.some((f) => f.key === "overflow")} use={(values) => actions().setFields(values)} />;
   const lost = new Set((said?.lost ?? []).map((l) => `${l.kind} ${l.name}`));
   const { stale } = dialog;
   const ready = !missing && said === null && Object.keys(wrong).length === 0;
@@ -243,8 +243,8 @@ function Stale({ store, dialog, doc }: { store: AppStore; dialog: Dialog; doc: P
   );
 }
 
-/** Why it does not build, and the size that does. */
-function Why({ text, fix, use }: { text: string; fix: { field: string; value: string } | null; use: (field: string, value: string) => void }) {
+/** Why it does not build, and what does. */
+function Why({ text, fix, past, use }: { text: string; fix: Fix | null; past: boolean; use: (values: Record<string, string>) => void }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // Newer browsers hand back a promise, which is no clean-up.
@@ -259,9 +259,17 @@ function Why({ text, fix, use }: { text: string; fix: { field: string; value: st
           {fix !== null && (
             <>
               {" "}
-              <button type="button" className="rw-part-link" data-testid="parts.dialog.fix" onClick={() => use(fix.field, fix.value)}>
-                Use {fix.value}
-                {text.includes(fix.value) ? "" : ", which builds"}
+              <button type="button" className="rw-part-link" data-testid="parts.dialog.fix" onClick={() => use(fixed(fix))}>
+                Use {fixText(fix)}
+                {text.includes(fixText(fix)) ? "" : ", which builds"}
+              </button>
+            </>
+          )}
+          {past && (
+            <>
+              {" "}
+              <button type="button" className="rw-part-link" data-testid="parts.dialog.fix.past" onClick={() => use(ROLL_PAST)}>
+                Let it roll past
               </button>
             </>
           )}

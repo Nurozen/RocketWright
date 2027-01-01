@@ -19,6 +19,7 @@ import type { Look } from "../viewport/look.ts";
 import type { DryState, PanelOptions, PartFormat } from "../pages/fabricate/model.ts";
 import type { SeenSizes, SeenSteps } from "../pages/parts/coedit.ts";
 import type { FeatureForm, Ref, Values } from "../pages/parts/featureForm.ts";
+import type { Fix } from "../pages/parts/featureText.ts";
 import type { Topo } from "../viewport/topo.ts";
 import type { RpcLike } from "./rpc.ts";
 import type { PreviewCore, WasmStatus } from "./wasm.ts";
@@ -325,13 +326,13 @@ export interface FeatureDialog {
   base: PartShape | null;
   /** The part with it; null while it does not build. */
   result: PartShape | null;
-  /** While it does not build: the part with the one size changed that the session says would build. */
-  would: (PartShape & { field: string; value: string }) | null;
+  /** While it does not build: the part with the sizes changed that the session says would build. */
+  would: (PartShape & Fix) | null;
   /** The feature's id in `result`, or in `would`. */
   made: string | null;
   asking: boolean;
   /** Why it does not build. */
-  said: { text: string; fix: { field: string; value: string } | null; lost: DeepReadonly<schema.PartLostReference[]>; message?: string | null; hint?: string | null } | null;
+  said: { text: string; fix: Fix | null; past?: boolean; lost: DeepReadonly<schema.PartLostReference[]>; message?: string | null; hint?: string | null } | null;
   /** The same, of one field. */
   wrong: Readonly<Record<string, string>>;
   /** It was accepted and not written: `would` lists the later features it breaks, each with its reason. */
@@ -457,6 +458,8 @@ export interface PartFeatures {
   /** Opens the dialog of a new feature at the bar, with what is picked in its fields. */
   newFeature(kind: string, picks?: readonly Topo[], chosen?: string | null): Promise<void>;
   setField(key: string, value: unknown): void;
+  /** Several that belong together, tried once. */
+  setFields(values: Readonly<Record<string, unknown>>): void;
   setActive(key: string | null): void;
   setPreview(on: boolean): void;
   /** Puts references into the active field; false when none of them fits it. */

@@ -25,9 +25,24 @@ export interface Explained {
   text: string;
   /** The same beside the field it is about and the offer of the size that builds; where there is a shorter way. */
   short?: string;
-  /** A size the kernel tried and could build. */
-  fix: { field: string; value: string } | null;
+  /** A size the kernel tried and could build, or the two of a feature that has two. */
+  fix: Fix | null;
+  /** It builds as it is where it may run over a neighbouring edge. */
+  past?: boolean;
 }
+
+export interface Fix {
+  field: string;
+  value: string;
+  second?: { field: string; value: string };
+}
+
+/** What a fix puts in the form. */
+export const fixed = (fix: Fix): Record<string, string> => ({ [fix.field]: fix.value, ...(fix.second === undefined ? {} : { [fix.second.field]: fix.second.value }) });
+export const fixText = (fix: Fix): string => (fix.second === undefined ? fix.value : `${fix.value} and ${fix.second.value}`);
+
+/** The field that lets a round or a cut run over the edges beside it. */
+export const ROLL_PAST = { overflow: "roll_past" } as const;
 
 /** What the page knows about the feature that failed. */
 export interface About {
@@ -111,8 +126,16 @@ function tidy(message: string, about: About, doc: PartDoc | null): string {
     .replace(new RegExp(`(?: at)? ${PLACE.source}`, "g"), "");
 }
 
-/** "it builds with a radius of 0.9 mm": the field and the value. */
-function buildsWith(hint: string): Explained["fix"] {
+/** The worker's other way out, by itself or after the size. */
+const PAST = /(?:^it builds|,? or) with `overflow` set to `roll_past`\.?/;
+
+/** "it builds with a radius of 0.9 mm": the field and the value; "it builds when they are 2 mm and 3 mm": both. */
+function buildsWith(hint: string, fields: About["fields"]): Explained["fix"] {
+  const both = /\bbuilds when they are ([\d.eE+-]+ \w+) and ([\d.eE+-]+ \w+)/.exec(hint);
+  if (both !== null) {
+    const [first, second] = fields["second_distance"] == null ? (["radius", "end_radius"] as const) : (["distance", "second_distance"] as const);
+    return { field: first, value: both[1]!, second: { field: second, value: both[2]! } };
+  }
   const m = /\bbuilds (?:with|at) an? (\w+) of ([-\d.eE+]+ ?\w*)/.exec(hint);
   return m === null ? null : { field: m[1]!, value: m[2]!.trim() };
 }
@@ -120,9 +143,13 @@ function buildsWith(hint: string): Explained["fix"] {
 export function explain(f: Failure, about: About, doc: PartDoc | null = null): Explained {
   if (f.lost !== undefined && f.lost.length > 0) return { text: lostText(f.lost), fix: null };
   const message = f.message ?? "";
-  const fix = buildsWith(f.hint ?? "") ?? buildsWith(message);
+  const past = PAST.test(f.hint ?? "");
+  const way = (f.hint ?? "").replace(PAST, "");
+  const fix = buildsWith(way, about.fields) ?? buildsWith(message, about.fields);
+  const other = past ? { past } : {};
+  const over = !past ? "" : ` It ${fix === null ? "" : "also "}builds where it may roll past the edge beside it.`;
   const large = /\bis larger than (.+?) allow\b/.exec(message);
-  if (fix !== null && large !== null) {
+  if (fix !== null && fix.second === undefined && large !== null) {
     const title = (about.title ?? words)(fix.field);
     const typed = about.fields[fix.field];
     const at = /\bat \((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)/.exec(message);
@@ -132,13 +159,13 @@ export function explain(f: Failure, about: About, doc: PartDoc | null = null): E
     const where = large[1]!.replace(/\bits edges\b/, near === null ? "its edges" : `“${near}”`);
     const size = typed == null || String(typed).trimStart().startsWith("=") ? title : `${title} ${String(typed)}`;
     if (tight !== null) {
-      return { text: `${size} is too large: ${tight}. It builds at ${fix.value}.`, short: `Too large: ${tight}.`, fix };
+      return { text: `${size} is too large: ${tight}. It builds at ${fix.value}.${over}`, short: `Too large: ${tight}.`, fix, ...other };
     }
-    return { text: `${size} is too large for ${where}. It builds at ${fix.value}.`, fix };
+    return { text: `${size} is too large for ${where}. It builds at ${fix.value}.${over}`, fix, ...other };
   }
   const said = sentence(tidy(message, about, doc));
-  const hint = fix === null ? sentence(tidy(f.hint ?? "", about, doc)) : `It builds at ${fix.value}.`;
-  return { text: [said === "" ? "It could not be built." : said, said.includes(hint) ? "" : hint].filter((x) => x !== "").join(" "), fix };
+  const hint = fix === null ? sentence(tidy(way, about, doc)) : `It builds at ${fixText(fix)}.`;
+  return { text: [said === "" ? "It could not be built." : said, said.includes(hint) ? "" : hint].filter((x) => x !== "").join(" ") + over, fix, ...other };
 }
 
 /**

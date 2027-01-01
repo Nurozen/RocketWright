@@ -23,6 +23,21 @@ describe("why a feature failed", () => {
     expect(explain(TOO_LARGE, { fields: { radius: "= params.r" } }).text).toBe("Radius is too large for the faces beside its edges. It builds at 0.9 mm.");
   });
 
+  it("reads the two sizes of a round that changes, and that it may roll past the edge beside it", () => {
+    const both = { message: "the radius of 5 mm at the start and 4 mm at the other end are both too large", hint: "it builds when they are 2.1 mm and 1.7 mm" };
+    expect(explain(both, { fields: { radius: "5 mm", end_radius: "4 mm" } })).toEqual({
+      text: "The radius of 5 mm at the start and 4 mm at the other end are both too large. It builds at 2.1 mm and 1.7 mm.",
+      fix: { field: "radius", value: "2.1 mm", second: { field: "end_radius", value: "1.7 mm" } },
+    });
+    expect(explain(both, { fields: { distance: "5 mm", second_distance: "4 mm" } }).fix).toMatchObject({ field: "distance", second: { field: "second_distance" } });
+    expect(explain({ message: "the end radius of 6 mm, at the end away from the start, is too large", hint: "it builds with an end_radius of 2 mm" }, { fields: { radius: "1 mm", end_radius: "6 mm" } }).fix).toEqual({ field: "end_radius", value: "2 mm" });
+
+    const size = explain({ ...TOO_LARGE, hint: `${TOO_LARGE.hint}, or with \`overflow\` set to \`roll_past\`` }, { fields: { radius: "1.5 mm" } });
+    expect(size).toMatchObject({ text: "Radius 1.5 mm is too large for the faces beside its edges. It builds at 0.9 mm. It also builds where it may roll past the edge beside it.", fix: { field: "radius", value: "0.9 mm" }, past: true });
+    const only = explain({ message: "the round runs over an edge beside it", hint: "it builds with `overflow` set to `roll_past`" }, { fields: { radius: "1.5 mm" } });
+    expect(only).toEqual({ text: "The round runs over an edge beside it. It builds where it may roll past the edge beside it.", fix: null, past: true });
+  });
+
   it("blames a narrow face only where the size that builds is what the face has", () => {
     const top = { noun: "top face", wide: 1, across: "inner", beside: "Wall tops, inside" };
     const none = () => false;

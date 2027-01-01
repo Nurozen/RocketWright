@@ -383,6 +383,23 @@ describe("a feature's dialog", () => {
     expect(parts().dialog).toBeNull();
   });
 
+  it("offers to let a round roll past the edge beside it, where that builds as well", async () => {
+    const judge: FakePart["judge"] = (f, before) => {
+      const none = upTo(0.9)(f, before);
+      if (none === null || f.fields?.["overflow"] === "roll_past") return null;
+      return { ...none, hint: `${none.hint}, or with \`overflow\` set to \`roll_past\`` };
+    };
+    await open(fakePart({ judge }));
+    await twice(row("f5"));
+    await settle();
+    await type(size("radius"), "1.2 mm");
+    await settle(250);
+    expect(q("parts.dialog.fix")!.textContent).toBe("Use 0.9 mm");
+    await click(q("parts.dialog.fix.past"));
+    await settle(250);
+    expect([size("radius").value, field("overflow").querySelector("select")!.value, dialog()!.dataset["state"]]).toEqual(["1.2 mm", "roll_past", "ready"]);
+  });
+
   it("K22, in part: a size takes an expression", async () => {
     const { part } = await open();
     await twice(row("f4"));

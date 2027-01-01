@@ -7,7 +7,7 @@
  */
 import type { schema } from "@rw/contracts";
 import { cannotSay, changedFields, featureForm, formProblems, isRequired, newValues, refKey, refsOf, refTarget, shownFields, words, writtenFields, type FeatureForm, type FormField, type Ref, type Values } from "../../pages/parts/featureForm.ts";
-import { explain, refusalText, sentence, type Failure } from "../../pages/parts/featureText.ts";
+import { explain, fixed, fixText, refusalText, sentence, type Failure } from "../../pages/parts/featureText.ts";
 import type { PartDoc, PartFeature } from "../../pages/parts/model.ts";
 import { withParams } from "../../pages/parts/paramNames.ts";
 import type { Topo } from "../../viewport/topo.ts";
@@ -202,11 +202,11 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
         const shape = (o: schema.PartEditOut): PartShape => ({ after: d.base?.after ?? null, revision: doc.revision, meshes: o.meshes ?? [], bodies: o.numbers?.bodies ?? 0 });
         const fix = says.said?.fix ?? null;
         // What would build at one size stays on show while another that does not is typed.
-        const kept = d.would !== null && d.would.field === fix?.field && d.would.value === fix.value && d.would.revision === doc.revision ? d.would : null;
+        const kept = d.would !== null && d.would.field === fix?.field && fixText(d.would) === fixText(fix) && d.would.revision === doc.revision ? d.would : null;
         patchDialog({ asking: false, ...says, made, result: failed ? null : shape(out), would: kept });
         // A failed feature leaves the part as it was before it. Where a size is known that builds, the view shows that.
         if (fix === null || kept !== null || !d.form.fields.some((f) => f.key === fix.field)) continue;
-        const nearest = await dry(doc.part, [opOf({ ...d, values: { ...d.values, [fix.field]: fix.value } }, doc), ...off, ...later]);
+        const nearest = await dry(doc.part, [opOf({ ...d, values: { ...d.values, ...fixed(fix) } }, doc), ...off, ...later]);
         if (n !== opened) return;
         if (!again && Object.keys(said(d, doc, nearest).wrong).length === 0 && said(d, doc, nearest).said === null) patchDialog({ would: { ...shape(nearest), ...fix }, made: nearest.features?.find((f) => (d.feature === null ? f.change === "added" : f.id === d.feature))?.id ?? made });
       } while (again);
@@ -499,8 +499,11 @@ export function createPartFeatures(ctx: SliceCtx, read: () => Promise<void>, wro
       });
     },
     setField(key, value): void {
+      slice().setFields({ [key]: value });
+    },
+    setFields(values): void {
       const d = slice().dialog;
-      if (d !== null) setValues({ ...d.values, [key]: value });
+      if (d !== null) setValues({ ...d.values, ...values });
     },
     setActive(key): void {
       patchDialog({ active: key });
