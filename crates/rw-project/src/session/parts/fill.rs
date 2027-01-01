@@ -209,7 +209,7 @@ impl Comparison {
         if let Err(e) = built.as_ref()
             && !unavailable(e)
         {
-            self.cache.note_fault(&self.request.key, e.to_string());
+            self.cache.keep_fault(&self.request.key, &e.to_string());
         }
         built
     }
@@ -222,10 +222,7 @@ impl Comparison {
         // The part it was is still in the project, and may be in the rocket:
         // that nobody can make it here any more has to be said.
         let how = self.cache.fault(&self.request.key)?;
-        Some(Some(Rebuilt {
-            row: None,
-            changes: vec![how],
-        }))
+        Some(Some(not_built(how)))
     }
 
     fn compared(&self, now: &PartBuilt, pin: &str) -> Option<Rebuilt> {
@@ -248,6 +245,13 @@ impl Comparison {
     }
 }
 
+fn not_built(how: String) -> Rebuilt {
+    Rebuilt {
+        row: None,
+        changes: vec![how],
+    }
+}
+
 /// [`Session::fill_parts`] on a shared session, its lock free while the kernel
 /// works.
 pub fn fill_parts_shared(session: &SharedSession) -> Result<(), ApiError> {
@@ -264,9 +268,10 @@ impl Session {
     /// Keeps what a comparison found, and tells whoever shows the parts: an
     /// agreement is news too, for a report that says a part is not looked at.
     fn look_taken(&mut self, c: &Comparison, found: Option<Rebuilt>) {
-        if let Some(r) = found {
-            self.parts.differs.insert(c.held.key.clone(), r);
-        }
+        match found {
+            Some(r) => self.parts.differs.insert(c.held.key.clone(), r),
+            None => self.parts.differs.remove(&c.held.key),
+        };
         self.emit(SessionEvent {
             uris: vec![URI_MODEL],
             origin: Origin::Watcher,
@@ -354,21 +359,48 @@ impl Session {
         })
     }
 
-    /// Compares the rows another kernel made of the part `id` where nobody has
-    /// yet: a program that answers one command has no filler that did. Fails
-    /// with a ticket when they have to be built first.
-    fn compare_now(&mut self, id: &str) -> Result<(), ApiError> {
+    /// The rows another kernel made which this session has not compared, of the
+    /// part `id` or of all.
+    fn uncompared(&self, id: Option<&str>) -> Vec<Comparison> {
         let pin = self.cad.kernel_pin();
         let (lock, rocket) = (self.store.lock(), self.rocket());
-        let open: Vec<Comparison> = (rocket.uses(lock).into_values())
-            .filter(|used| used.document == id)
+        (rocket.uses(lock).into_values())
+            .filter(|used| id.is_none_or(|id| used.document == id))
             .filter_map(|used| {
                 let held = rocket.part(lock, &used).0.row?;
                 let build = parts::build_key(&held.key, pin);
                 let done = held.pin == pin || self.parts.cache.is_confirmed(&build);
                 (!done).then(|| self.comparison(&rocket, &used, &held))?
             })
-            .collect();
+            .collect()
+    }
+
+    /// Takes up what an earlier session found of the rows another kernel made:
+    /// the build it compared is kept, and so is that there was none. A command
+    /// that runs by itself builds nothing to say how a part is, and would call
+    /// one that was compared a minute ago not compared. A part that could not be
+    /// built is told of, and tried again by whoever builds.
+    pub(in crate::session) fn recall_comparisons(&mut self) {
+        for c in self.uncompared(None) {
+            let key = &c.request.key;
+            let found = match c.known() {
+                Some(found) => {
+                    c.cache.confirm(key);
+                    found
+                }
+                None => c.cache.kept_fault(key).map(not_built),
+            };
+            if let Some(r) = found {
+                self.parts.differs.insert(c.held.key.clone(), r);
+            }
+        }
+    }
+
+    /// Compares the rows another kernel made of the part `id` where nobody has
+    /// yet: a program that answers one command has no filler that did. Fails
+    /// with a ticket when they have to be built first.
+    fn compare_now(&mut self, id: &str) -> Result<(), ApiError> {
+        let open = self.uncompared(Some(id));
         let mut unbuilt = Vec::new();
         for c in open {
             match c.known() {

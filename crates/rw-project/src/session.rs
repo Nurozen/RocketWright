@@ -497,6 +497,7 @@ impl Session {
         } else {
             s.take_in(None, None)?;
         }
+        s.recall_comparisons();
         Ok(s)
     }
 

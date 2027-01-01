@@ -462,6 +462,8 @@ fn parts_of_another_cad_version_are_compared_by_a_build() {
     let text = std::fs::read_to_string(&path).unwrap();
     let pin = text.lines().find(|l| l.starts_with("pin = ")).unwrap();
     std::fs::write(&path, text.replace(pin, "pin = \"v0.1.0@old\"")).unwrap();
+    // Nor is the build of this one at hand.
+    std::fs::remove_dir_all(p.0.join(".rw/parts")).unwrap();
     let before = sources(&p);
     let o = said(&rw_ok(&p.0, &["part", "list"]));
     assert!(
@@ -469,6 +471,8 @@ fn parts_of_another_cad_version_are_compared_by_a_build() {
         "{o}"
     );
     let o = said(&rw_ok(&p.0, &["part", "build"]));
+    assert!(o.contains("makes the same of it"), "{o}");
+    let o = said(&rw_ok(&p.0, &["part", "list"]));
     assert!(o.contains("makes the same of it"), "{o}");
     let text = std::fs::read_to_string(&path).unwrap();
     std::fs::write(
@@ -486,6 +490,8 @@ fn parts_of_another_cad_version_are_compared_by_a_build() {
         o.contains("names of faces, edges and corners, were 9"),
         "{o}"
     );
+    let o = said(&rw_ok(&p.0, &["part", "list"]));
+    assert!(o.contains("something else of it"), "{o}");
     assert_eq!(sources(&p), before_too);
     assert_ne!(before, before_too);
 }

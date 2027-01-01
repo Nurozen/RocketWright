@@ -111,6 +111,56 @@ fn a_difference_nobody_has_looked_at_yet_is_compared_and_taken_at_once() {
     assert_true(&d, &s);
 }
 
+/// What was found is kept with the build: another session, which builds nothing,
+/// says the same.
+#[test]
+fn what_was_compared_is_known_to_the_next_session() {
+    let (d, was) = made("pu-kept");
+    let cad = Fake::of("pin-2", 1.0);
+    *cad.rework.lock().unwrap() = Some(Box::new(|b, built, _| {
+        if b.part.id == "a" {
+            built.summary.volume *= 1.001;
+        }
+    }));
+    cad.during(|b| (b.part.id == "b").then_some(CadErrorCode::Deadline));
+    let mut s = open_with(&d, &cad);
+    s.fill_parts().unwrap();
+    let all = |s: &Session| ["a", "b", "c"].map(|id| of(s, id));
+    let found = all(&s);
+    drop(s);
+    cad.asked();
+
+    // Also one that may not write.
+    for options in [SessionOptions::writer(), SessionOptions::read_only()] {
+        let s = Session::open(d.path(), options.with_cad(cad.clone())).unwrap();
+        assert_eq!(all(&s), found);
+        assert_eq!(cad.asked().len(), 0, "nothing is built to say so");
+    }
+    assert_eq!(disk(&d), was);
+
+    // One that could not be built is tried again, and may be built by then.
+    cad.unhook();
+    let mut s = open_with(&d, &cad);
+    s.fill_parts().unwrap();
+    assert_eq!(cad.asked(), ["b"]);
+    let b = of(&s, "b");
+    assert_eq!(b.state, State::Current);
+    assert_eq!(b.upgrade.unwrap().result, Result_::Agrees);
+    drop(s);
+    let s = open_with(&d, &cad);
+    assert_eq!(of(&s, "b").upgrade.unwrap().result, Result_::Agrees);
+    assert_eq!(of(&s, "a"), found[0]);
+    drop(s);
+
+    // A third kernel has compared nothing.
+    let s = open_with(&d, &Fake::of("pin-3", 1.0));
+    assert!(
+        all(&s)
+            .iter()
+            .all(|p| p.upgrade.as_ref().unwrap().result == Result_::Waiting)
+    );
+}
+
 #[test]
 fn the_same_numbers_with_one_other_name_are_reported() {
     let (d, _, s) = with_shroud("pu-name");

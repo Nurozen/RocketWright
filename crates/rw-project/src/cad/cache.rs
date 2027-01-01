@@ -114,6 +114,11 @@ impl PartCache {
         self.dir.join(format!("{key}.json"))
     }
 
+    /// Where it is said that nothing came of it ([`PartCache::keep_fault`]).
+    fn failed(&self, key: &str) -> PathBuf {
+        self.dir.join(format!("{key}.failed"))
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<Arc<PartBuilt>> {
         if let Some(b) = self.inner().built.get(key) {
             return Some(b.clone());
@@ -129,6 +134,8 @@ impl PartCache {
     /// Keeps a result. A disk that refuses it costs a build later, no more.
     pub(crate) fn put(&self, key: &str, built: Arc<PartBuilt>) {
         self.write(key, &*built);
+        // It is built after all.
+        let _ = std::fs::remove_file(self.failed(key));
         let mut inner = self.inner();
         inner.faults.remove(key);
         inner.keep(key, built, self.in_memory);
@@ -193,6 +200,19 @@ impl PartCache {
 
     pub(crate) fn note_fault(&self, key: &str, how: String) {
         self.inner().faults.insert(key.to_owned(), how);
+    }
+
+    /// A fault for another session to tell of, which is no reason for it not to
+    /// try again: [`PartCache::fault`] does not know it.
+    pub(crate) fn keep_fault(&self, key: &str, how: &str) {
+        self.note_fault(key, how.to_owned());
+        let _ = std::fs::create_dir_all(&self.dir)
+            .and_then(|()| fsutil::write_atomic(&self.failed(key), how.as_bytes()));
+    }
+
+    /// What [`PartCache::keep_fault`] kept, in whatever session.
+    pub(crate) fn kept_fault(&self, key: &str) -> Option<String> {
+        std::fs::read_to_string(self.failed(key)).ok()
     }
 
     pub(crate) fn fault(&self, key: &str) -> Option<String> {
@@ -363,6 +383,12 @@ mod tests {
         let next = PartCache::new(d.path());
         assert_eq!(next.get("k"), Some(built(2.0)));
         assert_eq!(next.fault("other"), None);
+        // One that is kept is told of, and stands in nobody's way.
+        cache.keep_fault("third", "cad_deadline");
+        assert_eq!(next.kept_fault("third").as_deref(), Some("cad_deadline"));
+        assert_eq!(next.fault("third"), None);
+        next.put("third", built(1.0));
+        assert_eq!(cache.kept_fault("third"), None);
         std::fs::write(next.file("bad"), "{").unwrap();
         assert_eq!(next.get("bad"), None);
     }

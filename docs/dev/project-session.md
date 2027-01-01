@@ -330,9 +330,14 @@ that is being made (`making`), so that none is built twice.
   Otherwise the part `Differs`, each difference is told in words, and with the old
   build still in `.rw/parts` also which names went and which features fail now.
   `Session::accept_rebuilt` takes the new numbers of all its uses as an ordinary
-  step, and compares them first where no filler has: what a comparison found is
-  only in the memory of its session, and `rw part edit` is one of its own. A part this kernel cannot build at all is told too (`cannot_build`) and has
-  nothing to accept. Nothing is written over by any of it.
+  step, and compares them first where no filler has: `rw part edit` is a session
+  of its own. What was found outlives its session: a session that opens compares
+  again with the builds that are kept (`recall_comparisons`), which builds
+  nothing. A part this kernel cannot build at all is told too (`cannot_build`)
+  and has nothing to accept. Why it could not is in `<build key>.failed`, for
+  the next session to say; it is tried again by the next that builds, since a
+  deadline on a busy machine is no property of the part. Nothing of the project
+  is written over by any of it.
 - **Checking solids** has a section of its own, below.
 - Tests: `session/parts/tests.rs`, and `tests/commands.rs` and
   `tests/placed.rs` beside it (a kernel in

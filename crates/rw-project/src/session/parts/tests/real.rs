@@ -1093,7 +1093,12 @@ fn parts_of_an_older_kernel_are_compared_and_kept() {
     let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
     let was = (disk(&d), steps(&s).len());
     s.fill_parts().unwrap();
-    for p in s.part_list().parts {
+    // The next program knows as much, without a build.
+    let found = s.part_list();
+    drop(s);
+    let s = Session::open(d.path(), SessionOptions::read_only()).unwrap();
+    assert_eq!(s.part_list(), found);
+    for p in found.parts {
         let up = p.upgrade.unwrap();
         assert_eq!(
             (up.built_with.as_str(), up.now.as_str()),
