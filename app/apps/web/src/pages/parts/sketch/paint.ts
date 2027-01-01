@@ -6,7 +6,7 @@
 import type { Units } from "../../../state/types.ts";
 import { arrange, CHIP_H, reachOf, type Box, type Chip, type Typed } from "./arrange.ts";
 import { marksOf, type Mark } from "./constrain.ts";
-import { kindOf, linesOf, measure, type DimensionLines } from "./dims.ts";
+import { kindOf, linesOf, measure, sizeOf, type DimensionLines } from "./dims.ts";
 import type { Sheet } from "./frame.ts";
 import { dist, extent, mid, nearestOn, runsOf, type Geo, type Geometry } from "./geom.ts";
 import type { Constraint, Dimension, P2, SketchFields, Solved } from "./model.ts";
@@ -54,7 +54,7 @@ export interface Layout {
 /** About as wide as a number's chip is (px): its text, its margins, and the sign that an expression sets it. */
 const chipWidth = (text: string, by: boolean): number => Math.max(24, Math.ceil(text.length * 8.6 + 12 + (by ? 13 : 0)));
 
-export const chipsOf = (fields: SketchFields, all: Geometry, units: Units, labels: Plan["labels"]): Chip[] => fields.dimensions.map((d) => ({ d, w: chipWidth(labelText(d, measure(d, all) ?? 0, units), d.value?.trimStart().startsWith("=") === true), ...(labels[d.id] === undefined ? {} : { put: labels[d.id]! }) }));
+export const chipsOf = (fields: SketchFields, all: Geometry, units: Units, labels: Plan["labels"]): Chip[] => fields.dimensions.map((d) => ({ d, w: chipWidth(labelText(d, measure(d, all), units), d.value?.trimStart().startsWith("=") === true), ...(labels[d.id] === undefined ? {} : { put: labels[d.id]! }) }));
 
 /** The open field as it is drawn (px): what is typed can be longer, and it does not move for that. */
 function fieldSize({ id, dimension, twice }: OpenField, fields: SketchFields): { w: number; h: number } {
@@ -134,10 +134,20 @@ export function dimensionPaths(sheet: Sheet, lines: DimensionLines): { witness: 
 
 export const labelAt = (sheet: Sheet, lines: DimensionLines | null): XY | null => (lines === null ? null : sheet.to(lines.label));
 
+/** Where the label of a driven dimension stands that has nothing to measure, and so no lines: at what it was put on. */
+export function besideIt(sheet: Sheet, x: Dimension, all: Geometry): XY | null {
+  const g = x.driven === true ? all.get(x.of[0]!) : undefined;
+  const on = g?.kind === "point" ? g.at : g === undefined ? undefined : runsOf(g)[0]?.[0];
+  const at = on === undefined ? null : sheet.to(on);
+  return at === null ? null : { x: at.x, y: at.y - 24 };
+}
+
 /** What stands before the number. */
 const PREFIX: Readonly<Record<string, string>> = { diameter: "⌀ ", radius: "R " };
 
-export const labelText = (x: Pick<Dimension, "type" | "driven">, size: number, units: Units): string => {
+export const NOT_MEASURABLE = "(not measurable)";
+export const labelText = (x: Pick<Dimension, "type" | "driven">, size: number | null, units: Units): string => {
+  if (size === null) return NOT_MEASURABLE;
   const t = `${PREFIX[x.type] ?? ""}${sizeLabel(size, kindOf(x), units)}`;
   return x.driven === true ? `(${t})` : t;
 };
@@ -152,7 +162,7 @@ const put = (el: HTMLElement, { x, y }: XY): void => {
 };
 
 /** Moves what React drew of a sketch to where things are now, and says where they stand, for the next frame. It makes nothing and takes nothing away, and does not touch what has not moved. */
-export function drawOver(root: HTMLElement, plan: Plan, all: Geometry, driven: Solved["driven"], held?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+export function drawOver(root: HTMLElement, plan: Plan, all: Geometry, driven: Solved["driven"], answered: boolean, held?: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
   const { sheet, fields, units } = plan;
   const { linesFor, marks, spots, ties, kept } = layOut(plan, all, held);
   root.dataset["dragging"] = "true";
@@ -176,11 +186,12 @@ export function drawOver(root: HTMLElement, plan: Plan, all: Geometry, driven: S
   }
   for (const b of root.querySelectorAll<HTMLElement>(".rw-sketch__size[data-id]")) {
     const d = dims.get(b.dataset["id"]!);
-    const at = labelAt(sheet, d?.lines ?? null);
-    const size = d === undefined ? null : (driven?.[d.x.id] ?? measure(d.x, all));
-    if (at === null || size === null) continue;
+    if (d === undefined) continue;
+    const size = sizeOf(d.x, all, driven, answered);
+    const at = labelAt(sheet, d.lines) ?? besideIt(sheet, d.x, all);
+    if (at === null || (size === null && d.x.driven !== true)) continue;
     put(b, at);
-    const [text, is] = [b.firstChild, labelText(d!.x, size, units)];
+    const [text, is] = [b.firstChild, labelText(d.x, size, units)];
     if (text !== null && text.nodeValue !== is) text.nodeValue = is;
   }
   const where = new Map(marks.map((m, i) => [`${m.id} ${m.of}`, spots[i]!]));

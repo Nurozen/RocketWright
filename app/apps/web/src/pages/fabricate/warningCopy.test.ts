@@ -136,7 +136,7 @@ describe("warning copy", () => {
   it("names the components that have a custom part at other values, and what they are", () => {
     const parts = new Map([["ring", "Ring"]]);
     const one = w("RW-W307", "the file has the part `ring` with the values of its document; in the rocket `ring_aft` has ring (length = 0.03 m, gap = 0.002 m)", "to export it as `ring_aft` has it, give `components` [\"ring_aft\"] too (--component ring_aft)");
-    const o = out({ solids: [{ ...out().solids![0]!, name: "ring", component_ids: [] }] });
+    const o = out({ solids: [{ ...(out().solids![0]! as schema.ExportedSolid), name: "ring", component_ids: [] }] });
     expect(warningCopy(one, { index, out: o, parts })).toEqual({
       code: "RW-W307",
       title: "Not as the rocket has it",

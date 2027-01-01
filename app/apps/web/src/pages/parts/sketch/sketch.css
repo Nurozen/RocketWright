@@ -644,14 +644,23 @@ button.rw-sketch__pill[aria-pressed="true"] {
   }
 }
 
-.rw-sketch__conflicts {
+.rw-sketch__lists {
   position: absolute;
   right: 18px;
   bottom: 60px;
-  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   width: 300px;
   max-width: calc(100% - 36px);
   max-height: 50%;
+  pointer-events: none;
+}
+
+.rw-sketch__conflicts {
+  box-sizing: border-box;
+  min-height: 0;
+  pointer-events: auto;
   padding: 10px 12px;
   overflow: auto;
   border: var(--rw-hairline) solid var(--rw-line);
@@ -680,6 +689,21 @@ button.rw-sketch__pill[aria-pressed="true"] {
   font-weight: var(--rw-font-weight-strong);
   text-align: left;
   cursor: pointer;
+}
+
+.rw-sketch__conflicts p {
+  margin: 0;
+  cursor: default;
+}
+
+.rw-sketch__conflicts small {
+  display: block;
+  color: var(--rw-text-secondary);
+}
+
+.rw-sketch__conflicts-foot {
+  padding-top: 8px;
+  border-top: var(--rw-hairline) solid var(--rw-line);
 }
 
 .rw-sketch__conflicts-head > .rw-icon:last-child {

@@ -13,7 +13,7 @@ import type { PreviewView } from "../../fabricate/previewView.ts";
 import { pageKey } from "../PartPicking.tsx";
 import { applyForm, constrain, construction, drawing as fieldsNow, drawOptions, geometryNow, plainWhy, projectIn, remove, takeTool, type Deck } from "./commands.ts";
 import { constraintWords, fitting, kindOfConstraint, thingWords } from "./constrain.ts";
-import { dimensionOf, kindOf, linesOf, measure, middleOf, takesMore, type DimensionLines } from "./dims.ts";
+import { dimensionOf, kindOf, linesOf, measure, middleOf, sizeOf, takesMore, type DimensionLines } from "./dims.ts";
 import { aimed, begin, clicked, ended, sketched, stepOf, type Drawing, type Finished } from "./draw.ts";
 import { DimensionField, PlacedSizes } from "./fields.tsx";
 import { sheetOf, SHEET, type Sheet, type SketchFrame } from "./frame.ts";
@@ -21,7 +21,7 @@ import { add, boxed, extent, geometryOf, hits, nearestOn, runsOf, sub, type Geo,
 import { plain, type Snap } from "./infer.ts";
 import { standing, type Dimension, type P2, type SketchFields } from "./model.ts";
 import { refTo, traceOf, underOf, type Base } from "./onBase.ts";
-import { dimensionPaths, drawOver, labelAt, labelText, layOut, pathOf, type Layout, type Plan } from "./paint.ts";
+import { besideIt, dimensionPaths, drawOver, labelAt, labelText, layOut, pathOf, type Layout, type Plan } from "./paint.ts";
 import { ImportPanel, ProjectPanel, TextPanel, WordingPanel } from "./panels.tsx";
 import { SketchStatus } from "./SketchStatus.tsx";
 import { useSketchUi, type SketchUi } from "./sketchUi.ts";
@@ -395,7 +395,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
     const { frame: f } = dragged.current;
     if (whole.current === null || plans.current === null || f === null) return;
     repaint.current = true;
-    dragged.current.kept = drawOver(whole.current, plans.current, geometryOf(f.fields, f.solved), f.solved.driven, dragged.current.kept ?? stood.current);
+    dragged.current.kept = drawOver(whole.current, plans.current, geometryOf(f.fields, f.solved), f.solved.driven, true, dragged.current.kept ?? stood.current);
   }, []);
   useEffect(
     () =>
@@ -410,7 +410,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
     if (dragged.current.frame !== null) return paint();
     if (!repaint.current || whole.current === null || plan === null) return;
     repaint.current = false;
-    drawOver(whole.current, plan, all, sketch.solved?.driven);
+    drawOver(whole.current, plan, all, sketch.solved?.driven, isAnswered(sketch));
     delete whole.current.dataset["dragging"];
   });
 
@@ -709,14 +709,17 @@ function PendingLabel({ sheet, lines, text }: { sheet: Sheet; lines: DimensionLi
   );
 }
 
+/** The session has solved the sketch as it is now. */
+const isAnswered = (s: SketchMode): boolean => !s.asking && !s.working && s.solved !== null && s.solved.status !== "conflict" && s.solved.status !== "failed";
+
 function DimensionLabel({ deck, sheet, dimension: x, all, offset, lines, sketch, units, conflict, picked }: { deck: Deck; sheet: Sheet; dimension: Dimension; all: Geometry; offset: P2; lines: DimensionLines | null; sketch: SketchMode; units: Units; conflict: boolean; picked: boolean }) {
   const { ui } = deck;
   const pull = useRef<{ x: number; y: number; from: P2; moved: boolean } | null>(null);
-  const at = labelAt(sheet, lines);
-  const size = sketch.solved?.driven?.[x.id] ?? measure(x, all);
-  if (at === null || size === null) return null;
+  const at = labelAt(sheet, lines) ?? besideIt(sheet, x, all);
+  const size = sizeOf(x, all, sketch.solved?.driven, isAnswered(sketch));
+  if (at === null || (size === null && x.driven !== true)) return null;
   const by = x.value?.trimStart().startsWith("=") === true ? x.value.replace(/^\s*=\s*/, "") : null;
-  const open = (): void => ui.set({ field: { id: x.id, dimension: x, offset, text: x.value ?? measured(size, kindOf(x), units), why: null, twice: false }, picks: [], sizes: null });
+  const open = (): void => ui.set({ field: { id: x.id, dimension: x, offset, text: x.value ?? (size === null ? "" : measured(size, kindOf(x), units)), why: null, twice: false }, picks: [], sizes: null });
   const what = x.name ?? `${x.type.charAt(0).toUpperCase()}${x.type.slice(1)} · ${x.of.map((id) => thingWords(sketch.fields!, id)).join(" to ")}`;
   const style: CSSProperties = { left: at.x, top: at.y };
   return (
@@ -729,8 +732,8 @@ function DimensionLabel({ deck, sheet, dimension: x, all, offset, lines, sketch,
       data-driven={x.driven === true ? "true" : undefined}
       data-conflict={conflict ? "true" : undefined}
       aria-pressed={picked}
-      aria-label={`${what}, ${sizeWords(size, kindOf(x), units)}${x.driven === true ? ", driven" : by === null ? "" : `, set by ${by}`}`}
-      title={`${what}${by === null ? "" : ` = ${by}`}${x.driven === true ? " · shows only what it measures" : ". Double-click to change it."}`}
+      aria-label={`${what}, ${size === null ? "not measurable" : sizeWords(size, kindOf(x), units)}${x.driven === true ? ", driven" : by === null ? "" : `, set by ${by}`}`}
+      title={`${what}${by === null ? "" : ` = ${by}`}${x.driven === true ? size === null ? " · has nothing to measure: a line it is on has no length" : " · shows only what it measures" : ". Double-click to change it."}`}
       style={style}
       onPointerDown={(e) => {
         if (e.button !== 0) return;

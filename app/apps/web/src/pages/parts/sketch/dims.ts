@@ -1,6 +1,6 @@
 /** Dimensions of a sketch: what one can be put on, what it measures, and the lines it is drawn with. */
 import { add, angleAt, arcPoints, cross, dist, dot, footOn, len, meet, mid, onCircle, sub, sweep, unit, type Geo, type Geometry } from "./geom.ts";
-import type { Dimension, P2 } from "./model.ts";
+import type { Dimension, P2, Solved } from "./model.ts";
 import type { SizeKind } from "./values.ts";
 
 export type NewDimension = Pick<Dimension, "type" | "of" | "along" | "supplement">;
@@ -75,11 +75,11 @@ export function measure(d: Pick<Dimension, "type" | "of" | "along" | "supplement
       return a.kind === "circle" || a.kind === "arc" ? 2 * a.radius : null;
     case "distance": {
       const [p, q] = ends(a, b);
-      if (p === null || q === null) return null;
+      if (p === null || q === null || noWay(a) || noWay(b)) return null;
       return d.along === "x" ? Math.abs(p[0] - q[0]) : d.along === "y" ? Math.abs(p[1] - q[1]) : dist(p, q);
     }
     case "angle": {
-      if (a.kind !== "line" || b?.kind !== "line") return null;
+      if (a.kind !== "line" || b?.kind !== "line" || noWay(a) || noWay(b)) return null;
       const at = meet(a.a, a.b, b.a, b.b);
       const [u, v] = at === null ? [unit(sub(a.b, a.a)), unit(sub(b.b, b.a))] : [far(at, a), far(at, b)];
       const angle = (Math.atan2(Math.abs(cross(u, v)), dot(u, v)) * 180) / Math.PI;
@@ -89,6 +89,16 @@ export function measure(d: Pick<Dimension, "type" | "of" | "along" | "supplement
       return null;
   }
 }
+
+/** A line whose ends are one point goes no way: nothing is beside it and nothing is at an angle to it. */
+const noWay = (g: Geo | undefined): boolean => g?.kind === "line" && dist(g.a, g.b) < 1e-6;
+
+/**
+ * The size that stands on a dimension (mm or deg); null where there is none to
+ * measure. What a driven one measures the session says, and it leaves out what
+ * it cannot: `answered`, that it has spoken of the sketch as it is.
+ */
+export const sizeOf = (x: Dimension, all: Geometry, driven: Solved["driven"], answered: boolean): number | null => driven?.[x.id] ?? (x.driven === true && answered ? null : measure(x, all));
 
 /** The two places a distance is between. */
 function ends(a: Geo, b: Geo | undefined): [P2 | null, P2 | null] {

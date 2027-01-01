@@ -26,6 +26,12 @@ export function unsolvedWords(fields: SketchFields, message: string): string {
   return sentence(message.replace(/`([^`]*)`/g, (_, id: string) => (rules.has(id) ? ruleWords(fields, id) : things.has(id) ? thingWords(fields, id).toLowerCase() : id)));
 }
 
+/** Why a projected curve is not on the sheet, and what was put on it, which waits for it. */
+export function unseenWords(fields: SketchFields, id: string, why: string): string {
+  const on = [...fields.constraints, ...fields.dimensions].filter((x) => x.of.some((o) => o.split(".")[0] === id)).length;
+  return `${sentence(why.replace(/^.*? cannot be projected: /, ""))}${on === 0 ? "" : ` ${on === 1 ? "1 constraint or size on it does" : `${on} constraints and sizes on it do`} not count.`}`;
+}
+
 const FAULTS: Readonly<Record<string, readonly [one: string, many: string]>> = { open: ["outline is open", "outlines are open"], crossing: ["outline crosses itself", "outlines cross themselves"], empty: ["outline encloses nothing", "outlines enclose nothing"] };
 
 /** "1 outline is open, 2 outlines cross themselves": nothing a feature can fill. */
@@ -47,6 +53,7 @@ export function SketchStatus({ deck, sketch, hint }: { deck: Deck; sketch: Sketc
   const twice = solved?.status === "over" ? Object.entries(solved.rules ?? {}).flatMap(([id, r]) => (r === "redundant" ? [id] : [])) : [];
   const faults = solved?.regions?.faults ?? [];
   const failed = solved?.status === "conflict" || solved?.status === "failed";
+  const unseen = Object.entries(solved?.unseen ?? {}).flatMap(([id, why]) => (why !== undefined && fields.entities.some((e) => e.id === id) ? [[id, why] as const] : []));
   const rows = conflicts.length > 0 ? conflicts : twice;
   return (
     <>
@@ -106,6 +113,29 @@ export function SketchStatus({ deck, sketch, hint }: { deck: Deck; sketch: Sketc
           </button>
         )}
       </div>
+      <div className="rw-sketch__lists">
+      {unseen.length > 0 && (
+        <section className="rw-sketch__conflicts" data-sketch-ui data-tone="danger" data-testid="sketch.unseen" aria-label="Cannot be projected">
+          <p className="rw-sketch__conflicts-head">
+            <Icon name="alert" size={18} />
+            {unseen.length === 1 ? "This one cannot be projected" : `These ${unseen.length} cannot be projected`}
+          </p>
+          <ul>
+            {unseen.map(([id, why]) => (
+              <li key={id} data-picked={picks.includes(id) ? "true" : undefined}>
+                <button type="button" data-testid="sketch.unseen.item" data-id={id} aria-pressed={picks.includes(id)} onClick={() => ui.set({ picks: picks.includes(id) ? [] : [id] })}>
+                  {thingWords(fields, id)}
+                  <small><DiagnosticText text={unseenWords(fields, id, why)} /></small>
+                </button>
+                <button type="button" className="rw-icon-button" data-testid="sketch.unseen.remove" aria-label={`Delete ${thingWords(fields, id)}`} title="Delete it" onClick={() => remove(deck, [id])}>
+                  <Icon name="trash" size={14} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="rw-sketch__conflicts-foot">The part does not build with {unseen.length === 1 ? "it" : "them"}. Delete {unseen.length === 1 ? "it" : "them"}, or project something else in {unseen.length === 1 ? "its" : "their"} place.</p>
+        </section>
+      )}
       {rows.length > 0 && (
         <section className="rw-sketch__conflicts" data-sketch-ui data-tone={conflicts.length > 0 ? "danger" : "info"} data-testid="sketch.conflicts" aria-label={conflicts.length > 0 ? "Conflicts" : "Said twice"}>
           <button type="button" className="rw-sketch__conflicts-head" aria-expanded={!folded} onClick={() => setFolded(!folded)}>
@@ -134,6 +164,7 @@ export function SketchStatus({ deck, sketch, hint }: { deck: Deck; sketch: Sketc
           )}
         </section>
       )}
+      </div>
     </>
   );
 }

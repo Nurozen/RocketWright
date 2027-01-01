@@ -28,6 +28,10 @@ export function sizeText(typed: string, kind: SizeKind, units: Units, params: re
   return { value: withParams(`= ${body}`, params) };
 }
 
+/** The worker solves an angle on the side it is drawn on, which is half a turn at most. */
+export const WIDE_ANGLE = "An angle in a sketch is 0 to 180 deg. Draw it on the other side.";
+export const isWide = (value: string): boolean => ((parseLiteral(value) ?? 0) * 180) / Math.PI > 180 + 1e-9;
+
 /** What it measures, as a field takes it: in the project's unit, to a ten-thousandth of it. */
 export function measured(size: number, kind: SizeKind, units: Units): string {
   if (kind === "angle") return `${Number(size.toFixed(4))} deg`;

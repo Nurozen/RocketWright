@@ -10,7 +10,7 @@ import { refKey, type Ref } from "../featureForm.ts";
 import { sentence } from "../featureText.ts";
 import type { SketchUi, Wording } from "./sketchUi.ts";
 import { FORMS, isDrawTool, newForm, toolOf, type SketchTool } from "./tools.ts";
-import { sizeText } from "./values.ts";
+import { isWide, sizeText, WIDE_ANGLE } from "./values.ts";
 
 export interface Deck {
   store: AppStore;
@@ -155,6 +155,8 @@ const last = new WeakMap<SketchUi, Promise<unknown>>();
 async function size(d: Deck, id: string | null, dimension: NewDimension, typed: string, offset: P2 | null): Promise<SizeAnswer> {
   const said = sizeText(typed, kindOf(dimension), units(d), params(d));
   if ("why" in said) return said;
+  const angle = kindOf(dimension) === "angle";
+  if (angle && isWide(said.value)) return { why: WIDE_ANGLE };
   const fields = drawing(d);
   if (fields === null) return { why: "The sketch was closed." };
   const draft = new Draft(fields);
@@ -165,7 +167,7 @@ async function size(d: Deck, id: string | null, dimension: NewDimension, typed: 
     next = { ...next, dimensions: next.dimensions.map(({ driven, ...x }) => (x.id === id || driven === undefined ? x : { ...x, driven })) };
   }
   const tried = await parts(d).tryDraw(next);
-  if ("why" in tried) return { why: plainWhy(tried.why) };
+  if ("why" in tried) return { why: angle && /\b180\b/.test(tried.why) ? WIDE_ANGLE : plainWhy(tried.why) };
   if (id === null && tried.rules?.[own] !== undefined && tried.rules[own] !== "satisfied") return { twice: true };
   if (offset !== null) d.ui.set({ labels: { ...d.ui.get().labels, [own]: offset } });
   await parts(d).draw(next);

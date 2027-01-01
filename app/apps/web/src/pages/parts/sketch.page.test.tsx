@@ -16,6 +16,7 @@ import { helpOf } from "./fixtures.ts";
 import { browserDoubles, click, clickAt, dragOver, hoverAt, key, menuItem, openPage, settle, thing, type } from "./pageHarness.tsx";
 import { canvas, resetCanvas } from "./previewDouble.ts";
 import { SHORTCUTS } from "./shortcuts.ts";
+import { setSize } from "./sketch/commands.ts";
 import { sketchFields, type P2, type SketchFields } from "./sketch/model.ts";
 
 vi.mock("../fabricate/previewView.ts", () => import("./previewDouble.ts"));
@@ -47,11 +48,11 @@ const FLAG = {
 };
 
 /** The plate with a flag drawn on it, a plane and a mate frame, in a project whose history grows. */
-async function open(solver: FakeSolver = fakeSolver()) {
+async function open(solver: FakeSolver = fakeSolver(), flag: object = FLAG) {
   const part = fakePart();
   part.features = [
     ...part.features,
-    { id: "f6", name: "Flag", kind: "sketch", status: "ok", fields: FLAG as never },
+    { id: "f6", name: "Flag", kind: "sketch", status: "ok", fields: flag as never },
     { id: "f7", name: "Shelf", kind: "plane", status: "ok", fields: { offset: "10 mm", of: { plane: "xy" } } as never },
     { id: "f8", name: "Bolt seat", kind: "mate_frame", status: "ok", fields: {} },
   ];
@@ -935,6 +936,58 @@ describe("what is not lines and circles", () => {
     await type(rocket, "bay");
     await settle();
     expect(q("sketch.panel.none")!.textContent).toBe("“bay” is not in the rocket.");
+  });
+
+  it("marks what it takes from the part and cannot project, with the reason, and deletes it with what was put on it", async () => {
+    const solver = fakeSolver();
+    const solve = solver.solve;
+    solver.solve = (raw, drag) => {
+      const gone = (raw["entities"] as { id: string }[]).some((e) => e.id === "j20");
+      return { ...solve(raw, drag), ...(gone ? { unseen: { j20: "the edge `cap|wall` cannot be projected: only a straight or a round edge can be projected" } } : {}) };
+    };
+    const { drawn } = await open(solver, { ...FLAG, entities: [...FLAG.entities, { id: "j20", type: "projected", from: { edge: "cap|wall" } }], constraints: [...FLAG.constraints, { id: "k21", type: "parallel", of: ["l6", "j20"] }] });
+    await edit("f6");
+    expect(q("sketch.unseen")!.textContent).toBe("This one cannot be projectedProjected 1Only a straight or a round edge can be projected. 1 constraint or size on it does not count.The part does not build with it. Delete it, or project something else in its place.");
+    await click(q("sketch.unseen.item"));
+    expect(q("sketch.unseen.item")!.getAttribute("aria-pressed")).toBe("true");
+    await click(q("sketch.unseen.remove"));
+    await settle();
+    expect(q("sketch.unseen")).toBeNull();
+    expect(drawn().entities.map((e) => e.id)).not.toContain("j20");
+    expect(drawn().constraints.map((c) => c.id)).not.toContain("k21");
+  });
+
+  it("shows a driven size that has nothing to measure as that, not as 0", async () => {
+    const solver = fakeSolver();
+    const solve = solver.solve;
+    solver.solve = (raw, drag) => {
+      const { driven: _, ...solved } = solve(raw, drag);
+      return solved;
+    };
+    const nowhere = [point("p20", [10, 10]), point("p21", [10, 10]), line("l22", "p20", "p21")];
+    await open(solver, { ...FLAG, entities: [...FLAG.entities, ...nowhere], dimensions: [{ id: "d23", type: "distance", of: ["p3", "l22"], driven: true }, { id: "d24", type: "angle", of: ["l22", "l5"], driven: true }] });
+    await edit("f6");
+    const said = qa("sketch.dimension");
+    expect(said.map((d) => d.textContent)).toEqual(["(not measurable)", "(not measurable)"]);
+    expect(said[1]!.getAttribute("aria-label")).toMatch(/, not measurable, driven$/);
+    expect(said[1]!.title).toMatch(/has nothing to measure: a line it is on has no length$/);
+  });
+
+  it("says that an angle is half a turn at most before anything is asked, and of an expression once it is known", async () => {
+    const { store, ui, drawn, solver } = await open(fakeSolver({ size: (v) => {
+      if (v.startsWith("=")) throw new Error("`f6`/sketch/dimensions/d14/value: 270 deg is more than 180 deg");
+      return Number.parseFloat(v);
+    } }));
+    await edit("f6");
+    const deck = { ui: ui.sketch, store } as never;
+    const angle = { type: "angle", of: ["l6", "l5"] } as never;
+    const asked = solver.drawings.size;
+    const wide = { why: "An angle in a sketch is 0 to 180 deg. Draw it on the other side." };
+    for (const typed of ["270", "181 deg", "4 rad"]) expect(await setSize(deck, null, angle, typed, null), typed).toEqual(wide);
+    expect(solver.drawings.size).toBe(asked);
+    await act(async () => expect(await setSize(deck, null, angle, "= params.width / 1 mm * 1 deg", null)).toEqual(wide));
+    expect(drawn().dimensions).toHaveLength(1);
+    await act(async () => expect(await setSize(deck, null, angle, "180 deg", null)).not.toHaveProperty("why"));
   });
 
   it("brings in the curves of a DXF or an SVG file as they are, in the unit it is drawn in, and says what it leaves out", async () => {
