@@ -532,9 +532,14 @@ export async function moveWireHoles(hand: Hand): Promise<void> {
       await page.locator('[data-testid="parts.tab"][data-part="carrier"]').click();
       await expect(page.getByTestId("parts.view")).toHaveAttribute("data-part", "carrier", SLOW);
     });
-    // The project comes with the part's numbers; its shape is made on each computer.
-    await hand.step("build it here", async () => {
-      await page.getByRole("button", { name: "Build it here" }).click();
+    // The project comes with the part's numbers; its shape is made on each computer, by the session itself when it is quicker than the click.
+    await hand.step("have its shape here", async () => {
+      const build = page.getByRole("button", { name: "Build it here" });
+      const ready = page.locator('[data-testid="parts.view"][data-state="ready"]');
+      await expect(build.or(ready)).toBeVisible(SLOW);
+      if (!(await ready.isVisible())) await build.click().catch(async (e: unknown) => {
+        if (!(await ready.isVisible())) throw e;
+      });
       await expect(page.getByTestId("parts.view")).toHaveAttribute("data-state", "ready", SLOW);
     });
   });
