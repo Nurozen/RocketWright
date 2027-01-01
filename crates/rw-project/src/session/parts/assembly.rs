@@ -62,7 +62,7 @@ impl Session {
         let mut model = self.export_model(i.config.as_deref())?;
         let (ids, skipped) = selection(&model, i)?;
         let names: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let scope = export_parts::Scope::Parts {
+        let scope = export_parts::Scope::Assembly {
             ids: &names,
             slots: options.tab_slots,
         };

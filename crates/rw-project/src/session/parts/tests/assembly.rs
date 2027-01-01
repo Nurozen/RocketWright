@@ -161,6 +161,28 @@ fn a_glb_says_that_the_custom_parts_are_not_in_it() {
     assert!(why.reason.contains("--assembly"), "{}", why.reason);
 }
 
+/// Two solids of one name cannot be in one file, and the worker is not to blame
+/// for it: a component that has the name of another's copy is what to rename.
+#[test]
+fn a_component_named_like_a_copy_is_told_of_before_the_worker_is_asked() {
+    let (d, cad, s) = with_two("as-name");
+    drop(s);
+    let rocket = d.path().join("rocket.rw.toml");
+    let text = std::fs::read_to_string(&rocket).unwrap();
+    let more = "\n[c.rail-2]\ntype = \"part\"\ndocument = \"a\"\nmaterial = \"test_pla\"\n\
+                attach = { to = \"body.fore\", at = \"fore\", offset = \"60 mm\" }\n";
+    std::fs::write(&rocket, format!("{text}{more}")).unwrap();
+    let mut s = open_with(&d, &cad);
+    let asked = json!({ "format": "step", "assembly": true, "path": "out/" });
+    let e = export(&mut s, asked).unwrap_err();
+    assert_eq!(e.code, ApiErrorCode::InvalidInput, "{e:?}");
+    assert!(e.message.contains("RW-E009"), "{e:?}");
+    assert!(e.message.contains("`rail-2`"), "{e:?}");
+    // A file for each solid needs no such name.
+    let asked = json!({ "format": "stl", "path": "out/rocket.stl" });
+    export(&mut s, asked).unwrap();
+}
+
 /// A part has one way out, and the refusal of the others names it, in the format
 /// that was asked for.
 #[test]

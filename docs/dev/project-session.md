@@ -681,7 +681,8 @@ holds `model_get` or a patch:
    load errors of source files that do not parse added to its diagnostics
    (a file that does not load is out of the model, so the export answers
    with its error), the model check (an error in what the export is built
-   from refuses it; one in a sim, config or engine refuses nothing), the
+   from refuses it; one in a sim, config or engine refuses nothing, and an
+   id that is none only a STEP assembly, which names its solids by it), the
    plan, the approval, and every destination judged where it lands
    (`targets`). It returns an `ExportTicket` with the model hash it saw.
 2. `ExportTicket::compute`, without the lock: every solid and file, or the

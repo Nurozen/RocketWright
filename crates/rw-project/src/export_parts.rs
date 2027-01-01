@@ -574,6 +574,8 @@ pub(crate) enum Scope<'a> {
     /// These components and everything they are built from
     /// ([`depends_on`]); `slots` when tab slots are cut.
     Parts { ids: &'a [&'a str], slots: bool },
+    /// The same in one file where each solid has a name made from its id.
+    Assembly { ids: &'a [&'a str], slots: bool },
     /// A whole-rocket export that is not solids (`ork`, `rasp`, `glb`) or a
     /// run's `csv`: only an error that names no component refuses it; one
     /// inside a component keeps the value the evaluator put in its place.
@@ -588,20 +590,25 @@ pub(crate) enum Scope<'a> {
 /// include, a parameter, a source file that does not load) refuses every
 /// export; one on a component refuses when the export holds it
 /// ([`Scope`]); one in a configuration, simulation or engine refuses no
-/// export, as no solid is built from them. Warnings never refuse. The
-/// error carries the model's own diagnostics.
+/// export, as no solid is built from them. An id that is none changes no
+/// solid, and [`Scope::Assembly`] alone names solids by it; what it would do to
+/// a file's name is asked where the files are named. Warnings never refuse.
+/// The error carries the model's own diagnostics.
 pub(crate) fn refuse_model_errors(
     model: &EvaluatedModel,
     scope: Scope<'_>,
 ) -> Result<(), ApiError> {
     let deps = match scope {
-        Scope::Parts { ids, slots } => Some(depends_on(model, ids, slots)),
+        Scope::Parts { ids, slots } | Scope::Assembly { ids, slots } => {
+            Some(depends_on(model, ids, slots))
+        }
         Scope::Rocket | Scope::Project => None,
     };
     let mut found: Vec<&rw_model::Diagnostic> = Vec::new();
     let mut named: Vec<String> = Vec::new();
     for d in &model.diagnostics {
-        if d.severity != Severity::Error {
+        let of_names = d.code == rw_model::diag::E_ID;
+        if d.severity != Severity::Error || (of_names && !matches!(scope, Scope::Assembly { .. })) {
             continue;
         }
         let what: Vec<String> = match reach(model, d) {
