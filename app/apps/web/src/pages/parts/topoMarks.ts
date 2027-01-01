@@ -7,7 +7,7 @@
 import type { PartMeshFile } from "@rw/contracts";
 import { LineSegments2 } from "three/addons/lines/webgpu/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
-import { color, float, mix, normalView, smoothstep, vec3 } from "three/tsl";
+import { attribute, color, float, mix, normalView, smoothstep, vec3 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import type { Topo } from "../../viewport/topo.ts";
 
@@ -19,7 +19,7 @@ interface Look {
   ghost: number;
   width: number;
   order: number;
-  /** Faces are shaded by how they turn from the light, so that a narrow round reads as one and not as a painted stripe. */
+  /** Curved faces are shaded by how they turn from the light, so that a narrow round reads as one and not as a painted stripe. A flat one has the plain colour. */
   round?: boolean;
   /** The edges' own colour: between the shades of the faces they lie on. */
   edge?: number;
@@ -50,7 +50,15 @@ function turned(hex: number): THREE.MeshBasicNodeMaterial["colorNode"] {
   const base = color(hex);
   const facing = normalView.dot(vec3(...LAMP));
   const lit = mix(base.mul(0.42), base, smoothstep(float(0.25), float(0.85), facing));
-  return mix(lit, color(0xffffff), smoothstep(float(0.9), float(0.985), facing).mul(0.75));
+  return mix(base, mix(lit, color(0xffffff), smoothstep(float(0.9), float(0.985), facing).mul(0.75)), attribute<"float">("bent", "float"));
+}
+
+/** Its corners do not all face one way. */
+function isBent({ normals, triangles }: PartMeshFile, { firstTriangle, triangleCount }: { firstTriangle: number; triangleCount: number }): boolean {
+  const n = (i: number, k: number): number => normals[3 * triangles[i]! + k]!;
+  const first = 3 * firstTriangle;
+  for (let i = first + 1; i < first + 3 * triangleCount; i++) if (n(i, 0) * n(first, 0) + n(i, 1) * n(first, 1) + n(i, 2) * n(first, 2) < 0.9999) return true;
+  return false;
 }
 
 export interface TopoMarks {
@@ -104,6 +112,7 @@ export function buildTopoMarks(bodies: readonly { body: string; mesh: PartMeshFi
       for (const { body: name, mesh } of bodies) {
         const corners: number[] = [];
         const turns: number[] = [];
+        const bent: number[] = [];
         const lines: number[] = [];
         for (const t of what) {
           if (t.body !== name) continue;
@@ -112,11 +121,15 @@ export function buildTopoMarks(bodies: readonly { body: string; mesh: PartMeshFi
             for (let i = 3; i < p.length; i += 3) for (let k = i - 3; k < i + 3; k++) lines.push(p[k]!);
           } else if (t.kind !== "vertex") {
             const f = t.kind === "body" ? { firstTriangle: 0, triangleCount: mesh.triangles.length / 3 } : mesh.faces[t.index];
-            if (f !== undefined) for (let i = 3 * f.firstTriangle; i < 3 * (f.firstTriangle + f.triangleCount); i++)
-                for (let k = 0; k < 3; k++) {
-                  corners.push(mesh.positions[3 * mesh.triangles[i]! + k]!);
-                  turns.push(mesh.normals[3 * mesh.triangles[i]! + k]!);
-                }
+            if (f === undefined) continue;
+            const curved = isBent(mesh, f) ? 1 : 0;
+            for (let i = 3 * f.firstTriangle; i < 3 * (f.firstTriangle + f.triangleCount); i++) {
+              bent.push(curved);
+              for (let k = 0; k < 3; k++) {
+                corners.push(mesh.positions[3 * mesh.triangles[i]! + k]!);
+                turns.push(mesh.normals[3 * mesh.triangles[i]! + k]!);
+              }
+            }
           }
         }
         if (corners.length > 0) {
@@ -124,6 +137,7 @@ export function buildTopoMarks(bodies: readonly { body: string; mesh: PartMeshFi
           const g = new THREE.BufferGeometry();
           g.setAttribute("position", new THREE.Float32BufferAttribute(corners, 3));
           g.setAttribute("normal", new THREE.Float32BufferAttribute(turns, 3));
+          g.setAttribute("bent", new THREE.Float32BufferAttribute(bent, 1));
           geometries.push(g);
           add(new THREE.Mesh(g, m.face), LOOK[role].order);
           if (m.faceBehind !== null) add(new THREE.Mesh(g, m.faceBehind), 10 + LOOK[role].order);

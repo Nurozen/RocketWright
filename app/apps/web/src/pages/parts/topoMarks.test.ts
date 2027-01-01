@@ -2,6 +2,7 @@ import type { PartMeshFile } from "@rw/contracts";
 import * as THREE from "three/webgpu";
 import { describe, expect, it } from "vitest";
 import type { Topo } from "../../viewport/topo.ts";
+import { slab } from "./slabMeshes.ts";
 import { buildTopoMarks } from "./topoMarks.ts";
 
 /** A quarter round along x, of radius 1, in four strips: one face, whose corners turn from up to outward. */
@@ -40,6 +41,18 @@ describe("the colour over the part", () => {
       marks.set(role, []);
     }
     marks.dispose();
+  });
+
+  it("shades the curved faces alone: a flat one has the plain colour whichever way it is turned", () => {
+    const bent = (mesh: PartMeshFile): number[] => {
+      const marks = buildTopoMarks([{ body: "b", mesh }]);
+      marks.set("made", mesh.faces.map((f, index): Topo => ({ kind: "face", body: "b", index, name: f.name })));
+      const of = faceOf(marks.group).geometry.getAttribute("bent");
+      const all = Array.from({ length: of.count }, (_, i) => of.getX(i));
+      marks.dispose();
+      return [...new Set(all)];
+    };
+    expect([bent(round()), bent(slab())]).toEqual([[1], [0]]);
   });
 
   it("is one flat colour over what is only picked or pointed at", () => {
