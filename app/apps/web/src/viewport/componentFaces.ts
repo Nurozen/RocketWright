@@ -5,7 +5,7 @@
  */
 import type { PartMeshFile, schema } from "@rw/contracts";
 import * as THREE from "three/webgpu";
-import type { RpcLike } from "../state/rpc.ts";
+import { RpcCallError, type RpcLike } from "../state/rpc.ts";
 import { loadPartMesh, type KernelMeshDeps } from "./kernel-source.ts";
 import { axes, framesOf } from "./mates.ts";
 import type { EvalComponent } from "./part-shapes.ts";
@@ -22,13 +22,17 @@ export interface ComponentFaces {
   /**
    * The faces of a component of the rocket that has `modelHash`. Null for one
    * that has none, or when nothing can say. What was asked for last is fetched
-   * first, and asking again is asking last.
+   * first, and asking again is asking last. An answer is kept; what did not
+   * come this time is fetched anew the next.
    */
   read(component: string, modelHash: string): Promise<FaceSet | null>;
 }
 
 /** One rocket's components and then some: the last rocket's are asked for again after an undo. */
 const KEPT = 64;
+
+/** The session has looked at the component and it has no faces: a shock cord, a parachute. Any other failure is of the moment. */
+const hasNone = (e: unknown): boolean => e instanceof RpcCallError && (e.api?.code === "invalid_input" || e.api?.code === "not_found");
 
 /** What was fetched stays while the rocket is the same: a change of one component can move and cut others. */
 export function projectComponentFaces(client: Pick<RpcLike, "call">, projectId: string, httpBase: string, deps: KernelMeshDeps): ComponentFaces {
@@ -45,11 +49,12 @@ export function projectComponentFaces(client: Pick<RpcLike, "call">, projectId: 
       next();
     });
   };
-  const ask = async (component: string): Promise<FaceSet | null> => {
+  /** `whole`: with the mesh, where the session has one. */
+  const ask = async (component: string): Promise<{ set: FaceSet | null; whole: boolean }> => {
     const look = () => client.call("component.faces", { projectId, component });
     const out = await look();
     const mesh = out.mesh == null ? null : await loadPartMesh(httpBase, projectId, out.mesh.key, deps, look);
-    return out.faces.length === 0 ? null : { faces: out.faces, mesh, measured: out.measured ?? [] };
+    return { set: out.faces.length === 0 ? null : { faces: out.faces, mesh, measured: out.measured ?? [] }, whole: out.mesh == null || mesh !== null };
   };
   return {
     read(component, modelHash) {
@@ -61,8 +66,12 @@ export function projectComponentFaces(client: Pick<RpcLike, "call">, projectId: 
         return had;
       }
       const got = new Promise<FaceSet | null>((done) => {
-        // A shock cord has no faces, and a machine without a CAD worker cannot tell: what the frames say is then all there is.
-        waiting.push({ key, start: () => ask(component).then(done, () => done(null)) });
+        const end = (set: FaceSet | null, keep: boolean): void => {
+          if (!keep && kept.get(key) === got) kept.delete(key);
+          done(set);
+        };
+        // Without them, what the frames say is all there is.
+        waiting.push({ key, start: () => ask(component).then(({ set, whole }) => end(set, whole), (e: unknown) => end(null, hasNone(e))) });
       });
       kept.set(key, got);
       next();

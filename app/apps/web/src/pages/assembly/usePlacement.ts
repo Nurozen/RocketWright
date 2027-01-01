@@ -189,7 +189,8 @@ export function usePlacement(store: AppStore, source: ComponentFaces | null = nu
 
   const skip = useMemo(() => (start === null ? new Set<string>() : followers(components, start.id)), [components, start]);
   const on = own?.value.on.component ?? start?.value.on.component ?? null;
-  const allFaces = useFaces(source, modelHash, components, on, armed, skip);
+  const engineUp = useAppState(store, (s) => s.project.snapshot?.sidecar?.state === "ready");
+  const allFaces = useFaces(source, modelHash, components, on, armed, skip, engineUp);
   const known = allFaces.known;
   useEffect(() => store.getState().draft.lendFaces([...known.values()].flatMap((f) => f.measured)), [known, store]);
   if (start === null) return null;

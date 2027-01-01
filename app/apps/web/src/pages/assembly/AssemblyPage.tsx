@@ -93,7 +93,7 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
   const faceOf = useCallback<FaceOf>(
     (c, point, normal) => {
       const set = allFaces?.known.get(c.id);
-      if (set === undefined) allFaces?.want(c.id);
+      if (set?.mesh == null) allFaces?.want(c.id);
       const i = set?.mesh == null ? null : faceUnder(set.mesh, point, normal);
       const face = i === null ? undefined : set!.faces.find((f) => f.name === set!.mesh!.faces[i]!.name);
       if (face?.frame == null) return null;

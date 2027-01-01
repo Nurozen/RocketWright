@@ -1,7 +1,9 @@
 /** The faces of a component: fetched one at a time, and found under a point of the rocket that is drawn. */
+import { readFileSync } from "node:fs";
 import type { schema } from "@rw/contracts";
 import { Vector3 } from "three/webgpu";
 import { describe, expect, it } from "vitest";
+import { RpcCallError } from "../state/rpc.ts";
 import { faceCorners, faceFrame, faceUnder, faceWords, frameOfFace, projectComponentFaces } from "./componentFaces.ts";
 import type { EvalComponent } from "./part-shapes.ts";
 import { boxMesh } from "./topoFixture.ts";
@@ -72,6 +74,35 @@ describe("the faces of a project's components", () => {
     void faces.read("a", "h1");
     expect(asked).toHaveLength(4);
     void faces.read("a", "h2");
+    expect(asked).toHaveLength(5);
+  });
+
+  it("are asked for again after a failure of the moment, and not once the session has said that there are none", async () => {
+    const asked: string[] = [];
+    let fail: unknown = new RpcCallError("internal", "the sidecar went away");
+    let bytes: Uint8Array | null = null;
+    const client = {
+      call: async (_m: string, { component }: { component: string }) => {
+        asked.push(component);
+        if (fail !== null) throw fail;
+        return { component, faces: [face({})], mesh: { key: "k", body: component, bytes: 1 } };
+      },
+    };
+    const faces = projectComponentFaces(client as never, "p", "", { fetchMesh: async () => bytes, hash: async () => "k" });
+    expect(await faces.read("a", "h1")).toBeNull();
+    fail = new RpcCallError("api_error", "cad_deadline: it took too long", { code: "cad_failed", message: "" });
+    expect(await faces.read("a", "h1")).toBeNull();
+    // The mesh it names is not at hand: its frames are, and it is looked for again.
+    fail = null;
+    expect(await faces.read("a", "h1")).toMatchObject({ faces: [{ name: "bore" }], mesh: null });
+    bytes = new Uint8Array(readFileSync(new URL("../../../../../crates/rw-part/tests/mesh/wedge.rwmesh", import.meta.url)));
+    const whole = await faces.read("a", "h1");
+    expect(whole!.mesh!.faces.length).toBeGreaterThan(0);
+    expect(await faces.read("a", "h1")).toBe(whole);
+    expect(asked).toHaveLength(4);
+    fail = new RpcCallError("api_error", "`cord` has no solid, so it has no faces", { code: "invalid_input", message: "" });
+    expect(await faces.read("cord", "h1")).toBeNull();
+    expect(await faces.read("cord", "h1")).toBeNull();
     expect(asked).toHaveLength(5);
   });
 });
