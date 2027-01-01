@@ -21,7 +21,9 @@ export function AssemblyStatus({ store, components }: { store: AppStore; compone
   const flight = flightNow(check, draft, placed);
   const waiting = edited && draft.pending && draft.previewCheck === null && draft.delta === null;
   // A part that is not built has no mass in these numbers, and they must not pass for the whole rocket's.
-  const unbuilt = components.filter((c) => c.shape.type === "part" && c.shape.status !== "current");
+  // The session's answer to a draft has them built, where it could.
+  const waits = edited && draft.delta === null && draft.previewCheck === null;
+  const unbuilt = (waits ? (draft.preview?.components ?? components) : components).filter((c) => c.shape.type === "part" && (c.shape.status !== "current" || (edited && draft.delta?.new_diagnostics.some((d) => d.code === "RW-W151" && d.path?.startsWith(`/c/${c.id}/`)) === true)));
   return (
     <div className="rw-asm-status" role="status" aria-label="What the design check says" data-testid="assembly.status" data-edited={edited ? "true" : undefined}>
       <span className="rw-asm-status__item rw-asm-status__verdict" data-testid="assembly.interference" data-tone={verdict.tone} title={verdict.detail === undefined ? undefined : diagnosticPlainText(verdict.detail)}>

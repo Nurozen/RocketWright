@@ -16,6 +16,7 @@ import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { RpcLike } from "../../state/rpc.ts";
 import { componentRef, useAppState, type AppStore, type DeepReadonly } from "../../state/index.ts";
+import { draftedReport } from "../../state/selectors.ts";
 import { selectedComponentIds } from "../../state/slices/selection.ts";
 import type { GlbDeps } from "../../viewport/glb-source.ts";
 import { COMPARE_EVENT, type CompareEventDetail } from "../../shell/ConnectedShell.tsx";
@@ -79,8 +80,8 @@ export function componentsSlots(store: AppStore, client: RpcLike | null, glbDeps
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** The in-page preview has no library motors, so the live check is not its to give. */
-const PREVIEW_DEFERRED = "This rocket flies a library motor, so stability and fit shown here are from the last save; the full check runs when this edit is saved.";
+/** What the in-page preview has not (a library motor, a custom part's new solid), the session works out for each edit. */
+const PREVIEW_DEFERRED = "This rocket has a library motor, or a custom part that this edit builds again, so the balance follows each edit a moment later. Fit is from the last save until this edit is saved.";
 
 /** `history.compare` answers per project and step pair (steps never change once written). */
 const compareCache = new Map<string, Promise<CompareOut>>();
@@ -129,7 +130,7 @@ function ComponentsWorkspace({ store, client, glbDeps, ui }: { store: AppStore; 
   const ids = useEditedIds(store);
   const committed = snap?.evaluated ?? null;
   const shown = draft.preview ?? committed;
-  const check = (draft.preview !== null ? draft.previewCheck : null) ?? snap?.check ?? null;
+  const check = draftedReport(snap?.check ?? null, draft);
   const comps = useMemo(() => ids.map((id) => shown?.components.find((c) => c.id === id)).filter((c): c is NonNullable<typeof c> => c !== undefined), [ids, shown]);
   const primary = comps.length === 1 ? comps[0]!.id : null;
   const files = (snap?.files.files ?? {}) as Readonly<Record<string, string | undefined>>;

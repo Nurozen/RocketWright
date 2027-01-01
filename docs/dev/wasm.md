@@ -15,8 +15,10 @@ by; the module draws no custom part.
   against the `Session`; `pnpm --filter @rw/rw-wasm test` runs the wasm32 build
   in Node against `rocketwright call` on `fixtures/research-vehicle`.
 - **Scope.** Motors resolve from the embedded generic curves. Project `lib/`
-  files are not in `rw://project/files`, so lib materials and lib motors are
-  not visible to the WASM core. `check_static` has no source texts, so its
+  files are not in `rw://project/files`, so the WASM core sees neither lib
+  materials nor lib motors by itself. The page gives a draft's preview the
+  materials as edits ahead of the draft's own (`libraryMaterials.ts`), and
+  leaves the check of a rocket with a lib motor to the dry run. `check_static` has no source texts, so its
   `inputs` list only motors; `apply_and_eval` hashes texts like the sidecar
   (files changed by ops are hashed from their patched JSON, preview only).
 - **Size.** `make wasm` builds the `wasm` cargo profile (opt-level z, fat LTO,

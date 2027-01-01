@@ -326,6 +326,39 @@ describe("a face of a component", () => {
   });
 });
 
+describe("an edit that changes what a custom part is made with", () => {
+  it("has the session's numbers, with the part built, and says what is missing until they are there", async () => {
+    const saved = text("assembly.mass")!;
+    let answer = (): void => undefined;
+    s.built = { numbers: { "mass.liftoff": 1.2728, "mass.cg": 0.8911, "stability.liftoff": 4.065 }, answer: new Promise((done) => (answer = done)) };
+    await act(async () => void s.store.getState().draft.edit([{ op: "add", path: "/c/sled/params", value: { sled_length: "77 mm" } }], "Length"));
+    await settle(20);
+    // The core has the sled without its solid, and its numbers are of a rocket without it.
+    expect(s.store.getState().draft).toMatchObject({ previewDeferred: true, previewCheck: null });
+    expect(text("assembly.mass")).toBe(saved);
+    expect(text("assembly.unbuilt")).toBe("Without Electronics sled");
+    await act(async () => answer());
+    await settle(20);
+    expect(text("assembly.mass")).toContain("1,272.8 g");
+    expect(text("assembly.stability")).toContain("4.07 cal");
+    expect(q("assembly.unbuilt")).toBeNull();
+  });
+});
+
+describe("a part in a material of the project's library", () => {
+  it("has its mass in the preview, and no error that the material is not defined", async () => {
+    const shot = s.store.getState().project.snapshot!;
+    const evaluated = { ...shot.evaluated!, materials: { ...shot.evaluated!.materials, asa: { density: 1070 } } };
+    await act(async () => s.store.setState((now) => ({ ...now, project: { ...now.project, snapshot: { ...shot, evaluated } as never } })));
+    const was = shot.check!.mass.liftoff;
+    await act(async () => void s.store.getState().draft.edit([{ op: "add", path: "/c/sled/material", value: "asa" }], "Material"));
+    await settle(20);
+    const { previewCheck } = s.store.getState().draft;
+    expect(previewCheck!.diagnostics.filter((d) => d.code === "RW-E063")).toEqual([]);
+    expect(Math.abs(previewCheck!.mass.liftoff - was)).toBeGreaterThan(0.001);
+  });
+});
+
 describe("the rest of the page", () => {
   it("gives a custom part's place and results in the inspector, with the way into Placement", async () => {
     await act(async () => s.store.getState().selection.select([componentRef("carrier")], "tree"));

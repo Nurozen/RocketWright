@@ -2,6 +2,7 @@
 import type { CheckReport, EvaluatedModel, schema } from "@rw/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Component } from "./placement.ts";
+import { draftedReport } from "../../state/selectors.ts";
 import { draftedCheck, flightNow, flightRows, partResults, rocketVerdict } from "./placementCheck.ts";
 import { DONE, litCore, litFiles } from "./placementFixture.ts";
 
@@ -117,6 +118,10 @@ describe("the flight numbers", () => {
     expect(flightNow(base, { ...none, ops, previewCheck: moved }, null)).toEqual({ now: { ...now(), cg: moved.mass.cg }, before: now() });
     const delta = { changed: { "mass.liftoff": [base.mass.liftoff, base.mass.liftoff + 0.004] }, new_diagnostics: [], resolved_diagnostics: [] };
     expect(flightNow(base, { ...none, ops, delta: delta as never }, null)!.now.mass).toBeCloseTo(base.mass.liftoff + 0.004, 9);
+    // Until there is either, nothing is said to have changed.
+    expect(flightNow(base, { ...none, ops }, null)).toEqual({ now: now(), before: null });
+    const report = draftedReport(base, { ...none, ops, delta: { ...delta, changed: { ...delta.changed, "aero.cp": [base.aero.cp, 1], "mass.cg": [base.mass.cg, null] } } as never });
+    expect(report).toEqual({ ...base, mass: { ...base.mass, liftoff: base.mass.liftoff + 0.004 }, aero: { ...base.aero, cp: 1 } });
   });
 
   it("say what the last placement did, only while the rocket is as it left it", () => {

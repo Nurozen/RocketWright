@@ -5,6 +5,7 @@
  */
 import type { CheckReport, schema } from "@rw/contracts";
 import type { DeepReadonly, DraftSlice, DraftSolids, FlightNumbers, Placed, Units } from "../../state/index.ts";
+import { draftedReport } from "../../state/selectors.ts";
 import { lengthText, massText, volumeText } from "../parts/partUnits.ts";
 import { treeLabel } from "./ComponentTree.tsx";
 import type { Component } from "./placement.ts";
@@ -165,9 +166,7 @@ export function flightNow(check: Check | null, draft: DeepReadonly<Pick<DraftSli
   if (check === null) return null;
   const saved = flightNumbers(check);
   if (draft.ops.length === 0) return { now: saved, before: placed !== null && placed.modelHash === check.model_hash ? placed.before : null };
-  if (draft.previewCheck !== null) return { now: flightNumbers(draft.previewCheck), before: saved };
-  const after = (key: string, old: number) => draft.delta?.changed[key]?.[1] ?? old;
-  return draft.delta === null ? { now: saved, before: null } : { now: { mass: after("mass.liftoff", saved.mass), cg: after("mass.cg", saved.cg), stability: after("stability.liftoff", saved.stability) }, before: saved };
+  return { now: flightNumbers(draftedReport(check, draft)!), before: draft.previewCheck === null && draft.delta === null ? null : saved };
 }
 
 export interface FlightRow {

@@ -749,7 +749,9 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   where the written one goes. Those rows are in SI and in the component's own
   axes; a face's `frame` is in mm and in the rocket's. A row holds for the shape
   it was measured on: until it is there, and for a component the draft changes,
-  the part waits and the dry run has the numbers (`previewDeferred`).
+  the part waits and the dry run has the numbers (`previewDeferred`). So it is
+  with a part the draft changes a value of: the core has no solid for it, and a
+  balance without it would pass for the rocket's.
 - **Nothing is written** until the tick: the edits are one draft, and one step.
   Undo with the panel open takes the draft away and nothing else. A placement
   the model cannot be worked out with is refused.

@@ -1,8 +1,9 @@
 /** Derived views over the store (pure; safe for `useAppState`). */
 import type { CheckReport } from "@rw/contracts";
 import { selectedComponentIds } from "./slices/selection.ts";
+import type { DeepReadonly } from "./deepReadonly.ts";
 import { statusOf, type StatusView } from "./status.ts";
-import type { AppState } from "./types.ts";
+import type { AppState, DraftSlice } from "./types.ts";
 
 export { followRerun, rowKey, runRows, type RunRow } from "./slices/runs.ts";
 
@@ -25,6 +26,24 @@ export function hasNoParts(s: AppState): boolean {
 /** Header save state: Modified while a draft is pending, else Saved. */
 export function saveStatus(s: AppState): StatusView {
   return statusOf({ kind: "draft", ops: s.draft.ops });
+}
+
+/**
+ * The check of the rocket as the draft has it: the preview's own, or the saved
+ * one with what the session's dry run says the draft changes. The saved one
+ * until there is either.
+ */
+export function draftedReport(check: DeepReadonly<CheckReport> | null, draft: DeepReadonly<Pick<DraftSlice, "ops" | "previewCheck" | "delta">>): DeepReadonly<CheckReport> | null {
+  if (check === null || draft.ops.length === 0) return check;
+  if (draft.previewCheck !== null) return draft.previewCheck;
+  const out: Record<string, unknown> = { ...check };
+  for (const [path, change] of Object.entries(draft.delta?.changed ?? {})) {
+    const now = change?.[1];
+    const [group, key] = path.split(".") as [string, string];
+    const was = out[group];
+    if (now != null && typeof was === "object" && was !== null) out[group] = { ...was, [key]: now };
+  }
+  return out as unknown as DeepReadonly<CheckReport>;
 }
 
 export interface ExportRunChoice {

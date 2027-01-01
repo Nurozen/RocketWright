@@ -4,6 +4,7 @@
  * with the CheckDelta. Only `commit()` writes, through `model.patch` (I1, I2).
  */
 import type { CheckReport, EvaluatedModel, MutationOut, PatchOp, schema } from "@rw/contracts";
+import { libraryMaterials } from "../libraryMaterials.ts";
 import { createMutate, createRemoveComponent, mirrorHash, noteLanded } from "../mutate.ts";
 import type { DeepReadonly, DraftSlice, DraftSolids, Landed, SliceCtx } from "../types.ts";
 import { failureText } from "../writeWords.ts";
@@ -217,9 +218,15 @@ function motorNeedsSidecar(evaluated: EvaluatedModel, check: CheckReport, commit
   return check.diagnostics.some((d) => d.code === "RW-W101" && !known.has(d.path ?? ""));
 }
 
-/** A part goes on a face that is neither in the part lock nor lent (`lendFaces`), or of a component the draft changes: the core cannot place it, and the dry run has it measured. */
-function faceNotMeasured(evaluated: EvaluatedModel, committed: DeepReadonly<EvaluatedModel> | null | undefined): boolean {
-  const waits = (m: DeepReadonly<EvaluatedModel>) => m.components.filter((c) => c.shape.type === "part" && c.shape.mount?.status === "pending").map((c) => c.id);
+/**
+ * The draft has a part the core has no solid of, or cannot place, that the
+ * rocket as it is has: one made with a value the draft changes, or one that
+ * goes on a face that is neither in the part lock nor lent (`lendFaces`). The
+ * core's numbers are then of a rocket without it. The dry run has it built and
+ * measured.
+ */
+function partWaits(evaluated: EvaluatedModel, committed: DeepReadonly<EvaluatedModel> | null | undefined): boolean {
+  const waits = (m: DeepReadonly<EvaluatedModel>) => m.components.flatMap((c) => (c.shape.type !== "part" ? [] : [...(c.shape.status === "pending" ? [`${c.id} solid`] : []), ...(c.shape.mount?.status === "pending" ? [`${c.id} mount`] : [])]));
   const known = new Set(committed == null ? [] : waits(committed));
   return waits(evaluated).some((id) => !known.has(id));
 }
@@ -233,10 +240,11 @@ function preview(ctx: SliceCtx, ops: PatchOp[], faces: readonly schema.LockedFac
     return { preview: null, previewCheck: null, previewDeferred: false, previewError: null };
   }
   try {
-    const req = { files: files as Record<string, string>, ops, faces };
+    // The core does not get the files of `lib/`, and would call a material from there undefined and the part massless.
+    const req = { files: files as Record<string, string>, ops, faces, library: libraryMaterials(files, s.project.snapshot?.evaluated) };
     if (core.applyAndCheck !== undefined) {
       const d = core.applyAndCheck(req);
-      const deferred = motorNeedsSidecar(d.evaluated, d.check, s.project.snapshot?.check) || faceNotMeasured(d.evaluated, s.project.snapshot?.evaluated);
+      const deferred = motorNeedsSidecar(d.evaluated, d.check, s.project.snapshot?.check) || partWaits(d.evaluated, s.project.snapshot?.evaluated);
       return { preview: d.evaluated, previewCheck: deferred ? null : d.check, previewDeferred: deferred, previewError: null };
     }
     return { preview: core.applyAndEval(req), previewCheck: null, previewDeferred: false, previewError: null };

@@ -28,6 +28,7 @@ import { ComponentTree, iconFor, LooseParts, matchingTreeRows, treeRows } from "
 import { INSPECTOR_WIDTH, Inspector } from "./Inspector.tsx";
 import { formatLength, inspectorView } from "./inspector-model.ts";
 import { partMenuItems, treeMenuItems } from "./PartActions.tsx";
+import { draftedReport } from "../../state/selectors.ts";
 import { AssemblyStatus } from "./AssemblyStatus.tsx";
 import { openPlacement } from "./openPlacement.ts";
 import { looseParts, partMarks, usePartList } from "./partMarks.ts";
@@ -147,7 +148,8 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
   const noParts = evaluated?.components.length === 0;
   // The committed model: a part that exists only in an unsaved preview cannot be renamed or deleted yet.
   const actionItems = first === null || committed === null || !committed.components.some((c) => c.id === first) ? null : partMenuItems(store, committed.components, first);
-  const drafted = useAppState(store, (s) => s.draft.previewCheck);
+  const draft = useAppState(store, (s) => s.draft);
+  const drafted = check === null || draft.ops.length === 0 || (draft.previewCheck === null && draft.delta === null) ? null : draftedReport(check, draft);
   const mate: MatePick | null =
     placement === null
       ? null

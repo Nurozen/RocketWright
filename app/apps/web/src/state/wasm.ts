@@ -12,6 +12,8 @@ export interface PreviewReq {
   files: ProjectFiles["files"];
   ops: readonly PatchOp[];
   faces?: readonly schema.LockedFace[];
+  /** The edits that put in what the session merges from the project's `lib/`, before `ops` (`libraryMaterials.ts`). */
+  library?: readonly PatchOp[];
 }
 
 /** The preview surface the draft slice needs from rw-wasm (IF9 via `@rw/rw-wasm`). */
@@ -86,7 +88,7 @@ export function fromRwWasm(rw: {
 }): PreviewCore {
   const core: PreviewCore = { coreVersion: () => rw.coreVersion() };
   if (typeof rw.applyAndEval === "function") {
-    const apply = rw.applyAndEval.bind(rw);
+    const apply = ({ library = [], ...req }: PreviewReq) => rw.applyAndEval!({ ...req, ops: [...library, ...req.ops] });
     core.applyAndEval = (req) => apply(req).evaluated;
     core.applyAndCheck = (req) => {
       const d = apply(req);

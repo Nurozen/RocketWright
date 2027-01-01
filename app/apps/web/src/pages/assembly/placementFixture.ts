@@ -76,6 +76,8 @@ export interface LitSession {
   list: schema.PartEntry[];
   /** The faces of a component, for a test that has any: there is no session here to list them. */
   faces: Record<string, FaceSet>;
+  /** What a dry run answers for the rocket, when the session has parts built that the core can only wait for; held until `answer`. */
+  built: { numbers: Record<string, number>; answer: Promise<void> } | null;
 }
 
 const entry = (id: string, name: string, over: Partial<schema.PartEntry> = {}): schema.PartEntry => ({ id, name, state: "current", features: 3, numbers: null, ...over });
@@ -116,6 +118,10 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
       const old = read(files).check;
       const now = read(files, params.ops);
       const changed = { "mass.liftoff": [old.mass.liftoff, now.check.mass.liftoff], "mass.cg": [old.mass.cg, now.check.mass.cg], "stability.liftoff": [old.stability.liftoff, now.check.stability.liftoff] };
+      if (params.dry_run === true && params.solids !== true && session.built !== null) {
+        for (const [k, v] of Object.entries(session.built.numbers)) (changed as Record<string, number[]>)[k] = [(changed as Record<string, number[]>)[k]![0]!, v];
+        await session.built.answer;
+      }
       const out = { model_hash: now.evaluated.model_hash, dry_run: params.dry_run === true, files: [], delta: { changed, new_diagnostics: [], resolved_diagnostics: [] } };
       if (params.dry_run === true && params.solids === true) return new Promise((done) => asked.push({ ops: params.ops!, answer: (r, found = []) => done({ ...out, solids: r, diagnostics: [...now.check.diagnostics.filter((d) => !extra.includes(d)), ...found] }) }));
       if (params.dry_run === true) return out;
@@ -132,8 +138,9 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
   } as unknown as RpcLike;
   const store = createAppStore({ loadWasm: async () => core });
   await store.getState().project.connect(client, "p");
-  return {
+  const session: LitSession = {
     store,
+    built: null,
     files: () => files,
     steps,
     list,
@@ -150,4 +157,5 @@ export async function litSession(core: Required<PreviewCore>): Promise<LitSessio
       show();
     },
   };
+  return session;
 }
