@@ -87,6 +87,7 @@ codes! {
     E_LIB_HASH = "RW-E006", "lib-hash", Error, "A file under `lib/` does not match the sha256 recorded in `rocketwright.toml [lib]`, or a recorded file is missing.";
     E_LOCKED = "RW-E007", "locked-by", Error, "Another live process owns the project (`.rw/lock`); mutating calls go through its sidecar.";
     E_MOTOR_DIALECT = "RW-E008", "motor-dialect", Error, "An imported motor file is neither a RASP `.eng` nor a RockSim `.rse` file, or does not parse as one.";
+    E_ID = "RW-E009", "id-invalid", Error, "A component id is not lowercase letters, digits and `_`, starting with a letter.";
     E_SET = "RW-E010", "bad-override", Error, "A variant or `--set` override names an unknown param or field, or gives an invalid value.";
     E_PARAM_RANGE = "RW-E011", "param-out-of-range", Error, "A param value lies outside its `min`/`max`.";
     E_PARAM_CHOICE = "RW-E012", "param-not-a-choice", Error, "A param value is not one of its `choices`.";

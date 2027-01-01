@@ -944,6 +944,35 @@ fn validate_and_design_check() {
     );
 }
 
+/// The name of a copy of a component is made from its id, and no other component
+/// can have it, as long as every id is one.
+#[test]
+fn an_id_written_by_hand_has_to_be_one() {
+    let d = project("sess-id");
+    let rocket = d.path().join("rocket.rw.toml");
+    let text = std::fs::read_to_string(&rocket).unwrap();
+    let more = "\n[c.fins-2]\ntype = \"mass_component\"\nmass = \"1 g\"\nlength = \"5 mm\"\n\
+                od = \"5 mm\"\nattach = { to = \"body.fore\", at = \"fore\" }\n";
+    std::fs::write(&rocket, format!("{text}{more}")).unwrap();
+    let mut s = Session::open(d.path(), SessionOptions::read_only()).unwrap();
+    let c = ctx(Origin::Cli);
+    let validate = Command::ProjectValidate(ProjectValidateIn::default());
+    let Response::ProjectValidate(v) = s.execute(&validate, &c).unwrap() else {
+        panic!()
+    };
+    assert!(!v.ok);
+    for found in [&v.diagnostics, &s.report().diagnostics] {
+        let of = found.iter().filter(|d| d.code == "RW-E009");
+        let [d] = &of.collect::<Vec<_>>()[..] else {
+            panic!("{found:?}")
+        };
+        assert_eq!(
+            (d.path.as_deref(), d.file.as_deref()),
+            (Some("/c/fins-2"), Some("rocket.rw.toml"))
+        );
+    }
+}
+
 // ---- REV-core (final review) -------------------------------------------------
 
 /// Item 1: an editor undo back to tool-written content is adopted, not

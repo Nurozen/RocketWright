@@ -1002,6 +1002,7 @@ impl Session {
                     match parse_source_with_warnings(path, text) {
                         Ok((doc, mut found)) => {
                             found.extend(parts::wrong_settings(path, &doc));
+                            found.extend(rw_model::patch::wrong_ids(path, &doc));
                             found
                         }
                         Err(ds) => ds,

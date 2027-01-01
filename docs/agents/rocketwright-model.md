@@ -1398,6 +1398,7 @@ Also in [`diagnostics.md`](diagnostics.md).
 | `RW-E006` | `lib-hash` | error | A file under `lib/` does not match the sha256 recorded in `rocketwright.toml [lib]`, or a recorded file is missing. |
 | `RW-E007` | `locked-by` | error | Another live process owns the project (`.rw/lock`); mutating calls go through its sidecar. |
 | `RW-E008` | `motor-dialect` | error | An imported motor file is neither a RASP `.eng` nor a RockSim `.rse` file, or does not parse as one. |
+| `RW-E009` | `id-invalid` | error | A component id is not lowercase letters, digits and `_`, starting with a letter. |
 | `RW-E010` | `bad-override` | error | A variant or `--set` override names an unknown param or field, or gives an invalid value. |
 | `RW-E011` | `param-out-of-range` | error | A param value lies outside its `min`/`max`. |
 | `RW-E012` | `param-not-a-choice` | error | A param value is not one of its `choices`. |

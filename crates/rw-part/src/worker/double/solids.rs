@@ -172,8 +172,11 @@ pub fn export_solids(request: &ExportSolids) -> Result<(SolidsExported, Vec<u8>)
 /// When something asked about is not in the scene.
 pub fn check(request: &CheckSolids) -> Result<SolidsChecked, CadError> {
     let scene = &request.scene;
-    let mut all = Vec::new();
+    let mut all: Vec<Placed<'_>> = Vec::new();
     for s in &scene.solids {
+        if all.iter().any(|p| p.id == s.id) {
+            return Err(bad(format!("two solids are called `{}`", s.id)));
+        }
         let (bodies, failed) = bodies(scene, &s.of)?;
         let around = bodies.iter().fold(NOWHERE, |(a, b), one| {
             (
