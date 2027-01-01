@@ -1331,3 +1331,95 @@ fn the_faces_of_the_rockets_own_components_can_be_picked() {
         assert!(whole.contains(kind), "{whole:?}");
     }
 }
+
+/// What a feature that fails says, from the kernel's own words to some that say
+/// which size is too large and where.
+#[test]
+fn a_feature_that_fails_says_what_to_change() {
+    use super::commands::edit;
+    let Some((_d, mut s)) = with_kernel("rk-why", "simple", &[]) else {
+        return;
+    };
+    let mut fails = |corners: &[[f64; 2]], height: &str, feature: serde_json::Value| {
+        let n = corners.len();
+        let mut all: Vec<serde_json::Value> = (corners.iter().enumerate())
+            .map(|(i, p)| json!({ "id": format!("p{i}"), "type": "point", "at": p }))
+            .collect();
+        all.extend((0..n).map(|i| {
+            json!({ "id": format!("l{i}"), "type": "line",
+                "start": format!("p{i}"), "end": format!("p{}", (i + 1) % n) })
+        }));
+        if n == 1 {
+            all.truncate(1);
+            all.push(json!({ "id": "c", "type": "circle", "center": "p0", "radius": 3.5 }));
+        }
+        let ops = json!([
+            { "op": "create_part", "name": "T" },
+            { "op": "add_feature", "name": "O", "feature": {
+                "kind": "sketch", "on": { "plane": "xy" }, "entities": all } },
+            { "op": "add_feature", "name": "B", "feature": {
+                "kind": "extrude", "profiles": { "sketch": "O" }, "distance": height } },
+            { "op": "add_feature", "name": "F", "feature": feature },
+        ]);
+        let r = edit(&mut s, "t", ops).refused.expect("it fails");
+        assert_eq!(r.messages.len(), 1, "{r:?}");
+        (r.messages[0].clone(), r.hint.unwrap())
+    };
+    let (why, _) = fails(
+        &[[0.0, 0.0]],
+        "6 mm",
+        json!({ "kind": "thread", "face": { "face": [3.5, 0, 3] }, "size": "M6" }),
+    );
+    assert_eq!(
+        why,
+        "`F` fails: an M6 thread goes in a rod 6 mm across, and this one is 7 mm"
+    );
+
+    let block = [[0.0, 0.0], [60.0, 0.0], [60.0, 40.0], [0.0, 40.0]];
+    let round = |edges: &[[i32; 3]], start: [i32; 3], from: &str, to: &str| {
+        let edges: Vec<_> = edges.iter().map(|e| json!({ "edge": e })).collect();
+        json!({ "kind": "variable_fillet", "edges": edges, "start": { "vertex": start },
+            "radius": from, "end_radius": to })
+    };
+    // On both long edges of a top 40 mm wide.
+    let both = [[30, 0, 10], [30, 40, 10]];
+    let (why, hint) = fails(&block, "10 mm", round(&both, [0, 0, 10], "6 mm", "25 mm"));
+    assert_eq!(
+        why,
+        "`F` fails: the end radius of 25 mm, at (60, 0, 10) and (60, 40, 10), is too large: each edge alone takes it, but the rounds run into each other"
+    );
+    let hinted = "it builds with an end_radius of 20 mm;";
+    assert!(hint.starts_with(hinted), "{hint}");
+    let (why, hint) = fails(&block, "10 mm", round(&both, [0, 0, 10], "25 mm", "6 mm"));
+    assert!(
+        why.contains("the radius of 25 mm, at (0, 0, 10) and (0, 40, 10), is too large"),
+        "{why}"
+    );
+    let hinted = "it builds with a radius of 20 mm;";
+    assert!(hint.starts_with(hinted), "{hint}");
+    let (why, hint) = fails(&block, "10 mm", round(&both, [0, 0, 10], "25 mm", "26 mm"));
+    assert!(
+        why.contains("25 mm at the start and 26 mm at the other end are both too large"),
+        "{why}"
+    );
+    let hinted = "it builds when they are 12 mm and 13 mm;";
+    assert!(hint.starts_with(hinted), "{hint}");
+
+    // The tip of a wedge is as far from one end of its base as from the other.
+    let wedge = [[0.0, 0.0], [60.0, 0.0], [30.0, 40.0]];
+    let (why, hint) = fails(
+        &wedge,
+        "10 mm",
+        round(&[[30, 0, 10]], [30, 40, 10], "2 mm", "3 mm"),
+    );
+    assert!(
+        why.starts_with(
+            "`F` fails: the start, the corner at (30, 40, 10), is as near to one end of the edge"
+        ) && !why.contains("the edge `"),
+        "{why}"
+    );
+    assert!(
+        hint.contains("a corner that is an end of that edge"),
+        "{hint}"
+    );
+}

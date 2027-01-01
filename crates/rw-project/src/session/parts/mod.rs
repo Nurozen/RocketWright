@@ -55,6 +55,7 @@ mod step_picture;
 #[cfg(test)]
 mod tests;
 mod upgrade;
+mod why;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;

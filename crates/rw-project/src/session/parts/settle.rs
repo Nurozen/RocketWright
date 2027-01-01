@@ -18,7 +18,7 @@ use rw_part::worker::{
 use rw_solid::tree::compose;
 
 use super::shapes::{self, Taken};
-use super::{refreshed, unavailable, used_bodies, used_parts};
+use super::{refreshed, unavailable, used_bodies, used_parts, why};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadError, CadErrorCode, CadRole, CadService};
 use crate::store::TomlStore;
@@ -66,17 +66,20 @@ impl Kernel<'_> {
             return Ok(Some(b));
         }
         let _making = self.cache.making(&key);
-        let call = Call::BuildPart(Box::new(request));
-        let request = self.cache.request(role, call)?;
-        let answer = cad
-            .call(request.with_deadline(DeadlineClass::Call))
-            .and_then(|a| match a.output {
-                Output::PartBuilt(b) => {
-                    self.cache.meshes.put(&b.meshes, &a.payload)?;
-                    Ok(Arc::new(*b))
-                }
+        let build = |request: BuildPart| {
+            let call = Call::BuildPart(Box::new(request));
+            let request = self.cache.request(role, call)?;
+            let answer = cad.call(request.with_deadline(DeadlineClass::Call))?;
+            match answer.output {
+                Output::PartBuilt(b) => Ok((*b, answer.payload)),
                 _ => Err(bad_reply("the worker answered a build with something else")),
-            });
+            }
+        };
+        let answer = build(request.clone()).and_then(|(mut b, payload)| {
+            self.cache.meshes.put(&b.meshes, &payload)?;
+            why::explain(&request, self.pin, &mut b, |r| Some(build(r).ok()?.0));
+            Ok(Arc::new(b))
+        });
         match answer {
             Ok(b) => {
                 self.cache.put(&key, b.clone());

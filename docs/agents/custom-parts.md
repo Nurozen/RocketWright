@@ -422,8 +422,8 @@ written, and the reply says what the volume is instead:
 - `refused.reason` is `op` when an op makes no sense (`op` is its place in the
   list, from 0), `feature_errors` when a feature would not build, `expect` when
   the result is another. `hint` and `candidates` say what would do.
-- A fillet that is too large says at which edge and which radius it still
-  builds with. Tell the person when that is not the one they asked for.
+- A fillet that is too large says at which edge, or at which end of it, and
+  which radius it still builds with. Tell the person when that is not the one they asked for.
 - Never use `allow_errors` to call a part finished.
 - If a part was deleted or changed by mistake, history_list shows the steps and
   history_restore goes back.
