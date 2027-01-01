@@ -131,13 +131,13 @@
       "name": "part_edit",
       "title": "Edit part",
       "input": "sha256:dbeddaf8981146dd37cfdcaf7ca7e5e3ec0595968d96b40a1045618a95662c55",
-      "output": "sha256:480f67b7569654c91c4df9d1a94eb2f63bebf35cb8edfac3d463f71c6c08e4ac"
+      "output": "sha256:df7ae93cadf440e8d9cc0c4ab99d1f477c1b12095b4bce74f30798db60de1f5b"
     },
     {
       "name": "part_get",
       "title": "Read part",
       "input": "sha256:9786774c639fc38cceec61ca74de902be231c1efa9e1b467f70f45295789d829",
-      "output": "sha256:bba5652b2ccacb3a390893b649183f41e68a2193697176eab685b48e3902395a"
+      "output": "sha256:97dabf8ac16ef04fedffda9ba67b27adf49ea3b35ef5eea3b1905a91e6378c10"
     },
     {
       "name": "part_help",
