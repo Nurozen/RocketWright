@@ -395,6 +395,23 @@ fn walls_and_sizes_are_held_to_the_printer() {
     )
     .unwrap();
     assert_eq!(found(&usual(&mut s)), []);
+    // The same part printed next to it is held to the printer, whichever of the
+    // two comes first.
+    let cad = json!({ "bed": ["2 mm", "2 mm", "2 mm"], "min_wall": "3 mm" });
+    for other in ["two", "a_spare"] {
+        let ops = json!([
+            add(other, "a", "90 mm"),
+            { "op": "add", "path": "/project/cad", "value": cad },
+        ]);
+        patch(&mut s, ops).unwrap();
+        let r = usual(&mut s);
+        let codes: Vec<&str> = found(&r).iter().map(|f| f.0).collect();
+        assert_eq!(codes, ["RW-W156", "RW-W157"], "{other}");
+        let walls = r.solids.unwrap().walls;
+        assert_eq!((walls.len(), walls[0].component.as_str()), (1, other));
+        let ops = json!([{ "op": "remove", "path": format!("/c/{other}") }]);
+        patch(&mut s, ops).unwrap();
+    }
 }
 
 #[test]

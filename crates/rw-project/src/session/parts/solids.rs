@@ -230,6 +230,8 @@ impl Body<'_> {
 /// A part at the values of one row, as it is sent.
 struct Used<'m> {
     first: &'m EvalComponent,
+    /// The first component of it that states no mass.
+    printed: Option<&'m EvalComponent>,
     placed: &'m PlacedPart,
     request: BuildPart,
     doc: &'m PartDoc,
@@ -511,6 +513,7 @@ fn look(
                 };
                 table.uses.push(Used {
                     first: c,
+                    printed: None,
                     placed: p,
                     request,
                     doc,
@@ -518,6 +521,9 @@ fn look(
                 table.uses.len() - 1
             }
         };
+        if p.mass.is_none() {
+            table.uses[i].printed.get_or_insert(c);
+        }
         let pose = p.pose(c.x_fore);
         for (n, copy) in g.instances.iter().enumerate() {
             let at = super::rocket::at(&pose, copy);
@@ -737,15 +743,16 @@ impl Table<'_> {
     }
 
     /// The thinnest wall of a part that is printed: a stated mass is that of
-    /// something bought.
+    /// something bought, and the same part may be that in one place and printed
+    /// in another.
     fn wall(&mut self, of: usize) -> Option<SolidWall> {
-        let Used { first, placed, .. } = self.uses[of];
+        let Used {
+            printed, placed, ..
+        } = self.uses[of];
+        let component = printed?.id.clone();
         let solid = placed.solid.as_ref()?;
-        if placed.mass.is_some() {
-            return None;
-        }
         let mut out = SolidWall {
-            component: first.id.clone(),
+            component,
             thickness: None,
             faces: None,
             size: [0, 1, 2].map(|k| metres((solid.max[k] - solid.min[k]) * 1000.0)),
