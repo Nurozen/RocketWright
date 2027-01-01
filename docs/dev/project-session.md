@@ -362,7 +362,7 @@ that is being made (`making`), so that none is built twice.
   built, `Conn::call` opens a writer and runs it again on the cached result. A
   dry-run export does not: it writes nothing.
 - **`part_build`** (CLI only) is one round of the filler in place, which also tries
-  once more what ended in a fault. Without an
+  once more what ended in a fault, the questions about solids with it. Without an
   open project nothing else brings the rows of a hand edit, or of a component's
   own values.
 - **`set_param`** refuses a new name nothing in the resulting document uses
@@ -461,8 +461,13 @@ The findings are ordinary diagnostics, and the numbers behind them are
   preview.
 - **A worker that is not there** is one warning for the project (`RW-W158`,
   `state: unavailable`). A question that ran into a fault is remembered with its
-  reason and is a warning by itself; the session does not ask it again until
-  something about the question changes, or the limit it ran past does.
+  reason and is a warning by itself. The session does not ask it again on its own
+  until something about the question changes, or `[cad]` sets another limit than
+  the one it ran past (`limit_worker`, which makes the report again too).
+  Whoever asks has it asked once more (`Session::doubt_solids`): each
+  `design_check` does that before it waits, and `part_build` leaves it to the
+  filler. What ran past a limit takes as long again, so the check of an agent,
+  which checks after every edit, passes over that.
 - The page's own evaluator has no kernel, so its check has no such findings.
 - The stand-in's shapes are made up, so what it says of them is made up too. It
   finds nothing unless a document has `double: solids` in its text

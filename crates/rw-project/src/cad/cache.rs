@@ -331,18 +331,49 @@ impl PartCache {
         }
     }
 
+    /// Whether anything ended in a fault; without `limits`, in another one than
+    /// of a limit.
+    pub(crate) fn has_faults(&self, limits: bool) -> bool {
+        (self.inner().faults.values()).any(|f| limits || !f.of_limits)
+    }
+
+    /// Has that tried again which the last look at the solids of the rocket
+    /// found to have ended in a fault ([`PartCache::keep_for_report`]); without
+    /// `limits`, not what ran past one. Returns whether there was any.
+    pub(crate) fn forget_looked_at(&self, limits: bool) -> bool {
+        let mut inner = self.inner();
+        let Inner {
+            faults,
+            confirmed,
+            in_use,
+            ..
+        } = &mut *inner;
+        let before = faults.len();
+        faults.retain(|key, f| {
+            let goes = in_use.report.contains(key) && (limits || !f.of_limits);
+            if goes {
+                confirmed.remove(key);
+            }
+            !goes
+        });
+        faults.len() < before
+    }
+
     /// Has everything tried again that ran past a limit: there are others now.
-    pub(crate) fn forget_limits(&self) {
+    /// Returns whether there was any.
+    pub(crate) fn forget_limits(&self) -> bool {
         let mut inner = self.inner();
         let Inner {
             faults, confirmed, ..
         } = &mut *inner;
+        let before = faults.len();
         faults.retain(|key, f| {
             if f.of_limits {
                 confirmed.remove(key);
             }
             !f.of_limits
         });
+        faults.len() < before
     }
 
     /// A fault for another session to tell of, which is no reason for it not to

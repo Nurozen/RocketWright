@@ -451,14 +451,17 @@ pub fn execute_answered(
 ) -> Result<Response, ApiError> {
     let _writing = Writing::begin(session, cmd, ctx);
     match replayable(cmd) {
-        Some(f) => drive(f, role_of(ctx), |m| {
-            lock(session).attempt(m, |s| {
-                s.parts.answer = answer.cloned();
-                let r = s.execute_once(cmd, ctx);
-                s.parts.answer = None;
-                r
+        Some(f) => {
+            lock(session).before(cmd, ctx);
+            drive(f, role_of(ctx), |m| {
+                lock(session).attempt(m, |s| {
+                    s.parts.answer = answer.cloned();
+                    let r = s.execute_once(cmd, ctx);
+                    s.parts.answer = None;
+                    r
+                })
             })
-        }),
+        }
         None => lock(session).execute_once(cmd, ctx),
     }
 }
@@ -529,9 +532,12 @@ impl Session {
     /// bodies land later answer `NotImplemented`.
     pub fn execute(&mut self, cmd: &Command, ctx: &CallCtx) -> Result<Response, ApiError> {
         match replayable(cmd) {
-            Some(f) => drive(f, role_of(ctx), |m| {
-                self.attempt(m, |s| s.execute_once(cmd, ctx))
-            }),
+            Some(f) => {
+                self.before(cmd, ctx);
+                drive(f, role_of(ctx), |m| {
+                    self.attempt(m, |s| s.execute_once(cmd, ctx))
+                })
+            }
             None => self.execute_once(cmd, ctx),
         }
     }

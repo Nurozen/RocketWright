@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::session::PartFiller;
+use crate::session::parts::fill::fill;
 
 fn patch(s: &mut Session, ops: Value) -> Result<MutationOut, ApiError> {
     patch_as(s, ops, &ctx())
@@ -451,6 +452,91 @@ fn what_cannot_be_checked_is_told_with_why() {
     assert_eq!(out.delta.new_diagnostics, []);
     cad.gone.store(false, Ordering::SeqCst);
     assert_eq!(found(&usual(&mut s)).len(), 2);
+}
+
+/// One crash is no property of the rocket. Who asks for the check, or for a
+/// build, has asked again what ended in a fault; nobody does on their own.
+#[test]
+fn a_question_that_failed_is_asked_again_when_somebody_asks() {
+    let ui = CallCtx {
+        origin: Origin::Ui,
+        ..ctx()
+    };
+    let by = |s: &mut Session, cmd: Command, who: &CallCtx| {
+        s.execute(&cmd, who).unwrap();
+    };
+    let look = || Command::DesignCheck(DesignCheckIn::default());
+    let build = || Command::PartBuild(rw_api::PartBuildIn {});
+    for how in [CadErrorCode::WorkerDied, CadErrorCode::Deadline] {
+        let (_d, cad, mut s) = project("so-again", &[("a", cube("10 mm", ""))]);
+        *cad.failing.lock().unwrap() = Some(how);
+        patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+        let unchecked = |s: &Session| found(&s.report).iter().all(|f| f.0 == "RW-W158");
+        assert!(unchecked(&s) && found(&s.report).len() == 2, "{how}");
+        let asked = cad.questions().len();
+
+        // The filler does not, and an agent's check not what takes for ever. A
+        // question that fails again is asked once for each time.
+        fill(true, |step| step(&mut s)).unwrap();
+        assert_eq!(cad.questions(), [], "{how}");
+        by(&mut s, look(), &ctx());
+        let again = how == CadErrorCode::WorkerDied;
+        assert_eq!(
+            cad.questions().len(),
+            if again { asked } else { 0 },
+            "{how}"
+        );
+        by(&mut s, look(), &ui);
+        assert_eq!(cad.questions().len(), asked, "{how}");
+        assert_eq!(found(&s.report).len(), 2, "{how}");
+
+        *cad.failing.lock().unwrap() = None;
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.on_event(move |e| {
+            let _ = tx.send(e.uris.clone());
+        });
+        if again {
+            by(&mut s, look(), &ui);
+        } else {
+            // A build asks nothing of the solids; it has the filler do it.
+            by(&mut s, build(), &ctx());
+            let state = s.report.solids.as_ref().unwrap().state;
+            assert_eq!(state, SolidsState::Pending);
+            fill(true, |step| step(&mut s)).unwrap();
+        }
+        assert_eq!(found(&s.report), [], "{how}");
+        assert_eq!(rx.recv().unwrap(), [crate::session::URI_CHECK]);
+    }
+}
+
+/// What ran past the old limit is asked again, and the report is not the one
+/// from before.
+#[test]
+fn another_time_limit_has_the_check_made_again() {
+    let (d, cad, mut s) = project("so-limit", &[("a", cube("10 mm", ""))]);
+    *cad.failing.lock().unwrap() = Some(CadErrorCode::Deadline);
+    patch(&mut s, json!([material(), add("one", "a", "60 mm")])).unwrap();
+    assert_eq!(found(&s.report).len(), 2);
+    *cad.failing.lock().unwrap() = None;
+    let path = d.path().join("rocketwright.toml");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text + "\n[cad]\ntimeout = \"5 min\"\n").unwrap();
+    s.sync_from_disk(Origin::Watcher).unwrap();
+    let pending = |s: &Session| s.report.solids.as_ref().unwrap().state == SolidsState::Pending;
+    assert!(pending(&s), "{:?}", found(&s.report));
+    fill(true, |step| step(&mut s)).unwrap();
+    assert_eq!(found(&s.report), []);
+
+    // The same through a command.
+    *cad.failing.lock().unwrap() = Some(CadErrorCode::Deadline);
+    let on = json!([{ "op": "replace", "path": "/c/one/attach/offset", "value": "70 mm" },
+        { "op": "add", "path": "/c/one/params", "value": { "length": "11 mm" } }]);
+    patch(&mut s, on).unwrap();
+    assert!(!found(&s.report).is_empty());
+    *cad.failing.lock().unwrap() = None;
+    patch(&mut s, setting("timeout", json!("6 min"))).unwrap();
+    assert!(pending(&s), "{:?}", found(&s.report));
+    assert_eq!(found(&usual(&mut s)), []);
 }
 
 /// A part that is without one of its features looks finished and is not: the

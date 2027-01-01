@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rw_api::{ApiError, ApiErrorCode, Origin};
+use rw_api::{ApiError, ApiErrorCode, CallCtx, Command, DesignCheckIn, Origin};
 use rw_check::{
     CheckReport, SolidCover, SolidLimits, SolidMeeting, SolidMeets, SolidOpening, SolidOpeningEnd,
     SolidRef, SolidWall, SolidsReport, SolidsState, failed_features, solid_diags,
@@ -43,6 +43,8 @@ use super::{BuildTicket, Missing, Session, Task, err, room, with_hint};
 use crate::cad::{CadError, CadRole};
 use crate::export_parts::six;
 use crate::layout::MANIFEST;
+use crate::session::runs_cmd::check_options;
+use crate::session::{SessionEvent, URI_CHECK};
 use crate::store::TomlStore;
 
 /// How far from the mouth of an opening something covers it, in mm (R9.1).
@@ -867,15 +869,57 @@ impl Session {
     }
 
     /// Gives the CAD worker what the manifest says it may take. With other limits
-    /// than before, what ran past those is tried again.
+    /// than before, what ran past those is tried again, and the report waits for
+    /// it.
     pub(in crate::session) fn limit_worker(&mut self) {
+        if self.take_limits() && self.report.solids.is_some() {
+            self.report = self.check(&self.model, &self.known);
+        }
+    }
+
+    /// [`Session::limit_worker`] before the report is made. Returns whether
+    /// something is to be tried again.
+    pub(in crate::session) fn take_limits(&mut self) -> bool {
         let s = settings(self.store.sources());
         let memory = s.memory_mb.map(|mb| u64::from(mb) << 20);
         self.cad.limit(s.timeout, memory);
         let now = Some((s.timeout, memory));
         let before = std::mem::replace(&mut self.parts.limits, now);
-        if before.is_some() && before != now {
-            self.parts.cache.forget_limits();
+        before.is_some() && before != now && self.parts.cache.forget_limits()
+    }
+
+    /// Has the questions about solids asked once more that ended in a fault, for
+    /// somebody who asks: for the report, which waits for them then, and for the
+    /// check `i`. `limits`: also those that ran past a limit, each of which may
+    /// take as long again. Returns whether the report is another one now.
+    pub(super) fn doubt_solids(&mut self, i: Option<&DesignCheckIn>, limits: bool) -> bool {
+        if !self.parts.cache.has_faults(limits) {
+            return false;
+        }
+        self.catch_up();
+        self.limit_worker();
+        let _ = self.solids(&self.model, &self.known, &AskedOpenings::default());
+        let again = self.parts.cache.forget_looked_at(limits);
+        if let Some(i) = i
+            && let Ok(openings) = self.asked_openings(i.part.as_deref(), &i.openings)
+        {
+            let model = self.evaluate(&self.store, &check_options(i));
+            let _ = self.solids(&model, &self.known, &openings);
+            self.parts.cache.forget_looked_at(limits);
+        }
+        if again {
+            self.report = self.check(&self.model, &self.known);
+        }
+        again
+    }
+
+    /// What is done once before the command `cmd`, which may be worked out more
+    /// than once. An agent checks after every edit, so its check does not wait
+    /// each time for what takes too long.
+    pub(super) fn before(&mut self, cmd: &Command, ctx: &CallCtx) {
+        if let Command::DesignCheck(i) = cmd {
+            let limits = matches!(ctx.origin, Origin::Ui | Origin::Cli);
+            self.doubt_solids(Some(i), limits);
         }
     }
 
@@ -891,7 +935,7 @@ impl Session {
         let role = match self.parts.missing {
             Missing::Ask { role, .. } if !self.unfinished => role,
             _ => {
-                self.look_again();
+                self.look_and_tell();
                 return Ok(());
             }
         };
@@ -907,7 +951,7 @@ impl Session {
         let all = after.into_iter().flat_map(|l| l.missing);
         missing.extend(all.map(|q| (q.name().to_owned(), q)));
         if missing.is_empty() {
-            self.look_again();
+            self.look_and_tell();
             return Ok(());
         }
         let names: Vec<&str> = missing.keys().map(String::as_str).collect();
@@ -917,6 +961,22 @@ impl Session {
             ApiErrorCode::Internal,
             "the solids of the rocket have to be measured first",
         ))
+    }
+
+    /// [`Session::look_again`] in a command, which tells everybody else.
+    fn look_and_tell(&mut self) {
+        if self.look_again() {
+            self.tell_check();
+        }
+    }
+
+    /// Tells that there is another report.
+    pub(super) fn tell_check(&self) {
+        self.emit(SessionEvent {
+            uris: vec![URI_CHECK],
+            origin: Origin::Watcher,
+            step: None,
+        });
     }
 
     fn solids_ticket(

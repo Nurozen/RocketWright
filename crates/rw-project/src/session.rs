@@ -1507,6 +1507,7 @@ impl Session {
             self.lock_on_disk = None;
         }
         warnings.extend(self.conflicts.iter().skip(met).map(in_words));
+        self.limit_worker();
         let step_ref = step.as_ref().map(|s| format!("step:{}", s.seq));
         let delta = self.delta(&before, &self.report, step_ref.clone());
         self.emit(SessionEvent {
@@ -1772,6 +1773,7 @@ impl Session {
         let mut store = std::mem::take(&mut self.store);
         self.give_files(&mut store);
         self.store = store;
+        self.take_limits();
         let lock = self.refreshed(&self.store);
         let Some(lock) = lock else {
             self.model = self.evaluate(&self.store, &EvalOptions::default());

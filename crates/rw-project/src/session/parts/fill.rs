@@ -28,7 +28,7 @@ use super::upgrade::{Rebuilt, explained};
 use super::{BuildTicket, Missing, PartRules, Session, SharedSession, Task, err, unavailable};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadRole, CadService};
-use crate::session::{CommitOptions, SessionEvent, URI_CHECK, URI_MODEL};
+use crate::session::{CommitOptions, SessionEvent, URI_MODEL};
 
 /// Builds pending parts in the background. It ends with the session.
 pub struct PartFiller {
@@ -172,11 +172,7 @@ pub(super) fn fill(
                 answered.extend(names.into_iter().filter(|n| cache.fault(n).is_none()));
                 with(&mut |s| {
                     if s.look_again() {
-                        s.emit(SessionEvent {
-                            uris: vec![URI_CHECK],
-                            origin: Origin::Watcher,
-                            step: None,
-                        });
+                        s.tell_check();
                     }
                     Ok(if gone { None } else { next(s, None) })
                 })?
@@ -291,6 +287,10 @@ impl Session {
             if let Some(asked) = face_question(lock, &rocket, &face, pin) {
                 self.parts.cache.forget_fault(&asked);
             }
+        }
+        // The filler asks these, and waits to be told.
+        if self.doubt_solids(None, true) {
+            self.tell_check();
         }
         self.fill_parts()
     }
