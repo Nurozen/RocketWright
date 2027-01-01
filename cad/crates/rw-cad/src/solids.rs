@@ -37,7 +37,7 @@ pub const HELPERS: u64 = 1 << 40;
 
 /// How far something that goes through everything passes the model, in mm: its
 /// end must not lie on a face.
-const PAST: f64 = 1.0;
+pub const PAST: f64 = 1.0;
 
 /// Reads the feature's fields, with each number already worked out and checked.
 pub struct Fields<'a> {
@@ -78,6 +78,49 @@ pub struct Plan {
     pub proof: Option<Proof>,
     /// For a round or chamfer: what it must leave as it is.
     pub blend: Option<Blend>,
+    /// For a cut through everything.
+    pub through: Option<Through>,
+    /// For a pattern or mirror, and for a transform: where it can put what it
+    /// repeats or moves, one after the other.
+    pub spread: Vec<Spread>,
+}
+
+/// A cut through everything as the kernel has it, a cut of a length. That is as far
+/// as everything went where it was made; a copy may have farther to go.
+#[derive(Clone, Copy, Debug)]
+pub struct Through {
+    /// Where it starts, and the way it goes.
+    pub start: V3,
+    pub way: V3,
+    /// How far it goes behind its start, when it goes both ways.
+    pub back: Option<f64>,
+    pub ahead: f64,
+    /// The plane of its sketch, but for where that plane is.
+    pub frame: Frame,
+}
+
+/// How far from where it is something is put.
+#[derive(Clone, Copy, Debug)]
+pub enum Spread {
+    /// At most this far.
+    Along(f64),
+    /// As far from this point as the original is.
+    About(V3),
+}
+
+impl Through {
+    /// The plane of its sketch.
+    pub fn on(&self) -> Frame {
+        let back = self.back.unwrap_or(0.0);
+        Frame {
+            origin: add(self.start, scale(self.way, -back)),
+            ..self.frame
+        }
+    }
+
+    pub fn length(&self) -> f64 {
+        self.back.unwrap_or(0.0) + self.ahead
+    }
 }
 
 /// An edge as the kernel stores one.
@@ -113,6 +156,8 @@ impl Plan {
             sheet: None,
             proof: None,
             blend: None,
+            through: None,
+            spread: Vec::new(),
         }
     }
 }
@@ -380,6 +425,7 @@ fn extrude(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
     let back = f.flag("flip");
     let d = if back { neg(frame.z) } else { frame.z };
     let start = add(frame.origin, scale(d, f.number("start_offset")));
+    let mut through = None;
     let (from, depth) = match f.choice("extent") {
         "symmetric" => {
             let depth = f.number("distance");
@@ -392,15 +438,20 @@ fn extrude(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
             }
             let far = reach(scene, start, d)?;
             let (near, far) = far.ok_or_else(|| Fault::input("there is no body to go through"))?;
-            if f.flag("both_sides") {
-                let near = near.min(0.0) - PAST;
-                (add(start, scale(d, near)), far.max(0.0) + PAST - near)
-            } else if far <= 0.0 {
+            let both = f.flag("both_sides");
+            if !both && far <= 0.0 {
                 let what = "there is nothing ahead of it; try the other direction";
                 return Err(Fault::input(what));
-            } else {
-                (start, far + PAST)
             }
+            let cut = Through {
+                start,
+                way: d,
+                back: both.then(|| PAST - near.min(0.0)),
+                ahead: far.max(0.0) + PAST,
+                frame,
+            };
+            through = Some(cut);
+            (cut.on().origin, cut.length())
         }
         "up_to_face" => {
             let to = f.reference("to")?;
@@ -437,6 +488,7 @@ fn extrude(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
             sketch,
         },
     ));
+    plan.through = through;
     Ok(plan)
 }
 
@@ -971,6 +1023,8 @@ fn linear(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
             spacing_list2: Vec::new(),
         },
     );
+    let far = rows.iter().map(|(_, (n, s))| (n - 1.0) * s).sum();
+    plan.spread = vec![Spread::Along(far)];
     // Named by the document's own directions, so that a second count of one
     // names the copies as a second count of two does.
     plan.copies = Some(if two {
@@ -1028,6 +1082,7 @@ fn circular(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
         },
     );
     plan.copies = Some(Copies::Row);
+    plan.spread = vec![Spread::About(line.point)];
     Ok(Some(plan))
 }
 
@@ -1044,6 +1099,7 @@ fn mirror(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
         placements: Vec::new(),
     });
     plan.copies = Some(Copies::Row);
+    plan.spread = vec![Spread::About(plane.origin)];
     Ok(Some(plan))
 }
 

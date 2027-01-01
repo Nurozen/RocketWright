@@ -32,10 +32,10 @@ use crate::outside::Given;
 use crate::place::{Frame, Line, Made, Scene, through};
 use crate::record::{self, Bodies};
 use crate::sketch::{self, Freedom, Outside, SketchReport};
-use crate::solids::{self, Fields, Plan};
+use crate::solids::{self, Fields, Plan, Spread, Through};
 use crate::trust::{self, Asked, Measured};
 use crate::typed::{Components, Linked};
-use crate::vector::{V3, Z, cross, dot, from_vec3, neg, squared, sub, unit};
+use crate::vector::{V3, Z, cross, dist, dot, from_vec3, len, neg, squared, sub, unit};
 
 /// How a feature came out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -100,10 +100,41 @@ struct Builder<'a> {
     threads: BTreeMap<String, ThreadReport>,
     records: BTreeMap<String, Map<String, Value>>,
     warnings: Vec<Warning>,
+    /// The cuts through everything, by the kernel's number.
+    through: BTreeMap<u64, Through>,
+    /// For each of them and each pattern of them: where they start.
+    starts: BTreeMap<u64, Vec<Starts>>,
     /// Milliseconds so far.
     clock: &'a dyn Fn() -> f64,
     /// When trying other sizes of a feature that failed has to end.
     patient_until: f64,
+}
+
+/// Where a cut through everything, or any of its copies, may start.
+#[derive(Clone, Copy)]
+struct Starts {
+    /// The kernel's number of the cut.
+    of: u64,
+    at: V3,
+    /// How far from `at`, in mm.
+    within: f64,
+}
+
+impl Starts {
+    /// Where it may start as well when it is put there.
+    fn spread(&self, by: &[Spread]) -> Starts {
+        by.iter().fold(*self, |s, by| match by {
+            Spread::Along(far) => Starts {
+                within: s.within + far,
+                ..s
+            },
+            Spread::About(p) => Starts {
+                within: s.within + dist(s.at, *p),
+                at: *p,
+                ..s
+            },
+        })
+    }
 }
 
 /// A model to go back to.
@@ -160,6 +191,8 @@ pub fn build_with(
         threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
+        through: BTreeMap::new(),
+        starts: BTreeMap::new(),
         clock,
         patient_until: 0.0,
     };
@@ -548,6 +581,9 @@ impl Builder<'_> {
         if !traced.is_empty() {
             self.history.traced.insert(f.number, traced);
         }
+        if f.choice("of") == "features" {
+            self.reach_copies(f, &plan.spread)?;
+        }
         if let Some(s) = plan.sections {
             self.history.sections.insert(f.number, s);
         }
@@ -620,6 +656,59 @@ impl Builder<'_> {
             self.index = Index::new(&self.state, &self.history, &self.bodies);
         }
         self.measured = after;
+        // What is copied later is copied from where its body has gone.
+        if f.feature.kind == Kind::Transform {
+            for s in self.starts.values_mut().flatten() {
+                *s = s.spread(&plan.spread);
+            }
+        }
+        if let Some(t) = plan.through {
+            let own = Starts {
+                of: f.number,
+                at: t.start,
+                within: 0.0,
+            };
+            self.through.insert(f.number, t);
+            self.starts.insert(f.number, vec![own]);
+        }
+        Ok(())
+    }
+
+    /// Makes every cut through everything that the pattern `f` repeats long enough
+    /// for its copies, whichever way they go: the kernel copies it as it is, and the
+    /// model may have grown since. The cut itself ends in the open either way.
+    fn reach_copies(&mut self, f: &Fields<'_>, by: &[Spread]) -> Result<(), Fault> {
+        let of = f.feature.references("features").iter();
+        let of = of.filter_map(|r| self.starts.get(&solids::feature_number(&r.name)?));
+        let moved: Vec<Starts> = of.flatten().map(|s| s.spread(by)).collect();
+        for s in &moved {
+            let far = self.measured.iter().map(|m| {
+                let way =
+                    [0, 1, 2].map(|i| (s.at[i] - m.min[i]).abs().max((s.at[i] - m.max[i]).abs()));
+                len(way)
+            });
+            let far = far.fold(0.0, f64::max) + s.within + solids::PAST;
+            let Some(t) = self.through.get_mut(&s.of) else {
+                continue;
+            };
+            if t.ahead >= far && t.back.is_none_or(|b| b >= far) {
+                continue;
+            }
+            t.ahead = far;
+            t.back = t.back.map(|_| far);
+            let gone = || Fault::kernel("the cut it copies is not there");
+            let cut = self.kernel.feature_mut(s.of).ok_or_else(gone)?;
+            let FeatureKind::Extrude { sketch, extent, .. } = &mut cut.kind else {
+                return Err(gone());
+            };
+            extent.distance = solids::mm(t.length());
+            let under = sketch.0;
+            let under = self.kernel.feature_mut(under).ok_or_else(gone)?;
+            if let FeatureKind::Sketch { plane, .. } = &mut under.kind {
+                *plane = solids::plane_ref(&t.on());
+            }
+        }
+        self.starts.insert(f.number, moved);
         Ok(())
     }
 
@@ -943,6 +1032,8 @@ pub(crate) fn imported(id: &str, first: u64, all: Vec<Linked>) -> Result<Built, 
         threads: BTreeMap::new(),
         records: BTreeMap::new(),
         warnings: Vec::new(),
+        through: BTreeMap::new(),
+        starts: BTreeMap::new(),
         clock: &|| 0.0,
         patient_until: 0.0,
     };

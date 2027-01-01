@@ -15,7 +15,7 @@ help, a mapping that writes out every option of the kernel's, limits in
 | Kind | Made by | Test |
 | --- | --- | --- |
 | `sketch` on a plane, a flat face or a mate frame | `Sketch`, solved by `solidcraft_sketch` | `kinds::a_sketch_is_solved_and_reported`, `sketch::` |
-| `extrude`: distance, symmetric, through all, up to a face; new body, add, remove, intersect | `Extrude`, always a plain distance the adapter measures | `kinds::extrude_every_extent_and_operation` |
+| `extrude`: distance, symmetric, through all, up to a face; new body, add, remove, intersect | `Extrude`, always a plain distance the adapter measures; a pattern makes the one of a cut through all as long as its copies need | `kinds::extrude_every_extent_and_operation`, `repeats::a_copy_of_a_cut_through_everything_goes_through_everything` |
 | `revolve`: full and partial | `Revolve` | `kinds::revolve_full_partial_and_symmetric`, `kinds::part_of_a_turn_begins_at_the_sketch_whatever_the_outline` |
 | `sweep` along a path | `Sweep` | `shaping::a_sweep_is_its_section_times_its_path` |
 | `loft` | `Loft` | `shaping::lofts_with_a_closed_form` |

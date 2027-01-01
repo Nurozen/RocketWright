@@ -14,9 +14,9 @@ use crate::fault::{Fault, each};
 use crate::names::Copies;
 use crate::place::{Frame, Scene};
 use crate::solids::{
-    self, Fields, Plan, body_names, deg, direction, mm, operation, plane_ref, profiles,
+    self, Fields, Plan, Spread, body_names, deg, direction, mm, operation, plane_ref, profiles,
 };
-use crate::vector::{V3, dist, vec3};
+use crate::vector::{V3, dist, len, vec3};
 
 /// Ends of curves this near each other are one point, in mm; the sketch solver
 /// is good to much less.
@@ -288,6 +288,11 @@ pub fn transform(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Faul
         follows_bodies: None,
     });
     plan.copies = (copy && !placed).then_some(Copies::Row);
+    if !copy {
+        plan.spread = (turn.iter().map(|l| Spread::About(l.point)))
+            .chain([Spread::Along(len(by))])
+            .collect();
+    }
     plan.imports = solids::brought_in(f, given, scene)?;
     Ok(Some(plan))
 }
