@@ -4,7 +4,7 @@
  * of lines, a group code and a value, as Autodesk's published DXF reference
  * gives them. Flat: a third coordinate is not looked at.
  */
-import { splinePoint } from "../geom.ts";
+import { dist, firstOver, splinePoint } from "../geom.ts";
 import type { P2 } from "../model.ts";
 import { after, on, Pen, STAY, type Affine, type FileDrawing } from "./curves.ts";
 
@@ -21,14 +21,20 @@ const CALLED: Readonly<Record<string, string>> = { TEXT: "text", MTEXT: "text", 
 /** Blocks in blocks go no deeper. */
 const DEEP = 12;
 
-export function readDxf(text: string): FileDrawing {
+/** `taken`: what a length of 1 in it is to be taken for, mm, in place of what it says. */
+export function readDxf(text: string, taken?: number): FileDrawing {
   if (text.startsWith("AutoCAD Binary DXF")) throw new Error("This is a binary DXF. Save it as an ASCII DXF, and bring that in.");
-  const lines = text.split(/\r\n|\r|\n/);
+  // Some programs leave blank lines at the end, and some put a control character there.
+  let ends = text.length;
+  while (ends > 0 && (text[ends - 1]!.trim() === "" || text[ends - 1] === "\x1a")) ends--;
+  const lines = text.slice(0, ends).split(/\r\n|\r|\n/);
   const pairs: Pair[] = [];
   for (let i = 0; i + 1 < lines.length; i += 2) {
     const code = Number(lines[i]);
     if (lines[i]!.trim() === "" || !Number.isInteger(code)) throw new Error(i < 4 ? "This is not a DXF drawing." : `The DXF drawing is damaged at line ${i + 1}.`);
-    pairs.push([code, lines[i + 1]!.trim()]);
+    const value = lines[i + 1]!.trim();
+    if (code === 0 && value === "EOF") break;
+    pairs.push([code, value]);
   }
   const sections = new Map<string, Pair[]>();
   let now: Pair[] | null = null;
@@ -50,8 +56,9 @@ export function readDxf(text: string): FileDrawing {
     else if (t.type === "ENDBLK") block = null;
     else block?.things.push(t);
   }
-  const pen = new Pen();
+  const pen = new Pen(taken ?? unit ?? 1);
   draw(pen, things(drawn), STAY, blocks, 0);
+  pen.look(true);
   return { curves: pen.curves, unit, off: pen.off, left: pen.left() };
 }
 
@@ -80,8 +87,15 @@ const rad = (deg: number): number => (deg * Math.PI) / 180;
 function draw(pen: Pen, list: readonly Thing[], by: Affine, blocks: ReadonlyMap<string, { base: P2; things: Thing[] }>, deep: number): void {
   for (let i = 0; i < list.length; i++) {
     const t = list[i]!;
+    pen.look();
+    pen.weigh(t.pairs.length);
     // On a sheet of the layout, not in the drawing.
     if (num(t, 67) === 1) continue;
+    // Its places are in axes of its own, by the way it is seen from. These two have the drawing's.
+    if (t.type !== "LINE" && t.type !== "SPLINE" && Math.hypot(num(t, 210), num(t, 220)) > 1e-6) {
+      pen.leave("tilted curve");
+      continue;
+    }
     // Looked at from behind, x goes the other way.
     const m = num(t, 230, 1) < 0 && t.type !== "LINE" && t.type !== "ELLIPSE" && t.type !== "SPLINE" ? after(by, [-1, 0, 0, 1, 0, 0]) : by;
     const circle = (r: number, from?: number, to?: number): void => pen.round(m, place(t, 10), [r, 0], [0, r], from, to);
@@ -122,6 +136,7 @@ function draw(pen: Pen, list: readonly Thing[], by: Affine, blocks: ReadonlyMap<
         const corners: { at: P2; bulge: number }[] = [];
         while (list[i + 1]?.type === "VERTEX") {
           const v = list[++i]!;
+          pen.weigh(v.pairs.length + 1);
           // Control points of a fitted curve are not on it.
           if ((num(v, 70) & 16) === 0) corners.push({ at: place(v, 10), bulge: num(v, 42) });
         }
@@ -143,6 +158,7 @@ function draw(pen: Pen, list: readonly Thing[], by: Affine, blocks: ReadonlyMap<
         const [cols, rows] = [Math.max(1, num(t, 70, 1)), Math.max(1, num(t, 71, 1))];
         for (let r = 0; r < rows; r++)
           for (let c = 0; c < cols; c++) {
+            pen.look();
             const turn: Affine = [Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), x, y];
             const step: Affine = [sx, 0, 0, sy, c * num(t, 44), r * num(t, 45)];
             draw(pen, b.things, after(m, after(turn, after(step, [1, 0, 0, 1, -b.base[0], -b.base[1]]))), blocks, deep + 1);
@@ -177,25 +193,25 @@ function polyline(pen: Pen, m: Affine, corners: readonly { at: P2; bulge: number
 
 function spline(pen: Pen, m: Affine, t: Thing): void {
   const [degree, knots, weights, points] = [num(t, 71, 3), all(t, 40), all(t, 41), places(t, 10).map((p) => on(m, p))];
-  if (points.length <= degree || knots.length !== points.length + degree + 1) {
-    const fit = places(t, 11).map((p) => on(m, p));
+  if (points.length <= degree || knots.length !== points.length + degree + 1 || knots.some((k, i) => i > 0 && !(knots[i - 1]! <= k))) {
+    const fit = places(t, 11).map((p) => on(m, p)).filter((p, i, all) => i === 0 || dist(p, all[i - 1]!) > 0);
     if (fit.length < 2) return pen.leave("damaged spline");
-    pen.curves.push({ type: "spline", through: fit, closed: false });
-    return;
+    return fit.length === 2 ? pen.line(fit[0]!, fit[1]!) : pen.spline(fit);
   }
   if (degree === 1) return pen.run(points);
   const w = weights.length === points.length ? weights : undefined;
   // Stretches between knots; one that is there `degree` times is a corner.
   const stops = [...new Set(knots.slice(degree, points.length + 1))];
   let run: ((u: number) => P2)[] = [];
-  const end = (): void => {
-    if (run.length > 0) pen.smooth(run);
-    run = [];
-  };
   stops.slice(1).forEach((to, i) => {
     const from = stops[i]!;
-    if (i > 0 && knots.filter((k) => k === from).length >= degree) end();
-    run.push((u) => splinePoint(degree, knots, points, w, Math.min(from + (to - from) * u, u >= 1 ? to - (to - from) * 1e-12 : to)));
+    // The stretch is the one from `from` on, also at its far end.
+    const above = firstOver(knots, from);
+    if (i > 0 && above - degree >= 0 && knots[above - degree] === from) {
+      pen.smooth(run);
+      run = [];
+    }
+    run.push((u) => splinePoint(degree, knots, points, w, from + (to - from) * u, above - 1));
   });
-  end();
+  pen.smooth(run);
 }

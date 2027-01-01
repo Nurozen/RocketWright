@@ -8,7 +8,7 @@ import { projectIn, reword, takeTool, wordingOf, type Deck } from "./commands.ts
 import { boxOf, drawIn, moved, runOf, type FileDrawing } from "./files/curves.ts";
 import { readDrawing, TAKES } from "./files/read.ts";
 import { curvePoints } from "./geom.ts";
-import type { P2, SketchFields } from "./model.ts";
+import { emptySketch, type P2, type SketchFields } from "./model.ts";
 import { outlineName, projectable } from "./onBase.ts";
 import { useSketchUi, type Wording } from "./sketchUi.ts";
 import { TOOLS, type SketchTool } from "./tools.ts";
@@ -284,32 +284,45 @@ export function ImportPanel({ deck, onDone }: { deck: Deck; onDone: () => void }
   const units = useAppState(store, (s) => s.ui.units);
   const { construction } = useSketchUi(ui);
   const ids = useId();
-  const [file, setFile] = useState<{ name: string; got: FileDrawing } | null>(null);
+  const [file, setFile] = useState<{ name: string; text: string; own: string; got: FileDrawing } | null>(null);
   const [unit, setUnit] = useState("1");
   const [where, setWhere] = useState<"middle" | "file">("middle");
   const [why, setWhy] = useState<string | null>(null);
   const choose = useRef<HTMLInputElement>(null);
   useEffect(() => choose.current?.focus(), []);
 
+  // How closely its curves are followed is a matter of mm, so it is read again for another unit.
+  const read = useMemo((): { got: FileDrawing } | { why: string } | null => {
+    if (file === null || unit === file.own) return file;
+    try {
+      return { got: readDrawing(file.name, file.text, Number(unit)) };
+    } catch (e) {
+      return { why: e instanceof Error ? e.message : String(e) };
+    }
+  }, [file, unit]);
+  const got = read !== null && "got" in read ? read.got : null;
   const placed = useMemo(() => {
-    if (file === null) return null;
+    if (got === null) return null;
     const k = Number(unit);
-    const box = boxOf(file.got.curves)!;
+    const box = boxOf(got.curves)!;
     const by: P2 = where === "file" ? [0, 0] : [(-k * (box.min[0] + box.max[0])) / 2, (-k * (box.min[1] + box.max[1])) / 2];
-    return { curves: file.got.curves.map((c) => moved(c, k, by)), size: [k * (box.max[0] - box.min[0]), k * (box.max[1] - box.min[1])] as const, off: k * file.got.off };
-  }, [file, unit, where]);
+    const curves = got.curves.map((c) => moved(c, k, by));
+    return { curves, small: drawIn(emptySketch({ plane: "xy" }), curves, false).small, size: [k * (box.max[0] - box.min[0]), k * (box.max[1] - box.min[1])] as const, off: k * got.off };
+  }, [got, unit, where]);
   useEffect(() => {
     ui.set({ ghost: placed === null ? null : placed.curves.map(runOf) });
     return () => ui.set({ ghost: null });
   }, [ui, placed]);
 
-  const read = async (f: File | undefined): Promise<void> => {
+  const take = async (f: File | undefined): Promise<void> => {
     if (f === undefined) return;
     setWhy(null);
     try {
-      const got = readDrawing(f.name, await f.text());
-      setFile({ name: f.name, got });
-      setUnit(UNITS.find((u) => Number(u.value) === (got.unit ?? 1))?.value ?? String(got.unit));
+      const text = await f.text();
+      const got = readDrawing(f.name, text);
+      const own = UNITS.find((u) => Number(u.value) === (got.unit ?? 1))?.value ?? String(got.unit);
+      setFile({ name: f.name, text, own, got });
+      setUnit(own);
     } catch (e) {
       setFile(null);
       setWhy(e instanceof Error ? e.message : String(e));
@@ -319,31 +332,32 @@ export function ImportPanel({ deck, onDone }: { deck: Deck; onDone: () => void }
     const fields = store.getState().parts.sketch?.fields;
     if (placed === null || fields == null) return;
     takeTool(deck, "select");
-    void store.getState().parts.draw(drawIn(fields, placed.curves, construction));
+    void store.getState().parts.draw(drawIn(fields, placed.curves, construction).fields);
     onDone();
   };
   const svg = file !== null && /\.svg$/i.test(file.name);
+  const left = [...(got?.left ?? []), ...(placed === null || placed.small === 0 ? [] : [`${placed.small} too small to draw`])];
   const own = UNITS.some((u) => u.value === unit) ? UNITS : [...UNITS, { value: unit, label: `${unit} mm` }];
   return (
-    <Panel deck={deck} tool="import" why={why} onSubmit={file === null ? undefined : bring}>
+    <Panel deck={deck} tool="import" why={why ?? (read !== null && "why" in read ? read.why : null)} onSubmit={placed === null ? undefined : bring}>
       <label className="rw-button rw-button--small rw-sketch__choose" htmlFor={`${ids}file`}>
         <Icon name="folder" size={14} />
         {file === null ? "Choose a file…" : file.name}
       </label>
-      <input ref={choose} id={`${ids}file`} className="rw-sketch__file" type="file" accept={TAKES} data-testid="sketch.panel.file" aria-label="DXF or SVG file" onChange={(e) => void read(e.currentTarget.files?.[0])} />
-      {file === null || placed === null ? (
+      <input ref={choose} id={`${ids}file`} className="rw-sketch__file" type="file" accept={TAKES} data-testid="sketch.panel.file" aria-label="DXF or SVG file" onChange={(e) => void take(e.currentTarget.files?.[0])} />
+      {file === null ? (
         <p>Lines, circles, arcs, ellipses and splines come in as they are drawn, with nothing constrained.</p>
       ) : (
         <>
-          <p data-testid="sketch.panel.what">
-            {file.got.curves.length === 1 ? "1 curve" : `${file.got.curves.length} curves`}, {sizeWords(placed.size[0], "length", units)} × {sizeWords(placed.size[1], "length", units)}
-          </p>
+          {placed !== null && <p data-testid="sketch.panel.what">
+            {placed.curves.length - placed.small === 1 ? "1 curve" : `${placed.curves.length - placed.small} curves`}, {sizeWords(placed.size[0], "length", units)} × {sizeWords(placed.size[1], "length", units)}
+          </p>}
           {!svg && <Choice name="unit" title="Drawn in" value={unit} options={own} onChange={setUnit} />}
           {!svg && file.got.unit === null && <p>The file does not say what it is drawn in.</p>}
           <Choice name="where" title="Place" value={where} options={[{ value: "middle", label: "On the origin" }, { value: "file", label: "As in the file" }]} onChange={(v) => setWhere(v as typeof where)} />
-          {placed.off > 5e-4 && <p data-testid="sketch.panel.off">Its freeform curves are followed to {Number(placed.off.toPrecision(1))} mm.</p>}
-          {file.got.left.length > 0 && <p data-testid="sketch.panel.left">Left out: {file.got.left.join(", ")}.</p>}
-          <button type="submit" className="rw-button rw-button--primary rw-button--small" data-testid="sketch.panel.apply">
+          {placed !== null && placed.off > 5e-4 && <p data-testid="sketch.panel.off">Its freeform curves are followed to {Number(placed.off.toPrecision(1))} mm.</p>}
+          {left.length > 0 && <p data-testid="sketch.panel.left">Left out: {left.join(", ")}.</p>}
+          <button type="submit" className="rw-button rw-button--primary rw-button--small" data-testid="sketch.panel.apply" disabled={placed === null}>
             Bring it in
           </button>
         </>

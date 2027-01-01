@@ -2,9 +2,9 @@
 import { describe, expect, it } from "vitest";
 import { dist } from "../geom.ts";
 import { emptySketch, type P2 } from "../model.ts";
-import { boxOf, drawIn, moved, runOf, type FileCurve, type FileDrawing } from "./curves.ts";
+import { boxOf, drawIn, MOST, moved, runOf, type FileCurve, type FileDrawing } from "./curves.ts";
 import { readDxf } from "./dxf.ts";
-import { MOST, readDrawing } from "./read.ts";
+import { readDrawing } from "./read.ts";
 import { readSvg } from "./svg.ts";
 
 const dxf = (entities: string, more = ""): string => `${more}0\nSECTION\n2\nENTITIES\n${entities.trim().split(/\s+/).join("\n")}\n0\nENDSEC\n0\nEOF\n`;
@@ -92,7 +92,76 @@ describe("a DXF drawing", () => {
   });
 });
 
+describe("a DXF drawing some program wrote", () => {
+  it("ends where it says, whatever is after it", () => {
+    const text = dxf("0 LINE 10 0 20 0 11 1 21 0");
+    for (const end of ["\n", "\n\n", "\n\n\n", "  \n\nleft over\nby a program\nhere\n", "\u001a"]) expect(kinds(readDxf(text + end)), JSON.stringify(end)).toEqual(["line"]);
+    // Cut off, with blank lines after it.
+    for (const end of ["", "\n", "\n\n", "\n\n\n"]) expect(kinds(readDxf(text.replace("0\nEOF\n", "") + end)), JSON.stringify(end)).toEqual(["line"]);
+  });
+
+  it("is followed to a hundredth of a millimetre, whatever its unit is", () => {
+    const bow = dxf("0 SPLINE 71 3 40 0 40 0 40 0 40 0 40 1 40 1 40 1 40 1 10 0 20 0 10 100 20 90 10 200 20 -90 10 300 20 0");
+    const mm = readDxf(bow, 1);
+    expect(mm.off).toBeLessThan(0.01);
+    const inches = readDxf(bow, 25.4);
+    expect(inches.off * 25.4).toBeLessThan(0.01);
+    expect(only(inches, "spline").through.length).toBeGreaterThan(only(mm, "spline").through.length);
+  });
+
+  it("is refused at once where one thing of it goes on for ever", { timeout: 60_000 }, () => {
+    const n = 40_000;
+    const knots = Array.from({ length: n - 2 }, (_, i) => `40 ${i}`).join(" ");
+    const points = Array.from({ length: n }, (_, i) => `10 ${i} 20 ${i % 2}`).join(" ");
+    expect(() => readDxf(dxf(`0 SPLINE 70 0 71 3 40 0 40 0 40 0 ${knots} 40 ${n - 3} 40 ${n - 3} 40 ${n - 3} ${points}`))).toThrow("more than 6,000 points");
+    expect(() => svg(`<path d="M0 0${"c1 1 2 -1 3 0".repeat(n)}"/>`)).toThrow("more than 6,000 points");
+    const block = `0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nA\n0\nLWPOLYLINE\n${"10\n0\n20\n0\n".repeat(n)}0\nENDBLK\n0\nENDSEC\n`;
+    expect(() => readDxf(dxf("0 INSERT 2 A 70 30000 71 30000", block))).toThrow("It has more than 1,000,000 things in it");
+  });
+
+  it("leaves out a curve that is not flat", () => {
+    expect(readDxf(dxf("0 LINE 10 0 20 0 11 1 21 0 0 CIRCLE 10 0 20 0 40 5 210 1 220 0 230 0")).left).toEqual(["1 tilted curve"]);
+  });
+});
+
 describe("an SVG picture", () => {
+  it("follows a gently bent curve as closely as any, and knows an arc of any turn", () => {
+    const wide = 'width="400mm" height="200mm" viewBox="0 0 400 200"';
+    for (const d of ["M0 100C80 92 200 75 300 75", "M0 100C100 97 200 102 300 100"]) {
+      const got = svg(`<path d="${d}"/>`, wide);
+      expect(kinds(got), d).toEqual(["spline"]);
+      expect(got.off).toBeLessThanOrEqual(0.01);
+    }
+    for (const deg of [5, 30, 60, 90]) {
+      const [r, by] = [150, (deg * Math.PI) / 180];
+      const k = (4 / 3) * Math.tan(by / 4) * r;
+      const on = (t: number): P2 => [r * Math.cos(t), r * Math.sin(t)];
+      const d = [0, 1, 2].map((i) => {
+        const [s, e] = [by * i, by * (i + 1)];
+        const [p, q] = [on(s), on(e)];
+        return `C${[p[0] - k * Math.sin(s), p[1] + k * Math.cos(s), q[0] + k * Math.sin(e), q[1] - k * Math.cos(e), ...q].map((v) => v.toFixed(3)).join(" ")}`;
+      });
+      const arc = only(svg(`<path d="M150 0${d.join("")}"/>`, wide), "arc");
+      expect(Math.hypot(...arc.center), String(deg)).toBeLessThan(0.5);
+      expect(Math.abs(dist(arc.center, arc.a) - r), String(deg)).toBeLessThan(0.5);
+    }
+  });
+
+  it("has what it declares put in, and passes over what nobody declared where nothing is read", () => {
+    const own = (of: string, inside: string): FileDrawing =>
+      readSvg(`<?xml version="1.0"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+<!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">
+${of}]><svg xmlns:x="&ns_extend;" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${inside}</svg>`);
+    expect(kinds(own("", '<path id="A &amp; B" d="M0 0L5 0"/>'))).toEqual(["line"]);
+    expect(kinds(own("", '<path x:what="&lost;" d="M0 0L5 0"/>'))).toEqual(["line"]);
+    expect(kinds(own("<!ENTITY off 'display:none'>\n<!ENTITY way \"M0 0L5 0L5 5\">\n", '<path style="&off;" d="M0 0L5 0"/><path d="&way;"/>'))).toEqual(["line", "line"]);
+    expect(() => own("", '<path d="&way;"/>')).toThrow('&way; in its "d" is not text that it declares');
+    // One made of others made of others is not followed.
+    const bomb = Array.from({ length: 40 }, (_, i) => `<!ENTITY a${i + 1} "${`&a${i};`.repeat(10)}">`).join("");
+    expect(() => own(`<!ENTITY a0 "M0 0L1 1">${bomb}`, '<path d="&a40;"/>')).toThrow("&a40;");
+    expect(() => own(`<!ENTITY a "${"1".repeat(4000)}">`, `<path d="${"&a;".repeat(1_000_000)}"/>`)).toThrow("too long with its entities put in");
+  });
+
   it("is as large as it says, with y going up", () => {
     const got = svg('<path d="M10 10h20v-5l-20 0z"/>');
     expect(kinds(got)).toEqual(["line", "line", "line", "line"]);
@@ -150,12 +219,30 @@ describe("an SVG picture", () => {
 describe("a drawing brought into a sketch", () => {
   it("has its ends together, nothing twice, and nothing said of it", () => {
     const box = readDxf(dxf("0 LINE 10 0 20 0 11 10 21 0 0 LINE 10 10.0000001 20 0 11 10 21 5 0 LINE 10 10 20 5 11 0 21 0 0 LINE 10 10 20 0 11 0 21 0 0 CIRCLE 10 5 20 2 40 1 0 CIRCLE 10 5 20 2 40 1"));
-    const f = drawIn(emptySketch({ plane: "xy" }), box.curves.map((c) => moved(c, 25.4, [1, 0])), true);
+    const f = drawIn(emptySketch({ plane: "xy" }), box.curves.map((c) => moved(c, 25.4, [1, 0])), true).fields;
     expect(f.entities.filter((e) => e.type === "point")).toHaveLength(4);
     expect(f.entities.filter((e) => e.type === "line")).toHaveLength(3);
     expect(f.entities.filter((e) => e.type === "circle")).toMatchObject([{ radius: 25.4, construction: true }]);
     expect([f.constraints, f.dimensions, f.shapes]).toEqual([[], [], []]);
     expect(f.entities[0]).toMatchObject({ at: [1, 0] });
+  });
+
+  it("keeps an arc that goes all the way round, counts what is too small to draw, and leaves no point behind", () => {
+    const at = (deg: number, r = 10): P2 => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
+    const got = drawIn(
+      emptySketch({ plane: "xy" }),
+      [
+        { type: "arc", center: [0, 0], a: at(0), b: at(-0.001) },
+        { type: "arc", center: [50, 0], a: [60, 0], b: [60, 1e-4] },
+        { type: "line", a: [80, 0], b: [80, 1e-4] },
+        { type: "circle", center: [90, 0], radius: 1e-4 },
+        { type: "ellipse", center: [95, 0], major: [99, 0], minor: 1e-4 },
+      ],
+      false,
+    );
+    expect(got.small).toBe(4);
+    expect(got.fields.entities.map((e) => e.type)).toEqual(["point", "circle"]);
+    expect(got.fields.entities[1]).toMatchObject({ radius: 10 });
   });
 
   it("is refused where there is nothing in it, or far too much", () => {

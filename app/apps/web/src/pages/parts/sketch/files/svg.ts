@@ -16,6 +16,45 @@ const CALLED: Readonly<Record<string, string>> = { text: "text", image: "picture
 
 const NUMBER = /[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
 const numbers = (s: string | null): number[] => (s?.match(NUMBER) ?? []).map(Number);
+/**
+ * What a file declares, `<!ENTITY name "text">`: some programs write their
+ * addresses and styles so. A browser takes no file with a name in it that
+ * nobody declared, and follows one that stands for more text than there is room
+ * for, so they are put in here: those that are plain text, and a mark for any
+ * other, which matters only where something is read.
+ */
+const ENTITY = 4096;
+const ENTITIES = 1000;
+const FILLED = 1 << 24;
+const [OPEN, SHUT] = ["\ue000", "\ue001"];
+const OWN = new Set(["amp", "lt", "gt", "quot", "apos"]);
+const READ = ["d", "points", "transform", "viewBox", "display", "x", "y", "width", "height", "r", "rx", "ry", "cx", "cy", "x1", "y1", "x2", "y2"];
+const DOCTYPE = /<!DOCTYPE[^[>]*(?:\[([\s\S]*?)\]\s*)?>/;
+
+function filled(text: string): string {
+  const type = DOCTYPE.exec(text);
+  const known = new Map<string, string>();
+  for (const [, name, , value] of (type?.[1] ?? "").matchAll(/<!ENTITY\s+([^\s%"']+)\s+(["'])([\s\S]*?)\2/g)) {
+    if (known.size < ENTITIES && !known.has(name!) && value!.length <= ENTITY && !/[&<]/.test(value!)) known.set(name!, value!.replaceAll('"', "&quot;").replaceAll("'", "&apos;"));
+  }
+  let long = 0;
+  return (type === null ? text : text.slice(0, type.index) + text.slice(type.index + type[0].length)).replace(/&([^\s;&<#"']+);/g, (all, name: string) => {
+    if (OWN.has(name)) return all;
+    const put = known.get(name) ?? `${OPEN}${name.slice(0, 40)}${SHUT}`;
+    long += put.length;
+    if (long > FILLED) throw new Error("This SVG picture is too long with its entities put in.");
+    return put;
+  });
+}
+/** Something that is read says what nobody declared. */
+function known(root: Element): void {
+  for (const e of [root, ...root.querySelectorAll("*")])
+    for (const key of READ) {
+      const lost = new RegExp(`${OPEN}(.*?)${SHUT}`).exec(e.getAttribute(key) ?? "")?.[1];
+      if (lost !== undefined) throw new Error(`The SVG picture is damaged: &${lost}; in its "${key}" is not text that it declares.`);
+    }
+}
+
 /** In mm; null for a share of the page, or nothing. */
 function length(s: string | null): number | null {
   const m = /^\s*([-+\d.e]+)\s*([a-z]*)\s*$/i.exec(s ?? "");
@@ -24,20 +63,24 @@ function length(s: string | null): number | null {
 }
 
 export function readSvg(text: string): FileDrawing {
-  const doc = new DOMParser().parseFromString(text, "image/svg+xml");
+  const whole = filled(text);
+  const doc = new DOMParser().parseFromString(whole, "image/svg+xml");
   const root = doc.documentElement;
   if (root.localName.toLowerCase() !== "svg" || doc.getElementsByTagName("parsererror").length > 0) throw new Error("This is not an SVG picture, or it is damaged.");
+  if (whole.includes(OPEN)) known(root);
   const [x = 0, y = 0, w = 0, h = 0] = numbers(root.getAttribute("viewBox"));
   const [wide, high] = [length(root.getAttribute("width")), length(root.getAttribute("height"))];
   const ks = [wide !== null && w > 0 ? wide / w : null, high !== null && h > 0 ? high / h : null].filter((k) => k !== null && k > 0) as number[];
   const k = ks.length === 0 ? PX : Math.min(...ks);
   const pen = new Pen();
   walk(pen, root, [k, 0, 0, -k, -k * x, k * y]);
+  pen.look(true);
   return { curves: pen.curves, unit: 1, off: pen.off, left: pen.left() };
 }
 
 function walk(pen: Pen, el: Element, by: Affine): void {
   for (const e of el.children) {
+    pen.look();
     const name = e.localName.toLowerCase();
     if (ASIDE.has(name) || e.getAttribute("display") === "none" || /display\s*:\s*none/.test(e.getAttribute("style") ?? "")) continue;
     const m = after(by, transform(e.getAttribute("transform")));

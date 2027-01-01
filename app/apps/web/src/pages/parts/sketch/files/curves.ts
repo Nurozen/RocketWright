@@ -2,10 +2,12 @@
  * The curves of a drawing that comes from a file, before they are in a sketch:
  * only what a sketch can hold. A curve it cannot (a piece of an ellipse, a
  * Bézier, a NURBS) becomes an arc where it is one, else a spline through as
- * many of its points as keep it within `NEAR` of what the file has.
+ * many of its points as keep it within `NEAR` of what the file has. By the
+ * same rules as the session reads a file for an agent
+ * (`crates/rw-project/src/linework/`).
  */
 import { angleAt, cross, dist, dot, len, onCircle, sub, sweep, circleThrough } from "../geom.ts";
-import { Draft, type P2, type SketchFields } from "../model.ts";
+import { Draft, pointsOf, type P2, type SketchFields } from "../model.ts";
 import { cubicAt, splineThrough, type Cubic } from "../spline.ts";
 
 export type FileCurve =
@@ -34,12 +36,23 @@ export const on = (m: Affine, [x, y]: P2): P2 => [m[0] * x + m[2] * y + m[4], m[
 /** First `b`, then `a`. */
 export const after = (a: Affine, b: Affine): Affine => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], ...on(a, [b[4], b[5]])];
 
-/** How near a spline keeps to the curve it stands for, as part of the size of the curve. */
-const NEAR = 3e-4;
-/** A Bézier this near to an arc, as part of its radius, was drawn as one: a quarter of a circle is 3e-4 off. */
+/** How near a spline keeps to the curve it stands for, in mm, and as part of the size of the curve where that is less. */
+const NEAR = 0.01;
+const OF_SIZE = 3e-4;
+/** A Bézier this near to an arc of a quarter turn or more, as part of its radius, was drawn as one: the usual quarter of a circle is 2.7e-4 off. It goes down with the sixth power of the angle. */
 const ROUND = 5e-4;
+/** A Bézier this near to an arc, as part of its size, can be one too (and within `NEAR`): a few degrees in a file with few decimals. */
+const LOOSE = 1e-3;
 /** Two stretches that meet at less than this go on smoothly (the sine of the angle). */
 const SMOOTH = 0.01;
+
+/** The most curves a sketch takes from a file: more is a map or a scan, which no solver moves and nobody draws on. */
+export const MOST = 1500;
+/** The most places all splines together go through. */
+const MOST_POINTS = 6000;
+/** The most things of a file that are looked at, those of a block counted each time it is placed. */
+const MOST_LOOKS = 1_000_000;
+const count = (n: number): string => n.toLocaleString("en-US");
 
 /** More than one of it: "copies of a symbol", "hatches". */
 function several(what: string): string {
@@ -48,10 +61,30 @@ function several(what: string): string {
   return [many, ...of].join(" of ");
 }
 
-/** Collects the curves of a file. Every length is the file's. */
+/** Collects the curves of a file. Every length is the file's; one of them is `mm` long. */
 export class Pen {
   readonly curves: FileCurve[] = [];
   off = 0;
+  private points = 0;
+  private looks = 0;
+  constructor(private readonly mm = 1) {}
+
+  /** What comes next has `n` numbers to read: one thing can hold all of a file, and a block can be placed without end. */
+  weigh(n: number): void {
+    this.looks += n / 8;
+  }
+  /** Asked before each thing of the file, so that one that says it has a thousand million copies of something is not waited for; and when all is `read`, where the curves are counted by whoever asked for them. */
+  look(read = false): void {
+    this.looks += 1;
+    const most = !read && this.curves.length > MOST ? `more than ${count(MOST)} curves` : this.points > MOST_POINTS ? `freeform curves through more than ${count(MOST_POINTS)} points` : this.looks > MOST_LOOKS ? `more than ${count(MOST_LOOKS)} things in it` : null;
+    if (most !== null) throw new Error(`It has ${most}, and a sketch takes no more than that. Bring in a part of it.`);
+  }
+  /** Asked before `n` more places are worked out; `look` refuses the file afterwards. */
+  private tooMany(n: number): boolean {
+    if (this.points + n <= MOST_POINTS) return false;
+    this.points = MOST_POINTS + 1;
+    return true;
+  }
   private readonly missed = new Map<string, number>();
   /** Something a sketch cannot take, by what a person calls one of it. */
   leave(what: string): void {
@@ -81,6 +114,7 @@ export class Pen {
     const whole = Math.abs(Math.abs(by) - 2 * Math.PI) < 1e-9;
     const at = (t: number): P2 => on(m, [center[0] + u[0] * Math.cos(t) + v[0] * Math.sin(t), center[1] + u[1] * Math.cos(t) + v[1] * Math.sin(t)]);
     const [a, b] = [len(p), len(q)];
+    if (!Number.isFinite(a + b + len(c))) return;
     if (a < 1e-12 || b < 1e-12) return this.line(at(from), at(from + by));
     const circle = Math.abs(a - b) <= 1e-6 * Math.max(a, b);
     if (circle && whole) this.curves.push({ type: "circle", center: c, radius: (a + b) / 2 });
@@ -94,41 +128,59 @@ export class Pen {
 
   /** Smooth stretches one after another, each over 0 to 1: they become one spline. */
   smooth(stretches: readonly ((t: number) => P2)[]): void {
+    if (stretches.length === 0 || this.tooMany(2 * stretches.length)) return;
     const first = stretches[0]!(0);
     const last = stretches.at(-1)!(1);
     const [out, back] = [sub(stretches[0]!(1e-4), first), sub(last, stretches.at(-1)!(1 - 1e-4))];
     const closed = stretches.length > 1 && dist(first, last) < 1e-9 * (len(first) + 1) && dot(out, back) > 0 && Math.abs(cross(out, back)) < SMOOTH * len(out) * len(back);
     const size = Math.max(...stretches.flatMap((f) => [0.25, 0.5, 0.75, 1].map((t) => dist(f(t), first))));
-    if (size < 1e-12) return;
-    for (let n = 2; ; n = Math.ceil(n * 1.3)) {
+    if (!(size >= 1e-12 && size < Infinity)) return;
+    const near = Math.min(NEAR / this.mm, OF_SIZE * size);
+    // Every stretch is cut finer until the spline keeps to it.
+    const cuts = stretches.map(() => 2);
+    for (;;) {
       // A spline runs out straight at a free end, and more places just there keep it from cutting across the curve.
       const places = stretches.map((_, i) => {
         const [starts, ends] = [!closed && i === 0, !closed && i === stretches.length - 1];
+        const n = cuts[i]!;
         const even = Array.from({ length: n + 1 }, (_, k) => k / n);
         return [0, ...(starts ? [0.12 / n, 0.45 / n] : []), ...even.slice(1, -1), ...(ends ? [1 - 0.45 / n, 1 - 0.12 / n] : []), 1];
       });
       const through = [...stretches.flatMap((f, i) => places[i]!.slice(0, -1).map(f)), ...(closed ? [] : [last])];
+      if (this.tooMany(through.length)) return;
       const made = splineThrough(through, closed);
-      let [off, j] = [0, 0];
+      let [off, j, finer] = [0, 0, false];
       // Half way between two points it is about as far off as it gets.
       stretches.forEach((f, i) => {
+        let here = 0;
         for (const [k, from] of places[i]!.slice(0, -1).entries()) {
           const by = places[i]![k + 1]! - from;
-          for (const t of [0.3, 0.5, 0.7]) off = Math.max(off, nearTo(made[j]!, f(from + by * t), t));
+          for (const t of [0.3, 0.5, 0.7]) here = Math.max(here, nearTo(made[j]!, f(from + by * t), t));
           j++;
         }
+        const n = cuts[i]!;
+        if (here > near && n < 64) [cuts[i], finer] = [Math.ceil(n * 1.3), true];
+        off = Math.max(off, here);
       });
-      if (off > NEAR * size && n < 64) continue;
+      if (finer) continue;
+      this.points += through.length;
       this.off = Math.max(this.off, off);
       this.curves.push({ type: "spline", through, closed });
       return;
     }
   }
 
+  /** Through the places a file gives, as it says. */
+  spline(through: readonly P2[]): void {
+    this.points += through.length;
+    this.curves.push({ type: "spline", through, closed: false });
+  }
+
   /** Béziers end to end: straight ones as lines, those of a circle as arcs, and the others as splines that stop only at a corner. */
   beziers(all: readonly Cubic[]): void {
     let run: Cubic[] = [];
-    let arc: { center: P2; radius: number; a: P2; b: P2; left: boolean; by: number } | null = null;
+    type Going = Round & { a: P2; b: P2 };
+    let arc: Going | null = null;
     const end = (): void => {
       if (run.length > 0) this.smooth(run.map((c) => (t: number) => cubicAt(c, t)));
       run = [];
@@ -139,6 +191,7 @@ export class Pen {
       arc = null;
     };
     for (const c of all) {
+      if (!c.every((p) => Number.isFinite(len(p)))) continue;
       const chord = sub(c[3], c[0]);
       const l = len(chord);
       const bow = Math.max(...[c[1], c[2]].map((p) => (l < 1e-12 ? dist(p, c[0]) : Math.abs(cross(chord, sub(p, c[0]))) / l)));
@@ -147,13 +200,16 @@ export class Pen {
         this.line(c[0], c[3]);
         continue;
       }
-      const round = roundOf(c);
+      const round = roundOf(c, NEAR / this.mm);
       if (round !== null) {
         this.off = Math.max(this.off, round.off);
-        const goes: boolean = arc !== null && (arc as { left: boolean }).left === round.left && dist((arc as { center: P2 }).center, round.center) < ROUND * 2 * round.radius && dist((arc as { b: P2 }).b, c[0]) < 1e-6 * round.radius;
-        if (!goes) end();
-        const by = sweep(...((round.left ? [angleAt(round.center, c[0]), angleAt(round.center, c[3])] : [angleAt(round.center, c[3]), angleAt(round.center, c[0])]) as [number, number]));
-        arc = goes ? { ...(arc as unknown as { center: P2; radius: number; a: P2; left: boolean; by: number }), b: c[3], by: (arc as unknown as { by: number }).by + by } : { center: round.center, radius: round.radius, left: round.left, a: c[0], b: c[3], by };
+        // It has to lie on the arc it goes on with, as near as on its own.
+        const on = arc as Going | null;
+        if (on !== null && on.left === round.left && dist(on.b, c[0]) < 1e-6 * round.radius && on.by + round.by < 2 * Math.PI + 1e-3 && offRound(c, on) <= 2 * round.may) arc = { ...on, b: c[3], by: on.by + round.by };
+        else {
+          end();
+          arc = { ...round, a: c[0], b: c[3] };
+        }
         continue;
       }
       const before = run.at(-1);
@@ -185,12 +241,34 @@ function nearTo(c: Cubic, p: P2, t: number): number {
   return dist(cubicAt(c, (a + b) / 2), p);
 }
 
-function roundOf(c: Cubic): { center: P2; radius: number; left: boolean; off: number } | null {
+interface Round {
+  readonly center: P2;
+  readonly radius: number;
+  /** It turns left on its way. */
+  readonly left: boolean;
+  readonly by: number;
+  readonly off: number;
+  /** How far off it could be. */
+  readonly may: number;
+}
+
+const offRound = (c: Cubic, { center, radius }: Pick<Round, "center" | "radius">): number => Math.max(...[0.1, 0.2, 0.3, 0.5, 0.7, 0.8, 0.9, 1].map((t) => Math.abs(dist(cubicAt(c, t), center) - radius)));
+
+/** The arc a Bézier was drawn for; null when it was drawn for none. A gently bent curve is none, though an arc of a large enough radius comes near. */
+function roundOf(c: Cubic, near: number): Round | null {
+  const chord = sub(c[3], c[0]);
+  // One way and then the other.
+  if (cross(chord, sub(c[1], c[0])) * cross(chord, sub(c[2], c[0])) < 0) return null;
   const mid = cubicAt(c, 0.5);
-  const by = circleThrough(c[0], mid, c[3]);
-  if (by === null) return null;
-  const off = Math.max(...[0.1, 0.2, 0.3, 0.7, 0.8, 0.9].map((t) => Math.abs(dist(cubicAt(c, t), by.center) - by.radius)));
-  return off > ROUND * by.radius ? null : { ...by, left: cross(sub(mid, c[0]), sub(c[3], c[0])) > 0, off };
+  const is = circleThrough(c[0], mid, c[3]);
+  if (is === null) return null;
+  const left = cross(sub(mid, c[0]), chord) > 0;
+  const [from, to] = [angleAt(is.center, c[0]), angleAt(is.center, c[3])];
+  const by = left ? sweep(from, to) : sweep(to, from);
+  const size = Math.max(dist(mid, c[0]), len(chord));
+  const may = Math.max(ROUND * is.radius * Math.min(1, by / (Math.PI / 2)) ** 6, Math.min(near, LOOSE * size));
+  const off = offRound(c, is);
+  return off > may ? null : { ...is, left, by, off, may };
 }
 
 /** The half axes, square to each other, of the ellipse that `u` and `v` are any two paired half diameters of. */
@@ -251,9 +329,10 @@ export function boxOf(curves: readonly FileCurve[]): { min: P2; max: P2 } | null
   return x0 > x1 ? null : { min: [x0, y0], max: [x1, y1] };
 }
 
-/** Draws them, in mm. Nothing is constrained; ends that meet are one point, so an outline is closed. What lies twice in one place is drawn once. */
-export function drawIn(fields: SketchFields, curves: readonly FileCurve[], construction: boolean): SketchFields {
+/** Draws them, in mm. Nothing is constrained; ends that meet are one point, so an outline is closed. What lies twice in one place is drawn once, and `small` are those there is nothing to see of. */
+export function drawIn(fields: SketchFields, curves: readonly FileCurve[], construction: boolean): { fields: SketchFields; small: number } {
   const draft = new Draft(fields);
+  let small = 0;
   const cells = new Map<string, { id: string; at: P2 }[]>();
   const cell = (x: number, y: number): string => `${x} ${y}`;
   const point = (p: P2): string => {
@@ -268,35 +347,47 @@ export function drawIn(fields: SketchFields, curves: readonly FileCurve[], const
     const key = what.map((x) => (typeof x === "number" ? Math.round(x / SAME) : x)).join(" ");
     return !seen.has(key) && seen.add(key) !== undefined;
   };
+  const circle = (center: P2, radius: number): void => {
+    if (radius < SAME) return void small++;
+    const m = point(center);
+    if (once("c", m, radius)) draft.circle(m, radius, construction);
+  };
   for (const c of curves) {
     switch (c.type) {
       case "line": {
         const [a, b] = [point(c.a), point(c.b)];
-        if (a !== b && once("l", ...[a, b].toSorted())) draft.line(a, b, construction);
+        if (a === b) small++;
+        else if (once("l", ...[a, b].toSorted())) draft.line(a, b, construction);
         break;
       }
-      case "circle": {
-        const m = point(c.center);
-        if (c.radius > SAME && once("c", m, c.radius)) draft.circle(m, c.radius, construction);
+      case "circle":
+        circle(c.center, c.radius);
         break;
-      }
       case "arc": {
-        const [a, b] = [point(c.a), point(c.b)];
-        const m = point(c.center);
-        if (a !== b && a !== m && b !== m && once("a", m, a, b)) draft.arc(m, a, b, construction);
+        const [m, a, b] = [point(c.center), point(c.a), point(c.b)];
+        if (a === m || b === m) small++;
+        else if (a === b) {
+          // All the way round, or hardly begun.
+          if (sweep(angleAt(c.center, c.a), angleAt(c.center, c.b)) > Math.PI) circle(c.center, dist(c.center, c.a));
+          else small++;
+        } else if (once("a", m, a, b)) draft.arc(m, a, b, construction);
         break;
       }
       case "ellipse": {
         const [m, e] = [point(c.center), point(c.major)];
-        if (m !== e && c.minor > SAME && once("e", m, e, c.minor)) draft.ellipse(m, e, c.minor, construction);
+        if (m === e || c.minor < SAME) small++;
+        else if (once("e", m, e, c.minor)) draft.ellipse(m, e, c.minor, construction);
         break;
       }
       case "spline": {
         const ids = c.through.map(point).filter((id, i, all) => id !== all[i - 1]);
         // A loop that is not smooth where it closes ends on the point it starts at.
-        if (new Set(ids).size > 1 && once("b", ...ids)) draft.spline(ids, c.closed, construction);
+        if (new Set(ids).size < 2) small++;
+        else if (once("b", ...ids)) draft.spline(ids, c.closed, construction);
       }
     }
   }
-  return draft.fields;
+  // No point stays that no curve came to use.
+  const [added, used] = [new Set(draft.added), new Set(draft.fields.entities.flatMap(pointsOf))];
+  return { fields: { ...draft.fields, entities: draft.fields.entities.filter((e) => e.type !== "point" || !added.has(e.id) || used.has(e.id)) }, small };
 }

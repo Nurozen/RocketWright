@@ -952,11 +952,12 @@ describe("what is not lines and circles", () => {
     await choose("notes.txt", "hello");
     expect(q("sketch.panel.why")!.textContent).toBe("Choose a DXF or an SVG file.");
     expect(q("sketch.panel.apply")).toBeNull();
-    await choose("plate.dxf", "0 SECTION 2 ENTITIES 0 LINE 10 1 20 1 11 3 21 1 0 CIRCLE 10 2 20 1.5 40 0.25 0 TEXT 1 A 0 ENDSEC 0 EOF".split(" ").join("\n"));
+    await choose("plate.dxf", "0 SECTION 2 ENTITIES 0 LINE 10 1 20 1 11 3 21 1 0 CIRCLE 10 2 20 1.5 40 0.25 0 LINE 10 2 20 1 11 2.0005 21 1 0 TEXT 1 A 0 ENDSEC 0 EOF".split(" ").join("\n"));
     expect(q("sketch.panel.what")!.textContent).toBe("2 curves, 2 mm × 0.75 mm");
-    expect(q("sketch.panel.left")!.textContent).toBe("Left out: 1 text.");
+    expect(q("sketch.panel.left")!.textContent).toBe("Left out: 1 text, 1 too small to draw.");
     await type(q("sketch.panel.unit") as HTMLSelectElement, "25.4");
-    expect(q("sketch.panel.what")!.textContent).toBe("2 curves, 50.8 mm × 19.05 mm");
+    expect(q("sketch.panel.left")!.textContent).toBe("Left out: 1 text.");
+    expect(q("sketch.panel.what")!.textContent).toBe("3 curves, 50.8 mm × 19.05 mm");
     expect(q("sketch.ghost")).not.toBeNull();
     await type(q("sketch.panel.where") as HTMLSelectElement, "file");
     await click(q("sketch.panel.apply"));

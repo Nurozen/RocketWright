@@ -47,10 +47,19 @@ export function arcPoints(center: P2, radius: number, from: number, by: number):
   return Array.from({ length: n + 1 }, (_, i) => onCircle(center, radius, from + (by * i) / n));
 }
 
-/** A point of a B-spline (de Boor), for drawing it. */
-export function splinePoint(degree: number, knots: readonly number[], points: readonly P2[], weights: readonly number[] | undefined, t: number): P2 {
-  let k = degree;
-  while (k < points.length - 1 && t >= knots[k + 1]!) k++;
+/** How many of the rising `knots` are not over `t`. */
+export function firstOver(knots: readonly number[], t: number): number {
+  let [low, high] = [0, knots.length];
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (knots[mid]! <= t) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** A point of a B-spline (de Boor), between the knots `k` and `k + 1`, for drawing it. */
+export function splinePoint(degree: number, knots: readonly number[], points: readonly P2[], weights: readonly number[] | undefined, t: number, k = Math.min(points.length, Math.max(degree + 1, firstOver(knots, t))) - 1): P2 {
   const d = Array.from({ length: degree + 1 }, (_, j) => {
     const i = j + k - degree;
     const w = weights?.[i] ?? 1;
