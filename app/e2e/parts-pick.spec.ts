@@ -75,6 +75,20 @@ test("hover names and colours what is under the pointer, clicks and boxes pick i
   await page.mouse.click(edge.at.x, edge.at.y);
   await expect(picking).toHaveAttribute("data-picked", "1");
   if (real) await expect(page.locator('[data-testid="parts.feature"][data-made="true"]')).toHaveText("Battery walls");
+  // K18, the other way: a feature chosen in the list lights its faces, with nothing under the pointer.
+  if (real) {
+    await page.keyboard.press("Space");
+    const spot = { x: face.at.x - 4, y: face.at.y - 4 };
+    const walls = page.getByTestId("parts.feature").filter({ hasText: "Battery walls" });
+    await walls.click();
+    await page.mouse.move(5, 5);
+    await expect.poll(async () => teal(await colourAt(page, spot)), { message: "the faces of the chosen feature are coloured" }).toBe(true);
+    await page.getByTestId("parts.feature").filter({ hasText: "Standoffs" }).first().click();
+    await page.mouse.move(5, 5);
+    await expect.poll(async () => teal(await colourAt(page, spot)), { message: "and only its faces" }).toBe(false);
+    await page.mouse.click(face.at.x, face.at.y);
+    await expect(picking).toHaveAttribute("data-picked", "1");
+  }
   // A drag turns the part and picks nothing.
   await page.mouse.move(face.at.x, face.at.y);
   await page.mouse.down();
