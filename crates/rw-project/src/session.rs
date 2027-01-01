@@ -1283,6 +1283,8 @@ impl Session {
             .unwrap_or_else(|| format!("Restore {version}"));
         let options = CommitOptions {
             dry_run,
+            // So that a save somebody makes meanwhile is met.
+            journal: true,
             parts: parts::PartRules::Restore,
             ..CommitOptions::default()
         };
@@ -1332,7 +1334,8 @@ impl Session {
         let mut warnings =
             self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
         // A restore is how a broken file is mended.
-        if rules != parts::PartRules::Restore {
+        let restores = rules == parts::PartRules::Restore;
+        if !restores {
             self.refuse_unread(&writes)?;
         }
         let journal = journal || writes.iter().any(|(p, _)| parts::is_part_file(p));
@@ -1393,7 +1396,7 @@ impl Session {
             ));
         }
         warnings.extend(self.copy_before_turn(ctx));
-        warnings.extend(self.keep_broken(&writes)?);
+        warnings.extend(self.keep_unrecorded(&writes, restores)?);
         let met = self.conflicts.len();
         let done = StepWords {
             tool,
@@ -1501,15 +1504,44 @@ impl Session {
         e
     }
 
-    /// Copies what does not parse and is about to be replaced: no step of the
-    /// history has that text. Says where each copy is.
-    fn keep_broken(&self, writes: &[(String, Option<String>)]) -> Result<Vec<String>, ApiError> {
+    /// Copies what is about to be replaced and is in no step of the history: text
+    /// that does not parse, that waits for such a file ([`Session::held_back`]),
+    /// or that was read when the project was opened beside one. An edit goes on
+    /// from the text it changes and its step has that; a restore (`restores`) and
+    /// a removal do not. Says where each copy is.
+    fn keep_unrecorded(
+        &self,
+        writes: &[(String, Option<String>)],
+        restores: bool,
+    ) -> Result<Vec<String>, ApiError> {
         let now = clock::now().1;
+        let goes = |p: &str, t: &Option<String>| {
+            let typed = p != PART_LOCK && (restores || t.is_none());
+            typed || self.external.contains_key(p)
+        };
+        let head = match &self.history {
+            Some(h) if writes.iter().any(|(p, t)| goes(p, t)) => {
+                h.head_snapshot().map_err(history_err)?
+            }
+            _ => Snapshot::new(),
+        };
         let mut out = Vec::new();
-        for (p, _) in writes.iter().filter(|(p, _)| self.external.contains_key(p)) {
+        for (p, t) in writes.iter().filter(|(p, t)| goes(p, t)) {
+            let broken = self.external.contains_key(p);
+            if !broken && !self.held_back.contains(p) && self.known.get(p) == head.get(p) {
+                continue;
+            }
+            let what = match broken {
+                true => "had errors",
+                false => "was changed by hand, which no step of the history has,",
+            };
+            let goes = match t {
+                Some(_) => "replaced",
+                None => "removed",
+            };
             let kept = journal::keep_found(&self.root, p, &now).map_err(journal_err)?;
             out.extend(kept.map(|copy| {
-                format!("{p} had errors and is replaced; what was in it is kept in `{copy}`")
+                format!("{p} {what} and is {goes}; what was in it is kept in `{copy}`")
             }));
         }
         Ok(out)
@@ -1534,9 +1566,10 @@ impl Session {
             })
             .collect();
         // A file we write is good again.
-        let external = self.external.clone();
+        let (external, held_back) = (self.external.clone(), self.held_back.clone());
         for (p, _) in writes {
             self.external.remove(p);
+            self.held_back.remove(p);
         }
         let report = self.check(model, next_known);
         let meta = meta(self, &report);
@@ -1551,11 +1584,11 @@ impl Session {
                 Ok((report, done.step))
             }
             Err(journal::Failed::Before(e)) => {
-                self.external = external;
+                (self.external, self.held_back) = (external, held_back);
                 Err(journal_err(e))
             }
             Err(journal::Failed::After(e)) => {
-                self.external = external;
+                (self.external, self.held_back) = (external, held_back);
                 self.unfinished = true;
                 self.disk_stamp = None;
                 let mut e = with_hint(
@@ -1570,15 +1603,15 @@ impl Session {
 
     /// Hash of what a commit may replace at `path`: the text the session
     /// knows is there, so an edit it has not seen yet is not taken for it.
-    /// A file it has seen and could not parse counts as it is now, so that a
-    /// restore can repair it.
+    /// A file it has seen and not taken in counts as it is now, so that a
+    /// restore can replace it ([`Session::keep_unrecorded`] has copied it).
     fn held(&self, path: &str) -> Option<String> {
-        let known = self.known_on_disk(path);
-        if let Ok(b) = std::fs::read(self.root.join(path))
-            && (self.external.contains_key(path) || known.is_some_and(|k| *k == text::decode(&b)))
+        if (self.external.contains_key(path) || self.held_back.contains(path))
+            && let Ok(b) = std::fs::read(self.root.join(path))
         {
             return Some(journal::content_hash(&b));
         }
+        let known = self.known_on_disk(path);
         known.map(|k| journal::content_hash(&text::bytes(k)))
     }
 

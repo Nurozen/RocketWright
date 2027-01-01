@@ -234,6 +234,7 @@ impl Session {
             .unwrap_or_else(|| "Restore the project from before an agent's turn".to_owned());
         let options = CommitOptions {
             dry_run: i.dry_run,
+            journal: true,
             parts: parts::PartRules::Restore,
             ..CommitOptions::default()
         };

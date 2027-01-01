@@ -71,7 +71,7 @@ ops -> `TomlStore::preview` -> eval (+library, +part lock) -> the rows of custom
 ## Commits of several files (`journal.rs`)
 
 A commit that writes or removes more than one file, a part document or the part
-lock, or a file its caller marks (`CommitOptions { journal: true, .. }` to
+lock, a restore, or a file its caller marks (`CommitOptions { journal: true, .. }` to
 `Session::commit_with`), happens whole or not at all. A commit of one other
 file is a single rename and does not use any of this. Order:
 
@@ -115,8 +115,12 @@ file is a single rename and does not use any of this. Order:
   edit of one of those is a `conflict` until the broken file is mended. Two
   things may still replace a broken file: a restore, which is how one is
   repaired, and a commit that writes the part lock, which is made and not typed.
-  Both first copy what was there to `.rw/conflicts/`, since no step has it, and
-  say so in `warnings`.
+- **Text that no step has is copied before it goes** (`keep_unrecorded`), to
+  `.rw/conflicts/` and with a line in `warnings`: that of a broken file, and where
+  a restore replaces or anything removes a file, also that of one held back or of
+  one changed while nobody had the project open and read beside a broken file,
+  for which opening records no step. A restore always goes through the journal,
+  one file too, so that a save in that moment is met.
 - An error after the commit point answers `outcome: "unknown"` and keeps the
   journal; the session finishes it before its next read of the disk or
   commit. Before that point an error leaves nothing behind.

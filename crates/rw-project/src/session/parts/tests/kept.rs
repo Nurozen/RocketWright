@@ -1,4 +1,6 @@
-//! What a person wrote by hand outlives every restore.
+//! What a person wrote by hand outlives every restore: files the history has no
+//! step of, files that are not UTF-8, library files, and a part that did not
+//! parse when a step was made. And a restore is a step one can go on from.
 
 use super::bodies::SMALL;
 use super::told::{copies, open_keeping, put_back, turn};
@@ -13,6 +15,89 @@ fn span(s: &mut Session, value: &str) -> MutationOut {
 
 fn at(d: &TempDir, rel: &str) -> Vec<u8> {
     std::fs::read(d.path().join(rel)).unwrap()
+}
+
+/// What the copies `warnings` speak of hold, by the file they were made of.
+fn kept(d: &TempDir, warnings: &[String]) -> BTreeMap<String, Vec<u8>> {
+    (warnings.iter().flat_map(|w| w.split('`')))
+        .filter(|p| p.starts_with(".rw/conflicts/"))
+        .map(|p| (p.splitn(4, '/').last().unwrap().to_owned(), at(d, p)))
+        .collect()
+}
+
+// ---- text no step has -----------------------------------------------------------
+
+/// The rocket's file is changed by hand while a new part is half typed, so the
+/// session reads neither. Going back to an earlier step writes over the first.
+#[test]
+fn a_restore_keeps_a_copy_of_a_file_held_back() {
+    let (d, _, mut s) = project("kept-held", &[("a", plain("10 mm"))]);
+    let version = last(&s);
+    let good = disk(&d)[ROCKET].clone();
+    span(&mut s, "61 mm");
+    let by_hand = format!("{}\n# by hand\n", disk(&d)[ROCKET]);
+    write(&d, ROCKET, &by_hand);
+    write(&d, &file("new"), "name = \"half");
+    let out = restore(&mut s, &version);
+    assert_eq!(disk(&d)[ROCKET], good);
+    assert_eq!(
+        kept(&d, &out.warnings),
+        [(ROCKET.to_owned(), by_hand.into_bytes())].into()
+    );
+    assert_eq!(s.take_conflicts(), [], "the file itself was replaced");
+    // What is half typed is nobody's to touch.
+    assert_eq!(at(&d, &file("new")), b"name = \"half");
+}
+
+/// Both files were changed while nobody had the project open.
+#[test]
+fn a_restore_keeps_a_copy_of_what_was_read_but_is_in_no_step() {
+    let (d, cad, mut s) = project("kept-open", &[("a", plain("10 mm"))]);
+    let version = last(&s);
+    span(&mut s, "61 mm");
+    drop(s);
+    let by_hand = format!("{}\n# by hand\n", disk(&d)[ROCKET]);
+    write(&d, ROCKET, &by_hand);
+    write(&d, &file("a"), "name = \"half");
+    let mut s = open_with(&d, &cad);
+    let out = restore(&mut s, &version);
+    assert!(!disk(&d)[ROCKET].contains("by hand"));
+    let expected = [
+        (ROCKET.to_owned(), by_hand.into_bytes()),
+        (file("a"), b"name = \"half".to_vec()),
+    ];
+    assert_eq!(kept(&d, &out.warnings), expected.into());
+}
+
+/// Nothing is copied of what a step has.
+#[test]
+fn a_restore_makes_no_copy_of_what_the_history_has() {
+    let (d, _, mut s) = project("kept-none", &[("a", plain("10 mm"))]);
+    let version = last(&s);
+    span(&mut s, "61 mm");
+    hand_edit(&d, &mut s, "a", &plain("12 mm"));
+    let out = restore(&mut s, &version);
+    assert_eq!(out.warnings, [""; 0]);
+    assert!(!d.path().join(crate::journal::CONFLICTS).exists());
+}
+
+/// A file somebody saves while a restore of one file is being written is left
+/// as it was saved, as in every commit of several.
+#[test]
+fn a_restore_of_one_file_does_not_write_over_a_save() {
+    let (d, _, mut s) = project("kept-race", &[("a", plain("10 mm"))]);
+    let version = last(&s);
+    span(&mut s, "61 mm");
+    let by_hand = format!("{}\n# by hand\n", disk(&d)[ROCKET]);
+    let (path, text) = (d.path().join(ROCKET), by_hand.clone());
+    on_point(Some(Box::new(move |p| match p {
+        Point::Journaled => std::fs::write(&path, &text),
+        _ => Ok(()),
+    })));
+    let out = restore(&mut s, &version);
+    on_point(None);
+    assert_eq!(disk(&d)[ROCKET], by_hand);
+    assert!(out.warnings[0].contains(ROCKET), "{:?}", out.warnings);
 }
 
 // ---- files that are not UTF-8 -----------------------------------------------------------
