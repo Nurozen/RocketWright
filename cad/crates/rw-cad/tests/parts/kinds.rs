@@ -322,6 +322,70 @@ fn a_hole_up_to_a_face_ends_on_that_face() {
     });
 }
 
+/// Half of a nose about X: 27 wide at x = 0, its tip at x = 150. `curve` is its
+/// outside, from `p2` to `p3`.
+fn nose(curve: &str) -> String {
+    format!(
+        r#"
+[[features]]
+id = "f1"
+name = "Nose"
+kind = "sketch"
+on = {{ plane = "xy" }}
+entities = [
+  {{ id = "p1", type = "point", at = [0, 0] }},
+  {{ id = "p2", type = "point", at = [0, 27] }},
+  {{ id = "p3", type = "point", at = [150, 0] }},
+  {{ id = "l1", type = "line", start = "p1", end = "p2" }},
+  {{ id = "l2", type = "line", start = "p3", end = "p1" }},
+{curve}
+]
+"#
+    )
+}
+
+/// An arc of a large radius has its middle far on the other side of the axis,
+/// and a guide point can be there too. Neither says where the region is.
+#[test]
+fn part_of_a_turn_begins_at_the_sketch_whatever_the_outline() {
+    deep(|| {
+        let radius = (27.0f64 * 27.0 + 150.0 * 150.0) / 54.0;
+        let curves = [
+            "  { id = \"l3\", type = \"line\", start = \"p2\", end = \"p3\" },".to_owned(),
+            format!(
+                "  {{ id = \"p4\", type = \"point\", at = [0, {:?}] }},\n  {{ id = \"a3\", type = \"arc\", center = \"p4\", start = \"p3\", end = \"p2\" }},",
+                27.0 - radius
+            ),
+            "  { id = \"p4\", type = \"point\", at = [80, 18] },\n  { id = \"p5\", type = \"point\", at = [20, -300] },\n  { id = \"b3\", type = \"spline\", through = [\"p2\", \"p4\", \"p3\"] },".to_owned(),
+        ];
+        for curve in &curves {
+            let turned = |fields: &str| {
+                let all = format!(
+                    "profiles = {{ sketch = \"f1\", pick = \"material\" }}\naxis = {{ axis = \"x\" }}\nangle = \"60 deg\"\n{fields}"
+                );
+                let b = sound(&doc(&[nose(curve), feature("f2", "revolve", &all)]));
+                b.body_reports().unwrap()[0].clone()
+            };
+            // Its base is a sixth of a disc, from +Y towards +Z.
+            let b = turned("extent = \"partial\"");
+            assert!(
+                b.min[2].abs() < 1e-6 && (b.max[1] - 27.0).abs() < 1e-6,
+                "{curve}: {b:?}"
+            );
+            let b = turned("extent = \"partial\"\nflip = true");
+            assert!(
+                b.max[2].abs() < 1e-6 && (b.max[1] - 27.0).abs() < 1e-6,
+                "{curve}: {b:?}"
+            );
+            let b = turned("extent = \"symmetric\"");
+            assert!(
+                (b.max[2] - 13.5).abs() < 1e-6 && (b.min[2] + 13.5).abs() < 1e-6,
+                "{curve}: {b:?}"
+            );
+        }
+    });
+}
+
 #[test]
 fn fillet_and_chamfer() {
     deep(|| {

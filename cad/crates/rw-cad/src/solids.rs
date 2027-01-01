@@ -27,7 +27,7 @@ use crate::finishing::{self, Proof, Sheet};
 use crate::names::Copies;
 use crate::place::{Frame, Line, Scene};
 use crate::shaping;
-use crate::sketch::{Curve, P2};
+use crate::sketch::P2;
 use crate::typed::{self, Linked};
 use crate::vector::{V3, add, cross, dot, from_vec3, len, neg, scale, sub, turned, vec3};
 
@@ -500,8 +500,9 @@ fn turns_forward(f: &Fields<'_>, scene: &Scene<'_>, axis: Line) -> Result<bool, 
             .map(|c| &c.id)
             .collect(),
     };
-    // A region lies on one side of its axis, so whatever of it is farthest from
-    // the axis tells the side.
+    // A region lies on one side of its axis, so whatever of its outline is
+    // farthest from the axis tells the side. Only the outline does: the middle of
+    // an arc can be far on the other side.
     let mut far = 0.0_f64;
     let mut see = |p: P2| {
         let side = dot(cross(axis.along, sub(frame.at(p), axis.point)), frame.z);
@@ -509,14 +510,9 @@ fn turns_forward(f: &Fields<'_>, scene: &Scene<'_>, axis: Line) -> Result<bool, 
             far = side;
         }
     };
-    for id in outer {
-        match drawing.curves.get(id) {
-            Some(Curve::Line(a, b)) => {
-                see(*a);
-                see(*b);
-            }
-            Some(Curve::Round(c, _)) => see(*c),
-            _ => drawing.points.values().for_each(|p| see(*p)),
+    for (i, c) in drawing.sketch.curves.iter().enumerate() {
+        if outer.contains(&&c.id) {
+            (drawing.sketch.polyline(i).into_iter()).for_each(|p| see(p.into()));
         }
     }
     Ok(far >= 0.0)
