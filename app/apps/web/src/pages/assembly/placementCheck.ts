@@ -132,7 +132,8 @@ export function partResults(id: string, components: readonly Component[], check:
         : tight !== undefined && tight.clearance! < -TOUCH
           ? { tone: "bad", text: `Runs into ${wall}`, detail: `It is in the way inside ${tube(tight)}.${bare}` }
         : tight !== undefined
-          ? { tone: diagnostics.some((d) => d.code === "RW-W154") ? "warn" : "good", text: `Fits, ${mm(Math.max(0, tight.clearance!), units)} to ${wall}`, detail: `From the part to ${wall}, where it is closest along its whole length.${bare}` }
+          ? // The part may be in the very wall it is measured to: without its direction the number reads as a gap along the rocket.
+            { tone: diagnostics.some((d) => d.code === "RW-W154") ? "warn" : "good", text: `Fits, ${mm(Math.max(0, tight.clearance!), units)} sideways to ${wall}`, detail: `The room across, between the part and ${wall}, where they are closest anywhere along the part.${bare}` }
           : { tone: "unknown", text: "Not inside a tube", detail: "It is in no bore that it could be too wide for." };
 
   const met = (solids.meetings ?? []).flatMap((m) => (m.a.component === id ? [{ ...m, other: m.b }] : m.b.component === id ? [{ ...m, other: m.a }] : []));
