@@ -772,6 +772,35 @@ fn a_chamfer_is_as_far_along_each_side_as_it_says() {
     });
 }
 
+/// Else the corner would be an outline of its own.
+#[test]
+fn a_corner_between_construction_lines_is_construction() {
+    deep(|| {
+        let corner = |second: &str| {
+            drawn(
+                &(points(&[
+                    ("p1", [0.0, 0.0]),
+                    ("p2", [30.0, 0.0]),
+                    ("p3", [30.0, 20.0]),
+                ]) + "  { id = \"l1\", type = \"line\", start = \"p1\", end = \"p2\", construction = true },\n"
+                    + &format!(
+                        "  {{ id = \"l2\", type = \"line\", start = \"p2\", end = \"p3\"{second} }},\n"
+                    )),
+                "",
+            )
+        };
+        for (second, guide) in [(", construction = true", true), ("", false)] {
+            for tool in [fillet("l1", "l2", 5.0), chamfer("l1", "l2", 5.0, None)] {
+                let c = corner(second).tool(&tool);
+                let new = (c.after.sketch.entities.iter()).find(|e| {
+                    c.done.added.contains(&e.id) && matches!(e.geometry.kind(), "line" | "arc")
+                });
+                assert_eq!(new.unwrap().construction, guide, "{tool:?}");
+            }
+        }
+    });
+}
+
 fn offset(of: &[&str], distance: f64, toward: P2) -> SketchTool {
     SketchTool::Offset {
         of: of.iter().map(|s| (*s).to_owned()).collect(),

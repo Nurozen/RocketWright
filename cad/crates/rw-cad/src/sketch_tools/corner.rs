@@ -171,6 +171,12 @@ impl Draft {
         }
     }
 
+    /// Between two construction lines the new curve is one too: it would else be
+    /// an outline where the sketch has none.
+    fn only_guides(&self, of: [&str; 2]) -> bool {
+        (of.iter()).all(|id| self.sketch.entity(id).is_some_and(|e| e.construction))
+    }
+
     /// Puts a new curve into the shape both `of` belong to.
     fn join_shape(&mut self, of: [&str; 2], new: &str) {
         for s in &mut self.sketch.shapes {
@@ -244,7 +250,7 @@ pub(super) fn fillet(
             start: ends[start].clone(),
             end: ends[end].clone(),
         },
-        false,
+        d.only_guides(of),
     );
     for id in of {
         d.rule("tangent", &[id, &arc]);
@@ -292,7 +298,7 @@ pub(super) fn chamfer(
         t[i] = c.at + side * (away[i] / side.len());
     }
     let ends = cut_back(d, &c, of, t);
-    let line = d.add_line(&ends[0], &ends[1], false);
+    let line = d.add_line(&ends[0], &ends[1], d.only_guides(of));
     d.keep_corner(&c, of, true);
     for i in 0..2 {
         d.size("distance", &[&c.point, &ends[i]], sizes[i])?;
