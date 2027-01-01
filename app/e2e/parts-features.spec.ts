@@ -149,3 +149,32 @@ test("features are rolled back, changed with a preview, moved and renamed, and o
   await undo.click();
   await expect(row(page, "Fillet edges")).toHaveAttribute("data-status", "ok", SLOW);
 });
+
+test("the list comes to rest at its end on a whole row, at every height it can have", async ({ page }) => {
+  test.slow();
+  await openPart(page, night.aux, "sled");
+  const restless = await page.evaluate(async () => {
+    const list = document.querySelector<HTMLElement>(".rw-parts-rail__list")!;
+    const rail = document.querySelector<HTMLElement>(".rw-parts-rail")!;
+    const tall = rail.getBoundingClientRect().height;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const out: string[] = [];
+    rail.style.flex = "none";
+    // A row's height, a pixel at a time.
+    for (let less = 1; less <= 37; less++) {
+      rail.style.height = `${tall - less}px`;
+      await wait(50);
+      list.scrollTop = list.scrollHeight;
+      await wait(100);
+      const seen = new Set<string>();
+      for (let i = 0; i < 5; i++) {
+        await wait(17);
+        const rows = [...list.querySelectorAll<HTMLElement>(".rw-feature-row")].map((r) => r.offsetTop - list.scrollTop);
+        seen.add(String(rows.find((y) => y >= -2)));
+      }
+      if (seen.size > 1 || Number([...seen][0]) > 2) out.push(`${less} px less: the first whole row at ${[...seen].join(", ")}`);
+    }
+    return out;
+  });
+  expect(restless).toEqual([]);
+});

@@ -540,8 +540,8 @@
 .rw-parts-rail__list::after {
   bottom: 0;
   height: 26px;
-  /* With the room the list's end needs to rest on a whole row. */
-  margin-top: calc(var(--rw-rest, 0px) - 26px);
+  /* Under it, the room the list's end needs to rest on a whole row. Over it, that would run into the margin of the bar. */
+  margin: -26px 0 var(--rw-rest, 0px);
   background: linear-gradient(transparent, var(--rw-bg-canvas));
 }
 
