@@ -148,7 +148,9 @@ in the payload of every request about a part that names it (`MadeWith.fonts`,
 `SolveSketch.fonts`), the way those of a STEP file do, and its digest is in the
 key. The adapter (`cad/crates/rw-cad/src/fonts.rs`) refuses every other name, and a
 letter the font does not have: the kernel would take one from the computer, and the
-part would come out differently on the next.
+part would come out differently on the next. `bold` is refused for the same reason
+where the font has no bold letters and no weight axis, and `Liberation Sans` is one
+regular file. `italic` is never refused: the kernel slants a font that has none.
 
 ## Looks
 

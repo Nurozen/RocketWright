@@ -1226,6 +1226,35 @@ operation = "new_body"
     assert_true(&d, &s);
 }
 
+/// What the help says of bold and italic letters in the font that is shipped.
+#[test]
+fn the_shipped_font_has_no_bold_and_leans() {
+    use super::commands::edit;
+    let Some((_d, mut s)) = with_kernel("rk-bold", "simple", &[]) else {
+        return;
+    };
+    let mut of = |style: &str| {
+        let mut text = json!({ "id": "t", "type": "text", "at": "p", "text": "RW8",
+            "height": "10 mm", "font": "Liberation Sans" });
+        text[style] = json!(true);
+        let ops = json!([
+            { "op": "create_part", "name": "Sign" },
+            { "op": "add_feature", "name": "Words", "feature": {
+                "kind": "sketch", "on": { "plane": "xy" },
+                "entities": [{ "id": "p", "type": "point", "at": [0, 0] }, text] } },
+        ]);
+        let refused = edit(&mut s, &format!("sign_{style}"), ops).refused;
+        refused.map(|r| (r.messages.join("; "), r.hint.unwrap()))
+    };
+    assert_eq!(of("italic"), None);
+    let (why, hint) = of("bold").expect("it has none");
+    assert!(
+        why.contains("`Liberation Sans` has no bold letters"),
+        "{why}"
+    );
+    assert!(hint.contains("leave `bold` out"), "{hint}");
+}
+
 /// A project an older kernel built is opened with this one: the parts come out
 /// the same, and the two that were tampered with are told. Nothing is written.
 #[test]

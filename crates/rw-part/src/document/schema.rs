@@ -511,6 +511,10 @@ fn entity(k: &KindDef, defs: &mut Defs) -> Json {
     let point = |what: &str| json!({ "type": "string", "description": what });
     let size = |what: &str| json!({ "type": "number", "exclusiveMinimum": 0, "description": what });
     let switch = || json!({ "type": "boolean", "default": false });
+    let says = |mut of: Json, what: &str| {
+        of["description"] = json!(what);
+        of
+    };
     // Name, schema, whether it must be given.
     let fields: Vec<(&str, Json, bool)> = match k.name {
         "point" => vec![(
@@ -577,8 +581,22 @@ fn entity(k: &KindDef, defs: &mut Defs) -> Json {
                 options_of(ALIGN.iter().map(|k| (k.name, k.summary))),
                 false,
             ),
-            ("bold", switch(), false),
-            ("italic", switch(), false),
+            (
+                "bold",
+                says(
+                    switch(),
+                    "True for bold letters, where `font` has them: a bold font file, or a variable one. `Liberation Sans` has none, and none are made up.",
+                ),
+                false,
+            ),
+            (
+                "italic",
+                says(
+                    switch(),
+                    "True for letters that lean; a font without such letters has its own slanted.",
+                ),
+                false,
+            ),
         ],
         _ => {
             let refs: Vec<Json> = (PROJECTED.iter())

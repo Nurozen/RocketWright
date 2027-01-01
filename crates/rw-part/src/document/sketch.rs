@@ -96,6 +96,8 @@ pub enum Geometry {
         /// Of the baseline, from the sketch's x axis.
         turn: Value,
         align: String,
+        /// Refused where the font has no bold letters, as [`SHIPPED_FONT`] has
+        /// none: the kernel makes none up.
         bold: bool,
         italic: bool,
     },

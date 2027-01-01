@@ -130,6 +130,8 @@ mirror there are these. Read part_help for the one you use.
   it, flat or around a cylinder. The text is an entity of the sketch, in
   `Liberation Sans` or in a font file the project has in `lib/fonts/`, by its path
   (library_search with kind `font` lists them). No font of the computer is used.
+  `Liberation Sans` has no bold letters: `bold` needs a bold or a variable font
+  file. `italic` works with every font.
 - `helix`: winds a region of a sketch around an axis, for a spring or a groove.
 
 ## Parts from another version

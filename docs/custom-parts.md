@@ -101,8 +101,10 @@ that face.
 What can be in one:
 
 - **Points and curves**: points, lines, circles, arcs, ellipses, splines and
-  text. There are ready shapes too: rectangles, slots and polygons. A line can be
-  a construction line, which helps the drawing and bounds nothing.
+  text. Text is in Liberation Sans, which has no bold letters, or in a font file
+  you put in the project's `lib/fonts/`, which may have them. There are ready
+  shapes too: rectangles, slots and polygons. A line can be a construction line,
+  which helps the drawing and bounds nothing.
 - **Curves taken from elsewhere**: the outline of a face, or an edge of the part
   or of a component of the rocket, projected into the sketch. They follow what
   they were taken from.
