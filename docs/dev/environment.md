@@ -573,10 +573,30 @@ current folder. How the source is pinned and patched, and how to move the pin:
   the volume of a cube the kernel builds. It exits 1 with a hint when they do
   not.
 
+An open session has up to three workers, each started on first need: `sketch`
+solves the sketch a person is drawing, `build` makes what the window asks for,
+`batch` does the agent's edits, the filler's builds, the checks of solids and the
+exports. So a long batch is not in the way of a person. Their names are the
+process's one argument. The parent keeps the limits (`CadLimits`), because macOS
+refuses to limit a process:
+
+| Limit | Value | Then |
+| --- | --- | --- |
+| One request | 120 s, or `timeout` of `[cad]` in `rocketwright.toml` | The worker is killed, the caller gets `cad_deadline`, the next request starts another |
+| Memory | 4 GB, or `memory_mb` of `[cad]` (256 at least) | The same, with `cad_memory`; polled every 50 ms, so it can be passed for a moment |
+| From start to greeting | 30 s | `cad_deadline` |
+| Nothing to do | 300 s | The worker ends |
+
+A worker keeps the last 12 parts it built, and as many component solids and STEP
+files. What outlasts it is on disk: 1,000 answers in `.rw/parts/` and 2,000 mesh
+files in `.rw/cache/parts/`, the oldest swept first. Both can be deleted.
+
 Nothing else needs a worker: without one, everything but custom parts works,
 and those answer `cad_unavailable`. `RW_CAD_WORKER` names another program to
-start. A worker made from another pin, or that speaks another version of the
-wire, is refused, so rebuild it when either moves.
+start. A worker greets with its pin and the version of the wire it speaks
+(`rw_part::worker::PROTOCOL`, 8). One made from another pin, or that speaks
+another version, is refused, so rebuild it when either moves. Any change to what
+a request or an answer means raises the number.
 
 The kernel is compiled in one place in CI, the `cad` job (`releasing.md`).
 `crates/rw-project/tests/cad_worker.rs` tests how a session copes with a

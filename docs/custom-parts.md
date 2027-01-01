@@ -294,8 +294,9 @@ Before its first change of a turn, RocketWright keeps a snapshot, and
 ## What to expect
 
 - Building runs in a program of its own, so a hard part never freezes the
-  window. A feature that takes more than 30 seconds is stopped with a message
-  naming it, and nothing is lost.
+  window. A build that takes more than two minutes is stopped with a message that
+  names the part, and nothing is written. `timeout = "5 min"` under `[cad]` in
+  `rocketwright.toml` gives it longer.
 - Custom parts need that program, which comes with the desktop app. If a message
   says the CAD worker is missing, `rw cad doctor` finds out why. The rest of the
   rocket works without it, with the numbers the parts had.

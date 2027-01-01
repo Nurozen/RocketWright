@@ -10,14 +10,15 @@ None is a gate.
 here when the pin moves.
 
 The Mac is an Apple M4 with 10 cores and 24 GB, macOS 26.2 (25C56). The Linux
-machine is GitHub's `ubuntu-24.04` runner on x86_64, 4 cores. The Mac was shared
+machine is GitHub's `ubuntu-24.04` runner on x86_64, 4 cores. GitHub's `macos-15`
+runner is a virtual M1 with 3. The Mac was shared
 with other builds: where the clock matters, the load is given.
 
 ## Building it
 
 | | macOS arm64 | Linux x86_64 |
 | --- | --- | --- |
-| Kernel and worker from nothing | 42 min 47 s on GitHub's `macos-15` | 14 min 33 s |
+| Kernel and worker from nothing | 43 to 57 min on GitHub's `macos-15` | 15 to 28 min |
 | A patch to one kernel crate | 18 to 23 min on the M4 | not measured |
 | A change to `cad/` only | about 20 min on the M4 | 9 min 37 s |
 | Nothing changed, `cad/target` from CI's cache | 6 min 1 s | about 3 min |
@@ -35,11 +36,11 @@ Without symbols, in bytes.
 | --- | --- | --- |
 | CLI before custom parts (`e7ab7e1f`) | 45,038,392 | 50,845,704 |
 | CLI with them (`e2b87bb0`) | 53,835,640 | 60,717,448 |
-| The worker beside it | 167,275,560 | not measured |
+| The worker beside it | 167,275,560 | 206,186,408 |
 
 The kernel is not in the CLI. What it grew by is ours: the documents, the
 session, the tools and the help. The worker's file is 209,753,104 bytes on
-macOS and 257,155,320 on Linux with its symbols.
+macOS and 257,147,568 on Linux with its symbols.
 
 ## Memory
 
@@ -47,13 +48,15 @@ On the M4 the worker has 50 MB after one rebuild of the gold sled, 197 MB after
 twenty and 290 MB after 160, each with a new length. The step from 40 rebuilds
 to 160 is 0.7 MB each: slow growth that nobody has looked into. A worker over
 its limit is replaced by a fresh one between two requests. The CLI with the
-project open has 28 MB. Linux: not measured.
+project open has 28 MB. On Linux the worker has 149 MB after one rebuild and
+295 MB after twenty, and the CLI 137 MB. The limit is 4 GB
+([environment.md](environment.md#the-cad-worker-cad)).
 
 ## The same bytes
 
 On one machine, two processes with nothing kept from each other write the same
 bytes for all five gold parts (the LED, the light strip, the carrier and the
-sled as STEP and STL, the light assembly as STEP). On macOS the digests begin:
+sled as STEP and STL, the light assembly as STEP). The digests begin:
 
 | Part | STEP | STL |
 | --- | --- | --- |
@@ -63,12 +66,13 @@ sled as STEP and STL, the light assembly as STEP). On macOS the digests begin:
 | Sled | `962a282cf2fd52da` | `4805b8d51680d201` |
 | Light assembly | `bf465e7cb003266c` | |
 
-Whether Linux writes the same ones is not known yet. The numbers agree: the
-kernel's tests hold both systems to the same volumes, boxes and names.
+macOS on arm64 and Linux on x86_64 write the same nine. Nothing holds them to
+it: a kernel that rounds differently on one system would show only here. The
+kernel's tests hold both to the same volumes, boxes and names.
 
 The `cad` job runs `scripts/cad/bench.py --only size,memory,bytes` on both
-systems and puts the answers in its summary. The three Linux gaps above are
-filled from the first run that has the step.
+systems and puts the answers in its summary, which is where the Linux numbers on
+this page are from.
 
 ## STEP without OpenCascade
 
