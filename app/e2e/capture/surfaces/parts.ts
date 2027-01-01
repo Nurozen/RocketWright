@@ -257,7 +257,7 @@ export function readSketch(): SketchState | null {
   };
 }
 
-/** Opens a sketch by its row and waits until the solver has said how it stands. */
+/** Opens a sketch by its row and waits until the solver has said how it stands, and the part as it was before the sketch lies behind it. */
 export async function openSketch({ page }: DriveContext, feature: string): Promise<void> {
   const opened = await page.evaluate((name: string) => {
     const row = [...document.querySelectorAll<HTMLElement>('[data-testid="parts.feature"]')].find((f) => f.querySelector(".rw-feature-row__name")?.textContent === name);
@@ -266,6 +266,7 @@ export async function openSketch({ page }: DriveContext, feature: string): Promi
   }, feature);
   if (!opened) throw new Error(`capture: no feature is called ${feature}`);
   await solved(page, feature);
+  await waitFor(page, `the part behind ${feature}`, () => document.querySelector<HTMLElement>('[data-testid="parts.view"]')?.dataset["state"] === "ready", null);
 }
 
 const solved = (page: DriveContext["page"], feature: string): Promise<unknown> =>
