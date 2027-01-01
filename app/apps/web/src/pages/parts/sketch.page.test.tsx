@@ -847,15 +847,13 @@ describe("what is not lines and circles", () => {
   });
 
   it("projects what is clicked of the part once, and what the kernel finds of a component of the rocket", async () => {
-    const solver = fakeSolver();
-    const plain = solver.outline;
-    solver.outline = (e): ReturnType<typeof plain> => {
-      const from = e["from"] as { edge?: string; face?: string; component?: string } | undefined;
-      if (from?.component === undefined) return plain(e);
-      if (from.edge !== "bore|fore") throw new Error("the component has no such wall");
-      return [{ type: "circle", center: [0, 0], radius: 12, ccw: true }];
+    const { drawn, sheet, store, world, sent } = await open();
+    const ring = (radius: number) => [{ type: "circle", center: [0, 0], radius, ccw: true }];
+    world.outlines = (p) => {
+      if (p["component"] !== "bay") throw new Error("`chute` is not in the rocket");
+      const left = [{ kind: "edge", name: "outer|window", label: "", why: "only a straight or a round edge can be projected" }, { kind: "edge", name: "bore|window", label: "", why: "only a straight or a round edge can be projected" }];
+      return { component: "bay", part: "plate", outlines: [{ kind: "edge", name: "bore|fore", label: "", curves: ring(12) }, { kind: "edge", name: "flat_a|root.2", label: "", curves: ring(3) }, { kind: "face", name: "aft", label: "", curves: [...ring(12), ...ring(13)] }], left };
     };
-    const { drawn, sheet, store } = await open(solver);
     await act(async () => store.setState((s) => ({ ...s, project: { ...s.project, snapshot: { ...s.project.snapshot, evaluated: { model_hash: "h1", components: [{ id: "bay", name: "Payload bay", shape: { type: "body_tube" } }, { id: "chute", name: "Main", shape: { type: "parachute" } }] } } as never } })));
     await edit("f6");
     const before = drawn().entities.length;
@@ -879,11 +877,31 @@ describe("what is not lines and circles", () => {
     await type(rocket, "bay");
     await settle(200);
     expect(q("sketch.panel.found")!.dataset["done"]).toBe("true");
-    expect(qa("sketch.panel.outline").map((b) => b.textContent)).toEqual(["Bore, fore end"]);
+    expect(qa("sketch.panel.outline").map((b) => b.textContent)).toEqual(["Bore, fore end", "Side A and root of copy 2", "Aft end, whole"]);
+    expect(qa("sketch.panel.unseen").map((w) => w.textContent)).toEqual(["2 left out: only a straight or a round edge can be projected."]);
+    // One question, of the plane alone.
+    const asked = sent.filter((s) => s.method === "component.outlines");
+    expect(asked.map((s) => s.params)).toEqual([expect.objectContaining({ component: "bay", part: "plate", feature: "f6", sketch: expect.objectContaining({ on: { plane: "xy" }, entities: [] }) })]);
+    await act(async () => qa("sketch.panel.outline")[2]!.dispatchEvent(new PointerEvent("pointerover", { bubbles: true })));
+    expect(q("sketch.ghost")!.getAttribute("d")!.match(/M/g)).toHaveLength(2);
     await click(qa("sketch.panel.outline")[0]);
     await settle();
     expect(drawn().entities.at(-1)).toMatchObject({ type: "projected", from: { edge: "bore|fore", component: "bay" } });
     expect(sheet().picks).toEqual([drawn().entities.at(-1)!.id]);
+
+    world.outlines = () => ({ component: "bay", part: "plate", outlines: [], left: [{ kind: "edge", name: "bore|fore", label: "", why: "a round edge is seen on a plane square to its axis" }] });
+    await type(rocket, "");
+    expect(q("sketch.panel.found")).toBeNull();
+    await type(rocket, "bay");
+    await settle();
+    expect(q("sketch.panel.found")!.textContent).toBe("Nothing of Payload bay can be seen from this sketch.1 left out: a round edge is seen on a plane square to its axis.");
+    world.outlines = () => {
+      throw new Error("`bay` is not in the rocket");
+    };
+    await type(rocket, "");
+    await type(rocket, "bay");
+    await settle();
+    expect(q("sketch.panel.none")!.textContent).toBe("“bay” is not in the rocket.");
   });
 
   it("brings in the curves of a DXF or an SVG file as they are, in the unit it is drawn in, and says what it leaves out", async () => {

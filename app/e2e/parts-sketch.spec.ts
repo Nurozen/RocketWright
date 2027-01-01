@@ -518,7 +518,8 @@ test("the bore of a tube of the rocket is taken into a sketch across it", async 
   await expect(freedom(page)).toHaveText("Degrees of freedom: 0");
   // The fins are seen edge on from there.
   await page.getByTestId("sketch.panel.component").selectOption("fins");
-  await expect(page.getByTestId("sketch.panel.none")).toContainText("Nothing of Fins lies square to this sketch.", SLOW);
+  await expect(page.getByTestId("sketch.panel.none")).toContainText("Nothing of Fins can be seen from this sketch.", SLOW);
+  await expect(page.getByTestId("sketch.panel.unseen").first()).toContainText(/^\d+ left out: /);
   await page.getByTestId("sketch.confirm").click();
   await expect(sketch(page)).toHaveCount(0, SLOW);
   await expect(row(page, "Sketch 2")).toHaveAttribute("data-status", "ok", SLOW);

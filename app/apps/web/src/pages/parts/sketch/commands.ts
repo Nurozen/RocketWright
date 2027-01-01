@@ -107,10 +107,10 @@ export async function constrain(d: Deck, type: string, of: readonly string[]): P
   await parts(d).draw(draft.fields);
 }
 
-/** Puts what an edge, a corner or a flat face looks like on the sketch's plane in it; or says why it cannot. */
-export async function projectIn(d: Deck, from: Ref): Promise<string | null> {
-  const got = await parts(d).outlineOf(from);
-  if ("why" in got) return plainWhy(got.why);
+/** Puts what an edge, a corner or a flat face looks like on the sketch's plane in it; or says why it cannot, unless it is `known` to be seen there. */
+export async function projectIn(d: Deck, from: Ref, known = false): Promise<string | null> {
+  const got = known ? null : await parts(d).outlineOf(from);
+  if (got !== null && "why" in got) return plainWhy(got.why);
   const fields = drawing(d);
   if (fields === null) return "The sketch was closed.";
   const same = fields.entities.find((e) => e.type === "projected" && refKey(e["from"] as Ref) === refKey(from) && (e["from"] as Ref)["component"] === from["component"]);

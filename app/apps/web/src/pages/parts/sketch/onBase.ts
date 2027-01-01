@@ -1,12 +1,12 @@
 /** The part behind an open sketch, for what of it can be put in the drawing. */
+import type { schema } from "@rw/contracts";
 import type * as THREE from "three/webgpu";
+import { faceWords } from "../../../viewport/componentFaces.ts";
 import { flatNormal, pickAt, project, type PickCamera } from "../../../viewport/topoPick.ts";
 import type { Topo } from "../../../viewport/topo.ts";
 import type { Ref } from "../featureForm.ts";
 import type { PickModel } from "../PartPicking.tsx";
 import type { SketchFrame } from "./frame.ts";
-import type { P2, Solved } from "./model.ts";
-import { runsOf, geometryOf } from "./geom.ts";
 
 export type Base = Pick<PickModel, "index" | "bodies" | "words">;
 
@@ -45,30 +45,18 @@ export function traceOf(base: Base, t: Topo, c: PickCamera): { d: string; filled
   return { d: Array.from({ length: f.triangleCount }, (_, k) => `${path(3, (i) => corner(3 * (f.firstTriangle + k) + i))}Z`).join(""), filled: true };
 }
 
-/**
- * What the CAD worker calls the round and flat walls of a component of the
- * rocket (`ComponentShape` in `rw-part/src/worker/typed.rs`), and what a person
- * does. Not every component has each: the session is asked, and what it cannot
- * find or cannot see square on is not offered.
- */
-export const ON_COMPONENT: readonly { ref: Ref; words: string }[] = [
-  { ref: { edge: "fore|outer" }, words: "Outside, fore end" },
-  { ref: { edge: "bore|fore" }, words: "Bore, fore end" },
-  { ref: { edge: "aft|outer" }, words: "Outside, aft end" },
-  { ref: { edge: "aft|bore" }, words: "Bore, aft end" },
-  { ref: { face: "fore" }, words: "Fore end, whole" },
-  { ref: { face: "aft" }, words: "Aft end, whole" },
-  { ref: { face: "flat_a" }, words: "Side, whole" },
-  { ref: { face: "root" }, words: "Root, whole" },
-  { ref: { face: "tip" }, words: "Tip, whole" },
-];
+const SIDE: Readonly<Record<string, string>> = { outer: "Outside", bore: "Bore", inner: "Inside" };
+const END: Readonly<Record<string, string>> = { fore: "fore end", aft: "aft end" };
+const first = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** What a person calls an edge or a face of a component: its lasting name says where it is. */
+export function outlineName({ kind, name }: Pick<schema.ComponentOutline, "kind" | "name">): string {
+  if (kind === "face") return `${first(END[name] ?? faceWords(name))}, whole`;
+  const [a = "", b = ""] = name.split("|");
+  const [side, end] = [SIDE[a] ?? SIDE[b], END[a] ?? END[b]];
+  return side !== undefined && end !== undefined ? `${side}, ${end}` : `${first(faceWords(a))} and ${faceWords(b)}`;
+}
 
 /** Those of the rocket that are solids of their own with walls that have these names. */
 export const projectable = (all: readonly { readonly id: string; readonly name: string; readonly shape: { readonly type: string } }[]): { id: string; name: string }[] => all.filter((c) => !SOFT.has(c.shape.type)).map((c) => ({ id: c.id, name: c.name }));
 const SOFT = new Set<string>(["parachute", "streamer", "shock_cord", "mass_component", "part"]);
-
-/** The outline an answer about `j1` gives, for a look before it is taken. */
-export const ghostOf = (s: Solved): readonly (readonly P2[])[] => {
-  const g = geometryOf({ on: {}, entities: [{ id: "j1", type: "projected", from: { edge: "" } }], constraints: [], dimensions: [], shapes: [] }, s).get("j1");
-  return g === undefined ? [] : runsOf(g);
-};

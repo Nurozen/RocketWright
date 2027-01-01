@@ -55,10 +55,14 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
 
   // ---- solving --------------------------------------------------------------------
 
+  const which = (doc: PartDoc, s: SketchMode): Pick<schema.PartSketchIn, "feature" | "after" | "before"> => (saved(doc, s) ? { feature: s.feature } : placeAtBar(doc.features, slice().bar));
+  /** Its plane, with nothing drawn on it. */
+  const bare = (fields: SketchFields): SketchFields => ({ ...fields, entities: [], constraints: [], dimensions: [], shapes: [] });
+
   /** `part.sketch` about the drawing, which the part need not have: a new one goes where it would be saved. */
   const ask = (doc: PartDoc, s: SketchMode, fields: SketchFields, more: Pick<schema.PartSketchIn, "tool" | "drag" | "place"> = {}): Promise<schema.PartSketchOut> => {
     const { client, projectId } = ctx.conn();
-    return client.call("part.sketch", { projectId, part: doc.part, ...(saved(doc, s) ? { feature: s.feature } : placeAtBar(doc.features, slice().bar)), sketch: fields, ...more });
+    return client.call("part.sketch", { projectId, part: doc.part, ...which(doc, s), sketch: fields, ...more });
   };
   const solve = async (doc: PartDoc, s: SketchMode, fields: SketchFields): Promise<Solved> => (fields.entities.length === 0 ? NOTHING : (await ask(doc, s, fields)).solved);
   /** The drawing the session can be asked about by name, as it stands here once it is solved. */
@@ -82,7 +86,7 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
     if (s.apart !== null) patch({ apart: null });
     const said = (frame: schema.PartSketchFrame | null, apart: string | null): void => (lies === now && opened === now.opened ? patch({ frame, apart }) : undefined);
     try {
-      const { frame } = await ask(doc, s, { ...fields, entities: [], constraints: [], dimensions: [], shapes: [] }, { place: true });
+      const { frame } = await ask(doc, s, bare(fields), { place: true });
       said(frame ?? null, frame == null ? "Where its plane lies is not known." : null);
     } catch (e) {
       said(null, inWords(e, doc));
@@ -334,11 +338,21 @@ export function createPartSketch(ctx: SliceCtx, { read, wrote, isOwn, shapeAfter
     async outlineOf(from): Promise<Solved | { why: string }> {
       const { sketch: s, doc } = slice();
       if (s?.fields == null || doc === null) return { why: "The sketch was closed." };
-      const alone: SketchFields = { ...s.fields, entities: [{ id: "j1", type: "projected", from }], constraints: [], dimensions: [], shapes: [] };
+      const alone: SketchFields = { ...bare(s.fields), entities: [{ id: "j1", type: "projected", from }] };
       try {
         return await solve(doc, s, alone);
       } catch (e) {
         return { why: message(e) };
+      }
+    },
+    async outlinesOf(component): Promise<schema.ComponentOutlinesOut | { why: string }> {
+      const { sketch: s, doc } = slice();
+      if (s?.fields == null || doc === null) return { why: "The sketch was closed." };
+      try {
+        const { client, projectId } = ctx.conn();
+        return await client.call("component.outlines", { projectId, component, part: doc.part, ...which(doc, s), sketch: bare(s.fields) });
+      } catch (e) {
+        return { why: inWords(e, doc) };
       }
     },
     async solvedSketch(id): Promise<schema.PartSketchOut | null> {

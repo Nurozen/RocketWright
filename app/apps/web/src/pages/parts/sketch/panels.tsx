@@ -1,4 +1,5 @@
 /** The forms of the tools that want more than places: how many sides, which words, what of the part or the rocket, which file. */
+import type { schema } from "@rw/contracts";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Icon } from "../../../shell/Icon.tsx";
 import { useAppState, type AppStore } from "../../../state/store.ts";
@@ -6,8 +7,9 @@ import type { SketchMode } from "../../../state/types.ts";
 import { projectIn, reword, takeTool, wordingOf, type Deck } from "./commands.ts";
 import { boxOf, drawIn, moved, runOf, type FileDrawing } from "./files/curves.ts";
 import { readDrawing, TAKES } from "./files/read.ts";
-import type { P2, Solved, SketchFields } from "./model.ts";
-import { ghostOf, ON_COMPONENT, projectable } from "./onBase.ts";
+import { curvePoints } from "./geom.ts";
+import type { P2, SketchFields } from "./model.ts";
+import { outlineName, projectable } from "./onBase.ts";
 import { useSketchUi, type Wording } from "./sketchUi.ts";
 import { TOOLS, type SketchTool } from "./tools.ts";
 import { sizeWords } from "./values.ts";
@@ -179,32 +181,32 @@ export function TextPanel({ deck, id, sketch }: { deck: Deck; id: string; sketch
 
 // ---- what is there already --------------------------------------------------------------
 
+/** What is not offered, once for each reason. */
+function leftWords(left: readonly schema.ComponentUnseen[]): string[] {
+  const why = new Map<string, number>();
+  for (const l of left) why.set(l.why, (why.get(l.why) ?? 0) + 1);
+  return [...why].map(([w, n]) => `${n} left out: ${w}${/[.!?]$/.test(w) ? "" : "."}`);
+}
+
 export function ProjectPanel({ deck, why }: { deck: Deck; why: string | null }) {
   const { store, ui } = deck;
   const components = useAppState(store, (s) => s.project.snapshot?.evaluated?.components ?? null);
   const list = useMemo(() => projectable(components ?? []), [components]);
   const on = useAppState(store, (s) => JSON.stringify(s.parts.sketch?.fields?.on ?? null));
   const [of, setOf] = useState("");
-  const [found, setFound] = useState<{ of: string; all: readonly { i: number; seen: Solved }[]; done: boolean; why: string | null } | null>(null);
+  /** Null while the answer is on its way. */
+  const [found, setFound] = useState<schema.ComponentOutlinesOut | { why: string } | null>(null);
   const [said, setSaid] = useState<string | null>(null);
 
-  // Which of its walls are seen square on is the kernel's to say; each is asked for in turn.
   useEffect(() => {
     setSaid(null);
-    if (of === "") return setFound(null);
+    setFound(null);
+    if (of === "") return;
     let live = true;
-    let all: readonly { i: number; seen: Solved }[] = [];
-    setFound({ of, all, done: false, why: null });
-    void (async () => {
-      let refused: string | null = null;
-      for (const [i, { ref }] of ON_COMPONENT.entries()) {
-        const seen = await store.getState().parts.outlineOf({ ...ref, component: of });
-        if (!live) return;
-        if ("why" in seen) refused ??= seen.why;
-        else if (ghostOf(seen).length > 0) all = [...all, { i, seen }];
-        setFound({ of, all, done: i === ON_COMPONENT.length - 1, why: refused });
-      }
-    })();
+    void store
+      .getState()
+      .parts.outlinesOf(of)
+      .then((out) => live && setFound(out));
     return () => {
       live = false;
       ui.set({ ghost: null });
@@ -216,33 +218,49 @@ export function ProjectPanel({ deck, why }: { deck: Deck; why: string | null }) 
     <Panel deck={deck} tool="project" why={said ?? why}>
       <p>Click an edge, a corner or a flat face of the part. It stays where that is, and goes with it.</p>
       {list.length > 0 && <Choice name="component" title="Rocket" value={of} options={[{ value: "", label: "Choose…" }, ...list.map((c) => ({ value: c.id, label: c.name }))]} onChange={setOf} />}
-      {found !== null && (
-        <ul className="rw-sketch__found" data-testid="sketch.panel.found" data-done={found.done ? "true" : undefined}>
-          {found.all.map(({ i, seen }) => (
-            <li key={i}>
-              <button
-                type="button"
-                className="rw-button rw-button--small"
-                data-testid="sketch.panel.outline"
-                onPointerEnter={() => ui.set({ ghost: ghostOf(seen) })}
-                onPointerLeave={() => ui.set({ ghost: null })}
-                onFocus={() => ui.set({ ghost: ghostOf(seen) })}
-                onBlur={() => ui.set({ ghost: null })}
-                onClick={() => {
-                  ui.set({ ghost: null });
-                  void projectIn(deck, { ...ON_COMPONENT[i]!.ref, component: of }).then(setSaid);
-                }}
-              >
-                <Icon name="plus" size={14} />
-                {ON_COMPONENT[i]!.words}
-              </button>
-            </li>
-          ))}
-          {!found.done && <li className="rw-sketch__looking">Looking at {name}…</li>}
-          {found.done && found.all.length === 0 && (
-            <li className="rw-sketch__looking" data-testid="sketch.panel.none">
-              {/\bplaced\b|not in the rocket/.test(found.why ?? "") ? found.why : `Nothing of ${name} lies square to this sketch. A tube's rims are seen on a plane across the rocket.`}
-            </li>
+      {of !== "" && (
+        <ul className="rw-sketch__found" data-testid="sketch.panel.found" data-done={found !== null ? "true" : undefined}>
+          {found === null ? (
+            <li className="rw-sketch__looking">Looking at {name}…</li>
+          ) : "why" in found ? (
+            <li className="rw-sketch__looking" data-testid="sketch.panel.none">{found.why}</li>
+          ) : (
+            <>
+              {found.outlines.map((o) => {
+                const show = (): void => ui.set({ ghost: o.curves.map(curvePoints) });
+                const hide = (): void => ui.set({ ghost: null });
+                return (
+                  <li key={`${o.kind} ${o.name}`}>
+                    <button
+                      type="button"
+                      className="rw-button rw-button--small"
+                      data-testid="sketch.panel.outline"
+                      onPointerEnter={show}
+                      onPointerLeave={hide}
+                      onFocus={show}
+                      onBlur={hide}
+                      onClick={() => {
+                        hide();
+                        void projectIn(deck, { [o.kind]: o.name, component: of }, true).then(setSaid);
+                      }}
+                    >
+                      <Icon name="plus" size={14} />
+                      {outlineName(o)}
+                    </button>
+                  </li>
+                );
+              })}
+              {found.outlines.length === 0 && (
+                <li className="rw-sketch__looking" data-testid="sketch.panel.none">
+                  Nothing of {name} can be seen from this sketch.
+                </li>
+              )}
+              {leftWords(found.left ?? []).map((w) => (
+                <li key={w} className="rw-sketch__looking" data-testid="sketch.panel.unseen">
+                  {w}
+                </li>
+              ))}
+            </>
           )}
         </ul>
       )}

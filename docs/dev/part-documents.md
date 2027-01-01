@@ -566,12 +566,13 @@ one step of the history.
   have makes the sketch fail. The font that comes with the CAD worker has no
   bold letters, so Bold is offered only for a font file of the project.
 - **Projecting.** What is clicked is picked on the part as it is before the
-  sketch. Nothing tells the page which faces and edges a component of the
-  rocket has: `ON_COMPONENT` in `sketch/onBase.ts` lists the names
-  `rw-part/src/worker/typed.rs` gives them, each is asked for in turn, about
-  0.3 s apiece, and those that come back are offered. Change the two together.
+  sketch. For a component of the rocket the page asks `component.outlines` once:
+  every edge and flat face that can be seen on the sketch's plane, with its
+  curves, and the reason for those that cannot. `outlineName` in
+  `sketch/onBase.ts` puts the lasting names in words.
 - **DXF and SVG** are read in the page (`sketch/files/`), from the published
-  DXF reference and SVG 2; no session method takes either. Lines, circles,
+  DXF reference and SVG 2. An agent's sketch tool `import` has readers of its
+  own in the session, by the same rules: change the two together. Lines, circles,
   arcs, ellipses and splines through points stay what they are. A Bézier that
   is round to 5e-4 of its radius is an arc; any other, a B-spline and a piece of
   an ellipse become splines within 3e-4 of their size, and the form says how

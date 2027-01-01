@@ -909,6 +909,9 @@ button.rw-sketch__pill[aria-pressed="true"] {
 .rw-sketch__found {
   display: grid;
   gap: 6px;
+  /* A component with many edges does not push the form off the view. */
+  max-height: 260px;
+  overflow-y: auto;
 }
 
 .rw-sketch__found .rw-button {
