@@ -980,6 +980,21 @@ export class ViewportEngine {
   }
 
   /**
+   * `setOccluders` for what has just changed its size over the view: what now
+   * lies over the model has it framed again, clear of it. Nothing moves for an
+   * overlay that only got smaller, nor in a view the person has moved.
+   */
+  makeWay(rects: readonly { x: number; y: number; w: number; h: number }[]): void {
+    this.setOccluders(rects);
+    if (this.model === null || this.state === null || this.framed === null || this.moved || this.anim.running) return;
+    const { w, h } = this.size;
+    const seen = this.partFootprints(24).filter((r) => r.x < w && r.x + r.w > 0 && r.y < h && r.y + r.h > 0);
+    if (footprintClear(seen, 0, 0, this.occluders, 0)) return;
+    this.frame(this.state.view, false);
+    this.invalidate();
+  }
+
+  /**
    * Places the camera at `position` looking at `target` (body frame, metres;
    * the loader's body -> Y-up rotation is applied here). The preset stays
    * the current view, so the next toolbar view change reframes.

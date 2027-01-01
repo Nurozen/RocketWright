@@ -106,7 +106,8 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  max-height: calc(100% - 14px);
+  /* The rest of the height is the rocket's, with its names and the section's controls under it. */
+  max-height: max(240px, calc(100% - 156px));
   border: var(--rw-hairline) solid var(--rw-line);
   border-radius: var(--rw-radius-sm);
   background: var(--rw-panel);
@@ -163,17 +164,23 @@
   cursor: default;
 }
 
+/* Of its own: a fieldset that is to scroll is drawn past its height. */
+.rw-place__scroll {
+  /* A field that has the keys is scrolled clear of the results. */
+  scroll-padding-bottom: 88px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 .rw-place__body {
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  min-height: 0;
   margin: 0;
-  overflow-y: auto;
   border: 0;
-  padding: 10px 12px 12px 14px;
-  overscroll-behavior: contain;
+  padding: 10px 12px 0 14px;
 }
 
 /* A write is over before this shows, except one that has a face to measure first. */
@@ -390,11 +397,15 @@
   cursor: pointer;
 }
 
+/* What it comes to is seen whatever there is to scroll. */
 .rw-place__results {
+  position: sticky;
+  bottom: 0;
   display: grid;
   gap: 6px;
   margin: 2px 0 0;
-  padding-top: 10px;
+  padding: 10px 0 12px;
+  background: var(--rw-panel);
   border-top: var(--rw-hairline) solid var(--rw-line);
 }
 
@@ -419,6 +430,11 @@
 .rw-place__findings .rw-icon {
   flex: none;
   margin-top: 1px;
+}
+
+/* A wall's name takes the second line: the panel has that height before the answer is in. */
+.rw-place__result:first-child dd:not(.rw-place__why) {
+  min-height: 2lh;
 }
 
 .rw-place__result .rw-place__why {
@@ -450,7 +466,7 @@
 .rw-place__findings {
   display: grid;
   gap: 6px;
-  margin: 0;
+  margin: 0 0 12px;
   padding: 0;
   list-style: none;
   font-size: var(--rw-font-size-secondary);
@@ -469,6 +485,30 @@
 
 .rw-place__findings [data-severity="error"] .rw-icon {
   color: var(--rw-danger);
+}
+
+@media (max-height: 860px) {
+  .rw-place__head {
+    height: 40px;
+  }
+
+  .rw-place__body {
+    gap: 6px;
+    padding-top: 8px;
+  }
+
+  .rw-place__select,
+  .rw-place__size,
+  .rw-place__more,
+  .rw-place__flip {
+    height: 28px;
+  }
+
+  .rw-place__results {
+    gap: 4px;
+    margin-top: 0;
+    padding-block: 8px 10px;
+  }
 }
 
 /* ---- in the view ---------------------------------------------------------- */

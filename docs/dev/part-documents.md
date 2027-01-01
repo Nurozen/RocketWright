@@ -806,6 +806,11 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
   is of the whole rocket again. `WholeRocket.tsx` has it in small at every
   size, with the balance and the way to all of it: a view this close has no
   station of its own to mark.
+- **The panel never lies over the rocket it is about.** It leaves the foot of
+  the view free and scrolls in itself before it grows further, with the results
+  always in sight. Where it does grow over the rocket, once an answer takes two
+  lines or there is a finding to list, the camera frames again
+  (`engine.makeWay`), unless the person has moved the view.
 - **Its names** (`viewport/callouts.ts`) are not laid out as the exploded
   view's are (`labels.ts`): the parts lie in one another, so the view looks
   for points where a click would find each part and a line may end only there.

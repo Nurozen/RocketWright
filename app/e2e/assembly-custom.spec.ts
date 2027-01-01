@@ -200,6 +200,15 @@ test("a part being placed is seen in what it goes in, named at every size, with 
     await expect(page.getByTestId("vp.mate-label")).toHaveCount(1);
     // On the tube the part is in, which is a quarter of the rocket.
     await expect(page.getByTestId("vp.whole-window")).toBeVisible();
+    // The panel has what is said in it by now, and nothing of the rocket is under it.
+    const panel = (await placement(page).boundingBox())!;
+    const under = await page.evaluate(({ x, y, width, height }) => {
+      const { pickAt } = (window as unknown as { __rwViewport: { pickAt(x: number, y: number): string | null } }).__rwViewport;
+      const found = new Set<string>();
+      for (let px = x + 2; px < x + width; px += 6) for (let py = y + height / 2; py <= y + height + 2; py += 3) found.add(pickAt(px, Math.min(py, y + height + 2)) ?? "");
+      return [...found].filter((id) => id !== "");
+    }, panel);
+    expect(under, `under the panel at ${w}x${h}`).toEqual([]);
     expect(await share(), `the part's surroundings at ${w}x${h}`).toBeLessThan(0.6);
 
     // Each line ends on the part whose name it has, and turns to the side its name is on.

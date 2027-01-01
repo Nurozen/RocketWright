@@ -190,6 +190,13 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
   }, []);
   const noteModel = useCallback((m: AssemblyModel | null) => setLit(isLit(m)), []);
   return (
+  const watchInset = useCallback((changed: () => void) => {
+    const el = ref.current?.querySelector<HTMLElement>('[data-testid="placement"]');
+    if (el == null || typeof ResizeObserver === "undefined") return () => undefined;
+    const watch = new ResizeObserver(changed);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
     <div className="rw-asm" data-testid="assembly">
       <div className="rw-asm__stage" ref={ref}>
         <AssemblyViewport
@@ -201,6 +208,7 @@ export function AssemblyWorkspace({ store, glbDeps, faces = null }: { store: App
           measureInsetHeight={measureInsetHeight}
           onModel={noteModel}
           fitMargin={ASSEMBLY_FIT_MARGIN}
+          watchInset={watchInset}
           labelOnly={labelled}
           {...(named === undefined ? {} : { labelNames: named })}
           placing={placing}

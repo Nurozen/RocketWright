@@ -50,6 +50,8 @@ export interface AssemblyViewportProps {
    * when the camera frames; the model may pass under it. Default: full height.
    */
   measureInsetHeight?: () => number | undefined;
+  /** Calls back each time that overlay has another height, until what it returns is called. Only while a part is placed: that panel grows with what is said in it, over the very part it is about. */
+  watchInset?: ((changed: () => void) => () => void) | undefined;
   /** Whether anything stands there now (default yes). The camera frames for `insetRight` either way: opening the panel does not move the rocket. */
   insetOpen?: boolean;
   /** The `@` affordance on the selected part: send it to the chat composer. */
@@ -288,6 +290,7 @@ export function AssemblyViewport({
   shadowRadius,
   onSectionAt,
   onLook,
+  watchInset,
   formatLength,
   mate = null,
   stations = NO_STATIONS,
@@ -463,6 +466,16 @@ export function AssemblyViewport({
     setOver((was) => {
       if (was === null) return null;
       const target = mateUnder(engine, was.x, was.y, e.components, m.skip, m.faceOf);
+  useEffect(() => {
+    if (placing === null) return;
+    return watchInset?.(() => {
+      const e = engineRef.current;
+      if (!e) return;
+      const { w, h } = e.viewSize();
+      e.makeWay(occludersFor(w, h, insets(), barInTheWay(live.current)));
+    });
+  }, [placing, watchInset]);
+
       return target === null ? null : { ...was, target };
     });
   }, [faceOf]);
