@@ -167,6 +167,13 @@
           },
           "description": "Empty for a step that changed only a parameter, an order, or a look."
         },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartStepSize"
+          },
+          "description": "The parameters the step set to other values. What is made with one is not\nin `features` for that."
+        },
         "numbers": {
           "anyOf": [
             {
@@ -215,6 +222,13 @@
         "change": {
           "$ref": "#/$defs/PartFeatureChangeKind",
           "description": "`added`, `changed` or `deleted`: what was done to it, not what it only\ncame out as."
+        },
+        "sizes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PartStepSize"
+          },
+          "description": "The sizes the step set to others, of a changed feature. Steps recorded\nbefore these were kept have none."
         }
       },
       "required": [
@@ -234,6 +248,60 @@
         "deleted"
       ],
       "description": "What became of a feature."
+    },
+    "PartStepSize": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Of a parameter its name, of a feature the name of the field, and in a\nsketch that of the dimension, or its id when it has none."
+        },
+        "item": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "In a sketch, the id of the dimension or the text it is the size of."
+        },
+        "kind": {
+          "type": "string",
+          "description": "`length`, `angle`, `count` or `ratio`."
+        },
+        "from": {
+          "$ref": "#/$defs/PartStepValue"
+        },
+        "to": {
+          "$ref": "#/$defs/PartStepValue"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "from",
+        "to"
+      ],
+      "description": "A size a step of the history set to another."
+    },
+    "PartStepValue": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "In mm, degrees or as a plain number. Absent for an expression that came\nto nothing."
+        },
+        "expression": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The expression it came from, when it is one: `\"= params.width / 2\"`."
+        }
+      },
+      "description": "What a size is set to."
     },
     "PartNumbers": {
       "type": "object",

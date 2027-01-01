@@ -6371,6 +6371,11 @@ export interface PartStepFeature {
    * came out as.
    */
   change: PartFeatureChangeKind;
+  /**
+   * The sizes the step set to others, of a changed feature. Steps recorded
+   * before these were kept have none.
+   */
+  sizes?: PartStepSize[];
 }
 
 /**
@@ -6404,6 +6409,11 @@ export interface PartStepRecord {
    */
   features: PartStepFeature[];
   /**
+   * The parameters the step set to other values. What is made with one is not
+   * in `features` for that.
+   */
+  params?: PartStepSize[];
+  /**
    * The part once the step was written. Absent when it was not built then,
    * or is gone.
    */
@@ -6417,6 +6427,42 @@ export interface PartStepRecord {
    * step is a `part_edit`.
    */
   problems?: Diagnostic[];
+}
+
+/**
+ * A size a step of the history set to another.
+ */
+export interface PartStepSize {
+  /**
+   * Of a parameter its name, of a feature the name of the field, and in a
+   * sketch that of the dimension, or its id when it has none.
+   */
+  name: string;
+  /**
+   * In a sketch, the id of the dimension or the text it is the size of.
+   */
+  item?: string | null;
+  /**
+   * `length`, `angle`, `count` or `ratio`.
+   */
+  kind: string;
+  from: PartStepValue;
+  to: PartStepValue;
+}
+
+/**
+ * What a size is set to.
+ */
+export interface PartStepValue {
+  /**
+   * In mm, degrees or as a plain number. Absent for an expression that came
+   * to nothing.
+   */
+  value?: number | null;
+  /**
+   * The expression it came from, when it is one: `"= params.width / 2"`.
+   */
+  expression?: string | null;
 }
 
 /**

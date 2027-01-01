@@ -123,6 +123,7 @@ impl Session {
                 edited: Some(PartStepRecord {
                     part: id.to_owned(),
                     features: Vec::new(),
+                    params: Vec::new(),
                     numbers: out.numbers.clone(),
                     expect: i.expect.clone(),
                     problems: out.problems.clone(),

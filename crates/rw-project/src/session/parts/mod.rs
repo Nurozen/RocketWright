@@ -85,7 +85,7 @@ pub use rocket::{RocketLook, RocketPicture, rocket_look_shared};
 use settle::{Fault, Kernel, Wanted, no_such_face, settle};
 pub use sketch::part_sketch_shared;
 pub(super) use solids::{AskedOpenings, Looked, comparable, wrong_settings};
-pub(super) use step::steps;
+pub(super) use step::{End, steps};
 pub use upgrade::Rebuilt;
 pub(super) use what_if::WhatIf;
 

@@ -703,14 +703,45 @@ pub struct PartFeatureChange {
     pub thread: Option<PartThread>,
 }
 
+/// What a size is set to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartStepValue {
+    /// In mm, degrees or as a plain number. Absent for an expression that came
+    /// to nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    /// The expression it came from, when it is one: `"= params.width / 2"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
+}
+
+/// A size a step of the history set to another.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartStepSize {
+    /// Of a parameter its name, of a feature the name of the field, and in a
+    /// sketch that of the dimension, or its id when it has none.
+    pub name: String,
+    /// In a sketch, the id of the dimension or the text it is the size of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
+    /// `length`, `angle`, `count` or `ratio`.
+    pub kind: String,
+    pub from: PartStepValue,
+    pub to: PartStepValue,
+}
+
 /// A feature a step of the history changed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PartStepFeature {
     pub id: String,
     pub name: String,
     /// `added`, `changed` or `deleted`: what was done to it, not what it only
     /// came out as.
     pub change: PartFeatureChangeKind,
+    /// The sizes the step set to others, of a changed feature. Steps recorded
+    /// before these were kept have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sizes: Vec<PartStepSize>,
 }
 
 /// What one step of the history did to one custom part.
@@ -719,6 +750,10 @@ pub struct PartStepRecord {
     pub part: String,
     /// Empty for a step that changed only a parameter, an order, or a look.
     pub features: Vec<PartStepFeature>,
+    /// The parameters the step set to other values. What is made with one is not
+    /// in `features` for that.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<PartStepSize>,
     /// The part once the step was written. Absent when it was not built then,
     /// or is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
