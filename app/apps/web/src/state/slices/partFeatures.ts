@@ -446,7 +446,7 @@ export function createPartFeatures(ctx: SliceCtx, { read, wrote, isOwn, inTurn, 
     }
   };
   /** What was last said of drafts, and to whom. */
-  let told: { client: unknown; parts: string } | null = null;
+  let told: { client: unknown; sub: string | null; parts: string } | null = null;
 
   /** The part has another revision than the dialog's, or the dialog came back to it. */
   const meet = (doc: PartDoc): void => {
@@ -515,7 +515,9 @@ export function createPartFeatures(ctx: SliceCtx, { read, wrote, isOwn, inTurn, 
       if (ctx.client === null || ctx.projectId === null) return;
       const { client, projectId } = ctx.conn();
       const parts = draftedParts(slice(), units());
-      if (told?.client !== client) told = { client, parts: "" };
+      // The app server forgets them with the window's subscription.
+      const sub = ctx.get().project.subscriptionId;
+      if (told?.client !== client || told.sub !== sub) told = { client, sub, parts: "" };
       if (told.parts === parts.join()) return;
       const mine = told;
       const before = mine.parts;

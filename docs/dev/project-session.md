@@ -499,7 +499,9 @@ what. None of this is written into the project.
 - `part_draft` is the app's word for the parts a person has open with unsaved
   changes, always the whole list. An edit of such a part by anybody but the
   window has `draft_open: true` and says so in its `summary`; it is not refused.
-  The list goes with the connection that sent it (`Hub::drop_conn`).
+  The list goes with the connection that sent it (`Hub::drop_conn`). The app
+  server sends one for all of its windows, without those of a window that closed
+  or that left the project.
 - **Copies.** Before the first write of an agent's turn the sources and library
   files are copied to `<user data>/copies/<project>-<hash of its path>/<id>/`,
   outside the project, since an agent with a shell can delete `.rw/` with the

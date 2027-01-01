@@ -296,3 +296,20 @@ describe("a feature or a sketch that is open", () => {
     expect(await flushAll(store)).toEqual([]);
   });
 });
+
+describe("the parts with unsaved work", () => {
+  it("are told again once the window is back in a project it had left, whose session has forgotten them", async () => {
+    const all = await open();
+    const told = () => all.sent.filter((s) => s.method === "part.draft").map((s) => s.params["parts"]);
+    const back = (subscriptionId: string) => all.store.setState((s) => ({ ...s, project: { ...s.project, subscriptionId } }));
+    back("sub-1");
+    await begin(all);
+    await all.parts().tellDrafts();
+    await all.parts().tellDrafts();
+    expect(told()).toEqual([["plate"]]);
+    // A close that the app server refused: the same window, connection and dialog, and a subscription of its own.
+    back("sub-2");
+    await all.parts().tellDrafts();
+    expect(told()).toEqual([["plate"], ["plate"]]);
+  });
+});

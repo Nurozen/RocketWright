@@ -639,8 +639,13 @@ export class AppServer {
   }
 
   private dropSub(id: string): void {
-    this.subs.get(id)?.conn.subs.delete(id);
+    const sub = this.subs.get(id);
+    if (sub === undefined) return;
+    sub.conn.subs.delete(id);
     this.subs.delete(id);
+    // A window that has left a project keeps no drafts there, and says so nowhere: its socket is the app's and stays open.
+    const stays = [...sub.conn.subs].some((other) => this.subs.get(other)?.projectId === sub.projectId);
+    if (!stays) void this.projects.get(sub.projectId)?.setDrafts(sub.conn, []).catch(() => undefined);
   }
 
   private hostOf(params: JsonObject): ProjectHost {
