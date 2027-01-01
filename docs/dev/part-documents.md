@@ -612,7 +612,10 @@ On the Assembly page (`app/apps/web/src/pages/assembly/`):
 - **Its names** (`viewport/callouts.ts`) are not laid out as the exploded
   view's are (`labels.ts`): the parts lie in one another, so the view looks
   for points where a click would find each part and a line may end only there.
-  A name without a place is left out, never forced.
+  A name without a place is left out, with one exception: the part being
+  placed is always named, over the rocket if there is no room beside it. Two
+  small parts a few pixels apart can leave room for one line only, and the
+  shortest line used to win.
 - **A cut wall is a few pixels thick**, so the hatch has its pitch in pixels
   (`HATCH_PITCH_PX`, set when the camera frames); one in millimetres was a row
   of dots at one size and stripes at another. A clear part has a plain cut
