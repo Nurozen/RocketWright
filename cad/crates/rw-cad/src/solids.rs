@@ -10,12 +10,13 @@ use std::collections::BTreeMap;
 
 use rw_part::document::{Feature, FeatureKind as Kind, Pick, RefKind, Reference};
 use solidcraft_doc as kdoc;
+use solidcraft_doc::construct::GeoRef;
 use solidcraft_doc::{
     AxisRef, BodyName, ChamferCorner, ChamferMeasure, CurveSide, Dir, Direction, EdgeRef, Expr,
     Extent, ExtrudeConvention, FacePick, FeatureId, FeatureKind, FilletCorner, FilletFit,
-    FilletOverflow, FilletStyle, FilletTurn, HoleKind, HoleMeasure, OffsetEdges, Operation,
-    PatternDistance, PatternKind, PlaneRef, Position, ProfileSel, RevolveConvention, SidedCurve,
-    SketchId, SketchPoints, dir_expr, point_expr,
+    FilletOverflow, FilletStyle, FilletTurn, HoleKind, HoleMeasure, ObjectRef, OffsetEdges,
+    Operation, PatternDistance, PatternKind, PlaneRef, Position, ProfileSel, RevolveConvention,
+    SidedCurve, SketchId, SketchPoints, dir_expr, point_expr,
 };
 use solidcraft_kernel::{self as kernel, Members, api::Plane};
 use solidcraft_sketch::{PatternAlignment, Sketch};
@@ -579,10 +580,15 @@ fn hole(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         frame.origin = add(frame.origin, scale(d, behind - 1.0));
     }
     let mouth = at(&frame);
-    let depth = match f.choice("extent") {
-        "blind" => Some(f.number("depth")),
-        "up_to_face" => Some(distance_to(f.reference("to")?, 0.0, mouth, d, scene)?),
-        _ => None,
+    let depth = (f.choice("extent") == "blind").then(|| f.number("depth"));
+    // The kernel counts a depth from the surface each hole goes in at, which need not
+    // be where its point is. So it is told the plane, and works out each depth.
+    let to = if f.choice("extent") == "up_to_face" {
+        let to = f.reference("to")?;
+        distance_to(to, 0.0, mouth, d, scene)?;
+        Some(scene.plane(to)?)
+    } else {
+        None
     };
     let tip = match f.choice("extent") {
         "blind" if f.number("tip_angle") < 180.0 => Some(deg(f.number("tip_angle"))),
@@ -644,8 +650,12 @@ fn hole(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         face_as_drawn: false,
         half_turn_flanks: false,
         drilled_then_sized: false,
-        to: None,
-        to_ref: None,
+        to: to.map(|to| FacePick(vec3(to.origin))),
+        to_ref: to.map(|to| {
+            ObjectRef(GeoRef::Plane {
+                plane: plane_ref(&to),
+            })
+        }),
         references: Vec::new(),
         old_surface_start: false,
         mirror_outward: false,
