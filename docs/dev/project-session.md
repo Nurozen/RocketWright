@@ -253,8 +253,10 @@ that is being made (`making`), so that none is built twice.
   cannot be had the command goes on without the files. One whose bytes are not
   what its name says is removed by whoever looks for it, and so is made again
   (`MeshStore::has`). No reply holds a
-  mesh: it holds the hash. The app server gives the file out at
-  `PART_MESH_PATH`, and the page checks the hash before it draws
+  mesh: it holds the hash. Where the folder is a link, or the disk refuses a
+  file, the session holds the meshes in memory. The app server gives the file out
+  at `PART_MESH_PATH`, from the folder or else from the sidecar (the unlisted
+  resource `rw://internal/part-mesh/<hash>/<from>`), and the page checks the hash before it draws
   (`viewport/kernel-source.ts`).
 - **`part_edit`** (`edit.rs`) applies its ops to the document in memory
   (`ops.rs`), has the result built, and only then decides. A name that does not

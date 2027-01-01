@@ -426,7 +426,7 @@ export class AppServer {
     const r = RENDER_FILE_RE.exec(path);
     if (r !== null && req.method === "GET") return this.renderFile(res, r[1]!, r[2]!);
     const mesh = PART_MESH_RE.exec(path);
-    if (mesh !== null && req.method === "GET") return this.partMesh(req, res, mesh[1]!, mesh[2]!);
+    if (mesh !== null && req.method === "GET") return void this.partMesh(req, res, mesh[1]!, mesh[2]!);
     res.writeHead(404, { "content-type": "text/plain" }).end("not found");
   }
 
@@ -479,9 +479,10 @@ export class AppServer {
 
   /**
    * A mesh from the sidecar's cache, as it is on disk. The page checks it
-   * against the hash it asked for, so a damaged file is found there.
+   * against the hash it asked for, so a damaged file is found there. Where the
+   * sidecar does not use the folder (it is a link), it has the file in memory.
    */
-  private partMesh(req: IncomingMessage, res: ServerResponse, rawProject: string, key: string): void {
+  private async partMesh(req: IncomingMessage, res: ServerResponse, rawProject: string, key: string): Promise<void> {
     const cors = corsFor(req);
     const notFound = () => void res.writeHead(404, { "content-type": "text/plain", ...cors }).end("not found");
     let projectId: string;
@@ -495,8 +496,12 @@ export class AppServer {
     // As for a drawing: a link in the folder does not lead out of it.
     const real = realpathOr(join(p.info.dir, ...PART_MESH_DIR, `${key}.rwmesh`));
     const stat = real.startsWith(`${join(realpathOr(p.info.dir), ...PART_MESH_DIR)}${sep}`) ? statSync(real, { throwIfNoEntry: false }) : undefined;
-    if (stat?.isFile() !== true) return notFound();
-    res.writeHead(200, { "content-type": "application/octet-stream", "content-length": stat.size, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff", ...cors });
+    const head = (length: number) => ({ "content-type": "application/octet-stream", "content-length": length, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff", ...cors });
+    if (stat?.isFile() !== true) {
+      const held = await p.sidecar.readMesh(key).catch(() => undefined);
+      return held === undefined ? notFound() : void res.writeHead(200, head(held.length)).end(held);
+    }
+    res.writeHead(200, head(stat.size));
     createReadStream(real)
       .on("error", () => res.destroy())
       .pipe(res);

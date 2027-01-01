@@ -194,3 +194,29 @@ fn night_is_for_what_gives_off_light() {
     assert_eq!(day.request.look, PictureLook::Studio);
     assert_ne!(day.request.name(), lit.request.name());
 }
+
+/// A person may have the project's `.rw` on another disk, by a link. Nothing is
+/// kept out there, and the pictures are made all the same.
+#[cfg(unix)]
+#[test]
+fn a_project_whose_cache_is_a_link_is_drawn() {
+    for (n, link) in [".rw", ".rw/cache", crate::cad::MESH_CACHE]
+        .iter()
+        .enumerate()
+    {
+        let (d, cad, mut s) = with_block(&format!("pp-link-{n}"));
+        let was = high(&picture(&mut s, &of("block")).unwrap());
+        drop(s);
+        let away = TempDir::new(&format!("pp-link-away-{n}"));
+        let away = away.path().join("away");
+        std::fs::rename(d.path().join(link), &away).unwrap();
+        std::os::unix::fs::symlink(&away, d.path().join(link)).unwrap();
+        let mut s = open_with(&d, &cad);
+        let p = picture(&mut s, &of("block")).unwrap_or_else(|e| panic!("{link}: {e:?}"));
+        assert_eq!(high(&p), was, "{link}");
+        // Once is enough.
+        cad.asked();
+        picture(&mut s, &of("block")).unwrap();
+        assert_eq!(cad.asked(), [""; 0], "{link}");
+    }
+}

@@ -425,6 +425,37 @@ fn ui_card(uri: &str) -> Result<ReadResourceResult, McpError> {
     ]))
 }
 
+/// Starts the URI of a mesh file, or of what is left of one: `<key>/<from>`, in
+/// bytes. For the app server, when the file is not on the disk; unlisted.
+const MESH_URI: &str = "rw://internal/part-mesh/";
+/// The most of a file in one answer: the client reads 10 MiB a line, in base64.
+const MESH_PIECE: usize = 6 << 20;
+
+/// `resources/read` of a piece of a mesh file. The last one is the first that is
+/// shorter than [`MESH_PIECE`].
+fn mesh_piece(session: Option<&SharedSession>, uri: &str) -> Result<ReadResourceResult, McpError> {
+    use base64::Engine as _;
+    let piece = || {
+        let (key, from) = uri.strip_prefix(MESH_URI)?.split_once('/')?;
+        let from: usize = from.parse().ok()?;
+        let session = session?.lock().unwrap_or_else(|e| e.into_inner());
+        let file = session.part_mesh(key)?;
+        let rest = file.get(from..)?;
+        let piece = &rest[..rest.len().min(MESH_PIECE)];
+        Some(base64::engine::general_purpose::STANDARD.encode(piece))
+    };
+    let Some(piece) = piece() else {
+        return Err(McpError::new(
+            ErrorCode::RESOURCE_NOT_FOUND,
+            format!("unknown resource `{uri}`"),
+            None,
+        ));
+    };
+    Ok(ReadResourceResult::new(vec![ResourceContents::blob(
+        piece, uri,
+    )]))
+}
+
 /// Puts the call's one-line `lecturn/summary` in the result `_meta`
 /// (CPW1R4B): what it found, or a short failure phrase.
 fn summarize(
@@ -762,6 +793,10 @@ impl ServerHandler for RwServer {
             return ui_card(&request.uri).map(Into::into);
         }
         let session = self.hub.session();
+        if request.uri.starts_with(MESH_URI) {
+            return tokio::task::block_in_place(|| mesh_piece(session, &request.uri))
+                .map(Into::into);
+        }
         let v = tokio::task::block_in_place(|| dispatch::read_resource(session, &request.uri))
             .map_err(|e| mcp_error(&e))?;
         let text = serde_json::to_string(&v).unwrap_or_default();

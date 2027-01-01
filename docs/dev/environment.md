@@ -597,7 +597,9 @@ the last check of the rocket works with are kept beside those 1,000. Both can be
 deleted. A sweep
 takes only files with a name the engine gives, and a folder that is a link is not
 used at all (`fsutil::own_dir`): a project from somebody else may have one that
-leads to the user's own files.
+leads to the user's own files. Both are then held in memory, at most 256 MB of
+meshes, and made again by the next process. So a project whose `.rw` is a link to
+another disk draws its parts, and only costs more time in the command line.
 
 Nothing else needs a worker: without one, everything but custom parts works,
 and those answer `cad_unavailable`. `RW_CAD_WORKER` names another program to

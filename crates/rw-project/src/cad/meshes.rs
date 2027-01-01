@@ -1,10 +1,14 @@
 //! The meshes custom parts are drawn and exported from: one file for each
 //! body, named by its bytes. A file never changes, so whoever holds a name may
 //! keep what it got. Every one can be made again; the folder can be deleted.
+//!
+//! Where the folder is not the project's own, or the disk refuses a file, this
+//! holds it in memory: a part is drawn from these files, so one that was made
+//! has to be there for who asked.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use rw_part::worker::{BodyMesh, CadError, CadErrorCode};
@@ -20,6 +24,8 @@ pub const MESH_SUFFIX: &str = ".rwmesh";
 const ON_DISK: usize = 2000;
 /// The most bytes of them: a part with a dense body of 10 MB has 50 states in it.
 const MOST_BYTES: u64 = 512 << 20;
+/// The most bytes in memory.
+const MOST_IN_MEMORY: u64 = 256 << 20;
 /// A file that is used is marked as used when its mark is older than this.
 const USED_AGAIN: Duration = Duration::from_secs(60);
 
@@ -31,6 +37,45 @@ pub(crate) struct MeshStore {
     /// The files whose bytes were found to be what their names say, by when they
     /// were written and how long they are.
     sound: Mutex<BTreeMap<String, (SystemTime, u64)>>,
+    held: Mutex<Held>,
+}
+
+/// The files there is no folder for, each with when it was last used.
+#[derive(Debug, Default)]
+struct Held {
+    by_key: BTreeMap<String, (u64, Arc<[u8]>)>,
+    uses: u64,
+}
+
+impl Held {
+    fn get(&mut self, key: &str) -> Option<Arc<[u8]>> {
+        let (used, bytes) = self.by_key.get_mut(key)?;
+        self.uses += 1;
+        *used = self.uses;
+        Some(bytes.clone())
+    }
+
+    fn keep(&mut self, key: &str, bytes: &[u8]) {
+        self.uses += 1;
+        self.by_key
+            .insert(key.to_owned(), (self.uses, bytes.into()));
+    }
+
+    /// Lets go of those not used for longest past either limit, `keep` never.
+    fn sweep(&mut self, keep: &[BodyMesh], count: usize, most: u64) {
+        let mut bytes: u64 = self.by_key.values().map(|(_, b)| b.len() as u64).sum();
+        let mut by_use: Vec<(u64, String)> = (self.by_key.iter())
+            .filter(|(k, _)| !keep.iter().any(|m| m.key == **k))
+            .map(|(k, (used, _))| (*used, k.clone()))
+            .collect();
+        by_use.sort();
+        for (_, key) in by_use {
+            if self.by_key.len() <= count && bytes <= most {
+                break;
+            }
+            bytes -= (self.by_key.remove(&key)).map_or(0, |(_, b)| b.len() as u64);
+        }
+    }
 }
 
 impl MeshStore {
@@ -40,6 +85,7 @@ impl MeshStore {
             on_disk: ON_DISK,
             most_bytes: MOST_BYTES,
             sound: Mutex::default(),
+            held: Mutex::default(),
         }
     }
 
@@ -54,6 +100,10 @@ impl MeshStore {
     /// looked at once, and again after somebody wrote to it: one that was damaged
     /// is removed, so that it is made again.
     pub(crate) fn has(&self, key: &str) -> bool {
+        self.held().get(key).is_some() || self.has_file(key)
+    }
+
+    fn has_file(&self, key: &str) -> bool {
         let Some(file) = self.file(key) else {
             return false;
         };
@@ -61,7 +111,7 @@ impl MeshStore {
             return false;
         };
         if self.sound().get(key) != Some(&stamp) {
-            return self.read(key).is_some();
+            return self.read_file(key).is_some();
         }
         self.used(key, &file, stamp);
         true
@@ -86,6 +136,11 @@ impl MeshStore {
 
     /// The file named `key`; `None` when it is gone or was damaged.
     pub(crate) fn read(&self, key: &str) -> Option<Vec<u8>> {
+        let held = self.held().get(key);
+        held.map_or_else(|| self.read_file(key), |b| Some(b.to_vec()))
+    }
+
+    fn read_file(&self, key: &str) -> Option<Vec<u8>> {
         let file = self.file(key)?;
         let stamp = stamp(&file)?;
         let bytes = std::fs::read(&file).ok()?;
@@ -102,9 +157,13 @@ impl MeshStore {
         self.sound.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Keeps the files a build came with, one after another in `payload`. A
-    /// disk that refuses them costs a view later, no more; a payload that is
-    /// not what the answer says of it is the worker's fault.
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Keeps the files a build came with, one after another in `payload`: on the
+    /// disk, or in memory. A payload that is not what the answer says of it is
+    /// the worker's fault.
     pub(crate) fn put(&self, meshes: &[BodyMesh], payload: &[u8]) -> Result<(), CadError> {
         let wrong = |what: &str| Err(CadError::new(CadErrorCode::BadReply, what));
         let mut rest = payload;
@@ -119,11 +178,17 @@ impl MeshStore {
             if blake3::hash(file).to_hex().as_str() != m.key {
                 return wrong("a mesh is not the one the worker named");
             }
-            if !self.has(&m.key)
-                && let Some(dir) = fsutil::own_dir(&self.root, MESH_CACHE, true)
-            {
-                let to = dir.join(format!("{}{MESH_SUFFIX}", m.key));
-                new |= fsutil::write_atomic(&to, file).is_ok();
+            if self.has(&m.key) {
+                continue;
+            }
+            let dir = fsutil::own_dir(&self.root, MESH_CACHE, true);
+            let to = dir.map(|d| d.join(format!("{}{MESH_SUFFIX}", m.key)));
+            if to.is_some_and(|to| fsutil::write_atomic(&to, file).is_ok()) {
+                new = true;
+            } else {
+                let mut held = self.held();
+                held.keep(&m.key, file);
+                held.sweep(meshes, self.on_disk, self.most_bytes.min(MOST_IN_MEMORY));
             }
         }
         if !rest.is_empty() {
@@ -271,5 +336,17 @@ mod tests {
         }
         assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 5);
         assert_eq!(s.read(&mesh(&[0]).key), None);
+        // What the engine made is there to draw, up to the same limits.
+        let there: Vec<bool> = (5..9).map(|i| s.has(&mesh(&[i]).key)).collect();
+        assert_eq!(there, [false, false, true, true]);
+        assert_eq!(s.read(&mesh(&[7]).key), Some(vec![7]));
+        // By when it was used, and never one that was just asked for.
+        let both = [mesh(&[9]), mesh(&[10])];
+        s.most_bytes = 2;
+        s.put(&[mesh(&[11])], &[11]).unwrap();
+        assert!(s.has(&mesh(&[7]).key) && !s.has(&mesh(&[8]).key));
+        s.on_disk = 1;
+        s.put(&both, &[9, 10]).unwrap();
+        assert!(s.has_all(&both) && !s.has(&mesh(&[7]).key));
     }
 }

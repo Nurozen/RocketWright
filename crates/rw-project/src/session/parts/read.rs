@@ -139,6 +139,12 @@ fn frame(f: &PartFrame, to_mm: f64) -> PartFrameOut {
 }
 
 impl Session {
+    /// The mesh file `key` names, of a custom part or a component. The app server
+    /// asks for one that is not on the disk ([`crate::cad::MESH_CACHE`]).
+    pub fn part_mesh(&self, key: &str) -> Option<Vec<u8>> {
+        self.parts.cache.meshes.read(key)
+    }
+
     pub(crate) fn part_list(&self) -> PartListOut {
         let states = self.part_states();
         let mut parts: Vec<PartEntry> = (self.store.parts())

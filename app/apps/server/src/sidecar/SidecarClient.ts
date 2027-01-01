@@ -88,6 +88,9 @@ export function toolRequestOptions(name: string): { timeout: number } | undefine
   return LONG_TOOLS.has(name) ? { timeout: LONG_TOOL_TIMEOUT_MS } : undefined;
 }
 
+/** `MESH_PIECE` in `crates/rw-cli/src/mcp/server.rs`. */
+const MESH_PIECE = 6 << 20;
+
 /** Narrow surface the HTTP MCP proxy needs (lets tests wrap or count calls). */
 export interface SidecarLike {
   listTools(): Promise<SidecarTool[]>;
@@ -189,6 +192,21 @@ export class SidecarClient implements SidecarLike {
     const first = r.contents[0];
     if (first === undefined || !("text" in first)) throw new Error(`${uri}: no text contents`);
     return JSON.parse(first.text) as unknown;
+  }
+
+  /** A mesh file the sidecar holds only in memory, piece by piece (`mesh_piece` in `rw-cli`); `undefined` when it has none. */
+  async readMesh(key: string): Promise<Buffer | undefined> {
+    const pieces: Buffer[] = [];
+    for (let from = 0; ; ) {
+      const uri = `rw://internal/part-mesh/${key}/${from}`;
+      const r = await this.c.readResource({ uri }, { cacheMode: "bypass" }).catch(() => undefined);
+      const first = r?.contents[0];
+      if (first === undefined || !("blob" in first)) return undefined;
+      const piece = Buffer.from(first.blob, "base64");
+      pieces.push(piece);
+      from += piece.length;
+      if (piece.length < MESH_PIECE) return Buffer.concat(pieces);
+    }
   }
 
   /** `notifications/resources/updated` from the sidecar; returns an unsubscribe. */
