@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::thread::ThreadId;
-use std::time::SystemTime;
 
 use rw_part::worker::{BodyFile, Call, Output, PartBuilt};
 
@@ -18,6 +17,11 @@ use crate::fsutil;
 
 /// Where results are kept, relative to the project.
 pub const PART_CACHE: &str = ".rw/parts";
+/// What ends the name of an answer.
+const ANSWER: &str = ".json";
+/// What ends the name of a note that nothing came of it
+/// ([`PartCache::keep_fault`]).
+const FAILED: &str = ".failed";
 /// The most results held in memory. More than the parts of one command, whose
 /// results have to be here when it is worked out again.
 const IN_MEMORY: usize = 512;
@@ -29,7 +33,7 @@ const ANSWERS: usize = 8;
 
 #[derive(Debug)]
 pub(crate) struct PartCache {
-    dir: PathBuf,
+    root: PathBuf,
     /// What the parts are drawn from.
     pub(crate) meshes: MeshStore,
     in_memory: usize,
@@ -68,7 +72,7 @@ struct Inner {
 impl PartCache {
     pub(crate) fn new(root: &Path) -> Self {
         Self {
-            dir: root.join(PART_CACHE),
+            root: root.to_path_buf(),
             meshes: MeshStore::new(root),
             in_memory: IN_MEMORY,
             on_disk: ON_DISK,
@@ -110,13 +114,21 @@ impl PartCache {
         self.inner().making.iter().any(|k| k == key)
     }
 
-    fn file(&self, key: &str) -> PathBuf {
-        self.dir.join(format!("{key}.json"))
+    /// The folder, if it is one of the project's own; `make`: made for it.
+    fn dir(&self, make: bool) -> Option<PathBuf> {
+        fsutil::own_dir(&self.root, PART_CACHE, make)
     }
 
-    /// Where it is said that nothing came of it ([`PartCache::keep_fault`]).
-    fn failed(&self, key: &str) -> PathBuf {
-        self.dir.join(format!("{key}.failed"))
+    fn read(&self, key: &str, ending: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.dir(false)?.join(format!("{key}{ending}"))).ok()
+    }
+
+    fn write(&self, key: &str, ending: &str, bytes: &[u8]) {
+        if let Some(dir) = self.dir(true)
+            && fsutil::write_atomic(&dir.join(format!("{key}{ending}")), bytes).is_ok()
+        {
+            self.sweep(&dir);
+        }
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<Arc<PartBuilt>> {
@@ -124,7 +136,7 @@ impl PartCache {
             return Some(b.clone());
         }
         // One written by another version may not read: it is built again.
-        let bytes = std::fs::read(self.file(key)).ok()?;
+        let bytes = self.read(key, ANSWER)?;
         let built: PartBuilt = serde_json::from_slice(&bytes).ok()?;
         let built = Arc::new(built);
         self.inner().keep(key, built.clone(), self.in_memory);
@@ -133,29 +145,21 @@ impl PartCache {
 
     /// Keeps a result. A disk that refuses it costs a build later, no more.
     pub(crate) fn put(&self, key: &str, built: Arc<PartBuilt>) {
-        self.write(key, &*built);
+        self.keep_json(key, &*built);
         // It is built after all.
-        let _ = std::fs::remove_file(self.failed(key));
+        if let Some(dir) = self.dir(false) {
+            let _ = std::fs::remove_file(dir.join(format!("{key}{FAILED}")));
+        }
         let mut inner = self.inner();
         inner.faults.remove(key);
         inner.keep(key, built, self.in_memory);
     }
 
-    /// Removes the oldest files past the limit.
-    fn sweep(&self) {
-        let Ok(dir) = std::fs::read_dir(&self.dir) else {
-            return;
-        };
-        let mut files: Vec<(SystemTime, PathBuf)> = dir
-            .flatten()
-            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
-            .collect();
-        if files.len() <= self.on_disk {
-            return;
-        }
-        files.sort();
-        for (_, p) in &files[..files.len() - self.on_disk] {
-            let _ = std::fs::remove_file(p);
+    /// Removes the oldest of the files kept in `dir` past the limit.
+    fn sweep(&self, dir: &Path) {
+        let files = fsutil::kept_files(dir, &[ANSWER, FAILED]);
+        for f in &files[..files.len().saturating_sub(self.on_disk)] {
+            let _ = std::fs::remove_file(&f.path);
         }
     }
 
@@ -165,26 +169,22 @@ impl PartCache {
         if let Some(o) = self.inner().told.get(key) {
             return Some(o.clone());
         }
-        let bytes = std::fs::read(self.file(key)).ok()?;
+        let bytes = self.read(key, ANSWER)?;
         let output: Arc<Output> = Arc::new(serde_json::from_slice(&bytes).ok()?);
         self.inner().keep_told(key, output.clone(), self.in_memory);
         Some(output)
     }
 
     pub(crate) fn tell(&self, key: &str, output: Arc<Output>) {
-        self.write(key, &*output);
+        self.keep_json(key, &*output);
         let mut inner = self.inner();
         inner.faults.remove(key);
         inner.keep_told(key, output, self.in_memory);
     }
 
-    fn write(&self, key: &str, what: &impl serde::Serialize) {
+    fn keep_json(&self, key: &str, what: &impl serde::Serialize) {
         if let Ok(bytes) = serde_json::to_vec(what) {
-            let kept = std::fs::create_dir_all(&self.dir)
-                .and_then(|()| fsutil::write_atomic(&self.file(key), &bytes));
-            if kept.is_ok() {
-                self.sweep();
-            }
+            self.write(key, ANSWER, &bytes);
         }
     }
 
@@ -206,13 +206,12 @@ impl PartCache {
     /// try again: [`PartCache::fault`] does not know it.
     pub(crate) fn keep_fault(&self, key: &str, how: &str) {
         self.note_fault(key, how.to_owned());
-        let _ = std::fs::create_dir_all(&self.dir)
-            .and_then(|()| fsutil::write_atomic(&self.failed(key), how.as_bytes()));
+        self.write(key, FAILED, how.as_bytes());
     }
 
     /// What [`PartCache::keep_fault`] kept, in whatever session.
     pub(crate) fn kept_fault(&self, key: &str) -> Option<String> {
-        std::fs::read_to_string(self.failed(key)).ok()
+        String::from_utf8(self.read(key, FAILED)?).ok()
     }
 
     pub(crate) fn fault(&self, key: &str) -> Option<String> {
@@ -389,7 +388,8 @@ mod tests {
         assert_eq!(next.fault("third"), None);
         next.put("third", built(1.0));
         assert_eq!(cache.kept_fault("third"), None);
-        std::fs::write(next.file("bad"), "{").unwrap();
+        let bad = next.dir(false).unwrap().join("bad.json");
+        std::fs::write(bad, "{").unwrap();
         assert_eq!(next.get("bad"), None);
     }
 
@@ -427,12 +427,73 @@ mod tests {
         let mut cache = PartCache::new(d.path());
         (cache.in_memory, cache.on_disk) = (2, 5);
         for i in 0..8 {
-            cache.put(&format!("{i}"), built(1.0));
+            cache.put(&key(i), built(1.0));
         }
         assert_eq!(cache.inner().built.len(), 2);
-        assert_eq!(std::fs::read_dir(&cache.dir).unwrap().count(), 5);
+        assert_eq!(in_folder(&d.path().join(PART_CACHE)), 5);
         // Out of memory, still on disk.
-        assert!(cache.get("5").is_some());
-        assert_eq!(cache.get("0"), None);
+        assert!(cache.get(&key(5)).is_some());
+        assert_eq!(cache.get(&key(0)), None);
+    }
+
+    /// A name as every real one is.
+    fn key(i: u8) -> String {
+        blake3::hash(&[i]).to_hex().to_string()
+    }
+
+    fn in_folder(dir: &Path) -> usize {
+        std::fs::read_dir(dir).unwrap().count()
+    }
+
+    /// Somebody's own file in the folder is not the engine's to remove, however
+    /// old it is.
+    #[test]
+    fn only_what_the_engine_named_is_swept() {
+        let d = TempDir::new("part-cache-theirs");
+        let mut cache = PartCache::new(d.path());
+        cache.on_disk = 2;
+        let dir = d.path().join(PART_CACHE);
+        std::fs::create_dir_all(dir.join(format!("{}.json", key(9)))).unwrap();
+        for name in ["notes.txt", "a.json", &format!("{}.txt", key(0))] {
+            std::fs::write(dir.join(name), "theirs").unwrap();
+        }
+        // Left by a program that ended while it wrote.
+        let left = dir.join(format!(".{}.json.rw-tmp-1-0", key(8)));
+        std::fs::write(&left, "").unwrap();
+        for i in 1..6 {
+            cache.put(&key(i), built(1.0));
+        }
+        assert_eq!(in_folder(&dir), 4 + 2);
+        assert!(!left.exists());
+    }
+
+    /// A project may come from somebody else with a link in it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_is_a_link_is_left_alone() {
+        for link in [".rw/parts", ".rw"] {
+            let d = TempDir::new("part-cache-link");
+            let theirs = d.path().join("theirs");
+            let sub = match link {
+                ".rw" => theirs.join("parts"),
+                _ => theirs.clone(),
+            };
+            std::fs::create_dir_all(&sub).unwrap();
+            for i in 10..20 {
+                std::fs::write(sub.join(format!("{}.json", key(i))), "theirs").unwrap();
+            }
+            let root = d.path().join("project");
+            std::fs::create_dir_all(root.join(link).parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&theirs, root.join(link)).unwrap();
+            let mut cache = PartCache::new(&root);
+            cache.on_disk = 2;
+            for i in 0..5 {
+                cache.put(&key(i), built(1.0));
+                cache.keep_fault(&key(i + 5), "cad_deadline");
+            }
+            assert_eq!(in_folder(&sub), 10, "{link}");
+            assert!(cache.get(&key(0)).is_some(), "it is in memory");
+            assert_eq!(cache.kept_fault(&key(5)), None);
+        }
     }
 }

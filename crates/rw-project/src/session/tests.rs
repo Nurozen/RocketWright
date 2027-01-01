@@ -1208,6 +1208,23 @@ fn prune_pictures_leaves_what_the_engine_did_not_name() {
     }
 }
 
+/// A project may come with a link in it, to a folder of the user's own.
+#[cfg(unix)]
+#[test]
+fn nothing_outside_the_project_is_pruned() {
+    let d = project("prune-link");
+    let theirs = TempDir::new("prune-theirs");
+    let old = theirs.path().join("plot.0123456789abcdef.png");
+    std::fs::write(&old, "theirs").unwrap();
+    std::fs::create_dir_all(d.path().join("renders")).unwrap();
+    std::os::unix::fs::symlink(theirs.path(), d.path().join("renders/parts")).unwrap();
+    let mut s = Session::open(d.path(), SessionOptions::writer()).unwrap();
+    assert_eq!(s.prune_pictures("renders/parts", 0).unwrap(), [""; 0]);
+    let same = s.prune_outputs("renders/parts", "plot.", 0).unwrap();
+    assert_eq!(same, [""; 0]);
+    assert!(old.exists());
+}
+
 // ---- run_delete -------------------------------------------------------------
 
 /// Writes a run directory by hand (no flight): the contract fixture's
