@@ -67,7 +67,7 @@ function inWords(warning: string): string {
   const met = /^(\S+) was changed by another program during a commit and is left as that program wrote it \((.+)\); the committed text is in the history$/.exec(warning);
   if (met !== null) return `\`${met[1]!}\` was saved by another program in the same moment and is left as that program wrote it: ${met[2]!}. The change made here is in the design history.`;
   if (warning.startsWith("no file is changed")) return "No file changed: that version differs only in what the engine works out by itself.";
-  const kept = /^(\S+) (had errors|was changed by hand|is replaced)(.*)$/.exec(warning);
+  const kept = /^`?([^\s`]+)`? (had errors|was changed by hand|is replaced)(.*)$/.exec(warning);
   const text = kept === null ? warning : `\`${kept[1]!}\` ${kept[2]!}${kept[3]!}`;
   return `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/\.?$/, ".")}`;
 }

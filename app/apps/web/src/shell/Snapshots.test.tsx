@@ -93,6 +93,15 @@ describe("snapshots", () => {
     expect(of("snapshot.restore")).toHaveLength(2);
   });
 
+  it("say which file was left as it is, where the copy has it with mistakes in it", async () => {
+    const left = "`parts/led.part.toml` had errors when the copy was made and is left as it is";
+    const { onFileNotes } = await setup(() => Promise.resolve({ snapshots: COPIES }), [{ path: "rocket.rw.toml", status: "M" }], [left]);
+    await click(q("history.snapshots"));
+    await click(qa("history.snapshot.restore")[0]!);
+    await vi.waitFor(() => expect(onFileNotes).toHaveBeenCalledWith([`${left}.`]));
+    expect(q("snapshot-restore")).toBeNull();
+  });
+
   it("are asked for again with each step, and closed by Escape", async () => {
     let list = COPIES.slice(1);
     const { show, of } = await setup(() => Promise.resolve({ snapshots: list }));
