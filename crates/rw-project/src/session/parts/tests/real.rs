@@ -27,7 +27,11 @@ pub(super) fn kernel() -> bool {
 
 /// A session with the kernel on `fixture`, all of its parts built. `None`
 /// without one.
-fn with_kernel(tag: &str, fixture: &str, more: &[(&str, &str)]) -> Option<(TempDir, Session)> {
+pub(super) fn with_kernel(
+    tag: &str,
+    fixture: &str,
+    more: &[(&str, &str)],
+) -> Option<(TempDir, Session)> {
     if !kernel() {
         return None;
     }
@@ -953,13 +957,14 @@ fn a_blocked_drag_settles_when_the_same_frame_is_sent_again() {
     let frame = |to: [f64; 2]| {
         let i = rw_api::PartSketchIn {
             part: "row".into(),
-            feature: "Circles".into(),
+            feature: Some("Circles".into()),
             sketch: row.as_object().cloned(),
             drag: Some(rw_api::PartSketchDrag {
                 of: "p1".into(),
                 from: None,
                 to,
             }),
+            ..Default::default()
         };
         let start = std::time::Instant::now();
         let o = crate::session::part_sketch_shared(&s, &i).unwrap().solved;

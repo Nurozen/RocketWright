@@ -610,7 +610,7 @@
         "command",
         "input"
       ],
-      "description": "How a sketch of a custom part solves, also while something in it is dragged; the app's, for no agent."
+      "description": "How a sketch of a custom part solves, saved or not, also while something in it is dragged, and what a tool makes of it; the app's, for no agent."
     },
     {
       "type": "object",
@@ -5906,8 +5906,11 @@
           "type": "string"
         },
         "feature": {
-          "type": "string",
-          "description": "The sketch, by its id or name."
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The sketch, by its id or name. Left out: `sketch` is a new one, which the\npart does not have."
         },
         "sketch": {
           "type": [
@@ -5915,7 +5918,28 @@
             "null"
           ],
           "additionalProperties": true,
-          "description": "All of the sketch's fields as the window has them, in the form\n`change_feature` takes. Left out: as the part has them."
+          "description": "All of the sketch's fields as the window has them, in the form\n`change_feature` takes; of a new one also `on`, as `part_get` names\nthings. Left out: as the part has them."
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Where a new sketch goes in the feature list, as in `add_feature`: after\nthis feature. The last place when neither is given."
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tool": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true,
+          "description": "A tool to use on it, as in `sketch_tool`. `change` of the answer then has\nthe sketch it makes, and `solved` is of that one. Not with `drag`."
         },
         "drag": {
           "anyOf": [
@@ -5926,13 +5950,16 @@
               "type": "null"
             }
           ]
+        },
+        "place": {
+          "type": "boolean",
+          "description": "Have `frame` worked out also where the part before the sketch must be\nbuilt for it, which takes as long as an edit does, once. What keeps it\nfrom being worked out is then an error. Solving never waits for it\notherwise."
         }
       },
       "required": [
-        "part",
-        "feature"
+        "part"
       ],
-      "description": "Asks how a sketch solves. Nothing is written.\n\nEvery request is whole. For a drag, send the same one over and over with\nanother `drag.to`: only the first is solved from nothing."
+      "description": "Asks how a sketch solves, or what a tool makes of it. Nothing is written.\n\nEvery request is whole. For a drag, send the same one over and over with\nanother `drag.to`: only the first is solved from nothing.\n\nTwo lines of `sketch` that are to be perpendicular and are drawn along each\nother are solved from a start where one is turned by a right angle."
     },
     "PartSketchDrag": {
       "type": "object",

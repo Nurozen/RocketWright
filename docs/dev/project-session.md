@@ -245,12 +245,34 @@ that is being made (`making`), so that none is built twice.
   what each tool did, and for the window has the sketch and how it solves. The
   worker's answer is kept as a build is, so a dry run and the write that follows
   ask once.
-- **`part_sketch`** solves one sketch, saved or as the window has it, at rest or
-  with something dragged, and writes nothing. It is the app's: no agent is told
-  of it. `part_sketch_shared` frees the session while the worker solves, and
-  keeps the last question, so a frame of a drag costs no evaluation of the
-  document. A frame waits for nobody: one that a newer one overtakes is a
+- **`part_sketch`** solves one sketch, saved or as the window has it, at rest,
+  with something dragged or after a tool, and writes nothing. It is the app's: no
+  agent is told of it. `part_sketch_shared` frees the session while the worker
+  solves, and keeps the last question, so a frame of a drag costs no evaluation
+  of the document. A frame waits for nobody: one that a newer one overtakes is a
   `conflict`. `more` in the answer means that the same request goes further.
+  - A sketch the part does not have goes without `feature`; `after` and `before`
+    say where it will come, which decides the parameters and planes it can use.
+    The answer's `feature` is the id it will get if nothing else is added first.
+  - `tool` asks what `sketch_tool` would do to the sketch in the request. It is
+    the same question with the same checks, so what it answers can be saved as
+    it is.
+  - `frame` (`axes.rs`) is where the sketch lies. `rw_part::plane` works it out
+    for the part's own planes, its origin and planes offset from them; for a
+    sketch on the plane it is saved with, the last build has it. For the rest a
+    bare sketch is built on the same plane, behind what comes before it, when
+    the request has `place`: it is a build like any other and kept as one, and
+    what is drawn, a flip and a turn ask for no other.
+  - On a conflict the worker names only the rules its last attempt left unmet.
+    `fights.rs` takes rules away until what is left no longer fights, for each
+    of those that were named, and marks the smallest sets that do. Every such
+    question is a solve; it ends after 120 of them with what it has (0.4 s for a
+    sketch of 180 rules).
+  - `Sketch::give_way` turns one of two lines that are to be square and are
+    drawn along each other, before the worker sees them: from there no small
+    step makes them any squarer, and it would call it a conflict. Only what the
+    caller just drew is touched, here and in the ops that write a sketch; a
+    saved document is read as it is.
 - **`component_faces`** (`faces.rs`) is what the app needs to let a person pick a
   face of a tube, a fin or another of the rocket's own components: the names a
   mount may use, their frames, and a mesh whose faces have those names. It too

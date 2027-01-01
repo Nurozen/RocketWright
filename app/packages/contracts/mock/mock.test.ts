@@ -131,6 +131,8 @@ describe("mock RPC: every method", () => {
     expect((await call("component.faces", { ...P, component: "airframe" })).component).toBe("airframe");
     expect((await call("part.importBody", { ...P, path: "/elsewhere/battery.step", id: "battery" })).body_count).toBe(1);
     expect((await call("part.sketch", { ...P, part: "shroud", feature: "f1" })).solved.status).toBe("full");
+    const trimmed = await call("part.sketch", { ...P, part: "shroud", sketch: { on: { plane: "xy" } }, tool: { do: "trim", of: "l1", at: [0, 0] } });
+    expect(trimmed).toMatchObject({ frame: { normal: [0, 0, 1] }, change: { sketch: { on: { plane: "xy" } } } });
     expect((await call("part.help", P)).summary).not.toBe("");
     expect(await call("part.draft", { ...P, parts: ["shroud"] })).toEqual({});
     const [copy] = (await call("snapshot.list", P)).snapshots;

@@ -1,6 +1,6 @@
-//! One sketch at a time: how it solves, also while something of it is dragged
-//! (`part_sketch`, which writes nothing), and what a tool makes of it (the op
-//! `sketch_tool` of `part_edit`).
+//! One sketch at a time: how it solves, also while something of it is dragged or
+//! after a tool changed it (`part_sketch`, which writes nothing and builds
+//! nothing), and the op `sketch_tool` of `part_edit`.
 //!
 //! Both ask the worker about the sketch as a document would have it at that
 //! place in the feature list, so the numbers are those a build would use. A
@@ -8,7 +8,7 @@
 //! in a draft like any other op's; what it cost is remembered as a build is, so
 //! that the command finds it when it runs again ([`super::drive`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rw_api::{
     ApiError, ApiErrorCode, PartSketchChange, PartSketchIn, PartSketchOut, PartSketchSolved,
@@ -16,7 +16,7 @@ use rw_api::{
 use rw_model::parts::PartUse;
 use rw_part::document::sketch::{Geometry, ORIGIN, X_AXIS, Y_AXIS};
 use rw_part::document::{
-    Feature, Param, PartDoc, QuantityKind, Value as Number, feature_from_json,
+    Feature, FeatureKind, Param, PartDoc, QuantityKind, Value as Number, feature_from_json,
 };
 use rw_part::worker::{
     ApplySketchTool, BuildPart, Call, Output, RuleState, SketchChanged, SketchDrag, SketchSolved,
@@ -24,12 +24,18 @@ use rw_part::worker::{
 };
 use serde_json::{Map, Value, json};
 
+use super::axes::Place;
+use super::fights;
 use super::find::{Stop, Wrong, feature};
-use super::ops::{Draft, base, drawn_id, each_text, fields_of, no_item};
+use super::ops::{Draft, base, drawn_id, each_text, fields_of, no_item, place};
 use super::settle::{asked, font_files};
 use super::{Session, SharedSession, Task, bad_answer, err, lock, with_hint};
 use crate::cad::cache::PartCache;
 use crate::cad::{CadErrorCode, CadRole, CadService, api_error};
+
+/// What the worker is asked about a sketch, what the sizes that were given with
+/// it come to, and every number of the document up to it.
+type Question = (SolveSketch, Vec<f64>, BTreeMap<String, f64>);
 
 /// What of a tool names nothing in the sketch.
 const NO_IDS: [&str; 3] = ["do", "shape", "name"];
@@ -46,7 +52,21 @@ pub(super) struct AskedSketch {
     revision: String,
     /// Without its `drag`.
     of: PartSketchIn,
-    ask: SolveSketch,
+    asked: Asked,
+}
+
+/// What `part_sketch` needs of the session.
+#[derive(Debug, Clone)]
+struct Asked {
+    ask: Ask,
+    place: Place,
+}
+
+#[derive(Debug, Clone)]
+enum Ask {
+    Solve(SolveSketch),
+    /// The name is the feature's.
+    Tool(Box<ApplySketchTool>, String),
 }
 
 /// `part_sketch` on a shared session. The lock is free while the worker solves.
@@ -54,49 +74,99 @@ pub fn part_sketch_shared(
     session: &SharedSession,
     i: &PartSketchIn,
 ) -> Result<PartSketchOut, ApiError> {
-    let (ask, cad, cache) = {
+    let (asked, cad, cache) = {
         let mut s = lock(session);
         s.catch_up();
         (s.sketch_asked(i)?, s.cad.clone(), s.parts.cache.clone())
     };
-    solve(cad.as_ref(), &cache, ask, i)
+    answer(cad.as_ref(), &cache, asked, i)
+}
+
+fn answer(
+    cad: &dyn CadService,
+    cache: &PartCache,
+    asked: Asked,
+    i: &PartSketchIn,
+) -> Result<PartSketchOut, ApiError> {
+    let part = i.part.clone();
+    let (feature, solved, change) = match asked.ask {
+        Ask::Solve(mut ask) => {
+            let feature = ask.feature.clone();
+            ask.drag = i.drag.as_ref().map(|d| SketchDrag {
+                of: d.of.clone(),
+                from: d.from,
+                to: d.to,
+            });
+            let solved = match ask.drag {
+                Some(_) => solve(cad, cache, ask)?,
+                None => {
+                    let solved = solve(cad, cache, ask.clone())?;
+                    fights::told_whole(solved, &ask, &mut |less| solve(cad, cache, less))
+                }
+            };
+            (feature, told(&solved)?, None)
+        }
+        Ask::Tool(ask, name) => {
+            let id = ask.sketch.feature.clone();
+            let call = Call::ApplySketchTool(ask);
+            let Output::SketchChanged(c) = put(cad, cache, call, false, HELP)? else {
+                return Err(bad_answer("the worker answered a tool with something else"));
+            };
+            let new = read_back(&id, &name, &c)?;
+            let mut change = change(&id, &c, &new)?;
+            let solved = match change.solved.take() {
+                Some(s) => *s,
+                None => told(&c.solved)?,
+            };
+            (id, solved, Some(change))
+        }
+    };
+    Ok(PartSketchOut {
+        part,
+        feature,
+        solved,
+        frame: asked.place.frame(cad, cache, i.place)?,
+        change,
+    })
 }
 
 fn solve(
     cad: &dyn CadService,
     cache: &PartCache,
-    mut ask: SolveSketch,
-    i: &PartSketchIn,
-) -> Result<PartSketchOut, ApiError> {
-    let feature = ask.feature.clone();
-    ask.drag = i.drag.as_ref().map(|d| SketchDrag {
-        of: d.of.clone(),
-        from: d.from,
-        to: d.to,
-    });
-    let frame = ask.drag.is_some();
-    let mut request = cache
-        .request(CadRole::Sketch, Call::SolveSketch(Box::new(ask)))
-        .map_err(api_error)?;
+    ask: SolveSketch,
+) -> Result<SketchSolved, ApiError> {
     // A frame nobody has begun on is of no use once there is a newer one.
-    request.preview = frame;
+    let frame = ask.drag.is_some();
+    let hint = "part_get gives the sketch and the ids in it";
+    match put(cad, cache, Call::SolveSketch(Box::new(ask)), frame, hint)? {
+        Output::SketchSolved(solved) => Ok(*solved),
+        _ => Err(bad_answer(
+            "the worker answered a sketch with something else",
+        )),
+    }
+}
+
+/// `call` to the worker that has the sketches. What it refuses is the caller's.
+fn put(
+    cad: &dyn CadService,
+    cache: &PartCache,
+    call: Call,
+    preview: bool,
+    hint: &str,
+) -> Result<Output, ApiError> {
+    let mut request = cache.request(CadRole::Sketch, call).map_err(api_error)?;
+    request.preview = preview;
     let answer = cad.call(request).map_err(|e| match e.code {
-        CadErrorCode::BadRequest => with_hint(
-            err(ApiErrorCode::InvalidInput, e.message),
-            "part_get gives the sketch and the ids in it",
-        ),
+        CadErrorCode::BadRequest => with_hint(err(ApiErrorCode::InvalidInput, e.message), hint),
         _ => api_error(e),
     })?;
-    let Output::SketchSolved(solved) = answer.output else {
-        return Err(bad_answer(
-            "the worker answered a sketch with something else",
-        ));
-    };
-    Ok(PartSketchOut {
-        part: i.part.clone(),
-        feature,
-        solved: told(&solved)?,
-    })
+    Ok(answer.output)
+}
+
+/// What a tool made of the sketch `id`, which is called `name`.
+fn read_back(id: &str, name: &str, c: &SketchChanged) -> Result<Feature, ApiError> {
+    feature_from_json(id, name, &c.sketch.clone().into())
+        .map_err(|ds| bad_answer(&Wrong::of(&ds).messages.join("; ")))
 }
 
 /// The answer as the API has it: the same fields under the same names.
@@ -120,53 +190,120 @@ impl From<Stop> for ApiError {
 
 impl Session {
     pub(crate) fn part_sketch(&mut self, i: &PartSketchIn) -> Result<PartSketchOut, ApiError> {
-        let ask = self.sketch_asked(i)?;
+        let asked = self.sketch_asked(i)?;
         let cad = self.cad.clone();
-        solve(cad.as_ref(), &self.parts.cache, ask, i)
+        answer(cad.as_ref(), &self.parts.cache, asked, i)
     }
 
     /// What the worker is asked for `i`, but for its `drag`.
-    fn sketch_asked(&mut self, i: &PartSketchIn) -> Result<SolveSketch, ApiError> {
+    fn sketch_asked(&mut self, i: &PartSketchIn) -> Result<Asked, ApiError> {
         let of = PartSketchIn {
             drag: None,
+            place: false,
             ..i.clone()
         };
         let revision = self.project_revision();
         if let Some(a) = &self.parts.sketch
             && (&a.revision, &a.of) == (&revision, &of)
         {
-            return Ok(a.ask.clone());
+            return Ok(a.asked.clone());
         }
-        let mut doc = self.document(&i.part)?.clone();
-        let at = feature(&doc, &i.feature).map_err(Stop::from)?;
-        if let Some(given) = &i.sketch {
-            let old = &doc.features[at];
-            let mut whole = given.clone();
-            whole.insert("kind".to_owned(), old.kind.name().into());
-            let new = feature_from_json(&old.id, &old.name, &whole.into())
-                .map_err(|ds| Stop::from(Wrong::of(&ds)))?;
-            doc.features[at] = new;
-            // What the window has drawn and not saved is numbered by itself.
-            doc.count_ids();
+        if i.tool.is_some() && i.drag.is_some() {
+            return Err(with_hint(
+                err(
+                    ApiErrorCode::InvalidInput,
+                    "`tool` and `drag` are both given",
+                ),
+                "use the tool, and drag the sketch it answers with",
+            ));
         }
-        let (ask, _) = self.sketch_question(&i.part, &doc, at, &[])?;
+        let (doc, at) = self.drawn_in(i)?;
+        let asked = match &i.tool {
+            None => {
+                let (ask, _, values) = self.sketch_question(&i.part, &doc, at, &[])?;
+                let place = self.sketch_place(&i.part, &doc, at, &values)?;
+                let ask = Ask::Solve(ask);
+                Asked { ask, place }
+            }
+            Some(tool) => {
+                let d = Draft {
+                    doc,
+                    ..Draft::default()
+                };
+                let (ask, values) = self.tool_question(&i.part, &d, at, tool)?;
+                let place = self.sketch_place(&i.part, &d.doc, at, &values)?;
+                let ask = Ask::Tool(Box::new(ask), d.doc.features[at].name.clone());
+                return Ok(Asked { ask, place });
+            }
+        };
         self.parts.sketch = Some(AskedSketch {
             revision,
             of,
-            ask: ask.clone(),
+            asked: asked.clone(),
         });
-        Ok(ask)
+        Ok(asked)
+    }
+
+    /// The document with the sketch of `i` in it as the window has it, and where.
+    fn drawn_in(&self, i: &PartSketchIn) -> Result<(PartDoc, usize), ApiError> {
+        let mut doc = self.document(&i.part)?.clone();
+        let (at, old) = match &i.feature {
+            Some(f) => {
+                if i.after.is_some() || i.before.is_some() {
+                    return Err(with_hint(
+                        err(
+                            ApiErrorCode::InvalidInput,
+                            format!("`{f}` has its place in the list"),
+                        ),
+                        "`after` and `before` are for a new sketch: leave `feature` out",
+                    ));
+                }
+                let at = feature(&doc, f).map_err(Stop::from)?;
+                (at, Some(doc.features[at].clone()))
+            }
+            None => (place(&doc, &i.after, &i.before).map_err(Stop::from)?, None),
+        };
+        let Some(given) = &i.sketch else {
+            return match old {
+                Some(_) => Ok((doc, at)),
+                None => Err(with_hint(
+                    err(ApiErrorCode::InvalidInput, "no sketch is given"),
+                    "name one of the part with `feature`, or give all of a new one in `sketch`",
+                )),
+            };
+        };
+        let (kind, id, name) = match &old {
+            Some(f) => (f.kind, f.id.clone(), f.name.clone()),
+            None => {
+                let kind = FeatureKind::Sketch;
+                let name = doc.free_name(kind.def().title);
+                (kind, doc.new_feature_id(), name)
+            }
+        };
+        let mut whole = given.clone();
+        whole.insert("kind".to_owned(), kind.name().into());
+        let mut new = feature_from_json(&id, &name, &whole.into())
+            .map_err(|ds| Stop::from(Wrong::of(&ds)))?;
+        give_way(&mut new);
+        match old {
+            Some(_) => doc.features[at] = new,
+            None => doc.features.insert(at, new),
+        }
+        // What the window has drawn and not saved is numbered by itself.
+        doc.count_ids();
+        Ok((doc, at))
     }
 
     /// The sketch at `at` in `doc`, which need not be in the project, as the
-    /// worker is asked about it; and what `sizes` come to there.
+    /// worker is asked about it; what `sizes` come to there; and every number of
+    /// the document up to the sketch.
     fn sketch_question(
         &self,
         part: &str,
         doc: &PartDoc,
         at: usize,
         sizes: &[(Number, QuantityKind)],
-    ) -> Result<(SolveSketch, Vec<f64>), Stop> {
+    ) -> Result<Question, Stop> {
         let f = &doc.features[at];
         let Some(sketch) = &f.sketch else {
             return Err(no_sketch(f).into());
@@ -209,7 +346,7 @@ impl Session {
             }
             .into());
         }
-        let all = &whole.request.part.values;
+        let all = whole.request.part.values;
         let values = (all.iter())
             .filter_map(|(k, v)| Some((k.strip_prefix(&here)?.to_owned(), *v)))
             .collect();
@@ -240,7 +377,7 @@ impl Session {
             fonts: font_files(&self.store, [&itself].into_iter()),
             drag: None,
         };
-        Ok((ask, came))
+        Ok((ask, came, all))
     }
 
     /// The op `sketch_tool`.
@@ -253,12 +390,35 @@ impl Session {
     ) -> Result<(), Stop> {
         let at = feature(&d.doc, called)?;
         let old = d.doc.features[at].clone();
+        let (ask, _) = self.tool_question(part, d, at, given)?;
+        let changed = self.changed_by(ask)?;
+        let new = read_back(&old.id, &old.name, &changed)?;
+        d.sketches.push(change(&old.id, &changed, &new)?);
+        d.doc.features[at] = Feature {
+            suppressed: old.suppressed,
+            record: old.record,
+            ..new
+        };
+        d.doc.next_id = d.doc.next_id.max(changed.next_id);
+        Ok(())
+    }
+
+    /// What the worker is asked to do to the sketch at `at`, and the numbers of
+    /// the document up to it.
+    fn tool_question(
+        &self,
+        part: &str,
+        d: &Draft,
+        at: usize,
+        given: &Map<String, Value>,
+    ) -> Result<(ApplySketchTool, BTreeMap<String, f64>), Stop> {
+        let old = d.doc.features[at].clone();
         let mut tool = Value::Object(given.clone());
         let mut sizes = Vec::new();
         settle_names(d, &old, &mut tool)?;
         take_sizes(&mut tool, &mut sizes)?;
         let kinds: Vec<_> = sizes.iter().map(|s| (s.value.clone(), s.kind)).collect();
-        let (sketch, came) = self.sketch_question(part, &d.doc, at, &kinds)?;
+        let (sketch, came, values) = self.sketch_question(part, &d.doc, at, &kinds)?;
         for (s, is) in sizes.iter().zip(came) {
             if let Some(v) = tool.pointer_mut(&s.at) {
                 *v = json!({ "value": s.value.to_string(), "is": is });
@@ -269,17 +429,7 @@ impl Session {
             tool: read_tool(tool, &old)?,
             next_id: d.doc.next_id,
         };
-        let changed = self.changed_by(ask)?;
-        let new = feature_from_json(&old.id, &old.name, &changed.sketch.clone().into());
-        let new = new.map_err(|ds| bad_answer(&Wrong::of(&ds).messages.join("; ")))?;
-        d.sketches.push(change(&old.id, &changed, &new)?);
-        d.doc.features[at] = Feature {
-            suppressed: old.suppressed,
-            record: old.record,
-            ..new
-        };
-        d.doc.next_id = d.doc.next_id.max(changed.next_id);
-        Ok(())
+        Ok((ask, values))
     }
 
     /// What the worker makes of `ask`, from the last time or by a ticket.
@@ -303,6 +453,14 @@ impl Session {
 }
 
 const HELP: &str = "part_help with the topic sketch_tool has every tool and what it takes";
+
+/// [`rw_part::document::sketch::Sketch::give_way`], for what somebody has just
+/// drawn. A document as it is saved is solved as a build would.
+pub(super) fn give_way(f: &mut Feature) {
+    if let Some(s) = &mut f.sketch {
+        s.give_way();
+    }
+}
 
 fn no_sketch(f: &Feature) -> Wrong {
     Wrong::new(
@@ -508,7 +666,7 @@ pub(super) fn tool_help() -> (Vec<String>, Vec<String>) {
     ];
     let notes = [
         "`tool` is {\"do\": one of these, ...}. Fields with ? may be left out.",
-        "Curves and points go by their ids, a line also by x_axis or y_axis and a point by origin. A place is [x, y] in mm in the sketch's axes, near enough to say what is meant.",
+        "Curves and points go by their ids, a line also by x_axis or y_axis and a point by origin. A place is [x, y] in mm in the sketch's axes, near enough to say what is meant; `frame` of the sketch in part_get has where those axes are on the part.",
         "Sizes are \"3 mm\", \"30 deg\" or an expression such as \"= params.width / 2\", and become dimensions.",
         "`sketches` of the reply has the ids of what is new, changed and gone, how many degrees of freedom are left, and what the tool could not keep.",
     ];

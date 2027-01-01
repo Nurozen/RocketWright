@@ -13,22 +13,44 @@ use serde_json::{Map, Value};
 
 // ---- part_sketch -----------------------------------------------------------
 
-/// Asks how a sketch solves. Nothing is written.
+/// Asks how a sketch solves, or what a tool makes of it. Nothing is written.
 ///
 /// Every request is whole. For a drag, send the same one over and over with
 /// another `drag.to`: only the first is solved from nothing.
+///
+/// Two lines of `sketch` that are to be perpendicular and are drawn along each
+/// other are solved from a start where one is turned by a right angle.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PartSketchIn {
     pub part: String,
-    /// The sketch, by its id or name.
-    pub feature: String,
+    /// The sketch, by its id or name. Left out: `sketch` is a new one, which the
+    /// part does not have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
     /// All of the sketch's fields as the window has them, in the form
-    /// `change_feature` takes. Left out: as the part has them.
+    /// `change_feature` takes; of a new one also `on`, as `part_get` names
+    /// things. Left out: as the part has them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch: Option<Map<String, Value>>,
+    /// Where a new sketch goes in the feature list, as in `add_feature`: after
+    /// this feature. The last place when neither is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// A tool to use on it, as in `sketch_tool`. `change` of the answer then has
+    /// the sketch it makes, and `solved` is of that one. Not with `drag`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<Map<String, Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drag: Option<PartSketchDrag>,
+    /// Have `frame` worked out also where the part before the sketch must be
+    /// built for it, which takes as long as an edit does, once. What keeps it
+    /// from being worked out is then an error. Solving never waits for it
+    /// otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub place: bool,
 }
 
 /// Something held by the pointer. A drag goes on from the last answer as long
@@ -48,9 +70,28 @@ pub struct PartSketchDrag {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PartSketchOut {
     pub part: String,
-    /// The sketch's id.
+    /// The sketch's id. Of a new one: the id it would have if it were added now.
     pub feature: String,
     pub solved: PartSketchSolved,
+    /// Where it lies on the part. Absent when that is not known without a
+    /// build: see `place`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<PartSketchFrame>,
+    /// In answer to a `tool`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<PartSketchChange>,
+}
+
+/// The axes of a sketch in the part's: a place [x, y] of the sketch is
+/// `origin_mm + x * X + y * Y`. They are of length one and square to each other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct PartSketchFrame {
+    pub origin_mm: [f64; 3],
+    pub x: [f64; 3],
+    pub y: [f64; 3],
+    /// The way an extrusion of it goes: out of the face it lies on, unless it is
+    /// flipped.
+    pub normal: [f64; 3],
 }
 
 /// The worst that can be said of a sketch.
@@ -99,8 +140,8 @@ pub struct PartSketchSolved {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub driven: BTreeMap<String, f64>,
     /// Every constraint, and every dimension that sets something, by its id.
-    /// A conflicting one does not hold together with the others that are; a
-    /// redundant one says what the others already do.
+    /// The conflicting ones cannot all hold, and all that take part are marked;
+    /// a redundant one says what the others already do.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rules: BTreeMap<String, PartSketchRule>,
     /// The arcs that now run counter-clockwise from their `end` to their
@@ -211,7 +252,8 @@ pub enum PartSketchCurve {
 
 // ---- the op sketch_tool ----------------------------------------------------
 
-/// What one `sketch_tool` of a `part_edit` did.
+/// What a sketch tool did: one `sketch_tool` of a `part_edit`, or the `tool` of a
+/// `part_sketch`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PartSketchChange {
     /// The sketch's id.
@@ -243,7 +285,8 @@ pub struct PartSketchChange {
     /// with `part_get`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sketch: Option<Map<String, Value>>,
-    /// The same solved, for the app's window.
+    /// The same solved, for the app's window. Not in an answer of `part_sketch`,
+    /// which has it beside this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solved: Option<Box<PartSketchSolved>>,
 }

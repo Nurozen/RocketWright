@@ -8501,6 +8501,17 @@
             }
           ],
           "description": "The screw thread it is, also when its turns are not in the shape."
+        },
+        "frame": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchFrame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Of a sketch: where its axes are in the part. Absent with `outline`, and\nwhere only a build says it that is not at hand on this machine."
         }
       },
       "required": [
@@ -8576,6 +8587,55 @@
         "value"
       ],
       "description": "One size of a feature."
+    },
+    "PartSketchFrame": {
+      "type": "object",
+      "properties": {
+        "origin_mm": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "y": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "normal": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "The way an extrusion of it goes: out of the face it lies on, unless it is\nflipped."
+        }
+      },
+      "required": [
+        "origin_mm",
+        "x",
+        "y",
+        "normal"
+      ],
+      "description": "The axes of a sketch in the part's: a place [x, y] of the sketch is\n`origin_mm + x * X + y * Y`. They are of length one and square to each other."
     },
     "PartBody": {
       "type": "object",
@@ -9170,7 +9230,7 @@
               "type": "null"
             }
           ],
-          "description": "The same solved, for the app's window."
+          "description": "The same solved, for the app's window. Not in an answer of `part_sketch`,\nwhich has it beside this."
         }
       },
       "required": [
@@ -9178,7 +9238,7 @@
         "status",
         "freedom"
       ],
-      "description": "What one `sketch_tool` of a `part_edit` did."
+      "description": "What a sketch tool did: one `sketch_tool` of a `part_edit`, or the `tool` of a\n`part_sketch`."
     },
     "PartSketchStatus": {
       "type": "string",
@@ -9254,7 +9314,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/PartSketchRule"
           },
-          "description": "Every constraint, and every dimension that sets something, by its id.\nA conflicting one does not hold together with the others that are; a\nredundant one says what the others already do."
+          "description": "Every constraint, and every dimension that sets something, by its id.\nThe conflicting ones cannot all hold, and all that take part are marked;\na redundant one says what the others already do."
         },
         "turned": {
           "type": "array",
@@ -9917,10 +9977,32 @@
         },
         "feature": {
           "type": "string",
-          "description": "The sketch's id."
+          "description": "The sketch's id. Of a new one: the id it would have if it were added now."
         },
         "solved": {
           "$ref": "#/$defs/PartSketchSolved"
+        },
+        "frame": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchFrame"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where it lies on the part. Absent when that is not known without a\nbuild: see `place`."
+        },
+        "change": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PartSketchChange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In answer to a `tool`."
         }
       },
       "required": [

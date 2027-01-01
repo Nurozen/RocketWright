@@ -467,7 +467,7 @@
               "type": "null"
             }
           ],
-          "description": "The same solved, for the app's window."
+          "description": "The same solved, for the app's window. Not in an answer of `part_sketch`,\nwhich has it beside this."
         }
       },
       "required": [
@@ -475,7 +475,7 @@
         "status",
         "freedom"
       ],
-      "description": "What one `sketch_tool` of a `part_edit` did."
+      "description": "What a sketch tool did: one `sketch_tool` of a `part_edit`, or the `tool` of a\n`part_sketch`."
     },
     "PartSketchStatus": {
       "type": "string",
@@ -551,7 +551,7 @@
           "additionalProperties": {
             "$ref": "#/$defs/PartSketchRule"
           },
-          "description": "Every constraint, and every dimension that sets something, by its id.\nA conflicting one does not hold together with the others that are; a\nredundant one says what the others already do."
+          "description": "Every constraint, and every dimension that sets something, by its id.\nThe conflicting ones cannot all hold, and all that take part are marked;\na redundant one says what the others already do."
         },
         "turned": {
           "type": "array",

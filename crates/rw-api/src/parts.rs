@@ -18,7 +18,7 @@ use serde_json::{Map, Value, json};
 use rw_model::Diagnostic;
 
 use crate::scene::{PictureFrom, SectionCut};
-use crate::sketch::PartSketchChange;
+use crate::sketch::{PartSketchChange, PartSketchFrame};
 use crate::tools::MutationOut;
 
 // ---- shared ----------------------------------------------------------------
@@ -317,6 +317,10 @@ pub struct PartFeature {
     /// The screw thread it is, also when its turns are not in the shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<PartThread>,
+    /// Of a sketch: where its axes are in the part. Absent with `outline`, and
+    /// where only a build says it that is not at hand on this machine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<PartSketchFrame>,
 }
 
 /// A screw thread, for whoever cuts, taps or measures it.

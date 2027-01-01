@@ -283,7 +283,7 @@ commands! {
     PartMeasure = "part_measure" (PartMeasureIn) -> PartMeasureOut, mcp: true, ToolHints::READ, Approval::Never,
         "Distances, angles, sizes and mass of a custom part (rw part measure).";
     PartSketch = "part_sketch" (PartSketchIn) -> PartSketchOut, mcp: false, ToolHints::READ, Approval::Never,
-        "How a sketch of a custom part solves, also while something in it is dragged; the app's, for no agent.";
+        "How a sketch of a custom part solves, saved or not, also while something in it is dragged, and what a tool makes of it; the app's, for no agent.";
     ComponentFaces = "component_faces" (ComponentFacesIn) -> ComponentFacesOut, mcp: false, ToolHints::READ, Approval::Never,
         "The faces of one of the rocket's own components and a mesh to pick them on; the app's, for no agent.";
     PartRender = "part_render" (PartRenderIn) -> PartRenderOut, mcp: true, ToolHints::ACT, Approval::Never,

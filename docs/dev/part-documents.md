@@ -294,7 +294,10 @@ caller has to know beyond the types.
   `projected` entity or a `pierce`.
   - `rules` says of each constraint and dimension whether it holds, contradicts
     others or repeats them, `free` what can still move, `status` the worst of it.
-    A conflict names every rule that takes part in it, not the one written last.
+    Of a conflict it names the rules that are not met where the solver stopped.
+    The others that take part in it are the Session's to find
+    (`project-session.md`, `part_sketch`).
+  - It does not say where the sketch lies: `rw_part::plane`, or a build.
   - `regions.closed` are the regions, with the lists of ids a document's
     `profiles` takes, and `regions.faults` the loops that are open, cross
     themselves or enclose nothing.

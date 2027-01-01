@@ -25,11 +25,13 @@
 
 mod ask;
 mod assembly;
+mod axes;
 mod body;
 mod check;
 mod edit;
 mod export;
 mod faces;
+mod fights;
 mod fill;
 mod find;
 mod flat;

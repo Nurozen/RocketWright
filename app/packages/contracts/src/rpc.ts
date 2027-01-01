@@ -328,12 +328,17 @@ export interface RpcMethods {
    */
   "part.importBody": { params: P & PartImportBodyIn; result: PartImportBodyOut };
   /**
-   * How a sketch solves, the saved one or as the window has it, at rest or with
-   * something of it dragged. Nothing is written. For a drag, send the whole
-   * request for every frame with another `drag.to`; when the answer's
-   * `solved.drag.more` is set, the same request again goes further. A frame
-   * that a newer one overtook fails with `conflict` and is to be dropped. No
-   * tool of an agent's: a tool on a sketch is `part.edit`'s op `sketch_tool`.
+   * How a sketch solves, the saved one or as the window has it, at rest, with
+   * something of it dragged, or after a tool changed it (`change.sketch` is
+   * what to draw on with; a tool that cannot fails as any call does). Nothing is
+   * written. A sketch the part does not have yet goes without `feature`, with
+   * the place it will have in `after` or `before`. `frame` has its axes when
+   * they are at hand: on a face, a plane through points or a mate frame they
+   * take a build, which `place: true` waits for and which is kept. For a drag,
+   * send the whole request for every frame with another `drag.to`; when the
+   * answer's `solved.drag.more` is set, the same request again goes further. A
+   * frame that a newer one overtook fails with `conflict` and is to be dropped.
+   * No tool of an agent's: it has `part.edit`'s op `sketch_tool`.
    */
   "part.sketch": { params: P & PartSketchIn; result: PartSketchOut };
   /** The sidecar's `part_help`: the kinds of feature, and the schema of one, which the Parts page draws its dialog from. */

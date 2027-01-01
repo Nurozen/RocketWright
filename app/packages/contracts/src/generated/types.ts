@@ -4614,6 +4614,11 @@ export interface PartFeature {
    * The screw thread it is, also when its turns are not in the shape.
    */
   thread?: PartThread | null;
+  /**
+   * Of a sketch: where its axes are in the part. Absent with `outline`, and
+   * where only a build says it that is not at hand on this machine.
+   */
+  frame?: PartSketchFrame | null;
 }
 
 export interface PartFeatureChange {
@@ -5725,7 +5730,8 @@ export interface PartSits {
 }
 
 /**
- * What one `sketch_tool` of a `part_edit` did.
+ * What a sketch tool did: one `sketch_tool` of a `part_edit`, or the `tool` of a
+ * `part_sketch`.
  */
 export interface PartSketchChange {
   /**
@@ -5769,7 +5775,8 @@ export interface PartSketchChange {
     [k: string]: unknown | undefined;
   } | null;
   /**
-   * The same solved, for the app's window.
+   * The same solved, for the app's window. Not in an answer of `part_sketch`,
+   * which has it beside this.
    */
   solved?: PartSketchSolved | null;
 }
@@ -5898,25 +5905,80 @@ export interface PartSketchFault {
 }
 
 /**
- * Asks how a sketch solves. Nothing is written.
+ * The axes of a sketch in the part's: a place [x, y] of the sketch is
+ * `origin_mm + x * X + y * Y`. They are of length one and square to each other.
+ */
+export interface PartSketchFrame {
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  origin_mm: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  x: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  y: [number, number, number];
+  /**
+   * The way an extrusion of it goes: out of the face it lies on, unless it is
+   * flipped.
+   *
+   * @minItems 3
+   * @maxItems 3
+   */
+  normal: [number, number, number];
+}
+
+/**
+ * Asks how a sketch solves, or what a tool makes of it. Nothing is written.
  *
  * Every request is whole. For a drag, send the same one over and over with
  * another `drag.to`: only the first is solved from nothing.
+ *
+ * Two lines of `sketch` that are to be perpendicular and are drawn along each
+ * other are solved from a start where one is turned by a right angle.
  */
 export interface PartSketchIn {
   part: string;
   /**
-   * The sketch, by its id or name.
+   * The sketch, by its id or name. Left out: `sketch` is a new one, which the
+   * part does not have.
    */
-  feature: string;
+  feature?: string | null;
   /**
    * All of the sketch's fields as the window has them, in the form
-   * `change_feature` takes. Left out: as the part has them.
+   * `change_feature` takes; of a new one also `on`, as `part_get` names
+   * things. Left out: as the part has them.
    */
   sketch?: {
     [k: string]: unknown | undefined;
   } | null;
+  /**
+   * Where a new sketch goes in the feature list, as in `add_feature`: after
+   * this feature. The last place when neither is given.
+   */
+  after?: string | null;
+  before?: string | null;
+  /**
+   * A tool to use on it, as in `sketch_tool`. `change` of the answer then has
+   * the sketch it makes, and `solved` is of that one. Not with `drag`.
+   */
+  tool?: {
+    [k: string]: unknown | undefined;
+  } | null;
   drag?: PartSketchDrag | null;
+  /**
+   * Have `frame` worked out also where the part before the sketch must be
+   * built for it, which takes as long as an edit does, once. What keeps it
+   * from being worked out is then an error. Solving never waits for it
+   * otherwise.
+   */
+  place?: boolean;
 }
 
 export interface PartSketchLoop {
@@ -5926,10 +5988,19 @@ export interface PartSketchLoop {
 export interface PartSketchOut {
   part: string;
   /**
-   * The sketch's id.
+   * The sketch's id. Of a new one: the id it would have if it were added now.
    */
   feature: string;
   solved: PartSketchSolved;
+  /**
+   * Where it lies on the part. Absent when that is not known without a
+   * build: see `place`.
+   */
+  frame?: PartSketchFrame | null;
+  /**
+   * In answer to a `tool`.
+   */
+  change?: PartSketchChange | null;
 }
 
 export interface PartSketchRegion {
@@ -6020,8 +6091,8 @@ export interface PartSketchSolved {
   };
   /**
    * Every constraint, and every dimension that sets something, by its id.
-   * A conflicting one does not hold together with the others that are; a
-   * redundant one says what the others already do.
+   * The conflicting ones cannot all hold, and all that take part are marked;
+   * a redundant one says what the others already do.
    */
   rules?: {
     [k: string]: PartSketchRule | undefined;

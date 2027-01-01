@@ -17,14 +17,15 @@ use rw_part::document::{
     self, Feature, FeatureKind, FieldType, FieldValue, PartDoc, Preset, QuantityKind, RefKind,
     Value as Number, appearance_to_json, feature_to_json, id_of,
 };
-use rw_part::looks;
 use rw_part::worker::{
     BodyReport, Call, FeatureReport, FeatureStatus, LostReference, MeasurePart, Named, Output,
     PartBuilt, PartSummary, Round, Target, ThreadReport,
 };
+use rw_part::{looks, plane};
 use serde_json::{Map, Value};
 
 use super::ask::Looked;
+use super::axes;
 use super::find::{Stop, Use, Wrong, feature, of_the_shape};
 use super::settle::source;
 use super::upgrade::{self, Look};
@@ -353,6 +354,13 @@ impl Session {
                         false => Vec::new(),
                     },
                     thread: (report.and_then(|r| r.thread.as_deref())).map(|t| thread(t, None)),
+                    frame: (!i.outline && f.sketch.is_some())
+                        .then(|| match report.and_then(|r| r.sketch.as_ref()) {
+                            Some(s) => Some(s.frame.clone()),
+                            None => plane::of_sketch(doc, k, &values),
+                        })
+                        .flatten()
+                        .map(|f| axes::told(&f)),
                 }
             })
             .collect();

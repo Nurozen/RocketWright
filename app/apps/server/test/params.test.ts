@@ -29,6 +29,7 @@ const BUILDERS: readonly [RpcMethod, (p: JsonObject) => unknown, JsonObject][] =
   ["component.faces", componentFacesArgs, { projectId, component: "airframe" }],
   ["part.importBody", partImportBodyArgs, { projectId, path: "~/battery.step", id: "battery", replace: true, dry_run: true }],
   ["part.sketch", partSketchArgs, { projectId, part: "sled", feature: "f1", sketch: { on: { plane: "xy" } }, drag: { of: "p1", to: [1, 2] } }],
+  ["part.sketch", partSketchArgs, { projectId, part: "sled", sketch: { on: { plane: "xy" } }, after: "f1", before: "f2", tool: { do: "split", of: "l1", at: [[1, 2]] }, place: true }],
   ["part.help", partHelpArgs, { projectId, topic: "fillet" }],
   ["part.draft", partDraftArgs, { projectId, parts: ["sled"] }],
   ["import.file", importFileArgs, { projectId, path: "a.eng", kind: "motor" }],
@@ -80,11 +81,18 @@ describe("RPC params refuse unknown fields", () => {
     expect(refusal(() => partMeasureArgs({ projectId, part: "sled", density_kg_m3: 0 })).code).toBe("invalid_params");
   });
 
-  it("part.sketch passes the sketch and the drag on as they are, and refuses either as anything but an object", () => {
+  it("part.sketch passes the sketch, the tool and the drag on as they are, and refuses any as anything but an object", () => {
     expect(partSketchArgs({ projectId, part: "sled", feature: "f1", sketch: null, drag: null })).toEqual({ part: "sled", feature: "f1" });
     expect(refusal(() => partSketchArgs({ projectId, part: "sled" })).code).toBe("invalid_params");
     expect(refusal(() => partSketchArgs({ projectId, part: "sled", feature: "f1", sketch: [] })).code).toBe("invalid_params");
     expect(refusal(() => partSketchArgs({ projectId, part: "sled", feature: "f1", drag: "p1" })).code).toBe("invalid_params");
+    expect(refusal(() => partSketchArgs({ projectId, part: "sled", feature: "f1", tool: "trim" })).code).toBe("invalid_params");
+    expect(refusal(() => partSketchArgs({ projectId, part: "sled", feature: "f1", place: "yes" })).code).toBe("invalid_params");
+  });
+
+  it("part.sketch takes a sketch the part does not have, with its place in the list", () => {
+    const said = { part: "sled", sketch: { on: { face: "f2:end" } }, after: "f2", tool: { do: "trim", of: "l1", at: [1, 2] }, place: true };
+    expect(partSketchArgs({ projectId, ...said, feature: null, before: null, drag: null })).toEqual(said);
   });
 
   it("part.help asks for the schema the dialogs are made from, of a topic only", () => {
