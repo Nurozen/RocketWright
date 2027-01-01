@@ -216,6 +216,7 @@ fn draw(
     let mut list = list.iter().peekable();
     while let Some(t) = list.next() {
         pen.look()?;
+        pen.weigh(t.pairs.len());
         // On a sheet of the layout, not in the drawing.
         if t.num(67) == 1.0 {
             continue;
@@ -271,6 +272,7 @@ fn draw(
             "POLYLINE" => {
                 let mut corners = Vec::new();
                 while let Some(v) = list.next_if(|t| t.kind == "VERTEX") {
+                    pen.weigh(v.pairs.len() + 1);
                     // What holds a fitted curve is not on it.
                     if !v.flag(16) {
                         corners.push((v.place(10), v.num(42)));
@@ -373,12 +375,14 @@ fn spline(pen: &mut Pen, m: &Affine, t: &Thing<'_>) {
     let mut run: Vec<super::pen::Stretch<'_>> = Vec::new();
     for (i, w) in stops.windows(2).enumerate() {
         let (from, to) = (w[0], w[1]);
-        if i > 0 && knots.iter().filter(|k| **k == from).count() >= degree {
+        let (knots, weighted) = (&knots, &weighted);
+        // The stretch is the one from `from` on, also at its far end. The knots
+        // rise.
+        let above = knots.partition_point(|k| *k <= from);
+        if i > 0 && above - knots.partition_point(|k| *k < from) >= degree {
             pen.smooth(&std::mem::take(&mut run));
         }
-        let (knots, weighted) = (&knots, &weighted);
-        // The stretch is the one from `from` on, also at its far end.
-        let span = knots.partition_point(|k| *k <= from) - 1;
+        let span = above - 1;
         run.push(Box::new(move |u| {
             on_spline(degree, knots, weighted, span, from + (to - from) * u)
         }));

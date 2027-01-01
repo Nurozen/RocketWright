@@ -471,3 +471,30 @@ fn a_flat_bezier_is_followed_as_closely_as_any() {
         assert!((dist(center, start) - r).abs() < 0.5, "{deg}");
     }
 }
+
+/// The limits hold inside one thing of the file too, before it is followed.
+#[test]
+fn one_endless_curve_is_refused_at_once() {
+    let n = 200_000;
+    let mut text = String::from("0 SPLINE 70 0 71 3 40 0 40 0 40 0");
+    for i in 0..n - 2 {
+        text += &format!(" 40 {i}");
+    }
+    text += &format!(" 40 {0} 40 {0} 40 {0}", n - 3);
+    for i in 0..n {
+        text += &format!(" 10 {i} 20 {}", i % 2);
+    }
+    let started = std::time::Instant::now();
+    refused("a.dxf", &dxf(&text, ""), "more than 6000 points");
+    let wave = "c1 1 2 -1 3 0".repeat(n);
+    let text = format!(r#"<svg><path d="M0 0{wave}"/></svg>"#);
+    refused("a.svg", &text, "more than 6000 points");
+    // A damaged one, placed again and again.
+    let block = format!(
+        "0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nA\n0\nLWPOLYLINE\n{}0\nENDBLK\n0\nENDSEC\n",
+        "10\n0\n20\n0\n".repeat(n)
+    );
+    let many = dxf("0 INSERT 2 A 70 30000 71 30000", &block);
+    refused("a.dxf", &many, "more than");
+    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+}

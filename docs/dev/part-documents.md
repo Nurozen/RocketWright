@@ -345,7 +345,8 @@ caller has to know beyond the types.
   less. That holds because `pen.rs` works out the same spline through points as
   the worker: change the two together. Ends within 1 µm are one point, so an
   outline is closed. More than 1,500 curves, or 6,000 points on splines, are
-  refused.
+  refused before they are worked out: one curve can hold the whole file, and the
+  session waits for it.
 - **`apply_sketch_tool`** draws a shape in a sketch or changes it by a tool. It
   takes what `solve_sketch` takes, the tool with what was picked for it
   (`SketchTool`), and the document's `next_id`; it answers the whole changed

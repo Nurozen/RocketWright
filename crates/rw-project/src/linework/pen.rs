@@ -163,6 +163,22 @@ impl Pen {
         self.missed.iter().map(words).collect()
     }
 
+    /// Says that what comes next has `n` numbers to read. One thing can hold all
+    /// of a file, and a block can be placed without end.
+    pub fn weigh(&mut self, n: usize) {
+        self.looks = self.looks.saturating_add(n / 8);
+    }
+
+    /// Whether `n` more places for splines are too many. It is asked before
+    /// they are worked out, and [`Pen::look`] refuses the file afterwards.
+    fn too_many(&mut self, n: usize) -> bool {
+        let over = self.points.saturating_add(n) > MOST_POINTS;
+        if over {
+            self.points = MOST_POINTS + 1;
+        }
+        over
+    }
+
     /// Asked before each thing of the file, so that one that says it has a
     /// thousand million copies of something is not waited for.
     ///
@@ -175,7 +191,11 @@ impl Pen {
             () if self.points > MOST_POINTS => {
                 format!("freeform curves through more than {MOST_POINTS} points")
             }
-            () if self.looks > MOST_LOOKS => format!("more than {MOST} curves"),
+            () if self.looks > MOST_LOOKS => {
+                format!(
+                    "more than {MOST_LOOKS} things, those of a block counted each time it is placed"
+                )
+            }
             () => return Ok(()),
         };
         Err(format!(
@@ -244,6 +264,9 @@ impl Pen {
         let (Some(one), Some(end)) = (all.first(), all.last()) else {
             return;
         };
+        if self.too_many(2 * all.len()) {
+            return;
+        }
         let (first, last) = (one(0.0), end(1.0));
         let (out, back) = (sub(one(1e-4), first), sub(last, end(1.0 - 1e-4)));
         let closed = all.len() > 1
@@ -271,6 +294,9 @@ impl Pen {
                 .collect();
             if !closed {
                 through.push(last);
+            }
+            if self.too_many(through.len()) {
+                return;
             }
             let mut made = spline_through(&through, closed).into_iter();
             let (mut off, mut finer) = (0.0_f64, false);
