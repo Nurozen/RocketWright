@@ -170,15 +170,15 @@ impl Pen {
     pub fn look(&mut self) -> Result<(), String> {
         self.looks += 1;
         let most = match () {
-            () if self.curves.len() > MOST => format!("{MOST} curves"),
+            () if self.curves.len() > MOST => format!("more than {MOST} curves"),
             () if self.points > MOST_POINTS => {
-                format!("freeform curves through {MOST_POINTS} points")
+                format!("freeform curves through more than {MOST_POINTS} points")
             }
-            () if self.looks > MOST_LOOKS => format!("{MOST} curves"),
+            () if self.looks > MOST_LOOKS => format!("more than {MOST} curves"),
             () => return Ok(()),
         };
         Err(format!(
-            "it has more than {most}, which is the most a sketch takes from a file: save the part of it that is needed"
+            "it has {most}, which is the most a sketch takes from a file: save the part of it that is needed"
         ))
     }
 
