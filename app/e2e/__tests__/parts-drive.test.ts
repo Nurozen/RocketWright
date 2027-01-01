@@ -84,7 +84,7 @@ describe("a Parts drive", () => {
       { title: "Move the wire hole", agent: false },
       { title: "Cut four flats", agent: true },
     ];
-    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body", "new issues": "None" }, picture: true }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you" };
+    const work: AgentWork = { marked: ["Flats"], legend: "Made by agent", history: [{ title: "Import", agent: false }, ...steps], cards: [{ title: "Cut four flats", rows: { expected: "1 body", measured: "1 body", "new issues": "None" }, picture: { w: 640, h: 224, ground: "#171c20" } }], picked: "You changed Wire hole position. The agent picked up your change.", yours: "Wire hole position · changed by you" };
     const need = { marked: ["Flats"], steps, changed: "Wire hole position" };
     expect(() => requireAgentWork(work, need)).not.toThrow();
     const wrong: [Partial<AgentWork>, string][] = [
@@ -93,7 +93,10 @@ describe("a Parts drive", () => {
       [{ marked: ["Flats", "Tube"] }, "marked as the agent's are Flats, Tube"],
       [{ cards: [] }, "the newest step card is missing"],
       [{ cards: [{ title: "Cut four flats", rows: { measured: "1 body" } }] }, "does not say what was expected"],
-      [{ cards: [{ ...work.cards[0]!, picture: false }] }, "has no picture of the step"],
+      [{ cards: [{ ...work.cards[0]!, picture: null }] }, "has no picture of the step"],
+      // What the session drew before: smaller, and on a light ground.
+      [{ cards: [{ ...work.cards[0]!, picture: { w: 320, h: 180, ground: "#171c20" } }] }, "has a picture of 320 x 180, not 640 wide and 112 to 224 high"],
+      [{ cards: [{ ...work.cards[0]!, picture: { w: 640, h: 224, ground: "#ffffff" } }] }, "has a picture on #ffffff, not #171c20"],
       [{ cards: [{ ...work.cards[0]!, rows: { expected: "1 body", measured: "1 body" } }] }, "whether the step brought new issues"],
       [{ picked: "" }, "not that Wire hole position was picked up"],
       [{ yours: "" }, "marked on the model as the person's change is nothing"],

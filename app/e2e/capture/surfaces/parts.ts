@@ -331,13 +331,30 @@ export function requireSketch(s: SketchState, want: { name: string; freedom: num
   if (missing.length > 0) throw new Error(`capture: not in view: ${missing.join(", ")}`);
 }
 
+/** A card's section picture as it was loaded: its own size, and the colour of its corner ("#171c20"; empty where it cannot be read). */
+export interface StepPicture {
+  w: number;
+  h: number;
+  ground: string;
+}
+
+/** What the session draws for a card (`draw3d.rs`): twice the card's width, and no lower or higher than these. */
+const PICTURE = { w: 640, h: [112, 224], ground: "#171c20" } as const;
+
+/** Why a card's picture is not one the session draws now; null when it is. */
+export function wrongPicture(p: StepPicture | null | undefined): string | null {
+  if (p == null) return "no picture of the step";
+  if (p.w !== PICTURE.w || p.h < PICTURE.h[0] || p.h > PICTURE.h[1]) return `a picture of ${p.w} x ${p.h}, not ${PICTURE.w} wide and ${PICTURE.h.join(" to ")} high`;
+  return p.ground === PICTURE.ground ? null : `a picture on ${p.ground || "a ground that cannot be read"}, not ${PICTURE.ground}`;
+}
+
 /** Who did what to the open part, as the page says it; plain data. */
 export interface AgentWork {
   marked: string[];
   legend: string;
   history: { title: string; agent: boolean }[];
-  /** The steps' cards: a row for each number and for "new issues", and whether the card has its section picture. */
-  cards: { title: string; rows: Record<string, string>; picture?: boolean }[];
+  /** The steps' cards: a row for each number and for "new issues", and the card's section picture. */
+  cards: { title: string; rows: Record<string, string>; picture?: StepPicture | null }[];
   /** What the agent's pane says of the person's change, and the name on its mark on the model. */
   picked: string;
   yours: string;
@@ -357,7 +374,7 @@ export function readAgentWork(): AgentWork {
 }
 
 /** A step's card in the conversation (runs in each frame of the pane); null in a frame that is none. */
-export function readChatCard(): { title: string; rows: Record<string, string>; whole: boolean; picture: boolean } | null {
+export function readChatCard(): { title: string; rows: Record<string, string>; whole: boolean; picture: StepPicture | null } | null {
   const root = document.querySelector('[data-tool="part_edit"]');
   if (root === null) return null;
   const text = (sel: string) => root.querySelector(sel)?.textContent?.trim() ?? "";
@@ -366,7 +383,17 @@ export function readChatCard(): { title: string; rows: Record<string, string>; w
   // The conversation gives a card its height once the card has said what it needs.
   const whole = root.getBoundingClientRect().bottom <= innerHeight + 1;
   // Its section comes with the tool's result, where the session put one in.
-  const picture = (root.querySelector<HTMLImageElement>('[data-testid="rw.step-card.picture"]')?.naturalWidth ?? 0) > 0;
+  const img = root.querySelector<HTMLImageElement>('[data-testid="rw.step-card.picture"]');
+  const ground = (of: HTMLImageElement): string => {
+    try {
+      const g = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d")!;
+      g.drawImage(of, 0, 0);
+      return `#${[...g.getImageData(0, 0, 1, 1).data].slice(0, 3).map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+    } catch {
+      return "";
+    }
+  };
+  const picture = img === null || img.naturalWidth === 0 ? null : { w: img.naturalWidth, h: img.naturalHeight, ground: ground(img) };
   return { whole, picture, title: text('[data-testid="rw.step-card.title"]'), rows: Object.fromEntries(list.flatMap((name, i) => (i % 2 === 0 ? [[name.toLowerCase(), list[i + 1] ?? ""]] : []))) };
 }
 
@@ -408,10 +435,12 @@ export async function openTold(ctx: DriveContext, page: "s-parts-studio" | "s-pa
     // Now and then the conversation misses what height a card asked for last, and keeps it cut: the capture's record says so.
     const cut = cards.filter((c) => !c.whole).map((c) => c.title);
     // A card reads its picture after it has shown its numbers.
-    const drawn = cards.every((c) => c.picture);
+    const drawn = cards.every((c) => c.picture !== null);
     const rows = missing.length === 0 ? ((await ctx.guest?.()?.evaluate(readCutRows, null)) ?? []) : [];
     if (rows.length > 0) throw new Error(`capture: the conversation cuts its tool rows: ${rows.join("; ")}`);
-    if (missing.length === 0 && ((cut.length === 0 && drawn) || Date.now() > whole)) return { chat, cards: cards.map(({ title, rows, picture }) => ({ title, rows, picture })), cut, pictures: cards.filter((c) => c.picture).map((c) => c.title), standIn };
+    const wrong = cards.flatMap((c) => (c.picture === null ? [] : [wrongPicture(c.picture)])).find((w) => w !== null);
+    if (wrong !== undefined) throw new Error(`capture: a card shows ${wrong}: are the canned pictures the session's own (fixtures/step-pictures.ts)?`);
+    if (missing.length === 0 && ((cut.length === 0 && drawn) || Date.now() > whole)) return { chat, cards: cards.map(({ title, rows, picture }) => ({ title, rows, picture })), cut, pictures: cards.filter((c) => c.picture !== null).map((c) => c.title), standIn };
     if (Date.now() > deadline) throw new Error(`capture: the conversation has no card with numbers for ${missing.map((m) => m.title).join(", ")}: ${JSON.stringify(cards)}`);
     await settle(ctx.page, 300);
   }
@@ -431,7 +460,8 @@ export function requireAgentWork(work: AgentWork, want: { marked: readonly strin
   for (const row of ["expected", "measured"]) if ((card?.rows[row] ?? "") === "") throw new Error(`capture: the card of ${card!.title} does not say what was ${row}`);
   // The mockup's card shows the cut; a step that shows nothing of what it did is not that page.
   for (const c of work.cards) {
-    if (c.picture !== true) throw new Error(`capture: the card of ${c.title} has no picture of the step`);
+    const wrong = wrongPicture(c.picture);
+    if (wrong !== null) throw new Error(`capture: the card of ${c.title} has ${wrong}`);
     if ((c.rows["new issues"] ?? "") === "") throw new Error(`capture: the card of ${c.title} does not say whether the step brought new issues`);
   }
 }

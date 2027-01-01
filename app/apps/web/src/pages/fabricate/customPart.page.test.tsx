@@ -33,7 +33,7 @@ const THREADS: schema.PartThread[] = [
 function partDry(id: string, format = "stl", bodies = 1): schema.ExportOut {
   const step = format === "step";
   const names = step || bodies === 1 ? [id] : Array.from({ length: bodies }, (_, i) => `${id}-part${i + 1}`);
-  const flat = "a custom part has no flat outline to cut along yet";
+  const flat = "DXF and SVG need a flat part: Light carrier is not flat, because a round face of Bore is not square to its flat sides. Export it as STL, 3MF or STEP.";
   return {
     path: `${names[0]}.${format}`,
     bytes: 359484,
@@ -97,7 +97,7 @@ describe("a custom part in Fabricate", () => {
     expect(calls.map((c) => c.params)).toEqual([{ projectId: "p", format: "stl", part: "spare", dry_run: true }]);
     await act(async () => calls[0]!.resolve(partDry("spare")));
     expect(["stl", "3mf", "step", "dxf", "svg"].map(state)).toEqual(["enabled", "enabled", "enabled", "disabled", "disabled"]);
-    expect(text("fabricate.format.dxf.reason fabricate.format.svg.reason")).toBe("A custom part has no flat outline to cut along yet.");
+    expect(text("fabricate.format.dxf.reason fabricate.format.svg.reason")).toBe("DXF and SVG need a flat part: Light carrier is not flat, because a round face of Bore is not square to its flat sides. Export it as STL, 3MF or STEP.");
     expect(text("fabricate.subtitle")).toBe("Spare bracket · 1 STL file");
     expect(qa("fabricate.files.row").map((r) => [r.dataset["part"], r.dataset["component"], r.dataset["file"], r.dataset["status"]])).toEqual([["spare", "", "spare.stl", "ready"]]);
     expect(text("fabricate.files.row")).toContain("Spare bracket");
