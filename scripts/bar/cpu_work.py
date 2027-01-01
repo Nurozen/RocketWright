@@ -34,6 +34,22 @@ def on_linux(pid):
     return (int(fields[11]) + int(fields[12])) * 1000 / os.sysconf("SC_CLK_TCK"), None, peak
 
 
+def children(pid):
+    """The processes that `pid` started and that still run, by number and name."""
+    if sys.platform == "darwin":
+        lib, found = ctypes.CDLL("/usr/lib/libproc.dylib"), (ctypes.c_int * 1024)()
+        ids = found[:max(0, lib.proc_listchildpids(pid, found, ctypes.sizeof(found)))]
+        name = ctypes.create_string_buffer(256)
+        return [(i, name.value.decode(errors="replace")) for i in ids if lib.proc_name(i, name, 256) > 0]
+    rows = []
+    for task in os.listdir("/proc/%d/task" % pid):
+        with open("/proc/%d/task/%s/children" % (pid, task), encoding="utf8") as f:
+            for i in map(int, f.read().split()):
+                with open("/proc/%d/comm" % i, encoding="utf8") as c:
+                    rows.append((i, c.read().strip()))
+    return rows
+
+
 def work(pid):
     cpu_ms, instructions, peak = (on_macos if sys.platform == "darwin" else on_linux)(pid)
     return {"cpu_ms": round(cpu_ms, 1), "instructions": instructions, "peak_bytes": peak}

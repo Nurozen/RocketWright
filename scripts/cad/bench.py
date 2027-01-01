@@ -7,6 +7,9 @@ A report and not a gate: it ends with 0 when a budget is missed and says so in i
 has the time by the clock beside the time the processor worked, for the clock counts whatever else the
 machine does. The load is in the heading.
 
+  drag      R11.1  600 frames of a drag in a sketch of 100 curves with 150 constraints and dimensions,
+                   each from the question to its answer, as the page asks; what the page then draws is
+                   not in it. And the same with 200 curves, which has no budget
   rebuild   R11.2  one parameter of the gold sled changed: from the call to its mesh on disk and read
   batch     R11.5  ten operations on the sled in one call
   open      R11.6  the lit rocket with ten custom parts, against the same rocket without them: from
@@ -19,15 +22,18 @@ machine does. The load is in the heading.
                    same on one machine (D11), and to be compared by eye with another machine's
   size      R1.6   the CLI and the worker, and what each is without its symbols
 
-The dragged sketch (R11.1) is measured by the worker's own test, `frame_rate`
+The solver's share of a drag is measured by the worker's own test, `frame_rate`
 (cad/crates/rw-cad-worker/tests/worker.rs); hovering and orbiting (R11.3, R11.4) by the page's.
 
-RW_BIN names the CLI (default: target/release/rocketwright, else target/rw-plain/rocketwright, which is
-built for testing and slower). It starts the worker beside it or the one RW_CAD_WORKER names.
+RW_BIN names the CLI (default: target/release/rocketwright, which `make bin-shipped` builds as the app
+ships it). Without one only what is no time is measured, with target/rw-plain/rocketwright: that one is
+built for testing, and the session in it takes five to ten times as long. The CLI starts the worker
+beside it or the one RW_CAD_WORKER names.
 """
 import argparse
 import hashlib
 import json
+import math
 import os
 import pathlib
 import platform
@@ -40,18 +46,14 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/bar"))
-from cpu_work import work  # noqa: E402
+from cpu_work import children, work  # noqa: E402
 
 SLED = ROOT / "crates/rw-part/tests/data/electronics_sled.part.toml"
 LIT = ROOT / "fixtures/night-launch-lit"
 
 
-def default_bin():
-    built = [ROOT / "target" / d / "rocketwright" for d in ["release", "rw-plain"]]
-    return next((b for b in built if b.exists()), built[-1])
-
-
-BIN = os.path.abspath(os.environ.get("RW_BIN") or default_bin())
+SHIPPED, PLAIN = (ROOT / "target" / d / "rocketwright" for d in ["release", "rw-plain"])
+BIN = os.path.abspath(os.environ.get("RW_BIN") or (SHIPPED if SHIPPED.exists() else PLAIN))
 
 
 def worker_bin():
@@ -61,10 +63,10 @@ def worker_bin():
 class Open:
     """An open project: `rocketwright mcp`, spoken to as an agent's program does."""
 
-    def __init__(self, root):
+    def __init__(self, root, *more):
         self.root = root
         env = {**os.environ, "RW_CAD_WORKER": str(worker_bin()), "RW_USER_DATA_DIR": str(root / ".user")}
-        self.child = subprocess.Popen([BIN, "mcp", "--project", str(root)], stdin=subprocess.PIPE,
+        self.child = subprocess.Popen([BIN, "mcp", "--project", str(root), *more], stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         self.next = 0
         self.ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
@@ -95,9 +97,7 @@ class Open:
 
     def pids(self):
         """This program and the worker it started."""
-        ps = subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True).stdout
-        rows = [line.split(None, 2) for line in ps.splitlines()]
-        return self.child.pid, [int(r[0]) for r in rows if int(r[1]) == self.child.pid and "rw-cad-worker" in r[2]]
+        return self.child.pid, [pid for pid, name in children(self.child.pid) if "rw-cad-worker" in name]
 
     def spent(self):
         """ms of processor time so far, of the program and of its workers."""
@@ -141,6 +141,59 @@ def middle(runs):
     """The run in the middle by the clock, and the worst."""
     runs = sorted(runs)
     return runs[len(runs) // 2], runs[-1]
+
+
+def plates(n):
+    """A part with rounded plates in a row, each pinned to the next: five lines and arcs apiece (the sketch
+    of `row_of_plates` in the worker's tests). The plates are numbered from 1, their points p10 to p15."""
+    points, curves, rules, sizes = [], [], [], []
+    rule = lambda kind, *of: rules.append({"type": kind, "of": list(of)})  # noqa: E731
+    for i in range(n):
+        x, own = 25.0 * i, 10 * (i + 1)
+        for k, (dx, y) in enumerate([(0, 0), (20, 0), (20, 9), (17, 12), (0, 12), (17, 9)]):
+            points.append({"id": f"p{own + k}", "type": "point", "at": [x + dx, y]})
+        for k, (a, b) in enumerate([(0, 1), (1, 2), (3, 4), (4, 0)]):
+            curves.append({"id": f"l{own + k}", "type": "line", "start": f"p{own + a}", "end": f"p{own + b}"})
+            rule("vertical" if k % 2 else "horizontal", f"l{own + k}")
+        curves.append({"id": f"a{own}", "type": "arc", "center": f"p{own + 5}", "start": f"p{own + 2}", "end": f"p{own + 3}"})
+        rule("tangent", f"l{own + 1}", f"a{own}")
+        rule("tangent", f"l{own + 2}", f"a{own}")
+        if i + 1 < n:
+            rule("equal", f"a{own}", f"a{own + 10}")
+            if i % 2 == 0:
+                sizes.append({"type": "distance", "of": [f"p{own + 1}", f"p{own + 10}"], "value": "5 mm", "along": "x"})
+    rule("coincident", "p10", "origin")
+    sketch = {"kind": "sketch", "on": {"plane": "xy"}, "entities": points + curves, "constraints": rules, "dimensions": sizes}
+    return [{"op": "create_part", "name": f"Plates {n}"}, {"op": "add_feature", "name": "Plates", "feature": sketch}]
+
+
+def drag(tmp, _):
+    frames, budget = 600, 33
+    p = Open(simple(tmp, "drag"), "--app")
+    for n in (20, 40):
+        part = f"plates{n}"
+        p.call("part_edit", part=part, ops=plates(n))
+        sketch = p.call("part_get", part=part)["features"][0]
+        # A corner of the middle plate is led around; the session has numbered it anew.
+        start = [25.0 * (n // 2 - 1), 12.0]
+        of = next(e["id"] for e in sketch["fields"]["entities"] if e.get("at") == start)
+        drawing = p.call("part_sketch", part=part, feature=sketch["id"])["drawing"]
+        took, before = [], p.spent()
+        for i in range(frames):
+            turn = (i + 1) / frames * math.tau * 3
+            to = [start[0] + 9 * math.sin(turn), start[1] + 6 * (math.cos(turn) - 1)]
+            begun = time.perf_counter()
+            p.call("part_sketch", part=part, drawing=drawing, drag={"of": of, "to": to})
+            took.append((time.perf_counter() - begun) * 1000)
+        own, worker = ((b - a) / frames for a, b in zip(before, p.spent()))
+        took.sort()
+        half, most = took[frames // 2], took[frames * 95 // 100]
+        kept = f"{budget} allowed, {'met' if most <= budget else 'MISSED'}" if n == 20 else "no budget"
+        print(f"- R11.1 a corner dragged among {5 * n} curves and {7 * n + n // 2} constraints and dimensions: {half:.1f} ms "
+              f"a frame, 95 of 100 within {most:.1f} ({kept}); of the processor {own:.1f} ms of the program "
+              f"and {worker:.1f} of the worker")
+    p.close()
+    return []
 
 
 PART = "electronics_sled"
@@ -326,7 +379,9 @@ def size(tmp, _):
     return []
 
 
-WHAT = {"size": size, "memory": memory, "bytes": written, "rebuild": rebuild, "batch": batch, "open": opening}
+# What the clock has a say in.
+TIMED = {"drag", "rebuild", "batch", "open"}
+WHAT = {"size": size, "memory": memory, "bytes": written, "drag": drag, "rebuild": rebuild, "batch": batch, "open": opening}
 
 
 def machine():
@@ -350,6 +405,9 @@ def main():
     names = args.only.split(",")
     if unknown := set(names) - set(WHAT):
         sys.exit(f"nothing here is called {', '.join(sorted(unknown))}")
+    if timed := [n for n in names if n in TIMED and BIN == str(PLAIN)]:
+        sys.exit(f"{', '.join(timed)}: {os.path.relpath(BIN, ROOT)} is not optimised, so its times say nothing of what "
+                 "ships: build it with `make bin-shipped`, or measure size,memory,bytes")
     print(f"{machine()}; load {os.getloadavg()[0]:.0f} at the start\nCLI: {os.path.relpath(BIN, ROOT)}\n")
     lines = []
     with tempfile.TemporaryDirectory(prefix="rw-cad-bench.", dir="/tmp") as tmp:
