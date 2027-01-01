@@ -8,6 +8,11 @@ import { ARROW, linesOf, measure, type DimensionLines } from "./dims.ts";
 import { add, angleAt, cross, dist, dot, mid, onCircle, runsOf, sub, sweep, unit, type Geo, type Geometry } from "./geom.ts";
 import type { Dimension, P2 } from "./model.ts";
 
+export interface Seg {
+  readonly a: P2;
+  readonly b: P2;
+}
+
 /** A rectangle by its middle and its half sizes. */
 export interface Box {
   readonly at: P2;
@@ -28,6 +33,8 @@ export interface Room {
   /** What the canvas shows, and what stands over it. */
   readonly view: Box | null;
   readonly covered: readonly Box[];
+  /** The straight edges of the part that is seen behind the drawing. */
+  readonly behind?: readonly Seg[] | undefined;
 }
 
 /** The height of a number's chip, half the side of a mark, and how far what is measured is from its line (px). */
@@ -36,12 +43,12 @@ const MARK = 12;
 const OFF = 26;
 
 /** What a place costs for each thing it hits. Less than 1 is only an order among places that hit nothing. */
-const HIT = { box: 6, curve: 3, point: 2, line: 3, out: 5, crossing: 1, witness: 0.3, row: 4, hidden: 0.3 } as const;
+const HIT = { box: 6, curve: 3, point: 2, line: 3, out: 5, crossing: 1, witness: 0.3, row: 4, hidden: 0.3, lies: 1.5, near: 0.25 } as const;
+/** Nearer than this to an edge that it runs along, a line is read as that edge (px). */
+const ALONG = 8;
+/** A mark that has this much room on every side but its thing's is read with nothing but its own thing (px). */
+const CLEAR = 9;
 
-interface Seg {
-  readonly a: P2;
-  readonly b: P2;
-}
 interface Curve {
   readonly id: string;
   readonly min: P2;
@@ -79,6 +86,15 @@ function crosses(p: Seg, q: Seg): boolean {
   if (Math.abs(k) < 1e-12) return false;
   const [s, t] = [cross(w, v) / k, cross(w, u) / k];
   return s > 1e-6 && s < 1 - 1e-6 && t > 1e-6 && t < 1 - 1e-6;
+}
+
+/** They run side by side for more than a touch, nearer to each other than `near`. */
+function alongside(p: Seg, q: Seg, near: number): boolean {
+  const u = unit(sub(p.b, p.a));
+  const v = sub(q.b, q.a);
+  if (Math.abs(cross(u, unit(v))) > 1e-3 || Math.abs(cross(u, sub(q.a, p.a))) > near) return false;
+  const [from, to, s, t] = [dot(p.a, u), dot(p.b, u), dot(q.a, u), dot(q.b, u)];
+  return Math.min(to, Math.max(s, t)) - Math.max(from, Math.min(s, t)) > near;
 }
 
 const curvesOf = (all: Geometry): Curve[] =>
@@ -132,6 +148,9 @@ class Taken {
     }
     if (line.length !== 1) return n;
     const [s] = line as [Seg];
+    const near = ALONG * this.room.gap;
+    const lies = (q: Seg): boolean => alongside(s, q, near);
+    if (this.curves.some((c) => !own.includes(c.id) && c.segs.some(lies)) || (this.room.behind ?? []).some(lies)) n += HIT.lies;
     const u = unit(sub(s.b, s.a));
     const [from, to] = [dot(s.a, u), dot(s.b, u)];
     for (const r of this.rows) {
@@ -140,6 +159,22 @@ class Taken {
       if (Math.min(p, q) < to && Math.max(p, q) > from) n += HIT.row;
     }
     return n;
+  }
+
+  /** Something else than its own thing, what goes on from that, and the other marks, is as near to a mark as could be meant. `away` is from its thing. */
+  crowds(at: P2, away: P2, own: string, of: readonly Box[]): boolean {
+    const { gap } = this.room;
+    const back = (CLEAR / 2 - 1) * gap;
+    const half = (k: 0 | 1): number => (MARK + CLEAR) * gap - back * Math.abs(away[k]);
+    const box: Box = { at: add(at, away, back), half: [half(0), half(1)] };
+    const meets = (g: Curve): boolean => g.segs.some((s) => through(s, box));
+    return of.some((b) => overlap(box, b)) || this.rows.some((r) => through(r, box)) || this.curves.some((c) => c.id !== own && meets(c) && !this.joined(own, c));
+  }
+
+  /** One goes on from an end of the other. */
+  private joined(id: string, c: Curve): boolean {
+    const ends = ({ segs }: Curve): P2[] => (segs.length === 0 ? [] : [segs[0]!.a, segs.at(-1)!.b]);
+    return this.curves.some((o) => o.id === id && ends(o).some((p) => ends(c).some((q) => dist(p, q) < this.room.gap)));
   }
 
   take(box: Box | null, lines: DimensionLines | null): void {
@@ -220,24 +255,68 @@ export interface Beside {
   readonly centre: P2;
 }
 
-/** How far the middle of a mark is from its thing, in a direction (px): against it, and off where a press still takes hold of the thing. */
-const touching = (dir: P2): number => MARK * (Math.abs(dir[0]) + Math.abs(dir[1])) + 6;
+/** How far the middle of a mark is from its thing, in a direction (px): `off` it, or against it. */
+const touching = (dir: P2, off: number): number => MARK * (Math.abs(dir[0]) + Math.abs(dir[1])) + off;
+/** Where a press still takes hold of a point, or of what is no larger than a mark. */
+const BESIDE = 6;
+/** With the line that is drawn between them. */
+const AGAINST = 1.5;
+
+interface Spot {
+  at: P2;
+  /** Out of what it belongs to. */
+  away: P2;
+}
+
+interface Beam {
+  /** Along it, and into the drawing: the dimensions stand outside it. */
+  u: P2;
+  into: P2;
+  middle: P2;
+  /** Without end for an axis (px). */
+  long: number;
+}
+
+function beamOf(g: Geo & { kind: "line" }, centre: P2, gap: number): Beam {
+  const u = unit(sub(g.b, g.a));
+  const n: P2 = [-u[1], u[0]];
+  // An axis has no middle of its own: it is beside the drawing's.
+  const middle: P2 = g.builtIn === true ? add(g.a, u, dot(sub(centre, g.a), u)) : mid(g.a, g.b);
+  return { u, into: dot(sub(middle, centre), n) > 0 ? [-n[0], -n[1]] : n, middle, long: g.builtIn === true ? Infinity : dist(g.a, g.b) / gap };
+}
+
+/** Where all the marks of a line can stand side by side against it. None for one too short to be taken hold of beside them. */
+function abreast(g: Geo & { kind: "line" }, count: number, centre: P2, gap: number): Place<Spot[]>[] {
+  const { u, into, middle, long } = beamOf(g, centre, gap);
+  const pitch = (2 * MARK + 1) / Math.max(Math.abs(u[0]), Math.abs(u[1]));
+  const reach = Math.min(300, (long - pitch * (count - 1)) / 2 - MARK - 4);
+  if (long < 78 || reach < 0) return [];
+  const step = Math.max(6.5, reach / 30);
+  const off = touching(into, AGAINST);
+  return [0, ...Array.from({ length: Math.floor(reach / step) }, (_, i) => [i + 1, -i - 1]).flat()].flatMap((k) =>
+    [1, -1].map((side) => {
+      const away: P2 = [into[0] * side, into[1] * side];
+      const at = (i: number): P2 => add(add(middle, u, (k * step + (i - (count - 1) / 2) * pitch) * gap), away, off * gap);
+      return { key: `row ${k} ${side}`, rank: Math.abs(k * step) * 0.0008 + (side === 1 ? 0 : 0.01), at: Array.from({ length: count }, (_, i) => ({ at: at(i), away })) };
+    }),
+  );
+}
 
 /** Where a mark can stand: against its thing, along it, then a step off. */
-function besides(g: Geo, centre: P2, gap: number): Place<P2>[] {
-  const ring = (c: P2, r: number, angles: readonly number[]): Place<P2>[] =>
+function besides(g: Geo, centre: P2, gap: number): Place<Spot>[] {
+  const ring = (c: P2, r: number, angles: readonly number[], off = BESIDE): Place<Spot>[] =>
     [0, 1, 2].flatMap((row) =>
       angles.map((a, i) => {
         const dir: P2 = [Math.cos(a), Math.sin(a)];
-        return { key: `${row} ${i}`, rank: row * 0.7 + i * 0.02, at: add(c, dir, r + (touching(dir) + row * 26) * gap) };
+        return { key: `${row} ${i}`, rank: row * 0.7 + i * 0.02, at: { at: add(c, dir, r + (touching(dir, off) + row * 26) * gap), away: dir } };
       }),
     );
   if (g.kind === "point") return ring(g.at, 4 * gap, DIAGONALS);
-  if (g.kind === "circle") return ring(g.center, g.radius, DIAGONALS);
+  if (g.kind === "circle") return ring(g.center, g.radius, DIAGONALS, g.radius > 2 * MARK * gap ? AGAINST : BESIDE);
   if (g.kind === "arc") {
     const from = angleAt(g.center, g.a);
     const by = sweep(from, angleAt(g.center, g.b));
-    return ring(g.center, g.radius, [0.5, 0.35, 0.65, 0.2, 0.8].map((k) => from + by * k));
+    return ring(g.center, g.radius, [0.5, 0.35, 0.65, 0.2, 0.8].map((k) => from + by * k), g.radius > 2 * MARK * gap ? AGAINST : BESIDE);
   }
   if (g.kind === "path") {
     const run = g.runs[0] ?? [];
@@ -246,20 +325,14 @@ function besides(g: Geo, centre: P2, gap: number): Place<P2>[] {
       return p === undefined ? [] : ring(p, 2 * gap, DIAGONALS).map((x) => ({ ...x, key: `${i} ${x.key}`, rank: x.rank + i * 0.05 }));
     });
   }
-  const u = unit(sub(g.b, g.a));
-  const n: P2 = [-u[1], u[0]];
-  // An axis has no middle of its own: it is beside the drawing's.
-  const at: P2 = g.builtIn === true ? add(g.a, u, dot(sub(centre, g.a), u)) : mid(g.a, g.b);
-  const long = g.builtIn === true ? Infinity : dist(g.a, g.b) / gap;
+  const { u, into: n, middle: at, long } = beamOf(g, centre, gap);
   const reach = g.builtIn === true ? 10 : Math.floor(Math.max(0, long / 2 - 8) / 26);
-  // Into the drawing: the dimensions stand outside it.
-  const into = dot(sub(at, centre), n) > 0 ? -1 : 1;
   const steps = [0, ...Array.from({ length: Math.min(12, reach) }, (_, i) => [i + 1, -i - 1]).flat()];
-  const spot = (x: number, y: number, rank: number): Place<P2> => ({ key: `${x} ${y}`, rank, at: add(add(at, u, x * gap), n, y * into * gap) });
-  const off = touching(n);
+  const spot = (x: number, y: number, rank: number): Place<Spot> => ({ key: `${x} ${y}`, rank, at: { at: add(add(at, u, x * gap), n, y * gap), away: [n[0] * Math.sign(y), n[1] * Math.sign(y)] } });
+  const off = touching(n, AGAINST);
   const along = steps.flatMap((k, i) => [spot(k * 26, off, i * 0.02), spot(k * 26, -off, i * 0.02 + 0.01), spot(k * 26, off + 26, i * 0.02 + 1.4), spot(k * 26, -off - 26, i * 0.02 + 1.5)]);
   // Past its ends, in line with it. On it only where enough of it is left to take hold of.
-  const past = Number.isFinite(long) ? [0, 1, 2].flatMap((k) => [1, -1].map((way) => ({ ...spot(way * (long / 2 + touching(u) + 4 + k * 26), 0, 0.3 + k * 0.1 + (way === 1 ? 0 : 0.01)), key: `end ${way * (k + 1)}` }))) : [];
+  const past = Number.isFinite(long) ? [0, 1, 2].flatMap((k) => [1, -1].map((way) => ({ ...spot(way * (long / 2 + touching(u, BESIDE) + 4 + k * 26), 0, 0.3 + k * 0.1 + (way === 1 ? 0 : 0.01)), key: `end ${way * (k + 1)}` }))) : [];
   const astride = long < 200 ? [] : steps.slice(1).map((k, i) => spot(k * 26, 0, i * 0.02 + 0.6));
   return [...along, ...past, ...astride];
 }
@@ -350,14 +423,28 @@ export function arrange(room: Room, { chips, marks, field, centre }: { chips: re
     at = got?.at ?? label;
     sheet.take({ at, half }, null);
   }
-  const spots = marks.map((m): P2 => {
-    const g = all.get(m.of)!;
-    const key = `${m.id} ${m.of}`;
-    const got = choose(besides(g, m.centre, gap), (p) => sheet.hits({ at: p, half: [MARK * gap, MARK * gap] }, m.of), held.get(key))!;
-    kept.set(key, got.key);
-    sheet.take({ at: got.at, half: [(MARK + 0.5) * gap, (MARK + 0.5) * gap] }, null);
-    return got.at;
-  });
+  const others = [...sheet.boxes];
+  const stand = new Map<Beside, P2>();
+  const cost = ({ at: p, away }: Spot, of: string): number => sheet.hits({ at: p, half: [MARK * gap, MARK * gap] }, of) + (sheet.crowds(p, away, of, others) ? HIT.near : 0);
+  const put = (m: Beside, { at: p }: Spot, key: string): void => {
+    stand.set(m, p);
+    kept.set(`${m.id} ${m.of}`, key);
+    sheet.take({ at: p, half: [(MARK + 0.5) * gap, (MARK + 0.5) * gap] }, null);
+  };
+  for (const of of new Set(marks.map((m) => m.of))) {
+    const own = marks.filter((m) => m.of === of);
+    const g = all.get(of)!;
+    const { centre: from } = own[0]!;
+    const total = (row: readonly Spot[]): number => row.reduce((sum, s) => Math.max(sum, cost(s, of)), 0);
+    const row = g.kind === "line" ? choose(abreast(g, own.length, from, gap), total, held.get(`${own[0]!.id} ${of}`)) : null;
+    if (row !== null && total(row.at) < 1) own.forEach((m, i) => put(m, row.at[i]!, row.key));
+    else
+      for (const m of own) {
+        const got = choose(besides(g, from, gap), (s) => cost(s, of), held.get(`${m.id} ${of}`))!;
+        put(m, got.at, got.key);
+      }
+  }
+  const spots = marks.map((m) => stand.get(m)!);
   return { offsets: offs, marks: spots, field: at, kept };
 }
 

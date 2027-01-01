@@ -4,7 +4,7 @@
  * whole sketch takes more of a frame than there is to spare.
  */
 import type { Units } from "../../../state/types.ts";
-import { arrange, CHIP_H, reachOf, type Box, type Chip, type Typed } from "./arrange.ts";
+import { arrange, CHIP_H, reachOf, type Box, type Chip, type Seg, type Typed } from "./arrange.ts";
 import { marksOf, type Mark } from "./constrain.ts";
 import { kindOf, linesOf, measure, sizeOf, type DimensionLines } from "./dims.ts";
 import type { Sheet } from "./frame.ts";
@@ -27,6 +27,8 @@ export interface Plan {
   readonly near: string | null;
   /** What else stands over the sheet (canvas pixels). */
   readonly covered: readonly (XY & { w: number; h: number })[];
+  /** The edges of the part that is seen behind it (mm, on the sheet). */
+  readonly behind?: readonly Seg[] | undefined;
 }
 
 interface XY {
@@ -65,7 +67,7 @@ function fieldSize({ id, dimension, twice }: OpenField, fields: SketchFields): {
 }
 
 /** `held` is where things stood in the frame before, for a drag not to have them jump about. */
-export function layOut({ fields, sheet, units, labels, field, shown, near, covered }: Plan, all: Geometry, held?: ReadonlyMap<string, string>): Layout {
+export function layOut({ fields, sheet, units, labels, field, shown, near, covered, behind }: Plan, all: Geometry, held?: ReadonlyMap<string, string>): Layout {
   const gap = 1 / sheet.scale;
   const bounds = extent(all);
   const centre = bounds === null ? ([0, 0] as P2) : mid(bounds.min, bounds.max);
@@ -77,7 +79,7 @@ export function layOut({ fields, sheet, units, labels, field, shown, near, cover
   const marks = marksOf(shown, all, near);
   const chips = chipsOf(fields, all, units, labels);
   const got = arrange(
-    { all, gap, view, covered: covered.flatMap((c) => on(c.x + c.w / 2, c.y + c.h / 2, c.w, c.h) ?? []) },
+    { all, gap, view, behind, covered: covered.flatMap((c) => on(c.x + c.w / 2, c.y + c.h / 2, c.w, c.h) ?? []) },
     {
       chips,
       marks: marks.map((m) => ({ ...m, centre })),
@@ -97,7 +99,7 @@ export function layOut({ fields, sheet, units, labels, field, shown, near, cover
 }
 
 /** What a sketch's numbers and their lines reach (mm), for the view to take in with `drawn`. They keep their size on the canvas, so it hangs on how far off `drawn` and they are seen from: here fitted in `room` pixels. */
-export function numbersReach(fields: SketchFields, all: Geometry, units: Units, labels: Plan["labels"], drawn: readonly P2[], room: P2): P2[] {
+export function numbersReach({ fields, units, labels, behind }: Pick<Plan, "fields" | "units" | "labels" | "behind">, all: Geometry, drawn: readonly P2[], room: P2): P2[] {
   const bounds = extent(all);
   const chips = chipsOf(fields, all, units, labels);
   let reach: P2[] = [];
@@ -106,7 +108,7 @@ export function numbersReach(fields: SketchFields, all: Geometry, units: Units, 
     const [wide, tall] = [0, 1].map((k) => Math.max(...every.map((p) => p[k]!)) - Math.min(...every.map((p) => p[k]!))) as [number, number];
     const gap = Math.max(wide / room[0], tall / room[1]);
     if (chips.length === 0 || !(gap > 0) || !Number.isFinite(gap)) return [];
-    reach = reachOf(chips, arrange({ all, gap, view: null, covered: [] }, { chips, marks: [], field: null, centre: bounds === null ? [0, 0] : mid(bounds.min, bounds.max) }), all, gap);
+    reach = reachOf(chips, arrange({ all, gap, view: null, covered: [], behind }, { chips, marks: [], field: null, centre: bounds === null ? [0, 0] : mid(bounds.min, bounds.max) }), all, gap);
   }
   return reach;
 }

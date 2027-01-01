@@ -2,11 +2,14 @@
 import type { schema } from "@rw/contracts";
 import type * as THREE from "three/webgpu";
 import { faceWords } from "../../../viewport/componentFaces.ts";
-import { flatNormal, pickAt, project, type PickCamera } from "../../../viewport/topoPick.ts";
+import { flatNormal, pickAt, project, type PickCamera, type TopoBody } from "../../../viewport/topoPick.ts";
 import type { Topo } from "../../../viewport/topo.ts";
 import type { Ref } from "../featureForm.ts";
 import type { PickModel } from "../PartPicking.tsx";
+import type { Seg } from "./arrange.ts";
 import type { SketchFrame } from "./frame.ts";
+import { cross, dist, sub } from "./geom.ts";
+import type { P2 } from "./model.ts";
 
 export type Base = Pick<PickModel, "index" | "bodies" | "words">;
 
@@ -18,6 +21,27 @@ export function underOf(base: Base, c: PickCamera, x: number, y: number, at: Ske
     return n !== null && (at === null || Math.abs(n.dot(at.z)) > 1 - 1e-6);
   };
   return pickAt(base.index, c, x, y, { kinds: ["vertex", "edge", "face"] }).map((h) => h.topo).find((t) => t.kind !== "face" || lies(t)) ?? null;
+}
+
+/** The straight edges of these bodies as they are seen from square over a sketch, each once; one that is seen end on is a point, and left out. */
+export function outlineOn(bodies: readonly TopoBody[], at: SketchFrame): Seg[] {
+  const out = new Map<string, Seg>();
+  const v = at.origin.clone();
+  for (const { mesh } of bodies)
+    for (const { points } of mesh.edges) {
+      const place = (i: number): P2 => {
+        v.fromArray(points as unknown as number[], i).sub(at.origin);
+        return [v.dot(at.x), v.dot(at.y)];
+      };
+      const [a, b] = [place(0), place(points.length - 3)];
+      const long = dist(a, b);
+      if (long < 1e-3) continue;
+      const bent = Array.from({ length: points.length / 3 - 2 }, (_, i) => place(3 * (i + 1))).some((p) => Math.abs(cross(sub(b, a), sub(p, a))) / long > 1e-3);
+      if (bent) continue;
+      const key = [a, b].map((p) => p.map((n) => (Math.round(n * 1e3) + 0).toString()).join()).toSorted().join(" ");
+      out.set(key, { a, b });
+    }
+  return [...out.values()];
 }
 
 /** Null for one that nothing can refer to. */

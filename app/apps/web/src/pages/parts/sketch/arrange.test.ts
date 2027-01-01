@@ -60,12 +60,21 @@ function seen(p: Plan) {
     chips: lines.map(({ id, lines: l }) => ({ id, box: at(labelAt(p.sheet, l)!, 24, 24) })),
     lines: lines.map(({ id, lines: l }) => {
       const d = dimensionPaths(p.sheet, l);
-      return { id, line: segs(d.line), arrows: segs(d.arrows) };
+      return { id, line: segs(d.line), arrows: segs(d.arrows), witness: segs(d.witness) };
     }),
     marks: laid.marks.map((m, i) => ({ ...m, box: at(laid.spots[i]!, 24, 24) })),
     field: laid.typed === null ? null : at(laid.typed, 84, 30),
   };
 }
+/** The plate the cradle stands on, as it is seen behind the sketch: 150 x 58 mm. */
+const PLATE = ([[0, -29], [150, -29], [150, 29], [0, 29]] as P2[]).map((a, i, all) => ({ a, b: all[(i + 1) % 4]! }));
+/** One lies along the other and is nearer to it than this. */
+const along = (p: { a: P2; b: P2 }, q: { a: P2; b: P2 }, near: number): boolean =>
+  ([0, 1] as const).some((k) => {
+    const o = k === 0 ? 1 : 0;
+    const level = [p, q].every((s) => Math.abs(s.a[o] - s.b[o]) < 0.01);
+    return level && Math.abs(p.a[o] - q.a[o]) < near && Math.min(Math.max(p.a[k], p.b[k]), Math.max(q.a[k], q.b[k])) - Math.max(Math.min(p.a[k], p.b[k]), Math.min(q.a[k], q.b[k])) > 1;
+  });
 const px = (sheet: Sheet, p: P2): P2 => [sheet.to(p)!.x, sheet.to(p)!.y];
 const curves = (sheet: Sheet) => [...ALL.values()].filter((g: Geo) => g.builtIn !== true && g.kind !== "point").map((g) => ({ id: g.id, segs: runsOf(g).flatMap((r) => r.slice(1).map((b, i) => ({ a: px(sheet, r[i]!), b: px(sheet, b) }))) }));
 const over = (a: Box, b: Box): boolean => [0, 1].every((k) => Math.abs(a.at[k]! - b.at[k]!) < a.half[k]! + b.half[k]!);
@@ -85,12 +94,27 @@ describe.each(Object.entries(WINDOWS))("the cradle in a window of %s", (_, size)
   it("has the marks of the wall against the wall, and on no number, line or arrow", () => {
     expect(s.marks.map((m) => [m.type, m.of])).toEqual([["horizontal", "l67"], ["midpoint", "l67"]]);
     for (const m of s.marks) {
-      const wall = { at: m.box.at, half: [m.box.half[0], m.box.half[1] + 7] as P2 };
+      // Against it: no wider a gap than the line itself.
+      const wall = { at: m.box.at, half: [m.box.half[0], m.box.half[1] + 2] as P2 };
       expect(through({ a: px(sheet, [78, 18]), b: px(sheet, [148, 18]) }, wall), m.type).toBe(true);
       for (const g of curves(sheet)) if (g.id !== "l67") expect(g.segs.some((q) => through(q, m.box)), `${m.type} on ${g.id}`).toBe(false);
       for (const c of [...s.chips.map((x) => x.box), s.field!, ...s.marks.filter((o) => o !== m).map((o) => o.box)]) expect(over(m.box, c), m.type).toBe(false);
       for (const l of s.lines) expect([...l.line, ...l.arrows].some((q) => through(q, m.box)), `${m.type} on ${l.id}`).toBe(false);
     }
+  });
+
+  it("has the marks of the wall away from the slot beside it and from what measures that", () => {
+    for (const m of s.marks) {
+      const wide = { at: m.box.at, half: [m.box.half[0] + 8, m.box.half[1] + 8] as P2 };
+      for (const g of curves(sheet)) if (!["l67", "l68", "l69", "l70"].includes(g.id)) expect(g.segs.some((q) => through(q, wide)), `${m.type} near ${g.id}`).toBe(false);
+      for (const c of [...s.chips.filter((x) => x.id !== "d128").map((x) => x.box), s.field!]) expect(over(wide, c), m.type).toBe(false);
+      for (const l of s.lines) if (l.id !== "d130") expect([...l.line, ...l.arrows].some((q) => through(q, wide)), `${m.type} near the line of ${l.id}`).toBe(false);
+    }
+  });
+
+  it("has no dimension line along an edge of the part behind it, or of the drawing", () => {
+    const there = [...PLATE.map(({ a, b }) => ({ id: "the plate", segs: [{ a: px(sheet, a), b: px(sheet, b) }] })), ...curves(sheet)];
+    for (const l of seen(plan(sheet, { behind: PLATE })).lines) for (const g of there) expect(l.line.some((p) => g.segs.some((q) => along(p, q, 7))), `${l.id} along ${g.id}`).toBe(false);
   });
 
   it("has the open field beside its dimension: off the drawing, the numbers and its own arrows", () => {
@@ -105,19 +129,23 @@ describe.each(Object.entries(WINDOWS))("the cradle in a window of %s", (_, size)
 
   it("says what its numbers reach, for the view to take in with the drawing: every one of them", () => {
     const room: P2 = [sheet.w * 0.8, sheet.h * 0.7];
-    const drawn: P2[] = [[78, -20], [148, 20]];
-    const reach = [...drawn, ...numbersReach(CRADLE, ALL, "mm", {}, drawn, room)];
+    const drawn: P2[] = [[0, -29], [150, 29]];
+    const reach = [...drawn, ...numbersReach({ fields: CRADLE, units: "mm", labels: {}, behind: PLATE }, ALL, drawn, room)];
     const [x, y] = [0, 1].map((k) => [Math.min(...reach.map((p) => p[k]!)), Math.max(...reach.map((p) => p[k]!))] as P2) as [P2, P2];
     // The view fitted to that.
     const scale = Math.min(room[0] / (x[1] - x[0]), room[1] / (y[1] - y[0]));
     const fitted = sheetOf([sheet.w, sheet.h, scale, sheet.w / 2 - ((x[0] + x[1]) / 2) * scale, sheet.h / 2 + ((y[0] + y[1]) / 2) * scale]);
-    for (const c of seen(plan(fitted, { field: null, shown: [], covered: [] })).chips) {
+    const all = seen(plan(fitted, { field: null, shown: [], behind: PLATE }));
+    // The cube stands in the corner: no line of a dimension runs into it.
+    const cube: Box = { at: [sheet.w - 60, 64], half: [58, 58] };
+    for (const l of all.lines) expect([...l.line, ...l.arrows, ...l.witness].some((q) => through(q, cube)), l.id).toBe(false);
+    for (const c of all.chips) {
       expect(c.box.at[0] - c.box.half[0], c.id).toBeGreaterThan(0);
       expect(c.box.at[0] + c.box.half[0], c.id).toBeLessThan(sheet.w);
       expect(c.box.at[1] - c.box.half[1], c.id).toBeGreaterThan(0);
       expect(c.box.at[1] + c.box.half[1], c.id).toBeLessThan(sheet.h);
     }
-    expect(y[1]).toBeGreaterThan(22);
+    expect(y[1]).toBeGreaterThan(29);
   });
 
   it("does not move the other numbers for what is pointed at, and keeps them off what stands over the view", () => {

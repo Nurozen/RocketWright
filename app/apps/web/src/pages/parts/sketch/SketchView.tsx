@@ -51,6 +51,8 @@ export interface SketchViewProps {
   at: SketchFrame | null;
   /** The part before the sketch, for what of it is projected; null where nothing is drawn of it. */
   base: Base | null;
+  /** The straight edges that are seen behind it. */
+  behind: Plan["behind"];
   /** Frames the drawing anew. */
   onFit: () => void;
   /** A new object with each frame drawn, so the drawing follows the camera. */
@@ -66,7 +68,7 @@ interface Pointer {
   keyed?: true;
 }
 
-export function SketchView({ store, ui, sketch, view, host, at, base, onFit, frame }: SketchViewProps) {
+export function SketchView({ store, ui, sketch, view, host, at, base, behind, onFit, frame }: SketchViewProps) {
   void frame;
   const state = useSketchUi(ui);
   const units = useAppState(store, (s) => s.ui.units);
@@ -384,7 +386,7 @@ export function SketchView({ store, ui, sketch, view, host, at, base, onFit, fra
   });
 
   const picked = new Set(state.form === null ? state.picks : [...state.form.picks.of, ...state.form.picks.by]);
-  const plan: Plan | null = sheet === null ? null : { fields: sketch.fields, sheet, units, labels: state.labels, field: state.field, shown: sketch.fields.constraints.filter((c) => state.marks || picked.has(c.id) || c.of.some((id) => id === near || picked.has(id))), near, covered };
+  const plan: Plan | null = sheet === null ? null : { fields: sketch.fields, sheet, units, labels: state.labels, field: state.field, shown: sketch.fields.constraints.filter((c) => state.marks || picked.has(c.id) || c.of.some((id) => id === near || picked.has(id))), near, covered, behind };
   const laid = plan === null ? null : layOut(plan, all);
   // What the page lays over the sheet: a number or a mark under it could not be read.
   useLayoutEffect(() => {

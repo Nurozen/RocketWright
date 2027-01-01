@@ -34,6 +34,7 @@ import { axesOf, framePose, isFlat, SHEET, sheetOf, toPart, type SketchFrame } f
 import { extent, geometryOf } from "./sketch/geom.ts";
 import type { P2, SketchFields } from "./sketch/model.ts";
 import { PlanePicker } from "./sketch/PlanePicker.tsx";
+import { outlineOn } from "./sketch/onBase.ts";
 import { numbersReach } from "./sketch/paint.ts";
 import { SketchPicks } from "./SketchPicks.tsx";
 import { SketchView } from "./sketch/SketchView.tsx";
@@ -348,13 +349,27 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const cameFrom = useRef<PreviewLook["pose"]>(undefined);
   const atRef = useRef(at);
   atRef.current = at;
+  /** What is seen of the part behind it: no dimension is drawn along an edge of that. */
+  const behind = useMemo(() => (!drawing || at === null || model === null ? undefined : outlineOn(model.bodies, at)), [drawing, at, model]);
+  const behindRef = useRef(behind);
+  behindRef.current = behind;
   /** What is drawn by now, for the view to take in; false with no sketch open. */
   const takeIn = useCallback((): boolean => {
     const s = store.getState().parts.sketch;
     if (s?.fields == null) return false;
-    around.current = aroundSketch(atRef.current ?? SHEET, s.fields, atRef.current === null ? null : (sceneRef.current?.scene.box ?? null)) ?? "whole";
+    const on = atRef.current ?? SHEET;
+    const box = sceneRef.current?.scene.box ?? null;
+    around.current = aroundSketch(on, s.fields, atRef.current === null ? null : box) ?? "whole";
+    const view = viewRef.current;
+    if (view === null) return true;
+    // With its numbers, which keep their size on the canvas: they are in sight, and the cube does not stand on them.
+    const drawn = Array.isArray(around.current) ? around.current : cornersOf(box ?? new THREE.Box3());
+    const { w, h } = view.pickCamera();
+    const plan = { fields: s.fields, units: store.getState().ui.units, labels: ui.sketch.get().labels, behind: behindRef.current };
+    const reach = numbersReach(plan, geometryOf(s.fields, null), drawn.map((p) => onSketch(on, p)), [w * (FIT.x1 - FIT.x0), h * (FIT.y1 - FIT.y0)]);
+    if (reach.length > 0) around.current = [...drawn, ...reach.map((p) => worldOf(toPart(on, p)))];
     return true;
-  }, [store]);
+  }, [store, ui]);
   const square = useCallback(() => {
     if (takeIn()) ui.aim(framePose(atRef.current ?? SHEET));
   }, [ui, takeIn]);
@@ -413,17 +428,9 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
 
   const fit = useCallback(() => {
     const view = viewRef.current;
-    if (takeIn() && view !== null) {
-      const fields = store.getState().parts.sketch!.fields!;
-      const on = atRef.current ?? SHEET;
-      const drawn = Array.isArray(around.current) ? around.current : cornersOf(sceneRef.current?.scene.box ?? new THREE.Box3());
-      const { w, h } = view.pickCamera();
-      const reach = numbersReach(fields, geometryOf(fields, null), store.getState().ui.units, ui.sketch.get().labels, drawn.map((p) => onSketch(on, p)), [w * (FIT.x1 - FIT.x0), h * (FIT.y1 - FIT.y0)]);
-      if (reach.length > 0) around.current = [...drawn, ...reach.map((p) => worldOf(toPart(on, p)))];
-      view.setLook(lookOf(ui, around.current));
-    }
+    if (takeIn()) view?.setLook(lookOf(ui, around.current));
     view?.fitView();
-  }, [ui, store, takeIn]);
+  }, [ui, takeIn]);
 
   // A part that was whole in the view and has grown out of it is fitted again, from where it is looked at. One that
   // the person is close to, or is trying sizes on, stays as they have it.
@@ -508,7 +515,7 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
     <div className="rw-part-view" data-testid="parts.view" data-state={state} data-part={entry.id} data-backend={backend} data-showing={dialog !== null && !dialog.stale ? (!dialog.preview || (dialog.result ?? dialog.would) === null ? "before" : dialog.result !== null ? "preview" : "would") : sketch !== null ? (sketch.base === null ? "whole" : "before") : bar === null ? "whole" : rolled?.after === bar ? "rolled" : "rolling"} data-sketch={sketch === null ? undefined : drawing ? "drawing" : "placing"} data-section={section.on ? section.axis : "off"} data-section-at={section.on && drawn !== null ? cutAt.toFixed(3) : undefined} aria-busy={state === "loading" || state === "building"}>
       <div className="rw-part-view__stage" ref={hostRef} data-stale={dialog === null && sketch === null && onScreen && (state === "building" || state === "loading") ? "true" : undefined}>
         <canvas ref={canvasRef} className="rw-part-view__canvas" tabIndex={0} role="application" aria-roledescription="3D view" aria-label={`${entry.name}${count === null ? "" : `, ${bodyCount(count)}`}. ${drawing ? "Arrow keys move the drawing point, Enter clicks there." : "Arrow keys step through its faces and edges, Enter picks."}`} />
-        {drawing && !waiting && <SketchView store={store} ui={ui.sketch} sketch={sketch as typeof sketch & { fields: SketchFields }} view={viewRef} host={hostRef} at={at} base={sketch.base === null ? null : model} onFit={square} frame={basis} />}
+        {drawing && !waiting && <SketchView store={store} ui={ui.sketch} sketch={sketch as typeof sketch & { fields: SketchFields }} view={viewRef} host={hostRef} at={at} base={sketch.base === null ? null : model} behind={behind} onFit={square} frame={basis} />}
         {waiting && <PlaneWait />}
         {!drawing && <PartPicking store={store} ui={ui} entry={entry} doc={doc} model={backend === "none" ? null : model} view={viewRef} host={hostRef} frame={basis} agent={agent} yours={yours} actions={{ fit }} />}
         {dialog !== null && !dialog.stale && doc !== null && backend !== "none" && <SketchPicks store={store} dialog={dialog} doc={doc} above={doc.features.slice(0, dialog.feature === null ? (bar === null ? undefined : doc.features.findIndex((f) => f.id === bar) + 1) : doc.features.findIndex((f) => f.id === dialog.feature))} view={viewRef} frame={basis} onReveal={reveal} />}
