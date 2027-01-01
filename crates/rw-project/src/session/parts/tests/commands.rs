@@ -1746,3 +1746,41 @@ fn what_is_nested_too_deep_is_refused() {
     }
     Session::open(d.path(), SessionOptions::read_only()).unwrap();
 }
+
+/// What a caller called an item is that item for the rest of the call, also
+/// when another one has got that name as its id.
+#[test]
+fn a_sketch_can_be_given_again_by_the_names_it_was_drawn_with() {
+    let (_d, _, mut s) = project("pt-again", &[]);
+    let sketch = |radius: u32| {
+        json!([
+            { "id": "p3", "type": "point", "at": [0, 0] },
+            { "id": "p2", "type": "point", "at": [10, 0] },
+            { "id": "c", "type": "circle", "center": "p3", "radius": radius }
+        ])
+    };
+    let add = json!([
+        { "op": "create_part", "name": "Plate" },
+        { "op": "add_feature", "name": "S", "feature": {
+            "kind": "sketch", "on": { "plane": "xy" }, "entities": sketch(4) } }
+    ]);
+    done(&mut s, "one", add.clone());
+    let first = get(&mut s, "one").features[0].fields["entities"].clone();
+
+    let mut both = add.as_array().unwrap().clone();
+    both.push(json!({ "op": "change_feature", "feature": "S", "set": { "entities": sketch(5) } }));
+    done(&mut s, "two", both.clone().into());
+    let mut want = first;
+    want[2]["radius"] = json!(5);
+    assert_eq!(get(&mut s, "two").features[0].fields["entities"], want);
+
+    // The same name again is not another item.
+    both[2] = json!({ "op": "edit_sketch", "feature": "S", "entities": [
+        { "id": "c", "type": "circle", "center": "p2", "radius": 1 }] });
+    let out = edit(&mut s, "three", both.clone().into());
+    let why = out.refused.unwrap().messages.join("; ");
+    assert!(why.contains("has an item `c` already"), "{why}");
+    // Unless the first one goes.
+    both[2]["remove"] = json!(["c"]);
+    done(&mut s, "three", both.into());
+}
