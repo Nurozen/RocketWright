@@ -51,6 +51,8 @@ pub struct History {
     pub rounded: BTreeMap<u64, BTreeMap<String, Option<String>>>,
     /// For each loft: the document's sketches it goes through, in order.
     pub sections: BTreeMap<u64, Vec<String>>,
+    /// The parts of a turn whose start the kernel calls their end.
+    pub backwards: BTreeSet<u64>,
     /// For the name of a face that several bodies have: the body that had it
     /// when no other did. A reference stored then is to the face there. None
     /// for a face that was cut in two: neither side is the whole of it.
@@ -159,6 +161,8 @@ impl History {
                     Role::Other(text) if text.contains('(') || text.starts_with("edge:") => {
                         return None;
                     }
+                    Role::Start if self.backwards.contains(&feature.0) => format!("{id}:end"),
+                    Role::End if self.backwards.contains(&feature.0) => format!("{id}:start"),
                     _ => {
                         let plain = FaceName {
                             base: f.base.clone(),

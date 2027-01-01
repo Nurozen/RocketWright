@@ -587,6 +587,9 @@ impl Builder<'_> {
         if f.choice("of") == "features" {
             self.reach_copies(f, &plan.spread)?;
         }
+        if plan.backwards {
+            self.history.backwards.insert(f.number);
+        }
         if let Some(s) = plan.sections {
             self.history.sections.insert(f.number, s);
         }

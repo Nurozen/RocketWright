@@ -83,6 +83,8 @@ pub struct Plan {
     /// For a pattern or mirror, and for a transform: where it can put what it
     /// repeats or moves, one after the other.
     pub spread: Vec<Spread>,
+    /// For a part of a turn: the kernel starts it at its end.
+    pub backwards: bool,
 }
 
 /// A cut through everything as the kernel has it, a cut of a length. That is as far
@@ -158,6 +160,7 @@ impl Plan {
             blend: None,
             through: None,
             spread: Vec::new(),
+            backwards: false,
         }
     }
 }
@@ -518,6 +521,13 @@ fn revolve(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
     } else {
         to
     };
+    // What is called its start is the end at the sketch, or the first of the two
+    // about the axis: changing its side or its direction leaves the names where
+    // they are.
+    let first = match f.choice("extent") {
+        "symmetric" => from,
+        _ => 0.0,
+    };
     let on = turn_about(&frame, line, start);
     let under = f.helper(0);
     let mut plan = Plan::new(FeatureKind::Revolve {
@@ -539,6 +549,7 @@ fn revolve(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         to: None,
         to_ref: None,
     });
+    plan.backwards = start != first;
     plan.helpers.push((
         under,
         FeatureKind::Sketch {

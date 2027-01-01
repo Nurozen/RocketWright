@@ -635,3 +635,51 @@ fn a_plug_that_is_kept_keeps_its_faces() {
         assert_eq!(failure(&b, "f9").code, Code::ReferenceLost);
     });
 }
+
+// ---- what a name says stays true -----------------------------------------------------
+
+fn middle_of(b: &Built, face: &str) -> [f64; 3] {
+    let all = b.named().unwrap();
+    let it = all.iter().find(|n| n.name == face);
+    it.unwrap_or_else(|| panic!("no {face}")).at.unwrap()
+}
+
+/// A quarter of a ring: a rectangle turned about the x axis.
+fn bent(y: [f64; 2], more: &str) -> Vec<String> {
+    vec![
+        rect("f1", XY, [0.0, y[0], 10.0, y[1]]),
+        feature(
+            "f2",
+            "revolve",
+            &format!(
+                "profiles = {{ sketch = \"f1\", pick = \"material\" }}\naxis = {{ axis = \"x\" }}\nangle = \"90 deg\"\n{more}"
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn a_turn_starts_at_its_sketch_whichever_way_it_goes() {
+    deep(|| {
+        for y in [[10.0, 20.0], [-20.0, -10.0]] {
+            for flip in [false, true] {
+                let b = sound(&doc(&bent(
+                    y,
+                    &format!("extent = \"partial\"\nflip = {flip}"),
+                )));
+                let [_, at, height] = middle_of(&b, "f2:start");
+                assert!(height.abs() < 1e-3, "{y:?} {flip}: {height}");
+                // Forward about x is from y to z.
+                let way = if flip { -at } else { at };
+                let [_, at, height] = middle_of(&b, "f2:end");
+                assert!(at.abs() < 1e-3 && height * way > 0.0, "{y:?} {flip}");
+            }
+            // Half of it lies on either side, and the start is the one behind.
+            let b = sound(&doc(&bent(y, "extent = \"symmetric\"")));
+            let [_, at, height] = middle_of(&b, "f2:start");
+            assert!((at + height).abs() < 1e-3, "{y:?}: {at} {height}");
+            let [_, at, height] = middle_of(&b, "f2:end");
+            assert!((at - height).abs() < 1e-3, "{y:?}: {at} {height}");
+        }
+    });
+}
