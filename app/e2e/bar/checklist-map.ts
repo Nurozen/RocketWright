@@ -18,7 +18,8 @@ export type ChecklistStep = (typeof CHECKLIST_STEPS)[number];
 
 export interface ChecklistMap {
   about: string;
-  items: { item: string; step: ChecklistStep; last_control: string }[];
+  /** `spec`: the one of `app/e2e` that holds the item with the real CAD worker. */
+  items: { item: string; step: ChecklistStep; spec: string; last_control: string }[];
   /** Controls an earlier phase adds to what an item covers once they exist; the item's owner stays. */
   added_later: { item: string; step: string; control: string }[];
 }
@@ -30,6 +31,11 @@ export function checklistItems(markdown: string = readFileSync(CHECKLIST_PATH, "
 
 export function loadChecklistMap(path = CHECKLIST_MAP_PATH): ChecklistMap {
   return JSON.parse(readFileSync(path, "utf8")) as ChecklistMap;
+}
+
+/** The items a spec says it holds: each by itself, or the first and the last of some. */
+export function itemsNamed(text: string): string[] {
+  return [...text.matchAll(/\bK(\d{2})(?: to K(\d{2}))?\b/g)].flatMap(([, from, to]) => Array.from({ length: Number(to ?? from) - Number(from) + 1 }, (_, i) => `K${String(Number(from) + i).padStart(2, "0")}`));
 }
 
 /** What is wrong with a map, one line each; empty when every item has one owner. */
