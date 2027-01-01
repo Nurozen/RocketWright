@@ -180,7 +180,7 @@ pub fn plan(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
         Kind::Chamfer => chamfer(f, scene).map(Some),
         Kind::LinearPattern => linear(f, scene),
         Kind::CircularPattern => circular(f, scene),
-        Kind::Mirror => mirror(f, scene).map(Some),
+        Kind::Mirror => mirror(f, scene),
         Kind::Boolean => boolean(f, scene).map(Some),
         Kind::Shell => shaping::shell(f, scene).map(Some),
         Kind::Sweep => shaping::sweep(f, scene).map(Some),
@@ -827,25 +827,33 @@ struct Repeated {
     join: bool,
 }
 
-fn repeated(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Repeated, Fault> {
+/// `None` when everything it would repeat left nothing in the model.
+fn repeated(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Repeated>, Fault> {
     if f.choice("of") == "bodies" {
-        return Ok(Repeated {
+        return Ok(Some(Repeated {
             features: Vec::new(),
             bodies: body_names(f.feature.references("bodies"), scene)?,
             join: f.flag("join"),
-        });
+        }));
     }
     let mut features = Vec::new();
     for r in f.feature.references("features") {
         let n = feature_number(&r.name)
             .ok_or_else(|| Fault::input(format!("`{}` is not a feature", r.name)))?;
-        features.push(FeatureId(n));
+        if scene.made.no_solid(&r.name) {
+            let what = format!("`{}` makes no solid that could be repeated", r.name);
+            return Err(Fault::input(what));
+        }
+        // The kernel has never heard of it.
+        if !scene.made.idle.contains(&r.name) {
+            features.push(FeatureId(n));
+        }
     }
-    Ok(Repeated {
+    Ok((!features.is_empty()).then(|| Repeated {
         features,
         bodies: Vec::new(),
         join: false,
-    })
+    }))
 }
 
 /// The number in a feature's id, which is the kernel's number for it.
@@ -893,7 +901,9 @@ fn check_count(n: f64) -> Result<(), Fault> {
 }
 
 fn linear(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
-    let what = repeated(f, scene)?;
+    let Some(what) = repeated(f, scene)? else {
+        return Ok(None);
+    };
     let way = |field: &str, flip: &str| -> Result<V3, Fault> {
         let d = scene.axis(f.reference(field)?)?.along;
         Ok(if f.flag(flip) { neg(d) } else { d })
@@ -963,7 +973,9 @@ fn linear(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
 }
 
 fn circular(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
-    let what = repeated(f, scene)?;
+    let Some(what) = repeated(f, scene)? else {
+        return Ok(None);
+    };
     let line = scene.axis(f.reference("axis")?)?;
     let n = f.number("count");
     check_count(n)?;
@@ -1008,8 +1020,10 @@ fn circular(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
     Ok(Some(plan))
 }
 
-fn mirror(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
-    let what = repeated(f, scene)?;
+fn mirror(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Option<Plan>, Fault> {
+    let Some(what) = repeated(f, scene)? else {
+        return Ok(None);
+    };
     let plane = scene.plane(f.reference("plane")?)?;
     let mut plan = Plan::new(FeatureKind::Mirror {
         features: what.features,
@@ -1019,7 +1033,7 @@ fn mirror(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault> {
         placements: Vec::new(),
     });
     plan.copies = Some(Copies::Row);
-    Ok(plan)
+    Ok(Some(plan))
 }
 
 /// The solids of everything in `list` that is no body of this part, as what comes

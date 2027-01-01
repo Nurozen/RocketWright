@@ -1,7 +1,7 @@
 //! What a reference stands for in space: a plane, a line, a position, a
 //! frame, or something seen in a sketch's plane.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rw_model::PartFrame;
 use rw_part::document::{RefKind, Reference};
@@ -46,6 +46,20 @@ pub struct Made {
     pub frames: BTreeMap<String, Frame>,
     /// Each sketch with the plane it lies on.
     pub drawings: BTreeMap<String, (Frame, Drawing)>,
+    /// The features of solids that had nothing to do: a pattern of one, a thread
+    /// that is only told of.
+    pub idle: BTreeSet<String>,
+}
+
+impl Made {
+    /// Whether the feature `id` is one of those that make no solid.
+    pub fn no_solid(&self, id: &str) -> bool {
+        self.planes.contains_key(id)
+            || self.axes.contains_key(id)
+            || self.points.contains_key(id)
+            || self.frames.contains_key(id)
+            || self.drawings.contains_key(id)
+    }
 }
 
 /// The model as it is when a feature looks at it.

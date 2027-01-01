@@ -316,8 +316,9 @@ impl Builder<'_> {
             }
             Kind::Thread => {
                 let (plan, report) = finishing::thread(&fields, &self.scene())?;
-                if let Some(plan) = plan {
-                    self.solid(&fields, plan)?;
+                match plan {
+                    Some(plan) => self.solid(&fields, plan)?,
+                    None => drop(self.made.idle.insert(f.id.clone())),
                 }
                 self.threads.insert(f.id.clone(), report);
                 Ok(())
@@ -325,7 +326,10 @@ impl Builder<'_> {
             Kind::VariableFillet if let Some(e) = self.halfway(&fields) => Err(e),
             _ => match solids::plan(&fields, &self.scene())? {
                 Some(plan) => self.solid(&fields, plan),
-                None => Ok(()),
+                None => {
+                    self.made.idle.insert(f.id.clone());
+                    Ok(())
+                }
             },
         }
     }
