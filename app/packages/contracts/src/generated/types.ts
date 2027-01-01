@@ -6293,7 +6293,9 @@ export interface PartStepFeature {
 
 /**
  * The part after an edit, cut open where the edit changed it. What it changed
- * is orange, unless that is most of the part.
+ * is teal, unless that is most of the part. A part that would stand in a narrow
+ * column lies on its side, and of a long one there may be only the piece that
+ * changed: `camera` says how it is seen.
  */
 export interface PartStepPicture {
   /**

@@ -150,6 +150,26 @@ pub struct SceneRequest {
     pub items: Vec<SceneItem>,
     #[serde(default, skip_serializing_if = "PictureLook::is_studio")]
     pub look: PictureLook,
+    #[serde(default, skip_serializing_if = "ScenePaper::is_white")]
+    pub paper: ScenePaper,
+}
+
+/// What a picture is drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenePaper {
+    #[default]
+    White,
+    /// The app's own ground, as a drawing of the cut: all that is cut is of one
+    /// grey with a light outline, and what is behind it is faint, so that what
+    /// is marked stands out.
+    Dark,
+}
+
+impl ScenePaper {
+    pub fn is_white(&self) -> bool {
+        *self == ScenePaper::White
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

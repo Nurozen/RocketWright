@@ -27,7 +27,7 @@ Lecturn part_edit is rw_part_edit.
    Either all of it is written or nothing.
 4. **Look.** Read the reply: `summary` first, then the bodies before and
    after, and the picture that comes with it: the part cut open where the edit
-   changed it, what changed in orange. part_names shows what faces and edges
+   changed it, what changed in teal. part_names shows what faces and edges
    there are and where. part_render draws the part larger, whole or from another
    side; `visual.section` and `visual.camera` of the reply give it the same cut.
 5. **Check.** part_measure for the sizes that matter to the person: a wall, a

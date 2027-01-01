@@ -686,15 +686,23 @@ the STEP kernel's statics under the worker thread.
   that shine to one side or all round (`draw3d/night.rs`), and the light given
   off is blurred over the picture. As in the app's `night.ts` no lamp casts a
   shadow and the strengths are set by eye; the two pictures are alike, not equal.
-- A written `part_edit` answers with a picture too (`visual`, not for the app's
-  own edits, which it draws itself): the part cut through a face the step made or
-  changed (`session/parts/step_picture.rs` chooses the plane), 600 by 168 px, in
-  `renders/steps/`. It is drawn after the commit, outside the session's lock, from
-  the meshes the build left; it builds nothing and its failure fails nothing. It
-  costs 70 to 100 ms of processor time on the electronics sled (release speed, a
-  loaded M-series laptop), most of it in the rasterizer.
   The part is built outside the session's lock when its meshes are not at hand.
   With no worker its row's box is drawn, marked, and `notes` says so.
+- A written `part_edit` answers with a picture too (`visual`, not for the app's
+  own edits, which it draws itself): the part cut through a face the step made
+  or changed, in `renders/steps/`. `session/parts/step_picture.rs` chooses the
+  plane (the one through the middle that shows the most, when most of the part
+  is new) and the frame: 640 px wide and 112 to 224 high, twice what the step
+  card shows, as high as the part needs. A part that would stand in a narrow
+  column lies down, and one too thin to see, or what changed in it, is taken
+  from nearer by. It is drawn on the app's dark ground (`ScenePaper::Dark`): the
+  cut in the grey of the viewport's cut rocket with a light outline, what is
+  behind it faint, and what the step made or changed in the accent, lighter. The
+  card shows it on the same ground, `#171c20`, which both files name. It is
+  drawn after the commit, outside the session's lock, from the meshes the build
+  left; it builds nothing and its failure fails nothing. It costs 70 to 100 ms
+  of processor time on the electronics sled (release speed, a loaded M-series
+  laptop), most of it in the rasterizer.
 - Pictures of the rocket with custom parts in it, or cut, or with something
   hidden or clear (`render`), go the same way (`session/parts/rocket.rs`). The
   other components are meshed by `rw-solid` one at a time, so that one that

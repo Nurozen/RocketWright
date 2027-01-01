@@ -9788,7 +9788,7 @@
         "section",
         "camera"
       ],
-      "description": "The part after an edit, cut open where the edit changed it. What it changed\nis orange, unless that is most of the part."
+      "description": "The part after an edit, cut open where the edit changed it. What it changed\nis teal, unless that is most of the part. A part that would stand in a narrow\ncolumn lies on its side, and of a long one there may be only the piece that\nchanged: `camera` says how it is seen."
     },
     "SectionCut": {
       "type": "object",
