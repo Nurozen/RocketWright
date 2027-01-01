@@ -18,8 +18,12 @@ time, so a file outlives any one kernel.
   default is what a missing one means, and must never change.
 - **One text per document.** Fixed key order, one spelling for a unit, one line
   for each sketch item and reference. `rw fmt` and every edit write that text,
-  so a changed number is one changed line. Comments stay beside what they were
-  written on; comments inside `[features.record]` do not.
+  so a changed number is one changed line. Comments stay with what they were
+  written on: a feature or sketch item by its id, a reference by what it names,
+  a look through `PartDoc::paint` (change `appearances` in no other way). What
+  was written inside something that gets one line, such as a
+  `[[features.entities]]` table, goes over that line. Only comments inside
+  `[features.record]` are not kept.
 - **Ids are given once.** `f3`, `l12`: letters and a number from the document's
   `next_id`, which only rises. Persistent names of faces are made from ids, so
   an id used again would silently mean another face. Ids of sketch items are one

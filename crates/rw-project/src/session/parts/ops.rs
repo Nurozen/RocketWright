@@ -376,16 +376,8 @@ impl Session {
         let mut given = look.clone();
         given.insert("on".to_owned(), on);
         let new = appearance_from_json(&given.into()).map_err(|ds| Wrong::of(&ds))?;
-        let named = |r: &rw_part::document::Reference| {
-            new.on.iter().any(|n| n.kind == r.kind && n.name == r.name)
-        };
-        for a in &mut d.doc.appearances {
-            a.on.retain(|r| !named(r));
-        }
-        d.doc.appearances.retain(|a| !a.on.is_empty());
-        if !look.is_empty() {
-            d.doc.appearances.push(new);
-        }
+        let on = new.on.clone();
+        d.doc.paint(&on, (!look.is_empty()).then_some(new));
         Ok(())
     }
 

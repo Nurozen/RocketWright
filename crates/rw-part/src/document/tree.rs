@@ -43,6 +43,16 @@ impl Note {
     pub fn is_empty(&self) -> bool {
         *self == Note::default()
     }
+
+    /// Takes in what was said of the same thing at another place.
+    pub fn join(&mut self, other: Note) {
+        self.before.extend(other.before);
+        match self.after {
+            None => self.after = other.after,
+            Some(_) => self.before.extend(other.after),
+        }
+        self.end.extend(other.end);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,11 +178,19 @@ pub(crate) fn from_toml(src: &str) -> Result<Node, toml_edit::TomlError> {
 
 /// Moves comments of places the writer has no line for to where they will be
 /// found again: what opens the file stays at its top, whichever key it was
-/// written over, and what stands over a whole list goes with its first item.
+/// written over, what stands over a whole list goes with its first item, and
+/// what is written inside a thing that gets one line goes over that line.
 fn settle_comments(doc: &mut Node) {
     let Val::Table(entries) = &mut doc.val else {
         return;
     };
+    for list in entries.iter_mut() {
+        if let ("features" | "appearances", Val::List(items)) =
+            (list.key.as_str(), &mut list.node.val)
+        {
+            items.iter_mut().for_each(one_line_each);
+        }
+    }
     let mut lost = Vec::new();
     for e in entries.iter_mut() {
         let note = match &e.node.val {
@@ -225,6 +243,32 @@ fn gather(node: &mut Node, out: &mut Vec<String>) {
         _ => {}
     }
     out.extend(note.end);
+}
+
+/// The fields of a feature or look are written on one line, or on one for each
+/// table of a list, in whichever form the file has them. A record is not ours.
+fn one_line_each(item: &mut Node) {
+    let Val::Table(fields) = &mut item.val else {
+        return;
+    };
+    for f in fields.iter_mut().filter(|f| f.key != "record") {
+        match &mut f.node.val {
+            Val::Table(_) => fold(&mut f.node),
+            Val::List(items) => (items.iter_mut())
+                .filter(|n| matches!(n.val, Val::Table(_)))
+                .for_each(fold),
+            _ => {}
+        }
+    }
+}
+
+/// Puts the comments under a table before it, after its own.
+fn fold(node: &mut Node) {
+    let after = node.note.after.take();
+    let mut all = Vec::new();
+    gather(node, &mut all);
+    node.note.before = all;
+    node.note.after = after;
 }
 
 /// The comment lines of a stretch between tokens, with blank lines between

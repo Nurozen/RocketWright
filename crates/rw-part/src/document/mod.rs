@@ -282,6 +282,54 @@ impl PartDoc {
         self.next_id = self.next_id.max(used + 1);
     }
 
+    /// Gives what `on` names the look `look`, or none. What had another look
+    /// loses it, and a look that is on nothing any more goes. Its comments go
+    /// too, or to the look that takes its place.
+    pub fn paint(&mut self, on: &[Reference], look: Option<Appearance>) {
+        let named = |r: &Reference| on.iter().any(|n| n.kind == r.kind && n.name == r.name);
+        let mut comments = std::mem::take(&mut self.comments);
+        let put = |comments: &mut Comments, notes: Comments, i: usize| {
+            for (at, note) in notes {
+                let place = format!("/appearances/{i}{at}");
+                comments.entry(place).or_default().join(note);
+            }
+        };
+        let mut replaced = Comments::new();
+        let mut kept: Vec<Appearance> = Vec::new();
+        let mut moved = Comments::new();
+        for (i, mut a) in std::mem::take(&mut self.appearances)
+            .into_iter()
+            .enumerate()
+        {
+            let head = format!("/appearances/{i}");
+            let notes: Comments = comments
+                .iter()
+                .filter_map(|(at, note)| {
+                    let rest = at.strip_prefix(&head)?;
+                    (rest.is_empty() || rest.starts_with('/'))
+                        .then(|| (rest.to_owned(), note.clone()))
+                })
+                .collect();
+            a.on.retain(|r| !named(r));
+            if a.on.is_empty() {
+                for (at, note) in notes {
+                    replaced.entry(at).or_default().join(note);
+                }
+            } else {
+                put(&mut moved, notes, kept.len());
+                kept.push(a);
+            }
+        }
+        if let Some(look) = look {
+            put(&mut moved, replaced, kept.len());
+            kept.push(look);
+        }
+        comments.retain(|at, _| !at.starts_with("/appearances/"));
+        comments.extend(moved);
+        self.comments = comments;
+        self.appearances = kept;
+    }
+
     /// A name no feature has: `Fillet`, then `Fillet 2`, and so on.
     #[must_use]
     pub fn free_name(&self, base: &str) -> String {
