@@ -325,10 +325,32 @@ describe("a sketch", () => {
     expect(sheet().tool).toBe("constrain:perpendicular");
     await key("Escape");
     expect(sheet().tool).toBe("select");
+    // The origin can be the first of the two.
+    await click(q("sketch.constrain.midpoint"));
+    await put([0, 0]);
+    expect(sheet().picks).toHaveLength(1);
+    await put([27, 10]);
+    expect(drawn().constraints.at(-1)).toMatchObject({ type: "midpoint", of: ["p1", "l6"] });
+    await key("Escape");
     // With more or other things than it takes, it begins again.
     await put([15, 0]);
     await click(q("sketch.constrain.concentric"));
     expect(sheet()).toMatchObject({ tool: "constrain:concentric", picks: [] });
+  });
+
+  it("fits the view to what is drawn by now", async () => {
+    await open();
+    await edit("f6");
+    const wide = () => Math.max(...canvas.look!.around!.map(([x]) => x));
+    const before = wide();
+    await key("l");
+    await put([0, 0]);
+    await put([90, 0]);
+    await key("Escape");
+    expect(wide()).toBe(before);
+    await key("f");
+    expect(wide()).toBeGreaterThan(before * 2);
+    expect(canvas.fits).toBe(1);
   });
 
   it("K07: what a click would be held to is lit and named by the pointer before the click, and Shift leaves it out", async () => {

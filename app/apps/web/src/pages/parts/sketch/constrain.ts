@@ -51,7 +51,8 @@ const fits = (g: Geo, takes: Takes): boolean => {
  * in: `of` when they are what it takes, `more` when it wants another.
  */
 export function fitting(kind: ConstraintKind, picked: readonly Geo[]): { of: string[] } | { more: true } | null {
-  if (picked.some((g) => g.builtIn === true) && (kind.type === "fix" || picked.every((g) => g.builtIn === true))) return null;
+  const own = picked.filter((g) => g.builtIn === true).length;
+  if (own > 0 && kind.type === "fix") return null;
   let more = false;
   for (const want of kind.on) {
     if (picked.length > want.length) continue;
@@ -62,8 +63,9 @@ export function fitting(kind: ConstraintKind, picked: readonly Geo[]): { of: str
       if (i !== -1) of.push(left.splice(i, 1)[0]!.id);
     }
     if (left.length > 0) continue;
-    if (of.length === want.length) return { of };
-    more = true;
+    // Nothing is said of the origin and the axes alone; the other thing can still be picked after them.
+    if (of.length < want.length) more = true;
+    else if (own < picked.length) return { of };
   }
   return more ? { more } : null;
 }

@@ -293,13 +293,16 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   const cameFrom = useRef<PreviewLook["pose"]>(undefined);
   const atRef = useRef(at);
   atRef.current = at;
-  const square = useCallback(() => {
+  /** What is drawn by now, for the view to take in; false with no sketch open. */
+  const takeIn = useCallback((): boolean => {
     const s = store.getState().parts.sketch;
-    if (s?.fields == null) return;
-    const to = atRef.current ?? SHEET;
-    around.current = aroundSketch(to, s.fields, atRef.current === null ? null : (sceneRef.current?.scene.box ?? null)) ?? "whole";
-    ui.aim(framePose(to));
-  }, [store, ui]);
+    if (s?.fields == null) return false;
+    around.current = aroundSketch(atRef.current ?? SHEET, s.fields, atRef.current === null ? null : (sceneRef.current?.scene.box ?? null)) ?? "whole";
+    return true;
+  }, [store]);
+  const square = useCallback(() => {
+    if (takeIn()) ui.aim(framePose(atRef.current ?? SHEET));
+  }, [ui, takeIn]);
   const lies = at === null ? "" : [at.origin, at.x, at.z].map((v) => v.toArray().map((n) => n.toFixed(4)).join()).join(" ");
   useEffect(() => {
     if (!drawing || waiting) return;
@@ -354,8 +357,9 @@ export function PartView({ store, httpBase, projectId, entry, doc, docError, ui,
   );
 
   const fit = useCallback(() => {
+    if (takeIn()) viewRef.current?.setLook(lookOf(ui, around.current));
     viewRef.current?.fitView();
-  }, []);
+  }, [ui, takeIn]);
   const latest = useRef(model);
   latest.current = model;
   useEffect(() => {

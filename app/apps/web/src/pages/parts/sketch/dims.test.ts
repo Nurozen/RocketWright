@@ -56,6 +56,11 @@ describe("constraints", () => {
     expect(fit("parallel", sides[0])).toEqual({ more: true });
     expect(fit("coincident", sides[0], m)).toEqual({ of: [m, sides[0]] });
     expect(fit("concentric", sides[0])).toBeNull();
+    // The origin and the axes stay where they are, so something else has to be held to them, whichever is picked first.
+    expect(fit("midpoint", "origin")).toEqual({ more: true });
+    expect(fit("midpoint", "origin", sides[0])).toEqual({ of: ["origin", sides[0]] });
+    expect(fit("coincident", "origin", "x_axis")).toBeNull();
+    expect(fit("fix", "origin")).toBeNull();
     expect(fit("tangent", circle, sides[0])).toEqual({ of: expect.arrayContaining([circle, sides[0]]) });
   });
   it("and what they are said of go by what a person calls them", () => {
