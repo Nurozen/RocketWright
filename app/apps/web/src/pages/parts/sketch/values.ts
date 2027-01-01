@@ -1,6 +1,6 @@
 /** A size as a person types it and as the document writes it. */
 import type { Units } from "../../../state/types.ts";
-import { displayUnit, parseLiteral, toSource } from "../../../ui/fields/units.ts";
+import { displayUnit, parseLiteral } from "../../../ui/fields/units.ts";
 import { withParams, wordsIn } from "../paramNames.ts";
 import { angleText, lengthText } from "../partUnits.ts";
 
@@ -17,7 +17,8 @@ export function sizeText(typed: string, kind: SizeKind, units: Units, params: re
   const n = text.startsWith("=") ? null : parseLiteral(text);
   if (n !== null) {
     if (n < 0 || (n === 0 && kind === "length")) return { why: "It has to be more than zero." };
-    return { value: /^[-+\d.eE]+$/.test(text) ? String(toSource(n, kind, units)) : text };
+    // To the last digit that was typed: a size is as long as it is said to be.
+    return { value: /^[-+\d.eE]+$/.test(text) ? `${text.replace(/^\+/, "")} ${kind === "length" ? units : "deg"}` : text };
   }
   const known = new Set(params);
   const body = text.replace(/^=\s*/, "");
