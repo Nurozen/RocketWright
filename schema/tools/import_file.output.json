@@ -29,7 +29,7 @@
       "items": {
         "type": "string"
       },
-      "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending."
+      "description": "What the change left undone, in words: custom parts it affects that are\nnot rebuilt yet, so that their numbers read as pending, and files that\nanother program saved in the same moment and that are left as they are."
     },
     "solids": {
       "anyOf": [

@@ -183,16 +183,8 @@ impl Session {
             return Ok(doc);
         }
         let path = rw_part::document::path_of(id);
-        if let Some(ds) = self.external.get(&path) {
-            let mut e = with_hint(
-                err(
-                    ApiErrorCode::InvalidInput,
-                    format!("{path} has errors, so the part cannot be used"),
-                ),
-                "mend the file; project_validate lists what is wrong and where",
-            );
-            e.diagnostics.clone_from(ds);
-            return Err(e);
+        if self.external.contains_key(&path) {
+            return Err(self.has_errors(&path, "the part cannot be used"));
         }
         let known: Vec<String> = self.store.parts().map(|(p, _)| format!("`{p}`")).collect();
         Err(with_hint(
@@ -204,6 +196,13 @@ impl Session {
                 format!("the parts are {}", known.join(", "))
             },
         ))
+    }
+
+    /// [`Session::document`] for a command that writes it: not the last good one
+    /// when somebody is typing in the file.
+    pub(super) fn document_to_edit(&self, id: &str) -> Result<&PartDoc, ApiError> {
+        self.refuse_unread(&[(rw_part::document::path_of(id), None)])?;
+        self.document(id)
     }
 
     /// The kernel's answer to `call`. The same question has the same answer.

@@ -102,12 +102,21 @@ file is a single rename and does not use any of this. Order:
   itself is **left as it is**. The step records the committed text, and the
   next look at the disk (`catch_up`, the watcher, or the next open) records
   the outside text as an external edit after it. "Expected" is the text the
-  session knows, so an edit it has not seen yet counts as outside text; a
-  file it knows does not parse counts as it is, so a restore can repair it.
+  session knows, so an edit it has not seen yet counts as outside text.
   A target deleted from outside is written again: there is no text to lose.
 - `Session::take_conflicts` returns the copies made by commits and by the
-  open since the last call; each is also a line on stderr. No tool output
-  carries them yet.
+  open since the last call; each is also a line on stderr and one of the
+  commit's `warnings`. A `part_edit` whose own file was left that way answers
+  `applied: false`.
+- **A file the session has seen and not taken in is not written**
+  (`refuse_unread`, for every commit). One that does not parse is refused as
+  `invalid_input`. While one does not parse, `sync` holds back every other
+  changed file too (`held_back`), because half of a checkout is no project; an
+  edit of one of those is a `conflict` until the broken file is mended. Two
+  things may still replace a broken file: a restore, which is how one is
+  repaired, and a commit that writes the part lock, which is made and not typed.
+  Both first copy what was there to `.rw/conflicts/`, since no step has it, and
+  say so in `warnings`.
 - An error after the commit point answers `outcome: "unknown"` and keeps the
   journal; the session finishes it before its next read of the disk or
   commit. Before that point an error leaves nothing behind.

@@ -33,7 +33,8 @@ pub struct MutationOut {
     pub files: Vec<FileChange>,
     pub delta: CheckDelta,
     /// What the change left undone, in words: custom parts it affects that are
-    /// not rebuilt yet, so that their numbers read as pending.
+    /// not rebuilt yet, so that their numbers read as pending, and files that
+    /// another program saved in the same moment and that are left as they are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
     /// For a dry run that asked with `solids`: how custom parts would fit their

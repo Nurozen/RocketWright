@@ -13,6 +13,7 @@ mod fonts;
 mod looks;
 mod mounts;
 mod outlines;
+mod outside;
 mod pictures;
 mod place;
 mod placed;

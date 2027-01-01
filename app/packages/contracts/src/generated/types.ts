@@ -516,7 +516,8 @@ export interface CfdImportOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -3247,7 +3248,8 @@ export interface ImportOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -4062,7 +4064,8 @@ export interface MutationOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -4553,7 +4556,9 @@ export interface PartEditOut {
    */
   summary: string;
   /**
-   * Whether the edit was written. False for a dry run and a refused edit.
+   * Whether the edit was written. False for a dry run, a refused edit, and
+   * one whose file another program saved in the same moment: the file is
+   * left as that program wrote it.
    */
   applied: boolean;
   refused?: PartRefusal | null;
@@ -4610,7 +4615,8 @@ export interface PartEditOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -5132,7 +5138,8 @@ export interface PartImportBodyOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -5643,7 +5650,8 @@ export interface PartPlaceOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**
@@ -7961,7 +7969,8 @@ export interface ThrustcurveFetchOut {
   delta: CheckDelta;
   /**
    * What the change left undone, in words: custom parts it affects that are
-   * not rebuilt yet, so that their numbers read as pending.
+   * not rebuilt yet, so that their numbers read as pending, and files that
+   * another program saved in the same moment and that are left as they are.
    */
   warnings?: string[];
   /**

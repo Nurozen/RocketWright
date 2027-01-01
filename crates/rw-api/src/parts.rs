@@ -764,7 +764,9 @@ pub struct PartEditOut {
     /// The result in a sentence. It opens with the number of bodies when that
     /// changed.
     pub summary: String,
-    /// Whether the edit was written. False for a dry run and a refused edit.
+    /// Whether the edit was written. False for a dry run, a refused edit, and
+    /// one whose file another program saved in the same moment: the file is
+    /// left as that program wrote it.
     pub applied: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<PartRefusal>,

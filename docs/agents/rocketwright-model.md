@@ -719,6 +719,10 @@ examples to start from. The loop, over MCP or with `rw part ...`:
   `candidates` when a name fits nothing or several things. The CLI exits `1`.
   An edit that would leave a feature in error is refused too, unless
   `allow_errors` is true.
+- **A file somebody is editing by hand is left alone.** While `parts/<id>.part.toml`
+  has a mistake in it the edit is an `invalid_input` error, and while another
+  file of the project has one, a part that was also changed by hand is a
+  `conflict`: mend the file named in the hint first.
 - **`expect`** is what you believe the result is: `bodies`, `volume_mm3`,
   `size_mm`, `features`. When it is not so, the edit is refused and says what
   it is instead. Use it for anything you worked out beforehand.

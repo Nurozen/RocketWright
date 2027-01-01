@@ -219,6 +219,9 @@ pub struct Session {
     known: Edition<BTreeMap<String, String>>,
     /// Files on disk that do not parse (kept out of the store), by path.
     external: BTreeMap<String, Vec<Diagnostic>>,
+    /// Files that changed on disk and are not read while one of `external`
+    /// keeps the last good model: what the session has of them is old.
+    held_back: BTreeSet<String>,
     library: Edition<Library>,
     lib_hashes: BTreeMap<String, String>,
     model: EvaluatedModel,
@@ -350,6 +353,18 @@ pub fn locked_error(e: &LockError) -> ApiError {
     }
 }
 
+/// A conflict as the log and the answer of a command say it.
+fn in_words(c: &ConflictCopy) -> String {
+    let kept = c.copy.as_deref().map_or_else(
+        || "a folder is in its place".to_string(),
+        |copy| format!("a copy is in `{copy}`"),
+    );
+    format!(
+        "{} was changed by another program during a commit and is left as that program wrote it ({kept}); the committed text is in the history",
+        c.path
+    )
+}
+
 fn journal_err(e: JournalError) -> ApiError {
     match e {
         JournalError::File(path, e) => io_err(&path, e),
@@ -456,6 +471,7 @@ impl Session {
             store,
             known: Edition::new(known),
             external,
+            held_back: BTreeSet::new(),
             library: Edition::new(library),
             lib_hashes,
             model: placeholder,
@@ -545,14 +561,7 @@ impl Session {
 
     fn note_conflicts(&mut self, conflicts: Vec<ConflictCopy>) {
         for c in &conflicts {
-            let kept = c.copy.as_deref().map_or_else(
-                || "a folder is in its place".to_string(),
-                |copy| format!("a copy is in {copy}"),
-            );
-            eprintln!(
-                "rocketwright: {} was changed by another program during a commit and is left as that program wrote it ({kept}); the committed text is in the history",
-                c.path
-            );
+            eprintln!("rocketwright: {}", in_words(c));
         }
         if !conflicts.is_empty() {
             // The next command looks at the disk, whatever the times say.
@@ -1301,6 +1310,10 @@ impl Session {
         let mut model = self.evaluate(&next, &EvalOptions::default());
         let mut warnings =
             self.settle_parts(&mut next, &mut writes, &mut model, &rules, dry_run)?;
+        // A restore is how a broken file is mended.
+        if rules != parts::PartRules::Restore {
+            self.refuse_unread(&writes)?;
+        }
         let journal = journal || writes.iter().any(|(p, _)| parts::is_part_file(p));
         let files: Vec<FileChange> = writes
             .iter()
@@ -1359,6 +1372,8 @@ impl Session {
             ));
         }
         warnings.extend(self.copy_before_turn(ctx));
+        warnings.extend(self.keep_broken(&writes)?);
+        let met = self.conflicts.len();
         let done = StepWords {
             tool,
             title,
@@ -1400,6 +1415,7 @@ impl Session {
         if writes.iter().any(|(p, _)| p == PART_LOCK) {
             self.lock_on_disk = None;
         }
+        warnings.extend(self.conflicts.iter().skip(met).map(in_words));
         let step_ref = step.as_ref().map(|s| format!("step:{}", s.seq));
         let delta = self.delta(&before, &self.report, step_ref.clone());
         self.emit(SessionEvent {
@@ -1421,6 +1437,61 @@ impl Session {
             solids: None,
             diagnostics: None,
         })
+    }
+
+    /// Refuses to write a file whose text on disk the session has not taken in:
+    /// one that does not parse, or that waits for one that does not. What the
+    /// command was worked out from is not what somebody typed there. The part
+    /// lock is nobody's typing: one that does not parse is made again.
+    fn refuse_unread(&self, writes: &[(String, Option<String>)]) -> Result<(), ApiError> {
+        for (p, _) in writes {
+            if p != PART_LOCK && self.external.contains_key(p) {
+                return Err(self.has_errors(p, "it cannot be changed; nothing is written"));
+            }
+            if self.held_back.contains(p) {
+                let broken: Vec<String> = self.external.keys().map(|b| format!("`{b}`")).collect();
+                let broken = broken.join(", ");
+                return Err(with_hint(
+                    err(
+                        ApiErrorCode::Conflict,
+                        format!(
+                            "`{p}` was changed on disk and is not read yet, because {broken} has errors; nothing is written"
+                        ),
+                    ),
+                    format!(
+                        "mend {broken} first (project_validate lists what is wrong and where), then read the project again"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The error about a file on disk that does not parse. `so`: what follows.
+    fn has_errors(&self, path: &str, so: &str) -> ApiError {
+        let mut e = with_hint(
+            err(
+                ApiErrorCode::InvalidInput,
+                format!("{path} has errors, so {so}"),
+            ),
+            "mend the file; project_validate lists what is wrong and where",
+        );
+        e.diagnostics = self.external.get(path).cloned().unwrap_or_default();
+        e
+    }
+
+    /// Copies what does not parse and is about to be replaced: no step of the
+    /// history has that text. Says where each copy is.
+    fn keep_broken(&self, writes: &[(String, Option<String>)]) -> Result<Vec<String>, ApiError> {
+        let now = clock::now().1;
+        let mut out = Vec::new();
+        for (p, _) in writes.iter().filter(|(p, _)| self.external.contains_key(p)) {
+            let kept = journal::keep_found(&self.root, p, &now).map_err(journal_err)?;
+            out.extend(kept.map(|copy| {
+                format!("{p} had errors and is replaced; what was in it is kept in `{copy}`")
+            }));
+        }
+        Ok(out)
     }
 
     /// Writes `writes` all or none and records the step. The report and the
@@ -1706,6 +1777,9 @@ impl Session {
             && self.external.is_empty()
             && (self.refreshed(&self.store).is_some()
                 || (self.writable && self.lock_on_disk.is_some()));
+        if changed.is_empty() {
+            self.held_back.clear();
+        }
         if changed.is_empty() && !lib_changed && !lock_behind {
             if cleared {
                 self.report = self.check(&self.model, &self.known);
@@ -1739,6 +1813,8 @@ impl Session {
         }
         if !failed.is_empty() {
             let diags: Vec<Diagnostic> = failed.values().flatten().cloned().collect();
+            let good = changed.iter().filter(|(p, _)| !failed.contains_key(p));
+            self.held_back = good.map(|(p, _)| p.clone()).collect();
             let before = self.external.clone();
             self.external.extend(failed);
             if before != self.external || cleared {
@@ -1751,6 +1827,7 @@ impl Session {
             }
             return Ok((SyncOutcome::ParseError(diags), None));
         }
+        self.held_back.clear();
         for (p, _) in &changed {
             self.external.remove(p);
         }
