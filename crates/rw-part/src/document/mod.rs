@@ -269,9 +269,15 @@ impl PartDoc {
         id
     }
 
-    /// The id for a new feature.
+    /// The id for a new feature. One that is the name of a feature is passed
+    /// over: whoever says it means that feature.
     pub fn new_feature_id(&mut self) -> String {
-        self.take_id("f")
+        loop {
+            let id = self.take_id("f");
+            if self.features.iter().all(|f| f.name != id) {
+                return id;
+            }
+        }
     }
 
     /// Raises `next_id` above every id in the document. For whoever puts in a

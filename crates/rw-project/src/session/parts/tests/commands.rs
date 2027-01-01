@@ -1784,3 +1784,37 @@ fn a_sketch_can_be_given_again_by_the_names_it_was_drawn_with() {
     both[2]["remove"] = json!(["c"]);
     done(&mut s, "three", both.into());
 }
+
+/// A name that looks like an id goes on meaning the feature that has it.
+#[test]
+fn a_new_feature_never_gets_the_name_of_another_as_its_id() {
+    let (_d, _, mut s) = project("pt-name-id", &[("p", plain("50 mm"))]);
+    let plane = |name: &str| {
+        json!({ "op": "add_feature", "name": name, "feature": {
+            "kind": "plane", "base": { "plane": "xy" }, "offset": "5 mm" } })
+    };
+    done(&mut s, "p", json!([plane("A")]));
+    let a = get(&mut s, "p").features.last().unwrap().id.clone();
+    let n: u32 = a[1..].parse().unwrap();
+    let (next, later) = (format!("f{}", n + 1), format!("f{}", n + 3));
+    done(
+        &mut s,
+        "p",
+        json!([
+            { "op": "rename_feature", "feature": "A", "name": next },
+            plane("B"),
+            { "op": "suppress_feature", "feature": next, "suppressed": true },
+            { "op": "rename_feature", "feature": "B", "name": later }
+        ]),
+    );
+    done(
+        &mut s,
+        "p",
+        json!([plane("C"), { "op": "delete_feature", "feature": later }]),
+    );
+    let all = get(&mut s, "p").features;
+    let of = |name: &str| all.iter().find(|f| f.name == name);
+    assert!(of(&next).is_some_and(|f| f.id == a && f.status == Status::Suppressed));
+    assert!(of(&later).is_none());
+    assert!(of("C").is_some_and(|f| f.status == Status::Ok));
+}
