@@ -54,6 +54,9 @@ pub struct Asked<'a> {
     pub inside: bool,
     /// For faces that are moved: whether they go out of the material.
     pub outward: Option<bool>,
+    /// For a fillet: what its sharp edges may cost beyond the square of its radius
+    /// along each, in mm³.
+    pub sharp: f64,
 }
 
 impl Measured {
@@ -298,14 +301,14 @@ pub fn check(asked: &Asked<'_>, before: &[Measured], after: &[Measured]) -> Resu
                 return Err(suspect("rounding an edge made the part larger"));
             }
             // The most a round of this size can move is its square along every
-            // edge of the part, as long as each side is no wider than that; a
-            // chamfer's second side may be, so it gets a generous factor.
+            // edge of the part, and more on a sharp edge. A chamfer's second side
+            // may be wider than its first, so it gets a generous factor.
             let mut along = 0.0;
             for m in before {
                 let edges = m.body.edges(0.05).map_err(|e| suspect(e.to_string()))?;
                 along += edges.iter().map(|e| e.length).sum::<f64>();
             }
-            let most = asked.size * asked.size * along;
+            let most = asked.size * asked.size * along + asked.sharp;
             let most = if asked.kind == Kind::Chamfer {
                 10.0 * most
             } else {

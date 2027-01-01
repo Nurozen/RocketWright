@@ -33,6 +33,9 @@ const SMOOTH: f64 = 0.999;
 /// A round takes nothing farther from its edge than this many times its size. An
 /// edge has to be sharper than 15 degrees for more.
 const REACH: f64 = 8.0;
+/// An edge where the faces run into each other has no section. It is taken for one of
+/// two degrees.
+const KNIFE: f64 = 60.0;
 /// Where along an edge it is looked at.
 const ALONG: [f64; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
 /// How many places behind an edge are looked at for the rest of its face.
@@ -149,6 +152,50 @@ pub fn holds(asked: &Blend, before: &ModelState, after: &ModelState) -> Result<(
         }
     }
     Ok(())
+}
+
+/// What the sharp ones of the edges may cost beyond the square of the radius along
+/// each, in mm³. A round takes `tan(a) - a` of that square off an edge where the
+/// normals of its faces are `2a` apart, which is more than all of it where the edge is
+/// sharper than about 50 degrees. Round a hole the middle of what it takes is farther
+/// out than the edge, so it may be twice as much.
+///
+/// # Errors
+/// What the kernel has to say against an edge.
+pub fn sharp(asked: &Blend, before: &ModelState) -> Result<f64, Fault> {
+    let mut all = 0.0;
+    let mut bodies: Vec<usize> = asked.spots.iter().map(|(b, _)| *b).collect();
+    bodies.sort_unstable();
+    bodies.dedup();
+    for b in bodies {
+        let old = &before.bodies[b];
+        let picked = asked.spots.iter().filter(|(of, _)| *of == b);
+        let mut edges: Vec<usize> = picked.map(|(_, e)| *e).collect();
+        if asked.chain {
+            edges = chain(&old.body, &edges)?;
+        }
+        let was = Query::of(&old.body);
+        for e in edges {
+            let (Some(own), Some([from, to])) = (edge(&was, &old.body, e), was.edge_interval(e))
+            else {
+                continue;
+            };
+            let [f, g] = own.faces[..] else {
+                continue;
+            };
+            let sections = ALONG.iter().filter_map(|k| {
+                let (p, _) = was.edge_at(e, from + k * (to - from))?;
+                let p = from_vec3(p);
+                let between = dot(normal(&was, f, p)?, normal(&was, g, p)?).clamp(-1.0, 1.0);
+                let half = between.acos() / 2.0;
+                Some(half.tan().min(KNIFE) - half)
+            });
+            let most = sections.fold(0.0, f64::max);
+            let long: f64 = own.points.windows(2).map(|w| dist(w[0], w[1])).sum();
+            all += long * asked.size * asked.size * (2.0 * most - 1.0).max(0.0);
+        }
+    }
+    Ok(all)
 }
 
 /// The edges with those that go on from them.

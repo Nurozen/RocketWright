@@ -635,6 +635,9 @@ impl Builder<'_> {
         let mut told = asked(f);
         // What is brought in and moved is counted before: it is not one more.
         told.copy &= before.is_none();
+        if let Some(b) = plan.blend.as_ref().filter(|b| b.cuts.is_none()) {
+            told.sharp = blend::sharp(b, &old)?;
+        }
         trust::check(&told, before.as_deref().unwrap_or(&self.measured), &after)?;
         if let Some(proof) = &plan.proof {
             finishing::prove(proof, &old, &self.scene())?;
@@ -1072,6 +1075,7 @@ fn asked<'a>(f: &Fields<'a>) -> Asked<'a> {
         join: f.flag("join"),
         copy: f.flag("copy"),
         bodies: solids::once(f.feature.references("bodies")).len(),
+        sharp: 0.0,
         inside: f.choice("side") == "inside",
         outward: (f.feature.kind == Kind::OffsetFace).then(|| f.number("distance") > 0.0),
     }

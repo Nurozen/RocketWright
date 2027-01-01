@@ -317,3 +317,63 @@ entities = [
         );
     });
 }
+
+/// On a sharp edge a round takes more than the square of its radius for each mm.
+#[test]
+fn a_sharp_rim_is_rounded() {
+    deep(|| {
+        // A cone, and a flange with a bevelled rim: the half of a section about Z.
+        let turned = |outline: &[[f64; 2]], rim: &str, r: f64| {
+            let n = outline.len();
+            let mut drawn = String::from(
+                "\n[[features]]\nid = \"f1\"\nname = \"Half\"\nkind = \"sketch\"\non = { plane = \"xz\" }\nentities = [\n",
+            );
+            for (i, [x, z]) in outline.iter().enumerate() {
+                drawn += &format!(
+                    "  {{ id = \"p{}\", type = \"point\", at = [{x:?}, {z:?}] }},\n  {{ id = \"l{}\", type = \"line\", start = \"p{}\", end = \"p{}\" }},\n",
+                    i + 1,
+                    i + 1,
+                    i + 1,
+                    (i + 1) % n + 1
+                );
+            }
+            drawn += "]\n";
+            let solid = feature(
+                "f2",
+                "revolve",
+                "profiles = { sketch = \"f1\", pick = \"material\" }\naxis = { axis = \"z\" }",
+            );
+            let round = feature(
+                "f3",
+                "fillet",
+                &format!("edges = [{{ edge = \"{rim}\" }}]\nradius = \"{r} mm\""),
+            );
+            let whole = volume(&sound(&doc(&[drawn.clone(), solid.clone()])));
+            whole - volume(&sound(&doc(&[drawn, solid, round])))
+        };
+        // What it takes: its section, turned about the axis at its own middle.
+        let want = |rim: f64, angle: f64, r: f64| {
+            let half = angle / 2.0;
+            let kite = r * r / half.tan();
+            let pie = r * r * (std::f64::consts::PI - angle) / 2.0;
+            // How far the middles of both are from the edge, along the bisector.
+            let far = r / half.sin();
+            let corners = (r / half.tan()) * half.cos();
+            let kite_at = (far + corners) / 3.0;
+            let open = (std::f64::consts::PI - angle) / 2.0;
+            let pie_at = far - 2.0 * r * open.sin() / (3.0 * open);
+            let at = (kite * kite_at - pie * pie_at) / (kite - pie);
+            2.0 * PI * (rim - at * half.cos()) * (kite - pie)
+        };
+        for r in [0.3, 1.0] {
+            for h in [12.0, 20.0, 5.0] {
+                let cone = [[0.0, 0.0], [20.0, 0.0], [0.0, h]];
+                let took = turned(&cone, "f2:side:l1|f2:side:l2", r);
+                near(took, want(20.0, (h / 20.0).atan(), r));
+            }
+            let flange = [[0.0, 0.0], [30.0, 0.0], [12.0, 10.0], [0.0, 10.0]];
+            let took = turned(&flange, "f2:side:l1|f2:side:l2", r);
+            near(took, want(30.0, (10.0f64 / 18.0).atan(), r));
+        }
+    });
+}
