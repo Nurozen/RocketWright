@@ -147,6 +147,8 @@ pub fn variable_fillet(f: &Fields<'_>, scene: &Scene<'_>) -> Result<Plan, Fault>
         saved_radii: Vec::new(),
     });
     plan.edges = edges;
+    let size = f.number("radius").max(f.number("end_radius"));
+    plan.blend = Some(solids::blend(f, spots, size, "fillet"));
     Ok(plan)
 }
 

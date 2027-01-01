@@ -102,8 +102,13 @@ fn facing(n: V3) -> String {
     format!("({}, {}, {})", tidy(n[0]), tidy(n[1]), tidy(n[2]))
 }
 
+/// A position, in mm.
+pub fn place(p: V3) -> String {
+    format!("({}, {}, {})", tidy(p[0]), tidy(p[1]), tidy(p[2]))
+}
+
 /// At most three decimals, and none that say nothing.
-fn tidy(x: f64) -> String {
+pub fn tidy(x: f64) -> String {
     let text = format!("{x:.3}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" {

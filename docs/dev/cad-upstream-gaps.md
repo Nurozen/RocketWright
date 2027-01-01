@@ -87,8 +87,11 @@ the reader, in the two places the draft names. The test
 
 ## A round that would end on another round is refused
 
-*Here:* the kernel's words and its largest smaller radius are passed on. The app
-says how much of the face the first round leaves.
+*Here:* the kernel's words are passed on with the largest radius that builds. The
+app says how much of the face the first round leaves. From 5.1 mm on, where the
+kernel builds, the adapter refuses (`blend.rs`): the first round would be gone,
+and the top of the wall with it. That is what the radius means and not what
+anybody asked for.
 
 Upstream has it: case c of
 [#20515](https://github.com/tangency-labs/solidcraft/issues/20515), open. There the

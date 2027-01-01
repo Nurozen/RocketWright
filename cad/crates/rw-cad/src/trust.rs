@@ -75,7 +75,7 @@ impl Measured {
     }
 }
 
-fn suspect(what: impl std::fmt::Display) -> Fault {
+pub fn suspect(what: impl std::fmt::Display) -> Fault {
     Fault::new(Code::NotTrusted, format!("result not trusted: {what}"))
 }
 

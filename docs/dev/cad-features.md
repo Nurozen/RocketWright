@@ -39,6 +39,19 @@ help, a mapping that writes out every option of the kernel's, limits in
 | `emboss`: text and other outlines, raised or engraved | `Emboss` with a face | `finishing::text_stands_out_of_a_face_or_is_cut_into_it`, `finishing::text_is_wrapped_around_a_rod` |
 | `helix` | `Coil` with a sketch | `finishing::a_helix_winds_a_region_around_an_axis` |
 
+The kernel gives a sound solid also where a round or a chamfer is larger than what
+it is on, so each one is held against the part as it was (`blend.rs`,
+`build/size.rs`, tests in `rounds`):
+
+- A face that does not touch a rounded edge is still there.
+- The new face touches one of the two faces beside its edge. With `keep_edges`
+  (`overflow`) it also leaves the far edge of each of them where it is.
+
+One that fails, by these or by the kernel, is tried again in smaller sizes, and
+the hint names the largest that came out, to two figures, and `roll_past` where
+that alone would do. That costs the feature
+up to a dozen times more and stops after six seconds.
+
 A cosmetic thread is in no body and in no file of the part, so it travels as words:
 `FeatureReport.thread` of the build, `thread` of the feature in `part_get`, and
 `threads` of an export's reply. A modelled thread is told in the same places.
