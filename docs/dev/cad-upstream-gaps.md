@@ -14,6 +14,7 @@ are closed.
 | [Small upright edges after two rims](#small-upright-edges-rounded-after-two-different-rims-lose-too-much) | a wrong part, without a message | none: their #43664 |
 | [A second round at the end of a slope](#a-second-round-at-the-end-of-a-slope-takes-off-too-little) | a wrong part, without a message | none: their #45269 |
 | [Chamfers close together in one feature](#chamfers-close-together-in-one-feature-come-out-too-narrow) | a refusal with a smaller distance that works | none: their #37481 |
+| [A chamfer's face named after the next edge](#the-face-of-a-chamfer-is-named-after-the-next-edge) | nothing on the part itself; on a pattern's copy of it, that no feature can refer to these faces | a new issue, not yet tried with their program |
 | [Thickening leaves the surface](#thickening-leaves-the-surface-behind) | nothing | a new issue |
 | [A film too thin for the boolean](#what-two-solids-share-has-no-volume-when-it-is-thinner-than-1e-5-mm) | nothing: it is contact | a new issue, not yet tried with their program |
 | [A null read in an unoptimised program](#a-fillet-reads-through-a-null-pointer-when-the-link-is-not-optimised) | nothing: the worker is optimised | not ready, see there |
@@ -241,6 +242,29 @@ middle, and a chamfer at the foot of both.
 | 1 mm | 12,845.4372 | 12,840.2100 |
 
 The table is the kernel's own. When it is mended, both columns are the same.
+
+## The face of a chamfer is named after the next edge
+
+*Here:* `Index::mixed_up` and `rims_of` in `names.rs`. After a round or chamfer the
+adapter looks which edge's two faces each new face runs beside the farthest. Where that
+is not the edge in the kernel's name, and no other face has it, the faces of this feature
+are named that way from then on. A pattern rounds the copies anew and carries the
+kernel's names on, so those get no name that can be stored.
+`names::a_round_is_named_after_its_edge_whatever_its_size` holds it.
+
+Turn a rectangle of 10 x 10 mm, 10 mm from the axis, by 90 degrees and chamfer the four
+edges of the end it starts at. `l1` is the line nearest to the axis, then round to `l4`:
+
+| Chamfer | Named after another edge |
+| --- | --- |
+| 0.2 mm | none |
+| 0.4 mm | the face at `l4`, after `l1` |
+| 0.6, 1 and 2 mm | the faces at `l2` and `l4`, after `l3` |
+
+A round names the face at `l4` after `l1` at each of these sizes. The edges on the
+straight sides are the ones that go wrong, and the name they get is of an edge on a round
+side, which they touch at a corner. A reference to such a face is lost when only the size
+changes. A script for upstream is still to be tried with their own program.
 
 ## Thickening leaves the surface behind
 

@@ -20,7 +20,7 @@ help, a mapping that writes out every option of the kernel's, limits in
 | `sweep` along a path | `Sweep` | `shaping::a_sweep_is_its_section_times_its_path` |
 | `loft` | `Loft` | `shaping::lofts_with_a_closed_form` |
 | `fillet` of edges and of a face's edges | `Fillet`, `FilletStyle::Constant` | `kinds::fillet_and_chamfer`, `rounds::a_sharp_rim_is_rounded` |
-| `chamfer`: one distance, two, distance and angle | `Chamfer` | `kinds::fillet_and_chamfer` |
+| `chamfer`: one distance, two, distance and angle | `Chamfer` | `kinds::fillet_and_chamfer`, `names::a_round_is_named_after_its_edge_whatever_its_size` |
 | `shell` | `Shell` | `shaping::shells_on_every_side` |
 | `hole`: plain, counterbore, countersink; through, both ways through, blind, up to a face | `Hole` at the points of a sketch | `kinds::hole_every_mouth_and_extent`, `kinds::a_hole_up_to_a_face_ends_on_that_face`, `kinds::a_hole_from_the_middle_goes_through_both_sides` |
 | `linear_pattern`, `circular_pattern`, `mirror` of features and bodies | `Pattern`, `Mirror` | `kinds::patterns_and_mirror_of_features`, `kinds::patterns_and_mirror_of_bodies`, `repeats::` |

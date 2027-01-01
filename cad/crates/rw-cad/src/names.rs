@@ -28,6 +28,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use rw_part::document::RefKind;
 use solidcraft_doc::persistent_name::{Base, EdgeName, FaceName, Role, Rounds, Suffix};
 use solidcraft_doc::{ModelBody, ModelState, naming};
+use solidcraft_kernel::query::Query;
+
+use crate::blend::SAG;
+use crate::vector::{V3, dist, from_vec3};
 
 /// How a pattern feature's copies are numbered by the kernel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +53,11 @@ pub struct History {
     /// none. A round keeps the name of an edge that is gone, so this cannot
     /// be worked out later.
     pub rounded: BTreeMap<u64, BTreeMap<String, Option<String>>>,
+    /// For each fillet and chamfer that left the kernel with the face of one edge
+    /// named after another: the edges it was for. See [`Index::mixed_up`].
+    pub blended: BTreeMap<u64, Vec<Rim>>,
+    /// The patterns that repeat one of these, whose copies are mixed up too.
+    pub blended_copies: BTreeSet<u64>,
     /// For each loft: the document's sketches it goes through, in order.
     pub sections: BTreeMap<u64, Vec<String>>,
     /// The parts of a turn whose start the kernel calls their end.
@@ -66,6 +75,15 @@ pub struct History {
     /// The faces of solids from outside the part, by the kernel's number of the
     /// import they came in with and what it calls them there.
     pub linked: BTreeMap<(u64, String), Name>,
+}
+
+/// An edge that was rounded.
+#[derive(Clone, Debug)]
+pub struct Rim {
+    /// The kernel's name.
+    kernel: String,
+    /// The stored names of the two faces it was between.
+    faces: [String; 2],
 }
 
 /// The name of one thing.
@@ -135,7 +153,7 @@ impl History {
     }
 
     pub fn face(&self, f: &FaceName) -> Option<String> {
-        let mut out = match &f.base {
+        let out = match &f.base {
             Base::Made { feature, role } => {
                 let id = self.feature(feature.0)?;
                 match role {
@@ -193,7 +211,12 @@ impl History {
                 return None;
             }
         };
-        for s in &f.suffixes {
+        self.with_suffixes(out, &f.suffixes)
+    }
+
+    /// `out` with what a name says behind its base.
+    fn with_suffixes(&self, mut out: String, suffixes: &[Suffix]) -> Option<String> {
+        for s in suffixes {
             match s {
                 Suffix::Copy { feature, instance } => {
                     let id = self.feature(feature.0)?;
@@ -242,8 +265,14 @@ impl History {
             Base::Inner { offsets, .. } => self.vague(offsets),
             _ => false,
         };
+        let mixed = |f: &FaceName| match &f.base {
+            Base::Blend { feature, .. } => {
+                self.blended.contains_key(&feature.0) || self.blended_copies.contains(&feature.0)
+            }
+            _ => false,
+        };
         let beside = |s: &Suffix| match s {
-            Suffix::Piece(q) => q.around().iter().any(|a| self.vague(a)),
+            Suffix::Piece(q) => q.around().iter().any(|a| self.vague(a) || mixed(a)),
             _ => false,
         };
         base || f.suffixes.iter().any(beside)
@@ -564,6 +593,50 @@ impl Index {
         out
     }
 
+    /// The edges a round or chamfer takes of this model.
+    pub fn rims(&self, state: &ModelState, of: &[(usize, usize)]) -> Vec<Rim> {
+        let mut out = Vec::new();
+        for (b, named) in self.bodies.iter().enumerate() {
+            let mut own = of.iter().filter(|(body, _)| *body == b).peekable();
+            if own.peek().is_none() {
+                continue;
+            }
+            let kernel = naming::edge_names(&state.bodies[b]);
+            for (_, e) in own {
+                let (Some(Some(edge)), Some(kernel)) = (named.edges.get(*e), kernel.get(*e)) else {
+                    continue;
+                };
+                out.push(Rim {
+                    kernel: spelled(kernel),
+                    faces: edge.faces.map(|f| whole(&named.faces[f].text).to_owned()),
+                });
+            }
+        }
+        out
+    }
+
+    /// Whether the kernel has named the face of one of the edges `rims`, which the
+    /// feature with the number `of` rounded, after another. Which one depends on
+    /// the size, so a name would be lost with a change of it.
+    pub fn mixed_up(state: &ModelState, history: &History, of: u64, rims: &[Rim]) -> bool {
+        let so = History {
+            blended: [(of, rims.to_vec())].into(),
+            ..history.clone()
+        };
+        state.bodies.iter().any(|b| {
+            let parsed = parsed(b);
+            let found = rims_of(b, &parsed, &so);
+            let its = parsed.iter().zip(&found).filter_map(|(f, r)| {
+                let (_, own, _) = rounded_edge(f.as_ref()?)?;
+                (r.as_ref()?.1 == Whose::Its).then_some(own)
+            });
+            let its: BTreeSet<String> = its.collect();
+            // Two pieces of one face can lie at the ends of their edge.
+            (found.iter().flatten())
+                .any(|(_, whose)| matches!(whose, Whose::Another(e) if !its.contains(e)))
+        })
+    }
+
     /// The same with the names from before some were shared, where any are.
     pub fn edges_before(&self, state: &ModelState) -> Option<BTreeMap<String, Option<String>>> {
         Some(self.before.as_ref()?.edges_by_kernel_name(state))
@@ -667,9 +740,173 @@ fn find(name: &str, all: Vec<(Spot, &Name)>) -> Result<Spot, String> {
     }
 }
 
+/// A face without which piece of it, and which body it is on.
+fn whole(face: &str) -> &str {
+    let mut depth = 0_i32;
+    for (i, c) in face.char_indices() {
+        match c {
+            '#' | '&' if depth == 0 => return &face[..i],
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            _ => {}
+        }
+    }
+    face
+}
+
+fn parsed(b: &ModelBody) -> Vec<Option<FaceName>> {
+    let all = naming::face_names(b);
+    all.iter().map(|n| FaceName::parse(n).ok()).collect()
+}
+
+/// The edge that the face of a round or chamfer is at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Whose {
+    /// The one in the kernel's name.
+    Its,
+    /// This one, by the kernel's name.
+    Another(String),
+    /// None that can be told.
+    Nobodys,
+}
+
+/// For each face of a feature in `history.blended`: the steps of the patterns it
+/// went through, and the edge it is at. That is the one whose two faces it runs
+/// beside the farthest. At a corner it also touches those of the next edge, and
+/// with some sizes the kernel takes that one.
+fn rims_of(
+    b: &ModelBody,
+    parsed: &[Option<FaceName>],
+    history: &History,
+) -> Vec<Option<(String, Whose)>> {
+    let mut out = vec![None; parsed.len()];
+    let sorted = |f: &FaceName| match &f.base {
+        Base::Blend { feature, .. } => history.blended.contains_key(&feature.0),
+        _ => false,
+    };
+    let beside = if parsed.iter().flatten().any(sorted) {
+        borders(b, parsed, history, sorted)
+    } else {
+        Vec::new()
+    };
+    for (i, f) in parsed.iter().enumerate() {
+        let Some((by, own, suffixes)) = f.as_ref().and_then(rounded_edge) else {
+            continue;
+        };
+        if history.blended_copies.contains(&by) {
+            out[i] = Some((String::new(), Whose::Nobodys));
+        }
+        let Some(rims) = history.blended.get(&by) else {
+            continue;
+        };
+        let is_copy = |s: &&Suffix| matches!(s, Suffix::Copy { .. });
+        let copies: Vec<Suffix> = suffixes.iter().take_while(is_copy).cloned().collect();
+        let Some(steps) = history.with_suffixes(String::new(), &copies) else {
+            continue;
+        };
+        let along = |r: &Rim| {
+            let along = |f: &String| beside[i].get(&format!("{f}{steps}")).copied();
+            along(&r.faces[0])
+                .unwrap_or(0.0)
+                .min(along(&r.faces[1]).unwrap_or(0.0))
+        };
+        let best = rims.iter().max_by(|a, b| along(a).total_cmp(&along(b)));
+        let whose = match best.filter(|r| along(r) > 0.0) {
+            Some(r) if r.kernel == own => Whose::Its,
+            Some(r) => Whose::Another(r.kernel.clone()),
+            None => Whose::Nobodys,
+        };
+        out[i] = Some((steps, whose));
+    }
+    out
+}
+
+/// The feature, the edge and the rest of the name of a rounded edge.
+fn rounded_edge(f: &FaceName) -> Option<(u64, String, &[Suffix])> {
+    let Base::Blend {
+        feature,
+        rounds: Rounds::Edge(own),
+    } = &f.base
+    else {
+        return None;
+    };
+    Some((feature.0, own.to_string(), &f.suffixes))
+}
+
+/// How far each face that `of` picks by its name runs beside each other face, by
+/// the stored name of that one.
+fn borders(
+    b: &ModelBody,
+    parsed: &[Option<FaceName>],
+    history: &History,
+    of: impl Fn(&FaceName) -> bool,
+) -> Vec<BTreeMap<String, f64>> {
+    let mut out = vec![BTreeMap::new(); parsed.len()];
+    let name = |f: usize| parsed.get(f).and_then(Option::as_ref);
+    let (topology, query) = (b.body.topology(), Query::of(&b.body));
+    for e in 0..topology.edge_count() {
+        let faces = topology.edge_faces(e);
+        if !faces.iter().any(|f| name(*f).is_some_and(&of)) {
+            continue;
+        }
+        let points = query.edge_points(e, SAG).unwrap_or_default();
+        let points: Vec<V3> = points.into_iter().map(|(_, p)| from_vec3(p)).collect();
+        let long: f64 = points.windows(2).map(|w| dist(w[0], w[1])).sum();
+        for (f, g) in faces
+            .iter()
+            .flat_map(|f| faces.iter().map(move |g| (*f, *g)))
+        {
+            if f != g
+                && let Some(beside) = name(g).and_then(|n| history.face(n))
+            {
+                *out[f].entry(whole(&beside).to_owned()).or_default() += long;
+            }
+        }
+    }
+    out
+}
+
+/// The names of the faces that [`rims_of`] looked for an edge for. The kernel
+/// tells two faces that it named after one edge apart as pieces; where each has an
+/// edge of its own, that says nothing and would change with the size.
+fn rim_names(
+    parsed: &[Option<FaceName>],
+    history: &History,
+    rims: &[Option<(String, Whose)>],
+) -> Vec<Option<Name>> {
+    let claim = |(f, r): (&Option<FaceName>, &Option<(String, Whose)>)| {
+        let (steps, whose) = r.as_ref()?;
+        let (by, own, _) = rounded_edge(f.as_ref()?)?;
+        let edge = match whose {
+            Whose::Its => own,
+            Whose::Another(e) => e.clone(),
+            Whose::Nobodys => return None,
+        };
+        let edge = history.rounded.get(&by)?.get(&edge)?.as_ref()?;
+        Some(format!("{}:round({edge}){steps}", history.feature(by)?))
+    };
+    let claims: Vec<Option<String>> = parsed.iter().zip(rims).map(claim).collect();
+    let name = |i: usize| {
+        rims[i].as_ref()?;
+        let alone = |text: &&String| claims.iter().flatten().filter(|c| c == text).count() == 1;
+        if let Some(text) = claims[i].as_ref().filter(alone) {
+            return Some(Name {
+                text: text.clone(),
+                exact: true,
+            });
+        }
+        Some(Name {
+            text: history.face(parsed[i].as_ref()?)?,
+            exact: false,
+        })
+    };
+    (0..parsed.len()).map(name).collect()
+}
+
 fn faces_of(b: &ModelBody, name: String, history: &History) -> BodyNames {
     let kernel = naming::face_names(b);
-    let parsed: Vec<Option<FaceName>> = kernel.iter().map(|n| FaceName::parse(n).ok()).collect();
+    let parsed = parsed(b);
+    let rims = rim_names(&parsed, history, &rims_of(b, &parsed, history));
     // Where one of two pieces has a number, the piece without one is only the
     // first of them.
     let numbered: BTreeSet<String> = (parsed.iter().flatten())
@@ -681,6 +918,9 @@ fn faces_of(b: &ModelBody, name: String, history: &History) -> BodyNames {
         .zip(&parsed)
         .enumerate()
         .map(|(i, (kernel, f))| {
+            if let Some(rim) = &rims[i] {
+                return rim.clone();
+            }
             let known = f.as_ref().and_then(|f| {
                 let alone = !numbered.contains(&f.stem().to_string());
                 let exact = alone && naming::face_name_exact(b, i) && !history.vague(f);

@@ -685,6 +685,66 @@ fn a_turn_starts_at_its_sketch_whichever_way_it_goes() {
 }
 
 #[test]
+fn a_round_is_named_after_its_edge_whatever_its_size() {
+    deep(|| {
+        let of = |kind: &str, size: f64, more: &[String]| {
+            let field = if kind == "chamfer" {
+                "distance"
+            } else {
+                "radius"
+            };
+            let mut all = bent([10.0, 20.0], "extent = \"partial\"");
+            all.push(feature(
+                "f3",
+                kind,
+                &format!("edges = [{{ face = \"f2:start\" }}]\n{field} = \"{size} mm\""),
+            ));
+            all.extend(more.iter().cloned());
+            sound(&doc(&all))
+        };
+        for kind in ["chamfer", "fillet"] {
+            for size in [0.2, 0.4, 0.6, 1.0, 2.0] {
+                let b = of(kind, size, &[]);
+                let faces = b.names().faces;
+                for (line, axis, side) in [
+                    ("l1", 1, 10.0),
+                    ("l2", 0, 10.0),
+                    ("l3", 1, 20.0),
+                    ("l4", 0, 0.0),
+                ] {
+                    let name = format!("f3:round(f2:side:{line}|f2:start)");
+                    let all: Vec<_> = faces.iter().map(|f| &f.name).collect();
+                    assert!(faces.iter().any(|f| f.name == name && f.exact), "{all:?}");
+                    // And it is the one beside that line.
+                    let at = middle_of(&b, &name)[axis];
+                    assert!((at - side).abs() < size, "{kind} {size} {name}: {at}");
+                }
+            }
+        }
+        // So what is drawn on one stays there.
+        let on = [feature(
+            "f4",
+            "plane",
+            "base = { face = \"f3:round(f2:side:l2|f2:start)\" }\noffset = \"0 mm\"",
+        )];
+        for size in [0.5, 1.0] {
+            of("chamfer", size, &on);
+        }
+        // A copy carries the kernel's name on, so nothing may be drawn on one.
+        let again = [feature(
+            "f5",
+            "linear_pattern",
+            "features = [{ feature = \"f2\" }, { feature = \"f3\" }]\ndirection = { axis = \"x\" }\ncount = 2\nspacing = \"20 mm\"",
+        )];
+        let b = of("chamfer", 1.0, &again);
+        for f in b.names().faces {
+            let copy = f.name.contains("round(") && f.name.contains("f5");
+            assert!(!(copy && f.exact), "{}", f.name);
+        }
+    });
+}
+
+#[test]
 fn a_direction_from_an_edge_does_not_turn_round() {
     deep(|| {
         let of = |top: f64, record: Option<&serde_json::Map<String, serde_json::Value>>| {

@@ -41,7 +41,7 @@ const ALONG: [f64; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
 /// How many places behind an edge are looked at for the rest of its face.
 const BEHIND: usize = 24;
 /// The sag of the chords that stand for an edge, in mm.
-const SAG: f64 = 0.05;
+pub const SAG: f64 = 0.05;
 /// The same where a distance is measured to one.
 const FINE: f64 = 0.001;
 /// How far off a chamfer may be: this much of what was asked, and never less
@@ -164,38 +164,48 @@ pub fn holds(asked: &Blend, before: &ModelState, after: &ModelState) -> Result<(
 /// What the kernel has to say against an edge.
 pub fn sharp(asked: &Blend, before: &ModelState) -> Result<f64, Fault> {
     let mut all = 0.0;
+    for (b, e) in edges(asked, before)? {
+        let old = &before.bodies[b];
+        let was = Query::of(&old.body);
+        let (Some(own), Some([from, to])) = (edge(&was, &old.body, e), was.edge_interval(e)) else {
+            continue;
+        };
+        let [f, g] = own.faces[..] else {
+            continue;
+        };
+        let sections = ALONG.iter().filter_map(|k| {
+            let (p, _) = was.edge_at(e, from + k * (to - from))?;
+            let p = from_vec3(p);
+            let between = dot(normal(&was, f, p)?, normal(&was, g, p)?).clamp(-1.0, 1.0);
+            let half = between.acos() / 2.0;
+            Some(half.tan().min(KNIFE) - half)
+        });
+        let most = sections.fold(0.0, f64::max);
+        let long: f64 = own.points.windows(2).map(|w| dist(w[0], w[1])).sum();
+        all += long * asked.size * asked.size * (2.0 * most - 1.0).max(0.0);
+    }
+    Ok(all)
+}
+
+/// Every edge it is for, with its body: those that were picked, and those that go
+/// on from them where they are taken too.
+///
+/// # Errors
+/// What the kernel has to say against an edge.
+pub fn edges(asked: &Blend, before: &ModelState) -> Result<Vec<(usize, usize)>, Fault> {
     let mut bodies: Vec<usize> = asked.spots.iter().map(|(b, _)| *b).collect();
     bodies.sort_unstable();
     bodies.dedup();
+    let mut out = Vec::new();
     for b in bodies {
-        let old = &before.bodies[b];
         let picked = asked.spots.iter().filter(|(of, _)| *of == b);
         let mut edges: Vec<usize> = picked.map(|(_, e)| *e).collect();
         if asked.chain {
-            edges = chain(&old.body, &edges)?;
+            edges = chain(&before.bodies[b].body, &edges)?;
         }
-        let was = Query::of(&old.body);
-        for e in edges {
-            let (Some(own), Some([from, to])) = (edge(&was, &old.body, e), was.edge_interval(e))
-            else {
-                continue;
-            };
-            let [f, g] = own.faces[..] else {
-                continue;
-            };
-            let sections = ALONG.iter().filter_map(|k| {
-                let (p, _) = was.edge_at(e, from + k * (to - from))?;
-                let p = from_vec3(p);
-                let between = dot(normal(&was, f, p)?, normal(&was, g, p)?).clamp(-1.0, 1.0);
-                let half = between.acos() / 2.0;
-                Some(half.tan().min(KNIFE) - half)
-            });
-            let most = sections.fold(0.0, f64::max);
-            let long: f64 = own.points.windows(2).map(|w| dist(w[0], w[1])).sum();
-            all += long * asked.size * asked.size * (2.0 * most - 1.0).max(0.0);
-        }
+        out.extend(edges.into_iter().map(|e| (b, e)));
     }
-    Ok(all)
+    Ok(out)
 }
 
 /// The edges with those that go on from them.

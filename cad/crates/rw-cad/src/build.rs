@@ -605,6 +605,12 @@ impl Builder<'_> {
         }
         if let Some(c) = plan.copies {
             self.history.copies.insert(f.number, c);
+            let h = &mut self.history;
+            let mixed = |n: u64| h.blended.contains_key(&n) || h.blended_copies.contains(&n);
+            let mut of = f.feature.references("features").iter();
+            if of.any(|r| solids::feature_number(&r.name).is_some_and(mixed)) {
+                h.blended_copies.insert(f.number);
+            }
         }
         let traced = self.traced(f.feature);
         if !traced.is_empty() {
@@ -649,6 +655,9 @@ impl Builder<'_> {
         let old = self.state.clone();
         let was = self.index.clone();
         self.evaluate()?;
+        if let Some(b) = &plan.blend {
+            self.sort_rims(f.number, b, &old, &was)?;
+        }
         if let Some(side) = &plan.first_side {
             let wrong = solids::lies_wrong(side, &self.scene())?;
             if wrong {
@@ -882,6 +891,23 @@ impl Builder<'_> {
             ([_, _], [b]) => Some((*b, name.clone())),
             _ => None,
         })
+    }
+
+    /// Notes the edges of the round or chamfer `of` where the kernel has named the
+    /// face of one after another. `old` and `was` are the model before it.
+    fn sort_rims(
+        &mut self,
+        of: u64,
+        asked: &blend::Blend,
+        old: &ModelState,
+        was: &Index,
+    ) -> Result<(), Fault> {
+        let rims = was.rims(old, &blend::edges(asked, old)?);
+        if Index::mixed_up(&self.state, &self.history, of, &rims) {
+            self.history.blended.insert(of, rims);
+            self.index = Index::new(&self.state, &self.history, &self.bodies);
+        }
+        Ok(())
     }
 
     /// Notes for every face name that several bodies have now whose it was
