@@ -15,11 +15,12 @@ the project's: undo, versions and snapshots cover it like any other change.
 This page is about the desktop app first. [From the command
 line](#from-the-command-line) has the same work in a terminal.
 
-## Turn on the Parts tab
+## The Parts tab
 
-Open **Settings** (the gear in the header, or Cmd-,) and tick **Show the Parts
-tab**. A **Parts** tab then appears under **Design**. Without it the agent can
-still make custom parts, and they still show in the rocket.
+Custom parts are made on the **Parts** tab under **Design**. If you make none,
+you can hide it: open **Settings** (the gear in the header, or Cmd-,) and clear
+**Show the Parts tab**. The agent can still make custom parts then, and they
+still show in the rocket.
 
 Each part you have open gets a tab of its own on the page. A part's tab menu has
 **Rename…**, **Duplicate**, **Export…** and **Delete…**. A part that is placed
@@ -46,8 +47,9 @@ then one number for either of you to change.
 
 ## Make one by hand
 
-**New part** starts an empty part. The toolbar above the view adds features to
-it:
+**New part** starts an empty part. Most parts begin with a sketch, which is then
+extruded or revolved: see [Sketches](#sketches). The toolbar below the view adds
+features:
 
 - **Shapes from a sketch**: extrude, revolve, sweep, loft and helix.
 - **Holes and edges**: hole, fillet, chamfer, variable fillet, and a metric or
@@ -98,6 +100,27 @@ a section to revolve, points to drill at. It lies on one of the part's three
 planes, on a plane you added, or on a flat face of the part, and it then follows
 that face.
 
+To draw one:
+
+1. Choose **Sketch** in the toolbar (Shift+S), and click the plane or the flat
+   face to draw on. With a face picked already, the sketch starts there.
+2. Choose a tool and draw: **Line** (L), **Rectangle** (R), **Circle** (C),
+   **Arc** (A) or **Spline** (S), or one from the menus beside them. The pointer
+   snaps to what is there, and the sign beside it says which constraint you get.
+   Hold Shift to draw without snapping.
+3. Type the sizes of what you just drew into the fields beside it, or leave them
+   and go on.
+4. Choose **Dimension** (D) for any other size. Pick one or two things, click
+   where the number goes, and type the size. Double-click a dimension to change
+   it.
+5. Pick what has to relate and choose a constraint, such as **Horizontal** or
+   **Equal**. **Show constraints** marks those the sketch has, and Delete
+   removes one that is picked.
+6. Choose **Confirm** (Cmd+Enter, or Ctrl+Enter). **Cancel** leaves the part as
+   it was. Nothing is saved before that, and the sketch has an undo of its own.
+
+With **Select**, drag a curve or a point to see what can still move.
+
 What can be in one:
 
 - **Points and curves**: points, lines, circles, arcs, ellipses, splines and
@@ -107,10 +130,13 @@ What can be in one:
   which helps the drawing and bounds nothing.
 - **Curves taken from elsewhere**: the outline of a face, or an edge of the part
   or of a component of the rocket, projected into the sketch. They follow what
-  they were taken from.
+  they were taken from. Choose **Project** (P) and click the part, or choose a
+  component under **Rocket** and take one from the list.
 - **Curves from a file**: those of a DXF or an SVG, at their own size or scaled.
-  They come in with nothing said of them, so dimension what has to hold. The
-  agent can bring in a file that is in the project's folder.
+  They come in with nothing said of them, so dimension what has to hold. Choose
+  **DXF or SVG** and then the file; what a sketch cannot take, such as text, is
+  counted and left out. The agent can bring in a file that is in the project's
+  folder.
 - **Constraints**, which say how things relate: coincident, horizontal, vertical,
   parallel, perpendicular, tangent, equal, concentric, midpoint, symmetric,
   collinear, fix and pierce. They can name the origin and the two axes as well.
@@ -123,12 +149,13 @@ around a point, and rounded or cut off at a corner.
 
 Where you draw a point is only where it starts. Constraints and dimensions are
 what holds when something changes. The **degrees of freedom** count what can
-still move: at 0 the sketch is held all over, and that is the aim. A constraint
-or dimension too many is refused, and the message names the ones that cannot be
-met.
+still move: at 0 the sketch is held all over, and that is the aim. When not all
+constraints and dimensions can hold, the sketch lists those that are in each
+other's way, and you delete one or undo. A dimension of something that is set
+already can stay as a **driven** one, which only shows what it measures.
 
-The agent draws a sketch when you ask for one, and says how many degrees of
-freedom are left. Everything here is also an op of `rw part edit`.
+You can also ask the agent for a sketch, and it says how many degrees of freedom
+are left. Everything here is also an op of `rw part edit`.
 
 ## Parameters
 
@@ -141,7 +168,8 @@ A value can be an expression of other parameters, and of the rocket:
 `= params.plate_length / 2`, or `= c.payload_tube.length - 20 mm`. A part that
 takes a size from the rocket follows it.
 
-To add a parameter, ask the agent for it or use `rw part edit`.
+To add a parameter, press **+** beside **Parameters**, ask the agent for it, or
+use `rw part edit`.
 
 ## Look, pick and measure
 
@@ -170,8 +198,9 @@ part's menu opens it again later.
 2. Choose the **Mate frame**, the point and direction of the part that is joined:
    its fore end, middle, aft end or axis, or a mate frame you made in the part.
 3. Click what it is **Placed on**: the axis of a tube, its inside or outside
-   wall, an end of a part, or a mate frame of another custom part. The list
-   beside it has the same by name.
+   wall, an end of a part, any other flat or round face of a component, or a mate
+   frame of another custom part. The face lights up under the pointer, and the
+   list beside it has the same by name.
 4. Set **Offset**, **Sideways** and **Rotation**, and **Flip** to turn it over.
 
 The view shows the part where it would sit, and the line below gives the mass,
