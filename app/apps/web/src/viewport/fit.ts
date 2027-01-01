@@ -130,9 +130,12 @@ export function focusPlacement(focus: readonly FitRect[], all: readonly FitRect[
   return { scale: 1, ax: 0.5, ay: 0.5, clear: false };
 }
 
+/** How small the whole model may get, of what fits the rect, before it is left to lie under a panel. */
+const LEAST = 0.35;
+
 /**
  * Largest scale in [minScale, rect-limited] (bisection) at which some
- * alignment is clear; the footprint is scaled about its own origin (exact for
+ * alignment is clear, and below that only where nothing else is; the footprint is scaled about its own origin (exact for
  * an orthographic image, close for a narrow perspective one).
  */
 export function fitPlacement(
@@ -146,7 +149,7 @@ export function fitPlacement(
   if (!b) return { scale: 1, ax: 0.5, ay: 0.5, clear: true };
   const maxScale = Math.min(rect.w / b.w, rect.h / b.h);
   const minScale = Math.min(maxScale, opts.minScale ?? 0.55 * maxScale);
-  const grid = alignments(opts.steps ?? 16, opts.prefer ?? [0.5, 0.5]);
+  let grid = alignments(opts.steps ?? 16, opts.prefer ?? [0.5, 0.5]);
   const tryScale = (s: number): [number, number] | null => {
     const scaled = fp.map((r) => ({ x: (r.x - b.x) * s, y: (r.y - b.y) * s, w: r.w * s, h: r.h * s }));
     const ub = { x: 0, y: 0, w: b.w * s, h: b.h * s };
@@ -160,6 +163,12 @@ export function fitPlacement(
   if (top) return { scale: maxScale, ax: top[0], ay: top[1], clear: true };
   let lo = minScale;
   let best = tryScale(lo);
+  if (!best && opts.minScale === undefined) {
+    // A low strip under a tall panel: smaller still, and looked for more closely from top to bottom.
+    lo = LEAST * maxScale;
+    grid = alignments(opts.steps ?? 16, opts.prefer ?? [0.5, 0.5], 48);
+    best = tryScale(lo);
+  }
   if (!best) return { scale: maxScale, ax: 0.5, ay: 0.5, clear: false };
   let hi = maxScale;
   for (let i = 0; i < 12; i++) {

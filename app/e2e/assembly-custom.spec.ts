@@ -171,6 +171,9 @@ test("a part being placed is seen in what it goes in, named at every size, with 
   test.skip((await vp<string>(page, "backend")) === "none", "the view needs a renderer");
   await openPlacement(page, "carrier");
   const inView = (id: string) => page.locator(`[data-testid="vp.leader-label"][data-part="${id}"]`);
+  // Everything the plane passes by is said, and the tick agrees with what the section shows.
+  await expect(page.getByTestId("section-bar.note")).toHaveText("Light carrier and Light strip shown whole");
+  await expect(page.getByTestId("toolbar.show-internals")).toBeChecked();
   // The stand-in's strip is a small cube at the carrier's own, with no room for a line of its own at each size.
   const names = ["carrier", ...(real ? ["light_strip"] : []), "payload_tube", "sled"];
   // What of the rocket's length is in the view, as the picture of the whole rocket has it.

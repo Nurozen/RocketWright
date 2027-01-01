@@ -68,14 +68,16 @@
 
 /* Beside the controls and not one of them. */
 .rw-section-bar__note {
+  display: -webkit-box;
   overflow: hidden;
   flex: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   max-width: 180px;
   padding-left: 11px;
   border-left: var(--rw-hairline) solid var(--rw-line);
   color: var(--rw-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
 }
 
 .rw-section-bar__button {

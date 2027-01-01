@@ -13,6 +13,15 @@ export const SECTION_BAR_WIDTH = 540;
 /** What a `note` adds to that (px). */
 export const SECTION_NOTE_WIDTH = 190;
 
+/** What of `uncut` is in the view, the part being placed first: "Light carrier and Light strip shown whole". */
+export function shownWhole(placing: string, uncut: readonly string[], hidden: readonly string[], names: ReadonlyMap<string, string>): string | undefined {
+  const ids = [placing, ...[...names.keys()].filter((id) => id !== placing)].filter((id) => uncut.includes(id) && !hidden.includes(id));
+  const said = [...new Set(ids.map((id) => names.get(id) ?? id))];
+  const last = said.pop();
+  if (last === undefined) return undefined;
+  return `${said.length > 0 ? `${said.join(", ")} and ` : ""}${last} shown whole`;
+}
+
 export interface SectionBarProps {
   value: number;
   min: number;

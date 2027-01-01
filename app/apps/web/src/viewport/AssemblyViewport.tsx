@@ -28,7 +28,7 @@ import { UndrawnParts, undrawnAttrs } from "./UndrawnParts.tsx";
 import { SECTION_AT_MAX, type AssemblyModel } from "./scene.ts";
 import { ASSEMBLY_SPACING } from "./explode.ts";
 import { StillPanel } from "./StillPanel.tsx";
-import { SECTION_BAR_HEIGHT, SECTION_BAR_WIDTH, SECTION_NOTE_WIDTH, SectionBar } from "./SectionBar.tsx";
+import { SECTION_BAR_HEIGHT, SECTION_BAR_WIDTH, SECTION_NOTE_WIDTH, SectionBar, shownWhole } from "./SectionBar.tsx";
 import { BrightnessBar, LOOK_SWITCH, LookSwitch } from "./LookControls.tsx";
 import { NIGHT_BACKDROP, NIGHT_BRIGHTNESS, type Look } from "./look.ts";
 import { isLit } from "./night.ts";
@@ -686,7 +686,7 @@ export function AssemblyViewport({
           text={sectionText(state.sectionAt ?? 0, model.sectionDepth(), formatLength)}
           onChange={onSectionAt}
           onCentre={() => onSectionAt(0)}
-          note={placing !== null && state.uncut?.includes(placing) === true ? `${names.get(placing) ?? placing} shown whole` : undefined}
+          note={placing === null ? undefined : shownWhole(placing, state.uncut ?? [], state.hidden, names)}
         />
       )}
       {looks && <LookSwitch look={night ? "night" : "studio"} right={lookRight(edge, !insetOpen)} onLook={(look) => onLook({ look })} />}

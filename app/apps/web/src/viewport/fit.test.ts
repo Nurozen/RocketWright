@@ -37,6 +37,19 @@ describe("fit placement", () => {
     expect(p.scale).toBeGreaterThan(2.5);
   });
 
+  it("goes below its usual least size rather than lie under a tall panel", () => {
+    const rect = { x: 20, y: 20, w: 600, h: 440 };
+    const view: FitRect[] = Array.from({ length: 12 }, (_, i) => ({ x: i * 50, y: 0, w: 50, h: 104 }));
+    // 75 px between the panel and the controls at the foot.
+    const over = [{ x: 0, y: 0, w: 640, h: 350 }, { x: 0, y: 425, w: 640, h: 62 }];
+    const p = fitPlacement(view, rect, over, 14);
+    expect(p.clear).toBe(true);
+    expect(p.scale).toBeGreaterThan(0.4);
+    expect(p.scale).toBeLessThan(0.5);
+    // The engine's own second look keeps the size it was given.
+    expect(fitPlacement(view, rect, over, 14, { minScale: 0.9 }).clear).toBe(false);
+  });
+
   it("reports no clear placement when the occluder covers the rect", () => {
     const p = fitPlacement(diag, { x: 0, y: 0, w: 100, h: 100 }, [{ x: -10, y: -10, w: 200, h: 200 }], 0);
     expect(p.clear).toBe(false);
