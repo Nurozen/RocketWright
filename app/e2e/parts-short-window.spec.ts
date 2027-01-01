@@ -83,10 +83,9 @@ test("the feature list shows what it has room for, says what is out of sight, an
   await expect(page.getByTestId("parts.features.list")).toHaveAttribute("data-more", /after/);
 });
 
-test("the rows are as high in every window, a tall one has the whole part, and pointing at the model moves no row and fills none", async ({ page }) => {
+test("the rows are as high in every window, and a tall one has the whole part", async ({ page }) => {
   test.slow();
   test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");
-  const list = page.getByTestId("parts.features.list");
   const rows = page.getByTestId("parts.feature");
   for (const [width, height] of [[1536, 1024], [1440, 900], [1280, 800]] as const) {
     await page.setViewportSize({ width, height });
@@ -97,11 +96,18 @@ test("the rows are as high in every window, a tall one has the whole part, and p
   await page.setViewportSize({ width: 1536, height: 1024 });
   await expect.poll(async () => (await listed(page)).seen.length).toBe(16);
   expect(await listed(page)).toMatchObject({ above: 0, below: 0, barSeen: true });
+});
 
+test("pointing at the model moves no row and fills none", async ({ page }) => {
+  test.skip(!real, "the stand-in's faces are no feature's");
+  test.slow();
+  test.skip(!(await openPart(page, night.aux, "sled")), "the part's view needs a renderer");
+  const list = page.getByTestId("parts.features.list");
+  const rows = page.getByTestId("parts.feature");
   await page.setViewportSize({ width: 1280, height: 800 });
   const plain = await rows.first().evaluate((r) => getComputedStyle(r).backgroundColor);
   await expect.poll(() => listed(page)).toMatchObject({ above: 0, seen: expect.not.arrayContaining(["Battery walls"]) });
-  const wall = await inSight(page, "face", real ? /^Battery walls · outer face/ : /^Battery walls/);
+  const wall = await inSight(page, "face", /^Battery walls · outer face/);
   await page.mouse.move(wall.at.x, wall.at.y);
   const over = page.locator('[data-testid="parts.feature"][data-over="true"]');
   await expect(over).toHaveText("Battery walls");
