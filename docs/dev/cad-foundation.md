@@ -115,32 +115,38 @@ export of the rocket then needs the worker.
 ## The time budgets
 
 R11 of the specification. Measured with `make cad-bench` on the M4 with the
-optimised build the app ships (`make bin-shipped`), at a load of 4 to 5; the
-drags whole at a load of 11. Times are the middle of the runs and the worst, in
-ms; the processor's time is the CLI's and the worker's. The bench refuses to
-time the CLI built for testing: the session in it takes five to ten times as
-long.
+optimised build the app ships (`make bin-shipped`), at a load of 7 to 8. Times
+are the middle of the runs and the worst, in ms; the processor's time is the
+CLI's and the worker's. The bench refuses to time a CLI built for testing,
+wherever it was copied to: the session in it takes five to ten times as long,
+and R11.2 reads 1,131 ms with it, 1,032 of them the CLI's.
 
 | Budget | Clock | Worst | Processor | Allowed |
 | --- | --- | --- | --- | --- |
-| R11.1 A frame of a dragged corner, 100 curves and 150 constraints, asked and answered | 8.1 | 11.6 | 0.8 + 6.2 | 33 |
-| R11.1 The same with 200 curves and 300 constraints | 12.9 | 19.6 | 1.0 + 11.3 | |
+| R11.1 A frame of a dragged corner, 100 curves and 150 constraints, asked and answered | 6.3 | 9.0 | 0.6 + 4.8 | 33 |
+| R11.1 The same with 200 curves and 300 constraints | 10.1 | 14.9 | 0.8 + 8.4 | |
 | R11.1 The solver's part of it, 220 entities and 140 constraints | 4.1 | 8.0 | | 33 |
 | R11.1 The same where every plate shares what is dragged | 3.9 | 10.2 | | 33 |
-| R11.2 The gold sled after one parameter | 403 | 432 | 38 + 460 | 1,500 |
-| R11.5 Ten operations on the sled in one call | 598 | 752 | 47 + 676 | 5,000 |
-| R11.6 Opening a rocket without parts | 24 | 37 | 18 | |
-| R11.6 With ten custom parts, opened before | 198 | 266 | 194 + 102 | 3,024 |
-| R11.6 With ten, a fresh clone | 2,037 | 2,607 | 198 + 2,954 | 3,024 |
-| R11.6 With ten, without their locks | 3,233 | 3,233 | 734 + 2,802 | |
+| R11.2 The gold sled after one parameter | 429 | 517 | 98 + 404 | 1,500 |
+| R11.5 Ten operations on the sled in one call | 485 | 647 | 73 + 534 | 5,000 |
+| R11.6 Opening a rocket without parts | 30 | 46 | 17 | |
+| R11.6 With ten custom parts, opened before | 130 | 136 | 125 + 27 | 3,028 |
+| R11.6 With ten, a fresh clone | 1,451 | 1,610 | 129 + 2,125 | 3,028 |
+| R11.6 With ten, without their locks | 2,700 | 2,700 | 480 + 2,276 | |
 
 Each line of R11.1 is 600 frames, its worst the 95th of 100, without the page's
 drawing. The first two are from the question on the session's pipe to the answer
 on it, a frame as the page sends it (`part_sketch` with the name of the
-drawing); of that the session has 0.7 ms and, with 200 curves, 1.1. The solver's
-part is the worker's test `the_frame_rate_of_a_drag`; at a load of 15 to 28 it
-was 17.3 ms at most. R11.3 (hovering) and R11.4 (orbiting) are the page's and are not here. R11.2
-and R11.5 end when the mesh file is on the disk and read.
+drawing). The solver's part is the worker's test `the_frame_rate_of_a_drag`; at
+a load of 15 to 28 it was 17.3 ms at most. R11.3 (hovering) and R11.4 (orbiting)
+are the page's and are not here. R11.2 and R11.5 end when the mesh file is on the
+disk and read, and have the picture an edit answers with in them: before there
+was one, the CLI's share of R11.2 was 38 ms.
+
+The load is most of what differs from run to run, in the processor's time too. At
+13, minutes later and with the same programs, the middles were 513 ms (R11.2),
+1,206 (R11.5) and 2,449 (R11.6, a clone); while another build ran, R11.2 was 686
+to 714. Compare two versions side by side and not with this table.
 
 A clone has the locks of its parts, so the rocket is right at once, and nothing
 they are drawn from. The filler has the missing meshes made before it looks at

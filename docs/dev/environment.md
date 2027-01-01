@@ -565,9 +565,9 @@ current folder. How the source is pinned and patched, and how to move the pin:
   `RW_CAD_WORKER` these are skipped.
 - `make cad-bench` measures the time budgets of custom parts on this machine and
   prints a table; it is never a gate. It times the CLI as the app ships it
-  (`make bin-shipped`, `target/release/rocketwright`) and refuses the one in
-  `target/rw-plain`, in which the session takes five to ten times as long. What
-  it said last is in [cad-foundation.md](cad-foundation.md).
+  (`make bin-shipped`, `target/release/rocketwright`) and refuses any
+  build for testing, in which the session takes five to ten times as long. What it
+  said last is in [cad-foundation.md](cad-foundation.md).
 - `make cad-sync-gate` says whether everything still holds at the pinned kernel,
   for whoever moves the pin: [cad-kernel-sync.md](cad-kernel-sync.md).
 - `rocketwright cad doctor` says whether custom parts work: the pin this build

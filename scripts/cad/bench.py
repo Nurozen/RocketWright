@@ -27,8 +27,9 @@ The solver's share of a drag is measured by the worker's own test, `frame_rate`
 
 RW_BIN names the CLI (default: target/release/rocketwright, which `make bin-shipped` builds as the app
 ships it). Without one only what is no time is measured, with target/rw-plain/rocketwright: that one is
-built for testing, and the session in it takes five to ten times as long. The CLI starts the worker
-beside it or the one RW_CAD_WORKER names.
+built for testing, and the session in it takes five to ten times as long. No such build is timed,
+whatever its name and wherever it was copied to. The CLI starts the worker beside it or the one
+RW_CAD_WORKER names.
 """
 import argparse
 import hashlib
@@ -54,6 +55,11 @@ LIT = ROOT / "fixtures/night-launch-lit"
 
 SHIPPED, PLAIN = (ROOT / "target" / d / "rocketwright" for d in ["release", "rw-plain"])
 BIN = os.path.abspath(os.environ.get("RW_BIN") or (SHIPPED if SHIPPED.exists() else PLAIN))
+
+
+def for_testing():
+    """Whether the CLI is a build for testing. Such a build counts with care, and has the words for it."""
+    return b"attempt to add with overflow" in pathlib.Path(BIN).read_bytes()
 
 
 def worker_bin():
@@ -405,9 +411,9 @@ def main():
     names = args.only.split(",")
     if unknown := set(names) - set(WHAT):
         sys.exit(f"nothing here is called {', '.join(sorted(unknown))}")
-    if timed := [n for n in names if n in TIMED and BIN == str(PLAIN)]:
-        sys.exit(f"{', '.join(timed)}: {os.path.relpath(BIN, ROOT)} is not optimised, so its times say nothing of what "
-                 "ships: build it with `make bin-shipped`, or measure size,memory,bytes")
+    if timed := [n for n in names if n in TIMED] if for_testing() else []:
+        sys.exit(f"{', '.join(timed)}: {os.path.relpath(BIN, ROOT)} is a build for testing, so its times say nothing "
+                 "of what ships: build one with `make bin-shipped`, or measure size,memory,bytes")
     print(f"{machine()}; load {os.getloadavg()[0]:.0f} at the start\nCLI: {os.path.relpath(BIN, ROOT)}\n")
     lines = []
     with tempfile.TemporaryDirectory(prefix="rw-cad-bench.", dir="/tmp") as tmp:
