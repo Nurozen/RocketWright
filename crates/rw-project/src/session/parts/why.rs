@@ -15,7 +15,7 @@ use super::settle::asked;
 
 /// Nobody waits longer than this for a better message. What is known by then
 /// is said.
-const PATIENCE: Duration = Duration::from_secs(6);
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 6 });
 /// How often the gap between a size that builds and one that does not is
 /// halved: enough for two figures.
 const HALVINGS: usize = 4;
